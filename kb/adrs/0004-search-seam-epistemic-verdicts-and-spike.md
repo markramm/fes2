@@ -64,13 +64,62 @@ All `query` calls flow through one `SearchPlanner` that intersects SQLite struct
 - **Tag & identifier rescue:** On a lexical `"none"` result whose trimmed query matches an existing tag, alias, or `identifiable` ID in readable KBs, the response populates `tag_matches` / `identifier_matches` with a ready-to-run `hint`.
 - **Whole-entry passage chunking for vectors:** When vector search is enabled in Milestone 3, long entries embed overlapping passages rather than cutting at 500 characters.
 
-### 2. Ship Option A in Milestone 1; decide Option B vs. Option C by benchmark spike
+### 2. Ship Option A in Milestone 1; Option B (SQLite FTS5 + SIMD/usearch vectors + lazy ONNX) wins the 28k benchmark spike for Milestone 3
 
 - **Milestone 1–2 baseline:** Ship **Option A** (bundled SQLite `FTS5` over universal `id`, `title`, `summary`, `body`, `tags`, `aliases`, plus `identifiable` values when bound, intersected with all `kb.yaml` field & protocol tables).
-- **Pre-Milestone-3 Benchmark Spike (`[[spike-search-backend-benchmark]]`):** Run a reproducible benchmark harness against a read-only ~28k-file multi-KB snapshot and a labeled 60-query eval set comparing **Option B** vs. **Option C** on index build/update time, disk size, cold CLI vs. warm daemon latency, Recall@10, NDCG@10, and `match: none` calibration.
-- Whatever wins the spike remains **lazy-initialized** (and Cargo feature-gated) so lexical/facet/write CLI calls never load ML runtimes.
+- **Pre-Milestone-3 Benchmark Spike (`[[spike-search-backend-benchmark]]`):** Executed via reproducible harness [`benches/search-spike/`](../../benches/search-spike/Cargo.toml) (`cargo run --release --manifest-path benches/search-spike/Cargo.toml -- all`) on Apple Silicon (`aarch64-apple-darwin`) against a deterministic 28,000-entry synthetic multi-KB corpus (`domain`: 10,000; `timeline`: 8,000; `research`: 6,000; `draft`: 4,000; `28,008` overlapping passages at 800 chars / 160 overlap) and a 60-query labeled evaluation suite (`15` exact IDs, `15` multi-facet, `15` paraphrases including `5` deep passages >1,200 chars, and `15` true-negative / partial-overlap traps).
+
+#### Measured Benchmark Results (28,000 entries, 28,008 passages, 60 queries)
+
+- **Cold CLI & lazy ML init:** `fes2 --help` cold CLI p50 = **`2.94 ms`**; `fes2 query` (Option A, 28k entries) cold CLI p50 = **`78.97 ms`** (p95 = **`80.45 ms`**). Lazy ONNX runtime initialization (`fastembed 8.0.0`) measured **`417.4 ms`** for `AllMiniLML6V2Q` (`23 MB`, 384-dim) and **`399.1 ms`** for `Xenova/ms-marco-MiniLM-L-6-v2` quantized (`22 MB`).
+
+| Architecture | Build (Lex / Embed / Vec) | Inc-10 Update | Disk Footprint | Warm p50 / p95 | Recall@10 | NDCG@10 | `match: none` Acc (FPR) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Option A:** SQLite FTS5 BM25 + Facets | `3,409 ms` (`3.4s` / `0` / `0`) | `74.4 ms` | `75.7 MB` | `6.70` / `47.58 ms` | `0.867` | `0.658` | `0.600` (`0.400`) |
+| **Candidate B1:** FTS5 + `sqlite-vec` (`vec0`) + ONNX | `584,173 ms` (`3.4s` / `580.3s` / `0.47s`) | `286.1 ms` | `118.7 MB` | `29.00` / `86.52 ms` | **`0.900`** | `0.788` | `0.933` (`0.067`) |
+| **Candidate B2 (HNSW):** FTS5 + `usearch` (`M=32, ef=256`) + ONNX | `604,021 ms` (`3.4s` / `580.3s` / `20.3s`) | `466.4 ms` | `124.1 MB` | `16.69` / `73.77 ms` | `0.789` | `0.672` | `0.933` (`0.067`) |
+| **Candidate B2-Exact:** FTS5 + `usearch` SIMD exact + ONNX (`tau=0.38`) | `604,021 ms` (`3.4s` / `580.3s` / `20.3s`) | — | `124.1 MB` | `17.30` / **`31.31 ms`** | **`0.900`** | `0.788` | `0.933` (`0.067`) |
+| **Candidate B2 (semantic-only):** `usearch` SIMD exact (`tau=0.38`) | `604,021 ms` (`3.4s` / `580.3s` / `20.3s`) | — | `124.1 MB` | `16.91` / `18.06 ms` | `0.800` | `0.685` | `0.933` (`0.067`) |
+| **Candidate C:** Tantivy BM25 + `usearch` SIMD exact + Cross-Encoder | `601,021 ms` (`0.41s`* / `580.3s` / `20.3s`) | `566.2 ms` | `127.8 MB` | `35.36` / `247.88 ms` | `0.889` | **`0.829`** | `0.933` (`0.067`) |
+
+*\*Candidate C still requires the `3,409 ms` SQLite sync in production for `kb.yaml` facets, protocol projections, graph edges, and epistemic state.*
+
+#### Category Recall@10 / NDCG@10 Breakdown
+
+| Architecture | Exact ID (R@10 / NDCG@10) | Multi-Facet (R@10 / NDCG@10) | Paraphrase (R@10 / NDCG@10) |
+| :--- | :--- | :--- | :--- |
+| **Option A** (FTS5) | `1.000` / `0.810` | `1.000` / `0.837` | `0.600` / `0.327` |
+| **Candidate B1** (`sqlite-vec`) | `1.000` / `0.837` | `1.000` / `0.905` | **`0.700`** / `0.622` |
+| **Candidate B2** (`usearch` HNSW) | `1.000` / `0.817` | `1.000` / `0.905` | `0.367` / `0.293` |
+| **Candidate B2-Exact** (`usearch` SIMD) | `1.000` / `0.837` | `1.000` / `0.905` | **`0.700`** / `0.622` |
+| **Candidate B2 (semantic-only)** | `0.700` / `0.543` | `1.000` / `0.892` | **`0.700`** / `0.622` |
+| **Candidate C** (Tantivy + Rerank) | `1.000` / **`0.892`** | `1.000` / **`0.946`** | `0.667` / **`0.649`** |
+
+#### `match: none` Threshold Calibration (`AllMiniLML6V2Q`, exact cosine) & Chunking Ablation
+
+- **Cosine threshold calibration (`tau_cos`):**
+  - `tau=0.30`: Semantic R@10 `0.889`, Hybrid R@10 `0.933`, `match: none` Acc `0.667` (FPR `0.333`)
+  - `tau=0.35`: Semantic R@10 `0.844`, Hybrid R@10 `0.911`, `match: none` Acc `0.733` (FPR `0.267`)
+  - **`tau=0.38` (selected):** Semantic R@10 `0.789`, **Hybrid R@10 `0.900`**, **`match: none` Acc `0.933` (FPR `0.067`)** — eliminates 5/6 partial-overlap trap false positives (`Option A` `OR`-relaxation had `0.400` FPR) while keeping paraphrase recall.
+  - `tau=0.45`: Semantic R@10 `0.589`, Hybrid R@10 `0.789`, `match: none` Acc `0.933` (FPR `0.067`)
+  - `tau=0.50`: Semantic R@10 `0.456`, Hybrid R@10 `0.711`, `match: none` Acc `1.000` (FPR `0.000`)
+- **Whole-entry passage chunking vs. 500-char prefix truncation (`Q41–Q45` deep passages >1,200 chars):**
+  - Overlapping whole-entry chunks (`800` chars, `160` overlap): **Recall@10 = `0.900`, NDCG@10 = `0.672`**
+  - 500-char truncation: **Recall@10 = `0.600`, NDCG@10 = `0.352`** (`+0.300` Recall@10 and `+0.320` NDCG@10 from whole-entry chunking).
+
+#### Backend Selection for Milestone 3 (`[[m3-6-hybrid-semantic-search-integration]]`)
+
+**Select Option B (`SQLite FTS5` + lazy `fastembed` ONNX + `usearch` SIMD exact vector search, with SQLite `idx_vec_chunk` keyed by `content_hash`)** as the default M3.6 hybrid/semantic backend, with **cross-encoder reranking kept strictly opt-in** (`--rerank`, not always-on):
+
+1. **Why Option B beats Candidate C (`Tantivy + Reranker`) as default:** Adding `Tantivy` cannot eliminate the `3,409 ms` SQLite sync (needed for facets, protocols, graph edges, and epistemics), so it duplicates lexical storage (`+4.0 MB`, `3` index formats). Meanwhile, cross-encoder reranking (`ms-marco-MiniLM-L-6-v2` quantized) improved overall NDCG@10 by `+0.041` (`0.829` vs `0.788`) at the cost of **7.9× slower p95 query latency** (`247.88 ms` vs `31.31 ms`), `+399 ms` lazy init, and `+22 MB` extra model weights—worth offering behind an explicit `--rerank` flag in M3.6/M4, not on every hybrid call.
+2. **Why `usearch` SIMD exact beats `HNSW` and `sqlite-vec` at 28k–100k scale:**
+   - **HNSW trap:** On multi-KB corpora with repetitive structural templates, `usearch` HNSW (`M=32, ef=256`) silently dropped isolated conceptual targets, collapsing paraphrase Recall@10 from `0.700` to `0.367` while running *slower* at p95 (`73.77 ms`) than `usearch` SIMD exact (`31.31 ms`). Use **SIMD exact scan** (`usearch::exact_search` or SQLite-stored `f32` vectors) below ~100k passages, switching to tuned HNSW only above 100k.
+   - **`sqlite-vec` operational caveats:** `sqlite-vec v0.1.10-alpha.4` failed to compile from crates.io (`fatal error: 'sqlite-vec-diskann.c' file not found`), and `v0.1.6` requires `unsafe sqlite3_auto_extension` FFI (violating `unsafe_code = "forbid"` in workspace crates) with 2.8× slower p95 (`86.52 ms` vs `31.31 ms`). Keeping `usearch` in a Cargo feature-gated sidecar crate/module or pure-Rust SIMD dot-product over SQLite BLOBs avoids `unsafe` inside `fes2-index`.
+3. **Mandatory M3.6 guardrails:**
+   - **Cargo feature gating & lazy `OnceLock` init:** Default `fes2` builds and `--mode lexical` / `get` / `queue` / `patch` never compile or load ONNX/vector runtimes (`2.94 ms` `--help` preserved).
+   - **Decoupled `content_hash`-keyed embedding:** Full initial CPU embedding of 28,008 passages took `580.3 s` (`9.67 min`), whereas 10-entry incremental sync + embed took `286–466 ms`. Never block `fes sync` or writes on bulk ONNX inference; embed incrementally by `content_hash` via `fes sync --embed` / background worker and report unembedded counts honestly in `not_searched` (`match` capped at `"weak"`).
 
 ## Consequences
 
-- Daily CLI/REST/MCP workflows get sub-10ms lexical + facet + protocol queries in Milestone 1 with exact `total` counts and zero ML build bloat.
-- Choosing between SQLite-embedded vectors and Tantivy + cross-encoder reranking is settled empirically on ~28k real files.
+- Daily CLI/REST/MCP workflows retain sub-10ms warm (`6.70 ms` p50) and `<3 ms` cold `--help` (`2.94 ms`) lexical + facet + protocol queries with zero ML build bloat.
+- `[[m3-6-hybrid-semantic-search-integration]]` has an empirically settled architecture (`Option B`: `SQLite FTS5` + lazy `AllMiniLML6V2Q` + SIMD exact vector retrieval, `tau_cos=0.38`, `800`/`160` passage chunks, optional `--rerank` Stage 3) and a reproducible benchmark suite in `benches/search-spike/` for regression checks.
