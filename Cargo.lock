@@ -400,6 +400,7 @@ dependencies = [
 name = "fes2-protocols"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "fes2-model",
  "fes2-patch",
  "serde_json",

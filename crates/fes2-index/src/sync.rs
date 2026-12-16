@@ -1,4 +1,5 @@
 use crate::fs_scan::{collect_markdown_files, collect_meta_files, DiskFileStat};
+use crate::protocol_store::purge_kb_protocol_rows;
 use crate::schema_sql::SqliteIndex;
 use crate::sync_entry::{delete_entry_rows, index_single_md_file, sql_err};
 use fes2_model::{EntryId, ErrorCode, FesError, KbSchema};
@@ -23,7 +24,8 @@ pub struct KbSyncStats {
 impl SqliteIndex {
     /// Incrementally synchronizes SQLite derived tables against disk `.md` and `.kb/meta/*.jsonl` files.
     pub fn sync_kb(&mut self, src: &KbDiskSource<'_>) -> Result<KbSyncStats, FesError> {
-        let schema_hash = compute_blake3_hex(src.schema_raw.as_bytes());
+        let has_rtree = self.has_rtree_support();
+        let schema_hash = format!("v2-proto1:{}", compute_blake3_hex(src.schema_raw.as_bytes()));
         let md_files = collect_markdown_files(src.root_dir)?;
         let meta_files = collect_meta_files(src.root_dir)?;
 
@@ -44,7 +46,7 @@ impl SqliteIndex {
 
         let force_full = prev_schema_hash.as_deref() != Some(schema_hash.as_str());
         if force_full {
-            purge_kb_derived_rows(&tx, src.kb_name)?;
+            purge_kb_derived_rows(&tx, src.kb_name, has_rtree)?;
             tx.execute(
                 "INSERT OR REPLACE INTO idx_kb_state (kb, root_path, schema_hash) VALUES (?1, ?2, ?3)",
                 params![src.kb_name, src.root_dir.to_string_lossy().as_ref(), schema_hash],
@@ -72,7 +74,7 @@ impl SqliteIndex {
                 .map_err(sql_err)?;
                 if st.kind == "md" {
                     if !st.entry_id.is_empty() {
-                        delete_entry_rows(&tx, src.kb_name, &st.entry_id)?;
+                        delete_entry_rows(&tx, src.kb_name, &st.entry_id, has_rtree)?;
                         dirty_entry_ids.insert(st.entry_id.clone());
                     }
                     stats.files_removed += 1;
@@ -110,12 +112,12 @@ impl SqliteIndex {
             }
             let already_deleted_id = match cached {
                 Some(st) if !st.entry_id.is_empty() => {
-                    delete_entry_rows(&tx, src.kb_name, &st.entry_id)?;
+                    delete_entry_rows(&tx, src.kb_name, &st.entry_id, has_rtree)?;
                     Some(st.entry_id.as_str())
                 }
                 _ => None,
             };
-            if let Some(indexed_id) = index_single_md_file(&tx, src, f, already_deleted_id)? {
+            if let Some(indexed_id) = index_single_md_file(&tx, src, f, already_deleted_id, has_rtree)? {
                 upsert_file_stat(&tx, src.kb_name, f, "md", &indexed_id)?;
                 stats.files_indexed += 1;
             } else {
@@ -128,7 +130,7 @@ impl SqliteIndex {
     }
 }
 
-fn purge_kb_derived_rows(tx: &Transaction<'_>, kb: &str) -> Result<(), FesError> {
+fn purge_kb_derived_rows(tx: &Transaction<'_>, kb: &str, has_rtree: bool) -> Result<(), FesError> {
     tx.execute(
         "DELETE FROM idx_fts WHERE rowid IN (SELECT entry_rowid FROM idx_entry WHERE kb = ?1)",
         params![kb],
@@ -144,6 +146,7 @@ fn purge_kb_derived_rows(tx: &Transaction<'_>, kb: &str) -> Result<(), FesError>
     ] {
         tx.execute(sql, params![kb]).map_err(sql_err)?;
     }
+    purge_kb_protocol_rows(tx, kb, has_rtree)?;
     Ok(())
 }
 

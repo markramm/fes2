@@ -6,6 +6,15 @@ use fes2_model::{
 };
 use fes2_patch::ParsedEntry;
 
+pub mod project;
+mod project_helpers;
+
+pub use project::{
+    project_entry_protocols, AliasRow, HubSpokeRow, IdentifierRow, LocationRow,
+    ProtocolProjections, QuantityRow, TemporalRow, VerificationRow,
+};
+pub use project_helpers::{is_promoting_verification, normalize_address, parse_temporal_bounds};
+
 pub const KNOWN_PROTOCOLS: &[&str] = &[
     "temporal",
     "locatable",

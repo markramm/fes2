@@ -121,6 +121,101 @@ CREATE TABLE IF NOT EXISTS idx_lease (
     expires_at TEXT NOT NULL,
     PRIMARY KEY (kb, id)
 );
+
+CREATE TABLE IF NOT EXISTS idx_temporal (
+    kb TEXT NOT NULL,
+    id TEXT NOT NULL,
+    slot TEXT NOT NULL,
+    start_s INTEGER NOT NULL,
+    end_excl_s INTEGER NOT NULL,
+    end_open INTEGER NOT NULL,
+    precision TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_temporal_kb_id ON idx_temporal (kb, id);
+CREATE INDEX IF NOT EXISTS idx_temporal_range ON idx_temporal (start_s, end_excl_s, kb, id);
+
+CREATE TABLE IF NOT EXISTS idx_location (
+    loc_rowid INTEGER PRIMARY KEY,
+    kb TEXT NOT NULL,
+    id TEXT NOT NULL,
+    slot TEXT NOT NULL,
+    precision TEXT NOT NULL,
+    country TEXT,
+    region TEXT,
+    subregion TEXT,
+    code TEXT,
+    normalized_address TEXT,
+    lat REAL,
+    lon REAL,
+    min_lat REAL,
+    max_lat REAL,
+    min_lon REAL,
+    max_lon REAL
+);
+CREATE INDEX IF NOT EXISTS idx_location_kb_id ON idx_location (kb, id);
+CREATE INDEX IF NOT EXISTS idx_location_addr ON idx_location (normalized_address, kb, id);
+CREATE INDEX IF NOT EXISTS idx_location_jur ON idx_location (country, region, subregion, code);
+
+CREATE TABLE IF NOT EXISTS idx_quantity (
+    kb TEXT NOT NULL,
+    id TEXT NOT NULL,
+    slot TEXT NOT NULL,
+    value REAL NOT NULL,
+    value_micros INTEGER NOT NULL,
+    unit TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    summable INTEGER NOT NULL,
+    as_of TEXT,
+    period TEXT,
+    denominator TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_quantity_kb_id ON idx_quantity (kb, id);
+CREATE INDEX IF NOT EXISTS idx_quantity_uk ON idx_quantity (unit, kind, value_micros);
+
+CREATE TABLE IF NOT EXISTS idx_identifier (
+    kb TEXT NOT NULL,
+    id TEXT NOT NULL,
+    scheme TEXT NOT NULL,
+    value TEXT NOT NULL,
+    normalized TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_identifier_kb_id ON idx_identifier (kb, id);
+CREATE INDEX IF NOT EXISTS idx_identifier_norm ON idx_identifier (normalized, scheme, kb);
+
+CREATE TABLE IF NOT EXISTS idx_alias (
+    kb TEXT NOT NULL,
+    id TEXT NOT NULL,
+    alias TEXT NOT NULL,
+    normalized TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_alias_kb_id ON idx_alias (kb, id);
+CREATE INDEX IF NOT EXISTS idx_alias_norm ON idx_alias (normalized, kb);
+
+CREATE TABLE IF NOT EXISTS idx_hub_spoke (
+    kb TEXT NOT NULL,
+    id TEXT NOT NULL,
+    spoke_kb TEXT NOT NULL,
+    spoke_id TEXT NOT NULL,
+    role TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_hub_spoke_hub ON idx_hub_spoke (kb, id);
+CREATE INDEX IF NOT EXISTS idx_hub_spoke_spoke ON idx_hub_spoke (spoke_kb, spoke_id);
+
+CREATE TABLE IF NOT EXISTS idx_verification (
+    kb TEXT NOT NULL,
+    id TEXT NOT NULL,
+    record_id TEXT NOT NULL,
+    target TEXT NOT NULL,
+    verdict TEXT,
+    source_tier TEXT,
+    source_ref TEXT,
+    source_hash TEXT,
+    layer_hash TEXT,
+    as_of TEXT,
+    state TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_verification_kb_id ON idx_verification (kb, id);
+CREATE INDEX IF NOT EXISTS idx_verification_state ON idx_verification (state, source_tier, kb);
 "#;
 
 impl SqliteIndex {
@@ -171,7 +266,24 @@ impl SqliteIndex {
             )
         })?;
         ensure_lease_schema_upgraded(&conn)?;
+        if has_rtree_conn(&conn) {
+            conn.execute_batch(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS idx_location_rtree USING rtree(
+                    loc_rowid, min_lat, max_lat, min_lon, max_lon
+                );",
+            )
+            .map_err(|err| {
+                FesError::new(
+                    ErrorCode::IndexError,
+                    format!("failed to initialize idx_location_rtree: {err}"),
+                )
+            })?;
+        }
         Ok(Self { conn })
+    }
+
+    pub fn has_rtree_support(&self) -> bool {
+        has_rtree_conn(&self.conn)
     }
 
     pub fn connection(&self) -> &Connection {
@@ -183,6 +295,16 @@ impl SqliteIndex {
     pub fn checkpoint_wal(&self) {
         let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
     }
+}
+
+fn has_rtree_conn(conn: &Connection) -> bool {
+    conn.query_row(
+        "SELECT sqlite_compileoption_used('ENABLE_RTREE')",
+        [],
+        |r| r.get::<_, i64>(0),
+    )
+    .map(|v| v != 0)
+    .unwrap_or(false)
 }
 
 fn ensure_lease_schema_upgraded(conn: &Connection) -> Result<(), FesError> {

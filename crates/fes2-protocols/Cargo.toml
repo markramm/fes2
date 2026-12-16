@@ -14,6 +14,7 @@ description = "Declarative relation, epistemic role, and protocol gate validatio
 workspace = true
 
 [dependencies]
+chrono.workspace = true
 fes2-model.workspace = true
 fes2-patch.workspace = true
 serde_json.workspace = true
