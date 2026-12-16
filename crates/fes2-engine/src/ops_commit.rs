@@ -48,24 +48,11 @@ fn is_tracked_in_git(repo_root: &Path, rel_posix: &str) -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
-pub fn exec_commit(
+fn resolve_commit_targets(
     ctx: &LibraryContext,
     index: &SqliteIndex,
     req: &CommitRequest,
-) -> Result<CommitOutcome, FesError> {
-    if req.ids.is_empty() {
-        return Err(FesError::new(
-            ErrorCode::InvalidArgument,
-            "commit requires at least one entry ID",
-        ));
-    }
-    if req.message.trim().is_empty() {
-        return Err(FesError::new(
-            ErrorCode::InvalidArgument,
-            "commit requires a non-empty -m <MESSAGE>",
-        ));
-    }
-
+) -> Result<(PathBuf, Vec<String>), FesError> {
     let mut repo_root: Option<PathBuf> = None;
     let mut rel_paths = BTreeSet::new();
 
@@ -100,8 +87,7 @@ pub fn exec_commit(
             )
         })?;
 
-        let md_repo_rel = kb_prefix.join(&rel_md).to_string_lossy().replace('\\', "/");
-        rel_paths.insert(md_repo_rel);
+        rel_paths.insert(kb_prefix.join(&rel_md).to_string_lossy().replace('\\', "/"));
 
         let eid = EntryId::parse_lenient(&clean_id)?;
         let meta_rel = format!(".kb/meta/{}", eid.encoded_meta_filename());
@@ -119,7 +105,41 @@ pub fn exec_commit(
     let root = repo_root.ok_or_else(|| {
         FesError::new(ErrorCode::InvalidArgument, "no entries resolved for commit")
     })?;
-    let committed_paths: Vec<String> = rel_paths.into_iter().collect();
+    Ok((root, rel_paths.into_iter().collect()))
+}
+
+pub fn exec_commit(
+    ctx: &LibraryContext,
+    index: &SqliteIndex,
+    req: &CommitRequest,
+) -> Result<CommitOutcome, FesError> {
+    if req.ids.is_empty() {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "commit requires at least one entry ID",
+        ));
+    }
+    if req.message.trim().is_empty() {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "commit requires a non-empty -m <MESSAGE>",
+        ));
+    }
+
+    let (root, committed_paths) = resolve_commit_targets(ctx, index, req)?;
+
+    let mut status_args = vec!["status", "--porcelain", "--"];
+    status_args.extend(committed_paths.iter().map(String::as_str));
+    let dirty_status = run_git(&root, &status_args)?;
+    if dirty_status.trim().is_empty() {
+        return Ok(CommitOutcome {
+            library: ctx.library_name.clone(),
+            repo_root: root.to_string_lossy().into_owned(),
+            commit_sha: None,
+            committed_paths: Vec::new(),
+            dry_run: false,
+        });
+    }
 
     if req.dry_run {
         return Ok(CommitOutcome {
@@ -129,6 +149,27 @@ pub fn exec_commit(
             committed_paths,
             dry_run: true,
         });
+    }
+
+    let has_head = Command::new("git")
+        .arg("-C")
+        .arg(&root)
+        .args(["rev-parse", "--verify", "HEAD"])
+        .output()
+        .is_ok_and(|o| o.status.success());
+
+    if !has_head {
+        let cached = run_git(&root, &["diff", "--cached", "--name-only"])?;
+        let target_set: BTreeSet<&str> = committed_paths.iter().map(String::as_str).collect();
+        if cached
+            .lines()
+            .any(|p| !p.trim().is_empty() && !target_set.contains(p.trim()))
+        {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                "cannot run path-scoped commit on an unborn Git repository with unrelated staged files; create an initial commit first",
+            ));
+        }
     }
 
     let existing_paths: Vec<&str> = committed_paths
@@ -142,9 +183,13 @@ pub fn exec_commit(
         let _ = run_git(&root, &add_args)?;
     }
 
-    let mut commit_args = vec!["commit", "--only", "-m", req.message.as_str(), "--"];
-    commit_args.extend(committed_paths.iter().map(String::as_str));
-    let _ = run_git(&root, &commit_args)?;
+    if has_head {
+        let mut commit_args = vec!["commit", "--only", "-m", req.message.as_str(), "--"];
+        commit_args.extend(committed_paths.iter().map(String::as_str));
+        let _ = run_git(&root, &commit_args)?;
+    } else {
+        let _ = run_git(&root, &["commit", "-m", req.message.as_str()])?;
+    }
     let sha = run_git(&root, &["rev-parse", "--short", "HEAD"])?;
 
     Ok(CommitOutcome {

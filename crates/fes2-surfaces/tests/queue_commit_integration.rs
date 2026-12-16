@@ -270,4 +270,249 @@ fn path_scoped_commit_preserves_unrelated_staged_files() {
 
     let status = run_git(repo, &["status", "--porcelain"]).unwrap();
     assert!(status.contains("A  other.txt"), "got status: {status}");
+
+    // Re-committing an already clean entry is an idempotent noop (exit 0)
+    let noop = run_fes_json(
+        &kb_dir,
+        &cache_dir,
+        &["commit", "scoped-note", "-m", "Repeat commit"],
+    )
+    .unwrap();
+    assert!(noop["commit_sha"].is_null());
+    assert_eq!(noop["committed_paths"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn cross_kb_blocked_by_unlocks_when_remote_blocker_is_done() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let cache_dir = root.join("cache");
+    std::fs::write(
+        root.join(".fes2-library.toml"),
+        "library = \"xkb\"\n\n[kbs.kb1]\npath = \"kb1\"\n\n[kbs.kb2]\npath = \"kb2\"\n",
+    )
+    .unwrap();
+    let _ = run_fes_json(
+        root,
+        &cache_dir,
+        &["init", "kb1", "--name", "kb1", "--template", "software"],
+    )
+    .unwrap();
+    let _ = run_fes_json(
+        root,
+        &cache_dir,
+        &["init", "kb2", "--name", "kb2", "--template", "software"],
+    )
+    .unwrap();
+
+    run_fes_json(
+        root,
+        &cache_dir,
+        &[
+            "create",
+            "-k",
+            "kb2",
+            "-t",
+            "backlog_item",
+            "--id",
+            "dep",
+            "--title",
+            "Remote blocker",
+            "-f",
+            "kind=feature",
+            "-f",
+            "status=accepted",
+        ],
+    )
+    .unwrap();
+    run_fes_json(
+        root,
+        &cache_dir,
+        &[
+            "create",
+            "-k",
+            "kb1",
+            "-t",
+            "backlog_item",
+            "--id",
+            "work",
+            "--title",
+            "Downstream work",
+            "-f",
+            "kind=feature",
+            "-f",
+            "status=accepted",
+            "-f",
+            "blocked_by=kb2:dep",
+        ],
+    )
+    .unwrap();
+
+    let r0 = run_fes_json(root, &cache_dir, &["queue", "ready", "-k", "kb1"]).unwrap();
+    assert_eq!(r0["total_ready"], 0);
+
+    run_fes_json(
+        root,
+        &cache_dir,
+        &["queue", "transition", "kb2:dep", "done"],
+    )
+    .unwrap();
+    let r1 = run_fes_json(root, &cache_dir, &["queue", "ready", "-k", "kb1"]).unwrap();
+    assert_eq!(r1["total_ready"], 1);
+    assert_eq!(r1["items"][0]["entry_ref"], "kb1:work");
+}
+
+#[test]
+fn orient_profile_enforces_keep_cap_words_and_meta_tail() {
+    let tmp = TempDir::new().unwrap();
+    let kb_dir = tmp.path().join("kb");
+    let cache_dir = tmp.path().join("cache");
+    std::fs::create_dir_all(&kb_dir).unwrap();
+    let yaml = r#"version: 2
+name: prof
+relations:
+  depends_on: { inverse: depended_on_by }
+types:
+  task:
+    fields:
+      status: { type: text }
+      secret_note: { type: text }
+      depends_on: { type: ref_list, target_types: [task], inverse: depended_on_by }
+orient_profiles:
+  tight:
+    budget_words: 5000
+    sections:
+      - name: focal
+        source: entry
+        id: "{id}"
+        keep: [id, status]
+        meta_tail: { work_log: 1 }
+      - name: deps
+        source: refs
+        follow: [depends_on]
+        keep: [status]
+        cap_words: 20
+"#;
+    std::fs::write(kb_dir.join("kb.yaml"), yaml).unwrap();
+
+    for (id, dep) in [
+        ("d1", None),
+        ("d2", None),
+        ("main", Some("[\"d1\",\"d2\"]")),
+    ] {
+        let mut args = vec![
+            "create",
+            "-t",
+            "task",
+            "--id",
+            id,
+            "--title",
+            "Dependency item with long title words here",
+            "-f",
+            "status=open",
+            "-f",
+            "secret_note=hidden",
+        ];
+        let dep_kv = dep.map(|d| format!("depends_on={d}"));
+        if let Some(kv) = &dep_kv {
+            args.push("-f");
+            args.push(kv);
+        }
+        run_fes_json(&kb_dir, &cache_dir, &args).unwrap();
+    }
+    run_fes_json(
+        &kb_dir,
+        &cache_dir,
+        &["meta", "log", "main", "--note", "First log"],
+    )
+    .unwrap();
+    run_fes_json(
+        &kb_dir,
+        &cache_dir,
+        &["meta", "log", "main", "--note", "Latest log"],
+    )
+    .unwrap();
+
+    let out = run_fes_json(&kb_dir, &cache_dir, &["orient", "tight", "main"]).unwrap();
+    let focal_fields = out["focal_entry"]["fields"].as_object().unwrap();
+    assert!(focal_fields.contains_key("status"));
+    assert!(!focal_fields.contains_key("secret_note"));
+    let tail = out["focal_entry"]["meta_tail"].as_array().unwrap();
+    assert_eq!(tail.len(), 1);
+    assert_eq!(tail[0]["record"]["note"], "Latest log");
+
+    let deps = out["sections"]["deps"].as_array().unwrap();
+    assert_eq!(deps.len(), 1);
+    assert!(!deps[0]["fields"]
+        .as_object()
+        .unwrap()
+        .contains_key("secret_note"));
+    assert!(!out["left_out"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn lint_warns_when_status_is_verified_without_verification_and_clears_after_verify() {
+    let tmp = TempDir::new().unwrap();
+    let kb_dir = tmp.path().join("kb");
+    let cache_dir = tmp.path().join("cache");
+    run_fes_json(
+        tmp.path(),
+        &cache_dir,
+        &[
+            "init",
+            kb_dir.to_str().unwrap(),
+            "--name",
+            "lkb",
+            "--template",
+            "notes",
+        ],
+    )
+    .unwrap();
+    run_fes_json(
+        &kb_dir,
+        &cache_dir,
+        &[
+            "create",
+            "-t",
+            "claim",
+            "--id",
+            "c1",
+            "--title",
+            "Unchecked verified status",
+            "-f",
+            "status=verified",
+            "--body",
+            "Claim text.",
+        ],
+    )
+    .unwrap();
+
+    let l1 = run_fes_json(&kb_dir, &cache_dir, &["lint"]).unwrap();
+    let rules1: Vec<&str> = l1["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|f| f["rule"].as_str())
+        .collect();
+    assert!(
+        rules1.contains(&"status_epistemic_mismatch"),
+        "got {rules1:?}"
+    );
+
+    run_fes_json(
+        &kb_dir,
+        &cache_dir,
+        &[
+            "meta",
+            "verify",
+            "c1",
+            "--source",
+            "primary-doc",
+            "--note",
+            "Verified",
+        ],
+    )
+    .unwrap();
+    let l2 = run_fes_json(&kb_dir, &cache_dir, &["lint"]).unwrap();
+    assert_eq!(l2["warning_count"], 0);
 }

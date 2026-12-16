@@ -3,7 +3,7 @@ id: m1-storage-patcher-and-core-cli
 title: "M1: Core storage, strict-CAS patcher, FTS5/facet index, and foundational CLI"
 type: backlog_item
 kind: milestone
-status: accepted
+status: done
 milestone: M1
 priority: critical
 effort: L

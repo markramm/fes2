@@ -81,6 +81,9 @@ pub fn render_queue_pulse_text(p: &QueuePulseOutcome) -> String {
 }
 
 pub fn render_commit_text(c: &CommitOutcome) -> String {
+    if c.commit_sha.is_none() && !c.dry_run {
+        return format!("[{}] commit noop (nothing to commit)", c.library);
+    }
     let sha = c.commit_sha.as_deref().unwrap_or("dry-run");
     format!(
         "[{}] commit {} ({} paths): {}",

@@ -12,16 +12,16 @@ zero-coaching-hallway-test:incident-truth-maintenance
 
 ## Friction Observed
 
-1. `[fixed fc45c4c]` Missing per-flag `--help` text: almost all subcommand-specific options lacked help descriptions and `--template` did not explain what each starter template scaffolds. *(Per-flag descriptions and template summaries added in `fc45c4c`; `EXAMPLES` blocks tracked for Phase 3.)*
-2. `[tracked phase-3]` `orient` omits KB schema: `fes orient` still omits the detailed schema on an empty KB and there is no `fes schema [type]` subcommand yet, forcing users to read `kb.yaml` directly to inspect select options and relations.
+1. `[fixed fc45c4c, 5083742]` Missing per-flag `--help` text and examples: per-flag descriptions and template summaries landed in `fc45c4c`, and top-level `EXAMPLES` landed in `5083742`.
+2. `[fixed 5083742]` `orient` omitted full schema details & enums: `fes schema [-k <kb>]` and detailed `SchemaOutcome` rendering shipped in `5083742`.
 3. `[fixed fc45c4c]` Misleading `init` output for `kb.yaml`: `fes init` formatted `kb.yaml` like an entry ID, causing guesses of `fes get kb.yaml` (`NotFound`); fixed to print path + template + types cleanly.
-4. `[fixed fc45c4c | tracked phase-3]` Failed guess #1 (`fes section` positional selector) & inconsistent block selector/hash semantics: positional `fes section <id> <selector>` and exact `value_hash` output shipped in `fc45c4c`; unifying `^id` vs `block:^id` syntax across all commands is tracked for Phase 3.
+4. `[fixed fc45c4c, 5083742]` Failed guess #1 (`fes section` positional selector) & inconsistent block selector/hash semantics: positional `fes section <id> <selector>` shipped in `fc45c4c`, and `MetaAnchorTarget::parse` (`^id`, `#heading`, `block:^id`, `heading:<slug>`) unified shorthand selectors in `5083742`.
 5. `[fixed fc45c4c]` Failed guess #2 (`fes create -f` `ref_list` syntax): `-f depends_on=claim-dns-cache-ttl` failed instead of coercing a single scalar into `list`/`ref_list`; auto-coercion for single scalars and repeatable `-f` values landed in `fc45c4c`.
 6. `[fixed fc45c4c]` Epistemic surprise on `fes meta sweep`: default `--verdict negative` promoted a positive hypothesis from `unverified` to `supported`. Fixed in `fc45c4c` so `--verdict negative` logs coverage without promoting to `supported` (`supports_absence` / `corroborates` required), plus explicit verdict help text and governed in `ADR-0008`.
-7. `[tracked phase-3 / adr-0008]` Frontmatter `fields.status` vs computed `epistemic.state` divergence & hidden frontmatter in `fes get`: `fes get` text mode still hides frontmatter fields, and `status: verified` vs `epistemic_state` lint mismatch warning is specified in `ADR-0008` / Phase 3.
+7. `[fixed 6c7d0a0, pre-m2a cleanup]` Frontmatter `fields.status` vs computed `epistemic.state` divergence & hidden frontmatter in `fes get`: `fes get` text output now renders domain `fields:`, and `fes lint` emits a `status_epistemic_mismatch` warning whenever `status: verified` has computed `epistemic_state != verified`.
 8. `[fixed fc45c4c]` `fes patch --dry-run --json` reported pre-patch `epistemic_state`: dry-run now simulates post-patch `Refuted` / `Stale` state cleanly without touching disk.
 9. `[fixed fc45c4c]` `fes orient <id>` silent no-op: single positional argument `fes orient <id>` now resolves entry focal context cleanly and refuses unknown profiles with an actionable error.
-10. `[tracked m2a / phase-3]` Polymorphic JSON type for `verification_status` & no `meta resolve`: `verification_status` still serializes string `"fresh"` vs object `{"stale": ...}` and `meta resolve` is tracked alongside `ADR-0008` two-pass ledger support in `M2a` / Phase 3.
+10. `[fixed 5083742]` Polymorphic JSON type for `verification_status` & missing `meta resolve`: `VerificationStatus` now serializes cleanly with `#[serde(tag = "state", rename_all = "snake_case")]`, and append-only `fes meta resolve --challenge <id>` shipped in `5083742`.
 
 ## What Worked Well
 

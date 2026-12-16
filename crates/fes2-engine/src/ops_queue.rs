@@ -1,14 +1,14 @@
 use crate::library::{KbHandle, LibraryContext};
-use crate::ops_read::{locate_entry, read_meta_with_status};
+use crate::ops_read::locate_entry;
 use crate::ops_write::exec_patch;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
     split_entry_ref, EntryId, EpistemicState, FesError, LeaseOutcome, LeaseRecord, PatchOp,
-    PatchRequest, PulseEvent, QueueBoardOutcome, QueueBoardRequest, QueueClaimRequest,
+    PatchRequest, Principal, PulseEvent, QueueBoardOutcome, QueueBoardRequest, QueueClaimRequest,
     QueueHeartbeatRequest, QueueItem, QueuePulseOutcome, QueuePulseRequest, QueueReadyOutcome,
     QueueReadyRequest, QueueReleaseRequest, QueueTransitionRequest, TypeSpec,
 };
-use fes2_patch::parse_entry_lenient;
+use fes2_patch::parse_meta_jsonl;
 use std::collections::{BTreeMap, HashMap};
 
 struct ClaimableSlots {
@@ -187,7 +187,59 @@ fn collect_queue(
     })
 }
 
-fn is_item_ready(item: &QueueItem, collected: &CollectedQueue) -> bool {
+fn blocker_is_settled(
+    ctx: &LibraryContext,
+    index: &SqliteIndex,
+    collected: &CollectedQueue,
+    bkb: &str,
+    bid: &str,
+) -> bool {
+    if let Some((btype, bstatus)) = collected
+        .status_by_ref
+        .get(&(bkb.to_owned(), bid.to_owned()))
+    {
+        return collected
+            .settled_by_type
+            .get(&(bkb.to_owned(), btype.clone()))
+            .map_or_else(
+                || matches!(bstatus.as_str(), "done" | "wont_do" | "retired"),
+                |settled| settled.iter().any(|s| s == bstatus),
+            );
+    }
+    let Ok(blocker_kb) = ctx.resolve_kb(Some(bkb)) else {
+        return false;
+    };
+    let Some(summary) = index.get_entry_summary(blocker_kb.name(), bid) else {
+        return false;
+    };
+    let fields: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(&summary.fields_json).unwrap_or_default();
+    let slots = blocker_kb
+        .schema()
+        .types
+        .get(&summary.entry_type)
+        .and_then(claimable_slots_for);
+    let bstatus = slots
+        .as_ref()
+        .and_then(|s| {
+            fields
+                .get(&s.state_field)
+                .and_then(serde_json::Value::as_str)
+        })
+        .or_else(|| fields.get("status").and_then(serde_json::Value::as_str))
+        .unwrap_or("open");
+    slots.map_or_else(
+        || matches!(bstatus, "done" | "wont_do" | "retired"),
+        |sl| sl.settled.iter().any(|s| s == bstatus),
+    )
+}
+
+fn is_item_ready(
+    item: &QueueItem,
+    collected: &CollectedQueue,
+    ctx: &LibraryContext,
+    index: &SqliteIndex,
+) -> bool {
     if item.lease.is_some() {
         return false;
     }
@@ -197,19 +249,8 @@ fn is_item_ready(item: &QueueItem, collected: &CollectedQueue) -> bool {
     }
     for raw_blocker in &item.blocked_by {
         let (kb_opt, bid) = split_entry_ref(raw_blocker);
-        let bkb = kb_opt.unwrap_or(&item.kb).to_owned();
-        let Some((btype, bstatus)) = collected.status_by_ref.get(&(bkb.clone(), bid.to_owned()))
-        else {
-            return false;
-        };
-        let is_settled = collected
-            .settled_by_type
-            .get(&(bkb, btype.clone()))
-            .map_or_else(
-                || matches!(bstatus.as_str(), "done" | "wont_do" | "retired"),
-                |settled| settled.iter().any(|s| s == bstatus),
-            );
-        if !is_settled {
+        let bkb = kb_opt.unwrap_or(&item.kb);
+        if !blocker_is_settled(ctx, index, collected, bkb, bid) {
             return false;
         }
     }
@@ -249,7 +290,7 @@ pub fn exec_queue_board(
     let ready_count = collected
         .items
         .iter()
-        .filter(|i| is_item_ready(i, &collected))
+        .filter(|i| is_item_ready(i, &collected, ctx, index))
         .count();
     let proposed_count = collected
         .items
@@ -286,7 +327,7 @@ pub fn exec_queue_ready(
     let mut ready: Vec<QueueItem> = collected
         .items
         .iter()
-        .filter(|i| is_item_ready(i, &collected))
+        .filter(|i| is_item_ready(i, &collected, ctx, index))
         .cloned()
         .collect();
     sort_queue_items(&mut ready);
@@ -304,13 +345,19 @@ pub fn exec_queue_ready(
 pub fn exec_queue_claim(
     ctx: &LibraryContext,
     index: &mut SqliteIndex,
+    principal: &Principal,
     req: &QueueClaimRequest,
 ) -> Result<LeaseOutcome, FesError> {
     let (handle, clean_id, _) = locate_entry(ctx, index, req.kb.as_deref(), &req.id)?;
+    let worker = if req.worker_id.trim().is_empty() {
+        &principal.actor
+    } else {
+        &req.worker_id
+    };
     let lease = index.claim_lease(
         handle.name(),
         &clean_id,
-        &req.worker_id,
+        worker,
         req.run_id.as_deref(),
         req.ttl_secs,
     )?;
@@ -326,10 +373,16 @@ pub fn exec_queue_claim(
 pub fn exec_queue_heartbeat(
     ctx: &LibraryContext,
     index: &mut SqliteIndex,
+    principal: &Principal,
     req: &QueueHeartbeatRequest,
 ) -> Result<LeaseOutcome, FesError> {
     let (handle, clean_id, _) = locate_entry(ctx, index, req.kb.as_deref(), &req.id)?;
-    let lease = index.heartbeat_lease(handle.name(), &clean_id, &req.worker_id, req.ttl_secs)?;
+    let worker = if req.worker_id.trim().is_empty() {
+        &principal.actor
+    } else {
+        &req.worker_id
+    };
+    let lease = index.heartbeat_lease(handle.name(), &clean_id, worker, req.ttl_secs)?;
     Ok(LeaseOutcome {
         library: ctx.library_name.clone(),
         kb: handle.name().to_owned(),
@@ -407,7 +460,7 @@ pub fn exec_queue_pulse(
 
     let mut recent_meta = Vec::new();
     for h in target_handles(ctx, req.kb.as_deref())? {
-        for (eid, _, rel_path) in index.list_kb_entries_with_paths(h.name())? {
+        for (eid, _, _) in index.list_kb_entries_with_paths(h.name())? {
             let Ok(eid_parsed) = EntryId::parse_lenient(&eid) else {
                 continue;
             };
@@ -419,16 +472,13 @@ pub fn exec_queue_pulse(
             if !meta_path.is_file() {
                 continue;
             }
-            let Ok(raw) = std::fs::read_to_string(h.root_dir().join(&rel_path)) else {
+            let Ok(meta_raw) = std::fs::read_to_string(&meta_path) else {
                 continue;
             };
-            let Ok(parsed) = parse_entry_lenient(&raw, &eid) else {
-                continue;
-            };
-            if let Ok(recs) = read_meta_with_status(h, &eid_parsed, &parsed) {
-                for rws in recs {
+            if let Ok(recs) = parse_meta_jsonl(&meta_raw) {
+                for record in recs {
                     if let Some(since) = req.since {
-                        if rws.record.ts < since {
+                        if record.ts < since {
                             continue;
                         }
                     }
@@ -436,7 +486,7 @@ pub fn exec_queue_pulse(
                         kb: h.name().to_owned(),
                         id: eid.clone(),
                         entry_ref: format!("{}:{eid}", h.name()),
-                        record: rws.record,
+                        record,
                     });
                 }
             }

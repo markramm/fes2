@@ -67,8 +67,9 @@ where
         }
     };
 
+    let principal = fes2_model::Principal::local(cli_convert::resolve_actor(None));
     let engine = Engine::new(cwd);
-    match engine.execute(request) {
+    match engine.execute_as(&principal, request) {
         Ok(outcome) => {
             let rendered = render_outcome(&outcome, format);
             if (!rendered.is_empty() || !matches!(format, OutputFormat::Ids | OutputFormat::Jsonl))
@@ -135,14 +136,15 @@ fn run_batch_stdin(cwd: &Path) -> i32 {
         full_argv.push("fes2".to_owned());
         full_argv.extend(argv);
 
+        let principal = fes2_model::Principal::local(cli_convert::resolve_actor(None));
         let step_result = Cli::try_parse_from(full_argv)
             .map_err(|ce| FesError::new(ErrorCode::InvalidArgument, ce.to_string()))
             .and_then(|sub_cli| into_engine_request(sub_cli.command, cwd))
             .and_then(|req| match &mut session {
-                Some(sess) => sess.execute(req),
+                Some(sess) => sess.execute_as(&principal, req),
                 None => match req {
                     fes2_model::Request::Init(_) | fes2_model::Request::Feedback(_) => {
-                        engine.execute(req)
+                        engine.execute_as(&principal, req)
                     }
                     other @ (fes2_model::Request::Orient(_)
                     | fes2_model::Request::Query(_)
@@ -170,7 +172,7 @@ fn run_batch_stdin(cwd: &Path) -> i32 {
                     | fes2_model::Request::Sync { .. }
                     | fes2_model::Request::Health) => {
                         let mut sess = engine.open_session()?;
-                        let res = sess.execute(other);
+                        let res = sess.execute_as(&principal, other);
                         session = Some(sess);
                         res
                     }

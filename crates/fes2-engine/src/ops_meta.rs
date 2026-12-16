@@ -6,7 +6,7 @@ use fes2_index::compute_epistemic_summary;
 use fes2_index::SqliteIndex;
 use fes2_model::{
     EntryId, ErrorCode, FesError, MetaAnchorTarget, MetaAppendRequest, MetaKind, MetaOutcome,
-    MetaRecord, MetaResolveRequest,
+    MetaRecord, MetaResolveRequest, Principal,
 };
 use fes2_patch::{compute_target_hash, encode_meta_jsonl_line, parse_entry_lenient};
 use std::fs::OpenOptions;
@@ -46,6 +46,7 @@ fn append_meta_record_line(
 pub fn exec_meta_append(
     ctx: &LibraryContext,
     index: &mut SqliteIndex,
+    principal: &Principal,
     req: &MetaAppendRequest,
 ) -> Result<MetaOutcome, FesError> {
     let (handle, clean_id, rel_path) = locate_entry(ctx, index, req.kb.as_deref(), &req.id)?;
@@ -68,11 +69,16 @@ pub fn exec_meta_append(
         None
     };
 
+    let actor = if req.author.trim().is_empty() {
+        principal.actor.clone()
+    } else {
+        req.author.clone()
+    };
     let (now, rec_id) = next_meta_record_id();
     let record = MetaRecord {
         id: rec_id,
         ts: now,
-        author: req.author.clone(),
+        author: actor,
         kind: req.kind,
         target: parsed_target.to_compact_string(),
         quote: req.quote.clone(),
@@ -103,6 +109,7 @@ pub fn exec_meta_append(
 pub fn exec_meta_resolve(
     ctx: &LibraryContext,
     index: &mut SqliteIndex,
+    principal: &Principal,
     req: &MetaResolveRequest,
 ) -> Result<MetaOutcome, FesError> {
     let (handle, clean_id, rel_path) = locate_entry(ctx, index, req.kb.as_deref(), &req.id)?;
@@ -155,11 +162,16 @@ pub fn exec_meta_resolve(
         ));
     }
 
+    let actor = if req.author.trim().is_empty() {
+        principal.actor.clone()
+    } else {
+        req.author.clone()
+    };
     let (now, rec_id) = next_meta_record_id();
     let resolution = MetaRecord {
         id: rec_id,
         ts: now,
-        author: req.author.clone(),
+        author: actor,
         kind: MetaKind::Comment,
         target: target_rec.target.clone(),
         quote: None,

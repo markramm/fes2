@@ -4,8 +4,9 @@
 mod fs_lock;
 mod library;
 mod ops_commit;
+mod ops_lint;
 mod ops_meta;
-mod ops_orient_lint;
+mod ops_orient;
 mod ops_queue;
 mod ops_read;
 mod ops_write;
@@ -236,7 +237,7 @@ fn extract_scoped_kbs(req: &Request) -> Option<Vec<String>> {
 fn dispatch_with_index(
     ctx: &LibraryContext,
     index: &mut SqliteIndex,
-    _principal: &Principal,
+    principal: &Principal,
     request: Request,
     files_indexed: usize,
     files_removed: usize,
@@ -255,7 +256,7 @@ fn dispatch_with_index(
         }
         Request::Health => ops_read::exec_health(ctx, index).map(Outcome::Health),
         Request::Orient(req) => {
-            ops_orient_lint::exec_orient(ctx, index, &req).map(|o| Outcome::Orient(Box::new(o)))
+            ops_orient::exec_orient(ctx, index, &req).map(|o| Outcome::Orient(Box::new(o)))
         }
         Request::Query(req) => {
             ops_read::exec_query(ctx, index, &req).map(|q| Outcome::Query(Box::new(q)))
@@ -269,16 +270,18 @@ fn dispatch_with_index(
         Request::Patch(req) => ops_write::exec_patch(ctx, index, &req).map(Outcome::Write),
         Request::Move(req) => ops_write::exec_move(ctx, index, &req).map(Outcome::Write),
         Request::Delete(req) => ops_write::exec_delete(ctx, index, &req).map(Outcome::Write),
-        Request::MetaAppend(req) => ops_meta::exec_meta_append(ctx, index, &req).map(Outcome::Meta),
+        Request::MetaAppend(req) => {
+            ops_meta::exec_meta_append(ctx, index, principal, &req).map(Outcome::Meta)
+        }
         Request::MetaResolve(req) => {
-            ops_meta::exec_meta_resolve(ctx, index, &req).map(Outcome::Meta)
+            ops_meta::exec_meta_resolve(ctx, index, principal, &req).map(Outcome::Meta)
         }
         Request::MetaList(req) => ops_read::exec_meta_list(ctx, index, &req).map(Outcome::Meta),
         Request::Neighbors(req) => {
             ops_read::exec_neighbors(ctx, index, &req).map(Outcome::Neighbors)
         }
-        Request::Schema(req) => ops_orient_lint::exec_schema(ctx, &req).map(Outcome::Schema),
-        Request::Lint(req) => ops_orient_lint::exec_lint(ctx, index, &req).map(Outcome::Lint),
+        Request::Schema(req) => ops_orient::exec_schema(ctx, &req).map(Outcome::Schema),
+        Request::Lint(req) => ops_lint::exec_lint(ctx, index, &req).map(Outcome::Lint),
         Request::QueueBoard(req) => {
             ops_queue::exec_queue_board(ctx, index, &req).map(Outcome::QueueBoard)
         }
@@ -286,10 +289,10 @@ fn dispatch_with_index(
             ops_queue::exec_queue_ready(ctx, index, &req).map(Outcome::QueueReady)
         }
         Request::QueueClaim(req) => {
-            ops_queue::exec_queue_claim(ctx, index, &req).map(Outcome::Lease)
+            ops_queue::exec_queue_claim(ctx, index, principal, &req).map(Outcome::Lease)
         }
         Request::QueueHeartbeat(req) => {
-            ops_queue::exec_queue_heartbeat(ctx, index, &req).map(Outcome::Lease)
+            ops_queue::exec_queue_heartbeat(ctx, index, principal, &req).map(Outcome::Lease)
         }
         Request::QueueRelease(req) => {
             ops_queue::exec_queue_release(ctx, index, &req).map(Outcome::Lease)
