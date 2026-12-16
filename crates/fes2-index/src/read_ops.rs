@@ -271,6 +271,25 @@ impl SqliteIndex {
         Ok(rows)
     }
 
+    pub fn list_corrupt_meta_files(&self, kb: &str) -> Result<Vec<(String, String)>, FesError> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT rel_path, entry_id FROM idx_file_stat
+                 WHERE kb = ?1 AND kind = 'corrupt_meta'
+                 ORDER BY rel_path",
+            )
+            .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
+        let rows = stmt
+            .query_map(params![kb], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })
+            .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?
+            .filter_map(Result::ok)
+            .collect();
+        Ok(rows)
+    }
+
     pub fn outgoing_links_in_scope(
         &self,
         kb: &str,

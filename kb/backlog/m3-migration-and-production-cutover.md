@@ -13,6 +13,10 @@ blocked_by:
   - m3-3-rich-orient-profiles-sources-and-cold-copy
   - m3-5-registry-cli-and-daily-ux-ergonomics
   - m3-6-hybrid-semantic-search-integration
+  - m3-ignore-globs-and-migrate-type-normalization
+  - m3-qualify-cross-kb-wikilinks-and-lint-triage
+  - m3-unreadable-kb-resilience-and-cache-path-parity
+  - m3-import-v1-registry-config
 tracks:
   - adr-0001
   - adr-0002
@@ -52,6 +56,10 @@ Migrate existing Pyrite v1 production knowledge bases (17+ KBs), skill wrappers,
 - [[m3-3-rich-orient-profiles-sources-and-cold-copy]]: Field interpolation (`{parent}`), `siblings`/`hubs`/`file` section sources, `--cold-copy` blind-review mode, and word-capped `meta_tail`.
 - [[m3-4-queue-workflow-verbs-park-retest-and-asks]]: *(Done)* Remaining queue verbs (`pull-next`, `check-ready`, `submit`, `review`, `review-queue`, `oldest`, `park`/`retest-due`, `asks`, `absorb`) plus structured transition history.
 - [[m3-5-registry-cli-and-daily-ux-ergonomics]]: Atomic CLI registry (`kb list|add|remove|discover`, `library trust`), `--sort mtime`, `tags`/`timeline`/`link` shortcuts, `--format markdown`, and software template parity.
+- [[m3-ignore-globs-and-migrate-type-normalization]]: Declarative `kb.yaml` `ignore_globs` across `sync`/`lint`/`orient`/`migrate` plus `fes migrate --normalize-types` / `--type-map`.
+- [[m3-qualify-cross-kb-wikilinks-and-lint-triage]]: Opt-in `fes migrate --qualify-cross-kb-links` plus per-KB `broken_link` rollups and `unqualified_cross_kb` classification in `fes lint`.
+- [[m3-unreadable-kb-resilience-and-cache-path-parity]]: Per-KB graceful degradation (`unreadable_kbs`), explicit `--from-index` read fallback, and `docs/shadow-trial.md` cache-path parity.
+- [[m3-import-v1-registry-config]]: *(Blocked by [[m3-5-registry-cli-and-daily-ux-ergonomics]])* Atomic `fes kb import-v1 <config.yaml>` multi-KB registry converter.
 - [[m3-6-hybrid-semantic-search-integration]]: *(Planned behind [[spike-search-backend-benchmark]])* Winning semantic/hybrid search & rerank leg (`--mode semantic|hybrid`).
 
 ### Remaining M3 Work

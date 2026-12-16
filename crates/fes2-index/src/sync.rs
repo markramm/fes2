@@ -3,8 +3,8 @@ use crate::protocol_store::purge_kb_protocol_rows;
 use crate::schema_sql::SqliteIndex;
 use crate::sync_entry::{delete_entry_rows, index_single_md_file, sql_err};
 use fes2_model::{EntryId, ErrorCode, FesError, KbSchema};
-use fes2_patch::compute_blake3_hex;
-use rusqlite::{params, Transaction};
+use fes2_patch::{compute_blake3_hex, parse_meta_jsonl};
+use rusqlite::{params, Transaction, TransactionBehavior};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -29,12 +29,15 @@ impl SqliteIndex {
         let md_files = collect_markdown_files(src.root_dir)?;
         let meta_files = collect_meta_files(src.root_dir)?;
 
-        let tx = self.conn.transaction().map_err(|err| {
-            FesError::new(
-                ErrorCode::IndexError,
-                format!("failed to begin sync tx: {err}"),
-            )
-        })?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|err| {
+                FesError::new(
+                    ErrorCode::IndexError,
+                    format!("failed to begin sync tx: {err}"),
+                )
+            })?;
 
         let prev_schema_hash: Option<String> = tx
             .query_row(
@@ -85,20 +88,14 @@ impl SqliteIndex {
             }
         }
 
-        for mf in &meta_files {
-            let unchanged = !force_full
-                && stored_stats
-                    .get(&mf.rel_path)
-                    .is_some_and(|st| st.mtime_ns == mf.mtime_ns && st.size == mf.size);
-            if !unchanged {
-                if let Some(fname) = mf.abs_path.file_name().and_then(|n| n.to_str()) {
-                    if let Ok(eid) = EntryId::from_encoded_meta_filename(fname) {
-                        dirty_entry_ids.insert(eid.as_str().to_owned());
-                        upsert_file_stat(&tx, src.kb_name, mf, "meta", eid.as_str())?;
-                    }
-                }
-            }
-        }
+        sync_meta_files(
+            &tx,
+            src.kb_name,
+            force_full,
+            &meta_files,
+            &stored_stats,
+            &mut dirty_entry_ids,
+        )?;
 
         for f in &md_files {
             let cached = stored_stats.get(&f.rel_path);
@@ -131,6 +128,38 @@ impl SqliteIndex {
         tx.commit().map_err(sql_err)?;
         Ok(stats)
     }
+}
+
+fn sync_meta_files(
+    tx: &Transaction<'_>,
+    kb: &str,
+    force_full: bool,
+    meta_files: &[DiskFileStat],
+    stored_stats: &BTreeMap<String, StoredFileStat>,
+    dirty_entry_ids: &mut BTreeSet<String>,
+) -> Result<(), FesError> {
+    for mf in meta_files {
+        let unchanged = !force_full
+            && stored_stats
+                .get(&mf.rel_path)
+                .is_some_and(|st| st.mtime_ns == mf.mtime_ns && st.size == mf.size);
+        if unchanged {
+            continue;
+        }
+        let Some(fname) = mf.abs_path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let Ok(eid) = EntryId::from_encoded_meta_filename(fname) else {
+            continue;
+        };
+        dirty_entry_ids.insert(eid.as_str().to_owned());
+        let is_valid = std::fs::read_to_string(&mf.abs_path)
+            .ok()
+            .is_some_and(|raw| parse_meta_jsonl(&raw).is_ok());
+        let kind = if is_valid { "meta" } else { "corrupt_meta" };
+        upsert_file_stat(tx, kb, mf, kind, eid.as_str())?;
+    }
+    Ok(())
 }
 
 fn sync_relation_meta(tx: &Transaction<'_>, kb: &str, schema: &KbSchema) -> Result<(), FesError> {
