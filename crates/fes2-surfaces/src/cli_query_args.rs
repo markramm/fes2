@@ -99,7 +99,7 @@ pub struct CreateArgs {
     /// Tag to attach (repeatable: `--tag a --tag b`)
     #[arg(long = "tag")]
     pub tags: Vec<String>,
-    /// Frontmatter field `KEY=VALUE` (repeatable; single values auto-coerce on `ref_list`/`list`, or pass JSON `KEY=["a","b"]`)
+    /// Frontmatter field `KEY=VALUE` (repeat `-f k=a -f k=b` or pass JSON `-f k=["a","b"]` for lists; comma strings stay literal)
     #[arg(short = 'f', long = "field")]
     pub fields: Vec<String>,
     /// Markdown body prose (supports headings, `[[wikilinks]]`, and trailing `^block-id` anchors)
@@ -189,4 +189,7 @@ pub struct MigrateArgs {
     /// Override target KB name in generated `kb.yaml`
     #[arg(long)]
     pub name: Option<String>,
+    /// Pin missing `id:` frontmatter fields cleanly without modifying existing IDs or bodies
+    #[arg(long = "pin-ids")]
+    pub pin_ids: bool,
 }

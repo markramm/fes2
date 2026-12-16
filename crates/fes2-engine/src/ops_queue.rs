@@ -136,14 +136,13 @@ pub(crate) fn collect_queue(
                     }
                     items.push(item);
                 }
-            } else {
-                let state_field = h
-                    .schema()
-                    .types
-                    .get(&etype)
-                    .and_then(|t| t.state_machine.as_ref())
-                    .map_or("status", |sm| sm.field.as_str());
-                if let Some(status) = index.scalar_field_value(h.name(), &eid, state_field) {
+            } else if let Some(sm) = h
+                .schema()
+                .types
+                .get(&etype)
+                .and_then(|t| t.state_machine.as_ref())
+            {
+                if let Some(status) = index.scalar_field_value(h.name(), &eid, &sm.field) {
                     status_by_ref.insert((h.name().to_owned(), eid), (etype, status));
                 }
             }

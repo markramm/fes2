@@ -60,13 +60,14 @@ pub(crate) fn claimable_slots_for(tspec: &TypeSpec) -> Option<ClaimableSlots> {
             .unwrap_or(default_val)
             .to_owned()
     };
-    let dispatchable_states = proto_map
+    let dispatchable_states: Vec<String> = proto_map
         .and_then(|m| m.get(serde_yaml::Value::String("dispatchable_states".to_owned())))
         .and_then(serde_yaml::Value::as_sequence)
         .map(|seq| {
             seq.iter()
                 .filter_map(serde_yaml::Value::as_str)
-                .map(str::to_owned)
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()
         })
         .filter(|v| !v.is_empty())
@@ -156,24 +157,26 @@ pub(crate) fn blocker_is_settled(
     };
     let fields: serde_json::Map<String, serde_json::Value> =
         serde_json::from_str(&summary.fields_json).unwrap_or_default();
-    let slots = blocker_kb
-        .schema()
-        .types
-        .get(&summary.entry_type)
-        .and_then(claimable_slots_for);
-    let bstatus = slots
+    let tspec = blocker_kb.schema().types.get(&summary.entry_type);
+    let slots = tspec.and_then(claimable_slots_for);
+    let sm = tspec.and_then(|t| t.state_machine.as_ref());
+    let state_field = slots
         .as_ref()
-        .and_then(|s| {
-            fields
-                .get(&s.state_field)
-                .and_then(serde_json::Value::as_str)
-        })
+        .map(|s| s.state_field.as_str())
+        .or_else(|| sm.map(|m| m.field.as_str()))
+        .unwrap_or("status");
+    let bstatus = fields
+        .get(state_field)
+        .and_then(serde_json::Value::as_str)
         .or_else(|| fields.get("status").and_then(serde_json::Value::as_str))
         .unwrap_or("open");
-    slots.map_or_else(
-        || matches!(bstatus, "done" | "wont_do" | "retired"),
-        |sl| sl.settled.iter().any(|s| s == bstatus),
-    )
+    if let Some(sl) = slots {
+        return sl.settled.iter().any(|s| s == bstatus);
+    }
+    if let Some(machine) = sm {
+        return machine.settled.iter().any(|s| s == bstatus);
+    }
+    matches!(bstatus, "done" | "wont_do" | "retired")
 }
 
 pub(crate) fn dep_is_settled_or_absent(
@@ -198,9 +201,7 @@ pub(crate) fn dep_is_settled_or_absent(
     let tspec = dep_kb.schema().types.get(&summary.entry_type);
     let has_state_machine =
         tspec.is_some_and(|t| claimable_slots_for(t).is_some() || t.state_machine.is_some());
-    let fields: serde_json::Map<String, serde_json::Value> =
-        serde_json::from_str(&summary.fields_json).unwrap_or_default();
-    if !has_state_machine && !fields.contains_key("status") {
+    if !has_state_machine {
         return true;
     }
     blocker_is_settled(scoped, index, collected, dkb, did)

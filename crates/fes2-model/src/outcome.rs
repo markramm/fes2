@@ -295,6 +295,15 @@ pub struct MigrateOutcome {
     pub output_dir: Option<String>,
     pub dry_run: bool,
     pub in_place: bool,
+    /// True when pre-flight `--pin-ids` mode ran.
+    #[serde(default)]
+    pub pin_ids: bool,
+    /// Number of files whose missing `id:` line was newly pinned.
+    #[serde(default)]
+    pub ids_pinned: usize,
+    /// Number of files whose pre-existing `id:` was preserved untouched.
+    #[serde(default)]
+    pub ids_preserved: usize,
     #[serde(default)]
     pub kbs_migrated: Vec<String>,
     pub files_scanned: usize,
@@ -306,6 +315,9 @@ pub struct MigrateOutcome {
     pub yaml_aliases_resolved: usize,
     pub relations_normalized: usize,
     pub out_of_scope_links: usize,
+    /// Deterministic unified diffs generated under `--pin-ids --dry-run`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub diffs: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

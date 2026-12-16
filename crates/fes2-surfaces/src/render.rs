@@ -351,6 +351,9 @@ fn render_orient_text(o: &OrientOutcome) -> String {
         if focal.body_truncated {
             lines.push("[body truncated — increase --budget for full body]".to_owned());
         }
+        if !focal.meta_tail.is_empty() {
+            render_focal_meta_tail(&focal.meta_tail, &mut lines);
+        }
     }
     for (sec_name, hits) in &o.sections {
         lines.push(format!("\n--- {sec_name} ({}) ---", hits.len()));
@@ -368,6 +371,36 @@ fn render_orient_text(o: &OrientOutcome) -> String {
         lines.push(format!("\nleft_out: {} item(s)", o.left_out.len()));
     }
     lines.join("\n")
+}
+
+fn render_focal_meta_tail(meta_tail: &[fes2_model::MetaRecordWithStatus], lines: &mut Vec<String>) {
+    lines.push(format!("\n--- meta_tail ({}) ---", meta_tail.len()));
+    for item in meta_tail {
+        let status_label = match &item.verification_status {
+            Some(VerificationStatus::Fresh) => " [FRESH]".to_owned(),
+            Some(VerificationStatus::Stale { .. }) => " [STALE]".to_owned(),
+            Some(VerificationStatus::Superseded { superseded_by }) => {
+                format!(" [SUPERSEDED by {superseded_by}]")
+            }
+            None => String::new(),
+        };
+        let verdict_label = item
+            .record
+            .verdict
+            .as_deref()
+            .filter(|v| !v.is_empty())
+            .map(|v| format!(" verdict={v}"))
+            .unwrap_or_default();
+        lines.push(format!(
+            "  - {} {} ({}){}{}: {}",
+            item.record.kind.as_str(),
+            item.record.target,
+            item.record.author,
+            verdict_label,
+            status_label,
+            item.record.note
+        ));
+    }
 }
 
 fn render_query_text(q: &QueryOutcome) -> String {

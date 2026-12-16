@@ -10,7 +10,6 @@ effort: L
 blocked_by:
   - m2-core-protocols-queues-and-daemon
   - spike-search-backend-benchmark
-  - m3-1-trial-readiness-pin-ids-profiles-and-skills
   - m3-2-conditional-state-rules-nested-schema-and-dedupe
   - m3-3-rich-orient-profiles-sources-and-cold-copy
   - m3-4-queue-workflow-verbs-park-retest-and-asks
@@ -50,7 +49,7 @@ Migrate existing Pyrite v1 production knowledge bases (17+ KBs), skill wrappers,
 
 ### Active Unblocked Subtasks
 
-- [[m3-1-trial-readiness-pin-ids-profiles-and-skills]]: *(In Progress — Stage 1 on feature branch)* `--pin-ids` diff migration, editorial/research `orient_profiles` + `drafts` pass-log verification, bundled `fes skill install` / `fes mcp-setup` parity, and shadow-trial setup.
+- [[m3-1-trial-readiness-pin-ids-profiles-and-skills]]: *(Done)* `--pin-ids` diff migration, editorial/research `orient_profiles` + `drafts` pass-log verification, bundled `fes skill install` / `fes mcp-setup` parity, and shadow-trial setup.
 - [[m3-2-conditional-state-rules-nested-schema-and-dedupe]]: Conditional per-state field rules (`state_requirements`), nested object sub-schemas, and atomic open-entry dedupe keys.
 - [[m3-3-rich-orient-profiles-sources-and-cold-copy]]: Field interpolation (`{parent}`), `siblings`/`hubs`/`file` section sources, `--cold-copy` blind-review mode, and word-capped `meta_tail`.
 - [[m3-4-queue-workflow-verbs-park-retest-and-asks]]: Remaining queue verbs (`pull-next`, `check-ready`, `submit`, `review`, `review-queue`, `oldest`, `park`/`retest-due`, `asks`, `absorb`) plus structured transition history.

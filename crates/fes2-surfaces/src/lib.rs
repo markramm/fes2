@@ -164,7 +164,13 @@ fn dispatch_transport_command(cmd: &Commands, cwd: &Path, format: OutputFormat) 
     match cmd {
         Commands::Batch => Some(run_batch_stdin(cwd)),
         Commands::Mcp => Some(mcp::run_mcp_stdio(cwd, &cli_convert::resolve_actor(None))),
-        Commands::McpSetup { project } => Some(setup_skill::run_mcp_setup(cwd, *project, format)),
+        Commands::McpSetup {
+            project,
+            command,
+            no_cwd,
+        } => Some(setup_skill::run_mcp_setup(
+            cwd, *project, command, *no_cwd, format,
+        )),
         Commands::Skill {
             action: SkillSubcommand::Install { target, dir },
         } => Some(setup_skill::run_skill_install(

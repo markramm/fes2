@@ -6,10 +6,11 @@ pub(crate) fn render_migrate_text(m: &MigrateOutcome) -> String {
     } else {
         "(dry-run)"
     });
+    let mode_tag = if m.pin_ids { ", pin_ids=true" } else { "" };
     let mut lines = vec![
         format!(
-            "migrate {} -> {} (dry_run={}, in_place={})",
-            m.source, dest, m.dry_run, m.in_place
+            "migrate {} -> {} (dry_run={}, in_place={}{})",
+            m.source, dest, m.dry_run, m.in_place, mode_tag
         ),
         format!(
             "  scanned={} migrated={} meta_records={} kbs=[{}]",
@@ -19,6 +20,12 @@ pub(crate) fn render_migrate_text(m: &MigrateOutcome) -> String {
             m.kbs_migrated.join(", ")
         ),
     ];
+    if m.pin_ids || m.ids_pinned > 0 || m.ids_preserved > 0 {
+        lines.push(format!(
+            "  ids_pinned={} ids_preserved={}",
+            m.ids_pinned, m.ids_preserved
+        ));
+    }
     if m.frontmatter_bytes_before > 0
         || m.frontmatter_bytes_after > 0
         || m.tier3_downgrades > 0
@@ -33,6 +40,10 @@ pub(crate) fn render_migrate_text(m: &MigrateOutcome) -> String {
             m.tier3_downgrades,
             m.out_of_scope_links
         ));
+    }
+    for diff in &m.diffs {
+        lines.push(String::new());
+        lines.push(diff.trim_end().to_owned());
     }
     for w in &m.warnings {
         lines.push(format!("  warning: {w}"));
