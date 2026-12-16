@@ -3,7 +3,7 @@ id: spike-search-backend-benchmark
 title: "Spike: Benchmark SQLite+ONNX vectors vs. Tantivy+vectors+reranker on a 28k-file corpus"
 type: backlog_item
 kind: spike
-status: planned
+status: accepted
 milestone: M3
 priority: high
 effort: S
@@ -17,7 +17,7 @@ tags:
   - spike
   - search
   - benchmark
-rank: 11
+rank: 9
 ---
 
 # Spike: Benchmark SQLite+ONNX vs. Tantivy+vectors+reranker on a 28k-file corpus
