@@ -1,0 +1,9 @@
+# Repo-local library override for fes2 development.
+# Commands run inside this repository target the sibling fes2-kb repo by default,
+# never touching production KBs unless `--library prod` is passed explicitly.
+
+library = "fes2-dev"
+index_db = "../.fes2-dev.db"
+
+[kbs.fes2-kb]
+path = "../fes2-kb"
