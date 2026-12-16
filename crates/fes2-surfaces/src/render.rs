@@ -350,6 +350,12 @@ fn render_query_text(q: &QueryOutcome) -> String {
             .collect();
         lines.push(format!("facets[{field}]: {}", parts.join(", ")));
     }
+    for (key, agg) in &q.aggregations {
+        lines.push(format!(
+            "agg[{key}]: sum={:.2} avg={:.2} min={:.2} max={:.2} (n={}, entries={})",
+            agg.sum, agg.avg, agg.min, agg.max, agg.count, agg.entry_count
+        ));
+    }
     lines.join("\n")
 }
 

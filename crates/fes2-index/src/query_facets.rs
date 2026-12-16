@@ -1,3 +1,7 @@
+use crate::query_protocol::ProtocolWherePlan;
+use crate::query_protocol_agg::{
+    load_protocol_facet_map, parse_protocol_sort, sort_by_protocol, ProtocolSortTarget,
+};
 use crate::query_where::{entry_where_matches, CompiledWhere};
 use crate::schema_sql::SqliteIndex;
 use fes2_model::{ErrorCode, FacetBucket, FesError, QueryRequest};
@@ -197,6 +201,9 @@ pub(crate) fn load_custom_facet_map(
     searched_kbs: &[String],
     field: &str,
 ) -> Result<CustomFacetMap, FesError> {
+    if let Some(proto_map) = load_protocol_facet_map(index, searched_kbs, field)? {
+        return Ok(proto_map);
+    }
     let conn = index.connection();
     let searched_set: BTreeSet<&str> = searched_kbs.iter().map(String::as_str).collect();
     let mut map: CustomFacetMap = BTreeMap::new();
@@ -398,7 +405,7 @@ fn query_matching_ids(
     Ok(id_vec)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SortSpec {
     ScoreDesc,
     ScoreAsc,
@@ -410,12 +417,19 @@ pub(crate) enum SortSpec {
     TitleDesc,
     IdAsc,
     IdDesc,
+    Protocol {
+        target: ProtocolSortTarget,
+        desc: bool,
+    },
 }
 
 pub(crate) fn parse_sort_spec(raw: Option<&str>) -> Result<SortSpec, FesError> {
     let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(SortSpec::ScoreDesc);
     };
+    if let Some(proto) = parse_protocol_sort(s) {
+        return proto.map(|(target, desc)| SortSpec::Protocol { target, desc });
+    }
     match s.to_ascii_lowercase().as_str() {
         "score" | "score:desc" | "-score" | "desc:score" => Ok(SortSpec::ScoreDesc),
         "score:asc" | "asc:score" => Ok(SortSpec::ScoreAsc),
@@ -441,6 +455,7 @@ pub(crate) fn parse_sort_spec(raw: Option<&str>) -> Result<SortSpec, FesError> {
 pub(crate) fn sort_filtered_candidates(
     index: &SqliteIndex,
     searched: &[String],
+    plan: &ProtocolWherePlan,
     spec: SortSpec,
     filtered: &mut [(CandidateRow, Option<fes2_model::EpistemicState>)],
 ) -> Result<(), FesError> {
@@ -502,11 +517,14 @@ pub(crate) fn sort_filtered_candidates(
             });
             Ok(())
         }
+        SortSpec::Protocol { target, desc } => {
+            sort_by_protocol(index, searched, plan, &target, desc, filtered)
+        }
     }
 }
 
 #[derive(Clone, Copy)]
-struct OrdF64(f64);
+pub(crate) struct OrdF64(pub(crate) f64);
 
 impl PartialEq for OrdF64 {
     fn eq(&self, other: &Self) -> bool {
@@ -525,7 +543,7 @@ impl Ord for OrdF64 {
     }
 }
 
-fn cmp_opt_ord<T: Ord>(a: Option<T>, b: Option<T>, desc: bool) -> Ordering {
+pub(crate) fn cmp_opt_ord<T: Ord>(a: Option<T>, b: Option<T>, desc: bool) -> Ordering {
     match (a, b) {
         (Some(x), Some(y)) => {
             if desc {
@@ -540,7 +558,7 @@ fn cmp_opt_ord<T: Ord>(a: Option<T>, b: Option<T>, desc: bool) -> Ordering {
     }
 }
 
-fn cmp_tie_break(a: &CandidateRow, b: &CandidateRow) -> Ordering {
+pub(crate) fn cmp_tie_break(a: &CandidateRow, b: &CandidateRow) -> Ordering {
     cmp_opt_ord(a.score.map(OrdF64), b.score.map(OrdF64), true)
         .then_with(|| a.kb.cmp(&b.kb))
         .then_with(|| a.id.cmp(&b.id))

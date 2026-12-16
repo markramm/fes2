@@ -1,7 +1,7 @@
 use fes2_index::{KbDiskSource, QueryPlanner, SqliteIndex};
 use fes2_model::{
     render_init_kb_yaml, ErrorCode, InitTemplate, KbSchema, MatchVerdict, QueryOutcome,
-    QueryRequest, ReadScope,
+    QueryRequest, ReadScope, WhereClause, WhereOperator,
 };
 use fes2_patch::{create_entry_markdown, NewEntrySpec};
 use serde_json::json;
@@ -235,8 +235,8 @@ fn rich_where_operators_numeric_and_strict_validation() -> TestResult {
     let fx = setup_fixture()?;
 
     for where_clauses in [
-        vec![("date".into(), ">=2026-09-01".into())],
-        vec![("date>".into(), "2026-09-01".into())],
+        vec![WhereClause::from_legacy_pair("date", ">=2026-09-01")?],
+        vec![WhereClause::from_legacy_pair("date>", "2026-09-01")?],
     ] {
         let out = fx.query(QueryRequest {
             where_clauses,
@@ -247,28 +247,28 @@ fn rich_where_operators_numeric_and_strict_validation() -> TestResult {
 
     let range_ids = fx.query_ids(QueryRequest {
         where_clauses: vec![
-            ("date".into(), ">=2026-09-01".into()),
-            ("date<".into(), "2026-09-30".into()),
+            WhereClause::from_legacy_pair("date", ">=2026-09-01")?,
+            WhereClause::from_legacy_pair("date<", "2026-09-30")?,
         ],
         ..QueryRequest::default()
     })?;
     assert_eq!(range_ids, vec!["doc-alpr", "doc-nlets"]);
 
     let num_ids = fx.query_ids(QueryRequest {
-        where_clauses: vec![("importance".into(), ">3".into())],
+        where_clauses: vec![WhereClause::new("importance", WhereOperator::Gt, "3")],
         ..QueryRequest::default()
     })?;
     assert_eq!(num_ids, vec!["doc-alpr", "doc-stopwords"]);
 
     let lt_ids = fx.query_ids(QueryRequest {
-        where_clauses: vec![("importance".into(), "<10".into())],
+        where_clauses: vec![WhereClause::new("importance", WhereOperator::Lt, "10")],
         ..QueryRequest::default()
     })?;
     assert_eq!(lt_ids, vec!["doc-nlets", "doc-stopwords"]);
 
     for clause in [("status", "!=done"), ("status!", "done")] {
         let ne_ids = fx.query_ids(QueryRequest {
-            where_clauses: vec![(clause.0.into(), clause.1.into())],
+            where_clauses: vec![WhereClause::from_legacy_pair(clause.0, clause.1)?],
             ..QueryRequest::default()
         })?;
         assert_eq!(ne_ids, vec!["doc-alpr", "doc-nlets", "doc-nodate"]);
@@ -276,20 +276,20 @@ fn rich_where_operators_numeric_and_strict_validation() -> TestResult {
 
     for in_expr in ["in:open,blocked", "IN open,blocked"] {
         let in_out = fx.query(QueryRequest {
-            where_clauses: vec![("status".into(), in_expr.into())],
+            where_clauses: vec![WhereClause::from_legacy_pair("status", in_expr)?],
             ..QueryRequest::default()
         })?;
         assert_eq!(in_out.total, 3);
     }
 
     let tag_ne_ids = fx.query_ids(QueryRequest {
-        where_clauses: vec![("tags".into(), "!=alpha".into())],
+        where_clauses: vec![WhereClause::new("tags", WhereOperator::Ne, "alpha")],
         ..QueryRequest::default()
     })?;
     assert_eq!(tag_ne_ids, vec!["doc-nlets", "doc-stopwords"]);
 
     let imp_in_ids = fx.query_ids(QueryRequest {
-        where_clauses: vec![("importance".into(), "in:2,10".into())],
+        where_clauses: vec![WhereClause::new("importance", WhereOperator::In, "2,10")],
         ..QueryRequest::default()
     })?;
     assert_eq!(imp_in_ids, vec!["doc-alpr", "doc-nlets"]);
@@ -304,14 +304,16 @@ fn rich_where_operators_numeric_and_strict_validation() -> TestResult {
         ("status", "==open"),
         ("date>", ">2026-09-01"),
     ] {
-        let err = fx
-            .query(QueryRequest {
-                where_clauses: vec![(bad.0.into(), bad.1.into())],
-                ..QueryRequest::default()
-            })
-            .unwrap_err();
+        let err = WhereClause::from_legacy_pair(bad.0, bad.1).unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidArgument, "for {bad:?}: {err:?}");
     }
+    let bad_direct = fx
+        .query(QueryRequest {
+            where_clauses: vec![WhereClause::new("status", WhereOperator::Within, "open")],
+            ..QueryRequest::default()
+        })
+        .unwrap_err();
+    assert_eq!(bad_direct.code, ErrorCode::InvalidArgument);
     Ok(())
 }
 

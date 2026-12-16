@@ -13,6 +13,7 @@ pub mod queue;
 pub mod request;
 pub mod schema;
 pub mod templates;
+pub mod where_clause;
 
 pub use authz::{Capability, ReadScope, RetentionPolicy, StorageKind};
 pub use epistemic::{CompromisedDep, EpistemicState, EpistemicSummary, MatchVerdict, SpanInfo};
@@ -23,8 +24,8 @@ pub use outcome::{
     EntryHit, EntryProjection, FacetBucket, FeedbackOutcome, HealthOutcome, InitOutcome,
     KbOrientSummary, KbTypeSummary, LeftOutItem, LintFinding, LintOutcome, LintSeverity,
     MetaOutcome, MetaRecordWithStatus, MigrateOutcome, NeighborEdge, NeighborsOutcome,
-    OrientOutcome, Outcome, QueryOutcome, SchemaKbDetail, SchemaOutcome, SectionOutcome,
-    SyncOutcome, WriteOutcome, KNOWN_LINT_RULES,
+    OrientOutcome, Outcome, QuantityAggregation, QueryOutcome, SchemaKbDetail, SchemaOutcome,
+    SectionOutcome, SyncOutcome, WriteOutcome, KNOWN_LINT_RULES,
 };
 pub use queue::{
     AuthMode, CommitOutcome, CommitRequest, LeaseOutcome, LeaseRecord, Principal, PulseEvent,
@@ -44,3 +45,4 @@ pub use schema::{
     UNIVERSAL_OPTIONAL_FIELDS, UNIVERSAL_REQUIRED_FIELDS,
 };
 pub use templates::render_init_kb_yaml;
+pub use where_clause::{WhereClause, WhereOperator};

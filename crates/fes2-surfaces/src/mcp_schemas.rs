@@ -63,16 +63,29 @@ fn read_query_tools() -> Vec<Value> {
                     "tags": { "type": "array", "items": { "type": "string" }, "description": "Filter by multiple tags." },
                     "where": {
                         "type": "array",
-                        "items": { "type": "string" },
-                        "description": "Structured frontmatter predicates: 'FIELD=VALUE', 'FIELD!=VALUE', 'FIELD>=VALUE', 'FIELD<=VALUE', 'FIELD>VALUE', 'FIELD<VALUE', or 'FIELD IN a,b'."
+                        "items": {
+                            "oneOf": [
+                                { "type": "string" },
+                                {
+                                    "type": "object",
+                                    "required": ["target", "op", "value"],
+                                    "properties": {
+                                        "target": { "type": "string" },
+                                        "op": { "type": "string", "enum": ["eq", "ne", "lt", "lte", "gt", "gte", "in", "within", "overlaps", "=", "!=", "<", "<=", ">", ">="] },
+                                        "value": { "type": "string" }
+                                    }
+                                }
+                            ]
+                        },
+                        "description": "Structured frontmatter or dotted protocol predicates (e.g., 'quantifiable.value>=1000', 'temporal.overlaps=2025', 'locatable.within=lat,lon,50km', or {target, op, value} objects)."
                     },
                     "epistemic": {
                         "type": "string",
                         "enum": ["verified", "supported", "unverified", "stale", "contested", "refuted", "compromised"],
                         "description": "Filter by computed truth-functional epistemic state."
                     },
-                    "group_by": { "type": "string", "description": "Aggregate facet counts by field name, 'type', 'kb', or 'epistemic'." },
-                    "sort": { "type": "string", "description": "Sort hits: 'score', 'date[:asc|:desc]', 'importance[:asc|:desc]', 'title[:asc|:desc]', or 'id[:asc|:desc]' (also '-field', 'asc:field', 'desc:field')." },
+                    "group_by": { "type": "string", "description": "Aggregate facet counts by field name, dotted protocol column ('locatable.address', 'quantifiable.unit', 'verifiable.state'), 'type', 'kb', or 'epistemic'." },
+                    "sort": { "type": "string", "description": "Sort hits: 'score', 'date[:asc|:desc]', 'importance[:asc|:desc]', 'title[:asc|:desc]', 'id[:asc|:desc]', or projected protocol column ('-quantifiable.value', 'temporal.start:asc', 'locatable.distance')." },
                     "since": { "type": "string", "description": "Include entries updated/dated on or after this ISO date or RFC3339 timestamp." },
                     "until": { "type": "string", "description": "Include entries updated/dated on or before this ISO date or RFC3339 timestamp." },
                     "include_fields": { "type": "boolean", "description": "Include frontmatter 'fields' map on each hit (defaults to false for compact results)." },

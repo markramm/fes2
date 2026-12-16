@@ -5,6 +5,10 @@ use crate::query_facets::{
     extract_facet_values, finalize_facets, load_custom_facet_map, parse_sort_spec,
     passes_structural_filters, rescue_tag_and_id_matches, sort_filtered_candidates, CandidateRow,
 };
+use crate::query_protocol::{
+    entry_matches_protocol_plan, partition_where_clauses, ProtocolWherePlan,
+};
+use crate::query_protocol_agg::compute_quantity_aggregations;
 use crate::query_where::{compile_where_clauses, CompiledWhere};
 use crate::schema_sql::SqliteIndex;
 use fes2_model::{
@@ -63,20 +67,31 @@ impl<B: SearchBackend> QueryPlanner<B> {
         scope: &ReadScope,
         req: &QueryRequest,
     ) -> Result<QueryOutcome, FesError> {
-        let compiled_where = compile_where_clauses(&req.where_clauses)?;
         let sort_spec = parse_sort_spec(req.sort.as_deref())?;
         let (searched, not_searched) = partition_scope_kbs(scope, &req.kbs);
         if searched.is_empty() {
             return Ok(empty_query_outcome(library_name, searched, not_searched));
         }
 
+        let searched_scope = ReadScope::from_kbs(searched.iter().cloned());
+        let (plain_clauses, protocol_plan) =
+            partition_where_clauses(&req.where_clauses, index, &searched_scope)?;
+        let compiled_where = compile_where_clauses(&plain_clauses)?;
+
         let (candidates, used_relaxed_or) =
             fetch_candidates(&self.backend, index, &searched, req.text.as_deref())?;
-        let (mut filtered, facet_counts) =
-            filter_and_tally_facets(index, &searched, req, &compiled_where, candidates)?;
+        let (mut filtered, facet_counts) = filter_and_tally_facets(
+            index,
+            &searched,
+            req,
+            &compiled_where,
+            &protocol_plan,
+            candidates,
+        )?;
 
         let total = filtered.len();
-        sort_filtered_candidates(index, &searched, sort_spec, &mut filtered)?;
+        sort_filtered_candidates(index, &searched, &protocol_plan, sort_spec, &mut filtered)?;
+        let aggregations = compute_quantity_aggregations(index, &filtered, &protocol_plan)?;
         let (tag_matches, identifier_matches) = if let Some(qtext) = req.text.as_deref() {
             rescue_tag_and_id_matches(index, &searched, qtext)?
         } else {
@@ -84,7 +99,7 @@ impl<B: SearchBackend> QueryPlanner<B> {
         };
 
         let match_verdict = classify_match_verdict(req.text.as_deref(), total, used_relaxed_or);
-        let match_basis = build_match_basis(req);
+        let match_basis = build_match_basis(req, &plain_clauses, &protocol_plan);
         let paged_hits = materialize_paged_hits(index, filtered, req)?;
         let facets = finalize_facets(req.group_by.as_deref(), facet_counts);
 
@@ -99,6 +114,7 @@ impl<B: SearchBackend> QueryPlanner<B> {
             tag_matches,
             identifier_matches,
             facets,
+            aggregations,
         })
     }
 }
@@ -139,6 +155,7 @@ fn empty_query_outcome(
         tag_matches: Vec::new(),
         identifier_matches: Vec::new(),
         facets: BTreeMap::new(),
+        aggregations: BTreeMap::new(),
     }
 }
 
@@ -152,6 +169,7 @@ fn filter_and_tally_facets(
     searched: &[String],
     req: &QueryRequest,
     compiled_where: &[CompiledWhere],
+    protocol_plan: &ProtocolWherePlan,
     candidates: Vec<CandidateRow>,
 ) -> Result<FilteredAndFacets, FesError> {
     let needs_all_epistemic = req.epistemic_filter.is_some()
@@ -175,6 +193,9 @@ fn filter_and_tally_facets(
     let mut facet_counts = BTreeMap::new();
     for cand in candidates {
         if !passes_structural_filters(index, &cand, req, compiled_where)? {
+            continue;
+        }
+        if !protocol_plan.is_empty() && !entry_matches_protocol_plan(index, &cand, protocol_plan)? {
             continue;
         }
         let ep_opt = if needs_all_epistemic {
@@ -268,7 +289,11 @@ fn hydrate_lexical_candidates(
     Ok(out)
 }
 
-fn build_match_basis(req: &QueryRequest) -> Vec<String> {
+fn build_match_basis(
+    req: &QueryRequest,
+    plain_clauses: &[fes2_model::WhereClause],
+    protocol_plan: &ProtocolWherePlan,
+) -> Vec<String> {
     let mut match_basis = Vec::new();
     if req.text.is_some() {
         match_basis.push("fts5_bm25".to_owned());
@@ -279,10 +304,13 @@ fn build_match_basis(req: &QueryRequest) -> Vec<String> {
         || !req.tags.is_empty()
         || req.since.is_some()
         || req.until.is_some()
-        || !req.where_clauses.is_empty()
+        || !plain_clauses.is_empty()
         || req.epistemic_filter.is_some()
     {
         match_basis.push("structured_facets".to_owned());
+    }
+    if !protocol_plan.is_empty() {
+        match_basis.push("protocol_projections".to_owned());
     }
     match_basis
 }

@@ -138,8 +138,11 @@ pub(crate) fn resolve_slot_or_literal(
     let Some(spec_val) = yaml_map_str(map, slot) else {
         return default_lit.to_owned();
     };
-    if let Some(field_val) = field_as_str(fields, spec_val) {
-        return field_val;
+    if let Some(JsonValue::String(s)) = fields.get(spec_val) {
+        let t = s.trim();
+        if !t.is_empty() {
+            return t.to_owned();
+        }
     }
     spec_val.trim().to_owned()
 }

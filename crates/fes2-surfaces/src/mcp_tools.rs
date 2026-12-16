@@ -1,4 +1,3 @@
-use crate::cli_query_convert::parse_where_clause;
 use crate::mcp_write_tools::{
     build_create, build_delete, build_feedback, build_meta_append, build_move, build_patch,
     build_queue_act,
@@ -6,7 +5,7 @@ use crate::mcp_write_tools::{
 use fes2_model::{
     EpistemicState, ErrorCode, FesError, GetRequest, LintRequest, MetaKind, MetaListRequest,
     NeighborsRequest, OrientRequest, QueryRequest, QueueBoardRequest, QueuePulseRequest,
-    QueueReadyRequest, Request, SectionRequest,
+    QueueReadyRequest, Request, SectionRequest, WhereClause,
 };
 use serde_json::{Map, Value};
 use std::path::Path;
@@ -106,10 +105,7 @@ fn build_query(obj: &Obj) -> Result<Request, FesError> {
             "offset",
         ],
     )?;
-    let mut where_clauses = Vec::new();
-    for raw in opt_str_list(obj, "where")? {
-        where_clauses.push(parse_where_clause(&raw)?);
-    }
+    let where_clauses = parse_mcp_where_clauses(obj)?;
     let epistemic_filter = match opt_str(obj, "epistemic")? {
         Some(raw) => Some(parse_epistemic(&raw)?),
         None => None,
@@ -422,6 +418,27 @@ pub(crate) fn opt_str_list(obj: &Obj, key: &str) -> Result<Vec<String>, FesError
         Some(_) => Err(FesError::new(
             ErrorCode::InvalidArgument,
             format!("argument '{key}' must be an array of strings"),
+        )),
+    }
+}
+
+fn parse_mcp_where_clauses(obj: &Obj) -> Result<Vec<WhereClause>, FesError> {
+    match obj.get("where") {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| {
+                serde_json::from_value::<WhereClause>(item.clone()).map_err(|err| {
+                    FesError::new(
+                        ErrorCode::InvalidArgument,
+                        format!("invalid 'where' clause: {err}"),
+                    )
+                })
+            })
+            .collect(),
+        Some(_) => Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "argument 'where' must be an array of filter expressions or {target, op, value} objects",
         )),
     }
 }
