@@ -360,5 +360,27 @@ pub fn sync_all_kbs(
         indexed += st.files_indexed;
         removed += st.files_removed;
     }
+    if indexed + removed >= 250 {
+        index.checkpoint_wal();
+    }
+    Ok((indexed, removed))
+}
+
+pub fn sync_specific_kbs(
+    ctx: &LibraryContext,
+    index: &mut SqliteIndex,
+    kb_names: &[String],
+) -> Result<(usize, usize), FesError> {
+    let mut indexed = 0usize;
+    let mut removed = 0usize;
+    for name in kb_names {
+        let handle = ctx.resolve_kb(Some(name))?;
+        let st = index.sync_kb(&handle.as_disk_source())?;
+        indexed += st.files_indexed;
+        removed += st.files_removed;
+    }
+    if indexed + removed >= 250 {
+        index.checkpoint_wal();
+    }
     Ok((indexed, removed))
 }

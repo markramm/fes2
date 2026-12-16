@@ -1,4 +1,5 @@
-use fes2_model::{EntryId, ErrorCode, FesError, SpanInfo};
+use crate::markdown_scan::scan_markdown_body;
+use fes2_model::{ErrorCode, FesError, SpanInfo};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,11 +86,11 @@ impl ParsedEntry {
     }
 }
 
-struct RawLine<'a> {
-    text: &'a str,
-    byte_start: usize,
-    byte_end: usize,
-    line_no: usize,
+pub(crate) struct RawLine<'a> {
+    pub(crate) text: &'a str,
+    pub(crate) byte_start: usize,
+    pub(crate) byte_end: usize,
+    pub(crate) line_no: usize,
 }
 
 fn split_lines_with_offsets(raw: &str) -> Vec<RawLine<'_>> {
@@ -193,22 +194,98 @@ pub fn parse_entry(raw: &str) -> Result<ParsedEntry, FesError> {
     })
 }
 
+/// Parses an entry with YAML frontmatter OR a Stage-0 plain Markdown file (inferring fallback `id`/`title`/`type`).
+pub fn parse_entry_lenient(raw: &str, fallback_id: &str) -> Result<ParsedEntry, FesError> {
+    let has_bom = raw.starts_with('\u{feff}');
+    let bom_len = if has_bom { '\u{feff}'.len_utf8() } else { 0 };
+    let after_bom = &raw[bom_len..];
+    let has_frontmatter = after_bom.starts_with("---\n")
+        || after_bom.starts_with("---\r\n")
+        || after_bom.trim_end() == "---";
+
+    if has_frontmatter {
+        let mut parsed = parse_entry(raw)?;
+        if !parsed.fields.contains_key("id") {
+            parsed.fields.insert(
+                "id".to_owned(),
+                serde_json::Value::String(fallback_id.to_owned()),
+            );
+        }
+        if !parsed.fields.contains_key("type") {
+            parsed.fields.insert(
+                "type".to_owned(),
+                serde_json::Value::String("note".to_owned()),
+            );
+        }
+        if !parsed.fields.contains_key("title") {
+            let inferred_title = parsed
+                .headings
+                .first()
+                .map_or_else(|| fallback_id.to_owned(), |h| h.title.clone());
+            parsed.fields.insert(
+                "title".to_owned(),
+                serde_json::Value::String(inferred_title),
+            );
+        }
+        return Ok(parsed);
+    }
+
+    let newline = if raw.contains("\r\n") { "\r\n" } else { "\n" };
+    let lines = split_lines_with_offsets(raw);
+    let total_lines = lines.last().map_or(1, |l| l.line_no);
+    let (headings, blocks, wikilinks) = scan_markdown_body(&lines, raw.len());
+    let title = headings
+        .first()
+        .map_or_else(|| fallback_id.to_owned(), |h| h.title.clone());
+    let mut fields = BTreeMap::new();
+    fields.insert(
+        "id".to_owned(),
+        serde_json::Value::String(fallback_id.to_owned()),
+    );
+    fields.insert("title".to_owned(), serde_json::Value::String(title));
+    fields.insert(
+        "type".to_owned(),
+        serde_json::Value::String("note".to_owned()),
+    );
+
+    Ok(ParsedEntry {
+        raw: raw.to_owned(),
+        has_bom,
+        newline,
+        fm_content_start: bom_len,
+        fm_content_end: bom_len,
+        body_byte_start: bom_len,
+        frontmatter_lines: (0, 0),
+        body_lines: (1, total_lines),
+        key_spans: Vec::new(),
+        fields,
+        headings,
+        blocks,
+        wikilinks,
+    })
+}
+
 fn check_unsafe_yaml_constructs(fm_lines: &[RawLine<'_>]) -> Result<(), FesError> {
+    let mut saw_first_content = false;
     for line in fm_lines {
         let trimmed = line.text.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        if trimmed.starts_with('{') || trimmed.starts_with('[') {
-            return Err(FesError::new(
-                ErrorCode::UnsafeYamlConstruct,
-                format!(
-                    "line {}: flow-style root frontmatter is refused to protect byte layout",
-                    line.line_no
-                ),
-            ));
+        if !saw_first_content {
+            saw_first_content = true;
+            if trimmed.starts_with('{') || trimmed.starts_with('[') {
+                return Err(FesError::new(
+                    ErrorCode::UnsafeYamlConstruct,
+                    format!(
+                        "line {}: flow-style root frontmatter is refused to protect byte layout",
+                        line.line_no
+                    ),
+                ));
+            }
         }
-        if trimmed.starts_with("<<:") {
+        let is_indented = line.text.starts_with(' ') || line.text.starts_with('\t');
+        if !is_indented && trimmed.starts_with("<<:") {
             return Err(FesError::new(
                 ErrorCode::UnsafeYamlConstruct,
                 format!(
@@ -217,48 +294,40 @@ fn check_unsafe_yaml_constructs(fm_lines: &[RawLine<'_>]) -> Result<(), FesError
                 ),
             ));
         }
-        let unquoted = strip_quoted_segments(trimmed);
-        for token in unquoted.split_whitespace() {
-            if (token.starts_with('&') || token.starts_with('*')) && token.len() > 1 {
-                return Err(FesError::new(
-                    ErrorCode::UnsafeYamlConstruct,
-                    format!(
-                        "line {}: YAML anchors/aliases ('{token}') are refused to prevent silent alias corruption",
-                        line.line_no
-                    ),
-                ));
-            }
+        if let Some(bad_tok) = detect_yaml_node_anchor_or_alias(line.text) {
+            return Err(FesError::new(
+                ErrorCode::UnsafeYamlConstruct,
+                format!(
+                    "line {}: YAML anchors/aliases ('{bad_tok}') are refused to prevent silent alias corruption",
+                    line.line_no
+                ),
+            ));
         }
     }
     Ok(())
 }
 
-fn strip_quoted_segments(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut prev_backslash = false;
-    for ch in s.chars() {
-        if in_double {
-            if ch == '"' && !prev_backslash {
-                in_double = false;
-            }
-            prev_backslash = ch == '\\' && !prev_backslash;
-        } else if in_single {
-            if ch == '\'' {
-                in_single = false;
-            }
-        } else if ch == '"' {
-            in_double = true;
-        } else if ch == '\'' {
-            in_single = true;
-        } else if ch == '#' {
-            break;
-        } else {
-            out.push(ch);
-        }
+fn detect_yaml_node_anchor_or_alias(line_text: &str) -> Option<&str> {
+    let trimmed = line_text.trim_start();
+    let candidate_rhs = if let Some(after_dash) = trimmed.strip_prefix("- ") {
+        after_dash.trim_start()
+    } else if !(line_text.starts_with(' ') || line_text.starts_with('\t')) {
+        let (_, after_colon) = line_text.split_once(':')?;
+        after_colon.trim_start()
+    } else {
+        return None;
+    };
+    let first_tok = candidate_rhs.split_whitespace().next()?;
+    if (first_tok.starts_with('&') || first_tok.starts_with('*'))
+        && first_tok.len() > 1
+        && first_tok[1..]
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        Some(first_tok)
+    } else {
+        None
     }
-    out
 }
 
 fn scan_frontmatter_key_spans(
@@ -275,8 +344,11 @@ fn scan_frontmatter_key_spans(
             idx += 1;
             continue;
         }
-        let is_indented = line.text.starts_with(' ') || line.text.starts_with('\t');
-        if is_indented {
+        let is_continuation = line.text.starts_with(' ')
+            || line.text.starts_with('\t')
+            || line.text.starts_with("- ")
+            || trimmed == "-";
+        if is_continuation {
             idx += 1;
             continue;
         }
@@ -307,8 +379,12 @@ fn scan_frontmatter_key_spans(
                 lookahead += 1;
                 continue;
             }
-            let next_indented = next.text.starts_with(' ') || next.text.starts_with('\t');
-            if next_indented {
+            let next_is_continuation = next.text.starts_with(' ')
+                || next.text.starts_with('\t')
+                || next.text.starts_with("- ")
+                || next_trim == "-"
+                || !next.text.contains(':');
+            if next_is_continuation {
                 if !next_trim.starts_with('#') {
                     last_value_end = next.byte_end;
                 }
@@ -374,16 +450,10 @@ fn parse_frontmatter_values(
     if fm_slice.trim().is_empty() {
         return Ok(BTreeMap::new());
     }
-    yaml_rust2::YamlLoader::load_from_str(fm_slice).map_err(|err| {
-        FesError::new(
-            ErrorCode::ValidationFailed,
-            format!("YAML 1.2 syntax error in frontmatter: {err}"),
-        )
-    })?;
     let yaml_val: serde_yaml::Value = serde_yaml::from_str(fm_slice).map_err(|err| {
         FesError::new(
             ErrorCode::ValidationFailed,
-            format!("frontmatter deserialization error: {err}"),
+            format!("frontmatter YAML syntax error: {err}"),
         )
     })?;
     let json_val = serde_json::to_value(yaml_val).map_err(|err| {
@@ -400,153 +470,4 @@ fn parse_frontmatter_values(
             "frontmatter root must be a YAML mapping",
         )),
     }
-}
-
-fn scan_markdown_body(
-    body_lines: &[RawLine<'_>],
-    doc_byte_len: usize,
-) -> (Vec<HeadingSpan>, Vec<BlockSpan>, Vec<WikilinkRef>) {
-    let mut headings: Vec<HeadingSpan> = Vec::new();
-    let mut blocks = Vec::new();
-    let mut wikilinks = Vec::new();
-    let mut in_fence = false;
-
-    for line in body_lines {
-        let trimmed = line.text.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            in_fence = !in_fence;
-            continue;
-        }
-        if in_fence {
-            continue;
-        }
-        if let Some((level, title)) = parse_atx_heading(line.text) {
-            let slug = EntryId::slugify(title);
-            headings.push(HeadingSpan {
-                level,
-                title: title.to_owned(),
-                slug,
-                start_line: line.line_no,
-                end_line: line.line_no,
-                heading_byte_start: line.byte_start,
-                content_byte_start: line.byte_end,
-                subtree_byte_end: doc_byte_len,
-            });
-        }
-        if let Some(block_id) = parse_trailing_block_id(line.text) {
-            blocks.push(BlockSpan {
-                id: block_id,
-                line: line.line_no,
-                byte_start: line.byte_start,
-                byte_end: line.byte_end,
-            });
-        }
-        extract_line_wikilinks(line.text, line.line_no, &mut wikilinks);
-    }
-
-    let last_doc_line = body_lines.last().map_or(1, |l| l.line_no);
-    for i in 0..headings.len() {
-        let current_level = headings[i].level;
-        let mut end_byte = doc_byte_len;
-        let mut end_line = last_doc_line;
-        for next in headings.iter().skip(i + 1) {
-            if next.level <= current_level {
-                end_byte = next.heading_byte_start;
-                end_line = next
-                    .start_line
-                    .saturating_sub(1)
-                    .max(headings[i].start_line);
-                break;
-            }
-        }
-        headings[i].subtree_byte_end = end_byte;
-        headings[i].end_line = end_line;
-    }
-
-    (headings, blocks, wikilinks)
-}
-
-fn parse_atx_heading(line: &str) -> Option<(u8, &str)> {
-    let hashes = line.bytes().take_while(|&b| b == b'#').count();
-    if (1..=6).contains(&hashes) {
-        let rest = &line[hashes..];
-        if rest.starts_with(' ') {
-            let title = rest.trim();
-            if !title.is_empty() {
-                return u8::try_from(hashes).ok().map(|lvl| (lvl, title));
-            }
-        }
-    }
-    None
-}
-
-fn parse_trailing_block_id(line: &str) -> Option<String> {
-    let trimmed = line.trim_end();
-    let (_, tail) = trimmed.rsplit_once(" ^")?;
-    if !tail.is_empty()
-        && tail
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-    {
-        Some(tail.to_owned())
-    } else {
-        None
-    }
-}
-
-fn extract_line_wikilinks(line: &str, line_no: usize, out: &mut Vec<WikilinkRef>) {
-    let stripped = strip_inline_backticks(line);
-    let mut rest = stripped.as_str();
-    while let Some(start) = rest.find("[[") {
-        let after_open = &rest[(start + 2)..];
-        let Some(close) = after_open.find("]]") else {
-            break;
-        };
-        let inner = &after_open[..close];
-        if let Some(wref) = parse_wikilink_inner(inner, line_no) {
-            out.push(wref);
-        }
-        rest = &after_open[(close + 2)..];
-    }
-}
-
-fn strip_inline_backticks(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut in_code = false;
-    for ch in line.chars() {
-        if ch == '`' {
-            in_code = !in_code;
-        } else if !in_code {
-            out.push(ch);
-        }
-    }
-    out
-}
-
-fn parse_wikilink_inner(inner: &str, line_no: usize) -> Option<WikilinkRef> {
-    let before_alias = inner.split('|').next()?.trim();
-    if before_alias.is_empty() {
-        return None;
-    }
-    let (target_part, anchor) = if let Some((lhs, heading)) = before_alias.split_once('#') {
-        (lhs, Some(format!("#{heading}")))
-    } else if let Some((lhs, blk)) = before_alias.split_once('^') {
-        (lhs, Some(format!("^{blk}")))
-    } else {
-        (before_alias, None)
-    };
-    let (kb, raw_id) = if let Some((k, id_str)) = target_part.split_once(':') {
-        (Some(k.trim().to_owned()), id_str.trim())
-    } else {
-        (None, target_part.trim())
-    };
-    if raw_id.is_empty() {
-        return None;
-    }
-    Some(WikilinkRef {
-        kb,
-        target_id: raw_id.to_owned(),
-        anchor,
-        line: line_no,
-    })
 }

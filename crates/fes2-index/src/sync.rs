@@ -5,7 +5,7 @@ use fes2_model::{
     VerificationStatus,
 };
 use fes2_patch::{
-    compute_blake3_hex, evaluate_verification, parse_entry, parse_meta_jsonl, ParsedEntry,
+    compute_blake3_hex, evaluate_verification, parse_entry_lenient, parse_meta_jsonl, ParsedEntry,
 };
 use rusqlite::{params, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
@@ -113,11 +113,15 @@ impl SqliteIndex {
                 continue;
             }
             if let Some(st) = cached {
-                delete_entry_rows(&tx, src.kb_name, &st.entry_id)?;
+                if !st.entry_id.is_empty() {
+                    delete_entry_rows(&tx, src.kb_name, &st.entry_id)?;
+                }
             }
             if let Some(indexed_id) = index_single_md_file(&tx, src, f)? {
                 upsert_file_stat(&tx, src.kb_name, f, "md", &indexed_id)?;
                 stats.files_indexed += 1;
+            } else {
+                upsert_file_stat(&tx, src.kb_name, f, "corrupt", "")?;
             }
         }
 
@@ -131,10 +135,14 @@ fn sql_err(err: rusqlite::Error) -> FesError {
 }
 
 fn purge_kb_derived_rows(tx: &Transaction<'_>, kb: &str) -> Result<(), FesError> {
+    tx.execute(
+        "DELETE FROM idx_fts WHERE rowid IN (SELECT entry_rowid FROM idx_entry WHERE kb = ?1)",
+        params![kb],
+    )
+    .map_err(sql_err)?;
     for sql in [
         "DELETE FROM idx_file_stat WHERE kb = ?1",
         "DELETE FROM idx_entry WHERE kb = ?1",
-        "DELETE FROM idx_fts WHERE kb = ?1",
         "DELETE FROM idx_field_scalar WHERE kb = ?1",
         "DELETE FROM idx_field_list WHERE kb = ?1",
         "DELETE FROM idx_link WHERE src_kb = ?1",
@@ -146,9 +154,21 @@ fn purge_kb_derived_rows(tx: &Transaction<'_>, kb: &str) -> Result<(), FesError>
 }
 
 fn delete_entry_rows(tx: &Transaction<'_>, kb: &str, id: &str) -> Result<(), FesError> {
+    let existing_rowid: Option<i64> = tx
+        .query_row(
+            "SELECT entry_rowid FROM idx_entry WHERE kb = ?1 AND id = ?2",
+            params![kb, id],
+            |r| r.get(0),
+        )
+        .ok();
+    let Some(rid) = existing_rowid else {
+        return Ok(());
+    };
+    tx.execute("DELETE FROM idx_fts WHERE rowid = ?1", params![rid])
+        .map_err(sql_err)?;
+    tx.execute("DELETE FROM idx_entry WHERE entry_rowid = ?1", params![rid])
+        .map_err(sql_err)?;
     for sql in [
-        "DELETE FROM idx_entry WHERE kb = ?1 AND id = ?2",
-        "DELETE FROM idx_fts WHERE kb = ?1 AND id = ?2",
         "DELETE FROM idx_field_scalar WHERE kb = ?1 AND id = ?2",
         "DELETE FROM idx_field_list WHERE kb = ?1 AND id = ?2",
         "DELETE FROM idx_link WHERE src_kb = ?1 AND src_id = ?2",
@@ -210,6 +230,12 @@ fn upsert_file_stat(
     Ok(())
 }
 
+fn fallback_id_from_rel_path(rel_path: &str) -> String {
+    let stem = rel_path.strip_suffix(".md").unwrap_or(rel_path);
+    let base = stem.rsplit('/').next().unwrap_or(stem);
+    EntryId::slugify(base)
+}
+
 fn index_single_md_file(
     tx: &Transaction<'_>,
     src: &KbDiskSource<'_>,
@@ -221,15 +247,17 @@ fn index_single_md_file(
             format!("failed reading '{}': {err}", f.abs_path.display()),
         )
     })?;
-    let Ok(parsed) = parse_entry(&raw) else {
+    let fallback_id = fallback_id_from_rel_path(&f.rel_path);
+    let Ok(parsed) = parse_entry_lenient(&raw, &fallback_id) else {
         return Ok(None);
     };
-    let Some(id_str) = parsed.fields.get("id").and_then(serde_json::Value::as_str) else {
-        return Ok(None);
-    };
-    let Ok(eid) = EntryId::parse(id_str) else {
-        return Ok(None);
-    };
+    let id_str = parsed
+        .fields
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or(&fallback_id);
+    let eid =
+        EntryId::parse_lenient(id_str).or_else(|_| EntryId::parse(&EntryId::slugify(id_str)))?;
     let title = parsed
         .fields
         .get("title")
@@ -258,9 +286,9 @@ fn index_single_md_file(
     tx.execute(
         "INSERT INTO idx_entry (
             kb, id, title, entry_type, rel_path, summary, content_hash,
-            fm_start, fm_end, body_start, body_end, fields_json, body_text,
+            fm_start, fm_end, body_start, body_end, fields_json,
             direct_status, verified_anchors, stale_anchors, negative_sweeps, corroborating_sweeps, open_challenges
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
         params![
             src.kb_name,
             eid.as_str(),
@@ -274,7 +302,6 @@ fn index_single_md_file(
             i64::try_from(parsed.body_lines.0).unwrap_or(1),
             i64::try_from(parsed.body_lines.1).unwrap_or(1),
             fields_json,
-            parsed.body_str(),
             direct_status,
             v_cnt,
             s_cnt,
@@ -284,11 +311,12 @@ fn index_single_md_file(
         ],
     )
     .map_err(sql_err)?;
+    let entry_rowid = tx.last_insert_rowid();
 
     let tags_text = extract_list_strings(&parsed.fields, "tags").join(" ");
     tx.execute(
-        "INSERT INTO idx_fts (kb, id, title, summary, tags_text, body_text) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![src.kb_name, eid.as_str(), title, summary.unwrap_or(""), tags_text, parsed.body_str()],
+        "INSERT INTO idx_fts (rowid, kb, id, title, summary, tags_text, body_text) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![entry_rowid, src.kb_name, eid.as_str(), title, summary.unwrap_or(""), tags_text, parsed.body_str()],
     )
     .map_err(sql_err)?;
 

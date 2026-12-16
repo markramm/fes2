@@ -93,6 +93,7 @@ fn write_stdout_line(text: &str) -> bool {
 
 fn run_batch_stdin(cwd: &Path) -> i32 {
     let engine = Engine::new(cwd);
+    let mut session: Option<fes2_engine::EngineSession> = None;
     let stdin = std::io::stdin();
     let mut exit_code = 0;
 
@@ -101,7 +102,7 @@ fn run_batch_stdin(cwd: &Path) -> i32 {
             Ok(l) => l,
             Err(e) => {
                 let err = FesError::new(ErrorCode::IoError, format!("batch stdin error: {e}"));
-                println!("{}", render_error(&err, OutputFormat::Jsonl));
+                let _ = write_stdout_line(&render_error(&err, OutputFormat::Jsonl));
                 return 3;
             }
         };
@@ -116,7 +117,7 @@ fn run_batch_stdin(cwd: &Path) -> i32 {
                     ErrorCode::InvalidArgument,
                     format!("batch line {}: expected JSON string array (e.g. [\"query\", \"term\"]): {e}", idx + 1),
                 );
-                println!("{}", render_error(&err, OutputFormat::Jsonl));
+                let _ = write_stdout_line(&render_error(&err, OutputFormat::Jsonl));
                 exit_code = 2;
                 continue;
             }
@@ -128,7 +129,20 @@ fn run_batch_stdin(cwd: &Path) -> i32 {
         let step_result = Cli::try_parse_from(full_argv)
             .map_err(|ce| FesError::new(ErrorCode::InvalidArgument, ce.to_string()))
             .and_then(|sub_cli| into_engine_request(sub_cli.command, cwd))
-            .and_then(|req| engine.execute(req));
+            .and_then(|req| match &mut session {
+                Some(sess) => sess.execute(req),
+                None => match req {
+                    fes2_model::Request::Init(_) | fes2_model::Request::Feedback(_) => {
+                        engine.execute(req)
+                    }
+                    other => {
+                        let mut sess = engine.open_session()?;
+                        let res = sess.execute(other);
+                        session = Some(sess);
+                        res
+                    }
+                },
+            });
 
         match step_result {
             Ok(outcome) => {

@@ -4,6 +4,7 @@
 
 pub mod anchor;
 pub mod document;
+mod markdown_scan;
 pub mod patcher;
 pub mod yaml_emit;
 
@@ -12,7 +13,8 @@ pub use anchor::{
     evaluate_verification, parse_meta_jsonl,
 };
 pub use document::{
-    parse_entry, BlockSpan, FrontmatterKeySpan, HeadingSpan, ParsedEntry, WikilinkRef,
+    parse_entry, parse_entry_lenient, BlockSpan, FrontmatterKeySpan, HeadingSpan, ParsedEntry,
+    WikilinkRef,
 };
 pub use patcher::{apply_patch_ops, render_unified_diff, PatchedDocument};
 pub use yaml_emit::{

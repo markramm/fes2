@@ -11,12 +11,18 @@ pub use library::{discover_library, KbHandle, LibraryContext};
 
 use fes2_index::SqliteIndex;
 use fes2_model::{FesError, Outcome, Request, SyncOutcome};
-use library::sync_all_kbs;
+use library::{sync_all_kbs, sync_specific_kbs};
 use std::path::{Path, PathBuf};
 
 pub struct Engine {
     cwd: PathBuf,
     cache_dir_override: Option<PathBuf>,
+}
+
+/// Persistent in-process session keeping `LibraryContext` and `SqliteIndex` warm across `fes batch` calls.
+pub struct EngineSession {
+    ctx: LibraryContext,
+    index: SqliteIndex,
 }
 
 impl Engine {
@@ -36,6 +42,14 @@ impl Engine {
         &self.cwd
     }
 
+    /// Opens a warm session and performs one initial synchronization across the library.
+    pub fn open_session(&self) -> Result<EngineSession, FesError> {
+        let ctx = discover_library(&self.cwd, self.cache_dir_override.as_deref())?;
+        let mut index = SqliteIndex::open(&ctx.cache_db_path)?;
+        sync_all_kbs(&ctx, &mut index)?;
+        Ok(EngineSession { ctx, index })
+    }
+
     /// Single request chokepoint shared across CLI, REST, MCP, and LSP surfaces (ADR-0006 §1).
     pub fn execute(&self, request: Request) -> Result<Outcome, FesError> {
         match request {
@@ -48,57 +62,95 @@ impl Engine {
     fn execute_in_library(&self, request: Request) -> Result<Outcome, FesError> {
         let ctx = discover_library(&self.cwd, self.cache_dir_override.as_deref())?;
         let mut index = SqliteIndex::open(&ctx.cache_db_path)?;
-        let (files_indexed, files_removed) = sync_all_kbs(&ctx, &mut index)?;
+        let scoped = extract_scoped_kbs(&request);
+        let (files_indexed, files_removed) = if let Some(kbs) = &scoped {
+            sync_specific_kbs(&ctx, &mut index, kbs)?
+        } else {
+            sync_all_kbs(&ctx, &mut index)?
+        };
+        dispatch_with_index(&ctx, &mut index, request, files_indexed, files_removed)
+    }
+}
 
+impl EngineSession {
+    pub fn execute(&mut self, request: Request) -> Result<Outcome, FesError> {
         match request {
-            Request::Sync { kb } => {
-                if let Some(name) = &kb {
-                    ctx.resolve_kb(Some(name))?;
-                }
-                Ok(Outcome::Sync(SyncOutcome {
-                    library: ctx.library_name.clone(),
-                    kbs_synced: kb.map_or_else(|| ctx.kb_names(), |k| vec![k]),
-                    files_indexed,
-                    files_removed,
-                }))
-            }
-            Request::Health => ops_read::exec_health(&ctx, &index).map(Outcome::Health),
-            Request::Orient(req) => ops_orient_lint::exec_orient(&ctx, &index, &req)
-                .map(|o| Outcome::Orient(Box::new(o))),
-            Request::Query(req) => {
-                ops_read::exec_query(&ctx, &index, &req).map(|q| Outcome::Query(Box::new(q)))
-            }
-            Request::Get(req) => {
-                ops_read::exec_get(&ctx, &index, &req).map(|e| Outcome::Entry(Box::new(e)))
-            }
-            Request::GetMany(reqs) => {
-                ops_read::exec_get_many(&ctx, &index, &reqs).map(Outcome::Entries)
-            }
-            Request::Section(req) => {
-                ops_read::exec_section(&ctx, &index, &req).map(Outcome::Section)
-            }
-            Request::Create(req) => {
-                ops_write::exec_create(&ctx, &mut index, &req).map(Outcome::Write)
-            }
-            Request::Patch(req) => {
-                ops_write::exec_patch(&ctx, &mut index, &req).map(Outcome::Write)
-            }
-            Request::Move(req) => ops_write::exec_move(&ctx, &mut index, &req).map(Outcome::Write),
-            Request::Delete(req) => {
-                ops_write::exec_delete(&ctx, &mut index, &req).map(Outcome::Write)
-            }
-            Request::MetaAppend(req) => {
-                ops_write::exec_meta_append(&ctx, &mut index, &req).map(Outcome::Meta)
-            }
-            Request::MetaList(req) => {
-                ops_read::exec_meta_list(&ctx, &index, &req).map(Outcome::Meta)
-            }
-            Request::Neighbors(req) => {
-                ops_read::exec_neighbors(&ctx, &index, &req).map(Outcome::Neighbors)
-            }
-            Request::Lint(req) => ops_orient_lint::exec_lint(&ctx, &index, &req).map(Outcome::Lint),
             Request::Init(req) => ops_write::exec_init(&req).map(Outcome::Init),
             Request::Feedback(req) => ops_write::exec_feedback(&req).map(Outcome::Feedback),
+            other => dispatch_with_index(&self.ctx, &mut self.index, other, 0, 0),
         }
+    }
+}
+
+fn extract_scoped_kbs(req: &Request) -> Option<Vec<String>> {
+    let from_kb_or_id = |kb: &Option<String>, id: &str| -> Option<Vec<String>> {
+        if let Some((prefix, _)) = id.split_once(':') {
+            Some(vec![prefix.to_owned()])
+        } else {
+            kb.as_ref().map(|k| vec![k.clone()])
+        }
+    };
+    match req {
+        Request::Sync { kb } => kb.as_ref().map(|k| vec![k.clone()]),
+        Request::Query(q) if !q.kbs.is_empty() => Some(q.kbs.clone()),
+        Request::Get(g) => from_kb_or_id(&g.kb, &g.id),
+        Request::Section(s) => from_kb_or_id(&s.kb, &s.id),
+        Request::Create(c) => c.kb.as_ref().map(|k| vec![k.clone()]),
+        Request::Patch(p) => from_kb_or_id(&p.kb, &p.id),
+        Request::Move(m) => from_kb_or_id(&m.kb, &m.id),
+        Request::Delete(d) => from_kb_or_id(&d.kb, &d.id),
+        Request::MetaAppend(m) => from_kb_or_id(&m.kb, &m.id),
+        Request::MetaList(m) => from_kb_or_id(&m.kb, &m.id),
+        Request::Orient(o) if o.profile.is_none() => o.kb.as_ref().map(|k| vec![k.clone()]),
+        Request::Lint(l) => l.kb.as_ref().map(|k| vec![k.clone()]),
+        _ => None,
+    }
+}
+
+fn dispatch_with_index(
+    ctx: &LibraryContext,
+    index: &mut SqliteIndex,
+    request: Request,
+    files_indexed: usize,
+    files_removed: usize,
+) -> Result<Outcome, FesError> {
+    match request {
+        Request::Sync { kb } => {
+            if let Some(name) = &kb {
+                ctx.resolve_kb(Some(name))?;
+            }
+            Ok(Outcome::Sync(SyncOutcome {
+                library: ctx.library_name.clone(),
+                kbs_synced: kb.map_or_else(|| ctx.kb_names(), |k| vec![k]),
+                files_indexed,
+                files_removed,
+            }))
+        }
+        Request::Health => ops_read::exec_health(ctx, index).map(Outcome::Health),
+        Request::Orient(req) => {
+            ops_orient_lint::exec_orient(ctx, index, &req).map(|o| Outcome::Orient(Box::new(o)))
+        }
+        Request::Query(req) => {
+            ops_read::exec_query(ctx, index, &req).map(|q| Outcome::Query(Box::new(q)))
+        }
+        Request::Get(req) => {
+            ops_read::exec_get(ctx, index, &req).map(|e| Outcome::Entry(Box::new(e)))
+        }
+        Request::GetMany(reqs) => ops_read::exec_get_many(ctx, index, &reqs).map(Outcome::Entries),
+        Request::Section(req) => ops_read::exec_section(ctx, index, &req).map(Outcome::Section),
+        Request::Create(req) => ops_write::exec_create(ctx, index, &req).map(Outcome::Write),
+        Request::Patch(req) => ops_write::exec_patch(ctx, index, &req).map(Outcome::Write),
+        Request::Move(req) => ops_write::exec_move(ctx, index, &req).map(Outcome::Write),
+        Request::Delete(req) => ops_write::exec_delete(ctx, index, &req).map(Outcome::Write),
+        Request::MetaAppend(req) => {
+            ops_write::exec_meta_append(ctx, index, &req).map(Outcome::Meta)
+        }
+        Request::MetaList(req) => ops_read::exec_meta_list(ctx, index, &req).map(Outcome::Meta),
+        Request::Neighbors(req) => {
+            ops_read::exec_neighbors(ctx, index, &req).map(Outcome::Neighbors)
+        }
+        Request::Lint(req) => ops_orient_lint::exec_lint(ctx, index, &req).map(Outcome::Lint),
+        Request::Init(req) => ops_write::exec_init(&req).map(Outcome::Init),
+        Request::Feedback(req) => ops_write::exec_feedback(&req).map(Outcome::Feedback),
     }
 }

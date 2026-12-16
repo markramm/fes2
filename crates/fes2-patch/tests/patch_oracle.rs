@@ -2,9 +2,48 @@ use chrono::Utc;
 use fes2_model::{ErrorCode, MetaAnchorTarget, MetaKind, MetaRecord, PatchOp, VerificationStatus};
 use fes2_patch::{
     apply_patch_ops, compute_target_hash, evaluate_verification, format_yaml_scalar, parse_entry,
+    parse_entry_lenient,
 };
 use proptest::prelude::*;
 use serde_json::json;
+
+#[test]
+fn parses_and_patches_zero_indented_yaml_lists_and_stage0_plain_markdown() {
+    let pyrite_v1_style = concat!(
+        "---\n",
+        "id: note-v1\n",
+        "title: AT&T *Special* Analysis\n",
+        "type: note\n",
+        "summary: >\n",
+        "  Folded block with *markdown italics* & [brackets] on continuation lines.\n",
+        "tags:\n",
+        "- alpha\n",
+        "- beta\n",
+        "status: draft\n",
+        "---\n\n",
+        "# Heading\n",
+    );
+    let patched = apply_patch_ops(
+        pyrite_v1_style,
+        &[PatchOp::Set {
+            field: "status".into(),
+            value: json!("complete"),
+        }],
+    )
+    .unwrap();
+    assert!(patched.content.contains("tags:\n- alpha\n- beta\n"));
+    assert!(patched.content.contains("status: complete\n"));
+
+    let stage0 = "# Fleeting Lab Observation\n\nSaw 18% packet loss near [[claim-dns]]. ^obs-1\n";
+    let parsed0 = parse_entry_lenient(stage0, "fleeting-obs").unwrap();
+    assert_eq!(parsed0.fields.get("id"), Some(&json!("fleeting-obs")));
+    assert_eq!(
+        parsed0.fields.get("title"),
+        Some(&json!("Fleeting Lab Observation"))
+    );
+    assert_eq!(parsed0.blocks[0].id, "obs-1");
+    assert_eq!(parsed0.wikilinks[0].target_id, "claim-dns");
+}
 
 #[test]
 fn refuses_unsafe_yaml_anchors_and_duplicate_keys() {
@@ -242,9 +281,77 @@ proptest! {
         prop_assert!(patched.content.contains(&expected_comment));
         prop_assert!(patched.content.contains(&expected_keep));
         prop_assert!(patched.content.ends_with("\n# Prop Test\n\nBody paragraph stays untouched.\n"));
+        // Independent second YAML 1.2 parser oracle check (`yaml_rust2`)
+        let fm_slice = &patched.content[patched.parsed.fm_content_start..patched.parsed.fm_content_end];
+        prop_assert!(yaml_rust2::YamlLoader::load_from_str(fm_slice).is_ok());
         prop_assert_eq!(
             patched.parsed.fields.get("target").and_then(serde_json::Value::as_str),
             Some(tricky_val.as_str())
         );
     }
+}
+
+#[test]
+fn parses_real_corpus_pyyaml_zero_indented_lists_and_stage0_plain_markdown() {
+    let pyyaml_raw = concat!(
+        "---\n",
+        "title: Field Notes on *Feedback* & Control\n",
+        "type: note\n",
+        "tags:\n",
+        "- cybernetics\n",
+        "- ooda-loop\n",
+        "summary: >\n",
+        "  Folded summary mentioning *emphasis*, R&D, and [section 4] without alias errors.\n",
+        "---\n\n",
+        "# Field Notes\n\n",
+        "Body text.\n",
+    );
+    let doc = parse_entry_lenient(pyyaml_raw, "field-notes-2026").unwrap();
+    assert_eq!(
+        doc.fields.get("id").and_then(serde_json::Value::as_str),
+        Some("field-notes-2026")
+    );
+    let tags = doc
+        .fields
+        .get("tags")
+        .and_then(serde_json::Value::as_array)
+        .unwrap();
+    assert_eq!(tags.len(), 2);
+
+    // Surgical patch on PyYAML zero-indented list preserves preceding fields
+    let patched = apply_patch_ops(
+        pyyaml_raw,
+        &[PatchOp::Append {
+            field: "tags".into(),
+            value: json!("systems"),
+        }],
+    )
+    .unwrap();
+    assert!(patched.changed);
+    assert_eq!(
+        patched
+            .parsed
+            .fields
+            .get("tags")
+            .and_then(serde_json::Value::as_array)
+            .unwrap()
+            .len(),
+        3
+    );
+
+    // Stage-0 plain Markdown without frontmatter derives H1 title and stem ID
+    let stage0 = "# Scratch Investigation Idea\n\nCheck [[adr-0005]] for details.\n";
+    let s0_doc = parse_entry_lenient(stage0, "scratch-idea").unwrap();
+    assert_eq!(
+        s0_doc.fields.get("id").and_then(serde_json::Value::as_str),
+        Some("scratch-idea")
+    );
+    assert_eq!(
+        s0_doc
+            .fields
+            .get("title")
+            .and_then(serde_json::Value::as_str),
+        Some("Scratch Investigation Idea")
+    );
+    assert_eq!(s0_doc.wikilinks.len(), 1);
 }

@@ -60,6 +60,37 @@ impl EntryId {
         Ok(Self(raw.to_owned()))
     }
 
+    /// Lenient parser for pre-existing on-disk v1 IDs that may contain uppercase ASCII letters.
+    pub fn parse_lenient(raw: &str) -> Result<Self, FesError> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.len() > MAX_ENTRY_ID_LEN {
+            return Self::parse(trimmed);
+        }
+        if trimmed.ends_with('/') || trimmed.contains("//") || trimmed.contains("..") {
+            return Self::parse(trimmed);
+        }
+        let mut chars = trimmed.chars();
+        let Some(first) = chars.next() else {
+            return Self::parse(trimmed);
+        };
+        if !first.is_ascii_alphanumeric() {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!("entry id '{trimmed}' must start with ASCII [A-Za-z0-9]"),
+            ));
+        }
+        for ch in chars {
+            let valid = ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '/' | '-');
+            if !valid {
+                return Err(FesError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("entry id '{trimmed}' contains invalid character '{ch}'"),
+                ));
+            }
+        }
+        Ok(Self(trimmed.to_owned()))
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }

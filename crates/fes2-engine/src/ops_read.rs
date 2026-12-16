@@ -6,7 +6,8 @@ use fes2_model::{
     NeighborsRequest, QueryOutcome, QueryRequest, SectionOutcome, SectionRequest,
 };
 use fes2_patch::{
-    compute_blake3_hex, compute_target_hash, evaluate_verification, parse_entry, parse_meta_jsonl,
+    compute_blake3_hex, compute_target_hash, evaluate_verification, parse_entry_lenient,
+    parse_meta_jsonl,
 };
 
 pub fn exec_health(ctx: &LibraryContext, index: &SqliteIndex) -> Result<HealthOutcome, FesError> {
@@ -65,7 +66,7 @@ pub(crate) fn load_entry_projection(
             format!("failed reading '{}': {err}", abs_path.display()),
         )
     })?;
-    let parsed = parse_entry(&raw)?;
+    let parsed = parse_entry_lenient(&raw, id)?;
     let content_hash = compute_blake3_hex(raw.as_bytes());
     let title = parsed
         .fields
@@ -93,7 +94,7 @@ pub(crate) fn load_entry_projection(
         (full_body.to_owned(), false)
     };
 
-    let eid = EntryId::parse(id)?;
+    let eid = EntryId::parse_lenient(id)?;
     let meta_records = read_meta_with_status(handle, &eid, &parsed)?;
 
     Ok(EntryProjection {
@@ -124,7 +125,7 @@ pub fn exec_section(
     let (handle, clean_id, rel_path) = locate_entry(ctx, index, req.kb.as_deref(), &req.id)?;
     let raw = std::fs::read_to_string(handle.root_dir().join(&rel_path))
         .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
-    let parsed = parse_entry(&raw)?;
+    let parsed = parse_entry_lenient(&raw, &clean_id)?;
     let content_hash = compute_blake3_hex(raw.as_bytes());
     let entry_ref = format!("{}:{clean_id}", handle.name());
 
@@ -199,8 +200,8 @@ pub fn exec_meta_list(
     let (handle, clean_id, rel_path) = locate_entry(ctx, index, req.kb.as_deref(), &req.id)?;
     let raw = std::fs::read_to_string(handle.root_dir().join(rel_path))
         .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
-    let parsed = parse_entry(&raw)?;
-    let eid = EntryId::parse(&clean_id)?;
+    let parsed = parse_entry_lenient(&raw, &clean_id)?;
+    let eid = EntryId::parse_lenient(&clean_id)?;
     let mut records = read_meta_with_status(handle, &eid, &parsed)?;
     if let Some(filter_kind) = req.kind {
         records.retain(|r| r.record.kind == filter_kind);

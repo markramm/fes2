@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS idx_file_stat (
 );
 
 CREATE TABLE IF NOT EXISTS idx_entry (
+    entry_rowid INTEGER PRIMARY KEY,
     kb TEXT NOT NULL,
     id TEXT NOT NULL,
     title TEXT NOT NULL,
@@ -36,14 +37,13 @@ CREATE TABLE IF NOT EXISTS idx_entry (
     body_start INTEGER NOT NULL,
     body_end INTEGER NOT NULL,
     fields_json TEXT NOT NULL,
-    body_text TEXT NOT NULL,
     direct_status TEXT,
     verified_anchors INTEGER NOT NULL,
     stale_anchors INTEGER NOT NULL,
     negative_sweeps INTEGER NOT NULL,
     corroborating_sweeps INTEGER NOT NULL,
     open_challenges INTEGER NOT NULL,
-    PRIMARY KEY (kb, id)
+    UNIQUE (kb, id)
 );
 
 CREATE VIRTUAL TABLE IF NOT EXISTS idx_fts USING fts5(
@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS idx_field_scalar (
     PRIMARY KEY (kb, id, field)
 );
 CREATE INDEX IF NOT EXISTS idx_field_scalar_lookup ON idx_field_scalar (kb, field, val_text);
+CREATE INDEX IF NOT EXISTS idx_field_scalar_field_val ON idx_field_scalar (field, val_text, kb);
 
 CREATE TABLE IF NOT EXISTS idx_field_list (
     kb TEXT NOT NULL,
@@ -72,7 +73,9 @@ CREATE TABLE IF NOT EXISTS idx_field_list (
     field TEXT NOT NULL,
     item_text TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_field_list_entry ON idx_field_list (kb, id);
 CREATE INDEX IF NOT EXISTS idx_field_list_lookup ON idx_field_list (kb, field, item_text);
+CREATE INDEX IF NOT EXISTS idx_field_list_field_item ON idx_field_list (field, item_text, kb);
 
 CREATE TABLE IF NOT EXISTS idx_link (
     src_kb TEXT NOT NULL,
@@ -157,5 +160,11 @@ impl SqliteIndex {
 
     pub fn connection(&self) -> &Connection {
         &self.conn
+    }
+
+    /// Checkpoints and truncates `.db-wal` after large bulk syncs so disk footprint stays compact
+    /// and subsequent short-lived CLI processes open `.db` without scanning a giant WAL.
+    pub fn checkpoint_wal(&self) {
+        let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
     }
 }
