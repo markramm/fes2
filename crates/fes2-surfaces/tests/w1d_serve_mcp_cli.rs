@@ -3,7 +3,7 @@ use fes2_surfaces::cli_convert::into_engine_request;
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
 use fes2_surfaces::render::render_outcome;
 use clap::Parser;
-use fes2_model::{MigrateOutcome, OrientOutcome, Outcome, Request};
+use fes2_model::{MigrateOutcome, OrientOutcome, Outcome, Request, WhereClause, WhereOperator};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
@@ -499,13 +499,13 @@ fn cli_wave0_flags_where_operators_migrate_and_skill_help() {
     assert_eq!(
         q_req.where_clauses,
         vec![
-            ("score".into(), ">=10".into()),
-            ("score".into(), "<=99".into()),
-            ("status".into(), "!=closed".into()),
-            ("rank".into(), ">1".into()),
-            ("rank".into(), "<5".into()),
-            ("kind".into(), "IN a,b".into()),
-            ("owner".into(), "alice".into()),
+            WhereClause::new("score", WhereOperator::Gte, "10"),
+            WhereClause::new("score", WhereOperator::Lte, "99"),
+            WhereClause::new("status", WhereOperator::Ne, "closed"),
+            WhereClause::new("rank", WhereOperator::Gt, "1"),
+            WhereClause::new("rank", WhereOperator::Lt, "5"),
+            WhereClause::new("kind", WhereOperator::In, "a,b"),
+            WhereClause::new("owner", WhereOperator::Eq, "alice"),
         ]
     );
     let bad_q = Cli::try_parse_from(["fes", "query", "--where", "no_operator"]).unwrap();

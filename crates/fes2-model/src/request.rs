@@ -4,6 +4,7 @@ use crate::queue::{
     CommitRequest, QueueBoardRequest, QueueClaimRequest, QueueHeartbeatRequest, QueuePulseRequest,
     QueueReadyRequest, QueueReleaseRequest, QueueTransitionRequest,
 };
+use crate::where_clause::WhereClause;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -124,8 +125,8 @@ pub struct QueryRequest {
     pub tag: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
-    #[serde(default)]
-    pub where_clauses: Vec<(String, String)>,
+    #[serde(default, alias = "where")]
+    pub where_clauses: Vec<WhereClause>,
     #[serde(default)]
     pub epistemic_filter: Option<EpistemicState>,
     #[serde(default)]

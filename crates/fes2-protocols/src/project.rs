@@ -308,12 +308,13 @@ fn push_quantity_map(
         "currency"
     };
     let unit = resolve_slot_or_literal(map, &parsed.fields, unit_slot, "UNIT").to_ascii_uppercase();
-    let kind_slot = if yaml_map_str(map, "kind").is_some() {
-        "kind"
+    let kind = if yaml_map_str(map, "kind").is_some() {
+        resolve_slot_or_literal(map, &parsed.fields, "kind", val_field)
+    } else if let Some(lit) = yaml_map_str(map, "kind_literal") {
+        lit.trim().to_owned()
     } else {
-        "kind_literal"
+        val_field.to_owned()
     };
-    let kind = resolve_slot_or_literal(map, &parsed.fields, kind_slot, val_field);
     let default_summable = !matches!(
         kind.to_ascii_lowercase().as_str(),
         "per_diem" | "rate" | "ratio" | "percent" | "pct"

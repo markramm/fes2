@@ -47,16 +47,16 @@ pub struct QueryArgs {
     /// Filter by tag (repeatable: `--tag a --tag b`)
     #[arg(long = "tag")]
     pub tags: Vec<String>,
-    /// Filter by frontmatter field (`FIELD=VAL`, `>=`, `<=`, `!=`, `>`, `<`, or `FIELD IN a,b`; repeatable)
+    /// Filter by frontmatter field or dotted protocol target (`quantifiable.value>=1000`, `temporal.overlaps=2025`, `locatable.within=lat,lon,50km`, `FIELD IN a,b`; repeatable)
     #[arg(short = 'w', long = "where")]
     pub where_clauses: Vec<String>,
     /// Filter by computed truth-functional epistemic state (`compromised`, `stale`, `contested`, `verified`, etc.)
     #[arg(long = "epistemic", value_enum)]
     pub epistemic: Option<CliEpistemic>,
-    /// Aggregate facet counts by field name, `epistemic`, or `kb`
+    /// Aggregate facet counts by field name, dotted protocol field (`locatable.address`, `quantifiable.unit`), `epistemic`, or `kb`
     #[arg(long = "group-by")]
     pub group_by: Option<String>,
-    /// Sort hits (`score`, `date[:asc|:desc]`, `importance[:asc|:desc]`, `title[:asc|:desc]`, `id[:asc|:desc]`, or `-field`)
+    /// Sort hits (`score`, `date[:asc|:desc]`, `importance`, `title`, `id`, or protocol column like `-quantifiable.value`, `temporal.start:asc`, `locatable.distance`)
     #[arg(long = "sort", allow_hyphen_values = true)]
     pub sort: Option<String>,
     /// Include entries at or after ISO date / RFC3339 timestamp

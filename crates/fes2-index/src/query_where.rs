@@ -1,11 +1,8 @@
 use crate::query_facets::CandidateRow;
 use crate::schema_sql::SqliteIndex;
-use fes2_model::{ErrorCode, FesError};
+use fes2_model::{ErrorCode, FesError, WhereClause, WhereOperator};
 use rusqlite::params;
 use std::cmp::Ordering;
-
-const WHERE_SYNTAX_HINT: &str =
-    "supported operators: =, !=, >, >=, <, <=, IN (e.g., field=val, field>=val, field!=val, field IN a,b)";
 
 #[derive(Debug, Clone)]
 pub(crate) struct WhereVal {
@@ -41,106 +38,65 @@ pub(crate) struct CompiledWhere {
 }
 
 pub(crate) fn compile_where_clauses(
-    clauses: &[(String, String)],
+    clauses: &[WhereClause],
 ) -> Result<Vec<CompiledWhere>, FesError> {
-    clauses
-        .iter()
-        .map(|(k, v)| parse_where_clause(k, v))
-        .collect()
+    clauses.iter().map(compile_plain_clause).collect()
 }
 
-fn parse_where_clause(raw_k: &str, raw_v: &str) -> Result<CompiledWhere, FesError> {
-    let k = raw_k.trim();
-    let v = raw_v.trim();
-    if k.is_empty() || v.is_empty() {
-        return Err(invalid_where(raw_k, raw_v, "empty field or value"));
+fn compile_plain_clause(clause: &WhereClause) -> Result<CompiledWhere, FesError> {
+    let field = clause.target.trim();
+    let val = clause.value.trim();
+    if !is_valid_field_name(field) || val.is_empty() {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("invalid where clause '{}': empty field or value", clause.target),
+        ));
     }
-    if let Some(last) = k.chars().last().filter(|c| matches!(c, '>' | '<' | '!')) {
-        let field = k[..k.len() - 1].trim();
-        if !is_valid_field_name(field) {
-            return Err(invalid_where(raw_k, raw_v, "invalid field name"));
+    let op = match clause.op {
+        WhereOperator::Eq => WhereOp::Eq(WhereVal::parse(val)),
+        WhereOperator::Ne => WhereOp::Ne(WhereVal::parse(val)),
+        WhereOperator::Gt => WhereOp::Gt(WhereVal::parse(val)),
+        WhereOperator::Gte => WhereOp::Gte(WhereVal::parse(val)),
+        WhereOperator::Lt => WhereOp::Lt(WhereVal::parse(val)),
+        WhereOperator::Lte => WhereOp::Lte(WhereVal::parse(val)),
+        WhereOperator::In => WhereOp::In(parse_in_list(&clause.target, val)?),
+        WhereOperator::Within | WhereOperator::Overlaps => {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!(
+                    "operator {:?} is only supported on locatable/temporal protocol targets, not '{}'",
+                    clause.op, clause.target
+                ),
+            ));
         }
-        if v.starts_with(['=', '>', '<', '!', '~']) {
-            return Err(invalid_where(raw_k, raw_v, "conflicting operator"));
-        }
-        let val = WhereVal::parse(v);
-        let op = match last {
-            '>' => WhereOp::Gte(val),
-            '<' => WhereOp::Lte(val),
-            '!' => WhereOp::Ne(val),
-            _ => unreachable!(),
-        };
-        return Ok(CompiledWhere {
-            field: field.to_owned(),
-            op,
-        });
-    }
-
-    if !is_valid_field_name(k) {
-        return Err(invalid_where(raw_k, raw_v, "unsupported operator or field"));
-    }
-    let op = parse_value_op(raw_k, v)?;
+    };
     Ok(CompiledWhere {
-        field: k.to_owned(),
+        field: field.to_owned(),
         op,
     })
 }
 
-fn parse_value_op(raw_k: &str, v: &str) -> Result<WhereOp, FesError> {
-    if v.starts_with("==") || v.starts_with('~') || v.starts_with("=~") || v.starts_with("!~") {
-        return Err(invalid_where(raw_k, v, "unsupported operator"));
-    }
-    if let Some(rest) = v.strip_prefix(">=") {
-        return make_scalar_op(raw_k, v, rest, WhereOp::Gte);
-    }
-    if let Some(rest) = v.strip_prefix("<=") {
-        return make_scalar_op(raw_k, v, rest, WhereOp::Lte);
-    }
-    if let Some(rest) = v.strip_prefix("!=") {
-        return make_scalar_op(raw_k, v, rest, WhereOp::Ne);
-    }
-    if let Some(rest) = v.strip_prefix('>') {
-        return make_scalar_op(raw_k, v, rest, WhereOp::Gt);
-    }
-    if let Some(rest) = v.strip_prefix('<') {
-        return make_scalar_op(raw_k, v, rest, WhereOp::Lt);
-    }
-    if let Some(rest) = v.strip_prefix('=') {
-        return make_scalar_op(raw_k, v, rest, WhereOp::Eq);
-    }
-    if v.len() >= 3 && (v[..3].eq_ignore_ascii_case("in:") || v[..3].eq_ignore_ascii_case("in ")) {
-        let items = parse_in_list(raw_k, v, &v[3..])?;
-        return Ok(WhereOp::In(items));
-    }
-    Ok(WhereOp::Eq(WhereVal::parse(v)))
-}
-
-fn make_scalar_op(
-    raw_k: &str,
-    raw_v: &str,
-    rest: &str,
-    ctor: fn(WhereVal) -> WhereOp,
-) -> Result<WhereOp, FesError> {
-    let trimmed = rest.trim();
-    if trimmed.is_empty() || trimmed.starts_with(['=', '>', '<', '!', '~']) {
-        return Err(invalid_where(raw_k, raw_v, "missing or malformed operand"));
-    }
-    Ok(ctor(WhereVal::parse(trimmed)))
-}
-
-fn parse_in_list(raw_k: &str, raw_v: &str, raw_list: &str) -> Result<Vec<WhereVal>, FesError> {
+pub(crate) fn parse_in_list(target: &str, raw_list: &str) -> Result<Vec<WhereVal>, FesError> {
     let mut s = raw_list.trim();
-    if s.starts_with('(') && s.ends_with(')') && s.len() >= 2 {
+    if ((s.starts_with('(') && s.ends_with(')')) || (s.starts_with('[') && s.ends_with(']')))
+        && s.len() >= 2
+    {
         s = s[1..s.len() - 1].trim();
     }
     if s.is_empty() {
-        return Err(invalid_where(raw_k, raw_v, "empty IN list"));
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("empty IN list for where target '{target}'"),
+        ));
     }
     let mut out = Vec::new();
     for part in s.split(',') {
         let item = part.trim();
         if item.is_empty() {
-            return Err(invalid_where(raw_k, raw_v, "empty item in IN list"));
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!("empty item in IN list for where target '{target}'"),
+            ));
         }
         out.push(WhereVal::parse(item));
     }
@@ -152,13 +108,6 @@ fn is_valid_field_name(field: &str) -> bool {
         && field
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
-}
-
-fn invalid_where(raw_k: &str, raw_v: &str, reason: &str) -> FesError {
-    FesError::new(
-        ErrorCode::InvalidArgument,
-        format!("invalid where clause ({reason}): '{raw_k}' / '{raw_v}'; {WHERE_SYNTAX_HINT}"),
-    )
 }
 
 pub(crate) fn entry_where_matches(

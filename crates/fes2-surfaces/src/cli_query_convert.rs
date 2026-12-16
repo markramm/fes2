@@ -1,115 +1,11 @@
 use crate::cli_query_args::{CreateArgs, MigrateArgs, PatchArgs, QueryArgs};
 use fes2_model::{
     CreateRequest, ErrorCode, FesError, MigrateRequest, PatchOp, PatchRequest, QueryRequest,
-    Request,
+    Request, WhereClause,
 };
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-
-/// Parses `FIELD=VAL`, `FIELD>=VAL`, `FIELD<=VAL`, `FIELD!=VAL`, `FIELD>VAL`, `FIELD<VAL`,
-/// or `FIELD IN VAL` into `(field, op_value)` tuples; rejects unparseable clauses immediately.
-pub(crate) fn parse_where_clause(raw: &str) -> Result<(String, String), FesError> {
-    let invalid = || {
-        FesError::new(
-            ErrorCode::InvalidArgument,
-            format!(
-                "invalid where clause '{raw}'; expected FIELD=VAL, >=, <=, !=, >, <, or FIELD IN a,b"
-            ),
-        )
-    };
-
-    let bytes = raw.as_bytes();
-    let mut found: Option<(usize, usize, &'static str)> = None;
-    for i in 0..bytes.len() {
-        let rest = &raw[i..];
-        if rest.starts_with(">=") {
-            found = Some((i, 2, ">="));
-            break;
-        }
-        if rest.starts_with("<=") {
-            found = Some((i, 2, "<="));
-            break;
-        }
-        if rest.starts_with("!=") {
-            found = Some((i, 2, "!="));
-            break;
-        }
-        if rest.starts_with('>') {
-            found = Some((i, 1, ">"));
-            break;
-        }
-        if rest.starts_with('<') {
-            found = Some((i, 1, "<"));
-            break;
-        }
-        if rest.starts_with('=') {
-            found = Some((i, 1, "="));
-            break;
-        }
-        if let Some(in_len) = match_in_operator(rest) {
-            found = Some((i, in_len, "IN"));
-            break;
-        }
-    }
-
-    let Some((idx, op_len, op)) = found else {
-        return Err(invalid());
-    };
-    let field = raw[..idx].trim();
-    let val = raw[idx + op_len..].trim();
-    if field.is_empty() || field.chars().any(char::is_whitespace) || val.is_empty() {
-        return Err(invalid());
-    }
-
-    let encoded_val = match op {
-        "=" => val.to_owned(),
-        "IN" => {
-            if val == "[]" {
-                return Err(invalid());
-            }
-            format!("IN {val}")
-        }
-        _ => format!("{op}{val}"),
-    };
-    Ok((field.to_owned(), encoded_val))
-}
-
-fn match_in_operator(rest: &str) -> Option<usize> {
-    let mut chars = rest.char_indices();
-    let (_, first) = chars.next()?;
-    if !first.is_ascii_whitespace() {
-        return None;
-    }
-    let mut after_lead_ws = 1usize;
-    for (idx, ch) in chars {
-        if !ch.is_ascii_whitespace() {
-            after_lead_ws = idx;
-            break;
-        }
-    }
-    let tail = rest.get(after_lead_ws..)?;
-    if tail.len() < 3 {
-        return None;
-    }
-    let kw = tail.get(..2)?;
-    if !kw.eq_ignore_ascii_case("in") {
-        return None;
-    }
-    let after_kw = tail.get(2..)?;
-    let first_after = after_kw.chars().next()?;
-    if !first_after.is_ascii_whitespace() {
-        return None;
-    }
-    let mut end_ws = after_lead_ws + 2;
-    for (offset, ch) in after_kw.char_indices() {
-        if !ch.is_ascii_whitespace() {
-            return Some(end_ws + offset);
-        }
-    }
-    end_ws += after_kw.len();
-    Some(end_ws)
-}
 
 pub(crate) fn build_query_request(q: QueryArgs) -> Result<Request, FesError> {
     if q.limit == 0 {
@@ -120,7 +16,7 @@ pub(crate) fn build_query_request(q: QueryArgs) -> Result<Request, FesError> {
     }
     let mut where_clauses = Vec::with_capacity(q.where_clauses.len());
     for raw in &q.where_clauses {
-        where_clauses.push(parse_where_clause(raw)?);
+        where_clauses.push(WhereClause::parse_expr(raw)?);
     }
     let entry_types: Vec<String> = q
         .entry_types

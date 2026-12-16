@@ -11,6 +11,7 @@ implements:
   - adr-0005
   - adr-0006
   - adr-0009
+  - adr-0007
 depends_on:
   - fes2-model
   - fes2-engine
@@ -32,3 +33,8 @@ Top of the crate DAG (`depends_on: [fes2-model, fes2-engine]` **only**—physica
 - **Service Daemon REST + SSE (`serve`, M2):** Long-running daemon on laptop loopback/Unix socket or trusted server enforcing `Host` & `Origin` checks, `0600` token + `HttpOnly; SameSite=Strict` cookie exchange for `EventSource` SSE, Streamable HTTP `/mcp`, `Principal` auth scopes, and `notify` filesystem watching.
 - **Static 15-Tool MCP (`mcp`, M2):** 8 read-only tools (`readOnlyHint: true`) + 7 write tools (`readOnlyHint: false`), stdio and Streamable HTTP `/mcp` transports, `isError: true` on all `FesError`s, unknown write-arg rejection (`did_you_mean`), plus `skill install` and `mcp-setup`.
 - **Stdio LSP (`lsp`, M4):** Completion, hover with staleness badges, go-to-definition, and live `kb.yaml` / link diagnostics for VS Code, Zed, and Neovim.
+
+## Dotted Query & Aggregation Parity (CLI, MCP, HTTP RPC)
+
+- **Unified `WhereClause` & Aggregation Surface (`[[adr-0007]]` §4):** CLI (`cli_query_args.rs`, `cli_query_convert.rs`), MCP `kb_query` (`mcp_schemas.rs`, `mcp_tools.rs`), and HTTP `/api/v2/rpc` `query` (`daemon_http.rs`) share identical `WhereClause` semantics (string expressions, `{target, op, value}` objects with snake_case or symbolic `op`, and legacy pairs), dotted `--sort`, and `--group-by` protocol facets.
+- **Aggregation Rendering (`render.rs`, `mcp_summary.rs`):** Emits full `QueryOutcome.aggregations` JSON envelopes and human-text `agg[<unit>:<kind>]: sum=... avg=... min=... max=... (n=..., entries=...)` summary lines in `fes query --format text` and MCP tool summaries.

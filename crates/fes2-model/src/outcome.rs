@@ -86,6 +86,22 @@ pub struct FacetBucket {
     pub count: usize,
 }
 
+/// Fixed-point quantity aggregation bucket partitioned by `(unit, kind)` over summable hits (ADR-0007 §4).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QuantityAggregation {
+    pub unit: String,
+    pub kind: String,
+    pub count: usize,
+    pub entry_count: usize,
+    pub sum_micros: i64,
+    pub sum: f64,
+    pub avg: f64,
+    pub min_micros: i64,
+    pub min: f64,
+    pub max_micros: i64,
+    pub max: f64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QueryOutcome {
     pub library: String,
@@ -101,6 +117,8 @@ pub struct QueryOutcome {
     pub identifier_matches: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub facets: BTreeMap<String, Vec<FacetBucket>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub aggregations: BTreeMap<String, QuantityAggregation>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
