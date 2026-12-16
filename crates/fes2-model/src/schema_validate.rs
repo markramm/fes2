@@ -43,6 +43,9 @@ impl KbSchema {
         for (type_name, tspec) in &self.types {
             self.validate_type_spec(type_name, tspec)?;
         }
+        for (prof_name, prof) in &self.orient_profiles {
+            crate::schema_validate_orient::validate_orient_profile(prof_name, prof)?;
+        }
         Ok(())
     }
 

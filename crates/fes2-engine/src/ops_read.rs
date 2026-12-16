@@ -124,6 +124,7 @@ pub(crate) fn load_entry_projection(
         body,
         body_truncated,
         meta_tail: meta_records,
+        meta_tail_omitted: std::collections::BTreeMap::new(),
     })
 }
 

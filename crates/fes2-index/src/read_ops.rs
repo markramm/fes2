@@ -435,6 +435,54 @@ impl SqliteIndex {
             )
             .ok()
     }
+
+    /// Finds entries within `scope` sharing `field = raw_value` (scalar or list), excluding `(focal_kb, focal_id)`.
+    pub fn find_entries_sharing_field(
+        &self,
+        focal_kb: &str,
+        focal_id: &str,
+        field: &str,
+        raw_value: &str,
+        scope: &ReadScope,
+    ) -> Result<Vec<(String, String)>, FesError> {
+        let trimmed = raw_value.trim();
+        if trimmed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (opt_kb, bare_val) = fes2_model::split_entry_ref(trimmed);
+        let target_kb = opt_kb.unwrap_or(focal_kb);
+        let qualified_val = format!("{target_kb}:{bare_val}");
+        let mut matched = BTreeSet::new();
+
+        for sql in [
+            "SELECT kb, id, val_text FROM idx_field_scalar WHERE field = ?1 AND (val_text = ?2 OR val_text = ?3)",
+            "SELECT kb, id, item_text FROM idx_field_list WHERE field = ?1 AND (item_text = ?2 OR item_text = ?3)",
+        ] {
+            let mut stmt = self
+                .conn
+                .prepare(sql)
+                .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
+            let rows = stmt
+                .query_map(params![field, bare_val, qualified_val], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
+                })
+                .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
+            for row in rows.flatten() {
+                let (kb, id, val) = row;
+                if scope.contains(&kb)
+                    && (kb != focal_kb || id != focal_id)
+                    && (val == qualified_val || kb == target_kb)
+                {
+                    matched.insert((kb, id));
+                }
+            }
+        }
+        Ok(matched.into_iter().collect())
+    }
 }
 
 fn escape_like_literal(raw: &str) -> String {

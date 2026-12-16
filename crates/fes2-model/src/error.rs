@@ -14,6 +14,7 @@ pub enum ErrorCode {
     UnsafeYamlConstruct,
     SchemaMismatch,
     LibraryTrustViolation,
+    OutsideKbRoot,
     KbNotFound,
     LeaseHeld,
     PermissionDenied,
@@ -55,6 +56,7 @@ impl ErrorCode {
             | Self::UnsafeYamlConstruct
             | Self::SchemaMismatch
             | Self::LibraryTrustViolation
+            | Self::OutsideKbRoot
             | Self::KbNotFound
             | Self::PermissionDenied => ExitCategory::DomainRefusal,
             Self::InvalidArgument => ExitCategory::UsageError,

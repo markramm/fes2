@@ -343,6 +343,7 @@ mod tests {
             budget_words: Some(800),
             claim_worker: Some("worker-a".to_owned()),
             claim_ttl_secs: Some(600),
+            cold_copy: false,
         });
         let orient_json = serde_json::to_string(&orient_req).unwrap();
         let orient_back: Request = serde_json::from_str(&orient_json).unwrap();

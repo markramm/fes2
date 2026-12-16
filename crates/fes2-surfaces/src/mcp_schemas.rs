@@ -42,7 +42,8 @@ fn read_query_tools() -> Vec<Value> {
                     "id": { "type": "string", "description": "Focal entry ID or 'kb:id' handle to orient around." },
                     "budget_words": { "type": "integer", "minimum": 1, "description": "Override word budget cap from the orient profile." },
                     "claim_worker": { "type": "string", "description": "Atomically acquire a WAL TTL lease on the focal entry for this worker ID (mutates WAL lease state)." },
-                    "claim_ttl_secs": { "type": "integer", "minimum": 1, "description": "Lease TTL in seconds when 'claim_worker' is passed (defaults to 1800)." }
+                    "claim_ttl_secs": { "type": "integer", "minimum": 1, "description": "Lease TTL in seconds when 'claim_worker' is passed (defaults to 1800)." },
+                    "cold_copy": { "type": "boolean", "description": "Strip all frontmatter fields, meta_tail, and linked sections; emit prose body only for blind review." }
                 },
                 "additionalProperties": false
             }),

@@ -81,14 +81,16 @@ fn into_core_request(cmd: Commands, base_cwd: &Path) -> Result<Request, FesError
             budget,
             claim,
             ttl,
-        } => Ok(build_orient_request(
-            profile_or_id,
-            id,
+            cold_copy,
+        } => Ok(Request::Orient(OrientRequest {
             kb,
-            budget,
-            claim,
-            ttl,
-        )),
+            profile: profile_or_id,
+            id,
+            budget_words: budget,
+            claim_worker: claim,
+            claim_ttl_secs: ttl,
+            cold_copy,
+        })),
         Commands::Get {
             targets,
             kb,
@@ -202,24 +204,6 @@ fn ensure_positive(val: Option<usize>, label: &str) -> Result<(), FesError> {
         ));
     }
     Ok(())
-}
-
-fn build_orient_request(
-    profile: Option<String>,
-    id: Option<String>,
-    kb: Option<String>,
-    budget_words: Option<usize>,
-    claim_worker: Option<String>,
-    claim_ttl_secs: Option<u64>,
-) -> Request {
-    Request::Orient(OrientRequest {
-        kb,
-        profile,
-        id,
-        budget_words,
-        claim_worker,
-        claim_ttl_secs,
-    })
 }
 
 fn build_init_request(
