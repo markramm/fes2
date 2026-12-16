@@ -206,6 +206,22 @@ fn check_unresolved_blockers(
     parsed: &ParsedEntry,
 ) -> Vec<LintFinding> {
     let mut out = Vec::new();
+    let claimable = tspec
+        .protocols
+        .get("claimable")
+        .and_then(serde_yaml::Value::as_mapping);
+    let default_state = tspec
+        .state_machine
+        .as_ref()
+        .map_or("status", |sm| sm.field.as_str());
+    let state_field = claimable
+        .and_then(|c| c.get(serde_yaml::Value::String("state".into())))
+        .and_then(serde_yaml::Value::as_str)
+        .unwrap_or(default_state);
+    let blocked_by_field = claimable
+        .and_then(|c| c.get(serde_yaml::Value::String("blocked_by".into())))
+        .and_then(serde_yaml::Value::as_str)
+        .unwrap_or("blocked_by");
     let settled: Vec<&str> = tspec
         .state_machine
         .as_ref()
@@ -214,13 +230,15 @@ fn check_unresolved_blockers(
 
     let blockers = parsed
         .fields
-        .get("blocked_by")
+        .get(blocked_by_field)
         .and_then(serde_json::Value::as_array);
     let Some(arr) = blockers else {
         return out;
     };
     for item in arr.iter().filter_map(serde_json::Value::as_str) {
-        if let Some(st) = index.scalar_field_value(kb, item, "status") {
+        let (target_kb, target_id) = fes2_model::split_entry_ref(item);
+        let lookup_kb = target_kb.unwrap_or(kb);
+        if let Some(st) = index.scalar_field_value(lookup_kb, target_id, state_field) {
             if !settled.contains(&st.as_str()) {
                 out.push(LintFinding {
                     kb: kb.to_owned(),
@@ -333,5 +351,53 @@ mod tests {
         let findings = lint_protocol_gates(&lookup, "sw", "task-2", "task-2.md", tspec, &parsed);
         assert_eq!(findings.len(), 2);
         assert!(findings.iter().all(|f| f.rule == "claimable_ready_gate"));
+    }
+
+    #[test]
+    fn lint_protocol_gates_honors_cross_kb_blockers_and_custom_slot_names() {
+        let yaml = concat!(
+            "version: 2\n",
+            "name: sw\n",
+            "relations:\n",
+            "  prereqs: { inverse: unlocks }\n",
+            "types:\n",
+            "  errand:\n",
+            "    protocols:\n",
+            "      claimable:\n",
+            "        state: readiness\n",
+            "        blocked_by: prereqs\n",
+            "        dispatchable_states: [ready]\n",
+            "        board: { gates: { ready: [no_unresolved_blockers] } }\n",
+            "    state_machine:\n",
+            "      field: readiness\n",
+            "      initial: draft\n",
+            "      settled: [done]\n",
+            "      states: [draft, ready, done]\n",
+            "    fields:\n",
+            "      readiness: { type: select, options: [draft, ready, done] }\n",
+            "      prereqs: { type: ref_list, target_types: [errand, \"other:errand\"], inverse: unlocks }\n",
+        );
+        let schema = KbSchema::parse_yaml(yaml).unwrap();
+        let tspec = schema.types.get("errand").unwrap();
+        let md = concat!(
+            "---\n",
+            "id: work-1\n",
+            "title: Work 1\n",
+            "type: errand\n",
+            "readiness: ready\n",
+            "prereqs: [\"other:dep-1\"]\n",
+            "---\n\n",
+            "Body.\n",
+        );
+        let parsed = parse_entry(md).unwrap();
+        let mut fields = BTreeMap::new();
+        fields.insert(
+            ("other".into(), "dep-1".into(), "readiness".into()),
+            "draft".into(),
+        );
+        let lookup = MockLookup { fields };
+        let findings = lint_protocol_gates(&lookup, "sw", "work-1", "work-1.md", tspec, &parsed);
+        assert_eq!(findings.len(), 1);
+        assert!(findings[0].message.contains("other:dep-1"));
     }
 }

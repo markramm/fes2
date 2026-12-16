@@ -44,6 +44,13 @@ pub fn exec_create(
     let parsed = parse_entry(&md)?;
     validate_entry_fields(handle, &req.entry_type, &parsed.fields)?;
 
+    if index.entry_exists(handle.name(), eid.as_str()) {
+        return Err(FesError::new(
+            ErrorCode::DuplicateId,
+            format!("entry '{}' already exists in KB '{}'", eid, handle.name()),
+        ));
+    }
+
     let abs_path = handle.root_dir().join(&rel_path);
     if abs_path.exists() {
         return Err(FesError::new(
@@ -215,6 +222,7 @@ fn simulate_dry_run_epistemic(
     clean_id: &str,
     patched_doc: &fes2_patch::ParsedEntry,
 ) -> Result<EpistemicState, FesError> {
+    let current = compute_epistemic_summary(index, handle.name(), clean_id)?;
     if patched_doc
         .fields
         .get("status")
@@ -228,6 +236,9 @@ fn simulate_dry_run_epistemic(
     {
         return Ok(EpistemicState::Refuted);
     }
+    if current.open_challenges > 0 || !current.contradicted_by.is_empty() {
+        return Ok(EpistemicState::Contested);
+    }
     let eid = EntryId::parse_lenient(clean_id)?;
     let meta = read_meta_with_status(handle, &eid, patched_doc)?;
     if meta.iter().any(|m| {
@@ -238,7 +249,7 @@ fn simulate_dry_run_epistemic(
     }) {
         return Ok(EpistemicState::Stale);
     }
-    Ok(compute_epistemic_summary(index, handle.name(), clean_id)?.state)
+    Ok(current.state)
 }
 
 pub fn exec_move(

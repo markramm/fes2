@@ -109,8 +109,9 @@ pub fn exec_init(req: &InitRequest) -> Result<InitOutcome, FesError> {
             format!("'{}' already exists", kb_yaml_path.display()),
         ));
     }
+    let canon_dir = std::fs::canonicalize(&req.dir).unwrap_or_else(|_| req.dir.clone());
     let inferred_name = req.name.clone().unwrap_or_else(|| {
-        req.dir
+        canon_dir
             .file_name()
             .and_then(|n| n.to_str())
             .map(EntryId::slugify)

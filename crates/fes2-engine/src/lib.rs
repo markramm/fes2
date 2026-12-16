@@ -418,4 +418,96 @@ mod tests {
         assert!(lint.findings.iter().any(|f| f.rule == "duplicate_id"));
         assert!(lint.findings.iter().any(|f| f.rule == "orphan_meta"));
     }
+
+    #[test]
+    fn init_canonicalizes_dot_dir_create_rejects_dup_id_and_dry_run_keeps_contested_precedence() {
+        let tmp = TempDir::new().unwrap();
+        let kb_dir = tmp.path().join("My Notes");
+        std::fs::create_dir_all(&kb_dir).unwrap();
+        let engine = Engine::new(&kb_dir).with_cache_dir(tmp.path().join("cache"));
+
+        // 1. Passing `kb_dir/.` infers `"my-notes"`, not `"kb"`
+        let Outcome::Init(init) = engine
+            .execute(Request::Init(InitRequest {
+                dir: kb_dir.join("."),
+                name: None,
+                template: InitTemplate::Notes,
+            }))
+            .unwrap()
+        else {
+            panic!("expected Init");
+        };
+        assert_eq!(init.kb, "my-notes");
+
+        // 2. Existing entry at a non-default path still blocks duplicate ID on `create`
+        std::fs::create_dir_all(kb_dir.join("custom")).unwrap();
+        std::fs::write(
+            kb_dir.join("custom/alt-claim.md"),
+            "---\nid: claim-1\ntitle: Alt\ntype: claim\nstatus: hypothesis\n---\n\nValue is 10. ^b1\n",
+        )
+        .unwrap();
+        let dup_err = engine
+            .execute(Request::Create(CreateRequest {
+                kb: None,
+                entry_type: "claim".into(),
+                id: Some("claim-1".into()),
+                title: "Duplicate".into(),
+                summary: None,
+                tags: Vec::new(),
+                fields: BTreeMap::new(),
+                body: "Dup.".into(),
+                dry_run: false,
+            }))
+            .unwrap_err();
+        assert_eq!(dup_err.code, ErrorCode::DuplicateId);
+
+        // 3. Verify ^b1, add Challenge (Contested), then dry-run edit breaking ^b1 -> stays Contested!
+        engine
+            .execute(Request::MetaAppend(fes2_model::MetaAppendRequest {
+                kb: None,
+                id: "claim-1".into(),
+                author: "tester".into(),
+                kind: fes2_model::MetaKind::Verification,
+                target: "^b1".into(),
+                quote: None,
+                source_ref: Some("primary-1".into()),
+                scope: None,
+                verdict: Some("verified".into()),
+                resolved: false,
+                note: "Verified".into(),
+            }))
+            .unwrap();
+        engine
+            .execute(Request::MetaAppend(fes2_model::MetaAppendRequest {
+                kb: None,
+                id: "claim-1".into(),
+                author: "challenger".into(),
+                kind: fes2_model::MetaKind::Challenge,
+                target: "^b1".into(),
+                quote: None,
+                source_ref: Some("counter-1".into()),
+                scope: None,
+                verdict: Some("contested".into()),
+                resolved: false,
+                note: "Disputed".into(),
+            }))
+            .unwrap();
+        let Outcome::Write(dry) = engine
+            .execute(Request::Patch(fes2_model::PatchRequest {
+                kb: None,
+                id: "claim-1".into(),
+                expect_hash: None,
+                reason: None,
+                ops: vec![fes2_model::PatchOp::ReplaceBlock {
+                    block_id: "b1".into(),
+                    content: "Value is 99.".into(),
+                }],
+                dry_run: true,
+            }))
+            .unwrap()
+        else {
+            panic!("expected Write");
+        };
+        assert_eq!(dry.epistemic_state, fes2_model::EpistemicState::Contested);
+    }
 }
