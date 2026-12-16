@@ -7,8 +7,8 @@ effort: S
 kind: refactor
 milestone: M2
 priority: low
-rank: 0
-status: proposed
+rank: 9
+status: accepted
 touches:
   - fes2-index
 tracks:
