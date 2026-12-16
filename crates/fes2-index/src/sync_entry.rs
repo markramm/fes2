@@ -173,7 +173,7 @@ fn tally_meta_signals(doc: &ParsedEntry, records: &[MetaRecord]) -> (i64, i64, i
                 match evaluate_verification(doc, rec) {
                     Some(VerificationStatus::Fresh) => verified += 1,
                     Some(VerificationStatus::Stale { .. }) => stale += 1,
-                    None => {}
+                    Some(VerificationStatus::Superseded { .. }) | None => {}
                 }
             }
             MetaKind::Sweep => {

@@ -1,7 +1,8 @@
 use crate::fs_lock::{atomic_write_bytes, atomic_write_str, ensure_gitignore_entry};
 use crate::ops_migrate_schema::build_v2_kb_yaml;
 use crate::ops_migrate_transform::{
-    count_out_of_scope_links, transform_markdown_bytes, TransformedEntry,
+    coerce_mixed_scalars_for_schema, count_out_of_scope_links, transform_markdown_bytes,
+    TransformedEntry,
 };
 use fes2_model::{EntryId, ErrorCode, FesError, MigrateOutcome, MigrateRequest};
 use fes2_patch::encode_meta_jsonl_line;
@@ -336,7 +337,16 @@ fn prepare_kb(
     }
 
     let existing_kb_yaml = std::fs::read_to_string(kb.source_dir.join("kb.yaml")).ok();
-    let kb_yaml = build_v2_kb_yaml(&kb.name, existing_kb_yaml.as_deref(), &schema_inputs)?;
+    let synthesized = build_v2_kb_yaml(&kb.name, existing_kb_yaml.as_deref(), &schema_inputs)?;
+    let fm_delta = coerce_mixed_scalars_for_schema(&mut entries, &synthesized.field_types)?;
+    if fm_delta >= 0 {
+        outcome.frontmatter_bytes_after += fm_delta as usize;
+    } else {
+        outcome.frontmatter_bytes_after = outcome
+            .frontmatter_bytes_after
+            .saturating_sub(fm_delta.unsigned_abs());
+    }
+    let kb_yaml = synthesized.yaml;
     let dest_dir = match &req.out {
         Some(out_root) => {
             if kb.rel_dir.as_os_str().is_empty() {

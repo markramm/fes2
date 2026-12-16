@@ -54,9 +54,20 @@ pub enum PatchOp {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InitRequest {
+    #[serde(default = "default_cwd")]
     pub dir: std::path::PathBuf,
+    #[serde(default)]
     pub name: Option<String>,
+    #[serde(default = "default_init_template")]
     pub template: InitTemplate,
+}
+
+fn default_cwd() -> std::path::PathBuf {
+    std::path::PathBuf::from(".")
+}
+
+fn default_init_template() -> InitTemplate {
+    InitTemplate::Notes
 }
 
 fn default_true() -> bool {
@@ -65,6 +76,22 @@ fn default_true() -> bool {
 
 fn default_query_limit() -> usize {
     25
+}
+
+fn default_entry_type() -> String {
+    "note".to_owned()
+}
+
+fn default_meta_target() -> String {
+    "entry".to_owned()
+}
+
+fn default_feedback_persona() -> String {
+    "agent".to_owned()
+}
+
+fn default_feedback_context() -> String {
+    "rpc".to_owned()
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -166,37 +193,53 @@ impl Default for GetRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SectionRequest {
+    #[serde(default)]
     pub kb: Option<String>,
     pub id: String,
+    #[serde(default)]
     pub heading: Option<String>,
+    #[serde(default)]
     pub block: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateRequest {
+    #[serde(default)]
     pub kb: Option<String>,
+    #[serde(default = "default_entry_type")]
     pub entry_type: String,
+    #[serde(default)]
     pub id: Option<String>,
     pub title: String,
+    #[serde(default)]
     pub summary: Option<String>,
+    #[serde(default)]
     pub tags: Vec<String>,
+    #[serde(default)]
     pub fields: BTreeMap<String, serde_json::Value>,
+    #[serde(default)]
     pub body: String,
+    #[serde(default)]
     pub dry_run: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PatchRequest {
+    #[serde(default)]
     pub kb: Option<String>,
     pub id: String,
+    #[serde(default)]
     pub expect_hash: Option<String>,
+    #[serde(default)]
     pub reason: Option<String>,
     pub ops: Vec<PatchOp>,
+    #[serde(default)]
     pub dry_run: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MoveRequest {
+    #[serde(default)]
     pub kb: Option<String>,
     pub id: String,
     pub new_rel_path: String,
@@ -204,24 +247,37 @@ pub struct MoveRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeleteRequest {
+    #[serde(default)]
     pub kb: Option<String>,
     pub id: String,
+    #[serde(default)]
     pub expect_hash: Option<String>,
+    #[serde(default)]
     pub dry_run: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MetaAppendRequest {
+    #[serde(default)]
     pub kb: Option<String>,
     pub id: String,
+    #[serde(default)]
     pub author: String,
     pub kind: MetaKind,
+    #[serde(default = "default_meta_target")]
     pub target: String,
+    #[serde(default)]
     pub quote: Option<String>,
+    #[serde(default)]
     pub source_ref: Option<String>,
+    #[serde(default)]
     pub scope: Option<String>,
+    #[serde(default)]
     pub verdict: Option<String>,
+    #[serde(default)]
     pub resolved: bool,
+    #[serde(default)]
+    pub supersedes: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub data: BTreeMap<String, serde_json::Value>,
     pub note: String,
@@ -229,22 +285,27 @@ pub struct MetaAppendRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MetaResolveRequest {
+    #[serde(default)]
     pub kb: Option<String>,
     pub id: String,
     pub challenge_id: String,
+    #[serde(default)]
     pub author: String,
     pub note: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MetaListRequest {
+    #[serde(default)]
     pub kb: Option<String>,
     pub id: String,
+    #[serde(default)]
     pub kind: Option<MetaKind>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SchemaRequest {
+    #[serde(default)]
     pub kb: Option<String>,
 }
 
@@ -296,11 +357,15 @@ pub struct MigrateRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FeedbackRequest {
+    #[serde(default = "default_cwd")]
     pub dir: std::path::PathBuf,
     pub slug: String,
+    #[serde(default = "default_feedback_persona")]
     pub persona: String,
+    #[serde(default = "default_feedback_context")]
     pub command_context: String,
     pub friction: String,
+    #[serde(default)]
     pub worked_well: Option<String>,
 }
 

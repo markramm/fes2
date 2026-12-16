@@ -255,6 +255,7 @@ fn orient_overview_aggregates_epistemic_counts_across_kbs() {
             scope: None,
             verdict: Some("verified".into()),
             resolved: false,
+            supersedes: None,
             data: BTreeMap::new(),
             note: "ok".into(),
         }))

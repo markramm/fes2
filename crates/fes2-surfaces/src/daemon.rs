@@ -218,10 +218,32 @@ pub fn event_for_request(
         Request::Delete(d) if !d.dry_run => Some(("entry.deleted", outcome_kb(), payload())),
         Request::MetaAppend(_) => Some(("meta.appended", outcome_kb(), payload())),
         Request::MetaResolve(_) => Some(("meta.resolved", outcome_kb(), payload())),
-        Request::QueueClaim(_)
-        | Request::QueueHeartbeat(_)
-        | Request::QueueRelease(_)
-        | Request::QueueTransition(_) => Some(("lease.changed", outcome_kb(), payload())),
+        Request::QueueClaim(_) | Request::QueueHeartbeat(_) | Request::QueueTransition(_) => {
+            Some(("lease.changed", outcome_kb(), payload()))
+        }
+        Request::QueueRelease(_) => match outcome {
+            Outcome::Lease(l) if l.action == "noop" => None,
+            Outcome::Init(_)
+            | Outcome::Orient(_)
+            | Outcome::Query(_)
+            | Outcome::Entry(_)
+            | Outcome::Entries(_)
+            | Outcome::Section(_)
+            | Outcome::Write(_)
+            | Outcome::Meta(_)
+            | Outcome::Neighbors(_)
+            | Outcome::Schema(_)
+            | Outcome::Lint(_)
+            | Outcome::Feedback(_)
+            | Outcome::QueueBoard(_)
+            | Outcome::QueueReady(_)
+            | Outcome::Lease(_)
+            | Outcome::QueuePulse(_)
+            | Outcome::Commit(_)
+            | Outcome::Migrate(_)
+            | Outcome::Sync(_)
+            | Outcome::Health(_) => Some(("lease.changed", outcome_kb(), payload())),
+        },
         Request::Orient(o) if o.claim_worker.is_some() => {
             Some(("lease.changed", outcome_kb(), payload()))
         }
@@ -327,6 +349,10 @@ pub fn start_daemon(cfg: DaemonConfig) -> Result<DaemonHandle, FesError> {
 }
 
 pub fn run_serve(cfg: DaemonConfig) -> i32 {
+    run_serve_with_compact(cfg, false)
+}
+
+pub fn run_serve_with_compact(cfg: DaemonConfig, compact_json: bool) -> i32 {
     let handle = match start_daemon(cfg) {
         Ok(h) => h,
         Err(err) => {
@@ -341,7 +367,13 @@ pub fn run_serve(cfg: DaemonConfig) -> i32 {
         "socket": handle.socket_path().map(|p| p.display().to_string()),
         "token_file": handle.token_file().display().to_string(),
     });
-    let _ = crate::write_stdout_line(&serde_json::to_string_pretty(&info).unwrap_or_default());
+    let line = if compact_json {
+        serde_json::to_string(&info)
+    } else {
+        serde_json::to_string_pretty(&info)
+    }
+    .unwrap_or_default();
+    let _ = crate::write_stdout_line(&line);
     while !handle.state.is_shutting_down() {
         thread::sleep(Duration::from_millis(200));
     }

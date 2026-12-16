@@ -3,10 +3,10 @@ use crate::render_queue::{
     render_commit_text, render_lease_text, render_queue_board_text, render_queue_pulse_text,
     render_queue_ready_text,
 };
+use crate::render_schema::{render_lint_text, render_migrate_text, render_schema_text};
 use fes2_model::{
-    EntryProjection, EpistemicState, FesError, LintOutcome, LintSeverity, MetaOutcome,
-    MigrateOutcome, NeighborsOutcome, OrientOutcome, Outcome, QueryOutcome, SchemaOutcome,
-    VerificationStatus,
+    EntryProjection, EpistemicState, FesError, MetaOutcome, NeighborsOutcome, OrientOutcome,
+    Outcome, QueryOutcome, VerificationStatus,
 };
 use serde_json::json;
 
@@ -302,7 +302,7 @@ fn render_orient_text(o: &OrientOutcome) -> String {
         ));
         lines.push(focal.body.trim().to_owned());
         if focal.body_truncated {
-            lines.push("[body truncated — omit --max-lines for full body]".to_owned());
+            lines.push("[body truncated — increase --budget for full body]".to_owned());
         }
     }
     for (sec_name, hits) in &o.sections {
@@ -403,43 +403,6 @@ fn render_entry_text(e: &EntryProjection, hide_fields: bool) -> String {
     lines.join("\n")
 }
 
-fn render_migrate_text(m: &MigrateOutcome) -> String {
-    let dest = m.output_dir.as_deref().unwrap_or(if m.in_place {
-        "(in-place)"
-    } else {
-        "(dry-run)"
-    });
-    let mut lines = vec![
-        format!(
-            "migrate {} -> {} (dry_run={}, in_place={})",
-            m.source, dest, m.dry_run, m.in_place
-        ),
-        format!(
-            "  scanned={} migrated={} meta_records={} kbs=[{}]",
-            m.files_scanned,
-            m.entries_migrated,
-            m.meta_records_written,
-            m.kbs_migrated.join(", ")
-        ),
-    ];
-    if m.frontmatter_bytes_before > 0 || m.frontmatter_bytes_after > 0 {
-        lines.push(format!(
-            "  frontmatter_bytes: {} -> {} | relations_normalized={} yaml_aliases={}",
-            m.frontmatter_bytes_before,
-            m.frontmatter_bytes_after,
-            m.relations_normalized,
-            m.yaml_aliases_resolved
-        ));
-    }
-    for w in &m.warnings {
-        lines.push(format!("  warning: {w}"));
-    }
-    for s in &m.skipped {
-        lines.push(format!("  skipped: {s}"));
-    }
-    lines.join("\n")
-}
-
 fn render_meta_text(m: &MetaOutcome) -> String {
     let mut lines = vec![format!(
         "[{}] {}:{} epistemic=[{}] records={}",
@@ -451,9 +414,12 @@ fn render_meta_text(m: &MetaOutcome) -> String {
     )];
     for item in &m.records {
         let status_label = match &item.verification_status {
-            Some(VerificationStatus::Fresh) => " [FRESH]",
-            Some(VerificationStatus::Stale { .. }) => " [STALE]",
-            None => "",
+            Some(VerificationStatus::Fresh) => " [FRESH]".to_owned(),
+            Some(VerificationStatus::Stale { .. }) => " [STALE]".to_owned(),
+            Some(VerificationStatus::Superseded { superseded_by }) => {
+                format!(" [SUPERSEDED by {superseded_by}]")
+            }
+            None => String::new(),
         };
         lines.push(format!(
             "  - {} {} ({}){}: {}",
@@ -477,81 +443,15 @@ fn render_neighbors_text(n: &NeighborsOutcome) -> String {
     )];
     for e in &n.edges {
         let ep_str = e.epistemic_state.map_or("missing", epistemic_badge);
-        lines.push(format!(
-            "  {} --{}--> {}:{} [{}]",
-            e.direction, e.relation, e.kb, e.id, ep_str
-        ));
-    }
-    lines.join("\n")
-}
-
-fn render_lint_text(l: &LintOutcome) -> String {
-    let mut lines = vec![format!(
-        "[{}] checked={} errors={} warnings={}",
-        l.library, l.checked_entries, l.error_count, l.warning_count
-    )];
-    for f in &l.findings {
-        let sev = match f.severity {
-            LintSeverity::Error => "ERROR",
-            LintSeverity::Warning => "WARN",
+        let hop_tag = if e.hop > 1 {
+            format!(" [hop={} via={}]", e.hop, e.via.as_deref().unwrap_or("-"))
+        } else {
+            String::new()
         };
         lines.push(format!(
-            "  [{sev}] {} ({}) [{}]: {}",
-            f.path,
-            f.id.as_deref().unwrap_or("-"),
-            f.rule,
-            f.message
+            "  {} --{}--> {}:{} [{}]{hop_tag}",
+            e.direction, e.relation, e.kb, e.id, ep_str
         ));
-    }
-    lines.join("\n")
-}
-
-fn render_schema_text(s: &SchemaOutcome) -> String {
-    let mut lines = vec![format!("library: {}", s.library)];
-    for kb in &s.kbs {
-        lines.push(format!("kb: {}", kb.kb));
-        if let Some(desc) = &kb.description {
-            lines.push(format!("  description: {desc}"));
-        }
-        lines.push("  types:".to_owned());
-        for (tname, tsum) in &kb.types {
-            let fields: Vec<String> = tsum
-                .fields
-                .iter()
-                .map(|(fk, fv)| format!("{fk}:{fv}"))
-                .collect();
-            let fields_str = if fields.is_empty() {
-                "(base fields only)".to_owned()
-            } else {
-                fields.join(", ")
-            };
-            lines.push(format!("    - {tname}: {fields_str}"));
-            if !tsum.states.is_empty() {
-                lines.push(format!("      states: [{}]", tsum.states.join(" -> ")));
-            }
-        }
-        if !kb.relations.is_empty() {
-            let rels: Vec<String> = kb
-                .relations
-                .iter()
-                .map(|(k, v)| format!("{k} ({v})"))
-                .collect();
-            lines.push(format!("  relations: {}", rels.join(", ")));
-        }
-        if !kb.orient_profiles.is_empty() {
-            lines.push(format!(
-                "  orient_profiles: {}",
-                kb.orient_profiles.join(", ")
-            ));
-        }
-        if !kb.context.is_empty() {
-            let ctxs: Vec<String> = kb
-                .context
-                .iter()
-                .map(|(p, c)| format!("{p}: {c}"))
-                .collect();
-            lines.push(format!("  context: {}", ctxs.join("; ")));
-        }
     }
     lines.join("\n")
 }

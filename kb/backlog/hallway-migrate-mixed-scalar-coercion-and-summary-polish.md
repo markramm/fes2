@@ -8,7 +8,7 @@ kind: bug
 milestone: M3
 priority: medium
 rank: 3
-status: accepted
+status: done
 touches:
   - fes2-engine
   - fes2-surfaces

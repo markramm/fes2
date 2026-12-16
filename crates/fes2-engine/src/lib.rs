@@ -16,6 +16,7 @@ mod ops_orient;
 mod ops_queue;
 mod ops_queue_helpers;
 mod ops_read;
+mod ops_schema;
 mod ops_write;
 mod validate;
 
@@ -336,7 +337,7 @@ fn dispatch_with_index(
         Request::Neighbors(req) => {
             ops_read::exec_neighbors(scoped, index, &req).map(Outcome::Neighbors)
         }
-        Request::Schema(req) => ops_orient::exec_schema(scoped, &req).map(Outcome::Schema),
+        Request::Schema(req) => ops_schema::exec_schema(scoped, &req).map(Outcome::Schema),
         Request::Lint(req) => ops_lint::exec_lint(scoped, index, &req).map(Outcome::Lint),
         Request::QueueBoard(req) => {
             ops_queue::exec_queue_board(scoped, index, &req).map(Outcome::QueueBoard)

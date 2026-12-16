@@ -55,63 +55,111 @@ pub struct LeaseRecord {
     pub expires_at: DateTime<Utc>,
 }
 
+fn default_queue_limit() -> usize {
+    25
+}
+
+fn default_lease_ttl_secs() -> u64 {
+    1800
+}
+
+fn deserialize_ttl_secs<'de, D>(deserializer: D) -> Result<u64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<u64>::deserialize(deserializer)?.unwrap_or_else(default_lease_ttl_secs))
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueueBoardRequest {
+    #[serde(default)]
     pub kb: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueueReadyRequest {
+    #[serde(default)]
     pub kb: Option<String>,
+    #[serde(default = "default_queue_limit")]
     pub limit: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueueClaimRequest {
+    #[serde(default)]
     pub kb: Option<String>,
     pub id: String,
     pub worker_id: String,
+    #[serde(default)]
     pub run_id: Option<String>,
+    #[serde(
+        default = "default_lease_ttl_secs",
+        deserialize_with = "deserialize_ttl_secs"
+    )]
     pub ttl_secs: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueueHeartbeatRequest {
+    #[serde(default)]
     pub kb: Option<String>,
     pub id: String,
     pub worker_id: String,
+    #[serde(
+        default = "default_lease_ttl_secs",
+        deserialize_with = "deserialize_ttl_secs"
+    )]
     pub ttl_secs: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueueReleaseRequest {
+    #[serde(default)]
     pub kb: Option<String>,
     pub id: String,
+    #[serde(default)]
     pub worker_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueueTransitionRequest {
+    #[serde(default)]
     pub kb: Option<String>,
     pub id: String,
     pub to_status: String,
+    #[serde(default)]
     pub reason: Option<String>,
+    #[serde(default)]
     pub expect_hash: Option<String>,
+    #[serde(default = "default_true")]
     pub release_lease: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueuePulseRequest {
+    #[serde(default)]
     pub kb: Option<String>,
+    #[serde(default)]
     pub since: Option<DateTime<Utc>>,
+    #[serde(default = "default_queue_limit")]
     pub limit: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommitRequest {
+    #[serde(default)]
     pub kb: Option<String>,
     pub ids: Vec<String>,
     pub message: String,
+    #[serde(default)]
     pub dry_run: bool,
 }
 
@@ -130,6 +178,10 @@ pub struct QueueItem {
     pub rank: Option<f64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocked_by: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub depends_on: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub blocked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lease: Option<LeaseRecord>,
     pub epistemic_state: EpistemicState,

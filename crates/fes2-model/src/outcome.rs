@@ -6,8 +6,30 @@ use crate::queue::{
     CommitOutcome, LeaseRecord, QueueBoardOutcome, QueuePulseOutcome, QueueReadyOutcome,
 };
 use crate::request::InitTemplate;
+use crate::schema::{OrientProfileSpec, StateMachineSpec};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+pub const KNOWN_LINT_RULES: &[&str] = &[
+    "frontmatter_syntax",
+    "duplicate_id",
+    "orphan_meta",
+    "schema_validation",
+    "enforce_path",
+    "claimable_ready_gate",
+    "broken_link",
+    "status_epistemic_mismatch",
+    "stale_verification",
+    "compromised_premise",
+];
+
+fn default_hop() -> usize {
+    1
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EntryProjection {
@@ -88,6 +110,8 @@ pub struct KbTypeSummary {
     pub fields: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub states: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_machine: Option<StateMachineSpec>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -162,6 +186,10 @@ pub struct NeighborEdge {
     pub title: Option<String>,
     pub resolved: bool,
     pub epistemic_state: Option<EpistemicState>,
+    #[serde(default = "default_hop")]
+    pub hop: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -195,6 +223,8 @@ pub struct LintOutcome {
     pub checked_entries: usize,
     pub error_count: usize,
     pub warning_count: usize,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub truncated: bool,
     pub findings: Vec<LintFinding>,
 }
 
@@ -282,6 +312,8 @@ pub struct SchemaKbDetail {
     pub context: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub orient_profiles: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub orient_profile_details: BTreeMap<String, OrientProfileSpec>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

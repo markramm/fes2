@@ -1,5 +1,5 @@
-use fes2_model::{ErrorCode, FesError, MetaRecord};
-use fes2_patch::parse_entry_lenient;
+use fes2_model::{ErrorCode, FesError, FieldType, MetaAnchorTarget, MetaKind, MetaRecord};
+use fes2_patch::{compute_target_hash, parse_entry_lenient};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -459,4 +459,76 @@ pub(crate) fn count_out_of_scope_links(
             }
         })
         .count()
+}
+
+fn coerce_value_for_field_type(ftype: FieldType, val: &Value) -> Option<Value> {
+    match ftype {
+        FieldType::List => match val {
+            Value::String(s) => Some(Value::Array(vec![Value::String(s.clone())])),
+            Value::Number(n) => Some(Value::Array(vec![Value::String(n.to_string())])),
+            Value::Bool(b) => Some(Value::Array(vec![Value::String(b.to_string())])),
+            Value::Array(_) | Value::Object(_) | Value::Null => None,
+        },
+        FieldType::Text | FieldType::Date | FieldType::Timestamp | FieldType::Ref => match val {
+            Value::Number(n) => Some(Value::String(n.to_string())),
+            Value::Bool(b) => Some(Value::String(b.to_string())),
+            Value::Array(_) | Value::Object(_) => serde_json::to_string(val).ok().map(Value::String),
+            Value::String(_) | Value::Null => None,
+        },
+        FieldType::Select
+        | FieldType::Sequence
+        | FieldType::Number
+        | FieldType::Boolean
+        | FieldType::RefList
+        | FieldType::Object => None,
+    }
+}
+
+pub(crate) fn coerce_mixed_scalars_for_schema(
+    entries: &mut [(std::path::PathBuf, TransformedEntry)],
+    field_types: &BTreeMap<(String, String), FieldType>,
+) -> Result<isize, FesError> {
+    let mut fm_bytes_delta: isize = 0;
+    for (_, entry) in entries.iter_mut() {
+        let mut modified = false;
+        for (fname, val) in entry.clean_fields.iter_mut() {
+            let Some(&ftype) = field_types.get(&(entry.entry_type.clone(), fname.clone())) else {
+                continue;
+            };
+            if let Some(new_val) = coerce_value_for_field_type(ftype, val) {
+                *val = new_val;
+                modified = true;
+            }
+        }
+        if !modified {
+            continue;
+        }
+        let prev_after = entry.fm_bytes_after;
+        let (_, sep, body_bytes, _) = split_frontmatter_bytes(&entry.cleaned_bytes);
+        let (new_bytes, new_after) = serialize_entry_bytes(&entry.clean_fields, sep, body_bytes)?;
+        fm_bytes_delta += new_after as isize - prev_after as isize;
+        entry.cleaned_bytes = new_bytes;
+        entry.fm_bytes_after = new_after;
+
+        if entry
+            .meta_records
+            .iter()
+            .any(|r| r.kind == MetaKind::Verification)
+        {
+            let lossy = String::from_utf8_lossy(&entry.cleaned_bytes);
+            let parsed = parse_entry_lenient(&lossy, &entry.id)?;
+            for rec in entry
+                .meta_records
+                .iter_mut()
+                .filter(|r| r.kind == MetaKind::Verification)
+            {
+                if let Ok(target) = MetaAnchorTarget::parse(&rec.target) {
+                    if let Ok(hash) = compute_target_hash(&parsed, &target, rec.quote.as_deref()) {
+                        rec.value_hash = Some(hash);
+                    }
+                }
+            }
+        }
+    }
+    Ok(fm_bytes_delta)
 }

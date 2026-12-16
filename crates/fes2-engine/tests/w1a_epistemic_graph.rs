@@ -21,6 +21,7 @@ fn make_verif_req(id: &str, target: &str, quote: Option<&str>, note: &str) -> Me
         scope: None,
         verdict: Some("verified".into()),
         resolved: false,
+        supersedes: None,
         data: BTreeMap::from([("source_tier".into(), json!("1A"))]),
         note: note.into(),
     }

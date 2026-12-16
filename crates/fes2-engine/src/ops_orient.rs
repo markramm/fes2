@@ -1,11 +1,11 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::ops_read::{load_entry_projection, locate_entry};
+use crate::ops_schema::{summarize_schema_relations, summarize_schema_types};
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
-    Capability, EntryHit, EntryProjection, ErrorCode, FesError, FieldType, KbOrientSummary,
-    KbTypeSummary, LeftOutItem, MetaRecordWithStatus, OrientOutcome, OrientRequest,
-    OrientSectionSpec, ReadScope, SchemaKbDetail, SchemaOutcome, SchemaRequest,
+    Capability, EntryHit, EntryProjection, ErrorCode, FesError, KbOrientSummary, LeftOutItem,
+    MetaRecordWithStatus, OrientOutcome, OrientRequest, OrientSectionSpec, ReadScope,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,6 +19,9 @@ pub fn exec_orient(
     }
     if let (Some(single_arg), None) = (&req.profile, &req.id) {
         return exec_single_arg_orient(scoped, index, req, single_arg);
+    }
+    if let (None, Some(focal_id)) = (&req.profile, &req.id) {
+        return exec_single_arg_orient(scoped, index, req, focal_id);
     }
     if req.claim_worker.is_some() {
         return Err(FesError::new(
@@ -397,9 +400,9 @@ fn enforce_focal_budget(
 
     let body_budget = budget.saturating_sub(fields_words);
     if body_words > body_budget {
-        let kept: Vec<&str> = focal.body.split_whitespace().take(body_budget).collect();
-        let kept_len = kept.len();
-        focal.body = kept.join(" ");
+        let (truncated_body, kept_len) =
+            truncate_words_preserving_newlines(&focal.body, body_budget);
+        focal.body = truncated_body;
         focal.body_truncated = true;
         left_out.push(LeftOutItem {
             section: section_name.to_owned(),
@@ -411,6 +414,44 @@ fn enforce_focal_budget(
         body_words = kept_len;
     }
     body_words + fields_words
+}
+
+fn truncate_words_preserving_newlines(body: &str, max_words: usize) -> (String, usize) {
+    if max_words == 0 {
+        return (String::new(), 0);
+    }
+    let mut kept_lines = Vec::new();
+    let mut used = 0usize;
+    for line in body.split('\n') {
+        let trimmed_end = line.trim_end_matches('\r');
+        let words: Vec<&str> = trimmed_end.split_whitespace().collect();
+        if words.is_empty() {
+            kept_lines.push(String::new());
+            continue;
+        }
+        if used + words.len() <= max_words {
+            kept_lines.push(trimmed_end.to_owned());
+            used += words.len();
+            if used == max_words {
+                break;
+            }
+        } else {
+            let rem = max_words.saturating_sub(used);
+            if rem > 0 {
+                let indent: String = trimmed_end
+                    .chars()
+                    .take_while(|c| c.is_whitespace())
+                    .collect();
+                kept_lines.push(format!("{indent}{}", words[..rem].join(" ")));
+                used += rem;
+            }
+            break;
+        }
+    }
+    while kept_lines.last().is_some_and(String::is_empty) {
+        kept_lines.pop();
+    }
+    (kept_lines.join("\n"), used)
 }
 
 fn push_budgeted_hit(
@@ -439,63 +480,6 @@ fn push_budgeted_hit(
         .push(hit);
 }
 
-fn summarize_schema_relations(handle: &KbHandle) -> BTreeMap<String, String> {
-    handle
-        .schema()
-        .relations
-        .iter()
-        .map(|(k, r)| {
-            let role = r
-                .effective_epistemic_role(k)
-                .map(|er| format!(" (epistemic: {er:?})"))
-                .unwrap_or_default();
-            (k.clone(), format!("inverse: {}{role}", r.inverse))
-        })
-        .collect()
-}
-
-fn summarize_schema_types(handle: &KbHandle) -> BTreeMap<String, KbTypeSummary> {
-    handle
-        .schema()
-        .types
-        .iter()
-        .map(|(tname, tspec)| {
-            let fields = tspec
-                .fields
-                .iter()
-                .map(|(fname, fspec)| {
-                    let req = if fspec.required { " (required)" } else { "" };
-                    let detail = if matches!(fspec.field_type, FieldType::Select) {
-                        format!("select[{}]{req}", fspec.options.join("|"))
-                    } else if !fspec.target_types.is_empty() {
-                        format!(
-                            "{:?}->[{}]{req}",
-                            fspec.field_type,
-                            fspec.target_types.join("|")
-                        )
-                    } else {
-                        format!("{:?}{req}", fspec.field_type)
-                    };
-                    (fname.clone(), detail)
-                })
-                .collect();
-            let states = tspec
-                .state_machine
-                .as_ref()
-                .map(|sm| sm.states.clone())
-                .unwrap_or_default();
-            (
-                tname.clone(),
-                KbTypeSummary {
-                    description: tspec.description.clone(),
-                    fields,
-                    states,
-                },
-            )
-        })
-        .collect()
-}
-
 fn load_hit_for_orient(index: &SqliteIndex, kb: &str, id: &str) -> Option<EntryHit> {
     let summary_row = index.get_entry_summary(kb, id)?;
     let ep = compute_epistemic_summary(index, kb, id).ok()?;
@@ -513,33 +497,5 @@ fn load_hit_for_orient(index: &SqliteIndex, kb: &str, id: &str) -> Option<EntryH
         score: None,
         snippet: None,
         fields,
-    })
-}
-
-pub fn exec_schema(
-    scoped: &ScopedLibrary<'_>,
-    req: &SchemaRequest,
-) -> Result<SchemaOutcome, FesError> {
-    let handles: Vec<&KbHandle> = if let Some(kb_name) = &req.kb {
-        vec![scoped.resolve_kb_for(Some(kb_name), Capability::Read)?]
-    } else {
-        scoped.authorized_handles(Capability::Read)
-    };
-    let kbs = handles
-        .into_iter()
-        .map(|h| SchemaKbDetail {
-            kb: h.name().to_owned(),
-            description: h.schema().description.clone(),
-            storage: h.storage(),
-            retention: h.retention(),
-            relations: summarize_schema_relations(h),
-            types: summarize_schema_types(h),
-            context: h.schema().context.clone(),
-            orient_profiles: h.schema().orient_profiles.keys().cloned().collect(),
-        })
-        .collect();
-    Ok(SchemaOutcome {
-        library: scoped.library_name().to_owned(),
-        kbs,
     })
 }

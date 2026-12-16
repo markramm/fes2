@@ -156,6 +156,7 @@ fn init_canonicalizes_dot_dir_create_rejects_dup_id_and_dry_run_keeps_contested_
             scope: None,
             verdict: Some("verified".into()),
             resolved: false,
+            supersedes: None,
             data: BTreeMap::new(),
             note: "Verified".into(),
         }))
@@ -172,6 +173,7 @@ fn init_canonicalizes_dot_dir_create_rejects_dup_id_and_dry_run_keeps_contested_
             scope: None,
             verdict: Some("contested".into()),
             resolved: false,
+            supersedes: None,
             data: BTreeMap::new(),
             note: "Disputed".into(),
         }))

@@ -8,7 +8,7 @@ kind: bug
 milestone: M2
 priority: high
 rank: 2
-status: accepted
+status: done
 touches:
   - fes2-model
   - fes2-engine
