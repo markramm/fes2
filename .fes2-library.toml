@@ -1,9 +1,8 @@
-# Repo-local library override for fes2 development.
-# Commands run inside this repository target the sibling fes2-kb repo by default,
-# never touching production KBs unless `--library prod` is passed explicitly.
+# Repo-local library override for FeS2 development.
+# Derived SQLite WAL index defaults to $XDG_CACHE_HOME/fes2/ (outside both Git trees).
+# Note: sibling path `../fes2-kb` requires one-time `fes2 library trust` in ~/.config/fes2/config.toml (ADR-0003 §2).
 
 library = "fes2-dev"
-index_db = "../.fes2-dev.db"
 
 [kbs.fes2-kb]
 path = "../fes2-kb"
