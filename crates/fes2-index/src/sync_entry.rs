@@ -82,7 +82,7 @@ pub(crate) fn index_single_md_file(
         .get("type")
         .and_then(serde_json::Value::as_str)
         .unwrap_or("note");
-    let meta_records = read_entry_meta_records(src.root_dir, &eid)?;
+    let meta_records = read_entry_meta_records(src.root_dir, &eid).unwrap_or_default();
     if already_deleted_id != Some(eid.as_str()) {
         delete_entry_rows(tx, src.kb_name, eid.as_str(), has_rtree)?;
     }

@@ -321,7 +321,12 @@ pub(crate) fn read_meta_with_status(
     let Some(raw) = handle.read_meta_raw(eid)? else {
         return Ok(Vec::new());
     };
-    let recs = parse_meta_jsonl(&raw)?;
+    let recs = parse_meta_jsonl(&raw).map_err(|err| {
+        FesError::new(
+            err.code,
+            format!(".kb/meta/{}: {}", eid.encoded_meta_filename(), err.message),
+        )
+    })?;
     let mut superseded_by: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
     for rec in &recs {
