@@ -7,6 +7,7 @@ mod library;
 mod ops_commit;
 mod ops_lint;
 mod ops_meta;
+mod ops_migrate;
 mod ops_orient;
 mod ops_queue;
 mod ops_read;
@@ -81,6 +82,7 @@ impl Engine {
         match request {
             Request::Init(req) => fs_lock::exec_init(&req).map(Outcome::Init),
             Request::Feedback(req) => fs_lock::exec_feedback(&req).map(Outcome::Feedback),
+            Request::Migrate(req) => ops_migrate::exec_migrate(&req).map(Outcome::Migrate),
             other @ (Request::Orient(_)
             | Request::Query(_)
             | Request::Get(_)
@@ -160,7 +162,7 @@ impl EngineSession {
     pub fn sync_for_request(&mut self, request: &Request) -> Result<(usize, usize), FesError> {
         if matches!(
             request,
-            Request::Init(_) | Request::Feedback(_) | Request::Sync { .. }
+            Request::Init(_) | Request::Feedback(_) | Request::Migrate(_) | Request::Sync { .. }
         ) {
             return Ok((0, 0));
         }
@@ -183,6 +185,7 @@ impl EngineSession {
         match request {
             Request::Init(req) => fs_lock::exec_init(&req).map(Outcome::Init),
             Request::Feedback(req) => fs_lock::exec_feedback(&req).map(Outcome::Feedback),
+            Request::Migrate(req) => ops_migrate::exec_migrate(&req).map(Outcome::Migrate),
             other @ (Request::Orient(_)
             | Request::Query(_)
             | Request::Get(_)
@@ -268,6 +271,7 @@ fn extract_scoped_kbs(req: &Request) -> Option<Vec<String>> {
         | Request::Orient(_)
         | Request::Init(_)
         | Request::Feedback(_)
+        | Request::Migrate(_)
         | Request::Health => None,
     }
 }
@@ -353,5 +357,6 @@ fn dispatch_with_index(
         Request::Commit(req) => ops_commit::exec_commit(scoped, index, &req).map(Outcome::Commit),
         Request::Init(req) => fs_lock::exec_init(&req).map(Outcome::Init),
         Request::Feedback(req) => fs_lock::exec_feedback(&req).map(Outcome::Feedback),
+        Request::Migrate(req) => ops_migrate::exec_migrate(&req).map(Outcome::Migrate),
     }
 }

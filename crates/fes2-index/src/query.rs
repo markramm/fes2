@@ -452,13 +452,8 @@ mod tests {
                 &QueryRequest {
                     kbs: vec!["tiny".into()],
                     text: Some("cobalt catalyst".into()),
-                    entry_type: None,
-                    tag: None,
-                    where_clauses: Vec::new(),
-                    epistemic_filter: None,
-                    group_by: None,
                     limit: 10,
-                    offset: 0,
+                    ..QueryRequest::default()
                 },
             )
             .unwrap();
@@ -473,13 +468,8 @@ mod tests {
                 &QueryRequest {
                     kbs: vec!["tiny".into()],
                     text: Some("cobalt unicorn".into()),
-                    entry_type: None,
-                    tag: None,
-                    where_clauses: Vec::new(),
-                    epistemic_filter: None,
-                    group_by: None,
                     limit: 10,
-                    offset: 0,
+                    ..QueryRequest::default()
                 },
             )
             .unwrap();

@@ -35,6 +35,7 @@ pub fn build_mcp_request(name: &str, args: &Value, cwd: &Path) -> Result<Request
             reject_unknown(&obj, &["kb"])?;
             Ok(Request::Lint(LintRequest {
                 kb: opt_str(&obj, "kb")?,
+                ..LintRequest::default()
             }))
         }
         "queue_inspect" => build_queue_inspect(&obj),
@@ -119,6 +120,7 @@ fn build_query(obj: &Obj) -> Result<Request, FesError> {
         group_by: opt_str(obj, "group_by")?,
         limit: opt_usize(obj, "limit")?.unwrap_or(25),
         offset: opt_usize(obj, "offset")?.unwrap_or(0),
+        ..QueryRequest::default()
     }))
 }
 
@@ -134,6 +136,7 @@ fn build_get(obj: &Obj) -> Result<Request, FesError> {
                     kb: kb.clone(),
                     id,
                     max_body_lines,
+                    ..GetRequest::default()
                 })
                 .collect(),
         ));
@@ -143,6 +146,7 @@ fn build_get(obj: &Obj) -> Result<Request, FesError> {
         kb,
         id,
         max_body_lines,
+        ..GetRequest::default()
     }))
 }
 
@@ -161,6 +165,7 @@ fn build_neighbors(obj: &Obj) -> Result<Request, FesError> {
     Ok(Request::Neighbors(NeighborsRequest {
         kb: opt_str(obj, "kb")?,
         id: req_str(obj, "id")?,
+        ..NeighborsRequest::default()
     }))
 }
 

@@ -94,7 +94,7 @@ fn lint_surfaces_corrupt_yaml_duplicate_ids_and_orphan_meta() {
     std::fs::write(kb_dir.join(".kb/meta/missing-entry.jsonl"), "").unwrap();
 
     let Outcome::Lint(lint) = engine
-        .execute(Request::Lint(LintRequest { kb: None }))
+        .execute(Request::Lint(LintRequest::default()))
         .unwrap()
     else {
         panic!("expected Lint");

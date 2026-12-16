@@ -59,11 +59,23 @@ pub struct InitRequest {
     pub template: InitTemplate,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+fn default_true() -> bool {
+    true
+}
+
+fn default_query_limit() -> usize {
+    25
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct OrientRequest {
+    #[serde(default)]
     pub kb: Option<String>,
+    #[serde(default)]
     pub profile: Option<String>,
+    #[serde(default)]
     pub id: Option<String>,
+    #[serde(default)]
     pub budget_words: Option<usize>,
     #[serde(default)]
     pub claim_worker: Option<String>,
@@ -73,22 +85,83 @@ pub struct OrientRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QueryRequest {
+    #[serde(default)]
     pub kbs: Vec<String>,
+    #[serde(default)]
     pub text: Option<String>,
+    #[serde(default)]
     pub entry_type: Option<String>,
+    #[serde(default)]
+    pub entry_types: Vec<String>,
+    #[serde(default)]
     pub tag: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
     pub where_clauses: Vec<(String, String)>,
+    #[serde(default)]
     pub epistemic_filter: Option<EpistemicState>,
+    #[serde(default)]
     pub group_by: Option<String>,
+    #[serde(default)]
+    pub sort: Option<String>,
+    #[serde(default)]
+    pub since: Option<String>,
+    #[serde(default)]
+    pub until: Option<String>,
+    #[serde(default)]
+    pub include_fields: bool,
+    #[serde(default)]
+    pub fields: Vec<String>,
+    #[serde(default = "default_query_limit")]
     pub limit: usize,
+    #[serde(default)]
     pub offset: usize,
+}
+
+impl Default for QueryRequest {
+    fn default() -> Self {
+        Self {
+            kbs: Vec::new(),
+            text: None,
+            entry_type: None,
+            entry_types: Vec::new(),
+            tag: None,
+            tags: Vec::new(),
+            where_clauses: Vec::new(),
+            epistemic_filter: None,
+            group_by: None,
+            sort: None,
+            since: None,
+            until: None,
+            include_fields: false,
+            fields: Vec::new(),
+            limit: default_query_limit(),
+            offset: 0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GetRequest {
+    #[serde(default)]
     pub kb: Option<String>,
     pub id: String,
+    #[serde(default)]
     pub max_body_lines: Option<usize>,
+    #[serde(default = "default_true")]
+    pub include_fields: bool,
+}
+
+impl Default for GetRequest {
+    fn default() -> Self {
+        Self {
+            kb: None,
+            id: String::new(),
+            max_body_lines: None,
+            include_fields: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -175,15 +248,50 @@ pub struct SchemaRequest {
     pub kb: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct NeighborsRequest {
+    #[serde(default)]
     pub kb: Option<String>,
     pub id: String,
+    #[serde(default)]
+    pub depth: Option<usize>,
+    #[serde(default)]
+    pub direction: Option<String>,
+    #[serde(default)]
+    pub relations: Vec<String>,
+    #[serde(default)]
+    pub limit: Option<usize>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LintRequest {
+    #[serde(default)]
     pub kb: Option<String>,
+    #[serde(default)]
+    pub rules: Vec<String>,
+    #[serde(default)]
+    pub min_severity: Option<String>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+    #[serde(default)]
+    pub permissive: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MigrateRequest {
+    pub source: std::path::PathBuf,
+    #[serde(default)]
+    pub out: Option<std::path::PathBuf>,
+    #[serde(default)]
+    pub in_place: bool,
+    #[serde(default)]
+    pub force: bool,
+    #[serde(default)]
+    pub dry_run: bool,
+    #[serde(default)]
+    pub max_entries: Option<usize>,
+    #[serde(default)]
+    pub kb_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -224,6 +332,7 @@ pub enum Request {
     QueueTransition(QueueTransitionRequest),
     QueuePulse(QueuePulseRequest),
     Commit(CommitRequest),
+    Migrate(MigrateRequest),
     Sync { kb: Option<String> },
     Health,
 }

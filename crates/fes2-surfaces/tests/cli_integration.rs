@@ -19,7 +19,7 @@ fn dogfoods_cleanly_on_real_fes2_kb() {
 
     // 1. Lint passes with 0 errors and 0 warnings across all fes2-kb entries
     let Outcome::Lint(lint) = engine
-        .execute(Request::Lint(LintRequest { kb: None }))
+        .execute(Request::Lint(LintRequest::default()))
         .unwrap()
     else {
         panic!("expected Lint outcome");
@@ -55,15 +55,10 @@ fn dogfoods_cleanly_on_real_fes2_kb() {
     // 3. Lexical + facet query works
     let Outcome::Query(q) = engine
         .execute(Request::Query(QueryRequest {
-            kbs: Vec::new(),
             text: Some("blake3".into()),
-            entry_type: None,
-            tag: None,
-            where_clauses: Vec::new(),
-            epistemic_filter: None,
             group_by: Some("type".into()),
             limit: 10,
-            offset: 0,
+            ..QueryRequest::default()
         }))
         .unwrap()
     else {
@@ -186,9 +181,8 @@ fn truth_functional_workflow_propagates_refuted_premise_to_synthesis() {
 
     let Outcome::Entry(entry_before) = engine
         .execute(Request::Get(GetRequest {
-            kb: None,
             id: "claim-tls-cert".into(),
-            max_body_lines: None,
+            ..GetRequest::default()
         }))
         .unwrap()
     else {
@@ -212,9 +206,8 @@ fn truth_functional_workflow_propagates_refuted_premise_to_synthesis() {
 
     let Outcome::Entry(syn_after) = engine
         .execute(Request::Get(GetRequest {
-            kb: None,
             id: "syn-postmortem".into(),
-            max_body_lines: None,
+            ..GetRequest::default()
         }))
         .unwrap()
     else {
@@ -342,15 +335,9 @@ fn query_hit_handle_and_hash_compose_into_dry_run_cas_patch() {
 
     let Outcome::Query(q) = engine
         .execute(Request::Query(QueryRequest {
-            kbs: Vec::new(),
             text: Some("Ingress".into()),
-            entry_type: None,
-            tag: None,
-            where_clauses: Vec::new(),
-            epistemic_filter: None,
-            group_by: None,
             limit: 5,
-            offset: 0,
+            ..QueryRequest::default()
         }))
         .unwrap()
     else {
@@ -474,9 +461,8 @@ fn legacy_uppercase_id_read_patch_verify_and_lint_succeed() {
 
     let Outcome::Entry(got) = engine
         .execute(Request::Get(GetRequest {
-            kb: None,
             id: "Legacy-Note-1".into(),
-            max_body_lines: None,
+            ..GetRequest::default()
         }))
         .unwrap()
     else {
@@ -524,7 +510,7 @@ fn legacy_uppercase_id_read_patch_verify_and_lint_succeed() {
     assert_eq!(meta1.epistemic.state, EpistemicState::Verified);
 
     let Outcome::Lint(lint) = engine
-        .execute(Request::Lint(LintRequest { kb: None }))
+        .execute(Request::Lint(LintRequest::default()))
         .unwrap()
     else {
         panic!("expected Lint");

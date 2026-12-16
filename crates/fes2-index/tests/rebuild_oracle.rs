@@ -136,14 +136,10 @@ fn truth_functional_epistemic_propagation_tracks_staleness() -> TestResult {
         &scope,
         &QueryRequest {
             kbs: vec!["lab".into()],
-            text: None,
-            entry_type: None,
-            tag: None,
-            where_clauses: Vec::new(),
             epistemic_filter: Some(EpistemicState::Compromised),
             group_by: Some("epistemic".into()),
             limit: 20,
-            offset: 0,
+            ..QueryRequest::default()
         },
     )?;
     assert_eq!(q_out.total, 1);

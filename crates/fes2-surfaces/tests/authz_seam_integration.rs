@@ -123,15 +123,9 @@ fn scoped_authorizer_enforces_read_scope_and_verb_capabilities() {
         .execute_as(
             &reader,
             Request::Query(QueryRequest {
-                kbs: Vec::new(),
                 text: Some("secret".into()),
-                entry_type: None,
-                tag: None,
-                where_clauses: Vec::new(),
-                epistemic_filter: None,
-                group_by: None,
                 limit: 10,
-                offset: 0,
+                ..QueryRequest::default()
             }),
         )
         .unwrap()
@@ -146,8 +140,8 @@ fn scoped_authorizer_enforces_read_scope_and_verb_capabilities() {
         .execute_as(
             &reader,
             Request::Neighbors(NeighborsRequest {
-                kb: None,
                 id: "public:p-1".into(),
+                ..NeighborsRequest::default()
             }),
         )
         .unwrap()
@@ -179,9 +173,8 @@ fn scoped_authorizer_enforces_read_scope_and_verb_capabilities() {
         .execute_as(
             &reader,
             Request::Get(GetRequest {
-                kb: None,
                 id: "secret:s-1".into(),
-                max_body_lines: None,
+                ..GetRequest::default()
             }),
         )
         .unwrap_err();
@@ -193,7 +186,7 @@ fn scoped_authorizer_enforces_read_scope_and_verb_capabilities() {
             Request::Get(GetRequest {
                 kb: Some("nonexistent".into()),
                 id: "p-1".into(),
-                max_body_lines: None,
+                ..GetRequest::default()
             }),
         )
         .unwrap_err();
@@ -263,7 +256,7 @@ fn scoped_authorizer_allows_meta_append_blocks_writes_and_filters_lint() {
     assert_eq!(meta.records[0].record.author, "reader-agent");
 
     let Outcome::Lint(lint) = engine
-        .execute_as(&reader, Request::Lint(LintRequest { kb: None }))
+        .execute_as(&reader, Request::Lint(LintRequest::default()))
         .unwrap()
     else {
         panic!("expected Lint");

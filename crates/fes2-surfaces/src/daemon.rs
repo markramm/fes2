@@ -191,6 +191,7 @@ pub fn event_for_request(
         | Outcome::QueueReady(_)
         | Outcome::QueuePulse(_)
         | Outcome::Commit(_)
+        | Outcome::Migrate(_)
         | Outcome::Sync(_)
         | Outcome::Health(_) => None,
     };
@@ -227,6 +228,7 @@ pub fn event_for_request(
         | Request::QueueReady(_)
         | Request::QueuePulse(_)
         | Request::Commit(_)
+        | Request::Migrate(_)
         | Request::Sync { .. }
         | Request::Health => None,
     }

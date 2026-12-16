@@ -48,6 +48,7 @@ fn render_jsonl_outcome(outcome: &Outcome) -> String {
         | Outcome::Lease(_)
         | Outcome::QueuePulse(_)
         | Outcome::Commit(_)
+        | Outcome::Migrate(_)
         | Outcome::Sync(_)
         | Outcome::Health(_)) => serde_json::to_string(other).unwrap_or_else(|_| "{}".to_owned()),
     }
@@ -97,6 +98,7 @@ fn render_ids_outcome(outcome: &Outcome) -> String {
         | Outcome::QueueBoard(_)
         | Outcome::QueuePulse(_)
         | Outcome::Commit(_)
+        | Outcome::Migrate(_)
         | Outcome::Sync(_)
         | Outcome::Health(_) => String::new(),
     }
@@ -197,6 +199,14 @@ fn render_text_outcome(outcome: &Outcome) -> String {
         Outcome::Lease(l) => render_lease_text(l),
         Outcome::QueuePulse(p) => render_queue_pulse_text(p),
         Outcome::Commit(c) => render_commit_text(c),
+        Outcome::Migrate(m) => format!(
+            "migrate {} -> {} (dry_run={}, entries={}, meta={})",
+            m.source,
+            m.output_dir.as_deref().unwrap_or("(in-place/dry-run)"),
+            m.dry_run,
+            m.entries_migrated,
+            m.meta_records_written
+        ),
         Outcome::Sync(s) => format!(
             "[{}] synced [{}]: indexed={}, removed={}",
             s.library,

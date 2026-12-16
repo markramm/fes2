@@ -23,14 +23,14 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
             budget,
             claim,
             ttl,
-        } => Ok(Request::Orient(OrientRequest {
-            kb,
-            profile: profile_or_id,
+        } => Ok(build_orient_request(
+            profile_or_id,
             id,
-            budget_words: budget,
-            claim_worker: claim,
-            claim_ttl_secs: ttl,
-        })),
+            kb,
+            budget,
+            claim,
+            ttl,
+        )),
         Commands::Schema { kb } => Ok(Request::Schema(SchemaRequest { kb })),
         Commands::Query(q) => build_query_request(q),
         Commands::Get {
@@ -47,7 +47,11 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
         } => Ok(Request::Section(build_section_request(
             id, selector, kb, heading, block,
         ))),
-        Commands::Neighbors { id, kb } => Ok(Request::Neighbors(NeighborsRequest { kb, id })),
+        Commands::Neighbors { id, kb } => Ok(Request::Neighbors(NeighborsRequest {
+            kb,
+            id,
+            ..NeighborsRequest::default()
+        })),
         Commands::Create(c) => build_create_request(c),
         Commands::Patch(p) => build_patch_request(p),
         Commands::Move { id, new_path, kb } => Ok(Request::Move(MoveRequest {
@@ -68,18 +72,10 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
         })),
         Commands::Meta(m) => build_meta_request(m),
         Commands::Queue(q) => q.into_request(),
-        Commands::Commit {
-            targets,
-            kb,
-            message,
-            dry_run,
-        } => Ok(Request::Commit(CommitRequest {
-            kb,
-            ids: targets,
-            message,
-            dry_run,
-        })),
-        Commands::Lint { kb } => Ok(Request::Lint(LintRequest { kb })),
+        Commands::Commit { targets, kb, message, dry_run } => {
+            Ok(Request::Commit(CommitRequest { kb, ids: targets, message, dry_run }))
+        }
+        Commands::Lint { kb } => Ok(Request::Lint(LintRequest { kb, ..LintRequest::default() })),
         Commands::Sync { kb } => Ok(Request::Sync { kb }),
         Commands::Health => Ok(Request::Health),
         Commands::Batch
@@ -90,22 +86,29 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
             ErrorCode::InvalidArgument,
             "transport subcommands cannot be invoked inside 'fes batch'",
         )),
-        Commands::Feedback {
-            slug,
-            persona,
-            context,
-            friction,
-            worked_well,
-            dir,
-        } => Ok(build_feedback_request(
-            dir.unwrap_or_else(|| base_cwd.join("feedback")),
-            slug,
-            persona,
-            context,
-            friction,
-            worked_well,
-        )),
+        Commands::Feedback { slug, persona, context, friction, worked_well, dir } => {
+            let target_dir = dir.unwrap_or_else(|| base_cwd.join("feedback"));
+            Ok(build_feedback_request(target_dir, slug, persona, context, friction, worked_well))
+        }
     }
+}
+
+fn build_orient_request(
+    profile: Option<String>,
+    id: Option<String>,
+    kb: Option<String>,
+    budget_words: Option<usize>,
+    claim_worker: Option<String>,
+    claim_ttl_secs: Option<u64>,
+) -> Request {
+    Request::Orient(OrientRequest {
+        kb,
+        profile,
+        id,
+        budget_words,
+        claim_worker,
+        claim_ttl_secs,
+    })
 }
 
 fn build_init_request(
@@ -177,6 +180,7 @@ fn build_get_request(
             kb,
             id: expanded.remove(0),
             max_body_lines: max_lines,
+            ..GetRequest::default()
         }))
     } else {
         let reqs = expanded
@@ -185,6 +189,7 @@ fn build_get_request(
                 kb: kb.clone(),
                 id,
                 max_body_lines: max_lines,
+                ..GetRequest::default()
             })
             .collect();
         Ok(Request::GetMany(reqs))
@@ -264,6 +269,7 @@ fn build_query_request(q: QueryArgs) -> Result<Request, FesError> {
         group_by: q.group_by,
         limit: q.limit,
         offset: q.offset,
+        ..QueryRequest::default()
     }))
 }
 

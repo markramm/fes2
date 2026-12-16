@@ -206,7 +206,9 @@ fn run_batch_stdin(cwd: &Path) -> i32 {
             .and_then(|req| match &mut session {
                 Some(sess) => sess.execute_as(&principal, req),
                 None => match req {
-                    fes2_model::Request::Init(_) | fes2_model::Request::Feedback(_) => {
+                    fes2_model::Request::Init(_)
+                    | fes2_model::Request::Feedback(_)
+                    | fes2_model::Request::Migrate(_) => {
                         engine.execute_as(&principal, req)
                     }
                     other @ (fes2_model::Request::Orient(_)

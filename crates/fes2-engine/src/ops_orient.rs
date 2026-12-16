@@ -64,7 +64,9 @@ pub fn exec_orient(
         library: scoped.library_name().to_owned(),
         profile: None,
         kbs,
+        epistemic_counts: BTreeMap::new(),
         focal_entry: None,
+        lease: None,
         sections: BTreeMap::new(),
         left_out: Vec::new(),
     })
@@ -93,6 +95,21 @@ fn apply_focal_section_filters(focal: &mut EntryProjection, sec: &OrientSectionS
     }
 }
 
+fn maybe_claim_orient_lease(
+    scoped: &ScopedLibrary<'_>,
+    index: &mut SqliteIndex,
+    kb: &str,
+    id: &str,
+    req: &OrientRequest,
+) -> Result<Option<fes2_model::LeaseRecord>, FesError> {
+    let Some(worker) = &req.claim_worker else {
+        return Ok(None);
+    };
+    scoped.require_capability(kb, Capability::Claim)?;
+    let lease = index.claim_lease(kb, id, worker, None, req.claim_ttl_secs.unwrap_or(1800))?;
+    Ok(Some(lease))
+}
+
 fn exec_profile_orient(
     scoped: &ScopedLibrary<'_>,
     index: &mut SqliteIndex,
@@ -112,16 +129,7 @@ fn exec_profile_orient(
         )
         .with_did_you_mean(handle.schema().orient_profiles.keys().cloned().collect()));
     };
-    if let Some(worker) = &req.claim_worker {
-        scoped.require_capability(handle.name(), Capability::Claim)?;
-        let _ = index.claim_lease(
-            handle.name(),
-            &clean_id,
-            worker,
-            None,
-            req.claim_ttl_secs.unwrap_or(1800),
-        )?;
-    }
+    let _lease = maybe_claim_orient_lease(scoped, index, handle.name(), &clean_id, req)?;
 
     let scope = scoped.read_scope();
     let mut focal = load_entry_projection(scoped, index, handle, &clean_id, &rel_path, None)?;
@@ -201,7 +209,9 @@ fn exec_profile_orient(
         library: scoped.library_name().to_owned(),
         profile: Some(profile_name.to_owned()),
         kbs: Vec::new(),
+        epistemic_counts: BTreeMap::new(),
         focal_entry: Some(focal),
+        lease: None,
         sections,
         left_out,
     })
@@ -293,7 +303,9 @@ fn exec_single_arg_orient(
             library: scoped.library_name().to_owned(),
             profile: Some("default".to_owned()),
             kbs: Vec::new(),
+            epistemic_counts: BTreeMap::new(),
             focal_entry: Some(focal),
+            lease: None,
             sections,
             left_out: Vec::new(),
         });
