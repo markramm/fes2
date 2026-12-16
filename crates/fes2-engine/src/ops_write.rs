@@ -5,6 +5,7 @@ use crate::ops_read::{locate_entry, read_meta_with_status};
 use crate::validate::{
     coerce_fields_for_type, prepare_new_entry, validate_entry_fields, validate_state_transition,
 };
+use crate::validate_state_rules::check_unique_while_open;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
     Capability, CreateRequest, DeleteRequest, EntryId, EpistemicState, ErrorCode, FesError,
@@ -44,6 +45,7 @@ pub fn exec_create(
     });
     let parsed = parse_entry(&md)?;
     validate_entry_fields(handle, &req.entry_type, &parsed.fields)?;
+    check_unique_while_open(handle, index, &req.entry_type, eid.as_str(), &parsed.fields)?;
 
     if index.entry_exists(handle.name(), eid.as_str()) {
         return Err(FesError::new(
@@ -142,31 +144,62 @@ pub fn exec_patch(
         .unwrap_or("note");
 
     validate_entry_fields(handle, entry_type, &patched.parsed.fields)?;
-    if let Some(tspec) = handle.schema().types.get(entry_type) {
-        if transitions_into_settled(tspec, &before_parsed.fields, &patched.parsed.fields) {
-            scoped.require_capability(handle.name(), Capability::TransitionApprove)?;
-        }
-        validate_state_transition(
-            tspec,
-            &before_parsed.fields,
-            &patched.parsed.fields,
-            req.reason.as_deref(),
-        )?;
-    }
+    enforce_patch_state_and_dedupe(
+        &PatchStateCtx {
+            scoped,
+            handle,
+            entry_type,
+            clean_id: &clean_id,
+            reason: req.reason.as_deref(),
+        },
+        index,
+        &before_parsed.fields,
+        &patched.parsed.fields,
+    )?;
 
+    finalize_patch_outcome(
+        &PatchFinalizeCtx {
+            scoped,
+            handle,
+            clean_id: &clean_id,
+            rel_path: &rel_path,
+            abs_path: &abs_path,
+            current_raw: &current_raw,
+            dry_run: req.dry_run,
+        },
+        index,
+        &patched,
+    )
+}
+
+struct PatchFinalizeCtx<'a> {
+    scoped: &'a ScopedLibrary<'a>,
+    handle: &'a KbHandle,
+    clean_id: &'a str,
+    rel_path: &'a str,
+    abs_path: &'a std::path::Path,
+    current_raw: &'a str,
+    dry_run: bool,
+}
+
+fn finalize_patch_outcome(
+    ctx: &PatchFinalizeCtx<'_>,
+    index: &mut SqliteIndex,
+    patched: &fes2_patch::PatchedDocument,
+) -> Result<WriteOutcome, FesError> {
     let new_hash = compute_blake3_hex(patched.content.as_bytes());
-    let entry_ref = format!("{}:{clean_id}", handle.name());
-    if req.dry_run {
+    let entry_ref = format!("{}:{}", ctx.handle.name(), ctx.clean_id);
+    if ctx.dry_run {
         let diff = patched
             .changed
-            .then(|| render_unified_diff(&rel_path, &current_raw, &patched.content));
-        let sim_ep = simulate_dry_run_epistemic(handle, index, &clean_id, &patched.parsed)?;
+            .then(|| render_unified_diff(ctx.rel_path, ctx.current_raw, &patched.content));
+        let sim_ep = simulate_dry_run_epistemic(ctx.handle, index, ctx.clean_id, &patched.parsed)?;
         return Ok(WriteOutcome {
-            library: scoped.library_name().to_owned(),
+            library: ctx.scoped.library_name().to_owned(),
             entry_ref,
-            kb: handle.name().to_owned(),
-            id: clean_id,
-            path: rel_path,
+            kb: ctx.handle.name().to_owned(),
+            id: ctx.clean_id.to_owned(),
+            path: ctx.rel_path.to_owned(),
             content_hash: new_hash,
             dry_run: true,
             changed: patched.changed,
@@ -176,23 +209,57 @@ pub fn exec_patch(
     }
 
     if patched.changed {
-        atomic_write_str(&abs_path, &patched.content)?;
-        index.sync_kb(&handle.as_disk_source())?;
+        atomic_write_str(ctx.abs_path, &patched.content)?;
+        index.sync_kb(&ctx.handle.as_disk_source())?;
     }
-    let ep = compute_epistemic_summary(index, handle.name(), &clean_id)?;
+    let ep = compute_epistemic_summary(index, ctx.handle.name(), ctx.clean_id)?;
 
     Ok(WriteOutcome {
-        library: scoped.library_name().to_owned(),
+        library: ctx.scoped.library_name().to_owned(),
         entry_ref,
-        kb: handle.name().to_owned(),
-        id: clean_id,
-        path: rel_path,
+        kb: ctx.handle.name().to_owned(),
+        id: ctx.clean_id.to_owned(),
+        path: ctx.rel_path.to_owned(),
         content_hash: new_hash,
         dry_run: false,
         changed: patched.changed,
         diff: None,
         epistemic_state: ep.state,
     })
+}
+
+struct PatchStateCtx<'a> {
+    scoped: &'a ScopedLibrary<'a>,
+    handle: &'a KbHandle,
+    entry_type: &'a str,
+    clean_id: &'a str,
+    reason: Option<&'a str>,
+}
+
+fn enforce_patch_state_and_dedupe(
+    ctx: &PatchStateCtx<'_>,
+    index: &mut SqliteIndex,
+    before_fields: &std::collections::BTreeMap<String, serde_json::Value>,
+    after_fields: &std::collections::BTreeMap<String, serde_json::Value>,
+) -> Result<(), FesError> {
+    if let Some(tspec) = ctx.handle.schema().types.get(ctx.entry_type) {
+        if transitions_into_settled(tspec, before_fields, after_fields) {
+            ctx.scoped
+                .require_capability(ctx.handle.name(), Capability::TransitionApprove)?;
+        }
+        validate_state_transition(tspec, before_fields, after_fields, ctx.reason)?;
+        if tspec.unique_while_open.is_some() {
+            index.sync_kb(&ctx.handle.as_disk_source())?;
+            check_unique_while_open(
+                ctx.handle,
+                index,
+                ctx.entry_type,
+                ctx.clean_id,
+                after_fields,
+            )?;
+        }
+    }
+    Ok(())
 }
 
 fn transitions_into_settled(

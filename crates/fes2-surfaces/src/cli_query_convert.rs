@@ -266,8 +266,33 @@ fn parse_kv_scalar_item(raw: &str) -> Result<(String, serde_json::Value), FesErr
             format!("invalid KEY=VALUE argument '{raw}'"),
         ));
     };
-    Ok((
-        k.trim().to_owned(),
-        serde_json::Value::String(v_raw.trim().to_owned()),
-    ))
+    let v = v_raw.trim();
+    if v.starts_with('{') && v.ends_with('}') {
+        let parsed: serde_json::Value = serde_json::from_str(v).map_err(|e| {
+            FesError::new(
+                ErrorCode::InvalidArgument,
+                format!("invalid JSON in '{raw}': {e}"),
+            )
+        })?;
+        return Ok((k.trim().to_owned(), parsed));
+    }
+    Ok((k.trim().to_owned(), serde_json::Value::String(v.to_owned())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_kv_scalar_item;
+
+    #[test]
+    fn parse_kv_scalar_item_parses_json_objects_and_keeps_scalars_literal() {
+        let (k, v) = parse_kv_scalar_item(r#"checks={"name":"a","ok":true}"#).unwrap();
+        assert_eq!(k, "checks");
+        assert_eq!(v, serde_json::json!({"name": "a", "ok": true}));
+
+        let (k2, v2) = parse_kv_scalar_item("tags=priority,urgent").unwrap();
+        assert_eq!(k2, "tags");
+        assert_eq!(v2, serde_json::json!("priority,urgent"));
+
+        assert!(parse_kv_scalar_item("checks={broken}").is_err());
+    }
 }

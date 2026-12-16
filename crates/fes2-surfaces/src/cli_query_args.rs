@@ -99,7 +99,7 @@ pub struct CreateArgs {
     /// Tag to attach (repeatable: `--tag a --tag b`)
     #[arg(long = "tag")]
     pub tags: Vec<String>,
-    /// Frontmatter field `KEY=VALUE` (repeat `-f k=a -f k=b` or pass JSON `-f k=["a","b"]` for lists; comma strings stay literal)
+    /// Frontmatter field `KEY=VALUE` (repeat `-f k=a -f k=b` or pass JSON `-f k=["a","b"]` / `-f 'obj={"k":"v"}'`; dotted paths are not split into nested objects)
     #[arg(short = 'f', long = "field")]
     pub fields: Vec<String>,
     /// Markdown body prose (supports headings, `[[wikilinks]]`, and trailing `^block-id` anchors)
@@ -131,13 +131,13 @@ pub struct PatchArgs {
     /// Explanation required by guarded `state_machine` transitions
     #[arg(long)]
     pub reason: Option<String>,
-    /// Set frontmatter field `KEY=VALUE` (repeatable)
+    /// Set frontmatter field `KEY=VALUE` (repeatable; pass JSON `-s k=["a"]` or `-s 'obj={"k":"v"}'` for arrays/objects)
     #[arg(long = "set")]
     pub sets: Vec<String>,
-    /// Append item `KEY=ITEM` to a list or `ref_list` field (idempotent, repeatable)
+    /// Append item `KEY=ITEM` to a list or `ref_list` field (idempotent, repeatable; accepts JSON object `'obj_list={"k":"v"}'`)
     #[arg(long = "append")]
     pub appends: Vec<String>,
-    /// Remove item `KEY=ITEM` from a list or `ref_list` field (repeatable)
+    /// Remove item `KEY=ITEM` from a list or `ref_list` field (repeatable; accepts JSON object `'obj_list={"k":"v"}'`)
     #[arg(long = "remove")]
     pub removes: Vec<String>,
     /// Remove an optional frontmatter key completely
