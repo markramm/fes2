@@ -35,10 +35,10 @@ tags:
 
 ## Goal
 
-Bring the multi-agent coordination substrate, shared daemon service layer, standardized protocol query engine, and layered artifact/storage seams online cleanly by executing M2 in two phased milestones rather than one oversized drop:
+Bring the multi-agent coordination substrate, shared daemon service layer, standardized protocol query engine, and layered artifact/storage seams online cleanly by executing M2 in two phased milestones:
 
-1. **[[m2a-coordination-leases-orient-commit-mcp]]** — Service daemon foundation (`fes2 serve` with Unix socket/loopback REST+SSE, Streamable HTTP `/mcp` + stdio MCP, serialized write queue, wire-serializable `Request`/tagged envelope, `Principal` context, local CLI auto-client with direct WAL fallback), `claimable` WAL TTL leases & queue verbs, full word-budgeted `orient --claim`, path-scoped `fes2 commit`, bundled skills, and `[[adr-0008]]` primary-source epistemic enforcement + Proviso sweep ingest.
-2. **[[m2b-protocols-query-algebra-and-rest-sse]]** — Generalized protocol table projections (`[[adr-0007]]`: `temporal`, unified `locatable` R\*Tree, `quantifiable`, `identifiable`, `synthesizing`), consolidated `idx_edge` graph topologies (`tree`/`dag`/`network`), dotted `WhereClause` query algebra, layered artifacts + log sources (`fes2 artifact attach/attach-layer/ingest/verify`), and per-KB `CollectionStore` backends (`sqlite`/`log_stream`) + shared-server `FES2_URL` remote mode (`[[adr-0009]]`).
+1. **[[m2a-coordination-leases-orient-commit-mcp]] (Done)** — Service daemon foundation (`fes2 serve` with Unix socket/loopback REST+SSE, Streamable HTTP `/mcp` + stdio MCP, serialized write queue, wire-serializable `Request`/tagged envelope, `Principal` context, local CLI auto-client with direct WAL fallback), `claimable` WAL TTL leases & queue verbs, full word-budgeted `orient --claim`, path-scoped `fes2 commit`, bundled skills, and `[[adr-0008]]` primary-source epistemic enforcement + Proviso sweep ingest (including post-merge hallway friction polish).
+2. **[[m2b-protocols-query-algebra-and-rest-sse]] (Planned)** — Decomposed into 6 `S`-sized vertical slices: [[m2b-1-protocol-table-projections]], [[m2b-2-dotted-query-algebra-and-aggregations]], [[m2b-3-unified-idx-edge-topologies-and-graph-queries]], [[m2b-4-layered-artifacts-and-proviso-ingest]], [[m2b-5-collection-store-backends]], and [[m2b-6-remote-daemon-client-and-retention-lint]].
 
 ## Acceptance Criteria
 

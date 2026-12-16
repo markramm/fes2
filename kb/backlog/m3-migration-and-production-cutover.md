@@ -37,14 +37,19 @@ Migrate existing Pyrite v1 production knowledge bases (17+ KBs), skill wrappers,
 
 ## Scope
 
-1. **`fes2 migrate` Command (`[[adr-0001]]`, `[[adr-0002]]`, `[[adr-0003]]`)**
-   - Upgrade Pyrite v1 `kb.yaml` files to v2 syntax (`fields:` consolidation, 1:1 `relations:`, explicit `protocols:` bindings with slot remapping and multi-figure `financial` mappings, directed `state_machine`, and `context:` extraction)—tested in `--dry-run` mode against multi-KB production schemas early to validate every protocol slot design.
+### Already Shipped on `main` (Wave 2 + Coercion Polish)
+
+- Native Rust `fes migrate` converting Pyrite v1 `kb.yaml` files, extracting frontmatter claim/source/log arrays into `.kb/meta/<encoded-id>.jsonl`, synthesizing v2 types/relations, coercing mixed scalar/list/text values with refreshed verification hashes (verified at `0` `schema_validation` errors across 7,863 `sample-research-kb` entries), and supporting `--dry-run`, `--out`, `--in-place`, and `--max-entries`.
+
+### Remaining M3 Work
+
+1. **`fes2 migrate` Parity Gaps (`[[adr-0001]]`, `[[adr-0002]]`)**
    - `--pin-ids`: Pin missing `id:` lines on legacy files under `--dry-run` unified diff preview.
-   - `--extract-logs`: Move bulky frontmatter log arrays (`editorial_notes`, `revision_log`, `fact_check_log`, `drafter_log`, `manuscript_review`, `publish_audit`, `claims`, `proof_documents`) out of `.md` frontmatter into `.kb/meta/<encoded-id>.jsonl`, shrinking 700-line draft headers to slim state fields with full round-trip verification before touching originals.
+   - Verify 100% editorial pass-log preservation and `orient` profile rendering (`editorial-reviser`, `editorial-fact-checker`) on migrated `drafts`.
 2. **Winning Semantic / Rerank Search Leg (`[[adr-0004]]`)**
    - Integrate the winner of `[[spike-search-backend-benchmark]]` behind lazy initialization, Cargo feature flags, and whole-entry passage chunking.
 3. **Agent Skill & External UI Cutover (`[[adr-0005]]`)**
-   - Replace legacy Python CLI wrappers (`kb`, `orient.py`, `backlog.py`) in agent skills with direct `fes2` CLI commands and declarative `orient_profiles` (one profile per editorial/research role, e.g., `editorial-reviser`, `editorial-fact-checker`, `research-worker`).
+   - Replace legacy Python CLI wrappers (`kb`, `orient.py`, `backlog.py`) in agent skills with direct `fes2` CLI commands and declarative `orient_profiles`.
    - Switch external operator UIs from raw disk byte-scanning and 1s-per-write Python CLI calls to `fes2 query` / `fes2 patch` / `/api/v2/events` SSE while keeping external GitHub/CI/Proviso-gate readers intact.
 
 ## Acceptance Criteria
