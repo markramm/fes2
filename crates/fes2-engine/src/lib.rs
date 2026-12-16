@@ -4,6 +4,7 @@
 mod authz;
 mod fs_lock;
 mod library;
+mod lint_topology;
 mod ops_commit;
 mod ops_lint;
 mod ops_meta;

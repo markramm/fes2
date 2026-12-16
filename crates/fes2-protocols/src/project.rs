@@ -1,3 +1,5 @@
+use crate::project_connective::project_connective;
+pub use crate::project_connective::EdgeRow;
 use crate::project_helpers::{
     eval_verification_state, field_as_f64, field_as_str, field_as_string_list,
     is_promoting_verification, normalize_address, parse_temporal_bounds, resolve_slot_or_literal,
@@ -103,6 +105,7 @@ pub struct ProtocolProjections {
     pub aliases: Vec<AliasRow>,
     pub hub_spokes: Vec<HubSpokeRow>,
     pub verifications: Vec<VerificationRow>,
+    pub edges: Vec<EdgeRow>,
 }
 
 /// Projects protocol bindings and verification records for one entry into canonical row structs (ADR-0007).
@@ -143,6 +146,9 @@ pub fn project_entry_protocols(
         }
         if let Some(binding) = tspec.protocols.get("synthesizing") {
             project_synthesizing(kb, id, binding, parsed, &mut out.hub_spokes);
+        }
+        if let Some(binding) = tspec.protocols.get("connective") {
+            project_connective(kb, id, binding, parsed, &mut out.edges);
         }
     }
     project_aliases(kb, id, parsed, &mut out.aliases);

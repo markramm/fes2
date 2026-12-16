@@ -309,8 +309,11 @@ fn build_match_basis(
     {
         match_basis.push("structured_facets".to_owned());
     }
-    if !protocol_plan.is_empty() {
+    if protocol_plan.has_protocol_groups() {
         match_basis.push("protocol_projections".to_owned());
+    }
+    if protocol_plan.has_graph_predicates() {
+        match_basis.push("graph_traversal".to_owned());
     }
     match_basis
 }

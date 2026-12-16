@@ -19,11 +19,61 @@ pub enum EpistemicRole {
     Supersedes,
 }
 
+/// Graph topology invariant for a declared relation (ADR-0007 §3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RelationTopology {
+    /// Strict rooted tree/forest with declared `parent` polarity (`dst` or `src`) and zero cycles.
+    Tree,
+    /// Directed acyclic graph (multi-parent diamonds allowed, zero cycles).
+    Dag,
+    /// General directed network (cycles allowed).
+    Network,
+    /// Symmetric relation (cycles allowed; `inverse == relation_name` default).
+    Symmetric,
+}
+
+impl RelationTopology {
+    /// Returns lowercase wire/SQL identifier for this topology.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Tree => "tree",
+            Self::Dag => "dag",
+            Self::Network => "network",
+            Self::Symmetric => "symmetric",
+        }
+    }
+}
+
+/// Parent direction for `topology: tree` relations (`ADR-0007` §3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TreeParent {
+    /// Child points to parent (`src -> dst`, e.g. `subtask_of`, `parent_org`): `out-degree <= 1`.
+    Dst,
+    /// Parent points to children (`src -> dst`, e.g. `subsidiaries`): `in-degree <= 1`.
+    Src,
+}
+
+impl TreeParent {
+    /// Returns lowercase wire/SQL identifier for tree parent direction.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Dst => "dst",
+            Self::Src => "src",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RelationSpec {
     pub inverse: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub epistemic_role: Option<EpistemicRole>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topology: Option<RelationTopology>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<TreeParent>,
 }
 
 impl RelationSpec {
@@ -38,6 +88,18 @@ impl RelationSpec {
             "depends_on" | "rests_on" | "premises" => Some(EpistemicRole::DependsOn),
             "supersedes" => Some(EpistemicRole::Supersedes),
             _ => None,
+        }
+    }
+
+    /// Resolves explicit `topology` or ADR-0007 §3 default (`symmetric` if `inverse == name`, else `network`).
+    pub fn effective_topology(&self, relation_name: &str) -> RelationTopology {
+        if let Some(explicit) = self.topology {
+            return explicit;
+        }
+        if self.inverse == relation_name {
+            RelationTopology::Symmetric
+        } else {
+            RelationTopology::Network
         }
     }
 }
@@ -201,6 +263,24 @@ impl KbSchema {
                 ErrorCode::SchemaMismatch,
                 "kb.yaml 'name' must not be empty",
             ));
+        }
+        for (rel_name, rel) in &self.relations {
+            if rel.topology == Some(RelationTopology::Tree) && rel.parent.is_none() {
+                return Err(FesError::new(
+                    ErrorCode::SchemaMismatch,
+                    format!(
+                        "relation '{rel_name}' declares topology: tree without required 'parent: dst | src'"
+                    ),
+                ));
+            }
+            if rel.parent.is_some() && rel.topology != Some(RelationTopology::Tree) {
+                return Err(FesError::new(
+                    ErrorCode::SchemaMismatch,
+                    format!(
+                        "relation '{rel_name}' declares 'parent' which is only valid with topology: tree"
+                    ),
+                ));
+            }
         }
         for (type_name, tspec) in &self.types {
             self.validate_type_spec(type_name, tspec)?;

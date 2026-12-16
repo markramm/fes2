@@ -337,9 +337,21 @@ fn normalize_sugar(mut clause: WhereClause) -> WhereClause {
     clause
 }
 
-fn is_valid_target_name(target: &str) -> bool {
-    !target.is_empty()
-        && target
-            .bytes()
+fn is_plain_ident(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
+
+fn is_valid_target_name(target: &str) -> bool {
+    if is_plain_ident(target) {
+        return true;
+    }
+    let Some((func, rest)) = target.split_once('(') else {
+        return false;
+    };
+    let Some(args) = rest.strip_suffix(')') else {
+        return false;
+    };
+    is_plain_ident(func) && !args.is_empty() && args.split(',').map(str::trim).all(is_plain_ident)
 }

@@ -25,10 +25,7 @@ impl SqliteIndex {
     /// Incrementally synchronizes SQLite derived tables against disk `.md` and `.kb/meta/*.jsonl` files.
     pub fn sync_kb(&mut self, src: &KbDiskSource<'_>) -> Result<KbSyncStats, FesError> {
         let has_rtree = self.has_rtree_support();
-        let schema_hash = format!(
-            "v2-proto1:{}",
-            compute_blake3_hex(src.schema_raw.as_bytes())
-        );
+        let schema_hash = format!("v2-edge1:{}", compute_blake3_hex(src.schema_raw.as_bytes()));
         let md_files = collect_markdown_files(src.root_dir)?;
         let meta_files = collect_meta_files(src.root_dir)?;
 
@@ -50,6 +47,7 @@ impl SqliteIndex {
         let force_full = prev_schema_hash.as_deref() != Some(schema_hash.as_str());
         if force_full {
             purge_kb_derived_rows(&tx, src.kb_name, has_rtree)?;
+            sync_relation_meta(&tx, src.kb_name, src.schema)?;
             tx.execute(
                 "INSERT OR REPLACE INTO idx_kb_state (kb, root_path, schema_hash) VALUES (?1, ?2, ?3)",
                 params![src.kb_name, src.root_dir.to_string_lossy().as_ref(), schema_hash],
@@ -135,6 +133,21 @@ impl SqliteIndex {
     }
 }
 
+fn sync_relation_meta(tx: &Transaction<'_>, kb: &str, schema: &KbSchema) -> Result<(), FesError> {
+    tx.execute("DELETE FROM idx_relation_meta WHERE kb = ?1", params![kb])
+        .map_err(sql_err)?;
+    for (rel_name, rel_spec) in &schema.relations {
+        let topo = rel_spec.effective_topology(rel_name).as_str();
+        let parent = rel_spec.parent.map(|p| p.as_str());
+        tx.execute(
+            "INSERT INTO idx_relation_meta (kb, relation, topology, parent) VALUES (?1, ?2, ?3, ?4)",
+            params![kb, rel_name, topo, parent],
+        )
+        .map_err(sql_err)?;
+    }
+    Ok(())
+}
+
 fn purge_kb_derived_rows(tx: &Transaction<'_>, kb: &str, has_rtree: bool) -> Result<(), FesError> {
     tx.execute(
         "DELETE FROM idx_fts WHERE rowid IN (SELECT entry_rowid FROM idx_entry WHERE kb = ?1)",
@@ -146,7 +159,8 @@ fn purge_kb_derived_rows(tx: &Transaction<'_>, kb: &str, has_rtree: bool) -> Res
         "DELETE FROM idx_entry WHERE kb = ?1",
         "DELETE FROM idx_field_scalar WHERE kb = ?1",
         "DELETE FROM idx_field_list WHERE kb = ?1",
-        "DELETE FROM idx_link WHERE src_kb = ?1",
+        "DELETE FROM idx_edge WHERE (via_kb IS NULL AND src_kb = ?1) OR via_kb = ?1",
+        "DELETE FROM idx_relation_meta WHERE kb = ?1",
         "DELETE FROM idx_span WHERE kb = ?1",
     ] {
         tx.execute(sql, params![kb]).map_err(sql_err)?;
