@@ -189,4 +189,7 @@ pub struct MigrateArgs {
     /// Override target KB name in generated `kb.yaml`
     #[arg(long)]
     pub name: Option<String>,
+    /// Pin missing `id:` frontmatter fields cleanly without modifying existing IDs or bodies
+    #[arg(long = "pin-ids")]
+    pub pin_ids: bool,
 }

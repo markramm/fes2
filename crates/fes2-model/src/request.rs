@@ -16,6 +16,8 @@ pub enum InitTemplate {
     Notes,
     /// Truth-functional research & discovery (observations, hypotheses, claims, sources, syntheses, tickets).
     Research,
+    /// Editorial drafting, revision, and adversarial fact-checking workflow (drafts, claims, sources, notes).
+    Editorial,
     /// Software architecture & pull-kanban (notes, ADRs, components, validations, conventions, backlog).
     Software,
     /// Minimal empty v2 `kb.yaml` with `note` only.
@@ -354,6 +356,8 @@ pub struct MigrateRequest {
     pub max_entries: Option<usize>,
     #[serde(default)]
     pub kb_name: Option<String>,
+    #[serde(default)]
+    pub pin_ids: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

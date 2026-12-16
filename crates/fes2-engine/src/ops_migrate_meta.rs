@@ -5,23 +5,10 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::ops_migrate_logs::append_log_records;
 use crate::ops_migrate_transform::{is_iso_date_str, value_as_trimmed_string};
 
 static MIGRATE_META_SEQ: AtomicU64 = AtomicU64::new(0);
-
-const EXTRA_LOG_KEYS: &[&str] = &[
-    "work_log",
-    "fact_check",
-    "qa_notes",
-    "retest_after",
-    "editorial_notes",
-    "revision_log",
-    "fact_check_log",
-    "drafter_log",
-    "manuscript_review",
-    "publish_audit",
-    "proof_documents",
-];
 
 const GOV_DOMAINS: &[&str] = &[
     ".gov",
@@ -398,96 +385,18 @@ fn append_bare_verification(
     Ok(())
 }
 
-fn append_log_records(
-    fm: &BTreeMap<String, Value>,
-    link_notes: &[String],
-    records: &mut Vec<MetaRecord>,
-) {
-    if let Some(Value::Array(updates)) = fm.get("updates") {
-        for upd in updates {
-            let Some(obj) = upd.as_object() else {
-                continue;
-            };
-            let udate = obj
-                .get("date")
-                .and_then(value_as_trimmed_string)
-                .unwrap_or_default();
-            let uhead = obj
-                .get("heading")
-                .and_then(value_as_trimmed_string)
-                .or_else(|| obj.get("note").and_then(value_as_trimmed_string))
-                .unwrap_or_else(|| "update".to_owned());
-            records.push(make_meta_record(NewMetaSpec {
-                kind: MetaKind::WorkLog,
-                target: "entry",
-                quote: None,
-                value_hash: None,
-                source_ref: None,
-                verdict: None,
-                data: BTreeMap::new(),
-                note: format!(
-                    "Migrated v1 update ({udate}): {}",
-                    truncate_text(&uhead, 180)
-                ),
-            }));
-        }
-    }
-
-    for key in EXTRA_LOG_KEYS {
-        let Some(val) = fm.get(*key) else {
-            continue;
-        };
-        let rendered = match val {
-            Value::Array(items) if !items.is_empty() => {
-                serde_json::to_string(val).unwrap_or_default()
-            }
-            Value::Object(map) if !map.is_empty() => serde_json::to_string(val).unwrap_or_default(),
-            Value::String(s) if !s.trim().is_empty() => s.clone(),
-            Value::Bool(b) => b.to_string(),
-            Value::Number(n) => n.to_string(),
-            Value::Array(_) | Value::Object(_) | Value::String(_) | Value::Null => continue,
-        };
-        records.push(make_meta_record(NewMetaSpec {
-            kind: MetaKind::WorkLog,
-            target: "entry",
-            quote: None,
-            value_hash: None,
-            source_ref: None,
-            verdict: None,
-            data: BTreeMap::new(),
-            note: format!("Migrated v1 {key}: {}", truncate_text(&rendered, 200)),
-        }));
-    }
-
-    if !link_notes.is_empty() {
-        records.push(make_meta_record(NewMetaSpec {
-            kind: MetaKind::Comment,
-            target: "entry",
-            quote: None,
-            value_hash: None,
-            source_ref: None,
-            verdict: None,
-            data: BTreeMap::new(),
-            note: format!(
-                "Migrated v1 link notes: {}",
-                truncate_text(&link_notes.join("; "), 220)
-            ),
-        }));
-    }
+pub(crate) struct NewMetaSpec<'a> {
+    pub(crate) kind: MetaKind,
+    pub(crate) target: &'a str,
+    pub(crate) quote: Option<String>,
+    pub(crate) value_hash: Option<String>,
+    pub(crate) source_ref: Option<String>,
+    pub(crate) verdict: Option<&'a str>,
+    pub(crate) data: BTreeMap<String, Value>,
+    pub(crate) note: String,
 }
 
-struct NewMetaSpec<'a> {
-    kind: MetaKind,
-    target: &'a str,
-    quote: Option<String>,
-    value_hash: Option<String>,
-    source_ref: Option<String>,
-    verdict: Option<&'a str>,
-    data: BTreeMap<String, Value>,
-    note: String,
-}
-
-fn make_meta_record(spec: NewMetaSpec<'_>) -> MetaRecord {
+pub(crate) fn make_meta_record(spec: NewMetaSpec<'_>) -> MetaRecord {
     let ts: DateTime<Utc> = Utc::now();
     let seq = MIGRATE_META_SEQ.fetch_add(1, Ordering::Relaxed);
     MetaRecord {

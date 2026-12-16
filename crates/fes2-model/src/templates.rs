@@ -6,6 +6,7 @@ pub fn render_init_kb_yaml(kb_name: &str, template: InitTemplate) -> String {
         InitTemplate::Empty => render_empty_template(kb_name),
         InitTemplate::Notes => render_notes_template(kb_name),
         InitTemplate::Research => render_research_template(kb_name),
+        InitTemplate::Editorial => render_editorial_template(kb_name),
         InitTemplate::Software => render_software_template(kb_name),
     }
 }
@@ -97,7 +98,136 @@ orient_profiles:
         follow: [supports, contradicts, depends_on]
         keep: [id, title, status, source_url]
         cap_words: 2000
+  research-worker:
+    description: "Bounded worker context for investigation tickets, hypotheses, and linked evidence"
+    budget_words: 2400
+    sections:
+      - name: focal
+        source: entry
+        id: "{id}"
+        cap_words: 1200
+        meta_tail: { verification: 8, sweep: 5, challenge: 5, work_log: 5 }
+      - name: evidence
+        source: refs
+        follow: [supports, contradicts, depends_on, supported_by, contradicted_by, depended_on_by]
+        keep: [id, title, status, source_url]
+        cap_words: 1200
 "#
+}
+
+fn editorial_orient_profiles_yaml() -> &'static str {
+    r#"
+orient_profiles:
+  editorial-reviser:
+    description: "Editorial reviser context: draft prose, pass logs, review notes, and supporting sources"
+    budget_words: 3500
+    sections:
+      - name: draft
+        source: entry
+        id: "{id}"
+        cap_words: 2200
+        meta_tail: { pass_log: 10, review: 5, comment: 5, challenge: 5 }
+      - name: sources
+        source: refs
+        follow: [supports, depends_on, supported_by, depended_on_by]
+        keep: [id, title, type, status, summary]
+        cap_words: 1300
+  editorial-fact-checker:
+    description: "Adversarial editorial fact-checker context: draft anchors, verifications, challenges, sweeps, and evidence"
+    budget_words: 4000
+    sections:
+      - name: draft
+        source: entry
+        id: "{id}"
+        cap_words: 2000
+        meta_tail: { verification: 15, challenge: 10, sweep: 5, pass_log: 10, review: 5 }
+      - name: evidence
+        source: refs
+        follow: [supports, contradicts, depends_on, supported_by, contradicted_by, depended_on_by]
+        keep: [id, title, type, status, summary]
+        cap_words: 2000
+"#
+}
+
+fn render_editorial_template(kb_name: &str) -> String {
+    let body = format!(
+        r#"version: 2
+name: {kb_name}
+description: "Editorial drafts, primary sources, factual claims, and adversarial verification passes."
+
+relations:
+  supports:    {{ inverse: supported_by,    epistemic_role: supports }}
+  contradicts: {{ inverse: contradicted_by, epistemic_role: contradicts }}
+  depends_on:  {{ inverse: depended_on_by,  epistemic_role: depends_on }}
+  supersedes:  {{ inverse: superseded_by,   epistemic_role: supersedes }}
+  blocked_by:  {{ inverse: blocks }}
+
+types:
+  note:
+    description: "Working editorial note or outline"
+    default_path: "notes/{{id}}.md"
+    enforce_path: false
+    fields:
+      supports:   {{ type: ref_list, target_types: [draft, claim], inverse: supported_by }}
+      depends_on: {{ type: ref_list, target_types: [note, source, claim], inverse: depended_on_by }}
+
+  source:
+    description: "Primary or archival source document"
+    default_path: "sources/{{id}}.md"
+    enforce_path: false
+    fields:
+      source_url: {{ type: text }}
+      supports:   {{ type: ref_list, target_types: [claim, draft], inverse: supported_by }}
+
+  claim:
+    description: "Fact-checked assertion anchored to primary sources"
+    default_path: "claims/{{id}}.md"
+    enforce_path: false
+    fields:
+      status:      {{ type: select, options: [unverified, verified, contested, refuted], default: unverified, required: true }}
+      supports:    {{ type: ref_list, target_types: [draft, claim], inverse: supported_by }}
+      contradicts: {{ type: ref_list, target_types: [draft, claim], inverse: contradicted_by }}
+      depends_on:  {{ type: ref_list, target_types: [source, claim], inverse: depended_on_by }}
+
+  draft:
+    description: "Editorial piece progressing through drafting, revision, and fact-checking"
+    default_path: "drafts/{{id}}.md"
+    enforce_path: false
+    protocols:
+      claimable:
+        state: status
+        dispatchable_states: [idea, drafting, revising]
+        effective_in_progress_state: revising
+        review_state: fact_check
+        approved_state: ready
+        priority: priority
+        blocked_by: blocked_by
+    state_machine:
+      field: status
+      initial: idea
+      settled: [published, archived]
+      states: [idea, drafting, revising, fact_check, ready, published, archived]
+      transitions:
+        - {{ from: idea,       to: [drafting, revising] }}
+        - {{ from: idea,       to: [archived], reason_required: true }}
+        - {{ from: drafting,   to: [revising, fact_check] }}
+        - {{ from: revising,   to: [fact_check, ready] }}
+        - {{ from: fact_check, to: [ready, published] }}
+        - {{ from: fact_check, to: [revising, drafting], reason_required: true }}
+        - {{ from: ready,      to: [published] }}
+        - {{ from: ready,      to: [revising, fact_check], reason_required: true }}
+    fields:
+      status:     {{ type: select, options: [idea, drafting, revising, fact_check, ready, published, archived], default: idea, required: true }}
+      priority:   {{ type: select, options: [critical, high, medium, low], default: medium }}
+      section:    {{ type: text }}
+      byline:     {{ type: text }}
+      blocked_by: {{ type: ref_list, target_types: [draft, claim, source], inverse: blocks }}
+      supports:   {{ type: ref_list, target_types: [draft], inverse: supported_by }}
+      depends_on: {{ type: ref_list, target_types: [source, claim, note], inverse: depended_on_by }}
+      supersedes: {{ type: ref_list, target_types: [draft], inverse: superseded_by }}
+"#
+    );
+    format!("{body}{}", editorial_orient_profiles_yaml())
 }
 
 fn render_research_template(kb_name: &str) -> String {
@@ -346,6 +476,7 @@ mod tests {
             InitTemplate::Empty,
             InitTemplate::Notes,
             InitTemplate::Research,
+            InitTemplate::Editorial,
             InitTemplate::Software,
         ] {
             let yaml = render_init_kb_yaml("demo-kb", tmpl);

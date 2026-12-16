@@ -136,6 +136,7 @@ pub(crate) fn build_migrate_request(m: MigrateArgs, base_cwd: &Path) -> Request 
         dry_run: m.dry_run,
         max_entries: m.max_entries,
         kb_name: m.name,
+        pin_ids: m.pin_ids,
     })
 }
 

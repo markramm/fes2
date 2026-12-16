@@ -142,7 +142,7 @@ pub enum Commands {
         /// Knowledge base identifier (defaults to slugified directory name)
         #[arg(long)]
         name: Option<String>,
-        /// Starter schema template (notes, research, software, empty)
+        /// Starter schema template (notes, research, editorial, software, empty)
         #[arg(long, value_enum, default_value = "notes")]
         template: CliTemplate,
     },
@@ -347,6 +347,12 @@ pub enum Commands {
         /// Write or merge `.mcp.json` in the target project root
         #[arg(long)]
         project: bool,
+        /// Binary name or path for the MCP command (defaults to `fes2`)
+        #[arg(long, default_value = "fes2")]
+        command: String,
+        /// Omit `-C <cwd>` args so `fes2 mcp` resolves via user config (`~/.config/fes2/config.toml`) or client cwd
+        #[arg(long = "no-cwd")]
+        no_cwd: bool,
     },
 
     /// Install bundled FeS2 agent skill files for coding agents
