@@ -54,6 +54,10 @@ impl Drop for KbWriteLock {
 }
 
 pub(crate) fn atomic_write_str(dest: &Path, content: &str) -> Result<(), FesError> {
+    atomic_write_bytes(dest, content.as_bytes())
+}
+
+pub(crate) fn atomic_write_bytes(dest: &Path, content: &[u8]) -> Result<(), FesError> {
     let Some(parent) = dest.parent() else {
         return Err(FesError::new(
             ErrorCode::IoError,
@@ -80,7 +84,7 @@ pub(crate) fn atomic_write_str(dest: &Path, content: &str) -> Result<(), FesErro
             )
         })?;
         tmp_file
-            .write_all(content.as_bytes())
+            .write_all(content)
             .and_then(|()| tmp_file.sync_all())
             .map_err(|e| {
                 FesError::new(ErrorCode::IoError, format!("failed writing temp file: {e}"))
@@ -132,7 +136,7 @@ pub fn exec_init(req: &InitRequest) -> Result<InitOutcome, FesError> {
     })
 }
 
-fn ensure_gitignore_entry(kb_dir: &Path, entry: &str) -> Result<(), FesError> {
+pub(crate) fn ensure_gitignore_entry(kb_dir: &Path, entry: &str) -> Result<(), FesError> {
     let gitignore_path = kb_dir.join(".gitignore");
     let existing = if gitignore_path.exists() {
         std::fs::read_to_string(&gitignore_path).map_err(|e| {
