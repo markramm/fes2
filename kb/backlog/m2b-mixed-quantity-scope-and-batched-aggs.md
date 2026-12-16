@@ -7,7 +7,7 @@ effort: S
 kind: refactor
 milestone: M2
 priority: low
-rank: 9
+rank: 10
 status: accepted
 touches:
   - fes2-index
@@ -17,6 +17,7 @@ tags:
   - m2b
   - query
   - performance
+subtask_of: m2b-protocols-query-algebra-and-rest-sse
 ---
 
 # Clarify mixed scoped/unscoped quantifiable correlation and batch aggregation SQL

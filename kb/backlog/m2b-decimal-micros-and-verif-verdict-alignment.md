@@ -7,7 +7,7 @@ effort: S
 kind: refactor
 milestone: M2
 priority: low
-rank: 8
+rank: 9
 status: accepted
 touches:
   - fes2-protocols
@@ -20,6 +20,7 @@ tags:
   - m2b
   - protocols
   - epistemics
+subtask_of: m2b-protocols-query-algebra-and-rest-sse
 ---
 
 # Exact decimal-string `value_micros` parsing, negative verification state alignment, and projection rustdoc

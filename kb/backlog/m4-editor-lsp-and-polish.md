@@ -20,6 +20,7 @@ tags:
   - milestone
   - lsp
   - dx
+rank: 16
 ---
 
 # M4: Built-in `fes2 lsp` for IDE ergonomics

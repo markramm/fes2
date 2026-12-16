@@ -9,7 +9,7 @@ effort: M
 kind: epic
 milestone: M3
 priority: medium
-rank: 0
+rank: 14
 status: planned
 touches:
   - fes2-model
@@ -51,7 +51,7 @@ Implement the complete collection-level authorization and ephemeral retention li
    - Implement cross-boundary `depends_on` redaction stubs (preserving `Compromised` truth propagation without exposing restricted IDs/titles) or strict cross-tier policy refusal.
 5. **Ephemeral `ttl` Collection GC & Durability Invariants (`[[fes2-protocols]]`, `[[fes2-engine]]`)**
    - Implement background and manual (`fes2 gc`) TTL expiration for `sqlite` / `log_stream` collections configured with `retention: ttl:<duration>`.
-   - Enforce the `fes lint` rule prohibiting `permanent` collections from holding `depends_on` premises pointing into `ttl` ephemeral collections.
+   - Enforce policy-level retention checks building on the base durable->ephemeral `depends_on` `fes lint` rule introduced in `[[m2b-6-remote-daemon-client-and-retention-lint]]`.
 6. **Hard Trust-Domain Partitioning (`[[adr-0010]]` §4)**
    - Optional configuration mapping sensitive collections into dedicated SQLite trust-domain index files so FTS5 IDF term statistics and WAL backups stay physically separated when required.
 7. **Security Leak-Oracle Conformance Suite**

@@ -8,7 +8,7 @@ milestone: M2
 priority: high
 effort: L
 blocked_by:
-  - m1-storage-patcher-and-core-cli
+  - m2b-protocols-query-algebra-and-rest-sse
 tracks:
   - adr-0002
   - adr-0003
@@ -29,6 +29,7 @@ tags:
   - mcp
   - rest
   - daemon
+rank: 13
 ---
 
 # M2: Compiled Protocols, WAL queue leases, role `orient`, `commit`, daemon service, and MCP (Epic)
@@ -38,7 +39,7 @@ tags:
 Bring the multi-agent coordination substrate, shared daemon service layer, standardized protocol query engine, and layered artifact/storage seams online cleanly by executing M2 in two phased milestones:
 
 1. **[[m2a-coordination-leases-orient-commit-mcp]] (Done)** — Service daemon foundation (`fes2 serve` with Unix socket/loopback REST+SSE, Streamable HTTP `/mcp` + stdio MCP, serialized write queue, wire-serializable `Request`/tagged envelope, `Principal` context, local CLI auto-client with direct WAL fallback), `claimable` WAL TTL leases & queue verbs, full word-budgeted `orient --claim`, path-scoped `fes2 commit`, bundled skills, and `[[adr-0008]]` primary-source epistemic enforcement + Proviso sweep ingest (including post-merge hallway friction polish).
-2. **[[m2b-protocols-query-algebra-and-rest-sse]] (Planned)** — Decomposed into 6 `S`-sized vertical slices: [[m2b-1-protocol-table-projections]], [[m2b-2-dotted-query-algebra-and-aggregations]], [[m2b-3-unified-idx-edge-topologies-and-graph-queries]], [[m2b-4-layered-artifacts-and-proviso-ingest]], [[m2b-5-collection-store-backends]], and [[m2b-6-remote-daemon-client-and-retention-lint]].
+2. **[[m2b-protocols-query-algebra-and-rest-sse]] (In Progress — 2/6 core slices shipped)** — Decomposed into 6 `S`-sized vertical slices: [[m2b-1-protocol-table-projections]] (**Done**), [[m2b-2-dotted-query-algebra-and-aggregations]] (**Done**), [[m2b-3-unified-idx-edge-topologies-and-graph-queries]] (**Ready**), [[m2b-4-layered-artifacts-and-proviso-ingest]] (**Ready**), [[m2b-5-collection-store-backends]] (**Ready**), and [[m2b-6-remote-daemon-client-and-retention-lint]] (**Planned**, blocked on M2b-5), plus 3 accepted M2b polish/refactor follow-ups.
 
 ## Acceptance Criteria
 
