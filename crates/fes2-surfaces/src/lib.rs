@@ -5,7 +5,9 @@
 pub mod cli_args;
 pub mod cli_convert;
 pub mod cli_meta_args;
+pub mod cli_queue_args;
 pub mod render;
+pub mod render_queue;
 
 use clap::Parser;
 use cli_args::{Cli, Commands, OutputFormat};
@@ -157,6 +159,14 @@ fn run_batch_stdin(cwd: &Path) -> i32 {
                     | fes2_model::Request::Neighbors(_)
                     | fes2_model::Request::Schema(_)
                     | fes2_model::Request::Lint(_)
+                    | fes2_model::Request::QueueBoard(_)
+                    | fes2_model::Request::QueueReady(_)
+                    | fes2_model::Request::QueueClaim(_)
+                    | fes2_model::Request::QueueHeartbeat(_)
+                    | fes2_model::Request::QueueRelease(_)
+                    | fes2_model::Request::QueueTransition(_)
+                    | fes2_model::Request::QueuePulse(_)
+                    | fes2_model::Request::Commit(_)
                     | fes2_model::Request::Sync { .. }
                     | fes2_model::Request::Health) => {
                         let mut sess = engine.open_session()?;

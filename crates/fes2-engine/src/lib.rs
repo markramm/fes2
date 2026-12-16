@@ -3,8 +3,10 @@
 
 mod fs_lock;
 mod library;
+mod ops_commit;
 mod ops_meta;
 mod ops_orient_lint;
+mod ops_queue;
 mod ops_read;
 mod ops_write;
 mod validate;
@@ -12,7 +14,7 @@ mod validate;
 pub use library::{discover_library, KbHandle, LibraryContext};
 
 use fes2_index::SqliteIndex;
-use fes2_model::{split_entry_ref, FesError, Outcome, Request, SyncOutcome};
+use fes2_model::{split_entry_ref, FesError, Outcome, Principal, Request, SyncOutcome};
 use library::{sync_all_kbs, sync_specific_kbs};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -55,6 +57,11 @@ impl Engine {
 
     /// Single request chokepoint shared across CLI, REST, MCP, and LSP surfaces (ADR-0006 §1).
     pub fn execute(&self, request: Request) -> Result<Outcome, FesError> {
+        self.execute_as(&Principal::local_default(), request)
+    }
+
+    /// Executes `request` with explicit authenticated or local caller identity (ADR-0009 §1).
+    pub fn execute_as(&self, principal: &Principal, request: Request) -> Result<Outcome, FesError> {
         match request {
             Request::Init(req) => fs_lock::exec_init(&req).map(Outcome::Init),
             Request::Feedback(req) => fs_lock::exec_feedback(&req).map(Outcome::Feedback),
@@ -73,12 +80,24 @@ impl Engine {
             | Request::Neighbors(_)
             | Request::Schema(_)
             | Request::Lint(_)
+            | Request::QueueBoard(_)
+            | Request::QueueReady(_)
+            | Request::QueueClaim(_)
+            | Request::QueueHeartbeat(_)
+            | Request::QueueRelease(_)
+            | Request::QueueTransition(_)
+            | Request::QueuePulse(_)
+            | Request::Commit(_)
             | Request::Sync { .. }
-            | Request::Health) => self.execute_in_library(other),
+            | Request::Health) => self.execute_in_library(principal, other),
         }
     }
 
-    fn execute_in_library(&self, request: Request) -> Result<Outcome, FesError> {
+    fn execute_in_library(
+        &self,
+        principal: &Principal,
+        request: Request,
+    ) -> Result<Outcome, FesError> {
         let ctx = discover_library(&self.cwd, self.cache_dir_override.as_deref())?;
         let mut index = SqliteIndex::open(&ctx.cache_db_path)?;
         let scoped = extract_scoped_kbs(&request);
@@ -87,12 +106,27 @@ impl Engine {
         } else {
             sync_all_kbs(&ctx, &mut index)?
         };
-        dispatch_with_index(&ctx, &mut index, request, files_indexed, files_removed)
+        dispatch_with_index(
+            &ctx,
+            &mut index,
+            principal,
+            request,
+            files_indexed,
+            files_removed,
+        )
     }
 }
 
 impl EngineSession {
     pub fn execute(&mut self, request: Request) -> Result<Outcome, FesError> {
+        self.execute_as(&Principal::local_default(), request)
+    }
+
+    pub fn execute_as(
+        &mut self,
+        principal: &Principal,
+        request: Request,
+    ) -> Result<Outcome, FesError> {
         match request {
             Request::Init(req) => fs_lock::exec_init(&req).map(Outcome::Init),
             Request::Feedback(req) => fs_lock::exec_feedback(&req).map(Outcome::Feedback),
@@ -127,7 +161,17 @@ impl EngineSession {
             | Request::Neighbors(_)
             | Request::Schema(_)
             | Request::Lint(_)
-            | Request::Health) => dispatch_with_index(&self.ctx, &mut self.index, other, 0, 0),
+            | Request::QueueBoard(_)
+            | Request::QueueReady(_)
+            | Request::QueueClaim(_)
+            | Request::QueueHeartbeat(_)
+            | Request::QueueRelease(_)
+            | Request::QueueTransition(_)
+            | Request::QueuePulse(_)
+            | Request::Commit(_)
+            | Request::Health) => {
+                dispatch_with_index(&self.ctx, &mut self.index, principal, other, 0, 0)
+            }
         }
     }
 }
@@ -160,6 +204,24 @@ fn extract_scoped_kbs(req: &Request) -> Option<Vec<String>> {
         Request::MetaList(m) => single(&m.kb, &m.id),
         Request::Orient(o) if o.profile.is_none() => o.kb.as_ref().map(|k| vec![k.clone()]),
         Request::Schema(s) => s.kb.as_ref().map(|k| vec![k.clone()]),
+        Request::QueueBoard(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
+        Request::QueueReady(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
+        Request::QueueClaim(q) => single(&q.kb, &q.id),
+        Request::QueueHeartbeat(q) => single(&q.kb, &q.id),
+        Request::QueueRelease(q) => single(&q.kb, &q.id),
+        Request::QueueTransition(q) => single(&q.kb, &q.id),
+        Request::QueuePulse(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
+        Request::Commit(c) => {
+            if let Some(kb) = &c.kb {
+                Some(vec![kb.clone()])
+            } else {
+                let mut kbs = BTreeSet::new();
+                for id in &c.ids {
+                    kbs.insert(scope_from_kb_or_id(&c.kb, id)?);
+                }
+                Some(kbs.into_iter().collect())
+            }
+        }
         Request::Query(_)
         | Request::GetMany(_)
         | Request::Neighbors(_)
@@ -174,6 +236,7 @@ fn extract_scoped_kbs(req: &Request) -> Option<Vec<String>> {
 fn dispatch_with_index(
     ctx: &LibraryContext,
     index: &mut SqliteIndex,
+    _principal: &Principal,
     request: Request,
     files_indexed: usize,
     files_removed: usize,
@@ -216,6 +279,28 @@ fn dispatch_with_index(
         }
         Request::Schema(req) => ops_orient_lint::exec_schema(ctx, &req).map(Outcome::Schema),
         Request::Lint(req) => ops_orient_lint::exec_lint(ctx, index, &req).map(Outcome::Lint),
+        Request::QueueBoard(req) => {
+            ops_queue::exec_queue_board(ctx, index, &req).map(Outcome::QueueBoard)
+        }
+        Request::QueueReady(req) => {
+            ops_queue::exec_queue_ready(ctx, index, &req).map(Outcome::QueueReady)
+        }
+        Request::QueueClaim(req) => {
+            ops_queue::exec_queue_claim(ctx, index, &req).map(Outcome::Lease)
+        }
+        Request::QueueHeartbeat(req) => {
+            ops_queue::exec_queue_heartbeat(ctx, index, &req).map(Outcome::Lease)
+        }
+        Request::QueueRelease(req) => {
+            ops_queue::exec_queue_release(ctx, index, &req).map(Outcome::Lease)
+        }
+        Request::QueueTransition(req) => {
+            ops_queue::exec_queue_transition(ctx, index, &req).map(Outcome::Lease)
+        }
+        Request::QueuePulse(req) => {
+            ops_queue::exec_queue_pulse(ctx, index, &req).map(Outcome::QueuePulse)
+        }
+        Request::Commit(req) => ops_commit::exec_commit(ctx, index, &req).map(Outcome::Commit),
         Request::Init(req) => fs_lock::exec_init(&req).map(Outcome::Init),
         Request::Feedback(req) => fs_lock::exec_feedback(&req).map(Outcome::Feedback),
     }

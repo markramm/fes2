@@ -1,4 +1,8 @@
 use crate::cli_args::OutputFormat;
+use crate::render_queue::{
+    render_commit_text, render_lease_text, render_queue_board_text, render_queue_pulse_text,
+    render_queue_ready_text,
+};
 use fes2_model::{
     EntryProjection, EpistemicState, FesError, LintOutcome, LintSeverity, MetaOutcome,
     NeighborsOutcome, OrientOutcome, Outcome, QueryOutcome, SchemaOutcome, VerificationStatus,
@@ -31,6 +35,7 @@ fn render_jsonl_outcome(outcome: &Outcome) -> String {
         Outcome::Entries(entries) => join_jsonl(entries),
         Outcome::Neighbors(n) => join_jsonl(&n.edges),
         Outcome::Meta(m) => join_jsonl(&m.records),
+        Outcome::QueueReady(r) => join_jsonl(&r.items),
         Outcome::Lint(l) => join_jsonl(&l.findings),
         other @ (Outcome::Init(_)
         | Outcome::Orient(_)
@@ -39,6 +44,10 @@ fn render_jsonl_outcome(outcome: &Outcome) -> String {
         | Outcome::Write(_)
         | Outcome::Schema(_)
         | Outcome::Feedback(_)
+        | Outcome::QueueBoard(_)
+        | Outcome::Lease(_)
+        | Outcome::QueuePulse(_)
+        | Outcome::Commit(_)
         | Outcome::Sync(_)
         | Outcome::Health(_)) => serde_json::to_string(other).unwrap_or_else(|_| "{}".to_owned()),
     }
@@ -52,6 +61,12 @@ fn render_ids_outcome(outcome: &Outcome) -> String {
             .map(|h| h.entry_ref.clone())
             .collect::<Vec<_>>()
             .join("\n"),
+        Outcome::QueueReady(r) => r
+            .items
+            .iter()
+            .map(|i| i.entry_ref.clone())
+            .collect::<Vec<_>>()
+            .join("\n"),
         Outcome::Entry(e) => e.entry_ref.clone(),
         Outcome::Entries(list) => list
             .iter()
@@ -60,6 +75,7 @@ fn render_ids_outcome(outcome: &Outcome) -> String {
             .join("\n"),
         Outcome::Write(w) => w.entry_ref.clone(),
         Outcome::Section(s) => s.entry_ref.clone(),
+        Outcome::Lease(l) => format!("{}:{}", l.kb, l.id),
         Outcome::Neighbors(n) => n
             .edges
             .iter()
@@ -78,6 +94,9 @@ fn render_ids_outcome(outcome: &Outcome) -> String {
         | Outcome::Schema(_)
         | Outcome::Lint(_)
         | Outcome::Feedback(_)
+        | Outcome::QueueBoard(_)
+        | Outcome::QueuePulse(_)
+        | Outcome::Commit(_)
         | Outcome::Sync(_)
         | Outcome::Health(_) => String::new(),
     }
@@ -173,6 +192,11 @@ fn render_text_outcome(outcome: &Outcome) -> String {
         Outcome::Schema(s) => render_schema_text(s),
         Outcome::Lint(l) => render_lint_text(l),
         Outcome::Feedback(f) => format!("feedback recorded: {} ({})", f.path, f.slug),
+        Outcome::QueueBoard(b) => render_queue_board_text(b),
+        Outcome::QueueReady(r) => render_queue_ready_text(r),
+        Outcome::Lease(l) => render_lease_text(l),
+        Outcome::QueuePulse(p) => render_queue_pulse_text(p),
+        Outcome::Commit(c) => render_commit_text(c),
         Outcome::Sync(s) => format!(
             "[{}] synced [{}]: indexed={}, removed={}",
             s.library,

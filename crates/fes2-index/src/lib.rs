@@ -2,6 +2,7 @@
 
 pub mod epistemic;
 mod fs_scan;
+mod lease;
 pub mod query;
 mod query_facets;
 pub mod read_ops;

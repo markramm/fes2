@@ -6,6 +6,18 @@ pub struct SqliteIndex {
     pub(crate) conn: Connection,
 }
 
+const LEASE_TABLE_DDL: &str = "
+CREATE TABLE IF NOT EXISTS idx_lease (
+    kb TEXT NOT NULL,
+    id TEXT NOT NULL,
+    worker_id TEXT NOT NULL,
+    run_id TEXT,
+    claimed_at TEXT NOT NULL,
+    heartbeat_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    PRIMARY KEY (kb, id)
+);";
+
 const SCHEMA_DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS idx_kb_state (
     kb TEXT PRIMARY KEY,
@@ -103,6 +115,9 @@ CREATE TABLE IF NOT EXISTS idx_lease (
     kb TEXT NOT NULL,
     id TEXT NOT NULL,
     worker_id TEXT NOT NULL,
+    run_id TEXT,
+    claimed_at TEXT NOT NULL,
+    heartbeat_at TEXT NOT NULL,
     expires_at TEXT NOT NULL,
     PRIMARY KEY (kb, id)
 );
@@ -155,6 +170,7 @@ impl SqliteIndex {
                 format!("failed to initialize SQLite index schema: {err}"),
             )
         })?;
+        ensure_lease_schema_upgraded(&conn)?;
         Ok(Self { conn })
     }
 
@@ -167,4 +183,27 @@ impl SqliteIndex {
     pub fn checkpoint_wal(&self) {
         let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
     }
+}
+
+fn ensure_lease_schema_upgraded(conn: &Connection) -> Result<(), FesError> {
+    let mut stmt = conn
+        .prepare("PRAGMA table_info(idx_lease)")
+        .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
+    let cols: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?
+        .filter_map(Result::ok)
+        .collect();
+    if !cols.iter().any(|c| c == "run_id") {
+        conn.execute_batch(&format!(
+            "DROP TABLE IF EXISTS idx_lease; {LEASE_TABLE_DDL}"
+        ))
+        .map_err(|err| {
+            FesError::new(
+                ErrorCode::IndexError,
+                format!("failed upgrading idx_lease table: {err}"),
+            )
+        })?;
+    }
+    Ok(())
 }

@@ -1,5 +1,9 @@
 use crate::epistemic::EpistemicState;
 use crate::meta::MetaKind;
+use crate::queue::{
+    CommitRequest, QueueBoardRequest, QueueClaimRequest, QueueHeartbeatRequest, QueuePulseRequest,
+    QueueReadyRequest, QueueReleaseRequest, QueueTransitionRequest,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -48,22 +52,26 @@ pub enum PatchOp {
     },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InitRequest {
     pub dir: std::path::PathBuf,
     pub name: Option<String>,
     pub template: InitTemplate,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OrientRequest {
     pub kb: Option<String>,
     pub profile: Option<String>,
     pub id: Option<String>,
     pub budget_words: Option<usize>,
+    #[serde(default)]
+    pub claim_worker: Option<String>,
+    #[serde(default)]
+    pub claim_ttl_secs: Option<u64>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QueryRequest {
     pub kbs: Vec<String>,
     pub text: Option<String>,
@@ -76,14 +84,14 @@ pub struct QueryRequest {
     pub offset: usize,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GetRequest {
     pub kb: Option<String>,
     pub id: String,
     pub max_body_lines: Option<usize>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SectionRequest {
     pub kb: Option<String>,
     pub id: String,
@@ -91,7 +99,7 @@ pub struct SectionRequest {
     pub block: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateRequest {
     pub kb: Option<String>,
     pub entry_type: String,
@@ -104,7 +112,7 @@ pub struct CreateRequest {
     pub dry_run: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PatchRequest {
     pub kb: Option<String>,
     pub id: String,
@@ -114,14 +122,14 @@ pub struct PatchRequest {
     pub dry_run: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MoveRequest {
     pub kb: Option<String>,
     pub id: String,
     pub new_rel_path: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeleteRequest {
     pub kb: Option<String>,
     pub id: String,
@@ -129,7 +137,7 @@ pub struct DeleteRequest {
     pub dry_run: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MetaAppendRequest {
     pub kb: Option<String>,
     pub id: String,
@@ -144,7 +152,7 @@ pub struct MetaAppendRequest {
     pub note: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MetaResolveRequest {
     pub kb: Option<String>,
     pub id: String,
@@ -153,30 +161,30 @@ pub struct MetaResolveRequest {
     pub note: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MetaListRequest {
     pub kb: Option<String>,
     pub id: String,
     pub kind: Option<MetaKind>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SchemaRequest {
     pub kb: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NeighborsRequest {
     pub kb: Option<String>,
     pub id: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LintRequest {
     pub kb: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FeedbackRequest {
     pub dir: std::path::PathBuf,
     pub slug: String,
@@ -186,7 +194,8 @@ pub struct FeedbackRequest {
     pub worked_well: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum Request {
     Init(InitRequest),
     Orient(OrientRequest),
@@ -205,6 +214,14 @@ pub enum Request {
     Schema(SchemaRequest),
     Lint(LintRequest),
     Feedback(FeedbackRequest),
+    QueueBoard(QueueBoardRequest),
+    QueueReady(QueueReadyRequest),
+    QueueClaim(QueueClaimRequest),
+    QueueHeartbeat(QueueHeartbeatRequest),
+    QueueRelease(QueueReleaseRequest),
+    QueueTransition(QueueTransitionRequest),
+    QueuePulse(QueuePulseRequest),
+    Commit(CommitRequest),
     Sync { kb: Option<String> },
     Health,
 }

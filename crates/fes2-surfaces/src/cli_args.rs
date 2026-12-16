@@ -1,6 +1,7 @@
 pub use crate::cli_meta_args::{
     CliEpistemic, CliMetaKind, CliTemplate, MetaSubcommand, OutputFormat,
 };
+pub use crate::cli_queue_args::QueueSubcommand;
 use clap::{Args, Parser, Subcommand};
 use fes2_model::{ErrorCode, FesError};
 use std::path::PathBuf;
@@ -10,11 +11,14 @@ EXAMPLES:
   fes init ./my-kb --template research
   fes orient                                      # KB schema overview (text on TTY, JSON when piped)
   fes schema                                      # Inspect declared types, fields, relations, states
+  fes queue ready                                 # Dispatchable unleased/unblocked work items
+  fes orient dev m1-task --claim worker-a         # Atomically acquire WAL lease + load budgeted context
   fes create -t claim --title \"Rate held\" --body-file note.md
   fes query \"rate\" --where status=open --group-by type
   fes patch claim-1 --expect-hash blake3:... --replace-section Summary --content-file - < summary.md
   fes meta verify claim-1 --target ^b1 --source \"filing-p12\" --note \"Confirmed figure\"
-  fes meta resolve claim-1 --challenge m-123-0 --note \"Updated source resolves discrepancy\"";
+  fes meta resolve claim-1 --challenge m-123-0 --note \"Updated source resolves discrepancy\"
+  fes commit claim-1 -m \"Verify primary rate figure\"";
 
 #[derive(Debug, Parser)]
 #[command(
@@ -137,6 +141,12 @@ pub enum Commands {
         /// Word budget cap for role-profiled item orientation
         #[arg(long = "budget")]
         budget: Option<usize>,
+        /// Atomically claim a WAL TTL lease as `<WORKER>` before returning focal entry context
+        #[arg(long = "claim")]
+        claim: Option<String>,
+        /// Lease TTL in seconds when `--claim` is passed
+        #[arg(long = "ttl")]
+        ttl: Option<u64>,
     },
 
     /// Inspect effective KB schemas: types, fields, enums, state machines, relations, and orient profiles
@@ -226,6 +236,26 @@ pub enum Commands {
     /// Inspect or append hash-anchored verifications, negative sweeps, challenges, and logs
     #[command(subcommand)]
     Meta(MetaSubcommand),
+
+    /// Multi-agent queue inspection, ephemeral WAL TTL leases, status transitions, and pulse
+    #[command(subcommand)]
+    Queue(QueueSubcommand),
+
+    /// Commit specific entry `.md` and `.kb/meta/` files without touching unrelated staged changes
+    Commit {
+        /// Entry ID(s) or `<kb>:<id>` handle(s) to commit
+        #[arg(value_name = "ID", required = true)]
+        targets: Vec<String>,
+        /// Optional knowledge base name when IDs are unqualified
+        #[arg(short = 'k', long = "kb")]
+        kb: Option<String>,
+        /// Commit message
+        #[arg(short = 'm', long = "message")]
+        message: String,
+        /// Show paths that would be committed without touching Git
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+    },
 
     /// Validate schema conformance, paths, links, gates, and epistemic staleness
     Lint {
@@ -421,5 +451,11 @@ mod tests {
         assert!(conflict_format.resolve_format_with_env(true, None).is_err());
 
         assert!(bare.resolve_format_with_env(true, Some("bogus")).is_err());
+
+        let parsed_commit = Cli::try_parse_from(["fes", "commit", "a", "-m", "msg"]).unwrap();
+        assert!(matches!(
+            parsed_commit.command,
+            super::Commands::Commit { .. }
+        ));
     }
 }

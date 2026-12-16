@@ -1,5 +1,8 @@
 use crate::epistemic::{EpistemicState, EpistemicSummary, MatchVerdict, SpanInfo};
 use crate::meta::{MetaRecord, VerificationStatus};
+use crate::queue::{
+    CommitOutcome, LeaseOutcome, QueueBoardOutcome, QueuePulseOutcome, QueueReadyOutcome,
+};
 use crate::request::InitTemplate;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -268,6 +271,37 @@ pub enum Outcome {
     Schema(SchemaOutcome),
     Lint(LintOutcome),
     Feedback(FeedbackOutcome),
+    QueueBoard(QueueBoardOutcome),
+    QueueReady(QueueReadyOutcome),
+    Lease(LeaseOutcome),
+    QueuePulse(QueuePulseOutcome),
+    Commit(CommitOutcome),
     Sync(SyncOutcome),
     Health(HealthOutcome),
+}
+
+impl Outcome {
+    pub fn kind_name(&self) -> &'static str {
+        match self {
+            Self::Init(_) => "init",
+            Self::Orient(_) => "orient",
+            Self::Query(_) => "query",
+            Self::Entry(_) => "entry",
+            Self::Entries(_) => "entries",
+            Self::Section(_) => "section",
+            Self::Write(_) => "write",
+            Self::Meta(_) => "meta",
+            Self::Neighbors(_) => "neighbors",
+            Self::Schema(_) => "schema",
+            Self::Lint(_) => "lint",
+            Self::Feedback(_) => "feedback",
+            Self::QueueBoard(_) => "queue_board",
+            Self::QueueReady(_) => "queue_ready",
+            Self::Lease(_) => "lease",
+            Self::QueuePulse(_) => "queue_pulse",
+            Self::Commit(_) => "commit",
+            Self::Sync(_) => "sync",
+            Self::Health(_) => "health",
+        }
+    }
 }

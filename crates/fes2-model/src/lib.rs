@@ -8,6 +8,7 @@ pub mod error;
 pub mod id;
 pub mod meta;
 pub mod outcome;
+pub mod queue;
 pub mod request;
 pub mod schema;
 pub mod templates;
@@ -21,6 +22,12 @@ pub use outcome::{
     KbOrientSummary, KbTypeSummary, LeftOutItem, LintFinding, LintOutcome, LintSeverity,
     MetaOutcome, MetaRecordWithStatus, NeighborEdge, NeighborsOutcome, OrientOutcome, Outcome,
     QueryOutcome, SchemaKbDetail, SchemaOutcome, SectionOutcome, SyncOutcome, WriteOutcome,
+};
+pub use queue::{
+    AuthMode, CommitOutcome, CommitRequest, LeaseOutcome, LeaseRecord, Principal, PulseEvent,
+    QueueBoardOutcome, QueueBoardRequest, QueueClaimRequest, QueueHeartbeatRequest, QueueItem,
+    QueuePulseOutcome, QueuePulseRequest, QueueReadyOutcome, QueueReadyRequest,
+    QueueReleaseRequest, QueueTransitionRequest, RpcEnvelope,
 };
 pub use request::{
     CreateRequest, DeleteRequest, FeedbackRequest, GetRequest, InitRequest, InitTemplate,

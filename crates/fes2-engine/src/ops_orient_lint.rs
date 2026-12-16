@@ -13,21 +13,20 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub fn exec_orient(
     ctx: &LibraryContext,
-    index: &SqliteIndex,
+    index: &mut SqliteIndex,
     req: &OrientRequest,
 ) -> Result<OrientOutcome, FesError> {
     if let (Some(profile_name), Some(focal_id)) = (&req.profile, &req.id) {
-        return exec_profile_orient(
-            ctx,
-            index,
-            req.kb.as_deref(),
-            profile_name,
-            focal_id,
-            req.budget_words,
-        );
+        return exec_profile_orient(ctx, index, req, profile_name, focal_id);
     }
     if let (Some(single_arg), None) = (&req.profile, &req.id) {
-        return exec_single_arg_orient(ctx, index, req.kb.as_deref(), single_arg);
+        return exec_single_arg_orient(ctx, index, req, single_arg);
+    }
+    if req.claim_worker.is_some() {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "orient --claim requires a target entry ID",
+        ));
     }
 
     let handles: Vec<&KbHandle> = if let Some(kb_name) = &req.kb {
@@ -75,13 +74,12 @@ pub fn exec_orient(
 
 fn exec_profile_orient(
     ctx: &LibraryContext,
-    index: &SqliteIndex,
-    kb_opt: Option<&str>,
+    index: &mut SqliteIndex,
+    req: &OrientRequest,
     profile_name: &str,
     focal_id: &str,
-    budget_override: Option<usize>,
 ) -> Result<OrientOutcome, FesError> {
-    let (handle, clean_id, rel_path) = locate_entry(ctx, index, kb_opt, focal_id)?;
+    let (handle, clean_id, rel_path) = locate_entry(ctx, index, req.kb.as_deref(), focal_id)?;
     let Some(prof) = handle.schema().orient_profiles.get(profile_name) else {
         return Err(FesError::new(
             ErrorCode::NotFound,
@@ -92,9 +90,18 @@ fn exec_profile_orient(
         )
         .with_did_you_mean(handle.schema().orient_profiles.keys().cloned().collect()));
     };
+    if let Some(worker) = &req.claim_worker {
+        let _ = index.claim_lease(
+            handle.name(),
+            &clean_id,
+            worker,
+            None,
+            req.claim_ttl_secs.unwrap_or(1800),
+        )?;
+    }
 
     let focal = load_entry_projection(ctx, index, handle, &clean_id, &rel_path, None)?;
-    let budget = budget_override.unwrap_or(prof.budget_words);
+    let budget = req.budget_words.unwrap_or(prof.budget_words);
     let mut used_words = focal.body.split_whitespace().count();
     let mut sections: BTreeMap<String, Vec<EntryHit>> = BTreeMap::new();
     let mut left_out = Vec::new();
@@ -184,11 +191,22 @@ fn follow_relation_paths(
 
 fn exec_single_arg_orient(
     ctx: &LibraryContext,
-    index: &SqliteIndex,
-    kb_opt: Option<&str>,
+    index: &mut SqliteIndex,
+    req: &OrientRequest,
     single_arg: &str,
 ) -> Result<OrientOutcome, FesError> {
-    if let Ok((handle, clean_id, rel_path)) = locate_entry(ctx, index, kb_opt, single_arg) {
+    if let Ok((handle, clean_id, rel_path)) =
+        locate_entry(ctx, index, req.kb.as_deref(), single_arg)
+    {
+        if let Some(worker) = &req.claim_worker {
+            let _ = index.claim_lease(
+                handle.name(),
+                &clean_id,
+                worker,
+                None,
+                req.claim_ttl_secs.unwrap_or(1800),
+            )?;
+        }
         let focal = load_entry_projection(ctx, index, handle, &clean_id, &rel_path, None)?;
         let mut sections: BTreeMap<String, Vec<EntryHit>> = BTreeMap::new();
         for (_, dst_kb, dst_id) in index.outgoing_links(handle.name(), &clean_id)? {

@@ -39,6 +39,8 @@ fn dogfoods_cleanly_on_real_fes2_kb() {
             profile: Some("dev".into()),
             id: Some("m1-storage-patcher-and-core-cli".into()),
             budget_words: None,
+            claim_worker: None,
+            claim_ttl_secs: None,
         }))
         .unwrap()
     else {
@@ -252,6 +254,8 @@ fn orient_exposes_schema_and_single_scalar_coerces_on_ref_list() {
             profile: None,
             id: None,
             budget_words: None,
+            claim_worker: None,
+            claim_ttl_secs: None,
         }))
         .unwrap()
     else {

@@ -1,9 +1,9 @@
 use crate::cli_args::{Commands, CreateArgs, MetaSubcommand, PatchArgs, QueryArgs};
 use fes2_model::{
-    CreateRequest, DeleteRequest, ErrorCode, FeedbackRequest, FesError, GetRequest, InitRequest,
-    LintRequest, MetaAppendRequest, MetaKind, MetaListRequest, MetaResolveRequest, MoveRequest,
-    NeighborsRequest, OrientRequest, PatchOp, PatchRequest, QueryRequest, Request, SchemaRequest,
-    SectionRequest,
+    CommitRequest, CreateRequest, DeleteRequest, ErrorCode, FeedbackRequest, FesError, GetRequest,
+    InitRequest, LintRequest, MetaAppendRequest, MetaKind, MetaListRequest, MetaResolveRequest,
+    MoveRequest, NeighborsRequest, OrientRequest, PatchOp, PatchRequest, QueryRequest, Request,
+    SchemaRequest, SectionRequest,
 };
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -32,11 +32,15 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
             id,
             kb,
             budget,
+            claim,
+            ttl,
         } => Ok(Request::Orient(OrientRequest {
             kb,
             profile: profile_or_id,
             id,
             budget_words: budget,
+            claim_worker: claim,
+            claim_ttl_secs: ttl,
         })),
         Commands::Schema { kb } => Ok(Request::Schema(SchemaRequest { kb })),
         Commands::Query(q) => build_query_request(q),
@@ -74,6 +78,18 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
             dry_run,
         })),
         Commands::Meta(m) => Ok(build_meta_request(m)),
+        Commands::Queue(q) => q.into_request(),
+        Commands::Commit {
+            targets,
+            kb,
+            message,
+            dry_run,
+        } => Ok(Request::Commit(CommitRequest {
+            kb,
+            ids: targets,
+            message,
+            dry_run,
+        })),
         Commands::Lint { kb } => Ok(Request::Lint(LintRequest { kb })),
         Commands::Sync { kb } => Ok(Request::Sync { kb }),
         Commands::Health | Commands::Batch => Ok(Request::Health),
@@ -364,7 +380,7 @@ fn read_optional_text_input(
     Ok(Some(text))
 }
 
-fn resolve_actor(explicit: Option<String>) -> String {
+pub(crate) fn resolve_actor(explicit: Option<String>) -> String {
     if let Some(a) = explicit.filter(|s| !s.trim().is_empty()) {
         return a;
     }
