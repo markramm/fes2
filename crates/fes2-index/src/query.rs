@@ -1,12 +1,15 @@
 use crate::epistemic::compute_epistemic_summary;
 pub use crate::fts_backend::FtsSearchBackend;
+use crate::fts_backend::fix_snippet_brackets;
 use crate::query_facets::{
-    extract_facet_values, finalize_facets, load_custom_facet_map, passes_structural_filters,
-    rescue_tag_and_id_matches, CandidateRow,
+    extract_facet_values, finalize_facets, load_custom_facet_map, parse_sort_spec,
+    passes_structural_filters, rescue_tag_and_id_matches, sort_filtered_candidates, CandidateRow,
 };
+use crate::query_where::{compile_where_clauses, CompiledWhere};
 use crate::schema_sql::SqliteIndex;
 use fes2_model::{
-    EntryHit, ErrorCode, FesError, MatchVerdict, QueryOutcome, QueryRequest, ReadScope,
+    EntryHit, EpistemicState, ErrorCode, FesError, MatchVerdict, QueryOutcome, QueryRequest,
+    ReadScope,
 };
 use rusqlite::params;
 use std::collections::{BTreeMap, BTreeSet};
@@ -60,86 +63,20 @@ impl<B: SearchBackend> QueryPlanner<B> {
         scope: &ReadScope,
         req: &QueryRequest,
     ) -> Result<QueryOutcome, FesError> {
-        let scope_kbs = scope.kbs();
-        let searched: Vec<String> = if req.kbs.is_empty() {
-            scope_kbs.clone()
-        } else {
-            req.kbs
-                .iter()
-                .filter(|kb| scope.contains(kb))
-                .cloned()
-                .collect()
-        };
-        let searched_set: BTreeSet<&str> = searched.iter().map(String::as_str).collect();
-        let not_searched: Vec<String> = scope_kbs
-            .iter()
-            .filter(|kb| !searched_set.contains(kb.as_str()))
-            .cloned()
-            .collect();
+        let compiled_where = compile_where_clauses(&req.where_clauses)?;
+        let sort_spec = parse_sort_spec(req.sort.as_deref())?;
+        let (searched, not_searched) = partition_scope_kbs(scope, &req.kbs);
         if searched.is_empty() {
-            return Ok(QueryOutcome {
-                library: library_name.to_owned(),
-                match_verdict: MatchVerdict::None,
-                match_basis: Vec::new(),
-                searched,
-                not_searched,
-                total: 0,
-                hits: Vec::new(),
-                tag_matches: Vec::new(),
-                identifier_matches: Vec::new(),
-                facets: BTreeMap::new(),
-            });
+            return Ok(empty_query_outcome(library_name, searched, not_searched));
         }
 
         let (candidates, used_relaxed_or) =
             fetch_candidates(&self.backend, index, &searched, req.text.as_deref())?;
-        let needs_all_epistemic = req.epistemic_filter.is_some()
-            || matches!(
-                req.group_by.as_deref(),
-                Some("epistemic" | "epistemic_state")
-            );
-        let facet_lookup = match req.group_by.as_deref() {
-            Some(field)
-                if !matches!(
-                    field,
-                    "kb" | "type" | "entry_type" | "epistemic" | "epistemic_state"
-                ) =>
-            {
-                Some(load_custom_facet_map(index, &searched, field)?)
-            }
-            _ => None,
-        };
-
-        let mut filtered: Vec<(CandidateRow, Option<fes2_model::EpistemicState>)> = Vec::new();
-        let mut facet_counts: BTreeMap<String, usize> = BTreeMap::new();
-
-        for cand in candidates {
-            if !passes_structural_filters(index, &cand, req)? {
-                continue;
-            }
-            let ep_opt = if needs_all_epistemic {
-                let ep = compute_epistemic_summary(index, &cand.kb, &cand.id)?.state;
-                if let Some(expected_ep) = req.epistemic_filter {
-                    if ep != expected_ep {
-                        continue;
-                    }
-                }
-                Some(ep)
-            } else {
-                None
-            };
-            if let Some(group_field) = &req.group_by {
-                let state_for_facet = ep_opt.unwrap_or(fes2_model::EpistemicState::Unverified);
-                for bucket_val in
-                    extract_facet_values(&cand, state_for_facet, group_field, facet_lookup.as_ref())
-                {
-                    *facet_counts.entry(bucket_val).or_insert(0) += 1;
-                }
-            }
-            filtered.push((cand, ep_opt));
-        }
+        let (mut filtered, facet_counts) =
+            filter_and_tally_facets(index, &searched, req, &compiled_where, candidates)?;
 
         let total = filtered.len();
+        sort_filtered_candidates(index, &searched, sort_spec, &mut filtered)?;
         let (tag_matches, identifier_matches) = if let Some(qtext) = req.text.as_deref() {
             rescue_tag_and_id_matches(index, &searched, qtext)?
         } else {
@@ -148,7 +85,7 @@ impl<B: SearchBackend> QueryPlanner<B> {
 
         let match_verdict = classify_match_verdict(req.text.as_deref(), total, used_relaxed_or);
         let match_basis = build_match_basis(req);
-        let paged_hits = materialize_paged_hits(index, filtered, req.offset, req.limit)?;
+        let paged_hits = materialize_paged_hits(index, filtered, req)?;
         let facets = finalize_facets(req.group_by.as_deref(), facet_counts);
 
         Ok(QueryOutcome {
@@ -164,6 +101,104 @@ impl<B: SearchBackend> QueryPlanner<B> {
             facets,
         })
     }
+}
+
+fn partition_scope_kbs(scope: &ReadScope, req_kbs: &[String]) -> (Vec<String>, Vec<String>) {
+    let scope_kbs = scope.kbs();
+    let searched: Vec<String> = if req_kbs.is_empty() {
+        scope_kbs.clone()
+    } else {
+        req_kbs
+            .iter()
+            .filter(|kb| scope.contains(kb))
+            .cloned()
+            .collect()
+    };
+    let searched_set: BTreeSet<&str> = searched.iter().map(String::as_str).collect();
+    let not_searched: Vec<String> = scope_kbs
+        .iter()
+        .filter(|kb| !searched_set.contains(kb.as_str()))
+        .cloned()
+        .collect();
+    (searched, not_searched)
+}
+
+fn empty_query_outcome(
+    library_name: &str,
+    searched: Vec<String>,
+    not_searched: Vec<String>,
+) -> QueryOutcome {
+    QueryOutcome {
+        library: library_name.to_owned(),
+        match_verdict: MatchVerdict::None,
+        match_basis: Vec::new(),
+        searched,
+        not_searched,
+        total: 0,
+        hits: Vec::new(),
+        tag_matches: Vec::new(),
+        identifier_matches: Vec::new(),
+        facets: BTreeMap::new(),
+    }
+}
+
+type FilteredAndFacets = (
+    Vec<(CandidateRow, Option<EpistemicState>)>,
+    BTreeMap<String, usize>,
+);
+
+fn filter_and_tally_facets(
+    index: &SqliteIndex,
+    searched: &[String],
+    req: &QueryRequest,
+    compiled_where: &[CompiledWhere],
+    candidates: Vec<CandidateRow>,
+) -> Result<FilteredAndFacets, FesError> {
+    let needs_all_epistemic = req.epistemic_filter.is_some()
+        || matches!(
+            req.group_by.as_deref(),
+            Some("epistemic" | "epistemic_state")
+        );
+    let facet_lookup = match req.group_by.as_deref() {
+        Some(field)
+            if !matches!(
+                field,
+                "kb" | "type" | "entry_type" | "epistemic" | "epistemic_state"
+            ) =>
+        {
+            Some(load_custom_facet_map(index, searched, field)?)
+        }
+        _ => None,
+    };
+
+    let mut filtered = Vec::new();
+    let mut facet_counts = BTreeMap::new();
+    for cand in candidates {
+        if !passes_structural_filters(index, &cand, req, compiled_where)? {
+            continue;
+        }
+        let ep_opt = if needs_all_epistemic {
+            let ep = compute_epistemic_summary(index, &cand.kb, &cand.id)?.state;
+            if let Some(expected_ep) = req.epistemic_filter {
+                if ep != expected_ep {
+                    continue;
+                }
+            }
+            Some(ep)
+        } else {
+            None
+        };
+        if let Some(group_field) = &req.group_by {
+            let state_for_facet = ep_opt.unwrap_or(EpistemicState::Unverified);
+            for bucket_val in
+                extract_facet_values(&cand, state_for_facet, group_field, facet_lookup.as_ref())
+            {
+                *facet_counts.entry(bucket_val).or_insert(0) += 1;
+            }
+        }
+        filtered.push((cand, ep_opt));
+    }
+    Ok((filtered, facet_counts))
 }
 
 fn fetch_candidates<B: SearchBackend>(
@@ -239,7 +274,11 @@ fn build_match_basis(req: &QueryRequest) -> Vec<String> {
         match_basis.push("fts5_bm25".to_owned());
     }
     if req.entry_type.is_some()
+        || !req.entry_types.is_empty()
         || req.tag.is_some()
+        || !req.tags.is_empty()
+        || req.since.is_some()
+        || req.until.is_some()
         || !req.where_clauses.is_empty()
         || req.epistemic_filter.is_some()
     {
@@ -250,18 +289,28 @@ fn build_match_basis(req: &QueryRequest) -> Vec<String> {
 
 fn materialize_paged_hits(
     index: &SqliteIndex,
-    filtered: Vec<(CandidateRow, Option<fes2_model::EpistemicState>)>,
-    offset: usize,
-    limit: usize,
+    filtered: Vec<(CandidateRow, Option<EpistemicState>)>,
+    req: &QueryRequest,
 ) -> Result<Vec<EntryHit>, FesError> {
+    let want_fields = req.include_fields || !req.fields.is_empty();
+    let requested_keys: BTreeSet<&str> = req.fields.iter().map(|s| s.trim()).collect();
     let mut paged_hits = Vec::new();
-    for (cand, ep_opt) in filtered.into_iter().skip(offset).take(limit.max(1)) {
+    for (cand, ep_opt) in filtered
+        .into_iter()
+        .skip(req.offset)
+        .take(req.limit.max(1))
+    {
         let ep_state = match ep_opt {
             Some(s) => s,
             None => compute_epistemic_summary(index, &cand.kb, &cand.id)?.state,
         };
-        let (fields, snippet) =
-            load_paged_fields_and_snippet(index, cand.entry_rowid, cand.fts_expr.as_deref())?;
+        let (fields, snippet) = load_paged_fields_and_snippet(
+            index,
+            cand.entry_rowid,
+            cand.fts_expr.as_deref(),
+            want_fields,
+            &requested_keys,
+        )?;
         let entry_ref = format!("{}:{}", cand.kb, cand.id);
         paged_hits.push(EntryHit {
             entry_ref,
@@ -285,16 +334,28 @@ fn load_paged_fields_and_snippet(
     index: &SqliteIndex,
     entry_rowid: i64,
     fts_expr: Option<&str>,
+    want_fields: bool,
+    requested_keys: &BTreeSet<&str>,
 ) -> Result<(BTreeMap<String, serde_json::Value>, Option<String>), FesError> {
     let conn = index.connection();
-    let fields_json: String = conn
-        .query_row(
-            "SELECT fields_json FROM idx_entry WHERE entry_rowid = ?1",
-            params![entry_rowid],
-            |r| r.get(0),
-        )
-        .unwrap_or_else(|_| "{}".to_owned());
-    let fields = serde_json::from_str(&fields_json).unwrap_or_default();
+    let fields = if want_fields {
+        let fields_json: String = conn
+            .query_row(
+                "SELECT fields_json FROM idx_entry WHERE entry_rowid = ?1",
+                params![entry_rowid],
+                |r| r.get(0),
+            )
+            .unwrap_or_else(|_| "{}".to_owned());
+        let mut parsed: BTreeMap<String, serde_json::Value> =
+            serde_json::from_str(&fields_json).unwrap_or_default();
+        if !requested_keys.is_empty() {
+            parsed.retain(|k, _| requested_keys.contains(k.as_str()));
+        }
+        parsed
+    } else {
+        BTreeMap::new()
+    };
+
     let snippet = if let Some(expr) = fts_expr {
         conn.query_row(
             "SELECT snippet(idx_fts, 5, '[', ']', ' ... ', 18) FROM idx_fts WHERE idx_fts MATCH ?1 AND rowid = ?2",
@@ -302,6 +363,7 @@ fn load_paged_fields_and_snippet(
             |r| r.get::<_, String>(0),
         )
         .ok()
+        .map(|s| fix_snippet_brackets(&s))
     } else {
         None
     };

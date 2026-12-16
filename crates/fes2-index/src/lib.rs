@@ -6,6 +6,7 @@ mod fts_backend;
 mod lease;
 pub mod query;
 mod query_facets;
+mod query_where;
 pub mod read_ops;
 pub mod schema_sql;
 pub mod sync;
