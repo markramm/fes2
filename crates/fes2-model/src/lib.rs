@@ -36,8 +36,8 @@ pub use request::{
     SectionRequest,
 };
 pub use schema::{
-    EpistemicRole, FieldItemSpec, FieldSpec, FieldType, KbSchema, OrientProfileSpec,
-    OrientSectionSpec, RelationSpec, StateMachineSpec, TransitionRule, TypeSpec,
+    EpistemicPolicySpec, EpistemicRole, FieldItemSpec, FieldSpec, FieldType, KbSchema,
+    OrientProfileSpec, OrientSectionSpec, RelationSpec, StateMachineSpec, TransitionRule, TypeSpec,
     UNIVERSAL_OPTIONAL_FIELDS, UNIVERSAL_REQUIRED_FIELDS,
 };
 pub use templates::render_init_kb_yaml;

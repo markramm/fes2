@@ -51,6 +51,7 @@ pub fn exec_meta_append(
 ) -> Result<MetaOutcome, FesError> {
     let (handle, clean_id, rel_path) = locate_entry(ctx, index, req.kb.as_deref(), &req.id)?;
     let _guard = KbWriteLock::acquire(handle)?;
+    validate_meta_append_policy(handle, req)?;
     let raw = std::fs::read_to_string(handle.root_dir().join(&rel_path))
         .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
     let parsed = parse_entry_lenient(&raw, &clean_id)?;
@@ -88,7 +89,7 @@ pub fn exec_meta_append(
         verdict: req.verdict.clone(),
         resolved: req.resolved,
         supersedes: None,
-        data: std::collections::BTreeMap::new(),
+        data: req.data.clone(),
         note: req.note.clone(),
     };
     append_meta_record_line(handle, &eid, &record)?;
@@ -140,6 +141,10 @@ pub fn exec_meta_resolve(
                     v.to_ascii_lowercase().as_str(),
                     "contradicts" | "falsifies" | "refutes"
                 )
+            }))
+        || (matches!(target_rec.kind, MetaKind::Verification | MetaKind::Review)
+            && target_rec.verdict.as_deref().is_some_and(|v| {
+                matches!(v.to_ascii_lowercase().as_str(), "wrong" | "overstated")
             }));
     if !is_resolvable {
         return Err(FesError::new(
@@ -197,4 +202,101 @@ pub fn exec_meta_resolve(
         records: all_records,
         epistemic,
     })
+}
+
+fn validate_meta_append_policy(handle: &KbHandle, req: &MetaAppendRequest) -> Result<(), FesError> {
+    let source_tier = parse_source_tier(req.data.get("source_tier"))?;
+    if req.kind != MetaKind::Verification {
+        return Ok(());
+    }
+    let verdict_lower = validate_verification_verdict(req.verdict.as_deref())?;
+    if req
+        .source_ref
+        .as_deref()
+        .is_some_and(|s| s.trim().to_ascii_lowercase().starts_with("kb:"))
+        && !handle.schema().epistemic.allow_kb_self_citation
+    {
+        return Err(FesError::new(
+            ErrorCode::ValidationFailed,
+            "bare 'kb:' self-citations cannot verify an entry under ADR-0008",
+        )
+        .with_suggestion(
+            "Cite an external primary or secondary source (--source <ref>), or set epistemic.allow_kb_self_citation: true in kb.yaml.",
+        ));
+    }
+    let is_positive = verdict_lower.as_deref().is_none_or(|v| v == "verified");
+    if is_positive {
+        if source_tier.as_deref() == Some("3") {
+            return Err(FesError::new(
+                ErrorCode::ValidationFailed,
+                "Tier 3 commentary alone cannot promote an entry to verified (ADR-0008)",
+            )
+            .with_suggestion(
+                "Verify against a Tier 1A, 1B, or 2 source, or log Tier 3 commentary with 'fes meta log --kind review'.",
+            ));
+        }
+        if handle.schema().epistemic.require_primary_tier && source_tier.is_none() {
+            return Err(FesError::new(
+                ErrorCode::ValidationFailed,
+                format!(
+                    "KB '{}' requires --source-tier (1A, 1B, or 2) on verification (ADR-0008)",
+                    handle.name()
+                ),
+            )
+            .with_suggestion("Pass --source-tier 1A|1B|2 with --source <primary-ref>."));
+        }
+    }
+    Ok(())
+}
+
+fn parse_source_tier(val: Option<&serde_json::Value>) -> Result<Option<String>, FesError> {
+    match val {
+        None => Ok(None),
+        Some(serde_json::Value::String(s)) => {
+            let trimmed = s.trim();
+            if matches!(trimmed, "1A" | "1B" | "2" | "3" | "1a" | "1b") {
+                Ok(Some(trimmed.to_ascii_uppercase()))
+            } else {
+                Err(FesError::new(
+                    ErrorCode::ValidationFailed,
+                    format!("invalid source_tier '{s}'; expected 1A, 1B, 2, or 3"),
+                )
+                .with_did_you_mean(["1A", "1B", "2", "3"].map(str::to_owned).to_vec()))
+            }
+        }
+        Some(_) => Err(FesError::new(
+            ErrorCode::ValidationFailed,
+            "meta data field 'source_tier' must be a string (1A, 1B, 2, or 3)",
+        )),
+    }
+}
+
+fn validate_verification_verdict(raw: Option<&str>) -> Result<Option<String>, FesError> {
+    let lower = raw
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase);
+    if let Some(v) = &lower {
+        if !matches!(
+            v.as_str(),
+            "verified" | "wrong" | "overstated" | "understated" | "unconfirmed"
+        ) {
+            return Err(FesError::new(
+                ErrorCode::ValidationFailed,
+                format!("invalid verification verdict '{v}'"),
+            )
+            .with_did_you_mean(
+                [
+                    "verified",
+                    "wrong",
+                    "overstated",
+                    "understated",
+                    "unconfirmed",
+                ]
+                .map(str::to_owned)
+                .to_vec(),
+            ));
+        }
+    }
+    Ok(lower)
 }

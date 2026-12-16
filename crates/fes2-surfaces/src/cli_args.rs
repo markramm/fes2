@@ -2,6 +2,7 @@ pub use crate::cli_meta_args::{
     CliEpistemic, CliMetaKind, CliTemplate, MetaSubcommand, OutputFormat,
 };
 pub use crate::cli_queue_args::QueueSubcommand;
+pub use crate::setup_skill::SkillTarget;
 use clap::{Args, Parser, Subcommand};
 use fes2_model::{ErrorCode, FesError};
 use std::path::PathBuf;
@@ -277,6 +278,35 @@ pub enum Commands {
     /// Execute newline-delimited JSON argv commands (`["patch", "kb:id", ...]`) from stdin in one session (Code Mode)
     Batch,
 
+    /// Run a persistent local daemon (loopback HTTP + SSE + Streamable HTTP /mcp + optional Unix socket)
+    Serve {
+        /// Loopback TCP address (`127.0.0.1:8787` or `127.0.0.1:0`)
+        #[arg(long, default_value = "127.0.0.1:8787")]
+        bind: String,
+        /// Optional Unix domain socket path for local CLI fast-path RPC
+        #[arg(long)]
+        socket: Option<PathBuf>,
+        /// Bearer token file path (defaults to `$XDG_STATE_HOME/fes2/serve.token` with `0600` permissions)
+        #[arg(long = "token-file")]
+        token_file: Option<PathBuf>,
+    },
+
+    /// Run static 15-tool MCP JSON-RPC 2.0 server over stdio
+    Mcp,
+
+    /// Print or write `.mcp.json` configuration snippet for MCP clients
+    McpSetup {
+        /// Write or merge `.mcp.json` in the target project root
+        #[arg(long)]
+        project: bool,
+    },
+
+    /// Install bundled FeS2 agent skill files for coding agents
+    Skill {
+        #[command(subcommand)]
+        action: SkillSubcommand,
+    },
+
     /// Record an agent or human tool usability friction report (ADR-0005)
     Feedback {
         /// Short kebab-case topic slug for `YYYY-MM-DD-<slug>.md`
@@ -295,6 +325,19 @@ pub enum Commands {
         #[arg(long = "worked-well")]
         worked_well: Option<String>,
         /// Target feedback directory (defaults to `./feedback`)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SkillSubcommand {
+    /// Install the bundled FeS2 skill into a client-specific location
+    Install {
+        /// Agent harness target (`claude`, `codex`, `cursor`, `antigravity`)
+        #[arg(long, value_enum)]
+        target: SkillTarget,
+        /// Base directory override (defaults to current working directory)
         #[arg(long)]
         dir: Option<PathBuf>,
     },

@@ -9,7 +9,7 @@ kind: milestone
 milestone: M2
 priority: high
 rank: 0
-status: accepted
+status: done
 subtask_of: m2-core-protocols-queues-and-daemon
 touches:
   - fes2-model

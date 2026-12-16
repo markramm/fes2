@@ -1,0 +1,192 @@
+use crate::daemon::event_for_request;
+use crate::mcp_schemas::tool_definitions;
+use crate::mcp_tools::build_mcp_request;
+use fes2_engine::{Engine, EngineSession};
+use fes2_model::{ErrorCode, FesError, Principal};
+use serde_json::{json, Value};
+use std::io::BufRead;
+use std::path::Path;
+
+pub struct McpDispatchResult {
+    pub response: Option<Value>,
+    pub event: Option<(&'static str, Value)>,
+}
+
+pub fn handle_mcp_message(
+    session: &mut EngineSession,
+    cwd: &Path,
+    principal: &Principal,
+    raw: &str,
+) -> McpDispatchResult {
+    let req: Value = match serde_json::from_str(raw) {
+        Ok(v) => v,
+        Err(err) => {
+            return McpDispatchResult {
+                response: Some(json_rpc_error(
+                    Value::Null,
+                    -32700,
+                    format!("Parse error: {err}"),
+                )),
+                event: None,
+            }
+        }
+    };
+
+    let id = req.get("id").cloned();
+    let method = req.get("method").and_then(Value::as_str).unwrap_or("");
+    let params = req.get("params").cloned().unwrap_or(Value::Null);
+
+    if id.is_none() || method.starts_with("notifications/") {
+        return McpDispatchResult {
+            response: None,
+            event: None,
+        };
+    }
+    let req_id = id.unwrap_or(Value::Null);
+
+    match method {
+        "initialize" => McpDispatchResult {
+            response: Some(json_rpc_ok(
+                req_id,
+                json!({
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": { "tools": { "listChanged": false } },
+                    "serverInfo": {
+                        "name": "fes2",
+                        "version": env!("CARGO_PKG_VERSION")
+                    }
+                }),
+            )),
+            event: None,
+        },
+        "ping" => McpDispatchResult {
+            response: Some(json_rpc_ok(req_id, json!({}))),
+            event: None,
+        },
+        "tools/list" => McpDispatchResult {
+            response: Some(json_rpc_ok(req_id, json!({ "tools": tool_definitions() }))),
+            event: None,
+        },
+        "tools/call" => dispatch_tool_call(session, cwd, principal, req_id, &params),
+        _ => McpDispatchResult {
+            response: Some(json_rpc_error(
+                req_id,
+                -32601,
+                format!("Method not found: {method}"),
+            )),
+            event: None,
+        },
+    }
+}
+
+fn dispatch_tool_call(
+    session: &mut EngineSession,
+    cwd: &Path,
+    principal: &Principal,
+    req_id: Value,
+    params: &Value,
+) -> McpDispatchResult {
+    let Some(name) = params.get("name").and_then(Value::as_str) else {
+        return McpDispatchResult {
+            response: Some(json_rpc_error(
+                req_id,
+                -32602,
+                "tools/call missing required string 'name'".to_owned(),
+            )),
+            event: None,
+        };
+    };
+    let args = params.get("arguments").cloned().unwrap_or(Value::Null);
+    let outcome_res = build_mcp_request(name, &args, cwd).and_then(|req| {
+        session.sync_for_request(&req)?;
+        let req_clone = req.clone();
+        let out = session.execute_as(principal, req)?;
+        Ok((req_clone, out))
+    });
+
+    match outcome_res {
+        Ok((req_done, outcome)) => {
+            let event = event_for_request(&req_done, &outcome);
+            let text = serde_json::to_string_pretty(&outcome).unwrap_or_else(|_| "{}".to_owned());
+            McpDispatchResult {
+                response: Some(json_rpc_ok(
+                    req_id,
+                    json!({
+                        "content": [{ "type": "text", "text": text }],
+                        "structuredContent": outcome,
+                        "isError": false
+                    }),
+                )),
+                event,
+            }
+        }
+        Err(err) => McpDispatchResult {
+            response: Some(json_rpc_ok(
+                req_id,
+                json!({
+                    "content": [{
+                        "type": "text",
+                        "text": serde_json::to_string_pretty(&err).unwrap_or_else(|_| err.to_string())
+                    }],
+                    "isError": true
+                }),
+            )),
+            event: None,
+        },
+    }
+}
+
+pub fn run_mcp_stdio(cwd: &Path, actor: &str) -> i32 {
+    let engine = Engine::new(cwd);
+    let mut session = match engine.open_session() {
+        Ok(s) => s,
+        Err(err) => {
+            let text = serde_json::to_string(&err).unwrap_or_else(|_| err.to_string());
+            eprintln!("{text}");
+            return err.code.exit_category().exit_code();
+        }
+    };
+    let principal = Principal::local(actor);
+    let stdin = std::io::stdin();
+    for line_res in stdin.lock().lines() {
+        let line = match line_res {
+            Ok(l) => l,
+            Err(err) => {
+                let fe = FesError::new(ErrorCode::IoError, format!("MCP stdin read error: {err}"));
+                eprintln!("{fe}");
+                return 3;
+            }
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let dispatched = handle_mcp_message(&mut session, cwd, &principal, trimmed);
+        if let Some(resp) = dispatched.response {
+            let serialized = serde_json::to_string(&resp).unwrap_or_else(|_| "{}".to_owned());
+            if !crate::write_stdout_line(&serialized) {
+                return 0;
+            }
+        }
+    }
+    0
+}
+
+fn json_rpc_ok(id: Value, result: Value) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": result
+    })
+}
+
+fn json_rpc_error(id: Value, code: i64, message: String) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {
+            "code": code,
+            "message": message
+        }
+    })
+}

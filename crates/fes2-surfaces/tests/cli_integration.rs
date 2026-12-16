@@ -179,6 +179,7 @@ fn truth_functional_workflow_propagates_refuted_premise_to_synthesis() {
             scope: None,
             verdict: Some("verified".into()),
             resolved: false,
+            data: BTreeMap::new(),
             note: "Verified timestamp against raw Envoy log.".into(),
         }))
         .unwrap();
@@ -306,6 +307,7 @@ fn orient_exposes_schema_and_single_scalar_coerces_on_ref_list() {
             scope: Some("prometheus".into()),
             verdict: Some("negative".into()),
             resolved: false,
+            data: BTreeMap::new(),
             note: "Checked metric".into(),
         }))
         .unwrap()
@@ -333,6 +335,7 @@ fn query_hit_handle_and_hash_compose_into_dry_run_cas_patch() {
             scope: None,
             verdict: Some("verified".into()),
             resolved: false,
+            data: BTreeMap::new(),
             note: "Anchored".into(),
         }))
         .unwrap();
@@ -511,6 +514,7 @@ fn legacy_uppercase_id_read_patch_verify_and_lint_succeed() {
             scope: None,
             verdict: Some("verified".into()),
             resolved: false,
+            data: BTreeMap::new(),
             note: "Checked legacy ID".into(),
         }))
         .unwrap()

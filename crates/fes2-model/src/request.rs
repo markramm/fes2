@@ -149,6 +149,8 @@ pub struct MetaAppendRequest {
     pub scope: Option<String>,
     pub verdict: Option<String>,
     pub resolved: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub data: BTreeMap<String, serde_json::Value>,
     pub note: String,
 }
 

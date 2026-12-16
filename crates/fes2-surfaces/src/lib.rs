@@ -5,12 +5,22 @@
 pub mod cli_args;
 pub mod cli_convert;
 pub mod cli_meta_args;
+mod cli_meta_convert;
 pub mod cli_queue_args;
+pub mod daemon;
+mod daemon_client;
+mod daemon_http;
+pub mod mcp;
+mod mcp_schemas;
+pub mod mcp_tools;
+mod mcp_write_tools;
+mod proviso;
 pub mod render;
 pub mod render_queue;
+pub mod setup_skill;
 
 use clap::Parser;
-use cli_args::{Cli, Commands, OutputFormat};
+use cli_args::{Cli, Commands, OutputFormat, SkillSubcommand};
 use cli_convert::into_engine_request;
 use fes2_engine::Engine;
 use fes2_model::{ErrorCode, FesError, Outcome};
@@ -55,8 +65,8 @@ where
         },
     };
 
-    if matches!(cli.command, Commands::Batch) {
-        return run_batch_stdin(&cwd);
+    if let Some(code) = dispatch_transport_command(&cli.command, &cwd, format) {
+        return code;
     }
 
     let request = match into_engine_request(cli.command, &cwd) {
@@ -68,8 +78,14 @@ where
     };
 
     let principal = fes2_model::Principal::local(cli_convert::resolve_actor(None));
-    let engine = Engine::new(cwd);
-    match engine.execute_as(&principal, request) {
+    let exec_result = if let Some(daemon_res) =
+        daemon_client::try_execute_via_daemon(&cwd, &principal, &request)
+    {
+        daemon_res
+    } else {
+        Engine::new(&cwd).execute_as(&principal, request)
+    };
+    match exec_result {
         Ok(outcome) => {
             let rendered = render_outcome(&outcome, format);
             if (!rendered.is_empty() || !matches!(format, OutputFormat::Ids | OutputFormat::Jsonl))
@@ -88,6 +104,51 @@ where
             emit_error(&err, format);
             err.code.exit_category().exit_code()
         }
+    }
+}
+
+fn dispatch_transport_command(cmd: &Commands, cwd: &Path, format: OutputFormat) -> Option<i32> {
+    match cmd {
+        Commands::Batch => Some(run_batch_stdin(cwd)),
+        Commands::Mcp => Some(mcp::run_mcp_stdio(cwd, &cli_convert::resolve_actor(None))),
+        Commands::McpSetup { project } => Some(setup_skill::run_mcp_setup(cwd, *project, format)),
+        Commands::Skill {
+            action: SkillSubcommand::Install { target, dir },
+        } => Some(setup_skill::run_skill_install(
+            cwd,
+            *target,
+            dir.as_deref(),
+            format,
+        )),
+        Commands::Serve {
+            bind,
+            socket,
+            token_file,
+        } => Some(daemon::run_serve(daemon::DaemonConfig {
+            cwd: cwd.to_path_buf(),
+            bind: bind.clone(),
+            socket: socket.clone(),
+            token_file: token_file.clone(),
+            sync_interval_ms: 250,
+        })),
+        Commands::Init { .. }
+        | Commands::Orient { .. }
+        | Commands::Schema { .. }
+        | Commands::Query(_)
+        | Commands::Get { .. }
+        | Commands::Section { .. }
+        | Commands::Neighbors { .. }
+        | Commands::Create(_)
+        | Commands::Patch(_)
+        | Commands::Move { .. }
+        | Commands::Delete { .. }
+        | Commands::Meta(_)
+        | Commands::Queue(_)
+        | Commands::Commit { .. }
+        | Commands::Lint { .. }
+        | Commands::Sync { .. }
+        | Commands::Health
+        | Commands::Feedback { .. } => None,
     }
 }
 
@@ -172,6 +233,7 @@ fn run_batch_stdin(cwd: &Path) -> i32 {
                     | fes2_model::Request::Sync { .. }
                     | fes2_model::Request::Health) => {
                         let mut sess = engine.open_session()?;
+                        sess.sync_for_request(&other)?;
                         let res = sess.execute_as(&principal, other);
                         session = Some(sess);
                         res

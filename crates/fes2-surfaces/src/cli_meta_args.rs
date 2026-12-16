@@ -113,6 +113,27 @@ pub enum MetaSubcommand {
         /// Citation, file path, URL, or primary-source identifier
         #[arg(long = "source")]
         source_ref: Option<String>,
+        /// Epistemic source tier per ADR-0008 (`1A`, `1B`, `2`, `3`)
+        #[arg(long = "source-tier")]
+        source_tier: Option<String>,
+        /// BLAKE3/SHA-256 hash of preserved raw source artifact (`blake3:...` / `sha256:...`)
+        #[arg(long = "source-hash")]
+        source_hash: Option<String>,
+        /// Hash of extracted/OCR layer used for verification
+        #[arg(long = "layer-hash")]
+        layer_hash: Option<String>,
+        /// Specific page, docket line, byte range, or DOM locator within source
+        #[arg(long = "locator")]
+        locator: Option<String>,
+        /// Short verbatim excerpt supporting verification
+        #[arg(long = "excerpt")]
+        excerpt: Option<String>,
+        /// Effective source date or timestamp (`YYYY-MM-DD` / RFC3339)
+        #[arg(long = "as-of")]
+        as_of: Option<String>,
+        /// Editorial verdict (`verified`, `wrong`, `overstated`, `understated`, `unconfirmed`)
+        #[arg(long, default_value = "verified")]
+        verdict: String,
         /// Actor recording the verification (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
         #[arg(long)]
         author: Option<String>,
@@ -126,18 +147,21 @@ pub enum MetaSubcommand {
         id: String,
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
-        /// Archive, database, log source, or query scope searched
+        /// Archive, database, log source, or query scope searched (required unless --from-proviso provides scope)
         #[arg(long)]
-        scope: String,
+        scope: Option<String>,
         /// Epistemic effect: `negative` (coverage only, default), `supports_absence` (marks `supported`), or `contradicts` (marks `contested`)
         #[arg(long, default_value = "negative")]
         verdict: String,
+        /// Import structured Proviso JSON outcome file (`-` for stdin; ADR-0008)
+        #[arg(long = "from-proviso")]
+        from_proviso: Option<std::path::PathBuf>,
         /// Actor recording the sweep (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
         #[arg(long)]
         author: Option<String>,
-        /// Exact query run and negative/disconfirming observation
+        /// Exact query run and negative/disconfirming observation (optional with --from-proviso)
         #[arg(long)]
-        note: String,
+        note: Option<String>,
     },
     /// Raise an explicit counter-evidence challenge against an entry or anchor (marks `contested`)
     Challenge {

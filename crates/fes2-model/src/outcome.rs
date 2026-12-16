@@ -1,4 +1,5 @@
 use crate::epistemic::{EpistemicState, EpistemicSummary, MatchVerdict, SpanInfo};
+use crate::error::{ErrorCode, FesError};
 use crate::meta::{MetaRecord, VerificationStatus};
 use crate::queue::{
     CommitOutcome, LeaseOutcome, QueueBoardOutcome, QueuePulseOutcome, QueueReadyOutcome,
@@ -302,6 +303,78 @@ impl Outcome {
             Self::Commit(_) => "commit",
             Self::Sync(_) => "sync",
             Self::Health(_) => "health",
+        }
+    }
+
+    pub fn from_tagged_value(kind: &str, value: serde_json::Value) -> Result<Self, FesError> {
+        let decode_err = |err: serde_json::Error| {
+            FesError::new(
+                ErrorCode::InvalidArgument,
+                format!("failed decoding outcome '{kind}': {err}"),
+            )
+        };
+        match kind {
+            "init" => serde_json::from_value(value)
+                .map(Self::Init)
+                .map_err(decode_err),
+            "orient" => serde_json::from_value(value)
+                .map(|o| Self::Orient(Box::new(o)))
+                .map_err(decode_err),
+            "query" => serde_json::from_value(value)
+                .map(|q| Self::Query(Box::new(q)))
+                .map_err(decode_err),
+            "entry" => serde_json::from_value(value)
+                .map(|e| Self::Entry(Box::new(e)))
+                .map_err(decode_err),
+            "entries" => serde_json::from_value(value)
+                .map(Self::Entries)
+                .map_err(decode_err),
+            "section" => serde_json::from_value(value)
+                .map(Self::Section)
+                .map_err(decode_err),
+            "write" => serde_json::from_value(value)
+                .map(Self::Write)
+                .map_err(decode_err),
+            "meta" => serde_json::from_value(value)
+                .map(Self::Meta)
+                .map_err(decode_err),
+            "neighbors" => serde_json::from_value(value)
+                .map(Self::Neighbors)
+                .map_err(decode_err),
+            "schema" => serde_json::from_value(value)
+                .map(Self::Schema)
+                .map_err(decode_err),
+            "lint" => serde_json::from_value(value)
+                .map(Self::Lint)
+                .map_err(decode_err),
+            "feedback" => serde_json::from_value(value)
+                .map(Self::Feedback)
+                .map_err(decode_err),
+            "queue_board" => serde_json::from_value(value)
+                .map(Self::QueueBoard)
+                .map_err(decode_err),
+            "queue_ready" => serde_json::from_value(value)
+                .map(Self::QueueReady)
+                .map_err(decode_err),
+            "lease" => serde_json::from_value(value)
+                .map(Self::Lease)
+                .map_err(decode_err),
+            "queue_pulse" => serde_json::from_value(value)
+                .map(Self::QueuePulse)
+                .map_err(decode_err),
+            "commit" => serde_json::from_value(value)
+                .map(Self::Commit)
+                .map_err(decode_err),
+            "sync" => serde_json::from_value(value)
+                .map(Self::Sync)
+                .map_err(decode_err),
+            "health" => serde_json::from_value(value)
+                .map(Self::Health)
+                .map_err(decode_err),
+            _ => Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!("unknown outcome kind '{kind}'"),
+            )),
         }
     }
 }

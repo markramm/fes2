@@ -146,6 +146,14 @@ pub struct OrientProfileSpec {
     pub sections: Vec<OrientSectionSpec>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EpistemicPolicySpec {
+    #[serde(default)]
+    pub require_primary_tier: bool,
+    #[serde(default)]
+    pub allow_kb_self_citation: bool,
+}
+
 /// Declarative `kb.yaml` v2 schema (ADR-0002).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct KbSchema {
@@ -153,6 +161,8 @@ pub struct KbSchema {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(default)]
+    pub epistemic: EpistemicPolicySpec,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub context: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

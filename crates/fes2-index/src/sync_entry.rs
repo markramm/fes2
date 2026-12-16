@@ -156,19 +156,42 @@ fn tally_meta_signals(doc: &ParsedEntry, records: &[MetaRecord]) -> (i64, i64, i
     let mut corr_sweeps = 0i64;
     let mut challenges = 0i64;
     for rec in records {
+        let is_open = !rec.resolved && !superseded_ids.contains(rec.id.as_str());
+        let verdict_lower = rec.verdict.as_deref().map(str::to_ascii_lowercase);
         match rec.kind {
-            MetaKind::Verification => match evaluate_verification(doc, rec) {
-                Some(VerificationStatus::Fresh) => verified += 1,
-                Some(VerificationStatus::Stale { .. }) => stale += 1,
-                None => {}
-            },
+            MetaKind::Verification => {
+                if matches!(verdict_lower.as_deref(), Some("wrong" | "overstated")) {
+                    if is_open {
+                        challenges += 1;
+                    }
+                    continue;
+                }
+                let is_kb_self_cite = rec
+                    .source_ref
+                    .as_deref()
+                    .is_some_and(|s| s.trim().to_ascii_lowercase().starts_with("kb:"));
+                let is_tier3 = rec
+                    .data
+                    .get("source_tier")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|t| t.trim().eq_ignore_ascii_case("3"));
+                let non_promoting_verdict = matches!(
+                    verdict_lower.as_deref(),
+                    Some("understated" | "unconfirmed")
+                );
+                if is_kb_self_cite || is_tier3 || non_promoting_verdict {
+                    continue;
+                }
+                match evaluate_verification(doc, rec) {
+                    Some(VerificationStatus::Fresh) => verified += 1,
+                    Some(VerificationStatus::Stale { .. }) => stale += 1,
+                    None => {}
+                }
+            }
             MetaKind::Sweep => {
                 sweeps += 1;
-                if let Some(v) = rec.verdict.as_deref() {
-                    let lower = v.to_ascii_lowercase();
-                    if matches!(lower.as_str(), "contradicts" | "falsifies" | "refutes")
-                        && !rec.resolved
-                        && !superseded_ids.contains(rec.id.as_str())
+                if let Some(lower) = verdict_lower {
+                    if matches!(lower.as_str(), "contradicts" | "falsifies" | "refutes") && is_open
                     {
                         challenges += 1;
                     } else if matches!(
@@ -179,8 +202,11 @@ fn tally_meta_signals(doc: &ParsedEntry, records: &[MetaRecord]) -> (i64, i64, i
                     }
                 }
             }
-            MetaKind::Challenge if !rec.resolved && !superseded_ids.contains(rec.id.as_str()) => {
-                challenges += 1
+            MetaKind::Challenge if is_open => challenges += 1,
+            MetaKind::Review
+                if is_open && matches!(verdict_lower.as_deref(), Some("wrong" | "overstated")) =>
+            {
+                challenges += 1;
             }
             MetaKind::Challenge
             | MetaKind::WorkLog

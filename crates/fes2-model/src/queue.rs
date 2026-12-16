@@ -33,6 +33,13 @@ impl Principal {
     pub fn local_default() -> Self {
         Self::local("agent")
     }
+
+    pub fn token(actor: impl Into<String>) -> Self {
+        Self {
+            actor: actor.into(),
+            auth_mode: AuthMode::Token,
+        }
+    }
 }
 
 /// Ephemeral worker claim lease stored strictly in SQLite WAL (ADR-0001 §1, ADR-0002 §2).
@@ -211,6 +218,46 @@ impl RpcEnvelope {
             error: Some(err),
         }
     }
+
+    pub fn from_json_str(raw: &str) -> Result<Self, FesError> {
+        #[derive(Deserialize)]
+        struct RawEnvelope {
+            ok: bool,
+            kind: Option<String>,
+            result: Option<serde_json::Value>,
+            error: Option<FesError>,
+        }
+        let parsed: RawEnvelope = serde_json::from_str(raw).map_err(|err| {
+            FesError::new(
+                crate::error::ErrorCode::InvalidArgument,
+                format!("invalid RPC envelope JSON: {err}"),
+            )
+        })?;
+        if parsed.ok {
+            let kind = parsed.kind.ok_or_else(|| {
+                FesError::new(
+                    crate::error::ErrorCode::InvalidArgument,
+                    "RPC success envelope missing 'kind'",
+                )
+            })?;
+            let result_val = parsed.result.ok_or_else(|| {
+                FesError::new(
+                    crate::error::ErrorCode::InvalidArgument,
+                    "RPC success envelope missing 'result'",
+                )
+            })?;
+            let outcome = Outcome::from_tagged_value(&kind, result_val)?;
+            Ok(Self::success(outcome))
+        } else {
+            let err = parsed.error.ok_or_else(|| {
+                FesError::new(
+                    crate::error::ErrorCode::InvalidArgument,
+                    "RPC error envelope missing 'error'",
+                )
+            })?;
+            Ok(Self::failure(err))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -271,5 +318,21 @@ mod tests {
         assert_eq!(val["ok"], true);
         assert_eq!(val["kind"], "health");
         assert_eq!(val["result"]["total_entries"], 3);
+
+        let decoded = RpcEnvelope::from_json_str(&serde_json::to_string(&env).unwrap()).unwrap();
+        assert!(decoded.ok);
+        assert_eq!(decoded.kind.as_deref(), Some("health"));
+
+        let err_env = RpcEnvelope::failure(crate::error::FesError::new(
+            crate::error::ErrorCode::NotFound,
+            "missing item",
+        ));
+        let err_back =
+            RpcEnvelope::from_json_str(&serde_json::to_string(&err_env).unwrap()).unwrap();
+        assert!(!err_back.ok);
+        assert_eq!(
+            err_back.error.unwrap().code,
+            crate::error::ErrorCode::NotFound
+        );
     }
 }

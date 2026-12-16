@@ -76,7 +76,7 @@ cargo run -p fes2-surfaces --bin fes -- lint --format text
 | Declarative `kb.yaml` v2 schemas, state machines & lint | **Shipped (M1)** | Enum, ref, target type, required field, path, orphan meta & corrupt frontmatter checks |
 | Hash-anchored meta ledger & truth-functional epistemics | **Shipped (M1)** | `meta verify`, `sweep`, `challenge`, `resolve`, `log`, `list`; `depends_on` compromise propagation |
 | Dual CLI (`fes2` / `fes`), `orient`, `schema`, `query`, `neighbors`, `batch` | **Shipped (M1)** | Auto-JSON when piped, `--body-file`/`--content-file` (`-` stdin), JSON-argv `batch` |
-| Service daemon (`fes2 serve` REST+SSE & `/mcp`), WAL claim leases, role `orient`, `commit`, stdio MCP | **Planned (M2a)** | See [`kb/backlog/m2a-coordination-leases-orient-commit-mcp.md`](kb/backlog/m2a-coordination-leases-orient-commit-mcp.md) |
+| Service daemon (`fes2 serve`), WAL claim leases, role `orient`, `commit`, static 15-tool MCP, `ADR-0008` epistemics | **Shipped (M2a)** | Loopback REST/SSE + Streamable HTTP `/mcp` + Unix socket CLI routing; `queue` + `orient --claim`; path-scoped `commit`; `--source-tier` & `--from-proviso`; `mcp-setup` & `skill install` |
 | Protocol projections, graph topologies, `CollectionStore` backends, layered artifacts & remote mode | **Planned (M2b)** | See [`kb/backlog/m2b-protocols-query-algebra-and-rest-sse.md`](kb/backlog/m2b-protocols-query-algebra-and-rest-sse.md) |
 | Large-corpus hybrid/semantic search spike & `fes2 migrate` | **Planned (M3)** | See [`kb/backlog/m3-migration-and-production-cutover.md`](kb/backlog/m3-migration-and-production-cutover.md) |
 | Built-in LSP server (`fes2 lsp`) | **Planned (M4)** | See [`kb/backlog/m4-editor-lsp-and-polish.md`](kb/backlog/m4-editor-lsp-and-polish.md) |

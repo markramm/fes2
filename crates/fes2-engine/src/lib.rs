@@ -119,6 +119,37 @@ impl Engine {
 }
 
 impl EngineSession {
+    pub fn kb_roots(&self) -> Vec<PathBuf> {
+        self.ctx
+            .handles()
+            .map(|h| {
+                std::fs::canonicalize(h.root_dir()).unwrap_or_else(|_| h.root_dir().to_path_buf())
+            })
+            .collect()
+    }
+
+    pub fn library_name(&self) -> &str {
+        &self.ctx.library_name
+    }
+
+    pub fn sync_all(&mut self) -> Result<(usize, usize), FesError> {
+        sync_all_kbs(&self.ctx, &mut self.index)
+    }
+
+    pub fn sync_for_request(&mut self, request: &Request) -> Result<(usize, usize), FesError> {
+        if matches!(
+            request,
+            Request::Init(_) | Request::Feedback(_) | Request::Sync { .. }
+        ) {
+            return Ok((0, 0));
+        }
+        if let Some(kbs) = extract_scoped_kbs(request) {
+            sync_specific_kbs(&self.ctx, &mut self.index, &kbs)
+        } else {
+            sync_all_kbs(&self.ctx, &mut self.index)
+        }
+    }
+
     pub fn execute(&mut self, request: Request) -> Result<Outcome, FesError> {
         self.execute_as(&Principal::local_default(), request)
     }
@@ -474,6 +505,7 @@ mod tests {
                 scope: None,
                 verdict: Some("verified".into()),
                 resolved: false,
+                data: BTreeMap::new(),
                 note: "Verified".into(),
             }))
             .unwrap();
@@ -489,6 +521,7 @@ mod tests {
                 scope: None,
                 verdict: Some("contested".into()),
                 resolved: false,
+                data: BTreeMap::new(),
                 note: "Disputed".into(),
             }))
             .unwrap();

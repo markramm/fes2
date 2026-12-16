@@ -1,9 +1,9 @@
-use crate::cli_args::{Commands, CreateArgs, MetaSubcommand, PatchArgs, QueryArgs};
+use crate::cli_args::{Commands, CreateArgs, PatchArgs, QueryArgs};
+use crate::cli_meta_convert::build_meta_request;
 use fes2_model::{
     CommitRequest, CreateRequest, DeleteRequest, ErrorCode, FeedbackRequest, FesError, GetRequest,
-    InitRequest, LintRequest, MetaAppendRequest, MetaKind, MetaListRequest, MetaResolveRequest,
-    MoveRequest, NeighborsRequest, OrientRequest, PatchOp, PatchRequest, QueryRequest, Request,
-    SchemaRequest, SectionRequest,
+    InitRequest, LintRequest, MoveRequest, NeighborsRequest, OrientRequest, PatchOp, PatchRequest,
+    QueryRequest, Request, SchemaRequest, SectionRequest,
 };
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -15,18 +15,7 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
             dir,
             name,
             template,
-        } => {
-            let resolved_dir = if dir.is_absolute() {
-                dir
-            } else {
-                base_cwd.join(dir)
-            };
-            Ok(Request::Init(InitRequest {
-                dir: resolved_dir,
-                name,
-                template: template.into(),
-            }))
-        }
+        } => Ok(build_init_request(base_cwd, dir, name, template)),
         Commands::Orient {
             profile_or_id,
             id,
@@ -77,7 +66,7 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
             expect_hash,
             dry_run,
         })),
-        Commands::Meta(m) => Ok(build_meta_request(m)),
+        Commands::Meta(m) => build_meta_request(m),
         Commands::Queue(q) => q.into_request(),
         Commands::Commit {
             targets,
@@ -92,7 +81,15 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
         })),
         Commands::Lint { kb } => Ok(Request::Lint(LintRequest { kb })),
         Commands::Sync { kb } => Ok(Request::Sync { kb }),
-        Commands::Health | Commands::Batch => Ok(Request::Health),
+        Commands::Health => Ok(Request::Health),
+        Commands::Batch
+        | Commands::Serve { .. }
+        | Commands::Mcp
+        | Commands::McpSetup { .. }
+        | Commands::Skill { .. } => Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "transport subcommands cannot be invoked inside 'fes batch'",
+        )),
         Commands::Feedback {
             slug,
             persona,
@@ -100,15 +97,51 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
             friction,
             worked_well,
             dir,
-        } => Ok(Request::Feedback(FeedbackRequest {
-            dir: dir.unwrap_or_else(|| base_cwd.join("feedback")),
+        } => Ok(build_feedback_request(
+            dir.unwrap_or_else(|| base_cwd.join("feedback")),
             slug,
             persona,
-            command_context: context,
+            context,
             friction,
             worked_well,
-        })),
+        )),
     }
+}
+
+fn build_init_request(
+    base_cwd: &Path,
+    dir: PathBuf,
+    name: Option<String>,
+    template: crate::cli_args::CliTemplate,
+) -> Request {
+    let resolved_dir = if dir.is_absolute() {
+        dir
+    } else {
+        base_cwd.join(dir)
+    };
+    Request::Init(InitRequest {
+        dir: resolved_dir,
+        name,
+        template: template.into(),
+    })
+}
+
+fn build_feedback_request(
+    dir: PathBuf,
+    slug: String,
+    persona: String,
+    command_context: String,
+    friction: String,
+    worked_well: Option<String>,
+) -> Request {
+    Request::Feedback(FeedbackRequest {
+        dir,
+        slug,
+        persona,
+        command_context,
+        friction,
+        worked_well,
+    })
 }
 
 fn build_get_request(
@@ -393,108 +426,6 @@ pub(crate) fn resolve_actor(explicit: Option<String>) -> String {
         }
     }
     "agent".to_owned()
-}
-
-fn base_meta_append(
-    kb: Option<String>,
-    id: String,
-    author: Option<String>,
-    kind: MetaKind,
-    note: String,
-) -> MetaAppendRequest {
-    MetaAppendRequest {
-        kb,
-        id,
-        author: resolve_actor(author),
-        kind,
-        target: "entry".to_owned(),
-        quote: None,
-        source_ref: None,
-        scope: None,
-        verdict: None,
-        resolved: false,
-        note,
-    }
-}
-
-fn build_meta_request(m: MetaSubcommand) -> Request {
-    match m {
-        MetaSubcommand::List { id, kb, kind } => Request::MetaList(MetaListRequest {
-            kb,
-            id,
-            kind: kind.map(Into::into),
-        }),
-        MetaSubcommand::Verify {
-            id,
-            kb,
-            target,
-            quote,
-            source_ref,
-            author,
-            note,
-        } => {
-            let mut req = base_meta_append(kb, id, author, MetaKind::Verification, note);
-            req.target = target;
-            req.quote = quote;
-            req.source_ref = source_ref;
-            req.verdict = Some("verified".to_owned());
-            Request::MetaAppend(req)
-        }
-        MetaSubcommand::Sweep {
-            id,
-            kb,
-            scope,
-            verdict,
-            author,
-            note,
-        } => {
-            let mut req = base_meta_append(kb, id, author, MetaKind::Sweep, note);
-            req.scope = Some(scope);
-            req.verdict = Some(verdict);
-            Request::MetaAppend(req)
-        }
-        MetaSubcommand::Challenge {
-            id,
-            kb,
-            target,
-            quote,
-            source_ref,
-            author,
-            note,
-        } => {
-            let mut req = base_meta_append(kb, id, author, MetaKind::Challenge, note);
-            req.target = target;
-            req.quote = quote;
-            req.source_ref = source_ref;
-            req.verdict = Some("contested".to_owned());
-            Request::MetaAppend(req)
-        }
-        MetaSubcommand::Resolve {
-            id,
-            challenge_id,
-            kb,
-            author,
-            note,
-        } => Request::MetaResolve(MetaResolveRequest {
-            kb,
-            id,
-            challenge_id,
-            author: resolve_actor(author),
-            note,
-        }),
-        MetaSubcommand::Log {
-            id,
-            kb,
-            kind,
-            verdict,
-            author,
-            note,
-        } => {
-            let mut req = base_meta_append(kb, id, author, kind.into(), note);
-            req.verdict = verdict;
-            Request::MetaAppend(req)
-        }
-    }
 }
 
 fn parse_kv_value(raw: &str) -> Result<(String, serde_json::Value), FesError> {
