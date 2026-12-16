@@ -14,13 +14,15 @@ Keep KB updates committed in `../fes2-kb/` and code/test/feedback changes commit
 ## Start here before writing code
 
 1. Read [`../fes2-kb/design.md`](../fes2-kb/design.md) — `FeS2`'s twelve design principles, non-goals, and architecture map.
-2. Read the six governing ADRs in [`../fes2-kb/adrs/`](../fes2-kb/adrs/):
+2. Read the governing ADRs in [`../fes2-kb/adrs/`](../fes2-kb/adrs/):
    - [`0001-three-tier-storage-and-companion-meta.md`](../fes2-kb/adrs/0001-three-tier-storage-and-companion-meta.md) — `.md` entries, `.kb/meta/<encoded-id>.jsonl` hash-anchored companion ledger, SQLite WAL derived index & TTL leases, and byte-preserving YAML 1.1/1.2 patch rules.
    - [`0002-declarative-schemas-and-extensible-protocols.md`](../fes2-kb/adrs/0002-declarative-schemas-and-extensible-protocols.md) — `kb.yaml` v2 schemas, sequences, transitions, and the 4-seam Protocol architecture.
    - [`0003-surfaces-verb-algebra-and-contracts.md`](../fes2-kb/adrs/0003-surfaces-verb-algebra-and-contracts.md) — CLI (`fes2`/`fes`), loopback-hardened REST+SSE, static 15-tool MCP, LSP, role-profiled `orient`, path-scoped `commit`, and library containment.
    - [`0004-search-seam-epistemic-verdicts-and-spike.md`](../fes2-kb/adrs/0004-search-seam-epistemic-verdicts-and-spike.md) — `SearchBackend` trait, epistemic `match`/`searched`/`not_searched` verdicts, and the 28k-file benchmark spike.
    - [`0005-agents-as-users-and-interface-modeling.md`](../fes2-kb/adrs/0005-agents-as-users-and-interface-modeling.md) — Persona-driven Interface Modeling (distinct from Domain Model), Agent User Interviews, and Zero-Coaching Hallway Testing.
    - [`0006-rust-anti-sprawl-and-test-architecture.md`](../fes2-kb/adrs/0006-rust-anti-sprawl-and-test-architecture.md) — 6-crate DAG layer walls, "Boring Rust" lints, zero internal mocks, red-first gates (`scripts/verify-red`), and Small/Medium/Large `cargo-nextest` tiers.
+   - [`0007-protocol-table-projections-unified-graph-topologies-and-query-algebra.md`](../fes2-kb/adrs/0007-protocol-table-projections-unified-graph-topologies-and-query-algebra.md) — Protocols as fixed-schema index table projections, unified `locatable`/`quantifiable`, `idx_edge` topologies (`tree`/`dag`/`network`), and dotted query algebra (`proposed`).
+   - [`0008-truth-functional-epistemic-engine-source-tiers-and-artifact-bridge.md`](../fes2-kb/adrs/0008-truth-functional-epistemic-engine-source-tiers-and-artifact-bridge.md) — Canonical `EpistemicState` lattice, primary-source tiering, double-ended meta anchoring, and Proviso + artifact digest bridge (`proposed`).
 3. Check the enforced standards in [`../fes2-kb/standards/`](../fes2-kb/standards/) and active milestone items in [`../fes2-kb/backlog/`](../fes2-kb/backlog/).
 
 ## Non-negotiable engineering rules
