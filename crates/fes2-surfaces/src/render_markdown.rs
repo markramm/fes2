@@ -228,6 +228,16 @@ fn render_entry_markdown(e: &EntryProjection, hide_fields: bool) -> String {
 }
 
 fn render_orient_markdown(o: &OrientOutcome) -> String {
+    if o.cold_copy {
+        if let Some(focal) = &o.focal_entry {
+            let mut out = focal.body.trim().to_owned();
+            if focal.body_truncated {
+                out.push_str("\n\n_[body truncated — increase `--budget` for full body]_");
+            }
+            return out;
+        }
+        return String::new();
+    }
     let mut lines = vec![format!("# Library: `{}`", o.library)];
     if let Some(prof) = &o.profile {
         lines.push(format!("- Profile: `{prof}`"));

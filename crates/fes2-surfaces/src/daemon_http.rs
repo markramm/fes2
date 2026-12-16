@@ -167,7 +167,7 @@ fn handle_api_discovery(stream: &mut HttpStream) {
             "sse_kb_filter": "?kb=<name>",
             "mcp_endpoint": "/mcp",
             "rpc_ops": {
-                "orient": { "params": { "kb": "optional", "profile": "optional", "id": "optional", "budget_words": "optional", "claim_worker": "optional" } },
+                "orient": { "params": { "kb": "optional", "profile": "optional", "id": "optional", "budget_words": "optional", "claim_worker": "optional", "cold_copy": false } },
                 "schema": { "params": { "kb": "optional" } },
                 "query": { "params": { "text": "optional", "entry_type": "optional", "where_clauses": "optional (WhereClause {target, op, value} | expr)", "sort": "optional", "group_by": "optional", "limit": 25 } },
                 "get": { "params": { "id": "required", "kb": "optional", "include_fields": true } },

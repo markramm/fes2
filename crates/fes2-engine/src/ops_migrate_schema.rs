@@ -542,24 +542,24 @@ fn build_two_section_profile(
     OrientProfileSpec {
         description: Some(description.to_owned()),
         budget_words,
+        meta_tail_cap_words: None,
+        priority_kinds: Vec::new(),
         sections: vec![
             OrientSectionSpec {
                 name: focal_spec.0.to_owned(),
                 source: "entry".to_owned(),
                 id: Some("{id}".to_owned()),
-                follow: Vec::new(),
-                keep: Vec::new(),
                 cap_words: Some(focal_spec.1),
                 meta_tail,
+                ..OrientSectionSpec::default()
             },
             OrientSectionSpec {
                 name: refs_spec.0.to_owned(),
                 source: "refs".to_owned(),
-                id: None,
                 follow: refs_spec.2.to_vec(),
                 keep: refs_spec.3.to_vec(),
                 cap_words: Some(refs_spec.1),
-                meta_tail: BTreeMap::new(),
+                ..OrientSectionSpec::default()
             },
         ],
     }

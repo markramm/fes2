@@ -64,6 +64,7 @@ fn build_orient(obj: &Obj) -> Result<Request, FesError> {
             "budget_words",
             "claim_worker",
             "claim_ttl_secs",
+            "cold_copy",
         ],
     )?;
     let budget_words = opt_min_usize(obj, "budget_words", 1)?;
@@ -81,6 +82,7 @@ fn build_orient(obj: &Obj) -> Result<Request, FesError> {
         budget_words,
         claim_worker: opt_str(obj, "claim_worker")?,
         claim_ttl_secs,
+        cold_copy: opt_bool(obj, "cold_copy")?.unwrap_or(false),
     }))
 }
 

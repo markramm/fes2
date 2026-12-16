@@ -260,20 +260,38 @@ pub struct TypeSpec {
     pub fields: BTreeMap<String, FieldSpec>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrientSectionSpec {
     pub name: String,
     pub source: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(default, alias = "file", skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_glob: Option<String>,
+    #[serde(default, alias = "heading", skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub follow: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keep: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cap_words: Option<usize>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub meta_tail: BTreeMap<String, usize>,
+    #[serde(
+        default,
+        alias = "meta_tail_words",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub meta_tail_cap_words: Option<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub priority_kinds: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -281,6 +299,14 @@ pub struct OrientProfileSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     pub budget_words: usize,
+    #[serde(
+        default,
+        alias = "meta_tail_words",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub meta_tail_cap_words: Option<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub priority_kinds: Vec<String>,
     #[serde(default)]
     pub sections: Vec<OrientSectionSpec>,
 }

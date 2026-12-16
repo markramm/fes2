@@ -1,12 +1,22 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
+use crate::ops_orient_budget::{
+    apply_focal_section_filters, apply_section_caps_and_budget, effective_priority_kinds,
+    enforce_focal_budget, push_budgeted_hit, SectionBudgetTracker,
+};
+use crate::ops_orient_file::load_file_section_hits;
+use crate::ops_orient_sources::{
+    collect_hub_field_names, extract_direct_field_refs, filter_meta_tail_with_caps,
+    record_omitted_meta_left_out, resolve_entry_refs_from_template, resolve_sibling_refs,
+};
 use crate::ops_read::{load_entry_projection, locate_entry};
 use crate::ops_schema::{summarize_schema_relations, summarize_schema_types};
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
-    Capability, EntryHit, EntryProjection, ErrorCode, FesError, KbOrientSummary, LeftOutItem,
-    MetaRecordWithStatus, OrientOutcome, OrientRequest, OrientSectionSpec, ReadScope,
+    Capability, EntryHit, EntryProjection, EpistemicState, EpistemicSummary, ErrorCode, FesError,
+    KbOrientSummary, OrientOutcome, OrientRequest, OrientSectionSpec, ReadScope,
 };
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub fn exec_orient(
@@ -27,6 +37,12 @@ pub fn exec_orient(
         return Err(FesError::new(
             ErrorCode::InvalidArgument,
             "orient --claim requires a target entry ID",
+        ));
+    }
+    if req.cold_copy {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "orient --cold-copy requires a target entry ID",
         ));
     }
 
@@ -67,6 +83,7 @@ pub fn exec_orient(
     Ok(OrientOutcome {
         library: scoped.library_name().to_owned(),
         profile: None,
+        cold_copy: false,
         kbs,
         epistemic_counts: total_epistemic_counts,
         focal_entry: None,
@@ -76,27 +93,20 @@ pub fn exec_orient(
     })
 }
 
-fn apply_focal_section_filters(focal: &mut EntryProjection, sec: &OrientSectionSpec) {
-    if !sec.keep.is_empty() {
-        focal
-            .fields
-            .retain(|k, _| sec.keep.iter().any(|allowed| allowed == k));
-    }
-    if !sec.meta_tail.is_empty() {
-        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-        let mut selected: Vec<MetaRecordWithStatus> = Vec::new();
-        for item in focal.meta_tail.iter().rev() {
-            let kind_key = item.record.kind.as_str();
-            let cap = sec.meta_tail.get(kind_key).copied().unwrap_or(0);
-            let seen = counts.entry(kind_key.to_owned()).or_insert(0);
-            if *seen < cap {
-                *seen += 1;
-                selected.push(item.clone());
-            }
-        }
-        selected.reverse();
-        focal.meta_tail = selected;
-    }
+fn strip_for_cold_copy(focal: &mut EntryProjection) {
+    focal.fields.clear();
+    focal.meta_tail.clear();
+    focal.meta_tail_omitted.clear();
+    focal.epistemic = EpistemicSummary {
+        state: EpistemicState::Unverified,
+        verified_anchors: 0,
+        stale_anchors: 0,
+        negative_sweeps: 0,
+        open_challenges: 0,
+        supported_by: Vec::new(),
+        contradicted_by: Vec::new(),
+        compromised_premises: Vec::new(),
+    };
 }
 
 fn maybe_claim_orient_lease(
@@ -123,7 +133,7 @@ fn exec_profile_orient(
 ) -> Result<OrientOutcome, FesError> {
     let (handle, clean_id, rel_path) =
         locate_entry(scoped, index, req.kb.as_deref(), focal_id, Capability::Read)?;
-    let Some(prof) = handle.schema().orient_profiles.get(profile_name) else {
+    let Some(prof) = handle.schema().orient_profiles.get(profile_name).cloned() else {
         return Err(FesError::new(
             ErrorCode::NotFound,
             format!(
@@ -137,77 +147,79 @@ fn exec_profile_orient(
 
     let scope = scoped.read_scope();
     let mut focal = load_entry_projection(scoped, index, handle, &clean_id, &rel_path, None)?;
+    let raw_focal_fields = focal.fields.clone();
     let focal_sec_opt = prof
         .sections
         .iter()
         .find(|s| s.source == "entry" && s.id.as_deref() == Some("{id}"));
-    if let Some(focal_sec) = focal_sec_opt {
-        apply_focal_section_filters(&mut focal, focal_sec);
-    }
     let focal_sec_name = focal_sec_opt.map_or("focal_entry", |s| s.name.as_str());
-
     let budget = req.budget_words.unwrap_or(prof.budget_words);
     let mut left_out = Vec::new();
-    let mut used_words =
-        enforce_focal_budget(&mut focal, handle, focal_sec_name, budget, &mut left_out);
+    let priority_kinds = effective_priority_kinds(&prof, focal_sec_opt);
+
+    if req.cold_copy {
+        strip_for_cold_copy(&mut focal);
+    } else if let Some(focal_sec) = focal_sec_opt {
+        apply_focal_section_filters(&mut focal, &prof, focal_sec, &mut left_out);
+    } else if prof.meta_tail_cap_words.is_some() || !prof.priority_kinds.is_empty() {
+        let records = std::mem::take(&mut focal.meta_tail);
+        let (selected, omitted) = filter_meta_tail_with_caps(
+            records,
+            &BTreeMap::new(),
+            prof.meta_tail_cap_words,
+            &prof.priority_kinds,
+        );
+        focal.meta_tail = selected;
+        if !omitted.is_empty() {
+            record_omitted_meta_left_out(
+                &focal.kb,
+                &focal.id,
+                focal_sec_name,
+                &omitted,
+                &mut left_out,
+            );
+            focal.meta_tail_omitted = omitted;
+        }
+    }
+
+    let mut used_words = enforce_focal_budget(
+        &mut focal,
+        handle,
+        focal_sec_name,
+        budget,
+        priority_kinds,
+        &mut left_out,
+    );
     let mut sections: BTreeMap<String, Vec<EntryHit>> = BTreeMap::new();
 
-    for sec in &prof.sections {
-        if sec.source == "entry" && sec.id.as_deref() == Some("{id}") {
-            continue;
-        }
-        let target_refs: Vec<(String, String)> = if sec.source == "entry" {
-            sec.id
-                .as_deref()
-                .map(|id_s| vec![(handle.name().to_owned(), id_s.replace("{id}", &clean_id))])
-                .unwrap_or_default()
-        } else {
-            follow_relation_paths(scoped, index, &scope, handle, &clean_id, &sec.follow)
+    if !req.cold_copy {
+        let focal_ctx = FocalOrientCtx {
+            handle,
+            id: &clean_id,
+            raw_fields: &raw_focal_fields,
+            entry_type: &focal.entry_type,
         };
-
-        let mut sec_hits = Vec::new();
-        let mut sec_words = 0usize;
-        for (tkb, tid) in target_refs {
-            if !scope.contains(&tkb) {
+        for sec in &prof.sections {
+            if sec.source == "entry" && sec.id.as_deref() == Some("{id}") {
                 continue;
             }
-            if let Some(mut hit) = load_hit_for_orient(index, &tkb, &tid) {
-                let est_words = hit_estimated_words(&hit);
-                if let Some(cap) = sec.cap_words {
-                    if sec_words + est_words > cap {
-                        left_out.push(LeftOutItem {
-                            section: sec.name.clone(),
-                            id: format!("{tkb}:{tid}"),
-                            reason: format!("exceeded {cap}-word section cap"),
-                        });
-                        continue;
-                    }
-                }
-                if used_words + est_words > budget {
-                    left_out.push(LeftOutItem {
-                        section: sec.name.clone(),
-                        id: format!("{tkb}:{tid}"),
-                        reason: format!("exceeded {budget}-word budget"),
-                    });
-                } else {
-                    if !sec.keep.is_empty() {
-                        hit.fields
-                            .retain(|k, _| sec.keep.iter().any(|allowed| allowed == k));
-                    }
-                    sec_words += est_words;
-                    used_words += est_words;
-                    sec_hits.push(hit);
-                }
+            let mut tracker = SectionBudgetTracker {
+                used_words: &mut used_words,
+                budget,
+                left_out: &mut left_out,
+            };
+            let sec_hits =
+                evaluate_profile_section(scoped, index, &scope, &focal_ctx, sec, &mut tracker)?;
+            if !sec_hits.is_empty() {
+                sections.insert(sec.name.clone(), sec_hits);
             }
-        }
-        if !sec_hits.is_empty() {
-            sections.insert(sec.name.clone(), sec_hits);
         }
     }
 
     Ok(OrientOutcome {
         library: scoped.library_name().to_owned(),
         profile: Some(profile_name.to_owned()),
+        cold_copy: req.cold_copy,
         kbs: Vec::new(),
         epistemic_counts: BTreeMap::new(),
         focal_entry: Some(focal),
@@ -215,6 +227,115 @@ fn exec_profile_orient(
         sections,
         left_out,
     })
+}
+
+struct FocalOrientCtx<'a> {
+    handle: &'a KbHandle,
+    id: &'a str,
+    raw_fields: &'a BTreeMap<String, Value>,
+    entry_type: &'a str,
+}
+
+fn evaluate_profile_section(
+    scoped: &ScopedLibrary<'_>,
+    index: &SqliteIndex,
+    scope: &ReadScope,
+    focal: &FocalOrientCtx<'_>,
+    sec: &OrientSectionSpec,
+    tracker: &mut SectionBudgetTracker<'_>,
+) -> Result<Vec<EntryHit>, FesError> {
+    let raw_hits = if sec.source == "file" {
+        load_file_section_hits(focal.handle, index, focal.id, focal.raw_fields, sec)?
+    } else {
+        let target_refs = resolve_section_targets(scoped, index, scope, focal, sec)?;
+        let mut loaded = Vec::new();
+        for (tkb, tid) in target_refs {
+            if !scope.contains(&tkb) {
+                continue;
+            }
+            if let Some(hit) = load_hit_for_orient(index, &tkb, &tid) {
+                loaded.push(hit);
+            }
+        }
+        loaded
+    };
+    Ok(apply_section_caps_and_budget(raw_hits, sec, tracker))
+}
+
+fn resolve_section_targets(
+    scoped: &ScopedLibrary<'_>,
+    index: &SqliteIndex,
+    scope: &ReadScope,
+    focal: &FocalOrientCtx<'_>,
+    sec: &OrientSectionSpec,
+) -> Result<Vec<(String, String)>, FesError> {
+    match sec.source.as_str() {
+        "entry" => Ok(sec
+            .id
+            .as_deref()
+            .map(|tpl| {
+                resolve_entry_refs_from_template(
+                    focal.handle.name(),
+                    focal.id,
+                    focal.raw_fields,
+                    tpl,
+                )
+            })
+            .unwrap_or_default()),
+        "siblings" => {
+            resolve_sibling_refs(index, scope, focal.handle, focal.id, focal.raw_fields, sec)
+        }
+        "hubs" => Ok(resolve_hub_targets(scoped, index, scope, focal, sec)),
+        _ => Ok(follow_relation_paths(
+            scoped,
+            index,
+            scope,
+            focal.handle,
+            focal.id,
+            &sec.follow,
+        )),
+    }
+}
+
+fn resolve_hub_targets(
+    scoped: &ScopedLibrary<'_>,
+    index: &SqliteIndex,
+    scope: &ReadScope,
+    focal: &FocalOrientCtx<'_>,
+    sec: &OrientSectionSpec,
+) -> Vec<(String, String)> {
+    let field_names = collect_hub_field_names(focal.handle, focal.entry_type, sec);
+    let mut seen = BTreeSet::new();
+    let mut ordered = Vec::new();
+    for fname in field_names {
+        if fname.contains("->") {
+            for pair in
+                follow_relation_paths(scoped, index, scope, focal.handle, focal.id, &[fname])
+            {
+                if seen.insert(pair.clone()) {
+                    ordered.push(pair);
+                }
+            }
+            continue;
+        }
+        for pair in extract_direct_field_refs(
+            index,
+            focal.handle.name(),
+            focal.id,
+            focal.raw_fields,
+            &fname,
+        ) {
+            if seen.insert(pair.clone()) {
+                ordered.push(pair);
+            }
+        }
+        for pair in follow_relation_paths(scoped, index, scope, focal.handle, focal.id, &[fname]) {
+            if seen.insert(pair.clone()) {
+                ordered.push(pair);
+            }
+        }
+    }
+    ordered
 }
 
 fn follow_relation_paths(
@@ -269,45 +390,56 @@ fn exec_single_arg_orient(
         let lease = maybe_claim_orient_lease(scoped, index, handle.name(), &clean_id, req)?;
         let scope = scoped.read_scope();
         let mut focal = load_entry_projection(scoped, index, handle, &clean_id, &rel_path, None)?;
+        if req.cold_copy {
+            strip_for_cold_copy(&mut focal);
+        }
         let mut left_out = Vec::new();
         let mut used_words = match req.budget_words {
-            Some(budget) => {
-                enforce_focal_budget(&mut focal, handle, "focal_entry", budget, &mut left_out)
-            }
+            Some(budget) => enforce_focal_budget(
+                &mut focal,
+                handle,
+                "focal_entry",
+                budget,
+                &[],
+                &mut left_out,
+            ),
             None => focal.body.split_whitespace().count(),
         };
         let mut sections: BTreeMap<String, Vec<EntryHit>> = BTreeMap::new();
-        for (_, dst_kb, dst_id) in
-            index.outgoing_links_in_scope(handle.name(), &clean_id, &scope)?
-        {
-            if let Some(hit) = load_hit_for_orient(index, &dst_kb, &dst_id) {
-                push_budgeted_hit(
-                    &mut sections,
-                    &mut left_out,
-                    &mut used_words,
-                    req.budget_words,
-                    "outgoing_links",
-                    hit,
-                );
+        if !req.cold_copy {
+            for (_, dst_kb, dst_id) in
+                index.outgoing_links_in_scope(handle.name(), &clean_id, &scope)?
+            {
+                if let Some(hit) = load_hit_for_orient(index, &dst_kb, &dst_id) {
+                    push_budgeted_hit(
+                        &mut sections,
+                        &mut left_out,
+                        &mut used_words,
+                        req.budget_words,
+                        "outgoing_links",
+                        hit,
+                    );
+                }
             }
-        }
-        for (_, src_kb, src_id) in
-            index.incoming_links_in_scope(handle.name(), &clean_id, &scope)?
-        {
-            if let Some(hit) = load_hit_for_orient(index, &src_kb, &src_id) {
-                push_budgeted_hit(
-                    &mut sections,
-                    &mut left_out,
-                    &mut used_words,
-                    req.budget_words,
-                    "incoming_links",
-                    hit,
-                );
+            for (_, src_kb, src_id) in
+                index.incoming_links_in_scope(handle.name(), &clean_id, &scope)?
+            {
+                if let Some(hit) = load_hit_for_orient(index, &src_kb, &src_id) {
+                    push_budgeted_hit(
+                        &mut sections,
+                        &mut left_out,
+                        &mut used_words,
+                        req.budget_words,
+                        "incoming_links",
+                        hit,
+                    );
+                }
             }
         }
         return Ok(OrientOutcome {
             library: scoped.library_name().to_owned(),
             profile: Some("default".to_owned()),
+            cold_copy: req.cold_copy,
             kbs: Vec::new(),
             epistemic_counts: BTreeMap::new(),
             focal_entry: Some(focal),
@@ -328,156 +460,6 @@ fn exec_single_arg_orient(
         ErrorCode::NotFound,
         format!("'{single_arg}' is neither an entry ID nor a declared orient profile"),
     ))
-}
-
-fn hit_estimated_words(hit: &EntryHit) -> usize {
-    hit.summary
-        .as_deref()
-        .unwrap_or(&hit.title)
-        .split_whitespace()
-        .count()
-        + 12
-}
-
-fn estimate_json_words(val: &serde_json::Value) -> usize {
-    match val {
-        serde_json::Value::String(s) => s.split_whitespace().count().max(1),
-        serde_json::Value::Array(arr) => arr.iter().map(estimate_json_words).sum::<usize>().max(1),
-        serde_json::Value::Object(map) => {
-            map.values().map(estimate_json_words).sum::<usize>().max(1)
-        }
-        serde_json::Value::Bool(_) | serde_json::Value::Number(_) | serde_json::Value::Null => 1,
-    }
-}
-
-fn is_essential_focal_field(handle: &KbHandle, entry_type: &str, field: &str) -> bool {
-    if matches!(field, "id" | "title" | "type" | "status" | "priority") {
-        return true;
-    }
-    handle
-        .schema()
-        .types
-        .get(entry_type)
-        .and_then(|t| t.state_machine.as_ref())
-        .is_some_and(|sm| sm.field == field)
-}
-
-fn enforce_focal_budget(
-    focal: &mut EntryProjection,
-    handle: &KbHandle,
-    section_name: &str,
-    budget: usize,
-    left_out: &mut Vec<LeftOutItem>,
-) -> usize {
-    let mut body_words = focal.body.split_whitespace().count();
-    let mut fields_words: usize = focal.fields.values().map(estimate_json_words).sum();
-    if body_words + fields_words <= budget {
-        return body_words + fields_words;
-    }
-
-    let mut non_essential: Vec<(String, usize)> = focal
-        .fields
-        .iter()
-        .filter(|(k, _)| !is_essential_focal_field(handle, &focal.entry_type, k))
-        .map(|(k, v)| (k.clone(), estimate_json_words(v)))
-        .collect();
-    non_essential.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-
-    for (fname, fwords) in non_essential {
-        if body_words + fields_words <= budget {
-            break;
-        }
-        focal.fields.remove(&fname);
-        fields_words = fields_words.saturating_sub(fwords);
-        left_out.push(LeftOutItem {
-            section: section_name.to_owned(),
-            id: format!("{}:{}", focal.kb, focal.id),
-            reason: format!(
-                "dropped non-essential field '{fname}' ({fwords} words) to fit {budget}-word budget"
-            ),
-        });
-    }
-
-    let body_budget = budget.saturating_sub(fields_words);
-    if body_words > body_budget {
-        let (truncated_body, kept_len) =
-            truncate_words_preserving_newlines(&focal.body, body_budget);
-        focal.body = truncated_body;
-        focal.body_truncated = true;
-        left_out.push(LeftOutItem {
-            section: section_name.to_owned(),
-            id: format!("{}:{}", focal.kb, focal.id),
-            reason: format!(
-                "truncated body from {body_words} to {kept_len} words (exceeded {budget}-word budget)"
-            ),
-        });
-        body_words = kept_len;
-    }
-    body_words + fields_words
-}
-
-fn truncate_words_preserving_newlines(body: &str, max_words: usize) -> (String, usize) {
-    if max_words == 0 {
-        return (String::new(), 0);
-    }
-    let mut kept_lines = Vec::new();
-    let mut used = 0usize;
-    for line in body.split('\n') {
-        let trimmed_end = line.trim_end_matches('\r');
-        let words: Vec<&str> = trimmed_end.split_whitespace().collect();
-        if words.is_empty() {
-            kept_lines.push(String::new());
-            continue;
-        }
-        if used + words.len() <= max_words {
-            kept_lines.push(trimmed_end.to_owned());
-            used += words.len();
-            if used == max_words {
-                break;
-            }
-        } else {
-            let rem = max_words.saturating_sub(used);
-            if rem > 0 {
-                let indent: String = trimmed_end
-                    .chars()
-                    .take_while(|c| c.is_whitespace())
-                    .collect();
-                kept_lines.push(format!("{indent}{}", words[..rem].join(" ")));
-                used += rem;
-            }
-            break;
-        }
-    }
-    while kept_lines.last().is_some_and(String::is_empty) {
-        kept_lines.pop();
-    }
-    (kept_lines.join("\n"), used)
-}
-
-fn push_budgeted_hit(
-    sections: &mut BTreeMap<String, Vec<EntryHit>>,
-    left_out: &mut Vec<LeftOutItem>,
-    used_words: &mut usize,
-    budget_opt: Option<usize>,
-    section_name: &str,
-    hit: EntryHit,
-) {
-    if let Some(budget) = budget_opt {
-        let est_words = hit_estimated_words(&hit);
-        if *used_words + est_words > budget {
-            left_out.push(LeftOutItem {
-                section: section_name.to_owned(),
-                id: hit.entry_ref,
-                reason: format!("exceeded {budget}-word budget"),
-            });
-            return;
-        }
-        *used_words += est_words;
-    }
-    sections
-        .entry(section_name.to_owned())
-        .or_default()
-        .push(hit);
 }
 
 fn load_hit_for_orient(index: &SqliteIndex, kb: &str, id: &str) -> Option<EntryHit> {

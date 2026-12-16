@@ -121,6 +121,11 @@ Freshly initialized (`fes init --template research|editorial`) and migrated KBs 
   fes meta challenge <draft-id> --target quote --quote "exact phrase" --note "Needs primary docket citation"
   fes meta resolve <draft-id> --challenge m-... --note "Replaced with primary filing cite"
   ```
+- **Blind-review cold copy (`--cold-copy`):**
+  ```bash
+  fes orient editorial-reviser <draft-id> --cold-copy --budget 800 --format text
+  ```
+  Strips all frontmatter fields, `meta_tail` logs, epistemic claims, and linked sections, emitting prose body only while still enforcing `--budget`. Custom `orient_profiles` in `kb.yaml` also support `{<field>}` interpolation (`id: "{parent}"`), `source: siblings` (`from: <field>`, `max`), `source: hubs`, `source: file` (`path` with `#Heading` and `fallback_glob`, strictly confined to KB root), and `meta_tail_cap_words` + `priority_kinds`.
 
 When satisfied, stage and commit only the touched entry and its `.kb/meta/` ledger:
 

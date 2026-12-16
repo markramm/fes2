@@ -349,6 +349,7 @@ fn queue_board_dedup_blockers_orient_newlines_and_schema_details() -> TestResult
         budget_words: Some(15),
         claim_worker: None,
         claim_ttl_secs: None,
+        cold_copy: false,
     }))?
     else {
         return Err("expected Orient".into());

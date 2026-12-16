@@ -58,6 +58,8 @@ pub struct EntryProjection {
     pub body_truncated: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub meta_tail: Vec<MetaRecordWithStatus>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub meta_tail_omitted: BTreeMap<String, usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,6 +168,8 @@ pub struct OrientOutcome {
     pub library: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub cold_copy: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kbs: Vec<KbOrientSummary>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

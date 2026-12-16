@@ -197,6 +197,16 @@ fn summarize_queue_ready(r: &fes2_model::QueueReadyOutcome) -> String {
 }
 
 fn summarize_orient(o: &OrientOutcome) -> String {
+    if o.cold_copy {
+        if let Some(focal) = &o.focal_entry {
+            let mut out = focal.body.trim().to_owned();
+            if focal.body_truncated {
+                out.push_str("\n[body truncated — increase budget_words for full body]");
+            }
+            return out;
+        }
+        return String::new();
+    }
     let mut lines = Vec::new();
     let prof = o
         .profile
