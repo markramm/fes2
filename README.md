@@ -77,8 +77,10 @@ cargo run -p fes2-surfaces --bin fes -- lint --format text
 | Hash-anchored meta ledger & truth-functional epistemics | **Shipped (M1)** | `meta verify`, `sweep`, `challenge`, `resolve`, `log`, `list`; `depends_on` compromise propagation |
 | Dual CLI (`fes2` / `fes`), `orient`, `schema`, `query`, `neighbors`, `batch` | **Shipped (M1)** | Auto-JSON when piped, `--body-file`/`--content-file` (`-` stdin), JSON-argv `batch` |
 | Service daemon (`fes2 serve`), WAL claim leases, role `orient`, `commit`, static 15-tool MCP, `ADR-0008` epistemics | **Shipped (M2a)** | Loopback REST/SSE + Streamable HTTP `/mcp` + Unix socket CLI routing; `queue` + `orient --claim`; path-scoped `commit`; `--source-tier` & `--from-proviso`; `mcp-setup` & `skill install` |
-| Protocol projections, graph topologies, `CollectionStore` backends, layered artifacts & remote mode | **Planned (M2b)** | See [`kb/backlog/m2b-protocols-query-algebra-and-rest-sse.md`](kb/backlog/m2b-protocols-query-algebra-and-rest-sse.md) |
-| Large-corpus hybrid/semantic search spike & `fes2 migrate` | **Planned (M3)** | See [`kb/backlog/m3-migration-and-production-cutover.md`](kb/backlog/m3-migration-and-production-cutover.md) |
+| Protocol table projections & dotted query algebra (`M2b-1`, `M2b-2`) | **Shipped (M2b)** | SQLite protocol projections (`temporal`, `locatable` R\*Tree, `quantifiable`/`financial`, `identifiable`/`aliases`, `synthesizing`, `verifiable`), structured `WhereClause` algebra, tuple correlation, projected `--sort`/`--group-by`, and unit-partitioned summable aggregations |
+| Graph topologies (`M2b-3`), layered artifacts (`M2b-4`), `CollectionStore` backends (`M2b-5`), & remote mode (`M2b-6`) | **Planned / In Progress (M2b)** | See [`kb/backlog/m2b-protocols-query-algebra-and-rest-sse.md`](kb/backlog/m2b-protocols-query-algebra-and-rest-sse.md) |
+| v1->v2 migration CLI (`fes migrate`) | **Shipped (M3)** | Schema inference, frontmatter log extraction into `.kb/meta/`, mixed-scalar coercion, `--dry-run`/`--out`/`--in-place` |
+| Large-corpus hybrid/semantic search spike & `--pin-ids` trial readiness | **Planned (M3)** | See [`kb/backlog/m3-migration-and-production-cutover.md`](kb/backlog/m3-migration-and-production-cutover.md) and [`kb/backlog/m3-1-trial-readiness-pin-ids-profiles-and-skills.md`](kb/backlog/m3-1-trial-readiness-pin-ids-profiles-and-skills.md) |
 | Built-in LSP server (`fes2 lsp`) | **Planned (M4)** | See [`kb/backlog/m4-editor-lsp-and-polish.md`](kb/backlog/m4-editor-lsp-and-polish.md) |
 
 ---

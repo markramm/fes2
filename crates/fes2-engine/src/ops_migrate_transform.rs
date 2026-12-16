@@ -321,7 +321,10 @@ fn serialize_entry_bytes(
         }
     }
     let raw_yaml = serde_yaml::to_string(&serde_yaml::Value::Mapping(mapping)).map_err(|e| {
-        FesError::new(ErrorCode::IoError, format!("YAML serialization failed: {e}"))
+        FesError::new(
+            ErrorCode::IoError,
+            format!("YAML serialization failed: {e}"),
+        )
     })?;
     let trimmed_yaml = raw_yaml
         .strip_prefix("---\n")
@@ -472,7 +475,9 @@ fn coerce_value_for_field_type(ftype: FieldType, val: &Value) -> Option<Value> {
         FieldType::Text | FieldType::Date | FieldType::Timestamp | FieldType::Ref => match val {
             Value::Number(n) => Some(Value::String(n.to_string())),
             Value::Bool(b) => Some(Value::String(b.to_string())),
-            Value::Array(_) | Value::Object(_) => serde_json::to_string(val).ok().map(Value::String),
+            Value::Array(_) | Value::Object(_) => {
+                serde_json::to_string(val).ok().map(Value::String)
+            }
             Value::String(_) | Value::Null => None,
         },
         FieldType::Select

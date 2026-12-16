@@ -1,5 +1,7 @@
 use crate::schema_sql::SqliteIndex;
-use fes2_model::{CompromisedDep, EpistemicState, EpistemicSummary, ErrorCode, FesError, MetaRecord};
+use fes2_model::{
+    CompromisedDep, EpistemicState, EpistemicSummary, ErrorCode, FesError, MetaRecord,
+};
 use fes2_patch::collapse_ascii_whitespace;
 use rusqlite::params;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -27,7 +29,10 @@ pub fn active_verification_indices(records: &[MetaRecord]) -> BTreeSet<usize> {
         {
             continue;
         }
-        let key = (rec.target.clone(), normalize_anchor_quote(rec.quote.as_deref()));
+        let key = (
+            rec.target.clone(),
+            normalize_anchor_quote(rec.quote.as_deref()),
+        );
         latest_by_anchor.insert(key, idx);
     }
     latest_by_anchor.into_values().collect()

@@ -248,9 +248,7 @@ fn run_batch_stdin(cwd: &Path) -> i32 {
                 None => match req {
                     fes2_model::Request::Init(_)
                     | fes2_model::Request::Feedback(_)
-                    | fes2_model::Request::Migrate(_) => {
-                        engine.execute_as(&principal, req)
-                    }
+                    | fes2_model::Request::Migrate(_) => engine.execute_as(&principal, req),
                     other @ (fes2_model::Request::Orient(_)
                     | fes2_model::Request::Query(_)
                     | fes2_model::Request::Get(_)

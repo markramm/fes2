@@ -209,7 +209,11 @@ fn append_verif(root: &Path, eid: &str, value_hash: String) -> TestResult {
     Ok(())
 }
 
-fn run_q(idx: &SqliteIndex, scope: &ReadScope, req: QueryRequest) -> Result<QueryOutcome, fes2_model::FesError> {
+fn run_q(
+    idx: &SqliteIndex,
+    scope: &ReadScope,
+    req: QueryRequest,
+) -> Result<QueryOutcome, fes2_model::FesError> {
     QueryPlanner::default().execute_query(idx, "lib", scope, &req)
 }
 
@@ -234,7 +238,9 @@ fn same_row_tuple_correlation_and_unit_partitioned_aggregations() -> TestResult 
     assert_eq!(corr.total, 1);
     assert_eq!(corr.hits.len(), 1);
     assert_eq!(corr.hits[0].id, "c-b");
-    assert!(corr.match_basis.contains(&"protocol_projections".to_owned()));
+    assert!(corr
+        .match_basis
+        .contains(&"protocol_projections".to_owned()));
     // Rate rows (per_diem, summable=false) MUST NOT be summed into aggregations!
     assert!(corr.aggregations.is_empty());
 
@@ -272,14 +278,19 @@ fn same_row_tuple_correlation_and_unit_partitioned_aggregations() -> TestResult 
         &idx,
         &pub_scope,
         QueryRequest {
-            where_clauses: vec![WhereClause::parse_expr("quantifiable.ceiling.value>=100000")?],
+            where_clauses: vec![WhereClause::parse_expr(
+                "quantifiable.ceiling.value>=100000",
+            )?],
             ..QueryRequest::default()
         },
     )?;
     assert_eq!(scoped_slot.total, 1);
     assert_eq!(scoped_slot.hits[0].id, "c-a");
     assert_eq!(scoped_slot.aggregations.len(), 1);
-    assert_eq!(scoped_slot.aggregations["USD:ceiling"].sum_micros, 500_000_000_000);
+    assert_eq!(
+        scoped_slot.aggregations["USD:ceiling"].sum_micros,
+        500_000_000_000
+    );
 
     let scoped_alias = run_q(
         &idx,
@@ -295,8 +306,14 @@ fn same_row_tuple_correlation_and_unit_partitioned_aggregations() -> TestResult 
     assert_eq!(scoped_alias.total, 1);
     assert_eq!(scoped_alias.hits[0].id, "c-a");
     assert_eq!(scoped_alias.aggregations.len(), 2);
-    assert_eq!(scoped_alias.aggregations["USD:ceiling"].sum_micros, 500_000_000_000);
-    assert_eq!(scoped_alias.aggregations["USD:obligated"].sum_micros, 120_000_500_000);
+    assert_eq!(
+        scoped_alias.aggregations["USD:ceiling"].sum_micros,
+        500_000_000_000
+    );
+    assert_eq!(
+        scoped_alias.aggregations["USD:obligated"].sum_micros,
+        120_000_500_000
+    );
     Ok(())
 }
 
@@ -323,7 +340,9 @@ fn temporal_locatable_within_distance_sort_and_protocol_facets() -> TestResult {
         &idx,
         &pub_scope,
         QueryRequest {
-            where_clauses: vec![WhereClause::parse_expr("temporal OVERLAPS 2024-11-01..2025-01-15")?],
+            where_clauses: vec![WhereClause::parse_expr(
+                "temporal OVERLAPS 2024-11-01..2025-01-15",
+            )?],
             sort: Some("id:asc".into()),
             ..QueryRequest::default()
         },
@@ -336,7 +355,9 @@ fn temporal_locatable_within_distance_sort_and_protocol_facets() -> TestResult {
         &idx,
         &pub_scope,
         QueryRequest {
-            where_clauses: vec![WhereClause::parse_expr("locatable.within=-18.1416,179.99,20km")?],
+            where_clauses: vec![WhereClause::parse_expr(
+                "locatable.within=-18.1416,179.99,20km",
+            )?],
             sort: Some("locatable.distance:asc".into()),
             group_by: Some("locatable.address".into()),
             ..QueryRequest::default()
@@ -432,7 +453,11 @@ fn identifier_alias_synthesizing_verifiable_sorting_and_errors() -> TestResult {
     Ok(())
 }
 
-fn query_ids(idx: &SqliteIndex, scope: &ReadScope, exprs: &[&str]) -> Result<Vec<String>, fes2_model::FesError> {
+fn query_ids(
+    idx: &SqliteIndex,
+    scope: &ReadScope,
+    exprs: &[&str],
+) -> Result<Vec<String>, fes2_model::FesError> {
     let clauses = exprs
         .iter()
         .map(|s| WhereClause::parse_expr(s))
@@ -455,37 +480,73 @@ fn edge_cases_within_units_open_temporal_spokes_and_verifiable_facets() -> TestR
     let pub_scope = ReadScope::from_kbs(["pub"]);
 
     // 1. locatable.within unit suffixes (m, mi, bare km) + multi-within intersection
-    assert_eq!(query_ids(&idx, &pub_scope, &["locatable.within=40.7135,-74.006,100m"])?, ["c-c"]);
+    assert_eq!(
+        query_ids(&idx, &pub_scope, &["locatable.within=40.7135,-74.006,100m"])?,
+        ["c-c"]
+    );
     assert!(query_ids(&idx, &pub_scope, &["locatable.within=40.7135,-74.006,50m"])?.is_empty());
-    assert_eq!(query_ids(&idx, &pub_scope, &["locatable.within=-18.1416,179.99,3mi"])?, ["c-a"]);
-    assert_eq!(query_ids(&idx, &pub_scope, &["locatable.within=-18.1416,179.99,5mi"])?, ["c-a", "c-b"]);
-    assert_eq!(query_ids(&idx, &pub_scope, &["locatable.within=-18.1416,179.99,5"])?, ["c-a"]);
+    assert_eq!(
+        query_ids(&idx, &pub_scope, &["locatable.within=-18.1416,179.99,3mi"])?,
+        ["c-a"]
+    );
+    assert_eq!(
+        query_ids(&idx, &pub_scope, &["locatable.within=-18.1416,179.99,5mi"])?,
+        ["c-a", "c-b"]
+    );
+    assert_eq!(
+        query_ids(&idx, &pub_scope, &["locatable.within=-18.1416,179.99,5"])?,
+        ["c-a"]
+    );
     let multi_within = query_ids(
         &idx,
         &pub_scope,
-        &["locatable.within=-18.1416,179.99,20km", "locatable.within=-18.1416,-179.95,1000m"],
+        &[
+            "locatable.within=-18.1416,179.99,20km",
+            "locatable.within=-18.1416,-179.95,1000m",
+        ],
     )?;
     assert_eq!(multi_within, ["c-b"]);
     let disjoint_within = query_ids(
         &idx,
         &pub_scope,
-        &["locatable.within=-18.1416,179.95,1000m", "locatable.within=40.7128,-74.006,1000m"],
+        &[
+            "locatable.within=-18.1416,179.95,1000m",
+            "locatable.within=40.7128,-74.006,1000m",
+        ],
     )?;
     assert!(disjoint_within.is_empty());
 
     // 2. Open-ended temporal overlaps (2025-01-01.. and ..2024-12-31)
-    assert_eq!(query_ids(&idx, &pub_scope, &["temporal.overlaps=2025-01-01.."])?, ["c-b", "c-c"]);
-    assert_eq!(query_ids(&idx, &pub_scope, &["temporal.overlaps=..2024-12-31"])?, ["c-a"]);
+    assert_eq!(
+        query_ids(&idx, &pub_scope, &["temporal.overlaps=2025-01-01.."])?,
+        ["c-b", "c-c"]
+    );
+    assert_eq!(
+        query_ids(&idx, &pub_scope, &["temporal.overlaps=..2024-12-31"])?,
+        ["c-a"]
+    );
 
     // 3. synthesizing.spoke=kb:id qualified refs
-    assert_eq!(query_ids(&idx, &pub_scope, &["synthesizing.spoke=pub:spoke-one"])?, ["c-a"]);
+    assert_eq!(
+        query_ids(&idx, &pub_scope, &["synthesizing.spoke=pub:spoke-one"])?,
+        ["c-a"]
+    );
     assert!(query_ids(&idx, &pub_scope, &["synthesizing.spoke=other:spoke-one"])?.is_empty());
-    assert_eq!(query_ids(&idx, &pub_scope, &["synthesizing.spoke!=pub:spoke-one"])?, ["c-b"]);
+    assert_eq!(
+        query_ids(&idx, &pub_scope, &["synthesizing.spoke!=pub:spoke-one"])?,
+        ["c-b"]
+    );
 
     // 4. verifiable.verdict & verifiable.as_of
-    assert_eq!(query_ids(&idx, &pub_scope, &["verifiable.verdict=VERIFIED"])?, ["c-b"]);
+    assert_eq!(
+        query_ids(&idx, &pub_scope, &["verifiable.verdict=VERIFIED"])?,
+        ["c-b"]
+    );
     assert!(query_ids(&idx, &pub_scope, &["verifiable.verdict=wrong"])?.is_empty());
-    assert_eq!(query_ids(&idx, &pub_scope, &["verifiable.as_of>=2025-01-01"])?, ["c-b"]);
+    assert_eq!(
+        query_ids(&idx, &pub_scope, &["verifiable.as_of>=2025-01-01"])?,
+        ["c-b"]
+    );
     assert!(query_ids(&idx, &pub_scope, &["verifiable.as_of>=2025-03-01"])?.is_empty());
 
     // 5. group_by verifiable.state and quantifiable.unit

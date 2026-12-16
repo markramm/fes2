@@ -103,7 +103,12 @@ pub struct CreateArgs {
     #[arg(short = 'f', long = "field")]
     pub fields: Vec<String>,
     /// Markdown body prose (supports headings, `[[wikilinks]]`, and trailing `^block-id` anchors)
-    #[arg(short = 'b', long = "body", conflicts_with = "body_file", allow_hyphen_values = true)]
+    #[arg(
+        short = 'b',
+        long = "body",
+        conflicts_with = "body_file",
+        allow_hyphen_values = true
+    )]
     pub body: Option<String>,
     /// Read Markdown body from file path (or `-` for stdin)
     #[arg(long = "body-file", conflicts_with = "body")]
@@ -148,7 +153,11 @@ pub struct PatchArgs {
     #[arg(long = "replace-block")]
     pub replace_block: Option<String>,
     /// Markdown text payload for `--replace-section`, `--append-section`, or `--replace-block`
-    #[arg(long = "content", conflicts_with = "content_file", allow_hyphen_values = true)]
+    #[arg(
+        long = "content",
+        conflicts_with = "content_file",
+        allow_hyphen_values = true
+    )]
     pub content: Option<String>,
     /// Read Markdown text payload from file path (or `-` for stdin)
     #[arg(long = "content-file", conflicts_with = "content")]

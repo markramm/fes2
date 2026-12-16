@@ -65,7 +65,10 @@ fn temporal_leap_year_offsets_and_malformed_dates() -> TestResult {
         parse_temporal_bounds("2025-03-15T21:30:00+02:00").ok_or("cet failed")?;
     let (s_utc, e_utc, p_utc) =
         parse_temporal_bounds("2025-03-15T19:30:00Z").ok_or("utc failed")?;
-    assert_eq!((p_est, p_cet, p_utc), ("timestamp", "timestamp", "timestamp"));
+    assert_eq!(
+        (p_est, p_cet, p_utc),
+        ("timestamp", "timestamp", "timestamp")
+    );
     assert_eq!(s_est, s_utc);
     assert_eq!(s_cet, s_utc);
     assert_eq!(e_est, s_utc + 1);
@@ -84,7 +87,10 @@ fn temporal_leap_year_offsets_and_malformed_dates() -> TestResult {
         "abcd",
         "2024-02-01T99:00:00Z",
     ] {
-        assert!(parse_temporal_bounds(bad).is_none(), "expected None for {bad:?}");
+        assert!(
+            parse_temporal_bounds(bad).is_none(),
+            "expected None for {bad:?}"
+        );
     }
     Ok(())
 }
@@ -260,15 +266,50 @@ fn universal_aliases_and_verification_states_without_protocol_opt_in() -> TestRe
 
     let recs = vec![
         // v1 anchored to old body -> becomes stale after edit, AND superseded by v4
-        make_verif("v1", Some(h_orig.clone()), Some("verified"), Some("sec"), Some("1A"), None),
+        make_verif(
+            "v1",
+            Some(h_orig.clone()),
+            Some("verified"),
+            Some("sec"),
+            Some("1A"),
+            None,
+        ),
         // v2 anchored to old body, not superseded -> stale
-        make_verif("v2", Some(h_orig), Some("verified"), Some("sec"), Some("1B"), None),
+        make_verif(
+            "v2",
+            Some(h_orig),
+            Some("verified"),
+            Some("sec"),
+            Some("1B"),
+            None,
+        ),
         // v3 has verdict=wrong attempting to supersede v2, but non-promoting so v2 is NOT superseded
-        make_verif("v3", Some(h_edited.clone()), Some("wrong"), Some("sec"), Some("1A"), Some("v2")),
+        make_verif(
+            "v3",
+            Some(h_edited.clone()),
+            Some("wrong"),
+            Some("sec"),
+            Some("1A"),
+            Some("v2"),
+        ),
         // v4 promoting record anchored to current body -> fresh, and supersedes v1
-        make_verif("v4", Some(h_edited), Some("verified"), Some("sec"), Some("1A"), Some("v1")),
+        make_verif(
+            "v4",
+            Some(h_edited),
+            Some("verified"),
+            Some("sec"),
+            Some("1A"),
+            Some("v1"),
+        ),
         // v5 unverified (no value_hash)
-        make_verif("v5", None, Some("unconfirmed"), Some("kb:other"), Some("3"), None),
+        make_verif(
+            "v5",
+            None,
+            Some("unconfirmed"),
+            Some("kb:other"),
+            Some("3"),
+            None,
+        ),
     ];
 
     // Note: type_spec is None (no explicit protocol opt-in)
@@ -325,7 +366,8 @@ types:
         "---\n\nBody.\n"
     );
     let parsed = parse_entry(md)?;
-    let proj = project_entry_protocols("fin2", "fin-1", schema.types.get("fin_entry"), &parsed, &[]);
+    let proj =
+        project_entry_protocols("fin2", "fin-1", schema.types.get("fin_entry"), &parsed, &[]);
     assert_eq!(proj.quantities.len(), 3);
     assert_eq!(proj.quantities[0].slot, "grant");
     assert_eq!(proj.quantities[0].value_micros, 75_000_250_000);

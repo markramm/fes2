@@ -124,7 +124,9 @@ pub(crate) fn field_as_string_list(fields: &BTreeMap<String, JsonValue>, key: &s
                 vec![t.to_owned()]
             }
         }
-        Some(JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::Object(_))
+        Some(
+            JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::Object(_),
+        )
         | None => Vec::new(),
     }
 }

@@ -155,9 +155,8 @@ fn dep_is_settled_or_absent(
         return true;
     };
     let tspec = dep_kb.schema().types.get(&summary.entry_type);
-    let has_state_machine = tspec.is_some_and(|t| {
-        claimable_slots_for(t).is_some() || t.state_machine.is_some()
-    });
+    let has_state_machine =
+        tspec.is_some_and(|t| claimable_slots_for(t).is_some() || t.state_machine.is_some());
     let fields: serde_json::Map<String, serde_json::Value> =
         serde_json::from_str(&summary.fields_json).unwrap_or_default();
     if !has_state_machine && !fields.contains_key("status") {
@@ -249,7 +248,9 @@ pub(crate) fn board_lanes_for(tspec: &TypeSpec) -> Option<Vec<BoardLaneSpec>> {
             })
             .unwrap_or_default();
         let include_active_leases = map
-            .get(serde_yaml::Value::String("include_active_leases".to_owned()))
+            .get(serde_yaml::Value::String(
+                "include_active_leases".to_owned(),
+            ))
             .and_then(serde_yaml::Value::as_bool)
             .unwrap_or(false);
         out.push(BoardLaneSpec {

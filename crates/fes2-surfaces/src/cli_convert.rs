@@ -13,42 +13,42 @@ use std::path::{Path, PathBuf};
 
 pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, FesError> {
     match cmd {
-        Commands::Init { dir, name, template } => {
-            Ok(build_init_request(base_cwd, dir, name, template))
-        }
-        Commands::Orient { profile_or_id, id, kb, budget, claim, ttl } => {
-            Ok(build_orient_request(profile_or_id, id, kb, budget, claim, ttl))
-        }
-        Commands::Schema { kb } => Ok(Request::Schema(SchemaRequest { kb })),
         Commands::Query(q) => build_query_request(q),
-        Commands::Get { targets, kb, max_lines, no_fields } => {
-            build_get_request(targets, kb, max_lines, !no_fields)
-        }
-        Commands::Section { id, selector, kb, heading, block } => {
-            Ok(Request::Section(build_section_request(id, selector, kb, heading, block)))
-        }
-        Commands::Neighbors { id, kb, depth, direction, relations, limit } => {
-            build_neighbors_request(id, kb, depth, direction, relations, limit)
-        }
         Commands::Create(c) => build_create_request(c),
         Commands::Patch(p) => build_patch_request(p),
-        Commands::Move { id, new_path, kb } => {
-            Ok(Request::Move(MoveRequest { kb, id, new_rel_path: new_path }))
-        }
-        Commands::Delete { id, kb, expect_hash, dry_run } => {
-            Ok(Request::Delete(DeleteRequest { kb, id, expect_hash, dry_run }))
-        }
         Commands::Meta(m) => build_meta_request(m),
         Commands::Queue(q) => q.into_request(),
-        Commands::Commit { targets, kb, message, dry_run } => {
-            Ok(Request::Commit(CommitRequest { kb, ids: targets, message, dry_run }))
-        }
-        Commands::Lint { kb, rules, severity, limit, permissive } => {
-            build_lint_request(kb, rules, severity, limit, permissive)
-        }
         Commands::Migrate(m) => Ok(build_migrate_request(m, base_cwd)),
         Commands::Sync { kb } => Ok(Request::Sync { kb }),
         Commands::Health => Ok(Request::Health),
+        Commands::Schema { kb } => Ok(Request::Schema(SchemaRequest { kb })),
+        Commands::Move { id, new_path, kb } => Ok(Request::Move(MoveRequest {
+            kb,
+            id,
+            new_rel_path: new_path,
+        })),
+        Commands::Delete {
+            id,
+            kb,
+            expect_hash,
+            dry_run,
+        } => Ok(Request::Delete(DeleteRequest {
+            kb,
+            id,
+            expect_hash,
+            dry_run,
+        })),
+        Commands::Commit {
+            targets,
+            kb,
+            message,
+            dry_run,
+        } => Ok(Request::Commit(CommitRequest {
+            kb,
+            ids: targets,
+            message,
+            dry_run,
+        })),
         Commands::Batch
         | Commands::Serve { .. }
         | Commands::Mcp
@@ -57,16 +57,103 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
             ErrorCode::InvalidArgument,
             "transport subcommands cannot be invoked inside 'fes batch'",
         )),
-        Commands::Feedback { slug, persona, context, friction, worked_well, dir } => {
-            Ok(build_feedback_request(
-                dir.unwrap_or_else(|| base_cwd.join("feedback")),
-                slug,
-                persona,
-                context,
-                friction,
-                worked_well,
-            ))
-        }
+        other @ (Commands::Init { .. }
+        | Commands::Orient { .. }
+        | Commands::Get { .. }
+        | Commands::Section { .. }
+        | Commands::Neighbors { .. }
+        | Commands::Lint { .. }
+        | Commands::Feedback { .. }) => into_core_request(other, base_cwd),
+    }
+}
+
+fn into_core_request(cmd: Commands, base_cwd: &Path) -> Result<Request, FesError> {
+    match cmd {
+        Commands::Init {
+            dir,
+            name,
+            template,
+        } => Ok(build_init_request(base_cwd, dir, name, template)),
+        Commands::Orient {
+            profile_or_id,
+            id,
+            kb,
+            budget,
+            claim,
+            ttl,
+        } => Ok(build_orient_request(
+            profile_or_id,
+            id,
+            kb,
+            budget,
+            claim,
+            ttl,
+        )),
+        Commands::Get {
+            targets,
+            kb,
+            max_lines,
+            no_fields,
+        } => build_get_request(targets, kb, max_lines, !no_fields),
+        Commands::Section {
+            id,
+            selector,
+            kb,
+            heading,
+            block,
+        } => Ok(Request::Section(build_section_request(
+            id, selector, kb, heading, block,
+        ))),
+        Commands::Neighbors {
+            id,
+            kb,
+            depth,
+            direction,
+            relations,
+            limit,
+        } => build_neighbors_request(id, kb, depth, direction, relations, limit),
+        Commands::Lint {
+            kb,
+            rules,
+            severity,
+            limit,
+            permissive,
+        } => build_lint_request(kb, rules, severity, limit, permissive),
+        Commands::Feedback {
+            slug,
+            persona,
+            context,
+            friction,
+            worked_well,
+            dir,
+        } => Ok(build_feedback_request(
+            dir.unwrap_or_else(|| base_cwd.join("feedback")),
+            slug,
+            persona,
+            context,
+            friction,
+            worked_well,
+        )),
+        Commands::Query(_)
+        | Commands::Create(_)
+        | Commands::Patch(_)
+        | Commands::Meta(_)
+        | Commands::Queue(_)
+        | Commands::Migrate(_)
+        | Commands::Sync { .. }
+        | Commands::Health
+        | Commands::Schema { .. }
+        | Commands::Move { .. }
+        | Commands::Delete { .. }
+        | Commands::Commit { .. }
+        | Commands::Batch
+        | Commands::Serve { .. }
+        | Commands::Mcp
+        | Commands::McpSetup { .. }
+        | Commands::Skill { .. } => Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "unexpected command dispatched to into_core_request",
+        )),
     }
 }
 

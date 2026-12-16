@@ -29,7 +29,7 @@ tags:
 
 ## Context
 
-Identified in the post-merge zero-coaching hallway test (`local-hallway-feedback/2026-12-16-post-merge-migrate-epistemics.md`).
+Identified in the post-merge zero-coaching hallway test (`local hallway feedback: 2026-12-16-post-merge-migrate-epistemics`).
 
 ## Scope
 

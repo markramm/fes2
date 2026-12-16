@@ -25,7 +25,7 @@ tags:
 
 ## Context
 
-Identified during the 16k `sample-hallway-kb` `fes migrate` diagnostic (`1,547` migrated entries had `2` `schema_validation` errors on `sample-kb:person-alpha` and `sample-kb:person-beta` due to unquoted `era: 2025` alongside `era: 2025-q1`) and the post-merge hallway test (`local-hallway-feedback/2026-12-16-post-merge-migrate-epistemics.md`).
+Identified during the 16k `sample-hallway-kb` `fes migrate` diagnostic (`1,547` migrated entries had `2` `schema_validation` errors on `sample-kb:person-alpha` and `sample-kb:person-beta` due to unquoted `era: 2025` alongside `era: 2025-q1`) and the post-merge local hallway feedback (`2026-12-16-post-merge-migrate-epistemics`).
 
 ## Scope
 

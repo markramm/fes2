@@ -318,9 +318,8 @@ fn queue_board_dedup_blockers_orient_newlines_and_schema_details() -> TestResult
         ttl_secs: 600,
     }))?;
 
-    let Outcome::QueueBoard(board) = engine.execute(Request::QueueBoard(QueueBoardRequest {
-        kb: None,
-    }))?
+    let Outcome::QueueBoard(board) =
+        engine.execute(Request::QueueBoard(QueueBoardRequest { kb: None }))?
     else {
         return Err("expected QueueBoard".into());
     };

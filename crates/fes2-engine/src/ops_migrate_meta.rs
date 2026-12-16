@@ -302,7 +302,11 @@ fn append_source_records(
             .verification
             .is_some_and(|v| v.eq_ignore_ascii_case("source-verified"))
             || (ctx.last_verified.is_some() && !surl.is_empty());
-        let verdict = if is_verified { "verified" } else { "unconfirmed" };
+        let verdict = if is_verified {
+            "verified"
+        } else {
+            "unconfirmed"
+        };
 
         let label = if !stitle.is_empty() {
             stitle.as_str()
@@ -421,7 +425,10 @@ fn append_log_records(
                 source_ref: None,
                 verdict: None,
                 data: BTreeMap::new(),
-                note: format!("Migrated v1 update ({udate}): {}", truncate_text(&uhead, 180)),
+                note: format!(
+                    "Migrated v1 update ({udate}): {}",
+                    truncate_text(&uhead, 180)
+                ),
             }));
         }
     }
@@ -434,9 +441,7 @@ fn append_log_records(
             Value::Array(items) if !items.is_empty() => {
                 serde_json::to_string(val).unwrap_or_default()
             }
-            Value::Object(map) if !map.is_empty() => {
-                serde_json::to_string(val).unwrap_or_default()
-            }
+            Value::Object(map) if !map.is_empty() => serde_json::to_string(val).unwrap_or_default(),
             Value::String(s) if !s.trim().is_empty() => s.clone(),
             Value::Bool(b) => b.to_string(),
             Value::Number(n) => n.to_string(),
@@ -532,7 +537,11 @@ fn map_source_tier(raw_tier: Option<&str>, source_kind: Option<&str>, url: &str)
     "3"
 }
 
-fn map_verdict(verification: Option<&str>, read_state: Option<&str>, has_url: bool) -> &'static str {
+fn map_verdict(
+    verification: Option<&str>,
+    read_state: Option<&str>,
+    has_url: bool,
+) -> &'static str {
     let v = verification.unwrap_or("").trim().to_ascii_lowercase();
     let r = read_state.unwrap_or("").trim().to_ascii_lowercase();
     if v == "source-verified"

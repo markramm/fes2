@@ -167,7 +167,10 @@ fn cli_supersedes_neighbors_lint_schema_and_orient_text() -> TestResult {
 
     let (_, lint_txt, _) = run_fes(&kb_dir, &["--format", "text", "lint", "--limit", "1"])?;
     assert!(lint_txt.contains("sw:"), "missing kb prefix: {lint_txt}");
-    assert!(lint_txt.contains("truncated"), "missing truncated note: {lint_txt}");
+    assert!(
+        lint_txt.contains("truncated"),
+        "missing truncated note: {lint_txt}"
+    );
     Ok(())
 }
 
@@ -176,7 +179,10 @@ fn cli_meta_verify_supersedes_flow() -> TestResult {
     let tmp = TempDir::new()?;
     let kb_dir = tmp.path().join("sw-meta");
     std::fs::create_dir_all(&kb_dir)?;
-    assert_eq!(run_fes(&kb_dir, &["init", ".", "--template", "notes"])?.0, 0);
+    assert_eq!(
+        run_fes(&kb_dir, &["init", ".", "--template", "notes"])?.0,
+        0
+    );
     assert_eq!(
         run_fes(
             &kb_dir,

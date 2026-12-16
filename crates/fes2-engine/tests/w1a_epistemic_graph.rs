@@ -133,7 +133,12 @@ fn reverifying_stale_anchor_supersedes_old_verification_and_clears_stale() -> Te
     let stale_statuses = m2
         .records
         .iter()
-        .filter(|r| matches!(r.verification_status, Some(VerificationStatus::Stale { .. })))
+        .filter(|r| {
+            matches!(
+                r.verification_status,
+                Some(VerificationStatus::Stale { .. })
+            )
+        })
         .count();
     assert_eq!(stale_statuses, 0);
     Ok(())
@@ -445,7 +450,10 @@ fn lint_supports_rules_min_severity_limit_and_permissive() -> TestResult {
     let Outcome::Lint(strict) = engine.execute(Request::Lint(LintRequest::default()))? else {
         return Err("expected Lint".into());
     };
-    assert!(strict.findings.iter().any(|f| f.rule == "schema_validation"));
+    assert!(strict
+        .findings
+        .iter()
+        .any(|f| f.rule == "schema_validation"));
     assert!(strict.findings.iter().any(|f| f.rule == "broken_link"));
     assert!(strict.warning_count > 0);
 

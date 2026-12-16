@@ -100,12 +100,17 @@ fn insert_ident_hub_verif(
     tx: &Transaction<'_>,
     proj: &ProtocolProjections,
 ) -> Result<(), FesError> {
-
     for ident in &proj.identifiers {
         tx.execute(
             "INSERT INTO idx_identifier (kb, id, scheme, value, normalized)
              VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![ident.kb, ident.id, ident.scheme, ident.value, ident.normalized],
+            params![
+                ident.kb,
+                ident.id,
+                ident.scheme,
+                ident.value,
+                ident.normalized
+            ],
         )
         .map_err(sql_err)?;
     }

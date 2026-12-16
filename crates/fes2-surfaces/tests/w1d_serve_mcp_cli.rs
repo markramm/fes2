@@ -1,9 +1,9 @@
+use clap::Parser;
+use fes2_model::{OrientOutcome, Outcome, Request};
 use fes2_surfaces::cli_args::Cli;
 use fes2_surfaces::cli_convert::into_engine_request;
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
 use fes2_surfaces::render::render_outcome;
-use clap::Parser;
-use fes2_model::{MigrateOutcome, OrientOutcome, Outcome, Request, WhereClause, WhereOperator};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
@@ -74,7 +74,14 @@ fn init_two_kb_library(root: &Path) -> Result<(), String> {
     assert_eq!(
         run_fes(
             root,
-            &["init", boyd_str, "--name", "demo-boyd", "--template", "notes"],
+            &[
+                "init",
+                boyd_str,
+                "--name",
+                "demo-boyd",
+                "--template",
+                "notes"
+            ],
             None,
         )?
         .0,
@@ -337,9 +344,7 @@ fn mcp_schemas_have_property_descriptions_compact_text_and_clean_errors() {
     for idx in [1usize, 3, 8, 9, 10] {
         assert_eq!(resps[idx]["result"]["isError"], false);
         assert!(resps[idx]["result"]["structuredContent"].is_object());
-        let txt = resps[idx]["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap();
+        let txt = resps[idx]["result"]["content"][0]["text"].as_str().unwrap();
         let line_count = txt.lines().count();
         assert!(
             (1..=6).contains(&line_count),
@@ -366,9 +371,7 @@ fn mcp_schemas_have_property_descriptions_compact_text_and_clean_errors() {
     // 4. No CLI flag leaks (-k, --heading, --block) in MCP errors
     for idx in [6usize, 7] {
         assert_eq!(resps[idx]["result"]["isError"], true);
-        let msg = resps[idx]["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap();
+        let msg = resps[idx]["result"]["content"][0]["text"].as_str().unwrap();
         assert!(!msg.contains("-k "), "leaked -k in MCP error: {msg}");
         assert!(
             !msg.contains("--heading") && !msg.contains("--block"),
@@ -412,7 +415,10 @@ fn cli_hyphen_batch_and_text_rendering() {
     )
     .unwrap();
     assert_eq!(g_code, 0);
-    assert!(!g_txt.contains("\nfields:"), "unexpected fields line:\n{g_txt}");
+    assert!(
+        !g_txt.contains("\nfields:"),
+        "unexpected fields line:\n{g_txt}"
+    );
 
     let parsed_get = Cli::try_parse_from(["fes", "get", "c-hyp", "--body-only"]).unwrap();
     let Request::Get(g_req) = into_engine_request(parsed_get.command, &kb_dir).unwrap() else {
@@ -424,7 +430,14 @@ fn cli_hyphen_batch_and_text_rendering() {
         run_fes(
             &kb_dir,
             &[
-                "create", "-t", "note", "--id", "multi-line", "--title", "Multi Line", "--body",
+                "create",
+                "-t",
+                "note",
+                "--id",
+                "multi-line",
+                "--title",
+                "Multi Line",
+                "--body",
                 "Line 1\nLine 2\nLine 3",
             ],
             None,
@@ -460,136 +473,4 @@ fn cli_hyphen_batch_and_text_rendering() {
         fes2_surfaces::cli_args::OutputFormat::Text,
     );
     assert!(rendered_orient.contains("w-1") && rendered_orient.contains("verified=2"));
-}
-
-#[test]
-fn cli_wave0_flags_where_operators_migrate_and_skill_help() {
-    let tmp = TempDir::new().unwrap();
-    let kb_dir = tmp.path().join("w0-kb");
-    assert_eq!(
-        run_fes(
-            tmp.path(),
-            &["init", kb_dir.to_str().unwrap(), "--template", "notes"],
-            None
-        )
-        .unwrap()
-        .0,
-        0
-    );
-
-    let q_cli = Cli::try_parse_from([
-        "fes", "query", "-t", "claim", "-t", "note", "--tag", "a", "--tag", "b",
-        "--include-fields", "--fields", "status,priority", "--fields", "owner",
-        "--sort", "-updated", "--since", "2026-01-01", "--until", "2026-12-31",
-        "--where", "score>=10", "--where", "score<=99", "--where", "status!=closed",
-        "--where", "rank>1", "--where", "rank<5", "--where", "kind IN a,b",
-        "--where", "owner=alice",
-    ])
-    .unwrap();
-    let Request::Query(q_req) = into_engine_request(q_cli.command, &kb_dir).unwrap() else {
-        panic!("expected Query");
-    };
-    assert_eq!(q_req.entry_types, vec!["claim", "note"]);
-    assert_eq!(q_req.tags, vec!["a", "b"]);
-    assert!(q_req.include_fields);
-    assert_eq!(q_req.fields, vec!["status", "priority", "owner"]);
-    assert_eq!(q_req.sort.as_deref(), Some("-updated"));
-    assert_eq!(q_req.since.as_deref(), Some("2026-01-01"));
-    assert_eq!(q_req.until.as_deref(), Some("2026-12-31"));
-    assert_eq!(
-        q_req.where_clauses,
-        vec![
-            WhereClause::new("score", WhereOperator::Gte, "10"),
-            WhereClause::new("score", WhereOperator::Lte, "99"),
-            WhereClause::new("status", WhereOperator::Ne, "closed"),
-            WhereClause::new("rank", WhereOperator::Gt, "1"),
-            WhereClause::new("rank", WhereOperator::Lt, "5"),
-            WhereClause::new("kind", WhereOperator::In, "a,b"),
-            WhereClause::new("owner", WhereOperator::Eq, "alice"),
-        ]
-    );
-    let bad_q = Cli::try_parse_from(["fes", "query", "--where", "no_operator"]).unwrap();
-    assert!(into_engine_request(bad_q.command, &kb_dir).is_err());
-
-    let l_cli = Cli::try_parse_from([
-        "fes", "lint", "--rule", "schema", "--rule", "links", "--severity", "error",
-        "--limit", "10", "--permissive",
-    ])
-    .unwrap();
-    let Request::Lint(l_req) = into_engine_request(l_cli.command, &kb_dir).unwrap() else {
-        panic!("expected Lint");
-    };
-    assert_eq!(l_req.rules, vec!["schema", "links"]);
-    assert_eq!(l_req.min_severity.as_deref(), Some("error"));
-    assert_eq!(l_req.limit, Some(10));
-    assert!(l_req.permissive);
-
-    let n_cli = Cli::try_parse_from([
-        "fes", "neighbors", "c-hyp", "--depth", "2", "--direction", "out",
-        "--relation", "depends_on", "--limit", "5",
-    ])
-    .unwrap();
-    let Request::Neighbors(n_req) = into_engine_request(n_cli.command, &kb_dir).unwrap() else {
-        panic!("expected Neighbors");
-    };
-    assert_eq!(n_req.depth, Some(2));
-    assert_eq!(n_req.direction.as_deref(), Some("out"));
-    assert_eq!(n_req.relations, vec!["depends_on"]);
-    assert_eq!(n_req.limit, Some(5));
-}
-
-#[test]
-fn cli_migrate_proviso_help_and_skill_tips() {
-    let tmp = TempDir::new().unwrap();
-    let kb_dir = tmp.path().join("mig-kb");
-    assert_eq!(
-        run_fes(
-            tmp.path(),
-            &["init", kb_dir.to_str().unwrap(), "--template", "notes"],
-            None
-        )
-        .unwrap()
-        .0,
-        0
-    );
-
-    let m_cli = Cli::try_parse_from([
-        "fes", "migrate", "./old-kb", "--out", "./new-kb", "--dry-run", "--force",
-        "--max-entries", "50", "--name", "migrated-kb",
-    ])
-    .unwrap();
-    let Request::Migrate(m_req) = into_engine_request(m_cli.command, &kb_dir).unwrap() else {
-        panic!("expected Migrate");
-    };
-    assert_eq!(m_req.max_entries, Some(50));
-    assert_eq!(m_req.kb_name.as_deref(), Some("migrated-kb"));
-    assert!(m_req.dry_run && m_req.force);
-
-    let mig_rendered = render_outcome(
-        &Outcome::Migrate(MigrateOutcome {
-            source: "./old".into(),
-            output_dir: Some("./new".into()),
-            dry_run: true,
-            entries_migrated: 12,
-            meta_records_written: 4,
-            ..MigrateOutcome::default()
-        }),
-        fes2_surfaces::cli_args::OutputFormat::Text,
-    );
-    assert!(mig_rendered.contains("12") && mig_rendered.contains("./new"));
-
-    let (_, sweep_help, _) = run_fes(&kb_dir, &["meta", "sweep", "--help"], None).unwrap();
-    assert!(
-        sweep_help.contains("VerifiedAbsence")
-            && sweep_help.contains("Hit")
-            && sweep_help.contains("is_clean")
-    );
-
-    let (sk_code, _, _) =
-        run_fes(&kb_dir, &["skill", "install", "--target", "claude"], None).unwrap();
-    assert_eq!(sk_code, 0);
-    let skill_md = std::fs::read_to_string(kb_dir.join(".claude/skills/fes2/SKILL.md")).unwrap();
-    for kw in ["orient_profiles", "budget_words", "claimable", "state_machine"] {
-        assert!(skill_md.contains(kw), "SKILL.md missing '{kw}'");
-    }
 }

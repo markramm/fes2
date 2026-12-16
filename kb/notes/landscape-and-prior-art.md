@@ -12,7 +12,7 @@ tags:
 
 # Prior art & operational lessons shaping FeS2
 
-**FeS2** (`fes2` / `fes`) synthesizes empirical lessons from four internal production systems (**Pyrite v1**, **Proviso**, external operator UIs, and agent skill loops operating across 17+ KBs and ~28,000+ entries) alongside eight external projects in the human + agent knowledge-base ecosystem.
+**FeS2** (`fes2` / `fes`) synthesizes empirical lessons from internal production workloads (**Pyrite v1**, **Proviso**, external operator UIs, and agent skill loops operating across 17+ KBs and ~28,000+ entries) alongside eight external projects in the human + agent knowledge-base ecosystem.
 
 ## 1. Internal systems (the ground-truth workload)
 

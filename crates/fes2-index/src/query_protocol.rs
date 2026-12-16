@@ -89,25 +89,36 @@ pub(crate) fn partition_where_clauses(
             plain.push(clause.clone());
             continue;
         };
-        let key_discrim = if table == ProtoTable::Identifier && !matches!(col.as_str(), "scheme" | "value") {
-            Some(col.to_ascii_lowercase())
-        } else {
-            slot.clone()
-        };
-        let group = plan.groups.entry((table, key_discrim)).or_insert_with(|| ProtoGroup {
-            table,
-            slot: slot.clone(),
-            sql_preds: Vec::new(),
-            args: Vec::new(),
-            within: Vec::new(),
-        });
+        let key_discrim =
+            if table == ProtoTable::Identifier && !matches!(col.as_str(), "scheme" | "value") {
+                Some(col.to_ascii_lowercase())
+            } else {
+                slot.clone()
+            };
+        let group = plan
+            .groups
+            .entry((table, key_discrim))
+            .or_insert_with(|| ProtoGroup {
+                table,
+                slot: slot.clone(),
+                sql_preds: Vec::new(),
+                args: Vec::new(),
+                within: Vec::new(),
+            });
         if let Some(s) = slot {
             if !group.sql_preds.iter().any(|p| p == "slot = ?") {
                 group.sql_preds.push("slot = ?".to_owned());
                 group.args.push(SqlValue::Text(s));
             }
         }
-        compile_group_predicate(group, &col, clause, index, scope, &mut plan.within_distances)?;
+        compile_group_predicate(
+            group,
+            &col,
+            clause,
+            index,
+            scope,
+            &mut plan.within_distances,
+        )?;
     }
     Ok((plain, plan))
 }
@@ -130,10 +141,16 @@ fn parse_protocol_target(
         };
         let segs: Vec<&str> = rest.split('.').collect();
         let (slot, col) = match segs.as_slice() {
-            [s] if !s.is_empty() && table == ProtoTable::Temporal && clause.op == WhereOperator::Overlaps => {
+            [s] if !s.is_empty()
+                && table == ProtoTable::Temporal
+                && clause.op == WhereOperator::Overlaps =>
+            {
                 (Some((*s).to_owned()), "overlaps".to_owned())
             }
-            [s] if !s.is_empty() && table == ProtoTable::Location && clause.op == WhereOperator::Within => {
+            [s] if !s.is_empty()
+                && table == ProtoTable::Location
+                && clause.op == WhereOperator::Within =>
+            {
                 (Some((*s).to_owned()), "within".to_owned())
             }
             [c] if !c.is_empty() => (None, (*c).to_owned()),
@@ -181,7 +198,9 @@ fn compile_group_predicate(
     match group.table {
         ProtoTable::Quantity => compile_quantity_pred(group, col, clause),
         ProtoTable::Temporal => compile_temporal_pred(group, col, clause),
-        ProtoTable::Location => compile_location_pred(group, col, clause, index, scope, within_dist),
+        ProtoTable::Location => {
+            compile_location_pred(group, col, clause, index, scope, within_dist)
+        }
         ProtoTable::Identifier => compile_identifier_pred(group, col, clause),
         ProtoTable::Alias => compile_alias_pred(group, col, clause),
         ProtoTable::HubSpoke => compile_hub_pred(group, col, clause),
@@ -200,22 +219,52 @@ fn compile_quantity_pred(
         "kind" => push_text_pred_norm(group, "LOWER(kind)", clause, |s| s.to_ascii_lowercase()),
         "summable" => push_bool_pred(group, "summable", clause),
         "value" | "value_micros" => {
-            let rhs: f64 = clause.value.trim().parse().ok().filter(|v: &f64| v.is_finite()).ok_or_else(|| {
-                FesError::new(
-                    ErrorCode::InvalidArgument,
-                    format!("numeric operand required for '{}', got '{}'", clause.target, clause.value),
-                )
-            })?;
+            let rhs: f64 = clause
+                .value
+                .trim()
+                .parse()
+                .ok()
+                .filter(|v: &f64| v.is_finite())
+                .ok_or_else(|| {
+                    FesError::new(
+                        ErrorCode::InvalidArgument,
+                        format!(
+                            "numeric operand required for '{}', got '{}'",
+                            clause.target, clause.value
+                        ),
+                    )
+                })?;
             if col == "value" && rhs.abs() <= 9_000_000_000_000.0 {
                 let micros = (rhs * 1_000_000.0).round() as i64;
-                push_num_pred(group, "value_micros", clause.op, SqlValue::Integer(micros), &clause.target)
+                push_num_pred(
+                    group,
+                    "value_micros",
+                    clause.op,
+                    SqlValue::Integer(micros),
+                    &clause.target,
+                )
             } else if col == "value_micros" {
                 let micros = clause.value.trim().parse::<i64>().map_err(|_| {
-                    FesError::new(ErrorCode::InvalidArgument, format!("integer operand required for '{}'", clause.target))
+                    FesError::new(
+                        ErrorCode::InvalidArgument,
+                        format!("integer operand required for '{}'", clause.target),
+                    )
                 })?;
-                push_num_pred(group, "value_micros", clause.op, SqlValue::Integer(micros), &clause.target)
+                push_num_pred(
+                    group,
+                    "value_micros",
+                    clause.op,
+                    SqlValue::Integer(micros),
+                    &clause.target,
+                )
             } else {
-                push_num_pred(group, "value", clause.op, SqlValue::Real(rhs), &clause.target)
+                push_num_pred(
+                    group,
+                    "value",
+                    clause.op,
+                    SqlValue::Real(rhs),
+                    &clause.target,
+                )
             }
         }
         _ => Err(unknown_proto_col("quantifiable", col)),
@@ -232,7 +281,9 @@ fn compile_temporal_pred(
             return Err(unsupported_op(&clause.target, clause.op));
         }
         let (q_start, q_end) = parse_overlap_interval(&clause.value)?;
-        group.sql_preds.push("start_s < ? AND end_excl_s > ?".to_owned());
+        group
+            .sql_preds
+            .push("start_s < ? AND end_excl_s > ?".to_owned());
         group.args.push(SqlValue::Integer(q_end));
         group.args.push(SqlValue::Integer(q_start));
         return Ok(());
@@ -244,7 +295,10 @@ fn compile_temporal_pred(
             let Some((s, e, _)) = parse_temporal_bounds(&clause.value) else {
                 return Err(FesError::new(
                     ErrorCode::InvalidArgument,
-                    format!("invalid temporal value '{}' for '{}'", clause.value, clause.target),
+                    format!(
+                        "invalid temporal value '{}' for '{}'",
+                        clause.value, clause.target
+                    ),
                 ));
             };
             let (sql_col, bound) = if col == "start" {
@@ -252,7 +306,13 @@ fn compile_temporal_pred(
             } else {
                 ("end_excl_s", e)
             };
-            push_num_pred(group, sql_col, clause.op, SqlValue::Integer(bound), &clause.target)
+            push_num_pred(
+                group,
+                sql_col,
+                clause.op,
+                SqlValue::Integer(bound),
+                &clause.target,
+            )
         }
         _ => Err(unknown_proto_col("temporal", col)),
     }
@@ -346,7 +406,9 @@ fn compile_hub_pred(
                     | WhereOperator::Gte
                     | WhereOperator::In
                     | WhereOperator::Within
-                    | WhereOperator::Overlaps => return Err(unsupported_op(&clause.target, clause.op)),
+                    | WhereOperator::Overlaps => {
+                        return Err(unsupported_op(&clause.target, clause.op))
+                    }
                 };
                 group.sql_preds.push(op_eq.to_owned());
                 group.args.push(SqlValue::Text(skb.trim().to_owned()));
@@ -370,9 +432,9 @@ fn compile_verif_pred(
         "state" | "verdict" | "target" => {
             push_text_pred_norm(group, col, clause, |s| s.to_ascii_lowercase())
         }
-        "source_tier" => {
-            push_text_pred_norm(group, "UPPER(source_tier)", clause, |s| s.to_ascii_uppercase())
-        }
+        "source_tier" => push_text_pred_norm(group, "UPPER(source_tier)", clause, |s| {
+            s.to_ascii_uppercase()
+        }),
         "source_ref" | "as_of" => push_text_pred(group, col, clause, false),
         _ => Err(unknown_proto_col("verifiable", col)),
     }
@@ -397,7 +459,10 @@ pub(crate) fn entry_matches_protocol_plan(
             continue;
         }
         let mut conds = vec!["kb = ?".to_owned(), "id = ?".to_owned()];
-        let mut args = vec![SqlValue::Text(cand.kb.clone()), SqlValue::Text(cand.id.clone())];
+        let mut args = vec![
+            SqlValue::Text(cand.kb.clone()),
+            SqlValue::Text(cand.id.clone()),
+        ];
         conds.extend(group.sql_preds.iter().cloned());
         args.extend(group.args.iter().cloned());
 

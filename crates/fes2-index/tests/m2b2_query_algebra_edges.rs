@@ -103,8 +103,14 @@ fn negative_zero_huge_quantities_and_cross_kb_spoke() -> TestResult {
     })?;
     let scope = ReadScope::from_kbs(["edge"]);
 
-    assert_eq!(query_ids(&idx, &scope, &["quantifiable.value<0"])?, ["q-neg"]);
-    assert_eq!(query_ids(&idx, &scope, &["quantifiable.value=0"])?, ["q-zero"]);
+    assert_eq!(
+        query_ids(&idx, &scope, &["quantifiable.value<0"])?,
+        ["q-neg"]
+    );
+    assert_eq!(
+        query_ids(&idx, &scope, &["quantifiable.value=0"])?,
+        ["q-zero"]
+    );
     let neg_zero = run_q(
         &idx,
         &scope,
@@ -191,7 +197,11 @@ types:
 
     // Multi-scheme identifiable.<scheme> clauses match independently on the same entry
     assert_eq!(
-        query_ids(&idx2, &scope2, &["identifiable.uei=aaa-1", "identifiable.ein=12-345"])?,
+        query_ids(
+            &idx2,
+            &scope2,
+            &["identifiable.uei=aaa-1", "identifiable.ein=12-345"]
+        )?,
         ["o1"]
     );
 

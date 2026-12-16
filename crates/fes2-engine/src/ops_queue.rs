@@ -338,15 +338,14 @@ pub fn exec_queue_transition(
         dry_run: false,
     };
     let _ = exec_patch(scoped, index, &patch_req)?;
-    if let Some(reason) = req.reason.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+    if let Some(reason) = req
+        .reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+    {
         let note = format!("{from_status} -> {}: {reason}", req.to_status);
-        append_transition_work_log(
-            handle,
-            &scoped.principal().actor,
-            &clean_id,
-            &note,
-            index,
-        )?;
+        append_transition_work_log(handle, &scoped.principal().actor, &clean_id, &note, index)?;
     }
     if req.release_lease {
         let _ = index.release_lease(handle.name(), &clean_id, None)?;

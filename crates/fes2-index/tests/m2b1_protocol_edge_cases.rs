@@ -73,57 +73,23 @@ types:
     )
 }
 
-#[test]
-fn financial_alias_and_universal_aliases_verifications_without_opt_in() -> TestResult {
-    let tmp = TempDir::new()?;
-    let root = tmp.path().join("kb1");
-    std::fs::create_dir_all(&root)?;
-    let yaml = edge_kb_yaml("kb1", false);
-    std::fs::write(root.join("kb.yaml"), &yaml)?;
-
+fn seed_financial_alias_kb(root: &Path, yaml: &str) -> TestResult {
+    std::fs::create_dir_all(root)?;
+    std::fs::write(root.join("kb.yaml"), yaml)?;
     std::fs::write(
         root.join("cq-1.md"),
-        concat!(
-            "---\n",
-            "id: cq-1\n",
-            "title: Quantifiable Contract\n",
-            "type: contract_q\n",
-            "amount_usd: 4200.5\n",
-            "per_diem_usd: 150.0\n",
-            "---\n\nBody.\n"
-        ),
+        "---\nid: cq-1\ntitle: Quantifiable Contract\ntype: contract_q\namount_usd: 4200.5\nper_diem_usd: 150.0\n---\n\nBody.\n",
     )?;
     std::fs::write(
         root.join("cf-1.md"),
-        concat!(
-            "---\n",
-            "id: cf-1\n",
-            "title: Financial Alias Contract\n",
-            "type: contract_f\n",
-            "amount_usd: 4200.5\n",
-            "per_diem_usd: 150.0\n",
-            "---\n\nBody.\n"
-        ),
+        "---\nid: cf-1\ntitle: Financial Alias Contract\ntype: contract_f\namount_usd: 4200.5\nper_diem_usd: 150.0\n---\n\nBody.\n",
     )?;
-
-    let note_v1 = concat!(
-        "---\n",
-        "id: n-plain\n",
-        "title: Plain Note\n",
-        "type: note\n",
-        "aliases: [\"Universal Alias\", \"universal alias\"]\n",
-        "---\n\nClaim version 1.\n"
-    );
+    let note_v1 = "---\nid: n-plain\ntitle: Plain Note\ntype: note\naliases: [\"Universal Alias\", \"universal alias\"]\n---\n\nClaim version 1.\n";
     std::fs::write(root.join("n-plain.md"), note_v1)?;
-    let parsed_v1 = parse_entry(note_v1)?;
-    let hash_v1 = compute_target_hash(&parsed_v1, &MetaAnchorTarget::Entry, None)?;
-
-    // Edit note body on disk so hash_v1 becomes stale
+    let hash_v1 = compute_target_hash(&parse_entry(note_v1)?, &MetaAnchorTarget::Entry, None)?;
     let note_v2 = note_v1.replace("Claim version 1.", "Claim version 2.");
     std::fs::write(root.join("n-plain.md"), &note_v2)?;
-    let parsed_v2 = parse_entry(&note_v2)?;
-    let hash_v2 = compute_target_hash(&parsed_v2, &MetaAnchorTarget::Entry, None)?;
-
+    let hash_v2 = compute_target_hash(&parse_entry(&note_v2)?, &MetaAnchorTarget::Entry, None)?;
     let mk = |id: &str, h: Option<String>, verdict: &str, sup: Option<&str>| MetaRecord {
         id: id.into(),
         ts: Utc::now(),
@@ -140,9 +106,26 @@ fn financial_alias_and_universal_aliases_verifications_without_opt_in() -> TestR
         data: BTreeMap::from([("source_tier".into(), serde_json::json!("1A"))]),
         note: "check".into(),
     };
-    append_meta(&root, "n-plain", &mk("v-stale", Some(hash_v1), "verified", None))?;
-    append_meta(&root, "n-plain", &mk("v-wrong", Some(hash_v2), "wrong", Some("v-stale")))?;
-    append_meta(&root, "n-plain", &mk("v-unverif", None, "unconfirmed", None))?;
+    append_meta(
+        root,
+        "n-plain",
+        &mk("v-stale", Some(hash_v1), "verified", None),
+    )?;
+    append_meta(
+        root,
+        "n-plain",
+        &mk("v-wrong", Some(hash_v2), "wrong", Some("v-stale")),
+    )?;
+    append_meta(root, "n-plain", &mk("v-unverif", None, "unconfirmed", None))?;
+    Ok(())
+}
+
+#[test]
+fn financial_alias_and_universal_aliases_verifications_without_opt_in() -> TestResult {
+    let tmp = TempDir::new()?;
+    let root = tmp.path().join("kb1");
+    let yaml = edge_kb_yaml("kb1", false);
+    seed_financial_alias_kb(&root, &yaml)?;
 
     let schema = KbSchema::parse_yaml(&yaml)?;
     let mut idx = SqliteIndex::open_in_memory()?;
@@ -225,7 +208,8 @@ fn seed_alpha_beta(kb_a: &Path, kb_b: &Path, yaml_a: &str, yaml_b: &str) -> Test
 }
 
 #[test]
-fn entry_update_replaces_rtree_temporal_hub_rows_and_schema_purge_preserves_other_kb() -> TestResult {
+fn entry_update_replaces_rtree_temporal_hub_rows_and_schema_purge_preserves_other_kb() -> TestResult
+{
     let tmp = TempDir::new()?;
     let kb_a = tmp.path().join("alpha");
     let kb_b = tmp.path().join("beta");
@@ -275,30 +259,7 @@ fn entry_update_replaces_rtree_temporal_hub_rows_and_schema_purge_preserves_othe
         schema_raw: &yaml_a,
     })?;
 
-    let scope_a = ReadScope::from_kbs(["alpha"]);
-    assert!(idx.query_locations_within(&scope_a, 35.6762, 139.6503, 50.0)?.is_empty());
-    assert_eq!(idx.query_locations_within(&scope_a, 51.5074, -0.1278, 10.0)?.len(), 1);
-    let (s20, e20, _) = parse_temporal_bounds("2020").ok_or("2020 failed")?;
-    assert!(idx.query_temporal_overlaps(&scope_a, s20, e20)?.is_empty());
-    let (s26, e26, _) = parse_temporal_bounds("2026-03").ok_or("2026-03 failed")?;
-    assert_eq!(idx.query_temporal_overlaps(&scope_a, s26, e26)?.len(), 1);
-    let spokes = idx.query_hub_spokes(&scope_a, "alpha", "e-1")?;
-    assert_eq!(spokes.len(), 1);
-    assert_eq!(spokes[0].spoke_id, "spoke-c");
-    assert!(idx.query_by_alias(&scope_a, "old-alias")?.is_empty());
-    assert!(idx.query_by_identifier(&scope_a, Some("piid"), "OLD-PIID")?.is_empty());
-
-    let loc_cnt: i64 = idx.connection().query_row(
-        "SELECT COUNT(*) FROM idx_location WHERE lat IS NOT NULL",
-        [],
-        |r| r.get(0),
-    )?;
-    let rtree_cnt: i64 = idx.connection().query_row(
-        "SELECT COUNT(*) FROM idx_location_rtree",
-        [],
-        |r| r.get(0),
-    )?;
-    assert_eq!((loc_cnt, rtree_cnt), (2, 2));
+    assert_updated_alpha_projections(&idx)?;
 
     // Schema change on alpha triggers full purge_kb_protocol_rows for alpha only, keeping beta intact
     let yaml_a2 = edge_kb_yaml("alpha", true);
@@ -311,7 +272,8 @@ fn entry_update_replaces_rtree_temporal_hub_rows_and_schema_purge_preserves_othe
         schema_raw: &yaml_a2,
     })?;
     assert_eq!(
-        idx.query_locations_within(&ReadScope::from_kbs(["beta"]), 48.8566, 2.3522, 10.0)?.len(),
+        idx.query_locations_within(&ReadScope::from_kbs(["beta"]), 48.8566, 2.3522, 10.0)?
+            .len(),
         1
     );
 
@@ -329,6 +291,39 @@ fn entry_update_replaces_rtree_temporal_hub_rows_and_schema_purge_preserves_othe
         schema_raw: &yaml_b,
     })?;
     assert_eq!(canonical_index_dump(&idx)?, canonical_index_dump(&fresh)?);
+    Ok(())
+}
+
+fn assert_updated_alpha_projections(idx: &SqliteIndex) -> TestResult {
+    let scope_a = ReadScope::from_kbs(["alpha"]);
+    assert!(idx
+        .query_locations_within(&scope_a, 35.6762, 139.6503, 50.0)?
+        .is_empty());
+    assert_eq!(
+        idx.query_locations_within(&scope_a, 51.5074, -0.1278, 10.0)?
+            .len(),
+        1
+    );
+    let (s20, e20, _) = parse_temporal_bounds("2020").ok_or("2020 failed")?;
+    assert!(idx.query_temporal_overlaps(&scope_a, s20, e20)?.is_empty());
+    let (s26, e26, _) = parse_temporal_bounds("2026-03").ok_or("2026-03 failed")?;
+    assert_eq!(idx.query_temporal_overlaps(&scope_a, s26, e26)?.len(), 1);
+    let spokes = idx.query_hub_spokes(&scope_a, "alpha", "e-1")?;
+    assert_eq!(spokes.len(), 1);
+    assert_eq!(spokes[0].spoke_id, "spoke-c");
+    assert!(idx.query_by_alias(&scope_a, "old-alias")?.is_empty());
+    assert!(idx
+        .query_by_identifier(&scope_a, Some("piid"), "OLD-PIID")?
+        .is_empty());
+    let loc_cnt: i64 = idx.connection().query_row(
+        "SELECT COUNT(*) FROM idx_location WHERE lat IS NOT NULL",
+        [],
+        |r| r.get(0),
+    )?;
+    let rtree_cnt: i64 =
+        idx.connection()
+            .query_row("SELECT COUNT(*) FROM idx_location_rtree", [], |r| r.get(0))?;
+    assert_eq!((loc_cnt, rtree_cnt), (2, 2));
     Ok(())
 }
 
@@ -383,9 +378,13 @@ fn polar_latitude_clamping_finds_cross_longitude_sites_at_both_poles() -> TestRe
     assert_eq!(south_pole.len(), 2);
 
     // Invalid coordinates or negative radius return typed InvalidArgument error
-    let err_lat = idx.query_locations_within(&scope, 90.1, 0.0, 10.0).unwrap_err();
+    let err_lat = idx
+        .query_locations_within(&scope, 90.1, 0.0, 10.0)
+        .unwrap_err();
     assert_eq!(err_lat.code, ErrorCode::InvalidArgument);
-    let err_rad = idx.query_locations_within(&scope, 0.0, 0.0, -1.0).unwrap_err();
+    let err_rad = idx
+        .query_locations_within(&scope, 0.0, 0.0, -1.0)
+        .unwrap_err();
     assert_eq!(err_rad.code, ErrorCode::InvalidArgument);
     Ok(())
 }
@@ -428,6 +427,8 @@ fn location_spherical_perimeter_zero_radius_and_empty_temporal_guard() -> TestRe
 
     let (jan5, _, _) = parse_temporal_bounds("2025-01-05").ok_or("date")?;
     assert!(idx.query_temporal_overlaps(&scope, jan5, jan5)?.is_empty());
-    assert!(idx.query_temporal_overlaps(&scope, jan5 + 100, jan5)?.is_empty());
+    assert!(idx
+        .query_temporal_overlaps(&scope, jan5 + 100, jan5)?
+        .is_empty());
     Ok(())
 }

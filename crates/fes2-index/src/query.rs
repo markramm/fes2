@@ -1,6 +1,6 @@
 use crate::epistemic::compute_epistemic_summary;
-pub use crate::fts_backend::FtsSearchBackend;
 use crate::fts_backend::fix_snippet_brackets;
+pub use crate::fts_backend::FtsSearchBackend;
 use crate::query_facets::{
     extract_facet_values, finalize_facets, load_custom_facet_map, parse_sort_spec,
     passes_structural_filters, rescue_tag_and_id_matches, sort_filtered_candidates, CandidateRow,
@@ -323,11 +323,7 @@ fn materialize_paged_hits(
     let want_fields = req.include_fields || !req.fields.is_empty();
     let requested_keys: BTreeSet<&str> = req.fields.iter().map(|s| s.trim()).collect();
     let mut paged_hits = Vec::new();
-    for (cand, ep_opt) in filtered
-        .into_iter()
-        .skip(req.offset)
-        .take(req.limit.max(1))
-    {
+    for (cand, ep_opt) in filtered.into_iter().skip(req.offset).take(req.limit.max(1)) {
         let ep_state = match ep_opt {
             Some(s) => s,
             None => compute_epistemic_summary(index, &cand.kb, &cand.id)?.state,

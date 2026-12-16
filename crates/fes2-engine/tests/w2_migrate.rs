@@ -83,8 +83,7 @@ fn migrate_dry_run_and_out_preserve_bodies_shrink_fm_and_pass_sync_lint_queue() 
     assert!(out.join(".fes2-library.toml").is_file());
 
     // Verify Markdown body bytes preserved byte-for-byte (including CRLF)
-    let migrated_a =
-        std::fs::read_to_string(out.join("alpha-kb/claims/claim-one.md")).unwrap();
+    let migrated_a = std::fs::read_to_string(out.join("alpha-kb/claims/claim-one.md")).unwrap();
     assert!(
         migrated_a.ends_with("\r\n# Exact Claim Body\r\n\r\nFederal award 70CMSD26C00000006 obligated $13M in July 2026.\r\n")
     );
@@ -131,7 +130,10 @@ fn migrate_dry_run_and_out_preserve_bodies_shrink_fm_and_pass_sync_lint_queue() 
         .iter()
         .filter(|f| f.rule == "schema_validation")
         .collect();
-    assert!(schema_errors.is_empty(), "unexpected schema errors: {schema_errors:?}");
+    assert!(
+        schema_errors.is_empty(),
+        "unexpected schema errors: {schema_errors:?}"
+    );
 
     let Outcome::QueueReady(ready) = mig_engine
         .execute(Request::QueueReady(QueueReadyRequest {
@@ -142,7 +144,10 @@ fn migrate_dry_run_and_out_preserve_bodies_shrink_fm_and_pass_sync_lint_queue() 
     else {
         panic!("expected QueueReady");
     };
-    assert!(ready.items.iter().any(|it| it.id == "task-one" && it.priority.as_deref() == Some("critical")));
+    assert!(ready
+        .items
+        .iter()
+        .any(|it| it.id == "task-one" && it.priority.as_deref() == Some("critical")));
 }
 
 #[test]

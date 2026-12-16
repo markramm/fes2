@@ -37,8 +37,16 @@ pub(crate) fn passes_structural_filters(
     if !matches_tags(index, &cand.kb, &cand.id, req)? {
         return Ok(false);
     }
-    let since = req.since.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    let until = req.until.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let since = req
+        .since
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let until = req
+        .until
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     if (since.is_some() || until.is_some())
         && !entry_date_in_range(index, &cand.kb, &cand.id, since, until)?
     {
@@ -473,8 +481,12 @@ pub(crate) fn sort_filtered_candidates(
             let map = load_scalar_sort_map(index, searched, "date")?;
             let desc = matches!(spec, SortSpec::DateDesc);
             filtered.sort_by(|(a, _), (b, _)| {
-                let da = map.get(&(a.kb.clone(), a.id.clone())).map(|(t, _)| t.as_str());
-                let db = map.get(&(b.kb.clone(), b.id.clone())).map(|(t, _)| t.as_str());
+                let da = map
+                    .get(&(a.kb.clone(), a.id.clone()))
+                    .map(|(t, _)| t.as_str());
+                let db = map
+                    .get(&(b.kb.clone(), b.id.clone()))
+                    .map(|(t, _)| t.as_str());
                 cmp_opt_ord(da, db, desc).then_with(|| cmp_tie_break(a, b))
             });
             Ok(())

@@ -22,12 +22,17 @@ pub(crate) enum ProtocolSortTarget {
     LocationField(LocSortCol),
 }
 
-pub(crate) fn parse_protocol_sort(raw: &str) -> Option<Result<(ProtocolSortTarget, bool), FesError>> {
+pub(crate) fn parse_protocol_sort(
+    raw: &str,
+) -> Option<Result<(ProtocolSortTarget, bool), FesError>> {
     let trimmed = raw.trim();
     let (field_raw, dir_override) = split_sort_direction(trimmed);
     let (head_raw, rest_raw) = field_raw.split_once('.')?;
     let head = head_raw.to_ascii_lowercase();
-    if !matches!(head.as_str(), "quantifiable" | "financial" | "temporal" | "locatable") {
+    if !matches!(
+        head.as_str(),
+        "quantifiable" | "financial" | "temporal" | "locatable"
+    ) {
         return None;
     }
     let segs: Vec<&str> = rest_raw.split('.').collect();
@@ -66,12 +71,14 @@ pub(crate) fn parse_protocol_sort(raw: &str) -> Option<Result<(ProtocolSortTarge
         ("locatable", [col]) if col.eq_ignore_ascii_case("distance") => {
             (ProtocolSortTarget::LocationDistance, false)
         }
-        ("locatable", [col]) if col.eq_ignore_ascii_case("address") => {
-            (ProtocolSortTarget::LocationField(LocSortCol::Address), false)
-        }
-        ("locatable", [col]) if col.eq_ignore_ascii_case("country") => {
-            (ProtocolSortTarget::LocationField(LocSortCol::Country), false)
-        }
+        ("locatable", [col]) if col.eq_ignore_ascii_case("address") => (
+            ProtocolSortTarget::LocationField(LocSortCol::Address),
+            false,
+        ),
+        ("locatable", [col]) if col.eq_ignore_ascii_case("country") => (
+            ProtocolSortTarget::LocationField(LocSortCol::Country),
+            false,
+        ),
         ("locatable", [col]) if col.eq_ignore_ascii_case("region") => {
             (ProtocolSortTarget::LocationField(LocSortCol::Region), false)
         }
@@ -124,8 +131,14 @@ pub(crate) fn sort_by_protocol(
                 ));
             };
             filtered.sort_by(|(a, _), (b, _)| {
-                let da = dist_map.get(&(a.kb.clone(), a.id.clone())).copied().map(OrdF64);
-                let db = dist_map.get(&(b.kb.clone(), b.id.clone())).copied().map(OrdF64);
+                let da = dist_map
+                    .get(&(a.kb.clone(), a.id.clone()))
+                    .copied()
+                    .map(OrdF64);
+                let db = dist_map
+                    .get(&(b.kb.clone(), b.id.clone()))
+                    .copied()
+                    .map(OrdF64);
                 cmp_opt_ord(da, db, desc).then_with(|| cmp_tie_break(a, b))
             });
             Ok(())
@@ -184,7 +197,11 @@ fn load_quantity_sort_map(
     };
     append_quantity_group_sql(&groups, &mut conds, &mut args);
 
-    let agg_fn = if desc { "MAX(value_micros)" } else { "MIN(value_micros)" };
+    let agg_fn = if desc {
+        "MAX(value_micros)"
+    } else {
+        "MIN(value_micros)"
+    };
     let sql = format!(
         "SELECT kb, id, {agg_fn} FROM idx_quantity WHERE {} GROUP BY kb, id",
         conds.join(" AND ")
@@ -193,7 +210,11 @@ fn load_quantity_sort_map(
     let mut out = BTreeMap::new();
     let rows = stmt
         .query_map(params_from_iter(args), |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
         })
         .map_err(sql_err)?;
     for row in rows {
@@ -217,7 +238,11 @@ fn load_temporal_sort_map(
         args.push(SqlValue::Text(s.to_owned()));
     }
     let col = if is_end { "end_excl_s" } else { "start_s" };
-    let agg_fn = if desc { format!("MAX({col})") } else { format!("MIN({col})") };
+    let agg_fn = if desc {
+        format!("MAX({col})")
+    } else {
+        format!("MIN({col})")
+    };
     let sql = format!(
         "SELECT kb, id, {agg_fn} FROM idx_temporal WHERE {} GROUP BY kb, id",
         conds.join(" AND ")
@@ -226,7 +251,11 @@ fn load_temporal_sort_map(
     let mut out = BTreeMap::new();
     let rows = stmt
         .query_map(params_from_iter(args), |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
         })
         .map_err(sql_err)?;
     for row in rows {
@@ -249,7 +278,11 @@ fn load_location_text_sort_map(
     };
     let in_sql = kb_in_sql(searched.len());
     let args: Vec<SqlValue> = searched.iter().cloned().map(SqlValue::Text).collect();
-    let agg_fn = if desc { format!("MAX({col_name})") } else { format!("MIN({col_name})") };
+    let agg_fn = if desc {
+        format!("MAX({col_name})")
+    } else {
+        format!("MIN({col_name})")
+    };
     let sql = format!(
         "SELECT kb, id, {agg_fn} FROM idx_location WHERE {in_sql} AND {col_name} IS NOT NULL AND {col_name} != '' GROUP BY kb, id"
     );
@@ -257,7 +290,11 @@ fn load_location_text_sort_map(
     let mut out = BTreeMap::new();
     let rows = stmt
         .query_map(params_from_iter(args), |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
         })
         .map_err(sql_err)?;
     for row in rows {
@@ -282,7 +319,9 @@ pub(crate) fn load_protocol_facet_map(
         "quantifiable.kind" | "financial.kind" => ("idx_quantity", "kind"),
         "temporal.precision" => ("idx_temporal", "precision"),
         "verifiable.state" | "verification.state" => ("idx_verification", "state"),
-        "verifiable.source_tier" | "verification.source_tier" => ("idx_verification", "source_tier"),
+        "verifiable.source_tier" | "verification.source_tier" => {
+            ("idx_verification", "source_tier")
+        }
         _ => {
             if let Some((proto, _)) = trimmed.split_once('.') {
                 if matches!(
@@ -319,7 +358,11 @@ pub(crate) fn load_protocol_facet_map(
     let mut map: CustomFacetMap = BTreeMap::new();
     let rows = stmt
         .query_map(params_from_iter(args), |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
         })
         .map_err(sql_err)?;
     for row in rows {
@@ -364,11 +407,18 @@ pub(crate) fn compute_quantity_aggregations(
     let mut accums: BTreeMap<String, AggAccum> = BTreeMap::new();
 
     for (cand, _) in filtered {
-        let mut args = vec![SqlValue::Text(cand.kb.clone()), SqlValue::Text(cand.id.clone())];
+        let mut args = vec![
+            SqlValue::Text(cand.kb.clone()),
+            SqlValue::Text(cand.id.clone()),
+        ];
         args.extend(group_args.iter().cloned());
         let rows = stmt
             .query_map(params_from_iter(args), |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
             })
             .map_err(sql_err)?;
         for row in rows {
@@ -393,7 +443,9 @@ pub(crate) fn compute_quantity_aggregations(
 
     let mut out = BTreeMap::new();
     for (key, acc) in accums {
-        let sum_micros = acc.sum_micros.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64;
+        let sum_micros = acc
+            .sum_micros
+            .clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64;
         let sum = (acc.sum_micros as f64) / 1_000_000.0;
         let avg = ((acc.sum_micros as f64) / (acc.count as f64)) / 1_000_000.0;
         out.insert(

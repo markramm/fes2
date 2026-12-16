@@ -30,13 +30,7 @@ pub fn validate_entry_fields_for_lint(
     entry_type: &str,
     fields: &BTreeMap<String, serde_json::Value>,
 ) -> Result<(), FesError> {
-    validate_entry_fields_inner(
-        ctx.handle,
-        Some(ctx),
-        entry_type,
-        fields,
-        ctx.permissive,
-    )
+    validate_entry_fields_inner(ctx.handle, Some(ctx), entry_type, fields, ctx.permissive)
 }
 
 fn validate_entry_fields_inner(

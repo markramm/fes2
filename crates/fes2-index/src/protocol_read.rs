@@ -169,7 +169,11 @@ impl SqliteIndex {
             .into_iter()
             .map(|((kb, id), d)| (kb, id, d))
             .collect();
-        out.sort_by(|a, b| a.2.total_cmp(&b.2).then_with(|| a.0.cmp(&b.0)).then_with(|| a.1.cmp(&b.1)));
+        out.sort_by(|a, b| {
+            a.2.total_cmp(&b.2)
+                .then_with(|| a.0.cmp(&b.0))
+                .then_with(|| a.1.cmp(&b.1))
+        });
         Ok(out)
     }
 

@@ -1,7 +1,5 @@
 use chrono::{Duration, Utc};
-use fes2_index::{
-    compute_epistemic_summary, KbDiskSource, NeighborsQuery, SqliteIndex,
-};
+use fes2_index::{compute_epistemic_summary, KbDiskSource, NeighborsQuery, SqliteIndex};
 use fes2_model::{
     render_init_kb_yaml, EntryId, EpistemicState, InitTemplate, KbSchema, MetaKind, MetaRecord,
     NeighborsRequest, ReadScope,

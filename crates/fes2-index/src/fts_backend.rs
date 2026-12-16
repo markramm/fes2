@@ -162,18 +162,13 @@ fn build_primary_fts_plan(toks: &[QueryTok]) -> Option<PrimaryFtsPlan> {
     for tok in toks {
         match tok {
             QueryTok::Op(op) => {
-                let can_precede = matches!(
-                    cleaned.last(),
-                    Some(QueryTok::Term(_) | QueryTok::RParen)
-                );
+                let can_precede =
+                    matches!(cleaned.last(), Some(QueryTok::Term(_) | QueryTok::RParen));
                 if can_precede {
                     cleaned.push(QueryTok::Op(*op));
                 } else if matches!(cleaned.last(), Some(QueryTok::Op(_))) {
                     cleaned.pop();
-                    if matches!(
-                        cleaned.last(),
-                        Some(QueryTok::Term(_) | QueryTok::RParen)
-                    ) {
+                    if matches!(cleaned.last(), Some(QueryTok::Term(_) | QueryTok::RParen)) {
                         cleaned.push(QueryTok::Op(*op));
                     }
                 }

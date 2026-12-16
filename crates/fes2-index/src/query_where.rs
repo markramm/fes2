@@ -49,7 +49,10 @@ fn compile_plain_clause(clause: &WhereClause) -> Result<CompiledWhere, FesError>
     if !is_valid_field_name(field) || val.is_empty() {
         return Err(FesError::new(
             ErrorCode::InvalidArgument,
-            format!("invalid where clause '{}': empty field or value", clause.target),
+            format!(
+                "invalid where clause '{}': empty field or value",
+                clause.target
+            ),
         ));
     }
     let op = match clause.op {
@@ -197,9 +200,7 @@ fn eval_list_op(op: &WhereOp, items: &[String]) -> bool {
     match op {
         WhereOp::Eq(rhs) => items.iter().any(|x| x == &rhs.text),
         WhereOp::Ne(rhs) => items.iter().all(|x| x != &rhs.text),
-        WhereOp::In(vals) => items
-            .iter()
-            .any(|x| vals.iter().any(|rhs| x == &rhs.text)),
+        WhereOp::In(vals) => items.iter().any(|x| vals.iter().any(|rhs| x == &rhs.text)),
         WhereOp::Gt(_) | WhereOp::Gte(_) | WhereOp::Lt(_) | WhereOp::Lte(_) => false,
     }
 }

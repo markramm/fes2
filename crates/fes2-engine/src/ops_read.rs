@@ -1,10 +1,12 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
-use fes2_index::{compute_epistemic_summary, traverse_neighbors, NeighborsQuery, QueryPlanner, SqliteIndex};
+use fes2_index::{
+    compute_epistemic_summary, traverse_neighbors, NeighborsQuery, QueryPlanner, SqliteIndex,
+};
 use fes2_model::{
-    Capability, EntryId, EntryProjection, ErrorCode, FesError, GetRequest, HealthOutcome,
-    KbSchema, MetaAnchorTarget, MetaListRequest, MetaOutcome, MetaRecordWithStatus,
-    NeighborsOutcome, NeighborsRequest, QueryOutcome, QueryRequest, SectionOutcome, SectionRequest,
+    Capability, EntryId, EntryProjection, ErrorCode, FesError, GetRequest, HealthOutcome, KbSchema,
+    MetaAnchorTarget, MetaListRequest, MetaOutcome, MetaRecordWithStatus, NeighborsOutcome,
+    NeighborsRequest, QueryOutcome, QueryRequest, SectionOutcome, SectionRequest,
 };
 use fes2_patch::{
     compute_blake3_hex, compute_target_hash, evaluate_verification, parse_entry_lenient,

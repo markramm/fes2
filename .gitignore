@@ -2,5 +2,9 @@
 *.db
 *.db-shm
 *.db-wal
+*.token
+*.sock
+.env
+.env.*
 **/.kb/.write.lock
 .DS_Store

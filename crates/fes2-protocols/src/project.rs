@@ -115,7 +115,11 @@ pub fn project_entry_protocols(
 ) -> ProtocolProjections {
     let mut out = ProtocolProjections::default();
     if let Some(tspec) = type_spec {
-        if let Some(binding) = tspec.protocols.get("temporal").and_then(YamlValue::as_mapping) {
+        if let Some(binding) = tspec
+            .protocols
+            .get("temporal")
+            .and_then(YamlValue::as_mapping)
+        {
             project_temporal(kb, id, binding, parsed, &mut out.temporal);
         }
         if let Some(binding) = tspec

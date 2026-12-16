@@ -1,8 +1,6 @@
 use chrono::Utc;
 use fes2_index::{canonical_index_dump, KbDiskSource, SqliteIndex};
-use fes2_model::{
-    EntryId, KbSchema, MetaAnchorTarget, MetaKind, MetaRecord, ReadScope,
-};
+use fes2_model::{EntryId, KbSchema, MetaAnchorTarget, MetaKind, MetaRecord, ReadScope};
 use fes2_patch::{compute_target_hash, encode_meta_jsonl_line, parse_entry};
 use fes2_protocols::{normalize_address, parse_temporal_bounds};
 use std::collections::BTreeMap;
@@ -156,7 +154,10 @@ fn projects_all_protocol_tables_rtree_antimeridian_and_rebuild_oracle() -> TestR
     let schema = KbSchema::parse_yaml(&yaml)?;
 
     let mut idx = SqliteIndex::open_in_memory()?;
-    assert!(idx.has_rtree_support(), "bundled rusqlite must enable RTree");
+    assert!(
+        idx.has_rtree_support(),
+        "bundled rusqlite must enable RTree"
+    );
     let src = KbDiskSource {
         kb_name: "pub",
         root_dir: &root,
@@ -188,7 +189,10 @@ fn projects_all_protocol_tables_rtree_antimeridian_and_rebuild_oracle() -> TestR
     // Quantifiable integer micros & summable flag (ceiling vs per_diem rate)
     let qtys = idx.query_quantities(&scope, Some("USD"), None)?;
     assert_eq!(qtys.len(), 3);
-    let ceiling = qtys.iter().find(|q| q.slot == "ceiling").ok_or("no ceiling")?;
+    let ceiling = qtys
+        .iter()
+        .find(|q| q.slot == "ceiling")
+        .ok_or("no ceiling")?;
     assert_eq!(ceiling.value_micros, 1_250_000_500_000);
     assert!(ceiling.summable);
     let rate = qtys.iter().find(|q| q.slot == "rate").ok_or("no rate")?;
@@ -302,18 +306,33 @@ fn protocol_readers_enforce_read_scope_isolation_across_kbs() -> TestResult {
     })?;
 
     let pub_only = ReadScope::from_kbs(["pub"]);
-    assert!(idx.query_temporal_overlaps(&pub_only, 0, i64::MAX)?.is_empty());
-    assert!(idx.query_locations_within(&pub_only, 38.8977, -77.0365, 50.0)?.is_empty());
-    assert!(idx.query_locations_by_address(&pub_only, "1600 Penn Ave")?.is_empty());
+    assert!(idx
+        .query_temporal_overlaps(&pub_only, 0, i64::MAX)?
+        .is_empty());
+    assert!(idx
+        .query_locations_within(&pub_only, 38.8977, -77.0365, 50.0)?
+        .is_empty());
+    assert!(idx
+        .query_locations_by_address(&pub_only, "1600 Penn Ave")?
+        .is_empty());
     assert!(idx.query_quantities(&pub_only, None, None)?.is_empty());
-    assert!(idx.query_by_identifier(&pub_only, None, "SEC-001")?.is_empty());
+    assert!(idx
+        .query_by_identifier(&pub_only, None, "SEC-001")?
+        .is_empty());
     assert!(idx.query_by_alias(&pub_only, "shadow-alias")?.is_empty());
     assert!(idx.query_hub_spokes(&pub_only, "pub", "p-hub")?.is_empty());
     assert!(idx.query_verifications(&pub_only, None, None)?.is_empty());
 
     let both = ReadScope::from_kbs(["pub", "secret"]);
-    assert_eq!(idx.query_locations_within(&both, 38.8977, -77.0365, 50.0)?.len(), 1);
+    assert_eq!(
+        idx.query_locations_within(&both, 38.8977, -77.0365, 50.0)?
+            .len(),
+        1
+    );
     assert_eq!(idx.query_hub_spokes(&both, "pub", "p-hub")?.len(), 1);
-    assert_eq!(idx.query_verifications(&both, Some("fresh"), None)?.len(), 1);
+    assert_eq!(
+        idx.query_verifications(&both, Some("fresh"), None)?.len(),
+        1
+    );
     Ok(())
 }

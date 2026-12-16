@@ -110,7 +110,9 @@ fn build_verify_meta(m: MetaSubcommand) -> Request {
     req.quote = quote;
     req.source_ref = source_ref;
     req.verdict = Some(verdict);
-    req.supersedes = supersedes.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
+    req.supersedes = supersedes
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
     insert_opt_str(&mut req.data, "source_tier", source_tier);
     insert_opt_str(&mut req.data, "source_hash", source_hash);
     insert_opt_str(&mut req.data, "layer_hash", layer_hash);

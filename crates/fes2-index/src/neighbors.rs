@@ -62,7 +62,12 @@ impl<'a> BfsState<'a> {
         self.limit.is_some_and(|lim| self.edges.len() >= lim)
     }
 
-    fn expand_outgoing(&mut self, cur_kb: &str, cur_id: &str, depth: usize) -> Result<(), FesError> {
+    fn expand_outgoing(
+        &mut self,
+        cur_kb: &str,
+        cur_id: &str,
+        depth: usize,
+    ) -> Result<(), FesError> {
         let links = self
             .index
             .outgoing_links_in_scope(cur_kb, cur_id, self.query.scope)?;
@@ -118,7 +123,12 @@ impl<'a> BfsState<'a> {
         Ok(())
     }
 
-    fn expand_incoming(&mut self, cur_kb: &str, cur_id: &str, depth: usize) -> Result<(), FesError> {
+    fn expand_incoming(
+        &mut self,
+        cur_kb: &str,
+        cur_id: &str,
+        depth: usize,
+    ) -> Result<(), FesError> {
         let links = self
             .index
             .incoming_links_in_scope(cur_kb, cur_id, self.query.scope)?;

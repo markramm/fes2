@@ -52,7 +52,9 @@ pub(crate) fn build_v2_kb_yaml(
 
     let mut types = BTreeMap::new();
     for (etype, observed) in by_type {
-        let v1_type_obj = v1_types.and_then(|t| t.get(&etype)).and_then(Value::as_object);
+        let v1_type_obj = v1_types
+            .and_then(|t| t.get(&etype))
+            .and_then(Value::as_object);
         let tspec = build_type_spec(kb_name, &etype, &observed, v1_type_obj);
         types.insert(etype, tspec);
     }
@@ -115,7 +117,9 @@ fn build_type_spec(
         if etype == "task" && matches!(fname.as_str(), "status" | "priority" | "rank") {
             continue;
         }
-        let v1_f = v1_fields.and_then(|f| f.get(fname)).and_then(Value::as_object);
+        let v1_f = v1_fields
+            .and_then(|f| f.get(fname))
+            .and_then(Value::as_object);
         fields.insert(fname.clone(), infer_field_spec(fname, vals, v1_f));
     }
 
@@ -335,7 +339,10 @@ fn task_claimable_protocols() -> BTreeMap<String, serde_yaml::Value> {
     claimable.insert(s("rank"), s("rank"));
 
     let mut protocols = BTreeMap::new();
-    protocols.insert("claimable".to_owned(), serde_yaml::Value::Mapping(claimable));
+    protocols.insert(
+        "claimable".to_owned(),
+        serde_yaml::Value::Mapping(claimable),
+    );
     protocols
 }
 

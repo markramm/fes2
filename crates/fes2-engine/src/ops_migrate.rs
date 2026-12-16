@@ -38,10 +38,7 @@ pub fn exec_migrate(req: &MigrateRequest) -> Result<MigrateOutcome, FesError> {
 
     let mut outcome = MigrateOutcome {
         source: req.source.to_string_lossy().into_owned(),
-        output_dir: req
-            .out
-            .as_ref()
-            .map(|p| p.to_string_lossy().into_owned()),
+        output_dir: req.out.as_ref().map(|p| p.to_string_lossy().into_owned()),
         dry_run: req.dry_run,
         in_place: req.in_place,
         ..MigrateOutcome::default()
@@ -107,7 +104,9 @@ fn validate_migrate_request(req: &MigrateRequest) -> Result<(), FesError> {
                 req.source.display()
             ),
         )
-        .with_suggestion("Commit/stash changes first, or use --dry-run, --out <dir>, or --force."));
+        .with_suggestion(
+            "Commit/stash changes first, or use --dry-run, --out <dir>, or --force.",
+        ));
     }
     if let Some(out_dir) = &req.out {
         if !req.dry_run && !req.force && dir_is_non_empty(out_dir)? {
@@ -367,11 +366,7 @@ fn prepare_kb(
     })
 }
 
-fn collect_markdown_files(
-    root: &Path,
-    cur: &Path,
-    out: &mut Vec<PathBuf>,
-) -> Result<(), FesError> {
+fn collect_markdown_files(root: &Path, cur: &Path, out: &mut Vec<PathBuf>) -> Result<(), FesError> {
     let rd = std::fs::read_dir(cur).map_err(|e| {
         FesError::new(
             ErrorCode::IoError,
@@ -390,7 +385,9 @@ fn collect_markdown_files(
         if path.is_dir() {
             collect_markdown_files(root, &path, out)?;
         } else if path.is_file()
-            && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("md"))
+            && path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("md"))
             && !fname.eq_ignore_ascii_case("README.md")
         {
             if let Ok(rel) = path.strip_prefix(root) {

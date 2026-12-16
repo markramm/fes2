@@ -158,7 +158,10 @@ fn clean_cli_flags(raw: &str) -> String {
         "disambiguate with -k <kb> or ",
         "disambiguate with the 'kb' argument or ",
     )
-    .replace("specify one with -k <kb>", "specify one with the 'kb' argument")
+    .replace(
+        "specify one with -k <kb>",
+        "specify one with the 'kb' argument",
+    )
     .replace("-k <kb>", "'kb' argument")
     .replace("--heading", "'heading'")
     .replace("--block", "'block'")

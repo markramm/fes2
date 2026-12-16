@@ -65,7 +65,9 @@ pub(crate) fn summarize_outcome_for_mcp(outcome: &Outcome) -> String {
         Outcome::Commit(c) => format!(
             "[{}] commit {} ({} paths)",
             c.library,
-            c.commit_sha.as_deref().unwrap_or(if c.dry_run { "dry-run" } else { "noop" }),
+            c.commit_sha
+                .as_deref()
+                .unwrap_or(if c.dry_run { "dry-run" } else { "noop" }),
             c.committed_paths.len()
         ),
         Outcome::Migrate(m) => format!(

@@ -35,10 +35,14 @@ fn http_rpc(daemon: &DaemonHandle, body_json: &Value) -> Result<(u16, Value), St
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
         .map_err(|e| e.to_string())?;
-    stream.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
+    stream
+        .write_all(req.as_bytes())
+        .map_err(|e| e.to_string())?;
     stream.flush().map_err(|e| e.to_string())?;
     let mut resp = String::new();
-    stream.read_to_string(&mut resp).map_err(|e| e.to_string())?;
+    stream
+        .read_to_string(&mut resp)
+        .map_err(|e| e.to_string())?;
     let (hdrs, body_str) = resp.split_once("\r\n\r\n").unwrap_or((&resp, ""));
     let status = hdrs
         .lines()
@@ -141,7 +145,10 @@ fn cli_mcp_and_http_rpc_share_where_clause_correlation_and_aggregations() -> Res
     )?;
     assert_eq!(code2, 0, "stderr: {err2}");
     assert_eq!(cli_agg["total"], 2);
-    assert_eq!(cli_agg["aggregations"]["USD:ceiling"]["sum_micros"], 100_000_000_000i64);
+    assert_eq!(
+        cli_agg["aggregations"]["USD:ceiling"]["sum_micros"],
+        100_000_000_000i64
+    );
     assert_eq!(cli_agg["aggregations"]["USD:ceiling"]["entry_count"], 2);
 
     // 2. Start daemon for HTTP /api/v2/rpc parity (structured object + string + legacy tuple)
@@ -170,7 +177,10 @@ fn cli_mcp_and_http_rpc_share_where_clause_correlation_and_aggregations() -> Res
     let res1 = &env1["result"];
     assert_eq!(res1["total"], 2);
     assert_eq!(res1["hits"][0]["id"], "g-hit2");
-    assert_eq!(res1["aggregations"]["USD:ceiling"]["sum_micros"], 100_000_000_000i64);
+    assert_eq!(
+        res1["aggregations"]["USD:ceiling"]["sum_micros"],
+        100_000_000_000i64
+    );
 
     let rpc_legacy = json!({
         "op": "query",
@@ -329,7 +339,9 @@ fn cli_text_agg_rendering_group_by_and_protocol_edge_filters() -> Result<(), Str
     let (tcode, t_out, terr) = run_fes_text(&kb_dir, &["query", "--type", "grant"])?;
     assert_eq!(tcode, 0, "stderr: {terr}");
     assert!(
-        t_out.contains("agg[EUR:ceiling]: sum=200.00 avg=200.00 min=200.00 max=200.00 (n=1, entries=1)"),
+        t_out.contains(
+            "agg[EUR:ceiling]: sum=200.00 avg=200.00 min=200.00 max=200.00 (n=1, entries=1)"
+        ),
         "t_out:\n{t_out}"
     );
     assert!(
@@ -350,10 +362,18 @@ fn cli_text_agg_rendering_group_by_and_protocol_edge_filters() -> Result<(), Str
 
     let (gcode2, g_unit, gerr2) = run_fes(
         &kb_dir,
-        &["query", "--type", "grant", "--group-by", "quantifiable.unit"],
+        &[
+            "query",
+            "--type",
+            "grant",
+            "--group-by",
+            "quantifiable.unit",
+        ],
     )?;
     assert_eq!(gcode2, 0, "stderr: {gerr2}");
-    let units = g_unit["facets"]["quantifiable.unit"].as_array().ok_or("unit facets")?;
+    let units = g_unit["facets"]["quantifiable.unit"]
+        .as_array()
+        .ok_or("unit facets")?;
     assert_eq!(units.len(), 2);
 
     // 3. CLI edge filters: open-ended temporal, m/mi/bare within + multi-within, spoke=kb:id, verifiable.verdict/as_of

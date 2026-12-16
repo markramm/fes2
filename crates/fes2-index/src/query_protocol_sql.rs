@@ -56,7 +56,9 @@ where
         WhereOperator::In => {
             let items = parse_in_list(&clause.target, &clause.value)?;
             let placeholders = vec!["?"; items.len()].join(", ");
-            group.sql_preds.push(format!("{sql_col} IN ({placeholders})"));
+            group
+                .sql_preds
+                .push(format!("{sql_col} IN ({placeholders})"));
             for item in items {
                 group.args.push(SqlValue::Text(norm(&item.text)));
             }
@@ -102,7 +104,10 @@ pub(crate) fn push_bool_pred(
         _ => {
             return Err(FesError::new(
                 ErrorCode::InvalidArgument,
-                format!("boolean operand expected for '{}', got '{}'", clause.target, clause.value),
+                format!(
+                    "boolean operand expected for '{}', got '{}'",
+                    clause.target, clause.value
+                ),
             ))
         }
     };

@@ -92,7 +92,9 @@ fn orient_claim_returns_lease_on_profile_and_default_orient() {
     else {
         panic!("expected Orient");
     };
-    let def_lease = def_out.lease.expect("default orient --claim must return lease");
+    let def_lease = def_out
+        .lease
+        .expect("default orient --claim must return lease");
     assert_eq!(def_lease.worker_id, "worker-default");
     assert_eq!(def_lease.id, "task-default");
 
@@ -269,7 +271,10 @@ fn orient_overview_aggregates_epistemic_counts_across_kbs() {
         panic!("expected Orient");
     };
     assert_eq!(overview.epistemic_counts.get("verified").copied(), Some(1));
-    assert_eq!(overview.epistemic_counts.get("unverified").copied(), Some(1));
+    assert_eq!(
+        overview.epistemic_counts.get("unverified").copied(),
+        Some(1)
+    );
 }
 
 #[test]
@@ -288,7 +293,10 @@ fn queue_transition_records_work_log_when_reason_present() {
         "Details.",
     );
 
-    for (to, reason) in [("in_progress", "  starting work on slice  "), ("review", "   ")] {
+    for (to, reason) in [
+        ("in_progress", "  starting work on slice  "),
+        ("review", "   "),
+    ] {
         engine
             .execute(Request::QueueTransition(QueueTransitionRequest {
                 kb: None,
@@ -338,7 +346,10 @@ fn queue_ready_withholds_items_with_unsettled_depends_on() {
     }
 
     let Outcome::QueueReady(r0) = engine
-        .execute(Request::QueueReady(QueueReadyRequest { kb: None, limit: 0 }))
+        .execute(Request::QueueReady(QueueReadyRequest {
+            kb: None,
+            limit: 0,
+        }))
         .unwrap()
     else {
         panic!("expected QueueReady");
@@ -360,7 +371,10 @@ fn queue_ready_withholds_items_with_unsettled_depends_on() {
         .unwrap();
 
     let Outcome::QueueReady(r1) = engine
-        .execute(Request::QueueReady(QueueReadyRequest { kb: None, limit: 0 }))
+        .execute(Request::QueueReady(QueueReadyRequest {
+            kb: None,
+            limit: 0,
+        }))
         .unwrap()
     else {
         panic!("expected QueueReady");
@@ -428,11 +442,17 @@ types:
     else {
         panic!("expected QueueBoard");
     };
-    let backlog: Vec<&str> = board.lanes["Backlog"].iter().map(|i| i.id.as_str()).collect();
+    let backlog: Vec<&str> = board.lanes["Backlog"]
+        .iter()
+        .map(|i| i.id.as_str())
+        .collect();
     assert_eq!(backlog, vec!["w-plan", "w-prop"]);
     let ready: Vec<&str> = board.lanes["Ready"].iter().map(|i| i.id.as_str()).collect();
     assert_eq!(ready, vec!["w-ready"]);
-    let active: Vec<&str> = board.lanes["Active"].iter().map(|i| i.id.as_str()).collect();
+    let active: Vec<&str> = board.lanes["Active"]
+        .iter()
+        .map(|i| i.id.as_str())
+        .collect();
     assert_eq!(active, vec!["w-leased"]);
     assert!(board.lanes.contains_key("Done"));
 }
@@ -448,9 +468,19 @@ fn init_adds_write_lock_to_gitignore_and_commit_dry_run_preserves_flag() {
     let engine = init_software_kb(&kb_dir, &tmp.path().join("cache"), "clean");
     let gi = std::fs::read_to_string(kb_dir.join(".gitignore")).unwrap();
     assert!(gi.lines().any(|l| l.trim() == "*.bak"));
-    assert_eq!(gi.lines().filter(|l| l.trim() == ".kb/.write.lock").count(), 1);
+    assert_eq!(
+        gi.lines().filter(|l| l.trim() == ".kb/.write.lock").count(),
+        1
+    );
 
-    create_with_fields(&engine, None, "note", "clean-note", BTreeMap::new(), "Clean.");
+    create_with_fields(
+        &engine,
+        None,
+        "note",
+        "clean-note",
+        BTreeMap::new(),
+        "Clean.",
+    );
 
     run_git(&repo, &["init"]);
     run_git(&repo, &["config", "user.name", "Test"]);
@@ -459,7 +489,10 @@ fn init_adds_write_lock_to_gitignore_and_commit_dry_run_preserves_flag() {
     run_git(&repo, &["commit", "-m", "initial"]);
 
     let status = run_git(&repo, &["status", "--porcelain"]);
-    assert!(status.is_empty(), "expected clean git status, got: {status}");
+    assert!(
+        status.is_empty(),
+        "expected clean git status, got: {status}"
+    );
 
     let Outcome::Commit(commit_dry) = engine
         .execute(Request::Commit(CommitRequest {

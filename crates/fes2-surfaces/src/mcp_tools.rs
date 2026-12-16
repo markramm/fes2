@@ -117,7 +117,8 @@ fn build_query(obj: &Obj) -> Result<Request, FesError> {
             entry_types.push(single.clone());
         }
     }
-    let entry_type = entry_type_single.or_else(|| (entry_types.len() == 1).then(|| entry_types[0].clone()));
+    let entry_type =
+        entry_type_single.or_else(|| (entry_types.len() == 1).then(|| entry_types[0].clone()));
 
     let tag_single = opt_str(obj, "tag")?;
     let mut tags = opt_str_list(obj, "tags")?;
@@ -150,7 +151,10 @@ fn build_query(obj: &Obj) -> Result<Request, FesError> {
 }
 
 fn build_get(obj: &Obj) -> Result<Request, FesError> {
-    reject_unknown(obj, &["kb", "id", "ids", "max_body_lines", "include_fields"])?;
+    reject_unknown(
+        obj,
+        &["kb", "id", "ids", "max_body_lines", "include_fields"],
+    )?;
     let kb = opt_str(obj, "kb")?;
     let max_body_lines = opt_min_usize(obj, "max_body_lines", 1)?;
     let include_fields = opt_bool(obj, "include_fields")?.unwrap_or(true);
@@ -384,11 +388,7 @@ pub(crate) fn opt_usize(obj: &Obj, key: &str) -> Result<Option<usize>, FesError>
         .transpose()
 }
 
-pub(crate) fn opt_min_usize(
-    obj: &Obj,
-    key: &str,
-    min: usize,
-) -> Result<Option<usize>, FesError> {
+pub(crate) fn opt_min_usize(obj: &Obj, key: &str, min: usize) -> Result<Option<usize>, FesError> {
     let val = opt_usize(obj, key)?;
     if let Some(n) = val {
         if n < min {
