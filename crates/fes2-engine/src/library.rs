@@ -196,7 +196,19 @@ pub fn discover_library(
     cache_dir_override: Option<&Path>,
 ) -> Result<LibraryContext, FesError> {
     let canonical_cwd = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
-    let user_cfg = load_user_config();
+    let user_cfg = load_user_config()?;
+
+    if let Some(env_lib) = env_non_empty("FES2_LIBRARY") {
+        if let Some(kb_map) = user_cfg.libraries.get(&env_lib) {
+            return load_named_user_library(&env_lib, kb_map, cache_dir_override);
+        }
+        let configured: Vec<String> = user_cfg.libraries.keys().cloned().collect();
+        return Err(FesError::new(
+            ErrorCode::KbNotFound,
+            format!("library '{env_lib}' (from FES2_LIBRARY) not found in user config"),
+        )
+        .with_did_you_mean(configured));
+    }
 
     if let Some(kb_yaml_path) = find_ancestor_file(&canonical_cwd, "kb.yaml") {
         let kb_dir = kb_yaml_path.parent().unwrap_or(&canonical_cwd);
@@ -302,13 +314,64 @@ fn home_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-fn load_user_config() -> UserConfigToml {
-    let mut cfg = home_dir()
-        .map(|h| h.join(".config").join("fes2").join("config.toml"))
-        .filter(|p| p.is_file())
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|raw| toml::from_str::<UserConfigToml>(&raw).ok())
-        .unwrap_or_default();
+fn env_non_empty(key: &str) -> Option<String> {
+    std::env::var(key)
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+}
+
+fn expand_tilde(raw: &str) -> PathBuf {
+    let trimmed = raw.trim();
+    if trimmed == "~" {
+        return home_dir().unwrap_or_else(|| PathBuf::from(trimmed));
+    }
+    if let Some(rest) = trimmed.strip_prefix("~/") {
+        if let Some(home) = home_dir() {
+            return home.join(rest);
+        }
+    }
+    PathBuf::from(trimmed)
+}
+
+fn resolve_user_config_path() -> Option<(PathBuf, bool)> {
+    if let Some(raw) = env_non_empty("FES2_CONFIG") {
+        return Some((expand_tilde(&raw), true));
+    }
+    home_dir().map(|h| (h.join(".config").join("fes2").join("config.toml"), false))
+}
+
+fn load_user_config() -> Result<UserConfigToml, FesError> {
+    let mut cfg = match resolve_user_config_path() {
+        Some((path, is_explicit_env)) => {
+            if !path.is_file() {
+                if is_explicit_env {
+                    return Err(FesError::new(
+                        ErrorCode::KbNotFound,
+                        format!(
+                            "config file '{}' (from FES2_CONFIG) does not exist",
+                            path.display()
+                        ),
+                    ));
+                }
+                UserConfigToml::default()
+            } else {
+                let raw = std::fs::read_to_string(&path).map_err(|err| {
+                    FesError::new(
+                        ErrorCode::IoError,
+                        format!("failed reading '{}': {err}", path.display()),
+                    )
+                })?;
+                toml::from_str::<UserConfigToml>(&raw).map_err(|err| {
+                    FesError::new(
+                        ErrorCode::SchemaMismatch,
+                        format!("invalid config '{}': {err}", path.display()),
+                    )
+                })?
+            }
+        }
+        None => UserConfigToml::default(),
+    };
 
     if let Some(extra) = std::env::var_os("FES2_TRUSTED_LIBRARY_FILES") {
         for item in std::env::split_paths(&extra) {
@@ -318,7 +381,7 @@ fn load_user_config() -> UserConfigToml {
             }
         }
     }
-    cfg
+    Ok(cfg)
 }
 
 fn load_from_library_toml(
@@ -346,7 +409,8 @@ fn load_from_library_toml(
     let canonical_toml =
         std::fs::canonicalize(toml_path).unwrap_or_else(|_| toml_path.to_path_buf());
     let is_trusted = user_cfg.trusted_library_files.iter().any(|p| {
-        let cand = std::fs::canonicalize(p).unwrap_or_else(|_| PathBuf::from(p));
+        let expanded = expand_tilde(p);
+        let cand = std::fs::canonicalize(&expanded).unwrap_or(expanded);
         cand == canonical_toml
     });
 
@@ -400,7 +464,8 @@ fn load_named_user_library(
     let mut kbs = BTreeMap::new();
     for (kb_name, loc_cfg) in kb_map {
         let path_str = loc_cfg.as_path_str();
-        let resolved = std::fs::canonicalize(path_str).map_err(|err| {
+        let expanded = expand_tilde(path_str);
+        let resolved = std::fs::canonicalize(&expanded).map_err(|err| {
             FesError::new(
                 ErrorCode::KbNotFound,
                 format!("configured KB '{kb_name}' at '{path_str}' could not be opened: {err}"),

@@ -6,7 +6,7 @@ use fes2_model::{
 };
 use std::fs::{File, OpenOptions};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static TMP_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -177,4 +177,100 @@ pub fn exec_feedback(req: &FeedbackRequest) -> Result<FeedbackOutcome, FesError>
         path: path.to_string_lossy().into_owned(),
         slug,
     })
+}
+
+pub(crate) fn validate_out_not_nested_in_source(source: &Path, out: &Path) -> Result<(), FesError> {
+    let canon_src = std::fs::canonicalize(source).unwrap_or_else(|_| source.to_path_buf());
+    let abs_out = if out.exists() {
+        std::fs::canonicalize(out).unwrap_or_else(|_| out.to_path_buf())
+    } else if let Some(parent) = out.parent().filter(|p| p.exists()) {
+        let canon_parent = std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+        match out.file_name() {
+            Some(name) => canon_parent.join(name),
+            None => canon_parent,
+        }
+    } else {
+        out.to_path_buf()
+    };
+    if abs_out == canon_src || abs_out.starts_with(&canon_src) {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!(
+                "--out '{}' cannot be the same as or nested inside source '{}'",
+                out.display(),
+                source.display()
+            ),
+        )
+        .with_suggestion("Use a sibling/external output directory or pass --in-place."));
+    }
+    Ok(())
+}
+
+pub(crate) fn copy_kb_tree_safe(kb_root: &Path, src: &Path, dst: &Path) -> Result<(), FesError> {
+    std::fs::create_dir_all(dst).map_err(|e| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed creating '{}': {e}", dst.display()),
+        )
+    })?;
+    let rd = std::fs::read_dir(src).map_err(|e| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed reading '{}': {e}", src.display()),
+        )
+    })?;
+    let mut children: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+    children.sort();
+    for path in children {
+        let Some(fname) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if fname == ".git" || fname == ".write.lock" {
+            continue;
+        }
+        let meta = std::fs::symlink_metadata(&path).map_err(|e| {
+            FesError::new(
+                ErrorCode::IoError,
+                format!("failed inspecting '{}': {e}", path.display()),
+            )
+        })?;
+        if meta.file_type().is_symlink() {
+            let canon = std::fs::canonicalize(&path).map_err(|e| {
+                FesError::new(
+                    ErrorCode::ValidationFailed,
+                    format!(
+                        "broken symlink '{}' outside safe KB tree: {e}",
+                        path.display()
+                    ),
+                )
+            })?;
+            if !canon.starts_with(kb_root) {
+                return Err(FesError::new(
+                    ErrorCode::ValidationFailed,
+                    format!(
+                        "refusing symlink '{}' escaping KB root '{}'",
+                        path.display(),
+                        kb_root.display()
+                    ),
+                ));
+            }
+            continue;
+        }
+        let target = dst.join(fname);
+        if meta.is_dir() {
+            copy_kb_tree_safe(kb_root, &path, &target)?;
+        } else if meta.is_file() {
+            std::fs::copy(&path, &target).map_err(|e| {
+                FesError::new(
+                    ErrorCode::IoError,
+                    format!(
+                        "failed copying '{}' to '{}': {e}",
+                        path.display(),
+                        target.display()
+                    ),
+                )
+            })?;
+        }
+    }
+    Ok(())
 }

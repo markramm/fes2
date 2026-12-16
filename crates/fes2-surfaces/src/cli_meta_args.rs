@@ -36,6 +36,8 @@ pub enum CliTemplate {
     Notes,
     /// Truth-functional discovery: note, hypothesis, claim, synthesis, ticket
     Research,
+    /// Editorial drafting, revision, and fact-checking: note, source, claim, draft
+    Editorial,
     /// Software engineering: note, adr (auto-numbered), component, backlog_item
     Software,
     /// Minimal schema with plain `note` type only
@@ -47,6 +49,7 @@ impl From<CliTemplate> for InitTemplate {
         match value {
             CliTemplate::Notes => Self::Notes,
             CliTemplate::Research => Self::Research,
+            CliTemplate::Editorial => Self::Editorial,
             CliTemplate::Software => Self::Software,
             CliTemplate::Empty => Self::Empty,
         }
@@ -84,7 +87,9 @@ pub enum CliMetaKind {
     Sweep,
     Challenge,
     WorkLog,
+    PassLog,
     Review,
+    Absorption,
     Comment,
 }
 
@@ -95,7 +100,9 @@ impl From<CliMetaKind> for MetaKind {
             CliMetaKind::Sweep => Self::Sweep,
             CliMetaKind::Challenge => Self::Challenge,
             CliMetaKind::WorkLog => Self::WorkLog,
+            CliMetaKind::PassLog => Self::PassLog,
             CliMetaKind::Review => Self::Review,
+            CliMetaKind::Absorption => Self::Absorption,
             CliMetaKind::Comment => Self::Comment,
         }
     }
@@ -220,7 +227,7 @@ pub enum MetaSubcommand {
         #[arg(long, allow_hyphen_values = true)]
         note: String,
     },
-    /// Append a `work_log`, `review`, or `comment` record
+    /// Append a `work_log`, `pass_log`, `review`, `absorption`, or `comment` record
     Log {
         /// Entry ID or `<kb>:<id>` handle
         id: String,

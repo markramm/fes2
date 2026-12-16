@@ -11,10 +11,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-struct DiscoveredKb {
-    name: String,
-    rel_dir: PathBuf,
-    source_dir: PathBuf,
+pub(crate) struct DiscoveredKb {
+    pub(crate) name: String,
+    pub(crate) rel_dir: PathBuf,
+    pub(crate) source_dir: PathBuf,
 }
 
 struct PreparedKb {
@@ -35,6 +35,9 @@ pub fn exec_migrate(req: &MigrateRequest) -> Result<MigrateOutcome, FesError> {
         ));
     }
     let multi_kb = kbs.len() > 1 || req.source.join(".fes2-library.toml").is_file();
+    if req.pin_ids {
+        return crate::ops_migrate_pin::exec_migrate_pin_ids(req, &kbs, multi_kb);
+    }
 
     let mut outcome = MigrateOutcome {
         source: req.source.to_string_lossy().into_owned(),
@@ -366,7 +369,11 @@ fn prepare_kb(
     })
 }
 
-fn collect_markdown_files(root: &Path, cur: &Path, out: &mut Vec<PathBuf>) -> Result<(), FesError> {
+pub(crate) fn collect_markdown_files(
+    root: &Path,
+    cur: &Path,
+    out: &mut Vec<PathBuf>,
+) -> Result<(), FesError> {
     let rd = std::fs::read_dir(cur).map_err(|e| {
         FesError::new(
             ErrorCode::IoError,
@@ -383,6 +390,9 @@ fn collect_markdown_files(root: &Path, cur: &Path, out: &mut Vec<PathBuf>) -> Re
             continue;
         }
         if path.is_dir() {
+            if fname.eq_ignore_ascii_case("_templates") {
+                continue;
+            }
             collect_markdown_files(root, &path, out)?;
         } else if path.is_file()
             && path
@@ -424,7 +434,11 @@ fn write_migrated_kbs(
 
     if multi_kb {
         if let Some(out_root) = &req.out {
-            write_library_toml(out_root, prepared)?;
+            let refs: Vec<(&str, &Path)> = prepared
+                .iter()
+                .map(|p| (p.name.as_str(), p.rel_dir.as_path()))
+                .collect();
+            write_library_toml_entries(out_root, &refs)?;
         }
     }
     Ok(())
@@ -457,20 +471,23 @@ fn write_meta_file(
     atomic_write_bytes(&meta_path, buf.as_bytes())
 }
 
-fn write_library_toml(out_root: &Path, prepared: &[PreparedKb]) -> Result<(), FesError> {
+pub(crate) fn write_library_toml_entries(
+    out_root: &Path,
+    kbs: &[(&str, &Path)],
+) -> Result<(), FesError> {
     let lib_name = out_root
         .file_name()
         .and_then(|s| s.to_str())
         .map(EntryId::slugify)
         .unwrap_or_else(|| "migrated".to_owned());
     let mut out = format!("library = \"{}\"\n", lib_name.replace('"', ""));
-    for prep in prepared {
-        let rel = if prep.rel_dir.as_os_str().is_empty() {
-            prep.name.as_str()
+    for (name, rel_dir) in kbs {
+        let rel = if rel_dir.as_os_str().is_empty() {
+            *name
         } else {
-            prep.rel_dir.to_str().unwrap_or(prep.name.as_str())
+            rel_dir.to_str().unwrap_or(*name)
         };
-        out.push_str(&format!("\n[kbs.{}]\npath = \"{}\"\n", prep.name, rel));
+        out.push_str(&format!("\n[kbs.{name}]\npath = \"{rel}\"\n"));
     }
     atomic_write_str(&out_root.join(".fes2-library.toml"), &out)
 }

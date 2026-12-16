@@ -298,7 +298,49 @@ fn normalize_links_and_events(
         }
     }
 
+    if let Some(sources_val) = fm.get("sources") {
+        let items: &[Value] = match sources_val {
+            Value::Array(arr) => arr.as_slice(),
+            Value::String(_) => std::slice::from_ref(sources_val),
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_) => &[],
+        };
+        for item in items {
+            if let Some(raw_src) = value_as_trimmed_string(item) {
+                if raw_src.is_empty() {
+                    continue;
+                }
+                if let Some(handle) = extract_source_handle(&raw_src, kb) {
+                    push_handle("related", handle);
+                } else {
+                    link_notes.push(format!("source: {}", truncate_text(&raw_src, 180)));
+                }
+            }
+        }
+    }
+
     (buckets, link_notes, link_targets, count)
+}
+
+fn extract_source_handle(raw: &str, kb: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let candidate = if let Some(inner) = trimmed
+        .strip_prefix("[[")
+        .and_then(|s| s.strip_suffix("]]"))
+    {
+        let base = inner.split(['|', '#', '^']).next()?.trim();
+        base.strip_suffix(".md").unwrap_or(base)
+    } else {
+        trimmed
+    };
+    if !candidate.is_empty() && is_valid_slug(candidate) {
+        if let Some((target_kb, target_id)) = candidate.split_once(':') {
+            if target_kb == kb {
+                return Some(target_id.to_owned());
+            }
+        }
+        return Some(candidate.to_owned());
+    }
+    None
 }
 
 fn serialize_entry_bytes(
