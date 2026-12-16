@@ -8,7 +8,7 @@ use fes2_model::{
     Capability, EpistemicState, ErrorCode, FesError, LintFinding, LintOutcome, LintRequest,
     LintSeverity, ReadScope, KNOWN_LINT_RULES,
 };
-use fes2_patch::{parse_entry, parse_entry_lenient};
+use fes2_patch::{parse_entry, parse_entry_lenient, parse_meta_jsonl};
 use fes2_protocols::lint_protocol_gates;
 use std::collections::BTreeSet;
 
@@ -164,6 +164,25 @@ fn lint_kb_index_hygiene(
                 ),
             });
         }
+    }
+
+    for (meta_rel, entry_id) in index.list_corrupt_meta_files(handle.name())? {
+        let full_path = handle.root_dir().join(&meta_rel);
+        let msg = match std::fs::read_to_string(&full_path) {
+            Ok(raw) => match parse_meta_jsonl(&raw) {
+                Ok(_) => format!("corrupt meta ledger '{meta_rel}'"),
+                Err(err) => format!("{meta_rel}: {}", err.message),
+            },
+            Err(err) => format!("failed reading '{meta_rel}': {err}"),
+        };
+        findings.push(LintFinding {
+            kb: handle.name().to_owned(),
+            id: Some(entry_id),
+            path: meta_rel,
+            severity: LintSeverity::Error,
+            rule: "corrupt_meta".to_owned(),
+            message: msg,
+        });
     }
 
     for (meta_rel, entry_id) in index.list_orphan_meta_files(handle.name())? {
