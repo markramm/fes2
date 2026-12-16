@@ -429,50 +429,138 @@ fn default_relations() -> BTreeMap<String, RelationSpec> {
 }
 
 fn default_orient_profiles() -> BTreeMap<String, OrientProfileSpec> {
-    let mut meta_tail = BTreeMap::new();
-    meta_tail.insert("verification".to_owned(), 5);
-    meta_tail.insert("work_log".to_owned(), 3);
-    meta_tail.insert("comment".to_owned(), 3);
+    let mut profiles = BTreeMap::new();
+    let keep_summary: Vec<String> = ["id", "title", "type", "status", "summary"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let evidence_follow: Vec<String> = [
+        "supports",
+        "contradicts",
+        "depends_on",
+        "related",
+        "supported_by",
+        "contradicted_by",
+        "depended_on_by",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    let reviser_follow: Vec<String> = [
+        "related",
+        "supports",
+        "depends_on",
+        "supported_by",
+        "depended_on_by",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
 
-    let profile = OrientProfileSpec {
-        description: Some("Focal entry with verification tail and 1-hop relations".to_owned()),
-        budget_words: 1200,
+    profiles.insert(
+        "investigator".to_owned(),
+        build_two_section_profile(
+            "Focal entry with verification tail and 1-hop relations",
+            1200,
+            (
+                "focal",
+                600,
+                &[("verification", 5), ("work_log", 3), ("comment", 3)],
+            ),
+            ("linked", 600, &evidence_follow, &keep_summary),
+        ),
+    );
+    profiles.insert(
+        "research-worker".to_owned(),
+        build_two_section_profile(
+            "Research worker context: focal entry, verifications/sweeps, and 1-hop evidence",
+            2400,
+            (
+                "focal",
+                1200,
+                &[
+                    ("verification", 8),
+                    ("sweep", 5),
+                    ("challenge", 5),
+                    ("work_log", 5),
+                ],
+            ),
+            ("evidence", 1200, &evidence_follow, &keep_summary),
+        ),
+    );
+    profiles.insert(
+        "editorial-reviser".to_owned(),
+        build_two_section_profile(
+            "Editorial reviser context: draft body, pass logs, review notes, and sources",
+            3500,
+            (
+                "draft",
+                2200,
+                &[
+                    ("pass_log", 10),
+                    ("review", 5),
+                    ("comment", 5),
+                    ("challenge", 5),
+                ],
+            ),
+            ("sources", 1300, &reviser_follow, &keep_summary),
+        ),
+    );
+    profiles.insert(
+        "editorial-fact-checker".to_owned(),
+        build_two_section_profile(
+            "Adversarial editorial fact-checker context: draft anchors, verifications, challenges, sweeps, and evidence",
+            4000,
+            (
+                "draft",
+                2000,
+                &[
+                    ("verification", 15),
+                    ("challenge", 10),
+                    ("sweep", 5),
+                    ("pass_log", 10),
+                    ("review", 5),
+                    ("comment", 10),
+                ],
+            ),
+            ("evidence", 2000, &evidence_follow, &keep_summary),
+        ),
+    );
+    profiles
+}
+
+fn build_two_section_profile(
+    description: &str,
+    budget_words: usize,
+    focal_spec: (&str, usize, &[(&str, usize)]),
+    refs_spec: (&str, usize, &[String], &[String]),
+) -> OrientProfileSpec {
+    let mut meta_tail = BTreeMap::new();
+    for (k, n) in focal_spec.2 {
+        meta_tail.insert((*k).to_owned(), *n);
+    }
+    OrientProfileSpec {
+        description: Some(description.to_owned()),
+        budget_words,
         sections: vec![
             OrientSectionSpec {
-                name: "focal".to_owned(),
+                name: focal_spec.0.to_owned(),
                 source: "entry".to_owned(),
                 id: Some("{id}".to_owned()),
                 follow: Vec::new(),
                 keep: Vec::new(),
-                cap_words: Some(600),
+                cap_words: Some(focal_spec.1),
                 meta_tail,
             },
             OrientSectionSpec {
-                name: "linked".to_owned(),
+                name: refs_spec.0.to_owned(),
                 source: "refs".to_owned(),
                 id: None,
-                follow: vec![
-                    "related".to_owned(),
-                    "supports".to_owned(),
-                    "contradicts".to_owned(),
-                    "depends_on".to_owned(),
-                    "supported_by".to_owned(),
-                    "contradicted_by".to_owned(),
-                    "depended_on_by".to_owned(),
-                ],
-                keep: vec![
-                    "id".to_owned(),
-                    "title".to_owned(),
-                    "type".to_owned(),
-                    "status".to_owned(),
-                    "summary".to_owned(),
-                ],
-                cap_words: Some(600),
+                follow: refs_spec.2.to_vec(),
+                keep: refs_spec.3.to_vec(),
+                cap_words: Some(refs_spec.1),
                 meta_tail: BTreeMap::new(),
             },
         ],
-    };
-    let mut profiles = BTreeMap::new();
-    profiles.insert("investigator".to_owned(), profile);
-    profiles
+    }
 }

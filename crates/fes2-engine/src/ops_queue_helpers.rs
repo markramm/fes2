@@ -17,6 +17,8 @@ static QUEUE_META_SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) struct ClaimableSlots {
     pub state_field: String,
+    pub dispatchable_states: Vec<String>,
+    pub effective_in_progress_state: String,
     pub blocked_by_field: String,
     pub priority_field: String,
     pub rank_field: String,
@@ -25,6 +27,7 @@ pub(crate) struct ClaimableSlots {
 
 pub(crate) struct CollectedQueue {
     pub items: Vec<QueueItem>,
+    pub dispatchable_by_type: HashMap<(String, String), Vec<String>>,
     pub settled_by_type: HashMap<(String, String), Vec<String>>,
     pub status_by_ref: HashMap<(String, String), (String, String)>,
     pub depends_on_by_ref: HashMap<(String, String), Vec<String>>,
@@ -51,6 +54,18 @@ pub(crate) fn claimable_slots_for(tspec: &TypeSpec) -> Option<ClaimableSlots> {
             .unwrap_or(default_val)
             .to_owned()
     };
+    let dispatchable_states: Vec<String> = proto_map
+        .and_then(|m| m.get(serde_yaml::Value::String("dispatchable_states".to_owned())))
+        .and_then(serde_yaml::Value::as_sequence)
+        .map(|seq| {
+            seq.iter()
+                .filter_map(serde_yaml::Value::as_str)
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+        })
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| vec!["accepted".into(), "open".into(), "ready".into()]);
     let default_state = tspec
         .state_machine
         .as_ref()
@@ -62,6 +77,8 @@ pub(crate) fn claimable_slots_for(tspec: &TypeSpec) -> Option<ClaimableSlots> {
 
     Some(ClaimableSlots {
         state_field: slot_str("state", default_state),
+        dispatchable_states,
+        effective_in_progress_state: slot_str("effective_in_progress_state", "in_progress"),
         blocked_by_field: slot_str("blocked_by", "blocked_by"),
         priority_field: slot_str("priority", "priority"),
         rank_field: slot_str("rank", "rank"),
@@ -115,24 +132,26 @@ fn blocker_is_settled(
     };
     let fields: serde_json::Map<String, serde_json::Value> =
         serde_json::from_str(&summary.fields_json).unwrap_or_default();
-    let slots = blocker_kb
-        .schema()
-        .types
-        .get(&summary.entry_type)
-        .and_then(claimable_slots_for);
-    let bstatus = slots
+    let tspec = blocker_kb.schema().types.get(&summary.entry_type);
+    let slots = tspec.and_then(claimable_slots_for);
+    let sm = tspec.and_then(|t| t.state_machine.as_ref());
+    let state_field = slots
         .as_ref()
-        .and_then(|s| {
-            fields
-                .get(&s.state_field)
-                .and_then(serde_json::Value::as_str)
-        })
+        .map(|s| s.state_field.as_str())
+        .or_else(|| sm.map(|m| m.field.as_str()))
+        .unwrap_or("status");
+    let bstatus = fields
+        .get(state_field)
+        .and_then(serde_json::Value::as_str)
         .or_else(|| fields.get("status").and_then(serde_json::Value::as_str))
         .unwrap_or("open");
-    slots.map_or_else(
-        || matches!(bstatus, "done" | "wont_do" | "retired"),
-        |sl| sl.settled.iter().any(|s| s == bstatus),
-    )
+    if let Some(sl) = slots {
+        return sl.settled.iter().any(|s| s == bstatus);
+    }
+    if let Some(machine) = sm {
+        return machine.settled.iter().any(|s| s == bstatus);
+    }
+    matches!(bstatus, "done" | "wont_do" | "retired")
 }
 
 fn dep_is_settled_or_absent(
@@ -157,9 +176,7 @@ fn dep_is_settled_or_absent(
     let tspec = dep_kb.schema().types.get(&summary.entry_type);
     let has_state_machine =
         tspec.is_some_and(|t| claimable_slots_for(t).is_some() || t.state_machine.is_some());
-    let fields: serde_json::Map<String, serde_json::Value> =
-        serde_json::from_str(&summary.fields_json).unwrap_or_default();
-    if !has_state_machine && !fields.contains_key("status") {
+    if !has_state_machine {
         return true;
     }
     blocker_is_settled(scoped, index, collected, dkb, did)
@@ -203,7 +220,14 @@ pub(crate) fn is_item_ready(
         return false;
     }
     let st = item.disk_status.to_ascii_lowercase();
-    if !matches!(st.as_str(), "accepted" | "open" | "ready") {
+    let is_dispatchable = collected
+        .dispatchable_by_type
+        .get(&(item.kb.clone(), item.entry_type.clone()))
+        .map_or_else(
+            || matches!(st.as_str(), "accepted" | "open" | "ready"),
+            |allowed| allowed.iter().any(|s| s == &st),
+        );
+    if !is_dispatchable {
         return false;
     }
     !has_unresolved_blocker(item, collected, scoped, index)

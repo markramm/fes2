@@ -403,6 +403,7 @@ fn migrate_coerces_mixed_scalars_for_inferred_text_fields() -> TestResult {
         dry_run: false,
         max_entries: None,
         kb_name: None,
+        pin_ids: false,
     }))?
     else {
         return Err("expected Migrate".into());

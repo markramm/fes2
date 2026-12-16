@@ -1,0 +1,138 @@
+# FeS2 Shadow-Trial Runbook (`M3.1`)
+
+Use this runbook to trial `fes2` / `fes` side-by-side against your research and editorial Markdown knowledge bases without disrupting existing legacy tools or Git history.
+
+---
+
+## 1. Install `fes2` and `fes` onto `PATH`
+
+Requires Rust 1.89+ and a C toolchain for bundled SQLite:
+
+```bash
+cargo install --offline --path crates/fes2-surfaces
+which fes fes2
+fes --version
+```
+
+By default `cargo install` places both `fes2` (canonical binary for MCP and scripts) and `fes` (3-keystroke interactive CLI alias) into `~/.cargo/bin/`.
+
+---
+
+## 2. Configure Multi-KB Discovery (`~/.config/fes2/config.toml`)
+
+Create `~/.config/fes2/config.toml` (or set `$FES2_CONFIG` to a custom TOML path) so `fes` resolves your personal research and editorial libraries from any working directory:
+
+```toml
+default_library = "personal"
+
+# Optional: allow .fes2-library.toml files to reference KBs outside their folder
+# trusted_library_files = ["~/kb/.fes2-library.toml"]
+
+[libraries.personal]
+research = "~/kb/research"
+drafts   = "~/kb/drafts"
+
+[libraries.shadow]
+research = "~/kb-shadow/research"
+drafts   = "~/kb-shadow/drafts"
+```
+
+- Switch between named libraries in any terminal session with `FES2_LIBRARY=shadow fes health`.
+- SQLite FTS5/protocol caches are stored outside your Git repos in `$XDG_CACHE_HOME/fes2/` (`~/Library/Caches/fes2/` on macOS), never dirtying working trees.
+
+---
+
+## 3. Pre-Flight ID Pinning & Shadow Migration
+
+Before migrating a legacy v1 KB—or before running v1 and v2 side by side—pin missing `id:` fields cleanly so entries never suffer ID churn if renamed or moved:
+
+```bash
+# 1. Preview deterministic unified diffs without writing any bytes
+fes migrate ~/kb/drafts --pin-ids --dry-run
+
+# 2. Materialize pinned copies into a safe shadow workspace first
+fes migrate ~/kb/drafts --pin-ids --out /tmp/shadow-pin-drafts
+
+# 3. Full v1 -> v2 shadow migration (synthesizes kb.yaml v2, extracts frontmatter
+#    revision_log/fact_check_log/drafter_log/editorial_notes -> .kb/meta/*.jsonl)
+fes migrate ~/kb/research --out ~/kb-shadow/research
+fes migrate /tmp/shadow-pin-drafts --out ~/kb-shadow/drafts
+```
+
+Wait until you are satisfied with diff review on a clean Git checkout before running `--in-place`:
+
+```bash
+fes migrate ~/kb/drafts --pin-ids --in-place
+```
+
+Every untouched `.md` body and every existing `id:` is preserved verbatim; re-running `--pin-ids` is a clean idempotent no-op (`ids_pinned=0`).
+
+---
+
+## 4. Install Bundled Agent Skills & Configure MCP
+
+Install client-native FeS2 skills pointing directly at `fes` / `fes2`:
+
+```bash
+# Pick the client(s) you use (writes to project or --dir ~):
+fes skill install --target claude      --dir ~
+fes skill install --target codex       --dir ~
+fes skill install --target antigravity --dir ~
+fes skill install --target cursor      --dir ~/kb-shadow
+```
+
+Generate or merge `.mcp.json`:
+
+```bash
+# Write .mcp.json scoped to a workspace directory:
+fes mcp-setup --project -C ~/kb-shadow
+
+# Or print a config-driven snippet that honors ~/.config/fes2/config.toml:
+fes mcp-setup --no-cwd
+```
+
+If an MCP client cannot find `fes2` via `PATH`, pass `--command ~/.cargo/bin/fes2`.
+
+---
+
+## 5. Daily-Driver Research & Editorial Workflows
+
+Freshly initialized (`fes init --template research|editorial`) and migrated KBs include role-tuned `orient_profiles`:
+
+- **Research worker (`research-worker`):**
+  ```bash
+  fes orient research-worker <ticket-or-claim-id> --claim worker-1
+  fes meta verify <id> --target ^b1 --source-tier 1A --source "<primary-url>" --note "Confirmed figure"
+  fes meta sweep <id> --from-proviso sweep.json
+  ```
+- **Editorial reviser (`editorial-reviser`):**
+  ```bash
+  fes orient editorial-reviser <draft-id>
+  fes patch <draft-id> --expect-hash blake3:... --replace-section Intro --content-file intro.md --dry-run
+  fes meta log <draft-id> --kind pass-log --verdict revised --note "Tightened lede and citations"
+  ```
+- **Editorial fact-checker (`editorial-fact-checker`):**
+  ```bash
+  fes orient editorial-fact-checker <draft-id>
+  fes meta challenge <draft-id> --target quote --quote "exact phrase" --note "Needs primary docket citation"
+  fes meta resolve <draft-id> --challenge m-... --note "Replaced with primary filing cite"
+  ```
+
+When satisfied, stage and commit only the touched entry and its `.kb/meta/` ledger:
+
+```bash
+fes commit <id> -m "Verify primary figures and log editorial pass"
+```
+
+---
+
+## 6. Zero-Regression Smoke Checklist
+
+Run these six checks against your `shadow` library before promoting workflows to daily use:
+
+1. `FES2_LIBRARY=shadow fes health` — confirms every configured KB opened and indexed cleanly.
+2. `FES2_LIBRARY=shadow fes orient` — verifies entry counts, schemas, and `research-worker` / `editorial-reviser` / `editorial-fact-checker` profiles.
+3. `FES2_LIBRARY=shadow fes lint` — exits `0` with `0` `schema_validation`, `broken_link`, or `duplicate_id` errors.
+4. `FES2_LIBRARY=shadow fes queue ready` — lists unleased, unblocked claimable tasks/drafts cleanly.
+5. `FES2_LIBRARY=shadow fes query "test" --limit 5` — confirms FTS5 search and JSON/text rendering.
+6. `FES2_LIBRARY=shadow fes orient editorial-reviser <draft-id> --format text` — confirms focal prose, bounded `meta_tail` (`pass_log`/`review`), and linked sources render within `budget_words`.
