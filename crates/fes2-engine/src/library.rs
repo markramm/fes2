@@ -198,30 +198,21 @@ pub fn discover_library(
     let canonical_cwd = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
     let user_cfg = load_user_config();
 
+    if let Some(kb_yaml_path) = find_ancestor_file(&canonical_cwd, "kb.yaml") {
+        let kb_dir = kb_yaml_path.parent().unwrap_or(&canonical_cwd);
+        let canon_kb_dir = std::fs::canonicalize(kb_dir).unwrap_or_else(|_| kb_dir.to_path_buf());
+        if !is_kb_listed_in_ancestor_library_toml(&canon_kb_dir) {
+            return load_standalone_kb(&canon_kb_dir, cache_dir_override);
+        }
+    }
+
     if let Some(lib_toml_path) = find_ancestor_file(&canonical_cwd, ".fes2-library.toml") {
         return load_from_library_toml(&lib_toml_path, &user_cfg, cache_dir_override);
     }
 
     if let Some(kb_yaml_path) = find_ancestor_file(&canonical_cwd, "kb.yaml") {
-        let kb_dir = kb_yaml_path
-            .parent()
-            .unwrap_or(&canonical_cwd)
-            .to_path_buf();
-        let handle = load_kb_handle(
-            None,
-            &kb_dir,
-            StorageKind::MarkdownDir,
-            RetentionPolicy::Permanent,
-        )?;
-        let lib_name = format!("local-{}", handle.name());
-        let cache_db_path = compute_cache_db_path(&lib_name, &kb_dir, cache_dir_override);
-        let mut kbs = BTreeMap::new();
-        kbs.insert(handle.name().to_owned(), handle);
-        return Ok(LibraryContext {
-            library_name: lib_name,
-            cache_db_path,
-            kbs,
-        });
+        let kb_dir = kb_yaml_path.parent().unwrap_or(&canonical_cwd);
+        return load_standalone_kb(kb_dir, cache_dir_override);
     }
 
     if let Some(def_lib) = &user_cfg.default_library {
@@ -240,6 +231,56 @@ pub fn discover_library(
     .with_suggestion(
         "Run 'fes2 init' to initialize a knowledge base here, or cd into a KB folder.",
     ))
+}
+
+fn load_standalone_kb(
+    kb_dir: &Path,
+    cache_dir_override: Option<&Path>,
+) -> Result<LibraryContext, FesError> {
+    let handle = load_kb_handle(
+        None,
+        kb_dir,
+        StorageKind::MarkdownDir,
+        RetentionPolicy::Permanent,
+    )?;
+    let lib_name = format!("local-{}", handle.name());
+    let cache_db_path = compute_cache_db_path(&lib_name, kb_dir, cache_dir_override);
+    let mut kbs = BTreeMap::new();
+    kbs.insert(handle.name().to_owned(), handle);
+    Ok(LibraryContext {
+        library_name: lib_name,
+        cache_db_path,
+        kbs,
+    })
+}
+
+fn is_kb_listed_in_ancestor_library_toml(canon_kb_dir: &Path) -> bool {
+    if canon_kb_dir.join(".fes2-library.toml").is_file() {
+        return true;
+    }
+    let mut cur = canon_kb_dir.parent();
+    while let Some(dir) = cur {
+        let toml_path = dir.join(".fes2-library.toml");
+        if toml_path.is_file() {
+            if let Ok(raw) = std::fs::read_to_string(&toml_path) {
+                if let Ok(parsed) = toml::from_str::<LocalLibraryToml>(&raw) {
+                    let contain_root =
+                        std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+                    let listed = parsed.kbs.values().any(|cfg| {
+                        std::fs::canonicalize(contain_root.join(cfg.as_path_str()))
+                            .ok()
+                            .as_deref()
+                            == Some(canon_kb_dir)
+                    });
+                    if listed {
+                        return true;
+                    }
+                }
+            }
+        }
+        cur = dir.parent();
+    }
+    false
 }
 
 fn find_ancestor_file(start: &Path, filename: &str) -> Option<PathBuf> {
