@@ -249,14 +249,14 @@ fn hydrate_lexical_candidates(
     let conn = index.connection();
     let mut stmt = conn
         .prepare_cached(
-            "SELECT kb, id, title, entry_type, rel_path, content_hash, summary
+            "SELECT kb, id, title, entry_type, rel_path, content_hash, summary, mtime_ns
              FROM idx_entry WHERE entry_rowid = ?1",
         )
         .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
     let mut out = Vec::with_capacity(candidates.len());
     for lc in candidates {
-        let Ok((kb, id, title, entry_type, rel_path, content_hash, summary)) =
-            stmt.query_row(params![lc.entry_rowid], |r| {
+        let Ok((kb, id, title, entry_type, rel_path, content_hash, summary, mtime_ns)) = stmt
+            .query_row(params![lc.entry_rowid], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
@@ -265,6 +265,7 @@ fn hydrate_lexical_candidates(
                     r.get::<_, String>(4)?,
                     r.get::<_, String>(5)?,
                     r.get::<_, Option<String>>(6)?,
+                    r.get::<_, i64>(7)?,
                 ))
             })
         else {
@@ -282,6 +283,7 @@ fn hydrate_lexical_candidates(
             rel_path,
             content_hash,
             summary,
+            mtime_ns,
             score: Some(lc.score),
             fts_expr: Some(lc.fts_expr),
         });
@@ -405,10 +407,10 @@ fn run_all_entries_sql(
     let conn = index.connection();
     let single_kb = (searched_kbs.len() == 1).then(|| searched_kbs[0].as_str());
     let sql = if single_kb.is_some() {
-        "SELECT entry_rowid, kb, id, title, entry_type, rel_path, content_hash, summary
+        "SELECT entry_rowid, kb, id, title, entry_type, rel_path, content_hash, summary, mtime_ns
          FROM idx_entry WHERE kb = ?1 ORDER BY kb ASC, id ASC"
     } else {
-        "SELECT entry_rowid, kb, id, title, entry_type, rel_path, content_hash, summary
+        "SELECT entry_rowid, kb, id, title, entry_type, rel_path, content_hash, summary, mtime_ns
          FROM idx_entry ORDER BY kb ASC, id ASC"
     };
     let mut stmt = conn
@@ -424,6 +426,7 @@ fn run_all_entries_sql(
             r.get::<_, String>(5)?,
             r.get::<_, String>(6)?,
             r.get::<_, Option<String>>(7)?,
+            r.get::<_, i64>(8)?,
         ))
     };
     let raw_rows: Vec<_> = if let Some(kb_only) = single_kb {
@@ -439,7 +442,7 @@ fn run_all_entries_sql(
     };
 
     let mut out = Vec::with_capacity(raw_rows.len());
-    for (entry_rowid, kb, id, title, etype, rel_path, content_hash, summary) in raw_rows {
+    for (entry_rowid, kb, id, title, etype, rel_path, content_hash, summary, mtime_ns) in raw_rows {
         if single_kb.is_none() && !searched_set.contains(kb.as_str()) {
             continue;
         }
@@ -452,6 +455,7 @@ fn run_all_entries_sql(
             rel_path,
             content_hash,
             summary,
+            mtime_ns,
             score: None,
             fts_expr: None,
         });

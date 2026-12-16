@@ -376,7 +376,7 @@ pub fn prepare_new_entry(
     for (fname, fspec) in &tspec.fields {
         if !fields.contains_key(fname) {
             if let Some(def) = &fspec.default {
-                fields.insert(fname.clone(), def.clone());
+                fields.insert(fname.clone(), resolve_field_default(fspec, def));
             } else if matches!(fspec.field_type, FieldType::Sequence) {
                 let next_seq =
                     allocate_next_sequence(index, handle.name(), entry_type, fname, fspec)?;
@@ -466,6 +466,17 @@ fn allocate_next_sequence(
         .and_then(|w| w.parse::<usize>().ok())
         .unwrap_or(4);
     Ok(format!("{next:0width$}"))
+}
+
+fn resolve_field_default(fspec: &FieldSpec, def: &serde_json::Value) -> serde_json::Value {
+    if matches!(fspec.field_type, FieldType::Date)
+        && def
+            .as_str()
+            .is_some_and(|s| s.trim().eq_ignore_ascii_case("today"))
+    {
+        return serde_json::Value::String(chrono::Utc::now().format("%Y-%m-%d").to_string());
+    }
+    def.clone()
 }
 
 fn expand_template(tmpl: &str, slug: &str, fields: &BTreeMap<String, serde_json::Value>) -> String {

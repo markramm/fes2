@@ -56,7 +56,7 @@ pub struct QueryArgs {
     /// Aggregate facet counts by field name, dotted protocol field (`locatable.address`, `quantifiable.unit`), `epistemic`, or `kb`
     #[arg(long = "group-by")]
     pub group_by: Option<String>,
-    /// Sort hits (`score`, `date[:asc|:desc]`, `importance`, `title`, `id`, or protocol column like `-quantifiable.value`, `temporal.start:asc`, `locatable.distance`)
+    /// Sort hits (`score`, `date[:asc|:desc]`, `mtime[:asc|:desc]`, `updated[:asc|:desc]`, `importance`, `title`, `id`, or protocol column like `-quantifiable.value`, `temporal.start:asc`, `locatable.distance`)
     #[arg(long = "sort", allow_hyphen_values = true)]
     pub sort: Option<String>,
     /// Include entries at or after ISO date / RFC3339 timestamp
@@ -192,4 +192,81 @@ pub struct MigrateArgs {
     /// Pin missing `id:` frontmatter fields cleanly without modifying existing IDs or bodies
     #[arg(long = "pin-ids")]
     pub pin_ids: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct TagsArgs {
+    /// Restrict tag counts to specific KB(s)
+    #[arg(short = 'k', long = "kb")]
+    pub kbs: Vec<String>,
+    /// Filter by entry type declared in `kb.yaml` (repeatable)
+    #[arg(short = 't', long = "type")]
+    pub entry_types: Vec<String>,
+    /// Filter by frontmatter field or protocol predicate (repeatable)
+    #[arg(short = 'w', long = "where")]
+    pub where_clauses: Vec<String>,
+    /// Include entries at or after ISO date / RFC3339 timestamp
+    #[arg(long = "since")]
+    pub since: Option<String>,
+    /// Include entries at or before ISO date / RFC3339 timestamp
+    #[arg(long = "until")]
+    pub until: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct TimelineArgs {
+    /// Optional date/temporal range (`YYYY`, `YYYY-MM`, or `START..END`)
+    pub range: Option<String>,
+    /// Restrict search to specific KB(s)
+    #[arg(short = 'k', long = "kb")]
+    pub kbs: Vec<String>,
+    /// Filter by entry type declared in `kb.yaml` (repeatable)
+    #[arg(short = 't', long = "type")]
+    pub entry_types: Vec<String>,
+    /// Filter by tag (repeatable)
+    #[arg(long = "tag")]
+    pub tags: Vec<String>,
+    /// Filter by frontmatter field or protocol predicate (repeatable)
+    #[arg(short = 'w', long = "where")]
+    pub where_clauses: Vec<String>,
+    /// Include entries at or after ISO date / RFC3339 timestamp
+    #[arg(long = "since")]
+    pub since: Option<String>,
+    /// Include entries at or before ISO date / RFC3339 timestamp
+    #[arg(long = "until")]
+    pub until: Option<String>,
+    /// Sort hits (defaults to `date:asc`; supports `date:desc`, `-date`, `mtime`, `-mtime`, etc.)
+    #[arg(long = "sort", allow_hyphen_values = true)]
+    pub sort: Option<String>,
+    /// Include all frontmatter `fields` on each hit
+    #[arg(long = "include-fields")]
+    pub include_fields: bool,
+    /// Specific frontmatter field names to project onto hits (comma-separated or repeatable)
+    #[arg(long = "fields", value_delimiter = ',')]
+    pub fields: Vec<String>,
+    /// Maximum hits to return (must be >= 1)
+    #[arg(long, default_value_t = 25)]
+    pub limit: usize,
+    /// Pagination offset
+    #[arg(long, default_value_t = 0)]
+    pub offset: usize,
+}
+
+#[derive(Debug, Args)]
+pub struct LinkArgs {
+    /// Source entry ID or `<kb>:<id>` handle
+    pub src: String,
+    /// Relation / `ref_list` field name (e.g. `supports`, `tracks`, `touches`, `depends_on`)
+    pub rel: String,
+    /// Target entry ID or `<kb>:<id>` handle
+    pub dst: String,
+    /// Optional knowledge base name when `<SRC>` is unqualified
+    #[arg(short = 'k', long = "kb")]
+    pub kb: Option<String>,
+    /// Whole-file `blake3:...` CAS guard (refuses write with `CONFLICT` if file changed)
+    #[arg(long = "expect-hash")]
+    pub expect_hash: Option<String>,
+    /// Preview unified diff without writing bytes
+    #[arg(long = "dry-run")]
+    pub dry_run: bool,
 }

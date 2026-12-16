@@ -1,7 +1,8 @@
 use crate::cli_args::Commands;
 use crate::cli_meta_convert::build_meta_request;
 use crate::cli_query_convert::{
-    build_create_request, build_migrate_request, build_patch_request, build_query_request,
+    build_create_request, build_link_request, build_migrate_request, build_patch_request,
+    build_query_request, build_tags_request, build_timeline_request,
 };
 use fes2_model::{
     CommitRequest, DeleteRequest, ErrorCode, FeedbackRequest, FesError, GetRequest, InitRequest,
@@ -14,6 +15,9 @@ use std::path::{Path, PathBuf};
 pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, FesError> {
     match cmd {
         Commands::Query(q) => build_query_request(q),
+        Commands::Tags(t) => build_tags_request(t),
+        Commands::Timeline(t) => build_timeline_request(t),
+        Commands::Link(l) => build_link_request(l),
         Commands::Create(c) => build_create_request(c),
         Commands::Patch(p) => build_patch_request(p),
         Commands::Meta(m) => build_meta_request(m),
@@ -53,7 +57,9 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
         | Commands::Serve { .. }
         | Commands::Mcp
         | Commands::McpSetup { .. }
-        | Commands::Skill { .. } => Err(FesError::new(
+        | Commands::Skill { .. }
+        | Commands::Kb { .. }
+        | Commands::Library { .. } => Err(FesError::new(
             ErrorCode::InvalidArgument,
             "transport subcommands cannot be invoked inside 'fes batch'",
         )),
@@ -137,6 +143,9 @@ fn into_core_request(cmd: Commands, base_cwd: &Path) -> Result<Request, FesError
             worked_well,
         )),
         Commands::Query(_)
+        | Commands::Tags(_)
+        | Commands::Timeline(_)
+        | Commands::Link(_)
         | Commands::Create(_)
         | Commands::Patch(_)
         | Commands::Meta(_)
@@ -152,7 +161,9 @@ fn into_core_request(cmd: Commands, base_cwd: &Path) -> Result<Request, FesError
         | Commands::Serve { .. }
         | Commands::Mcp
         | Commands::McpSetup { .. }
-        | Commands::Skill { .. } => Err(FesError::new(
+        | Commands::Skill { .. }
+        | Commands::Kb { .. }
+        | Commands::Library { .. } => Err(FesError::new(
             ErrorCode::InvalidArgument,
             "unexpected command dispatched to into_core_request",
         )),

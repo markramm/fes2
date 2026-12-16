@@ -8,6 +8,9 @@ members = [
     "crates/fes2-engine",
     "crates/fes2-surfaces",
 ]
+exclude = [
+    "benches/search-spike",
+]
 
 [workspace.package]
 version = "0.1.0"

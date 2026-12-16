@@ -1,0 +1,478 @@
+use fes2_model::{
+    EntryProjection, EpistemicState, LintOutcome, LintSeverity, MetaOutcome, NeighborsOutcome,
+    OrientOutcome, Outcome, QueryOutcome, SchemaOutcome,
+};
+
+pub(crate) fn render_markdown_outcome(
+    outcome: &Outcome,
+    hide_entry_fields: bool,
+    tags_only: bool,
+) -> String {
+    match outcome {
+        Outcome::Query(q) if tags_only => render_tags_markdown(q),
+        Outcome::Query(q) => render_query_markdown(q),
+        Outcome::Entry(e) => render_entry_markdown(e, hide_entry_fields),
+        Outcome::Entries(list) => list
+            .iter()
+            .map(|e| render_entry_markdown(e, hide_entry_fields))
+            .collect::<Vec<_>>()
+            .join("\n\n---\n\n"),
+        Outcome::Orient(o) => render_orient_markdown(o),
+        Outcome::Neighbors(n) => render_neighbors_markdown(n),
+        Outcome::Meta(m) => render_meta_markdown(m),
+        Outcome::Lint(l) => render_lint_markdown(l),
+        Outcome::Schema(s) => render_schema_markdown(s),
+        Outcome::Init(i) => format!(
+            "## Initialized `{}`\n\n- Path: `{}`\n- Template: `{:?}`\n- Types: `{}`",
+            i.kb,
+            i.path,
+            i.template,
+            i.types.join("`, `")
+        ),
+        Outcome::Section(s) => format!(
+            "## {} (`{}`)\n\n- Lines: {}..{}\n- `value_hash`: `{}`\n\n{}",
+            s.entry_ref,
+            s.selector,
+            s.start_line,
+            s.end_line,
+            s.value_hash,
+            s.content.trim_end()
+        ),
+        Outcome::Write(w) => {
+            let mut out = format!(
+                "- **{}** (`{}`) [{}] changed=`{}` hash=`{}`",
+                w.entry_ref,
+                w.path,
+                ep_badge(w.epistemic_state),
+                w.changed,
+                w.content_hash
+            );
+            if let Some(diff) = &w.diff {
+                out.push_str("\n\n```diff\n");
+                out.push_str(diff.trim_end());
+                out.push_str("\n```");
+            }
+            out
+        }
+        Outcome::Feedback(f) => format!("- Feedback recorded: `{}` (`{}`)", f.path, f.slug),
+        Outcome::Sync(s) => format!(
+            "- Synced `{}` ([{}]): indexed={}, removed={}",
+            s.library,
+            s.kbs_synced.join(", "),
+            s.files_indexed,
+            s.files_removed
+        ),
+        Outcome::Health(h) => format!(
+            "## Library Health: `{}`\n\n- KBs: `{}`\n- Entries: {}\n- Cache: `{}`",
+            h.library,
+            h.kbs.join("`, `"),
+            h.total_entries,
+            h.cache_db_path
+        ),
+        Outcome::Commit(c) => format!(
+            "- Commit `{}` ({} paths): {}",
+            c.commit_sha
+                .as_deref()
+                .unwrap_or(if c.dry_run { "dry-run" } else { "noop" }),
+            c.committed_paths.len(),
+            c.committed_paths.join(", ")
+        ),
+        Outcome::Migrate(m) => format!(
+            "## Migrate `{}`\n\n- Output: `{}`\n- Scanned: {}\n- Migrated: {}\n- Meta records: {}",
+            m.source,
+            m.output_dir.as_deref().unwrap_or("(in-place)"),
+            m.files_scanned,
+            m.entries_migrated,
+            m.meta_records_written
+        ),
+        Outcome::QueueBoard(_)
+        | Outcome::QueueReady(_)
+        | Outcome::QueueCheckReady(_)
+        | Outcome::QueueReviewQueue(_)
+        | Outcome::QueueOldest(_)
+        | Outcome::QueueRetestDue(_)
+        | Outcome::QueueAsks(_)
+        | Outcome::QueuePullNext(_)
+        | Outcome::QueueReview(_)
+        | Outcome::Lease(_)
+        | Outcome::QueuePulse(_) => render_queue_markdown(outcome),
+    }
+}
+
+pub(crate) fn render_tags_markdown(q: &QueryOutcome) -> String {
+    let mut lines = vec![
+        format!("## Tags (`{}`)", q.library),
+        String::new(),
+        format!(
+            "- Entries: {} | Searched: {}",
+            q.total,
+            q.searched.join(", ")
+        ),
+        String::new(),
+    ];
+    let buckets: Vec<_> = q
+        .facets
+        .get("tags")
+        .into_iter()
+        .flatten()
+        .filter(|b| b.value != "(unset)")
+        .collect();
+    if buckets.is_empty() {
+        lines.push("_No tags found._".to_owned());
+    } else {
+        lines.push("| Tag | Count |".to_owned());
+        lines.push("| --- | ---: |".to_owned());
+        for b in buckets {
+            lines.push(format!("| {} | {} |", esc_cell(&b.value), b.count));
+        }
+    }
+    lines.join("\n")
+}
+
+fn render_query_markdown(q: &QueryOutcome) -> String {
+    let mut lines = vec![
+        format!("## Query Results (`{}`)", q.library),
+        String::new(),
+        format!(
+            "- Match: `{:?}` | Total: {} | Searched: {}",
+            q.match_verdict,
+            q.total,
+            q.searched.join(", ")
+        ),
+    ];
+    if !q.hits.is_empty() {
+        lines.push(String::new());
+        let has_date = q.hits.iter().any(|h| h.fields.contains_key("date"));
+        if has_date {
+            lines.push("| Ref | Type | Date | Epistemic | Title | Path |".to_owned());
+            lines.push("| --- | --- | --- | --- | --- | --- |".to_owned());
+        } else {
+            lines.push("| Ref | Type | Epistemic | Title | Path |".to_owned());
+            lines.push("| --- | --- | --- | --- | --- |".to_owned());
+        }
+        for h in &q.hits {
+            if has_date {
+                let date_str = h
+                    .fields
+                    .get("date")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("-");
+                lines.push(format!(
+                    "| `{}` | {} | {} | {} | {} | `{}` |",
+                    h.entry_ref,
+                    esc_cell(&h.entry_type),
+                    esc_cell(date_str),
+                    ep_badge(h.epistemic_state),
+                    esc_cell(&h.title),
+                    esc_cell(&h.path)
+                ));
+            } else {
+                lines.push(format!(
+                    "| `{}` | {} | {} | {} | `{}` |",
+                    h.entry_ref,
+                    esc_cell(&h.entry_type),
+                    ep_badge(h.epistemic_state),
+                    esc_cell(&h.title),
+                    esc_cell(&h.path)
+                ));
+            }
+        }
+    }
+    for (field, buckets) in &q.facets {
+        lines.push(String::new());
+        lines.push(format!("### Facet: `{field}`"));
+        lines.push(String::new());
+        lines.push(format!("| {} | Count |", esc_cell(field)));
+        lines.push("| --- | ---: |".to_owned());
+        for b in buckets {
+            lines.push(format!("| {} | {} |", esc_cell(&b.value), b.count));
+        }
+    }
+    for (key, agg) in &q.aggregations {
+        lines.push(String::new());
+        lines.push(format!(
+            "- Aggregation `{key}`: sum={:.2}, avg={:.2}, min={:.2}, max={:.2} (n={}, entries={})",
+            agg.sum, agg.avg, agg.min, agg.max, agg.count, agg.entry_count
+        ));
+    }
+    lines.join("\n")
+}
+
+fn render_entry_markdown(e: &EntryProjection, hide_fields: bool) -> String {
+    let mut lines = vec![
+        format!("# {} (`{}`)", e.title, e.entry_ref),
+        String::new(),
+        format!(
+            "- KB: `{}` | Type: `{}` | Epistemic: `{}` | Path: `{}`",
+            e.kb,
+            e.entry_type,
+            ep_badge(e.epistemic.state),
+            e.path
+        ),
+        format!("- Hash: `{}`", e.content_hash),
+    ];
+    if !hide_fields && !e.fields.is_empty() {
+        let domain_fields: Vec<String> = e
+            .fields
+            .iter()
+            .filter(|(k, _)| !matches!(k.as_str(), "id" | "title" | "type"))
+            .map(|(k, v)| format!("`{k}={v}`"))
+            .collect();
+        if !domain_fields.is_empty() {
+            lines.push(format!("- Fields: {}", domain_fields.join(", ")));
+        }
+    }
+    lines.push(String::new());
+    lines.push(e.body.trim_end().to_owned());
+    lines.join("\n")
+}
+
+fn render_orient_markdown(o: &OrientOutcome) -> String {
+    if o.cold_copy {
+        if let Some(focal) = &o.focal_entry {
+            let mut out = focal.body.trim().to_owned();
+            if focal.body_truncated {
+                out.push_str("\n\n_[body truncated — increase `--budget` for full body]_");
+            }
+            return out;
+        }
+        return String::new();
+    }
+    let mut lines = vec![format!("# Library: `{}`", o.library)];
+    if let Some(prof) = &o.profile {
+        lines.push(format!("- Profile: `{prof}`"));
+    }
+    if !o.kbs.is_empty() {
+        lines.push(String::new());
+        lines.push("| KB | Entries | Types |".to_owned());
+        lines.push("| --- | ---: | --- |".to_owned());
+        for kb in &o.kbs {
+            let tnames: Vec<&str> = kb.types.keys().map(String::as_str).collect();
+            lines.push(format!(
+                "| `{}` | {} | {} |",
+                kb.kb,
+                kb.total_entries,
+                tnames.join(", ")
+            ));
+        }
+    }
+    if let Some(focal) = &o.focal_entry {
+        lines.push(String::new());
+        lines.push(render_entry_markdown(focal, false));
+    }
+    for (sec_name, hits) in &o.sections {
+        lines.push(String::new());
+        lines.push(format!("## {sec_name} ({})", hits.len()));
+        lines.push(String::new());
+        lines.push("| Ref | Type | Epistemic | Title |".to_owned());
+        lines.push("| --- | --- | --- | --- |".to_owned());
+        for h in hits {
+            lines.push(format!(
+                "| `{}` | {} | {} | {} |",
+                h.entry_ref,
+                esc_cell(&h.entry_type),
+                ep_badge(h.epistemic_state),
+                esc_cell(&h.title)
+            ));
+        }
+    }
+    lines.join("\n")
+}
+
+fn render_neighbors_markdown(n: &NeighborsOutcome) -> String {
+    let mut lines = vec![
+        format!(
+            "## Neighbors: `{}:{}` ({} edges)",
+            n.kb,
+            n.id,
+            n.edges.len()
+        ),
+        String::new(),
+    ];
+    if n.edges.is_empty() {
+        lines.push("_No edges found._".to_owned());
+    } else {
+        lines.push("| Direction | Relation | Target | Epistemic | Hop |".to_owned());
+        lines.push("| --- | --- | --- | --- | ---: |".to_owned());
+        for e in &n.edges {
+            let ep = e.epistemic_state.map_or("missing", ep_badge);
+            lines.push(format!(
+                "| {} | `{}` | `{}:{}` | {} | {} |",
+                e.direction, e.relation, e.kb, e.id, ep, e.hop
+            ));
+        }
+    }
+    lines.join("\n")
+}
+
+fn render_meta_markdown(m: &MetaOutcome) -> String {
+    let mut lines = vec![
+        format!(
+            "## Meta Ledger: `{}:{}` [{}] ({} records)",
+            m.kb,
+            m.id,
+            ep_badge(m.epistemic.state),
+            m.records.len()
+        ),
+        String::new(),
+    ];
+    if m.records.is_empty() {
+        lines.push("_No meta records._".to_owned());
+    } else {
+        lines.push("| Kind | Target | Author | Verdict | Note |".to_owned());
+        lines.push("| --- | --- | --- | --- | --- |".to_owned());
+        for item in &m.records {
+            lines.push(format!(
+                "| `{}` | `{}` | {} | {} | {} |",
+                item.record.kind.as_str(),
+                esc_cell(&item.record.target),
+                esc_cell(&item.record.author),
+                item.record.verdict.as_deref().unwrap_or("-"),
+                esc_cell(&item.record.note)
+            ));
+        }
+    }
+    lines.join("\n")
+}
+
+fn render_lint_markdown(l: &LintOutcome) -> String {
+    let mut lines = vec![
+        format!(
+            "## Lint Report (`{}`): checked={}, errors={}, warnings={}",
+            l.library, l.checked_entries, l.error_count, l.warning_count
+        ),
+        String::new(),
+    ];
+    if l.findings.is_empty() {
+        lines.push("_No lint findings._".to_owned());
+    } else {
+        lines.push("| Severity | Entry | Path | Rule | Message |".to_owned());
+        lines.push("| --- | --- | --- | --- | --- |".to_owned());
+        for f in &l.findings {
+            let sev = match f.severity {
+                LintSeverity::Error => "ERROR",
+                LintSeverity::Warning => "WARN",
+            };
+            lines.push(format!(
+                "| {sev} | `{}` | `{}` | `{}` | {} |",
+                f.id.as_deref().unwrap_or("-"),
+                esc_cell(&f.path),
+                f.rule,
+                esc_cell(&f.message)
+            ));
+        }
+    }
+    lines.join("\n")
+}
+
+fn render_schema_markdown(s: &SchemaOutcome) -> String {
+    let mut lines = vec![format!("# Schema (`{}`)", s.library)];
+    for kb in &s.kbs {
+        lines.push(String::new());
+        lines.push(format!("## KB `{}`", kb.kb));
+        lines.push(String::new());
+        lines.push("| Type | States | Fields |".to_owned());
+        lines.push("| --- | --- | --- |".to_owned());
+        for (tname, tsum) in &kb.types {
+            let fields: Vec<String> = tsum.fields.keys().cloned().collect();
+            let states = if tsum.states.is_empty() {
+                "-".to_owned()
+            } else {
+                tsum.states.join(", ")
+            };
+            lines.push(format!(
+                "| `{tname}` | {} | {} |",
+                esc_cell(&states),
+                esc_cell(&fields.join(", "))
+            ));
+        }
+    }
+    lines.join("\n")
+}
+
+fn render_queue_markdown(outcome: &Outcome) -> String {
+    match outcome {
+        Outcome::QueueBoard(b) => {
+            let mut lines = vec![
+                format!("## Queue Board (`{}`)", b.library),
+                String::new(),
+                "| Lane | Ref | Priority | Status | Title |".to_owned(),
+                "| --- | --- | --- | --- | --- |".to_owned(),
+            ];
+            for (lane, items) in &b.lanes {
+                for item in items {
+                    lines.push(format!(
+                        "| {} | `{}` | {} | {} | {} |",
+                        esc_cell(lane),
+                        item.entry_ref,
+                        item.priority.as_deref().unwrap_or("-"),
+                        esc_cell(&item.disk_status),
+                        esc_cell(&item.title)
+                    ));
+                }
+            }
+            lines.join("\n")
+        }
+        Outcome::QueueReady(r) => {
+            let mut lines = vec![
+                format!("## Ready Queue (`{}`, total={})", r.library, r.total_ready),
+                String::new(),
+                "| Ref | Priority | Status | Title |".to_owned(),
+                "| --- | --- | --- | --- |".to_owned(),
+            ];
+            for item in &r.items {
+                lines.push(format!(
+                    "| `{}` | {} | {} | {} |",
+                    item.entry_ref,
+                    item.priority.as_deref().unwrap_or("-"),
+                    esc_cell(&item.disk_status),
+                    esc_cell(&item.title)
+                ));
+            }
+            lines.join("\n")
+        }
+        other @ (Outcome::Init(_)
+        | Outcome::Orient(_)
+        | Outcome::Query(_)
+        | Outcome::Entry(_)
+        | Outcome::Entries(_)
+        | Outcome::Section(_)
+        | Outcome::Write(_)
+        | Outcome::Meta(_)
+        | Outcome::Neighbors(_)
+        | Outcome::Schema(_)
+        | Outcome::Lint(_)
+        | Outcome::Feedback(_)
+        | Outcome::QueueCheckReady(_)
+        | Outcome::QueueReviewQueue(_)
+        | Outcome::QueueOldest(_)
+        | Outcome::QueueRetestDue(_)
+        | Outcome::QueueAsks(_)
+        | Outcome::QueuePullNext(_)
+        | Outcome::QueueReview(_)
+        | Outcome::Lease(_)
+        | Outcome::QueuePulse(_)
+        | Outcome::Commit(_)
+        | Outcome::Migrate(_)
+        | Outcome::Sync(_)
+        | Outcome::Health(_)) => {
+            crate::render::render_outcome(other, crate::cli_args::OutputFormat::Text)
+        }
+    }
+}
+
+pub(crate) fn esc_cell(raw: &str) -> String {
+    raw.replace('|', "\\|").replace('\n', " ")
+}
+
+fn ep_badge(state: EpistemicState) -> &'static str {
+    match state {
+        EpistemicState::Verified => "verified",
+        EpistemicState::Supported => "supported",
+        EpistemicState::Unverified => "unverified",
+        EpistemicState::Stale => "STALE",
+        EpistemicState::Contested => "CONTESTED",
+        EpistemicState::Refuted => "REFUTED",
+        EpistemicState::Compromised => "COMPROMISED",
+    }
+}

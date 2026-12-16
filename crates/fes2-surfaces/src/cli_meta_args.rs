@@ -28,6 +28,9 @@ pub enum OutputFormat {
     Ids,
     /// YAML document output
     Yaml,
+    /// Markdown table or document output
+    #[value(alias = "md")]
+    Markdown,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -38,7 +41,7 @@ pub enum CliTemplate {
     Research,
     /// Editorial drafting, revision, and fact-checking: note, source, claim, draft
     Editorial,
-    /// Software engineering: note, adr (auto-numbered), component, backlog_item
+    /// Software engineering: note, adr (auto-numbered), component, validation, convention, backlog_item
     Software,
     /// Minimal schema with plain `note` type only
     Empty,
