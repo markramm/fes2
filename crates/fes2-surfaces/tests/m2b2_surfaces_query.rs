@@ -240,3 +240,157 @@ fn verify_mcp_parity(kb_dir: &Path) -> Result<(), String> {
     );
     Ok(())
 }
+
+fn run_fes_text(cwd: &Path, args: &[&str]) -> Result<(i32, String, String), String> {
+    let out = Command::new(env!("CARGO_BIN_EXE_fes"))
+        .arg("-C")
+        .arg(cwd)
+        .args(args)
+        .arg("--format")
+        .arg("text")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("spawn failed: {e}"))?;
+    let code = out.status.code().unwrap_or(-1);
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    Ok((code, stdout, stderr))
+}
+
+fn setup_edge_kb(tmp: &Path) -> Result<std::path::PathBuf, String> {
+    let kb_dir = tmp.join("edge");
+    std::fs::create_dir_all(&kb_dir).map_err(|e| e.to_string())?;
+    std::fs::write(
+        kb_dir.join("kb.yaml"),
+        r#"version: 2
+name: edge
+relations:
+  sources: { inverse: cited_by, epistemic_role: supports }
+types:
+  grant:
+    protocols:
+      temporal: { start: start_date, end: end_date }
+      locatable: { lat: lat, lon: lon }
+      quantifiable:
+        entries:
+          - { slot: ceiling, value: ceiling, unit: currency, kind: ceiling }
+      synthesizing: { spokes: sources }
+    fields:
+      start_date: { type: text }
+      end_date: { type: text }
+      lat: { type: number }
+      lon: { type: number }
+      currency: { type: text }
+      ceiling: { type: number }
+      sources: { type: ref_list }
+"#,
+    )
+    .map_err(|e| e.to_string())?;
+
+    let g1_md = "---\nid: g-1\ntitle: Grant One\ntype: grant\nstart_date: 2024-05-01\nend_date: 2024-12-15\nlat: 40.7128\nlon: -74.006\ncurrency: USD\nceiling: 25000\nsources: [\"ref:src-1\"]\n---\n\nGrant 1.\n";
+    let g2_md = "---\nid: g-2\ntitle: Grant Two\ntype: grant\nstart_date: 2025-02-01\nlat: 40.7200\nlon: -74.006\ncurrency: EUR\nceiling: 200\nsources: [\"edge:src-2\"]\n---\n\nGrant 2.\n";
+    std::fs::write(kb_dir.join("g-1.md"), g1_md).map_err(|e| e.to_string())?;
+    std::fs::write(kb_dir.join("g-2.md"), g2_md).map_err(|e| e.to_string())?;
+
+    // Verify g-1 via CLI `fes meta verify` so verifiable.state=fresh / verdict / as_of exist
+    let (mcode, _mval, merr) = run_fes(
+        &kb_dir,
+        &[
+            "meta",
+            "verify",
+            "g-1",
+            "--author",
+            "auditor",
+            "--target",
+            "entry",
+            "--verdict",
+            "verified",
+            "--source",
+            "usaspending",
+            "--source-tier",
+            "1A",
+            "--as-of",
+            "2025-02-15",
+            "--note",
+            "ok",
+        ],
+    )?;
+    assert_eq!(mcode, 0, "meta verify failed: {merr}");
+    Ok(kb_dir)
+}
+
+#[test]
+fn cli_text_agg_rendering_group_by_and_protocol_edge_filters() -> Result<(), String> {
+    let tmp = TempDir::new().map_err(|e| e.to_string())?;
+    let kb_dir = setup_edge_kb(tmp.path())?;
+
+    // 1. `fes query --format text` renders `agg[...]` lines per (unit, kind)
+    let (tcode, t_out, terr) = run_fes_text(&kb_dir, &["query", "--type", "grant"])?;
+    assert_eq!(tcode, 0, "stderr: {terr}");
+    assert!(
+        t_out.contains("agg[EUR:ceiling]: sum=200.00 avg=200.00 min=200.00 max=200.00 (n=1, entries=1)"),
+        "t_out:\n{t_out}"
+    );
+    assert!(
+        t_out.contains("agg[USD:ceiling]: sum=25000.00 avg=25000.00 min=25000.00 max=25000.00 (n=1, entries=1)"),
+        "t_out:\n{t_out}"
+    );
+
+    // 2. `--group-by verifiable.state` & `--group-by quantifiable.unit`
+    let (gcode1, g_verif, gerr1) = run_fes(
+        &kb_dir,
+        &["query", "--type", "grant", "--group-by", "verifiable.state"],
+    )?;
+    assert_eq!(gcode1, 0, "stderr: {gerr1}");
+    assert_eq!(g_verif["facets"]["verifiable.state"][0]["value"], "(unset)");
+    assert_eq!(g_verif["facets"]["verifiable.state"][0]["count"], 1);
+    assert_eq!(g_verif["facets"]["verifiable.state"][1]["value"], "fresh");
+    assert_eq!(g_verif["facets"]["verifiable.state"][1]["count"], 1);
+
+    let (gcode2, g_unit, gerr2) = run_fes(
+        &kb_dir,
+        &["query", "--type", "grant", "--group-by", "quantifiable.unit"],
+    )?;
+    assert_eq!(gcode2, 0, "stderr: {gerr2}");
+    let units = g_unit["facets"]["quantifiable.unit"].as_array().ok_or("unit facets")?;
+    assert_eq!(units.len(), 2);
+
+    // 3. CLI edge filters: open-ended temporal, m/mi/bare within + multi-within, spoke=kb:id, verifiable.verdict/as_of
+    let (c3, v3, e3) = run_fes(
+        &kb_dir,
+        &[
+            "query",
+            "--where",
+            "temporal.overlaps=..2024-12-31",
+            "--where",
+            "locatable.within=40.7130,-74.006,100m",
+            "--where",
+            "locatable.within=40.7128,-74.006,1mi",
+            "--where",
+            "synthesizing.spoke=ref:src-1",
+            "--where",
+            "verifiable.verdict=verified",
+            "--where",
+            "verifiable.as_of>=2025-02-01",
+        ],
+    )?;
+    assert_eq!(c3, 0, "stderr: {e3}");
+    assert_eq!(v3["total"], 1, "v3={v3:?}");
+    assert_eq!(v3["hits"][0]["id"], "g-1");
+
+    let (c4, v4, e4) = run_fes(
+        &kb_dir,
+        &[
+            "query",
+            "--where",
+            "temporal.overlaps=2025-01-01..",
+            "--where",
+            "locatable.within=40.7200,-74.006,1",
+        ],
+    )?;
+    assert_eq!(c4, 0, "stderr: {e4}");
+    assert_eq!(v4["total"], 1, "v4={v4:?}");
+    assert_eq!(v4["hits"][0]["id"], "g-2");
+    Ok(())
+}

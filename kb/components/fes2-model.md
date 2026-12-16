@@ -13,6 +13,7 @@ implements:
   - adr-0004
   - adr-0005
   - adr-0006
+  - adr-0007
 tags:
   - crate
   - model
@@ -28,3 +29,8 @@ Leaf crate of the workspace DAG (`depends_on: []`). Holds **zero** filesystem, S
 - **Domain & Schema Types:** `EntryId` (enforcing `ADR-0001` §2 ID grammar), `TypeSpec`, `FieldSpec`, `RelationSpec`, `StateMachineSpec`, `ProtocolBinding`, `MetaRecord`, `MetaTarget` (`Field`, `Block`, `Heading`, `Quote`).
 - **Persona Interface Envelopes (`ADR-0005`):** Typed `Request` and `Outcome` structs for `orient`, `query` (including epistemic `MatchVerdict`, `searched`, `not_searched`), `get`, `section`, `neighbors`, `create`, `patch`, `move`, `delete`, `meta`, `queue`, `lint`, `commit`, `feedback`, and `migrate`.
 - **Canonical Refusals:** Exhaustive `FesError` and `ErrorCode` enums carrying `retryable`, `suggestion`, `did_you_mean`, `candidate_kbs`, and per-field `FieldViolation` items.
+
+## Query Algebra & Aggregation Contracts (`where_clause.rs`, `outcome.rs`)
+
+- **Structured `WhereClause` & `WhereOperator` (`[[adr-0007]]` §4):** Deserializes transparently from structured `{target, op, value}` objects (snake_case operators plus symbolic aliases `=`, `!=`, `<`, `<=`, `>`, `>=`), string expressions (`TARGET>=VAL`, `IN`, `WITHIN`, `OVERLAPS`), and legacy `(field, op_val)` pairs, normalizing `.overlaps` / `.within` sugar and rejecting unsupported operators (`==`, `~`, empty `IN []`).
+- **Fixed-Point `QuantityAggregation` (`outcome.rs`):** `QueryOutcome.aggregations` maps `"<UNIT>:<kind>"` keys to `QuantityAggregation { unit, kind, count, entry_count, sum_micros, sum, avg, min_micros, min, max_micros, max }`.

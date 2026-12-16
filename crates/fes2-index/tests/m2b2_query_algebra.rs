@@ -195,7 +195,10 @@ fn append_verif(root: &Path, eid: &str, value_hash: String) -> TestResult {
         verdict: Some("verified".into()),
         resolved: false,
         supersedes: None,
-        data: BTreeMap::from([("source_tier".into(), serde_json::json!("1A"))]),
+        data: BTreeMap::from([
+            ("source_tier".into(), serde_json::json!("1A")),
+            ("as_of".into(), serde_json::json!("2025-02-01")),
+        ]),
         note: "verified".into(),
     };
     let mut f = std::fs::OpenOptions::new()
@@ -426,5 +429,156 @@ fn identifier_alias_synthesizing_verifiable_sorting_and_errors() -> TestResult {
         .unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidArgument, "for {bad}");
     }
+    Ok(())
+}
+
+fn query_ids(idx: &SqliteIndex, scope: &ReadScope, exprs: &[&str]) -> Result<Vec<String>, fes2_model::FesError> {
+    let clauses = exprs
+        .iter()
+        .map(|s| WhereClause::parse_expr(s))
+        .collect::<Result<Vec<_>, _>>()?;
+    let out = run_q(
+        idx,
+        scope,
+        QueryRequest {
+            where_clauses: clauses,
+            sort: Some("id:asc".into()),
+            ..QueryRequest::default()
+        },
+    )?;
+    Ok(out.hits.into_iter().map(|h| h.id).collect())
+}
+
+#[test]
+fn edge_cases_within_units_open_temporal_spokes_and_verifiable_facets() -> TestResult {
+    let (_tmp, idx) = setup_m2b2_fixture()?;
+    let pub_scope = ReadScope::from_kbs(["pub"]);
+
+    // 1. locatable.within unit suffixes (m, mi, bare km) + multi-within intersection
+    assert_eq!(query_ids(&idx, &pub_scope, &["locatable.within=40.7135,-74.006,100m"])?, ["c-c"]);
+    assert!(query_ids(&idx, &pub_scope, &["locatable.within=40.7135,-74.006,50m"])?.is_empty());
+    assert_eq!(query_ids(&idx, &pub_scope, &["locatable.within=-18.1416,179.99,3mi"])?, ["c-a"]);
+    assert_eq!(query_ids(&idx, &pub_scope, &["locatable.within=-18.1416,179.99,5mi"])?, ["c-a", "c-b"]);
+    assert_eq!(query_ids(&idx, &pub_scope, &["locatable.within=-18.1416,179.99,5"])?, ["c-a"]);
+    let multi_within = query_ids(
+        &idx,
+        &pub_scope,
+        &["locatable.within=-18.1416,179.99,20km", "locatable.within=-18.1416,-179.95,1000m"],
+    )?;
+    assert_eq!(multi_within, ["c-b"]);
+    let disjoint_within = query_ids(
+        &idx,
+        &pub_scope,
+        &["locatable.within=-18.1416,179.95,1000m", "locatable.within=40.7128,-74.006,1000m"],
+    )?;
+    assert!(disjoint_within.is_empty());
+
+    // 2. Open-ended temporal overlaps (2025-01-01.. and ..2024-12-31)
+    assert_eq!(query_ids(&idx, &pub_scope, &["temporal.overlaps=2025-01-01.."])?, ["c-b", "c-c"]);
+    assert_eq!(query_ids(&idx, &pub_scope, &["temporal.overlaps=..2024-12-31"])?, ["c-a"]);
+
+    // 3. synthesizing.spoke=kb:id qualified refs
+    assert_eq!(query_ids(&idx, &pub_scope, &["synthesizing.spoke=pub:spoke-one"])?, ["c-a"]);
+    assert!(query_ids(&idx, &pub_scope, &["synthesizing.spoke=other:spoke-one"])?.is_empty());
+    assert_eq!(query_ids(&idx, &pub_scope, &["synthesizing.spoke!=pub:spoke-one"])?, ["c-b"]);
+
+    // 4. verifiable.verdict & verifiable.as_of
+    assert_eq!(query_ids(&idx, &pub_scope, &["verifiable.verdict=VERIFIED"])?, ["c-b"]);
+    assert!(query_ids(&idx, &pub_scope, &["verifiable.verdict=wrong"])?.is_empty());
+    assert_eq!(query_ids(&idx, &pub_scope, &["verifiable.as_of>=2025-01-01"])?, ["c-b"]);
+    assert!(query_ids(&idx, &pub_scope, &["verifiable.as_of>=2025-03-01"])?.is_empty());
+
+    // 5. group_by verifiable.state and quantifiable.unit
+    let by_unit = run_q(
+        &idx,
+        &pub_scope,
+        QueryRequest {
+            entry_type: Some("contract".into()),
+            group_by: Some("quantifiable.unit".into()),
+            ..QueryRequest::default()
+        },
+    )?;
+    assert_eq!(by_unit.facets["quantifiable.unit"][0].value, "USD");
+    assert_eq!(by_unit.facets["quantifiable.unit"][0].count, 2);
+    assert_eq!(by_unit.facets["quantifiable.unit"][1].value, "EUR");
+    assert_eq!(by_unit.facets["quantifiable.unit"][1].count, 1);
+
+    let by_vstate = run_q(
+        &idx,
+        &pub_scope,
+        QueryRequest {
+            entry_type: Some("contract".into()),
+            group_by: Some("verifiable.state".into()),
+            ..QueryRequest::default()
+        },
+    )?;
+    assert_eq!(by_vstate.facets["verifiable.state"].len(), 2);
+    assert_eq!(by_vstate.facets["verifiable.state"][0].value, "(unset)");
+    assert_eq!(by_vstate.facets["verifiable.state"][0].count, 2);
+    assert_eq!(by_vstate.facets["verifiable.state"][1].value, "fresh");
+    assert_eq!(by_vstate.facets["verifiable.state"][1].count, 1);
+    Ok(())
+}
+
+#[test]
+fn negative_zero_huge_quantities_and_cross_kb_spoke() -> TestResult {
+    let tmp = TempDir::new()?;
+    let dir = tmp.path().join("edge");
+    std::fs::create_dir_all(&dir)?;
+    let yaml = proto_kb_yaml("edge");
+    std::fs::write(dir.join("kb.yaml"), &yaml)?;
+    for (id, val, spoke) in [
+        ("q-neg", "-250.5", None),
+        ("q-zero", "0.0", None),
+        ("q-huge1", "15000000000000.0", Some("shared:ext-1")),
+        ("q-huge2", "25000000000000.0", Some("shared:ext-2")),
+    ] {
+        let src = spoke.map_or(String::new(), |s| format!("sources: [\"{s}\"]\n"));
+        std::fs::write(
+            dir.join(format!("{id}.md")),
+            format!(
+                "---\nid: {id}\ntitle: {id}\ntype: contract\ncurrency: USD\nceiling_usd: {val}\n{src}---\n\nBody.\n"
+            ),
+        )?;
+    }
+    let schema = KbSchema::parse_yaml(&yaml)?;
+    let mut idx = SqliteIndex::open_in_memory()?;
+    idx.sync_kb(&KbDiskSource {
+        kb_name: "edge",
+        root_dir: &dir,
+        schema: &schema,
+        schema_raw: &yaml,
+    })?;
+    let scope = ReadScope::from_kbs(["edge"]);
+
+    assert_eq!(query_ids(&idx, &scope, &["quantifiable.value<0"])?, ["q-neg"]);
+    assert_eq!(query_ids(&idx, &scope, &["quantifiable.value=0"])?, ["q-zero"]);
+    let neg_zero = run_q(
+        &idx,
+        &scope,
+        QueryRequest {
+            where_clauses: vec![
+                WhereClause::parse_expr("quantifiable.value>=-250.5")?,
+                WhereClause::parse_expr("quantifiable.value<=0")?,
+            ],
+            sort: Some("id:asc".into()),
+            ..QueryRequest::default()
+        },
+    )?;
+    let nz_ids: Vec<&str> = neg_zero.hits.iter().map(|h| h.id.as_str()).collect();
+    assert_eq!(nz_ids, ["q-neg", "q-zero"]);
+    let nz_agg = &neg_zero.aggregations["USD:ceiling"];
+    assert_eq!(nz_agg.count, 2);
+    assert_eq!(nz_agg.sum_micros, -250_500_000);
+    assert_eq!(nz_agg.min_micros, -250_500_000);
+    assert_eq!(nz_agg.max_micros, 0);
+
+    // > 9e12 falls back to REAL `value` column so 2.5e13 is distinguished from 1.5e13
+    assert_eq!(query_ids(&idx, &scope, &["quantifiable.value>20000000000000"])?, ["q-huge2"]);
+    assert_eq!(
+        query_ids(&idx, &scope, &["quantifiable.value>=10000000000000"])?,
+        ["q-huge1", "q-huge2"]
+    );
+    assert_eq!(query_ids(&idx, &scope, &["synthesizing.spoke=shared:ext-1"])?, ["q-huge1"]);
     Ok(())
 }
