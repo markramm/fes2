@@ -1,7 +1,60 @@
 use crate::schema_sql::SqliteIndex;
-use fes2_model::{CompromisedDep, EpistemicState, EpistemicSummary, ErrorCode, FesError};
+use fes2_model::{
+    CompromisedDep, EpistemicState, EpistemicSummary, ErrorCode, FesError, MetaKind, MetaRecord,
+};
+use fes2_patch::collapse_ascii_whitespace;
 use rusqlite::params;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+pub fn normalize_anchor_quote(quote: Option<&str>) -> Option<String> {
+    quote
+        .map(collapse_ascii_whitespace)
+        .filter(|s| !s.is_empty())
+}
+
+pub fn is_promoting_verification(rec: &MetaRecord) -> bool {
+    if rec.kind != MetaKind::Verification {
+        return false;
+    }
+    let verdict_lower = rec.verdict.as_deref().map(str::to_ascii_lowercase);
+    if matches!(
+        verdict_lower.as_deref(),
+        Some("wrong" | "overstated" | "understated" | "unconfirmed")
+    ) {
+        return false;
+    }
+    let is_kb_self_cite = rec
+        .source_ref
+        .as_deref()
+        .is_some_and(|s| s.trim().to_ascii_lowercase().starts_with("kb:"));
+    let is_tier3 = rec
+        .data
+        .get("source_tier")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|t| t.trim().eq_ignore_ascii_case("3"));
+    !is_kb_self_cite && !is_tier3
+}
+
+/// Returns the indices of active (latest, non-superseded) promoting `Verification` records per `(target, quote)`.
+pub fn active_verification_indices(records: &[MetaRecord]) -> BTreeSet<usize> {
+    let superseded_ids: BTreeSet<&str> = records
+        .iter()
+        .filter(|r| r.resolved || is_promoting_verification(r))
+        .filter_map(|r| r.supersedes.as_deref())
+        .collect();
+    let mut latest_by_anchor: BTreeMap<(String, Option<String>), usize> = BTreeMap::new();
+    for (idx, rec) in records.iter().enumerate() {
+        if !is_promoting_verification(rec)
+            || rec.resolved
+            || superseded_ids.contains(rec.id.as_str())
+        {
+            continue;
+        }
+        let key = (rec.target.clone(), normalize_anchor_quote(rec.quote.as_deref()));
+        latest_by_anchor.insert(key, idx);
+    }
+    latest_by_anchor.into_values().collect()
+}
 
 #[derive(Debug, Clone)]
 struct DirectNodeSignals {

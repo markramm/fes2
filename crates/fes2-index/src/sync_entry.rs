@@ -145,7 +145,8 @@ pub(crate) fn index_single_md_file(
 }
 
 fn tally_meta_signals(doc: &ParsedEntry, records: &[MetaRecord]) -> (i64, i64, i64, i64, i64) {
-    let superseded_ids: BTreeSet<&str> = records
+    let active_verifs = crate::epistemic::active_verification_indices(records);
+    let resolved_superseded_ids: BTreeSet<&str> = records
         .iter()
         .filter(|r| r.resolved)
         .filter_map(|r| r.supersedes.as_deref())
@@ -155,8 +156,8 @@ fn tally_meta_signals(doc: &ParsedEntry, records: &[MetaRecord]) -> (i64, i64, i
     let mut sweeps = 0i64;
     let mut corr_sweeps = 0i64;
     let mut challenges = 0i64;
-    for rec in records {
-        let is_open = !rec.resolved && !superseded_ids.contains(rec.id.as_str());
+    for (idx, rec) in records.iter().enumerate() {
+        let is_open = !rec.resolved && !resolved_superseded_ids.contains(rec.id.as_str());
         let verdict_lower = rec.verdict.as_deref().map(str::to_ascii_lowercase);
         match rec.kind {
             MetaKind::Verification => {
@@ -166,20 +167,7 @@ fn tally_meta_signals(doc: &ParsedEntry, records: &[MetaRecord]) -> (i64, i64, i
                     }
                     continue;
                 }
-                let is_kb_self_cite = rec
-                    .source_ref
-                    .as_deref()
-                    .is_some_and(|s| s.trim().to_ascii_lowercase().starts_with("kb:"));
-                let is_tier3 = rec
-                    .data
-                    .get("source_tier")
-                    .and_then(serde_json::Value::as_str)
-                    .is_some_and(|t| t.trim().eq_ignore_ascii_case("3"));
-                let non_promoting_verdict = matches!(
-                    verdict_lower.as_deref(),
-                    Some("understated" | "unconfirmed")
-                );
-                if is_kb_self_cite || is_tier3 || non_promoting_verdict {
+                if !active_verifs.contains(&idx) {
                     continue;
                 }
                 match evaluate_verification(doc, rec) {
@@ -268,19 +256,23 @@ fn index_facets_and_links(
             serde_json::Value::Null | serde_json::Value::Object(_) => {}
         }
 
-        let is_ref_field = type_spec
-            .and_then(|ts| ts.fields.get(field))
-            .is_some_and(|fs| matches!(fs.field_type, FieldType::Ref | FieldType::RefList))
-            || schema.relations.contains_key(field);
+        let is_ref_field = match type_spec.and_then(|ts| ts.fields.get(field)) {
+            Some(fs) => matches!(fs.field_type, FieldType::Ref | FieldType::RefList),
+            None => schema.relations.contains_key(field),
+        };
         if is_ref_field {
             let role_str = schema
                 .relations
                 .get(field)
                 .and_then(|rel| rel.effective_epistemic_role(field))
                 .map(epistemic_role_str);
+            let mut seen_targets: BTreeSet<(String, String)> = BTreeSet::new();
             for target_raw in extract_ref_strings(val) {
                 let (dst_kb_opt, dst_id) = split_entry_ref(&target_raw);
                 let dst_kb = dst_kb_opt.unwrap_or(kb_name);
+                if !seen_targets.insert((dst_kb.to_owned(), dst_id.to_owned())) {
+                    continue;
+                }
                 tx.execute(
                     "INSERT INTO idx_link (src_kb, src_id, relation, epistemic_role, dst_kb, dst_id, is_wikilink)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)",
@@ -291,12 +283,17 @@ fn index_facets_and_links(
         }
     }
 
+    let mut seen_wikilinks: BTreeSet<(String, String)> = BTreeSet::new();
     for wl in &parsed.wikilinks {
         let dst_kb = wl.kb.as_deref().unwrap_or(kb_name);
+        let target_id = wl.target_id.strip_suffix(".md").unwrap_or(&wl.target_id);
+        if !seen_wikilinks.insert((dst_kb.to_owned(), target_id.to_owned())) {
+            continue;
+        }
         tx.execute(
             "INSERT INTO idx_link (src_kb, src_id, relation, epistemic_role, dst_kb, dst_id, is_wikilink)
              VALUES (?1, ?2, 'wikilink', NULL, ?3, ?4, 1)",
-            params![kb_name, entry_id, dst_kb, wl.target_id],
+            params![kb_name, entry_id, dst_kb, target_id],
         )
         .map_err(sql_err)?;
     }

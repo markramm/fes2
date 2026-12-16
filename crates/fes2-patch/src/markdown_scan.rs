@@ -139,12 +139,13 @@ fn parse_wikilink_inner(inner: &str, line_no: usize) -> Option<WikilinkRef> {
     } else {
         (None, target_part.trim())
     };
-    if raw_id.is_empty() {
+    let clean_id = raw_id.strip_suffix(".md").unwrap_or(raw_id).trim();
+    if clean_id.is_empty() {
         return None;
     }
     Some(WikilinkRef {
         kb,
-        target_id: raw_id.to_owned(),
+        target_id: clean_id.to_owned(),
         anchor,
         line: line_no,
     })
