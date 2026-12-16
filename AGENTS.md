@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Entry point for any AI agent working on **`fes2`**.
+Entry point for any AI agent working on **FeS2** (`fes2`, interactive CLI alias `fes`).
 
 ## Project structure (two sibling Git repositories)
 

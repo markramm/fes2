@@ -1,6 +1,6 @@
-# fes2
+# FeS2
 
-Headless, single-binary Rust knowledge and work-queue engine for humans and AI agents.
+**$\text{FeS}_2$ — Pyrite, distilled in Rust.** Headless, single-binary knowledge and work-queue engine for humans and AI agents (CLI `fes2` / `fes`, localhost REST+SSE, MCP, and LSP).
 
 ## Workspace Layout
 
