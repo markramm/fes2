@@ -90,7 +90,7 @@ pub(crate) fn index_single_md_file(
         tx,
         src.kb_name,
         eid.as_str(),
-        (&f.rel_path, &content_hash),
+        (&f.rel_path, &content_hash, f.mtime_ns),
         &parsed,
         &meta_records,
     )?;
@@ -118,11 +118,11 @@ fn insert_entry_and_fts_rows(
     tx: &Transaction<'_>,
     kb_name: &str,
     eid: &str,
-    path_and_hash: (&str, &str),
+    path_hash_mtime: (&str, &str, i64),
     parsed: &ParsedEntry,
     meta_records: &[MetaRecord],
 ) -> Result<i64, FesError> {
-    let (rel_path, content_hash) = path_and_hash;
+    let (rel_path, content_hash, mtime_ns) = path_hash_mtime;
     let title = parsed
         .fields
         .get("title")
@@ -147,9 +147,9 @@ fn insert_entry_and_fts_rows(
     tx.execute(
         "INSERT INTO idx_entry (
             kb, id, title, entry_type, rel_path, summary, content_hash,
-            fm_start, fm_end, body_start, body_end, fields_json,
+            fm_start, fm_end, body_start, body_end, fields_json, mtime_ns,
             direct_status, verified_anchors, stale_anchors, negative_sweeps, corroborating_sweeps, open_challenges
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
         params![
             kb_name,
             eid,
@@ -163,6 +163,7 @@ fn insert_entry_and_fts_rows(
             i64::try_from(parsed.body_lines.0).unwrap_or(1),
             i64::try_from(parsed.body_lines.1).unwrap_or(1),
             fields_json,
+            mtime_ns,
             direct_status,
             v_cnt,
             s_cnt,

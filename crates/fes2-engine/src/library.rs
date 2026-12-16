@@ -129,7 +129,7 @@ impl LibraryContext {
 
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
-enum KbPathConfig {
+pub(crate) enum KbPathConfig {
     Simple(String),
     Table {
         path: String,
@@ -175,10 +175,10 @@ impl KbPathConfig {
 }
 
 #[derive(Debug, Deserialize)]
-struct LocalLibraryToml {
-    library: String,
+pub(crate) struct LocalLibraryToml {
+    pub(crate) library: String,
     #[serde(default)]
-    kbs: BTreeMap<String, KbPathConfig>,
+    pub(crate) kbs: BTreeMap<String, KbPathConfig>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -295,7 +295,7 @@ fn is_kb_listed_in_ancestor_library_toml(canon_kb_dir: &Path) -> bool {
     false
 }
 
-fn find_ancestor_file(start: &Path, filename: &str) -> Option<PathBuf> {
+pub(crate) fn find_ancestor_file(start: &Path, filename: &str) -> Option<PathBuf> {
     let mut cur = Some(start);
     while let Some(dir) = cur {
         let candidate = dir.join(filename);
@@ -321,7 +321,7 @@ fn env_non_empty(key: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-fn expand_tilde(raw: &str) -> PathBuf {
+pub(crate) fn expand_tilde(raw: &str) -> PathBuf {
     let trimmed = raw.trim();
     if trimmed == "~" {
         return home_dir().unwrap_or_else(|| PathBuf::from(trimmed));
@@ -334,7 +334,7 @@ fn expand_tilde(raw: &str) -> PathBuf {
     PathBuf::from(trimmed)
 }
 
-fn resolve_user_config_path() -> Option<(PathBuf, bool)> {
+pub(crate) fn resolve_user_config_path() -> Option<(PathBuf, bool)> {
     if let Some(raw) = env_non_empty("FES2_CONFIG") {
         return Some((expand_tilde(&raw), true));
     }

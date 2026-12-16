@@ -11,6 +11,7 @@ pub mod meta;
 pub mod outcome;
 pub mod queue;
 pub mod queue_workflows;
+pub mod registry;
 pub mod request;
 pub mod schema;
 mod schema_validate;
@@ -42,6 +43,10 @@ pub use queue_workflows::{
     QueuePullNextRequest, QueueRetestDueOutcome, QueueRetestDueRequest, QueueReviewOutcome,
     QueueReviewQueueOutcome, QueueReviewQueueRequest, QueueReviewRequest, QueueSubmitRequest,
     ReviewVerdict,
+};
+pub use registry::{
+    DiscoveredKbEntry, KbDiscoverOutcome, KbListOutcome, KbRegistryWriteOutcome,
+    LibraryTrustOutcome, RegisteredKbEntry, RegistryOutcome,
 };
 pub use request::{
     CreateRequest, DeleteRequest, FeedbackRequest, GetRequest, InitRequest, InitTemplate,

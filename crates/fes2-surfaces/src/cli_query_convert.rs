@@ -1,4 +1,6 @@
-use crate::cli_query_args::{CreateArgs, MigrateArgs, PatchArgs, QueryArgs};
+use crate::cli_query_args::{
+    CreateArgs, LinkArgs, MigrateArgs, PatchArgs, QueryArgs, TagsArgs, TimelineArgs,
+};
 use fes2_model::{
     CreateRequest, ErrorCode, FesError, MigrateRequest, PatchOp, PatchRequest, QueryRequest,
     Request, WhereClause,
@@ -59,6 +61,180 @@ pub(crate) fn build_query_request(q: QueryArgs) -> Result<Request, FesError> {
         limit: q.limit,
         offset: q.offset,
     }))
+}
+
+pub(crate) fn build_tags_request(t: TagsArgs) -> Result<Request, FesError> {
+    let mut where_clauses = Vec::with_capacity(t.where_clauses.len());
+    for raw in &t.where_clauses {
+        where_clauses.push(WhereClause::parse_expr(raw)?);
+    }
+    let entry_types = clean_non_empty(t.entry_types);
+    let entry_type = (entry_types.len() == 1).then(|| entry_types[0].clone());
+    Ok(Request::Query(QueryRequest {
+        kbs: t.kbs,
+        text: None,
+        entry_type,
+        entry_types,
+        tag: None,
+        tags: Vec::new(),
+        where_clauses,
+        epistemic_filter: None,
+        group_by: Some("tags".to_owned()),
+        sort: None,
+        since: t.since,
+        until: t.until,
+        include_fields: false,
+        fields: Vec::new(),
+        limit: 1,
+        offset: 0,
+    }))
+}
+
+pub(crate) fn build_timeline_request(t: TimelineArgs) -> Result<Request, FesError> {
+    if t.limit == 0 {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "timeline --limit must be >= 1",
+        ));
+    }
+    let mut where_clauses = Vec::with_capacity(t.where_clauses.len());
+    for raw in &t.where_clauses {
+        where_clauses.push(WhereClause::parse_expr(raw)?);
+    }
+    let (range_since, range_until) = match t.range.as_deref() {
+        Some(raw) => parse_timeline_range(raw)?,
+        None => (None, None),
+    };
+    let mut since = t.since.or(range_since);
+    let until = t.until.or(range_until);
+    if since.is_none() && until.is_none() {
+        since = Some("0000-01-01".to_owned());
+    }
+
+    let entry_types = clean_non_empty(t.entry_types);
+    let entry_type = (entry_types.len() == 1).then(|| entry_types[0].clone());
+    let tags = clean_non_empty(t.tags);
+    let tag = (tags.len() == 1).then(|| tags[0].clone());
+    let mut fields = clean_non_empty(t.fields);
+    if fields.is_empty() && !t.include_fields {
+        fields.push("date".to_owned());
+    }
+
+    Ok(Request::Query(QueryRequest {
+        kbs: t.kbs,
+        text: None,
+        entry_type,
+        entry_types,
+        tag,
+        tags,
+        where_clauses,
+        epistemic_filter: None,
+        group_by: None,
+        sort: Some(t.sort.unwrap_or_else(|| "date:asc".to_owned())),
+        since,
+        until,
+        include_fields: t.include_fields,
+        fields,
+        limit: t.limit,
+        offset: t.offset,
+    }))
+}
+
+pub(crate) fn build_link_request(l: LinkArgs) -> Result<Request, FesError> {
+    let field = l.rel.trim().to_owned();
+    let target = l.dst.trim().to_owned();
+    if field.is_empty() || target.is_empty() {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "link requires non-empty <REL> and <DST>",
+        ));
+    }
+    Ok(Request::Patch(PatchRequest {
+        kb: l.kb,
+        id: l.src,
+        expect_hash: l.expect_hash,
+        reason: None,
+        ops: vec![PatchOp::Append {
+            field,
+            value: serde_json::Value::String(target),
+        }],
+        dry_run: l.dry_run,
+    }))
+}
+
+fn clean_non_empty(items: Vec<String>) -> Vec<String> {
+    items
+        .into_iter()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn parse_timeline_range(raw: &str) -> Result<(Option<String>, Option<String>), FesError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "timeline range must not be empty",
+        ));
+    }
+    if let Some((a, b)) = trimmed.split_once("..") {
+        let a_t = a.trim();
+        let b_t = b.trim();
+        if a_t.is_empty() && b_t.is_empty() {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!("invalid timeline range '{raw}'"),
+            ));
+        }
+        let since = (!a_t.is_empty()).then(|| expand_timeline_bound(a_t, false));
+        let until = (!b_t.is_empty()).then(|| expand_timeline_bound(b_t, true));
+        return Ok((since, until));
+    }
+    Ok((
+        Some(expand_timeline_bound(trimmed, false)),
+        Some(expand_timeline_bound(trimmed, true)),
+    ))
+}
+
+fn expand_timeline_bound(raw: &str, is_upper: bool) -> String {
+    if raw.len() == 4 && raw.bytes().all(|b| b.is_ascii_digit()) {
+        return if is_upper {
+            format!("{raw}-12-31")
+        } else {
+            format!("{raw}-01-01")
+        };
+    }
+    if raw.len() == 7 {
+        if let Some((y_s, m_s)) = raw.split_once('-') {
+            if let (Ok(year), Ok(month)) = (y_s.parse::<i32>(), m_s.parse::<u32>()) {
+                if (1..=12).contains(&month) {
+                    if !is_upper {
+                        return format!("{raw}-01");
+                    }
+                    let last_day = days_in_month(year, month);
+                    return format!("{raw}-{last_day:02}");
+                }
+            }
+        }
+    }
+    raw.to_owned()
+}
+
+fn days_in_month(year: i32, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            let is_leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
+            if is_leap {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 30,
+    }
 }
 
 pub(crate) fn build_create_request(c: CreateArgs) -> Result<Request, FesError> {

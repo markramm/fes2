@@ -1,0 +1,245 @@
+use crate::fs_lock::atomic_write_str;
+use crate::library::{expand_tilde, find_ancestor_file, resolve_user_config_path};
+use fes2_model::{ErrorCode, FesError, KbSchema};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+pub(crate) fn require_config_path() -> Result<PathBuf, FesError> {
+    resolve_user_config_path().map(|(p, _)| p).ok_or_else(|| {
+        FesError::new(
+            ErrorCode::IoError,
+            "cannot resolve config path: set FES2_CONFIG or HOME",
+        )
+    })
+}
+
+pub(crate) fn read_or_empty_config_table(config_path: &Path) -> Result<toml::Table, FesError> {
+    if !config_path.is_file() {
+        return Ok(toml::Table::new());
+    }
+    read_config_table(config_path)
+}
+
+pub(crate) fn read_config_table(config_path: &Path) -> Result<toml::Table, FesError> {
+    let raw = std::fs::read_to_string(config_path).map_err(|err| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed reading '{}': {err}", config_path.display()),
+        )
+    })?;
+    toml::from_str::<toml::Table>(&raw).map_err(|err| {
+        FesError::new(
+            ErrorCode::SchemaMismatch,
+            format!("invalid config '{}': {err}", config_path.display()),
+        )
+    })
+}
+
+pub(crate) fn write_config_table_atomic(
+    config_path: &Path,
+    root: &toml::Table,
+) -> Result<(), FesError> {
+    let rendered = toml::to_string_pretty(root).map_err(|err| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed serializing config TOML: {err}"),
+        )
+    })?;
+    atomic_write_str(config_path, &rendered)
+}
+
+pub(crate) fn ensure_table_field<'a>(
+    parent: &'a mut toml::Table,
+    key: &str,
+    config_path: &Path,
+) -> Result<&'a mut toml::Table, FesError> {
+    if !parent.contains_key(key) {
+        parent.insert(key.to_owned(), toml::Value::Table(toml::Table::new()));
+    }
+    parent
+        .get_mut(key)
+        .and_then(toml::Value::as_table_mut)
+        .ok_or_else(|| {
+            FesError::new(
+                ErrorCode::SchemaMismatch,
+                format!(
+                    "'{key}' in '{}' must be a TOML table",
+                    config_path.display()
+                ),
+            )
+        })
+}
+
+pub(crate) fn upsert_kb_entry(
+    lib_tbl: &mut toml::Table,
+    name: &str,
+    canon_str: &str,
+) -> Result<&'static str, FesError> {
+    match lib_tbl.get_mut(name) {
+        Some(toml::Value::Table(tbl)) => {
+            tbl.insert("path".to_owned(), toml::Value::String(canon_str.to_owned()));
+            Ok("updated")
+        }
+        Some(toml::Value::String(existing)) => {
+            *existing = canon_str.to_owned();
+            Ok("updated")
+        }
+        Some(_) => Err(FesError::new(
+            ErrorCode::SchemaMismatch,
+            format!("existing KB entry '{name}' must be a path string or table"),
+        )),
+        None => {
+            lib_tbl.insert(name.to_owned(), toml::Value::String(canon_str.to_owned()));
+            Ok("added")
+        }
+    }
+}
+
+pub(crate) fn extract_kb_path_str(val: &toml::Value) -> Option<&str> {
+    match val {
+        toml::Value::String(s) => Some(s.as_str()),
+        toml::Value::Table(t) => t.get("path").and_then(toml::Value::as_str),
+        toml::Value::Integer(_)
+        | toml::Value::Float(_)
+        | toml::Value::Boolean(_)
+        | toml::Value::Datetime(_)
+        | toml::Value::Array(_) => None,
+    }
+}
+
+pub(crate) fn extract_string_array(root: &toml::Table, key: &str) -> Vec<String> {
+    root.get(key)
+        .and_then(toml::Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(toml::Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub(crate) fn validate_kb_name(name: &str) -> Result<(), FesError> {
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || trimmed != name
+        || trimmed.contains(':')
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.chars().any(char::is_whitespace)
+    {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("invalid KB name '{name}'"),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn resolve_input_path(cwd: &Path, input: &Path) -> PathBuf {
+    let raw = input.to_string_lossy();
+    let expanded = if raw == "~" || raw.starts_with("~/") {
+        expand_tilde(&raw)
+    } else {
+        input.to_path_buf()
+    };
+    if expanded.is_absolute() {
+        expanded
+    } else {
+        cwd.join(expanded)
+    }
+}
+
+pub(crate) fn resolve_and_validate_kb_dir(cwd: &Path, path: &Path) -> Result<PathBuf, FesError> {
+    let joined = resolve_input_path(cwd, path);
+    let canon = std::fs::canonicalize(&joined).map_err(|err| {
+        FesError::new(
+            ErrorCode::KbNotFound,
+            format!("KB path '{}' does not exist: {err}", joined.display()),
+        )
+    })?;
+    let schema_path = canon.join("kb.yaml");
+    let raw = std::fs::read_to_string(&schema_path).map_err(|err| {
+        FesError::new(
+            ErrorCode::KbNotFound,
+            format!("missing or unreadable '{}': {err}", schema_path.display()),
+        )
+    })?;
+    let _ = KbSchema::parse_yaml(&raw)?;
+    Ok(canon)
+}
+
+pub(crate) fn resolve_library_toml_target(
+    cwd: &Path,
+    explicit: Option<&Path>,
+) -> Result<PathBuf, FesError> {
+    if let Some(p) = explicit {
+        let resolved = resolve_input_path(cwd, p);
+        if resolved.is_dir() {
+            return Ok(resolved.join(".fes2-library.toml"));
+        }
+        return Ok(resolved);
+    }
+    let canon_cwd = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+    find_ancestor_file(&canon_cwd, ".fes2-library.toml").ok_or_else(|| {
+        FesError::new(
+            ErrorCode::NotFound,
+            format!(
+                "no .fes2-library.toml found at or above '{}'",
+                canon_cwd.display()
+            ),
+        )
+        .with_suggestion(
+            "Pass a path to .fes2-library.toml or run inside a workspace containing one.",
+        )
+    })
+}
+
+pub(crate) fn collect_kb_dirs_recursive(
+    root: &Path,
+    out: &mut Vec<(String, PathBuf)>,
+) -> Result<(), FesError> {
+    let mut visited = BTreeSet::new();
+    walk_kb_dirs(root, &mut visited, out)
+}
+
+fn walk_kb_dirs(
+    dir: &Path,
+    visited: &mut BTreeSet<PathBuf>,
+    out: &mut Vec<(String, PathBuf)>,
+) -> Result<(), FesError> {
+    let Ok(canon) = std::fs::canonicalize(dir) else {
+        return Ok(());
+    };
+    if !visited.insert(canon.clone()) {
+        return Ok(());
+    }
+    let kb_yaml = canon.join("kb.yaml");
+    if kb_yaml.is_file() {
+        if let Ok(raw) = std::fs::read_to_string(&kb_yaml) {
+            if let Ok(schema) = KbSchema::parse_yaml(&raw) {
+                out.push((schema.name, canon.clone()));
+            }
+        }
+    }
+    let Ok(rd) = std::fs::read_dir(&canon) else {
+        return Ok(());
+    };
+    let mut subdirs: Vec<PathBuf> = rd
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name();
+            let s = name.to_str()?;
+            if s.starts_with('.') || matches!(s, "_templates" | "target" | "node_modules") {
+                return None;
+            }
+            let p = e.path();
+            p.is_dir().then_some(p)
+        })
+        .collect();
+    subdirs.sort();
+    for sub in subdirs {
+        walk_kb_dirs(&sub, visited, out)?;
+    }
+    Ok(())
+}

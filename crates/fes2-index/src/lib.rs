@@ -14,6 +14,7 @@ mod query_graph_algo;
 mod query_protocol;
 mod query_protocol_agg;
 mod query_protocol_sql;
+mod query_sort;
 mod query_where;
 pub mod read_ops;
 pub mod schema_sql;
