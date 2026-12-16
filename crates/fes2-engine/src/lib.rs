@@ -28,6 +28,7 @@ mod ops_schema;
 mod ops_write;
 pub mod registry;
 mod registry_helpers;
+pub mod registry_import_v1;
 mod validate;
 mod validate_state_rules;
 
@@ -37,6 +38,7 @@ pub use registry::{
     add_registered_kb, discover_and_register_kbs, list_registered_kbs, remove_registered_kb,
     trust_library_file,
 };
+pub use registry_import_v1::import_v1_registry;
 
 use fes2_index::SqliteIndex;
 use fes2_model::{split_entry_ref, FesError, Outcome, Principal, Request, SyncOutcome};

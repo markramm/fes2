@@ -353,7 +353,7 @@ pub fn trust_library_file(
     })
 }
 
-fn resolve_target_library_for_write(
+pub(crate) fn resolve_target_library_for_write(
     root: &toml::Table,
     explicit: Option<&str>,
 ) -> Result<String, FesError> {

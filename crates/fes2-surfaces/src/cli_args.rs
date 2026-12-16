@@ -446,6 +446,20 @@ pub enum KbSubcommand {
         #[arg(long = "library")]
         library: Option<String>,
     },
+    /// Import a legacy v1 `config.yaml` multi-KB registry into user config atomically
+    ImportV1 {
+        /// Path to legacy v1 `config.yaml`
+        path: PathBuf,
+        /// Target library name in config (defaults to `default_library`, single library, or `default`)
+        #[arg(long = "library")]
+        library: Option<String>,
+        /// Preview imported entries without writing user config
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+        /// Skip entries whose target directory does not exist instead of failing
+        #[arg(long = "skip-missing")]
+        skip_missing: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -532,6 +546,17 @@ mod tests {
         );
         assert!(Cli::try_parse_from(["fes", "kb", "remove", "mykb"]).is_ok());
         assert!(Cli::try_parse_from(["fes", "kb", "discover", "."]).is_ok());
+        assert!(Cli::try_parse_from([
+            "fes",
+            "kb",
+            "import-v1",
+            "./config.yaml",
+            "--library",
+            "prod",
+            "--dry-run",
+            "--skip-missing",
+        ])
+        .is_ok());
         assert!(Cli::try_parse_from(["fes", "library", "trust"]).is_ok());
         assert!(Cli::try_parse_from(["fes", "timeline", "2026-01..2026-12"]).is_ok());
         assert!(Cli::try_parse_from(["fes", "link", "a", "supports", "b"]).is_ok());
