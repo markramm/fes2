@@ -2,9 +2,11 @@
 
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Barrier};
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -152,7 +154,14 @@ fn cli_queue_pull_submit_and_review_workflow() {
     assert_eq!(v_rq["total"], 1);
     assert_eq!(v_rq["items"][0]["id"], "t-work");
 
-    let (c_no_reason, _, _) = run_fes(
+    let (c_claim, _, _) = run_fes(
+        &kb_dir,
+        &cache_dir,
+        &["queue", "claim", "t-work", "--worker", "rev-lease"],
+    );
+    assert_eq!(c_claim, 0);
+
+    let (c_no_reason, v_no_reason, _) = run_fes(
         &kb_dir,
         &cache_dir,
         &[
@@ -165,6 +174,10 @@ fn cli_queue_pull_submit_and_review_workflow() {
         ],
     );
     assert_eq!(c_no_reason, 1);
+    assert_eq!(v_no_reason["error"]["code"], "TRANSITION_DENIED");
+    let (_, v_still, _) = run_fes(&kb_dir, &cache_dir, &["queue", "check-ready", "t-work"]);
+    assert_eq!(v_still["status"], "review");
+    assert_eq!(v_still["active_lease"]["worker_id"], "rev-lease");
 
     let (c_chg, v_chg, _) = run_fes(
         &kb_dir,
@@ -183,33 +196,215 @@ fn cli_queue_pull_submit_and_review_workflow() {
     assert_eq!(c_chg, 0);
     assert_eq!(v_chg["verdict"], "changes_requested");
     assert_eq!(v_chg["to_status"], "accepted");
+    assert!(v_chg["lease"].is_null());
+
+    let (c_ready, v_ready, _) = run_fes(&kb_dir, &cache_dir, &["queue", "ready"]);
+    assert_eq!(c_ready, 0);
+    assert_eq!(v_ready["items"][0]["id"], "t-work");
+
+    let (c_meta, v_meta, _) = run_fes(&kb_dir, &cache_dir, &["meta", "list", "t-work"]);
+    assert_eq!(c_meta, 0);
+    let kinds: Vec<&str> = v_meta["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r["record"]["kind"].as_str())
+        .collect();
+    assert!(kinds.contains(&"review") && kinds.contains(&"work_log"));
+}
+
+#[test]
+fn cli_queue_pull_next_concurrent_race_and_lease_held_exit_4() {
+    let (_tmp, kb_dir, cache_dir) = setup_software_kb();
+    seed_item(&kb_dir, &cache_dir, "r-1", "accepted", "critical", &[]);
+    seed_item(&kb_dir, &cache_dir, "r-2", "accepted", "high", &[]);
+
+    let workers = 6usize;
+    let barrier = Arc::new(Barrier::new(workers));
+    let outcomes: Vec<_> = std::thread::scope(|s| {
+        (0..workers)
+            .map(|i| {
+                let b = Arc::clone(&barrier);
+                let (kb, cache) = (&kb_dir, &cache_dir);
+                s.spawn(move || {
+                    let w = format!("cli-w-{i}");
+                    b.wait();
+                    run_fes(kb, cache, &["queue", "pull-next", "--worker", &w])
+                })
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|h| h.join().unwrap())
+            .collect()
+    });
+
+    let mut winners = BTreeSet::new();
+    for (code, val, err) in &outcomes {
+        if *code == 0 {
+            if val["claimed"] == true {
+                let id = val["item"]["id"].as_str().unwrap().to_owned();
+                assert!(winners.insert(id), "duplicate winner: {outcomes:?}");
+            }
+        } else {
+            assert_eq!(
+                *code, 4,
+                "expected exit 4 for race loser, got {code}: {err}"
+            );
+            assert_eq!(val["error"]["code"], "LEASE_HELD");
+        }
+    }
+    assert_eq!(
+        winners.len(),
+        2,
+        "expected both items claimed once: {outcomes:?}"
+    );
+
+    let (c_claim, v_claim, _) = run_fes(
+        &kb_dir,
+        &cache_dir,
+        &["queue", "claim", "r-1", "--worker", "loser-w"],
+    );
+    assert_eq!(c_claim, 4);
+    assert_eq!(v_claim["error"]["code"], "LEASE_HELD");
+
+    let (c_sub, v_sub, _) = run_fes(
+        &kb_dir,
+        &cache_dir,
+        &["queue", "submit", "r-1", "--worker", "loser-w"],
+    );
+    assert_eq!(c_sub, 4);
+    assert_eq!(v_sub["error"]["code"], "LEASE_HELD");
 }
 
 #[test]
 fn cli_queue_park_retest_due_asks_and_absorb() {
     let (_tmp, kb_dir, cache_dir) = setup_software_kb();
     seed_item(&kb_dir, &cache_dir, "t-work", "accepted", "high", &[]);
-
-    let (c_park, _, _) = run_fes(
+    seed_item(&kb_dir, &cache_dir, "t-due", "accepted", "medium", &[]);
+    seed_item(&kb_dir, &cache_dir, "t-fut", "accepted", "low", &[]);
+    seed_item(&kb_dir, &cache_dir, "t-ask", "accepted", "medium", &[]);
+    let (c_set, _, err_set) = run_fes(
         &kb_dir,
         &cache_dir,
-        &["queue", "park", "t-work", "--awaiting", "ops-team"],
+        &[
+            "patch",
+            "t-ask",
+            "--set",
+            r#"ask={"for":"sec-team","kind":"security_review"}"#,
+        ],
     );
-    assert_eq!(c_park, 0);
+    assert_eq!(c_set, 0, "patch ask failed: {err_set}");
+
+    assert_eq!(
+        run_fes(
+            &kb_dir,
+            &cache_dir,
+            &["queue", "park", "t-work", "--awaiting", "ops-team"]
+        )
+        .0,
+        0
+    );
+    assert_eq!(
+        run_fes(
+            &kb_dir,
+            &cache_dir,
+            &[
+                "queue",
+                "park",
+                "t-due",
+                "--awaiting",
+                "ops-team",
+                "--retest-after",
+                "2020-01-01"
+            ]
+        )
+        .0,
+        0
+    );
+    assert_eq!(
+        run_fes(
+            &kb_dir,
+            &cache_dir,
+            &[
+                "queue",
+                "park",
+                "t-fut",
+                "--awaiting",
+                "ops-team",
+                "--retest-after",
+                "2099-01-01"
+            ]
+        )
+        .0,
+        0
+    );
+
+    let (c_ready, v_ready, _) = run_fes(&kb_dir, &cache_dir, &["queue", "ready"]);
+    assert_eq!(c_ready, 0);
+    let ready_ids: Vec<&str> = v_ready["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["id"].as_str())
+        .collect();
+    assert_eq!(ready_ids, vec!["t-ask"]);
+
+    let (c_chk, v_chk, _) = run_fes(&kb_dir, &cache_dir, &["queue", "check-ready", "t-work"]);
+    assert_eq!(c_chk, 0);
+    assert_eq!(v_chk["ready"], false);
+    assert_eq!(v_chk["parked_awaiting"], "ops-team");
+
+    let (c_due, v_due, _) = run_fes(&kb_dir, &cache_dir, &["queue", "retest-due"]);
+    assert_eq!(c_due, 0);
+    assert_eq!(v_due["total"], 1);
+    assert_eq!(v_due["items"][0]["id"], "t-due");
 
     let (c_ret, v_ret, _) = run_fes(&kb_dir, &cache_dir, &["queue", "retest-due", "--undated"]);
     assert_eq!(c_ret, 0);
+    assert_eq!(v_ret["total"], 1);
     assert_eq!(v_ret["items"][0]["id"], "t-work");
 
-    let (c_asks, v_asks, _) = run_fes(&kb_dir, &cache_dir, &["queue", "asks", "--for", "ops-team"]);
+    verify_cli_asks_and_absorb(&kb_dir, &cache_dir);
+}
+
+fn verify_cli_asks_and_absorb(kb_dir: &Path, cache_dir: &Path) {
+    let (c_asks_fb, v_asks_fb, _) = run_fes(
+        kb_dir,
+        cache_dir,
+        &["queue", "asks", "--kind", "parked_awaiting"],
+    );
+    assert_eq!(c_asks_fb, 0);
+    assert_eq!(v_asks_fb["total"], 3);
+    assert!(v_asks_fb["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|i| i["from_fallback"] == true));
+
+    let (c_asks, v_asks, _) = run_fes(
+        kb_dir,
+        cache_dir,
+        &[
+            "queue",
+            "asks",
+            "--for",
+            "sec-team",
+            "--kind",
+            "security_review",
+        ],
+    );
     assert_eq!(c_asks, 0);
-    assert_eq!(v_asks["items"][0]["id"], "t-work");
+    assert_eq!(v_asks["total"], 1);
+    assert_eq!(v_asks["items"][0]["id"], "t-ask");
+    assert_eq!(v_asks["items"][0]["from_fallback"], false);
 
     let md_path = kb_dir.join("backlog").join("t-work.md");
+    let before_bytes = std::fs::read(&md_path).unwrap();
     let before_mtime = std::fs::metadata(&md_path).unwrap().modified().unwrap();
+    std::thread::sleep(Duration::from_millis(20));
     let (c_abs, v_abs, _) = run_fes(
-        &kb_dir,
-        &cache_dir,
+        kb_dir,
+        cache_dir,
         &[
             "queue",
             "absorb",
@@ -226,10 +421,18 @@ fn cli_queue_park_retest_due_asks_and_absorb() {
         .unwrap()
         .iter()
         .any(|r| r["record"]["kind"] == "absorption"));
+    assert_eq!(before_bytes, std::fs::read(&md_path).unwrap());
     assert_eq!(
         before_mtime,
         std::fs::metadata(&md_path).unwrap().modified().unwrap()
     );
+    let (c_ml, v_ml, _) = run_fes(
+        kb_dir,
+        cache_dir,
+        &["meta", "list", "t-work", "--kind", "absorption"],
+    );
+    assert_eq!(c_ml, 0);
+    assert_eq!(v_ml["records"].as_array().unwrap().len(), 1);
 }
 
 #[test]
@@ -305,13 +508,18 @@ fn verify_mcp_queue_contract(kb_dir: &Path, cache_dir: &Path) {
         let reqs = [
             json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
             json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"queue_inspect","arguments":{"action":"check_ready","id":"mcp-q"}}}),
-            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"queue_inspect","arguments":{"action":"retest_due","undated":true}}}),
-            json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"queue_inspect","arguments":{"action":"asks","for":"vendor"}}}),
-            json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"queue_act","arguments":{"action":"pull_next","worker_id":"mcp-w"}}}),
-            json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"queue_act","arguments":{"action":"submit","id":"mcp-q","worker_id":"mcp-w","note":"Done"}}}),
-            json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"queue_inspect","arguments":{"action":"review_queue"}}}),
-            json!({"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"queue_act","arguments":{"action":"review","id":"mcp-q","verdict":"approved","reviewer":"mcp-rev"}}}),
-            json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"queue_act","arguments":{"action":"absorb","id":"rpc-1","note":"Absorbed via MCP"}}}),
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"queue_inspect","arguments":{"action":"oldest"}}}),
+            json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"queue_inspect","arguments":{"action":"retest_due","undated":true}}}),
+            json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"queue_inspect","arguments":{"action":"asks","for":"vendor"}}}),
+            json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"queue_act","arguments":{"action":"pull_next","worker_id":"mcp-w"}}}),
+            json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"queue_act","arguments":{"action":"submit","id":"mcp-q","worker_id":"mcp-w","note":"Done"}}}),
+            json!({"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"queue_inspect","arguments":{"action":"review_queue"}}}),
+            json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"queue_act","arguments":{"action":"review","id":"mcp-q","verdict":"changes_requested","reviewer":"mcp-rev"}}}),
+            json!({"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"queue_act","arguments":{"action":"review","id":"mcp-q","verdict":"changes_requested","reviewer":"mcp-rev","reason":"Re-check"}}}),
+            json!({"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"queue_act","arguments":{"action":"submit","id":"mcp-q","worker_id":"mcp-w"}}}),
+            json!({"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"queue_act","arguments":{"action":"review","id":"mcp-q","verdict":"approved","reviewer":"mcp-rev"}}}),
+            json!({"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"queue_act","arguments":{"action":"park","id":"rpc-1","awaiting":"vendor-2","retest_after":"2026-12-31"}}}),
+            json!({"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"queue_act","arguments":{"action":"absorb","id":"rpc-1","note":"Absorbed via MCP"}}}),
         ];
         for r in reqs {
             writeln!(sin, "{r}").unwrap();
@@ -323,7 +531,7 @@ fn verify_mcp_queue_contract(kb_dir: &Path, cache_dir: &Path) {
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    assert_eq!(lines.len(), 9);
+    assert_eq!(lines.len(), 14);
     let tools = lines[0]["result"]["tools"].as_array().unwrap();
     assert_eq!(tools.len(), 15);
     assert_eq!(
@@ -336,25 +544,42 @@ fn verify_mcp_queue_contract(kb_dir: &Path, cache_dir: &Path) {
     assert_eq!(lines[1]["result"]["structuredContent"]["ready"], true);
     assert_eq!(
         lines[2]["result"]["structuredContent"]["items"][0]["id"],
-        "rpc-1"
+        "mcp-q"
     );
     assert_eq!(
         lines[3]["result"]["structuredContent"]["items"][0]["id"],
         "rpc-1"
     );
-    assert_eq!(lines[4]["result"]["structuredContent"]["claimed"], true);
     assert_eq!(
-        lines[4]["result"]["structuredContent"]["item"]["id"],
+        lines[4]["result"]["structuredContent"]["items"][0]["id"],
+        "rpc-1"
+    );
+    assert_eq!(lines[5]["result"]["structuredContent"]["claimed"], true);
+    assert_eq!(
+        lines[5]["result"]["structuredContent"]["item"]["id"],
         "mcp-q"
     );
     assert_eq!(
-        lines[5]["result"]["structuredContent"]["action"],
+        lines[6]["result"]["structuredContent"]["action"],
         "transition:review"
     );
     assert_eq!(
-        lines[6]["result"]["structuredContent"]["items"][0]["id"],
+        lines[7]["result"]["structuredContent"]["items"][0]["id"],
         "mcp-q"
     );
-    assert_eq!(lines[7]["result"]["structuredContent"]["to_status"], "done");
-    assert_eq!(lines[8]["result"]["isError"], false);
+    assert_eq!(lines[8]["result"]["isError"], true);
+    assert_eq!(
+        lines[9]["result"]["structuredContent"]["to_status"],
+        "accepted"
+    );
+    assert_eq!(
+        lines[10]["result"]["structuredContent"]["action"],
+        "transition:review"
+    );
+    assert_eq!(
+        lines[11]["result"]["structuredContent"]["to_status"],
+        "done"
+    );
+    assert_eq!(lines[12]["result"]["structuredContent"]["changed"], true);
+    assert_eq!(lines[13]["result"]["isError"], false);
 }

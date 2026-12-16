@@ -1,151 +1,24 @@
 #![allow(clippy::unwrap_used)]
 
+#[path = "m3_4_queue_workflows_helpers/mod.rs"]
+mod helpers;
+
+use chrono::{Duration, Utc};
 use fes2_engine::Engine;
 use fes2_model::{
-    CreateRequest, ErrorCode, GetRequest, InitRequest, InitTemplate, MetaKind, MetaListRequest,
-    Outcome, Principal, QueueAbsorbRequest, QueueAsksOutcome, QueueAsksRequest,
-    QueueCheckReadyOutcome, QueueCheckReadyRequest, QueueClaimRequest, QueueOldestRequest,
-    QueueParkRequest, QueuePullNextOutcome, QueuePullNextRequest, QueueRetestDueRequest,
-    QueueReviewOutcome, QueueReviewQueueRequest, QueueReviewRequest, QueueSubmitRequest, Request,
+    CreateRequest, ErrorCode, MetaKind, MetaListRequest, Outcome, Principal, QueueAbsorbRequest,
+    QueueOldestRequest, QueuePullNextRequest, QueuePulseRequest, QueueReviewQueueRequest, Request,
     ReviewVerdict,
+};
+use helpers::{
+    asks, check_ready, claim, create_backlog, exec_ok, get_entry_hash, init_sw_kb, park_item,
+    pull_next, ready_ids, retest_due_ids, review_item, submit_item,
 };
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Barrier};
 use tempfile::TempDir;
-
-fn init_sw_kb(kb_dir: &Path, cache_dir: &Path) -> Engine {
-    let engine = Engine::new(kb_dir).with_cache_dir(cache_dir);
-    engine
-        .execute(Request::Init(InitRequest {
-            dir: kb_dir.to_path_buf(),
-            name: Some("proj".to_owned()),
-            template: InitTemplate::Software,
-        }))
-        .unwrap();
-    engine
-}
-
-fn create_backlog(
-    engine: &Engine,
-    id: &str,
-    status: &str,
-    extra: BTreeMap<String, serde_json::Value>,
-    body: &str,
-) {
-    let mut fields = BTreeMap::from([
-        ("kind".to_owned(), json!("feature")),
-        ("status".to_owned(), json!(status)),
-    ]);
-    fields.extend(extra);
-    engine
-        .execute(Request::Create(CreateRequest {
-            kb: None,
-            entry_type: "backlog_item".to_owned(),
-            id: Some(id.to_owned()),
-            title: format!("Item {id}"),
-            summary: None,
-            tags: Vec::new(),
-            fields,
-            body: body.to_owned(),
-            dry_run: false,
-        }))
-        .unwrap();
-}
-
-macro_rules! unwrap_outcome {
-    ($expr:expr, $variant:path) => {{
-        if let $variant(val) = $expr {
-            Some(val)
-        } else {
-            None
-        }
-        .unwrap()
-    }};
-}
-
-fn check_ready(engine: &Engine, id: &str) -> QueueCheckReadyOutcome {
-    let out = engine
-        .execute(Request::QueueCheckReady(QueueCheckReadyRequest {
-            kb: None,
-            id: id.into(),
-        }))
-        .unwrap();
-    unwrap_outcome!(out, Outcome::QueueCheckReady)
-}
-
-fn pull_next(engine: &Engine, worker: &str) -> QueuePullNextOutcome {
-    let out = engine
-        .execute(Request::QueuePullNext(QueuePullNextRequest {
-            kb: None,
-            worker_id: Some(worker.into()),
-            run_id: None,
-            ttl_secs: 300,
-        }))
-        .unwrap();
-    unwrap_outcome!(out, Outcome::QueuePullNext)
-}
-
-fn review_item(
-    engine: &Engine,
-    id: &str,
-    verdict: ReviewVerdict,
-    reason: Option<&str>,
-) -> Result<QueueReviewOutcome, fes2_model::FesError> {
-    let out = engine.execute(Request::QueueReview(QueueReviewRequest {
-        kb: None,
-        id: id.into(),
-        verdict,
-        reviewer: Some("rev-1".into()),
-        reason: reason.map(str::to_owned),
-        expect_hash: None,
-    }))?;
-    Ok(unwrap_outcome!(out, Outcome::QueueReview))
-}
-
-fn asks(engine: &Engine, for_actor: Option<&str>, kind: Option<&str>) -> QueueAsksOutcome {
-    let out = engine
-        .execute(Request::QueueAsks(QueueAsksRequest {
-            kb: None,
-            for_actor: for_actor.map(str::to_owned),
-            kind: kind.map(str::to_owned),
-            limit: 25,
-        }))
-        .unwrap();
-    unwrap_outcome!(out, Outcome::QueueAsks)
-}
-
-fn submit_item(
-    engine: &Engine,
-    id: &str,
-    worker: Option<&str>,
-    note: Option<&str>,
-) -> Result<fes2_model::LeaseOutcome, fes2_model::FesError> {
-    let out = engine.execute(Request::QueueSubmit(QueueSubmitRequest {
-        kb: None,
-        id: id.into(),
-        worker_id: worker.map(str::to_owned),
-        note: note.map(str::to_owned),
-        expect_hash: None,
-    }))?;
-    Ok(unwrap_outcome!(out, Outcome::Lease))
-}
-
-fn retest_due_ids(engine: &Engine, undated: bool) -> Vec<String> {
-    let out = engine
-        .execute(Request::QueueRetestDue(QueueRetestDueRequest {
-            kb: None,
-            undated,
-            limit: 10,
-        }))
-        .unwrap();
-    unwrap_outcome!(out, Outcome::QueueRetestDue)
-        .items
-        .into_iter()
-        .map(|i| i.item.id)
-        .collect()
-}
 
 #[test]
 fn check_ready_diagnoses_status_lease_blockers_park_and_gates() {
@@ -229,15 +102,7 @@ types:
     assert!(c_ok.ready);
     assert!(c_ok.reasons.is_empty());
 
-    engine
-        .execute(Request::QueueClaim(QueueClaimRequest {
-            kb: None,
-            id: "b-ready".into(),
-            worker_id: "w-check".into(),
-            run_id: None,
-            ttl_secs: 600,
-        }))
-        .unwrap();
+    claim(&engine, "b-ready", "w-check").unwrap();
     let c_leased = check_ready(&engine, "b-ready");
     assert!(!c_leased.ready);
     assert_eq!(
@@ -256,59 +121,71 @@ fn pull_next_handles_empty_queue_and_concurrent_single_winner_race() {
 
     let empty = pull_next(&engine, "w0");
     assert!(!empty.claimed);
-    assert!(empty.item.is_none());
-    assert!(empty.lease.is_none());
+    assert!(empty.item.is_none() && empty.lease.is_none());
 
     create_backlog(
         &engine,
         "race-1",
         "accepted",
         BTreeMap::from([("priority".into(), json!("critical"))]),
-        "Race item.",
+        "Race 1.",
+    );
+    create_backlog(
+        &engine,
+        "race-2",
+        "accepted",
+        BTreeMap::from([("priority".into(), json!("high"))]),
+        "Race 2.",
     );
 
     let workers = 6usize;
     let barrier = Arc::new(Barrier::new(workers));
-    let mut results = Vec::new();
-    std::thread::scope(|s| {
-        let mut handles = Vec::new();
-        for idx in 0..workers {
-            let b = Arc::clone(&barrier);
-            let kb_p = kb_dir.clone();
-            let cache_p = cache_dir.clone();
-            handles.push(s.spawn(move || {
-                let eng = Engine::new(&kb_p).with_cache_dir(&cache_p);
-                b.wait();
-                eng.execute(Request::QueuePullNext(QueuePullNextRequest {
-                    kb: None,
-                    worker_id: Some(format!("worker-{idx}")),
-                    run_id: None,
-                    ttl_secs: 300,
-                }))
-            }));
-        }
-        for h in handles {
-            results.push(h.join().unwrap());
-        }
+    let results: Vec<_> = std::thread::scope(|s| {
+        (0..workers)
+            .map(|idx| {
+                let b = Arc::clone(&barrier);
+                let (kb_p, cache_p) = (kb_dir.clone(), cache_dir.clone());
+                s.spawn(move || {
+                    let eng = Engine::new(&kb_p).with_cache_dir(&cache_p);
+                    b.wait();
+                    eng.execute(Request::QueuePullNext(QueuePullNextRequest {
+                        kb: None,
+                        worker_id: Some(format!("worker-{idx}")),
+                        run_id: None,
+                        ttl_secs: 300,
+                    }))
+                })
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|h| h.join().unwrap())
+            .collect()
     });
 
-    let winners: Vec<_> = results
-        .iter()
-        .filter_map(|r| match r {
-            Ok(Outcome::QueuePullNext(p)) if p.claimed => Some(p),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(winners.len(), 1, "expected exactly 1 winner: {results:?}");
-    assert_eq!(
-        winners[0].item.as_ref().map(|i| i.id.as_str()),
-        Some("race-1")
-    );
+    let mut claimed_ids = std::collections::BTreeSet::new();
+    let mut winner_count = 0usize;
     for r in &results {
-        if let Err(err) = r {
-            assert_eq!(err.code, ErrorCode::LeaseHeld, "unexpected error: {err:?}");
+        match r {
+            Ok(Outcome::QueuePullNext(p)) if p.claimed => {
+                winner_count += 1;
+                let id = p.item.as_ref().unwrap().id.clone();
+                assert!(claimed_ids.insert(id), "item claimed twice: {results:?}");
+            }
+            Ok(Outcome::QueuePullNext(_)) => {}
+            Err(err) => {
+                assert_eq!(err.code, ErrorCode::LeaseHeld, "unexpected error: {err:?}");
+                assert_eq!(err.code.exit_category().exit_code(), 4);
+            }
+            other => panic!("unexpected outcome: {other:?}"),
         }
     }
+    assert_eq!(winner_count, 2, "expected 1 winner per item: {results:?}");
+    assert_eq!(claimed_ids.len(), 2);
+    assert!(!pull_next(&engine, "w-after").claimed);
+
+    let hijack = claim(&engine, "race-1", "w-hijack").unwrap_err();
+    assert_eq!(hijack.code, ErrorCode::LeaseHeld);
+    assert_eq!(hijack.code.exit_category().exit_code(), 4);
 }
 
 #[test]
@@ -352,9 +229,31 @@ fn submit_review_and_transition_record_structured_work_log_and_enforce_reason() 
     assert_eq!(rq.total, 1);
     assert_eq!(rq.items[0].id, "t-flow");
 
-    let no_reason = review_item(&engine, "t-flow", ReviewVerdict::ChangesRequested, None)
-        .expect_err("changes_requested without reason must fail");
+    claim(&engine, "t-flow", "rev-lease").unwrap();
+
+    let no_reason =
+        review_item(&engine, "t-flow", ReviewVerdict::ChangesRequested, None).unwrap_err();
     assert_eq!(no_reason.code, ErrorCode::TransitionDenied);
+    assert_eq!(
+        review_item(
+            &engine,
+            "t-flow",
+            ReviewVerdict::ChangesRequested,
+            Some("   ")
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::TransitionDenied
+    );
+    let still_review = check_ready(&engine, "t-flow");
+    assert_eq!(still_review.status, "review");
+    assert_eq!(
+        still_review
+            .active_lease
+            .as_ref()
+            .map(|l| l.worker_id.as_str()),
+        Some("rev-lease")
+    );
 
     let chg = review_item(
         &engine,
@@ -363,24 +262,35 @@ fn submit_review_and_transition_record_structured_work_log_and_enforce_reason() 
         Some("Add edge test"),
     )
     .unwrap();
-    assert_eq!(chg.verdict, ReviewVerdict::ChangesRequested);
-    assert_eq!(chg.from_status, "review");
-    assert_eq!(chg.to_status, "accepted");
+    assert_eq!(
+        (
+            chg.verdict,
+            chg.from_status.as_str(),
+            chg.to_status.as_str()
+        ),
+        (ReviewVerdict::ChangesRequested, "review", "accepted")
+    );
+    assert!(chg.lease.is_none());
+    assert!(check_ready(&engine, "t-flow").ready);
 
     submit_item(&engine, "t-flow", Some("dev-1"), None).unwrap();
     let app = review_item(&engine, "t-flow", ReviewVerdict::Approved, Some("LGTM")).unwrap();
     assert_eq!(app.to_status, "done");
+    verify_submit_review_meta_records(&engine, "t-flow");
+}
 
-    let Outcome::Meta(meta) = engine
-        .execute(Request::MetaList(MetaListRequest {
-            kb: None,
-            id: "t-flow".into(),
-            kind: None,
-        }))
-        .unwrap()
-    else {
-        panic!("expected Meta");
-    };
+fn verify_submit_review_meta_records(engine: &Engine, id: &str) {
+    let meta = unwrap_outcome!(
+        exec_ok(
+            engine,
+            Request::MetaList(MetaListRequest {
+                kb: None,
+                id: id.into(),
+                kind: None
+            })
+        ),
+        Outcome::Meta
+    );
     let work_logs: Vec<_> = meta
         .records
         .iter()
@@ -480,7 +390,11 @@ fn park_retest_due_asks_and_absorb_preserving_md_mtime() {
     let kb_dir = tmp.path().join("kb");
     let engine = init_sw_kb(&kb_dir, &tmp.path().join("cache"));
 
-    for id in ["p-due", "p-future", "p-undated"] {
+    let today = Utc::now().date_naive().format("%Y-%m-%d").to_string();
+    let tomorrow = (Utc::now().date_naive() + Duration::days(1))
+        .format("%Y-%m-%d")
+        .to_string();
+    for id in ["p-due", "p-today", "p-tomorrow", "p-undated"] {
         create_backlog(&engine, id, "accepted", BTreeMap::new(), id);
     }
     create_backlog(
@@ -504,34 +418,54 @@ fn park_retest_due_asks_and_absorb_preserving_md_mtime() {
         &engine,
         "a-settled",
         "done",
-        BTreeMap::from([(
-            "ask".into(),
-            json!({ "for": "maintainer", "kind": "approval" }),
-        )]),
+        BTreeMap::from([
+            ("parked_awaiting".into(), json!("vendor")),
+            ("retest_after".into(), json!("2020-01-01")),
+            (
+                "ask".into(),
+                json!({ "for": "maintainer", "kind": "approval" }),
+            ),
+        ]),
         "Done.",
     );
 
+    assert_eq!(
+        park_item(&engine, "p-due", "vendor", Some("2026/01/01"))
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidArgument
+    );
+    assert_eq!(
+        park_item(&engine, "p-due", "   ", None).unwrap_err().code,
+        ErrorCode::InvalidArgument
+    );
+    claim(&engine, "p-today", "w-park").unwrap();
+
     for (id, awaiting, retest) in [
         ("p-due", "external-vendor", Some("2020-01-01")),
-        ("p-future", "external-vendor", Some("2099-01-01")),
+        ("p-today", "ops", Some(today.as_str())),
+        ("p-tomorrow", "ops", Some(tomorrow.as_str())),
         ("p-undated", "alice", None),
     ] {
-        engine
-            .execute(Request::QueuePark(QueueParkRequest {
-                kb: None,
-                id: id.into(),
-                awaiting: awaiting.into(),
-                retest_after: retest.map(str::to_owned),
-                expect_hash: None,
-            }))
-            .unwrap();
+        park_item(&engine, id, awaiting, retest).unwrap();
     }
 
-    assert_eq!(retest_due_ids(&engine, false), vec!["p-due"]);
+    let ready = ready_ids(&engine);
+    assert_eq!(ready, vec!["a-structured"]);
+    let chk_today = check_ready(&engine, "p-today");
+    assert!(!chk_today.ready);
+    assert!(
+        chk_today.active_lease.is_none(),
+        "park must release active lease"
+    );
+    assert_eq!(chk_today.parked_awaiting.as_deref(), Some("ops"));
+    assert_eq!(chk_today.retest_after.as_deref(), Some(today.as_str()));
+
+    assert_eq!(retest_due_ids(&engine, false), vec!["p-due", "p-today"]);
     assert_eq!(retest_due_ids(&engine, true), vec!["p-undated"]);
 
     let all_asks = asks(&engine, None, None);
-    assert_eq!(all_asks.total, 4);
+    assert_eq!(all_asks.total, 5);
     assert!(!all_asks.items.iter().any(|i| i.id == "a-settled"));
 
     let maint = asks(&engine, Some("maintainer"), Some("approval"));
@@ -540,7 +474,15 @@ fn park_retest_due_asks_and_absorb_preserving_md_mtime() {
     assert_eq!(maint.items[0].ask.unblocks, vec!["p-due"]);
     assert!(!maint.items[0].from_fallback);
 
-    let alice = asks(&engine, Some("alice"), None);
+    let fallback_kind = asks(&engine, None, Some("PARKED_AWAITING"));
+    assert_eq!(fallback_kind.total, 4);
+    assert!(fallback_kind.items.iter().all(|i| i.from_fallback));
+    assert_eq!(
+        asks(&engine, Some("external-vendor"), Some("approval")).total,
+        0
+    );
+
+    let alice = asks(&engine, Some("ALICE"), None);
     assert_eq!(alice.total, 1);
     assert_eq!(alice.items[0].id, "p-undated");
     assert!(alice.items[0].from_fallback);
@@ -548,17 +490,17 @@ fn park_retest_due_asks_and_absorb_preserving_md_mtime() {
     assert_absorb_preserves_md(&engine, &kb_dir, "a-structured");
 }
 
-fn get_entry_hash(engine: &Engine, id: &str) -> String {
-    let out = engine
-        .execute(Request::Get(GetRequest {
-            id: id.into(),
-            ..Default::default()
-        }))
-        .unwrap();
-    unwrap_outcome!(out, Outcome::Entry).content_hash
-}
-
 fn assert_absorb_preserves_md(engine: &Engine, kb_dir: &Path, id: &str) {
+    let empty_note = engine
+        .execute(Request::QueueAbsorb(QueueAbsorbRequest {
+            kb: None,
+            id: id.into(),
+            worker_id: None,
+            note: "   ".into(),
+        }))
+        .unwrap_err();
+    assert_eq!(empty_note.code, ErrorCode::InvalidArgument);
+
     let md_path = kb_dir.join("backlog").join(format!("{id}.md"));
     let before_bytes = std::fs::read(&md_path).unwrap();
     let before_mtime = std::fs::metadata(&md_path).unwrap().modified().unwrap();
@@ -585,4 +527,32 @@ fn assert_absorb_preserves_md(engine: &Engine, kb_dir: &Path, id: &str) {
         std::fs::metadata(&md_path).unwrap().modified().unwrap()
     );
     assert_eq!(before_hash, get_entry_hash(engine, id));
+
+    let listed = unwrap_outcome!(
+        engine
+            .execute(Request::MetaList(MetaListRequest {
+                kb: None,
+                id: id.into(),
+                kind: Some(MetaKind::Absorption),
+            }))
+            .unwrap(),
+        Outcome::Meta
+    );
+    assert_eq!(listed.records.len(), 1);
+    assert_eq!(listed.records[0].record.note, "Absorbed into release plan");
+
+    let pulse = unwrap_outcome!(
+        engine
+            .execute(Request::QueuePulse(QueuePulseRequest {
+                kb: None,
+                since: None,
+                limit: 10,
+            }))
+            .unwrap(),
+        Outcome::QueuePulse
+    );
+    assert!(pulse
+        .recent_meta
+        .iter()
+        .any(|ev| ev.id == id && ev.record.kind == MetaKind::Absorption));
 }
