@@ -2,7 +2,13 @@
 name = "fes2-protocols"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Declarative relation, epistemic role, and protocol gate validation traits for FeS2."
 
 [lints]
 workspace = true

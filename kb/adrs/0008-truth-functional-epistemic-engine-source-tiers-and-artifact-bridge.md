@@ -1,0 +1,111 @@
+---
+id: adr-0008
+title: "Truth-functional epistemic engine, source tiers, and artifact bridge"
+type: adr
+summary: "Governs the EpistemicState lattice, primary-source tiering ('KB is a map, never a source'), double-ended claim/artifact hash anchoring, adversarial two-pass verification, and the Proviso JSON + SHA-256 archive handshake."
+adr_number: "0008"
+date: "2026-12-16"
+deciders:
+  - mark
+related_adrs:
+  - adr-0001
+  - adr-0002
+  - adr-0004
+  - adr-0007
+status: proposed
+tags:
+  - epistemic
+  - verification
+  - provenance
+  - artifacts
+  - proviso
+  - architecture
+---
+
+# ADR-0008: Truth-functional epistemic engine, source tiers, and artifact bridge
+
+## Context
+
+Truth maintenance is FeS2's sharpest differentiating capability: hash-anchoring claims in Markdown entries so edits automatically mark affected anchors `stale` and propagate `compromised` status across `depends_on` DAGs with full causal attribution. However, Milestone 1 shipped the initial epistemic rollups in code without a governing ADR defining the state lattice, propagation rules, sweep polarity, or how frontmatter `status` interacts with computed truth state.
+
+Real-world fact-checking and external record acquisition workflows (structured source tiering, two-pass adversarial verification where an independent verifier rejects a large share of false-positive first-pass findings, non-Markdown source archiving, and Proviso's typed `Hit` / `VerifiedAbsence` / `AccessBlocker` / `RateLimited` / `AwaitingHuman` / `Held` outcomes) reveal two critical failure modes that M1 alone did not prevent:
+
+1. **Error laundering ("verifying against the KB"):** Citing another KB writeup, note, or summary as a verification source turns consistency-checking into confirmation bias—converting an earlier error into a `verified` claim.
+2. **False-negative sweeps:** Treating blocked, rate-limited, or un-scoped empty searches as negative evidence (`VerifiedAbsence`).
+
+At the same time, Proviso is a rapidly evolving Python acquisition tool targeting volatile web APIs and public-records portals, while FeS2 is a durable Rust core for structured claims, long-lived Markdown truth ledgers, and non-bloat Git repositories. Merging scraping/OCR into FeS2 would couple stable core code to fragile upstream scrapers, whereas leaving archived non-Markdown files disconnected from `.kb/meta/` breaks auditability.
+
+## Decision
+
+### 1. Canonical `EpistemicState` Lattice & Precedence
+
+Every KB entry has a deterministic computed `EpistemicState` evaluated in **strict total precedence order**:
+
+`refuted > contested > stale > compromised > verified > supported > unverified`
+
+| State | Trigger Condition |
+| :--- | :--- |
+| **`refuted`** | Frontmatter `status` is settled in `{refuted, retracted, rejected}`. |
+| **`contested`** | Active incoming `contradicts` edge (excluding non-refuted targets), **or** >= 1 unresolved `challenge` record, **or** unresolved contradicting `sweep`, **or** unresolved verification/review verdict in `{wrong, overstated}`. |
+| **`stale`** | >= 1 active `verification` anchor whose `blake3` `value_hash` no longer matches current entry bytes on disk (`entry`, `field:<name>`, `block:<^id>`, `heading:<slug>`, or normalized `quote`). |
+| **`compromised`** | Entry's own bytes and anchors are clean, but transitive `depends_on` traversal reaches >= 1 premise whose own state is `refuted`, `contested`, or `stale`. Reported with full causal `compromised_premises` attribution (`kb`, `id`, `state`, `reason`). |
+| **`verified`** | >= 1 fresh active `verification` meeting the KB's primary-source tier policy (`source_tier` in `{1A, 1B, 2}` by default, never bare `kb:*` or Tier `3` alone), with zero higher-precedence conflicts. |
+| **`supported`** | Corroborated by incoming `supports` edges or clean `supports_absence` / `corroborates` sweeps, with zero higher-precedence conflicts. |
+| **`unverified`** | Default baseline—including `unconfirmed`, `unverifiable_at_tier_1_2`, `undisclosed_scoping`, and coverage-only `negative` sweeps. |
+
+- **Reconciling frontmatter `status` vs. computed `epistemic_state`:** Frontmatter `status` captures editorial/workflow lifecycle (`hypothesis`, `reported`, `draft`, `accepted`, `refuted`) and is never silently overwritten by index runs. `epistemic_state` is always derived dynamically from disk hashes, `.kb/meta/`, and `idx_edge`. `fes2 lint` warns whenever frontmatter `status` asserts `verified` while computed `epistemic_state` is `unverified`, `stale`, `contested`, or `compromised`.
+
+### 2. Primary-Source Tiering ("The KB Is a Map, Never a Source")
+
+Verifications carry an explicit `source_tier` aligned with investigative editorial standards:
+
+- **`1A` — Archived Primary Document:** Court filing, contract/award PDF, statute, Federal Register notice, SEC/IRS/IG filing, sworn testimony, or archived source file itself (referenced by content digest, never its KB writeup).
+- **`1B` — Live System of Record:** Re-queried authoritative API or database (e.g., Proviso query, statutory register, court docket) paired with an explicit `as_of` date.
+- **`2` — Established Original Reporting:** Full-text verified primary journalism fetched and read in full.
+- **`3` — Background & Leads:** Commentary, aggregators, blogs, secondary summaries (valid leads, **never** sufficient for `verified` alone).
+- **Anti-laundering rule:** Another KB entry (`kb:*`) is an internal map pointer, never a primary verification source. Under the default `kb.yaml` `epistemic:` policy, a `verification` citing `kb:*` or `source_tier: "3"` alone cannot promote an entry to `verified` (informal personal KBs may opt out declaratively in `kb.yaml` under `epistemic.require_primary_tier: false`).
+
+### 3. Double-Ended Anchoring & Adversarial Two-Pass Ledger (`.kb/meta/<encoded-id>.jsonl`)
+
+`MetaRecord` anchors **both ends** of every verification without mutating Markdown bytes:
+
+- **Claim end (inside Markdown):** `target` (`entry` | `field:<name>` | `block:<^id>` | `heading:<slug>` | `quote`) + `value_hash: blake3:<hex>`.
+- **Source end (outside Markdown, stored in `MetaRecord` + `data` map):**
+  - `source_tier`: `"1A"` | `"1B"` | `"2"` | `"3"`
+  - `source_ref`: canonical URI, docket/filing identifier, or `proviso:record:<id>`
+  - `source_hash`: optional `sha256:<hex>` matching the archived non-Markdown primary document
+  - `source_locator`: page, paragraph, JSON field path, table cell, or OCR fidelity note (`verbatim_text_layer: bool`)
+  - `source_excerpt`: optional concise verbatim quote from the primary source so an independent adversarial verifier can audit claims without re-fetching external URLs
+  - `as_of`: ISO date for `1B` live-system snapshots so time-sensitive claims can be queued for periodic re-verification without being falsely conflated with `wrong`
+- **Fact-check verdict granularity:** `.kb/meta/` distinguishes `verified`, `wrong`, `overstated`, `understated` (informational `can_be_stronger` flag; does not degrade `verified`), and `unconfirmed` / `unverifiable_at_tier_1_2` / `undisclosed_scoping` (kept distinct from `wrong` so unsourced or in-house-scoped calculations stay `unverified` rather than `contested`).
+- **Two-pass adversarial workflow:** First-pass challenges or findings (`challenge`, `pass_log`) remain append-only; an independent verifier pass can resolve or supersede prior records cleanly using `resolved: true` and `supersedes: <prior_rec_id>`.
+
+### 4. Non-Markdown Artifact Store & Proviso Evidence Handshake
+
+Proviso and FeS2 stay **decoupled by contract** (one JSON + SHA-256 evidence handshake, zero Python runtime or scraper dependencies inside FeS2):
+
+- **Content-addressed artifact roots (outside Git):** `.fes2-library.toml` and `kb.yaml` may declare external read-only archive roots (e.g., `$PROVISO_ARCHIVE`) plus an optional gitignored local `.kb/artifacts/` store, addressed uniformly by `sha256:<hex>` (matching Proviso's archive layout so zero re-hashing or file duplication is needed). Planned Milestone 2b verbs:
+  - `fes2 artifact attach <file> [--source-ref <url>]` — computes `sha256`, writes immutably (never-overwrite), and returns `sha256:<hex>`.
+  - `fes2 artifact verify` — checks every `source_hash` referenced across `.kb/meta/` exists in a configured root and still matches its SHA-256 bytes (integrated into `fes2 lint`).
+- **Typed Proviso ingest contract (`fes2 meta sweep --from-proviso -` / `meta verify`):**
+  - Proviso `Hit` (`exit 10`) maps to source-anchored `verification` carrying `source_tier: 1B` (or `1A` for extracted PDFs), `source_hash`, `source_locator`, and `as_of`.
+  - Proviso `VerifiedAbsence` (`exit 11`) is accepted as a scoped negative `sweep` **only** when `coverage.is_clean == true`, recording `asked`, `not_searched`, and `caveats` into `.kb/meta/`.
+  - Proviso `AccessBlocker` (`exit 12`), `RateLimited` (`exit 13`), `AwaitingHuman` (`exit 14`), and `Held` (`exit 15`) are **refused** as negative sweeps and may only be logged as operational `work_log` / `pass_log` entries so incomplete searches never become `supported`.
+
+## Consequences
+
+- **Positive:** Prevents KB self-citation errors (`kb:*` verified against itself) and blocked-search false negatives; unifies Markdown claims, `.kb/meta/` ledgers, external primary-source PDFs/CSVs, and Proviso's epistemic outcomes without bloating Git with binaries or coupling FeS2 to external scrapers.
+- **Tradeoffs & Guardrails:**
+  - Strict default tier rules (`1A`/`1B`/`2`) require explicit `--source-tier` metadata on production verifications (personal KBs can relax via `epistemic.require_primary_tier: false`).
+  - Configuring `$PROVISO_ARCHIVE` paths follows `ADR-0003` library trust rules so shared clones never silently read arbitrary host directories.
+
+## References
+
+- [[adr-0001]] — Three-tier storage and `.kb/meta/` companion JSONL ledger
+- [[adr-0002]] — Declarative `kb.yaml` v2 schemas and `verifiable` protocol
+- [[adr-0004]] — Search seam and epistemic search verdicts
+- [[adr-0007]] — Protocol table projections (`idx_verification`, `idx_edge`, `idx_quantity`)
+- [[fes2-index]] — SQLite WAL derived index and `idx_verification`
+- [[fes2-protocols]] — Compiled Rust `verifiable` protocol
+- [[m2a-coordination-leases-orient-commit-mcp]] — M2a scope enforcing source-tier & double-ended meta rules
+- [[m2b-protocols-query-algebra-and-rest-sse]] — M2b scope delivering `artifact attach/verify` and `verifiable` table queries

@@ -1,0 +1,196 @@
+use clap::{Subcommand, ValueEnum};
+use fes2_model::{EpistemicState, InitTemplate, MetaKind};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum OutputFormat {
+    /// Human and terminal-agent summary with epistemic badges
+    Text,
+    /// Pretty-printed JSON object envelope
+    Json,
+    /// Streaming newline-delimited JSON objects (one record per line for code-mode/jq pipelines)
+    Jsonl,
+    /// Bare `kb:id` handles (one per line, zero envelope, for piping into `fes get -` or xargs)
+    Ids,
+    /// YAML document output
+    Yaml,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum CliTemplate {
+    /// Zero-ceremony progressive formalization: note, claim, synthesis
+    Notes,
+    /// Truth-functional discovery: note, hypothesis, claim, synthesis, ticket
+    Research,
+    /// Software engineering: note, adr (auto-numbered), component, backlog_item
+    Software,
+    /// Minimal schema with plain `note` type only
+    Empty,
+}
+
+impl From<CliTemplate> for InitTemplate {
+    fn from(value: CliTemplate) -> Self {
+        match value {
+            CliTemplate::Notes => Self::Notes,
+            CliTemplate::Research => Self::Research,
+            CliTemplate::Software => Self::Software,
+            CliTemplate::Empty => Self::Empty,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum CliEpistemic {
+    Verified,
+    Supported,
+    Unverified,
+    Stale,
+    Contested,
+    Refuted,
+    Compromised,
+}
+
+impl From<CliEpistemic> for EpistemicState {
+    fn from(value: CliEpistemic) -> Self {
+        match value {
+            CliEpistemic::Verified => Self::Verified,
+            CliEpistemic::Supported => Self::Supported,
+            CliEpistemic::Unverified => Self::Unverified,
+            CliEpistemic::Stale => Self::Stale,
+            CliEpistemic::Contested => Self::Contested,
+            CliEpistemic::Refuted => Self::Refuted,
+            CliEpistemic::Compromised => Self::Compromised,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum CliMetaKind {
+    Verification,
+    Sweep,
+    Challenge,
+    WorkLog,
+    Review,
+    Comment,
+}
+
+impl From<CliMetaKind> for MetaKind {
+    fn from(value: CliMetaKind) -> Self {
+        match value {
+            CliMetaKind::Verification => Self::Verification,
+            CliMetaKind::Sweep => Self::Sweep,
+            CliMetaKind::Challenge => Self::Challenge,
+            CliMetaKind::WorkLog => Self::WorkLog,
+            CliMetaKind::Review => Self::Review,
+            CliMetaKind::Comment => Self::Comment,
+        }
+    }
+}
+
+#[derive(Debug, Subcommand)]
+pub enum MetaSubcommand {
+    /// List companion `.kb/meta/` records and live verification freshness
+    List {
+        /// Entry ID or `<kb>:<id>` handle
+        id: String,
+        #[arg(short = 'k', long = "kb")]
+        kb: Option<String>,
+        /// Filter by record kind
+        #[arg(long, value_enum)]
+        kind: Option<CliMetaKind>,
+    },
+    /// Record a hash-anchored verification on `entry`, `field:<name>`, `^block-id`, `#heading`, or `quote`
+    Verify {
+        /// Entry ID or `<kb>:<id>` handle
+        id: String,
+        #[arg(short = 'k', long = "kb")]
+        kb: Option<String>,
+        /// Content selector to hash-anchor (`entry`, `field:<name>`, `^block-id`, `block:^id`, `#heading`, `heading:slug`, or `quote`)
+        #[arg(long, default_value = "entry")]
+        target: String,
+        /// Exact quoted phrase from body when `--target quote` is used (whitespace-normalized)
+        #[arg(long)]
+        quote: Option<String>,
+        /// Citation, file path, URL, or primary-source identifier
+        #[arg(long = "source")]
+        source_ref: Option<String>,
+        /// Actor recording the verification (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
+        #[arg(long)]
+        author: Option<String>,
+        /// Verification notes
+        #[arg(long)]
+        note: String,
+    },
+    /// Record a search sweep (`negative` logs coverage; `supports_absence` corroborates an absence claim; `contradicts` contests a positive hypothesis)
+    Sweep {
+        /// Entry ID or `<kb>:<id>` handle
+        id: String,
+        #[arg(short = 'k', long = "kb")]
+        kb: Option<String>,
+        /// Archive, database, log source, or query scope searched
+        #[arg(long)]
+        scope: String,
+        /// Epistemic effect: `negative` (coverage only, default), `supports_absence` (marks `supported`), or `contradicts` (marks `contested`)
+        #[arg(long, default_value = "negative")]
+        verdict: String,
+        /// Actor recording the sweep (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
+        #[arg(long)]
+        author: Option<String>,
+        /// Exact query run and negative/disconfirming observation
+        #[arg(long)]
+        note: String,
+    },
+    /// Raise an explicit counter-evidence challenge against an entry or anchor (marks `contested`)
+    Challenge {
+        /// Entry ID or `<kb>:<id>` handle
+        id: String,
+        #[arg(short = 'k', long = "kb")]
+        kb: Option<String>,
+        /// Optional specific anchor (`entry`, `field:<name>`, `^block-id`, `#heading`, `quote`)
+        #[arg(long, default_value = "entry")]
+        target: String,
+        /// Optional quoted span being challenged
+        #[arg(long)]
+        quote: Option<String>,
+        /// Counter-evidence source reference
+        #[arg(long = "source")]
+        source_ref: Option<String>,
+        /// Actor raising the challenge (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
+        #[arg(long)]
+        author: Option<String>,
+        /// Explanation of the contradiction or flaw
+        #[arg(long)]
+        note: String,
+    },
+    /// Resolve an open challenge or contradicting sweep (appends resolution record; clears `contested`)
+    Resolve {
+        /// Entry ID or `<kb>:<id>` handle
+        id: String,
+        /// Meta record ID of the open challenge or contradicting sweep (`m-...`)
+        #[arg(long = "challenge")]
+        challenge_id: String,
+        #[arg(short = 'k', long = "kb")]
+        kb: Option<String>,
+        /// Actor recording the resolution (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
+        #[arg(long)]
+        author: Option<String>,
+        /// Explanation of how the challenge was addressed or superseded
+        #[arg(long)]
+        note: String,
+    },
+    /// Append a `work_log`, `review`, or `comment` record
+    Log {
+        /// Entry ID or `<kb>:<id>` handle
+        id: String,
+        #[arg(short = 'k', long = "kb")]
+        kb: Option<String>,
+        #[arg(long, value_enum, default_value = "work-log")]
+        kind: CliMetaKind,
+        #[arg(long)]
+        verdict: Option<String>,
+        /// Actor appending the log (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
+        #[arg(long)]
+        author: Option<String>,
+        #[arg(long)]
+        note: String,
+    },
+}

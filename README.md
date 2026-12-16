@@ -1,22 +1,106 @@
-# FeS2
+# FeS2 (`fes2` / `fes`)
 
-**$\text{FeS}_2$ — Pyrite, distilled in Rust.** Headless, single-binary knowledge and work-queue engine for humans and AI agents.
+**A local-first, truth-functional knowledge substrate over plain Markdown files in Git.**
 
-Ships the canonical `fes2` binary alongside a 3-key interactive `fes` CLI alias, localhost REST + SSE daemon (`fes2 serve`), static 15-tool MCP server (`fes2 mcp`), bundled agent skills (`fes2 skill install`), and built-in editor LSP (`fes2 lsp`).
+FeS2 ($\text{FeS}_2$ — iron disulfide; *Pyrite, distilled in Rust*) keeps your knowledge human-readable on disk while making it fast to query, schema-validated, surgically patchable, and epistemically verifiable for both humans and AI agents.
 
-## Two-Repo Workspace Layout
+```text
+  Ingest & Scrapers (e.g. Proviso, importers, scripts)
+          │   typed Markdown entries + SHA-256 artifact refs
+          ▼
+  ┌──────────────────────────────────────────────────────────┐
+  │                         FeS2                             │
+  │  .md entries + .kb/meta/<id>.jsonl + SQLite WAL (FTS5)   │
+  │  surgical CAS patcher · schema linter · epistemic lattice│
+  └──────────────────────────────────────────────────────────┘
+          │   sub-5ms CLI · TTY-aware JSON / JSONL / ids · stdin batch
+          ▼
+  Downstream Tools (AI agents, note-takers, team UIs, custom scripts)
+```
 
-This parent folder (`pyrite-rust/`) holds two independent Git repositories:
+---
 
-- **`fes2/`** *(this repo)* — 6-crate Rust workspace, Small/Medium/Large `cargo-nextest` suites, `proptest` oracles, and hallway usability logs ([`feedback/`](feedback/README.md)).
-- **`../fes2-kb/`** — Project knowledge base holding governing principles, ADRs, enforced standards, crate component specs, and the pull-kanban milestone backlog.
+## Why FeS2?
 
-## Governing Design Docs (in `../fes2-kb/`)
+1. **Plain `.md` files remain canonical.** Every entry is standard Markdown + YAML frontmatter on disk. Delete `fes2` anytime and keep 100% of your prose, structure, and Git history.
+2. **Metadata *about* entries lives separately.** Hash-anchored verifications, negative sweeps, challenges, resolutions, reviews, and work logs append to per-entry `.kb/meta/<encoded-id>.jsonl` ledgers—keeping diffs small and avoiding merge conflicts inside YAML headers.
+3. **Surgical, conflict-safe writes.** Updates use whole-file `blake3` CAS (`--expect-hash`) under per-KB advisory locks (`File::lock`), preserving unrelated comments, key order, and formatting while quoting YAML 1.1/1.2 hazards safely.
+4. **Truth-functional epistemics.** Anchors bind to `"field:<name>"`, `"^block-id"`, `"#heading"`, or `"quote"`. Editing verified text marks only stale verifications as `stale`; unresolved challenges mark `contested`; failures propagate across `depends_on` (`refuted > contested > stale > compromised > verified > supported > unverified`).
+5. **Dual human + agent ergonomics.** `fes` outputs clean text on interactive TTYs and automatically switches to JSON when piped (or respects `--format`, `--json`, `--jsonl`, `--ids`, and `FES2_FORMAT`).
 
-- **[`design.md`](../fes2-kb/design.md)** — Twelve core principles, non-goals, and architecture map.
-- **[`ADR-0001`](../fes2-kb/adrs/0001-three-tier-storage-and-companion-meta.md)** — Slim `.md` entries, `.kb/meta/<encoded-id>.jsonl` hash-anchored companion ledger, SQLite WAL index + TTL leases, and byte-preserving YAML 1.1/1.2 patching.
-- **[`ADR-0002`](../fes2-kb/adrs/0002-declarative-schemas-and-extensible-protocols.md)** — 100% declarative `kb.yaml` v2 schemas, sequences, transitions, and the 4-seam Protocol architecture.
-- **[`ADR-0003`](../fes2-kb/adrs/0003-surfaces-verb-algebra-and-contracts.md)** — CLI, loopback-hardened REST+SSE, static 15-tool MCP, role-profiled `orient`, path-scoped `commit`, and library path containment.
-- **[`ADR-0004`](../fes2-kb/adrs/0004-search-seam-epistemic-verdicts-and-spike.md)** — `SearchBackend` trait, epistemic `match`/`searched`/`not_searched` verdicts, and the ~28k-file benchmark spike.
-- **[`ADR-0005`](../fes2-kb/adrs/0005-agents-as-users-and-interface-modeling.md)** — Agents as first-class users: Persona Interface Models (separate from Domain Model), Agent User Interviews, and Zero-Coaching Hallway Testing.
-- **[`ADR-0006`](../fes2-kb/adrs/0006-rust-anti-sprawl-and-test-architecture.md)** — 6-crate DAG layer walls, "Boring Rust" lints (`<= 100` lines/fn, `<= 600` lines/file, no `unwrap`/`panic`/`unsafe`), red-first gates (`scripts/verify-red`), and Small/Medium/Large test tiers.
+---
+
+## 60-Second Quickstart
+
+Requires **Rust 1.89+** (`cargo` and a C toolchain for bundled SQLite).
+
+```bash
+# Build and install both `fes2` and `fes` binaries locally
+cargo install --offline --path crates/fes2-surfaces
+
+# Initialize a KB (templates: notes, research, software, empty)
+fes init ./my-kb --template research
+cd my-kb
+
+# Inspect declared types, fields, enums, relations, and state machines
+fes schema
+
+# Create entries and query them (pipe to jq with zero extra flags)
+fes create -t claim --title "Widget latency stayed under 5ms" \
+  --body $'## Evidence\n\nBenchmarked at 3.8ms p99. ^bench1'
+
+fes query "latency"
+fes query "latency" --ids | fes get -
+
+# Anchor a verification to a block, then challenge & resolve it
+fes meta verify widget-latency-stayed-under-5ms \
+  --target ^bench1 --source "bench-log-2026-12" --note "Confirmed p99=3.8ms"
+fes lint
+```
+
+You can also inspect FeS2's own dogfooded knowledge base right in this repository:
+
+```bash
+cargo run -p fes2-surfaces --bin fes -- orient --format text
+cargo run -p fes2-surfaces --bin fes -- lint --format text
+```
+
+---
+
+## What Ships Today vs. Roadmap
+
+| Capability | Status | Details |
+| :--- | :--- | :--- |
+| Three-tier storage (`.md`, `.kb/meta/*.jsonl`, derived SQLite FTS5 WAL) | **Shipped (M1)** | Incremental stat-based sync; cache outside Git (`$XDG_CACHE_HOME/fes2`) |
+| Surgical YAML/Markdown patcher + `blake3` CAS + `--dry-run` diffs | **Shipped (M1)** | `create`, `patch` (`--set`/`--append`/`--remove`/`--unset`/sections/blocks), `move`, `delete --dry-run` |
+| Declarative `kb.yaml` v2 schemas, state machines & lint | **Shipped (M1)** | Enum, ref, target type, required field, path, orphan meta & corrupt frontmatter checks |
+| Hash-anchored meta ledger & truth-functional epistemics | **Shipped (M1)** | `meta verify`, `sweep`, `challenge`, `resolve`, `log`, `list`; `depends_on` compromise propagation |
+| Dual CLI (`fes2` / `fes`), `orient`, `schema`, `query`, `neighbors`, `batch` | **Shipped (M1)** | Auto-JSON when piped, `--body-file`/`--content-file` (`-` stdin), JSON-argv `batch` |
+| Worker WAL claim leases, role `orient`, path-scoped `commit`, static MCP | **Planned (M2a)** | See [`kb/backlog/m2a-coordination-leases-orient-commit-mcp.md`](kb/backlog/m2a-coordination-leases-orient-commit-mcp.md) |
+| Protocol table projections, unified graph topologies, REST+SSE daemon | **Planned (M2b)** | See [`kb/backlog/m2b-protocols-query-algebra-and-rest-sse.md`](kb/backlog/m2b-protocols-query-algebra-and-rest-sse.md) |
+| Large-corpus hybrid/semantic search spike & `fes2 migrate` | **Planned (M3)** | See [`kb/backlog/m3-migration-and-production-cutover.md`](kb/backlog/m3-migration-and-production-cutover.md) |
+| Built-in LSP server (`fes2 lsp`) | **Planned (M4)** | See [`kb/backlog/m4-editor-lsp-and-polish.md`](kb/backlog/m4-editor-lsp-and-polish.md) |
+
+---
+
+## Documentation & Workspace Crates
+
+- **Design overview:** [`kb/design.md`](kb/design.md)
+- **Architecture Decision Records:** [`kb/adrs/`](kb/adrs/) (ADR-0001 through ADR-0008)
+- **Workspace crates** (strict DAG leaf -> top):
+  - `fes2-model` — pure domain types, schema parser, error contracts
+  - `fes2-patch` — byte-preserving frontmatter/Markdown patcher & blake3 anchor hashing
+  - `fes2-protocols` — declarative relation/gate validation traits
+  - `fes2-index` — derived SQLite FTS5 + facet + epistemic index
+  - `fes2-engine` — library containment, write locking, CAS dispatch
+  - `fes2-surfaces` — thin CLI (`fes2` & `fes` binaries)
+- **Contributing:** See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
+## License
+
+Dual-licensed under either of:
+
+- Apache License, Version 2.0 ([`LICENSE-APACHE`](LICENSE-APACHE))
+- MIT License ([`LICENSE-MIT`](LICENSE-MIT))
+
+at your option.

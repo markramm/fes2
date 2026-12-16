@@ -13,8 +13,8 @@ use tempfile::TempDir;
 fn dogfoods_cleanly_on_real_fes2_kb() {
     let cache_tmp = TempDir::new().unwrap();
     let fes2_kb_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .join("fes2-kb");
+        .join("../..")
+        .join("kb");
     let engine = Engine::new(&fes2_kb_dir).with_cache_dir(cache_tmp.path());
 
     // 1. Lint passes with 0 errors and 0 warnings across all fes2-kb entries

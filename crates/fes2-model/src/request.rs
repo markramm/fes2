@@ -126,6 +126,7 @@ pub struct DeleteRequest {
     pub kb: Option<String>,
     pub id: String,
     pub expect_hash: Option<String>,
+    pub dry_run: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -144,10 +145,24 @@ pub struct MetaAppendRequest {
 }
 
 #[derive(Debug, Clone)]
+pub struct MetaResolveRequest {
+    pub kb: Option<String>,
+    pub id: String,
+    pub challenge_id: String,
+    pub author: String,
+    pub note: String,
+}
+
+#[derive(Debug, Clone)]
 pub struct MetaListRequest {
     pub kb: Option<String>,
     pub id: String,
     pub kind: Option<MetaKind>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SchemaRequest {
+    pub kb: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -184,8 +199,10 @@ pub enum Request {
     Move(MoveRequest),
     Delete(DeleteRequest),
     MetaAppend(MetaAppendRequest),
+    MetaResolve(MetaResolveRequest),
     MetaList(MetaListRequest),
     Neighbors(NeighborsRequest),
+    Schema(SchemaRequest),
     Lint(LintRequest),
     Feedback(FeedbackRequest),
     Sync { kb: Option<String> },

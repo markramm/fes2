@@ -273,7 +273,7 @@ mod tests {
 
     #[test]
     fn parses_real_fes2_kb_schema() {
-        let raw = include_str!("../../../../fes2-kb/kb.yaml");
+        let raw = include_str!("../../../kb/kb.yaml");
         let schema = KbSchema::parse_yaml(raw).unwrap();
         assert_eq!(schema.version, 2);
         assert_eq!(schema.name, "fes2-kb");

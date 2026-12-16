@@ -2,7 +2,13 @@
 name = "fes2-engine"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Library containment, per-KB advisory locking, CAS write orchestration, and query facade for FeS2."
 
 [lints]
 workspace = true

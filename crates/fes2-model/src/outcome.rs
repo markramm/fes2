@@ -234,6 +234,25 @@ pub struct HealthOutcome {
     pub kbs: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SchemaKbDetail {
+    pub kb: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub relations: BTreeMap<String, String>,
+    pub types: BTreeMap<String, KbTypeSummary>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub context: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub orient_profiles: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SchemaOutcome {
+    pub library: String,
+    pub kbs: Vec<SchemaKbDetail>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(untagged)]
 pub enum Outcome {
@@ -246,6 +265,7 @@ pub enum Outcome {
     Write(WriteOutcome),
     Meta(MetaOutcome),
     Neighbors(NeighborsOutcome),
+    Schema(SchemaOutcome),
     Lint(LintOutcome),
     Feedback(FeedbackOutcome),
     Sync(SyncOutcome),

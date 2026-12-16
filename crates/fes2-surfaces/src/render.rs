@@ -1,7 +1,7 @@
 use crate::cli_args::OutputFormat;
 use fes2_model::{
     EntryProjection, EpistemicState, FesError, LintOutcome, LintSeverity, MetaOutcome,
-    NeighborsOutcome, OrientOutcome, Outcome, QueryOutcome, VerificationStatus,
+    NeighborsOutcome, OrientOutcome, Outcome, QueryOutcome, SchemaOutcome, VerificationStatus,
 };
 use serde_json::json;
 
@@ -37,6 +37,7 @@ fn render_jsonl_outcome(outcome: &Outcome) -> String {
         | Outcome::Entry(_)
         | Outcome::Section(_)
         | Outcome::Write(_)
+        | Outcome::Schema(_)
         | Outcome::Feedback(_)
         | Outcome::Sync(_)
         | Outcome::Health(_)) => serde_json::to_string(other).unwrap_or_else(|_| "{}".to_owned()),
@@ -74,6 +75,7 @@ fn render_ids_outcome(outcome: &Outcome) -> String {
         }
         Outcome::Init(_)
         | Outcome::Meta(_)
+        | Outcome::Schema(_)
         | Outcome::Lint(_)
         | Outcome::Feedback(_)
         | Outcome::Sync(_)
@@ -168,6 +170,7 @@ fn render_text_outcome(outcome: &Outcome) -> String {
         }
         Outcome::Meta(m) => render_meta_text(m),
         Outcome::Neighbors(n) => render_neighbors_text(n),
+        Outcome::Schema(s) => render_schema_text(s),
         Outcome::Lint(l) => render_lint_text(l),
         Outcome::Feedback(f) => format!("feedback recorded: {} ({})", f.path, f.slug),
         Outcome::Sync(s) => format!(
@@ -399,6 +402,56 @@ fn render_lint_text(l: &LintOutcome) -> String {
             f.rule,
             f.message
         ));
+    }
+    lines.join("\n")
+}
+
+fn render_schema_text(s: &SchemaOutcome) -> String {
+    let mut lines = vec![format!("library: {}", s.library)];
+    for kb in &s.kbs {
+        lines.push(format!("kb: {}", kb.kb));
+        if let Some(desc) = &kb.description {
+            lines.push(format!("  description: {desc}"));
+        }
+        lines.push("  types:".to_owned());
+        for (tname, tsum) in &kb.types {
+            let fields: Vec<String> = tsum
+                .fields
+                .iter()
+                .map(|(fk, fv)| format!("{fk}:{fv}"))
+                .collect();
+            let fields_str = if fields.is_empty() {
+                "(base fields only)".to_owned()
+            } else {
+                fields.join(", ")
+            };
+            lines.push(format!("    - {tname}: {fields_str}"));
+            if !tsum.states.is_empty() {
+                lines.push(format!("      states: [{}]", tsum.states.join(" -> ")));
+            }
+        }
+        if !kb.relations.is_empty() {
+            let rels: Vec<String> = kb
+                .relations
+                .iter()
+                .map(|(k, v)| format!("{k} ({v})"))
+                .collect();
+            lines.push(format!("  relations: {}", rels.join(", ")));
+        }
+        if !kb.orient_profiles.is_empty() {
+            lines.push(format!(
+                "  orient_profiles: {}",
+                kb.orient_profiles.join(", ")
+            ));
+        }
+        if !kb.context.is_empty() {
+            let ctxs: Vec<String> = kb
+                .context
+                .iter()
+                .map(|(p, c)| format!("{p}: {c}"))
+                .collect();
+            lines.push(format!("  context: {}", ctxs.join("; ")));
+        }
     }
     lines.join("\n")
 }

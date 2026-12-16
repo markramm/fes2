@@ -5,6 +5,7 @@ use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
     EntryHit, ErrorCode, FesError, FieldType, KbOrientSummary, KbTypeSummary, LeftOutItem,
     LintFinding, LintOutcome, LintRequest, LintSeverity, OrientOutcome, OrientRequest,
+    SchemaKbDetail, SchemaOutcome, SchemaRequest,
 };
 use fes2_patch::{parse_entry, parse_entry_lenient};
 use fes2_protocols::lint_protocol_gates;
@@ -303,6 +304,29 @@ fn load_hit_for_orient(index: &SqliteIndex, kb: &str, id: &str) -> Option<EntryH
         score: None,
         snippet: None,
         fields,
+    })
+}
+
+pub fn exec_schema(ctx: &LibraryContext, req: &SchemaRequest) -> Result<SchemaOutcome, FesError> {
+    let handles: Vec<&KbHandle> = if let Some(kb_name) = &req.kb {
+        vec![ctx.resolve_kb(Some(kb_name))?]
+    } else {
+        ctx.handles().collect()
+    };
+    let kbs = handles
+        .into_iter()
+        .map(|h| SchemaKbDetail {
+            kb: h.name().to_owned(),
+            description: h.schema().description.clone(),
+            relations: summarize_schema_relations(h),
+            types: summarize_schema_types(h),
+            context: h.schema().context.clone(),
+            orient_profiles: h.schema().orient_profiles.keys().cloned().collect(),
+        })
+        .collect();
+    Ok(SchemaOutcome {
+        library: ctx.library_name.clone(),
+        kbs,
     })
 }
 

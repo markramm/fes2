@@ -2,7 +2,13 @@
 name = "fes2-index"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Derived SQLite WAL FTS5, facet, span, and truth-functional epistemic index for FeS2."
 
 [lints]
 workspace = true

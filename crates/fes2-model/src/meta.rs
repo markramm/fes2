@@ -1,4 +1,5 @@
 use crate::error::{ErrorCode, FesError};
+use crate::id::EntryId;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -69,12 +70,12 @@ impl MetaAnchorTarget {
             }
             return Ok(Self::Field(field_name.to_owned()));
         }
-        if let Some(block_id) = raw.strip_prefix("block:") {
+        if let Some(block_id) = raw.strip_prefix("block:").or_else(|| raw.strip_prefix('^')) {
             let trimmed = block_id.trim_start_matches('^');
             if trimmed.is_empty() {
                 return Err(FesError::new(
                     ErrorCode::InvalidArgument,
-                    "block target cannot be empty (expected 'block:<^id>')",
+                    "block target cannot be empty (expected 'block:<^id>' or '^<id>')",
                 ));
             }
             return Ok(Self::Block(trimmed.to_owned()));
@@ -83,15 +84,24 @@ impl MetaAnchorTarget {
             if slug.is_empty() {
                 return Err(FesError::new(
                     ErrorCode::InvalidArgument,
-                    "heading target cannot be empty (expected 'heading:<slug>')",
+                    "heading target cannot be empty (expected 'heading:<slug>' or '#<heading>')",
                 ));
             }
             return Ok(Self::Heading(slug.to_owned()));
         }
+        if let Some(heading_raw) = raw.strip_prefix('#') {
+            if heading_raw.trim().is_empty() {
+                return Err(FesError::new(
+                    ErrorCode::InvalidArgument,
+                    "heading target cannot be empty (expected 'heading:<slug>' or '#<heading>')",
+                ));
+            }
+            return Ok(Self::Heading(EntryId::slugify(heading_raw)));
+        }
         Err(FesError::new(
             ErrorCode::InvalidArgument,
             format!(
-                "invalid meta target '{raw}'; expected 'entry', 'field:<name>', 'block:<^id>', 'heading:<slug>', or 'quote'"
+                "invalid meta target '{raw}'; expected 'entry', 'field:<name>', 'block:<^id>' or '^<id>', 'heading:<slug>' or '#<heading>', or 'quote'"
             ),
         ))
     }
@@ -144,4 +154,49 @@ pub enum VerificationStatus {
         current_hash: Option<String>,
         reason: String,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MetaAnchorTarget, VerificationStatus};
+
+    #[test]
+    fn anchor_target_parses_shorthand_and_long_forms() {
+        assert_eq!(
+            MetaAnchorTarget::parse("^b1").unwrap(),
+            MetaAnchorTarget::Block("b1".to_owned())
+        );
+        assert_eq!(
+            MetaAnchorTarget::parse("block:^b1").unwrap(),
+            MetaAnchorTarget::Block("b1".to_owned())
+        );
+        assert_eq!(
+            MetaAnchorTarget::parse("#Scope").unwrap(),
+            MetaAnchorTarget::Heading("scope".to_owned())
+        );
+        assert_eq!(
+            MetaAnchorTarget::parse("#Section Two").unwrap(),
+            MetaAnchorTarget::Heading("section-two".to_owned())
+        );
+        assert_eq!(
+            MetaAnchorTarget::parse("heading:scope").unwrap(),
+            MetaAnchorTarget::Heading("scope".to_owned())
+        );
+        assert!(MetaAnchorTarget::parse("^").is_err());
+        assert!(MetaAnchorTarget::parse("#").is_err());
+    }
+
+    #[test]
+    fn verification_status_serializes_with_state_tag() {
+        let fresh = serde_json::to_value(VerificationStatus::Fresh).unwrap();
+        assert_eq!(fresh["state"], "fresh");
+        let stale = serde_json::to_value(VerificationStatus::Stale {
+            recorded_hash: "blake3:a".to_owned(),
+            current_hash: Some("blake3:b".to_owned()),
+            reason: "changed".to_owned(),
+        })
+        .unwrap();
+        assert_eq!(stale["state"], "stale");
+        assert_eq!(stale["recorded_hash"], "blake3:a");
+    }
 }

@@ -4,6 +4,7 @@
 
 pub mod cli_args;
 pub mod cli_convert;
+pub mod cli_meta_args;
 pub mod render;
 
 use clap::Parser;
@@ -13,7 +14,7 @@ use fes2_engine::Engine;
 use fes2_model::{ErrorCode, FesError, Outcome};
 use render::{render_error, render_outcome};
 use serde_json::json;
-use std::io::{BufRead, ErrorKind, Write};
+use std::io::{BufRead, ErrorKind, IsTerminal, Write};
 use std::path::Path;
 
 pub fn run_cli() -> i32 {
@@ -34,7 +35,13 @@ where
         }
     };
 
-    let format = cli.effective_format();
+    let format = match cli.resolve_format(std::io::stdout().is_terminal()) {
+        Ok(f) => f,
+        Err(err) => {
+            emit_error(&err, OutputFormat::Text);
+            return err.code.exit_category().exit_code();
+        }
+    };
     let cwd = match cli.cwd {
         Some(dir) => dir,
         None => match std::env::current_dir() {
@@ -145,8 +152,10 @@ fn run_batch_stdin(cwd: &Path) -> i32 {
                     | fes2_model::Request::Move(_)
                     | fes2_model::Request::Delete(_)
                     | fes2_model::Request::MetaAppend(_)
+                    | fes2_model::Request::MetaResolve(_)
                     | fes2_model::Request::MetaList(_)
                     | fes2_model::Request::Neighbors(_)
+                    | fes2_model::Request::Schema(_)
                     | fes2_model::Request::Lint(_)
                     | fes2_model::Request::Sync { .. }
                     | fes2_model::Request::Health) => {

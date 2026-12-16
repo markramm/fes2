@@ -179,18 +179,27 @@ fn find_ancestor_file(start: &Path, filename: &str) -> Option<PathBuf> {
     None
 }
 
-fn load_user_config() -> UserConfigToml {
-    let mut cfg = std::env::var_os("HOME")
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|v| !v.is_empty())
         .map(PathBuf::from)
+}
+
+fn load_user_config() -> UserConfigToml {
+    let mut cfg = home_dir()
         .map(|h| h.join(".config").join("fes2").join("config.toml"))
         .filter(|p| p.is_file())
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|raw| toml::from_str::<UserConfigToml>(&raw).ok())
         .unwrap_or_default();
 
-    if let Ok(extra) = std::env::var("FES2_TRUSTED_LIBRARY_FILES") {
-        for item in extra.split(':').filter(|s| !s.is_empty()) {
-            cfg.trusted_library_files.push(item.to_owned());
+    if let Some(extra) = std::env::var_os("FES2_TRUSTED_LIBRARY_FILES") {
+        for item in std::env::split_paths(&extra) {
+            if !item.as_os_str().is_empty() {
+                cfg.trusted_library_files
+                    .push(item.to_string_lossy().into_owned());
+            }
         }
     }
     cfg
@@ -340,8 +349,8 @@ fn compute_cache_db_path(
             }
         }
     }
-    if let Some(home) = std::env::var_os("HOME") {
-        let candidate = PathBuf::from(home).join(".cache").join("fes2");
+    if let Some(home) = home_dir() {
+        let candidate = home.join(".cache").join("fes2");
         if std::fs::create_dir_all(&candidate).is_ok() {
             return candidate.join(db_filename);
         }

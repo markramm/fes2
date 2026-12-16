@@ -2,7 +2,13 @@
 name = "fes2-surfaces"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "CLI binaries (fes2 and fes) providing human TTY and piped agent JSON/JSONL/batch surfaces."
 default-run = "fes2"
 
 [lints]

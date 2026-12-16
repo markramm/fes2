@@ -1,12 +1,13 @@
 use crate::cli_args::{Commands, CreateArgs, MetaSubcommand, PatchArgs, QueryArgs};
 use fes2_model::{
     CreateRequest, DeleteRequest, ErrorCode, FeedbackRequest, FesError, GetRequest, InitRequest,
-    LintRequest, MetaAppendRequest, MetaKind, MetaListRequest, MoveRequest, NeighborsRequest,
-    OrientRequest, PatchOp, PatchRequest, QueryRequest, Request, SectionRequest,
+    LintRequest, MetaAppendRequest, MetaKind, MetaListRequest, MetaResolveRequest, MoveRequest,
+    NeighborsRequest, OrientRequest, PatchOp, PatchRequest, QueryRequest, Request, SchemaRequest,
+    SectionRequest,
 };
 use std::collections::BTreeMap;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, FesError> {
     match cmd {
@@ -37,6 +38,7 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
             id,
             budget_words: budget,
         })),
+        Commands::Schema { kb } => Ok(Request::Schema(SchemaRequest { kb })),
         Commands::Query(q) => build_query_request(q),
         Commands::Get {
             targets,
@@ -64,10 +66,12 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
             id,
             kb,
             expect_hash,
+            dry_run,
         } => Ok(Request::Delete(DeleteRequest {
             kb,
             id,
             expect_hash,
+            dry_run,
         })),
         Commands::Meta(m) => Ok(build_meta_request(m)),
         Commands::Lint { kb } => Ok(Request::Lint(LintRequest { kb })),
@@ -229,6 +233,7 @@ fn build_create_request(c: CreateArgs) -> Result<Request, FesError> {
             }
         }
     }
+    let body = read_text_input(c.body, c.body_file)?;
     Ok(Request::Create(CreateRequest {
         kb: c.kb,
         entry_type: c.entry_type,
@@ -237,7 +242,7 @@ fn build_create_request(c: CreateArgs) -> Result<Request, FesError> {
         summary: c.summary,
         tags: c.tags,
         fields,
-        body: c.body,
+        body,
         dry_run: c.dry_run,
     }))
 }
@@ -279,11 +284,19 @@ fn build_patch_request(p: PatchArgs) -> Result<Request, FesError> {
 }
 
 fn append_body_patch_ops(p: &PatchArgs, ops: &mut Vec<PatchOp>) -> Result<(), FesError> {
+    let needs_content =
+        p.replace_section.is_some() || p.append_section.is_some() || p.replace_block.is_some();
+    let payload = if needs_content {
+        read_optional_text_input(p.content.as_deref(), p.content_file.as_deref())?
+    } else {
+        None
+    };
+
     if let Some(h) = &p.replace_section {
-        let text = p.content.clone().ok_or_else(|| {
+        let text = payload.clone().ok_or_else(|| {
             FesError::new(
                 ErrorCode::InvalidArgument,
-                "--replace-section requires --content <TEXT>",
+                "--replace-section requires --content <TEXT> or --content-file <PATH|->",
             )
         })?;
         ops.push(PatchOp::ReplaceSection {
@@ -292,10 +305,10 @@ fn append_body_patch_ops(p: &PatchArgs, ops: &mut Vec<PatchOp>) -> Result<(), Fe
         });
     }
     if let Some(h) = &p.append_section {
-        let text = p.content.clone().ok_or_else(|| {
+        let text = payload.clone().ok_or_else(|| {
             FesError::new(
                 ErrorCode::InvalidArgument,
-                "--append-section requires --content <TEXT>",
+                "--append-section requires --content <TEXT> or --content-file <PATH|->",
             )
         })?;
         ops.push(PatchOp::AppendSection {
@@ -304,10 +317,10 @@ fn append_body_patch_ops(p: &PatchArgs, ops: &mut Vec<PatchOp>) -> Result<(), Fe
         });
     }
     if let Some(b) = &p.replace_block {
-        let text = p.content.clone().ok_or_else(|| {
+        let text = payload.ok_or_else(|| {
             FesError::new(
                 ErrorCode::InvalidArgument,
-                "--replace-block requires --content <TEXT>",
+                "--replace-block requires --content <TEXT> or --content-file <PATH|->",
             )
         })?;
         ops.push(PatchOp::ReplaceBlock {
@@ -316,6 +329,76 @@ fn append_body_patch_ops(p: &PatchArgs, ops: &mut Vec<PatchOp>) -> Result<(), Fe
         });
     }
     Ok(())
+}
+
+fn read_text_input(inline: Option<String>, file: Option<PathBuf>) -> Result<String, FesError> {
+    Ok(read_optional_text_input(inline.as_deref(), file.as_deref())?.unwrap_or_default())
+}
+
+fn read_optional_text_input(
+    inline: Option<&str>,
+    file: Option<&Path>,
+) -> Result<Option<String>, FesError> {
+    if let Some(text) = inline {
+        return Ok(Some(text.to_owned()));
+    }
+    let Some(path) = file else {
+        return Ok(None);
+    };
+    if path == Path::new("-") {
+        let mut buf = String::new();
+        std::io::stdin().read_to_string(&mut buf).map_err(|e| {
+            FesError::new(
+                ErrorCode::IoError,
+                format!("failed reading stdin payload: {e}"),
+            )
+        })?;
+        return Ok(Some(buf));
+    }
+    let text = std::fs::read_to_string(path).map_err(|e| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed reading payload file '{}': {e}", path.display()),
+        )
+    })?;
+    Ok(Some(text))
+}
+
+fn resolve_actor(explicit: Option<String>) -> String {
+    if let Some(a) = explicit.filter(|s| !s.trim().is_empty()) {
+        return a;
+    }
+    for var in ["FES2_ACTOR", "FES2_AUTHOR", "USER"] {
+        if let Ok(val) = std::env::var(var) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_owned();
+            }
+        }
+    }
+    "agent".to_owned()
+}
+
+fn base_meta_append(
+    kb: Option<String>,
+    id: String,
+    author: Option<String>,
+    kind: MetaKind,
+    note: String,
+) -> MetaAppendRequest {
+    MetaAppendRequest {
+        kb,
+        id,
+        author: resolve_actor(author),
+        kind,
+        target: "entry".to_owned(),
+        quote: None,
+        source_ref: None,
+        scope: None,
+        verdict: None,
+        resolved: false,
+        note,
+    }
 }
 
 fn build_meta_request(m: MetaSubcommand) -> Request {
@@ -333,19 +416,14 @@ fn build_meta_request(m: MetaSubcommand) -> Request {
             source_ref,
             author,
             note,
-        } => Request::MetaAppend(MetaAppendRequest {
-            kb,
-            id,
-            author,
-            kind: MetaKind::Verification,
-            target,
-            quote,
-            source_ref,
-            scope: None,
-            verdict: Some("verified".to_owned()),
-            resolved: false,
-            note,
-        }),
+        } => {
+            let mut req = base_meta_append(kb, id, author, MetaKind::Verification, note);
+            req.target = target;
+            req.quote = quote;
+            req.source_ref = source_ref;
+            req.verdict = Some("verified".to_owned());
+            Request::MetaAppend(req)
+        }
         MetaSubcommand::Sweep {
             id,
             kb,
@@ -353,19 +431,12 @@ fn build_meta_request(m: MetaSubcommand) -> Request {
             verdict,
             author,
             note,
-        } => Request::MetaAppend(MetaAppendRequest {
-            kb,
-            id,
-            author,
-            kind: MetaKind::Sweep,
-            target: "entry".to_owned(),
-            quote: None,
-            source_ref: None,
-            scope: Some(scope),
-            verdict: Some(verdict),
-            resolved: false,
-            note,
-        }),
+        } => {
+            let mut req = base_meta_append(kb, id, author, MetaKind::Sweep, note);
+            req.scope = Some(scope);
+            req.verdict = Some(verdict);
+            Request::MetaAppend(req)
+        }
         MetaSubcommand::Challenge {
             id,
             kb,
@@ -374,17 +445,25 @@ fn build_meta_request(m: MetaSubcommand) -> Request {
             source_ref,
             author,
             note,
-        } => Request::MetaAppend(MetaAppendRequest {
+        } => {
+            let mut req = base_meta_append(kb, id, author, MetaKind::Challenge, note);
+            req.target = target;
+            req.quote = quote;
+            req.source_ref = source_ref;
+            req.verdict = Some("contested".to_owned());
+            Request::MetaAppend(req)
+        }
+        MetaSubcommand::Resolve {
+            id,
+            challenge_id,
+            kb,
+            author,
+            note,
+        } => Request::MetaResolve(MetaResolveRequest {
             kb,
             id,
-            author,
-            kind: MetaKind::Challenge,
-            target,
-            quote,
-            source_ref,
-            scope: None,
-            verdict: Some("contested".to_owned()),
-            resolved: false,
+            challenge_id,
+            author: resolve_actor(author),
             note,
         }),
         MetaSubcommand::Log {
@@ -394,19 +473,11 @@ fn build_meta_request(m: MetaSubcommand) -> Request {
             verdict,
             author,
             note,
-        } => Request::MetaAppend(MetaAppendRequest {
-            kb,
-            id,
-            author,
-            kind: kind.into(),
-            target: "entry".to_owned(),
-            quote: None,
-            source_ref: None,
-            scope: None,
-            verdict,
-            resolved: false,
-            note,
-        }),
+        } => {
+            let mut req = base_meta_append(kb, id, author, kind.into(), note);
+            req.verdict = verdict;
+            Request::MetaAppend(req)
+        }
     }
 }
 

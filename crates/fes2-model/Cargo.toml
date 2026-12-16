@@ -2,7 +2,13 @@
 name = "fes2-model"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Core domain types, kb.yaml v2 schema specs, epistemic lattice, and error contracts for FeS2."
 
 [lints]
 workspace = true

@@ -7,7 +7,7 @@ use fes2_patch::{
     compute_blake3_hex, evaluate_verification, parse_entry_lenient, parse_meta_jsonl, ParsedEntry,
 };
 use rusqlite::{params, Transaction};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 pub(crate) fn sql_err(err: rusqlite::Error) -> FesError {
@@ -145,6 +145,11 @@ pub(crate) fn index_single_md_file(
 }
 
 fn tally_meta_signals(doc: &ParsedEntry, records: &[MetaRecord]) -> (i64, i64, i64, i64, i64) {
+    let superseded_ids: BTreeSet<&str> = records
+        .iter()
+        .filter(|r| r.resolved)
+        .filter_map(|r| r.supersedes.as_deref())
+        .collect();
     let mut verified = 0i64;
     let mut stale = 0i64;
     let mut sweeps = 0i64;
@@ -163,6 +168,7 @@ fn tally_meta_signals(doc: &ParsedEntry, records: &[MetaRecord]) -> (i64, i64, i
                     let lower = v.to_ascii_lowercase();
                     if matches!(lower.as_str(), "contradicts" | "falsifies" | "refutes")
                         && !rec.resolved
+                        && !superseded_ids.contains(rec.id.as_str())
                     {
                         challenges += 1;
                     } else if matches!(
@@ -173,7 +179,9 @@ fn tally_meta_signals(doc: &ParsedEntry, records: &[MetaRecord]) -> (i64, i64, i
                     }
                 }
             }
-            MetaKind::Challenge if !rec.resolved => challenges += 1,
+            MetaKind::Challenge if !rec.resolved && !superseded_ids.contains(rec.id.as_str()) => {
+                challenges += 1
+            }
             MetaKind::Challenge
             | MetaKind::WorkLog
             | MetaKind::PassLog

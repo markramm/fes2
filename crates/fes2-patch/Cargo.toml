@@ -2,7 +2,13 @@
 name = "fes2-patch"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Surgical byte-preserving Markdown/YAML patcher, blake3 anchor hashing, and diff preview for FeS2."
 
 [lints]
 workspace = true

@@ -1,0 +1,30 @@
+---
+id: fes2-model
+title: "fes2-model: Pure domain types, schema specs, interface envelopes, and FesError"
+type: component
+summary: "Zero-I/O leaf crate holding TypeSpec, entry/meta structs, persona request/outcome projections, and the exhaustive FesError enum."
+kind: crate
+repo_path: "crates/fes2-model"
+owner: core
+implements:
+  - adr-0001
+  - adr-0002
+  - adr-0003
+  - adr-0004
+  - adr-0005
+  - adr-0006
+tags:
+  - crate
+  - model
+  - contracts
+---
+
+# `fes2-model`
+
+Leaf crate of the workspace DAG (`depends_on: []`). Holds **zero** filesystem, SQLite, Git, or network dependencies and compiles in under one second.
+
+## Public Seam (`src/lib.rs`)
+
+- **Domain & Schema Types:** `EntryId` (enforcing `ADR-0001` §2 ID grammar), `TypeSpec`, `FieldSpec`, `RelationSpec`, `StateMachineSpec`, `ProtocolBinding`, `MetaRecord`, `MetaTarget` (`Field`, `Block`, `Heading`, `Quote`).
+- **Persona Interface Envelopes (`ADR-0005`):** Typed `Request` and `Outcome` structs for `orient`, `query` (including epistemic `MatchVerdict`, `searched`, `not_searched`), `get`, `section`, `neighbors`, `create`, `patch`, `move`, `delete`, `meta`, `queue`, `lint`, `commit`, `feedback`, and `migrate`.
+- **Canonical Refusals:** Exhaustive `FesError` and `ErrorCode` enums carrying `retryable`, `suggestion`, `did_you_mean`, `candidate_kbs`, and per-field `FieldViolation` items.

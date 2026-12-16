@@ -4,22 +4,15 @@ use crate::ops_read::{locate_entry, read_meta_with_status};
 use crate::validate::{
     coerce_fields_for_type, prepare_new_entry, validate_entry_fields, validate_state_transition,
 };
-use chrono::Utc;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
-    CreateRequest, DeleteRequest, EntryId, EpistemicState, ErrorCode, FesError, MetaAnchorTarget,
-    MetaAppendRequest, MetaKind, MetaOutcome, MetaRecord, MoveRequest, PatchOp, PatchRequest,
-    VerificationStatus, WriteOutcome,
+    CreateRequest, DeleteRequest, EntryId, EpistemicState, ErrorCode, FesError, MoveRequest,
+    PatchOp, PatchRequest, VerificationStatus, WriteOutcome,
 };
 use fes2_patch::{
-    apply_patch_ops, compute_blake3_hex, compute_target_hash, create_entry_markdown,
-    encode_meta_jsonl_line, parse_entry, parse_entry_lenient, render_unified_diff, NewEntrySpec,
+    apply_patch_ops, compute_blake3_hex, create_entry_markdown, parse_entry, parse_entry_lenient,
+    render_unified_diff, NewEntrySpec,
 };
-use std::fs::OpenOptions;
-use std::io::Write;
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static META_REC_SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub fn exec_create(
     ctx: &LibraryContext,
@@ -387,6 +380,22 @@ pub fn exec_delete(
             ));
         }
     }
+    if req.dry_run {
+        let ep_state = compute_epistemic_summary(index, handle.name(), &clean_id)
+            .map_or(EpistemicState::Unverified, |ep| ep.state);
+        return Ok(WriteOutcome {
+            library: ctx.library_name.clone(),
+            entry_ref: format!("{}:{clean_id}", handle.name()),
+            kb: handle.name().to_owned(),
+            id: clean_id,
+            path: rel_path.clone(),
+            content_hash: current_hash,
+            dry_run: true,
+            changed: true,
+            diff: Some(render_unified_diff(&rel_path, &raw, "")),
+            epistemic_state: ep_state,
+        });
+    }
     std::fs::remove_file(&abs_path)
         .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
     let eid = EntryId::parse_lenient(&clean_id)?;
@@ -410,77 +419,5 @@ pub fn exec_delete(
         changed: true,
         diff: None,
         epistemic_state: EpistemicState::Unverified,
-    })
-}
-
-pub fn exec_meta_append(
-    ctx: &LibraryContext,
-    index: &mut SqliteIndex,
-    req: &MetaAppendRequest,
-) -> Result<MetaOutcome, FesError> {
-    let (handle, clean_id, rel_path) = locate_entry(ctx, index, req.kb.as_deref(), &req.id)?;
-    let _guard = KbWriteLock::acquire(handle)?;
-    let raw = std::fs::read_to_string(handle.root_dir().join(&rel_path))
-        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
-    let parsed = parse_entry_lenient(&raw, &clean_id)?;
-    let eid = EntryId::parse_lenient(&clean_id)?;
-
-    let parsed_target = MetaAnchorTarget::parse(&req.target)?;
-    let value_hash = if req.kind == MetaKind::Verification {
-        Some(compute_target_hash(
-            &parsed,
-            &parsed_target,
-            req.quote.as_deref(),
-        )?)
-    } else if parsed_target != MetaAnchorTarget::Entry {
-        compute_target_hash(&parsed, &parsed_target, req.quote.as_deref()).ok()
-    } else {
-        None
-    };
-
-    let now = Utc::now();
-    let seq = META_REC_SEQ.fetch_add(1, Ordering::Relaxed);
-    let rec_id = format!("m-{}-{seq}", now.timestamp_millis());
-    let record = MetaRecord {
-        id: rec_id,
-        ts: now,
-        author: req.author.clone(),
-        kind: req.kind,
-        target: parsed_target.to_compact_string(),
-        quote: req.quote.clone(),
-        value_hash,
-        source_ref: req.source_ref.clone(),
-        scope: req.scope.clone(),
-        verdict: req.verdict.clone(),
-        resolved: req.resolved,
-        supersedes: None,
-        data: std::collections::BTreeMap::new(),
-        note: req.note.clone(),
-    };
-
-    let meta_dir = handle.root_dir().join(".kb").join("meta");
-    std::fs::create_dir_all(&meta_dir)
-        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
-    let meta_path = meta_dir.join(eid.encoded_meta_filename());
-    let line = encode_meta_jsonl_line(&record)?;
-    let mut f = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&meta_path)
-        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
-    f.write_all(line.as_bytes())
-        .and_then(|()| f.sync_all())
-        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
-
-    index.sync_kb(&handle.as_disk_source())?;
-    let all_records = crate::ops_read::read_meta_with_status(handle, &eid, &parsed)?;
-    let epistemic = compute_epistemic_summary(index, handle.name(), &clean_id)?;
-
-    Ok(MetaOutcome {
-        library: ctx.library_name.clone(),
-        kb: handle.name().to_owned(),
-        id: clean_id,
-        records: all_records,
-        epistemic,
     })
 }

@@ -20,12 +20,13 @@ pub use outcome::{
     EntryHit, EntryProjection, FacetBucket, FeedbackOutcome, HealthOutcome, InitOutcome,
     KbOrientSummary, KbTypeSummary, LeftOutItem, LintFinding, LintOutcome, LintSeverity,
     MetaOutcome, MetaRecordWithStatus, NeighborEdge, NeighborsOutcome, OrientOutcome, Outcome,
-    QueryOutcome, SectionOutcome, SyncOutcome, WriteOutcome,
+    QueryOutcome, SchemaKbDetail, SchemaOutcome, SectionOutcome, SyncOutcome, WriteOutcome,
 };
 pub use request::{
     CreateRequest, DeleteRequest, FeedbackRequest, GetRequest, InitRequest, InitTemplate,
-    LintRequest, MetaAppendRequest, MetaListRequest, MoveRequest, NeighborsRequest, OrientRequest,
-    PatchOp, PatchRequest, QueryRequest, Request, SectionRequest,
+    LintRequest, MetaAppendRequest, MetaListRequest, MetaResolveRequest, MoveRequest,
+    NeighborsRequest, OrientRequest, PatchOp, PatchRequest, QueryRequest, Request, SchemaRequest,
+    SectionRequest,
 };
 pub use schema::{
     EpistemicRole, FieldItemSpec, FieldSpec, FieldType, KbSchema, OrientProfileSpec,

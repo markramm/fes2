@@ -1,0 +1,211 @@
+# fes2-kb — Project Knowledge Base (FeS2 v2 schema, software preset)
+version: 2
+name: fes2-kb
+description: "Architecture, ADRs, programmatic validations, conventions, prior-art research, and pull-kanban backlog for FeS2."
+
+context:
+  /: "Authoritative design, ADRs, standards, and pull-kanban backlog for FeS2. Judge every proposal against design.md."
+  adrs/: "Architecture Decision Records. Accepted ADRs define invariants enforced by code and conformance tests."
+  components/: "Crate, module, protocol, and surface boundaries in the FeS2 Rust workspace."
+  standards/: "Programmatic validations (machine-checked) and development conventions (judgment-checked)."
+  backlog/: "Pull-kanban work items. Agents may file 'proposed' items freely; only 'accepted' items with no unresolved blockers are dispatchable."
+  notes/: "Research notes, landscape reviews, agent interview transcripts, and benchmark evidence."
+
+# Universal base fields exist on every entry across all types:
+#   required: id, title, type
+#   optional: summary (text), tags (list<text>), aliases (list<text>)
+
+relations:
+  implements:   { inverse: implemented_by }
+  tracks:       { inverse: tracked_by }
+  touches:      { inverse: touched_by }
+  depends_on:   { inverse: depended_on_by }
+  blocked_by:   { inverse: blocks }
+  subtask_of:   { inverse: has_subtask }
+  amends:       { inverse: amended_by }
+  supersedes:   { inverse: superseded_by }
+  related_adrs: { inverse: related_adrs }
+  validates:    { inverse: validated_by }
+  governs:      { inverse: governed_by }
+  documents:    { inverse: documented_by }
+
+types:
+  note:
+    description: "Design document, synthesis note, or reference page"
+    default_path: "notes/{id}.md"
+    enforce_path: false
+    fields: {}
+
+  adr:
+    description: "Architecture Decision Record (auto-numbered)"
+    id_template: "adr-{adr_number}"
+    default_path: "adrs/{adr_number}-{slug}.md"
+    enforce_path: true
+    protocols:
+      temporal: { point: date }
+    state_machine:
+      field: status
+      initial: proposed
+      settled: [rejected, deprecated, superseded]
+      states: [proposed, accepted, rejected, deprecated, superseded]
+    fields:
+      adr_number:   { type: sequence, format: "{:04}" }
+      status:       { type: select, options: [proposed, accepted, rejected, deprecated, superseded], default: proposed, required: true }
+      date:         { type: date, required: true }
+      deciders:     { type: list, items: { type: text } }
+      amends:       { type: ref_list, target_types: [adr], inverse: amended_by }
+      supersedes:   { type: ref_list, target_types: [adr], inverse: superseded_by }
+      related_adrs: { type: ref_list, target_types: [adr], inverse: related_adrs }
+
+  component:
+    description: "Crate, module, protocol, or transport surface in the FeS2 workspace"
+    default_path: "components/{id}.md"
+    enforce_path: true
+    fields:
+      kind:       { type: select, options: [crate, module, protocol, surface, cli], required: true }
+      repo_path:  { type: text, required: true }
+      owner:      { type: text }
+      implements: { type: ref_list, target_types: [adr], inverse: implemented_by }
+      depends_on: { type: ref_list, target_types: [component], inverse: depended_on_by }
+
+  validation:
+    description: "Programmatic rule checked deterministically by a compiler lint, script, or test"
+    default_path: "standards/{id}.md"
+    enforce_path: true
+    fields:
+      category:      { type: select, options: [architecture, storage, security, testing, style, agent_ux], required: true }
+      check_command: { type: text, required: true }
+      pass_criteria: { type: text, required: true }
+      validates:     { type: ref_list, target_types: [component, adr], inverse: validated_by }
+
+  convention:
+    description: "Development or UX convention requiring human or reviewer judgment"
+    default_path: "standards/{id}.md"
+    enforce_path: true
+    fields:
+      category: { type: select, options: [architecture, process, docs, testing, agent_ux, rust_style], required: true }
+      governs:  { type: ref_list, target_types: [component, adr], inverse: governed_by }
+
+  backlog_item:
+    description: "Pull-kanban milestone, spike, feature, bug, or refactor item"
+    default_path: "backlog/{id}.md"
+    enforce_path: true
+    protocols:
+      claimable:
+        state: status
+        dispatchable_states: [accepted]
+        effective_in_progress_state: in_progress
+        review_state: review
+        approved_state: done
+        assignee: assignee
+        priority: priority
+        rank: rank
+        blocked_by: blocked_by
+        parked_awaiting: parked_awaiting
+        retest_after: retest_after
+        board:
+          wip_policy: warn
+          lanes:
+            - { name: Backlog,     states: [proposed, planned] }
+            - { name: Ready,       states: [accepted] }
+            - { name: In Progress, states: [in_progress], include_active_leases: true, wip_limit: 5 }
+            - { name: Review,      states: [review],      wip_limit: 3 }
+            - { name: Done,        states: [done] }
+          gates:
+            ready: [no_unresolved_blockers, "has_section:Acceptance Criteria"]
+            done:  ["has_meta:work_log", lint_clean]
+    state_machine:
+      field: status
+      initial: proposed
+      settled: [done, retired, wont_do]
+      states: [proposed, planned, accepted, in_progress, review, done, deferred, wont_do, retired]
+      # Note: `accepted` may transition directly to `review` or `done` when an ephemeral WAL lease
+      # ran without writing `in_progress` to disk (ADR-0001 Principle 4 / H2).
+      transitions:
+        - { from: proposed,    to: [planned, accepted, deferred] }
+        - { from: proposed,    to: [wont_do],                     reason_required: true }
+        - { from: planned,     to: [accepted, deferred] }
+        - { from: accepted,    to: [in_progress, review, done, deferred] }
+        - { from: accepted,    to: [proposed, wont_do],           reason_required: true }
+        - { from: in_progress, to: [review, done] }
+        - { from: in_progress, to: [accepted],                    reason_required: true }
+        - { from: review,      to: [done] }
+        - { from: review,      to: [in_progress, accepted],       reason_required: true }
+        - { from: done,        to: [retired] }
+        - { from: done,        to: [accepted],                    reason_required: true }
+        - { from: deferred,    to: [proposed] }
+    fields:
+      kind:            { type: select, options: [milestone, epic, spike, feature, bug, refactor, docs, chore], required: true }
+      status:          { type: select, options: [proposed, planned, accepted, in_progress, review, done, deferred, wont_do, retired], default: proposed, required: true }
+      milestone:       { type: select, options: [M1, M2, M3, M4] }
+      priority:        { type: select, options: [critical, high, medium, low], default: medium }
+      rank:            { type: number, default: 0 }
+      effort:          { type: select, options: [XS, S, M, L, XL] }
+      assignee:        { type: text }
+      subtask_of:      { type: ref, target_types: [backlog_item], inverse: has_subtask }
+      blocked_by:      { type: ref_list, target_types: [backlog_item], inverse: blocks }
+      tracks:          { type: ref_list, target_types: [adr], inverse: tracked_by }
+      touches:         { type: ref_list, target_types: [component], inverse: touched_by }
+      parked_awaiting: { type: text }
+      retest_after:    { type: date }
+
+orient_profiles:
+  dev:
+    description: "Start-of-session context for a developer agent working one backlog item (sw context-for-item parity)"
+    budget_words: 5000
+    sections:
+      - name: item
+        source: entry
+        id: "{id}"
+        keep: [id, title, summary, tags, kind, status, milestone, priority, effort, assignee, subtask_of, blocked_by, tracks, touches]
+        cap_words: 1500
+        meta_tail: { work_log: 3, review: 3, verification: 5 }
+      - name: dependencies
+        source: refs
+        follow: [blocked_by, blocks, has_subtask]
+        keep: [id, title, status, assignee]
+        cap_words: 300
+      - name: components
+        source: refs
+        follow: [touches]
+        keep: [id, title, kind, repo_path, implements]
+        cap_words: 600
+      - name: governing_adrs
+        source: refs
+        follow: [tracks, "touches -> implements"]
+        keep: [id, title, adr_number, status, date]
+        cap_words: 1400
+      - name: standards
+        source: refs
+        follow: ["touches -> validated_by", "touches -> governed_by", "tracks -> validated_by", "tracks -> governed_by"]
+        keep: [id, title, category, check_command, pass_criteria]
+        cap_words: 500
+      - name: design
+        source: entry
+        id: design
+        cap_words: 700
+
+  reviewer:
+    description: "Independent reviewer context for evaluating a submitted backlog item against governing ADRs and standards"
+    budget_words: 5000
+    sections:
+      - name: item
+        source: entry
+        id: "{id}"
+        keep: [id, title, summary, tags, kind, status, assignee, tracks, touches]
+        cap_words: 1400
+        meta_tail: { work_log: 5, review: 5, verification: 10 }
+      - name: governing_adrs
+        source: refs
+        follow: [tracks, "touches -> implements"]
+        keep: [id, title, adr_number, status, date]
+        cap_words: 2200
+      - name: standards
+        source: refs
+        follow: ["touches -> validated_by", "touches -> governed_by", "tracks -> validated_by", "tracks -> governed_by"]
+        keep: [id, title, category, check_command, pass_criteria]
+        cap_words: 800
+      - name: design
+        source: entry
+        id: design
+        cap_words: 600

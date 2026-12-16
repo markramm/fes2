@@ -3,6 +3,7 @@
 
 mod fs_lock;
 mod library;
+mod ops_meta;
 mod ops_orient_lint;
 mod ops_read;
 mod ops_write;
@@ -67,8 +68,10 @@ impl Engine {
             | Request::Move(_)
             | Request::Delete(_)
             | Request::MetaAppend(_)
+            | Request::MetaResolve(_)
             | Request::MetaList(_)
             | Request::Neighbors(_)
+            | Request::Schema(_)
             | Request::Lint(_)
             | Request::Sync { .. }
             | Request::Health) => self.execute_in_library(other),
@@ -119,8 +122,10 @@ impl EngineSession {
             | Request::Move(_)
             | Request::Delete(_)
             | Request::MetaAppend(_)
+            | Request::MetaResolve(_)
             | Request::MetaList(_)
             | Request::Neighbors(_)
+            | Request::Schema(_)
             | Request::Lint(_)
             | Request::Health) => dispatch_with_index(&self.ctx, &mut self.index, other, 0, 0),
         }
@@ -151,8 +156,10 @@ fn extract_scoped_kbs(req: &Request) -> Option<Vec<String>> {
         Request::Move(m) => single(&m.kb, &m.id),
         Request::Delete(d) => single(&d.kb, &d.id),
         Request::MetaAppend(m) => single(&m.kb, &m.id),
+        Request::MetaResolve(m) => single(&m.kb, &m.id),
         Request::MetaList(m) => single(&m.kb, &m.id),
         Request::Orient(o) if o.profile.is_none() => o.kb.as_ref().map(|k| vec![k.clone()]),
+        Request::Schema(s) => s.kb.as_ref().map(|k| vec![k.clone()]),
         Request::Query(_)
         | Request::GetMany(_)
         | Request::Neighbors(_)
@@ -199,13 +206,15 @@ fn dispatch_with_index(
         Request::Patch(req) => ops_write::exec_patch(ctx, index, &req).map(Outcome::Write),
         Request::Move(req) => ops_write::exec_move(ctx, index, &req).map(Outcome::Write),
         Request::Delete(req) => ops_write::exec_delete(ctx, index, &req).map(Outcome::Write),
-        Request::MetaAppend(req) => {
-            ops_write::exec_meta_append(ctx, index, &req).map(Outcome::Meta)
+        Request::MetaAppend(req) => ops_meta::exec_meta_append(ctx, index, &req).map(Outcome::Meta),
+        Request::MetaResolve(req) => {
+            ops_meta::exec_meta_resolve(ctx, index, &req).map(Outcome::Meta)
         }
         Request::MetaList(req) => ops_read::exec_meta_list(ctx, index, &req).map(Outcome::Meta),
         Request::Neighbors(req) => {
             ops_read::exec_neighbors(ctx, index, &req).map(Outcome::Neighbors)
         }
+        Request::Schema(req) => ops_orient_lint::exec_schema(ctx, &req).map(Outcome::Schema),
         Request::Lint(req) => ops_orient_lint::exec_lint(ctx, index, &req).map(Outcome::Lint),
         Request::Init(req) => fs_lock::exec_init(&req).map(Outcome::Init),
         Request::Feedback(req) => fs_lock::exec_feedback(&req).map(Outcome::Feedback),

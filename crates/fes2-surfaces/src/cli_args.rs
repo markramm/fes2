@@ -1,106 +1,36 @@
-use clap::{Args, Parser, Subcommand, ValueEnum};
-use fes2_model::{EpistemicState, InitTemplate, MetaKind};
+pub use crate::cli_meta_args::{
+    CliEpistemic, CliMetaKind, CliTemplate, MetaSubcommand, OutputFormat,
+};
+use clap::{Args, Parser, Subcommand};
+use fes2_model::{ErrorCode, FesError};
 use std::path::PathBuf;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum OutputFormat {
-    /// Human and terminal-agent summary with epistemic badges
-    Text,
-    /// Pretty-printed JSON object envelope
-    Json,
-    /// Streaming newline-delimited JSON objects (one record per line for code-mode/jq pipelines)
-    Jsonl,
-    /// Bare `kb:id` handles (one per line, zero envelope, for piping into `fes get -` or xargs)
-    Ids,
-    /// YAML document output
-    Yaml,
-}
-
-#[derive(Debug, Clone, Copy, ValueEnum)]
-pub enum CliTemplate {
-    /// Zero-ceremony progressive formalization: note, claim, synthesis
-    Notes,
-    /// Truth-functional discovery: note, hypothesis, claim, synthesis, ticket
-    Research,
-    /// Software engineering: note, adr (auto-numbered), component, backlog_item
-    Software,
-    /// Minimal schema with plain `note` type only
-    Empty,
-}
-
-impl From<CliTemplate> for InitTemplate {
-    fn from(value: CliTemplate) -> Self {
-        match value {
-            CliTemplate::Notes => Self::Notes,
-            CliTemplate::Research => Self::Research,
-            CliTemplate::Software => Self::Software,
-            CliTemplate::Empty => Self::Empty,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, ValueEnum)]
-pub enum CliEpistemic {
-    Verified,
-    Supported,
-    Unverified,
-    Stale,
-    Contested,
-    Refuted,
-    Compromised,
-}
-
-impl From<CliEpistemic> for EpistemicState {
-    fn from(value: CliEpistemic) -> Self {
-        match value {
-            CliEpistemic::Verified => Self::Verified,
-            CliEpistemic::Supported => Self::Supported,
-            CliEpistemic::Unverified => Self::Unverified,
-            CliEpistemic::Stale => Self::Stale,
-            CliEpistemic::Contested => Self::Contested,
-            CliEpistemic::Refuted => Self::Refuted,
-            CliEpistemic::Compromised => Self::Compromised,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, ValueEnum)]
-pub enum CliMetaKind {
-    Verification,
-    Sweep,
-    Challenge,
-    WorkLog,
-    Review,
-    Comment,
-}
-
-impl From<CliMetaKind> for MetaKind {
-    fn from(value: CliMetaKind) -> Self {
-        match value {
-            CliMetaKind::Verification => Self::Verification,
-            CliMetaKind::Sweep => Self::Sweep,
-            CliMetaKind::Challenge => Self::Challenge,
-            CliMetaKind::WorkLog => Self::WorkLog,
-            CliMetaKind::Review => Self::Review,
-            CliMetaKind::Comment => Self::Comment,
-        }
-    }
-}
+const EXAMPLES: &str = "\
+EXAMPLES:
+  fes init ./my-kb --template research
+  fes orient                                      # KB schema overview (text on TTY, JSON when piped)
+  fes schema                                      # Inspect declared types, fields, relations, states
+  fes create -t claim --title \"Rate held\" --body-file note.md
+  fes query \"rate\" --where status=open --group-by type
+  fes patch claim-1 --expect-hash blake3:... --replace-section Summary --content-file - < summary.md
+  fes meta verify claim-1 --target ^b1 --source \"filing-p12\" --note \"Confirmed figure\"
+  fes meta resolve claim-1 --challenge m-123-0 --note \"Updated source resolves discrepancy\"";
 
 #[derive(Debug, Parser)]
 #[command(
     name = "fes2",
     version,
-    about = "FeS2 (fes2 / fes) — Composable, truth-functional knowledge engine over Markdown in Git."
+    about = "FeS2 (fes2 / fes) — Composable, truth-functional knowledge engine over Markdown in Git.",
+    after_help = EXAMPLES
 )]
 pub struct Cli {
     /// Working directory override
     #[arg(short = 'C', long = "cwd", global = true)]
     pub cwd: Option<PathBuf>,
 
-    /// Output format (text, json, jsonl, ids, yaml)
-    #[arg(long = "format", global = true, default_value = "text")]
-    pub format: OutputFormat,
+    /// Output format (text, json, jsonl, ids, yaml; defaults to text on TTY, json when piped, or FES2_FORMAT)
+    #[arg(long = "format", global = true)]
+    pub format: Option<OutputFormat>,
 
     /// Shorthand for `--format json`
     #[arg(short = 'j', long = "json", global = true)]
@@ -119,16 +49,64 @@ pub struct Cli {
 }
 
 impl Cli {
-    pub fn effective_format(&self) -> OutputFormat {
-        if self.ids {
-            OutputFormat::Ids
-        } else if self.jsonl {
-            OutputFormat::Jsonl
-        } else if self.json {
-            OutputFormat::Json
-        } else {
-            self.format
+    /// Resolves effective output format: explicit flags (refusing conflicts) -> `FES2_FORMAT` -> TTY auto-detection.
+    pub fn resolve_format(&self, stdout_is_tty: bool) -> Result<OutputFormat, FesError> {
+        let env_raw = std::env::var("FES2_FORMAT").ok();
+        self.resolve_format_with_env(stdout_is_tty, env_raw.as_deref())
+    }
+
+    pub fn resolve_format_with_env(
+        &self,
+        stdout_is_tty: bool,
+        env_format: Option<&str>,
+    ) -> Result<OutputFormat, FesError> {
+        let mut chosen: Option<OutputFormat> = None;
+        let mut flag_count = 0usize;
+        if let Some(f) = self.format {
+            chosen = Some(f);
+            flag_count += 1;
         }
+        for (enabled, fmt) in [
+            (self.json, OutputFormat::Json),
+            (self.jsonl, OutputFormat::Jsonl),
+            (self.ids, OutputFormat::Ids),
+        ] {
+            if enabled {
+                chosen = Some(fmt);
+                flag_count += 1;
+            }
+        }
+        if flag_count > 1 {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                "conflicting output format flags: specify at most one of --format, --json, --jsonl, or --ids",
+            ));
+        }
+        if let Some(fmt) = chosen {
+            return Ok(fmt);
+        }
+        if let Some(raw) = env_format.map(str::trim).filter(|s| !s.is_empty()) {
+            return parse_format_env(raw);
+        }
+        Ok(if stdout_is_tty {
+            OutputFormat::Text
+        } else {
+            OutputFormat::Json
+        })
+    }
+}
+
+fn parse_format_env(raw: &str) -> Result<OutputFormat, FesError> {
+    match raw.to_ascii_lowercase().as_str() {
+        "text" => Ok(OutputFormat::Text),
+        "json" => Ok(OutputFormat::Json),
+        "jsonl" => Ok(OutputFormat::Jsonl),
+        "ids" => Ok(OutputFormat::Ids),
+        "yaml" => Ok(OutputFormat::Yaml),
+        _ => Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("invalid FES2_FORMAT '{raw}'; expected text, json, jsonl, ids, or yaml"),
+        )),
     }
 }
 
@@ -159,6 +137,13 @@ pub enum Commands {
         /// Word budget cap for role-profiled item orientation
         #[arg(long = "budget")]
         budget: Option<usize>,
+    },
+
+    /// Inspect effective KB schemas: types, fields, enums, state machines, relations, and orient profiles
+    Schema {
+        /// Optional knowledge base name filter
+        #[arg(short = 'k', long = "kb")]
+        kb: Option<String>,
     },
 
     /// Search and filter entries with epistemic verdicts, `content_hash`, and facet counts
@@ -233,6 +218,9 @@ pub enum Commands {
         /// Whole-file `blake3:...` CAS guard hash
         #[arg(long = "expect-hash")]
         expect_hash: Option<String>,
+        /// Preview unified diff without deleting files from disk
+        #[arg(long = "dry-run")]
+        dry_run: bool,
     },
 
     /// Inspect or append hash-anchored verifications, negative sweeps, challenges, and logs
@@ -336,8 +324,11 @@ pub struct CreateArgs {
     #[arg(short = 'f', long = "field")]
     pub fields: Vec<String>,
     /// Markdown body prose (supports headings, `[[wikilinks]]`, and trailing `^block-id` anchors)
-    #[arg(short = 'b', long = "body", default_value = "")]
-    pub body: String,
+    #[arg(short = 'b', long = "body", conflicts_with = "body_file")]
+    pub body: Option<String>,
+    /// Read Markdown body from file path (or `-` for stdin)
+    #[arg(long = "body-file", conflicts_with = "body")]
+    pub body_file: Option<PathBuf>,
     /// Preview unified diff without writing to disk
     #[arg(long = "dry-run")]
     pub dry_run: bool,
@@ -368,123 +359,67 @@ pub struct PatchArgs {
     /// Remove an optional frontmatter key completely
     #[arg(long = "unset")]
     pub unsets: Vec<String>,
-    /// Replace body text under Markdown heading `<HEADING>` (requires `--content`)
+    /// Replace body text under Markdown heading `<HEADING>` (requires `--content` or `--content-file`)
     #[arg(long = "replace-section")]
     pub replace_section: Option<String>,
-    /// Append body text to Markdown heading `<HEADING>`, creating it if absent (requires `--content`)
+    /// Append body text to Markdown heading `<HEADING>`, creating it if absent (requires `--content` or `--content-file`)
     #[arg(long = "append-section")]
     pub append_section: Option<String>,
-    /// Replace paragraph carrying trailing `^<BLOCK_ID>` while preserving the `^block-id` anchor (requires `--content`)
+    /// Replace paragraph carrying trailing `^<BLOCK_ID>` while preserving the `^block-id` anchor (requires `--content` or `--content-file`)
     #[arg(long = "replace-block")]
     pub replace_block: Option<String>,
     /// Markdown text payload for `--replace-section`, `--append-section`, or `--replace-block`
-    #[arg(long = "content")]
+    #[arg(long = "content", conflicts_with = "content_file")]
     pub content: Option<String>,
+    /// Read Markdown text payload from file path (or `-` for stdin)
+    #[arg(long = "content-file", conflicts_with = "content")]
+    pub content_file: Option<PathBuf>,
     /// Preview unified diff and simulated post-patch `epistemic_state` without writing bytes
     #[arg(long = "dry-run")]
     pub dry_run: bool,
 }
 
-#[derive(Debug, Subcommand)]
-pub enum MetaSubcommand {
-    /// List companion `.kb/meta/` records and live verification freshness
-    List {
-        /// Entry ID or `<kb>:<id>` handle
-        id: String,
-        #[arg(short = 'k', long = "kb")]
-        kb: Option<String>,
-        /// Filter by record kind
-        #[arg(long, value_enum)]
-        kind: Option<CliMetaKind>,
-    },
-    /// Record a hash-anchored verification on `entry`, `field:<name>`, `block:<^id>`, `heading:<slug>`, or `quote`
-    Verify {
-        /// Entry ID or `<kb>:<id>` handle
-        id: String,
-        #[arg(short = 'k', long = "kb")]
-        kb: Option<String>,
-        /// Content selector to hash-anchor (`entry`, `field:<name>`, `block:<^id>`, `heading:<slug>`, or `quote`)
-        #[arg(long, default_value = "entry")]
-        target: String,
-        /// Exact quoted phrase from body when `--target quote` is used (whitespace-normalized)
-        #[arg(long)]
-        quote: Option<String>,
-        /// Citation, file path, URL, or primary-source identifier
-        #[arg(long = "source")]
-        source_ref: Option<String>,
-        /// Author handle recording the verification
-        #[arg(long, default_value = "agent")]
-        author: String,
-        /// Verification notes
-        #[arg(long)]
-        note: String,
-    },
-    /// Record a search sweep (`negative` logs coverage; `supports_absence` corroborates an absence claim; `contradicts` contests a positive hypothesis)
-    Sweep {
-        /// Entry ID or `<kb>:<id>` handle
-        id: String,
-        #[arg(short = 'k', long = "kb")]
-        kb: Option<String>,
-        /// Archive, database, log source, or query scope searched
-        #[arg(long)]
-        scope: String,
-        /// Epistemic effect: `negative` (coverage only, default), `supports_absence` (marks `supported`), or `contradicts` (marks `contested`)
-        #[arg(long, default_value = "negative")]
-        verdict: String,
-        /// Author handle recording the sweep
-        #[arg(long, default_value = "agent")]
-        author: String,
-        /// Exact query run and negative/disconfirming observation
-        #[arg(long)]
-        note: String,
-    },
-    /// Raise an explicit counter-evidence challenge against an entry or anchor (marks `contested`)
-    Challenge {
-        /// Entry ID or `<kb>:<id>` handle
-        id: String,
-        #[arg(short = 'k', long = "kb")]
-        kb: Option<String>,
-        /// Optional specific anchor (`entry`, `field:<name>`, `block:<^id>`, `heading:<slug>`, `quote`)
-        #[arg(long, default_value = "entry")]
-        target: String,
-        /// Optional quoted span being challenged
-        #[arg(long)]
-        quote: Option<String>,
-        /// Counter-evidence source reference
-        #[arg(long = "source")]
-        source_ref: Option<String>,
-        /// Author handle raising the challenge
-        #[arg(long, default_value = "agent")]
-        author: String,
-        /// Explanation of the contradiction or flaw
-        #[arg(long)]
-        note: String,
-    },
-    /// Append a `work_log`, `review`, or `comment` record
-    Log {
-        /// Entry ID or `<kb>:<id>` handle
-        id: String,
-        #[arg(short = 'k', long = "kb")]
-        kb: Option<String>,
-        #[arg(long, value_enum, default_value = "work-log")]
-        kind: CliMetaKind,
-        #[arg(long)]
-        verdict: Option<String>,
-        /// Author handle appending the log
-        #[arg(long, default_value = "agent")]
-        author: String,
-        #[arg(long)]
-        note: String,
-    },
-}
-
 #[cfg(test)]
 mod tests {
-    use super::Cli;
-    use clap::CommandFactory;
+    use super::{Cli, OutputFormat};
+    use clap::{CommandFactory, Parser};
 
     #[test]
     fn clap_command_tree_is_valid_and_collision_free() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn resolve_format_respects_tty_env_and_refuses_conflicts() {
+        let bare = Cli::try_parse_from(["fes", "health"]).unwrap();
+        assert_eq!(
+            bare.resolve_format_with_env(true, None).unwrap(),
+            OutputFormat::Text
+        );
+        assert_eq!(
+            bare.resolve_format_with_env(false, None).unwrap(),
+            OutputFormat::Json
+        );
+        assert_eq!(
+            bare.resolve_format_with_env(false, Some("yaml")).unwrap(),
+            OutputFormat::Yaml
+        );
+
+        let explicit_text = Cli::try_parse_from(["fes", "--format", "text", "health"]).unwrap();
+        assert_eq!(
+            explicit_text
+                .resolve_format_with_env(false, Some("json"))
+                .unwrap(),
+            OutputFormat::Text
+        );
+
+        let conflict = Cli::try_parse_from(["fes", "--json", "--jsonl", "health"]).unwrap();
+        assert!(conflict.resolve_format_with_env(true, None).is_err());
+
+        let conflict_format =
+            Cli::try_parse_from(["fes", "--format", "text", "--ids", "health"]).unwrap();
+        assert!(conflict_format.resolve_format_with_env(true, None).is_err());
+
+        assert!(bare.resolve_format_with_env(true, Some("bogus")).is_err());
     }
 }
