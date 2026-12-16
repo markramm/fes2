@@ -1,3 +1,4 @@
+use crate::cli_query_convert::parse_where_clause;
 use crate::mcp_write_tools::{
     build_create, build_delete, build_feedback, build_meta_append, build_move, build_patch,
     build_queue_act,
@@ -31,13 +32,7 @@ pub fn build_mcp_request(name: &str, args: &Value, cwd: &Path) -> Result<Request
         "kb_section" => build_section(&obj),
         "kb_neighbors" => build_neighbors(&obj),
         "kb_meta_list" => build_meta_list(&obj),
-        "kb_lint" => {
-            reject_unknown(&obj, &["kb"])?;
-            Ok(Request::Lint(LintRequest {
-                kb: opt_str(&obj, "kb")?,
-                ..LintRequest::default()
-            }))
-        }
+        "kb_lint" => build_lint(&obj),
         "queue_inspect" => build_queue_inspect(&obj),
         "kb_create" => build_create(&obj),
         "kb_patch" => build_patch(&obj),
@@ -71,13 +66,21 @@ fn build_orient(obj: &Obj) -> Result<Request, FesError> {
             "claim_ttl_secs",
         ],
     )?;
+    let budget_words = opt_min_usize(obj, "budget_words", 1)?;
+    let claim_ttl_secs = opt_u64(obj, "claim_ttl_secs")?;
+    if claim_ttl_secs == Some(0) {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "argument 'claim_ttl_secs' must be >= 1",
+        ));
+    }
     Ok(Request::Orient(OrientRequest {
         kb: opt_str(obj, "kb")?,
         profile: opt_str(obj, "profile")?,
         id: opt_str(obj, "id")?,
-        budget_words: opt_usize(obj, "budget_words")?,
+        budget_words,
         claim_worker: opt_str(obj, "claim_worker")?,
-        claim_ttl_secs: opt_u64(obj, "claim_ttl_secs")?,
+        claim_ttl_secs,
     }))
 }
 
@@ -88,55 +91,95 @@ fn build_query(obj: &Obj) -> Result<Request, FesError> {
             "kbs",
             "text",
             "entry_type",
+            "entry_types",
             "tag",
+            "tags",
             "where",
             "epistemic",
             "group_by",
+            "sort",
+            "since",
+            "until",
+            "include_fields",
+            "fields",
             "limit",
             "offset",
         ],
     )?;
     let mut where_clauses = Vec::new();
     for raw in opt_str_list(obj, "where")? {
-        let Some((k, v)) = raw.split_once('=') else {
-            return Err(FesError::new(
-                ErrorCode::InvalidArgument,
-                format!("invalid where clause '{raw}'; expected FIELD=VALUE"),
-            ));
-        };
-        where_clauses.push((k.trim().to_owned(), v.trim().to_owned()));
+        where_clauses.push(parse_where_clause(&raw)?);
     }
     let epistemic_filter = match opt_str(obj, "epistemic")? {
         Some(raw) => Some(parse_epistemic(&raw)?),
         None => None,
     };
+    let entry_type_single = opt_str(obj, "entry_type")?;
+    let mut entry_types = opt_str_list(obj, "entry_types")?;
+    if let Some(single) = &entry_type_single {
+        if !entry_types.iter().any(|t| t == single) {
+            entry_types.push(single.clone());
+        }
+    }
+    let entry_type = entry_type_single.or_else(|| (entry_types.len() == 1).then(|| entry_types[0].clone()));
+
+    let tag_single = opt_str(obj, "tag")?;
+    let mut tags = opt_str_list(obj, "tags")?;
+    if let Some(single) = &tag_single {
+        if !tags.iter().any(|t| t == single) {
+            tags.push(single.clone());
+        }
+    }
+    let tag = tag_single.or_else(|| (tags.len() == 1).then(|| tags[0].clone()));
+
+    let limit = opt_min_usize(obj, "limit", 1)?.unwrap_or(25);
     Ok(Request::Query(QueryRequest {
         kbs: opt_str_list(obj, "kbs")?,
         text: opt_str(obj, "text")?,
-        entry_type: opt_str(obj, "entry_type")?,
-        tag: opt_str(obj, "tag")?,
+        entry_type,
+        entry_types,
+        tag,
+        tags,
         where_clauses,
         epistemic_filter,
         group_by: opt_str(obj, "group_by")?,
-        limit: opt_usize(obj, "limit")?.unwrap_or(25),
+        sort: opt_str(obj, "sort")?,
+        since: opt_str(obj, "since")?,
+        until: opt_str(obj, "until")?,
+        include_fields: opt_bool(obj, "include_fields")?.unwrap_or(false),
+        fields: opt_str_list(obj, "fields")?,
+        limit,
         offset: opt_usize(obj, "offset")?.unwrap_or(0),
-        ..QueryRequest::default()
     }))
 }
 
 fn build_get(obj: &Obj) -> Result<Request, FesError> {
-    reject_unknown(obj, &["kb", "id", "ids", "max_body_lines"])?;
+    reject_unknown(obj, &["kb", "id", "ids", "max_body_lines", "include_fields"])?;
     let kb = opt_str(obj, "kb")?;
-    let max_body_lines = opt_usize(obj, "max_body_lines")?;
-    let ids = opt_str_list(obj, "ids")?;
-    if !ids.is_empty() {
+    let max_body_lines = opt_min_usize(obj, "max_body_lines", 1)?;
+    let include_fields = opt_bool(obj, "include_fields")?.unwrap_or(true);
+    let has_ids = obj.get("ids").is_some_and(|v| !v.is_null());
+    if has_ids {
+        if obj.get("id").is_some_and(|v| !v.is_null()) {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                "specify either 'id' or 'ids', not both",
+            ));
+        }
+        let ids = opt_str_list(obj, "ids")?;
+        if ids.is_empty() {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                "argument 'ids' must not be empty",
+            ));
+        }
         return Ok(Request::GetMany(
             ids.into_iter()
                 .map(|id| GetRequest {
                     kb: kb.clone(),
                     id,
                     max_body_lines,
-                    ..GetRequest::default()
+                    include_fields,
                 })
                 .collect(),
         ));
@@ -146,26 +189,81 @@ fn build_get(obj: &Obj) -> Result<Request, FesError> {
         kb,
         id,
         max_body_lines,
-        ..GetRequest::default()
+        include_fields,
     }))
 }
 
 fn build_section(obj: &Obj) -> Result<Request, FesError> {
     reject_unknown(obj, &["kb", "id", "heading", "block"])?;
+    let heading = opt_str(obj, "heading")?;
+    let block = opt_str(obj, "block")?;
+    if heading.is_none() && block.is_none() {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "kb_section requires either 'heading' or 'block' argument",
+        ));
+    }
     Ok(Request::Section(SectionRequest {
         kb: opt_str(obj, "kb")?,
         id: req_str(obj, "id")?,
-        heading: opt_str(obj, "heading")?,
-        block: opt_str(obj, "block")?,
+        heading,
+        block,
     }))
 }
 
 fn build_neighbors(obj: &Obj) -> Result<Request, FesError> {
-    reject_unknown(obj, &["kb", "id"])?;
+    reject_unknown(
+        obj,
+        &["kb", "id", "depth", "direction", "relations", "limit"],
+    )?;
+    let depth = opt_min_usize(obj, "depth", 1)?;
+    let limit = opt_min_usize(obj, "limit", 1)?;
+    let direction = match opt_str(obj, "direction")? {
+        Some(raw) => {
+            let norm = raw.trim().to_ascii_lowercase();
+            if !matches!(norm.as_str(), "out" | "in" | "both") {
+                return Err(FesError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("invalid direction '{raw}'"),
+                )
+                .with_did_you_mean(["out", "in", "both"].map(str::to_owned).to_vec()));
+            }
+            Some(norm)
+        }
+        None => None,
+    };
     Ok(Request::Neighbors(NeighborsRequest {
         kb: opt_str(obj, "kb")?,
         id: req_str(obj, "id")?,
-        ..NeighborsRequest::default()
+        depth,
+        direction,
+        relations: opt_str_list(obj, "relations")?,
+        limit,
+    }))
+}
+
+fn build_lint(obj: &Obj) -> Result<Request, FesError> {
+    reject_unknown(obj, &["kb", "rules", "min_severity", "limit", "permissive"])?;
+    let min_severity = match opt_str(obj, "min_severity")? {
+        Some(raw) => {
+            let norm = raw.trim().to_ascii_lowercase();
+            if !matches!(norm.as_str(), "error" | "warning") {
+                return Err(FesError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("invalid min_severity '{raw}'"),
+                )
+                .with_did_you_mean(["error", "warning"].map(str::to_owned).to_vec()));
+            }
+            Some(norm)
+        }
+        None => None,
+    };
+    Ok(Request::Lint(LintRequest {
+        kb: opt_str(obj, "kb")?,
+        rules: opt_str_list(obj, "rules")?,
+        min_severity,
+        limit: opt_min_usize(obj, "limit", 1)?,
+        permissive: opt_bool(obj, "permissive")?.unwrap_or(false),
     }))
 }
 
@@ -186,15 +284,16 @@ fn build_queue_inspect(obj: &Obj) -> Result<Request, FesError> {
     reject_unknown(obj, &["action", "kb", "limit", "since"])?;
     let action = opt_str(obj, "action")?.unwrap_or_else(|| "board".to_owned());
     let kb = opt_str(obj, "kb")?;
+    let limit_opt = opt_min_usize(obj, "limit", 1)?;
     match action.as_str() {
         "board" => Ok(Request::QueueBoard(QueueBoardRequest { kb })),
         "ready" => Ok(Request::QueueReady(QueueReadyRequest {
             kb,
-            limit: opt_usize(obj, "limit")?.unwrap_or(20),
+            limit: limit_opt.unwrap_or(20),
         })),
         "pulse" => {
             let since_val = opt_str(obj, "since")?;
-            let limit = opt_usize(obj, "limit")?.unwrap_or(50);
+            let limit = limit_opt.unwrap_or(50);
             let req: QueuePulseRequest = serde_json::from_value(serde_json::json!({
                 "kb": kb,
                 "since": since_val,
@@ -287,6 +386,23 @@ pub(crate) fn opt_usize(obj: &Obj, key: &str) -> Result<Option<usize>, FesError>
             })
         })
         .transpose()
+}
+
+pub(crate) fn opt_min_usize(
+    obj: &Obj,
+    key: &str,
+    min: usize,
+) -> Result<Option<usize>, FesError> {
+    let val = opt_usize(obj, key)?;
+    if let Some(n) = val {
+        if n < min {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!("argument '{key}' must be >= {min}"),
+            ));
+        }
+    }
+    Ok(val)
 }
 
 pub(crate) fn opt_str_list(obj: &Obj, key: &str) -> Result<Vec<String>, FesError> {

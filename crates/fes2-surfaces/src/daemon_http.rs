@@ -114,13 +114,20 @@ fn handle_http_io(mut stream: HttpStream, state: Arc<DaemonState>) {
         return;
     }
 
+    if req.method == "GET" && req.path == "/auth/session" {
+        handle_auth_session(&mut stream, &req, &state);
+        return;
+    }
+
+    // Authenticate before route matching / 404 fallback so unauthenticated callers cannot probe route topology.
+    if !is_authorized(&req, &state.token) {
+        write_unauthorized(&mut stream);
+        return;
+    }
+
     match (req.method.as_str(), req.path.as_str()) {
-        ("GET", "/auth/session") => handle_auth_session(&mut stream, &req, &state),
+        ("GET", "/api/v2") => handle_api_discovery(&mut stream),
         ("GET", "/api/v2/health") => {
-            if !is_authorized(&req, &state.token) {
-                write_unauthorized(&mut stream);
-                return;
-            }
             let principal = extract_actor_principal(&req.headers, "http");
             let env = match state.execute_and_broadcast(&principal, Request::Health) {
                 Ok(out) => RpcEnvelope::success(out),
@@ -139,6 +146,29 @@ fn handle_http_io(mut stream: HttpStream, state: Arc<DaemonState>) {
             None,
         ),
     }
+}
+
+fn handle_api_discovery(stream: &mut HttpStream) {
+    write_json_response(
+        stream,
+        200,
+        "OK",
+        &json!({
+            "ok": true,
+            "api_version": "v2",
+            "routes": [
+                { "method": "GET", "path": "/auth/session", "auth": "query_or_bearer" },
+                { "method": "GET", "path": "/api/v2", "auth": "bearer_or_cookie" },
+                { "method": "GET", "path": "/api/v2/health", "auth": "bearer_or_cookie" },
+                { "method": "POST", "path": "/api/v2/rpc", "auth": "bearer_or_cookie" },
+                { "method": "GET", "path": "/api/v2/events", "auth": "bearer_or_cookie", "query": ["kb"] },
+                { "method": "POST", "path": "/mcp", "auth": "bearer_or_cookie" }
+            ],
+            "sse_kb_filter": "?kb=<name>",
+            "mcp_endpoint": "/mcp"
+        }),
+        None,
+    );
 }
 
 fn handle_auth_session(stream: &mut HttpStream, req: &HttpRequest, state: &DaemonState) {
@@ -240,7 +270,12 @@ fn handle_sse(stream: &mut HttpStream, req: &HttpRequest, state: &DaemonState) {
         return;
     }
     let principal = extract_actor_principal(&req.headers, "sse");
-    let rx = state.subscribe(principal);
+    let kb_filter = req
+        .query
+        .get("kb")
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    let rx = state.subscribe(principal, kb_filter.clone());
     let headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n: connected\n\n";
     if stream.write_all(headers.as_bytes()).is_err() || stream.flush().is_err() {
         return;
@@ -249,6 +284,11 @@ fn handle_sse(stream: &mut HttpStream, req: &HttpRequest, state: &DaemonState) {
     while !state.is_shutting_down() {
         match rx.recv_timeout(Duration::from_millis(200)) {
             Ok(evt) => {
+                if let Some(expected_kb) = &kb_filter {
+                    if evt.kb.as_deref() != Some(expected_kb.as_str()) {
+                        continue;
+                    }
+                }
                 let frame = format!("event: {}\ndata: {}\n\n", evt.name, evt.data_json);
                 if stream.write_all(frame.as_bytes()).is_err() || stream.flush().is_err() {
                     break;

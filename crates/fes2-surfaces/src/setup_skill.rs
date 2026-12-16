@@ -182,5 +182,12 @@ description: Operate FeS2 (fes2 / fes) knowledge bases with truth-functional ver
 4. **Surgical writes:** Use `fes patch <id> --expect-hash <hash> ...` (or `kb_patch`) rather than rewriting whole files.
 5. **Truth-functional verification:** Never cite `kb:*` alone or Tier `3` commentary as `verified`. Pass `--source-tier 1A|1B|2` and `--source <primary-ref>` to `fes meta verify`, or import clean `VerifiedAbsence` Proviso results via `fes meta sweep --from-proviso -`.
 6. **Commit scoped paths cleanly:** Run `fes commit <id> -m "..."` so only the entry Markdown and `.kb/meta/` files are committed.
+
+## `kb.yaml` v2 Tips & Anchors
+
+- **`orient_profiles.<name>.budget_words`:** Cap per-session context words (`fes orient <profile> <id> --budget <N>` overrides at runtime), using `sections[].cap_words` and `meta_tail` to bound noisy ledgers.
+- **`protocols.claimable`:** Mark work-item types queue-dispatchable by mapping `state`, `dispatchable_states`, `effective_in_progress_state`, `review_state`, `approved_state`, `priority`, and `blocked_by`.
+- **`state_machine`:** Declare `field`, `initial`, `settled`, `states`, and directed `transitions` (with optional `reason_required: true`) so invalid transitions fail with `CONFLICT`/`VALIDATION_FAILED`.
+- **`.kb/meta/` anchors:** Anchor verifications and challenges precisely to `entry`, `field:<name>`, `^block-id` (`block:^id`), `#heading` (`heading:slug`), or `quote` (with `--quote "..."`) so edits outside an anchor never false-stale unrelated claims.
 "#
 }

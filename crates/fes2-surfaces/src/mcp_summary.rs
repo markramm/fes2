@@ -1,0 +1,348 @@
+use fes2_model::{
+    EntryProjection, EpistemicState, LintOutcome, LintSeverity, MetaOutcome, NeighborsOutcome,
+    OrientOutcome, Outcome, QueryOutcome, SchemaOutcome,
+};
+
+pub(crate) fn summarize_outcome_for_mcp(outcome: &Outcome) -> String {
+    match outcome {
+        Outcome::Init(i) => format!(
+            "[{}] initialized KB '{}' at {} (template={:?}, types=[{}])",
+            i.library,
+            i.kb,
+            i.path,
+            i.template,
+            i.types.join(", ")
+        ),
+        Outcome::Orient(o) => summarize_orient(o),
+        Outcome::Query(q) => summarize_query(q),
+        Outcome::Entry(e) => summarize_entry(e),
+        Outcome::Entries(list) => summarize_entries(list),
+        Outcome::Section(s) => {
+            let preview = first_line_preview(&s.content, 100);
+            format!(
+                "[{}] {} {} (L{}..L{}, value_hash={})\n{}",
+                s.library, s.entry_ref, s.selector, s.start_line, s.end_line, s.value_hash, preview
+            )
+        }
+        Outcome::Write(w) => format!(
+            "[{}] {} -> {} [{}] changed={} dry_run={} hash={}",
+            w.library,
+            w.entry_ref,
+            w.path,
+            ep_label(w.epistemic_state),
+            w.changed,
+            w.dry_run,
+            w.content_hash
+        ),
+        Outcome::Meta(m) => summarize_meta(m),
+        Outcome::Neighbors(n) => summarize_neighbors(n),
+        Outcome::Schema(s) => summarize_schema(s),
+        Outcome::Lint(l) => summarize_lint(l),
+        Outcome::Feedback(f) => format!("feedback recorded: {} ({})", f.path, f.slug),
+        Outcome::QueueBoard(b) => format!(
+            "[{}] queue board: ready={} proposed={} active_leases={} lanes={}",
+            b.library,
+            b.ready_count,
+            b.proposed_count,
+            b.active_leases.len(),
+            b.lanes.len()
+        ),
+        Outcome::QueueReady(r) => summarize_queue_ready(r),
+        Outcome::Lease(l) => match &l.lease {
+            Some(rec) => format!(
+                "[{}] {}:{} {} worker={} expires={}",
+                l.library, l.kb, l.id, l.action, rec.worker_id, rec.expires_at
+            ),
+            None => format!("[{}] {}:{} {}", l.library, l.kb, l.id, l.action),
+        },
+        Outcome::QueuePulse(p) => format!(
+            "[{}] pulse: active_leases={} proposed={} recent_meta={}",
+            p.library,
+            p.active_leases.len(),
+            p.proposed.len(),
+            p.recent_meta.len()
+        ),
+        Outcome::Commit(c) => format!(
+            "[{}] commit {} ({} paths)",
+            c.library,
+            c.commit_sha.as_deref().unwrap_or(if c.dry_run { "dry-run" } else { "noop" }),
+            c.committed_paths.len()
+        ),
+        Outcome::Migrate(m) => format!(
+            "migrate {} -> {} (dry_run={}, entries={}, meta={})",
+            m.source,
+            m.output_dir.as_deref().unwrap_or("(in-place)"),
+            m.dry_run,
+            m.entries_migrated,
+            m.meta_records_written
+        ),
+        Outcome::Sync(s) => format!(
+            "[{}] synced [{}]: indexed={}, removed={}",
+            s.library,
+            s.kbs_synced.join(", "),
+            s.files_indexed,
+            s.files_removed
+        ),
+        Outcome::Health(h) => format!(
+            "[{}] KBs=[{}] entries={} cache={}",
+            h.library,
+            h.kbs.join(", "),
+            h.total_entries,
+            h.cache_db_path
+        ),
+    }
+}
+
+fn summarize_queue_ready(r: &fes2_model::QueueReadyOutcome) -> String {
+    let mut lines = vec![format!(
+        "[{}] ready={} showing={}",
+        r.library,
+        r.total_ready,
+        r.items.len()
+    )];
+    for item in r.items.iter().take(4) {
+        let prio = item.priority.as_deref().unwrap_or("-");
+        lines.push(format!(
+            "  {} (prio={prio}, status={}) — {}",
+            item.entry_ref, item.disk_status, item.title
+        ));
+    }
+    if r.items.len() > 4 {
+        lines.push(format!(
+            "  ... ({} more in structuredContent)",
+            r.items.len() - 4
+        ));
+    }
+    lines.join("\n")
+}
+
+fn summarize_orient(o: &OrientOutcome) -> String {
+    let mut lines = Vec::new();
+    let prof = o
+        .profile
+        .as_deref()
+        .map(|p| format!(" profile={p}"))
+        .unwrap_or_default();
+    lines.push(format!(
+        "[{}] orient:{prof} kbs={} sections={}",
+        o.library,
+        o.kbs.len(),
+        o.sections.len()
+    ));
+    if let Some(focal) = &o.focal_entry {
+        lines.push(format!(
+            "  focal: {} [{}] ({}) — {}",
+            focal.entry_ref,
+            ep_label(focal.epistemic.state),
+            focal.entry_type,
+            focal.title
+        ));
+    }
+    if let Some(lease) = &o.lease {
+        lines.push(format!(
+            "  lease: worker={} expires={}",
+            lease.worker_id, lease.expires_at
+        ));
+    }
+    if !o.epistemic_counts.is_empty() {
+        let ep: Vec<String> = o
+            .epistemic_counts
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect();
+        lines.push(format!("  epistemic: {}", ep.join(", ")));
+    }
+    for kb in o.kbs.iter().take(6usize.saturating_sub(lines.len())) {
+        lines.push(format!("  kb {}: {} entries", kb.kb, kb.total_entries));
+    }
+    lines.truncate(6);
+    lines.join("\n")
+}
+
+fn summarize_query(q: &QueryOutcome) -> String {
+    let mut lines = vec![format!(
+        "[{}] match={:?} total={} showing={} searched=[{}]",
+        q.library,
+        q.match_verdict,
+        q.total,
+        q.hits.len(),
+        q.searched.join(", ")
+    )];
+    let max_hits = if q.hits.len() > 4 || q.total > q.hits.len() {
+        4
+    } else {
+        5
+    };
+    for h in q.hits.iter().take(max_hits) {
+        lines.push(format!(
+            "  {} [{}] ({}) — {}",
+            h.entry_ref,
+            ep_label(h.epistemic_state),
+            h.entry_type,
+            h.title
+        ));
+    }
+    if q.total > max_hits && q.hits.len() >= max_hits {
+        lines.push(format!(
+            "  ... ({} total; full hits in structuredContent)",
+            q.total
+        ));
+    }
+    lines.join("\n")
+}
+
+fn summarize_entry(e: &EntryProjection) -> String {
+    let trunc = if e.body_truncated { " [truncated]" } else { "" };
+    let preview = first_line_preview(&e.body, 100);
+    format!(
+        "[{}] {} ({}, type={}) [{}]{trunc}\ntitle: {} | hash: {}\n{}",
+        e.library,
+        e.entry_ref,
+        e.path,
+        e.entry_type,
+        ep_label(e.epistemic.state),
+        e.title,
+        e.content_hash,
+        preview
+    )
+}
+
+fn summarize_entries(list: &[EntryProjection]) -> String {
+    let mut lines = vec![format!("entries: {} returned", list.len())];
+    let max_rows = if list.len() > 5 { 4 } else { 5 };
+    for e in list.iter().take(max_rows) {
+        lines.push(format!(
+            "  {} [{}] ({}) — {}",
+            e.entry_ref,
+            ep_label(e.epistemic.state),
+            e.entry_type,
+            e.title
+        ));
+    }
+    if list.len() > 5 {
+        lines.push(format!(
+            "  ... ({} more in structuredContent)",
+            list.len() - max_rows
+        ));
+    }
+    lines.join("\n")
+}
+
+fn summarize_meta(m: &MetaOutcome) -> String {
+    let mut lines = vec![format!(
+        "[{}] {}:{} [{}] records={}",
+        m.library,
+        m.kb,
+        m.id,
+        ep_label(m.epistemic.state),
+        m.records.len()
+    )];
+    let max_rows = if m.records.len() > 5 { 4 } else { 5 };
+    for r in m.records.iter().rev().take(max_rows) {
+        lines.push(format!(
+            "  {} {} ({}): {}",
+            r.record.kind.as_str(),
+            r.record.target,
+            r.record.author,
+            first_line_preview(&r.record.note, 80)
+        ));
+    }
+    if m.records.len() > 5 {
+        lines.push(format!(
+            "  ... ({} older records in structuredContent)",
+            m.records.len() - max_rows
+        ));
+    }
+    lines.join("\n")
+}
+
+fn summarize_neighbors(n: &NeighborsOutcome) -> String {
+    let mut lines = vec![format!(
+        "[{}] {}:{} edges={}",
+        n.library,
+        n.kb,
+        n.id,
+        n.edges.len()
+    )];
+    let max_rows = if n.edges.len() > 5 { 4 } else { 5 };
+    for e in n.edges.iter().take(max_rows) {
+        lines.push(format!(
+            "  {} --{}--> {}:{} [{}]",
+            e.direction,
+            e.relation,
+            e.kb,
+            e.id,
+            e.epistemic_state.map_or("missing", ep_label)
+        ));
+    }
+    if n.edges.len() > 5 {
+        lines.push(format!(
+            "  ... ({} more edges in structuredContent)",
+            n.edges.len() - max_rows
+        ));
+    }
+    lines.join("\n")
+}
+
+fn summarize_schema(s: &SchemaOutcome) -> String {
+    let mut lines = vec![format!("[{}] schema kbs={}", s.library, s.kbs.len())];
+    let max_rows = if s.kbs.len() > 5 { 4 } else { 5 };
+    for kb in s.kbs.iter().take(max_rows) {
+        let tnames: Vec<&str> = kb.types.keys().map(String::as_str).collect();
+        lines.push(format!("  {}: types=[{}]", kb.kb, tnames.join(", ")));
+    }
+    if s.kbs.len() > 5 {
+        lines.push(format!(
+            "  ... ({} more KBs in structuredContent)",
+            s.kbs.len() - max_rows
+        ));
+    }
+    lines.join("\n")
+}
+
+fn summarize_lint(l: &LintOutcome) -> String {
+    let mut lines = vec![format!(
+        "[{}] lint checked={} errors={} warnings={}",
+        l.library, l.checked_entries, l.error_count, l.warning_count
+    )];
+    let max_rows = if l.findings.len() > 5 { 4 } else { 5 };
+    for f in l.findings.iter().take(max_rows) {
+        let sev = match f.severity {
+            LintSeverity::Error => "ERROR",
+            LintSeverity::Warning => "WARN",
+        };
+        lines.push(format!("  [{sev}] {} [{}]: {}", f.path, f.rule, f.message));
+    }
+    if l.findings.len() > 5 {
+        lines.push(format!(
+            "  ... ({} more findings in structuredContent)",
+            l.findings.len() - max_rows
+        ));
+    }
+    lines.join("\n")
+}
+
+fn first_line_preview(raw: &str, max_chars: usize) -> String {
+    let line = raw
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("(empty)");
+    let mut out: String = line.chars().take(max_chars).collect();
+    if line.chars().count() > max_chars {
+        out.push_str("...");
+    }
+    out
+}
+
+fn ep_label(state: EpistemicState) -> &'static str {
+    match state {
+        EpistemicState::Verified => "verified",
+        EpistemicState::Supported => "supported",
+        EpistemicState::Unverified => "unverified",
+        EpistemicState::Stale => "stale",
+        EpistemicState::Contested => "contested",
+        EpistemicState::Refuted => "refuted",
+        EpistemicState::Compromised => "compromised",
+    }
+}
