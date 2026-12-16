@@ -33,8 +33,11 @@ pub fn haversine_km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
 
 fn lon_ranges_for_radius(lat: f64, lon: f64, radius_km: f64) -> Vec<(f64, f64)> {
     let lat_deg = radius_km / 111.32;
-    let max_lat = (lat + lat_deg).abs().min(89.9);
-    let cos_lat = max_lat.to_radians().cos().max(0.01);
+    if lat.abs() + lat_deg >= 89.9 {
+        return vec![(-180.0, 180.0)];
+    }
+    let max_lat = (lat.abs() + lat_deg).min(89.9);
+    let cos_lat = max_lat.to_radians().cos().max(0.001);
     let lon_deg = (radius_km / (111.32 * cos_lat)).min(180.0);
     if lon_deg >= 180.0 {
         return vec![(-180.0, 180.0)];

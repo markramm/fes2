@@ -34,3 +34,13 @@ Pure protocol definitions implementing `ADR-0002`, `ADR-0007`, and `ADR-0008` (`
   4. `lint_entry(&ProtocolLintContext<'_>, &ProtocolBinding) -> Vec<LintFinding>`
 - **First-Party Modules (one file each, `<= 600` lines):** `temporal.rs`, `locatable.rs`, `claimable.rs`, `verifiable.rs`, `connective.rs`, `identifiable.rs`, `quantifiable.rs` (`financial` alias), `synthesizing.rs`.
 - **Protocol Conformance Suite:** Reusable test harness asserting byte-immutability on index, incremental-vs.-rebuild SQLite equivalence, library isolation, and typed `FesError` refusals across every registered `Protocol`.
+
+## Protocol Projection Engine (`src/project.rs`)
+
+- **Pure Projection Entrypoint (`project_entry_protocols`):** Deterministically projects `ParsedEntry` + `MetaRecord` slices into `ProtocolProjections` per `[[adr-0007]]` and `[[adr-0008]]` without SQLite/filesystem access:
+  - `temporal` -> `TemporalRow` (`parse_temporal_bounds` normalizing `YYYY`, `YYYY-MM`, `YYYY-MM-DD`, and RFC3339 timestamps into half-open UTC epoch `[start_s, end_excl_s)` with `end_open: true` / `i64::MAX` open-end semantics and `precision`).
+  - `locatable` -> `LocationRow` (`point|address|jurisdiction|area` precision, `normalize_address` trimming trailing `,.;` and collapsing ASCII whitespace, finite `[-90, 90]` / `[-180, 180]` coordinate checks).
+  - `quantifiable` (`financial` schema alias) -> `QuantityRow` (fixed-scale `value_micros: i64`, uppercase `unit`, `kind`, extensive vs. rate `summable` flag defaulting `false` for `per_diem|rate|ratio|percent|pct`, optional `as_of`/`period`/`denominator`).
+  - `identifiable` -> `IdentifierRow` (uppercase whitespace-collapsed `normalized` tokens per lowercase `scheme`).
+  - `synthesizing` -> `HubSpokeRow` (`spokes`/`sources`/`inputs` or default `depends_on`/`supports`, splitting cross-KB `kb:id` handles).
+  - Universal `aliases` & `verifications` (projected unconditionally without explicit type protocol opt-in): `AliasRow` (deduplicated lowercase normalized `aliases`) and `VerificationRow` (`fresh|stale|superseded|unverified` via `evaluate_verification`, honoring non-promoting verdicts `wrong|overstated|understated|unconfirmed`, `kb:*` self-cite, and tier `3` anti-laundering rules).
