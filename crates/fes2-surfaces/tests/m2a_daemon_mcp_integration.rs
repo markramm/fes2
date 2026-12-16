@@ -380,7 +380,7 @@ fn mcp_stdio_lists_15_tools_and_enforces_write_validation() {
         .filter(|t| t["annotations"]["readOnlyHint"] == true)
         .count();
     let del = tools.iter().find(|t| t["name"] == "kb_delete").unwrap();
-    assert_eq!(ro_count, 8);
+    assert_eq!(ro_count, 7);
     assert_eq!(del["annotations"]["destructiveHint"], true);
 
     assert_eq!(lines[2]["result"]["isError"], false);

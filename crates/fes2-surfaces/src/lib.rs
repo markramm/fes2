@@ -6,6 +6,8 @@ pub mod cli_args;
 pub mod cli_convert;
 pub mod cli_meta_args;
 mod cli_meta_convert;
+pub mod cli_query_args;
+mod cli_query_convert;
 pub mod cli_queue_args;
 pub mod daemon;
 mod daemon_auth;
@@ -13,7 +15,9 @@ mod daemon_client;
 mod daemon_http;
 pub mod mcp;
 mod mcp_schemas;
+mod mcp_summary;
 pub mod mcp_tools;
+mod mcp_write_schemas;
 mod mcp_write_tools;
 mod proviso;
 pub mod render;
@@ -24,8 +28,8 @@ use clap::Parser;
 use cli_args::{Cli, Commands, OutputFormat, SkillSubcommand};
 use cli_convert::into_engine_request;
 use fes2_engine::Engine;
-use fes2_model::{ErrorCode, FesError, Outcome};
-use render::{render_error, render_outcome};
+use fes2_model::{ErrorCode, FesError, Outcome, Request};
+use render::{render_error, render_outcome_with_opts};
 use serde_json::json;
 use std::io::{BufRead, ErrorKind, IsTerminal, Write};
 use std::path::Path;
@@ -78,6 +82,37 @@ where
         }
     };
 
+    let hide_entry_fields = match &request {
+        Request::Get(g) => !g.include_fields,
+        Request::GetMany(list) => list.first().is_some_and(|g| !g.include_fields),
+        Request::Init(_)
+        | Request::Orient(_)
+        | Request::Query(_)
+        | Request::Section(_)
+        | Request::Create(_)
+        | Request::Patch(_)
+        | Request::Move(_)
+        | Request::Delete(_)
+        | Request::MetaAppend(_)
+        | Request::MetaResolve(_)
+        | Request::MetaList(_)
+        | Request::Neighbors(_)
+        | Request::Schema(_)
+        | Request::Lint(_)
+        | Request::Feedback(_)
+        | Request::QueueBoard(_)
+        | Request::QueueReady(_)
+        | Request::QueueClaim(_)
+        | Request::QueueHeartbeat(_)
+        | Request::QueueRelease(_)
+        | Request::QueueTransition(_)
+        | Request::QueuePulse(_)
+        | Request::Commit(_)
+        | Request::Migrate(_)
+        | Request::Sync { .. }
+        | Request::Health => false,
+    };
+
     let principal = fes2_model::Principal::local(cli_convert::resolve_actor(None));
     let exec_result = if let Some(daemon_res) =
         daemon_client::try_execute_via_daemon(&cwd, &principal, &request)
@@ -88,7 +123,7 @@ where
     };
     match exec_result {
         Ok(outcome) => {
-            let rendered = render_outcome(&outcome, format);
+            let rendered = render_outcome_with_opts(&outcome, format, hide_entry_fields);
             if (!rendered.is_empty() || !matches!(format, OutputFormat::Ids | OutputFormat::Jsonl))
                 && !write_stdout_line(&rendered)
             {
@@ -148,6 +183,7 @@ fn dispatch_transport_command(cmd: &Commands, cwd: &Path, format: OutputFormat) 
         | Commands::Queue(_)
         | Commands::Commit { .. }
         | Commands::Lint { .. }
+        | Commands::Migrate(_)
         | Commands::Sync { .. }
         | Commands::Health
         | Commands::Feedback { .. } => None,

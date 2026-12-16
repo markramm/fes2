@@ -43,6 +43,7 @@ pub(crate) struct RpcWireRequest {
 
 struct SseSubscriber {
     principal: Principal,
+    kb_filter: Option<String>,
     tx: mpsc::Sender<SseEvent>,
 }
 
@@ -57,10 +58,18 @@ pub(crate) struct DaemonState {
 }
 
 impl DaemonState {
-    pub(crate) fn subscribe(&self, principal: Principal) -> mpsc::Receiver<SseEvent> {
+    pub(crate) fn subscribe(
+        &self,
+        principal: Principal,
+        kb_filter: Option<String>,
+    ) -> mpsc::Receiver<SseEvent> {
         let (tx, rx) = mpsc::channel();
         if let Ok(mut guard) = self.subscribers.lock() {
-            guard.push(SseSubscriber { principal, tx });
+            guard.push(SseSubscriber {
+                principal,
+                kb_filter,
+                tx,
+            });
         }
         rx
     }
@@ -74,6 +83,13 @@ impl DaemonState {
         };
         if let Ok(mut guard) = self.subscribers.lock() {
             guard.retain(|sub| {
+                let kb_matches = sub
+                    .kb_filter
+                    .as_deref()
+                    .is_none_or(|f| evt.kb.as_deref() == Some(f));
+                if !kb_matches {
+                    return true;
+                }
                 let allowed = evt
                     .kb
                     .as_deref()

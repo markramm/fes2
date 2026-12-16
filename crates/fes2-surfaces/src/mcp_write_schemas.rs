@@ -1,0 +1,253 @@
+use crate::mcp_schemas::tool_def;
+use serde_json::{json, Value};
+
+pub(crate) fn write_entry_tools() -> Vec<Value> {
+    vec![
+        tool_def(
+            "kb_create",
+            "Create a schema-validated Markdown entry on disk.",
+            json!({
+                "type": "object",
+                "required": ["title"],
+                "properties": {
+                    "kb": { "type": "string", "description": "Target knowledge base name (required only when library has multiple KBs)." },
+                    "entry_type": { "type": "string", "description": "Entry type declared in kb.yaml (defaults to 'note')." },
+                    "id": { "type": "string", "description": "Explicit entry ID slug (defaults to slugified title or id_template)." },
+                    "title": { "type": "string", "description": "Human-readable entry title." },
+                    "summary": { "type": "string", "description": "Optional one-line entry summary stored in frontmatter." },
+                    "tags": { "type": "array", "items": { "type": "string" }, "description": "Tags to attach to the entry." },
+                    "fields": { "type": "object", "description": "Domain frontmatter fields as key/value JSON pairs validated against kb.yaml." },
+                    "body": { "type": "string", "description": "Markdown body prose (supports headings, [[wikilinks]], and trailing ^block-id anchors)." },
+                    "dry_run": { "type": "boolean", "description": "Preview unified diff and validation without writing bytes to disk." }
+                },
+                "additionalProperties": false
+            }),
+            false,
+            false,
+        ),
+        tool_def(
+            "kb_patch",
+            "Surgically patch frontmatter fields, headings, or ^blocks without reformatting untouched bytes (supports expect_hash CAS).",
+            json!({
+                "type": "object",
+                "required": ["id", "ops"],
+                "properties": {
+                    "kb": { "type": "string", "description": "Optional knowledge base name when 'id' is unqualified." },
+                    "id": { "type": "string", "description": "Entry ID or 'kb:id' handle to patch." },
+                    "expect_hash": { "type": "string", "description": "Whole-file 'blake3:...' CAS guard hash; refuses write with CONFLICT if changed." },
+                    "reason": { "type": "string", "description": "Explanation required by guarded state_machine transitions." },
+                    "ops": {
+                        "type": "array",
+                        "minItems": 1,
+                        "description": "Ordered list of surgical patch operations (`set`, `append`, `remove`, `unset`, `replace_section`, `append_section`, `replace_block`).",
+                        "items": patch_op_item_schema()
+                    },
+                    "dry_run": { "type": "boolean", "description": "Preview unified diff and simulated epistemic_state without writing to disk." }
+                },
+                "additionalProperties": false
+            }),
+            false,
+            false,
+        ),
+        tool_def(
+            "kb_move",
+            "Move an entry to a new relative .md path inside its KB.",
+            json!({
+                "type": "object",
+                "required": ["id", "new_rel_path"],
+                "properties": {
+                    "kb": { "type": "string", "description": "Optional knowledge base name when 'id' is unqualified." },
+                    "id": { "type": "string", "description": "Entry ID or 'kb:id' handle to move." },
+                    "new_rel_path": { "type": "string", "description": "Destination relative '.md' path inside the KB root." }
+                },
+                "additionalProperties": false
+            }),
+            false,
+            false,
+        ),
+        tool_def(
+            "kb_delete",
+            "Delete an entry and its companion .kb/meta/ ledger (supports expect_hash CAS and dry_run).",
+            json!({
+                "type": "object",
+                "required": ["id"],
+                "properties": {
+                    "kb": { "type": "string", "description": "Optional knowledge base name when 'id' is unqualified." },
+                    "id": { "type": "string", "description": "Entry ID or 'kb:id' handle to delete." },
+                    "expect_hash": { "type": "string", "description": "Whole-file 'blake3:...' CAS guard hash." },
+                    "dry_run": { "type": "boolean", "description": "Preview deletion diff without removing files from disk." }
+                },
+                "additionalProperties": false
+            }),
+            false,
+            true,
+        ),
+    ]
+}
+
+fn patch_op_item_schema() -> Value {
+    json!({
+        "oneOf": [
+            {
+                "type": "object",
+                "description": "Set a frontmatter field to a JSON value.",
+                "required": ["op", "field", "value"],
+                "properties": {
+                    "op": { "type": "string", "const": "set", "description": "Operation name ('set')." },
+                    "field": { "type": "string", "description": "Frontmatter field name." },
+                    "value": { "description": "JSON value to assign to the field." }
+                },
+                "additionalProperties": false
+            },
+            {
+                "type": "object",
+                "description": "Idempotently append an item to a list or ref_list frontmatter field.",
+                "required": ["op", "field", "value"],
+                "properties": {
+                    "op": { "type": "string", "const": "append", "description": "Operation name ('append')." },
+                    "field": { "type": "string", "description": "List or ref_list frontmatter field name." },
+                    "value": { "description": "Scalar item value to append." }
+                },
+                "additionalProperties": false
+            },
+            {
+                "type": "object",
+                "description": "Remove an item from a list or ref_list frontmatter field.",
+                "required": ["op", "field", "value"],
+                "properties": {
+                    "op": { "type": "string", "const": "remove", "description": "Operation name ('remove')." },
+                    "field": { "type": "string", "description": "List or ref_list frontmatter field name." },
+                    "value": { "description": "Scalar item value to remove." }
+                },
+                "additionalProperties": false
+            },
+            {
+                "type": "object",
+                "description": "Remove an optional frontmatter field completely.",
+                "required": ["op", "field"],
+                "properties": {
+                    "op": { "type": "string", "const": "unset", "description": "Operation name ('unset')." },
+                    "field": { "type": "string", "description": "Optional frontmatter field name to remove." }
+                },
+                "additionalProperties": false
+            },
+            {
+                "type": "object",
+                "description": "Replace body text under an existing Markdown heading.",
+                "required": ["op", "heading", "content"],
+                "properties": {
+                    "op": { "type": "string", "const": "replace_section", "description": "Operation name ('replace_section')." },
+                    "heading": { "type": "string", "description": "Heading title or slug to replace." },
+                    "content": { "type": "string", "description": "Replacement Markdown content." }
+                },
+                "additionalProperties": false
+            },
+            {
+                "type": "object",
+                "description": "Append body text to a Markdown heading, creating it if absent.",
+                "required": ["op", "heading", "content"],
+                "properties": {
+                    "op": { "type": "string", "const": "append_section", "description": "Operation name ('append_section')." },
+                    "heading": { "type": "string", "description": "Heading title or slug to append to." },
+                    "content": { "type": "string", "description": "Markdown content to append." }
+                },
+                "additionalProperties": false
+            },
+            {
+                "type": "object",
+                "description": "Replace a paragraph carrying a trailing ^block-id while preserving its ^block-id anchor.",
+                "required": ["op", "block_id", "content"],
+                "properties": {
+                    "op": { "type": "string", "const": "replace_block", "description": "Operation name ('replace_block')." },
+                    "block_id": { "type": "string", "description": "Target block anchor ID (with or without leading '^')." },
+                    "content": { "type": "string", "description": "Replacement paragraph Markdown." }
+                },
+                "additionalProperties": false
+            }
+        ]
+    })
+}
+
+pub(crate) fn write_coord_tools() -> Vec<Value> {
+    vec![
+        tool_def(
+            "kb_meta_append",
+            "Append an epistemic meta record (verification, sweep, challenge, work_log, review, comment) or resolve an open challenge.",
+            json!({
+                "type": "object",
+                "required": ["id", "note"],
+                "properties": {
+                    "kb": { "type": "string", "description": "Optional knowledge base name when 'id' is unqualified." },
+                    "id": { "type": "string", "description": "Entry ID or 'kb:id' handle." },
+                    "kind": {
+                        "type": "string",
+                        "enum": ["verification", "sweep", "challenge", "work_log", "pass_log", "review", "absorption", "comment"],
+                        "description": "Meta record kind (defaults to 'comment'; ignored when 'challenge_id' resolves an open challenge)."
+                    },
+                    "author": { "type": "string", "description": "Actor name recording the event (defaults to caller principal)." },
+                    "target": { "type": "string", "description": "Anchor target ('entry', 'field:<name>', '^block-id', '#heading', or 'quote'; defaults to 'entry')." },
+                    "quote": { "type": "string", "description": "Exact quoted phrase from body when target is 'quote'." },
+                    "source_ref": { "type": "string", "description": "Primary source citation, file path, URL, or docket reference." },
+                    "scope": { "type": "string", "description": "Archive, database, or query scope searched (for 'sweep' records)." },
+                    "verdict": {
+                        "type": "string",
+                        "description": "Record verdict: for 'verification' ('verified'|'wrong'|'overstated'|'understated'|'unconfirmed'); for 'sweep' ('negative'|'supports_absence'|'contradicts'|'corroborates'); for 'challenge' ('contested')."
+                    },
+                    "resolved": { "type": "boolean", "description": "Marks a challenge/record resolved when appending." },
+                    "challenge_id": { "type": "string", "description": "Existing challenge/contradicting-sweep ID ('m-...') to resolve." },
+                    "data": { "type": "object", "description": "Structured metadata (e.g., source_tier '1A'|'1B'|'2', source_hash, layer_hash, source_locator, source_excerpt, as_of, or Proviso coverage)." },
+                    "note": { "type": "string", "description": "Human-readable verification, sweep, challenge, or log note." }
+                },
+                "additionalProperties": false
+            }),
+            false,
+            false,
+        ),
+        tool_def(
+            "queue_act",
+            "Act on the multi-agent queue via WAL leases ('claim', 'heartbeat', 'release') or validated state transitions ('transition').",
+            json!({
+                "type": "object",
+                "required": ["action", "id"],
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["claim", "heartbeat", "release", "transition"],
+                        "description": "Queue action: 'claim' (acquire WAL lease, requires worker_id), 'heartbeat' (renew lease, requires worker_id), 'release' (drop lease), or 'transition' (state_machine update, requires to_status)."
+                    },
+                    "kb": { "type": "string", "description": "Optional knowledge base name when 'id' is unqualified." },
+                    "id": { "type": "string", "description": "Claimable entry ID or 'kb:id' handle." },
+                    "worker_id": { "type": "string", "description": "Worker identifier (required for 'claim' and 'heartbeat'; optional ownership check for 'release')." },
+                    "run_id": { "type": "string", "description": "Optional worker run or session identifier recorded on 'claim'." },
+                    "ttl_secs": { "type": "integer", "minimum": 1, "description": "Lease time-to-live in seconds (defaults to 1800)." },
+                    "to_status": { "type": "string", "description": "Target status declared in kb.yaml state_machine (required for 'transition')." },
+                    "reason": { "type": "string", "description": "Explanation required for guarded state transitions." },
+                    "expect_hash": { "type": "string", "description": "Whole-file 'blake3:...' CAS guard hash for 'transition'." },
+                    "release_lease": { "type": "boolean", "description": "Whether 'transition' releases the active WAL lease (defaults to true)." }
+                },
+                "additionalProperties": false
+            }),
+            false,
+            false,
+        ),
+        tool_def(
+            "kb_feedback",
+            "Record an agent or human tool usability friction report (ADR-0005).",
+            json!({
+                "type": "object",
+                "required": ["slug", "friction"],
+                "properties": {
+                    "slug": { "type": "string", "description": "Short kebab-case topic slug for YYYY-MM-DD-<slug>.md." },
+                    "persona": { "type": "string", "description": "Reporter persona ('agent', 'worker', 'reviewer', 'human'; defaults to 'agent')." },
+                    "context": { "type": "string", "description": "Task or tool context being attempted (defaults to 'mcp')." },
+                    "friction": { "type": "string", "description": "Friction points, failed expectations, or confusing outputs observed." },
+                    "worked_well": { "type": "string", "description": "Workflows or outputs that worked smoothly." },
+                    "dir": { "type": "string", "description": "Target feedback directory (defaults to '<cwd>/feedback')." }
+                },
+                "additionalProperties": false
+            }),
+            false,
+            false,
+        ),
+    ]
+}
