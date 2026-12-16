@@ -1,6 +1,8 @@
+use crate::query_where::{entry_where_matches, CompiledWhere};
 use crate::schema_sql::SqliteIndex;
 use fes2_model::{ErrorCode, FacetBucket, FesError, QueryRequest};
 use rusqlite::params;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) struct CandidateRow {
@@ -17,56 +19,177 @@ pub(crate) struct CandidateRow {
 }
 
 pub(crate) type CustomFacetMap = BTreeMap<(String, String), Vec<String>>;
+pub(crate) type ScalarSortMap = BTreeMap<(String, String), (String, Option<f64>)>;
 
 pub(crate) fn passes_structural_filters(
     index: &SqliteIndex,
     cand: &CandidateRow,
     req: &QueryRequest,
+    compiled_where: &[CompiledWhere],
 ) -> Result<bool, FesError> {
-    if let Some(t) = &req.entry_type {
-        if &cand.entry_type != t {
-            return Ok(false);
-        }
+    if !matches_entry_types(&cand.entry_type, req) {
+        return Ok(false);
     }
-    if let Some(tag) = &req.tag {
-        if !entry_field_matches(index, &cand.kb, &cand.id, "tags", tag)? {
-            return Ok(false);
-        }
+    if !matches_tags(index, &cand.kb, &cand.id, req)? {
+        return Ok(false);
     }
-    for (field, expected) in &req.where_clauses {
-        if !entry_field_matches(index, &cand.kb, &cand.id, field, expected)? {
+    let since = req.since.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let until = req.until.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    if (since.is_some() || until.is_some())
+        && !entry_date_in_range(index, &cand.kb, &cand.id, since, until)?
+    {
+        return Ok(false);
+    }
+    for clause in compiled_where {
+        if !entry_where_matches(index, cand, clause)? {
             return Ok(false);
         }
     }
     Ok(true)
 }
 
-fn entry_field_matches(
+fn matches_entry_types(entry_type: &str, req: &QueryRequest) -> bool {
+    let mut has_filter = false;
+    if let Some(t) = req
+        .entry_type
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        has_filter = true;
+        if entry_type == t {
+            return true;
+        }
+    }
+    for t in &req.entry_types {
+        let trimmed = t.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        has_filter = true;
+        if entry_type == trimmed {
+            return true;
+        }
+    }
+    !has_filter
+}
+
+fn matches_tags(
     index: &SqliteIndex,
     kb: &str,
     id: &str,
-    field: &str,
-    expected: &str,
+    req: &QueryRequest,
 ) -> Result<bool, FesError> {
-    let conn = index.connection();
-    let scalar_hit = conn
-        .query_row(
-            "SELECT 1 FROM idx_field_scalar WHERE kb = ?1 AND id = ?2 AND field = ?3 AND val_text = ?4",
-            params![kb, id, field, expected],
-            |_| Ok(true),
-        )
-        .unwrap_or(false);
-    if scalar_hit {
+    let mut wanted: Vec<&str> = Vec::new();
+    if let Some(tag) = req.tag.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        wanted.push(tag);
+    }
+    for tag in &req.tags {
+        let trimmed = tag.trim();
+        if !trimmed.is_empty() {
+            wanted.push(trimmed);
+        }
+    }
+    if wanted.is_empty() {
         return Ok(true);
     }
-    let list_hit = conn
-        .query_row(
-            "SELECT 1 FROM idx_field_list WHERE kb = ?1 AND id = ?2 AND field = ?3 AND item_text = ?4",
-            params![kb, id, field, expected],
-            |_| Ok(true),
+    let conn = index.connection();
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT item_text FROM idx_field_list WHERE kb = ?1 AND id = ?2 AND field = 'tags'",
         )
-        .unwrap_or(false);
-    Ok(list_hit)
+        .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
+    let rows = stmt
+        .query_map(params![kb, id], |r| r.get::<_, String>(0))
+        .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
+    for row in rows {
+        let item = row.map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
+        if wanted.iter().any(|w| *w == item) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn entry_date_in_range(
+    index: &SqliteIndex,
+    kb: &str,
+    id: &str,
+    since: Option<&str>,
+    until: Option<&str>,
+) -> Result<bool, FesError> {
+    let conn = index.connection();
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT val_text FROM idx_field_scalar WHERE kb = ?1 AND id = ?2 AND field = 'date'",
+        )
+        .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
+    let date_val: Option<String> = match stmt.query_row(params![kb, id], |r| r.get(0)) {
+        Ok(v) => Some(v),
+        Err(rusqlite::Error::QueryReturnedNoRows) => None,
+        Err(e) => return Err(FesError::new(ErrorCode::IndexError, e.to_string())),
+    };
+    let Some(date_str) = date_val else {
+        return Ok(false);
+    };
+    if let Some(s) = since {
+        if date_str.as_str() < s {
+            return Ok(false);
+        }
+    }
+    if let Some(u) = until {
+        if date_str.as_str() > u {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+pub(crate) fn load_scalar_sort_map(
+    index: &SqliteIndex,
+    searched_kbs: &[String],
+    field: &str,
+) -> Result<ScalarSortMap, FesError> {
+    let conn = index.connection();
+    let searched_set: BTreeSet<&str> = searched_kbs.iter().map(String::as_str).collect();
+    let mut out = BTreeMap::new();
+    let (sql, single_kb) = if searched_kbs.len() == 1 {
+        (
+            "SELECT kb, id, val_text, val_num FROM idx_field_scalar WHERE kb = ?1 AND field = ?2",
+            Some(searched_kbs[0].as_str()),
+        )
+    } else {
+        (
+            "SELECT kb, id, val_text, val_num FROM idx_field_scalar WHERE field = ?1",
+            None,
+        )
+    };
+    let mut stmt = conn
+        .prepare(sql)
+        .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
+    let mapper = |r: &rusqlite::Row<'_>| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, Option<f64>>(3)?,
+        ))
+    };
+    let rows = if let Some(kb_only) = single_kb {
+        stmt.query_map(params![kb_only, field], mapper)
+    } else {
+        stmt.query_map(params![field], mapper)
+    }
+    .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
+
+    for row in rows {
+        let (kb, id, val_text, val_num) =
+            row.map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
+        if single_kb.is_some() || searched_set.contains(kb.as_str()) {
+            out.insert((kb, id), (val_text, val_num));
+        }
+    }
+    Ok(out)
 }
 
 pub(crate) fn load_custom_facet_map(
@@ -273,4 +396,150 @@ fn query_matching_ids(
         }
     }
     Ok(id_vec)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SortSpec {
+    ScoreDesc,
+    ScoreAsc,
+    DateDesc,
+    DateAsc,
+    ImportanceDesc,
+    ImportanceAsc,
+    TitleAsc,
+    TitleDesc,
+    IdAsc,
+    IdDesc,
+}
+
+pub(crate) fn parse_sort_spec(raw: Option<&str>) -> Result<SortSpec, FesError> {
+    let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(SortSpec::ScoreDesc);
+    };
+    match s.to_ascii_lowercase().as_str() {
+        "score" | "score:desc" => Ok(SortSpec::ScoreDesc),
+        "score:asc" => Ok(SortSpec::ScoreAsc),
+        "date" | "date:desc" => Ok(SortSpec::DateDesc),
+        "date:asc" => Ok(SortSpec::DateAsc),
+        "importance" | "importance:desc" => Ok(SortSpec::ImportanceDesc),
+        "importance:asc" => Ok(SortSpec::ImportanceAsc),
+        "title" | "title:asc" => Ok(SortSpec::TitleAsc),
+        "title:desc" => Ok(SortSpec::TitleDesc),
+        "id" | "id:asc" => Ok(SortSpec::IdAsc),
+        "id:desc" => Ok(SortSpec::IdDesc),
+        _ => Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!(
+                "unsupported sort '{s}'; expected score, date[:asc|:desc], importance[:asc|:desc], title[:asc|:desc], or id[:asc|:desc]"
+            ),
+        )),
+    }
+}
+
+pub(crate) fn sort_filtered_candidates(
+    index: &SqliteIndex,
+    searched: &[String],
+    spec: SortSpec,
+    filtered: &mut [(CandidateRow, Option<fes2_model::EpistemicState>)],
+) -> Result<(), FesError> {
+    match spec {
+        SortSpec::ScoreDesc => Ok(()),
+        SortSpec::ScoreAsc => {
+            filtered.sort_by(|(a, _), (b, _)| {
+                cmp_opt_ord(a.score.map(OrdF64), b.score.map(OrdF64), false)
+                    .then_with(|| a.kb.cmp(&b.kb))
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+            Ok(())
+        }
+        SortSpec::DateDesc | SortSpec::DateAsc => {
+            let map = load_scalar_sort_map(index, searched, "date")?;
+            let desc = matches!(spec, SortSpec::DateDesc);
+            filtered.sort_by(|(a, _), (b, _)| {
+                let da = map.get(&(a.kb.clone(), a.id.clone())).map(|(t, _)| t.as_str());
+                let db = map.get(&(b.kb.clone(), b.id.clone())).map(|(t, _)| t.as_str());
+                cmp_opt_ord(da, db, desc).then_with(|| cmp_tie_break(a, b))
+            });
+            Ok(())
+        }
+        SortSpec::ImportanceDesc | SortSpec::ImportanceAsc => {
+            let map = load_scalar_sort_map(index, searched, "importance")?;
+            let desc = matches!(spec, SortSpec::ImportanceDesc);
+            filtered.sort_by(|(a, _), (b, _)| {
+                let na = map.get(&(a.kb.clone(), a.id.clone())).and_then(|(t, n)| {
+                    n.or_else(|| t.parse::<f64>().ok().filter(|v| v.is_finite()))
+                        .map(OrdF64)
+                });
+                let nb = map.get(&(b.kb.clone(), b.id.clone())).and_then(|(t, n)| {
+                    n.or_else(|| t.parse::<f64>().ok().filter(|v| v.is_finite()))
+                        .map(OrdF64)
+                });
+                cmp_opt_ord(na, nb, desc).then_with(|| cmp_tie_break(a, b))
+            });
+            Ok(())
+        }
+        SortSpec::TitleAsc | SortSpec::TitleDesc => {
+            let desc = matches!(spec, SortSpec::TitleDesc);
+            filtered.sort_by(|(a, _), (b, _)| {
+                let ord = a
+                    .title
+                    .to_ascii_lowercase()
+                    .cmp(&b.title.to_ascii_lowercase())
+                    .then_with(|| a.title.cmp(&b.title));
+                let directed = if desc { ord.reverse() } else { ord };
+                directed.then_with(|| cmp_tie_break(a, b))
+            });
+            Ok(())
+        }
+        SortSpec::IdAsc | SortSpec::IdDesc => {
+            let desc = matches!(spec, SortSpec::IdDesc);
+            filtered.sort_by(|(a, _), (b, _)| {
+                let ord = a.id.cmp(&b.id);
+                let directed = if desc { ord.reverse() } else { ord };
+                directed.then_with(|| a.kb.cmp(&b.kb))
+            });
+            Ok(())
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct OrdF64(f64);
+
+impl PartialEq for OrdF64 {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.total_cmp(&other.0) == Ordering::Equal
+    }
+}
+impl Eq for OrdF64 {}
+impl PartialOrd for OrdF64 {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for OrdF64 {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.0.total_cmp(&other.0)
+    }
+}
+
+fn cmp_opt_ord<T: Ord>(a: Option<T>, b: Option<T>, desc: bool) -> Ordering {
+    match (a, b) {
+        (Some(x), Some(y)) => {
+            if desc {
+                y.cmp(&x)
+            } else {
+                x.cmp(&y)
+            }
+        }
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    }
+}
+
+fn cmp_tie_break(a: &CandidateRow, b: &CandidateRow) -> Ordering {
+    cmp_opt_ord(a.score.map(OrdF64), b.score.map(OrdF64), true)
+        .then_with(|| a.kb.cmp(&b.kb))
+        .then_with(|| a.id.cmp(&b.id))
 }
