@@ -78,7 +78,7 @@ fn read_query_tools() -> Vec<Value> {
                                 }
                             ]
                         },
-                        "description": "Structured frontmatter or dotted protocol predicates (e.g., 'quantifiable.value>=1000', 'temporal.overlaps=2025', 'locatable.within=lat,lon,50km', or {target, op, value} objects)."
+                        "description": "Structured frontmatter, dotted protocol, or graph traversal predicates (e.g., 'quantifiable.value>=1000', 'temporal.overlaps=2025', 'locatable.within=lat,lon,50km', 'graph.descendants_of(parent_org)=kb:id', 'graph.reachable(rel)=kb:id', 'graph.cycles(rel)=true', 'graph.max_depth=16', or {target, op, value} objects)."
                     },
                     "epistemic": {
                         "type": "string",

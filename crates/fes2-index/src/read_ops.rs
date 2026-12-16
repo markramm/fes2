@@ -244,7 +244,7 @@ impl SqliteIndex {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT DISTINCT relation, dst_kb, dst_id FROM idx_link
+                "SELECT DISTINCT relation, dst_kb, dst_id, via_kb FROM idx_edge
                  WHERE src_kb = ?1 AND src_id = ?2 ORDER BY relation, dst_kb, dst_id",
             )
             .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
@@ -254,11 +254,15 @@ impl SqliteIndex {
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
                 ))
             })
             .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?
             .filter_map(Result::ok)
-            .filter(|(_, dst_kb, _)| scope.contains(dst_kb))
+            .filter(|(_, dst_kb, _, via_kb)| {
+                scope.contains(dst_kb) && via_kb.as_deref().is_none_or(|v| scope.contains(v))
+            })
+            .map(|(rel, dst_kb, dst_id, _)| (rel, dst_kb, dst_id))
             .collect();
         Ok(rows)
     }
@@ -276,29 +280,33 @@ impl SqliteIndex {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT DISTINCT relation, src_kb, src_id FROM idx_link
+                "SELECT DISTINCT relation, src_kb, src_id, via_kb FROM idx_edge
                  WHERE dst_kb = ?1 AND (
                      dst_id = ?2
                      OR (?3 IS NOT NULL AND dst_id = ?3)
-                     OR (is_wikilink = 1 AND dst_id LIKE ?4 ESCAPE '\\')
+                     OR (source_kind = 'wikilink' AND dst_id LIKE ?4 ESCAPE '\\')
                  )
                  ORDER BY relation, src_kb, src_id",
             )
             .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
         let mut seen = BTreeSet::new();
         let mut out = Vec::new();
-        for item in stmt
+        for (rel, src_kb, src_id, _) in stmt
             .query_map(params![kb, id, rel_stem, suffix_pattern], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
                 ))
             })
             .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?
             .filter_map(Result::ok)
-            .filter(|(_, src_kb, _)| scope.contains(src_kb))
+            .filter(|(_, src_kb, _, via_kb)| {
+                scope.contains(src_kb) && via_kb.as_deref().is_none_or(|v| scope.contains(v))
+            })
         {
+            let item = (rel, src_kb, src_id);
             if seen.insert(item.clone()) {
                 out.push(item);
             }
@@ -316,23 +324,45 @@ impl SqliteIndex {
     ) -> Vec<(String, String)> {
         let mut results = Vec::new();
         if let Ok(mut s1) = self.conn.prepare(
-            "SELECT dst_kb, dst_id FROM idx_link WHERE src_kb = ?1 AND src_id = ?2 AND relation = ?3",
+            "SELECT dst_kb, dst_id, via_kb FROM idx_edge WHERE src_kb = ?1 AND src_id = ?2 AND relation = ?3",
         ) {
             if let Ok(rows) = s1.query_map(params![kb, from_id, hop_name], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
             }) {
-                results.extend(rows.flatten().filter(|(dst_kb, _)| scope.contains(dst_kb)));
+                results.extend(
+                    rows.flatten()
+                        .filter(|(dst_kb, _, via_kb)| {
+                            scope.contains(dst_kb)
+                                && via_kb.as_deref().is_none_or(|v| scope.contains(v))
+                        })
+                        .map(|(dst_kb, dst_id, _)| (dst_kb, dst_id)),
+                );
             }
         }
         for (fwd_rel, rel_spec) in &schema.relations {
             if rel_spec.inverse == hop_name {
                 if let Ok(mut s2) = self.conn.prepare(
-                    "SELECT src_kb, src_id FROM idx_link WHERE dst_kb = ?1 AND dst_id = ?2 AND relation = ?3",
+                    "SELECT src_kb, src_id, via_kb FROM idx_edge WHERE dst_kb = ?1 AND dst_id = ?2 AND relation = ?3",
                 ) {
                     if let Ok(rows) = s2.query_map(params![kb, from_id, fwd_rel], |r| {
-                        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, Option<String>>(2)?,
+                        ))
                     }) {
-                        results.extend(rows.flatten().filter(|(src_kb, _)| scope.contains(src_kb)));
+                        results.extend(
+                            rows.flatten()
+                                .filter(|(src_kb, _, via_kb)| {
+                                    scope.contains(src_kb)
+                                        && via_kb.as_deref().is_none_or(|v| scope.contains(v))
+                                })
+                                .map(|(src_kb, src_id, _)| (src_kb, src_id)),
+                        );
                     }
                 }
             }

@@ -18,6 +18,7 @@ pub const KNOWN_LINT_RULES: &[&str] = &[
     "enforce_path",
     "claimable_ready_gate",
     "broken_link",
+    "relation_topology",
     "status_epistemic_mismatch",
     "stale_verification",
     "compromised_premise",

@@ -9,6 +9,8 @@ pub mod protocol_read;
 mod protocol_store;
 pub mod query;
 mod query_facets;
+pub mod query_graph;
+mod query_graph_algo;
 mod query_protocol;
 mod query_protocol_agg;
 mod query_protocol_sql;
@@ -25,6 +27,7 @@ pub use protocol_read::haversine_km;
 pub use query::{
     FtsSearchBackend, LexicalCandidate, LexicalSearchResult, QueryPlanner, SearchBackend,
 };
+pub use query_graph::{find_relation_cycles, list_relation_edges_in_scope, ScopedEdge};
 pub use read_ops::IndexedEntrySummary;
 pub use schema_sql::SqliteIndex;
 pub use sync::{KbDiskSource, KbSyncStats};

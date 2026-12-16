@@ -41,8 +41,8 @@ pub use request::{
 };
 pub use schema::{
     EpistemicPolicySpec, EpistemicRole, FieldItemSpec, FieldSpec, FieldType, KbSchema,
-    OrientProfileSpec, OrientSectionSpec, RelationSpec, StateMachineSpec, TransitionRule, TypeSpec,
-    UNIVERSAL_OPTIONAL_FIELDS, UNIVERSAL_REQUIRED_FIELDS,
+    OrientProfileSpec, OrientSectionSpec, RelationSpec, RelationTopology, StateMachineSpec,
+    TransitionRule, TreeParent, TypeSpec, UNIVERSAL_OPTIONAL_FIELDS, UNIVERSAL_REQUIRED_FIELDS,
 };
 pub use templates::render_init_kb_yaml;
 pub use where_clause::{WhereClause, WhereOperator};

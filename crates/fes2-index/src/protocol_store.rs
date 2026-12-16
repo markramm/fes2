@@ -154,6 +154,30 @@ fn insert_ident_hub_verif(
         .map_err(sql_err)?;
     }
 
+    for e in &proj.edges {
+        tx.execute(
+            "INSERT INTO idx_edge (
+                src_kb, src_id, relation, dst_kb, dst_id, via_kb, via_id,
+                src_role, dst_role, weight, epistemic_role, source_kind
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            params![
+                e.src_kb,
+                e.src_id,
+                e.relation,
+                e.dst_kb,
+                e.dst_id,
+                e.via_kb,
+                e.via_id,
+                e.src_role,
+                e.dst_role,
+                e.weight,
+                e.epistemic_role,
+                e.source_kind,
+            ],
+        )
+        .map_err(sql_err)?;
+    }
+
     Ok(())
 }
 

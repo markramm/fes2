@@ -163,7 +163,7 @@ fn load_direct_signals(
 
     let mut stmt = conn
         .prepare(
-            "SELECT src_kb, src_id, epistemic_role FROM idx_link
+            "SELECT src_kb, src_id, epistemic_role FROM idx_edge
              WHERE dst_kb = ?1 AND dst_id = ?2 AND epistemic_role IN ('supports', 'contradicts')",
         )
         .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
@@ -263,7 +263,7 @@ fn outgoing_dependencies(
 ) -> Result<Vec<(String, String)>, FesError> {
     let mut stmt = conn
         .prepare(
-            "SELECT dst_kb, dst_id FROM idx_link
+            "SELECT dst_kb, dst_id FROM idx_edge
              WHERE src_kb = ?1 AND src_id = ?2 AND epistemic_role = 'depends_on'
              ORDER BY dst_kb, dst_id",
         )

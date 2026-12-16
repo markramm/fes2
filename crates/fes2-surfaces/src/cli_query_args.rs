@@ -47,7 +47,7 @@ pub struct QueryArgs {
     /// Filter by tag (repeatable: `--tag a --tag b`)
     #[arg(long = "tag")]
     pub tags: Vec<String>,
-    /// Filter by frontmatter field or dotted protocol target (`quantifiable.value>=1000`, `temporal.overlaps=2025`, `locatable.within=lat,lon,50km`, `FIELD IN a,b`; repeatable)
+    /// Filter by frontmatter field, dotted protocol target, or graph predicate (`quantifiable.value>=1000`, `temporal.overlaps=2025`, `locatable.within=lat,lon,50km`, `graph.descendants_of(parent_org)=kb:id`, `graph.reachable(rel)=kb:id`, `graph.cycles(rel)=true`, `graph.max_depth=16`, `FIELD IN a,b`; repeatable)
     #[arg(short = 'w', long = "where")]
     pub where_clauses: Vec<String>,
     /// Filter by computed truth-functional epistemic state (`compromised`, `stale`, `contested`, `verified`, etc.)

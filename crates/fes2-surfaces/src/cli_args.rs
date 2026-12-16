@@ -295,7 +295,7 @@ pub enum Commands {
         /// Optional knowledge base name
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
-        /// Restrict lint to specific rule IDs (repeatable: `frontmatter_syntax`, `duplicate_id`, `orphan_meta`, `schema_validation`, `enforce_path`, `claimable_ready_gate`, `broken_link`, `status_epistemic_mismatch`, `stale_verification`, `compromised_premise`)
+        /// Restrict lint to specific rule IDs (repeatable: `frontmatter_syntax`, `duplicate_id`, `orphan_meta`, `schema_validation`, `enforce_path`, `claimable_ready_gate`, `broken_link`, `relation_topology`, `status_epistemic_mismatch`, `stale_verification`, `compromised_premise`)
         #[arg(long = "rule")]
         rules: Vec<String>,
         /// Minimum finding severity to report (`error` or `warning`)

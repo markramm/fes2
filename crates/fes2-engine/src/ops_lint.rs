@@ -1,5 +1,6 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
+use crate::lint_topology::lint_kb_topology;
 use crate::validate::{validate_entry_fields_for_lint, LintValidationContext};
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
@@ -186,6 +187,7 @@ fn lint_single_kb(
     let index = vctx.index;
     let scope = vctx.scope;
     lint_kb_index_hygiene(handle, index, checked_entries, findings)?;
+    lint_kb_topology(handle, index, scope, findings)?;
     let rows = index.list_kb_entries_with_paths(handle.name())?;
 
     for (id, etype, rel_path) in rows {

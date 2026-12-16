@@ -176,20 +176,40 @@ pub fn canonical_index_dump(index: &SqliteIndex) -> Result<String, FesError> {
         lines.push(item.map_err(sql_err)?);
     }
 
+    append_edge_and_rel_dump(conn, &mut lines)?;
+    crate::protocol_store::append_protocol_dump_lines(conn, &mut lines)?;
+    Ok(lines.join("\n"))
+}
+
+fn append_edge_and_rel_dump(
+    conn: &rusqlite::Connection,
+    lines: &mut Vec<String>,
+) -> Result<(), FesError> {
     let mut s4 = conn
-        .prepare("SELECT src_kb, src_id, relation, COALESCE(epistemic_role,''), dst_kb, dst_id, is_wikilink FROM idx_link ORDER BY src_kb, src_id, relation, dst_kb, dst_id, is_wikilink")
+        .prepare(
+            "SELECT src_kb, src_id, relation, COALESCE(epistemic_role,''), dst_kb, dst_id,
+                    COALESCE(via_kb,''), COALESCE(via_id,''), COALESCE(src_role,''),
+                    COALESCE(dst_role,''), COALESCE(CAST(weight AS TEXT),''), source_kind
+             FROM idx_edge
+             ORDER BY src_kb, src_id, relation, dst_kb, dst_id, COALESCE(via_kb,''), COALESCE(via_id,''), source_kind",
+        )
         .map_err(sql_err)?;
     for item in s4
         .query_map([], |r| {
             Ok(format!(
-                "LINK|{}:{}--{}[{}]-->{}:{}|wl={}",
+                "EDGE|{}:{}--{}[{}]-->{}:{}|via={}:{}|roles={}:{}|w={}|kind={}",
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?,
                 r.get::<_, String>(4)?,
                 r.get::<_, String>(5)?,
-                r.get::<_, i64>(6)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, String>(7)?,
+                r.get::<_, String>(8)?,
+                r.get::<_, String>(9)?,
+                r.get::<_, String>(10)?,
+                r.get::<_, String>(11)?,
             ))
         })
         .map_err(sql_err)?
@@ -197,6 +217,22 @@ pub fn canonical_index_dump(index: &SqliteIndex) -> Result<String, FesError> {
         lines.push(item.map_err(sql_err)?);
     }
 
-    crate::protocol_store::append_protocol_dump_lines(conn, &mut lines)?;
-    Ok(lines.join("\n"))
+    let mut s5 = conn
+        .prepare("SELECT kb, relation, topology, COALESCE(parent,'') FROM idx_relation_meta ORDER BY kb, relation")
+        .map_err(sql_err)?;
+    for item in s5
+        .query_map([], |r| {
+            Ok(format!(
+                "RELMETA|{}|{}|{}|{}",
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })
+        .map_err(sql_err)?
+    {
+        lines.push(item.map_err(sql_err)?);
+    }
+    Ok(())
 }

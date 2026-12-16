@@ -1,0 +1,132 @@
+use crate::library::KbHandle;
+use fes2_index::{find_relation_cycles, list_relation_edges_in_scope, ScopedEdge, SqliteIndex};
+use fes2_model::{FesError, LintFinding, LintSeverity, ReadScope, RelationTopology, TreeParent};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Validates declared relation topology invariants (`tree`, `dag`, `network`, `symmetric`)
+/// against `idx_edge` (`source_kind != 'wikilink'`) inside `ReadScope`.
+pub(crate) fn lint_kb_topology(
+    handle: &KbHandle,
+    index: &SqliteIndex,
+    scope: &ReadScope,
+    findings: &mut Vec<LintFinding>,
+) -> Result<(), FesError> {
+    let kb = handle.name();
+    for (rel_name, rel_spec) in &handle.schema().relations {
+        match rel_spec.effective_topology(rel_name) {
+            RelationTopology::Tree => {
+                let parent_dir = rel_spec.parent.unwrap_or(TreeParent::Dst);
+                let edges = list_relation_edges_in_scope(index, scope, rel_name)?;
+                check_tree_degree(kb, rel_name, parent_dir, &edges, index, findings);
+                check_acyclic(kb, rel_name, "tree", index, scope, findings)?;
+            }
+            RelationTopology::Dag => {
+                check_acyclic(kb, rel_name, "dag", index, scope, findings)?;
+            }
+            RelationTopology::Network | RelationTopology::Symmetric => {}
+        }
+    }
+    Ok(())
+}
+
+fn check_tree_degree(
+    kb: &str,
+    rel_name: &str,
+    parent_dir: TreeParent,
+    edges: &[ScopedEdge],
+    index: &SqliteIndex,
+    findings: &mut Vec<LintFinding>,
+) {
+    match parent_dir {
+        TreeParent::Dst => {
+            let mut by_child: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+            for e in edges {
+                if e.src_kb == kb {
+                    by_child
+                        .entry(&e.src_id)
+                        .or_default()
+                        .insert(format!("{}:{}", e.dst_kb, e.dst_id));
+                }
+            }
+            for (child_id, parents) in by_child {
+                if parents.len() > 1 {
+                    let list: Vec<String> = parents.into_iter().collect();
+                    let rel_path = index.entry_rel_path(kb, child_id).unwrap_or_default();
+                    findings.push(LintFinding {
+                        kb: kb.to_owned(),
+                        id: Some(child_id.to_owned()),
+                        path: rel_path,
+                        severity: LintSeverity::Error,
+                        rule: "relation_topology".to_owned(),
+                        message: format!(
+                            "tree relation '{rel_name}' (parent: dst) allows at most 1 parent, found {}: {}",
+                            list.len(),
+                            list.join(", ")
+                        ),
+                    });
+                }
+            }
+        }
+        TreeParent::Src => {
+            let mut by_child: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+            for e in edges {
+                if e.dst_kb == kb {
+                    by_child
+                        .entry(&e.dst_id)
+                        .or_default()
+                        .insert(format!("{}:{}", e.src_kb, e.src_id));
+                }
+            }
+            for (child_id, parents) in by_child {
+                if parents.len() > 1 {
+                    let list: Vec<String> = parents.into_iter().collect();
+                    let rel_path = index.entry_rel_path(kb, child_id).unwrap_or_default();
+                    findings.push(LintFinding {
+                        kb: kb.to_owned(),
+                        id: Some(child_id.to_owned()),
+                        path: rel_path,
+                        severity: LintSeverity::Error,
+                        rule: "relation_topology".to_owned(),
+                        message: format!(
+                            "tree relation '{rel_name}' (parent: src) allows at most 1 parent, found {}: {}",
+                            list.len(),
+                            list.join(", ")
+                        ),
+                    });
+                }
+            }
+        }
+    }
+}
+
+fn check_acyclic(
+    kb: &str,
+    rel_name: &str,
+    topo_label: &str,
+    index: &SqliteIndex,
+    scope: &ReadScope,
+    findings: &mut Vec<LintFinding>,
+) -> Result<(), FesError> {
+    let cycles = find_relation_cycles(index, scope, rel_name)?;
+    for scc in cycles {
+        let members: Vec<String> = scc.iter().map(|(k, id)| format!("{k}:{id}")).collect();
+        let cycle_desc = members.join(", ");
+        for (node_kb, node_id) in &scc {
+            if node_kb != kb {
+                continue;
+            }
+            let rel_path = index.entry_rel_path(kb, node_id).unwrap_or_default();
+            findings.push(LintFinding {
+                kb: kb.to_owned(),
+                id: Some(node_id.clone()),
+                path: rel_path,
+                severity: LintSeverity::Error,
+                rule: "relation_topology".to_owned(),
+                message: format!(
+                    "{topo_label} relation '{rel_name}' contains cycle involving [{cycle_desc}]"
+                ),
+            });
+        }
+    }
+    Ok(())
+}

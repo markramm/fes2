@@ -89,17 +89,32 @@ CREATE INDEX IF NOT EXISTS idx_field_list_entry ON idx_field_list (kb, id);
 CREATE INDEX IF NOT EXISTS idx_field_list_lookup ON idx_field_list (kb, field, item_text);
 CREATE INDEX IF NOT EXISTS idx_field_list_field_item ON idx_field_list (field, item_text, kb);
 
-CREATE TABLE IF NOT EXISTS idx_link (
+CREATE TABLE IF NOT EXISTS idx_edge (
     src_kb TEXT NOT NULL,
     src_id TEXT NOT NULL,
     relation TEXT NOT NULL,
-    epistemic_role TEXT,
     dst_kb TEXT NOT NULL,
     dst_id TEXT NOT NULL,
-    is_wikilink INTEGER NOT NULL
+    via_kb TEXT,
+    via_id TEXT,
+    src_role TEXT,
+    dst_role TEXT,
+    weight REAL,
+    epistemic_role TEXT,
+    source_kind TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_link_src ON idx_link (src_kb, src_id);
-CREATE INDEX IF NOT EXISTS idx_link_dst ON idx_link (dst_kb, dst_id);
+CREATE INDEX IF NOT EXISTS idx_edge_src ON idx_edge (src_kb, src_id, relation);
+CREATE INDEX IF NOT EXISTS idx_edge_dst ON idx_edge (dst_kb, dst_id, relation);
+CREATE INDEX IF NOT EXISTS idx_edge_rel ON idx_edge (relation, src_kb, dst_kb);
+CREATE INDEX IF NOT EXISTS idx_edge_via ON idx_edge (via_kb, via_id);
+
+CREATE TABLE IF NOT EXISTS idx_relation_meta (
+    kb TEXT NOT NULL,
+    relation TEXT NOT NULL,
+    topology TEXT NOT NULL,
+    parent TEXT,
+    PRIMARY KEY (kb, relation)
+);
 
 CREATE TABLE IF NOT EXISTS idx_span (
     kb TEXT NOT NULL,
@@ -266,6 +281,7 @@ impl SqliteIndex {
             )
         })?;
         ensure_lease_schema_upgraded(&conn)?;
+        ensure_edge_schema_upgraded(&conn)?;
         if has_rtree_conn(&conn) {
             conn.execute_batch(
                 "CREATE VIRTUAL TABLE IF NOT EXISTS idx_location_rtree USING rtree(
@@ -324,6 +340,30 @@ fn ensure_lease_schema_upgraded(conn: &Connection) -> Result<(), FesError> {
             FesError::new(
                 ErrorCode::IndexError,
                 format!("failed upgrading idx_lease table: {err}"),
+            )
+        })?;
+    }
+    Ok(())
+}
+
+fn ensure_edge_schema_upgraded(conn: &Connection) -> Result<(), FesError> {
+    let has_legacy: bool = conn
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'idx_link'",
+            [],
+            |_| Ok(true),
+        )
+        .unwrap_or(false);
+    if has_legacy {
+        conn.execute_batch(
+            "DROP TABLE IF EXISTS idx_link;
+             DELETE FROM idx_kb_state;
+             DELETE FROM idx_file_stat;",
+        )
+        .map_err(|err| {
+            FesError::new(
+                ErrorCode::IndexError,
+                format!("failed upgrading legacy idx_link table to idx_edge: {err}"),
             )
         })?;
     }

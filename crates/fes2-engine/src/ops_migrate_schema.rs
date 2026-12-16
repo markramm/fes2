@@ -386,6 +386,8 @@ fn default_relations() -> BTreeMap<String, RelationSpec> {
         RelationSpec {
             inverse: "related".to_owned(),
             epistemic_role: None,
+            topology: None,
+            parent: None,
         },
     );
     rels.insert(
@@ -393,6 +395,8 @@ fn default_relations() -> BTreeMap<String, RelationSpec> {
         RelationSpec {
             inverse: "depended_on_by".to_owned(),
             epistemic_role: Some(EpistemicRole::DependsOn),
+            topology: None,
+            parent: None,
         },
     );
     rels.insert(
@@ -400,6 +404,8 @@ fn default_relations() -> BTreeMap<String, RelationSpec> {
         RelationSpec {
             inverse: "supported_by".to_owned(),
             epistemic_role: Some(EpistemicRole::Supports),
+            topology: None,
+            parent: None,
         },
     );
     rels.insert(
@@ -407,6 +413,8 @@ fn default_relations() -> BTreeMap<String, RelationSpec> {
         RelationSpec {
             inverse: "contradicted_by".to_owned(),
             epistemic_role: Some(EpistemicRole::Contradicts),
+            topology: None,
+            parent: None,
         },
     );
     rels

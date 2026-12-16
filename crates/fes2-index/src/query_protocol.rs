@@ -1,5 +1,6 @@
 use crate::protocol_read::haversine_km;
 use crate::query_facets::CandidateRow;
+use crate::query_graph::{build_graph_where_plan, is_graph_target, GraphWherePlan};
 use crate::query_protocol_sql::{
     parse_overlap_interval, parse_within_circle, push_bool_pred, push_num_pred, push_text_pred,
     push_text_pred_norm, unknown_proto_col, unsupported_op,
@@ -57,11 +58,20 @@ pub(crate) struct ProtoGroup {
 pub(crate) struct ProtocolWherePlan {
     groups: BTreeMap<(ProtoTable, Option<String>), ProtoGroup>,
     within_distances: Option<BTreeMap<(String, String), f64>>,
+    graph: GraphWherePlan,
 }
 
 impl ProtocolWherePlan {
     pub(crate) fn is_empty(&self) -> bool {
-        self.groups.is_empty() && self.within_distances.is_none()
+        self.groups.is_empty() && self.within_distances.is_none() && !self.graph.has_predicates
+    }
+
+    pub(crate) fn has_protocol_groups(&self) -> bool {
+        !self.groups.is_empty() || self.within_distances.is_some()
+    }
+
+    pub(crate) fn has_graph_predicates(&self) -> bool {
+        self.graph.has_predicates
     }
 
     pub(crate) fn within_distances(&self) -> Option<&BTreeMap<(String, String), f64>> {
@@ -82,9 +92,14 @@ pub(crate) fn partition_where_clauses(
     scope: &ReadScope,
 ) -> Result<(Vec<WhereClause>, ProtocolWherePlan), FesError> {
     let mut plain = Vec::new();
+    let mut graph_clauses = Vec::new();
     let mut plan = ProtocolWherePlan::default();
 
     for clause in clauses {
+        if is_graph_target(&clause.target) {
+            graph_clauses.push(clause);
+            continue;
+        }
         let Some((table, slot, col)) = parse_protocol_target(clause)? else {
             plain.push(clause.clone());
             continue;
@@ -120,6 +135,7 @@ pub(crate) fn partition_where_clauses(
             &mut plan.within_distances,
         )?;
     }
+    plan.graph = build_graph_where_plan(&graph_clauses, index, scope)?;
     Ok((plain, plan))
 }
 
@@ -445,6 +461,9 @@ pub(crate) fn entry_matches_protocol_plan(
     cand: &CandidateRow,
     plan: &ProtocolWherePlan,
 ) -> Result<bool, FesError> {
+    if !plan.graph.matches_entry(&cand.kb, &cand.id) {
+        return Ok(false);
+    }
     if let Some(dist_map) = &plan.within_distances {
         if !dist_map.contains_key(&(cand.kb.clone(), cand.id.clone())) {
             return Ok(false);

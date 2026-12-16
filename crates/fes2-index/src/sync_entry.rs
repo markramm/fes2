@@ -38,7 +38,7 @@ pub(crate) fn delete_entry_rows(
     for sql in [
         "DELETE FROM idx_field_scalar WHERE kb = ?1 AND id = ?2",
         "DELETE FROM idx_field_list WHERE kb = ?1 AND id = ?2",
-        "DELETE FROM idx_link WHERE src_kb = ?1 AND src_id = ?2",
+        "DELETE FROM idx_edge WHERE (src_kb = ?1 AND src_id = ?2) OR (via_kb = ?1 AND via_id = ?2)",
         "DELETE FROM idx_span WHERE kb = ?1 AND id = ?2",
     ] {
         tx.execute(sql, params![kb, id]).map_err(sql_err)?;
@@ -314,9 +314,11 @@ fn index_facets_and_links(
                     continue;
                 }
                 tx.execute(
-                    "INSERT INTO idx_link (src_kb, src_id, relation, epistemic_role, dst_kb, dst_id, is_wikilink)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)",
-                    params![kb_name, entry_id, field, role_str, dst_kb, dst_id],
+                    "INSERT INTO idx_edge (
+                        src_kb, src_id, relation, dst_kb, dst_id, via_kb, via_id,
+                        src_role, dst_role, weight, epistemic_role, source_kind
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, NULL, NULL, NULL, NULL, NULL, ?6, 'ref')",
+                    params![kb_name, entry_id, field, dst_kb, dst_id, role_str],
                 )
                 .map_err(sql_err)?;
             }
@@ -331,8 +333,10 @@ fn index_facets_and_links(
             continue;
         }
         tx.execute(
-            "INSERT INTO idx_link (src_kb, src_id, relation, epistemic_role, dst_kb, dst_id, is_wikilink)
-             VALUES (?1, ?2, 'wikilink', NULL, ?3, ?4, 1)",
+            "INSERT INTO idx_edge (
+                src_kb, src_id, relation, dst_kb, dst_id, via_kb, via_id,
+                src_role, dst_role, weight, epistemic_role, source_kind
+             ) VALUES (?1, ?2, 'wikilink', ?3, ?4, NULL, NULL, NULL, NULL, NULL, NULL, 'wikilink')",
             params![kb_name, entry_id, dst_kb, target_id],
         )
         .map_err(sql_err)?;
