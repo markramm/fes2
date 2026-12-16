@@ -218,7 +218,9 @@ fn walk_kb_dirs(
     if kb_yaml.is_file() {
         if let Ok(raw) = std::fs::read_to_string(&kb_yaml) {
             if let Ok(schema) = KbSchema::parse_yaml(&raw) {
-                out.push((schema.name, canon.clone()));
+                if validate_kb_name(&schema.name).is_ok() {
+                    out.push((schema.name, canon.clone()));
+                }
             }
         }
     }

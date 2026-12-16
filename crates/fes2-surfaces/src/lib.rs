@@ -11,6 +11,7 @@ mod cli_query_convert;
 mod cli_queue_actions;
 pub mod cli_queue_args;
 mod cli_registry;
+mod cli_timeline_parse;
 pub mod daemon;
 mod daemon_auth;
 mod daemon_client;

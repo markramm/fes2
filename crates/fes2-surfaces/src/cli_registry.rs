@@ -1,5 +1,6 @@
 use crate::cli_args::{KbSubcommand, LibrarySubcommand, OutputFormat};
 use crate::render::render_error;
+use crate::render_markdown::esc_cell;
 use fes2_engine::{
     add_registered_kb, discover_and_register_kbs, list_registered_kbs, remove_registered_kb,
     trust_library_file,
@@ -158,8 +159,18 @@ fn render_write_text(w: &KbRegistryWriteOutcome) -> String {
 }
 
 fn render_discover_text(d: &KbDiscoverOutcome) -> String {
+    let conflicts = d
+        .discovered
+        .iter()
+        .filter(|i| i.action == "conflict")
+        .count();
+    let conflict_part = if conflicts > 0 {
+        format!(", conflicts={conflicts}")
+    } else {
+        String::new()
+    };
     let mut lines = vec![format!(
-        "[{}] discovered {} KB(s) under {} (added={}, existing={})",
+        "[{}] discovered {} KB(s) under {} (added={}, existing={}{conflict_part})",
         d.library,
         d.discovered.len(),
         d.root,
@@ -204,7 +215,11 @@ fn render_registry_markdown(outcome: &RegistryOutcome) -> String {
                 for k in &l.kbs {
                     lines.push(format!(
                         "| `{}` | `{}` | {} | {} | `{}` |",
-                        k.library, k.kb, k.is_default_library, k.exists, k.resolved_path
+                        esc_cell(&k.library),
+                        esc_cell(&k.kb),
+                        k.is_default_library,
+                        k.exists,
+                        esc_cell(&k.resolved_path)
                     ));
                 }
             }
@@ -215,12 +230,24 @@ fn render_registry_markdown(outcome: &RegistryOutcome) -> String {
             w.action, w.library, w.kb, w.path, w.config_path
         ),
         RegistryOutcome::Discover(d) => {
+            let conflicts = d
+                .discovered
+                .iter()
+                .filter(|i| i.action == "conflict")
+                .count();
+            let conflict_part = if conflicts > 0 {
+                format!(", conflicts: {conflicts}")
+            } else {
+                String::new()
+            };
             let mut lines = vec![
-                format!("## Discovered Knowledge Bases (`{}`)", d.library),
+                format!("## Discovered Knowledge Bases (`{}`)", esc_cell(&d.library)),
                 String::new(),
                 format!(
-                    "- Root: `{}` (added: {}, existing: {})",
-                    d.root, d.added_count, d.existing_count
+                    "- Root: `{}` (added: {}, existing: {}{conflict_part})",
+                    esc_cell(&d.root),
+                    d.added_count,
+                    d.existing_count
                 ),
                 String::new(),
             ];
@@ -232,7 +259,9 @@ fn render_registry_markdown(outcome: &RegistryOutcome) -> String {
                 for item in &d.discovered {
                     lines.push(format!(
                         "| `{}` | {} | `{}` |",
-                        item.kb, item.action, item.path
+                        esc_cell(&item.kb),
+                        item.action,
+                        esc_cell(&item.path)
                     ));
                 }
             }

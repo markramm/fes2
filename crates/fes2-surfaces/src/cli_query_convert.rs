@@ -1,6 +1,7 @@
 use crate::cli_query_args::{
     CreateArgs, LinkArgs, MigrateArgs, PatchArgs, QueryArgs, TagsArgs, TimelineArgs,
 };
+use crate::cli_timeline_parse::{parse_timeline_bound, parse_timeline_range};
 use fes2_model::{
     CreateRequest, ErrorCode, FesError, MigrateRequest, PatchOp, PatchRequest, QueryRequest,
     Request, WhereClause,
@@ -105,8 +106,31 @@ pub(crate) fn build_timeline_request(t: TimelineArgs) -> Result<Request, FesErro
         Some(raw) => parse_timeline_range(raw)?,
         None => (None, None),
     };
-    let mut since = t.since.or(range_since);
-    let until = t.until.or(range_until);
+    let flag_since = t
+        .since
+        .as_deref()
+        .map(|s| parse_timeline_bound(s, false))
+        .transpose()?;
+    let flag_until = t
+        .until
+        .as_deref()
+        .map(|u| parse_timeline_bound(u, true))
+        .transpose()?;
+    let chosen_since = flag_since.or(range_since);
+    let chosen_until = flag_until.or(range_until);
+    if let (Some(s), Some(u)) = (&chosen_since, &chosen_until) {
+        if s.1 >= u.2 {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!(
+                    "invalid inverted timeline range: '{}' is after '{}'",
+                    s.0, u.0
+                ),
+            ));
+        }
+    }
+    let mut since = chosen_since.map(|b| b.0);
+    let until = chosen_until.map(|b| b.0);
     if since.is_none() && until.is_none() {
         since = Some("0000-01-01".to_owned());
     }
@@ -168,73 +192,6 @@ fn clean_non_empty(items: Vec<String>) -> Vec<String> {
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
         .collect()
-}
-
-fn parse_timeline_range(raw: &str) -> Result<(Option<String>, Option<String>), FesError> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err(FesError::new(
-            ErrorCode::InvalidArgument,
-            "timeline range must not be empty",
-        ));
-    }
-    if let Some((a, b)) = trimmed.split_once("..") {
-        let a_t = a.trim();
-        let b_t = b.trim();
-        if a_t.is_empty() && b_t.is_empty() {
-            return Err(FesError::new(
-                ErrorCode::InvalidArgument,
-                format!("invalid timeline range '{raw}'"),
-            ));
-        }
-        let since = (!a_t.is_empty()).then(|| expand_timeline_bound(a_t, false));
-        let until = (!b_t.is_empty()).then(|| expand_timeline_bound(b_t, true));
-        return Ok((since, until));
-    }
-    Ok((
-        Some(expand_timeline_bound(trimmed, false)),
-        Some(expand_timeline_bound(trimmed, true)),
-    ))
-}
-
-fn expand_timeline_bound(raw: &str, is_upper: bool) -> String {
-    if raw.len() == 4 && raw.bytes().all(|b| b.is_ascii_digit()) {
-        return if is_upper {
-            format!("{raw}-12-31")
-        } else {
-            format!("{raw}-01-01")
-        };
-    }
-    if raw.len() == 7 {
-        if let Some((y_s, m_s)) = raw.split_once('-') {
-            if let (Ok(year), Ok(month)) = (y_s.parse::<i32>(), m_s.parse::<u32>()) {
-                if (1..=12).contains(&month) {
-                    if !is_upper {
-                        return format!("{raw}-01");
-                    }
-                    let last_day = days_in_month(year, month);
-                    return format!("{raw}-{last_day:02}");
-                }
-            }
-        }
-    }
-    raw.to_owned()
-}
-
-fn days_in_month(year: i32, month: u32) -> u32 {
-    match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 => {
-            let is_leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
-            if is_leap {
-                29
-            } else {
-                28
-            }
-        }
-        _ => 30,
-    }
 }
 
 pub(crate) fn build_create_request(c: CreateArgs) -> Result<Request, FesError> {

@@ -429,6 +429,10 @@ fn load_from_library_toml(
             )
         })?;
         if !resolved.starts_with(&contain_root) && !is_trusted {
+            let cfg_hint = resolve_user_config_path().map_or_else(
+                || "~/.config/fes2/config.toml".to_owned(),
+                |(p, _)| p.display().to_string(),
+            );
             return Err(FesError::new(
                 ErrorCode::LibraryTrustViolation,
                 format!(
@@ -438,7 +442,7 @@ fn load_from_library_toml(
                 ),
             )
             .with_suggestion(format!(
-                "Add '{}' to trusted_library_files in ~/.config/fes2/config.toml (or set FES2_TRUSTED_LIBRARY_FILES), or run from inside '{}'.",
+                "Run `fes library trust '{}'` (or add it to trusted_library_files in {cfg_hint} / set FES2_TRUSTED_LIBRARY_FILES), or run from inside '{}'.",
                 canonical_toml.display(),
                 resolved.display()
             )));

@@ -64,14 +64,19 @@ pub(crate) fn atomic_write_bytes(dest: &Path, content: &[u8]) -> Result<(), FesE
             "invalid file destination",
         ));
     };
-    std::fs::create_dir_all(parent).map_err(|e| {
-        FesError::new(
-            ErrorCode::IoError,
-            format!("failed creating directory '{}': {e}", parent.display()),
-        )
-    })?;
+    let tmp_dir = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        std::fs::create_dir_all(parent).map_err(|e| {
+            FesError::new(
+                ErrorCode::IoError,
+                format!("failed creating directory '{}': {e}", parent.display()),
+            )
+        })?;
+        parent
+    };
     let seq = TMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp_path = parent.join(format!(".fes2-tmp-{}-{seq}", std::process::id()));
+    let tmp_path = tmp_dir.join(format!(".fes2-tmp-{}-{seq}", std::process::id()));
     {
         let mut tmp_file = File::create(&tmp_path).map_err(|e| {
             FesError::new(

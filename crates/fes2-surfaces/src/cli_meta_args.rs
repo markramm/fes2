@@ -29,6 +29,7 @@ pub enum OutputFormat {
     /// YAML document output
     Yaml,
     /// Markdown table or document output
+    #[value(alias = "md")]
     Markdown,
 }
 

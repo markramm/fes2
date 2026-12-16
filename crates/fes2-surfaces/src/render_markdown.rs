@@ -451,7 +451,7 @@ fn render_queue_markdown(outcome: &Outcome) -> String {
     }
 }
 
-fn esc_cell(raw: &str) -> String {
+pub(crate) fn esc_cell(raw: &str) -> String {
     raw.replace('|', "\\|").replace('\n', " ")
 }
 

@@ -459,3 +459,117 @@ fn cli_markdown_format_shapes_for_query_get_orient_schema_neighbors_lint() {
     assert!(lint_md.contains("## Lint Report (`local-tl`)"));
     assert!(lint_md.contains("_No lint findings._"));
 }
+
+#[test]
+fn cli_stage3_bare_config_timeline_validation_rfc3339_md_alias_and_discover_conflicts() {
+    let tmp = TempDir::new().unwrap();
+    let cache = tmp.path().join("cache");
+    let kb_a = tmp.path().join("kb-a");
+    let root = tmp.path().join("scan");
+    let kb_conflict = root.join("conflict-a");
+    let kb_ok = root.join("fresh-b");
+    std::fs::create_dir_all(&root).unwrap();
+
+    let envs = [
+        ("FES2_CACHE_DIR", cache.to_str().unwrap()),
+        ("FES2_CONFIG", "bare-config.toml"),
+    ];
+    for (dir, name) in [(&kb_a, "alpha"), (&kb_conflict, "alpha"), (&kb_ok, "beta")] {
+        assert_eq!(
+            run_fes(
+                tmp.path(),
+                &envs,
+                &[
+                    "init",
+                    dir.to_str().unwrap(),
+                    "--name",
+                    name,
+                    "--template",
+                    "software"
+                ]
+            )
+            .0,
+            0
+        );
+    }
+
+    // Bare relative FES2_CONFIG=bare-config.toml works cleanly from cwd.
+    let mut add_cmd = Command::new(env!("CARGO_BIN_EXE_fes"));
+    add_cmd
+        .current_dir(tmp.path())
+        .env_remove("FES2_LIBRARY")
+        .env_remove("FES2_FORMAT")
+        .env_remove("FES2_TRUSTED_LIBRARY_FILES")
+        .env("FES2_CACHE_DIR", cache.to_str().unwrap())
+        .env("FES2_CONFIG", "bare-config.toml")
+        .args(["kb", "add", "alpha", kb_a.to_str().unwrap(), "--json"]);
+    let add_out = add_cmd.output().unwrap();
+    assert_eq!(
+        add_out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&add_out.stderr)
+    );
+    assert!(tmp.path().join("bare-config.toml").is_file());
+
+    let cfg_abs = tmp.path().join("bare-config.toml");
+    let cfg_envs = [
+        ("FES2_CACHE_DIR", cache.to_str().unwrap()),
+        ("FES2_CONFIG", cfg_abs.to_str().unwrap()),
+    ];
+
+    // `fes kb discover` text and markdown report conflict counts.
+    let (dc, d_txt, de) = run_fes(
+        tmp.path(),
+        &cfg_envs,
+        &["kb", "discover", root.to_str().unwrap(), "--format", "text"],
+    );
+    assert_eq!(dc, 0, "stderr: {de}");
+    assert!(d_txt.contains("conflicts=1"), "discover text:\n{d_txt}");
+
+    // `--format md` alias works for `kb list`.
+    let (lc, l_md, le) = run_fes(tmp.path(), &cfg_envs, &["--format", "md", "kb", "list"]);
+    assert_eq!(lc, 0, "stderr: {le}");
+    assert!(
+        l_md.contains("## Registered Knowledge Bases"),
+        "md:\n{l_md}"
+    );
+
+    // RFC3339 date on Dec 31 is included in `timeline 2025` / `timeline 2025-12`,
+    // while malformed/inverted ranges fail with exit 2.
+    let kb_envs = [("FES2_CACHE_DIR", cache.to_str().unwrap())];
+    assert_eq!(
+        run_fes(
+            &kb_a,
+            &kb_envs,
+            &[
+                "create",
+                "-t",
+                "adr",
+                "--title",
+                "Year End RFC3339",
+                "-f",
+                "date=2025-12-31T10:00:00Z"
+            ]
+        )
+        .0,
+        0
+    );
+    let (y_c, y_out, y_e) = run_fes(&kb_a, &kb_envs, &["timeline", "2025-12", "--json"]);
+    assert_eq!(y_c, 0, "stderr: {y_e}");
+    let y_v: Value = serde_json::from_str(&y_out).unwrap();
+    assert_eq!(y_v["total"], 1, "expected RFC3339 entry in 2025-12: {y_v}");
+
+    for bad in [
+        "not-a-date",
+        "2026-13",
+        "2026-02-30",
+        "2026-12-31..2026-01-01",
+    ] {
+        let (bc, _, be) = run_fes(&kb_a, &kb_envs, &["timeline", bad, "--json"]);
+        assert_eq!(
+            bc, 2,
+            "expected exit 2 for bad timeline '{bad}', stderr: {be}"
+        );
+    }
+}

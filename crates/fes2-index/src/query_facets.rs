@@ -132,6 +132,27 @@ fn entry_date_in_range(
     let Some(date_str) = date_val else {
         return entry_temporal_in_range(index, kb, id, since, until);
     };
+    if let Some((entry_start, entry_end_excl, _)) = parse_temporal_bounds(&date_str) {
+        if let Some(s) = since {
+            if let Some((s_start, _, _)) = parse_temporal_bounds(s) {
+                if entry_end_excl <= s_start {
+                    return Ok(false);
+                }
+            } else if date_str.as_str() < s {
+                return Ok(false);
+            }
+        }
+        if let Some(u) = until {
+            if let Some((_, u_end_excl, _)) = parse_temporal_bounds(u) {
+                if entry_start >= u_end_excl {
+                    return Ok(false);
+                }
+            } else if date_str.as_str() > u {
+                return Ok(false);
+            }
+        }
+        return Ok(true);
+    }
     if let Some(s) = since {
         if date_str.as_str() < s {
             return Ok(false);

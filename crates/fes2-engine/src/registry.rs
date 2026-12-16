@@ -161,6 +161,7 @@ pub fn remove_registered_kb(
             ErrorCode::KbNotFound,
             format!("KB '{name}' not found in library '{target_lib}'"),
         )
+        .with_did_you_mean(lib_tbl.keys().cloned().collect())
     })?;
     let removed_path = extract_kb_path_str(&removed).unwrap_or_default().to_owned();
 
@@ -412,13 +413,12 @@ fn resolve_target_library_for_remove(
         return Ok(lib.to_owned());
     }
     if let Some(def) = root.get("default_library").and_then(toml::Value::as_str) {
-        if libs.contains_key(def) {
+        if libs
+            .get(def)
+            .and_then(toml::Value::as_table)
+            .is_some_and(|t| t.contains_key(kb_name))
+        {
             return Ok(def.to_owned());
-        }
-    }
-    if libs.len() == 1 {
-        if let Some(only) = libs.keys().next() {
-            return Ok(only.clone());
         }
     }
     let matches: Vec<String> = libs
