@@ -41,6 +41,10 @@ Migrate existing Pyrite v1 production knowledge bases (17+ KBs), skill wrappers,
 
 - Native Rust `fes migrate` converting Pyrite v1 `kb.yaml` files, extracting frontmatter claim/source/log arrays into `.kb/meta/<encoded-id>.jsonl`, synthesizing v2 types/relations, coercing mixed scalar/list/text values with refreshed verification hashes (verified at `0` `schema_validation` errors across 7,863 `sample-research-kb` entries), and supporting `--dry-run`, `--out`, `--in-place`, and `--max-entries`.
 
+### Active Unblocked Subtasks
+
+- [[m3-1-trial-readiness-pin-ids-profiles-and-skills]]: Unblocked trial-readiness slice pulled ahead of semantic search and full cutover (`--pin-ids` diff migration, editorial/research `orient_profiles` + `drafts` pass-log verification, bundled `fes skill install` / `fes mcp-setup` parity, and shadow-trial setup).
+
 ### Remaining M3 Work
 
 1. **`fes2 migrate` Parity Gaps (`[[adr-0001]]`, `[[adr-0002]]`)**
