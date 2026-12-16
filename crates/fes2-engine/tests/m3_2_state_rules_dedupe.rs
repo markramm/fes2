@@ -1,10 +1,9 @@
 use fes2_engine::Engine;
 use fes2_model::{
-    CreateRequest, ErrorCode, FesError, LintRequest, Outcome, PatchOp, PatchRequest, Request,
-    SchemaRequest,
+    CreateRequest, ErrorCode, FesError, LintRequest, Outcome, PatchOp, PatchRequest,
+    QueueTransitionRequest, Request, SchemaRequest,
 };
 use serde_json::json;
-use std::collections::BTreeMap;
 use tempfile::TempDir;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -13,6 +12,12 @@ const M3_2_KB_YAML: &str = r#"version: 2
 name: editorial
 description: "Generic editorial review packets and open ask queue."
 types:
+  person:
+    description: "Editorial reviewer"
+    default_path: "people/{id}.md"
+    fields:
+      role: { type: text }
+
   pitch:
     description: "Editorial pitch with nested schedule and review verdicts"
     default_path: "pitches/{id}.md"
@@ -52,8 +57,25 @@ types:
           properties:
             pass: { type: text, required: true }
             verdict: { type: select, options: [holds, fails], required: true }
+            reviewer: { type: ref, target_types: [person] }
+            evidence: { type: ref_list, target_types: [person] }
       extra_meta:
         type: object
+
+  ticket:
+    description: "Work item with explicit settled_states override on unique_while_open"
+    default_path: "tickets/{id}.md"
+    unique_while_open:
+      path: dedupe
+      settled_states: [closed]
+    state_machine:
+      field: status
+      initial: open
+      settled: [done, closed]
+      states: [open, done, closed]
+    fields:
+      status: { type: select, options: [open, done, closed], default: open, required: true }
+      dedupe: { type: text, required: true }
 
   ask:
     description: "Typed human-ask queue with open-entry deduplication"
@@ -75,26 +97,29 @@ types:
           owner: { type: text }
 "#;
 
-fn setup_kb(tmp: &TempDir) -> TestResult<std::path::PathBuf> {
+fn init_engine() -> TestResult<(TempDir, std::path::PathBuf, Engine)> {
+    let tmp = TempDir::new()?;
     let kb_dir = tmp.path().join("editorial");
-    std::fs::create_dir_all(kb_dir.join("pitches"))?;
-    std::fs::create_dir_all(kb_dir.join("asks"))?;
+    for sub in ["pitches", "asks", "people", "tickets"] {
+        std::fs::create_dir_all(kb_dir.join(sub))?;
+    }
     std::fs::write(kb_dir.join("kb.yaml"), M3_2_KB_YAML)?;
-    Ok(kb_dir)
+    let engine = Engine::new(&kb_dir).with_cache_dir(tmp.path().join("cache"));
+    Ok((tmp, kb_dir, engine))
 }
 
-fn create_entry(
+fn create_with(
     engine: &Engine,
     entry_type: &str,
     id: &str,
-    title: &str,
-    fields: BTreeMap<String, serde_json::Value>,
+    pairs: Vec<(&str, serde_json::Value)>,
 ) -> Result<Outcome, FesError> {
+    let fields = pairs.into_iter().map(|(k, v)| (k.into(), v)).collect();
     engine.execute(Request::Create(CreateRequest {
         kb: None,
         entry_type: entry_type.into(),
         id: Some(id.into()),
-        title: title.into(),
+        title: id.into(),
         summary: None,
         tags: Vec::new(),
         fields,
@@ -127,16 +152,13 @@ fn patch_sets(
 
 #[test]
 fn state_requirements_block_create_and_patch_until_satisfied() -> TestResult {
-    let tmp = TempDir::new()?;
-    let kb_dir = setup_kb(&tmp)?;
-    let engine = Engine::new(&kb_dir).with_cache_dir(tmp.path().join("cache"));
+    let (_tmp, _kb_dir, engine) = init_engine()?;
 
-    let err = create_entry(
+    let err = create_with(
         &engine,
         "pitch",
         "pitch-one",
-        "Pitch One",
-        BTreeMap::from([("status".into(), json!("ready"))]),
+        vec![("status", json!("ready"))],
     )
     .unwrap_err();
     assert_eq!(err.code, ErrorCode::ValidationFailed);
@@ -152,7 +174,7 @@ fn state_requirements_block_create_and_patch_until_satisfied() -> TestResult {
         .iter()
         .any(|v| v.message.contains("claim.summary is required")));
 
-    create_entry(&engine, "pitch", "pitch-one", "Pitch One", BTreeMap::new())?;
+    create_with(&engine, "pitch", "pitch-one", vec![])?;
 
     let patch_err = patch_sets(
         &engine,
@@ -204,19 +226,13 @@ fn state_requirements_block_create_and_patch_until_satisfied() -> TestResult {
 
 #[test]
 fn nested_object_subschema_and_lint_parity_enforce_properties_and_freeform_objects() -> TestResult {
-    let tmp = TempDir::new()?;
-    let kb_dir = setup_kb(&tmp)?;
-    let engine = Engine::new(&kb_dir).with_cache_dir(tmp.path().join("cache"));
+    let (_tmp, kb_dir, engine) = init_engine()?;
 
-    let bad_obj = create_entry(
+    let bad_obj = create_with(
         &engine,
         "pitch",
         "bad-nested",
-        "Bad Nested",
-        BTreeMap::from([(
-            "schedule".into(),
-            json!({"window": "midnight", "rogue": 123}),
-        )]),
+        vec![("schedule", json!({"window": "midnight", "rogue": 123}))],
     )
     .unwrap_err();
     assert_eq!(bad_obj.code, ErrorCode::ValidationFailed);
@@ -235,39 +251,28 @@ fn nested_object_subschema_and_lint_parity_enforce_properties_and_freeform_objec
     );
     assert!(fields.contains(&"schedule.rogue"), "violations: {fields:?}");
 
-    let bad_item = create_entry(
+    let bad_item = create_with(
         &engine,
         "pitch",
         "bad-list-item",
-        "Bad List Item",
-        BTreeMap::from([("verdicts".into(), json!([{"pass": "fact_check"}]))]),
+        vec![("verdicts", json!([{"pass": "fact_check"}]))],
     )
     .unwrap_err();
     assert_eq!(bad_item.code, ErrorCode::ValidationFailed);
     assert_eq!(bad_item.violations()[0].field, "verdicts[0].verdict");
 
-    create_entry(
+    create_with(
         &engine,
         "pitch",
         "freeform-ok",
-        "Freeform OK",
-        BTreeMap::from([(
-            "extra_meta".into(),
-            json!({"arbitrary": "value", "count": 2}),
-        )]),
+        vec![("extra_meta", json!({"arbitrary": "value", "count": 2}))],
     )?;
 
     std::fs::write(
         kb_dir.join("pitches/hand-edited.md"),
         "---\nid: hand-edited\ntitle: Hand Edited\ntype: pitch\nstatus: ready\nschedule:\n  window: invalid_slot\n---\n\nBody.\n",
     )?;
-    let Outcome::Lint(lint) = engine.execute(Request::Lint(LintRequest {
-        rules: vec!["schema_validation".into()],
-        ..LintRequest::default()
-    }))?
-    else {
-        return Err("expected Lint".into());
-    };
+    let lint = lint_rule(&engine, "schema_validation")?;
     let finding = lint
         .findings
         .iter()
@@ -281,27 +286,23 @@ fn nested_object_subschema_and_lint_parity_enforce_properties_and_freeform_objec
 
 #[test]
 fn unique_while_open_blocks_duplicates_until_settled_and_lint_reports_existing() -> TestResult {
-    let tmp = TempDir::new()?;
-    let kb_dir = setup_kb(&tmp)?;
-    let engine = Engine::new(&kb_dir).with_cache_dir(tmp.path().join("cache"));
+    let (_tmp, kb_dir, engine) = init_engine()?;
 
-    create_entry(
+    create_with(
         &engine,
         "ask",
         "ask-1",
-        "Confirm Primary Record",
-        BTreeMap::from([(
-            "ask".into(),
+        vec![(
+            "ask",
             json!({"dedupe": "verify:pitch-one:source-a", "owner": "editor"}),
-        )]),
+        )],
     )?;
 
-    let dup_err = create_entry(
+    let dup_err = create_with(
         &engine,
         "ask",
         "ask-2",
-        "Duplicate Ask",
-        BTreeMap::from([("ask".into(), json!({"dedupe": "verify:pitch-one:source-a"}))]),
+        vec![("ask", json!({"dedupe": "verify:pitch-one:source-a"}))],
     )
     .unwrap_err();
     assert_eq!(dup_err.code, ErrorCode::Conflict);
@@ -310,21 +311,16 @@ fn unique_while_open_blocks_duplicates_until_settled_and_lint_reports_existing()
         "msg: {}",
         dup_err.message
     );
-    assert!(
-        dup_err
-            .suggestion()
-            .unwrap_or("")
-            .contains("editorial:ask-1"),
-        "suggestion: {:?}",
-        dup_err.suggestion()
-    );
+    assert!(dup_err
+        .suggestion()
+        .unwrap_or("")
+        .contains("editorial:ask-1"));
 
-    create_entry(
+    create_with(
         &engine,
         "ask",
         "ask-other",
-        "Other Ask",
-        BTreeMap::from([("ask".into(), json!({"dedupe": "verify:other"}))]),
+        vec![("ask", json!({"dedupe": "verify:other"}))],
     )?;
     let patch_dup = patch_sets(
         &engine,
@@ -336,12 +332,11 @@ fn unique_while_open_blocks_duplicates_until_settled_and_lint_reports_existing()
     assert!(patch_dup.message.contains("ask-1"));
 
     patch_sets(&engine, "ask-1", vec![("status", json!("done"))])?;
-    create_entry(
+    create_with(
         &engine,
         "ask",
         "ask-2",
-        "Follow-up Ask",
-        BTreeMap::from([("ask".into(), json!({"dedupe": "verify:pitch-one:source-a"}))]),
+        vec![("ask", json!({"dedupe": "verify:pitch-one:source-a"}))],
     )?;
 
     let reopen_err = patch_sets(&engine, "ask-1", vec![("status", json!("open"))]).unwrap_err();
@@ -352,13 +347,7 @@ fn unique_while_open_blocks_duplicates_until_settled_and_lint_reports_existing()
         kb_dir.join("asks/ask-manual-dup.md"),
         "---\nid: ask-manual-dup\ntitle: Manual Dup\ntype: ask\nstatus: waiting\nask:\n  dedupe: verify:pitch-one:source-a\n---\n\nDup.\n",
     )?;
-    let Outcome::Lint(lint) = engine.execute(Request::Lint(LintRequest {
-        rules: vec!["duplicate_dedupe_key".into()],
-        ..LintRequest::default()
-    }))?
-    else {
-        return Err("expected Lint".into());
-    };
+    let lint = lint_rule(&engine, "duplicate_dedupe_key")?;
     assert_eq!(lint.error_count, 2, "findings: {:?}", lint.findings);
     assert!(lint
         .findings
@@ -369,9 +358,7 @@ fn unique_while_open_blocks_duplicates_until_settled_and_lint_reports_existing()
 
 #[test]
 fn schema_exposes_state_requirements_nested_objects_and_unique_while_open() -> TestResult {
-    let tmp = TempDir::new()?;
-    let kb_dir = setup_kb(&tmp)?;
-    let engine = Engine::new(&kb_dir).with_cache_dir(tmp.path().join("cache"));
+    let (_tmp, _kb_dir, engine) = init_engine()?;
 
     let Outcome::Schema(schema) = engine.execute(Request::Schema(SchemaRequest { kb: None }))?
     else {
@@ -393,5 +380,220 @@ fn schema_exposes_state_requirements_nested_objects_and_unique_while_open() -> T
         .as_ref()
         .ok_or("missing ask unique_while_open")?;
     assert_eq!(dedupe.path, "ask.dedupe");
+    Ok(())
+}
+
+fn queue_transition(engine: &Engine, id: &str, to_status: &str) -> Result<Outcome, FesError> {
+    engine.execute(Request::QueueTransition(QueueTransitionRequest {
+        kb: None,
+        id: id.into(),
+        to_status: to_status.into(),
+        reason: None,
+        expect_hash: None,
+        release_lease: false,
+    }))
+}
+
+fn lint_rule(engine: &Engine, rule: &str) -> TestResult<fes2_model::LintOutcome> {
+    let Outcome::Lint(lint) = engine.execute(Request::Lint(LintRequest {
+        rules: vec![rule.into()],
+        ..LintRequest::default()
+    }))?
+    else {
+        return Err("expected Lint".into());
+    };
+    Ok(lint)
+}
+
+#[test]
+fn nested_list_of_object_edge_cases_cover_nulls_select_refs_and_open_objects() -> TestResult {
+    let (_tmp, _kb_dir, engine) = init_engine()?;
+
+    let bad = create_with(
+        &engine,
+        "pitch",
+        "bad-nested-items",
+        vec![
+            ("schedule", json!({"due_date": null})),
+            (
+                "verdicts",
+                json!([
+                    {"verdict": "maybe", "reviewer": 42, "evidence": "not-an-array"},
+                    {"pass": null, "verdict": "holds"},
+                    null
+                ]),
+            ),
+        ],
+    )
+    .unwrap_err();
+    assert_eq!(bad.code, ErrorCode::ValidationFailed);
+    let fields: Vec<&str> = bad.violations().iter().map(|v| v.field.as_str()).collect();
+    for expected in [
+        "schedule.due_date",
+        "verdicts[0].pass",
+        "verdicts[0].verdict",
+        "verdicts[0].reviewer",
+        "verdicts[0].evidence",
+        "verdicts[1].pass",
+        "verdicts[2]",
+    ] {
+        assert!(
+            fields.contains(&expected),
+            "missing {expected} in {fields:?}"
+        );
+    }
+
+    create_with(
+        &engine,
+        "pitch",
+        "open-and-null-ok",
+        vec![
+            ("claim", json!({"summary": null})),
+            (
+                "extra_meta",
+                json!({"nested": {"k": [1, 2]}, "nullable": null}),
+            ),
+        ],
+    )?;
+    let bad_open = patch_sets(
+        &engine,
+        "open-and-null-ok",
+        vec![("extra_meta", json!("bad"))],
+    )
+    .unwrap_err();
+    assert_eq!(bad_open.code, ErrorCode::ValidationFailed);
+    assert_eq!(bad_open.violations()[0].field, "extra_meta");
+    Ok(())
+}
+
+#[test]
+fn state_requirements_any_item_matches_across_create_patch_queue_and_lint() -> TestResult {
+    let (_tmp, kb_dir, engine) = init_engine()?;
+
+    let split_verdicts = json!([
+        {"pass": "fact_check", "verdict": "fails"},
+        {"pass": "copy_edit", "verdict": "holds"}
+    ]);
+    for bad_verdicts in [
+        json!([]),
+        json!([{"pass": "copy_edit", "verdict": "holds"}]),
+        split_verdicts.clone(),
+    ] {
+        let err = create_with(
+            &engine,
+            "pitch",
+            "bad-ready",
+            vec![
+                ("status", json!("ready")),
+                ("claim", json!({"summary": "Claim"})),
+                ("schedule", json!({"due_date": "2026-12-20"})),
+                ("verdicts", bad_verdicts),
+            ],
+        )
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::ValidationFailed);
+        assert_eq!(err.violations()[0].field, "verdicts");
+    }
+
+    create_with(
+        &engine,
+        "pitch",
+        "pitch-queue",
+        vec![
+            ("claim", json!({"summary": "Claim"})),
+            ("schedule", json!({"due_date": "2026-12-20"})),
+            ("verdicts", json!([])),
+        ],
+    )?;
+    for bad in [json!([]), split_verdicts.clone()] {
+        let p_err = patch_sets(
+            &engine,
+            "pitch-queue",
+            vec![("verdicts", bad), ("status", json!("ready"))],
+        )
+        .unwrap_err();
+        assert_eq!(p_err.code, ErrorCode::ValidationFailed);
+        assert_eq!(p_err.violations()[0].field, "verdicts");
+    }
+    patch_sets(&engine, "pitch-queue", vec![("verdicts", split_verdicts)])?;
+    let qt_err = queue_transition(&engine, "pitch-queue", "ready").unwrap_err();
+    assert_eq!(qt_err.code, ErrorCode::ValidationFailed);
+    assert_eq!(qt_err.violations()[0].field, "verdicts");
+
+    patch_sets(
+        &engine,
+        "pitch-queue",
+        vec![(
+            "verdicts",
+            json!([
+                {"pass": "fact_check", "verdict": "fails"},
+                {"pass": "fact_check", "verdict": "holds"}
+            ]),
+        )],
+    )?;
+    queue_transition(&engine, "pitch-queue", "ready")?;
+
+    std::fs::write(
+        kb_dir.join("pitches/disk-empty-verdicts.md"),
+        "---\nid: disk-empty-verdicts\ntitle: Disk Empty\ntype: pitch\nstatus: ready\nclaim:\n  summary: ok\nschedule:\n  due_date: '2026-12-20'\nverdicts: []\n---\n\nBody.\n",
+    )?;
+    let lint = lint_rule(&engine, "schema_validation")?;
+    let f = lint
+        .findings
+        .iter()
+        .find(|f| f.id.as_deref() == Some("disk-empty-verdicts"))
+        .ok_or("expected lint finding on disk-empty-verdicts")?;
+    assert!(f.message.contains("verdicts"), "{}", f.message);
+    Ok(())
+}
+
+#[test]
+fn unique_while_open_explicit_settled_states_and_lint_lifecycle() -> TestResult {
+    let (_tmp, kb_dir, engine) = init_engine()?;
+
+    create_with(
+        &engine,
+        "ticket",
+        "ticket-1",
+        vec![("dedupe", json!("k-1"))],
+    )?;
+    patch_sets(&engine, "ticket-1", vec![("status", json!("done"))])?;
+    let locked = create_with(
+        &engine,
+        "ticket",
+        "ticket-2",
+        vec![("dedupe", json!("k-1"))],
+    )
+    .unwrap_err();
+    assert_eq!(locked.code, ErrorCode::Conflict);
+
+    patch_sets(&engine, "ticket-1", vec![("status", json!("closed"))])?;
+    create_with(
+        &engine,
+        "ticket",
+        "ticket-2",
+        vec![("dedupe", json!("k-1"))],
+    )?;
+    create_with(
+        &engine,
+        "ticket",
+        "ticket-3-closed",
+        vec![("status", json!("closed")), ("dedupe", json!("k-1"))],
+    )?;
+    assert_eq!(lint_rule(&engine, "duplicate_dedupe_key")?.error_count, 0);
+
+    let reopen_err = patch_sets(&engine, "ticket-1", vec![("status", json!("open"))]).unwrap_err();
+    assert_eq!(reopen_err.code, ErrorCode::Conflict);
+    assert!(
+        reopen_err.message.contains("ticket-2"),
+        "{}",
+        reopen_err.message
+    );
+
+    std::fs::write(
+        kb_dir.join("tickets/ticket-dup.md"),
+        "---\nid: ticket-dup\ntitle: Dup\ntype: ticket\nstatus: open\ndedupe: k-1\n---\n\nDup.\n",
+    )?;
+    assert_eq!(lint_rule(&engine, "duplicate_dedupe_key")?.error_count, 2);
     Ok(())
 }

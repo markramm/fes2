@@ -265,3 +265,146 @@ fn is_valid_dotted_path(path: &str) -> bool {
     let trimmed = path.trim();
     !trimmed.is_empty() && trimmed.split('.').all(|seg| !seg.trim().is_empty())
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{ErrorCode, KbSchema};
+
+    const BASE_NESTED_SCHEMA: &str = r#"version: 2
+name: editorial
+types:
+  person:
+    fields:
+      role: { type: text }
+  pitch:
+    unique_while_open:
+      path: schedule.dedupe
+      settled_states: [done]
+    state_machine:
+      field: status
+      initial: draft
+      settled: [done]
+      states: [draft, ready, done]
+      state_requirements:
+        ready:
+          - path: verdicts
+            any_item_matches: { pass: fact_check, verdict: holds }
+    fields:
+      status: { type: select, options: [draft, ready, done], default: draft, required: true }
+      extra_meta: { type: object }
+      schedule:
+        type: object
+        properties:
+          due_date: { type: date, required: true }
+          dedupe: { type: text }
+      verdicts:
+        type: list
+        items:
+          type: object
+          properties:
+            pass: { type: text, required: true }
+            verdict: { type: select, options: [holds, fails], required: true }
+            reviewer: { type: ref, target_types: [person] }
+            evidence: { type: ref_list, target_types: [person, "sources:doc"] }
+"#;
+
+    #[test]
+    fn nested_list_of_object_validates_select_options_and_ref_target_types() {
+        assert!(KbSchema::parse_yaml(BASE_NESTED_SCHEMA).is_ok());
+
+        let empty_nested_select = BASE_NESTED_SCHEMA.replace(
+            "verdict: { type: select, options: [holds, fails], required: true }",
+            "verdict: { type: select, options: [], required: true }",
+        );
+        let err = KbSchema::parse_yaml(&empty_nested_select).unwrap_err();
+        assert_eq!(err.code, ErrorCode::SchemaMismatch);
+        assert!(
+            err.message.contains("verdicts[].verdict"),
+            "{}",
+            err.message
+        );
+        assert!(err.message.contains("empty options"), "{}", err.message);
+
+        let bad_nested_ref = BASE_NESTED_SCHEMA.replace(
+            "reviewer: { type: ref, target_types: [person] }",
+            "reviewer: { type: ref, target_types: [ghost_type] }",
+        );
+        let err = KbSchema::parse_yaml(&bad_nested_ref).unwrap_err();
+        assert_eq!(err.code, ErrorCode::SchemaMismatch);
+        assert!(
+            err.message.contains("verdicts[].reviewer"),
+            "{}",
+            err.message
+        );
+        assert!(err.message.contains("ghost_type"), "{}", err.message);
+
+        let bad_nested_ref_list = BASE_NESTED_SCHEMA.replace(
+            "evidence: { type: ref_list, target_types: [person, \"sources:doc\"] }",
+            "evidence: { type: ref_list, target_types: [phantom_type] }",
+        );
+        let err = KbSchema::parse_yaml(&bad_nested_ref_list).unwrap_err();
+        assert_eq!(err.code, ErrorCode::SchemaMismatch);
+        assert!(
+            err.message.contains("verdicts[].evidence"),
+            "{}",
+            err.message
+        );
+        assert!(err.message.contains("phantom_type"), "{}", err.message);
+
+        let bad_list_item_select = concat!(
+            "version: 2\nname: bad\ntypes:\n  note:\n    fields:\n",
+            "      tags_sel: { type: list, items: { type: select, options: [] } }\n",
+        );
+        let err = KbSchema::parse_yaml(bad_list_item_select).unwrap_err();
+        assert_eq!(err.code, ErrorCode::SchemaMismatch);
+        assert!(err.message.contains("tags_sel[]"), "{}", err.message);
+    }
+
+    #[test]
+    fn rejects_invalid_state_requirements_dedupe_paths_and_misplaced_item_shapes() {
+        let bad_req_state = BASE_NESTED_SCHEMA.replace("ready:\n", "unknown_state:\n");
+        let err = KbSchema::parse_yaml(&bad_req_state).unwrap_err();
+        assert_eq!(err.code, ErrorCode::SchemaMismatch);
+        assert!(err.message.contains("undeclared state"), "{}", err.message);
+
+        let bad_req_path = BASE_NESTED_SCHEMA.replace("- path: verdicts", "- path: \"claim.\"");
+        let err = KbSchema::parse_yaml(&bad_req_path).unwrap_err();
+        assert_eq!(err.code, ErrorCode::SchemaMismatch);
+        assert!(err.message.contains("invalid path"), "{}", err.message);
+
+        let bad_dedupe_path = BASE_NESTED_SCHEMA.replace("path: schedule.dedupe", "path: \" . \"");
+        let err = KbSchema::parse_yaml(&bad_dedupe_path).unwrap_err();
+        assert_eq!(err.code, ErrorCode::SchemaMismatch);
+        assert!(err.message.contains("invalid path"), "{}", err.message);
+
+        let bad_dedupe_settled =
+            BASE_NESTED_SCHEMA.replace("settled_states: [done]", "settled_states: [archived]");
+        let err = KbSchema::parse_yaml(&bad_dedupe_settled).unwrap_err();
+        assert_eq!(err.code, ErrorCode::SchemaMismatch);
+        assert!(err.message.contains("undeclared state"), "{}", err.message);
+
+        let items_on_scalar = concat!(
+            "version: 2\nname: bad\ntypes:\n  note:\n    fields:\n",
+            "      title_note: { type: text, items: { type: text } }\n",
+        );
+        let err = KbSchema::parse_yaml(items_on_scalar).unwrap_err();
+        assert_eq!(err.code, ErrorCode::SchemaMismatch);
+        assert!(
+            err.message.contains("only valid on list fields"),
+            "{}",
+            err.message
+        );
+
+        let props_on_scalar_item = concat!(
+            "version: 2\nname: bad\ntypes:\n  note:\n    fields:\n",
+            "      rows: { type: list, items: { type: text, properties: { a: { type: text } } } }\n",
+        );
+        let err = KbSchema::parse_yaml(props_on_scalar_item).unwrap_err();
+        assert_eq!(err.code, ErrorCode::SchemaMismatch);
+        assert!(
+            err.message.contains("only valid on type: object"),
+            "{}",
+            err.message
+        );
+    }
+}

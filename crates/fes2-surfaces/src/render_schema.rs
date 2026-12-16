@@ -196,27 +196,58 @@ fn render_type_summary(lines: &mut Vec<String>, tname: &str, tsum: &fes2_model::
 #[cfg(test)]
 mod tests {
     use super::render_schema_text;
+    use crate::cli_args::OutputFormat;
+    use crate::mcp_summary::summarize_outcome_for_mcp;
+    use crate::render::render_outcome;
     use fes2_model::{
-        DedupeSpec, KbTypeSummary, RetentionPolicy, SchemaKbDetail, SchemaOutcome,
+        DedupeSpec, KbTypeSummary, Outcome, RetentionPolicy, SchemaKbDetail, SchemaOutcome,
         StateMachineSpec, StateRequirementSpec, StorageKind,
     };
+    use serde_json::json;
     use std::collections::BTreeMap;
 
-    #[test]
-    fn renders_state_requirements_and_unique_while_open() {
+    fn sample_schema_outcome() -> SchemaOutcome {
         let mut reqs = BTreeMap::new();
         reqs.insert(
             "ready".to_owned(),
-            vec![StateRequirementSpec {
-                path: "schedule.due_date".to_owned(),
-                non_empty: true,
-                message: None,
-                any_item_matches: BTreeMap::new(),
-            }],
+            vec![
+                StateRequirementSpec {
+                    path: "schedule.due_date".to_owned(),
+                    non_empty: true,
+                    message: None,
+                    any_item_matches: BTreeMap::new(),
+                },
+                StateRequirementSpec {
+                    path: "claim.notes".to_owned(),
+                    non_empty: false,
+                    message: None,
+                    any_item_matches: BTreeMap::new(),
+                },
+                StateRequirementSpec {
+                    path: "verdicts".to_owned(),
+                    non_empty: true,
+                    message: None,
+                    any_item_matches: BTreeMap::from([
+                        ("pass".to_owned(), json!("fact_check")),
+                        ("verdict".to_owned(), json!("holds")),
+                    ]),
+                },
+            ],
         );
-        let tsum = KbTypeSummary {
-            description: None,
-            fields: BTreeMap::from([("status".to_owned(), "select[draft|ready|done]".to_owned())]),
+        let pitch_tsum = KbTypeSummary {
+            description: Some("Pitch packet".into()),
+            fields: BTreeMap::from([
+                ("status".to_owned(), "select[draft|ready|done]".to_owned()),
+                (
+                    "schedule".to_owned(),
+                    "Object{due_date:Date (required), window:select[am|pm]}".to_owned(),
+                ),
+                (
+                    "verdicts".to_owned(),
+                    "List[Object{pass:Text (required), verdict:select[holds|fails] (required)}]"
+                        .to_owned(),
+                ),
+            ]),
             states: vec!["draft".into(), "ready".into(), "done".into()],
             state_machine: Some(StateMachineSpec {
                 field: "status".into(),
@@ -231,7 +262,17 @@ mod tests {
                 settled_states: Vec::new(),
             }),
         };
-        let out = render_schema_text(&SchemaOutcome {
+        let note_tsum = KbTypeSummary {
+            description: None,
+            fields: BTreeMap::from([("extra_meta".to_owned(), "Object".to_owned())]),
+            states: Vec::new(),
+            state_machine: None,
+            unique_while_open: Some(DedupeSpec {
+                path: "note.dedupe".into(),
+                settled_states: Vec::new(),
+            }),
+        };
+        SchemaOutcome {
             library: "lib".into(),
             kbs: vec![SchemaKbDetail {
                 kb: "editorial".into(),
@@ -239,20 +280,67 @@ mod tests {
                 storage: StorageKind::default(),
                 retention: RetentionPolicy::default(),
                 relations: BTreeMap::new(),
-                types: BTreeMap::from([("ask".into(), tsum)]),
+                types: BTreeMap::from([("note".into(), note_tsum), ("pitch".into(), pitch_tsum)]),
                 context: BTreeMap::new(),
                 orient_profiles: Vec::new(),
                 orient_profile_details: BTreeMap::new(),
             }],
-        });
+        }
+    }
+
+    #[test]
+    fn renders_state_requirements_and_unique_while_open() {
+        let out = render_schema_text(&sample_schema_outcome());
         assert!(out.contains("state_requirements:"), "{out}");
         assert!(
-            out.contains("ready: [schedule.due_date (non-empty)]"),
+            out.contains(
+                "ready: [schedule.due_date (non-empty), claim.notes, verdicts[any: pass=\"fact_check\", verdict=\"holds\"]]"
+            ),
+            "{out}"
+        );
+        assert!(
+            out.contains("schedule:Object{due_date:Date (required), window:select[am|pm]}"),
+            "{out}"
+        );
+        assert!(
+            out.contains(
+                "verdicts:List[Object{pass:Text (required), verdict:select[holds|fails] (required)}]"
+            ),
             "{out}"
         );
         assert!(
             out.contains("unique_while_open: ask.dedupe (settled: [done])"),
             "{out}"
+        );
+        assert!(out.contains("unique_while_open: note.dedupe\n"), "{out}");
+    }
+
+    #[test]
+    fn json_and_mcp_schema_summaries_expose_state_requirements_nested_shapes_and_dedupe() {
+        let schema = sample_schema_outcome();
+        let outcome = Outcome::Schema(schema);
+        let json_raw = render_outcome(&outcome, OutputFormat::Json);
+        let parsed: serde_json::Value = serde_json::from_str(&json_raw).expect("valid schema json");
+        let pitch = &parsed["kbs"][0]["types"]["pitch"];
+        assert_eq!(
+            pitch["fields"]["schedule"],
+            json!("Object{due_date:Date (required), window:select[am|pm]}")
+        );
+        assert_eq!(
+            pitch["fields"]["verdicts"],
+            json!("List[Object{pass:Text (required), verdict:select[holds|fails] (required)}]")
+        );
+        assert_eq!(
+            pitch["state_machine"]["state_requirements"]["ready"][2]["any_item_matches"],
+            json!({"pass": "fact_check", "verdict": "holds"})
+        );
+        assert_eq!(pitch["unique_while_open"]["path"], json!("ask.dedupe"));
+
+        let mcp_text = summarize_outcome_for_mcp(&outcome);
+        assert!(mcp_text.contains("[lib] schema kbs=1"), "{mcp_text}");
+        assert!(
+            mcp_text.contains("editorial: types=[note, pitch]"),
+            "{mcp_text}"
         );
     }
 }
