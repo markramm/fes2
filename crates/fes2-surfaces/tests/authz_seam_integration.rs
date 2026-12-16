@@ -245,6 +245,7 @@ fn scoped_authorizer_allows_meta_append_blocks_writes_and_filters_lint() {
                 scope: None,
                 verdict: None,
                 resolved: false,
+                supersedes: None,
                 data: BTreeMap::new(),
                 note: "Reviewed public note".into(),
             }),

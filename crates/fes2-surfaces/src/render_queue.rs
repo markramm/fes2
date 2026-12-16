@@ -19,9 +19,10 @@ pub fn render_queue_board_text(b: &QueueBoardOutcome) -> String {
                 .as_ref()
                 .map(|l| format!(" [leased:{}]", l.worker_id))
                 .unwrap_or_default();
+            let blocked_tag = if item.blocked { " [blocked]" } else { "" };
             lines.push(format!(
-                "    - {} (prio={prio}, disk={}){} — {}",
-                item.entry_ref, item.disk_status, lease_tag, item.title
+                "    - {} (prio={prio}, disk={}){lease_tag}{blocked_tag} — {}",
+                item.entry_ref, item.disk_status, item.title
             ));
         }
     }

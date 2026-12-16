@@ -84,6 +84,8 @@ impl<'a> BfsState<'a> {
                 .and_then(|tid| compute_epistemic_summary(self.index, &dst_kb, tid).ok())
                 .map(|s| s.state);
 
+            let hop = depth + 1;
+            let via = (depth > 0).then(|| format!("{cur_kb}:{cur_id}"));
             let edge_key = (
                 "outgoing".to_owned(),
                 rel.clone(),
@@ -99,6 +101,8 @@ impl<'a> BfsState<'a> {
                     title,
                     resolved,
                     epistemic_state,
+                    hop,
+                    via,
                 });
                 if self.limit_reached() {
                     return Ok(());
@@ -139,6 +143,8 @@ impl<'a> BfsState<'a> {
                 .flatten()
                 .map(|s| s.state);
 
+            let hop = depth + 1;
+            let via = (depth > 0).then(|| format!("{cur_kb}:{cur_id}"));
             let edge_key = (
                 "incoming".to_owned(),
                 inv_rel.clone(),
@@ -154,6 +160,8 @@ impl<'a> BfsState<'a> {
                     title,
                     resolved,
                     epistemic_state,
+                    hop,
+                    via,
                 });
                 if self.limit_reached() {
                     return Ok(());

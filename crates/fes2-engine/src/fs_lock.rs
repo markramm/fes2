@@ -126,7 +126,7 @@ pub fn exec_init(req: &InitRequest) -> Result<InitOutcome, FesError> {
     Ok(InitOutcome {
         library: format!("local-{inferred_name}"),
         kb: inferred_name,
-        path: kb_yaml_path.to_string_lossy().into_owned(),
+        path: canon_dir.join("kb.yaml").to_string_lossy().into_owned(),
         template: req.template,
         types: schema.types.keys().cloned().collect(),
     })

@@ -190,6 +190,7 @@ pub(crate) fn build_meta_append(obj: &Obj) -> Result<Request, FesError> {
             "scope",
             "verdict",
             "resolved",
+            "supersedes",
             "challenge_id",
             "data",
             "note",
@@ -226,6 +227,7 @@ pub(crate) fn build_meta_append(obj: &Obj) -> Result<Request, FesError> {
         scope: opt_str(obj, "scope")?,
         verdict: opt_str(obj, "verdict")?,
         resolved: opt_bool(obj, "resolved")?.unwrap_or(false),
+        supersedes: opt_str(obj, "supersedes")?,
         data,
         note: req_str(obj, "note")?,
     }))

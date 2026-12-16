@@ -4,7 +4,7 @@ use crate::validate::{validate_entry_fields_for_lint, LintValidationContext};
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
     Capability, EpistemicState, ErrorCode, FesError, LintFinding, LintOutcome, LintRequest,
-    LintSeverity, ReadScope,
+    LintSeverity, ReadScope, KNOWN_LINT_RULES,
 };
 use fes2_patch::{parse_entry, parse_entry_lenient};
 use fes2_protocols::lint_protocol_gates;
@@ -34,6 +34,26 @@ impl MinSeverityFilter {
     }
 }
 
+fn normalize_lint_rule(raw: &str) -> Result<String, FesError> {
+    let lower = raw.trim().to_ascii_lowercase();
+    let canonical = match lower.as_str() {
+        "schema" => "schema_validation",
+        other => other,
+    };
+    if KNOWN_LINT_RULES.contains(&canonical) {
+        return Ok(canonical.to_owned());
+    }
+    Err(FesError::new(
+        ErrorCode::InvalidArgument,
+        format!(
+            "unknown lint rule '{}'; valid rules: {}",
+            raw.trim(),
+            KNOWN_LINT_RULES.join(", ")
+        ),
+    )
+    .with_did_you_mean(KNOWN_LINT_RULES.iter().map(|s| (*s).to_owned()).collect()))
+}
+
 pub fn exec_lint(
     scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
@@ -44,6 +64,12 @@ pub fn exec_lint(
             ErrorCode::InvalidArgument,
             "lint limit must be >= 1",
         ));
+    }
+    let mut rule_filter = BTreeSet::new();
+    for raw_rule in &req.rules {
+        if !raw_rule.trim().is_empty() {
+            rule_filter.insert(normalize_lint_rule(raw_rule)?);
+        }
     }
     let min_severity = MinSeverityFilter::parse(req.min_severity.as_deref())?;
     let handles: Vec<&KbHandle> = if let Some(kb) = &req.kb {
@@ -66,12 +92,6 @@ pub fn exec_lint(
         lint_single_kb(&vctx, &mut checked_entries, &mut findings)?;
     }
 
-    let rule_filter: BTreeSet<String> = req
-        .rules
-        .iter()
-        .map(|r| r.trim().to_ascii_lowercase())
-        .filter(|r| !r.is_empty())
-        .collect();
     if !rule_filter.is_empty() {
         findings.retain(|f| rule_filter.contains(&f.rule.to_ascii_lowercase()));
     }
@@ -88,6 +108,7 @@ pub fn exec_lint(
         .filter(|f| f.severity == LintSeverity::Warning)
         .count();
 
+    let truncated = req.limit.is_some_and(|lim| findings.len() > lim);
     if let Some(lim) = req.limit {
         findings.truncate(lim);
     }
@@ -97,6 +118,7 @@ pub fn exec_lint(
         checked_entries,
         error_count,
         warning_count,
+        truncated,
         findings,
     })
 }

@@ -194,6 +194,7 @@ pub(crate) fn write_coord_tools() -> Vec<Value> {
                         "description": "Record verdict: for 'verification' ('verified'|'wrong'|'overstated'|'understated'|'unconfirmed'); for 'sweep' ('negative'|'supports_absence'|'contradicts'|'corroborates'); for 'challenge' ('contested')."
                     },
                     "resolved": { "type": "boolean", "description": "Marks a challenge/record resolved when appending." },
+                    "supersedes": { "type": "string", "description": "Existing verification ID ('m-...') to supersede when re-verifying a changed quote or anchor." },
                     "challenge_id": { "type": "string", "description": "Existing challenge/contradicting-sweep ID ('m-...') to resolve." },
                     "data": { "type": "object", "description": "Structured metadata (e.g., source_tier '1A'|'1B'|'2', source_hash, layer_hash, source_locator, source_excerpt, as_of, or Proviso coverage)." },
                     "note": { "type": "string", "description": "Human-readable verification, sweep, challenge, or log note." }

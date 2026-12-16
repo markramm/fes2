@@ -166,6 +166,34 @@ fn dep_is_settled_or_absent(
     blocker_is_settled(scoped, index, collected, dkb, did)
 }
 
+pub(crate) fn has_unresolved_blocker(
+    item: &QueueItem,
+    collected: &CollectedQueue,
+    scoped: &ScopedLibrary<'_>,
+    index: &SqliteIndex,
+) -> bool {
+    for raw_blocker in &item.blocked_by {
+        let (kb_opt, bid) = split_entry_ref(raw_blocker);
+        let bkb = kb_opt.unwrap_or(&item.kb);
+        if !blocker_is_settled(scoped, index, collected, bkb, bid) {
+            return true;
+        }
+    }
+    if let Some(deps) = collected
+        .depends_on_by_ref
+        .get(&(item.kb.clone(), item.id.clone()))
+    {
+        for raw_dep in deps {
+            let (kb_opt, did) = split_entry_ref(raw_dep);
+            let dkb = kb_opt.unwrap_or(&item.kb);
+            if !dep_is_settled_or_absent(scoped, index, collected, dkb, did) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub(crate) fn is_item_ready(
     item: &QueueItem,
     collected: &CollectedQueue,
@@ -179,26 +207,7 @@ pub(crate) fn is_item_ready(
     if !matches!(st.as_str(), "accepted" | "open" | "ready") {
         return false;
     }
-    for raw_blocker in &item.blocked_by {
-        let (kb_opt, bid) = split_entry_ref(raw_blocker);
-        let bkb = kb_opt.unwrap_or(&item.kb);
-        if !blocker_is_settled(scoped, index, collected, bkb, bid) {
-            return false;
-        }
-    }
-    if let Some(deps) = collected
-        .depends_on_by_ref
-        .get(&(item.kb.clone(), item.id.clone()))
-    {
-        for raw_dep in deps {
-            let (kb_opt, did) = split_entry_ref(raw_dep);
-            let dkb = kb_opt.unwrap_or(&item.kb);
-            if !dep_is_settled_or_absent(scoped, index, collected, dkb, did) {
-                return false;
-            }
-        }
-    }
-    true
+    !has_unresolved_blocker(item, collected, scoped, index)
 }
 
 #[derive(Debug, Clone)]
@@ -298,15 +307,6 @@ pub(crate) fn project_board_lanes(
     for item in items {
         if let Some(specs) = specs_by_type.get(&(item.kb.clone(), item.entry_type.clone())) {
             if let Some(lane_name) = resolve_board_lane(&item, specs) {
-                if item.effective_status == "in_progress"
-                    && lane_name != "in_progress"
-                    && !specs.iter().any(|s| s.name == "in_progress")
-                {
-                    lanes
-                        .entry("in_progress".to_owned())
-                        .or_default()
-                        .push(item.clone());
-                }
                 lanes.entry(lane_name).or_default().push(item);
                 continue;
             }

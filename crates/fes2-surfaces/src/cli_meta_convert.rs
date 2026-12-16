@@ -25,6 +25,7 @@ fn base_meta_append(
         scope: None,
         verdict: None,
         resolved: false,
+        supersedes: None,
         data: BTreeMap::new(),
         note,
     }
@@ -97,6 +98,7 @@ fn build_verify_meta(m: MetaSubcommand) -> Request {
         excerpt,
         as_of,
         verdict,
+        supersedes,
         author,
         note,
     } = m
@@ -108,6 +110,7 @@ fn build_verify_meta(m: MetaSubcommand) -> Request {
     req.quote = quote;
     req.source_ref = source_ref;
     req.verdict = Some(verdict);
+    req.supersedes = supersedes.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
     insert_opt_str(&mut req.data, "source_tier", source_tier);
     insert_opt_str(&mut req.data, "source_hash", source_hash);
     insert_opt_str(&mut req.data, "layer_hash", layer_hash);

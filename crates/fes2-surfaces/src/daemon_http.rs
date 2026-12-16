@@ -165,7 +165,26 @@ fn handle_api_discovery(stream: &mut HttpStream) {
                 { "method": "POST", "path": "/mcp", "auth": "bearer_or_cookie" }
             ],
             "sse_kb_filter": "?kb=<name>",
-            "mcp_endpoint": "/mcp"
+            "mcp_endpoint": "/mcp",
+            "rpc_ops": {
+                "orient": { "params": { "kb": "optional", "profile": "optional", "id": "optional", "budget_words": "optional", "claim_worker": "optional" } },
+                "schema": { "params": { "kb": "optional" } },
+                "query": { "params": { "text": "optional", "entry_type": "optional", "where_clauses": "optional", "limit": 25 } },
+                "get": { "params": { "id": "required", "kb": "optional", "include_fields": true } },
+                "create": { "params": { "title": "required", "entry_type": "note", "kb": "optional", "tags": [], "fields": {}, "body": "" } },
+                "patch": { "params": { "id": "required", "ops": "required[]", "expect_hash": "optional", "reason": "optional", "dry_run": false } },
+                "meta_append": { "params": { "id": "required", "kind": "required", "note": "required", "target": "entry", "supersedes": "optional" } },
+                "meta_list": { "params": { "id": "required", "kind": "optional" } },
+                "queue_board": { "params": { "kb": "optional" } },
+                "queue_ready": { "params": { "kb": "optional", "limit": 25 } },
+                "queue_claim": { "params": { "id": "required", "worker_id": "required", "ttl_secs": 1800 } },
+                "queue_heartbeat": { "params": { "id": "required", "worker_id": "required", "ttl_secs": 1800 } },
+                "queue_release": { "params": { "id": "required", "worker_id": "optional" } },
+                "queue_transition": { "params": { "id": "required", "to_status": "required", "reason": "optional", "release_lease": true } },
+                "lint": { "params": { "kb": "optional", "rules": [], "limit": "optional" } },
+                "commit": { "params": { "ids": "required[]", "message": "required", "dry_run": false } },
+                "health": { "params": {} }
+            }
         }),
         None,
     );

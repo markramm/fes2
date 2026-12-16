@@ -8,11 +8,16 @@ use fes2_model::{
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) struct SynthesizedSchema {
+    pub yaml: String,
+    pub field_types: BTreeMap<(String, String), FieldType>,
+}
+
 pub(crate) fn build_v2_kb_yaml(
     kb_name: &str,
     existing_kb_yaml: Option<&str>,
     entry_fields: &[(String, BTreeMap<String, Value>)],
-) -> Result<String, FesError> {
+) -> Result<SynthesizedSchema, FesError> {
     let v1_root = existing_kb_yaml.and_then(|raw| {
         serde_yaml::from_str::<serde_yaml::Value>(raw)
             .ok()
@@ -52,6 +57,13 @@ pub(crate) fn build_v2_kb_yaml(
         types.insert(etype, tspec);
     }
 
+    let mut field_types = BTreeMap::new();
+    for (etype, tspec) in &types {
+        for (fname, fspec) in &tspec.fields {
+            field_types.insert((etype.clone(), fname.clone()), fspec.field_type);
+        }
+    }
+
     let schema = KbSchema {
         version: 2,
         name: kb_name.to_owned(),
@@ -71,7 +83,10 @@ pub(crate) fn build_v2_kb_yaml(
     })?;
     let clean_yaml = yaml.strip_prefix("---\n").unwrap_or(&yaml).to_owned();
     let _ = KbSchema::parse_yaml(&clean_yaml)?;
-    Ok(clean_yaml)
+    Ok(SynthesizedSchema {
+        yaml: clean_yaml,
+        field_types,
+    })
 }
 
 fn is_universal_field(name: &str) -> bool {
@@ -203,6 +218,12 @@ fn infer_field_spec(
         FieldType::List
     } else if non_null.iter().all(|v| v.is_object()) {
         FieldType::Object
+    } else if non_null.iter().any(|v| v.is_array())
+        && non_null
+            .iter()
+            .all(|v| v.is_array() || v.is_string() || v.is_number() || v.is_boolean())
+    {
+        FieldType::List
     } else if fname == "date"
         && non_null
             .iter()

@@ -22,6 +22,7 @@ mod mcp_write_tools;
 mod proviso;
 pub mod render;
 pub mod render_queue;
+pub mod render_schema;
 pub mod setup_skill;
 
 use clap::Parser;
@@ -160,14 +161,17 @@ fn dispatch_transport_command(cmd: &Commands, cwd: &Path, format: OutputFormat) 
             bind,
             socket,
             token_file,
-        } => Some(daemon::run_serve(daemon::DaemonConfig {
-            cwd: cwd.to_path_buf(),
-            bind: bind.clone(),
-            socket: socket.clone(),
-            token_file: token_file.clone(),
-            sync_interval_ms: 250,
-            authorizer: None,
-        })),
+        } => Some(daemon::run_serve_with_compact(
+            daemon::DaemonConfig {
+                cwd: cwd.to_path_buf(),
+                bind: bind.clone(),
+                socket: socket.clone(),
+                token_file: token_file.clone(),
+                sync_interval_ms: 250,
+                authorizer: None,
+            },
+            matches!(format, OutputFormat::Jsonl),
+        )),
         Commands::Init { .. }
         | Commands::Orient { .. }
         | Commands::Schema { .. }

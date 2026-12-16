@@ -24,7 +24,7 @@ pub use outcome::{
     KbOrientSummary, KbTypeSummary, LeftOutItem, LintFinding, LintOutcome, LintSeverity,
     MetaOutcome, MetaRecordWithStatus, MigrateOutcome, NeighborEdge, NeighborsOutcome,
     OrientOutcome, Outcome, QueryOutcome, SchemaKbDetail, SchemaOutcome, SectionOutcome,
-    SyncOutcome, WriteOutcome,
+    SyncOutcome, WriteOutcome, KNOWN_LINT_RULES,
 };
 pub use queue::{
     AuthMode, CommitOutcome, CommitRequest, LeaseOutcome, LeaseRecord, Principal, PulseEvent,

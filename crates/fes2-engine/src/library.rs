@@ -229,7 +229,7 @@ pub fn discover_library(
         ),
     )
     .with_suggestion(
-        "Run 'fes2 init' to initialize a knowledge base here, or cd into a KB folder.",
+        "Run 'fes2 init' for a standalone KB, cd into a KB folder, or add a .fes2-library.toml (e.g. `library = \"my-lib\"\\n[kbs]\\nnotes = \"notes\"`).",
     ))
 }
 

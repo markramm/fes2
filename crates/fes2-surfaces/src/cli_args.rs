@@ -31,7 +31,12 @@ EXAMPLES:
   fes patch claim-1 --expect-hash blake3:... --replace-section Summary --content-file - < summary.md
   fes meta verify claim-1 --target ^b1 --source \"filing-p12\" --note \"Confirmed figure\"
   fes meta resolve claim-1 --challenge m-123-0 --note \"Updated source resolves discrepancy\"
-  fes commit claim-1 -m \"Verify primary rate figure\"";
+  fes commit claim-1 -m \"Verify primary rate figure\"
+
+MULTI-KB LIBRARY (.fes2-library.toml in workspace root):
+  library = \"my-workspace\"
+  [kbs]
+  notes = \"notes\"            # or { path = \"kb/notes\" }";
 
 #[derive(Debug, Parser)]
 #[command(
@@ -290,7 +295,7 @@ pub enum Commands {
         /// Optional knowledge base name
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
-        /// Restrict lint to specific rule IDs (repeatable)
+        /// Restrict lint to specific rule IDs (repeatable: `frontmatter_syntax`, `duplicate_id`, `orphan_meta`, `schema_validation`, `enforce_path`, `claimable_ready_gate`, `broken_link`, `status_epistemic_mismatch`, `stale_verification`, `compromised_premise`)
         #[arg(long = "rule")]
         rules: Vec<String>,
         /// Minimum finding severity to report (`error` or `warning`)

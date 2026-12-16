@@ -154,6 +154,9 @@ pub enum VerificationStatus {
         current_hash: Option<String>,
         reason: String,
     },
+    Superseded {
+        superseded_by: String,
+    },
 }
 
 #[cfg(test)]

@@ -149,6 +149,9 @@ pub enum MetaSubcommand {
         /// Editorial verdict (`verified`, `wrong`, `overstated`, `understated`, `unconfirmed`)
         #[arg(long, default_value = "verified")]
         verdict: String,
+        /// Prior verification record ID (e.g. `m-...`) to explicitly supersede when quote text or anchor changed
+        #[arg(long)]
+        supersedes: Option<String>,
         /// Actor recording the verification (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
         #[arg(long)]
         author: Option<String>,

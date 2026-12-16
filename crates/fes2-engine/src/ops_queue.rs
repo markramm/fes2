@@ -1,8 +1,8 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::ops_queue_helpers::{
-    append_transition_work_log, claimable_slots_for, extract_blocked_by, is_item_ready,
-    project_board_lanes, ClaimableSlots, CollectedQueue,
+    append_transition_work_log, claimable_slots_for, extract_blocked_by, has_unresolved_blocker,
+    is_item_ready, project_board_lanes, ClaimableSlots, CollectedQueue,
 };
 use crate::ops_read::locate_entry;
 use crate::ops_write::exec_patch;
@@ -72,6 +72,8 @@ fn build_queue_item(
             priority,
             rank,
             blocked_by,
+            depends_on: depends_on.clone(),
+            blocked: false,
             lease,
             epistemic_state,
         },
@@ -133,13 +135,23 @@ fn collect_queue(
         }
     }
 
-    Ok(CollectedQueue {
+    let mut collected = CollectedQueue {
         items,
         settled_by_type,
         status_by_ref,
         depends_on_by_ref,
         active_leases,
-    })
+    };
+    let blocked_flags: Vec<bool> = collected
+        .items
+        .iter()
+        .map(|i| has_unresolved_blocker(i, &collected, scoped, index))
+        .collect();
+    for (item, is_blocked) in collected.items.iter_mut().zip(blocked_flags) {
+        item.blocked = is_blocked;
+    }
+
+    Ok(collected)
 }
 
 fn priority_weight(priority: Option<&str>) -> u8 {

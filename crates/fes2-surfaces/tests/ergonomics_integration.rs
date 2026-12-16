@@ -92,7 +92,7 @@ fn non_tty_auto_json_env_override_and_conflict_refusal() {
     assert!(schema_text.status.success());
     let txt = String::from_utf8(schema_text.stdout).unwrap();
     assert!(txt.contains("kb: erg"));
-    assert!(txt.contains("states: [hypothesis -> supported -> verified -> contested -> refuted]"));
+    assert!(txt.contains("states: [hypothesis, supported, verified, contested, refuted]"));
 
     let schema_yaml = run_fes(
         &kb_dir,

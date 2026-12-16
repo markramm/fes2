@@ -323,6 +323,38 @@ fn find_superseded_verification_id(
     if req.kind != MetaKind::Verification {
         return Ok(None);
     }
+    if let Some(explicit_raw) = req
+        .supersedes
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let existing = handle
+            .read_meta_raw(eid)?
+            .map(|raw| parse_meta_jsonl(&raw))
+            .transpose()?
+            .unwrap_or_default();
+        let Some(found) = existing.iter().find(|r| r.id == explicit_raw) else {
+            return Err(FesError::new(
+                ErrorCode::NotFound,
+                format!(
+                    "verification record '{explicit_raw}' not found on '{}:{}'",
+                    handle.name(),
+                    eid.as_str()
+                ),
+            ));
+        };
+        if found.kind != MetaKind::Verification {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!(
+                    "meta record '{explicit_raw}' has kind '{}'; --supersedes expects a verification record",
+                    found.kind.as_str()
+                ),
+            ));
+        }
+        return Ok(Some(explicit_raw.to_owned()));
+    }
     let is_challenge_verdict = req.verdict.as_deref().is_some_and(|v| {
         matches!(
             v.trim().to_ascii_lowercase().as_str(),

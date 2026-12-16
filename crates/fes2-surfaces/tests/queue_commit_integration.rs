@@ -101,10 +101,11 @@ fn orient_claim_race_sets_effective_status_and_loses_with_exit_4_empty_stdout() 
     // Entry file bytes untouched by WAL claim!
     assert_eq!(std::fs::read(&item_path).unwrap(), before_bytes);
 
-    // Queue board projects in_progress while disk status stays accepted
+    // Queue board projects claimed item into exactly one In Progress lane while disk status stays accepted
     let board = run_fes_json(&kb_dir, &cache_dir, &["queue", "board"]).unwrap();
-    assert_eq!(board["lanes"]["in_progress"][0]["id"], "task-race");
-    assert_eq!(board["lanes"]["in_progress"][0]["disk_status"], "accepted");
+    assert_eq!(board["lanes"]["In Progress"][0]["id"], "task-race");
+    assert_eq!(board["lanes"]["In Progress"][0]["disk_status"], "accepted");
+    assert!(board["lanes"].get("in_progress").is_none());
 
     // Competing worker loses race -> exit code 4 + EMPTY stdout
     let loser = run_fes(

@@ -320,17 +320,28 @@ pub(crate) fn read_meta_with_status(
         return Ok(Vec::new());
     };
     let recs = parse_meta_jsonl(&raw)?;
-    let active_verifs = fes2_index::epistemic::active_verification_indices(&recs);
+    let mut superseded_by: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    for rec in &recs {
+        if rec.resolved || fes2_index::epistemic::is_promoting_verification(rec) {
+            if let Some(old_id) = &rec.supersedes {
+                superseded_by.insert(old_id.clone(), rec.id.clone());
+            }
+        }
+    }
     Ok(recs
         .into_iter()
-        .enumerate()
-        .map(|(idx, record)| {
-            let verification_status = if record.kind == fes2_model::MetaKind::Verification
-                && !active_verifs.contains(&idx)
-            {
-                None
+        .map(|record| {
+            let verification_status = if record.kind == fes2_model::MetaKind::Verification {
+                if let Some(by) = superseded_by.get(&record.id) {
+                    Some(fes2_model::VerificationStatus::Superseded {
+                        superseded_by: by.clone(),
+                    })
+                } else {
+                    evaluate_verification(parsed, &record)
+                }
             } else {
-                evaluate_verification(parsed, &record)
+                None
             };
             MetaRecordWithStatus {
                 record,
