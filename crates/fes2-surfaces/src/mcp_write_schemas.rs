@@ -206,24 +206,33 @@ pub(crate) fn write_coord_tools() -> Vec<Value> {
         ),
         tool_def(
             "queue_act",
-            "Act on the multi-agent queue via WAL leases ('claim', 'heartbeat', 'release') or validated state transitions ('transition').",
+            "Act on the multi-agent queue via atomic pull ('pull_next'), WAL leases ('claim', 'heartbeat', 'release'), workflow transitions ('submit', 'review', 'park', 'transition'), or non-mutating meta absorption ('absorb').",
             json!({
                 "type": "object",
-                "required": ["action", "id"],
+                "required": ["action"],
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["claim", "heartbeat", "release", "transition"],
-                        "description": "Queue action: 'claim' (acquire WAL lease, requires worker_id), 'heartbeat' (renew lease, requires worker_id), 'release' (drop lease), or 'transition' (state_machine update, requires to_status)."
+                        "enum": ["claim", "heartbeat", "release", "transition", "pull_next", "submit", "review", "park", "absorb"],
+                        "description": "Queue action: 'pull_next' (atomically claim top ready item), 'claim', 'heartbeat', 'release', 'submit' (to review_state + work_log + release), 'review' (approve or request_changes), 'park' (set parked_awaiting/retest_after), 'absorb' (append absorption meta without touching .md), or 'transition'."
                     },
-                    "kb": { "type": "string", "description": "Optional knowledge base name when 'id' is unqualified." },
-                    "id": { "type": "string", "description": "Claimable entry ID or 'kb:id' handle." },
-                    "worker_id": { "type": "string", "description": "Worker identifier (required for 'claim' and 'heartbeat'; optional ownership check for 'release')." },
-                    "run_id": { "type": "string", "description": "Optional worker run or session identifier recorded on 'claim'." },
+                    "kb": { "type": "string", "description": "Optional knowledge base name filter or disambiguator." },
+                    "id": { "type": "string", "description": "Claimable entry ID or 'kb:id' handle (required for all actions except 'pull_next')." },
+                    "worker_id": { "type": "string", "description": "Worker identifier (required for 'claim' and 'heartbeat'; optional for 'pull_next', 'release', 'submit', 'absorb')." },
+                    "run_id": { "type": "string", "description": "Optional worker run or session identifier recorded on 'claim' or 'pull_next'." },
                     "ttl_secs": { "type": "integer", "minimum": 1, "description": "Lease time-to-live in seconds (defaults to 1800)." },
                     "to_status": { "type": "string", "description": "Target status declared in kb.yaml state_machine (required for 'transition')." },
-                    "reason": { "type": "string", "description": "Explanation required for guarded state transitions." },
-                    "expect_hash": { "type": "string", "description": "Whole-file 'blake3:...' CAS guard hash for 'transition'." },
+                    "reason": { "type": "string", "description": "Explanation required for guarded state transitions and 'review' change requests." },
+                    "note": { "type": "string", "description": "Work summary or absorption note (required for 'absorb', optional for 'submit')." },
+                    "verdict": {
+                        "type": "string",
+                        "enum": ["approved", "changes_requested"],
+                        "description": "Review verdict (required for 'review')."
+                    },
+                    "reviewer": { "type": "string", "description": "Reviewer identifier recorded on 'review' (defaults to principal)." },
+                    "awaiting": { "type": "string", "description": "Who or what a parked item is awaiting (required for 'park')." },
+                    "retest_after": { "type": "string", "description": "Optional YYYY-MM-DD retest date for 'park'." },
+                    "expect_hash": { "type": "string", "description": "Whole-file 'blake3:...' CAS guard hash for 'transition', 'submit', 'review', or 'park'." },
                     "release_lease": { "type": "boolean", "description": "Whether 'transition' releases the active WAL lease (defaults to true)." }
                 },
                 "additionalProperties": false

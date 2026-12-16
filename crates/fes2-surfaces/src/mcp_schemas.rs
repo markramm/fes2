@@ -194,21 +194,33 @@ fn read_graph_tools() -> Vec<Value> {
             true,
             false,
         ),
-        tool_def(
-            "queue_inspect",
-            "Inspect multi-agent queue lanes ('board'), unleased/unblocked dispatch items ('ready'), or watcher pulse ('pulse').",
-            json!({
-                "type": "object",
-                "properties": {
-                    "action": { "type": "string", "enum": ["board", "ready", "pulse"], "description": "Queue view: 'board' (all lanes), 'ready' (dispatchable items), or 'pulse' (leases + proposed + recent meta)." },
-                    "kb": { "type": "string", "description": "Optional knowledge base name filter." },
-                    "limit": { "type": "integer", "minimum": 1, "description": "Maximum items/events to return for 'ready' or 'pulse' (must be >= 1)." },
-                    "since": { "type": "string", "description": "RFC3339 timestamp filter for 'pulse' recent_meta events." }
-                },
-                "additionalProperties": false
-            }),
-            true,
-            false,
-        ),
+        queue_inspect_tool(),
     ]
+}
+
+fn queue_inspect_tool() -> Value {
+    tool_def(
+        "queue_inspect",
+        "Inspect multi-agent queue lanes ('board'), dispatchable items ('ready'), readiness diagnostics ('check_ready'), review queue ('review_queue'), age-ordered items ('oldest'), due retests ('retest_due'), typed asks ('asks'), or watcher pulse ('pulse').",
+        json!({
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["board", "ready", "pulse", "check_ready", "review_queue", "oldest", "retest_due", "asks"],
+                    "description": "Queue view: 'board', 'ready', 'pulse', 'check_ready' (requires id), 'review_queue', 'oldest', 'retest_due', or 'asks'."
+                },
+                "kb": { "type": "string", "description": "Optional knowledge base name filter." },
+                "id": { "type": "string", "description": "Entry ID or 'kb:id' handle (required for 'check_ready')." },
+                "limit": { "type": "integer", "minimum": 1, "description": "Maximum items/events to return (must be >= 1)." },
+                "since": { "type": "string", "description": "RFC3339 timestamp filter for 'pulse' recent_meta events." },
+                "undated": { "type": "boolean", "description": "For 'retest_due': return items parked with 'parked_awaiting' and no 'retest_after' date." },
+                "for": { "type": "string", "description": "For 'asks': filter by 'ask.for' (or 'parked_awaiting') actor name." },
+                "kind": { "type": "string", "description": "For 'asks': filter by 'ask.kind'." }
+            },
+            "additionalProperties": false
+        }),
+        true,
+        false,
+    )
 }

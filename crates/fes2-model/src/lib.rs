@@ -10,6 +10,7 @@ pub mod id;
 pub mod meta;
 pub mod outcome;
 pub mod queue;
+pub mod queue_workflows;
 pub mod request;
 pub mod schema;
 mod schema_validate;
@@ -33,6 +34,14 @@ pub use queue::{
     QueueBoardOutcome, QueueBoardRequest, QueueClaimRequest, QueueHeartbeatRequest, QueueItem,
     QueuePulseOutcome, QueuePulseRequest, QueueReadyOutcome, QueueReadyRequest,
     QueueReleaseRequest, QueueTransitionRequest, RpcEnvelope,
+};
+pub use queue_workflows::{
+    QueueAbsorbRequest, QueueAskItem, QueueAskSpec, QueueAsksOutcome, QueueAsksRequest,
+    QueueCheckReadyOutcome, QueueCheckReadyRequest, QueueOldestItem, QueueOldestOutcome,
+    QueueOldestRequest, QueueParkRequest, QueueParkedItem, QueuePullNextOutcome,
+    QueuePullNextRequest, QueueRetestDueOutcome, QueueRetestDueRequest, QueueReviewOutcome,
+    QueueReviewQueueOutcome, QueueReviewQueueRequest, QueueReviewRequest, QueueSubmitRequest,
+    ReviewVerdict,
 };
 pub use request::{
     CreateRequest, DeleteRequest, FeedbackRequest, GetRequest, InitRequest, InitTemplate,

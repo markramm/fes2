@@ -8,10 +8,12 @@ pub mod cli_meta_args;
 mod cli_meta_convert;
 pub mod cli_query_args;
 mod cli_query_convert;
+mod cli_queue_actions;
 pub mod cli_queue_args;
 pub mod daemon;
 mod daemon_auth;
 mod daemon_client;
+mod daemon_events;
 mod daemon_http;
 pub mod mcp;
 mod mcp_schemas;
@@ -83,36 +85,7 @@ where
         }
     };
 
-    let hide_entry_fields = match &request {
-        Request::Get(g) => !g.include_fields,
-        Request::GetMany(list) => list.first().is_some_and(|g| !g.include_fields),
-        Request::Init(_)
-        | Request::Orient(_)
-        | Request::Query(_)
-        | Request::Section(_)
-        | Request::Create(_)
-        | Request::Patch(_)
-        | Request::Move(_)
-        | Request::Delete(_)
-        | Request::MetaAppend(_)
-        | Request::MetaResolve(_)
-        | Request::MetaList(_)
-        | Request::Neighbors(_)
-        | Request::Schema(_)
-        | Request::Lint(_)
-        | Request::Feedback(_)
-        | Request::QueueBoard(_)
-        | Request::QueueReady(_)
-        | Request::QueueClaim(_)
-        | Request::QueueHeartbeat(_)
-        | Request::QueueRelease(_)
-        | Request::QueueTransition(_)
-        | Request::QueuePulse(_)
-        | Request::Commit(_)
-        | Request::Migrate(_)
-        | Request::Sync { .. }
-        | Request::Health => false,
-    };
+    let hide_entry_fields = should_hide_entry_fields(&request);
 
     let principal = fes2_model::Principal::local(cli_convert::resolve_actor(None));
     let exec_result = if let Some(daemon_res) =
@@ -141,6 +114,49 @@ where
             emit_error(&err, format);
             err.code.exit_category().exit_code()
         }
+    }
+}
+
+fn should_hide_entry_fields(request: &Request) -> bool {
+    match request {
+        Request::Get(g) => !g.include_fields,
+        Request::GetMany(list) => list.first().is_some_and(|g| !g.include_fields),
+        Request::Init(_)
+        | Request::Orient(_)
+        | Request::Query(_)
+        | Request::Section(_)
+        | Request::Create(_)
+        | Request::Patch(_)
+        | Request::Move(_)
+        | Request::Delete(_)
+        | Request::MetaAppend(_)
+        | Request::MetaResolve(_)
+        | Request::MetaList(_)
+        | Request::Neighbors(_)
+        | Request::Schema(_)
+        | Request::Lint(_)
+        | Request::Feedback(_)
+        | Request::QueueBoard(_)
+        | Request::QueueReady(_)
+        | Request::QueueCheckReady(_)
+        | Request::QueueReviewQueue(_)
+        | Request::QueueOldest(_)
+        | Request::QueueRetestDue(_)
+        | Request::QueueAsks(_)
+        | Request::QueuePullNext(_)
+        | Request::QueueClaim(_)
+        | Request::QueueHeartbeat(_)
+        | Request::QueueRelease(_)
+        | Request::QueueSubmit(_)
+        | Request::QueueReview(_)
+        | Request::QueuePark(_)
+        | Request::QueueAbsorb(_)
+        | Request::QueueTransition(_)
+        | Request::QueuePulse(_)
+        | Request::Commit(_)
+        | Request::Migrate(_)
+        | Request::Sync { .. }
+        | Request::Health => false,
     }
 }
 
@@ -245,51 +261,7 @@ fn run_batch_stdin(cwd: &Path) -> i32 {
         full_argv.push("fes2".to_owned());
         full_argv.extend(argv);
 
-        let principal = fes2_model::Principal::local(cli_convert::resolve_actor(None));
-        let step_result = Cli::try_parse_from(full_argv)
-            .map_err(|ce| FesError::new(ErrorCode::InvalidArgument, ce.to_string()))
-            .and_then(|sub_cli| into_engine_request(sub_cli.command, cwd))
-            .and_then(|req| match &mut session {
-                Some(sess) => sess.execute_as(&principal, req),
-                None => match req {
-                    fes2_model::Request::Init(_)
-                    | fes2_model::Request::Feedback(_)
-                    | fes2_model::Request::Migrate(_) => engine.execute_as(&principal, req),
-                    other @ (fes2_model::Request::Orient(_)
-                    | fes2_model::Request::Query(_)
-                    | fes2_model::Request::Get(_)
-                    | fes2_model::Request::GetMany(_)
-                    | fes2_model::Request::Section(_)
-                    | fes2_model::Request::Create(_)
-                    | fes2_model::Request::Patch(_)
-                    | fes2_model::Request::Move(_)
-                    | fes2_model::Request::Delete(_)
-                    | fes2_model::Request::MetaAppend(_)
-                    | fes2_model::Request::MetaResolve(_)
-                    | fes2_model::Request::MetaList(_)
-                    | fes2_model::Request::Neighbors(_)
-                    | fes2_model::Request::Schema(_)
-                    | fes2_model::Request::Lint(_)
-                    | fes2_model::Request::QueueBoard(_)
-                    | fes2_model::Request::QueueReady(_)
-                    | fes2_model::Request::QueueClaim(_)
-                    | fes2_model::Request::QueueHeartbeat(_)
-                    | fes2_model::Request::QueueRelease(_)
-                    | fes2_model::Request::QueueTransition(_)
-                    | fes2_model::Request::QueuePulse(_)
-                    | fes2_model::Request::Commit(_)
-                    | fes2_model::Request::Sync { .. }
-                    | fes2_model::Request::Health) => {
-                        let mut sess = engine.open_session()?;
-                        sess.sync_for_request(&other)?;
-                        let res = sess.execute_as(&principal, other);
-                        session = Some(sess);
-                        res
-                    }
-                },
-            });
-
-        match step_result {
+        match exec_batch_step(cwd, &engine, &mut session, full_argv) {
             Ok(outcome) => {
                 let line_json =
                     serde_json::to_string(&json!({ "ok": true, "step": idx, "result": outcome }))
@@ -312,6 +284,67 @@ fn run_batch_stdin(cwd: &Path) -> i32 {
         }
     }
     exit_code
+}
+
+fn exec_batch_step(
+    cwd: &Path,
+    engine: &Engine,
+    session: &mut Option<fes2_engine::EngineSession>,
+    full_argv: Vec<String>,
+) -> Result<Outcome, FesError> {
+    let principal = fes2_model::Principal::local(cli_convert::resolve_actor(None));
+    let sub_cli = Cli::try_parse_from(full_argv)
+        .map_err(|ce| FesError::new(ErrorCode::InvalidArgument, ce.to_string()))?;
+    let req = into_engine_request(sub_cli.command, cwd)?;
+    match session {
+        Some(sess) => sess.execute_as(&principal, req),
+        None => match req {
+            Request::Init(_) | Request::Feedback(_) | Request::Migrate(_) => {
+                engine.execute_as(&principal, req)
+            }
+            other @ (Request::Orient(_)
+            | Request::Query(_)
+            | Request::Get(_)
+            | Request::GetMany(_)
+            | Request::Section(_)
+            | Request::Create(_)
+            | Request::Patch(_)
+            | Request::Move(_)
+            | Request::Delete(_)
+            | Request::MetaAppend(_)
+            | Request::MetaResolve(_)
+            | Request::MetaList(_)
+            | Request::Neighbors(_)
+            | Request::Schema(_)
+            | Request::Lint(_)
+            | Request::QueueBoard(_)
+            | Request::QueueReady(_)
+            | Request::QueueCheckReady(_)
+            | Request::QueueReviewQueue(_)
+            | Request::QueueOldest(_)
+            | Request::QueueRetestDue(_)
+            | Request::QueueAsks(_)
+            | Request::QueuePullNext(_)
+            | Request::QueueClaim(_)
+            | Request::QueueHeartbeat(_)
+            | Request::QueueRelease(_)
+            | Request::QueueSubmit(_)
+            | Request::QueueReview(_)
+            | Request::QueuePark(_)
+            | Request::QueueAbsorb(_)
+            | Request::QueueTransition(_)
+            | Request::QueuePulse(_)
+            | Request::Commit(_)
+            | Request::Sync { .. }
+            | Request::Health) => {
+                let mut sess = engine.open_session()?;
+                sess.sync_for_request(&other)?;
+                let res = sess.execute_as(&principal, other);
+                *session = Some(sess);
+                res
+            }
+        },
+    }
 }
 
 fn emit_error(err: &FesError, format: OutputFormat) {

@@ -1,7 +1,9 @@
 use crate::cli_args::OutputFormat;
 use crate::render_queue::{
-    render_commit_text, render_lease_text, render_queue_board_text, render_queue_pulse_text,
-    render_queue_ready_text,
+    render_commit_text, render_lease_text, render_queue_asks_text, render_queue_board_text,
+    render_queue_check_ready_text, render_queue_oldest_text, render_queue_pull_next_text,
+    render_queue_pulse_text, render_queue_ready_text, render_queue_retest_due_text,
+    render_queue_review_queue_text, render_queue_review_text,
 };
 use crate::render_schema::{render_lint_text, render_migrate_text, render_schema_text};
 use fes2_model::{
@@ -45,6 +47,10 @@ fn render_jsonl_outcome(outcome: &Outcome) -> String {
         Outcome::Neighbors(n) => join_jsonl(&n.edges),
         Outcome::Meta(m) => join_jsonl(&m.records),
         Outcome::QueueReady(r) => join_jsonl(&r.items),
+        Outcome::QueueReviewQueue(r) => join_jsonl(&r.items),
+        Outcome::QueueOldest(o) => join_jsonl(&o.items),
+        Outcome::QueueRetestDue(r) => join_jsonl(&r.items),
+        Outcome::QueueAsks(a) => join_jsonl(&a.items),
         Outcome::Lint(l) => join_jsonl(&l.findings),
         other @ (Outcome::Init(_)
         | Outcome::Orient(_)
@@ -54,6 +60,9 @@ fn render_jsonl_outcome(outcome: &Outcome) -> String {
         | Outcome::Schema(_)
         | Outcome::Feedback(_)
         | Outcome::QueueBoard(_)
+        | Outcome::QueueCheckReady(_)
+        | Outcome::QueuePullNext(_)
+        | Outcome::QueueReview(_)
         | Outcome::Lease(_)
         | Outcome::QueuePulse(_)
         | Outcome::Commit(_)
@@ -77,6 +86,37 @@ fn render_ids_outcome(outcome: &Outcome) -> String {
             .map(|i| i.entry_ref.clone())
             .collect::<Vec<_>>()
             .join("\n"),
+        Outcome::QueueReviewQueue(r) => r
+            .items
+            .iter()
+            .map(|i| i.entry_ref.clone())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Outcome::QueueOldest(o) => o
+            .items
+            .iter()
+            .map(|i| i.item.entry_ref.clone())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Outcome::QueueRetestDue(r) => r
+            .items
+            .iter()
+            .map(|i| i.item.entry_ref.clone())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Outcome::QueueAsks(a) => a
+            .items
+            .iter()
+            .map(|i| i.entry_ref.clone())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Outcome::QueueCheckReady(c) => c.entry_ref.clone(),
+        Outcome::QueuePullNext(p) => p
+            .item
+            .as_ref()
+            .map(|i| i.entry_ref.clone())
+            .unwrap_or_default(),
+        Outcome::QueueReview(r) => format!("{}:{}", r.kb, r.id),
         Outcome::Entry(e) => e.entry_ref.clone(),
         Outcome::Entries(list) => list
             .iter()
@@ -205,6 +245,13 @@ fn render_text_outcome(outcome: &Outcome, hide_entry_fields: bool) -> String {
         Outcome::Feedback(f) => format!("feedback recorded: {} ({})", f.path, f.slug),
         Outcome::QueueBoard(b) => render_queue_board_text(b),
         Outcome::QueueReady(r) => render_queue_ready_text(r),
+        Outcome::QueueCheckReady(c) => render_queue_check_ready_text(c),
+        Outcome::QueueReviewQueue(r) => render_queue_review_queue_text(r),
+        Outcome::QueueOldest(o) => render_queue_oldest_text(o),
+        Outcome::QueueRetestDue(r) => render_queue_retest_due_text(r),
+        Outcome::QueueAsks(a) => render_queue_asks_text(a),
+        Outcome::QueuePullNext(p) => render_queue_pull_next_text(p),
+        Outcome::QueueReview(r) => render_queue_review_text(r),
         Outcome::Lease(l) => render_lease_text(l),
         Outcome::QueuePulse(p) => render_queue_pulse_text(p),
         Outcome::Commit(c) => render_commit_text(c),

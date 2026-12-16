@@ -1,0 +1,266 @@
+use crate::cli_convert::resolve_actor;
+use crate::cli_queue_args::QueueSubcommand;
+use fes2_model::{
+    ErrorCode, FesError, QueueAbsorbRequest, QueueAsksRequest, QueueBoardRequest,
+    QueueCheckReadyRequest, QueueClaimRequest, QueueHeartbeatRequest, QueueOldestRequest,
+    QueueParkRequest, QueuePullNextRequest, QueuePulseRequest, QueueReadyRequest,
+    QueueReleaseRequest, QueueRetestDueRequest, QueueReviewQueueRequest, QueueReviewRequest,
+    QueueSubmitRequest, QueueTransitionRequest, Request, ReviewVerdict,
+};
+
+pub(crate) fn queue_subcommand_to_request(sub: QueueSubcommand) -> Result<Request, FesError> {
+    match sub {
+        QueueSubcommand::Board { .. }
+        | QueueSubcommand::Ready { .. }
+        | QueueSubcommand::CheckReady { .. }
+        | QueueSubcommand::ReviewQueue { .. }
+        | QueueSubcommand::Oldest { .. }
+        | QueueSubcommand::RetestDue { .. }
+        | QueueSubcommand::Asks { .. }
+        | QueueSubcommand::Pulse { .. } => queue_inspect_to_request(sub),
+        QueueSubcommand::PullNext { .. }
+        | QueueSubcommand::Claim { .. }
+        | QueueSubcommand::Heartbeat { .. }
+        | QueueSubcommand::Release { .. }
+        | QueueSubcommand::Transition { .. } => queue_lease_to_request(sub),
+        QueueSubcommand::Submit { .. }
+        | QueueSubcommand::Review { .. }
+        | QueueSubcommand::Park { .. }
+        | QueueSubcommand::Absorb { .. } => queue_workflow_to_request(sub),
+    }
+}
+
+fn queue_inspect_to_request(sub: QueueSubcommand) -> Result<Request, FesError> {
+    match sub {
+        QueueSubcommand::Board { kb } => Ok(Request::QueueBoard(QueueBoardRequest { kb })),
+        QueueSubcommand::Ready { kb, limit } => {
+            Ok(Request::QueueReady(QueueReadyRequest { kb, limit }))
+        }
+        QueueSubcommand::CheckReady { id, kb } => {
+            Ok(Request::QueueCheckReady(QueueCheckReadyRequest { kb, id }))
+        }
+        QueueSubcommand::ReviewQueue { kb, limit } => {
+            Ok(Request::QueueReviewQueue(QueueReviewQueueRequest {
+                kb,
+                limit,
+            }))
+        }
+        QueueSubcommand::Oldest { kb, limit } => {
+            Ok(Request::QueueOldest(QueueOldestRequest { kb, limit }))
+        }
+        QueueSubcommand::RetestDue { kb, undated, limit } => {
+            Ok(Request::QueueRetestDue(QueueRetestDueRequest {
+                kb,
+                undated,
+                limit,
+            }))
+        }
+        QueueSubcommand::Asks {
+            kb,
+            for_actor,
+            kind,
+            limit,
+        } => Ok(Request::QueueAsks(QueueAsksRequest {
+            kb,
+            for_actor,
+            kind,
+            limit,
+        })),
+        QueueSubcommand::Pulse { kb, since, limit } => {
+            let parsed: QueuePulseRequest = serde_json::from_value(serde_json::json!({
+                "kb": kb,
+                "since": since,
+                "limit": limit,
+            }))
+            .map_err(|e| {
+                FesError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("invalid --since RFC3339 timestamp: {e}"),
+                )
+            })?;
+            Ok(Request::QueuePulse(parsed))
+        }
+        QueueSubcommand::PullNext { .. }
+        | QueueSubcommand::Claim { .. }
+        | QueueSubcommand::Heartbeat { .. }
+        | QueueSubcommand::Release { .. }
+        | QueueSubcommand::Submit { .. }
+        | QueueSubcommand::Review { .. }
+        | QueueSubcommand::Park { .. }
+        | QueueSubcommand::Absorb { .. }
+        | QueueSubcommand::Transition { .. } => Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "unexpected action subcommand",
+        )),
+    }
+}
+
+fn queue_lease_to_request(sub: QueueSubcommand) -> Result<Request, FesError> {
+    match sub {
+        QueueSubcommand::PullNext {
+            kb,
+            worker,
+            run_id,
+            ttl_secs,
+        } => Ok(Request::QueuePullNext(QueuePullNextRequest {
+            kb,
+            worker_id: Some(resolve_actor(worker)),
+            run_id,
+            ttl_secs,
+        })),
+        QueueSubcommand::Claim {
+            id,
+            kb,
+            worker,
+            run_id,
+            ttl_secs,
+        } => Ok(Request::QueueClaim(QueueClaimRequest {
+            kb,
+            id,
+            worker_id: resolve_actor(worker),
+            run_id,
+            ttl_secs,
+        })),
+        QueueSubcommand::Heartbeat {
+            id,
+            kb,
+            worker,
+            ttl_secs,
+        } => Ok(Request::QueueHeartbeat(QueueHeartbeatRequest {
+            kb,
+            id,
+            worker_id: resolve_actor(worker),
+            ttl_secs,
+        })),
+        QueueSubcommand::Release { id, kb, worker } => {
+            Ok(Request::QueueRelease(QueueReleaseRequest {
+                kb,
+                id,
+                worker_id: worker,
+            }))
+        }
+        QueueSubcommand::Transition {
+            id,
+            to_status,
+            kb,
+            reason,
+            expect_hash,
+            keep_lease,
+        } => Ok(Request::QueueTransition(QueueTransitionRequest {
+            kb,
+            id,
+            to_status,
+            reason,
+            expect_hash,
+            release_lease: !keep_lease,
+        })),
+        QueueSubcommand::Board { .. }
+        | QueueSubcommand::Ready { .. }
+        | QueueSubcommand::CheckReady { .. }
+        | QueueSubcommand::ReviewQueue { .. }
+        | QueueSubcommand::Oldest { .. }
+        | QueueSubcommand::RetestDue { .. }
+        | QueueSubcommand::Asks { .. }
+        | QueueSubcommand::Pulse { .. }
+        | QueueSubcommand::Submit { .. }
+        | QueueSubcommand::Review { .. }
+        | QueueSubcommand::Park { .. }
+        | QueueSubcommand::Absorb { .. } => Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "unexpected non-lease subcommand",
+        )),
+    }
+}
+
+fn queue_workflow_to_request(sub: QueueSubcommand) -> Result<Request, FesError> {
+    match sub {
+        QueueSubcommand::Submit {
+            id,
+            kb,
+            worker,
+            note,
+            reason,
+            expect_hash,
+        } => Ok(Request::QueueSubmit(QueueSubmitRequest {
+            kb,
+            id,
+            worker_id: worker,
+            note: note.or(reason),
+            expect_hash,
+        })),
+        QueueSubcommand::Review {
+            id,
+            kb,
+            approve,
+            request_changes,
+            reviewer,
+            reason,
+            expect_hash,
+        } => {
+            let verdict = match (approve, request_changes) {
+                (true, false) => ReviewVerdict::Approved,
+                (false, true) => ReviewVerdict::ChangesRequested,
+                (false, false) => {
+                    return Err(FesError::new(
+                        ErrorCode::InvalidArgument,
+                        "queue review requires either --approve or --request-changes",
+                    ));
+                }
+                (true, true) => {
+                    return Err(FesError::new(
+                        ErrorCode::InvalidArgument,
+                        "specify either --approve or --request-changes, not both",
+                    ));
+                }
+            };
+            Ok(Request::QueueReview(QueueReviewRequest {
+                kb,
+                id,
+                verdict,
+                reviewer: Some(resolve_actor(reviewer)),
+                reason,
+                expect_hash,
+            }))
+        }
+        QueueSubcommand::Park {
+            id,
+            kb,
+            awaiting,
+            retest_after,
+            expect_hash,
+        } => Ok(Request::QueuePark(QueueParkRequest {
+            kb,
+            id,
+            awaiting,
+            retest_after,
+            expect_hash,
+        })),
+        QueueSubcommand::Absorb {
+            id,
+            kb,
+            worker,
+            note,
+        } => Ok(Request::QueueAbsorb(QueueAbsorbRequest {
+            kb,
+            id,
+            worker_id: Some(resolve_actor(worker)),
+            note,
+        })),
+        QueueSubcommand::Board { .. }
+        | QueueSubcommand::Ready { .. }
+        | QueueSubcommand::CheckReady { .. }
+        | QueueSubcommand::ReviewQueue { .. }
+        | QueueSubcommand::Oldest { .. }
+        | QueueSubcommand::RetestDue { .. }
+        | QueueSubcommand::Asks { .. }
+        | QueueSubcommand::Pulse { .. }
+        | QueueSubcommand::PullNext { .. }
+        | QueueSubcommand::Claim { .. }
+        | QueueSubcommand::Heartbeat { .. }
+        | QueueSubcommand::Release { .. }
+        | QueueSubcommand::Transition { .. } => Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "unexpected non-workflow subcommand",
+        )),
+    }
+}

@@ -298,6 +298,8 @@ types:
         approved_state: done
         priority: priority
         blocked_by: blocked_by
+        parked_awaiting: parked_awaiting
+        retest_after: retest_after
     state_machine:
       field: status
       initial: open
@@ -311,9 +313,12 @@ types:
         - {{ from: review,      to: [done] }}
         - {{ from: review,      to: [open, in_progress], reason_required: true }}
     fields:
-      status:     {{ type: select, options: [open, in_progress, review, done, wont_do], default: open, required: true }}
-      priority:   {{ type: select, options: [critical, high, medium, low], default: medium }}
-      blocked_by: {{ type: ref_list, target_types: [ticket], inverse: blocks }}
+      status:          {{ type: select, options: [open, in_progress, review, done, wont_do], default: open, required: true }}
+      priority:        {{ type: select, options: [critical, high, medium, low], default: medium }}
+      blocked_by:      {{ type: ref_list, target_types: [ticket], inverse: blocks }}
+      parked_awaiting: {{ type: text }}
+      retest_after:    {{ type: date }}
+      ask:             {{ type: object }}
 "#
     );
     format!("{body}{}", research_orient_profiles_yaml())
@@ -428,6 +433,8 @@ types:
         priority: priority
         rank: rank
         blocked_by: blocked_by
+        parked_awaiting: parked_awaiting
+        retest_after: retest_after
         board:
           wip_policy: warn
           lanes:
@@ -458,8 +465,11 @@ types:
       assignee:   {{ type: text }}
       blocked_by: {{ type: ref_list, target_types: [backlog_item], inverse: blocks }}
       depends_on: {{ type: ref_list, target_types: [backlog_item, adr, component], inverse: depended_on_by }}
-      tracks:     {{ type: ref_list, target_types: [adr], inverse: tracked_by }}
-      touches:    {{ type: ref_list, target_types: [component], inverse: touched_by }}
+      tracks:          {{ type: ref_list, target_types: [adr], inverse: tracked_by }}
+      touches:         {{ type: ref_list, target_types: [component], inverse: touched_by }}
+      parked_awaiting: {{ type: text }}
+      retest_after:    {{ type: date }}
+      ask:             {{ type: object }}
 "#
     );
     format!("{body}{}", software_orient_profiles_yaml())

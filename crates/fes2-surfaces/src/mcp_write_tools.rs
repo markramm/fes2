@@ -3,8 +3,9 @@ use crate::mcp_tools::{
 };
 use fes2_model::{
     CreateRequest, DeleteRequest, ErrorCode, FeedbackRequest, FesError, MetaAppendRequest,
-    MetaResolveRequest, MoveRequest, PatchOp, PatchRequest, QueueClaimRequest,
-    QueueHeartbeatRequest, QueueReleaseRequest, QueueTransitionRequest, Request,
+    MetaResolveRequest, MoveRequest, PatchOp, PatchRequest, QueueAbsorbRequest, QueueClaimRequest,
+    QueueHeartbeatRequest, QueueParkRequest, QueuePullNextRequest, QueueReleaseRequest,
+    QueueReviewRequest, QueueSubmitRequest, QueueTransitionRequest, Request, ReviewVerdict,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -247,11 +248,15 @@ pub(crate) fn build_queue_act(obj: &Obj) -> Result<Request, FesError> {
             "reason",
             "expect_hash",
             "release_lease",
+            "note",
+            "verdict",
+            "reviewer",
+            "awaiting",
+            "retest_after",
         ],
     )?;
     let action = req_str(obj, "action")?;
     let kb = opt_str(obj, "kb")?;
-    let id = req_str(obj, "id")?;
     let ttl_opt = opt_u64(obj, "ttl_secs")?;
     if ttl_opt == Some(0) {
         return Err(FesError::new(
@@ -259,6 +264,15 @@ pub(crate) fn build_queue_act(obj: &Obj) -> Result<Request, FesError> {
             "argument 'ttl_secs' must be >= 1",
         ));
     }
+    if action == "pull_next" {
+        return Ok(Request::QueuePullNext(QueuePullNextRequest {
+            kb,
+            worker_id: opt_str(obj, "worker_id")?,
+            run_id: opt_str(obj, "run_id")?,
+            ttl_secs: ttl_opt.unwrap_or(1800),
+        }));
+    }
+    let id = req_str(obj, "id")?;
     match action.as_str() {
         "claim" => Ok(Request::QueueClaim(QueueClaimRequest {
             kb,
@@ -278,7 +292,66 @@ pub(crate) fn build_queue_act(obj: &Obj) -> Result<Request, FesError> {
             id,
             worker_id: opt_str(obj, "worker_id")?,
         })),
-        "transition" => Ok(Request::QueueTransition(QueueTransitionRequest {
+        "submit" | "review" | "park" | "absorb" | "transition" => {
+            build_queue_workflow_act(&action, obj, kb, id)
+        }
+        _ => Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("invalid queue_act action '{action}'"),
+        )
+        .with_did_you_mean(
+            [
+                "claim",
+                "heartbeat",
+                "release",
+                "transition",
+                "pull_next",
+                "submit",
+                "review",
+                "park",
+                "absorb",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        )),
+    }
+}
+
+fn build_queue_workflow_act(
+    action: &str,
+    obj: &Obj,
+    kb: Option<String>,
+    id: String,
+) -> Result<Request, FesError> {
+    match action {
+        "submit" => {
+            let note = match opt_str(obj, "note")? {
+                Some(n) => Some(n),
+                None => opt_str(obj, "reason")?,
+            };
+            Ok(Request::QueueSubmit(QueueSubmitRequest {
+                kb,
+                id,
+                worker_id: opt_str(obj, "worker_id")?,
+                note,
+                expect_hash: opt_str(obj, "expect_hash")?,
+            }))
+        }
+        "review" => build_queue_review_act(obj, kb, id),
+        "park" => Ok(Request::QueuePark(QueueParkRequest {
+            kb,
+            id,
+            awaiting: req_str(obj, "awaiting")?,
+            retest_after: opt_str(obj, "retest_after")?,
+            expect_hash: opt_str(obj, "expect_hash")?,
+        })),
+        "absorb" => Ok(Request::QueueAbsorb(QueueAbsorbRequest {
+            kb,
+            id,
+            worker_id: opt_str(obj, "worker_id")?,
+            note: req_str(obj, "note")?,
+        })),
+        _ => Ok(Request::QueueTransition(QueueTransitionRequest {
             kb,
             id,
             to_status: req_str(obj, "to_status")?,
@@ -286,16 +359,42 @@ pub(crate) fn build_queue_act(obj: &Obj) -> Result<Request, FesError> {
             expect_hash: opt_str(obj, "expect_hash")?,
             release_lease: opt_bool(obj, "release_lease")?.unwrap_or(true),
         })),
-        _ => Err(FesError::new(
-            ErrorCode::InvalidArgument,
-            format!("invalid queue_act action '{action}'"),
-        )
-        .with_did_you_mean(
-            ["claim", "heartbeat", "release", "transition"]
-                .map(str::to_owned)
-                .to_vec(),
-        )),
     }
+}
+
+fn build_queue_review_act(obj: &Obj, kb: Option<String>, id: String) -> Result<Request, FesError> {
+    let verdict_raw = req_str(obj, "verdict")?;
+    let verdict = match verdict_raw.trim().to_ascii_lowercase().as_str() {
+        "approved" => ReviewVerdict::Approved,
+        "changes_requested" => ReviewVerdict::ChangesRequested,
+        _ => {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!("invalid review verdict '{verdict_raw}'"),
+            )
+            .with_did_you_mean(
+                ["approved", "changes_requested"]
+                    .map(str::to_owned)
+                    .to_vec(),
+            ));
+        }
+    };
+    let reviewer = match opt_str(obj, "reviewer")? {
+        Some(r) => Some(r),
+        None => opt_str(obj, "worker_id")?,
+    };
+    let reason = match opt_str(obj, "reason")? {
+        Some(r) => Some(r),
+        None => opt_str(obj, "note")?,
+    };
+    Ok(Request::QueueReview(QueueReviewRequest {
+        kb,
+        id,
+        verdict,
+        reviewer,
+        reason,
+        expect_hash: opt_str(obj, "expect_hash")?,
+    }))
 }
 
 pub(crate) fn build_feedback(obj: &Obj, cwd: &Path) -> Result<Request, FesError> {

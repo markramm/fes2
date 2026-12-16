@@ -4,8 +4,9 @@ use crate::mcp_write_tools::{
 };
 use fes2_model::{
     EpistemicState, ErrorCode, FesError, GetRequest, LintRequest, MetaKind, MetaListRequest,
-    NeighborsRequest, OrientRequest, QueryRequest, QueueBoardRequest, QueuePulseRequest,
-    QueueReadyRequest, Request, SectionRequest, WhereClause,
+    NeighborsRequest, OrientRequest, QueryRequest, QueueAsksRequest, QueueBoardRequest,
+    QueueCheckReadyRequest, QueueOldestRequest, QueuePulseRequest, QueueReadyRequest,
+    QueueRetestDueRequest, QueueReviewQueueRequest, Request, SectionRequest, WhereClause,
 };
 use serde_json::{Map, Value};
 use std::path::Path;
@@ -281,7 +282,12 @@ fn build_meta_list(obj: &Obj) -> Result<Request, FesError> {
 }
 
 fn build_queue_inspect(obj: &Obj) -> Result<Request, FesError> {
-    reject_unknown(obj, &["action", "kb", "limit", "since"])?;
+    reject_unknown(
+        obj,
+        &[
+            "action", "kb", "id", "limit", "since", "undated", "for", "kind",
+        ],
+    )?;
     let action = opt_str(obj, "action")?.unwrap_or_else(|| "board".to_owned());
     let kb = opt_str(obj, "kb")?;
     let limit_opt = opt_min_usize(obj, "limit", 1)?;
@@ -290,6 +296,29 @@ fn build_queue_inspect(obj: &Obj) -> Result<Request, FesError> {
         "ready" => Ok(Request::QueueReady(QueueReadyRequest {
             kb,
             limit: limit_opt.unwrap_or(20),
+        })),
+        "check_ready" => Ok(Request::QueueCheckReady(QueueCheckReadyRequest {
+            kb,
+            id: req_str(obj, "id")?,
+        })),
+        "review_queue" => Ok(Request::QueueReviewQueue(QueueReviewQueueRequest {
+            kb,
+            limit: limit_opt.unwrap_or(25),
+        })),
+        "oldest" => Ok(Request::QueueOldest(QueueOldestRequest {
+            kb,
+            limit: limit_opt.unwrap_or(25),
+        })),
+        "retest_due" => Ok(Request::QueueRetestDue(QueueRetestDueRequest {
+            kb,
+            undated: opt_bool(obj, "undated")?.unwrap_or(false),
+            limit: limit_opt.unwrap_or(25),
+        })),
+        "asks" => Ok(Request::QueueAsks(QueueAsksRequest {
+            kb,
+            for_actor: opt_str(obj, "for")?,
+            kind: opt_str(obj, "kind")?,
+            limit: limit_opt.unwrap_or(25),
         })),
         "pulse" => {
             let since_val = opt_str(obj, "since")?;
@@ -311,7 +340,20 @@ fn build_queue_inspect(obj: &Obj) -> Result<Request, FesError> {
             ErrorCode::InvalidArgument,
             format!("invalid queue_inspect action '{action}'"),
         )
-        .with_did_you_mean(["board", "ready", "pulse"].map(str::to_owned).to_vec())),
+        .with_did_you_mean(
+            [
+                "board",
+                "ready",
+                "pulse",
+                "check_ready",
+                "review_queue",
+                "oldest",
+                "retest_due",
+                "asks",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        )),
     }
 }
 

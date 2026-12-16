@@ -5,6 +5,10 @@ use crate::meta::{MetaRecord, VerificationStatus};
 use crate::queue::{
     CommitOutcome, LeaseRecord, QueueBoardOutcome, QueuePulseOutcome, QueueReadyOutcome,
 };
+use crate::queue_workflows::{
+    QueueAsksOutcome, QueueCheckReadyOutcome, QueueOldestOutcome, QueuePullNextOutcome,
+    QueueRetestDueOutcome, QueueReviewOutcome, QueueReviewQueueOutcome,
+};
 use crate::request::InitTemplate;
 use crate::schema::{DedupeSpec, OrientProfileSpec, StateMachineSpec};
 use serde::{Deserialize, Serialize};
@@ -373,6 +377,13 @@ pub enum Outcome {
     Feedback(FeedbackOutcome),
     QueueBoard(QueueBoardOutcome),
     QueueReady(QueueReadyOutcome),
+    QueueCheckReady(QueueCheckReadyOutcome),
+    QueueReviewQueue(QueueReviewQueueOutcome),
+    QueueOldest(QueueOldestOutcome),
+    QueueRetestDue(QueueRetestDueOutcome),
+    QueueAsks(QueueAsksOutcome),
+    QueuePullNext(QueuePullNextOutcome),
+    QueueReview(QueueReviewOutcome),
     Lease(crate::queue::LeaseOutcome),
     QueuePulse(QueuePulseOutcome),
     Commit(CommitOutcome),
@@ -398,6 +409,13 @@ impl Outcome {
             Self::Feedback(_) => "feedback",
             Self::QueueBoard(_) => "queue_board",
             Self::QueueReady(_) => "queue_ready",
+            Self::QueueCheckReady(_) => "queue_check_ready",
+            Self::QueueReviewQueue(_) => "queue_review_queue",
+            Self::QueueOldest(_) => "queue_oldest",
+            Self::QueueRetestDue(_) => "queue_retest_due",
+            Self::QueueAsks(_) => "queue_asks",
+            Self::QueuePullNext(_) => "queue_pull_next",
+            Self::QueueReview(_) => "queue_review",
             Self::Lease(_) => "lease",
             Self::QueuePulse(_) => "queue_pulse",
             Self::Commit(_) => "commit",
@@ -456,6 +474,27 @@ impl Outcome {
                 .map_err(decode_err),
             "queue_ready" => serde_json::from_value(value)
                 .map(Self::QueueReady)
+                .map_err(decode_err),
+            "queue_check_ready" => serde_json::from_value(value)
+                .map(Self::QueueCheckReady)
+                .map_err(decode_err),
+            "queue_review_queue" => serde_json::from_value(value)
+                .map(Self::QueueReviewQueue)
+                .map_err(decode_err),
+            "queue_oldest" => serde_json::from_value(value)
+                .map(Self::QueueOldest)
+                .map_err(decode_err),
+            "queue_retest_due" => serde_json::from_value(value)
+                .map(Self::QueueRetestDue)
+                .map_err(decode_err),
+            "queue_asks" => serde_json::from_value(value)
+                .map(Self::QueueAsks)
+                .map_err(decode_err),
+            "queue_pull_next" => serde_json::from_value(value)
+                .map(Self::QueuePullNext)
+                .map_err(decode_err),
+            "queue_review" => serde_json::from_value(value)
+                .map(Self::QueueReview)
                 .map_err(decode_err),
             "lease" => serde_json::from_value(value)
                 .map(Self::Lease)

@@ -39,29 +39,17 @@ pub(crate) fn summarize_outcome_for_mcp(outcome: &Outcome) -> String {
         Outcome::Schema(s) => summarize_schema(s),
         Outcome::Lint(l) => summarize_lint(l),
         Outcome::Feedback(f) => format!("feedback recorded: {} ({})", f.path, f.slug),
-        Outcome::QueueBoard(b) => format!(
-            "[{}] queue board: ready={} proposed={} active_leases={} lanes={}",
-            b.library,
-            b.ready_count,
-            b.proposed_count,
-            b.active_leases.len(),
-            b.lanes.len()
-        ),
-        Outcome::QueueReady(r) => summarize_queue_ready(r),
-        Outcome::Lease(l) => match &l.lease {
-            Some(rec) => format!(
-                "[{}] {}:{} {} worker={} expires={}",
-                l.library, l.kb, l.id, l.action, rec.worker_id, rec.expires_at
-            ),
-            None => format!("[{}] {}:{} {}", l.library, l.kb, l.id, l.action),
-        },
-        Outcome::QueuePulse(p) => format!(
-            "[{}] pulse: active_leases={} proposed={} recent_meta={}",
-            p.library,
-            p.active_leases.len(),
-            p.proposed.len(),
-            p.recent_meta.len()
-        ),
+        Outcome::QueueBoard(_)
+        | Outcome::QueueReady(_)
+        | Outcome::QueueCheckReady(_)
+        | Outcome::QueueReviewQueue(_)
+        | Outcome::QueueOldest(_)
+        | Outcome::QueueRetestDue(_)
+        | Outcome::QueueAsks(_)
+        | Outcome::QueuePullNext(_)
+        | Outcome::QueueReview(_)
+        | Outcome::Lease(_)
+        | Outcome::QueuePulse(_) => summarize_queue_outcome(outcome),
         Outcome::Commit(c) => format!(
             "[{}] commit {} ({} paths)",
             c.library,
@@ -92,6 +80,96 @@ pub(crate) fn summarize_outcome_for_mcp(outcome: &Outcome) -> String {
             h.total_entries,
             h.cache_db_path
         ),
+    }
+}
+
+fn summarize_queue_outcome(outcome: &Outcome) -> String {
+    match outcome {
+        Outcome::QueueBoard(b) => format!(
+            "[{}] queue board: ready={} proposed={} active_leases={} lanes={}",
+            b.library,
+            b.ready_count,
+            b.proposed_count,
+            b.active_leases.len(),
+            b.lanes.len()
+        ),
+        Outcome::QueueReady(r) => summarize_queue_ready(r),
+        Outcome::QueueCheckReady(c) => format!(
+            "[{}] {} ready={} (status={}, reasons={})",
+            c.library,
+            c.entry_ref,
+            c.ready,
+            c.status,
+            c.reasons.len()
+        ),
+        Outcome::QueueReviewQueue(r) => format!(
+            "[{}] review_queue={} showing={}",
+            r.library,
+            r.total,
+            r.items.len()
+        ),
+        Outcome::QueueOldest(o) => format!(
+            "[{}] oldest_ready={} showing={}",
+            o.library,
+            o.total_ready,
+            o.items.len()
+        ),
+        Outcome::QueueRetestDue(r) => format!(
+            "[{}] retest_due={} showing={}",
+            r.library,
+            r.total,
+            r.items.len()
+        ),
+        Outcome::QueueAsks(a) => {
+            format!("[{}] asks={} showing={}", a.library, a.total, a.items.len())
+        }
+        Outcome::QueuePullNext(p) => match (&p.item, &p.lease) {
+            (Some(item), Some(lease)) => format!(
+                "[{}] pulled {} worker={} expires={}",
+                p.library, item.entry_ref, lease.worker_id, lease.expires_at
+            ),
+            _ => format!("[{}] pull_next: queue empty (0 ready items)", p.library),
+        },
+        Outcome::QueueReview(r) => format!(
+            "[{}] {}:{} reviewed verdict={} ({} -> {}, meta={})",
+            r.library,
+            r.kb,
+            r.id,
+            r.verdict.as_str(),
+            r.from_status,
+            r.to_status,
+            r.review_id
+        ),
+        Outcome::Lease(l) => match &l.lease {
+            Some(rec) => format!(
+                "[{}] {}:{} {} worker={} expires={}",
+                l.library, l.kb, l.id, l.action, rec.worker_id, rec.expires_at
+            ),
+            None => format!("[{}] {}:{} {}", l.library, l.kb, l.id, l.action),
+        },
+        Outcome::QueuePulse(p) => format!(
+            "[{}] pulse: active_leases={} proposed={} recent_meta={}",
+            p.library,
+            p.active_leases.len(),
+            p.proposed.len(),
+            p.recent_meta.len()
+        ),
+        Outcome::Init(_)
+        | Outcome::Orient(_)
+        | Outcome::Query(_)
+        | Outcome::Entry(_)
+        | Outcome::Entries(_)
+        | Outcome::Section(_)
+        | Outcome::Write(_)
+        | Outcome::Meta(_)
+        | Outcome::Neighbors(_)
+        | Outcome::Schema(_)
+        | Outcome::Lint(_)
+        | Outcome::Feedback(_)
+        | Outcome::Commit(_)
+        | Outcome::Migrate(_)
+        | Outcome::Sync(_)
+        | Outcome::Health(_) => String::new(),
     }
 }
 
