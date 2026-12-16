@@ -362,3 +362,226 @@ fn init_editorial_and_research_templates_support_role_profiles() {
         assert!(or_out.focal_entry.is_some());
     }
 }
+
+#[test]
+fn migrate_pin_ids_preserves_utf8_bom_crlf_and_replaces_empty_or_null_ids() {
+    let tmp = TempDir::new().unwrap();
+    let src = tmp.path().join("bom-crlf-src");
+    let out = tmp.path().join("bom-crlf-out");
+    std::fs::create_dir_all(src.join("notes")).unwrap();
+
+    let bom_fm = b"\xEF\xBB\xBF---\r\n# keep comment\r\ntitle: BOM Frontmatter\r\ntype: note\r\n---\r\n\r\nLine 1\r\nLine 2\r\n";
+    let bom_plain = b"\xEF\xBB\xBF# BOM Plain Heading\r\n\r\nPlain CRLF body.\r\n";
+    std::fs::write(src.join("notes/bom-fm.md"), bom_fm).unwrap();
+    std::fs::write(src.join("notes/bom-plain.md"), bom_plain).unwrap();
+    std::fs::write(
+        src.join("notes/empty-colon.md"),
+        "---\nid:\ntitle: Empty Colon\ntype: note\n---\nBody A\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("notes/empty-quotes.md"),
+        "---\r\nid: \"\"\r\ntitle: Empty Quotes\r\ntype: note\r\n---\r\nBody B\r\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("notes/null-word.md"),
+        "---\nid: null\ntitle: Null Word\ntype: note\n---\nBody C\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("notes/null-tilde.md"),
+        "---\nid: ~\ntitle: Null Tilde\ntype: note\n---\nBody D\n",
+    )
+    .unwrap();
+
+    let Outcome::Migrate(res) = Engine::new(&src)
+        .execute(Request::Migrate(MigrateRequest {
+            source: src.clone(),
+            out: Some(out.clone()),
+            pin_ids: true,
+            ..MigrateRequest::default()
+        }))
+        .unwrap()
+    else {
+        panic!("expected Migrate outcome");
+    };
+    assert_eq!(res.files_scanned, 6);
+    assert_eq!(res.ids_pinned, 6);
+    assert_eq!(res.ids_preserved, 0);
+
+    for (rel, expected_id) in [
+        ("notes/bom-fm.md", "bom-fm"),
+        ("notes/bom-plain.md", "bom-plain"),
+    ] {
+        let raw = std::fs::read(out.join(rel)).unwrap();
+        assert!(raw.starts_with(&[0xEF, 0xBB, 0xBF]), "{rel} lost UTF-8 BOM");
+        let text = std::str::from_utf8(&raw[3..]).unwrap();
+        assert!(text.contains("\r\n"), "{rel} lost CRLF");
+        assert!(
+            !text.replace("\r\n", "").contains('\n'),
+            "{rel} introduced bare LF: {text:?}"
+        );
+        assert!(
+            text.contains(&format!("id: {expected_id}\r\n")),
+            "{rel} missing id line: {text:?}"
+        );
+    }
+
+    for (rel, expected_id) in [
+        ("notes/empty-colon.md", "empty-colon"),
+        ("notes/empty-quotes.md", "empty-quotes"),
+        ("notes/null-word.md", "null-word"),
+        ("notes/null-tilde.md", "null-tilde"),
+    ] {
+        let text = std::fs::read_to_string(out.join(rel)).unwrap();
+        let id_lines: Vec<&str> = text
+            .lines()
+            .filter(|l| l.trim_end_matches('\r').starts_with("id:"))
+            .collect();
+        assert_eq!(id_lines, vec![format!("id: {expected_id}")], "file={rel}");
+    }
+    let eq_raw = std::fs::read_to_string(out.join("notes/empty-quotes.md")).unwrap();
+    assert!(eq_raw.contains("id: empty-quotes\r\n"));
+}
+
+#[test]
+fn migrate_pin_ids_second_run_is_idempotent() {
+    let tmp = TempDir::new().unwrap();
+    let src = tmp.path().join("legacy-idem");
+    let pinned = tmp.path().join("pinned-idem");
+    write_pin_ids_fixture(&src);
+
+    let Outcome::Migrate(first) = Engine::new(&src)
+        .execute(Request::Migrate(MigrateRequest {
+            source: src,
+            out: Some(pinned.clone()),
+            pin_ids: true,
+            ..MigrateRequest::default()
+        }))
+        .unwrap()
+    else {
+        panic!("expected Migrate outcome");
+    };
+    assert_eq!(first.ids_pinned, 3);
+    assert_eq!(first.ids_preserved, 1);
+
+    let before_bytes: Vec<Vec<u8>> = [
+        "notes/existing.md",
+        "notes/sub/item.md",
+        "archive/sub/item.md",
+        "notes/plain-doc.md",
+    ]
+    .iter()
+    .map(|rel| std::fs::read(pinned.join(rel)).unwrap())
+    .collect();
+
+    for req in [
+        MigrateRequest {
+            source: pinned.clone(),
+            dry_run: true,
+            pin_ids: true,
+            ..MigrateRequest::default()
+        },
+        MigrateRequest {
+            source: pinned.clone(),
+            in_place: true,
+            pin_ids: true,
+            ..MigrateRequest::default()
+        },
+    ] {
+        let Outcome::Migrate(again) = Engine::new(&pinned).execute(Request::Migrate(req)).unwrap()
+        else {
+            panic!("expected Migrate outcome");
+        };
+        assert_eq!(again.files_scanned, 4);
+        assert_eq!(again.ids_pinned, 0);
+        assert_eq!(again.ids_preserved, 4);
+        assert_eq!(again.entries_migrated, 0);
+        assert!(again.diffs.is_empty());
+    }
+
+    let after_bytes: Vec<Vec<u8>> = [
+        "notes/existing.md",
+        "notes/sub/item.md",
+        "archive/sub/item.md",
+        "notes/plain-doc.md",
+    ]
+    .iter()
+    .map(|rel| std::fs::read(pinned.join(rel)).unwrap())
+    .collect();
+    assert_eq!(before_bytes, after_bytes);
+}
+
+#[test]
+fn migrate_pin_ids_multi_kb_preserves_kb_yaml_meta_and_emits_library_toml() {
+    let tmp = TempDir::new().unwrap();
+    let src = tmp.path().join("multi-src");
+    let out = tmp.path().join("multi-out");
+
+    Engine::new(tmp.path())
+        .execute(Request::Init(InitRequest {
+            dir: src.join("alpha"),
+            name: Some("alpha".into()),
+            template: InitTemplate::Notes,
+        }))
+        .unwrap();
+    std::fs::create_dir_all(src.join("alpha/notes")).unwrap();
+    std::fs::create_dir_all(src.join("alpha/.kb/meta")).unwrap();
+    std::fs::write(
+        src.join("alpha/notes/existing-entry.md"),
+        "---\nid: existing-entry\ntitle: Existing Alpha\ntype: note\n---\n\nAlpha existing body.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("alpha/notes/new-alpha.md"),
+        "---\ntitle: New Alpha\ntype: note\n---\n\nNeeds pin.\n",
+    )
+    .unwrap();
+    let meta_line = "{\"id\":\"m-1\",\"ts\":\"2026-10-01T00:00:00Z\",\"kind\":\"work_log\",\"target\":\"entry\",\"author\":\"tester\",\"note\":\"keep verbatim\"}\n";
+    std::fs::write(src.join("alpha/.kb/meta/existing-entry.jsonl"), meta_line).unwrap();
+
+    std::fs::create_dir_all(src.join("beta/notes")).unwrap();
+    let beta_kb_yaml = "name: beta\ndescription: Legacy v1 KB\n";
+    std::fs::write(src.join("beta/kb.yaml"), beta_kb_yaml).unwrap();
+    std::fs::write(
+        src.join("beta/notes/new-beta.md"),
+        "---\ntitle: New Beta\ntype: note\n---\n\nBeta needs pin.\n",
+    )
+    .unwrap();
+
+    let alpha_kb_yaml = std::fs::read(src.join("alpha/kb.yaml")).unwrap();
+    let Outcome::Migrate(res) = Engine::new(&src)
+        .execute(Request::Migrate(MigrateRequest {
+            source: src,
+            out: Some(out.clone()),
+            pin_ids: true,
+            ..MigrateRequest::default()
+        }))
+        .unwrap()
+    else {
+        panic!("expected Migrate outcome");
+    };
+    assert_eq!(res.kbs_migrated, vec!["alpha", "beta"]);
+    assert_eq!(res.ids_preserved, 1);
+    assert_eq!(res.ids_pinned, 2);
+    assert!(res.warnings.iter().any(|w| w.contains("beta")));
+
+    assert_eq!(
+        std::fs::read(out.join("alpha/kb.yaml")).unwrap(),
+        alpha_kb_yaml
+    );
+    assert_eq!(
+        std::fs::read_to_string(out.join("beta/kb.yaml")).unwrap(),
+        beta_kb_yaml
+    );
+    assert_eq!(
+        std::fs::read_to_string(out.join("alpha/.kb/meta/existing-entry.jsonl")).unwrap(),
+        meta_line
+    );
+    let lib_toml = std::fs::read_to_string(out.join(".fes2-library.toml")).unwrap();
+    assert!(lib_toml.contains("[kbs.alpha]") && lib_toml.contains("[kbs.beta]"));
+    let a_new = std::fs::read_to_string(out.join("alpha/notes/new-alpha.md")).unwrap();
+    let b_new = std::fs::read_to_string(out.join("beta/notes/new-beta.md")).unwrap();
+    assert!(a_new.contains("id: new-alpha") && b_new.contains("id: new-beta"));
+}

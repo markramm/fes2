@@ -325,3 +325,155 @@ fn cli_shadow_trial_smoke_via_fes2_config_and_fes2_library() {
         "SCHEMA_MISMATCH"
     );
 }
+
+#[test]
+fn cli_migrate_pin_ids_preserves_bom_crlf_and_second_run_is_idempotent() {
+    let tmp = TempDir::new().unwrap();
+    let src = tmp.path().join("bom-cli-src");
+    let out = tmp.path().join("bom-cli-out");
+    std::fs::create_dir_all(src.join("notes")).unwrap();
+
+    std::fs::write(
+        src.join("notes/null-bom.md"),
+        b"\xEF\xBB\xBF---\r\nid: null\r\ntitle: Null BOM\r\ntype: note\r\n---\r\n\r\nCRLF body.\r\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("notes/plain-bom.md"),
+        b"\xEF\xBB\xBF# Plain BOM\r\n\r\nNo frontmatter.\r\n",
+    )
+    .unwrap();
+
+    let (code1, out1_s, err1) = run_fes_env(
+        tmp.path(),
+        &[],
+        &[
+            "migrate",
+            src.to_str().unwrap(),
+            "--pin-ids",
+            "--out",
+            out.to_str().unwrap(),
+            "--format",
+            "json",
+        ],
+    );
+    assert_eq!(code1, 0, "stderr: {err1}");
+    let json1: Value = serde_json::from_str(&out1_s).unwrap();
+    assert_eq!(json1["pin_ids"], true);
+    assert_eq!(json1["ids_pinned"], 2);
+    assert_eq!(json1["ids_preserved"], 0);
+
+    for (rel, expected_id) in [
+        ("notes/null-bom.md", "null-bom"),
+        ("notes/plain-bom.md", "plain-bom"),
+    ] {
+        let raw = std::fs::read(out.join(rel)).unwrap();
+        assert!(raw.starts_with(&[0xEF, 0xBB, 0xBF]), "{rel} missing BOM");
+        let text = std::str::from_utf8(&raw[3..]).unwrap();
+        assert!(text.contains(&format!("id: {expected_id}\r\n")));
+        assert!(!text.replace("\r\n", "").contains('\n'));
+    }
+
+    let (code2, out2_s, err2) = run_fes_env(
+        tmp.path(),
+        &[],
+        &[
+            "migrate",
+            out.to_str().unwrap(),
+            "--pin-ids",
+            "--dry-run",
+            "--format",
+            "json",
+        ],
+    );
+    assert_eq!(code2, 0, "stderr: {err2}");
+    let json2: Value = serde_json::from_str(&out2_s).unwrap();
+    assert_eq!(json2["pin_ids"], true);
+    assert_eq!(json2["ids_pinned"], 0);
+    assert_eq!(json2["ids_preserved"], 2);
+    assert_eq!(json2["entries_migrated"], 0);
+    assert!(json2.get("diffs").is_none());
+}
+
+#[test]
+fn cli_fes2_library_did_you_mean_and_trusted_library_tilde_expansion() {
+    let tmp = TempDir::new().unwrap();
+    let shared_kb = tmp.path().join("shared-kb");
+    let ws = tmp.path().join("workspace");
+    let cache_dir = tmp.path().join("cache");
+    std::fs::create_dir_all(&ws).unwrap();
+
+    assert_eq!(
+        run_fes_env(
+            tmp.path(),
+            &[],
+            &["init", shared_kb.to_str().unwrap(), "--template", "notes"]
+        )
+        .0,
+        0
+    );
+    std::fs::write(
+        ws.join(".fes2-library.toml"),
+        "library = \"ws-lib\"\n\n[kbs]\nshared = \"../shared-kb\"\n",
+    )
+    .unwrap();
+
+    let home_s = tmp.path().to_str().unwrap();
+    let cache_s = cache_dir.to_str().unwrap();
+    let empty_cfg = tmp.path().join("empty-config.toml");
+    std::fs::write(&empty_cfg, "").unwrap();
+
+    let (untrusted_code, _, untrusted_err) = run_fes_env(
+        &ws,
+        &[
+            ("HOME", home_s),
+            ("FES2_CONFIG", empty_cfg.to_str().unwrap()),
+            ("FES2_CACHE_DIR", cache_s),
+        ],
+        &["health", "--json"],
+    );
+    assert_ne!(untrusted_code, 0);
+    assert_eq!(
+        serde_json::from_str::<Value>(&untrusted_err).unwrap()["error"]["code"],
+        "LIBRARY_TRUST_VIOLATION"
+    );
+
+    let cfg_path = tmp.path().join("trusted-config.toml");
+    std::fs::write(
+        &cfg_path,
+        "trusted_library_files = [\"~/workspace/.fes2-library.toml\"]\n\n[libraries.alpha]\nshared = \"~/shared-kb\"\n\n[libraries.beta]\nshared = \"~/shared-kb\"\n",
+    )
+    .unwrap();
+    let cfg_s = cfg_path.to_str().unwrap();
+
+    let (trusted_code, trusted_out, trusted_err) = run_fes_env(
+        &ws,
+        &[
+            ("HOME", home_s),
+            ("FES2_CONFIG", cfg_s),
+            ("FES2_CACHE_DIR", cache_s),
+        ],
+        &["health", "--json"],
+    );
+    assert_eq!(trusted_code, 0, "stderr: {trusted_err}");
+    let trusted_json: Value = serde_json::from_str(&trusted_out).unwrap();
+    assert_eq!(trusted_json["library"], "ws-lib");
+
+    let (unknown_code, _, unknown_err) = run_fes_env(
+        &ws,
+        &[
+            ("HOME", home_s),
+            ("FES2_CONFIG", cfg_s),
+            ("FES2_LIBRARY", "typo-lib"),
+            ("FES2_CACHE_DIR", cache_s),
+        ],
+        &["health", "--json"],
+    );
+    assert_ne!(unknown_code, 0);
+    let err_json: Value = serde_json::from_str(&unknown_err).unwrap();
+    assert_eq!(err_json["error"]["code"], "KB_NOT_FOUND");
+    assert_eq!(
+        err_json["error"]["did_you_mean"],
+        serde_json::json!(["alpha", "beta"])
+    );
+}
