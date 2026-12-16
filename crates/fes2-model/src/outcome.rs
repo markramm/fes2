@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 
 pub const KNOWN_LINT_RULES: &[&str] = &[
     "frontmatter_syntax",
+    "corrupt_meta",
     "duplicate_id",
     "duplicate_dedupe_key",
     "orphan_meta",

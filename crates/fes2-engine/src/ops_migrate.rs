@@ -112,6 +112,7 @@ fn validate_migrate_request(req: &MigrateRequest) -> Result<(), FesError> {
         ));
     }
     if let Some(out_dir) = &req.out {
+        crate::fs_lock::validate_out_not_nested_in_source(&req.source, out_dir)?;
         if !req.dry_run && !req.force && dir_is_non_empty(out_dir)? {
             return Err(FesError::new(
                 ErrorCode::Conflict,
@@ -374,6 +375,21 @@ pub(crate) fn collect_markdown_files(
     cur: &Path,
     out: &mut Vec<PathBuf>,
 ) -> Result<(), FesError> {
+    let canon_root = std::fs::canonicalize(root).map_err(|e| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed resolving root '{}': {e}", root.display()),
+        )
+    })?;
+    collect_markdown_files_inner(root, &canon_root, cur, out)
+}
+
+fn collect_markdown_files_inner(
+    root: &Path,
+    canon_root: &Path,
+    cur: &Path,
+    out: &mut Vec<PathBuf>,
+) -> Result<(), FesError> {
     let rd = std::fs::read_dir(cur).map_err(|e| {
         FesError::new(
             ErrorCode::IoError,
@@ -389,12 +405,33 @@ pub(crate) fn collect_markdown_files(
         if fname.starts_with('.') {
             continue;
         }
-        if path.is_dir() {
+        let meta = std::fs::symlink_metadata(&path).map_err(|e| {
+            FesError::new(
+                ErrorCode::IoError,
+                format!("failed inspecting '{}': {e}", path.display()),
+            )
+        })?;
+        if meta.file_type().is_symlink() {
+            let escaped = std::fs::canonicalize(&path)
+                .map(|c| !c.starts_with(canon_root))
+                .unwrap_or(true);
+            if escaped {
+                return Err(FesError::new(
+                    ErrorCode::ValidationFailed,
+                    format!(
+                        "refusing symlink escaping migration source root: '{}'",
+                        path.display()
+                    ),
+                ));
+            }
+            continue;
+        }
+        if meta.file_type().is_dir() {
             if fname.eq_ignore_ascii_case("_templates") {
                 continue;
             }
-            collect_markdown_files(root, &path, out)?;
-        } else if path.is_file()
+            collect_markdown_files_inner(root, canon_root, &path, out)?;
+        } else if meta.file_type().is_file()
             && path
                 .extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("md"))
