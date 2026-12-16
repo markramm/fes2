@@ -66,8 +66,42 @@ types:
     )
 }
 
+fn research_orient_profiles_yaml() -> &'static str {
+    r#"
+orient_profiles:
+  triage:
+    description: "Triage ticket with blockers and linked evidence"
+    budget_words: 2000
+    sections:
+      - name: ticket
+        source: entry
+        id: "{id}"
+        cap_words: 800
+        meta_tail: { verification: 5, work_log: 3, challenge: 3 }
+      - name: blockers
+        source: refs
+        follow: [blocked_by, blocks]
+        keep: [id, title, status, priority]
+        cap_words: 400
+  investigator:
+    description: "Deep epistemic verification context for claim/hypothesis work"
+    budget_words: 4000
+    sections:
+      - name: target
+        source: entry
+        id: "{id}"
+        cap_words: 1500
+        meta_tail: { verification: 8, sweep: 5, challenge: 5, work_log: 5 }
+      - name: evidence
+        source: refs
+        follow: [supports, contradicts, depends_on]
+        keep: [id, title, status, source_url]
+        cap_words: 2000
+"#
+}
+
 fn render_research_template(kb_name: &str) -> String {
-    format!(
+    let body = format!(
         r#"version: 2
 name: {kb_name}
 description: "Truth-functional research, hypotheses, source claims, syntheses, and investigation queue."
@@ -125,21 +159,82 @@ types:
     description: "Bounded research question or verification errand"
     default_path: "tickets/{{id}}.md"
     enforce_path: true
+    protocols:
+      claimable:
+        state: status
+        dispatchable_states: [open]
+        effective_in_progress_state: in_progress
+        review_state: review
+        approved_state: done
+        priority: priority
+        blocked_by: blocked_by
     state_machine:
       field: status
       initial: open
       settled: [done, wont_do]
       states: [open, in_progress, review, done, wont_do]
+      transitions:
+        - {{ from: open,        to: [in_progress, review, done] }}
+        - {{ from: open,        to: [wont_do], reason_required: true }}
+        - {{ from: in_progress, to: [review, done] }}
+        - {{ from: in_progress, to: [open], reason_required: true }}
+        - {{ from: review,      to: [done] }}
+        - {{ from: review,      to: [open, in_progress], reason_required: true }}
     fields:
       status:     {{ type: select, options: [open, in_progress, review, done, wont_do], default: open, required: true }}
       priority:   {{ type: select, options: [critical, high, medium, low], default: medium }}
       blocked_by: {{ type: ref_list, target_types: [ticket], inverse: blocks }}
 "#
-    )
+    );
+    format!("{body}{}", research_orient_profiles_yaml())
+}
+
+fn software_orient_profiles_yaml() -> &'static str {
+    r#"
+orient_profiles:
+  dev:
+    description: "Developer session context for working one backlog item"
+    budget_words: 3500
+    sections:
+      - name: item
+        source: entry
+        id: "{id}"
+        cap_words: 1500
+        meta_tail: { work_log: 3, review: 3, verification: 5 }
+      - name: dependencies
+        source: refs
+        follow: [blocked_by, blocks, depends_on]
+        keep: [id, title, status, priority]
+        cap_words: 400
+      - name: components
+        source: refs
+        follow: [touches]
+        keep: [id, title, kind, repo_path, implements]
+        cap_words: 600
+      - name: governing_adrs
+        source: refs
+        follow: [tracks, "touches -> implements"]
+        keep: [id, title, status, date]
+        cap_words: 1000
+  reviewer:
+    description: "Reviewer context for evaluating a submitted backlog item"
+    budget_words: 3500
+    sections:
+      - name: item
+        source: entry
+        id: "{id}"
+        cap_words: 1500
+        meta_tail: { work_log: 5, review: 5, verification: 8 }
+      - name: governing_adrs
+        source: refs
+        follow: [tracks, "touches -> implements"]
+        keep: [id, title, status, date]
+        cap_words: 2000
+"#
 }
 
 fn render_software_template(kb_name: &str) -> String {
-    format!(
+    let body = format!(
         r#"version: 2
 name: {kb_name}
 description: "Software architecture, ADRs, components, standards, and pull-kanban backlog."
@@ -192,20 +287,52 @@ types:
     description: "Pull-kanban work item"
     default_path: "backlog/{{id}}.md"
     enforce_path: true
+    protocols:
+      claimable:
+        state: status
+        dispatchable_states: [accepted]
+        effective_in_progress_state: in_progress
+        review_state: review
+        approved_state: done
+        assignee: assignee
+        priority: priority
+        rank: rank
+        blocked_by: blocked_by
+        board:
+          wip_policy: warn
+          lanes:
+            - {{ name: Proposed,    states: [proposed] }}
+            - {{ name: Ready,       states: [accepted] }}
+            - {{ name: In Progress, states: [in_progress], include_active_leases: true }}
+            - {{ name: Review,      states: [review] }}
+            - {{ name: Done,        states: [done] }}
     state_machine:
       field: status
       initial: proposed
       settled: [done, wont_do]
       states: [proposed, accepted, in_progress, review, done, wont_do]
+      transitions:
+        - {{ from: proposed,    to: [accepted] }}
+        - {{ from: proposed,    to: [wont_do], reason_required: true }}
+        - {{ from: accepted,    to: [in_progress, review, done] }}
+        - {{ from: accepted,    to: [proposed, wont_do], reason_required: true }}
+        - {{ from: in_progress, to: [review, done] }}
+        - {{ from: in_progress, to: [accepted], reason_required: true }}
+        - {{ from: review,      to: [done] }}
+        - {{ from: review,      to: [accepted, in_progress], reason_required: true }}
     fields:
       kind:       {{ type: select, options: [milestone, feature, bug, spike, refactor, docs], required: true }}
       status:     {{ type: select, options: [proposed, accepted, in_progress, review, done, wont_do], default: proposed, required: true }}
       priority:   {{ type: select, options: [critical, high, medium, low], default: medium }}
+      rank:       {{ type: number, default: 0 }}
+      assignee:   {{ type: text }}
       blocked_by: {{ type: ref_list, target_types: [backlog_item], inverse: blocks }}
+      depends_on: {{ type: ref_list, target_types: [backlog_item, adr, component], inverse: depended_on_by }}
       tracks:     {{ type: ref_list, target_types: [adr], inverse: tracked_by }}
       touches:    {{ type: ref_list, target_types: [component], inverse: touched_by }}
 "#
-    )
+    );
+    format!("{body}{}", software_orient_profiles_yaml())
 }
 
 #[cfg(test)]

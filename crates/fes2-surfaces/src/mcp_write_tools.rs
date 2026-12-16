@@ -250,19 +250,26 @@ pub(crate) fn build_queue_act(obj: &Obj) -> Result<Request, FesError> {
     let action = req_str(obj, "action")?;
     let kb = opt_str(obj, "kb")?;
     let id = req_str(obj, "id")?;
+    let ttl_opt = opt_u64(obj, "ttl_secs")?;
+    if ttl_opt == Some(0) {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "argument 'ttl_secs' must be >= 1",
+        ));
+    }
     match action.as_str() {
         "claim" => Ok(Request::QueueClaim(QueueClaimRequest {
             kb,
             id,
             worker_id: req_str(obj, "worker_id")?,
             run_id: opt_str(obj, "run_id")?,
-            ttl_secs: opt_u64(obj, "ttl_secs")?.unwrap_or(1800),
+            ttl_secs: ttl_opt.unwrap_or(1800),
         })),
         "heartbeat" => Ok(Request::QueueHeartbeat(QueueHeartbeatRequest {
             kb,
             id,
             worker_id: req_str(obj, "worker_id")?,
-            ttl_secs: opt_u64(obj, "ttl_secs")?.unwrap_or(1800),
+            ttl_secs: ttl_opt.unwrap_or(1800),
         })),
         "release" => Ok(Request::QueueRelease(QueueReleaseRequest {
             kb,

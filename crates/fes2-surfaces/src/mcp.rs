@@ -1,5 +1,6 @@
 use crate::daemon::event_for_request;
 use crate::mcp_schemas::tool_definitions;
+use crate::mcp_summary::summarize_outcome_for_mcp;
 use crate::mcp_tools::build_mcp_request;
 use fes2_engine::{Engine, EngineSession};
 use fes2_model::{ErrorCode, FesError, Principal};
@@ -107,7 +108,7 @@ fn dispatch_tool_call(
     match outcome_res {
         Ok((req_done, outcome)) => {
             let event = event_for_request(&req_done, &outcome);
-            let text = serde_json::to_string_pretty(&outcome).unwrap_or_else(|_| "{}".to_owned());
+            let text = summarize_outcome_for_mcp(&outcome);
             McpDispatchResult {
                 response: Some(json_rpc_ok(
                     req_id,
@@ -120,20 +121,53 @@ fn dispatch_tool_call(
                 event,
             }
         }
-        Err(err) => McpDispatchResult {
-            response: Some(json_rpc_ok(
-                req_id,
-                json!({
-                    "content": [{
-                        "type": "text",
-                        "text": serde_json::to_string_pretty(&err).unwrap_or_else(|_| err.to_string())
-                    }],
-                    "isError": true
-                }),
-            )),
-            event: None,
-        },
+        Err(err) => {
+            let clean_err = sanitize_mcp_error(err);
+            McpDispatchResult {
+                response: Some(json_rpc_ok(
+                    req_id,
+                    json!({
+                        "content": [{
+                            "type": "text",
+                            "text": serde_json::to_string_pretty(&clean_err)
+                                .unwrap_or_else(|_| clean_err.to_string())
+                        }],
+                        "isError": true
+                    }),
+                )),
+                event: None,
+            }
+        }
     }
+}
+
+fn sanitize_mcp_error(mut err: FesError) -> FesError {
+    err.message = clean_cli_flags(&err.message);
+    if let Some(sug) = err.suggestion().map(clean_cli_flags) {
+        err = err.with_suggestion(sug);
+    }
+    err
+}
+
+fn clean_cli_flags(raw: &str) -> String {
+    raw.replace(
+        "specify a selector ('^block-id', '#heading', --heading <heading>, or --block <^id>)",
+        "specify 'heading' or 'block' argument",
+    )
+    .replace(
+        "disambiguate with -k <kb> or ",
+        "disambiguate with the 'kb' argument or ",
+    )
+    .replace("specify one with -k <kb>", "specify one with the 'kb' argument")
+    .replace("-k <kb>", "'kb' argument")
+    .replace("--heading", "'heading'")
+    .replace("--block", "'block'")
+    .replace("fes2 get", "kb_get")
+    .replace("fes2 migrate", "migration")
+    .replace(
+        "Pass --source-tier 1A|1B|2 with --source <primary-ref>.",
+        "Pass data.source_tier ('1A'|'1B'|'2') with 'source_ref'.",
+    )
 }
 
 pub fn run_mcp_stdio(cwd: &Path, actor: &str) -> i32 {

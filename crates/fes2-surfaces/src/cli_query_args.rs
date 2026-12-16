@@ -1,0 +1,183 @@
+use crate::cli_meta_args::CliEpistemic;
+use clap::{Args, ValueEnum};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum CliLintSeverity {
+    Error,
+    Warning,
+}
+
+impl CliLintSeverity {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Error => "error",
+            Self::Warning => "warning",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum CliNeighborDirection {
+    Out,
+    In,
+    Both,
+}
+
+impl CliNeighborDirection {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Out => "out",
+            Self::In => "in",
+            Self::Both => "both",
+        }
+    }
+}
+
+#[derive(Debug, Args)]
+pub struct QueryArgs {
+    /// Lexical FTS5 search terms (omit for pure structured/epistemic filtering)
+    pub text: Option<String>,
+    /// Restrict search to specific KB(s)
+    #[arg(short = 'k', long = "kb")]
+    pub kbs: Vec<String>,
+    /// Filter by entry type declared in `kb.yaml` (repeatable: `-t claim -t note`)
+    #[arg(short = 't', long = "type")]
+    pub entry_types: Vec<String>,
+    /// Filter by tag (repeatable: `--tag a --tag b`)
+    #[arg(long = "tag")]
+    pub tags: Vec<String>,
+    /// Filter by frontmatter field (`FIELD=VAL`, `>=`, `<=`, `!=`, `>`, `<`, or `FIELD IN a,b`; repeatable)
+    #[arg(short = 'w', long = "where")]
+    pub where_clauses: Vec<String>,
+    /// Filter by computed truth-functional epistemic state (`compromised`, `stale`, `contested`, `verified`, etc.)
+    #[arg(long = "epistemic", value_enum)]
+    pub epistemic: Option<CliEpistemic>,
+    /// Aggregate facet counts by field name, `epistemic`, or `kb`
+    #[arg(long = "group-by")]
+    pub group_by: Option<String>,
+    /// Sort hits (`score`, `date[:asc|:desc]`, `importance[:asc|:desc]`, `title[:asc|:desc]`, `id[:asc|:desc]`, or `-field`)
+    #[arg(long = "sort", allow_hyphen_values = true)]
+    pub sort: Option<String>,
+    /// Include entries at or after ISO date / RFC3339 timestamp
+    #[arg(long = "since")]
+    pub since: Option<String>,
+    /// Include entries at or before ISO date / RFC3339 timestamp
+    #[arg(long = "until")]
+    pub until: Option<String>,
+    /// Include frontmatter `fields` map on each query hit
+    #[arg(long = "include-fields")]
+    pub include_fields: bool,
+    /// Specific frontmatter field names to project onto hits (comma-separated or repeatable)
+    #[arg(long = "fields", value_delimiter = ',')]
+    pub fields: Vec<String>,
+    /// Maximum hits to return (must be >= 1)
+    #[arg(long, default_value_t = 25)]
+    pub limit: usize,
+    /// Pagination offset
+    #[arg(long, default_value_t = 0)]
+    pub offset: usize,
+}
+
+#[derive(Debug, Args)]
+pub struct CreateArgs {
+    /// Target knowledge base name (required only when library has multiple KBs)
+    #[arg(short = 'k', long = "kb")]
+    pub kb: Option<String>,
+    /// Entry type declared in `kb.yaml` (e.g. `note`, `claim`, `hypothesis`, `synthesis`, `adr`)
+    #[arg(short = 't', long = "type", default_value = "note")]
+    pub entry_type: String,
+    /// Explicit entry ID (defaults to slugified title or `id_template`)
+    #[arg(long)]
+    pub id: Option<String>,
+    /// Human-readable entry title
+    #[arg(long)]
+    pub title: String,
+    /// Optional one-line summary
+    #[arg(long)]
+    pub summary: Option<String>,
+    /// Tag to attach (repeatable: `--tag a --tag b`)
+    #[arg(long = "tag")]
+    pub tags: Vec<String>,
+    /// Frontmatter field `KEY=VALUE` (repeatable; single values auto-coerce on `ref_list`/`list`, or pass JSON `KEY=["a","b"]`)
+    #[arg(short = 'f', long = "field")]
+    pub fields: Vec<String>,
+    /// Markdown body prose (supports headings, `[[wikilinks]]`, and trailing `^block-id` anchors)
+    #[arg(short = 'b', long = "body", conflicts_with = "body_file", allow_hyphen_values = true)]
+    pub body: Option<String>,
+    /// Read Markdown body from file path (or `-` for stdin)
+    #[arg(long = "body-file", conflicts_with = "body")]
+    pub body_file: Option<PathBuf>,
+    /// Preview unified diff without writing to disk
+    #[arg(long = "dry-run")]
+    pub dry_run: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct PatchArgs {
+    /// Entry ID or `<kb>:<id>` handle
+    pub id: String,
+    /// Optional knowledge base name
+    #[arg(short = 'k', long = "kb")]
+    pub kb: Option<String>,
+    /// Whole-file `blake3:...` CAS guard (refuses write with `CONFLICT` if file changed)
+    #[arg(long = "expect-hash")]
+    pub expect_hash: Option<String>,
+    /// Explanation required by guarded `state_machine` transitions
+    #[arg(long)]
+    pub reason: Option<String>,
+    /// Set frontmatter field `KEY=VALUE` (repeatable)
+    #[arg(long = "set")]
+    pub sets: Vec<String>,
+    /// Append item `KEY=ITEM` to a list or `ref_list` field (idempotent, repeatable)
+    #[arg(long = "append")]
+    pub appends: Vec<String>,
+    /// Remove item `KEY=ITEM` from a list or `ref_list` field (repeatable)
+    #[arg(long = "remove")]
+    pub removes: Vec<String>,
+    /// Remove an optional frontmatter key completely
+    #[arg(long = "unset")]
+    pub unsets: Vec<String>,
+    /// Replace body text under Markdown heading `<HEADING>` (requires `--content` or `--content-file`)
+    #[arg(long = "replace-section")]
+    pub replace_section: Option<String>,
+    /// Append body text to Markdown heading `<HEADING>`, creating it if absent (requires `--content` or `--content-file`)
+    #[arg(long = "append-section")]
+    pub append_section: Option<String>,
+    /// Replace paragraph carrying trailing `^<BLOCK_ID>` while preserving the `^block-id` anchor (requires `--content` or `--content-file`)
+    #[arg(long = "replace-block")]
+    pub replace_block: Option<String>,
+    /// Markdown text payload for `--replace-section`, `--append-section`, or `--replace-block`
+    #[arg(long = "content", conflicts_with = "content_file", allow_hyphen_values = true)]
+    pub content: Option<String>,
+    /// Read Markdown text payload from file path (or `-` for stdin)
+    #[arg(long = "content-file", conflicts_with = "content")]
+    pub content_file: Option<PathBuf>,
+    /// Preview unified diff and simulated post-patch `epistemic_state` without writing bytes
+    #[arg(long = "dry-run")]
+    pub dry_run: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct MigrateArgs {
+    /// Source v1 KB directory or `.fes2` legacy archive to migrate
+    pub source: PathBuf,
+    /// Output directory for migrated v2 KB (omit when using `--in-place`)
+    #[arg(long = "out")]
+    pub out: Option<PathBuf>,
+    /// Migrate files in place inside `<SOURCE>`
+    #[arg(long = "in-place")]
+    pub in_place: bool,
+    /// Overwrite non-empty `--out` directory or bypass clean-git guard
+    #[arg(long)]
+    pub force: bool,
+    /// Preview migration counts and warnings without writing files
+    #[arg(long = "dry-run")]
+    pub dry_run: bool,
+    /// Maximum number of entries to migrate (useful for bounded pilot runs)
+    #[arg(long = "max-entries")]
+    pub max_entries: Option<usize>,
+    /// Override target KB name in generated `kb.yaml`
+    #[arg(long)]
+    pub name: Option<String>,
+}

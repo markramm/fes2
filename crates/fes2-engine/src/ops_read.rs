@@ -1,9 +1,9 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
-use fes2_index::{compute_epistemic_summary, QueryPlanner, SqliteIndex};
+use fes2_index::{compute_epistemic_summary, traverse_neighbors, NeighborsQuery, QueryPlanner, SqliteIndex};
 use fes2_model::{
     Capability, EntryId, EntryProjection, ErrorCode, FesError, GetRequest, HealthOutcome,
-    MetaAnchorTarget, MetaListRequest, MetaOutcome, MetaRecordWithStatus, NeighborEdge,
+    KbSchema, MetaAnchorTarget, MetaListRequest, MetaOutcome, MetaRecordWithStatus,
     NeighborsOutcome, NeighborsRequest, QueryOutcome, QueryRequest, SectionOutcome, SectionRequest,
 };
 use fes2_patch::{
@@ -232,46 +232,21 @@ pub fn exec_neighbors(
     let (handle, clean_id, _) =
         locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Read)?;
     let scope = scoped.read_scope();
-    let mut edges = Vec::new();
-
-    for (rel, dst_kb, dst_id) in index.outgoing_links_in_scope(handle.name(), &clean_id, &scope)? {
-        let title_opt = index.entry_title(&dst_kb, &dst_id);
-        let resolved = title_opt.is_some();
-        let ep = resolved
-            .then(|| compute_epistemic_summary(index, &dst_kb, &dst_id).ok())
-            .flatten()
-            .map(|s| s.state);
-        edges.push(NeighborEdge {
-            direction: "outgoing".to_owned(),
-            relation: rel,
-            kb: dst_kb,
-            id: dst_id,
-            title: title_opt,
-            resolved,
-            epistemic_state: ep,
-        });
-    }
-
-    for (rel, src_kb, src_id) in index.incoming_links_in_scope(handle.name(), &clean_id, &scope)? {
-        let inv_rel = handle
-            .schema()
-            .relations
-            .get(&rel)
-            .map_or_else(|| format!("{rel}_from"), |r| r.inverse.clone());
-        let title_opt = index.entry_title(&src_kb, &src_id);
-        let ep = compute_epistemic_summary(index, &src_kb, &src_id)
-            .ok()
-            .map(|s| s.state);
-        edges.push(NeighborEdge {
-            direction: "incoming".to_owned(),
-            relation: inv_rel,
-            kb: src_kb,
-            id: src_id,
-            title: title_opt,
-            resolved: true,
-            epistemic_state: ep,
-        });
-    }
+    let schemas: std::collections::BTreeMap<&str, &KbSchema> = scoped
+        .authorized_handles(Capability::Read)
+        .into_iter()
+        .map(|h| (h.name(), h.schema()))
+        .collect();
+    let edges = traverse_neighbors(
+        index,
+        &NeighborsQuery {
+            root_kb: handle.name(),
+            root_id: &clean_id,
+            schemas: &schemas,
+            scope: &scope,
+        },
+        req,
+    )?;
 
     Ok(NeighborsOutcome {
         library: scoped.library_name().to_owned(),
@@ -345,10 +320,18 @@ pub(crate) fn read_meta_with_status(
         return Ok(Vec::new());
     };
     let recs = parse_meta_jsonl(&raw)?;
+    let active_verifs = fes2_index::epistemic::active_verification_indices(&recs);
     Ok(recs
         .into_iter()
-        .map(|record| {
-            let verification_status = evaluate_verification(parsed, &record);
+        .enumerate()
+        .map(|(idx, record)| {
+            let verification_status = if record.kind == fes2_model::MetaKind::Verification
+                && !active_verifs.contains(&idx)
+            {
+                None
+            } else {
+                evaluate_verification(parsed, &record)
+            };
             MetaRecordWithStatus {
                 record,
                 verification_status,

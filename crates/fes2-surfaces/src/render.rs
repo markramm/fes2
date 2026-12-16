@@ -5,11 +5,20 @@ use crate::render_queue::{
 };
 use fes2_model::{
     EntryProjection, EpistemicState, FesError, LintOutcome, LintSeverity, MetaOutcome,
-    NeighborsOutcome, OrientOutcome, Outcome, QueryOutcome, SchemaOutcome, VerificationStatus,
+    MigrateOutcome, NeighborsOutcome, OrientOutcome, Outcome, QueryOutcome, SchemaOutcome,
+    VerificationStatus,
 };
 use serde_json::json;
 
 pub fn render_outcome(outcome: &Outcome, format: OutputFormat) -> String {
+    render_outcome_with_opts(outcome, format, false)
+}
+
+pub fn render_outcome_with_opts(
+    outcome: &Outcome,
+    format: OutputFormat,
+    hide_entry_fields: bool,
+) -> String {
     match format {
         OutputFormat::Json => {
             serde_json::to_string_pretty(outcome).unwrap_or_else(|_| "{}".to_owned())
@@ -17,7 +26,7 @@ pub fn render_outcome(outcome: &Outcome, format: OutputFormat) -> String {
         OutputFormat::Jsonl => render_jsonl_outcome(outcome),
         OutputFormat::Ids => render_ids_outcome(outcome),
         OutputFormat::Yaml => serde_yaml::to_string(outcome).unwrap_or_else(|_| "---\n".to_owned()),
-        OutputFormat::Text => render_text_outcome(outcome),
+        OutputFormat::Text => render_text_outcome(outcome, hide_entry_fields),
     }
 }
 
@@ -48,6 +57,7 @@ fn render_jsonl_outcome(outcome: &Outcome) -> String {
         | Outcome::Lease(_)
         | Outcome::QueuePulse(_)
         | Outcome::Commit(_)
+        | Outcome::Migrate(_)
         | Outcome::Sync(_)
         | Outcome::Health(_)) => serde_json::to_string(other).unwrap_or_else(|_| "{}".to_owned()),
     }
@@ -97,6 +107,7 @@ fn render_ids_outcome(outcome: &Outcome) -> String {
         | Outcome::QueueBoard(_)
         | Outcome::QueuePulse(_)
         | Outcome::Commit(_)
+        | Outcome::Migrate(_)
         | Outcome::Sync(_)
         | Outcome::Health(_) => String::new(),
     }
@@ -143,7 +154,7 @@ fn epistemic_badge(state: EpistemicState) -> &'static str {
     }
 }
 
-fn render_text_outcome(outcome: &Outcome) -> String {
+fn render_text_outcome(outcome: &Outcome, hide_entry_fields: bool) -> String {
     match outcome {
         Outcome::Init(i) => format!(
             "[{}] initialized KB '{}' at {} (template={:?}, types=[{}])",
@@ -155,10 +166,10 @@ fn render_text_outcome(outcome: &Outcome) -> String {
         ),
         Outcome::Orient(o) => render_orient_text(o),
         Outcome::Query(q) => render_query_text(q),
-        Outcome::Entry(e) => render_entry_text(e),
+        Outcome::Entry(e) => render_entry_text(e, hide_entry_fields),
         Outcome::Entries(list) => list
             .iter()
-            .map(render_entry_text)
+            .map(|e| render_entry_text(e, hide_entry_fields))
             .collect::<Vec<_>>()
             .join("\n\n---\n\n"),
         Outcome::Section(s) => format!(
@@ -197,6 +208,7 @@ fn render_text_outcome(outcome: &Outcome) -> String {
         Outcome::Lease(l) => render_lease_text(l),
         Outcome::QueuePulse(p) => render_queue_pulse_text(p),
         Outcome::Commit(c) => render_commit_text(c),
+        Outcome::Migrate(m) => render_migrate_text(m),
         Outcome::Sync(s) => format!(
             "[{}] synced [{}]: indexed={}, removed={}",
             s.library,
@@ -218,6 +230,25 @@ fn render_orient_text(o: &OrientOutcome) -> String {
     let mut lines = vec![format!("library: {}", o.library)];
     if let Some(prof) = &o.profile {
         lines.push(format!("profile: {prof}"));
+    }
+    if let Some(lease) = &o.lease {
+        let run_tag = lease
+            .run_id
+            .as_deref()
+            .map(|r| format!(" run={r}"))
+            .unwrap_or_default();
+        lines.push(format!(
+            "lease: {}:{} worker={}{} expires={}",
+            lease.kb, lease.id, lease.worker_id, run_tag, lease.expires_at
+        ));
+    }
+    if !o.epistemic_counts.is_empty() {
+        let ep: Vec<String> = o
+            .epistemic_counts
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect();
+        lines.push(format!("epistemic_counts: {}", ep.join(", ")));
     }
     for kb in &o.kbs {
         lines.push(format!("kb: {} ({} entries)", kb.kb, kb.total_entries));
@@ -270,6 +301,9 @@ fn render_orient_text(o: &OrientOutcome) -> String {
             focal.path
         ));
         lines.push(focal.body.trim().to_owned());
+        if focal.body_truncated {
+            lines.push("[body truncated — omit --max-lines for full body]".to_owned());
+        }
     }
     for (sec_name, hits) in &o.sections {
         lines.push(format!("\n--- {sec_name} ({}) ---", hits.len()));
@@ -319,7 +353,7 @@ fn render_query_text(q: &QueryOutcome) -> String {
     lines.join("\n")
 }
 
-fn render_entry_text(e: &EntryProjection) -> String {
+fn render_entry_text(e: &EntryProjection, hide_fields: bool) -> String {
     let mut lines = vec![
         format!(
             "[{}] {} ({}, type={}) [{}]",
@@ -338,14 +372,16 @@ fn render_entry_text(e: &EntryProjection) -> String {
             e.body_lines.1
         ),
     ];
-    let domain_fields: Vec<String> = e
-        .fields
-        .iter()
-        .filter(|(k, _)| !matches!(k.as_str(), "id" | "title" | "type"))
-        .map(|(k, v)| format!("{k}={v}"))
-        .collect();
-    if !domain_fields.is_empty() {
-        lines.push(format!("fields: {}", domain_fields.join(", ")));
+    if !hide_fields && !e.fields.is_empty() {
+        let domain_fields: Vec<String> = e
+            .fields
+            .iter()
+            .filter(|(k, _)| !matches!(k.as_str(), "id" | "title" | "type"))
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect();
+        if !domain_fields.is_empty() {
+            lines.push(format!("fields: {}", domain_fields.join(", ")));
+        }
     }
     for comp in &e.epistemic.compromised_premises {
         lines.push(format!(
@@ -361,6 +397,46 @@ fn render_entry_text(e: &EntryProjection) -> String {
     }
     lines.push(String::new());
     lines.push(e.body.trim_end().to_owned());
+    if e.body_truncated {
+        lines.push("[body truncated — omit --max-lines for full body]".to_owned());
+    }
+    lines.join("\n")
+}
+
+fn render_migrate_text(m: &MigrateOutcome) -> String {
+    let dest = m.output_dir.as_deref().unwrap_or(if m.in_place {
+        "(in-place)"
+    } else {
+        "(dry-run)"
+    });
+    let mut lines = vec![
+        format!(
+            "migrate {} -> {} (dry_run={}, in_place={})",
+            m.source, dest, m.dry_run, m.in_place
+        ),
+        format!(
+            "  scanned={} migrated={} meta_records={} kbs=[{}]",
+            m.files_scanned,
+            m.entries_migrated,
+            m.meta_records_written,
+            m.kbs_migrated.join(", ")
+        ),
+    ];
+    if m.frontmatter_bytes_before > 0 || m.frontmatter_bytes_after > 0 {
+        lines.push(format!(
+            "  frontmatter_bytes: {} -> {} | relations_normalized={} yaml_aliases={}",
+            m.frontmatter_bytes_before,
+            m.frontmatter_bytes_after,
+            m.relations_normalized,
+            m.yaml_aliases_resolved
+        ));
+    }
+    for w in &m.warnings {
+        lines.push(format!("  warning: {w}"));
+    }
+    for s in &m.skipped {
+        lines.push(format!("  skipped: {s}"));
+    }
     lines.join("\n")
 }
 

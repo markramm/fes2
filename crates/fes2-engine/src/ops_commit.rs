@@ -138,7 +138,7 @@ pub fn exec_commit(
             repo_root: root.to_string_lossy().into_owned(),
             commit_sha: None,
             committed_paths: Vec::new(),
-            dry_run: false,
+            dry_run: req.dry_run,
         });
     }
 

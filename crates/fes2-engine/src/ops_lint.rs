@@ -1,19 +1,51 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
-use crate::validate::validate_entry_fields;
+use crate::validate::{validate_entry_fields_for_lint, LintValidationContext};
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
-    Capability, EpistemicState, FesError, LintFinding, LintOutcome, LintRequest, LintSeverity,
-    ReadScope,
+    Capability, EpistemicState, ErrorCode, FesError, LintFinding, LintOutcome, LintRequest,
+    LintSeverity, ReadScope,
 };
 use fes2_patch::{parse_entry, parse_entry_lenient};
 use fes2_protocols::lint_protocol_gates;
+use std::collections::BTreeSet;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MinSeverityFilter {
+    Warning,
+    Error,
+}
+
+impl MinSeverityFilter {
+    fn parse(raw: Option<&str>) -> Result<Self, FesError> {
+        match raw.map(str::trim).filter(|s| !s.is_empty()) {
+            None => Ok(Self::Warning),
+            Some(s) if s.eq_ignore_ascii_case("warning") || s.eq_ignore_ascii_case("warn") => {
+                Ok(Self::Warning)
+            }
+            Some(s) if s.eq_ignore_ascii_case("error") || s.eq_ignore_ascii_case("err") => {
+                Ok(Self::Error)
+            }
+            Some(other) => Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!("invalid lint min_severity '{other}'; expected 'error' or 'warning'"),
+            )),
+        }
+    }
+}
 
 pub fn exec_lint(
     scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     req: &LintRequest,
 ) -> Result<LintOutcome, FesError> {
+    if req.limit == Some(0) {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "lint limit must be >= 1",
+        ));
+    }
+    let min_severity = MinSeverityFilter::parse(req.min_severity.as_deref())?;
     let handles: Vec<&KbHandle> = if let Some(kb) = &req.kb {
         vec![scoped.resolve_kb_for(Some(kb), Capability::Read)?]
     } else {
@@ -24,7 +56,27 @@ pub fn exec_lint(
     let mut findings = Vec::new();
     let mut checked_entries = 0usize;
     for handle in handles {
-        lint_single_kb(handle, index, &scope, &mut checked_entries, &mut findings)?;
+        let vctx = LintValidationContext {
+            scoped,
+            handle,
+            index,
+            scope: &scope,
+            permissive: req.permissive,
+        };
+        lint_single_kb(&vctx, &mut checked_entries, &mut findings)?;
+    }
+
+    let rule_filter: BTreeSet<String> = req
+        .rules
+        .iter()
+        .map(|r| r.trim().to_ascii_lowercase())
+        .filter(|r| !r.is_empty())
+        .collect();
+    if !rule_filter.is_empty() {
+        findings.retain(|f| rule_filter.contains(&f.rule.to_ascii_lowercase()));
+    }
+    if min_severity == MinSeverityFilter::Error {
+        findings.retain(|f| f.severity == LintSeverity::Error);
     }
 
     let error_count = findings
@@ -35,6 +87,10 @@ pub fn exec_lint(
         .iter()
         .filter(|f| f.severity == LintSeverity::Warning)
         .count();
+
+    if let Some(lim) = req.limit {
+        findings.truncate(lim);
+    }
 
     Ok(LintOutcome {
         library: scoped.library_name().to_owned(),
@@ -100,12 +156,13 @@ fn lint_kb_index_hygiene(
 }
 
 fn lint_single_kb(
-    handle: &KbHandle,
-    index: &SqliteIndex,
-    scope: &ReadScope,
+    vctx: &LintValidationContext<'_>,
     checked_entries: &mut usize,
     findings: &mut Vec<LintFinding>,
 ) -> Result<(), FesError> {
+    let handle = vctx.handle;
+    let index = vctx.index;
+    let scope = vctx.scope;
     lint_kb_index_hygiene(handle, index, checked_entries, findings)?;
     let rows = index.list_kb_entries_with_paths(handle.name())?;
 
@@ -127,7 +184,7 @@ fn lint_single_kb(
             }
         };
 
-        if let Err(err) = validate_entry_fields(handle, &etype, &parsed.fields) {
+        if let Err(err) = validate_entry_fields_for_lint(vctx, &etype, &parsed.fields) {
             findings.push(LintFinding {
                 kb: handle.name().to_owned(),
                 id: Some(id.clone()),
@@ -189,7 +246,7 @@ fn check_links_and_epistemic(
     findings: &mut Vec<LintFinding>,
 ) -> Result<(), FesError> {
     for (rel, dst_kb, dst_id) in index.outgoing_links_in_scope(handle.name(), id, scope)? {
-        if index.entry_title(&dst_kb, &dst_id).is_none() {
+        if index.resolve_link_target(&dst_kb, &dst_id).is_none() {
             findings.push(LintFinding {
                 kb: handle.name().to_owned(),
                 id: Some(id.to_owned()),

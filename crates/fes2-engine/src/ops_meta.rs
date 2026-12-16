@@ -3,13 +3,15 @@ use crate::fs_lock::KbWriteLock;
 use crate::library::KbHandle;
 use crate::ops_read::{locate_entry, read_meta_with_status};
 use chrono::Utc;
-use fes2_index::compute_epistemic_summary;
-use fes2_index::SqliteIndex;
+use fes2_index::epistemic::normalize_anchor_quote;
+use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
     Capability, EntryId, ErrorCode, FesError, MetaAnchorTarget, MetaAppendRequest, MetaKind,
     MetaOutcome, MetaRecord, MetaResolveRequest,
 };
-use fes2_patch::{compute_target_hash, encode_meta_jsonl_line, parse_entry_lenient};
+use fes2_patch::{
+    compute_target_hash, encode_meta_jsonl_line, parse_entry_lenient, parse_meta_jsonl,
+};
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -80,20 +82,22 @@ pub fn exec_meta_append(
     } else {
         req.author.clone()
     };
+    let target_compact = parsed_target.to_compact_string();
+    let supersedes = find_superseded_verification_id(handle, &eid, req, &target_compact)?;
     let (now, rec_id) = next_meta_record_id();
     let record = MetaRecord {
         id: rec_id,
         ts: now,
         author: actor,
         kind: req.kind,
-        target: parsed_target.to_compact_string(),
+        target: target_compact,
         quote: req.quote.clone(),
         value_hash,
         source_ref: req.source_ref.clone(),
         scope: req.scope.clone(),
         verdict: req.verdict.clone(),
         resolved: req.resolved,
-        supersedes: None,
+        supersedes,
         data: req.data.clone(),
         note: req.note.clone(),
     };
@@ -308,4 +312,42 @@ fn validate_verification_verdict(raw: Option<&str>) -> Result<Option<String>, Fe
         }
     }
     Ok(lower)
+}
+
+fn find_superseded_verification_id(
+    handle: &KbHandle,
+    eid: &EntryId,
+    req: &MetaAppendRequest,
+    target_compact: &str,
+) -> Result<Option<String>, FesError> {
+    if req.kind != MetaKind::Verification {
+        return Ok(None);
+    }
+    let is_challenge_verdict = req.verdict.as_deref().is_some_and(|v| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "wrong" | "overstated"
+        )
+    });
+    if is_challenge_verdict {
+        return Ok(None);
+    }
+    let Some(raw) = handle.read_meta_raw(eid)? else {
+        return Ok(None);
+    };
+    let records = parse_meta_jsonl(&raw)?;
+    let req_quote = normalize_anchor_quote(req.quote.as_deref());
+    let prev = records.iter().rev().find(|r| {
+        if r.kind != MetaKind::Verification || r.target != target_compact {
+            return false;
+        }
+        let prev_is_challenge = r.verdict.as_deref().is_some_and(|v| {
+            matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "wrong" | "overstated"
+            )
+        });
+        !prev_is_challenge && normalize_anchor_quote(r.quote.as_deref()) == req_quote
+    });
+    Ok(prev.map(|r| r.id.clone()))
 }

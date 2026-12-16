@@ -1,8 +1,8 @@
 use crate::schema_sql::SqliteIndex;
-use fes2_model::{ErrorCode, FesError, KbSchema, ReadScope};
+use fes2_model::{EntryId, ErrorCode, FesError, KbSchema, ReadScope};
 use fes2_protocols::LintIndexLookup;
 use rusqlite::params;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone)]
 pub struct IndexedEntrySummary {
@@ -71,6 +71,45 @@ impl SqliteIndex {
                 |r| r.get(0),
             )
             .ok()
+    }
+
+    pub fn entry_type(&self, kb: &str, id: &str) -> Option<String> {
+        self.conn
+            .query_row(
+                "SELECT entry_type FROM idx_entry WHERE kb = ?1 AND id = ?2",
+                params![kb, id],
+                |r| r.get(0),
+            )
+            .ok()
+    }
+
+    /// Resolves a link target (`id`, `subdir/id`, `subdir/stem.md`, or `rel_path`) to its indexed entry `id`.
+    pub fn resolve_link_target(&self, kb: &str, raw_id: &str) -> Option<String> {
+        let clean = raw_id.strip_suffix(".md").unwrap_or(raw_id).trim();
+        if clean.is_empty() {
+            return None;
+        }
+        if self.entry_exists(kb, clean) {
+            return Some(clean.to_owned());
+        }
+        let rel_with_md = format!("{clean}.md");
+        if let Ok(found_id) = self.conn.query_row(
+            "SELECT id FROM idx_entry WHERE kb = ?1 AND (rel_path = ?2 OR rel_path = ?3)",
+            params![kb, rel_with_md, clean],
+            |r| r.get::<_, String>(0),
+        ) {
+            return Some(found_id);
+        }
+        if let Some((_, base)) = clean.rsplit_once('/') {
+            if self.entry_exists(kb, base) {
+                return Some(base.to_owned());
+            }
+            let slug = EntryId::slugify(base);
+            if slug != base && self.entry_exists(kb, &slug) {
+                return Some(slug);
+            }
+        }
+        None
     }
 
     pub fn scalar_field_value(&self, kb: &str, id: &str, field: &str) -> Option<String> {
@@ -205,7 +244,7 @@ impl SqliteIndex {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT relation, dst_kb, dst_id FROM idx_link
+                "SELECT DISTINCT relation, dst_kb, dst_id FROM idx_link
                  WHERE src_kb = ?1 AND src_id = ?2 ORDER BY relation, dst_kb, dst_id",
             )
             .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
@@ -230,15 +269,26 @@ impl SqliteIndex {
         id: &str,
         scope: &ReadScope,
     ) -> Result<Vec<(String, String, String)>, FesError> {
+        let rel_stem = self
+            .entry_rel_path(kb, id)
+            .map(|p| p.strip_suffix(".md").unwrap_or(&p).to_owned());
+        let suffix_pattern = format!("%/{}", escape_like_literal(id));
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT relation, src_kb, src_id FROM idx_link
-                 WHERE dst_kb = ?1 AND dst_id = ?2 ORDER BY relation, src_kb, src_id",
+                "SELECT DISTINCT relation, src_kb, src_id FROM idx_link
+                 WHERE dst_kb = ?1 AND (
+                     dst_id = ?2
+                     OR (?3 IS NOT NULL AND dst_id = ?3)
+                     OR (is_wikilink = 1 AND dst_id LIKE ?4 ESCAPE '\\')
+                 )
+                 ORDER BY relation, src_kb, src_id",
             )
             .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
-        let rows = stmt
-            .query_map(params![kb, id], |r| {
+        let mut seen = BTreeSet::new();
+        let mut out = Vec::new();
+        for item in stmt
+            .query_map(params![kb, id, rel_stem, suffix_pattern], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
@@ -248,8 +298,12 @@ impl SqliteIndex {
             .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?
             .filter_map(Result::ok)
             .filter(|(_, src_kb, _)| scope.contains(src_kb))
-            .collect();
-        Ok(rows)
+        {
+            if seen.insert(item.clone()) {
+                out.push(item);
+            }
+        }
+        Ok(out)
     }
 
     pub fn step_relation_hop_in_scope(
@@ -306,4 +360,15 @@ impl SqliteIndex {
             )
             .ok()
     }
+}
+
+fn escape_like_literal(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
 }

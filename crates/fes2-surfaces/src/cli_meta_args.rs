@@ -1,6 +1,21 @@
 use clap::{Subcommand, ValueEnum};
 use fes2_model::{EpistemicState, InitTemplate, MetaKind};
 
+const SWEEP_PROVISO_HELP: &str = "\
+PROVISO JSON SCHEMA (--from-proviso <PATH|->):
+  Required fields:
+    outcome (or status):
+      \"VerifiedAbsence\"  Corroborates absence (verdict=supports_absence); REQUIRES coverage.is_clean == true.
+      \"Hit\"              Positive hit (verdict=corroborates).
+      \"AccessBlocker\" / \"RateLimited\" / \"AwaitingHuman\" / \"Held\":
+                         Rejected as sweeps; log instead with `fes meta log <id> --kind work-log`.
+    coverage.is_clean:   Boolean; must be `true` for VerifiedAbsence.
+  Optional fields:
+    scope / source / query, note / summary,
+    coverage: { \"is_clean\": true, \"asked\": [...], \"not_searched\": [...], \"caveats\": [...] }
+  Example:
+    {\"outcome\":\"VerifiedAbsence\",\"scope\":\"pacer-2026\",\"coverage\":{\"is_clean\":true,\"asked\":[\"docket-9\"],\"not_searched\":[]}}";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum OutputFormat {
     /// Human and terminal-agent summary with epistemic badges
@@ -108,7 +123,7 @@ pub enum MetaSubcommand {
         #[arg(long, default_value = "entry")]
         target: String,
         /// Exact quoted phrase from body when `--target quote` is used (whitespace-normalized)
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         quote: Option<String>,
         /// Citation, file path, URL, or primary-source identifier
         #[arg(long = "source")]
@@ -126,7 +141,7 @@ pub enum MetaSubcommand {
         #[arg(long = "locator")]
         locator: Option<String>,
         /// Short verbatim excerpt supporting verification
-        #[arg(long = "excerpt")]
+        #[arg(long = "excerpt", allow_hyphen_values = true)]
         excerpt: Option<String>,
         /// Effective source date or timestamp (`YYYY-MM-DD` / RFC3339)
         #[arg(long = "as-of")]
@@ -138,10 +153,11 @@ pub enum MetaSubcommand {
         #[arg(long)]
         author: Option<String>,
         /// Verification notes
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         note: String,
     },
     /// Record a search sweep (`negative` logs coverage; `supports_absence` corroborates an absence claim; `contradicts` contests a positive hypothesis)
+    #[command(after_long_help = SWEEP_PROVISO_HELP)]
     Sweep {
         /// Entry ID or `<kb>:<id>` handle
         id: String,
@@ -160,7 +176,7 @@ pub enum MetaSubcommand {
         #[arg(long)]
         author: Option<String>,
         /// Exact query run and negative/disconfirming observation (optional with --from-proviso)
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         note: Option<String>,
     },
     /// Raise an explicit counter-evidence challenge against an entry or anchor (marks `contested`)
@@ -173,7 +189,7 @@ pub enum MetaSubcommand {
         #[arg(long, default_value = "entry")]
         target: String,
         /// Optional quoted span being challenged
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         quote: Option<String>,
         /// Counter-evidence source reference
         #[arg(long = "source")]
@@ -182,7 +198,7 @@ pub enum MetaSubcommand {
         #[arg(long)]
         author: Option<String>,
         /// Explanation of the contradiction or flaw
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         note: String,
     },
     /// Resolve an open challenge or contradicting sweep (appends resolution record; clears `contested`)
@@ -198,7 +214,7 @@ pub enum MetaSubcommand {
         #[arg(long)]
         author: Option<String>,
         /// Explanation of how the challenge was addressed or superseded
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         note: String,
     },
     /// Append a `work_log`, `review`, or `comment` record
@@ -214,7 +230,7 @@ pub enum MetaSubcommand {
         /// Actor appending the log (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
         #[arg(long)]
         author: Option<String>,
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         note: String,
     },
 }

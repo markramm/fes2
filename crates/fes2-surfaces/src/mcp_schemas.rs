@@ -1,6 +1,7 @@
+use crate::mcp_write_schemas::{write_coord_tools, write_entry_tools};
 use serde_json::{json, Value};
 
-fn tool_def(
+pub(crate) fn tool_def(
     name: &str,
     description: &str,
     schema: Value,
@@ -36,33 +37,48 @@ fn read_query_tools() -> Vec<Value> {
             json!({
                 "type": "object",
                 "properties": {
-                    "kb": { "type": "string" },
-                    "profile": { "type": "string" },
-                    "id": { "type": "string" },
-                    "budget_words": { "type": "integer", "minimum": 1 },
-                    "claim_worker": { "type": "string" },
-                    "claim_ttl_secs": { "type": "integer", "minimum": 1 }
+                    "kb": { "type": "string", "description": "Optional knowledge base name filter or disambiguator." },
+                    "profile": { "type": "string", "description": "Declared orient_profile name from kb.yaml (e.g. 'dev', 'reviewer')." },
+                    "id": { "type": "string", "description": "Focal entry ID or 'kb:id' handle to orient around." },
+                    "budget_words": { "type": "integer", "minimum": 1, "description": "Override word budget cap from the orient profile." },
+                    "claim_worker": { "type": "string", "description": "Atomically acquire a WAL TTL lease on the focal entry for this worker ID (mutates WAL lease state)." },
+                    "claim_ttl_secs": { "type": "integer", "minimum": 1, "description": "Lease TTL in seconds when 'claim_worker' is passed (defaults to 1800)." }
                 },
                 "additionalProperties": false
             }),
-            true,
+            false,
             false,
         ),
         tool_def(
             "kb_query",
-            "Search and filter KB entries with FTS5 ranking, structured where clauses, epistemic filters, and facets.",
+            "Search and filter KB entries with FTS5 ranking, structured where clauses, epistemic filters, sorting, and facets.",
             json!({
                 "type": "object",
                 "properties": {
-                    "kbs": { "type": "array", "items": { "type": "string" } },
-                    "text": { "type": "string" },
-                    "entry_type": { "type": "string" },
-                    "tag": { "type": "string" },
-                    "where": { "type": "array", "items": { "type": "string" } },
-                    "epistemic": { "type": "string", "enum": ["verified", "supported", "unverified", "stale", "contested", "refuted", "compromised"] },
-                    "group_by": { "type": "string" },
-                    "limit": { "type": "integer", "minimum": 1 },
-                    "offset": { "type": "integer", "minimum": 0 }
+                    "kbs": { "type": "array", "items": { "type": "string" }, "description": "Restrict search to specific knowledge base names." },
+                    "text": { "type": "string", "description": "Lexical FTS5 search query (omit for pure structured/epistemic filtering)." },
+                    "entry_type": { "type": "string", "description": "Filter by a single entry type declared in kb.yaml." },
+                    "entry_types": { "type": "array", "items": { "type": "string" }, "description": "Filter by multiple entry types declared in kb.yaml (OR-matched)." },
+                    "tag": { "type": "string", "description": "Filter by a single tag." },
+                    "tags": { "type": "array", "items": { "type": "string" }, "description": "Filter by multiple tags." },
+                    "where": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Structured frontmatter predicates: 'FIELD=VALUE', 'FIELD!=VALUE', 'FIELD>=VALUE', 'FIELD<=VALUE', 'FIELD>VALUE', 'FIELD<VALUE', or 'FIELD IN a,b'."
+                    },
+                    "epistemic": {
+                        "type": "string",
+                        "enum": ["verified", "supported", "unverified", "stale", "contested", "refuted", "compromised"],
+                        "description": "Filter by computed truth-functional epistemic state."
+                    },
+                    "group_by": { "type": "string", "description": "Aggregate facet counts by field name, 'type', 'kb', or 'epistemic'." },
+                    "sort": { "type": "string", "description": "Sort hits: 'score', 'date[:asc|:desc]', 'importance[:asc|:desc]', 'title[:asc|:desc]', or 'id[:asc|:desc]' (also '-field', 'asc:field', 'desc:field')." },
+                    "since": { "type": "string", "description": "Include entries updated/dated on or after this ISO date or RFC3339 timestamp." },
+                    "until": { "type": "string", "description": "Include entries updated/dated on or before this ISO date or RFC3339 timestamp." },
+                    "include_fields": { "type": "boolean", "description": "Include frontmatter 'fields' map on each hit (defaults to false for compact results)." },
+                    "fields": { "type": "array", "items": { "type": "string" }, "description": "Specific frontmatter field names to project onto each hit." },
+                    "limit": { "type": "integer", "minimum": 1, "description": "Maximum hits to return (must be >= 1; defaults to 25)." },
+                    "offset": { "type": "integer", "minimum": 0, "description": "Pagination offset into matched results (defaults to 0)." }
                 },
                 "additionalProperties": false
             }),
@@ -75,10 +91,11 @@ fn read_query_tools() -> Vec<Value> {
             json!({
                 "type": "object",
                 "properties": {
-                    "kb": { "type": "string" },
-                    "id": { "type": "string" },
-                    "ids": { "type": "array", "items": { "type": "string" } },
-                    "max_body_lines": { "type": "integer", "minimum": 1 }
+                    "kb": { "type": "string", "description": "Optional knowledge base name when 'id'/'ids' are unqualified." },
+                    "id": { "type": "string", "description": "Single entry ID or 'kb:id' handle (mutually exclusive with 'ids')." },
+                    "ids": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Non-empty batch of entry IDs or 'kb:id' handles." },
+                    "max_body_lines": { "type": "integer", "minimum": 1, "description": "Truncate Markdown body to N lines (sets body_truncated=true)." },
+                    "include_fields": { "type": "boolean", "description": "Include frontmatter 'fields' map in projection (defaults to true; set false for body-only)." }
                 },
                 "additionalProperties": false
             }),
@@ -97,10 +114,10 @@ fn read_graph_tools() -> Vec<Value> {
                 "type": "object",
                 "required": ["id"],
                 "properties": {
-                    "kb": { "type": "string" },
-                    "id": { "type": "string" },
-                    "heading": { "type": "string" },
-                    "block": { "type": "string" }
+                    "kb": { "type": "string", "description": "Optional knowledge base name when 'id' is unqualified." },
+                    "id": { "type": "string", "description": "Entry ID or 'kb:id' handle." },
+                    "heading": { "type": "string", "description": "Markdown heading title, slug, or '#heading' selector to extract." },
+                    "block": { "type": "string", "description": "Trailing '^block-id' anchor to extract." }
                 },
                 "additionalProperties": false
             }),
@@ -114,8 +131,12 @@ fn read_graph_tools() -> Vec<Value> {
                 "type": "object",
                 "required": ["id"],
                 "properties": {
-                    "kb": { "type": "string" },
-                    "id": { "type": "string" }
+                    "kb": { "type": "string", "description": "Optional knowledge base name when 'id' is unqualified." },
+                    "id": { "type": "string", "description": "Focal entry ID or 'kb:id' handle." },
+                    "depth": { "type": "integer", "minimum": 1, "description": "Traversal hop depth (must be >= 1; defaults to 1)." },
+                    "direction": { "type": "string", "enum": ["out", "in", "both"], "description": "Edge direction filter ('out', 'in', or 'both')." },
+                    "relations": { "type": "array", "items": { "type": "string" }, "description": "Restrict traversal to specific relation names." },
+                    "limit": { "type": "integer", "minimum": 1, "description": "Maximum neighbor edges to return (must be >= 1)." }
                 },
                 "additionalProperties": false
             }),
@@ -129,9 +150,13 @@ fn read_graph_tools() -> Vec<Value> {
                 "type": "object",
                 "required": ["id"],
                 "properties": {
-                    "kb": { "type": "string" },
-                    "id": { "type": "string" },
-                    "kind": { "type": "string" }
+                    "kb": { "type": "string", "description": "Optional knowledge base name when 'id' is unqualified." },
+                    "id": { "type": "string", "description": "Entry ID or 'kb:id' handle." },
+                    "kind": {
+                        "type": "string",
+                        "enum": ["verification", "sweep", "challenge", "work_log", "pass_log", "review", "absorption", "comment"],
+                        "description": "Optional filter by meta record kind."
+                    }
                 },
                 "additionalProperties": false
             }),
@@ -144,7 +169,11 @@ fn read_graph_tools() -> Vec<Value> {
             json!({
                 "type": "object",
                 "properties": {
-                    "kb": { "type": "string" }
+                    "kb": { "type": "string", "description": "Optional knowledge base name to scope lint checks." },
+                    "rules": { "type": "array", "items": { "type": "string" }, "description": "Optional list of specific lint rule IDs to run." },
+                    "min_severity": { "type": "string", "enum": ["error", "warning"], "description": "Minimum finding severity ('error' or 'warning')." },
+                    "limit": { "type": "integer", "minimum": 1, "description": "Maximum lint findings to return (must be >= 1)." },
+                    "permissive": { "type": "boolean", "description": "Treat schema warnings/soft violations permissively when supported." }
                 },
                 "additionalProperties": false
             }),
@@ -157,166 +186,14 @@ fn read_graph_tools() -> Vec<Value> {
             json!({
                 "type": "object",
                 "properties": {
-                    "action": { "type": "string", "enum": ["board", "ready", "pulse"] },
-                    "kb": { "type": "string" },
-                    "limit": { "type": "integer", "minimum": 1 },
-                    "since": { "type": "string" }
+                    "action": { "type": "string", "enum": ["board", "ready", "pulse"], "description": "Queue view: 'board' (all lanes), 'ready' (dispatchable items), or 'pulse' (leases + proposed + recent meta)." },
+                    "kb": { "type": "string", "description": "Optional knowledge base name filter." },
+                    "limit": { "type": "integer", "minimum": 1, "description": "Maximum items/events to return for 'ready' or 'pulse' (must be >= 1)." },
+                    "since": { "type": "string", "description": "RFC3339 timestamp filter for 'pulse' recent_meta events." }
                 },
                 "additionalProperties": false
             }),
             true,
-            false,
-        ),
-    ]
-}
-
-fn write_entry_tools() -> Vec<Value> {
-    vec![
-        tool_def(
-            "kb_create",
-            "Create a schema-validated Markdown entry on disk.",
-            json!({
-                "type": "object",
-                "required": ["title"],
-                "properties": {
-                    "kb": { "type": "string" },
-                    "entry_type": { "type": "string" },
-                    "id": { "type": "string" },
-                    "title": { "type": "string" },
-                    "summary": { "type": "string" },
-                    "tags": { "type": "array", "items": { "type": "string" } },
-                    "fields": { "type": "object" },
-                    "body": { "type": "string" },
-                    "dry_run": { "type": "boolean" }
-                },
-                "additionalProperties": false
-            }),
-            false,
-            false,
-        ),
-        tool_def(
-            "kb_patch",
-            "Surgically patch frontmatter fields, headings, or ^blocks without reformatting untouched bytes (supports expect_hash CAS).",
-            json!({
-                "type": "object",
-                "required": ["id", "ops"],
-                "properties": {
-                    "kb": { "type": "string" },
-                    "id": { "type": "string" },
-                    "expect_hash": { "type": "string" },
-                    "reason": { "type": "string" },
-                    "ops": { "type": "array", "items": { "type": "object" } },
-                    "dry_run": { "type": "boolean" }
-                },
-                "additionalProperties": false
-            }),
-            false,
-            false,
-        ),
-        tool_def(
-            "kb_move",
-            "Move an entry to a new relative .md path inside its KB.",
-            json!({
-                "type": "object",
-                "required": ["id", "new_rel_path"],
-                "properties": {
-                    "kb": { "type": "string" },
-                    "id": { "type": "string" },
-                    "new_rel_path": { "type": "string" }
-                },
-                "additionalProperties": false
-            }),
-            false,
-            false,
-        ),
-        tool_def(
-            "kb_delete",
-            "Delete an entry and its companion .kb/meta/ ledger (supports expect_hash CAS and dry_run).",
-            json!({
-                "type": "object",
-                "required": ["id"],
-                "properties": {
-                    "kb": { "type": "string" },
-                    "id": { "type": "string" },
-                    "expect_hash": { "type": "string" },
-                    "dry_run": { "type": "boolean" }
-                },
-                "additionalProperties": false
-            }),
-            false,
-            true,
-        ),
-    ]
-}
-
-fn write_coord_tools() -> Vec<Value> {
-    vec![
-        tool_def(
-            "kb_meta_append",
-            "Append an epistemic meta record (verification, sweep, challenge, work_log, review, comment) or resolve an open challenge.",
-            json!({
-                "type": "object",
-                "required": ["id", "note"],
-                "properties": {
-                    "kb": { "type": "string" },
-                    "id": { "type": "string" },
-                    "kind": { "type": "string" },
-                    "author": { "type": "string" },
-                    "target": { "type": "string" },
-                    "quote": { "type": "string" },
-                    "source_ref": { "type": "string" },
-                    "scope": { "type": "string" },
-                    "verdict": { "type": "string" },
-                    "resolved": { "type": "boolean" },
-                    "challenge_id": { "type": "string" },
-                    "data": { "type": "object" },
-                    "note": { "type": "string" }
-                },
-                "additionalProperties": false
-            }),
-            false,
-            false,
-        ),
-        tool_def(
-            "queue_act",
-            "Act on the multi-agent queue via WAL leases ('claim', 'heartbeat', 'release') or validated state transitions ('transition').",
-            json!({
-                "type": "object",
-                "required": ["action", "id"],
-                "properties": {
-                    "action": { "type": "string", "enum": ["claim", "heartbeat", "release", "transition"] },
-                    "kb": { "type": "string" },
-                    "id": { "type": "string" },
-                    "worker_id": { "type": "string" },
-                    "run_id": { "type": "string" },
-                    "ttl_secs": { "type": "integer", "minimum": 1 },
-                    "to_status": { "type": "string" },
-                    "reason": { "type": "string" },
-                    "expect_hash": { "type": "string" },
-                    "release_lease": { "type": "boolean" }
-                },
-                "additionalProperties": false
-            }),
-            false,
-            false,
-        ),
-        tool_def(
-            "kb_feedback",
-            "Record an agent or human tool usability friction report (ADR-0005).",
-            json!({
-                "type": "object",
-                "required": ["slug", "friction"],
-                "properties": {
-                    "slug": { "type": "string" },
-                    "persona": { "type": "string" },
-                    "context": { "type": "string" },
-                    "friction": { "type": "string" },
-                    "worked_well": { "type": "string" },
-                    "dir": { "type": "string" }
-                },
-                "additionalProperties": false
-            }),
-            false,
             false,
         ),
     ]

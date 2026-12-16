@@ -1,0 +1,469 @@
+use crate::fs_lock::{atomic_write_bytes, atomic_write_str, ensure_gitignore_entry};
+use crate::ops_migrate_schema::build_v2_kb_yaml;
+use crate::ops_migrate_transform::{
+    count_out_of_scope_links, transform_markdown_bytes, TransformedEntry,
+};
+use fes2_model::{EntryId, ErrorCode, FesError, MigrateOutcome, MigrateRequest};
+use fes2_patch::encode_meta_jsonl_line;
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+struct DiscoveredKb {
+    name: String,
+    rel_dir: PathBuf,
+    source_dir: PathBuf,
+}
+
+struct PreparedKb {
+    name: String,
+    rel_dir: PathBuf,
+    dest_dir: PathBuf,
+    kb_yaml: String,
+    entries: Vec<(PathBuf, TransformedEntry)>,
+}
+
+pub fn exec_migrate(req: &MigrateRequest) -> Result<MigrateOutcome, FesError> {
+    validate_migrate_request(req)?;
+    let kbs = discover_source_kbs(req)?;
+    if kbs.is_empty() {
+        return Err(FesError::new(
+            ErrorCode::NotFound,
+            format!("no knowledge bases found under '{}'", req.source.display()),
+        ));
+    }
+    let multi_kb = kbs.len() > 1 || req.source.join(".fes2-library.toml").is_file();
+
+    let mut outcome = MigrateOutcome {
+        source: req.source.to_string_lossy().into_owned(),
+        output_dir: req
+            .out
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned()),
+        dry_run: req.dry_run,
+        in_place: req.in_place,
+        ..MigrateOutcome::default()
+    };
+
+    let mut prepared = Vec::with_capacity(kbs.len());
+    let mut migrated_ids: BTreeSet<(String, String)> = BTreeSet::new();
+
+    for kb in &kbs {
+        let prep = prepare_kb(req, kb, &mut outcome, &mut migrated_ids)?;
+        outcome.kbs_migrated.push(kb.name.clone());
+        prepared.push(prep);
+    }
+
+    for prep in &prepared {
+        for (_, entry) in &prep.entries {
+            outcome.out_of_scope_links +=
+                count_out_of_scope_links(&entry.link_targets, &prep.name, &migrated_ids);
+        }
+    }
+
+    if !req.dry_run {
+        write_migrated_kbs(req, multi_kb, &prepared, &mut outcome)?;
+    }
+
+    Ok(outcome)
+}
+
+fn validate_migrate_request(req: &MigrateRequest) -> Result<(), FesError> {
+    if !req.source.exists() {
+        return Err(FesError::new(
+            ErrorCode::NotFound,
+            format!("migration source '{}' does not exist", req.source.display()),
+        ));
+    }
+    if !req.source.is_dir() {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!(
+                "migration source '{}' is not a directory",
+                req.source.display()
+            ),
+        ));
+    }
+    if req.in_place && req.out.is_some() {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "--in-place and --out cannot be used together",
+        ));
+    }
+    if !req.dry_run && !req.in_place && req.out.is_none() {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "migrate requires --dry-run, --out <DIR>, or --in-place",
+        )
+        .with_suggestion("Pass --dry-run to preview or --out <dir> for a non-destructive copy."));
+    }
+    if req.in_place && !req.dry_run && !req.force && is_git_dirty(&req.source) {
+        return Err(FesError::new(
+            ErrorCode::Conflict,
+            format!(
+                "refusing --in-place migration on dirty git working tree '{}'",
+                req.source.display()
+            ),
+        )
+        .with_suggestion("Commit/stash changes first, or use --dry-run, --out <dir>, or --force."));
+    }
+    if let Some(out_dir) = &req.out {
+        if !req.dry_run && !req.force && dir_is_non_empty(out_dir)? {
+            return Err(FesError::new(
+                ErrorCode::Conflict,
+                format!(
+                    "destination directory '{}' already exists and is non-empty",
+                    out_dir.display()
+                ),
+            )
+            .with_suggestion("Choose an empty output path or pass --force to overwrite."));
+        }
+    }
+    Ok(())
+}
+
+fn is_git_dirty(dir: &Path) -> bool {
+    let Ok(out) = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["status", "--porcelain"])
+        .output()
+    else {
+        return false;
+    };
+    out.status.success() && !String::from_utf8_lossy(&out.stdout).trim().is_empty()
+}
+
+fn dir_is_non_empty(dir: &Path) -> Result<bool, FesError> {
+    if !dir.exists() {
+        return Ok(false);
+    }
+    let mut rd = std::fs::read_dir(dir).map_err(|e| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed reading '{}': {e}", dir.display()),
+        )
+    })?;
+    Ok(rd.next().is_some())
+}
+
+fn discover_source_kbs(req: &MigrateRequest) -> Result<Vec<DiscoveredKb>, FesError> {
+    let lib_toml = req.source.join(".fes2-library.toml");
+    if lib_toml.is_file() {
+        return discover_from_library_toml(&req.source, &lib_toml, req.kb_name.as_deref());
+    }
+    if req.source.join("kb.yaml").is_file() {
+        let name = infer_single_kb_name(&req.source, req.kb_name.as_deref());
+        return Ok(vec![DiscoveredKb {
+            name,
+            rel_dir: PathBuf::new(),
+            source_dir: req.source.clone(),
+        }]);
+    }
+
+    let mut sub_kbs = Vec::new();
+    let entries = std::fs::read_dir(&req.source).map_err(|e| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed listing '{}': {e}", req.source.display()),
+        )
+    })?;
+    let mut child_dirs = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            let fname = entry.file_name();
+            let name = fname.to_string_lossy();
+            if !name.starts_with('.') && path.join("kb.yaml").is_file() {
+                child_dirs.push(path);
+            }
+        }
+    }
+    child_dirs.sort();
+    for child in child_dirs {
+        let dir_name = child
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("kb")
+            .to_owned();
+        let rel_dir = PathBuf::from(&dir_name);
+        let name = infer_single_kb_name(&child, None);
+        sub_kbs.push(DiscoveredKb {
+            name,
+            rel_dir,
+            source_dir: child,
+        });
+    }
+    if !sub_kbs.is_empty() {
+        return Ok(sub_kbs);
+    }
+
+    let name = infer_single_kb_name(&req.source, req.kb_name.as_deref());
+    Ok(vec![DiscoveredKb {
+        name,
+        rel_dir: PathBuf::new(),
+        source_dir: req.source.clone(),
+    }])
+}
+
+fn discover_from_library_toml(
+    source_root: &Path,
+    toml_path: &Path,
+    override_name: Option<&str>,
+) -> Result<Vec<DiscoveredKb>, FesError> {
+    let raw = std::fs::read_to_string(toml_path).map_err(|e| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed reading '{}': {e}", toml_path.display()),
+        )
+    })?;
+    let val: toml::Value = toml::from_str(&raw).map_err(|e| {
+        FesError::new(
+            ErrorCode::ValidationFailed,
+            format!("invalid '{}': {e}", toml_path.display()),
+        )
+    })?;
+    let mut out = Vec::new();
+    if let Some(kbs_tbl) = val.get("kbs").and_then(toml::Value::as_table) {
+        for (kb_key, entry) in kbs_tbl {
+            let rel = entry
+                .get("path")
+                .and_then(toml::Value::as_str)
+                .unwrap_or(kb_key.as_str());
+            let rel_dir = PathBuf::from(rel);
+            let source_dir = source_root.join(&rel_dir);
+            if source_dir.is_dir() {
+                let name = if kbs_tbl.len() == 1 {
+                    override_name.unwrap_or(kb_key).to_owned()
+                } else {
+                    kb_key.clone()
+                };
+                out.push(DiscoveredKb {
+                    name,
+                    rel_dir,
+                    source_dir,
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn infer_single_kb_name(kb_dir: &Path, override_name: Option<&str>) -> String {
+    if let Some(explicit) = override_name.map(str::trim).filter(|s| !s.is_empty()) {
+        return explicit.to_owned();
+    }
+    let kb_yaml_path = kb_dir.join("kb.yaml");
+    if let Ok(raw) = std::fs::read_to_string(&kb_yaml_path) {
+        if let Ok(val) = serde_yaml::from_str::<serde_yaml::Value>(&raw) {
+            if let Some(name) = val
+                .get("name")
+                .and_then(serde_yaml::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                return name.to_owned();
+            }
+        }
+    }
+    let canon = std::fs::canonicalize(kb_dir).unwrap_or_else(|_| kb_dir.to_path_buf());
+    canon
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(EntryId::slugify)
+        .unwrap_or_else(|| "kb".to_owned())
+}
+
+fn prepare_kb(
+    req: &MigrateRequest,
+    kb: &DiscoveredKb,
+    outcome: &mut MigrateOutcome,
+    migrated_ids: &mut BTreeSet<(String, String)>,
+) -> Result<PreparedKb, FesError> {
+    let mut md_files = Vec::new();
+    collect_markdown_files(&kb.source_dir, &kb.source_dir, &mut md_files)?;
+    md_files.sort();
+    if let Some(limit) = req.max_entries.filter(|&n| n > 0) {
+        md_files.truncate(limit);
+    }
+
+    let mut entries = Vec::with_capacity(md_files.len());
+    let mut schema_inputs: Vec<(String, BTreeMap<String, Value>)> = Vec::new();
+
+    for rel_path in md_files {
+        outcome.files_scanned += 1;
+        let full_path = kb.source_dir.join(&rel_path);
+        let raw = match std::fs::read(&full_path) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                outcome
+                    .skipped
+                    .push(format!("{}:{}", kb.name, rel_path.display()));
+                outcome.warnings.push(format!(
+                    "skipped '{}:{}': read error: {e}",
+                    kb.name,
+                    rel_path.display()
+                ));
+                continue;
+            }
+        };
+        match transform_markdown_bytes(&kb.name, &rel_path, &raw) {
+            Ok(tr) => {
+                outcome.entries_migrated += 1;
+                outcome.frontmatter_bytes_before += tr.fm_bytes_before;
+                outcome.frontmatter_bytes_after += tr.fm_bytes_after;
+                outcome.meta_records_written += tr.meta_records.len();
+                outcome.tier3_downgrades += tr.tier3_downgrades;
+                outcome.yaml_aliases_resolved += tr.yaml_aliases_resolved;
+                outcome.relations_normalized += tr.relations_normalized;
+                migrated_ids.insert((kb.name.clone(), tr.id.clone()));
+                schema_inputs.push((tr.entry_type.clone(), tr.clean_fields.clone()));
+                entries.push((rel_path, tr));
+            }
+            Err(e) => {
+                outcome
+                    .skipped
+                    .push(format!("{}:{}", kb.name, rel_path.display()));
+                outcome.warnings.push(format!(
+                    "skipped '{}:{}': {}",
+                    kb.name,
+                    rel_path.display(),
+                    e.message
+                ));
+            }
+        }
+    }
+
+    let existing_kb_yaml = std::fs::read_to_string(kb.source_dir.join("kb.yaml")).ok();
+    let kb_yaml = build_v2_kb_yaml(&kb.name, existing_kb_yaml.as_deref(), &schema_inputs)?;
+    let dest_dir = match &req.out {
+        Some(out_root) => {
+            if kb.rel_dir.as_os_str().is_empty() {
+                out_root.clone()
+            } else {
+                out_root.join(&kb.rel_dir)
+            }
+        }
+        None => kb.source_dir.clone(),
+    };
+
+    Ok(PreparedKb {
+        name: kb.name.clone(),
+        rel_dir: kb.rel_dir.clone(),
+        dest_dir,
+        kb_yaml,
+        entries,
+    })
+}
+
+fn collect_markdown_files(
+    root: &Path,
+    cur: &Path,
+    out: &mut Vec<PathBuf>,
+) -> Result<(), FesError> {
+    let rd = std::fs::read_dir(cur).map_err(|e| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed reading directory '{}': {e}", cur.display()),
+        )
+    })?;
+    let mut children: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+    children.sort();
+    for path in children {
+        let Some(fname) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if fname.starts_with('.') {
+            continue;
+        }
+        if path.is_dir() {
+            collect_markdown_files(root, &path, out)?;
+        } else if path.is_file()
+            && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("md"))
+            && !fname.eq_ignore_ascii_case("README.md")
+        {
+            if let Ok(rel) = path.strip_prefix(root) {
+                out.push(rel.to_path_buf());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn write_migrated_kbs(
+    req: &MigrateRequest,
+    multi_kb: bool,
+    prepared: &[PreparedKb],
+    outcome: &mut MigrateOutcome,
+) -> Result<(), FesError> {
+    for prep in prepared {
+        std::fs::create_dir_all(prep.dest_dir.join(".kb").join("meta")).map_err(|e| {
+            FesError::new(
+                ErrorCode::IoError,
+                format!("failed creating '{}': {e}", prep.dest_dir.display()),
+            )
+        })?;
+        for (rel_path, entry) in &prep.entries {
+            let dest_md = prep.dest_dir.join(rel_path);
+            atomic_write_bytes(&dest_md, &entry.cleaned_bytes)?;
+            if !entry.meta_records.is_empty() {
+                write_meta_file(prep, entry, outcome)?;
+            }
+        }
+        atomic_write_str(&prep.dest_dir.join("kb.yaml"), &prep.kb_yaml)?;
+        ensure_gitignore_entry(&prep.dest_dir, ".kb/.write.lock")?;
+    }
+
+    if multi_kb {
+        if let Some(out_root) = &req.out {
+            write_library_toml(out_root, prepared)?;
+        }
+    }
+    Ok(())
+}
+
+fn write_meta_file(
+    prep: &PreparedKb,
+    entry: &TransformedEntry,
+    outcome: &mut MigrateOutcome,
+) -> Result<(), FesError> {
+    let eid = match EntryId::parse_lenient(&entry.id) {
+        Ok(valid) => valid,
+        Err(e) => {
+            outcome.warnings.push(format!(
+                "skipped meta ledger for '{}:{}': {}",
+                prep.name, entry.id, e.message
+            ));
+            return Ok(());
+        }
+    };
+    let meta_path = prep
+        .dest_dir
+        .join(".kb")
+        .join("meta")
+        .join(eid.encoded_meta_filename());
+    let mut buf = String::new();
+    for rec in &entry.meta_records {
+        buf.push_str(&encode_meta_jsonl_line(rec)?);
+    }
+    atomic_write_bytes(&meta_path, buf.as_bytes())
+}
+
+fn write_library_toml(out_root: &Path, prepared: &[PreparedKb]) -> Result<(), FesError> {
+    let lib_name = out_root
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(EntryId::slugify)
+        .unwrap_or_else(|| "migrated".to_owned());
+    let mut out = format!("library = \"{}\"\n", lib_name.replace('"', ""));
+    for prep in prepared {
+        let rel = if prep.rel_dir.as_os_str().is_empty() {
+            prep.name.as_str()
+        } else {
+            prep.rel_dir.to_str().unwrap_or(prep.name.as_str())
+        };
+        out.push_str(&format!("\n[kbs.{}]\npath = \"{}\"\n", prep.name, rel));
+    }
+    atomic_write_str(&out_root.join(".fes2-library.toml"), &out)
+}

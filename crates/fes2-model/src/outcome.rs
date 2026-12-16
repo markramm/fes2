@@ -3,7 +3,7 @@ use crate::epistemic::{EpistemicState, EpistemicSummary, MatchVerdict, SpanInfo}
 use crate::error::{ErrorCode, FesError};
 use crate::meta::{MetaRecord, VerificationStatus};
 use crate::queue::{
-    CommitOutcome, LeaseOutcome, QueueBoardOutcome, QueuePulseOutcome, QueueReadyOutcome,
+    CommitOutcome, LeaseRecord, QueueBoardOutcome, QueuePulseOutcome, QueueReadyOutcome,
 };
 use crate::request::InitTemplate;
 use serde::{Deserialize, Serialize};
@@ -110,15 +110,19 @@ pub struct LeftOutItem {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct OrientOutcome {
     pub library: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kbs: Vec<KbOrientSummary>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub epistemic_counts: BTreeMap<String, usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focal_entry: Option<EntryProjection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease: Option<LeaseRecord>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sections: BTreeMap<String, Vec<EntryHit>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -231,6 +235,30 @@ pub struct SyncOutcome {
     pub files_removed: usize,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MigrateOutcome {
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_dir: Option<String>,
+    pub dry_run: bool,
+    pub in_place: bool,
+    #[serde(default)]
+    pub kbs_migrated: Vec<String>,
+    pub files_scanned: usize,
+    pub entries_migrated: usize,
+    pub frontmatter_bytes_before: usize,
+    pub frontmatter_bytes_after: usize,
+    pub meta_records_written: usize,
+    pub tier3_downgrades: usize,
+    pub yaml_aliases_resolved: usize,
+    pub relations_normalized: usize,
+    pub out_of_scope_links: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HealthOutcome {
     pub library: String,
@@ -279,9 +307,10 @@ pub enum Outcome {
     Feedback(FeedbackOutcome),
     QueueBoard(QueueBoardOutcome),
     QueueReady(QueueReadyOutcome),
-    Lease(LeaseOutcome),
+    Lease(crate::queue::LeaseOutcome),
     QueuePulse(QueuePulseOutcome),
     Commit(CommitOutcome),
+    Migrate(MigrateOutcome),
     Sync(SyncOutcome),
     Health(HealthOutcome),
 }
@@ -306,6 +335,7 @@ impl Outcome {
             Self::Lease(_) => "lease",
             Self::QueuePulse(_) => "queue_pulse",
             Self::Commit(_) => "commit",
+            Self::Migrate(_) => "migrate",
             Self::Sync(_) => "sync",
             Self::Health(_) => "health",
         }
@@ -369,6 +399,9 @@ impl Outcome {
                 .map_err(decode_err),
             "commit" => serde_json::from_value(value)
                 .map(Self::Commit)
+                .map_err(decode_err),
+            "migrate" => serde_json::from_value(value)
+                .map(Self::Migrate)
                 .map_err(decode_err),
             "sync" => serde_json::from_value(value)
                 .map(Self::Sync)

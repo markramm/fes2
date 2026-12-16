@@ -22,8 +22,9 @@ pub use meta::{MetaAnchorTarget, MetaKind, MetaRecord, VerificationStatus};
 pub use outcome::{
     EntryHit, EntryProjection, FacetBucket, FeedbackOutcome, HealthOutcome, InitOutcome,
     KbOrientSummary, KbTypeSummary, LeftOutItem, LintFinding, LintOutcome, LintSeverity,
-    MetaOutcome, MetaRecordWithStatus, NeighborEdge, NeighborsOutcome, OrientOutcome, Outcome,
-    QueryOutcome, SchemaKbDetail, SchemaOutcome, SectionOutcome, SyncOutcome, WriteOutcome,
+    MetaOutcome, MetaRecordWithStatus, MigrateOutcome, NeighborEdge, NeighborsOutcome,
+    OrientOutcome, Outcome, QueryOutcome, SchemaKbDetail, SchemaOutcome, SectionOutcome,
+    SyncOutcome, WriteOutcome,
 };
 pub use queue::{
     AuthMode, CommitOutcome, CommitRequest, LeaseOutcome, LeaseRecord, Principal, PulseEvent,
@@ -33,9 +34,9 @@ pub use queue::{
 };
 pub use request::{
     CreateRequest, DeleteRequest, FeedbackRequest, GetRequest, InitRequest, InitTemplate,
-    LintRequest, MetaAppendRequest, MetaListRequest, MetaResolveRequest, MoveRequest,
-    NeighborsRequest, OrientRequest, PatchOp, PatchRequest, QueryRequest, Request, SchemaRequest,
-    SectionRequest,
+    LintRequest, MetaAppendRequest, MetaListRequest, MetaResolveRequest, MigrateRequest,
+    MoveRequest, NeighborsRequest, OrientRequest, PatchOp, PatchRequest, QueryRequest, Request,
+    SchemaRequest, SectionRequest,
 };
 pub use schema::{
     EpistemicPolicySpec, EpistemicRole, FieldItemSpec, FieldSpec, FieldType, KbSchema,
