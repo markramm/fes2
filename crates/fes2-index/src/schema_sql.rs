@@ -58,7 +58,6 @@ CREATE TABLE IF NOT EXISTS idx_entry (
     open_challenges INTEGER NOT NULL,
     UNIQUE (kb, id)
 );
-CREATE INDEX IF NOT EXISTS idx_entry_mtime ON idx_entry (kb, mtime_ns DESC);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS idx_fts USING fts5(
     kb UNINDEXED,
@@ -385,7 +384,6 @@ fn ensure_entry_mtime_upgraded(conn: &Connection) -> Result<(), FesError> {
     if !cols.iter().any(|c| c == "mtime_ns") {
         conn.execute_batch(
             "ALTER TABLE idx_entry ADD COLUMN mtime_ns INTEGER NOT NULL DEFAULT 0;
-             CREATE INDEX IF NOT EXISTS idx_entry_mtime ON idx_entry (kb, mtime_ns DESC);
              UPDATE idx_entry SET mtime_ns = COALESCE(
                  (SELECT fs.mtime_ns FROM idx_file_stat fs
                   WHERE fs.kb = idx_entry.kb AND fs.entry_id = idx_entry.id AND fs.kind = 'md'
@@ -400,5 +398,14 @@ fn ensure_entry_mtime_upgraded(conn: &Connection) -> Result<(), FesError> {
             )
         })?;
     }
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_entry_mtime ON idx_entry (kb, mtime_ns DESC);",
+    )
+    .map_err(|err| {
+        FesError::new(
+            ErrorCode::IndexError,
+            format!("failed creating idx_entry_mtime index: {err}"),
+        )
+    })?;
     Ok(())
 }
