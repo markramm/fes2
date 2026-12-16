@@ -7,7 +7,7 @@ effort: S
 kind: feature
 milestone: M2
 priority: medium
-rank: 7
+rank: 8
 status: accepted
 touches:
   - fes2-protocols
@@ -20,6 +20,7 @@ tags:
   - protocols
   - lint
   - ux
+subtask_of: m2b-protocols-query-algebra-and-rest-sse
 ---
 
 # Protocol slot lint validation, invalid temporal/coord warnings, and `fes schema`/`orient` protocol visibility
@@ -31,12 +32,14 @@ Close schema-validation and developer/agent UX gaps surfaced during Stage 2 Hall
 ## Scope
 
 - Extend `validate_slot_references` in `fes2-protocols` to validate protocol slot keys across `temporal` (`valid_from`/`valid_until`), `quantifiable`/`financial`, `identifiable`, and `synthesizing` (`draws_on`/`hubs`/`spokes_reviewed_not_cited`).
-- Emit `fes lint` warnings when `kb.yaml` declares unknown protocol slot keys or when frontmatter carries invalid `temporal` dates/intervals or out-of-range `locatable` coordinates.
+- Emit `fes lint` warnings when `kb.yaml` declares unknown protocol slot keys, unsupported multi-slot `quantifiable`/`financial` shapes (bare list `[{...}]` or non-`entries` nested map `{ ceiling: {...} }`) that would otherwise drop rows silently, or frontmatter carrying invalid `temporal` dates/intervals or out-of-range `locatable` coordinates.
 - Display compiled `protocols:` bindings on types in `fes schema` (text and JSON) and `fes orient`.
+- Emit a `did_you_mean` hint (`synthesizing.spoke`) when a caller queries `synthesizing.source`, and document the dotted `group_by` allowlist in `fes query --help` and MCP `kb_query` schema descriptions.
 - Align `fes sync --help` and add an explicit `--rebuild` flag if full-reindex invocation is needed.
 
 ## Acceptance Criteria
 
-- Unknown protocol slot keys in `kb.yaml` and unparseable `temporal` / out-of-range `locatable` values in entry frontmatter surface deterministic findings in `fes lint`.
+- Unknown protocol slot keys or unsupported multi-slot `quantifiable`/`financial` shapes in `kb.yaml`, as well as unparseable `temporal` / out-of-range `locatable` values in entry frontmatter, surface deterministic findings in `fes lint`.
 - `fes schema` (text + JSON) and `fes orient` include type `protocols:` bindings without breaking existing consumers.
-- Automated unit and CLI integration tests verify the new warnings, `fes schema`/`orient` output, and `fes sync --help`.
+- Querying `synthesizing.source` suggests `synthesizing.spoke` via `did_you_mean`, and `fes query --help` / MCP `kb_query` list supported dotted `group_by` targets.
+- Automated unit and CLI integration tests verify the new warnings, hints, `fes schema`/`orient` output, and `fes sync --help`.

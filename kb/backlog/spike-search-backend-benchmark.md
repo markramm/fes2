@@ -4,7 +4,7 @@ title: "Spike: Benchmark SQLite+ONNX vectors vs. Tantivy+vectors+reranker on a 2
 type: backlog_item
 kind: spike
 status: planned
-milestone: M2
+milestone: M3
 priority: high
 effort: S
 blocked_by:
@@ -17,6 +17,7 @@ tags:
   - spike
   - search
   - benchmark
+rank: 11
 ---
 
 # Spike: Benchmark SQLite+ONNX vs. Tantivy+vectors+reranker on a 28k-file corpus

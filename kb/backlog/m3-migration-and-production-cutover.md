@@ -10,6 +10,7 @@ effort: L
 blocked_by:
   - m2-core-protocols-queues-and-daemon
   - spike-search-backend-benchmark
+  - m3-1-trial-readiness-pin-ids-profiles-and-skills
 tracks:
   - adr-0001
   - adr-0002
@@ -27,6 +28,7 @@ tags:
   - milestone
   - migration
   - production
+rank: 15
 ---
 
 # M3: `fes2 migrate`, frontmatter log extraction, hybrid search, and production cutover
