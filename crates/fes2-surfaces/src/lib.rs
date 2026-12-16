@@ -10,6 +10,8 @@ pub mod cli_query_args;
 mod cli_query_convert;
 mod cli_queue_actions;
 pub mod cli_queue_args;
+mod cli_registry;
+mod cli_timeline_parse;
 pub mod daemon;
 mod daemon_auth;
 mod daemon_client;
@@ -23,6 +25,8 @@ mod mcp_write_schemas;
 mod mcp_write_tools;
 mod proviso;
 pub mod render;
+mod render_markdown;
+mod render_orient;
 pub mod render_queue;
 pub mod render_schema;
 pub mod setup_skill;
@@ -32,7 +36,7 @@ use cli_args::{Cli, Commands, OutputFormat, SkillSubcommand};
 use cli_convert::into_engine_request;
 use fes2_engine::Engine;
 use fes2_model::{ErrorCode, FesError, Outcome, Request};
-use render::{render_error, render_outcome_with_opts};
+use render::{render_error, render_outcome_with_view, RenderView};
 use serde_json::json;
 use std::io::{BufRead, ErrorKind, IsTerminal, Write};
 use std::path::Path;
@@ -77,6 +81,7 @@ where
         return code;
     }
 
+    let tags_only = matches!(cli.command, Commands::Tags(_));
     let request = match into_engine_request(cli.command, &cwd) {
         Ok(req) => req,
         Err(err) => {
@@ -97,7 +102,14 @@ where
     };
     match exec_result {
         Ok(outcome) => {
-            let rendered = render_outcome_with_opts(&outcome, format, hide_entry_fields);
+            let rendered = render_outcome_with_view(
+                &outcome,
+                format,
+                RenderView {
+                    hide_entry_fields,
+                    tags_only,
+                },
+            );
             if (!rendered.is_empty() || !matches!(format, OutputFormat::Ids | OutputFormat::Jsonl))
                 && !write_stdout_line(&rendered)
             {
@@ -179,6 +191,10 @@ fn dispatch_transport_command(cmd: &Commands, cwd: &Path, format: OutputFormat) 
             dir.as_deref(),
             format,
         )),
+        Commands::Kb { action } => Some(cli_registry::run_kb_command(action, cwd, format)),
+        Commands::Library { action } => {
+            Some(cli_registry::run_library_command(action, cwd, format))
+        }
         Commands::Serve {
             bind,
             socket,
@@ -198,6 +214,9 @@ fn dispatch_transport_command(cmd: &Commands, cwd: &Path, format: OutputFormat) 
         | Commands::Orient { .. }
         | Commands::Schema { .. }
         | Commands::Query(_)
+        | Commands::Tags(_)
+        | Commands::Timeline(_)
+        | Commands::Link(_)
         | Commands::Get { .. }
         | Commands::Section { .. }
         | Commands::Neighbors { .. }
@@ -354,6 +373,7 @@ fn emit_error(err: &FesError, format: OutputFormat) {
         | OutputFormat::Jsonl
         | OutputFormat::Yaml
         | OutputFormat::Text
-        | OutputFormat::Ids => eprintln!("{rendered}"),
+        | OutputFormat::Ids
+        | OutputFormat::Markdown => eprintln!("{rendered}"),
     }
 }

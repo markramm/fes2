@@ -1,0 +1,197 @@
+use crate::query_facets::load_scalar_sort_map;
+use crate::query_protocol::ProtocolWherePlan;
+use crate::query_protocol_agg::{parse_protocol_sort, sort_by_protocol, ProtocolSortTarget};
+use crate::schema_sql::SqliteIndex;
+use fes2_model::{ErrorCode, FesError};
+use std::cmp::Ordering;
+
+pub(crate) struct CandidateRow {
+    pub entry_rowid: i64,
+    pub kb: String,
+    pub id: String,
+    pub title: String,
+    pub entry_type: String,
+    pub rel_path: String,
+    pub content_hash: String,
+    pub summary: Option<String>,
+    pub mtime_ns: i64,
+    pub score: Option<f64>,
+    pub fts_expr: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SortSpec {
+    ScoreDesc,
+    ScoreAsc,
+    DateDesc,
+    DateAsc,
+    MtimeDesc,
+    MtimeAsc,
+    ImportanceDesc,
+    ImportanceAsc,
+    TitleAsc,
+    TitleDesc,
+    IdAsc,
+    IdDesc,
+    Protocol {
+        target: ProtocolSortTarget,
+        desc: bool,
+    },
+}
+
+pub(crate) fn parse_sort_spec(raw: Option<&str>) -> Result<SortSpec, FesError> {
+    let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(SortSpec::ScoreDesc);
+    };
+    if let Some(proto) = parse_protocol_sort(s) {
+        return proto.map(|(target, desc)| SortSpec::Protocol { target, desc });
+    }
+    match s.to_ascii_lowercase().as_str() {
+        "score" | "score:desc" | "-score" | "desc:score" => Ok(SortSpec::ScoreDesc),
+        "score:asc" | "asc:score" => Ok(SortSpec::ScoreAsc),
+        "date" | "date:desc" | "-date" | "desc:date" => Ok(SortSpec::DateDesc),
+        "date:asc" | "asc:date" => Ok(SortSpec::DateAsc),
+        "mtime" | "mtime:desc" | "-mtime" | "desc:mtime" | "updated" | "updated:desc"
+        | "-updated" | "desc:updated" => Ok(SortSpec::MtimeDesc),
+        "mtime:asc" | "asc:mtime" | "updated:asc" | "asc:updated" => Ok(SortSpec::MtimeAsc),
+        "importance" | "importance:desc" | "-importance" | "desc:importance" => {
+            Ok(SortSpec::ImportanceDesc)
+        }
+        "importance:asc" | "asc:importance" => Ok(SortSpec::ImportanceAsc),
+        "title" | "title:asc" | "asc:title" => Ok(SortSpec::TitleAsc),
+        "title:desc" | "-title" | "desc:title" => Ok(SortSpec::TitleDesc),
+        "id" | "id:asc" | "asc:id" => Ok(SortSpec::IdAsc),
+        "id:desc" | "-id" | "desc:id" => Ok(SortSpec::IdDesc),
+        _ => Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!(
+                "unsupported sort '{s}'; expected score, date[:asc|:desc], mtime[:asc|:desc], updated[:asc|:desc], importance[:asc|:desc], title[:asc|:desc], or id[:asc|:desc] (also -field, asc:field, desc:field)"
+            ),
+        )),
+    }
+}
+
+pub(crate) fn sort_filtered_candidates(
+    index: &SqliteIndex,
+    searched: &[String],
+    plan: &ProtocolWherePlan,
+    spec: SortSpec,
+    filtered: &mut [(CandidateRow, Option<fes2_model::EpistemicState>)],
+) -> Result<(), FesError> {
+    match spec {
+        SortSpec::ScoreDesc => Ok(()),
+        SortSpec::ScoreAsc => {
+            filtered.sort_by(|(a, _), (b, _)| {
+                cmp_opt_ord(a.score.map(OrdF64), b.score.map(OrdF64), false)
+                    .then_with(|| a.kb.cmp(&b.kb))
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+            Ok(())
+        }
+        SortSpec::DateDesc | SortSpec::DateAsc => {
+            let map = load_scalar_sort_map(index, searched, "date")?;
+            let desc = matches!(spec, SortSpec::DateDesc);
+            filtered.sort_by(|(a, _), (b, _)| {
+                let da = map
+                    .get(&(a.kb.clone(), a.id.clone()))
+                    .map(|(t, _)| t.as_str());
+                let db = map
+                    .get(&(b.kb.clone(), b.id.clone()))
+                    .map(|(t, _)| t.as_str());
+                cmp_opt_ord(da, db, desc).then_with(|| cmp_tie_break(a, b))
+            });
+            Ok(())
+        }
+        SortSpec::MtimeDesc | SortSpec::MtimeAsc => {
+            let desc = matches!(spec, SortSpec::MtimeDesc);
+            filtered.sort_by(|(a, _), (b, _)| {
+                let ord = a.mtime_ns.cmp(&b.mtime_ns);
+                let directed = if desc { ord.reverse() } else { ord };
+                directed.then_with(|| cmp_tie_break(a, b))
+            });
+            Ok(())
+        }
+        SortSpec::ImportanceDesc | SortSpec::ImportanceAsc => {
+            let map = load_scalar_sort_map(index, searched, "importance")?;
+            let desc = matches!(spec, SortSpec::ImportanceDesc);
+            filtered.sort_by(|(a, _), (b, _)| {
+                let na = map.get(&(a.kb.clone(), a.id.clone())).and_then(|(t, n)| {
+                    n.or_else(|| t.parse::<f64>().ok().filter(|v| v.is_finite()))
+                        .map(OrdF64)
+                });
+                let nb = map.get(&(b.kb.clone(), b.id.clone())).and_then(|(t, n)| {
+                    n.or_else(|| t.parse::<f64>().ok().filter(|v| v.is_finite()))
+                        .map(OrdF64)
+                });
+                cmp_opt_ord(na, nb, desc).then_with(|| cmp_tie_break(a, b))
+            });
+            Ok(())
+        }
+        SortSpec::TitleAsc | SortSpec::TitleDesc => {
+            let desc = matches!(spec, SortSpec::TitleDesc);
+            filtered.sort_by(|(a, _), (b, _)| {
+                let ord = a
+                    .title
+                    .to_ascii_lowercase()
+                    .cmp(&b.title.to_ascii_lowercase())
+                    .then_with(|| a.title.cmp(&b.title));
+                let directed = if desc { ord.reverse() } else { ord };
+                directed.then_with(|| cmp_tie_break(a, b))
+            });
+            Ok(())
+        }
+        SortSpec::IdAsc | SortSpec::IdDesc => {
+            let desc = matches!(spec, SortSpec::IdDesc);
+            filtered.sort_by(|(a, _), (b, _)| {
+                let ord = a.id.cmp(&b.id);
+                let directed = if desc { ord.reverse() } else { ord };
+                directed.then_with(|| a.kb.cmp(&b.kb))
+            });
+            Ok(())
+        }
+        SortSpec::Protocol { target, desc } => {
+            sort_by_protocol(index, searched, plan, &target, desc, filtered)
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct OrdF64(pub(crate) f64);
+
+impl PartialEq for OrdF64 {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.total_cmp(&other.0) == Ordering::Equal
+    }
+}
+impl Eq for OrdF64 {}
+impl PartialOrd for OrdF64 {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for OrdF64 {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.0.total_cmp(&other.0)
+    }
+}
+
+pub(crate) fn cmp_opt_ord<T: Ord>(a: Option<T>, b: Option<T>, desc: bool) -> Ordering {
+    match (a, b) {
+        (Some(x), Some(y)) => {
+            if desc {
+                y.cmp(&x)
+            } else {
+                x.cmp(&y)
+            }
+        }
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    }
+}
+
+pub(crate) fn cmp_tie_break(a: &CandidateRow, b: &CandidateRow) -> Ordering {
+    cmp_opt_ord(a.score.map(OrdF64), b.score.map(OrdF64), true)
+        .then_with(|| a.kb.cmp(&b.kb))
+        .then_with(|| a.id.cmp(&b.id))
+}

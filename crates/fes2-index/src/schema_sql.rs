@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS idx_entry (
     body_start INTEGER NOT NULL,
     body_end INTEGER NOT NULL,
     fields_json TEXT NOT NULL,
+    mtime_ns INTEGER NOT NULL DEFAULT 0,
     direct_status TEXT,
     verified_anchors INTEGER NOT NULL,
     stale_anchors INTEGER NOT NULL,
@@ -282,6 +283,7 @@ impl SqliteIndex {
         })?;
         ensure_lease_schema_upgraded(&conn)?;
         ensure_edge_schema_upgraded(&conn)?;
+        ensure_entry_mtime_upgraded(&conn)?;
         if has_rtree_conn(&conn) {
             conn.execute_batch(
                 "CREATE VIRTUAL TABLE IF NOT EXISTS idx_location_rtree USING rtree(
@@ -367,5 +369,43 @@ fn ensure_edge_schema_upgraded(conn: &Connection) -> Result<(), FesError> {
             )
         })?;
     }
+    Ok(())
+}
+
+fn ensure_entry_mtime_upgraded(conn: &Connection) -> Result<(), FesError> {
+    let mut stmt = conn
+        .prepare("PRAGMA table_info(idx_entry)")
+        .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
+    let cols: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?
+        .filter_map(Result::ok)
+        .collect();
+    if !cols.iter().any(|c| c == "mtime_ns") {
+        conn.execute_batch(
+            "ALTER TABLE idx_entry ADD COLUMN mtime_ns INTEGER NOT NULL DEFAULT 0;
+             UPDATE idx_entry SET mtime_ns = COALESCE(
+                 (SELECT fs.mtime_ns FROM idx_file_stat fs
+                  WHERE fs.kb = idx_entry.kb AND fs.entry_id = idx_entry.id AND fs.kind = 'md'
+                  LIMIT 1),
+                 0
+             );",
+        )
+        .map_err(|err| {
+            FesError::new(
+                ErrorCode::IndexError,
+                format!("failed upgrading idx_entry.mtime_ns column: {err}"),
+            )
+        })?;
+    }
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_entry_mtime ON idx_entry (kb, mtime_ns DESC);",
+    )
+    .map_err(|err| {
+        FesError::new(
+            ErrorCode::IndexError,
+            format!("failed creating idx_entry_mtime index: {err}"),
+        )
+    })?;
     Ok(())
 }

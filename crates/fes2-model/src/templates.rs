@@ -351,6 +351,11 @@ orient_profiles:
         follow: [tracks, "touches -> implements"]
         keep: [id, title, status, date]
         cap_words: 1000
+      - name: standards
+        source: refs
+        follow: ["touches -> validated_by", "touches -> governed_by", "tracks -> validated_by", "tracks -> governed_by"]
+        keep: [id, title, category, check_command, pass_criteria]
+        cap_words: 500
   reviewer:
     description: "Reviewer context for evaluating a submitted backlog item"
     budget_words: 3500
@@ -364,7 +369,68 @@ orient_profiles:
         source: refs
         follow: [tracks, "touches -> implements"]
         keep: [id, title, status, date]
-        cap_words: 2000
+        cap_words: 1500
+      - name: standards
+        source: refs
+        follow: ["touches -> validated_by", "touches -> governed_by", "tracks -> validated_by", "tracks -> governed_by"]
+        keep: [id, title, category, check_command, pass_criteria]
+        cap_words: 500
+"#
+}
+
+fn software_backlog_type_yaml() -> &'static str {
+    r#"  backlog_item:
+    description: "Pull-kanban work item"
+    default_path: "backlog/{id}.md"
+    enforce_path: true
+    protocols:
+      claimable:
+        state: status
+        dispatchable_states: [accepted]
+        effective_in_progress_state: in_progress
+        review_state: review
+        approved_state: done
+        assignee: assignee
+        priority: priority
+        rank: rank
+        blocked_by: blocked_by
+        parked_awaiting: parked_awaiting
+        retest_after: retest_after
+        board:
+          wip_policy: warn
+          lanes:
+            - { name: Proposed,    states: [proposed] }
+            - { name: Ready,       states: [accepted] }
+            - { name: In Progress, states: [in_progress], include_active_leases: true }
+            - { name: Review,      states: [review] }
+            - { name: Done,        states: [done] }
+    state_machine:
+      field: status
+      initial: proposed
+      settled: [done, wont_do]
+      states: [proposed, accepted, in_progress, review, done, wont_do]
+      transitions:
+        - { from: proposed,    to: [accepted] }
+        - { from: proposed,    to: [wont_do], reason_required: true }
+        - { from: accepted,    to: [in_progress, review, done] }
+        - { from: accepted,    to: [proposed, wont_do], reason_required: true }
+        - { from: in_progress, to: [review, done] }
+        - { from: in_progress, to: [accepted], reason_required: true }
+        - { from: review,      to: [done] }
+        - { from: review,      to: [accepted, in_progress], reason_required: true }
+    fields:
+      kind:       { type: select, options: [milestone, feature, bug, spike, refactor, docs], required: true }
+      status:     { type: select, options: [proposed, accepted, in_progress, review, done, wont_do], default: proposed, required: true }
+      priority:   { type: select, options: [critical, high, medium, low], default: medium }
+      rank:       { type: number, default: 0 }
+      assignee:   { type: text }
+      blocked_by: { type: ref_list, target_types: [backlog_item], inverse: blocks }
+      depends_on: { type: ref_list, target_types: [backlog_item, adr, component], inverse: depended_on_by }
+      tracks:          { type: ref_list, target_types: [adr], inverse: tracked_by }
+      touches:         { type: ref_list, target_types: [component], inverse: touched_by }
+      parked_awaiting: { type: text }
+      retest_after:    { type: date }
+      ask:             { type: object }
 "#
 }
 
@@ -397,6 +463,8 @@ types:
     id_template: "adr-{{adr_number}}"
     default_path: "adrs/{{adr_number}}-{{slug}}.md"
     enforce_path: true
+    protocols:
+      temporal: {{ point: date }}
     state_machine:
       field: status
       initial: proposed
@@ -405,7 +473,7 @@ types:
     fields:
       adr_number: {{ type: sequence, format: "{{:04}}" }}
       status:     {{ type: select, options: [proposed, accepted, rejected, deprecated, superseded], default: proposed, required: true }}
-      date:       {{ type: date, required: true }}
+      date:       {{ type: date, default: today, required: true }}
       supersedes: {{ type: ref_list, target_types: [adr], inverse: superseded_by }}
 
   component:
@@ -418,61 +486,30 @@ types:
       implements: {{ type: ref_list, target_types: [adr], inverse: implemented_by }}
       depends_on: {{ type: ref_list, target_types: [component], inverse: depended_on_by }}
 
-  backlog_item:
-    description: "Pull-kanban work item"
-    default_path: "backlog/{{id}}.md"
+  validation:
+    description: "Programmatic rule checked deterministically by a compiler lint, script, or test"
+    default_path: "standards/{{id}}.md"
     enforce_path: true
-    protocols:
-      claimable:
-        state: status
-        dispatchable_states: [accepted]
-        effective_in_progress_state: in_progress
-        review_state: review
-        approved_state: done
-        assignee: assignee
-        priority: priority
-        rank: rank
-        blocked_by: blocked_by
-        parked_awaiting: parked_awaiting
-        retest_after: retest_after
-        board:
-          wip_policy: warn
-          lanes:
-            - {{ name: Proposed,    states: [proposed] }}
-            - {{ name: Ready,       states: [accepted] }}
-            - {{ name: In Progress, states: [in_progress], include_active_leases: true }}
-            - {{ name: Review,      states: [review] }}
-            - {{ name: Done,        states: [done] }}
-    state_machine:
-      field: status
-      initial: proposed
-      settled: [done, wont_do]
-      states: [proposed, accepted, in_progress, review, done, wont_do]
-      transitions:
-        - {{ from: proposed,    to: [accepted] }}
-        - {{ from: proposed,    to: [wont_do], reason_required: true }}
-        - {{ from: accepted,    to: [in_progress, review, done] }}
-        - {{ from: accepted,    to: [proposed, wont_do], reason_required: true }}
-        - {{ from: in_progress, to: [review, done] }}
-        - {{ from: in_progress, to: [accepted], reason_required: true }}
-        - {{ from: review,      to: [done] }}
-        - {{ from: review,      to: [accepted, in_progress], reason_required: true }}
     fields:
-      kind:       {{ type: select, options: [milestone, feature, bug, spike, refactor, docs], required: true }}
-      status:     {{ type: select, options: [proposed, accepted, in_progress, review, done, wont_do], default: proposed, required: true }}
-      priority:   {{ type: select, options: [critical, high, medium, low], default: medium }}
-      rank:       {{ type: number, default: 0 }}
-      assignee:   {{ type: text }}
-      blocked_by: {{ type: ref_list, target_types: [backlog_item], inverse: blocks }}
-      depends_on: {{ type: ref_list, target_types: [backlog_item, adr, component], inverse: depended_on_by }}
-      tracks:          {{ type: ref_list, target_types: [adr], inverse: tracked_by }}
-      touches:         {{ type: ref_list, target_types: [component], inverse: touched_by }}
-      parked_awaiting: {{ type: text }}
-      retest_after:    {{ type: date }}
-      ask:             {{ type: object }}
+      category:      {{ type: select, options: [architecture, storage, security, testing, style, agent_ux], required: true }}
+      check_command: {{ type: text, required: true }}
+      pass_criteria: {{ type: text, required: true }}
+      validates:     {{ type: ref_list, target_types: [component, adr], inverse: validated_by }}
+
+  convention:
+    description: "Development or UX convention requiring human or reviewer judgment"
+    default_path: "standards/{{id}}.md"
+    enforce_path: true
+    fields:
+      category: {{ type: select, options: [architecture, process, docs, testing, agent_ux, rust_style], required: true }}
+      governs:  {{ type: ref_list, target_types: [component, adr], inverse: governed_by }}
 "#
     );
-    format!("{body}{}", software_orient_profiles_yaml())
+    format!(
+        "{body}{}{}",
+        software_backlog_type_yaml(),
+        software_orient_profiles_yaml()
+    )
 }
 
 #[cfg(test)]
@@ -493,6 +530,19 @@ mod tests {
             let parsed = KbSchema::parse_yaml(&yaml).unwrap();
             assert_eq!(parsed.version, 2);
             assert_eq!(parsed.name, "demo-kb");
+            if tmpl == InitTemplate::Software {
+                assert!(parsed.types.contains_key("convention"));
+                assert!(parsed.types.contains_key("validation"));
+                assert!(parsed.relations.contains_key("validates"));
+                assert!(parsed.relations.contains_key("governs"));
+                assert_eq!(
+                    parsed.types["adr"].fields["date"]
+                        .default
+                        .as_ref()
+                        .and_then(|v| v.as_str()),
+                    Some("today")
+                );
+            }
         }
     }
 }

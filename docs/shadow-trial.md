@@ -38,6 +38,10 @@ drafts   = "~/kb-shadow/drafts"
 ```
 
 - Switch between named libraries in any terminal session with `FES2_LIBRARY=shadow fes health`.
+- Manage `~/.config/fes2/config.toml` atomically from the CLI without hand-editing TOML:
+  - `fes kb add <name> <path> [--library <lib>]` / `fes kb remove <name> [--library <lib>]`
+  - `fes kb discover <root> [--library <lib>]` / `fes kb list`
+  - `fes library trust [path]` (records canonical `.fes2-library.toml` paths in `trusted_library_files`)
 - SQLite FTS5/protocol caches are stored outside your Git repos in `$XDG_CACHE_HOME/fes2/` (`~/Library/Caches/fes2/` on macOS), never dirtying working trees.
 
 ---
@@ -122,6 +126,16 @@ When satisfied, stage and commit only the touched entry and its `.kb/meta/` ledg
 
 ```bash
 fes commit <id> -m "Verify primary figures and log editorial pass"
+```
+
+Everyday query and linking shortcuts:
+
+```bash
+fes tags                                   # Faceted tag counts across KBs
+fes timeline 2025-01..2025-12              # Chronological range query (date:asc)
+fes query --sort -mtime --limit 10         # Recently modified files first
+fes link <src-id> supports <dst-id>        # Idempotent typed relation append
+fes --format markdown queue ready          # Render Markdown tables for reports
 ```
 
 ---

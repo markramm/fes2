@@ -1,4 +1,7 @@
-use crate::cli_query_args::{CreateArgs, MigrateArgs, PatchArgs, QueryArgs};
+use crate::cli_query_args::{
+    CreateArgs, LinkArgs, MigrateArgs, PatchArgs, QueryArgs, TagsArgs, TimelineArgs,
+};
+use crate::cli_timeline_parse::{parse_timeline_bound, parse_timeline_range};
 use fes2_model::{
     CreateRequest, ErrorCode, FesError, MigrateRequest, PatchOp, PatchRequest, QueryRequest,
     Request, WhereClause,
@@ -59,6 +62,136 @@ pub(crate) fn build_query_request(q: QueryArgs) -> Result<Request, FesError> {
         limit: q.limit,
         offset: q.offset,
     }))
+}
+
+pub(crate) fn build_tags_request(t: TagsArgs) -> Result<Request, FesError> {
+    let mut where_clauses = Vec::with_capacity(t.where_clauses.len());
+    for raw in &t.where_clauses {
+        where_clauses.push(WhereClause::parse_expr(raw)?);
+    }
+    let entry_types = clean_non_empty(t.entry_types);
+    let entry_type = (entry_types.len() == 1).then(|| entry_types[0].clone());
+    Ok(Request::Query(QueryRequest {
+        kbs: t.kbs,
+        text: None,
+        entry_type,
+        entry_types,
+        tag: None,
+        tags: Vec::new(),
+        where_clauses,
+        epistemic_filter: None,
+        group_by: Some("tags".to_owned()),
+        sort: None,
+        since: t.since,
+        until: t.until,
+        include_fields: false,
+        fields: Vec::new(),
+        limit: 1,
+        offset: 0,
+    }))
+}
+
+pub(crate) fn build_timeline_request(t: TimelineArgs) -> Result<Request, FesError> {
+    if t.limit == 0 {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "timeline --limit must be >= 1",
+        ));
+    }
+    let mut where_clauses = Vec::with_capacity(t.where_clauses.len());
+    for raw in &t.where_clauses {
+        where_clauses.push(WhereClause::parse_expr(raw)?);
+    }
+    let (range_since, range_until) = match t.range.as_deref() {
+        Some(raw) => parse_timeline_range(raw)?,
+        None => (None, None),
+    };
+    let flag_since = t
+        .since
+        .as_deref()
+        .map(|s| parse_timeline_bound(s, false))
+        .transpose()?;
+    let flag_until = t
+        .until
+        .as_deref()
+        .map(|u| parse_timeline_bound(u, true))
+        .transpose()?;
+    let chosen_since = flag_since.or(range_since);
+    let chosen_until = flag_until.or(range_until);
+    if let (Some(s), Some(u)) = (&chosen_since, &chosen_until) {
+        if s.1 >= u.2 {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!(
+                    "invalid inverted timeline range: '{}' is after '{}'",
+                    s.0, u.0
+                ),
+            ));
+        }
+    }
+    let mut since = chosen_since.map(|b| b.0);
+    let until = chosen_until.map(|b| b.0);
+    if since.is_none() && until.is_none() {
+        since = Some("0000-01-01".to_owned());
+    }
+
+    let entry_types = clean_non_empty(t.entry_types);
+    let entry_type = (entry_types.len() == 1).then(|| entry_types[0].clone());
+    let tags = clean_non_empty(t.tags);
+    let tag = (tags.len() == 1).then(|| tags[0].clone());
+    let mut fields = clean_non_empty(t.fields);
+    if fields.is_empty() && !t.include_fields {
+        fields.push("date".to_owned());
+    }
+
+    Ok(Request::Query(QueryRequest {
+        kbs: t.kbs,
+        text: None,
+        entry_type,
+        entry_types,
+        tag,
+        tags,
+        where_clauses,
+        epistemic_filter: None,
+        group_by: None,
+        sort: Some(t.sort.unwrap_or_else(|| "date:asc".to_owned())),
+        since,
+        until,
+        include_fields: t.include_fields,
+        fields,
+        limit: t.limit,
+        offset: t.offset,
+    }))
+}
+
+pub(crate) fn build_link_request(l: LinkArgs) -> Result<Request, FesError> {
+    let field = l.rel.trim().to_owned();
+    let target = l.dst.trim().to_owned();
+    if field.is_empty() || target.is_empty() {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "link requires non-empty <REL> and <DST>",
+        ));
+    }
+    Ok(Request::Patch(PatchRequest {
+        kb: l.kb,
+        id: l.src,
+        expect_hash: l.expect_hash,
+        reason: None,
+        ops: vec![PatchOp::Append {
+            field,
+            value: serde_json::Value::String(target),
+        }],
+        dry_run: l.dry_run,
+    }))
+}
+
+fn clean_non_empty(items: Vec<String>) -> Vec<String> {
+    items
+        .into_iter()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .collect()
 }
 
 pub(crate) fn build_create_request(c: CreateArgs) -> Result<Request, FesError> {

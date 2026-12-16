@@ -75,7 +75,7 @@ pub fn run_mcp_setup(
     let payload = match format {
         OutputFormat::Yaml => serde_yaml::to_string(&snippet).unwrap_or_default(),
         OutputFormat::Jsonl => serde_json::to_string(&snippet).unwrap_or_default(),
-        OutputFormat::Json | OutputFormat::Ids | OutputFormat::Text => {
+        OutputFormat::Json | OutputFormat::Ids | OutputFormat::Text | OutputFormat::Markdown => {
             serde_json::to_string_pretty(&snippet).unwrap_or_default()
         }
     };
@@ -141,7 +141,7 @@ fn write_project_mcp_json(
         OutputFormat::Json => serde_json::to_string_pretty(&doc).unwrap_or_default(),
         OutputFormat::Jsonl => serde_json::to_string(&doc).unwrap_or_default(),
         OutputFormat::Yaml => serde_yaml::to_string(snippet).unwrap_or_default(),
-        OutputFormat::Ids | OutputFormat::Text => {
+        OutputFormat::Ids | OutputFormat::Text | OutputFormat::Markdown => {
             format!("Wrote MCP configuration to {}\n", target_path.display())
         }
     };
@@ -188,7 +188,7 @@ pub fn run_skill_install(
         OutputFormat::Json => serde_json::to_string_pretty(&doc).unwrap_or_default(),
         OutputFormat::Jsonl => serde_json::to_string(&doc).unwrap_or_default(),
         OutputFormat::Yaml => serde_yaml::to_string(&doc).unwrap_or_default(),
-        OutputFormat::Ids | OutputFormat::Text => {
+        OutputFormat::Ids | OutputFormat::Text | OutputFormat::Markdown => {
             format!(
                 "Installed FeS2 skill ({}) to {}",
                 target.as_str(),

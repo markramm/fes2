@@ -2,7 +2,8 @@ pub use crate::cli_meta_args::{
     CliEpistemic, CliMetaKind, CliTemplate, MetaSubcommand, OutputFormat,
 };
 pub use crate::cli_query_args::{
-    CliLintSeverity, CliNeighborDirection, CreateArgs, MigrateArgs, PatchArgs, QueryArgs,
+    CliLintSeverity, CliNeighborDirection, CreateArgs, LinkArgs, MigrateArgs, PatchArgs, QueryArgs,
+    TagsArgs, TimelineArgs,
 };
 pub use crate::cli_queue_args::QueueSubcommand;
 pub use crate::setup_skill::SkillTarget;
@@ -50,7 +51,7 @@ pub struct Cli {
     #[arg(short = 'C', long = "cwd", global = true)]
     pub cwd: Option<PathBuf>,
 
-    /// Output format (text, json, jsonl, ids, yaml; defaults to text on TTY, json when piped, or FES2_FORMAT)
+    /// Output format (text, json, jsonl, ids, yaml, markdown; defaults to text on TTY, json when piped, or FES2_FORMAT)
     #[arg(long = "format", global = true)]
     pub format: Option<OutputFormat>,
 
@@ -125,9 +126,12 @@ fn parse_format_env(raw: &str) -> Result<OutputFormat, FesError> {
         "jsonl" => Ok(OutputFormat::Jsonl),
         "ids" => Ok(OutputFormat::Ids),
         "yaml" => Ok(OutputFormat::Yaml),
+        "markdown" | "md" => Ok(OutputFormat::Markdown),
         _ => Err(FesError::new(
             ErrorCode::InvalidArgument,
-            format!("invalid FES2_FORMAT '{raw}'; expected text, json, jsonl, ids, or yaml"),
+            format!(
+                "invalid FES2_FORMAT '{raw}'; expected text, json, jsonl, ids, yaml, or markdown"
+            ),
         )),
     }
 }
@@ -177,6 +181,15 @@ pub enum Commands {
     /// Search and filter entries with epistemic verdicts, `content_hash`, and facet counts
     #[command(visible_alias = "search")]
     Query(QueryArgs),
+
+    /// List faceted tag counts across knowledge bases
+    Tags(TagsArgs),
+
+    /// Query entries within a date or temporal range
+    Timeline(TimelineArgs),
+
+    /// Append a typed relation link between two entries (`<SRC> <REL> <DST>`)
+    Link(LinkArgs),
 
     /// Read one or more entries (`<ID>`, `<KB>:<ID>`, or `-` to read newline-delimited IDs from stdin)
     #[command(visible_alias = "show")]
@@ -382,6 +395,63 @@ pub enum Commands {
         #[arg(long)]
         dir: Option<PathBuf>,
     },
+
+    /// Manage operator KB registry (`~/.config/fes2/config.toml` or `$FES2_CONFIG`)
+    Kb {
+        #[command(subcommand)]
+        action: KbSubcommand,
+    },
+
+    /// Manage library trust and `.fes2-library.toml` authorization
+    Library {
+        #[command(subcommand)]
+        action: LibrarySubcommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum KbSubcommand {
+    /// List configured knowledge bases from user config
+    List {
+        /// Optional library name filter
+        #[arg(long = "library")]
+        library: Option<String>,
+    },
+    /// Register a knowledge base path in user config atomically
+    Add {
+        /// Knowledge base name
+        name: String,
+        /// Path to the knowledge base directory containing `kb.yaml`
+        path: PathBuf,
+        /// Target library name in config (defaults to `default_library`, single library, or `default`)
+        #[arg(long = "library")]
+        library: Option<String>,
+    },
+    /// Remove a knowledge base entry from user config atomically
+    Remove {
+        /// Knowledge base name to remove
+        name: String,
+        /// Target library name in config (optional when unambiguous)
+        #[arg(long = "library")]
+        library: Option<String>,
+    },
+    /// Recursively discover `kb.yaml` directories under `<ROOT>` and register them atomically
+    Discover {
+        /// Root directory to scan for `kb.yaml` files
+        root: PathBuf,
+        /// Target library name in config (defaults to `default_library`, single library, or `default`)
+        #[arg(long = "library")]
+        library: Option<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum LibrarySubcommand {
+    /// Add a canonical `.fes2-library.toml` path to `trusted_library_files` in user config
+    Trust {
+        /// Path to `.fes2-library.toml` or its containing directory (defaults to nearest ancestor from cwd)
+        path: Option<PathBuf>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -445,5 +515,22 @@ mod tests {
             parsed_commit.command,
             super::Commands::Commit { .. }
         ));
+
+        let md_fmt = Cli::try_parse_from(["fes", "--format", "markdown", "tags"]).unwrap();
+        assert_eq!(
+            md_fmt.resolve_format_with_env(true, None).unwrap(),
+            OutputFormat::Markdown
+        );
+        assert!(matches!(md_fmt.command, super::Commands::Tags(_)));
+
+        assert!(Cli::try_parse_from(["fes", "kb", "list"]).is_ok());
+        assert!(
+            Cli::try_parse_from(["fes", "kb", "add", "mykb", "./kb", "--library", "prod"]).is_ok()
+        );
+        assert!(Cli::try_parse_from(["fes", "kb", "remove", "mykb"]).is_ok());
+        assert!(Cli::try_parse_from(["fes", "kb", "discover", "."]).is_ok());
+        assert!(Cli::try_parse_from(["fes", "library", "trust"]).is_ok());
+        assert!(Cli::try_parse_from(["fes", "timeline", "2026-01..2026-12"]).is_ok());
+        assert!(Cli::try_parse_from(["fes", "link", "a", "supports", "b"]).is_ok());
     }
 }
