@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Enforces ADR-0006 red-first test verification using a disposable git worktree sharing CARGO_TARGET_DIR.
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+RECEIPT_FILE="${REPO_ROOT}/.git/fes2-red-receipt.json"
+HEAD_SHA="$(git -C "${REPO_ROOT}" rev-parse HEAD)"
+
+if [[ "${1:-}" == "--check-receipt" ]]; then
+  if [[ ! -f "${RECEIPT_FILE}" ]]; then
+    echo "verify-red: missing red-first receipt at ${RECEIPT_FILE}. Run scripts/verify-red <test_filter> or scripts/verify-red --bootstrap." >&2
+    exit 1
+  fi
+  exit 0
+fi
+
+if [[ "${1:-}" == "--bootstrap" || "${1:-}" == "--refactor" ]]; then
+  MODE="${1#--}"
+  printf '{"mode":"%s","head":"%s"}\n' "${MODE}" "${HEAD_SHA}" > "${RECEIPT_FILE}"
+  echo "verify-red: recorded ${MODE} receipt for ${HEAD_SHA}"
+  exit 0
+fi
+
+TEST_FILTER="${1:-}"
+BASE_REF="${2:-HEAD~1}"
+if [[ -z "${TEST_FILTER}" ]]; then
+  echo "usage: scripts/verify-red <test_filter> [base_ref] | --check-receipt | --bootstrap | --refactor" >&2
+  exit 2
+fi
+
+SHARED_TARGET="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
+TMP_WT="$(mktemp -d "${TMPDIR:-/tmp}/fes2-verify-red.XXXXXX")"
+cleanup() {
+  git -C "${REPO_ROOT}" worktree remove --force "${TMP_WT}" >/dev/null 2>&1 || rm -rf "${TMP_WT}"
+}
+trap cleanup EXIT
+
+git -C "${REPO_ROOT}" worktree add --detach "${TMP_WT}" "${BASE_REF}" >/dev/null 2>&1
+
+# Copy only test files from working tree onto base to prove the test fails on base code.
+while IFS= read -r rel_test; do
+  if [[ -f "${REPO_ROOT}/${rel_test}" ]]; then
+    mkdir -p "${TMP_WT}/$(dirname "${rel_test}")"
+    cp "${REPO_ROOT}/${rel_test}" "${TMP_WT}/${rel_test}"
+  fi
+done < <(cd "${REPO_ROOT}" && find crates -path '*/tests/*.rs' -type f)
+
+if CARGO_TARGET_DIR="${SHARED_TARGET}" cargo test --manifest-path "${TMP_WT}/Cargo.toml" "${TEST_FILTER}" >/dev/null 2>&1; then
+  echo "verify-red: FAILED — test '${TEST_FILTER}' unexpectedly passed on base ${BASE_REF}!" >&2
+  exit 1
+fi
+
+CARGO_TARGET_DIR="${SHARED_TARGET}" cargo test --manifest-path "${REPO_ROOT}/Cargo.toml" "${TEST_FILTER}"
+printf '{"mode":"red-green","filter":"%s","base":"%s","head":"%s"}\n' "${TEST_FILTER}" "${BASE_REF}" "${HEAD_SHA}" > "${RECEIPT_FILE}"
+echo "verify-red: OK — '${TEST_FILTER}' failed on ${BASE_REF} and passed on working tree."

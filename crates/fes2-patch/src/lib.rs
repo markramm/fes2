@@ -1,0 +1,20 @@
+//! Pure byte-preserving YAML/Markdown span patcher and `.kb/meta/` JSONL codec.
+//!
+//! Zero filesystem or SQLite I/O: operates strictly on in-memory `&str` buffers.
+
+pub mod anchor;
+pub mod document;
+pub mod patcher;
+pub mod yaml_emit;
+
+pub use anchor::{
+    collapse_ascii_whitespace, compute_blake3_hex, compute_target_hash, encode_meta_jsonl_line,
+    evaluate_verification, parse_meta_jsonl,
+};
+pub use document::{
+    parse_entry, BlockSpan, FrontmatterKeySpan, HeadingSpan, ParsedEntry, WikilinkRef,
+};
+pub use patcher::{apply_patch_ops, render_unified_diff, PatchedDocument};
+pub use yaml_emit::{
+    create_entry_markdown, format_yaml_scalar, format_yaml_top_level_field, NewEntrySpec,
+};

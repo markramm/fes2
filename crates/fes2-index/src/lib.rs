@@ -1,0 +1,15 @@
+//! SQLite WAL derived index, FTS5/facets, `SearchBackend` seam, and truth-functional epistemic propagation.
+
+pub mod epistemic;
+mod fs_scan;
+pub mod query;
+pub mod read_ops;
+pub mod schema_sql;
+pub mod sync;
+
+pub use epistemic::compute_epistemic_summary;
+pub use fs_scan::canonical_index_dump;
+pub use query::{FtsSearchBackend, SearchBackend};
+pub use read_ops::IndexedEntrySummary;
+pub use schema_sql::SqliteIndex;
+pub use sync::{KbDiskSource, KbSyncStats};

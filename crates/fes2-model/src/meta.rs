@@ -1,0 +1,136 @@
+use crate::error::{ErrorCode, FesError};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+/// Append-only record types stored in `.kb/meta/<encoded-id>.jsonl` (ADR-0001 §4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MetaKind {
+    /// Hash-anchored verification of a field, block, heading, or quote against a source.
+    Verification,
+    /// Negative knowledge / sweep record ("checked scope X with query Y; found N / not present").
+    Sweep,
+    /// Explicit counter-evidence, flaw, or challenge raised against an entry or anchor.
+    Challenge,
+    /// Session or workflow pass log entry.
+    WorkLog,
+    /// Independent review verdict (`approved`, `changes_requested`, `comment`).
+    Review,
+    /// General human or agent note about the entry.
+    Comment,
+}
+
+impl MetaKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Verification => "verification",
+            Self::Sweep => "sweep",
+            Self::Challenge => "challenge",
+            Self::WorkLog => "work_log",
+            Self::Review => "review",
+            Self::Comment => "comment",
+        }
+    }
+}
+
+/// Content anchor target inside an `.md` entry (ADR-0001 §4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "selector", rename_all = "snake_case")]
+pub enum MetaAnchorTarget {
+    Entry,
+    Field(String),
+    Block(String),
+    Heading(String),
+    Quote,
+}
+
+impl MetaAnchorTarget {
+    /// Parses compact CLI/JSONL target strings: `"entry"`, `"field:amount"`, `"block:^b1"`, `"heading:scope"`, `"quote"`.
+    pub fn parse(raw: &str) -> Result<Self, FesError> {
+        if raw == "entry" || raw.is_empty() {
+            return Ok(Self::Entry);
+        }
+        if raw == "quote" {
+            return Ok(Self::Quote);
+        }
+        if let Some(field_name) = raw.strip_prefix("field:") {
+            if field_name.is_empty() {
+                return Err(FesError::new(
+                    ErrorCode::InvalidArgument,
+                    "field target cannot be empty (expected 'field:<name>')",
+                ));
+            }
+            return Ok(Self::Field(field_name.to_owned()));
+        }
+        if let Some(block_id) = raw.strip_prefix("block:") {
+            let trimmed = block_id.trim_start_matches('^');
+            if trimmed.is_empty() {
+                return Err(FesError::new(
+                    ErrorCode::InvalidArgument,
+                    "block target cannot be empty (expected 'block:<^id>')",
+                ));
+            }
+            return Ok(Self::Block(trimmed.to_owned()));
+        }
+        if let Some(slug) = raw.strip_prefix("heading:") {
+            if slug.is_empty() {
+                return Err(FesError::new(
+                    ErrorCode::InvalidArgument,
+                    "heading target cannot be empty (expected 'heading:<slug>')",
+                ));
+            }
+            return Ok(Self::Heading(slug.to_owned()));
+        }
+        Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!(
+                "invalid meta target '{raw}'; expected 'entry', 'field:<name>', 'block:<^id>', 'heading:<slug>', or 'quote'"
+            ),
+        ))
+    }
+
+    pub fn to_compact_string(&self) -> String {
+        match self {
+            Self::Entry => "entry".to_owned(),
+            Self::Field(name) => format!("field:{name}"),
+            Self::Block(id) => format!("block:^{id}"),
+            Self::Heading(slug) => format!("heading:{slug}"),
+            Self::Quote => "quote".to_owned(),
+        }
+    }
+}
+
+/// One line in `.kb/meta/<encoded-id>.jsonl`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MetaRecord {
+    pub id: String,
+    pub ts: DateTime<Utc>,
+    pub author: String,
+    pub kind: MetaKind,
+    /// Compact target string (`"entry"`, `"field:<name>"`, `"block:<^id>"`, `"heading:<slug>"`, `"quote"`).
+    pub target: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<String>,
+    #[serde(default)]
+    pub resolved: bool,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum VerificationStatus {
+    Fresh,
+    Stale {
+        recorded_hash: String,
+        current_hash: Option<String>,
+        reason: String,
+    },
+}

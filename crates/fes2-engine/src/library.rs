@@ -1,0 +1,364 @@
+use fes2_index::{KbDiskSource, SqliteIndex};
+use fes2_model::{ErrorCode, FesError, KbSchema};
+use fes2_patch::compute_blake3_hex;
+use fes2_protocols::validate_schema_protocols;
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// Opaque compile-time capability token proving library scope, containment, and `kb.yaml` validity (ADR-0006 §1).
+#[derive(Debug, Clone)]
+pub struct KbHandle {
+    name: String,
+    root_dir: PathBuf,
+    schema: KbSchema,
+    schema_raw: String,
+}
+
+impl KbHandle {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn root_dir(&self) -> &Path {
+        &self.root_dir
+    }
+
+    pub fn schema(&self) -> &KbSchema {
+        &self.schema
+    }
+
+    pub fn schema_raw(&self) -> &str {
+        &self.schema_raw
+    }
+
+    pub(crate) fn as_disk_source(&self) -> KbDiskSource<'_> {
+        KbDiskSource {
+            kb_name: &self.name,
+            root_dir: &self.root_dir,
+            schema: &self.schema,
+            schema_raw: &self.schema_raw,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct LibraryContext {
+    pub library_name: String,
+    pub cache_db_path: PathBuf,
+    kbs: BTreeMap<String, KbHandle>,
+}
+
+impl LibraryContext {
+    pub fn kb_names(&self) -> Vec<String> {
+        self.kbs.keys().cloned().collect()
+    }
+
+    pub fn handles(&self) -> impl Iterator<Item = &KbHandle> {
+        self.kbs.values()
+    }
+
+    pub fn resolve_kb(&self, requested: Option<&str>) -> Result<&KbHandle, FesError> {
+        if let Some(name) = requested {
+            self.kbs.get(name).ok_or_else(|| {
+                FesError::new(
+                    ErrorCode::KbNotFound,
+                    format!(
+                        "knowledge base '{name}' not found in library '{}'",
+                        self.library_name
+                    ),
+                )
+                .with_candidate_kbs(self.kb_names())
+            })
+        } else if self.kbs.len() == 1 {
+            self.kbs.values().next().ok_or_else(|| {
+                FesError::new(ErrorCode::KbNotFound, "no knowledge bases registered")
+            })
+        } else {
+            Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!(
+                    "library '{}' contains multiple KBs ({}); specify one with -k <kb>",
+                    self.library_name,
+                    self.kb_names().join(", ")
+                ),
+            )
+            .with_candidate_kbs(self.kb_names()))
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum KbPathConfig {
+    Simple(String),
+    Table { path: String },
+}
+
+impl KbPathConfig {
+    fn as_path_str(&self) -> &str {
+        match self {
+            Self::Simple(s) => s,
+            Self::Table { path } => path,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct LocalLibraryToml {
+    library: String,
+    #[serde(default)]
+    kbs: BTreeMap<String, KbPathConfig>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct UserConfigToml {
+    #[serde(default)]
+    default_library: Option<String>,
+    #[serde(default)]
+    trusted_library_files: Vec<String>,
+    #[serde(default)]
+    libraries: BTreeMap<String, BTreeMap<String, KbPathConfig>>,
+}
+
+pub fn discover_library(
+    cwd: &Path,
+    cache_dir_override: Option<&Path>,
+) -> Result<LibraryContext, FesError> {
+    let canonical_cwd = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+    let user_cfg = load_user_config();
+
+    if let Some(lib_toml_path) = find_ancestor_file(&canonical_cwd, ".fes2-library.toml") {
+        return load_from_library_toml(&lib_toml_path, &user_cfg, cache_dir_override);
+    }
+
+    if let Some(kb_yaml_path) = find_ancestor_file(&canonical_cwd, "kb.yaml") {
+        let kb_dir = kb_yaml_path
+            .parent()
+            .unwrap_or(&canonical_cwd)
+            .to_path_buf();
+        let handle = load_kb_handle(None, &kb_dir)?;
+        let lib_name = format!("local-{}", handle.name());
+        let cache_db_path = compute_cache_db_path(&lib_name, &kb_dir, cache_dir_override);
+        let mut kbs = BTreeMap::new();
+        kbs.insert(handle.name().to_owned(), handle);
+        return Ok(LibraryContext {
+            library_name: lib_name,
+            cache_db_path,
+            kbs,
+        });
+    }
+
+    if let Some(def_lib) = &user_cfg.default_library {
+        if let Some(kb_map) = user_cfg.libraries.get(def_lib) {
+            return load_named_user_library(def_lib, kb_map, cache_dir_override);
+        }
+    }
+
+    Err(FesError::new(
+        ErrorCode::KbNotFound,
+        format!(
+            "no kb.yaml or .fes2-library.toml found at or above '{}'",
+            canonical_cwd.display()
+        ),
+    )
+    .with_suggestion(
+        "Run 'fes2 init' to initialize a knowledge base here, or cd into a KB folder.",
+    ))
+}
+
+fn find_ancestor_file(start: &Path, filename: &str) -> Option<PathBuf> {
+    let mut cur = Some(start);
+    while let Some(dir) = cur {
+        let candidate = dir.join(filename);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        cur = dir.parent();
+    }
+    None
+}
+
+fn load_user_config() -> UserConfigToml {
+    let mut cfg = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .map(|h| h.join(".config").join("fes2").join("config.toml"))
+        .filter(|p| p.is_file())
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|raw| toml::from_str::<UserConfigToml>(&raw).ok())
+        .unwrap_or_default();
+
+    if let Ok(extra) = std::env::var("FES2_TRUSTED_LIBRARY_FILES") {
+        for item in extra.split(':').filter(|s| !s.is_empty()) {
+            cfg.trusted_library_files.push(item.to_owned());
+        }
+    }
+    cfg
+}
+
+fn load_from_library_toml(
+    toml_path: &Path,
+    user_cfg: &UserConfigToml,
+    cache_dir_override: Option<&Path>,
+) -> Result<LibraryContext, FesError> {
+    let raw = std::fs::read_to_string(toml_path).map_err(|err| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed reading '{}': {err}", toml_path.display()),
+        )
+    })?;
+    let parsed: LocalLibraryToml = toml::from_str(&raw).map_err(|err| {
+        FesError::new(
+            ErrorCode::SchemaMismatch,
+            format!(
+                "invalid .fes2-library.toml '{}': {err}",
+                toml_path.display()
+            ),
+        )
+    })?;
+    let contain_root = std::fs::canonicalize(toml_path.parent().unwrap_or_else(|| Path::new(".")))
+        .map_err(|err| FesError::new(ErrorCode::IoError, err.to_string()))?;
+    let canonical_toml =
+        std::fs::canonicalize(toml_path).unwrap_or_else(|_| toml_path.to_path_buf());
+    let is_trusted = user_cfg.trusted_library_files.iter().any(|p| {
+        let cand = std::fs::canonicalize(p).unwrap_or_else(|_| PathBuf::from(p));
+        cand == canonical_toml
+    });
+
+    let mut kbs = BTreeMap::new();
+    for (kb_name, loc_cfg) in &parsed.kbs {
+        let rel_or_abs = loc_cfg.as_path_str();
+        let joined = contain_root.join(rel_or_abs);
+        let resolved = std::fs::canonicalize(&joined).map_err(|err| {
+            FesError::new(
+                ErrorCode::KbNotFound,
+                format!(
+                    "KB '{kb_name}' path '{}' in '{}' does not exist: {err}",
+                    rel_or_abs,
+                    toml_path.display()
+                ),
+            )
+        })?;
+        if !resolved.starts_with(&contain_root) && !is_trusted {
+            return Err(FesError::new(
+                ErrorCode::LibraryTrustViolation,
+                format!(
+                    ".fes2-library.toml at '{}' references outside path '{}' for KB '{kb_name}'",
+                    canonical_toml.display(),
+                    resolved.display()
+                ),
+            )
+            .with_suggestion(format!(
+                "Add '{}' to trusted_library_files in ~/.config/fes2/config.toml (or set FES2_TRUSTED_LIBRARY_FILES), or run from inside '{}'.",
+                canonical_toml.display(),
+                resolved.display()
+            )));
+        }
+        let handle = load_kb_handle(Some(kb_name), &resolved)?;
+        kbs.insert(kb_name.clone(), handle);
+    }
+
+    let cache_db_path = compute_cache_db_path(&parsed.library, &contain_root, cache_dir_override);
+    Ok(LibraryContext {
+        library_name: parsed.library,
+        cache_db_path,
+        kbs,
+    })
+}
+
+fn load_named_user_library(
+    lib_name: &str,
+    kb_map: &BTreeMap<String, KbPathConfig>,
+    cache_dir_override: Option<&Path>,
+) -> Result<LibraryContext, FesError> {
+    let mut kbs = BTreeMap::new();
+    for (kb_name, loc_cfg) in kb_map {
+        let path_str = loc_cfg.as_path_str();
+        let resolved = std::fs::canonicalize(path_str).map_err(|err| {
+            FesError::new(
+                ErrorCode::KbNotFound,
+                format!("configured KB '{kb_name}' at '{path_str}' could not be opened: {err}"),
+            )
+        })?;
+        let handle = load_kb_handle(Some(kb_name), &resolved)?;
+        kbs.insert(kb_name.clone(), handle);
+    }
+    let cache_db_path = compute_cache_db_path(lib_name, Path::new(lib_name), cache_dir_override);
+    Ok(LibraryContext {
+        library_name: lib_name.to_owned(),
+        cache_db_path,
+        kbs,
+    })
+}
+
+fn load_kb_handle(override_name: Option<&str>, kb_dir: &Path) -> Result<KbHandle, FesError> {
+    let schema_path = kb_dir.join("kb.yaml");
+    let schema_raw = std::fs::read_to_string(&schema_path).map_err(|err| {
+        FesError::new(
+            ErrorCode::KbNotFound,
+            format!("missing or unreadable '{}': {err}", schema_path.display()),
+        )
+    })?;
+    let schema = KbSchema::parse_yaml(&schema_raw)?;
+    validate_schema_protocols(&schema)?;
+    let name = override_name.unwrap_or(&schema.name).to_owned();
+    Ok(KbHandle {
+        name,
+        root_dir: kb_dir.to_path_buf(),
+        schema,
+        schema_raw,
+    })
+}
+
+fn compute_cache_db_path(
+    library_name: &str,
+    anchor_path: &Path,
+    override_dir: Option<&Path>,
+) -> PathBuf {
+    let hash_full = compute_blake3_hex(anchor_path.to_string_lossy().as_bytes());
+    let short_hash = hash_full
+        .strip_prefix("blake3:")
+        .unwrap_or(&hash_full)
+        .chars()
+        .take(8)
+        .collect::<String>();
+    let db_filename = format!("{library_name}-{short_hash}.db");
+
+    if let Some(dir) = override_dir {
+        return dir.join(db_filename);
+    }
+    if let Ok(env_dir) = std::env::var("FES2_CACHE_DIR") {
+        if !env_dir.is_empty() {
+            return PathBuf::from(env_dir).join(db_filename);
+        }
+    }
+    if let Ok(xdg) = std::env::var("XDG_CACHE_HOME") {
+        if !xdg.is_empty() {
+            let candidate = PathBuf::from(xdg).join("fes2");
+            if std::fs::create_dir_all(&candidate).is_ok() {
+                return candidate.join(db_filename);
+            }
+        }
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        let candidate = PathBuf::from(home).join(".cache").join("fes2");
+        if std::fs::create_dir_all(&candidate).is_ok() {
+            return candidate.join(db_filename);
+        }
+    }
+    std::env::temp_dir().join("fes2-cache").join(db_filename)
+}
+
+pub fn sync_all_kbs(
+    ctx: &LibraryContext,
+    index: &mut SqliteIndex,
+) -> Result<(usize, usize), FesError> {
+    let mut indexed = 0usize;
+    let mut removed = 0usize;
+    for handle in ctx.handles() {
+        let st = index.sync_kb(&handle.as_disk_source())?;
+        indexed += st.files_indexed;
+        removed += st.files_removed;
+    }
+    Ok((indexed, removed))
+}

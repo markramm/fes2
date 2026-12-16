@@ -1,0 +1,50 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/fes2-model",
+    "crates/fes2-patch",
+    "crates/fes2-index",
+    "crates/fes2-protocols",
+    "crates/fes2-engine",
+    "crates/fes2-surfaces",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+fes2-model = { path = "crates/fes2-model" }
+fes2-patch = { path = "crates/fes2-patch" }
+fes2-index = { path = "crates/fes2-index" }
+fes2-protocols = { path = "crates/fes2-protocols" }
+fes2-engine = { path = "crates/fes2-engine" }
+
+blake3 = "1.5"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4.5", features = ["derive"] }
+fs2 = "0.4"
+proptest = "1.5"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+serde_yaml = "0.9"
+similar = "2.6"
+tempfile = "3.13"
+toml = "0.8"
+yaml-rust2 = "0.9"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+too_many_lines = "deny"
+too_many_arguments = "deny"

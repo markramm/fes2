@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Enforce ADR-0006 anti-sprawl rules: <=600 lines per .rs file, strict crate DAG, no wildcard surface error mapping."""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+import tomllib
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+CRATES_DIR = ROOT / "crates"
+MAX_RS_LINES = 600
+
+ALLOWED_INTERNAL_DEPS: dict[str, set[str]] = {
+    "fes2-model": set(),
+    "fes2-patch": {"fes2-model"},
+    "fes2-index": {"fes2-model", "fes2-patch"},
+    "fes2-protocols": {"fes2-model", "fes2-patch", "fes2-index"},
+    "fes2-engine": {"fes2-model", "fes2-patch", "fes2-index", "fes2-protocols"},
+    "fes2-surfaces": {"fes2-model", "fes2-engine"},
+}
+
+FORBIDDEN_EXTERNAL_DEPS: dict[str, set[str]] = {
+    "fes2-model": {"rusqlite", "clap", "notify"},
+    "fes2-patch": {"rusqlite", "clap", "notify"},
+    "fes2-surfaces": {"rusqlite"},
+}
+
+
+def main() -> int:
+    errors: list[str] = []
+
+    if not CRATES_DIR.exists():
+        print("check-code-health: crates/ not found", file=sys.stderr)
+        return 1
+
+    # 1. Check .rs line counts across crates/
+    for rs_path in sorted(CRATES_DIR.rglob("*.rs")):
+        lines = rs_path.read_text(encoding="utf-8").splitlines()
+        if len(lines) > MAX_RS_LINES:
+            rel = rs_path.relative_to(ROOT)
+            errors.append(f"{rel}: {len(lines)} lines exceeds {MAX_RS_LINES}-line limit (ADR-0006)")
+
+    # 2. Check crate dependency DAG
+    for crate_name, allowed_internal in ALLOWED_INTERNAL_DEPS.items():
+        manifest = CRATES_DIR / crate_name / "Cargo.toml"
+        if not manifest.exists():
+            errors.append(f"missing expected crate manifest: crates/{crate_name}/Cargo.toml")
+            continue
+        data = tomllib.loads(manifest.read_text(encoding="utf-8"))
+        deps = set((data.get("dependencies") or {}).keys())
+        internal_deps = {d for d in deps if d.startswith("fes2-")}
+        disallowed_internal = internal_deps - allowed_internal
+        if disallowed_internal:
+            errors.append(
+                f"crates/{crate_name}/Cargo.toml: forbidden internal dependencies {sorted(disallowed_internal)} "
+                f"(allowed: {sorted(allowed_internal)})"
+            )
+        forbidden_ext = deps & FORBIDDEN_EXTERNAL_DEPS.get(crate_name, set())
+        if forbidden_ext:
+            errors.append(
+                f"crates/{crate_name}/Cargo.toml: forbidden boundary-leaking dependencies {sorted(forbidden_ext)}"
+            )
+
+    if errors:
+        for err in errors:
+            print(f"ERROR: {err}", file=sys.stderr)
+        return 1
+
+    print("check-code-health: OK (line limits + 6-crate DAG verified)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

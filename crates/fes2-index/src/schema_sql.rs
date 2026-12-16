@@ -1,0 +1,161 @@
+use fes2_model::{ErrorCode, FesError};
+use rusqlite::Connection;
+use std::path::Path;
+
+pub struct SqliteIndex {
+    pub(crate) conn: Connection,
+}
+
+const SCHEMA_DDL: &str = r#"
+CREATE TABLE IF NOT EXISTS idx_kb_state (
+    kb TEXT PRIMARY KEY,
+    root_path TEXT NOT NULL,
+    schema_hash TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS idx_file_stat (
+    kb TEXT NOT NULL,
+    rel_path TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    entry_id TEXT NOT NULL,
+    mtime_ns INTEGER NOT NULL,
+    size INTEGER NOT NULL,
+    PRIMARY KEY (kb, rel_path)
+);
+
+CREATE TABLE IF NOT EXISTS idx_entry (
+    kb TEXT NOT NULL,
+    id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    entry_type TEXT NOT NULL,
+    rel_path TEXT NOT NULL,
+    summary TEXT,
+    content_hash TEXT NOT NULL,
+    fm_start INTEGER NOT NULL,
+    fm_end INTEGER NOT NULL,
+    body_start INTEGER NOT NULL,
+    body_end INTEGER NOT NULL,
+    fields_json TEXT NOT NULL,
+    body_text TEXT NOT NULL,
+    direct_status TEXT,
+    verified_anchors INTEGER NOT NULL,
+    stale_anchors INTEGER NOT NULL,
+    negative_sweeps INTEGER NOT NULL,
+    corroborating_sweeps INTEGER NOT NULL,
+    open_challenges INTEGER NOT NULL,
+    PRIMARY KEY (kb, id)
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS idx_fts USING fts5(
+    kb UNINDEXED,
+    id,
+    title,
+    summary,
+    tags_text,
+    body_text,
+    tokenize = 'porter unicode61'
+);
+
+CREATE TABLE IF NOT EXISTS idx_field_scalar (
+    kb TEXT NOT NULL,
+    id TEXT NOT NULL,
+    field TEXT NOT NULL,
+    val_text TEXT NOT NULL,
+    val_num REAL,
+    PRIMARY KEY (kb, id, field)
+);
+CREATE INDEX IF NOT EXISTS idx_field_scalar_lookup ON idx_field_scalar (kb, field, val_text);
+
+CREATE TABLE IF NOT EXISTS idx_field_list (
+    kb TEXT NOT NULL,
+    id TEXT NOT NULL,
+    field TEXT NOT NULL,
+    item_text TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_field_list_lookup ON idx_field_list (kb, field, item_text);
+
+CREATE TABLE IF NOT EXISTS idx_link (
+    src_kb TEXT NOT NULL,
+    src_id TEXT NOT NULL,
+    relation TEXT NOT NULL,
+    epistemic_role TEXT,
+    dst_kb TEXT NOT NULL,
+    dst_id TEXT NOT NULL,
+    is_wikilink INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_link_src ON idx_link (src_kb, src_id);
+CREATE INDEX IF NOT EXISTS idx_link_dst ON idx_link (dst_kb, dst_id);
+
+CREATE TABLE IF NOT EXISTS idx_span (
+    kb TEXT NOT NULL,
+    id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    selector TEXT NOT NULL,
+    start_line INTEGER NOT NULL,
+    end_line INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_span_entry ON idx_span (kb, id);
+
+CREATE TABLE IF NOT EXISTS idx_lease (
+    kb TEXT NOT NULL,
+    id TEXT NOT NULL,
+    worker_id TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    PRIMARY KEY (kb, id)
+);
+"#;
+
+impl SqliteIndex {
+    pub fn open(db_path: &Path) -> Result<Self, FesError> {
+        if let Some(parent) = db_path.parent() {
+            std::fs::create_dir_all(parent).map_err(|err| {
+                FesError::new(
+                    ErrorCode::IoError,
+                    format!("failed to create cache dir '{}': {err}", parent.display()),
+                )
+            })?;
+        }
+        let conn = Connection::open(db_path).map_err(|err| {
+            FesError::new(
+                ErrorCode::IndexError,
+                format!("failed to open SQLite index '{}': {err}", db_path.display()),
+            )
+        })?;
+        Self::init_conn(conn)
+    }
+
+    pub fn open_in_memory() -> Result<Self, FesError> {
+        let conn = Connection::open_in_memory().map_err(|err| {
+            FesError::new(
+                ErrorCode::IndexError,
+                format!("failed to open in-memory SQLite index: {err}"),
+            )
+        })?;
+        Self::init_conn(conn)
+    }
+
+    fn init_conn(conn: Connection) -> Result<Self, FesError> {
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
+             PRAGMA busy_timeout = 5000;",
+        )
+        .map_err(|err| {
+            FesError::new(
+                ErrorCode::IndexError,
+                format!("failed to set SQLite WAL pragmas: {err}"),
+            )
+        })?;
+        conn.execute_batch(SCHEMA_DDL).map_err(|err| {
+            FesError::new(
+                ErrorCode::IndexError,
+                format!("failed to initialize SQLite index schema: {err}"),
+            )
+        })?;
+        Ok(Self { conn })
+    }
+
+    pub fn connection(&self) -> &Connection {
+        &self.conn
+    }
+}

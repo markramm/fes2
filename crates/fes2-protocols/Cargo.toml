@@ -1,0 +1,15 @@
+[package]
+name = "fes2-protocols"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+fes2-index.workspace = true
+fes2-model.workspace = true
+fes2-patch.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true

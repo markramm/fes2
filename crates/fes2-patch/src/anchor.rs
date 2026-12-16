@@ -1,0 +1,179 @@
+use crate::document::ParsedEntry;
+use fes2_model::{ErrorCode, FesError, MetaAnchorTarget, MetaKind, MetaRecord, VerificationStatus};
+
+pub fn compute_blake3_hex(bytes: &[u8]) -> String {
+    format!("blake3:{}", blake3::hash(bytes).to_hex())
+}
+
+/// Collapses runs of ASCII whitespace (`' '`, `'\t'`, `'\r'`, `'\n'`) to a single `' '` and trims ends.
+pub fn collapse_ascii_whitespace(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut in_space = false;
+    for ch in input.chars() {
+        if ch.is_ascii_whitespace() {
+            if !out.is_empty() {
+                in_space = true;
+            }
+        } else {
+            if in_space {
+                out.push(' ');
+                in_space = false;
+            }
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// Deterministic canonical JSON representation (sorted map keys, compact separators) for field hashing.
+fn canonical_json_string(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            let mut parts = Vec::with_capacity(keys.len());
+            for k in keys {
+                if let Some(v) = map.get(k) {
+                    let key_json = serde_json::to_string(k).unwrap_or_else(|_| format!("\"{k}\""));
+                    parts.push(format!("{key_json}:{}", canonical_json_string(v)));
+                }
+            }
+            format!("{{{}}}", parts.join(","))
+        }
+        serde_json::Value::Array(items) => {
+            let parts: Vec<String> = items.iter().map(canonical_json_string).collect();
+            format!("[{}]", parts.join(","))
+        }
+        _ => serde_json::to_string(value).unwrap_or_else(|_| "null".to_owned()),
+    }
+}
+
+/// Computes `value_hash` for an anchor target inside `doc` (ADR-0001 §4).
+pub fn compute_target_hash(
+    doc: &ParsedEntry,
+    target: &MetaAnchorTarget,
+    quote: Option<&str>,
+) -> Result<String, FesError> {
+    match target {
+        MetaAnchorTarget::Entry => Ok(compute_blake3_hex(doc.raw.as_bytes())),
+        MetaAnchorTarget::Field(name) => {
+            let Some(val) = doc.fields.get(name) else {
+                return Err(FesError::new(
+                    ErrorCode::NotFound,
+                    format!("cannot anchor to missing frontmatter field '{name}'"),
+                ));
+            };
+            let canonical = canonical_json_string(val);
+            Ok(compute_blake3_hex(canonical.as_bytes()))
+        }
+        MetaAnchorTarget::Block(id) => {
+            let clean_id = id.trim_start_matches('^');
+            let Some(blk) = doc.blocks.iter().find(|b| b.id == clean_id) else {
+                return Err(FesError::new(
+                    ErrorCode::NotFound,
+                    format!("cannot anchor to missing block '^{clean_id}'"),
+                ));
+            };
+            let raw_block = doc.raw[blk.byte_start..blk.byte_end].trim_end();
+            let without_marker = raw_block
+                .strip_suffix(&format!(" ^{clean_id}"))
+                .unwrap_or(raw_block);
+            let normalized = collapse_ascii_whitespace(without_marker);
+            Ok(compute_blake3_hex(normalized.as_bytes()))
+        }
+        MetaAnchorTarget::Heading(slug) => {
+            let target_slug = fes2_model::EntryId::slugify(slug);
+            let Some(h) = doc
+                .headings
+                .iter()
+                .find(|h| h.slug == target_slug || h.title.eq_ignore_ascii_case(slug))
+            else {
+                return Err(FesError::new(
+                    ErrorCode::NotFound,
+                    format!("cannot anchor to missing heading '{slug}'"),
+                ));
+            };
+            let subtree = &doc.raw[h.heading_byte_start..h.subtree_byte_end];
+            let normalized = collapse_ascii_whitespace(subtree);
+            Ok(compute_blake3_hex(normalized.as_bytes()))
+        }
+        MetaAnchorTarget::Quote => {
+            let Some(q) = quote
+                .map(collapse_ascii_whitespace)
+                .filter(|s| !s.is_empty())
+            else {
+                return Err(FesError::new(
+                    ErrorCode::InvalidArgument,
+                    "target 'quote' requires a non-empty --quote string",
+                ));
+            };
+            let norm_body = collapse_ascii_whitespace(doc.body_str());
+            if !norm_body.contains(&q) {
+                return Err(FesError::new(
+                    ErrorCode::NotFound,
+                    format!("quoted text not found in entry body: '{q}'"),
+                ));
+            }
+            Ok(compute_blake3_hex(q.as_bytes()))
+        }
+    }
+}
+
+/// Evaluates whether a `MetaRecord` verification is still `Fresh` or `Stale` against current `doc`.
+pub fn evaluate_verification(doc: &ParsedEntry, record: &MetaRecord) -> Option<VerificationStatus> {
+    if record.kind != MetaKind::Verification {
+        return None;
+    }
+    let Some(recorded_hash) = &record.value_hash else {
+        return None;
+    };
+    let Ok(target) = MetaAnchorTarget::parse(&record.target) else {
+        return Some(VerificationStatus::Stale {
+            recorded_hash: recorded_hash.clone(),
+            current_hash: None,
+            reason: format!("malformed anchor target '{}'", record.target),
+        });
+    };
+    match compute_target_hash(doc, &target, record.quote.as_deref()) {
+        Ok(current_hash) if &current_hash == recorded_hash => Some(VerificationStatus::Fresh),
+        Ok(current_hash) => Some(VerificationStatus::Stale {
+            recorded_hash: recorded_hash.clone(),
+            current_hash: Some(current_hash),
+            reason: format!("content at '{}' changed since verification", record.target),
+        }),
+        Err(err) => Some(VerificationStatus::Stale {
+            recorded_hash: recorded_hash.clone(),
+            current_hash: None,
+            reason: err.message,
+        }),
+    }
+}
+
+pub fn encode_meta_jsonl_line(record: &MetaRecord) -> Result<String, FesError> {
+    let mut json = serde_json::to_string(record).map_err(|err| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed to serialize meta record: {err}"),
+        )
+    })?;
+    json.push('\n');
+    Ok(json)
+}
+
+pub fn parse_meta_jsonl(raw: &str) -> Result<Vec<MetaRecord>, FesError> {
+    let mut out = Vec::new();
+    for (idx, line) in raw.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let rec: MetaRecord = serde_json::from_str(trimmed).map_err(|err| {
+            FesError::new(
+                ErrorCode::ValidationFailed,
+                format!("corrupt .kb/meta JSONL at line {}: {err}", idx + 1),
+            )
+        })?;
+        out.push(rec);
+    }
+    Ok(out)
+}

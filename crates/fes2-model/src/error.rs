@@ -1,0 +1,193 @@
+use serde::{Deserialize, Serialize};
+use std::fmt;
+
+/// Canonical error codes across CLI, REST, MCP, and LSP (ADR-0003 §6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ErrorCode {
+    NotFound,
+    DuplicateId,
+    ValidationFailed,
+    TransitionDenied,
+    Conflict,
+    TruncatedReadWriteRefused,
+    UnsafeYamlConstruct,
+    SchemaMismatch,
+    LibraryTrustViolation,
+    KbNotFound,
+    LeaseHeld,
+    InvalidArgument,
+    IoError,
+    IndexError,
+}
+
+/// Process exit-code classification (ADR-0003 §6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExitCategory {
+    DomainRefusal,
+    UsageError,
+    OperationalError,
+    ClaimRaceLost,
+}
+
+impl ExitCategory {
+    pub fn exit_code(self) -> i32 {
+        match self {
+            Self::DomainRefusal => 1,
+            Self::UsageError => 2,
+            Self::OperationalError => 3,
+            Self::ClaimRaceLost => 4,
+        }
+    }
+}
+
+impl ErrorCode {
+    /// Exhaustive mapping without wildcard arms (ADR-0006 §2).
+    pub fn exit_category(self) -> ExitCategory {
+        match self {
+            Self::NotFound
+            | Self::DuplicateId
+            | Self::ValidationFailed
+            | Self::TransitionDenied
+            | Self::Conflict
+            | Self::TruncatedReadWriteRefused
+            | Self::UnsafeYamlConstruct
+            | Self::SchemaMismatch
+            | Self::LibraryTrustViolation
+            | Self::KbNotFound => ExitCategory::DomainRefusal,
+            Self::InvalidArgument => ExitCategory::UsageError,
+            Self::IoError | Self::IndexError => ExitCategory::OperationalError,
+            Self::LeaseHeld => ExitCategory::ClaimRaceLost,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FieldViolation {
+    pub field: String,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub actual: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FesErrorDetails {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggestion: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub did_you_mean: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub candidate_kbs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub violations: Vec<FieldViolation>,
+}
+
+impl FesErrorDetails {
+    fn is_empty(&self) -> bool {
+        self.suggestion.is_none()
+            && self.did_you_mean.is_empty()
+            && self.candidate_kbs.is_empty()
+            && self.violations.is_empty()
+    }
+}
+
+/// Compact, 40-byte stack error carrying boxed recovery details on the cold path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FesError {
+    pub code: ErrorCode,
+    pub message: String,
+    pub retryable: bool,
+    #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
+    details: Option<Box<FesErrorDetails>>,
+}
+
+impl FesError {
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        let retryable = matches!(code, ErrorCode::Conflict | ErrorCode::LeaseHeld);
+        Self {
+            code,
+            message: message.into(),
+            retryable,
+            details: None,
+        }
+    }
+
+    fn details_mut(&mut self) -> &mut FesErrorDetails {
+        self.details
+            .get_or_insert_with(|| Box::new(FesErrorDetails::default()))
+    }
+
+    pub fn suggestion(&self) -> Option<&str> {
+        self.details
+            .as_deref()
+            .and_then(|d| d.suggestion.as_deref())
+    }
+
+    pub fn did_you_mean(&self) -> &[String] {
+        self.details
+            .as_deref()
+            .map_or(&[], |d| d.did_you_mean.as_slice())
+    }
+
+    pub fn candidate_kbs(&self) -> &[String] {
+        self.details
+            .as_deref()
+            .map_or(&[], |d| d.candidate_kbs.as_slice())
+    }
+
+    pub fn violations(&self) -> &[FieldViolation] {
+        self.details
+            .as_deref()
+            .map_or(&[], |d| d.violations.as_slice())
+    }
+
+    pub fn with_retryable(mut self, retryable: bool) -> Self {
+        self.retryable = retryable;
+        self
+    }
+
+    pub fn with_suggestion(mut self, suggestion: impl Into<String>) -> Self {
+        self.details_mut().suggestion = Some(suggestion.into());
+        self
+    }
+
+    pub fn with_did_you_mean(mut self, candidates: Vec<String>) -> Self {
+        if !candidates.is_empty() {
+            self.details_mut().did_you_mean = candidates;
+        }
+        self
+    }
+
+    pub fn with_candidate_kbs(mut self, kbs: Vec<String>) -> Self {
+        if !kbs.is_empty() {
+            self.details_mut().candidate_kbs = kbs;
+        }
+        self
+    }
+
+    pub fn with_violation(mut self, violation: FieldViolation) -> Self {
+        self.details_mut().violations.push(violation);
+        if self
+            .details
+            .as_deref()
+            .is_some_and(FesErrorDetails::is_empty)
+        {
+            self.details = None;
+        }
+        self
+    }
+}
+
+impl fmt::Display for FesError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "[{:?}] {}", self.code, self.message)?;
+        if let Some(suggestion) = self.suggestion() {
+            write!(f, " ({suggestion})")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for FesError {}

@@ -1,0 +1,167 @@
+//! Thin CLI (`fes2` and `fes` alias) transport surface over `fes2_engine::Engine`.
+//!
+//! Physically isolated from `rusqlite` and `fes2-patch` by Cargo workspace DAG rules (ADR-0006 §1).
+
+pub mod cli_args;
+pub mod cli_convert;
+pub mod render;
+
+use clap::Parser;
+use cli_args::{Cli, Commands, OutputFormat};
+use cli_convert::into_engine_request;
+use fes2_engine::Engine;
+use fes2_model::{ErrorCode, FesError, Outcome};
+use render::{render_error, render_outcome};
+use serde_json::json;
+use std::io::{BufRead, ErrorKind, Write};
+use std::path::Path;
+
+pub fn run_cli() -> i32 {
+    run_cli_from(std::env::args_os())
+}
+
+pub fn run_cli_from<I, T>(args: I) -> i32
+where
+    I: IntoIterator<Item = T>,
+    T: Into<std::ffi::OsString> + Clone,
+{
+    let cli = match Cli::try_parse_from(args) {
+        Ok(parsed) => parsed,
+        Err(clap_err) => {
+            let code = if clap_err.use_stderr() { 2 } else { 0 };
+            let _ = clap_err.print();
+            return code;
+        }
+    };
+
+    let format = cli.effective_format();
+    let cwd = match cli.cwd {
+        Some(dir) => dir,
+        None => match std::env::current_dir() {
+            Ok(d) => d,
+            Err(err) => {
+                eprintln!("error: failed resolving current directory: {err}");
+                return 3;
+            }
+        },
+    };
+
+    if matches!(cli.command, Commands::Batch) {
+        return run_batch_stdin(&cwd);
+    }
+
+    let request = match into_engine_request(cli.command, &cwd) {
+        Ok(req) => req,
+        Err(err) => {
+            emit_error(&err, format);
+            return err.code.exit_category().exit_code();
+        }
+    };
+
+    let engine = Engine::new(cwd);
+    match engine.execute(request) {
+        Ok(outcome) => {
+            let rendered = render_outcome(&outcome, format);
+            if (!rendered.is_empty() || format != OutputFormat::Ids)
+                && !write_stdout_line(&rendered)
+            {
+                return 0;
+            }
+            if let Outcome::Lint(lint) = &outcome {
+                if lint.error_count > 0 {
+                    return 1;
+                }
+            }
+            0
+        }
+        Err(err) => {
+            emit_error(&err, format);
+            err.code.exit_category().exit_code()
+        }
+    }
+}
+
+/// BrokenPipe-safe stdout writer so `fes query ... | head -n 1` exits 0 cleanly without panicking.
+fn write_stdout_line(text: &str) -> bool {
+    let mut out = std::io::stdout().lock();
+    match writeln!(out, "{text}") {
+        Ok(()) => true,
+        Err(e) if e.kind() == ErrorKind::BrokenPipe => false,
+        Err(_) => false,
+    }
+}
+
+fn run_batch_stdin(cwd: &Path) -> i32 {
+    let engine = Engine::new(cwd);
+    let stdin = std::io::stdin();
+    let mut exit_code = 0;
+
+    for (idx, line_res) in stdin.lock().lines().enumerate() {
+        let line = match line_res {
+            Ok(l) => l,
+            Err(e) => {
+                let err = FesError::new(ErrorCode::IoError, format!("batch stdin error: {e}"));
+                println!("{}", render_error(&err, OutputFormat::Jsonl));
+                return 3;
+            }
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let argv: Vec<String> = match serde_json::from_str(trimmed) {
+            Ok(arr) => arr,
+            Err(e) => {
+                let err = FesError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("batch line {}: expected JSON string array (e.g. [\"query\", \"term\"]): {e}", idx + 1),
+                );
+                println!("{}", render_error(&err, OutputFormat::Jsonl));
+                exit_code = 2;
+                continue;
+            }
+        };
+        let mut full_argv = Vec::with_capacity(argv.len() + 1);
+        full_argv.push("fes2".to_owned());
+        full_argv.extend(argv);
+
+        let step_result = Cli::try_parse_from(full_argv)
+            .map_err(|ce| FesError::new(ErrorCode::InvalidArgument, ce.to_string()))
+            .and_then(|sub_cli| into_engine_request(sub_cli.command, cwd))
+            .and_then(|req| engine.execute(req));
+
+        match step_result {
+            Ok(outcome) => {
+                let line_json =
+                    serde_json::to_string(&json!({ "ok": true, "step": idx, "result": outcome }))
+                        .unwrap_or_else(|_| "{\"ok\":true}".to_owned());
+                if !write_stdout_line(&line_json) {
+                    return 0;
+                }
+            }
+            Err(err) => {
+                if exit_code == 0 {
+                    exit_code = err.code.exit_category().exit_code();
+                }
+                let line_json =
+                    serde_json::to_string(&json!({ "ok": false, "step": idx, "error": err }))
+                        .unwrap_or_else(|_| "{\"ok\":false}".to_owned());
+                if !write_stdout_line(&line_json) {
+                    return exit_code;
+                }
+            }
+        }
+    }
+    exit_code
+}
+
+fn emit_error(err: &FesError, format: OutputFormat) {
+    let rendered = render_error(err, format);
+    match format {
+        OutputFormat::Json
+        | OutputFormat::Jsonl
+        | OutputFormat::Yaml
+        | OutputFormat::Text
+        | OutputFormat::Ids => eprintln!("{rendered}"),
+    }
+}

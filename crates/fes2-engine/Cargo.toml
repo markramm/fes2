@@ -1,0 +1,25 @@
+[package]
+name = "fes2-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+blake3.workspace = true
+chrono.workspace = true
+fes2-index.workspace = true
+fes2-model.workspace = true
+fes2-patch.workspace = true
+fes2-protocols.workspace = true
+fs2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile.workspace = true

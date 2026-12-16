@@ -1,0 +1,195 @@
+use crate::schema_sql::SqliteIndex;
+use fes2_model::{ErrorCode, FesError};
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+pub(crate) struct DiskFileStat {
+    pub(crate) rel_path: String,
+    pub(crate) abs_path: PathBuf,
+    pub(crate) mtime_ns: i64,
+    pub(crate) size: i64,
+}
+
+pub(crate) fn collect_markdown_files(root_dir: &Path) -> Result<Vec<DiskFileStat>, FesError> {
+    let mut out = Vec::new();
+    walk_dir_md(root_dir, root_dir, &mut out)?;
+    out.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
+    Ok(out)
+}
+
+fn walk_dir_md(base: &Path, current: &Path, out: &mut Vec<DiskFileStat>) -> Result<(), FesError> {
+    let entries = std::fs::read_dir(current).map_err(|err| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed reading dir '{}': {err}", current.display()),
+        )
+    })?;
+    for entry in entries {
+        let entry = entry.map_err(|err| FesError::new(ErrorCode::IoError, err.to_string()))?;
+        let path = entry.path();
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if name_str.starts_with('.') {
+            continue;
+        }
+        let meta = entry
+            .metadata()
+            .map_err(|err| FesError::new(ErrorCode::IoError, err.to_string()))?;
+        if meta.is_dir() {
+            walk_dir_md(base, &path, out)?;
+        } else if meta.is_file() && name_str.ends_with(".md") {
+            out.push(stat_for_path(base, path, &meta));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn collect_meta_files(root_dir: &Path) -> Result<Vec<DiskFileStat>, FesError> {
+    let meta_dir = root_dir.join(".kb").join("meta");
+    if !meta_dir.exists() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    let entries = std::fs::read_dir(&meta_dir).map_err(|err| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed reading meta dir '{}': {err}", meta_dir.display()),
+        )
+    })?;
+    for entry in entries {
+        let entry = entry.map_err(|err| FesError::new(ErrorCode::IoError, err.to_string()))?;
+        let path = entry.path();
+        let Some(name_str) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if !name_str.ends_with(".jsonl") {
+            continue;
+        }
+        let meta = entry
+            .metadata()
+            .map_err(|err| FesError::new(ErrorCode::IoError, err.to_string()))?;
+        if meta.is_file() {
+            out.push(stat_for_path(root_dir, path, &meta));
+        }
+    }
+    out.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
+    Ok(out)
+}
+
+fn stat_for_path(base: &Path, abs_path: PathBuf, meta: &std::fs::Metadata) -> DiskFileStat {
+    let rel = abs_path
+        .strip_prefix(base)
+        .unwrap_or(&abs_path)
+        .to_string_lossy()
+        .replace('\\', "/");
+    let mtime_ns = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .and_then(|d| i64::try_from(d.as_nanos()).ok())
+        .unwrap_or(0);
+    let size = i64::try_from(meta.len()).unwrap_or(0);
+    DiskFileStat {
+        rel_path: rel,
+        abs_path,
+        mtime_ns,
+        size,
+    }
+}
+
+fn sql_err(err: rusqlite::Error) -> FesError {
+    FesError::new(ErrorCode::IndexError, format!("SQLite index error: {err}"))
+}
+
+/// Deterministic dump of derived SQLite tables for rebuild-equivalence testing (`val-patch-and-rebuild-oracles`).
+pub fn canonical_index_dump(index: &SqliteIndex) -> Result<String, FesError> {
+    let conn = index.connection();
+    let mut lines = Vec::new();
+
+    let mut s1 = conn
+        .prepare("SELECT kb, id, title, entry_type, rel_path, content_hash, verified_anchors, stale_anchors, negative_sweeps, open_challenges FROM idx_entry ORDER BY kb, id")
+        .map_err(sql_err)?;
+    for item in s1
+        .query_map([], |r| {
+            Ok(format!(
+                "ENTRY|{}|{}|{}|{}|{}|{}|v={}|s={}|sw={}|ch={}",
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, i64>(6)?,
+                r.get::<_, i64>(7)?,
+                r.get::<_, i64>(8)?,
+                r.get::<_, i64>(9)?,
+            ))
+        })
+        .map_err(sql_err)?
+    {
+        lines.push(item.map_err(sql_err)?);
+    }
+
+    let mut s2 = conn
+        .prepare("SELECT kb, id, field, val_text FROM idx_field_scalar ORDER BY kb, id, field")
+        .map_err(sql_err)?;
+    for item in s2
+        .query_map([], |r| {
+            Ok(format!(
+                "SCALAR|{}|{}|{}={}",
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })
+        .map_err(sql_err)?
+    {
+        lines.push(item.map_err(sql_err)?);
+    }
+
+    let mut s3 = conn
+        .prepare(
+            "SELECT kb, id, field, item_text FROM idx_field_list ORDER BY kb, id, field, item_text",
+        )
+        .map_err(sql_err)?;
+    for item in s3
+        .query_map([], |r| {
+            Ok(format!(
+                "LIST|{}|{}|{}+={}",
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })
+        .map_err(sql_err)?
+    {
+        lines.push(item.map_err(sql_err)?);
+    }
+
+    let mut s4 = conn
+        .prepare("SELECT src_kb, src_id, relation, COALESCE(epistemic_role,''), dst_kb, dst_id, is_wikilink FROM idx_link ORDER BY src_kb, src_id, relation, dst_kb, dst_id, is_wikilink")
+        .map_err(sql_err)?;
+    for item in s4
+        .query_map([], |r| {
+            Ok(format!(
+                "LINK|{}:{}--{}[{}]-->{}:{}|wl={}",
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, i64>(6)?,
+            ))
+        })
+        .map_err(sql_err)?
+    {
+        lines.push(item.map_err(sql_err)?);
+    }
+
+    Ok(lines.join("\n"))
+}
