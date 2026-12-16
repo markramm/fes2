@@ -148,6 +148,7 @@ types:
       touches:         { type: ref_list, target_types: [component], inverse: touched_by }
       parked_awaiting: { type: text }
       retest_after:    { type: date }
+      ask:             { type: object }
 
 orient_profiles:
   dev:

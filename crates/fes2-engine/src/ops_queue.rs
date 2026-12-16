@@ -2,7 +2,7 @@ use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::ops_queue_helpers::{
     append_transition_work_log, claimable_slots_for, extract_blocked_by, has_unresolved_blocker,
-    is_item_ready, project_board_lanes, ClaimableSlots, CollectedQueue,
+    is_item_ready, project_board_lanes, ClaimableSlots, CollectedQueue, TransitionLogParams,
 };
 use crate::ops_read::locate_entry;
 use crate::ops_write::exec_patch;
@@ -16,7 +16,7 @@ use fes2_model::{
 use fes2_patch::parse_meta_jsonl;
 use std::collections::HashMap;
 
-fn target_handles<'a>(
+pub(crate) fn target_handles<'a>(
     scoped: &ScopedLibrary<'a>,
     kb_opt: Option<&str>,
 ) -> Result<Vec<&'a KbHandle>, FesError> {
@@ -27,13 +27,13 @@ fn target_handles<'a>(
     }
 }
 
-fn build_queue_item(
+pub(crate) fn build_queue_item(
     index: &SqliteIndex,
     kb_name: &str,
     eid: &str,
     slots: &ClaimableSlots,
     lease: Option<LeaseRecord>,
-) -> Option<(QueueItem, Vec<String>)> {
+) -> Option<(QueueItem, Vec<String>, Option<String>)> {
     let summary = index.get_entry_summary(kb_name, eid)?;
     let fields: serde_json::Map<String, serde_json::Value> =
         serde_json::from_str(&summary.fields_json).unwrap_or_default();
@@ -44,7 +44,7 @@ fn build_queue_item(
         .unwrap_or("open")
         .to_owned();
     let effective_status = if lease.is_some() {
-        "in_progress".to_owned()
+        slots.effective_in_progress_state.clone()
     } else {
         disk_status.clone()
     };
@@ -57,6 +57,12 @@ fn build_queue_item(
         .and_then(serde_json::Value::as_f64);
     let blocked_by = extract_blocked_by(&fields, &slots.blocked_by_field);
     let depends_on = extract_blocked_by(&fields, "depends_on");
+    let parked_awaiting = fields
+        .get(&slots.parked_awaiting_field)
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
     let epistemic_state = compute_epistemic_summary(index, kb_name, eid)
         .map_or(EpistemicState::Unverified, |ep| ep.state);
 
@@ -78,10 +84,11 @@ fn build_queue_item(
             epistemic_state,
         },
         depends_on,
+        parked_awaiting,
     ))
 }
 
-fn collect_queue(
+pub(crate) fn collect_queue(
     scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     kb_opt: Option<&str>,
@@ -96,28 +103,36 @@ fn collect_queue(
         .collect();
 
     let mut settled_by_type = HashMap::new();
+    let mut slots_by_type = HashMap::new();
     let mut status_by_ref = HashMap::new();
     let mut depends_on_by_ref = HashMap::new();
+    let mut parked_by_ref = HashMap::new();
     let mut items = Vec::new();
 
     for h in handles {
         for (tname, tspec) in &h.schema().types {
             if let Some(slots) = claimable_slots_for(tspec) {
-                settled_by_type.insert((h.name().to_owned(), tname.clone()), slots.settled);
+                settled_by_type.insert((h.name().to_owned(), tname.clone()), slots.settled.clone());
+                slots_by_type.insert((h.name().to_owned(), tname.clone()), slots);
             } else if let Some(sm) = &tspec.state_machine {
                 settled_by_type.insert((h.name().to_owned(), tname.clone()), sm.settled.clone());
             }
         }
         for (eid, etype, _) in index.list_kb_entries_with_paths(h.name())? {
-            if let Some(slots) = h.schema().types.get(&etype).and_then(claimable_slots_for) {
+            if let Some(slots) = slots_by_type.get(&(h.name().to_owned(), etype.clone())) {
                 let lease = lease_map.get(&(h.name().to_owned(), eid.clone())).cloned();
-                if let Some((item, deps)) = build_queue_item(index, h.name(), &eid, &slots, lease) {
+                if let Some((item, deps, parked_opt)) =
+                    build_queue_item(index, h.name(), &eid, slots, lease)
+                {
                     status_by_ref.insert(
                         (h.name().to_owned(), eid.clone()),
                         (etype, item.disk_status.clone()),
                     );
                     if !deps.is_empty() {
-                        depends_on_by_ref.insert((h.name().to_owned(), eid), deps);
+                        depends_on_by_ref.insert((h.name().to_owned(), eid.clone()), deps);
+                    }
+                    if let Some(parked) = parked_opt {
+                        parked_by_ref.insert((h.name().to_owned(), eid), parked);
                     }
                     items.push(item);
                 }
@@ -138,8 +153,10 @@ fn collect_queue(
     let mut collected = CollectedQueue {
         items,
         settled_by_type,
+        slots_by_type,
         status_by_ref,
         depends_on_by_ref,
+        parked_by_ref,
         active_leases,
     };
     let blocked_flags: Vec<bool> = collected
@@ -164,7 +181,7 @@ fn priority_weight(priority: Option<&str>) -> u8 {
     }
 }
 
-fn sort_queue_items(items: &mut [QueueItem]) {
+pub(crate) fn sort_queue_items(items: &mut [QueueItem]) {
     items.sort_by(|a, b| {
         priority_weight(a.priority.as_deref())
             .cmp(&priority_weight(b.priority.as_deref()))
@@ -337,15 +354,19 @@ pub fn exec_queue_transition(
         }],
         dry_run: false,
     };
-    let _ = exec_patch(scoped, index, &patch_req)?;
-    if let Some(reason) = req
-        .reason
-        .as_deref()
-        .map(str::trim)
-        .filter(|r| !r.is_empty())
-    {
-        let note = format!("{from_status} -> {}: {reason}", req.to_status);
-        append_transition_work_log(handle, &scoped.principal().actor, &clean_id, &note, index)?;
+    let write_out = exec_patch(scoped, index, &patch_req)?;
+    if write_out.changed || from_status != req.to_status {
+        append_transition_work_log(
+            handle,
+            index,
+            &TransitionLogParams {
+                actor: &scoped.principal().actor,
+                id: &clean_id,
+                from_status: &from_status,
+                to_status: &req.to_status,
+                reason: req.reason.as_deref(),
+            },
+        )?;
     }
     if req.release_lease {
         let _ = index.release_lease(handle.name(), &clean_id, None)?;

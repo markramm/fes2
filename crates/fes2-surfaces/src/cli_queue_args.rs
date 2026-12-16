@@ -1,9 +1,6 @@
-use crate::cli_convert::resolve_actor;
+use crate::cli_queue_actions::queue_subcommand_to_request;
 use clap::Subcommand;
-use fes2_model::{
-    ErrorCode, FesError, QueueBoardRequest, QueueClaimRequest, QueueHeartbeatRequest,
-    QueuePulseRequest, QueueReadyRequest, QueueReleaseRequest, QueueTransitionRequest, Request,
-};
+use fes2_model::{FesError, Request};
 
 #[derive(Debug, Subcommand)]
 pub enum QueueSubcommand {
@@ -21,6 +18,73 @@ pub enum QueueSubcommand {
         /// Maximum number of items to return (0 = unlimited)
         #[arg(long, default_value_t = 25)]
         limit: usize,
+    },
+    /// Diagnose exact readiness status, active lease, unresolved blockers, and missing gates for an entry
+    CheckReady {
+        /// Entry ID or `<kb>:<id>` handle
+        id: String,
+        #[arg(short = 'k', long = "kb")]
+        kb: Option<String>,
+    },
+    /// List items currently in `review_state` with active lease and blocker context
+    ReviewQueue {
+        /// Optional knowledge base name filter
+        #[arg(short = 'k', long = "kb")]
+        kb: Option<String>,
+        /// Maximum number of items to return (0 = unlimited)
+        #[arg(long, default_value_t = 25)]
+        limit: usize,
+    },
+    /// List age-ordered ready items (by `created`/`date` field or file mtime) to prevent starvation
+    Oldest {
+        /// Optional knowledge base name filter
+        #[arg(short = 'k', long = "kb")]
+        kb: Option<String>,
+        /// Maximum number of items to return (0 = unlimited)
+        #[arg(long, default_value_t = 25)]
+        limit: usize,
+    },
+    /// List parked items whose `retest_after` is on or before today (or `--undated` unscheduled parks)
+    RetestDue {
+        /// Optional knowledge base name filter
+        #[arg(short = 'k', long = "kb")]
+        kb: Option<String>,
+        /// Only include items with `parked_awaiting` set and no `retest_after` date
+        #[arg(long)]
+        undated: bool,
+        /// Maximum number of items to return (0 = unlimited)
+        #[arg(long, default_value_t = 25)]
+        limit: usize,
+    },
+    /// Query active non-settled items carrying structured `ask` objects or `parked_awaiting`
+    Asks {
+        /// Optional knowledge base name filter
+        #[arg(short = 'k', long = "kb")]
+        kb: Option<String>,
+        /// Filter by `ask.for` (or `parked_awaiting`) actor name
+        #[arg(long = "for")]
+        for_actor: Option<String>,
+        /// Filter by `ask.kind`
+        #[arg(long)]
+        kind: Option<String>,
+        /// Maximum number of items to return (0 = unlimited)
+        #[arg(long, default_value_t = 25)]
+        limit: usize,
+    },
+    /// Atomically select and lease the top-ranked ready item (exits 0 with empty result if none ready)
+    PullNext {
+        /// Optional knowledge base name filter
+        #[arg(short = 'k', long = "kb")]
+        kb: Option<String>,
+        /// Worker identifier claiming the item (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
+        #[arg(long)]
+        worker: Option<String>,
+        /// Optional run or session identifier
+        #[arg(long = "run-id")]
+        run_id: Option<String>,
+        /// Lease time-to-live in seconds
+        #[arg(long = "ttl", default_value_t = 1800)]
+        ttl_secs: u64,
     },
     /// Acquire or renew an ephemeral WAL TTL lease without dirtying `.md` files
     Claim {
@@ -61,18 +125,75 @@ pub enum QueueSubcommand {
         #[arg(long)]
         worker: Option<String>,
     },
-    /// Transition an item to `review` on disk and release any active WAL lease
+    /// Transition an item to `review` on disk, append a work_log, and release any active WAL lease
     Submit {
         /// Entry ID or `<kb>:<id>` handle
         id: String,
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
-        /// Explanation required by guarded state transitions
+        /// Worker identifier submitting the item (checked against active lease if provided)
+        #[arg(long)]
+        worker: Option<String>,
+        /// Work summary note recorded in the transition work_log
+        #[arg(long)]
+        note: Option<String>,
+        /// Explanation required by guarded state transitions (alias for `--note`)
         #[arg(long)]
         reason: Option<String>,
         /// Whole-file `blake3:...` CAS guard hash
         #[arg(long = "expect-hash")]
         expect_hash: Option<String>,
+    },
+    /// Record an independent review verdict (`--approve` or `--request-changes`) and transition status
+    Review {
+        /// Entry ID or `<kb>:<id>` handle
+        id: String,
+        #[arg(short = 'k', long = "kb")]
+        kb: Option<String>,
+        /// Approve the item and transition to `approved_state` (e.g. `done`)
+        #[arg(long, conflicts_with = "request_changes")]
+        approve: bool,
+        /// Request changes and transition back to `dispatchable_states[0]` / `effective_in_progress_state`
+        #[arg(long = "request-changes", conflicts_with = "approve")]
+        request_changes: bool,
+        /// Reviewer identifier (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
+        #[arg(long)]
+        reviewer: Option<String>,
+        /// Review rationale (enforces `reason_required` transitions)
+        #[arg(long)]
+        reason: Option<String>,
+        /// Whole-file `blake3:...` CAS guard hash
+        #[arg(long = "expect-hash")]
+        expect_hash: Option<String>,
+    },
+    /// Park an item with `parked_awaiting` and optional `retest_after` date
+    Park {
+        /// Entry ID or `<kb>:<id>` handle
+        id: String,
+        #[arg(short = 'k', long = "kb")]
+        kb: Option<String>,
+        /// Who or what the item is awaiting
+        #[arg(long)]
+        awaiting: String,
+        /// Optional `YYYY-MM-DD` date after which the item should be retested
+        #[arg(long = "retest-after")]
+        retest_after: Option<String>,
+        /// Whole-file `blake3:...` CAS guard hash
+        #[arg(long = "expect-hash")]
+        expect_hash: Option<String>,
+    },
+    /// Record an absorption outcome in `.kb/meta/` without touching the entry `.md` file
+    Absorb {
+        /// Entry ID or `<kb>:<id>` handle
+        id: String,
+        #[arg(short = 'k', long = "kb")]
+        kb: Option<String>,
+        /// Worker identifier recording the absorption (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
+        #[arg(long)]
+        worker: Option<String>,
+        /// Absorption note recorded in `.kb/meta/`
+        #[arg(long)]
+        note: String,
     },
     /// Transition a claimable item's disk status using its `kb.yaml` `state_machine`
     Transition {
@@ -108,80 +229,6 @@ pub enum QueueSubcommand {
 
 impl QueueSubcommand {
     pub(crate) fn into_request(self) -> Result<Request, FesError> {
-        match self {
-            Self::Board { kb } => Ok(Request::QueueBoard(QueueBoardRequest { kb })),
-            Self::Ready { kb, limit } => Ok(Request::QueueReady(QueueReadyRequest { kb, limit })),
-            Self::Claim {
-                id,
-                kb,
-                worker,
-                run_id,
-                ttl_secs,
-            } => Ok(Request::QueueClaim(QueueClaimRequest {
-                kb,
-                id,
-                worker_id: resolve_actor(worker),
-                run_id,
-                ttl_secs,
-            })),
-            Self::Heartbeat {
-                id,
-                kb,
-                worker,
-                ttl_secs,
-            } => Ok(Request::QueueHeartbeat(QueueHeartbeatRequest {
-                kb,
-                id,
-                worker_id: resolve_actor(worker),
-                ttl_secs,
-            })),
-            Self::Release { id, kb, worker } => Ok(Request::QueueRelease(QueueReleaseRequest {
-                kb,
-                id,
-                worker_id: worker,
-            })),
-            Self::Submit {
-                id,
-                kb,
-                reason,
-                expect_hash,
-            } => Ok(Request::QueueTransition(QueueTransitionRequest {
-                kb,
-                id,
-                to_status: "review".to_owned(),
-                reason,
-                expect_hash,
-                release_lease: true,
-            })),
-            Self::Transition {
-                id,
-                to_status,
-                kb,
-                reason,
-                expect_hash,
-                keep_lease,
-            } => Ok(Request::QueueTransition(QueueTransitionRequest {
-                kb,
-                id,
-                to_status,
-                reason,
-                expect_hash,
-                release_lease: !keep_lease,
-            })),
-            Self::Pulse { kb, since, limit } => {
-                let parsed: QueuePulseRequest = serde_json::from_value(serde_json::json!({
-                    "kb": kb,
-                    "since": since,
-                    "limit": limit,
-                }))
-                .map_err(|e| {
-                    FesError::new(
-                        ErrorCode::InvalidArgument,
-                        format!("invalid --since RFC3339 timestamp: {e}"),
-                    )
-                })?;
-                Ok(Request::QueuePulse(parsed))
-            }
-        }
+        queue_subcommand_to_request(self)
     }
 }

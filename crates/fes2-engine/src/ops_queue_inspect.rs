@@ -1,0 +1,547 @@
+use crate::authz::ScopedLibrary;
+use crate::ops_queue::{collect_queue, sort_queue_items, target_handles};
+use crate::ops_queue_helpers::{
+    blocker_is_settled, claimable_slots_for, dep_is_settled_or_absent, extract_blocked_by,
+    is_item_ready, missing_ready_section_gates, ClaimableSlots, CollectedQueue,
+};
+use crate::ops_read::locate_entry;
+use chrono::{DateTime, NaiveDate, Utc};
+use fes2_index::SqliteIndex;
+use fes2_model::{
+    split_entry_ref, Capability, ErrorCode, FesError, QueueAskItem, QueueAskSpec, QueueAsksOutcome,
+    QueueAsksRequest, QueueCheckReadyOutcome, QueueCheckReadyRequest, QueueItem, QueueOldestItem,
+    QueueOldestOutcome, QueueOldestRequest, QueueParkedItem, QueueRetestDueOutcome,
+    QueueRetestDueRequest, QueueReviewQueueOutcome, QueueReviewQueueRequest,
+};
+use serde_json::Value;
+
+pub fn exec_queue_check_ready(
+    scoped: &ScopedLibrary<'_>,
+    index: &SqliteIndex,
+    req: &QueueCheckReadyRequest,
+) -> Result<QueueCheckReadyOutcome, FesError> {
+    let (handle, clean_id, _) =
+        locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Read)?;
+    let summary = index
+        .get_entry_summary(handle.name(), &clean_id)
+        .ok_or_else(|| {
+            FesError::new(
+                ErrorCode::NotFound,
+                format!("entry '{}:{clean_id}' not found in index", handle.name()),
+            )
+        })?;
+    let fields: serde_json::Map<String, Value> =
+        serde_json::from_str(&summary.fields_json).unwrap_or_default();
+    let slots_opt = handle
+        .schema()
+        .types
+        .get(&summary.entry_type)
+        .and_then(claimable_slots_for);
+    let active_lease = index.active_lease_for(handle.name(), &clean_id)?;
+    let lease_ttl_remaining_secs = active_lease
+        .as_ref()
+        .map(|l| (l.expires_at - Utc::now()).num_seconds().max(0));
+
+    let Some(slots) = slots_opt else {
+        let status = scalar_str(&fields, "status").unwrap_or("open").to_owned();
+        let effective_status = if active_lease.is_some() {
+            "in_progress".to_owned()
+        } else {
+            status.clone()
+        };
+        return Ok(QueueCheckReadyOutcome {
+            library: scoped.library_name().to_owned(),
+            entry_ref: format!("{}:{clean_id}", handle.name()),
+            kb: handle.name().to_owned(),
+            id: clean_id,
+            title: summary.title,
+            entry_type: summary.entry_type.clone(),
+            ready: false,
+            status,
+            effective_status,
+            active_lease,
+            lease_ttl_remaining_secs,
+            unresolved_blocked_by: Vec::new(),
+            unresolved_depends_on: Vec::new(),
+            missing_gates: Vec::new(),
+            parked_awaiting: None,
+            retest_after: None,
+            reasons: vec![format!(
+                "entry type '{}' does not bind the 'claimable' protocol",
+                summary.entry_type
+            )],
+        });
+    };
+
+    let collected = collect_queue(scoped, index, None)?;
+    Ok(diagnose_claimable_readiness(
+        scoped,
+        index,
+        &collected,
+        &CheckReadyTarget {
+            kb: handle.name(),
+            id: &clean_id,
+            title: &summary.title,
+            entry_type: &summary.entry_type,
+            fields: &fields,
+            slots: &slots,
+            active_lease,
+            lease_ttl_remaining_secs,
+        },
+    ))
+}
+
+struct CheckReadyTarget<'a> {
+    kb: &'a str,
+    id: &'a str,
+    title: &'a str,
+    entry_type: &'a str,
+    fields: &'a serde_json::Map<String, Value>,
+    slots: &'a ClaimableSlots,
+    active_lease: Option<fes2_model::LeaseRecord>,
+    lease_ttl_remaining_secs: Option<i64>,
+}
+
+fn diagnose_claimable_readiness(
+    scoped: &ScopedLibrary<'_>,
+    index: &SqliteIndex,
+    collected: &CollectedQueue,
+    target: &CheckReadyTarget<'_>,
+) -> QueueCheckReadyOutcome {
+    let kb = target.kb;
+    let id = target.id;
+    let fields = target.fields;
+    let slots = target.slots;
+    let status = scalar_str(fields, &slots.state_field)
+        .or_else(|| scalar_str(fields, "status"))
+        .unwrap_or("open")
+        .to_owned();
+    let effective_status = if target.active_lease.is_some() {
+        slots.effective_in_progress_state.clone()
+    } else {
+        status.clone()
+    };
+    let parked_awaiting = scalar_str(fields, &slots.parked_awaiting_field).map(str::to_owned);
+    let retest_after = scalar_str(fields, &slots.retest_after_field).map(str::to_owned);
+    let mut reasons = Vec::new();
+    let mut missing_gates = Vec::new();
+
+    if !slots
+        .dispatchable_states
+        .iter()
+        .any(|s| s.eq_ignore_ascii_case(&status))
+    {
+        reasons.push(format!(
+            "status is '{status}', expected one of [{}]",
+            slots.dispatchable_states.join(", ")
+        ));
+    }
+    if let Some(lease) = &target.active_lease {
+        reasons.push(format!(
+            "active lease held by '{}' ({}s remaining)",
+            lease.worker_id,
+            target.lease_ttl_remaining_secs.unwrap_or(0)
+        ));
+    }
+    if let Some(awaiting) = &parked_awaiting {
+        reasons.push(format!("parked awaiting '{awaiting}'"));
+    }
+
+    let mut unresolved_blocked_by = Vec::new();
+    for raw in extract_blocked_by(fields, &slots.blocked_by_field) {
+        let (kb_opt, bid) = split_entry_ref(&raw);
+        let bkb = kb_opt.unwrap_or(kb);
+        if !blocker_is_settled(scoped, index, collected, bkb, bid) {
+            reasons.push(format!("unresolved blocked_by '{raw}'"));
+            unresolved_blocked_by.push(raw);
+        }
+    }
+
+    let mut unresolved_depends_on = Vec::new();
+    for raw in extract_blocked_by(fields, "depends_on") {
+        let (kb_opt, did) = split_entry_ref(&raw);
+        let dkb = kb_opt.unwrap_or(kb);
+        if !dep_is_settled_or_absent(scoped, index, collected, dkb, did) {
+            reasons.push(format!("unresolved depends_on '{raw}'"));
+            unresolved_depends_on.push(raw);
+        }
+    }
+
+    if slots
+        .ready_gates
+        .iter()
+        .any(|g| g == "no_unresolved_blockers")
+        && (!unresolved_blocked_by.is_empty() || !unresolved_depends_on.is_empty())
+    {
+        missing_gates.push("no_unresolved_blockers".to_owned());
+    }
+    for gate in missing_ready_section_gates(scoped, index, kb, id, &slots.ready_gates) {
+        reasons.push(format!("missing ready gate '{gate}'"));
+        missing_gates.push(gate);
+    }
+
+    let ready = reasons.is_empty() && missing_gates.is_empty();
+    QueueCheckReadyOutcome {
+        library: scoped.library_name().to_owned(),
+        entry_ref: format!("{kb}:{id}"),
+        kb: kb.to_owned(),
+        id: id.to_owned(),
+        title: target.title.to_owned(),
+        entry_type: target.entry_type.to_owned(),
+        ready,
+        status,
+        effective_status,
+        active_lease: target.active_lease.clone(),
+        lease_ttl_remaining_secs: target.lease_ttl_remaining_secs,
+        unresolved_blocked_by,
+        unresolved_depends_on,
+        missing_gates,
+        parked_awaiting,
+        retest_after,
+        reasons,
+    }
+}
+
+pub fn exec_queue_review_queue(
+    scoped: &ScopedLibrary<'_>,
+    index: &SqliteIndex,
+    req: &QueueReviewQueueRequest,
+) -> Result<QueueReviewQueueOutcome, FesError> {
+    let collected = collect_queue(scoped, index, req.kb.as_deref())?;
+    let mut items: Vec<QueueItem> = collected
+        .items
+        .into_iter()
+        .filter(|item| {
+            collected
+                .slots_by_type
+                .get(&(item.kb.clone(), item.entry_type.clone()))
+                .is_some_and(|sl| item.disk_status.eq_ignore_ascii_case(&sl.review_state))
+        })
+        .collect();
+    sort_queue_items(&mut items);
+    let total = items.len();
+    if req.limit > 0 && items.len() > req.limit {
+        items.truncate(req.limit);
+    }
+    Ok(QueueReviewQueueOutcome {
+        library: scoped.library_name().to_owned(),
+        total,
+        items,
+    })
+}
+
+pub fn exec_queue_oldest(
+    scoped: &ScopedLibrary<'_>,
+    index: &SqliteIndex,
+    req: &QueueOldestRequest,
+) -> Result<QueueOldestOutcome, FesError> {
+    let collected = collect_queue(scoped, index, req.kb.as_deref())?;
+    let mut ranked: Vec<(i128, QueueOldestItem)> = Vec::new();
+    for item in &collected.items {
+        if !is_item_ready(item, &collected, scoped, index) {
+            continue;
+        }
+        let fields = index
+            .get_entry_summary(&item.kb, &item.id)
+            .and_then(|s| {
+                serde_json::from_str::<serde_json::Map<String, Value>>(&s.fields_json).ok()
+            })
+            .unwrap_or_default();
+        let created_at = ["created", "created_at", "date"]
+            .iter()
+            .find_map(|k| scalar_str(&fields, k))
+            .map(str::to_owned);
+        let mtime_ns = index.entry_mtime_ns(&item.kb, &item.id).unwrap_or(0);
+        let age_ns = created_at
+            .as_deref()
+            .and_then(parse_timestamp_or_date_ns)
+            .unwrap_or_else(|| i128::from(mtime_ns));
+        ranked.push((
+            age_ns,
+            QueueOldestItem {
+                item: item.clone(),
+                created_at,
+                mtime_ns,
+            },
+        ));
+    }
+    ranked.sort_by(|(age_a, a), (age_b, b)| {
+        age_a
+            .cmp(age_b)
+            .then_with(|| a.item.kb.cmp(&b.item.kb))
+            .then_with(|| a.item.id.cmp(&b.item.id))
+    });
+    let total_ready = ranked.len();
+    let mut items: Vec<QueueOldestItem> = ranked.into_iter().map(|(_, item)| item).collect();
+    if req.limit > 0 && items.len() > req.limit {
+        items.truncate(req.limit);
+    }
+    Ok(QueueOldestOutcome {
+        library: scoped.library_name().to_owned(),
+        total_ready,
+        items,
+    })
+}
+
+pub fn exec_queue_retest_due(
+    scoped: &ScopedLibrary<'_>,
+    index: &SqliteIndex,
+    req: &QueueRetestDueRequest,
+) -> Result<QueueRetestDueOutcome, FesError> {
+    let collected = collect_queue(scoped, index, req.kb.as_deref())?;
+    let today = Utc::now().date_naive();
+    let mut matched: Vec<QueueParkedItem> = Vec::new();
+    for item in &collected.items {
+        let Some(slots) = collected
+            .slots_by_type
+            .get(&(item.kb.clone(), item.entry_type.clone()))
+        else {
+            continue;
+        };
+        if slots
+            .settled
+            .iter()
+            .any(|s| s.eq_ignore_ascii_case(&item.disk_status))
+        {
+            continue;
+        }
+        let fields = index
+            .get_entry_summary(&item.kb, &item.id)
+            .and_then(|s| {
+                serde_json::from_str::<serde_json::Map<String, Value>>(&s.fields_json).ok()
+            })
+            .unwrap_or_default();
+        let parked_awaiting = scalar_str(&fields, &slots.parked_awaiting_field).map(str::to_owned);
+        let retest_after = scalar_str(&fields, &slots.retest_after_field).map(str::to_owned);
+        let retest_date = retest_after.as_deref().and_then(parse_naive_date);
+        let include = if req.undated {
+            parked_awaiting.is_some() && retest_after.is_none()
+        } else {
+            retest_date.is_some_and(|d| d <= today)
+        };
+        if include {
+            matched.push(QueueParkedItem {
+                item: item.clone(),
+                parked_awaiting,
+                retest_after,
+            });
+        }
+    }
+    matched.sort_by(|a, b| {
+        a.retest_after
+            .cmp(&b.retest_after)
+            .then_with(|| a.item.kb.cmp(&b.item.kb))
+            .then_with(|| a.item.id.cmp(&b.item.id))
+    });
+    let total = matched.len();
+    if req.limit > 0 && matched.len() > req.limit {
+        matched.truncate(req.limit);
+    }
+    Ok(QueueRetestDueOutcome {
+        library: scoped.library_name().to_owned(),
+        total,
+        items: matched,
+    })
+}
+
+pub fn exec_queue_asks(
+    scoped: &ScopedLibrary<'_>,
+    index: &SqliteIndex,
+    req: &QueueAsksRequest,
+) -> Result<QueueAsksOutcome, FesError> {
+    let handles = target_handles(scoped, req.kb.as_deref())?;
+    let mut items = Vec::new();
+    for handle in handles {
+        for (eid, etype, _) in index.list_kb_entries_with_paths(handle.name())? {
+            if let Some(item) = extract_ask_item(handle, index, &eid, &etype, req) {
+                items.push(item);
+            }
+        }
+    }
+    items.sort_by(|a, b| a.kb.cmp(&b.kb).then_with(|| a.id.cmp(&b.id)));
+    let total = items.len();
+    if req.limit > 0 && items.len() > req.limit {
+        items.truncate(req.limit);
+    }
+    Ok(QueueAsksOutcome {
+        library: scoped.library_name().to_owned(),
+        total,
+        items,
+    })
+}
+
+fn extract_ask_item(
+    handle: &crate::library::KbHandle,
+    index: &SqliteIndex,
+    eid: &str,
+    etype: &str,
+    req: &QueueAsksRequest,
+) -> Option<QueueAskItem> {
+    let summary = index.get_entry_summary(handle.name(), eid)?;
+    let fields: serde_json::Map<String, Value> =
+        serde_json::from_str(&summary.fields_json).unwrap_or_default();
+    let tspec = handle.schema().types.get(etype);
+    let slots = tspec.and_then(claimable_slots_for);
+    let state_field = slots
+        .as_ref()
+        .map(|s| s.state_field.as_str())
+        .or_else(|| {
+            tspec
+                .and_then(|t| t.state_machine.as_ref())
+                .map(|sm| sm.field.as_str())
+        })
+        .unwrap_or("status");
+    let status = scalar_str(&fields, state_field)
+        .unwrap_or("open")
+        .to_owned();
+    let settled_list: Vec<String> = slots
+        .as_ref()
+        .map(|s| s.settled.clone())
+        .or_else(|| {
+            tspec
+                .and_then(|t| t.state_machine.as_ref())
+                .map(|sm| sm.settled.clone())
+        })
+        .unwrap_or_else(|| {
+            [
+                "done",
+                "wont_do",
+                "retired",
+                "rejected",
+                "deprecated",
+                "superseded",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+        });
+    if settled_list.iter().any(|s| s.eq_ignore_ascii_case(&status)) {
+        return None;
+    }
+    let parked_field = slots
+        .as_ref()
+        .map_or("parked_awaiting", |s| s.parked_awaiting_field.as_str());
+    let retest_field = slots
+        .as_ref()
+        .map_or("retest_after", |s| s.retest_after_field.as_str());
+    let parked_awaiting = scalar_str(&fields, parked_field).map(str::to_owned);
+    let retest_after = scalar_str(&fields, retest_field).map(str::to_owned);
+    let (ask, from_fallback) = parse_ask_or_fallback(&fields, parked_awaiting.as_deref())?;
+    if let Some(expected_for) = req
+        .for_actor
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if !ask
+            .for_actor
+            .as_deref()
+            .is_some_and(|v| v.eq_ignore_ascii_case(expected_for))
+        {
+            return None;
+        }
+    }
+    if let Some(expected_kind) = req.kind.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if !ask
+            .kind
+            .as_deref()
+            .is_some_and(|v| v.eq_ignore_ascii_case(expected_kind))
+        {
+            return None;
+        }
+    }
+    let priority_field = slots
+        .as_ref()
+        .map_or("priority", |s| s.priority_field.as_str());
+    let rank_field = slots.as_ref().map_or("rank", |s| s.rank_field.as_str());
+    Some(QueueAskItem {
+        entry_ref: format!("{}:{eid}", handle.name()),
+        kb: handle.name().to_owned(),
+        id: eid.to_owned(),
+        title: summary.title,
+        entry_type: etype.to_owned(),
+        status,
+        priority: scalar_str(&fields, priority_field).map(str::to_owned),
+        rank: fields.get(rank_field).and_then(Value::as_f64),
+        ask,
+        parked_awaiting,
+        retest_after,
+        from_fallback,
+    })
+}
+
+fn parse_ask_or_fallback(
+    fields: &serde_json::Map<String, Value>,
+    parked_awaiting: Option<&str>,
+) -> Option<(QueueAskSpec, bool)> {
+    if let Some(obj) = fields.get("ask").and_then(Value::as_object) {
+        let unblocks = match obj.get("unblocks") {
+            Some(Value::Array(arr)) => arr
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+            Some(Value::String(s)) if !s.trim().is_empty() => vec![s.trim().to_owned()],
+            None
+            | Some(
+                Value::Null
+                | Value::Bool(_)
+                | Value::Number(_)
+                | Value::String(_)
+                | Value::Object(_),
+            ) => Vec::new(),
+        };
+        let spec = QueueAskSpec {
+            for_actor: scalar_str(obj, "for").map(str::to_owned),
+            kind: scalar_str(obj, "kind").map(str::to_owned),
+            unblocks,
+            cost: obj.get("cost").cloned().filter(|v| !v.is_null()),
+            expires: scalar_str(obj, "expires").map(str::to_owned),
+            dedupe: scalar_str(obj, "dedupe").map(str::to_owned),
+        };
+        return Some((spec, false));
+    }
+    parked_awaiting.map(|awaiting| {
+        (
+            QueueAskSpec {
+                for_actor: Some(awaiting.to_owned()),
+                kind: Some("parked_awaiting".to_owned()),
+                unblocks: Vec::new(),
+                cost: None,
+                expires: None,
+                dedupe: None,
+            },
+            true,
+        )
+    })
+}
+
+fn scalar_str<'a>(fields: &'a serde_json::Map<String, Value>, key: &str) -> Option<&'a str> {
+    fields
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+fn parse_naive_date(raw: &str) -> Option<NaiveDate> {
+    let trimmed = raw.trim();
+    if let Ok(d) = NaiveDate::parse_from_str(trimmed, "%Y-%m-%d") {
+        return Some(d);
+    }
+    DateTime::parse_from_rfc3339(trimmed)
+        .ok()
+        .map(|dt| dt.date_naive())
+}
+
+fn parse_timestamp_or_date_ns(raw: &str) -> Option<i128> {
+    let trimmed = raw.trim();
+    if let Ok(dt) = DateTime::parse_from_rfc3339(trimmed) {
+        return Some(i128::from(dt.timestamp_nanos_opt().unwrap_or(0)));
+    }
+    if let Ok(d) = NaiveDate::parse_from_str(trimmed, "%Y-%m-%d") {
+        let dt = d.and_hms_opt(0, 0, 0)?.and_utc();
+        return Some(i128::from(dt.timestamp_nanos_opt().unwrap_or(0)));
+    }
+    None
+}

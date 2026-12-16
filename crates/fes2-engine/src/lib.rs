@@ -16,6 +16,8 @@ mod ops_migrate_yaml;
 mod ops_orient;
 mod ops_queue;
 mod ops_queue_helpers;
+mod ops_queue_inspect;
+mod ops_queue_workflows;
 mod ops_read;
 mod ops_schema;
 mod ops_write;
@@ -107,9 +109,19 @@ impl Engine {
             | Request::Lint(_)
             | Request::QueueBoard(_)
             | Request::QueueReady(_)
+            | Request::QueueCheckReady(_)
+            | Request::QueueReviewQueue(_)
+            | Request::QueueOldest(_)
+            | Request::QueueRetestDue(_)
+            | Request::QueueAsks(_)
+            | Request::QueuePullNext(_)
             | Request::QueueClaim(_)
             | Request::QueueHeartbeat(_)
             | Request::QueueRelease(_)
+            | Request::QueueSubmit(_)
+            | Request::QueueReview(_)
+            | Request::QueuePark(_)
+            | Request::QueueAbsorb(_)
             | Request::QueueTransition(_)
             | Request::QueuePulse(_)
             | Request::Commit(_)
@@ -210,9 +222,19 @@ impl EngineSession {
             | Request::Lint(_)
             | Request::QueueBoard(_)
             | Request::QueueReady(_)
+            | Request::QueueCheckReady(_)
+            | Request::QueueReviewQueue(_)
+            | Request::QueueOldest(_)
+            | Request::QueueRetestDue(_)
+            | Request::QueueAsks(_)
+            | Request::QueuePullNext(_)
             | Request::QueueClaim(_)
             | Request::QueueHeartbeat(_)
             | Request::QueueRelease(_)
+            | Request::QueueSubmit(_)
+            | Request::QueueReview(_)
+            | Request::QueuePark(_)
+            | Request::QueueAbsorb(_)
             | Request::QueueTransition(_)
             | Request::QueuePulse(_)
             | Request::Commit(_)
@@ -255,9 +277,19 @@ fn extract_scoped_kbs(req: &Request) -> Option<Vec<String>> {
         Request::Schema(s) => s.kb.as_ref().map(|k| vec![k.clone()]),
         Request::QueueBoard(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
         Request::QueueReady(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
+        Request::QueueCheckReady(q) => single(&q.kb, &q.id),
+        Request::QueueReviewQueue(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
+        Request::QueueOldest(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
+        Request::QueueRetestDue(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
+        Request::QueueAsks(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
+        Request::QueuePullNext(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
         Request::QueueClaim(q) => single(&q.kb, &q.id),
         Request::QueueHeartbeat(q) => single(&q.kb, &q.id),
         Request::QueueRelease(q) => single(&q.kb, &q.id),
+        Request::QueueSubmit(q) => single(&q.kb, &q.id),
+        Request::QueueReview(q) => single(&q.kb, &q.id),
+        Request::QueuePark(q) => single(&q.kb, &q.id),
+        Request::QueueAbsorb(q) => single(&q.kb, &q.id),
         Request::QueueTransition(q) => single(&q.kb, &q.id),
         Request::QueuePulse(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
         Request::Commit(c) => {
@@ -340,11 +372,63 @@ fn dispatch_with_index(
         }
         Request::Schema(req) => ops_schema::exec_schema(scoped, &req).map(Outcome::Schema),
         Request::Lint(req) => ops_lint::exec_lint(scoped, index, &req).map(Outcome::Lint),
+        q @ (Request::QueueBoard(_)
+        | Request::QueueReady(_)
+        | Request::QueueCheckReady(_)
+        | Request::QueueReviewQueue(_)
+        | Request::QueueOldest(_)
+        | Request::QueueRetestDue(_)
+        | Request::QueueAsks(_)
+        | Request::QueuePullNext(_)
+        | Request::QueueClaim(_)
+        | Request::QueueHeartbeat(_)
+        | Request::QueueRelease(_)
+        | Request::QueueSubmit(_)
+        | Request::QueueReview(_)
+        | Request::QueuePark(_)
+        | Request::QueueAbsorb(_)
+        | Request::QueueTransition(_)
+        | Request::QueuePulse(_)) => dispatch_queue_request(scoped, index, q),
+        Request::Commit(req) => ops_commit::exec_commit(scoped, index, &req).map(Outcome::Commit),
+        Request::Init(req) => fs_lock::exec_init(&req).map(Outcome::Init),
+        Request::Feedback(req) => fs_lock::exec_feedback(&req).map(Outcome::Feedback),
+        Request::Migrate(req) => ops_migrate::exec_migrate(&req).map(Outcome::Migrate),
+    }
+}
+
+fn dispatch_queue_request(
+    scoped: &ScopedLibrary<'_>,
+    index: &mut SqliteIndex,
+    request: Request,
+) -> Result<Outcome, FesError> {
+    match request {
         Request::QueueBoard(req) => {
             ops_queue::exec_queue_board(scoped, index, &req).map(Outcome::QueueBoard)
         }
         Request::QueueReady(req) => {
             ops_queue::exec_queue_ready(scoped, index, &req).map(Outcome::QueueReady)
+        }
+        Request::QueueCheckReady(req) => {
+            ops_queue_inspect::exec_queue_check_ready(scoped, index, &req)
+                .map(Outcome::QueueCheckReady)
+        }
+        Request::QueueReviewQueue(req) => {
+            ops_queue_inspect::exec_queue_review_queue(scoped, index, &req)
+                .map(Outcome::QueueReviewQueue)
+        }
+        Request::QueueOldest(req) => {
+            ops_queue_inspect::exec_queue_oldest(scoped, index, &req).map(Outcome::QueueOldest)
+        }
+        Request::QueueRetestDue(req) => {
+            ops_queue_inspect::exec_queue_retest_due(scoped, index, &req)
+                .map(Outcome::QueueRetestDue)
+        }
+        Request::QueueAsks(req) => {
+            ops_queue_inspect::exec_queue_asks(scoped, index, &req).map(Outcome::QueueAsks)
+        }
+        Request::QueuePullNext(req) => {
+            ops_queue_workflows::exec_queue_pull_next(scoped, index, &req)
+                .map(Outcome::QueuePullNext)
         }
         Request::QueueClaim(req) => {
             ops_queue::exec_queue_claim(scoped, index, &req).map(Outcome::Lease)
@@ -355,15 +439,47 @@ fn dispatch_with_index(
         Request::QueueRelease(req) => {
             ops_queue::exec_queue_release(scoped, index, &req).map(Outcome::Lease)
         }
+        Request::QueueSubmit(req) => {
+            ops_queue_workflows::exec_queue_submit(scoped, index, &req).map(Outcome::Lease)
+        }
+        Request::QueueReview(req) => {
+            ops_queue_workflows::exec_queue_review(scoped, index, &req).map(Outcome::QueueReview)
+        }
+        Request::QueuePark(req) => {
+            ops_queue_workflows::exec_queue_park(scoped, index, &req).map(Outcome::Write)
+        }
+        Request::QueueAbsorb(req) => {
+            ops_queue_workflows::exec_queue_absorb(scoped, index, &req).map(Outcome::Meta)
+        }
         Request::QueueTransition(req) => {
             ops_queue::exec_queue_transition(scoped, index, &req).map(Outcome::Lease)
         }
         Request::QueuePulse(req) => {
             ops_queue::exec_queue_pulse(scoped, index, &req).map(Outcome::QueuePulse)
         }
-        Request::Commit(req) => ops_commit::exec_commit(scoped, index, &req).map(Outcome::Commit),
-        Request::Init(req) => fs_lock::exec_init(&req).map(Outcome::Init),
-        Request::Feedback(req) => fs_lock::exec_feedback(&req).map(Outcome::Feedback),
-        Request::Migrate(req) => ops_migrate::exec_migrate(&req).map(Outcome::Migrate),
+        Request::Init(_)
+        | Request::Orient(_)
+        | Request::Query(_)
+        | Request::Get(_)
+        | Request::GetMany(_)
+        | Request::Section(_)
+        | Request::Create(_)
+        | Request::Patch(_)
+        | Request::Move(_)
+        | Request::Delete(_)
+        | Request::MetaAppend(_)
+        | Request::MetaResolve(_)
+        | Request::MetaList(_)
+        | Request::Neighbors(_)
+        | Request::Schema(_)
+        | Request::Lint(_)
+        | Request::Feedback(_)
+        | Request::Commit(_)
+        | Request::Migrate(_)
+        | Request::Sync { .. }
+        | Request::Health => Err(FesError::new(
+            fes2_model::ErrorCode::InvalidArgument,
+            "unexpected non-queue request in dispatch_queue_request",
+        )),
     }
 }

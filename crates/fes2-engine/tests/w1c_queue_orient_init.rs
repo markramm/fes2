@@ -319,11 +319,25 @@ fn queue_transition_records_work_log_when_reason_present() {
     else {
         panic!("expected Meta");
     };
-    assert_eq!(meta.records.len(), 1);
+    assert_eq!(meta.records.len(), 2);
     assert_eq!(
         meta.records[0].record.note,
         "accepted -> in_progress: starting work on slice"
     );
+    assert_eq!(
+        meta.records[0].record.data.get("transition"),
+        Some(&json!({"from": "accepted", "to": "in_progress"}))
+    );
+    assert_eq!(
+        meta.records[0].record.data.get("reason"),
+        Some(&json!("starting work on slice"))
+    );
+    assert_eq!(meta.records[1].record.note, "in_progress -> review");
+    assert_eq!(
+        meta.records[1].record.data.get("transition"),
+        Some(&json!({"from": "in_progress", "to": "review"}))
+    );
+    assert!(!meta.records[1].record.data.contains_key("reason"));
 }
 
 #[test]

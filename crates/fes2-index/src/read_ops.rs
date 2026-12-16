@@ -63,6 +63,16 @@ impl SqliteIndex {
             .ok()
     }
 
+    pub fn entry_mtime_ns(&self, kb: &str, id: &str) -> Option<i64> {
+        self.conn
+            .query_row(
+                "SELECT mtime_ns FROM idx_file_stat WHERE kb = ?1 AND entry_id = ?2 AND kind = 'md'",
+                params![kb, id],
+                |r| r.get(0),
+            )
+            .ok()
+    }
+
     pub fn entry_title(&self, kb: &str, id: &str) -> Option<String> {
         self.conn
             .query_row(

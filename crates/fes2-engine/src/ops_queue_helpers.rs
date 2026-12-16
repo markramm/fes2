@@ -1,13 +1,13 @@
 use crate::authz::ScopedLibrary;
 use crate::fs_lock::KbWriteLock;
 use crate::library::KbHandle;
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use fes2_index::SqliteIndex;
 use fes2_model::{
     split_entry_ref, Capability, EntryId, ErrorCode, FesError, LeaseRecord, MetaKind, MetaRecord,
     QueueItem, TypeSpec,
 };
-use fes2_patch::encode_meta_jsonl_line;
+use fes2_patch::{encode_meta_jsonl_line, parse_entry_lenient};
 use std::collections::{BTreeMap, HashMap};
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -20,14 +20,23 @@ pub(crate) struct ClaimableSlots {
     pub blocked_by_field: String,
     pub priority_field: String,
     pub rank_field: String,
+    pub parked_awaiting_field: String,
+    pub retest_after_field: String,
+    pub dispatchable_states: Vec<String>,
+    pub effective_in_progress_state: String,
+    pub review_state: String,
+    pub approved_state: String,
+    pub ready_gates: Vec<String>,
     pub settled: Vec<String>,
 }
 
 pub(crate) struct CollectedQueue {
     pub items: Vec<QueueItem>,
     pub settled_by_type: HashMap<(String, String), Vec<String>>,
+    pub slots_by_type: HashMap<(String, String), ClaimableSlots>,
     pub status_by_ref: HashMap<(String, String), (String, String)>,
     pub depends_on_by_ref: HashMap<(String, String), Vec<String>>,
+    pub parked_by_ref: HashMap<(String, String), String>,
     pub active_leases: Vec<LeaseRecord>,
 }
 
@@ -51,6 +60,31 @@ pub(crate) fn claimable_slots_for(tspec: &TypeSpec) -> Option<ClaimableSlots> {
             .unwrap_or(default_val)
             .to_owned()
     };
+    let dispatchable_states = proto_map
+        .and_then(|m| m.get(serde_yaml::Value::String("dispatchable_states".to_owned())))
+        .and_then(serde_yaml::Value::as_sequence)
+        .map(|seq| {
+            seq.iter()
+                .filter_map(serde_yaml::Value::as_str)
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| vec!["accepted".to_owned(), "open".to_owned(), "ready".to_owned()]);
+    let ready_gates = proto_map
+        .and_then(|m| m.get(serde_yaml::Value::String("board".to_owned())))
+        .and_then(serde_yaml::Value::as_mapping)
+        .and_then(|b| b.get(serde_yaml::Value::String("gates".to_owned())))
+        .and_then(serde_yaml::Value::as_mapping)
+        .and_then(|g| g.get(serde_yaml::Value::String("ready".to_owned())))
+        .and_then(serde_yaml::Value::as_sequence)
+        .map(|seq| {
+            seq.iter()
+                .filter_map(serde_yaml::Value::as_str)
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
     let default_state = tspec
         .state_machine
         .as_ref()
@@ -65,6 +99,13 @@ pub(crate) fn claimable_slots_for(tspec: &TypeSpec) -> Option<ClaimableSlots> {
         blocked_by_field: slot_str("blocked_by", "blocked_by"),
         priority_field: slot_str("priority", "priority"),
         rank_field: slot_str("rank", "rank"),
+        parked_awaiting_field: slot_str("parked_awaiting", "parked_awaiting"),
+        retest_after_field: slot_str("retest_after", "retest_after"),
+        dispatchable_states,
+        effective_in_progress_state: slot_str("effective_in_progress_state", "in_progress"),
+        review_state: slot_str("review_state", "review"),
+        approved_state: slot_str("approved_state", "done"),
+        ready_gates,
         settled,
     })
 }
@@ -88,7 +129,7 @@ fn serde_yaml_or_json_str(v: &serde_json::Value) -> Option<&str> {
     v.as_str()
 }
 
-fn blocker_is_settled(
+pub(crate) fn blocker_is_settled(
     scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     collected: &CollectedQueue,
@@ -135,7 +176,7 @@ fn blocker_is_settled(
     )
 }
 
-fn dep_is_settled_or_absent(
+pub(crate) fn dep_is_settled_or_absent(
     scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     collected: &CollectedQueue,
@@ -193,6 +234,46 @@ pub(crate) fn has_unresolved_blocker(
     false
 }
 
+pub(crate) fn missing_ready_section_gates(
+    scoped: &ScopedLibrary<'_>,
+    index: &SqliteIndex,
+    kb: &str,
+    id: &str,
+    ready_gates: &[String],
+) -> Vec<String> {
+    let section_gates: Vec<&str> = ready_gates
+        .iter()
+        .filter_map(|g| g.strip_prefix("has_section:"))
+        .collect();
+    if section_gates.is_empty() {
+        return Vec::new();
+    }
+    let Ok(handle) = scoped.resolve_kb_for(Some(kb), Capability::Read) else {
+        return Vec::new();
+    };
+    let Some(rel_path) = index.entry_rel_path(kb, id) else {
+        return Vec::new();
+    };
+    let Ok(raw) = handle.read_entry_raw(&rel_path) else {
+        return Vec::new();
+    };
+    let Ok(parsed) = parse_entry_lenient(&raw, id) else {
+        return Vec::new();
+    };
+    let mut missing = Vec::new();
+    for req_heading in section_gates {
+        let slug = EntryId::slugify(req_heading);
+        let has_heading = parsed
+            .headings
+            .iter()
+            .any(|h| h.slug == slug || h.title.eq_ignore_ascii_case(req_heading));
+        if !has_heading {
+            missing.push(format!("has_section:{req_heading}"));
+        }
+    }
+    missing
+}
+
 pub(crate) fn is_item_ready(
     item: &QueueItem,
     collected: &CollectedQueue,
@@ -202,11 +283,39 @@ pub(crate) fn is_item_ready(
     if item.lease.is_some() {
         return false;
     }
-    let st = item.disk_status.to_ascii_lowercase();
-    if !matches!(st.as_str(), "accepted" | "open" | "ready") {
+    if collected
+        .parked_by_ref
+        .contains_key(&(item.kb.clone(), item.id.clone()))
+    {
         return false;
     }
-    !has_unresolved_blocker(item, collected, scoped, index)
+    let slots_opt = collected
+        .slots_by_type
+        .get(&(item.kb.clone(), item.entry_type.clone()));
+    let dispatchable_match = match slots_opt {
+        Some(slots) => slots
+            .dispatchable_states
+            .iter()
+            .any(|s| s.eq_ignore_ascii_case(&item.disk_status)),
+        None => matches!(
+            item.disk_status.to_ascii_lowercase().as_str(),
+            "accepted" | "open" | "ready"
+        ),
+    };
+    if !dispatchable_match {
+        return false;
+    }
+    if has_unresolved_blocker(item, collected, scoped, index) {
+        return false;
+    }
+    if let Some(slots) = slots_opt {
+        if !missing_ready_section_gates(scoped, index, &item.kb, &item.id, &slots.ready_gates)
+            .is_empty()
+        {
+            return false;
+        }
+    }
+    true
 }
 
 #[derive(Debug, Clone)]
@@ -321,38 +430,33 @@ pub(crate) fn project_board_lanes(
     lanes
 }
 
-pub(crate) fn append_transition_work_log(
+pub(crate) struct TransitionLogParams<'a> {
+    pub actor: &'a str,
+    pub id: &'a str,
+    pub from_status: &'a str,
+    pub to_status: &'a str,
+    pub reason: Option<&'a str>,
+}
+
+pub(crate) fn next_queue_meta_id() -> (DateTime<Utc>, String) {
+    let now = Utc::now();
+    let seq = QUEUE_META_SEQ.fetch_add(1, Ordering::Relaxed);
+    (now, format!("m-{}-{seq}", now.timestamp_millis()))
+}
+
+pub(crate) fn append_queue_meta_record(
     handle: &KbHandle,
-    actor: &str,
     clean_id: &str,
-    note: &str,
+    record: &MetaRecord,
     index: &mut SqliteIndex,
 ) -> Result<(), FesError> {
     let _guard = KbWriteLock::acquire(handle)?;
     let eid = EntryId::parse_lenient(clean_id)?;
-    let now = Utc::now();
-    let seq = QUEUE_META_SEQ.fetch_add(1, Ordering::Relaxed);
-    let record = MetaRecord {
-        id: format!("m-{}-{seq}", now.timestamp_millis()),
-        ts: now,
-        author: actor.to_owned(),
-        kind: MetaKind::WorkLog,
-        target: "entry".to_owned(),
-        quote: None,
-        value_hash: None,
-        source_ref: None,
-        scope: None,
-        verdict: None,
-        resolved: false,
-        supersedes: None,
-        data: BTreeMap::new(),
-        note: note.to_owned(),
-    };
     let meta_dir = handle.root_dir().join(".kb").join("meta");
     std::fs::create_dir_all(&meta_dir)
         .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
     let meta_path = meta_dir.join(eid.encoded_meta_filename());
-    let line = encode_meta_jsonl_line(&record)?;
+    let line = encode_meta_jsonl_line(record)?;
     let mut f = OpenOptions::new()
         .create(true)
         .append(true)
@@ -363,4 +467,45 @@ pub(crate) fn append_transition_work_log(
         .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
     index.sync_kb(&handle.as_disk_source())?;
     Ok(())
+}
+
+pub(crate) fn append_transition_work_log(
+    handle: &KbHandle,
+    index: &mut SqliteIndex,
+    params: &TransitionLogParams<'_>,
+) -> Result<(), FesError> {
+    let clean_reason = params.reason.map(str::trim).filter(|r| !r.is_empty());
+    let note = match clean_reason {
+        Some(r) => format!("{} -> {}: {r}", params.from_status, params.to_status),
+        None => format!("{} -> {}", params.from_status, params.to_status),
+    };
+    let mut data = BTreeMap::new();
+    data.insert(
+        "transition".to_owned(),
+        serde_json::json!({
+            "from": params.from_status,
+            "to": params.to_status,
+        }),
+    );
+    if let Some(r) = clean_reason {
+        data.insert("reason".to_owned(), serde_json::Value::String(r.to_owned()));
+    }
+    let (now, rec_id) = next_queue_meta_id();
+    let record = MetaRecord {
+        id: rec_id,
+        ts: now,
+        author: params.actor.to_owned(),
+        kind: MetaKind::WorkLog,
+        target: "entry".to_owned(),
+        quote: None,
+        value_hash: None,
+        source_ref: None,
+        scope: None,
+        verdict: None,
+        resolved: false,
+        supersedes: None,
+        data,
+        note,
+    };
+    append_queue_meta_record(handle, params.id, &record, index)
 }

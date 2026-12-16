@@ -4,6 +4,11 @@ use crate::queue::{
     CommitRequest, QueueBoardRequest, QueueClaimRequest, QueueHeartbeatRequest, QueuePulseRequest,
     QueueReadyRequest, QueueReleaseRequest, QueueTransitionRequest,
 };
+use crate::queue_workflows::{
+    QueueAbsorbRequest, QueueAsksRequest, QueueCheckReadyRequest, QueueOldestRequest,
+    QueueParkRequest, QueuePullNextRequest, QueueRetestDueRequest, QueueReviewQueueRequest,
+    QueueReviewRequest, QueueSubmitRequest,
+};
 use crate::where_clause::WhereClause;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -392,9 +397,19 @@ pub enum Request {
     Feedback(FeedbackRequest),
     QueueBoard(QueueBoardRequest),
     QueueReady(QueueReadyRequest),
+    QueueCheckReady(QueueCheckReadyRequest),
+    QueueReviewQueue(QueueReviewQueueRequest),
+    QueueOldest(QueueOldestRequest),
+    QueueRetestDue(QueueRetestDueRequest),
+    QueueAsks(QueueAsksRequest),
+    QueuePullNext(QueuePullNextRequest),
     QueueClaim(QueueClaimRequest),
     QueueHeartbeat(QueueHeartbeatRequest),
     QueueRelease(QueueReleaseRequest),
+    QueueSubmit(QueueSubmitRequest),
+    QueueReview(QueueReviewRequest),
+    QueuePark(QueueParkRequest),
+    QueueAbsorb(QueueAbsorbRequest),
     QueueTransition(QueueTransitionRequest),
     QueuePulse(QueuePulseRequest),
     Commit(CommitRequest),

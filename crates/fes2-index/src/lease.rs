@@ -81,6 +81,15 @@ fn fetch_lease_in_tx(
     .map_err(sql_err)
 }
 
+struct ClaimLeaseArgs<'a> {
+    kb: &'a str,
+    id: &'a str,
+    worker_id: &'a str,
+    run_id: Option<&'a str>,
+    ttl_secs: u64,
+    allow_same_worker_renewal: bool,
+}
+
 impl SqliteIndex {
     /// Atomically acquires (or renews for the same worker) a WAL lease on `(kb, id)`.
     pub fn claim_lease(
@@ -91,6 +100,44 @@ impl SqliteIndex {
         run_id: Option<&str>,
         ttl_secs: u64,
     ) -> Result<LeaseRecord, FesError> {
+        self.claim_lease_inner(ClaimLeaseArgs {
+            kb,
+            id,
+            worker_id,
+            run_id,
+            ttl_secs,
+            allow_same_worker_renewal: true,
+        })
+    }
+
+    /// Atomically acquires a WAL lease on `(kb, id)` only if no non-expired lease exists (for `pull-next`).
+    pub fn claim_lease_if_unleased(
+        &mut self,
+        kb: &str,
+        id: &str,
+        worker_id: &str,
+        run_id: Option<&str>,
+        ttl_secs: u64,
+    ) -> Result<LeaseRecord, FesError> {
+        self.claim_lease_inner(ClaimLeaseArgs {
+            kb,
+            id,
+            worker_id,
+            run_id,
+            ttl_secs,
+            allow_same_worker_renewal: false,
+        })
+    }
+
+    fn claim_lease_inner(&mut self, args: ClaimLeaseArgs<'_>) -> Result<LeaseRecord, FesError> {
+        let ClaimLeaseArgs {
+            kb,
+            id,
+            worker_id,
+            run_id,
+            ttl_secs,
+            allow_same_worker_renewal,
+        } = args;
         let now = Utc::now();
         let ttl_i64 = i64::try_from(ttl_secs.max(1)).unwrap_or(1800);
         let expires = now + Duration::seconds(ttl_i64);
@@ -101,7 +148,7 @@ impl SqliteIndex {
 
         let existing = fetch_lease_in_tx(&tx, kb, id)?;
         let claimed_at = match existing {
-            Some((rec, false)) if rec.worker_id != worker_id => {
+            Some((rec, false)) if !allow_same_worker_renewal || rec.worker_id != worker_id => {
                 return Err(FesError::new(
                     ErrorCode::LeaseHeld,
                     format!(
