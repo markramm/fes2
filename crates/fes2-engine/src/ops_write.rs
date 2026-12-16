@@ -5,6 +5,7 @@ use crate::ops_read::{locate_entry, read_meta_with_status};
 use crate::validate::{
     coerce_fields_for_type, prepare_new_entry, validate_entry_fields, validate_state_transition,
 };
+use crate::validate_state_rules::check_unique_while_open;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
     Capability, CreateRequest, DeleteRequest, EntryId, EpistemicState, ErrorCode, FesError,
@@ -44,6 +45,7 @@ pub fn exec_create(
     });
     let parsed = parse_entry(&md)?;
     validate_entry_fields(handle, &req.entry_type, &parsed.fields)?;
+    check_unique_while_open(handle, index, &req.entry_type, eid.as_str(), &parsed.fields)?;
 
     if index.entry_exists(handle.name(), eid.as_str()) {
         return Err(FesError::new(
@@ -142,17 +144,18 @@ pub fn exec_patch(
         .unwrap_or("note");
 
     validate_entry_fields(handle, entry_type, &patched.parsed.fields)?;
-    if let Some(tspec) = handle.schema().types.get(entry_type) {
-        if transitions_into_settled(tspec, &before_parsed.fields, &patched.parsed.fields) {
-            scoped.require_capability(handle.name(), Capability::TransitionApprove)?;
-        }
-        validate_state_transition(
-            tspec,
-            &before_parsed.fields,
-            &patched.parsed.fields,
-            req.reason.as_deref(),
-        )?;
-    }
+    enforce_patch_state_and_dedupe(
+        &PatchStateCtx {
+            scoped,
+            handle,
+            entry_type,
+            clean_id: &clean_id,
+            reason: req.reason.as_deref(),
+        },
+        index,
+        &before_parsed.fields,
+        &patched.parsed.fields,
+    )?;
 
     let new_hash = compute_blake3_hex(patched.content.as_bytes());
     let entry_ref = format!("{}:{clean_id}", handle.name());
@@ -193,6 +196,40 @@ pub fn exec_patch(
         diff: None,
         epistemic_state: ep.state,
     })
+}
+
+struct PatchStateCtx<'a> {
+    scoped: &'a ScopedLibrary<'a>,
+    handle: &'a KbHandle,
+    entry_type: &'a str,
+    clean_id: &'a str,
+    reason: Option<&'a str>,
+}
+
+fn enforce_patch_state_and_dedupe(
+    ctx: &PatchStateCtx<'_>,
+    index: &mut SqliteIndex,
+    before_fields: &std::collections::BTreeMap<String, serde_json::Value>,
+    after_fields: &std::collections::BTreeMap<String, serde_json::Value>,
+) -> Result<(), FesError> {
+    if let Some(tspec) = ctx.handle.schema().types.get(ctx.entry_type) {
+        if transitions_into_settled(tspec, before_fields, after_fields) {
+            ctx.scoped
+                .require_capability(ctx.handle.name(), Capability::TransitionApprove)?;
+        }
+        validate_state_transition(tspec, before_fields, after_fields, ctx.reason)?;
+        if tspec.unique_while_open.is_some() {
+            index.sync_kb(&ctx.handle.as_disk_source())?;
+            check_unique_while_open(
+                ctx.handle,
+                index,
+                ctx.entry_type,
+                ctx.clean_id,
+                after_fields,
+            )?;
+        }
+    }
+    Ok(())
 }
 
 fn transitions_into_settled(

@@ -1,5 +1,6 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
+use crate::validate_state_rules::{validate_field_recursive, validate_state_requirements};
 use fes2_index::SqliteIndex;
 use fes2_model::{
     split_entry_ref, Capability, EntryId, ErrorCode, FesError, FieldSpec, FieldType,
@@ -96,14 +97,17 @@ fn validate_entry_fields_inner(
                 }
             }
             Some(val) => {
-                if let Some(v) = check_field_value(fname, fspec, val) {
-                    violations.push(v);
-                } else if let Some(ctx) = lint_ctx {
-                    check_ref_target_types(ctx, fname, fspec, val, &mut violations);
+                let before_len = violations.len();
+                validate_field_recursive(fname, fspec, val, permissive, &mut violations);
+                if violations.len() == before_len {
+                    if let Some(ctx) = lint_ctx {
+                        check_ref_target_types(ctx, fname, fspec, val, &mut violations);
+                    }
                 }
             }
         }
     }
+    validate_state_requirements(tspec, fields, &mut violations);
 
     if !violations.is_empty() {
         let summary = violations
@@ -179,78 +183,6 @@ fn check_ref_target_types(
                 actual: Some(format!("{target_kb}:{actual_type}")),
             });
         }
-    }
-}
-
-fn check_field_value(
-    fname: &str,
-    fspec: &FieldSpec,
-    val: &serde_json::Value,
-) -> Option<FieldViolation> {
-    match fspec.field_type {
-        FieldType::Select => {
-            let Some(s) = val.as_str() else {
-                return Some(FieldViolation {
-                    field: fname.to_owned(),
-                    message: "select field must be a string".to_owned(),
-                    expected: Some(fspec.options.join(" | ")),
-                    actual: Some(val.to_string()),
-                });
-            };
-            if !fspec.options.iter().any(|opt| opt == s) {
-                return Some(FieldViolation {
-                    field: fname.to_owned(),
-                    message: format!("invalid select option '{s}'"),
-                    expected: Some(fspec.options.join(" | ")),
-                    actual: Some(s.to_owned()),
-                });
-            }
-            None
-        }
-        FieldType::Sequence => {
-            if !val.is_string() {
-                return Some(FieldViolation {
-                    field: fname.to_owned(),
-                    message: "sequence field must be stored as a quoted string (e.g. \"0001\")"
-                        .to_owned(),
-                    expected: Some("string".to_owned()),
-                    actual: Some(val.to_string()),
-                });
-            }
-            None
-        }
-        FieldType::Number => (!val.is_number()).then(|| FieldViolation {
-            field: fname.to_owned(),
-            message: "expected number".to_owned(),
-            expected: Some("number".to_owned()),
-            actual: Some(val.to_string()),
-        }),
-        FieldType::Boolean => (!val.is_boolean()).then(|| FieldViolation {
-            field: fname.to_owned(),
-            message: "expected boolean".to_owned(),
-            expected: Some("boolean".to_owned()),
-            actual: Some(val.to_string()),
-        }),
-        FieldType::List | FieldType::RefList => (!val.is_array()).then(|| FieldViolation {
-            field: fname.to_owned(),
-            message: "expected list".to_owned(),
-            expected: Some("array".to_owned()),
-            actual: Some(val.to_string()),
-        }),
-        FieldType::Text | FieldType::Date | FieldType::Timestamp | FieldType::Ref => {
-            (!val.is_string()).then(|| FieldViolation {
-                field: fname.to_owned(),
-                message: "expected string".to_owned(),
-                expected: Some("string".to_owned()),
-                actual: Some(val.to_string()),
-            })
-        }
-        FieldType::Object => (!val.is_object()).then(|| FieldViolation {
-            field: fname.to_owned(),
-            message: "expected mapping object".to_owned(),
-            expected: Some("object".to_owned()),
-            actual: Some(val.to_string()),
-        }),
     }
 }
 

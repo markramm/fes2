@@ -120,10 +120,26 @@ pub enum FieldType {
     RefList,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+fn default_true() -> bool {
+    true
+}
+
+fn is_true(v: &bool) -> bool {
+    *v
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FieldItemSpec {
     #[serde(rename = "type")]
     pub item_type: FieldType,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub target_types: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub properties: BTreeMap<String, FieldSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub items: Option<Box<FieldItemSpec>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -140,6 +156,8 @@ pub struct FieldSpec {
     pub format: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub items: Option<Box<FieldItemSpec>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub properties: BTreeMap<String, FieldSpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub target_types: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -154,7 +172,18 @@ pub struct TransitionRule {
     pub reason_required: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StateRequirementSpec {
+    pub path: String,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub non_empty: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub any_item_matches: BTreeMap<String, serde_json::Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StateMachineSpec {
     pub field: String,
     pub initial: String,
@@ -163,6 +192,31 @@ pub struct StateMachineSpec {
     pub states: Vec<String>,
     #[serde(default)]
     pub transitions: Vec<TransitionRule>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub state_requirements: BTreeMap<String, Vec<StateRequirementSpec>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DedupeSpec {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub settled_states: Vec<String>,
+}
+
+impl DedupeSpec {
+    /// Returns explicit `settled_states`, falling back to `state_machine.settled` when omitted.
+    pub fn effective_settled_states<'a>(
+        &'a self,
+        sm: Option<&'a StateMachineSpec>,
+    ) -> &'a [String] {
+        if !self.settled_states.is_empty() {
+            &self.settled_states
+        } else if let Some(sm) = sm {
+            &sm.settled
+        } else {
+            &[]
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -179,6 +233,8 @@ pub struct TypeSpec {
     pub protocols: BTreeMap<String, serde_yaml::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state_machine: Option<StateMachineSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unique_while_open: Option<DedupeSpec>,
     #[serde(default)]
     pub fields: BTreeMap<String, FieldSpec>,
 }
@@ -246,115 +302,6 @@ impl KbSchema {
         schema.validate_self()?;
         Ok(schema)
     }
-
-    pub fn validate_self(&self) -> Result<(), FesError> {
-        if self.version != 2 {
-            return Err(FesError::new(
-                ErrorCode::SchemaMismatch,
-                format!(
-                    "unsupported kb.yaml version {}; expected version: 2",
-                    self.version
-                ),
-            )
-            .with_suggestion("Run 'fes2 migrate' or set 'version: 2' in kb.yaml."));
-        }
-        if self.name.trim().is_empty() {
-            return Err(FesError::new(
-                ErrorCode::SchemaMismatch,
-                "kb.yaml 'name' must not be empty",
-            ));
-        }
-        for (rel_name, rel) in &self.relations {
-            if rel.topology == Some(RelationTopology::Tree) && rel.parent.is_none() {
-                return Err(FesError::new(
-                    ErrorCode::SchemaMismatch,
-                    format!(
-                        "relation '{rel_name}' declares topology: tree without required 'parent: dst | src'"
-                    ),
-                ));
-            }
-            if rel.parent.is_some() && rel.topology != Some(RelationTopology::Tree) {
-                return Err(FesError::new(
-                    ErrorCode::SchemaMismatch,
-                    format!(
-                        "relation '{rel_name}' declares 'parent' which is only valid with topology: tree"
-                    ),
-                ));
-            }
-        }
-        for (type_name, tspec) in &self.types {
-            self.validate_type_spec(type_name, tspec)?;
-        }
-        Ok(())
-    }
-
-    fn validate_type_spec(&self, type_name: &str, tspec: &TypeSpec) -> Result<(), FesError> {
-        for (field_name, fspec) in &tspec.fields {
-            if UNIVERSAL_REQUIRED_FIELDS.contains(&field_name.as_str())
-                || UNIVERSAL_OPTIONAL_FIELDS.contains(&field_name.as_str())
-            {
-                return Err(FesError::new(
-                    ErrorCode::SchemaMismatch,
-                    format!("type '{type_name}' redeclares universal base field '{field_name}'"),
-                ));
-            }
-            if matches!(fspec.field_type, FieldType::Select) && fspec.options.is_empty() {
-                return Err(FesError::new(
-                    ErrorCode::SchemaMismatch,
-                    format!("type '{type_name}' select field '{field_name}' has empty options"),
-                ));
-            }
-            if matches!(fspec.field_type, FieldType::Ref | FieldType::RefList) {
-                for target_t in &fspec.target_types {
-                    let is_cross_kb = target_t
-                        .split_once(':')
-                        .is_some_and(|(kb, ty)| !kb.is_empty() && !ty.is_empty());
-                    if !is_cross_kb && !self.types.contains_key(target_t) {
-                        return Err(FesError::new(
-                            ErrorCode::SchemaMismatch,
-                            format!(
-                                "type '{type_name}' field '{field_name}' references unknown target_type '{target_t}'"
-                            ),
-                        ));
-                    }
-                }
-                if let Some(inv) = &fspec.inverse {
-                    match self.relations.get(field_name) {
-                        None => {
-                            return Err(FesError::new(
-                                ErrorCode::SchemaMismatch,
-                                format!(
-                                    "type '{type_name}' ref field '{field_name}' declares inverse '{inv}' but '{field_name}' is missing from top-level relations"
-                                ),
-                            ));
-                        }
-                        Some(rel) if &rel.inverse != inv => {
-                            return Err(FesError::new(
-                                ErrorCode::SchemaMismatch,
-                                format!(
-                                    "type '{type_name}' ref field '{field_name}' inverse '{inv}' mismatches top-level relations inverse '{}'",
-                                    rel.inverse
-                                ),
-                            ));
-                        }
-                        Some(_) => {}
-                    }
-                }
-            }
-        }
-        if let Some(sm) = &tspec.state_machine {
-            if !tspec.fields.contains_key(&sm.field) {
-                return Err(FesError::new(
-                    ErrorCode::SchemaMismatch,
-                    format!(
-                        "type '{type_name}' state_machine references undeclared field '{}'",
-                        sm.field
-                    ),
-                ));
-            }
-        }
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -398,5 +345,68 @@ mod tests {
             "      cites_entity: { type: ref_list, target_types: [bogus_local_type], inverse: cited_by }\n",
         );
         assert!(KbSchema::parse_yaml(invalid_yaml).is_err());
+    }
+
+    #[test]
+    fn parses_and_validates_state_requirements_nested_properties_and_dedupe() {
+        let valid_yaml = concat!(
+            "version: 2\n",
+            "name: editorial\n",
+            "types:\n",
+            "  review_packet:\n",
+            "    unique_while_open:\n",
+            "      path: schedule.dedupe_key\n",
+            "    state_machine:\n",
+            "      field: status\n",
+            "      initial: draft\n",
+            "      settled: [done, closed]\n",
+            "      states: [draft, ready, done, closed]\n",
+            "      state_requirements:\n",
+            "        ready:\n",
+            "          - path: schedule.due_date\n",
+            "          - path: verdicts\n",
+            "            any_item_matches: { pass: fact_check, verdict: holds }\n",
+            "    fields:\n",
+            "      status: { type: select, options: [draft, ready, done, closed], default: draft, required: true }\n",
+            "      schedule:\n",
+            "        type: object\n",
+            "        properties:\n",
+            "          due_date: { type: date, required: true }\n",
+            "          dedupe_key: { type: text }\n",
+            "      verdicts:\n",
+            "        type: list\n",
+            "        items:\n",
+            "          type: object\n",
+            "          properties:\n",
+            "            pass: { type: text, required: true }\n",
+            "            verdict: { type: select, options: [holds, fails], required: true }\n",
+        );
+        let parsed = KbSchema::parse_yaml(valid_yaml).unwrap();
+        let rp = &parsed.types["review_packet"];
+        let sm = rp.state_machine.as_ref().unwrap();
+        assert_eq!(sm.state_requirements["ready"].len(), 2);
+        assert!(sm.state_requirements["ready"][0].non_empty);
+        assert_eq!(
+            rp.unique_while_open
+                .as_ref()
+                .unwrap()
+                .effective_settled_states(Some(sm)),
+            &["done".to_owned(), "closed".to_owned()]
+        );
+
+        let bad_state = valid_yaml.replace("ready:\n", "bogus_state:\n");
+        assert!(KbSchema::parse_yaml(&bad_state).is_err());
+
+        let bad_dedupe_state = valid_yaml.replace(
+            "path: schedule.dedupe_key\n",
+            "path: schedule.dedupe_key\n      settled_states: [nonexistent]\n",
+        );
+        assert!(KbSchema::parse_yaml(&bad_dedupe_state).is_err());
+
+        let bad_props = concat!(
+            "version: 2\nname: bad\ntypes:\n  ask:\n    fields:\n",
+            "      note: { type: text, properties: { a: { type: text } } }\n",
+        );
+        assert!(KbSchema::parse_yaml(bad_props).is_err());
     }
 }

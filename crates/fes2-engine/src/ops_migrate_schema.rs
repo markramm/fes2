@@ -165,6 +165,7 @@ fn build_type_spec(
         enforce_path: false,
         protocols,
         state_machine,
+        unique_while_open: None,
         fields,
     }
 }
@@ -205,6 +206,7 @@ fn infer_field_spec(
                     default: None,
                     format: None,
                     items: None,
+                    properties: BTreeMap::new(),
                     target_types: Vec::new(),
                     inverse: None,
                 };
@@ -245,6 +247,7 @@ fn infer_field_spec(
         default: None,
         format: None,
         items: None,
+        properties: BTreeMap::new(),
         target_types: Vec::new(),
         inverse: None,
     }
@@ -264,6 +267,7 @@ fn relation_field_spec(rel: &str) -> FieldSpec {
         default: None,
         format: None,
         items: None,
+        properties: BTreeMap::new(),
         target_types: Vec::new(),
         inverse: Some(inverse.to_owned()),
     }
@@ -289,6 +293,7 @@ fn insert_task_fields(fields: &mut BTreeMap<String, FieldSpec>) {
             default: Some(Value::String("open".to_owned())),
             format: None,
             items: None,
+            properties: BTreeMap::new(),
             target_types: Vec::new(),
             inverse: None,
         },
@@ -305,6 +310,7 @@ fn insert_task_fields(fields: &mut BTreeMap<String, FieldSpec>) {
             default: Some(Value::String("medium".to_owned())),
             format: None,
             items: None,
+            properties: BTreeMap::new(),
             target_types: Vec::new(),
             inverse: None,
         },
@@ -318,6 +324,7 @@ fn insert_task_fields(fields: &mut BTreeMap<String, FieldSpec>) {
             default: Some(Value::Number(0.into())),
             format: None,
             items: None,
+            properties: BTreeMap::new(),
             target_types: Vec::new(),
             inverse: None,
         },
@@ -376,6 +383,7 @@ fn task_state_machine() -> StateMachineSpec {
             rule("review", &["in_progress", "open"], true),
             rule("done", &["open"], true),
         ],
+        state_requirements: BTreeMap::new(),
     }
 }
 
