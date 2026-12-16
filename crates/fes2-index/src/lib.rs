@@ -5,6 +5,8 @@ mod fs_scan;
 mod fts_backend;
 mod lease;
 pub mod neighbors;
+pub mod protocol_read;
+mod protocol_store;
 pub mod query;
 mod query_facets;
 mod query_where;
@@ -16,6 +18,7 @@ mod sync_entry;
 pub use epistemic::compute_epistemic_summary;
 pub use fs_scan::canonical_index_dump;
 pub use neighbors::{traverse_neighbors, NeighborsQuery};
+pub use protocol_read::haversine_km;
 pub use query::{
     FtsSearchBackend, LexicalCandidate, LexicalSearchResult, QueryPlanner, SearchBackend,
 };

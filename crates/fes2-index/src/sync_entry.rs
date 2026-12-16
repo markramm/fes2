@@ -1,4 +1,5 @@
 use crate::fs_scan::DiskFileStat;
+use crate::protocol_store::{delete_entry_protocol_rows, insert_protocol_projections};
 use fes2_model::{
     split_entry_ref, EntryId, EpistemicRole, ErrorCode, FesError, FieldType, KbSchema, MetaKind,
     MetaRecord, VerificationStatus,
@@ -14,7 +15,12 @@ pub(crate) fn sql_err(err: rusqlite::Error) -> FesError {
     FesError::new(ErrorCode::IndexError, format!("SQLite index error: {err}"))
 }
 
-pub(crate) fn delete_entry_rows(tx: &Transaction<'_>, kb: &str, id: &str) -> Result<(), FesError> {
+pub(crate) fn delete_entry_rows(
+    tx: &Transaction<'_>,
+    kb: &str,
+    id: &str,
+    has_rtree: bool,
+) -> Result<(), FesError> {
     let existing_rowid: Option<i64> = tx
         .query_row(
             "SELECT entry_rowid FROM idx_entry WHERE kb = ?1 AND id = ?2",
@@ -37,6 +43,7 @@ pub(crate) fn delete_entry_rows(tx: &Transaction<'_>, kb: &str, id: &str) -> Res
     ] {
         tx.execute(sql, params![kb, id]).map_err(sql_err)?;
     }
+    delete_entry_protocol_rows(tx, kb, id, has_rtree)?;
     Ok(())
 }
 
@@ -51,6 +58,7 @@ pub(crate) fn index_single_md_file(
     src: &crate::sync::KbDiskSource<'_>,
     f: &DiskFileStat,
     already_deleted_id: Option<&str>,
+    has_rtree: bool,
 ) -> Result<Option<String>, FesError> {
     let raw = std::fs::read_to_string(&f.abs_path).map_err(|err| {
         FesError::new(
@@ -94,7 +102,7 @@ pub(crate) fn index_single_md_file(
     let (v_cnt, s_cnt, sw_cnt, corr_sw_cnt, ch_cnt) = tally_meta_signals(&parsed, &meta_records);
 
     if already_deleted_id != Some(eid.as_str()) {
-        delete_entry_rows(tx, src.kb_name, eid.as_str())?;
+        delete_entry_rows(tx, src.kb_name, eid.as_str(), has_rtree)?;
     }
     tx.execute(
         "INSERT INTO idx_entry (
@@ -141,6 +149,14 @@ pub(crate) fn index_single_md_file(
         entry_type,
         &parsed,
     )?;
+    let proj = fes2_protocols::project_entry_protocols(
+        src.kb_name,
+        eid.as_str(),
+        src.schema.types.get(entry_type),
+        &parsed,
+        &meta_records,
+    );
+    insert_protocol_projections(tx, &proj, has_rtree)?;
     Ok(Some(eid.as_str().to_owned()))
 }
 
