@@ -186,11 +186,6 @@ pub fn create_entry_markdown(spec: &NewEntrySpec<'_>) -> String {
         if matches!(v, serde_json::Value::Null) {
             continue;
         }
-        if let serde_json::Value::Array(arr) = v {
-            if arr.is_empty() {
-                continue;
-            }
-        }
         out.push_str(&format_yaml_top_level_field(k, v, nl, None));
     }
     if !spec.tags.is_empty() {

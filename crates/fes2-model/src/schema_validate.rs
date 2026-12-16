@@ -78,40 +78,12 @@ impl KbSchema {
                     ));
                 }
                 for req in reqs {
-                    if !is_valid_dotted_path(&req.path) {
-                        return Err(FesError::new(
-                            ErrorCode::SchemaMismatch,
-                            format!(
-                                "type '{type_name}' state_requirements[{req_state}] has invalid path '{}'",
-                                req.path
-                            ),
-                        ));
-                    }
+                    validate_state_requirement(type_name, req_state, tspec, req)?;
                 }
             }
         }
         if let Some(dedupe) = &tspec.unique_while_open {
-            if !is_valid_dotted_path(&dedupe.path) {
-                return Err(FesError::new(
-                    ErrorCode::SchemaMismatch,
-                    format!(
-                        "type '{type_name}' unique_while_open has invalid path '{}'",
-                        dedupe.path
-                    ),
-                ));
-            }
-            if let Some(sm) = &tspec.state_machine {
-                for st in &dedupe.settled_states {
-                    if !sm.states.iter().any(|s| s == st) {
-                        return Err(FesError::new(
-                            ErrorCode::SchemaMismatch,
-                            format!(
-                                "type '{type_name}' unique_while_open.settled_states references undeclared state '{st}'"
-                            ),
-                        ));
-                    }
-                }
-            }
+            validate_dedupe_spec(type_name, tspec, dedupe)?;
         }
         Ok(())
     }
@@ -146,7 +118,7 @@ impl KbSchema {
             )?;
         }
         if let Some(item_spec) = &fspec.items {
-            if !matches!(fspec.field_type, FieldType::List | FieldType::RefList) {
+            if !matches!(fspec.field_type, FieldType::List) {
                 return Err(FesError::new(
                     ErrorCode::SchemaMismatch,
                     format!(
@@ -222,7 +194,7 @@ impl KbSchema {
             )?;
         }
         if let Some(inner) = &item_spec.items {
-            if !matches!(item_spec.item_type, FieldType::List | FieldType::RefList) {
+            if !matches!(item_spec.item_type, FieldType::List) {
                 return Err(FesError::new(
                     ErrorCode::SchemaMismatch,
                     format!(
@@ -261,9 +233,145 @@ impl KbSchema {
     }
 }
 
-fn is_valid_dotted_path(path: &str) -> bool {
+enum ResolvedPathTarget<'a> {
+    Declared(&'a FieldSpec),
+    Universal,
+    OpenObjectLeaf,
+}
+
+fn validate_declared_path<'a>(
+    tspec: &'a TypeSpec,
+    path: &str,
+) -> Result<ResolvedPathTarget<'a>, String> {
     let trimmed = path.trim();
-    !trimmed.is_empty() && trimmed.split('.').all(|seg| !seg.trim().is_empty())
+    if trimmed.is_empty() || trimmed.split('.').any(|seg| seg.trim().is_empty()) {
+        return Err(format!("invalid path '{path}'"));
+    }
+    let mut parts = trimmed.split('.');
+    let root = parts.next().unwrap_or_default().trim();
+    if matches!(
+        root,
+        "id" | "title" | "type" | "summary" | "tags" | "aliases"
+    ) {
+        return if parts.next().is_some() {
+            Err(format!(
+                "cannot descend into universal field '{root}' in '{path}'"
+            ))
+        } else {
+            Ok(ResolvedPathTarget::Universal)
+        };
+    }
+    let mut cur = tspec
+        .fields
+        .get(root)
+        .ok_or_else(|| format!("undeclared field '{root}' in path '{path}'"))?;
+    for seg in parts {
+        let prop = seg.trim();
+        if !matches!(cur.field_type, FieldType::Object) {
+            return Err(format!(
+                "path '{path}' descends through non-object segment '{prop}'"
+            ));
+        }
+        if cur.properties.is_empty() {
+            return Ok(ResolvedPathTarget::OpenObjectLeaf);
+        }
+        cur = cur
+            .properties
+            .get(prop)
+            .ok_or_else(|| format!("undeclared nested property '{prop}' in path '{path}'"))?;
+    }
+    Ok(ResolvedPathTarget::Declared(cur))
+}
+
+fn validate_state_requirement(
+    type_name: &str,
+    req_state: &str,
+    tspec: &TypeSpec,
+    req: &crate::StateRequirementSpec,
+) -> Result<(), FesError> {
+    let target = validate_declared_path(tspec, &req.path).map_err(|msg| {
+        FesError::new(
+            ErrorCode::SchemaMismatch,
+            format!("type '{type_name}' state_requirements[{req_state}] {msg}"),
+        )
+    })?;
+    if req.any_item_matches.is_empty() {
+        return Ok(());
+    }
+    match target {
+        ResolvedPathTarget::OpenObjectLeaf => Ok(()),
+        ResolvedPathTarget::Universal => Err(FesError::new(
+            ErrorCode::SchemaMismatch,
+            format!("type '{type_name}' state_requirements[{req_state}] any_item_matches cannot target universal field '{}'", req.path),
+        )),
+        ResolvedPathTarget::Declared(fspec) => {
+            if matches!(fspec.field_type, FieldType::Object) && fspec.properties.is_empty() {
+                return Ok(());
+            }
+            if !matches!(fspec.field_type, FieldType::List) {
+                return Err(FesError::new(
+                    ErrorCode::SchemaMismatch,
+                    format!("type '{type_name}' state_requirements[{req_state}] any_item_matches requires list field at '{}'", req.path),
+                ));
+            }
+            if let Some(items) = &fspec.items {
+                if !matches!(items.item_type, FieldType::Object) {
+                    return Err(FesError::new(
+                        ErrorCode::SchemaMismatch,
+                        format!("type '{type_name}' state_requirements[{req_state}] any_item_matches requires object list items at '{}'", req.path),
+                    ));
+                }
+                if !items.properties.is_empty() {
+                    for k in req.any_item_matches.keys() {
+                        if !items.properties.contains_key(k) {
+                            return Err(FesError::new(
+                                ErrorCode::SchemaMismatch,
+                                format!("type '{type_name}' state_requirements[{req_state}] any_item_matches references undeclared key '{k}' on '{}'", req.path),
+                            ));
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+fn validate_dedupe_spec(
+    type_name: &str,
+    tspec: &TypeSpec,
+    dedupe: &crate::DedupeSpec,
+) -> Result<(), FesError> {
+    validate_declared_path(tspec, &dedupe.path).map_err(|msg| {
+        FesError::new(
+            ErrorCode::SchemaMismatch,
+            format!("type '{type_name}' unique_while_open {msg}"),
+        )
+    })?;
+    let valid_states: Option<&[String]> = tspec
+        .state_machine
+        .as_ref()
+        .map(|sm| sm.states.as_slice())
+        .or_else(|| {
+            tspec
+                .fields
+                .get("status")
+                .filter(|f| matches!(f.field_type, FieldType::Select))
+                .map(|f| f.options.as_slice())
+        });
+    if let Some(states) = valid_states {
+        for st in &dedupe.settled_states {
+            if !states.iter().any(|s| s == st) {
+                return Err(FesError::new(
+                    ErrorCode::SchemaMismatch,
+                    format!(
+                        "type '{type_name}' unique_while_open.settled_states references undeclared state '{st}'"
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -367,44 +475,74 @@ types:
         assert_eq!(err.code, ErrorCode::SchemaMismatch);
         assert!(err.message.contains("undeclared state"), "{}", err.message);
 
-        let bad_req_path = BASE_NESTED_SCHEMA.replace("- path: verdicts", "- path: \"claim.\"");
-        let err = KbSchema::parse_yaml(&bad_req_path).unwrap_err();
-        assert_eq!(err.code, ErrorCode::SchemaMismatch);
-        assert!(err.message.contains("invalid path"), "{}", err.message);
+        for (from, to, needle) in [
+            ("- path: verdicts", "- path: \"claim.\"", "invalid path"),
+            (
+                "- path: verdicts",
+                "- path: ghost_field",
+                "undeclared field",
+            ),
+            ("path: schedule.dedupe", "path: \" . \"", "invalid path"),
+            (
+                "path: schedule.dedupe",
+                "path: schedule.bogus",
+                "undeclared nested property",
+            ),
+            (
+                "settled_states: [done]",
+                "settled_states: [archived]",
+                "undeclared state",
+            ),
+            (
+                "any_item_matches: { pass: fact_check, verdict: holds }",
+                "any_item_matches: { bogus_key: true }",
+                "undeclared key",
+            ),
+        ] {
+            let err = KbSchema::parse_yaml(&BASE_NESTED_SCHEMA.replace(from, to)).unwrap_err();
+            assert_eq!(err.code, ErrorCode::SchemaMismatch);
+            assert!(
+                err.message.contains(needle),
+                "expected '{needle}' in {}",
+                err.message
+            );
+        }
 
-        let bad_dedupe_path = BASE_NESTED_SCHEMA.replace("path: schedule.dedupe", "path: \" . \"");
-        let err = KbSchema::parse_yaml(&bad_dedupe_path).unwrap_err();
+        let err = KbSchema::parse_yaml(
+            &BASE_NESTED_SCHEMA.replace("settled_states: [done]", "unknown_key: true"),
+        )
+        .unwrap_err();
         assert_eq!(err.code, ErrorCode::SchemaMismatch);
-        assert!(err.message.contains("invalid path"), "{}", err.message);
+        let err = KbSchema::parse_yaml(&BASE_NESTED_SCHEMA.replace(
+            "any_item_matches: { pass: fact_check, verdict: holds }",
+            "any_item_matches: {}",
+        ))
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::SchemaMismatch);
 
-        let bad_dedupe_settled =
-            BASE_NESTED_SCHEMA.replace("settled_states: [done]", "settled_states: [archived]");
-        let err = KbSchema::parse_yaml(&bad_dedupe_settled).unwrap_err();
+        let err = KbSchema::parse_yaml(
+            "version: 2\nname: bad\ntypes:\n  note:\n    fields:\n      r: { type: ref_list, items: { type: text } }\n",
+        )
+        .unwrap_err();
         assert_eq!(err.code, ErrorCode::SchemaMismatch);
-        assert!(err.message.contains("undeclared state"), "{}", err.message);
+        let err = KbSchema::parse_yaml(
+            "version: 2\nname: bad\ntypes:\n  note:\n    unique_while_open: { path: status, settled_states: [bogus] }\n    fields:\n      status: { type: select, options: [open, done] }\n",
+        )
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::SchemaMismatch);
 
-        let items_on_scalar = concat!(
-            "version: 2\nname: bad\ntypes:\n  note:\n    fields:\n",
-            "      title_note: { type: text, items: { type: text } }\n",
-        );
-        let err = KbSchema::parse_yaml(items_on_scalar).unwrap_err();
-        assert_eq!(err.code, ErrorCode::SchemaMismatch);
-        assert!(
-            err.message.contains("only valid on list fields"),
-            "{}",
-            err.message
-        );
+        let items_err = KbSchema::parse_yaml(
+            "version: 2\nname: bad\ntypes:\n  note:\n    fields:\n      title_note: { type: text, items: { type: text } }\n",
+        )
+        .unwrap_err();
+        assert_eq!(items_err.code, ErrorCode::SchemaMismatch);
+        assert!(items_err.message.contains("only valid on list fields"));
 
-        let props_on_scalar_item = concat!(
-            "version: 2\nname: bad\ntypes:\n  note:\n    fields:\n",
-            "      rows: { type: list, items: { type: text, properties: { a: { type: text } } } }\n",
-        );
-        let err = KbSchema::parse_yaml(props_on_scalar_item).unwrap_err();
-        assert_eq!(err.code, ErrorCode::SchemaMismatch);
-        assert!(
-            err.message.contains("only valid on type: object"),
-            "{}",
-            err.message
-        );
+        let props_err = KbSchema::parse_yaml(
+            "version: 2\nname: bad\ntypes:\n  note:\n    fields:\n      rows: { type: list, items: { type: text, properties: { a: { type: text } } } }\n",
+        )
+        .unwrap_err();
+        assert_eq!(props_err.code, ErrorCode::SchemaMismatch);
+        assert!(props_err.message.contains("only valid on type: object"));
     }
 }

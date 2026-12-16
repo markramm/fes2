@@ -166,12 +166,27 @@ fn check_scalar_or_ref_value(
             expected: Some("boolean".to_owned()),
             actual: Some(val.to_string()),
         }),
-        FieldType::RefList => (!val.is_array()).then(|| FieldViolation {
-            field: fname.to_owned(),
-            message: "expected list".to_owned(),
-            expected: Some("array".to_owned()),
-            actual: Some(val.to_string()),
-        }),
+        FieldType::RefList => {
+            let Some(arr) = val.as_array() else {
+                return Some(FieldViolation {
+                    field: fname.to_owned(),
+                    message: "expected list".to_owned(),
+                    expected: Some("array".to_owned()),
+                    actual: Some(val.to_string()),
+                });
+            };
+            for (idx, elem) in arr.iter().enumerate() {
+                if !elem.is_string() {
+                    return Some(FieldViolation {
+                        field: format!("{fname}[{idx}]"),
+                        message: "expected string reference".to_owned(),
+                        expected: Some("string".to_owned()),
+                        actual: Some(elem.to_string()),
+                    });
+                }
+            }
+            None
+        }
         FieldType::Text | FieldType::Date | FieldType::Timestamp | FieldType::Ref => {
             (!val.is_string()).then(|| FieldViolation {
                 field: fname.to_owned(),
@@ -365,18 +380,23 @@ pub(crate) fn check_unique_while_open(
         };
         if let Some(existing_key) = extract_open_dedupe_key(tspec, dedupe, &existing_fields) {
             if existing_key == candidate_key {
-                return Err(FesError::new(
-                    ErrorCode::Conflict,
-                    format!(
-                        "open {entry_type} '{existing_id}' already holds {} = {candidate_key}",
-                        dedupe.path
-                    ),
-                )
-                .with_suggestion(format!(
-                    "Reuse or settle '{}:{existing_id}' before creating or reopening another entry with {} = {candidate_key}.",
-                    handle.name(),
+                let conflict_msg = format!(
+                    "open {entry_type} '{existing_id}' already holds {} = {candidate_key}",
                     dedupe.path
-                )));
+                );
+                return Err(FesError::new(ErrorCode::Conflict, conflict_msg.clone())
+                    .with_retryable(false)
+                    .with_violation(FieldViolation {
+                        field: dedupe.path.clone(),
+                        message: conflict_msg,
+                        expected: Some("unique open value".to_owned()),
+                        actual: Some(existing_id.clone()),
+                    })
+                    .with_suggestion(format!(
+                        "Reuse or settle '{}:{existing_id}' before creating or reopening another entry with {} = {candidate_key}.",
+                        handle.name(),
+                        dedupe.path
+                    )));
             }
         }
     }

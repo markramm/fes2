@@ -3,7 +3,7 @@ use crate::library::KbHandle;
 use crate::validate_state_rules::{validate_field_recursive, validate_state_requirements};
 use fes2_index::SqliteIndex;
 use fes2_model::{
-    split_entry_ref, Capability, EntryId, ErrorCode, FesError, FieldSpec, FieldType,
+    split_entry_ref, Capability, EntryId, ErrorCode, FesError, FieldItemSpec, FieldSpec, FieldType,
     FieldViolation, ReadScope, TypeSpec, UNIVERSAL_OPTIONAL_FIELDS, UNIVERSAL_REQUIRED_FIELDS,
 };
 use std::collections::BTreeMap;
@@ -134,11 +134,124 @@ fn check_ref_target_types(
     val: &serde_json::Value,
     violations: &mut Vec<FieldViolation>,
 ) {
-    if !matches!(fspec.field_type, FieldType::Ref | FieldType::RefList)
-        || fspec.target_types.is_empty()
-    {
-        return;
+    match fspec.field_type {
+        FieldType::Ref | FieldType::RefList if !fspec.target_types.is_empty() => {
+            check_ref_values_against_targets(ctx, fname, &fspec.target_types, val, violations);
+        }
+        FieldType::Object if !fspec.properties.is_empty() => {
+            if let Some(obj) = val.as_object() {
+                for (prop_name, prop_spec) in &fspec.properties {
+                    if let Some(prop_val) = obj.get(prop_name) {
+                        if !prop_val.is_null() {
+                            check_ref_target_types(
+                                ctx,
+                                &format!("{fname}.{prop_name}"),
+                                prop_spec,
+                                prop_val,
+                                violations,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        FieldType::List => {
+            if let (Some(item_spec), Some(arr)) = (&fspec.items, val.as_array()) {
+                for (idx, item_val) in arr.iter().enumerate() {
+                    if !item_val.is_null() {
+                        check_item_ref_target_types(
+                            ctx,
+                            &format!("{fname}[{idx}]"),
+                            item_spec,
+                            item_val,
+                            violations,
+                        );
+                    }
+                }
+            }
+        }
+        FieldType::Text
+        | FieldType::Number
+        | FieldType::Boolean
+        | FieldType::Date
+        | FieldType::Timestamp
+        | FieldType::Select
+        | FieldType::Sequence
+        | FieldType::Object
+        | FieldType::Ref
+        | FieldType::RefList => {}
     }
+}
+
+fn check_item_ref_target_types(
+    ctx: &LintValidationContext<'_>,
+    item_path: &str,
+    item_spec: &FieldItemSpec,
+    val: &serde_json::Value,
+    violations: &mut Vec<FieldViolation>,
+) {
+    match item_spec.item_type {
+        FieldType::Ref | FieldType::RefList if !item_spec.target_types.is_empty() => {
+            check_ref_values_against_targets(
+                ctx,
+                item_path,
+                &item_spec.target_types,
+                val,
+                violations,
+            );
+        }
+        FieldType::Object if !item_spec.properties.is_empty() => {
+            if let Some(obj) = val.as_object() {
+                for (prop_name, prop_spec) in &item_spec.properties {
+                    if let Some(prop_val) = obj.get(prop_name) {
+                        if !prop_val.is_null() {
+                            check_ref_target_types(
+                                ctx,
+                                &format!("{item_path}.{prop_name}"),
+                                prop_spec,
+                                prop_val,
+                                violations,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        FieldType::List => {
+            if let (Some(inner), Some(arr)) = (&item_spec.items, val.as_array()) {
+                for (idx, inner_val) in arr.iter().enumerate() {
+                    if !inner_val.is_null() {
+                        check_item_ref_target_types(
+                            ctx,
+                            &format!("{item_path}[{idx}]"),
+                            inner,
+                            inner_val,
+                            violations,
+                        );
+                    }
+                }
+            }
+        }
+        FieldType::Text
+        | FieldType::Number
+        | FieldType::Boolean
+        | FieldType::Date
+        | FieldType::Timestamp
+        | FieldType::Select
+        | FieldType::Sequence
+        | FieldType::Object
+        | FieldType::Ref
+        | FieldType::RefList => {}
+    }
+}
+
+fn check_ref_values_against_targets(
+    ctx: &LintValidationContext<'_>,
+    fname: &str,
+    target_types: &[String],
+    val: &serde_json::Value,
+    violations: &mut Vec<FieldViolation>,
+) {
     let refs: Vec<&str> = match val {
         serde_json::Value::String(s) => vec![s.as_str()],
         serde_json::Value::Array(arr) => arr.iter().filter_map(serde_json::Value::as_str).collect(),
@@ -165,7 +278,7 @@ fn check_ref_target_types(
             .ok()
             .is_none_or(|h| h.schema().types.contains_key(&actual_type) || actual_type == "note");
         let type_allowed = target_declared_ok
-            && fspec.target_types.iter().any(|allowed| {
+            && target_types.iter().any(|allowed| {
                 if let Some((allowed_kb, allowed_ty)) = allowed.split_once(':') {
                     allowed_kb == target_kb && allowed_ty == actual_type
                 } else {
@@ -177,9 +290,9 @@ fn check_ref_target_types(
                 field: fname.to_owned(),
                 message: format!(
                     "target '{raw_ref}' has type '{target_kb}:{actual_type}', expected [{}]",
-                    fspec.target_types.join(", ")
+                    target_types.join(", ")
                 ),
-                expected: Some(fspec.target_types.join(" | ")),
+                expected: Some(target_types.join(" | ")),
                 actual: Some(format!("{target_kb}:{actual_type}")),
             });
         }

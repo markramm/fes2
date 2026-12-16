@@ -161,7 +161,7 @@ fn render_type_summary(lines: &mut Vec<String>, tname: &str, tsum: &fes2_model::
                 let desc: Vec<String> = reqs
                     .iter()
                     .map(|r| {
-                        if !r.any_item_matches.is_empty() {
+                        let base = if !r.any_item_matches.is_empty() {
                             let pairs: Vec<String> = r
                                 .any_item_matches
                                 .iter()
@@ -171,7 +171,16 @@ fn render_type_summary(lines: &mut Vec<String>, tname: &str, tsum: &fes2_model::
                         } else if r.non_empty {
                             format!("{} (non-empty)", r.path)
                         } else {
-                            r.path.clone()
+                            format!("{} (present)", r.path)
+                        };
+                        match r
+                            .message
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|m| !m.is_empty())
+                        {
+                            Some(msg) => format!("{base} — {msg}"),
+                            None => base,
                         }
                     })
                     .collect();
@@ -214,7 +223,7 @@ mod tests {
                 StateRequirementSpec {
                     path: "schedule.due_date".to_owned(),
                     non_empty: true,
-                    message: None,
+                    message: Some("Due date required before ready".to_owned()),
                     any_item_matches: BTreeMap::new(),
                 },
                 StateRequirementSpec {
@@ -294,7 +303,7 @@ mod tests {
         assert!(out.contains("state_requirements:"), "{out}");
         assert!(
             out.contains(
-                "ready: [schedule.due_date (non-empty), claim.notes, verdicts[any: pass=\"fact_check\", verdict=\"holds\"]]"
+                "ready: [schedule.due_date (non-empty) — Due date required before ready, claim.notes (present), verdicts[any: pass=\"fact_check\", verdict=\"holds\"]]"
             ),
             "{out}"
         );

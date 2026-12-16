@@ -23,7 +23,7 @@ pub(crate) fn summarize_schema_relations(handle: &KbHandle) -> BTreeMap<String, 
 
 fn summarize_item_spec(item: &FieldItemSpec) -> String {
     if matches!(item.item_type, FieldType::Select) {
-        format!("Select[{}]", item.options.join("|"))
+        format!("select[{}]", item.options.join("|"))
     } else if !item.target_types.is_empty() {
         format!("{:?}->[{}]", item.item_type, item.target_types.join("|"))
     } else if matches!(item.item_type, FieldType::Object) && !item.properties.is_empty() {

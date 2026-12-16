@@ -172,14 +172,34 @@ pub struct TransitionRule {
     pub reason_required: bool,
 }
 
+fn deserialize_non_empty_criteria<'de, D>(
+    deserializer: D,
+) -> Result<BTreeMap<String, serde_json::Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let map = BTreeMap::<String, serde_json::Value>::deserialize(deserializer)?;
+    if map.is_empty() {
+        return Err(serde::de::Error::custom(
+            "any_item_matches cannot be empty when specified",
+        ));
+    }
+    Ok(map)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StateRequirementSpec {
     pub path: String,
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub non_empty: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "deserialize_non_empty_criteria"
+    )]
     pub any_item_matches: BTreeMap<String, serde_json::Value>,
 }
 
@@ -197,6 +217,7 @@ pub struct StateMachineSpec {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DedupeSpec {
     pub path: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

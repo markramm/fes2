@@ -157,19 +157,49 @@ pub fn exec_patch(
         &patched.parsed.fields,
     )?;
 
+    finalize_patch_outcome(
+        &PatchFinalizeCtx {
+            scoped,
+            handle,
+            clean_id: &clean_id,
+            rel_path: &rel_path,
+            abs_path: &abs_path,
+            current_raw: &current_raw,
+            dry_run: req.dry_run,
+        },
+        index,
+        &patched,
+    )
+}
+
+struct PatchFinalizeCtx<'a> {
+    scoped: &'a ScopedLibrary<'a>,
+    handle: &'a KbHandle,
+    clean_id: &'a str,
+    rel_path: &'a str,
+    abs_path: &'a std::path::Path,
+    current_raw: &'a str,
+    dry_run: bool,
+}
+
+fn finalize_patch_outcome(
+    ctx: &PatchFinalizeCtx<'_>,
+    index: &mut SqliteIndex,
+    patched: &fes2_patch::PatchedDocument,
+) -> Result<WriteOutcome, FesError> {
     let new_hash = compute_blake3_hex(patched.content.as_bytes());
-    let entry_ref = format!("{}:{clean_id}", handle.name());
-    if req.dry_run {
+    let entry_ref = format!("{}:{}", ctx.handle.name(), ctx.clean_id);
+    if ctx.dry_run {
         let diff = patched
             .changed
-            .then(|| render_unified_diff(&rel_path, &current_raw, &patched.content));
-        let sim_ep = simulate_dry_run_epistemic(handle, index, &clean_id, &patched.parsed)?;
+            .then(|| render_unified_diff(ctx.rel_path, ctx.current_raw, &patched.content));
+        let sim_ep = simulate_dry_run_epistemic(ctx.handle, index, ctx.clean_id, &patched.parsed)?;
         return Ok(WriteOutcome {
-            library: scoped.library_name().to_owned(),
+            library: ctx.scoped.library_name().to_owned(),
             entry_ref,
-            kb: handle.name().to_owned(),
-            id: clean_id,
-            path: rel_path,
+            kb: ctx.handle.name().to_owned(),
+            id: ctx.clean_id.to_owned(),
+            path: ctx.rel_path.to_owned(),
             content_hash: new_hash,
             dry_run: true,
             changed: patched.changed,
@@ -179,17 +209,17 @@ pub fn exec_patch(
     }
 
     if patched.changed {
-        atomic_write_str(&abs_path, &patched.content)?;
-        index.sync_kb(&handle.as_disk_source())?;
+        atomic_write_str(ctx.abs_path, &patched.content)?;
+        index.sync_kb(&ctx.handle.as_disk_source())?;
     }
-    let ep = compute_epistemic_summary(index, handle.name(), &clean_id)?;
+    let ep = compute_epistemic_summary(index, ctx.handle.name(), ctx.clean_id)?;
 
     Ok(WriteOutcome {
-        library: scoped.library_name().to_owned(),
+        library: ctx.scoped.library_name().to_owned(),
         entry_ref,
-        kb: handle.name().to_owned(),
-        id: clean_id,
-        path: rel_path,
+        kb: ctx.handle.name().to_owned(),
+        id: ctx.clean_id.to_owned(),
+        path: ctx.rel_path.to_owned(),
         content_hash: new_hash,
         dry_run: false,
         changed: patched.changed,
