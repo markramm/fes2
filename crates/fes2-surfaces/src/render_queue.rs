@@ -59,11 +59,32 @@ pub fn render_queue_review_queue_text(r: &QueueReviewQueueOutcome) -> String {
     lines.join("\n")
 }
 
+fn format_epoch_ns_utc_date(ns: i64) -> Option<String> {
+    if ns <= 0 {
+        return None;
+    }
+    let days = ns.div_euclid(86_400_000_000_000) + 719_468;
+    let era = days.div_euclid(146_097);
+    let doe = days - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(m <= 2);
+    Some(format!("mtime:{year:04}-{m:02}-{d:02}"))
+}
+
 pub fn render_queue_oldest_text(o: &QueueOldestOutcome) -> String {
     let mut lines = vec![format!("[{}] oldest ready: {}", o.library, o.total_ready)];
     for entry in &o.items {
         let prio = entry.item.priority.as_deref().unwrap_or("-");
-        let age = entry.created_at.as_deref().unwrap_or("mtime");
+        let age = entry
+            .created_at
+            .clone()
+            .or_else(|| format_epoch_ns_utc_date(entry.mtime_ns))
+            .unwrap_or_else(|| "mtime".to_owned());
         lines.push(format!(
             "  {} (age={age}, prio={prio}) — {}",
             entry.item.entry_ref, entry.item.title

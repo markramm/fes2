@@ -531,7 +531,7 @@ fn parse_naive_date(raw: &str) -> Option<NaiveDate> {
     }
     DateTime::parse_from_rfc3339(trimmed)
         .ok()
-        .map(|dt| dt.date_naive())
+        .map(|dt| dt.with_timezone(&Utc).date_naive())
 }
 
 fn parse_timestamp_or_date_ns(raw: &str) -> Option<i128> {

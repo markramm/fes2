@@ -4,6 +4,36 @@ use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use fes2_model::{ErrorCode, FesError, LeaseRecord};
 use rusqlite::{params, OptionalExtension, Row, TransactionBehavior};
 
+const MAX_LEASE_TTL_SECS: u64 = 365 * 24 * 3600;
+
+fn compute_lease_expiry(now: DateTime<Utc>, ttl_secs: u64) -> Result<DateTime<Utc>, FesError> {
+    let clamped = ttl_secs.max(1);
+    if clamped > MAX_LEASE_TTL_SECS {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("lease ttl_secs {ttl_secs} exceeds maximum {MAX_LEASE_TTL_SECS}s"),
+        ));
+    }
+    let ttl_i64 = i64::try_from(clamped).map_err(|_| {
+        FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("lease ttl_secs {ttl_secs} out of range"),
+        )
+    })?;
+    let delta = Duration::try_seconds(ttl_i64).ok_or_else(|| {
+        FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("lease ttl_secs {ttl_secs} out of range"),
+        )
+    })?;
+    now.checked_add_signed(delta).ok_or_else(|| {
+        FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("lease ttl_secs {ttl_secs} overflowed timestamp"),
+        )
+    })
+}
+
 fn parse_ts(raw: &str) -> Result<DateTime<Utc>, FesError> {
     DateTime::parse_from_rfc3339(raw)
         .map(|dt| dt.with_timezone(&Utc))
@@ -139,8 +169,7 @@ impl SqliteIndex {
             allow_same_worker_renewal,
         } = args;
         let now = Utc::now();
-        let ttl_i64 = i64::try_from(ttl_secs.max(1)).unwrap_or(1800);
-        let expires = now + Duration::seconds(ttl_i64);
+        let expires = compute_lease_expiry(now, ttl_secs)?;
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -199,8 +228,7 @@ impl SqliteIndex {
         ttl_secs: u64,
     ) -> Result<LeaseRecord, FesError> {
         let now = Utc::now();
-        let ttl_i64 = i64::try_from(ttl_secs.max(1)).unwrap_or(1800);
-        let expires = now + Duration::seconds(ttl_i64);
+        let expires = compute_lease_expiry(now, ttl_secs)?;
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)

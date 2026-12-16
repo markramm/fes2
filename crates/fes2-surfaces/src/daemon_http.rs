@@ -182,7 +182,7 @@ fn handle_api_discovery(stream: &mut HttpStream) {
                 "queue_oldest": { "params": { "kb": "optional", "limit": 25 } },
                 "queue_retest_due": { "params": { "kb": "optional", "undated": false, "limit": 25 } },
                 "queue_asks": { "params": { "kb": "optional", "for": "optional", "kind": "optional", "limit": 25 } },
-                "queue_pull_next": { "params": { "kb": "optional", "worker_id": "optional", "ttl_secs": 1800 } },
+                "queue_pull_next": { "params": { "kb": "optional", "worker_id": "optional", "run_id": "optional", "ttl_secs": 1800 } },
                 "queue_claim": { "params": { "id": "required", "worker_id": "required", "ttl_secs": 1800 } },
                 "queue_heartbeat": { "params": { "id": "required", "worker_id": "required", "ttl_secs": 1800 } },
                 "queue_release": { "params": { "id": "required", "worker_id": "optional" } },

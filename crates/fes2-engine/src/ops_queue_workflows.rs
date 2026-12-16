@@ -171,6 +171,20 @@ pub fn exec_queue_review(
         locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Write)?;
     let (tspec_opt, slots_opt, state_field, from_status) =
         read_entry_status(handle, index, &clean_id);
+    let expected_review = slots_opt
+        .as_ref()
+        .map_or("review", |sl| sl.review_state.as_str());
+    if !from_status.eq_ignore_ascii_case(expected_review) {
+        return Err(FesError::new(
+            ErrorCode::TransitionDenied,
+            format!(
+                "entry '{clean_id}' is in status '{from_status}', expected '{expected_review}' before review"
+            ),
+        )
+        .with_suggestion(
+            "Submit the entry with 'fes queue submit' before recording a review verdict.",
+        ));
+    }
     let target_status = match req.verdict {
         ReviewVerdict::Approved => slots_opt
             .as_ref()
@@ -265,13 +279,13 @@ pub fn exec_queue_park(
         .filter(|s| !s.is_empty())
     {
         Some(raw) => {
-            NaiveDate::parse_from_str(raw, "%Y-%m-%d").map_err(|_| {
+            let parsed = NaiveDate::parse_from_str(raw, "%Y-%m-%d").map_err(|_| {
                 FesError::new(
                     ErrorCode::InvalidArgument,
                     format!("invalid retest_after date '{raw}'; expected YYYY-MM-DD"),
                 )
             })?;
-            Some(raw.to_owned())
+            Some(parsed.format("%Y-%m-%d").to_string())
         }
         None => None,
     };

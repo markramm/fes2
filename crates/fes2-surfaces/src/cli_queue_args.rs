@@ -135,10 +135,10 @@ pub enum QueueSubcommand {
         #[arg(long)]
         worker: Option<String>,
         /// Work summary note recorded in the transition work_log
-        #[arg(long)]
+        #[arg(long, conflicts_with = "reason")]
         note: Option<String>,
         /// Explanation required by guarded state transitions (alias for `--note`)
-        #[arg(long)]
+        #[arg(long, conflicts_with = "note")]
         reason: Option<String>,
         /// Whole-file `blake3:...` CAS guard hash
         #[arg(long = "expect-hash")]
