@@ -182,6 +182,32 @@ impl SqliteIndex {
         Ok(rows)
     }
 
+    pub fn list_entries_fields_by_type(
+        &self,
+        kb: &str,
+        entry_type: &str,
+    ) -> Result<Vec<(String, String, String)>, FesError> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, rel_path, fields_json FROM idx_entry
+                 WHERE kb = ?1 AND entry_type = ?2 ORDER BY id",
+            )
+            .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
+        let rows = stmt
+            .query_map(params![kb, entry_type], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?
+            .filter_map(Result::ok)
+            .collect();
+        Ok(rows)
+    }
+
     pub fn list_corrupt_files(&self, kb: &str) -> Result<Vec<String>, FesError> {
         let mut stmt = self
             .conn

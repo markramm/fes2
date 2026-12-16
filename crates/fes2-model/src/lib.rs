@@ -13,6 +13,7 @@ pub mod queue;
 pub mod queue_workflows;
 pub mod request;
 pub mod schema;
+mod schema_validate;
 pub mod templates;
 pub mod where_clause;
 
@@ -49,9 +50,10 @@ pub use request::{
     SchemaRequest, SectionRequest,
 };
 pub use schema::{
-    EpistemicPolicySpec, EpistemicRole, FieldItemSpec, FieldSpec, FieldType, KbSchema,
+    DedupeSpec, EpistemicPolicySpec, EpistemicRole, FieldItemSpec, FieldSpec, FieldType, KbSchema,
     OrientProfileSpec, OrientSectionSpec, RelationSpec, RelationTopology, StateMachineSpec,
-    TransitionRule, TreeParent, TypeSpec, UNIVERSAL_OPTIONAL_FIELDS, UNIVERSAL_REQUIRED_FIELDS,
+    StateRequirementSpec, TransitionRule, TreeParent, TypeSpec, UNIVERSAL_OPTIONAL_FIELDS,
+    UNIVERSAL_REQUIRED_FIELDS,
 };
 pub use templates::render_init_kb_yaml;
 pub use where_clause::{WhereClause, WhereOperator};

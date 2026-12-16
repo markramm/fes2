@@ -24,6 +24,7 @@ mod ops_read;
 mod ops_schema;
 mod ops_write;
 mod validate;
+mod validate_state_rules;
 
 pub use authz::{AllowAllAuthorizer, Authorizer, ScopedLibrary};
 pub use library::{discover_library, KbHandle, LibraryContext};

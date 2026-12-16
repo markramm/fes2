@@ -10,13 +10,14 @@ use crate::queue_workflows::{
     QueueRetestDueOutcome, QueueReviewOutcome, QueueReviewQueueOutcome,
 };
 use crate::request::InitTemplate;
-use crate::schema::{OrientProfileSpec, StateMachineSpec};
+use crate::schema::{DedupeSpec, OrientProfileSpec, StateMachineSpec};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub const KNOWN_LINT_RULES: &[&str] = &[
     "frontmatter_syntax",
     "duplicate_id",
+    "duplicate_dedupe_key",
     "orphan_meta",
     "schema_validation",
     "enforce_path",
@@ -126,7 +127,7 @@ pub struct QueryOutcome {
     pub aggregations: BTreeMap<String, QuantityAggregation>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct KbTypeSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -135,9 +136,11 @@ pub struct KbTypeSummary {
     pub states: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state_machine: Option<StateMachineSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unique_while_open: Option<DedupeSpec>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct KbOrientSummary {
     pub kb: String,
     pub description: Option<String>,
@@ -332,7 +335,7 @@ pub struct HealthOutcome {
     pub kbs: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SchemaKbDetail {
     pub kb: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -351,7 +354,7 @@ pub struct SchemaKbDetail {
     pub orient_profile_details: BTreeMap<String, OrientProfileSpec>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SchemaOutcome {
     pub library: String,
     pub kbs: Vec<SchemaKbDetail>,
