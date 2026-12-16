@@ -1,62 +1,20 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
+use crate::ops_queue_helpers::{
+    append_transition_work_log, claimable_slots_for, extract_blocked_by, is_item_ready,
+    project_board_lanes, ClaimableSlots, CollectedQueue,
+};
 use crate::ops_read::locate_entry;
 use crate::ops_write::exec_patch;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
-    split_entry_ref, Capability, EntryId, EpistemicState, FesError, LeaseOutcome, LeaseRecord,
-    PatchOp, PatchRequest, PulseEvent, QueueBoardOutcome, QueueBoardRequest, QueueClaimRequest,
+    Capability, EntryId, EpistemicState, FesError, LeaseOutcome, LeaseRecord, PatchOp,
+    PatchRequest, PulseEvent, QueueBoardOutcome, QueueBoardRequest, QueueClaimRequest,
     QueueHeartbeatRequest, QueueItem, QueuePulseOutcome, QueuePulseRequest, QueueReadyOutcome,
-    QueueReadyRequest, QueueReleaseRequest, QueueTransitionRequest, TypeSpec,
+    QueueReadyRequest, QueueReleaseRequest, QueueTransitionRequest,
 };
 use fes2_patch::parse_meta_jsonl;
-use std::collections::{BTreeMap, HashMap};
-
-struct ClaimableSlots {
-    state_field: String,
-    blocked_by_field: String,
-    priority_field: String,
-    rank_field: String,
-    settled: Vec<String>,
-}
-
-fn claimable_slots_for(tspec: &TypeSpec) -> Option<ClaimableSlots> {
-    let has_proto = tspec.protocols.contains_key("claimable");
-    let has_in_progress = tspec
-        .state_machine
-        .as_ref()
-        .is_some_and(|sm| sm.states.iter().any(|s| s == "in_progress"));
-    if !has_proto && !has_in_progress {
-        return None;
-    }
-    let proto_map = tspec
-        .protocols
-        .get("claimable")
-        .and_then(serde_yaml::Value::as_mapping);
-    let slot_str = |key: &str, default_val: &str| -> String {
-        proto_map
-            .and_then(|m| m.get(serde_yaml::Value::String(key.to_owned())))
-            .and_then(serde_yaml::Value::as_str)
-            .unwrap_or(default_val)
-            .to_owned()
-    };
-    let default_state = tspec
-        .state_machine
-        .as_ref()
-        .map_or("status", |sm| sm.field.as_str());
-    let settled = tspec
-        .state_machine
-        .as_ref()
-        .map_or_else(|| vec!["done".to_owned()], |sm| sm.settled.clone());
-
-    Some(ClaimableSlots {
-        state_field: slot_str("state", default_state),
-        blocked_by_field: slot_str("blocked_by", "blocked_by"),
-        priority_field: slot_str("priority", "priority"),
-        rank_field: slot_str("rank", "rank"),
-        settled,
-    })
-}
+use std::collections::HashMap;
 
 fn target_handles<'a>(
     scoped: &ScopedLibrary<'a>,
@@ -69,35 +27,13 @@ fn target_handles<'a>(
     }
 }
 
-fn extract_blocked_by(
-    fields: &serde_json::Map<String, serde_json::Value>,
-    field: &str,
-) -> Vec<String> {
-    match fields.get(field) {
-        Some(serde_json::Value::Array(arr)) => arr
-            .iter()
-            .filter_map(serde_json::Value::as_str)
-            .map(str::to_owned)
-            .collect(),
-        Some(serde_json::Value::String(s)) if !s.trim().is_empty() => vec![s.clone()],
-        _ => Vec::new(),
-    }
-}
-
-struct CollectedQueue {
-    items: Vec<QueueItem>,
-    settled_by_type: HashMap<(String, String), Vec<String>>,
-    status_by_ref: HashMap<(String, String), (String, String)>,
-    active_leases: Vec<LeaseRecord>,
-}
-
 fn build_queue_item(
     index: &SqliteIndex,
     kb_name: &str,
     eid: &str,
     slots: &ClaimableSlots,
     lease: Option<LeaseRecord>,
-) -> Option<QueueItem> {
+) -> Option<(QueueItem, Vec<String>)> {
     let summary = index.get_entry_summary(kb_name, eid)?;
     let fields: serde_json::Map<String, serde_json::Value> =
         serde_json::from_str(&summary.fields_json).unwrap_or_default();
@@ -120,23 +56,27 @@ fn build_queue_item(
         .get(&slots.rank_field)
         .and_then(serde_json::Value::as_f64);
     let blocked_by = extract_blocked_by(&fields, &slots.blocked_by_field);
+    let depends_on = extract_blocked_by(&fields, "depends_on");
     let epistemic_state = compute_epistemic_summary(index, kb_name, eid)
         .map_or(EpistemicState::Unverified, |ep| ep.state);
 
-    Some(QueueItem {
-        entry_ref: format!("{kb_name}:{eid}"),
-        kb: kb_name.to_owned(),
-        id: eid.to_owned(),
-        title: summary.title,
-        entry_type: summary.entry_type,
-        disk_status,
-        effective_status,
-        priority,
-        rank,
-        blocked_by,
-        lease,
-        epistemic_state,
-    })
+    Some((
+        QueueItem {
+            entry_ref: format!("{kb_name}:{eid}"),
+            kb: kb_name.to_owned(),
+            id: eid.to_owned(),
+            title: summary.title,
+            entry_type: summary.entry_type,
+            disk_status,
+            effective_status,
+            priority,
+            rank,
+            blocked_by,
+            lease,
+            epistemic_state,
+        },
+        depends_on,
+    ))
 }
 
 fn collect_queue(
@@ -155,29 +95,40 @@ fn collect_queue(
 
     let mut settled_by_type = HashMap::new();
     let mut status_by_ref = HashMap::new();
+    let mut depends_on_by_ref = HashMap::new();
     let mut items = Vec::new();
 
     for h in handles {
         for (tname, tspec) in &h.schema().types {
             if let Some(slots) = claimable_slots_for(tspec) {
                 settled_by_type.insert((h.name().to_owned(), tname.clone()), slots.settled);
+            } else if let Some(sm) = &tspec.state_machine {
+                settled_by_type.insert((h.name().to_owned(), tname.clone()), sm.settled.clone());
             }
         }
         for (eid, etype, _) in index.list_kb_entries_with_paths(h.name())? {
             if let Some(slots) = h.schema().types.get(&etype).and_then(claimable_slots_for) {
                 let lease = lease_map.get(&(h.name().to_owned(), eid.clone())).cloned();
-                if let Some(item) = build_queue_item(index, h.name(), &eid, &slots, lease) {
+                if let Some((item, deps)) = build_queue_item(index, h.name(), &eid, &slots, lease) {
                     status_by_ref.insert(
-                        (h.name().to_owned(), eid),
+                        (h.name().to_owned(), eid.clone()),
                         (etype, item.disk_status.clone()),
                     );
+                    if !deps.is_empty() {
+                        depends_on_by_ref.insert((h.name().to_owned(), eid), deps);
+                    }
                     items.push(item);
                 }
             } else {
-                let status = index
-                    .scalar_field_value(h.name(), &eid, "status")
-                    .unwrap_or_else(|| "open".to_owned());
-                status_by_ref.insert((h.name().to_owned(), eid), (etype, status));
+                let state_field = h
+                    .schema()
+                    .types
+                    .get(&etype)
+                    .and_then(|t| t.state_machine.as_ref())
+                    .map_or("status", |sm| sm.field.as_str());
+                if let Some(status) = index.scalar_field_value(h.name(), &eid, state_field) {
+                    status_by_ref.insert((h.name().to_owned(), eid), (etype, status));
+                }
             }
         }
     }
@@ -186,78 +137,9 @@ fn collect_queue(
         items,
         settled_by_type,
         status_by_ref,
+        depends_on_by_ref,
         active_leases,
     })
-}
-
-fn blocker_is_settled(
-    scoped: &ScopedLibrary<'_>,
-    index: &SqliteIndex,
-    collected: &CollectedQueue,
-    bkb: &str,
-    bid: &str,
-) -> bool {
-    if let Some((btype, bstatus)) = collected
-        .status_by_ref
-        .get(&(bkb.to_owned(), bid.to_owned()))
-    {
-        return collected
-            .settled_by_type
-            .get(&(bkb.to_owned(), btype.clone()))
-            .map_or_else(
-                || matches!(bstatus.as_str(), "done" | "wont_do" | "retired"),
-                |settled| settled.iter().any(|s| s == bstatus),
-            );
-    }
-    let Ok(blocker_kb) = scoped.resolve_kb_for(Some(bkb), Capability::Read) else {
-        return false;
-    };
-    let Some(summary) = index.get_entry_summary(blocker_kb.name(), bid) else {
-        return false;
-    };
-    let fields: serde_json::Map<String, serde_json::Value> =
-        serde_json::from_str(&summary.fields_json).unwrap_or_default();
-    let slots = blocker_kb
-        .schema()
-        .types
-        .get(&summary.entry_type)
-        .and_then(claimable_slots_for);
-    let bstatus = slots
-        .as_ref()
-        .and_then(|s| {
-            fields
-                .get(&s.state_field)
-                .and_then(serde_json::Value::as_str)
-        })
-        .or_else(|| fields.get("status").and_then(serde_json::Value::as_str))
-        .unwrap_or("open");
-    slots.map_or_else(
-        || matches!(bstatus, "done" | "wont_do" | "retired"),
-        |sl| sl.settled.iter().any(|s| s == bstatus),
-    )
-}
-
-fn is_item_ready(
-    item: &QueueItem,
-    collected: &CollectedQueue,
-    scoped: &ScopedLibrary<'_>,
-    index: &SqliteIndex,
-) -> bool {
-    if item.lease.is_some() {
-        return false;
-    }
-    let st = item.disk_status.to_ascii_lowercase();
-    if !matches!(st.as_str(), "accepted" | "open" | "ready") {
-        return false;
-    }
-    for raw_blocker in &item.blocked_by {
-        let (kb_opt, bid) = split_entry_ref(raw_blocker);
-        let bkb = kb_opt.unwrap_or(&item.kb);
-        if !blocker_is_settled(scoped, index, collected, bkb, bid) {
-            return false;
-        }
-    }
-    true
 }
 
 fn priority_weight(priority: Option<&str>) -> u8 {
@@ -289,6 +171,7 @@ pub fn exec_queue_board(
     index: &SqliteIndex,
     req: &QueueBoardRequest,
 ) -> Result<QueueBoardOutcome, FesError> {
+    let handles = target_handles(scoped, req.kb.as_deref())?;
     let collected = collect_queue(scoped, index, req.kb.as_deref())?;
     let ready_count = collected
         .items
@@ -301,13 +184,7 @@ pub fn exec_queue_board(
         .filter(|i| i.disk_status.eq_ignore_ascii_case("proposed"))
         .count();
 
-    let mut lanes: BTreeMap<String, Vec<QueueItem>> = BTreeMap::new();
-    for item in collected.items {
-        lanes
-            .entry(item.effective_status.clone())
-            .or_default()
-            .push(item);
-    }
+    let mut lanes = project_board_lanes(scoped, &handles, collected.items);
     for items in lanes.values_mut() {
         sort_queue_items(items);
     }
@@ -419,11 +296,23 @@ pub fn exec_queue_transition(
 ) -> Result<LeaseOutcome, FesError> {
     let (handle, clean_id, _) =
         locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Write)?;
-    let state_field = index
-        .get_entry_summary(handle.name(), &clean_id)
+    let summary_opt = index.get_entry_summary(handle.name(), &clean_id);
+    let state_field = summary_opt
+        .as_ref()
         .and_then(|s| handle.schema().types.get(&s.entry_type))
         .and_then(claimable_slots_for)
         .map_or_else(|| "status".to_owned(), |sl| sl.state_field);
+    let from_status = summary_opt
+        .as_ref()
+        .and_then(|s| {
+            serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&s.fields_json).ok()
+        })
+        .and_then(|f| {
+            f.get(&state_field)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "unknown".to_owned());
 
     let patch_req = PatchRequest {
         kb: Some(handle.name().to_owned()),
@@ -437,6 +326,16 @@ pub fn exec_queue_transition(
         dry_run: false,
     };
     let _ = exec_patch(scoped, index, &patch_req)?;
+    if let Some(reason) = req.reason.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+        let note = format!("{from_status} -> {}: {reason}", req.to_status);
+        append_transition_work_log(
+            handle,
+            &scoped.principal().actor,
+            &clean_id,
+            &note,
+            index,
+        )?;
+    }
     if req.release_lease {
         let _ = index.release_lease(handle.name(), &clean_id, None)?;
     }

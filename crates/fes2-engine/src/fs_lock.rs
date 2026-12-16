@@ -122,6 +122,7 @@ pub fn exec_init(req: &InitRequest) -> Result<InitOutcome, FesError> {
     atomic_write_str(&kb_yaml_path, &yaml)?;
     std::fs::create_dir_all(req.dir.join(".kb").join("meta"))
         .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
+    ensure_gitignore_entry(&req.dir, ".kb/.write.lock")?;
     Ok(InitOutcome {
         library: format!("local-{inferred_name}"),
         kb: inferred_name,
@@ -129,6 +130,34 @@ pub fn exec_init(req: &InitRequest) -> Result<InitOutcome, FesError> {
         template: req.template,
         types: schema.types.keys().cloned().collect(),
     })
+}
+
+fn ensure_gitignore_entry(kb_dir: &Path, entry: &str) -> Result<(), FesError> {
+    let gitignore_path = kb_dir.join(".gitignore");
+    let existing = if gitignore_path.exists() {
+        std::fs::read_to_string(&gitignore_path).map_err(|e| {
+            FesError::new(
+                ErrorCode::IoError,
+                format!("failed reading '{}': {e}", gitignore_path.display()),
+            )
+        })?
+    } else {
+        String::new()
+    };
+    let already_present = existing
+        .lines()
+        .any(|line| line.trim() == entry || line.trim().trim_start_matches('/') == entry);
+    if already_present {
+        return Ok(());
+    }
+    let updated = if existing.is_empty() {
+        format!("{entry}\n")
+    } else if existing.ends_with('\n') {
+        format!("{existing}{entry}\n")
+    } else {
+        format!("{existing}\n{entry}\n")
+    };
+    atomic_write_str(&gitignore_path, &updated)
 }
 
 pub fn exec_feedback(req: &FeedbackRequest) -> Result<FeedbackOutcome, FesError> {

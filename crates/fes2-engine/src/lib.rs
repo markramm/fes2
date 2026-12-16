@@ -10,6 +10,7 @@ mod ops_meta;
 mod ops_migrate;
 mod ops_orient;
 mod ops_queue;
+mod ops_queue_helpers;
 mod ops_read;
 mod ops_write;
 mod validate;
