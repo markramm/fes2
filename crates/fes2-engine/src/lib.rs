@@ -1,6 +1,7 @@
 //! Single application facade enforcing `KbHandle` library containment, per-KB write locks,
 //! whole-file `blake3` CAS, truth-functional epistemic queries, and persona projections.
 
+mod fs_lock;
 mod library;
 mod ops_orient_lint;
 mod ops_read;
@@ -10,8 +11,9 @@ mod validate;
 pub use library::{discover_library, KbHandle, LibraryContext};
 
 use fes2_index::SqliteIndex;
-use fes2_model::{FesError, Outcome, Request, SyncOutcome};
+use fes2_model::{split_entry_ref, FesError, Outcome, Request, SyncOutcome};
 use library::{sync_all_kbs, sync_specific_kbs};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 pub struct Engine {
@@ -53,8 +55,8 @@ impl Engine {
     /// Single request chokepoint shared across CLI, REST, MCP, and LSP surfaces (ADR-0006 §1).
     pub fn execute(&self, request: Request) -> Result<Outcome, FesError> {
         match request {
-            Request::Init(req) => ops_write::exec_init(&req).map(Outcome::Init),
-            Request::Feedback(req) => ops_write::exec_feedback(&req).map(Outcome::Feedback),
+            Request::Init(req) => fs_lock::exec_init(&req).map(Outcome::Init),
+            Request::Feedback(req) => fs_lock::exec_feedback(&req).map(Outcome::Feedback),
             other => self.execute_in_library(other),
         }
     }
@@ -75,32 +77,55 @@ impl Engine {
 impl EngineSession {
     pub fn execute(&mut self, request: Request) -> Result<Outcome, FesError> {
         match request {
-            Request::Init(req) => ops_write::exec_init(&req).map(Outcome::Init),
-            Request::Feedback(req) => ops_write::exec_feedback(&req).map(Outcome::Feedback),
+            Request::Init(req) => fs_lock::exec_init(&req).map(Outcome::Init),
+            Request::Feedback(req) => fs_lock::exec_feedback(&req).map(Outcome::Feedback),
+            Request::Sync { kb } => {
+                if let Some(name) = &kb {
+                    self.ctx.resolve_kb(Some(name))?;
+                }
+                let (files_indexed, files_removed) = if let Some(name) = &kb {
+                    sync_specific_kbs(&self.ctx, &mut self.index, std::slice::from_ref(name))?
+                } else {
+                    sync_all_kbs(&self.ctx, &mut self.index)?
+                };
+                Ok(Outcome::Sync(SyncOutcome {
+                    library: self.ctx.library_name.clone(),
+                    kbs_synced: kb.map_or_else(|| self.ctx.kb_names(), |k| vec![k]),
+                    files_indexed,
+                    files_removed,
+                }))
+            }
             other => dispatch_with_index(&self.ctx, &mut self.index, other, 0, 0),
         }
     }
 }
 
+fn scope_from_kb_or_id(kb: &Option<String>, raw_id: &str) -> Option<String> {
+    let (prefix, _) = split_entry_ref(raw_id);
+    prefix.map(str::to_owned).or_else(|| kb.clone())
+}
+
 fn extract_scoped_kbs(req: &Request) -> Option<Vec<String>> {
-    let from_kb_or_id = |kb: &Option<String>, id: &str| -> Option<Vec<String>> {
-        if let Some((prefix, _)) = id.split_once(':') {
-            Some(vec![prefix.to_owned()])
-        } else {
-            kb.as_ref().map(|k| vec![k.clone()])
-        }
-    };
+    let single = |kb: &Option<String>, id: &str| scope_from_kb_or_id(kb, id).map(|k| vec![k]);
     match req {
         Request::Sync { kb } => kb.as_ref().map(|k| vec![k.clone()]),
         Request::Query(q) if !q.kbs.is_empty() => Some(q.kbs.clone()),
-        Request::Get(g) => from_kb_or_id(&g.kb, &g.id),
-        Request::Section(s) => from_kb_or_id(&s.kb, &s.id),
+        Request::Get(g) => single(&g.kb, &g.id),
+        Request::GetMany(reqs) if !reqs.is_empty() => {
+            let mut kbs = BTreeSet::new();
+            for item in reqs {
+                kbs.insert(scope_from_kb_or_id(&item.kb, &item.id)?);
+            }
+            Some(kbs.into_iter().collect())
+        }
+        Request::Section(s) => single(&s.kb, &s.id),
+        Request::Neighbors(n) => single(&n.kb, &n.id),
         Request::Create(c) => c.kb.as_ref().map(|k| vec![k.clone()]),
-        Request::Patch(p) => from_kb_or_id(&p.kb, &p.id),
-        Request::Move(m) => from_kb_or_id(&m.kb, &m.id),
-        Request::Delete(d) => from_kb_or_id(&d.kb, &d.id),
-        Request::MetaAppend(m) => from_kb_or_id(&m.kb, &m.id),
-        Request::MetaList(m) => from_kb_or_id(&m.kb, &m.id),
+        Request::Patch(p) => single(&p.kb, &p.id),
+        Request::Move(m) => single(&m.kb, &m.id),
+        Request::Delete(d) => single(&d.kb, &d.id),
+        Request::MetaAppend(m) => single(&m.kb, &m.id),
+        Request::MetaList(m) => single(&m.kb, &m.id),
         Request::Orient(o) if o.profile.is_none() => o.kb.as_ref().map(|k| vec![k.clone()]),
         Request::Lint(l) => l.kb.as_ref().map(|k| vec![k.clone()]),
         _ => None,
@@ -150,7 +175,7 @@ fn dispatch_with_index(
             ops_read::exec_neighbors(ctx, index, &req).map(Outcome::Neighbors)
         }
         Request::Lint(req) => ops_orient_lint::exec_lint(ctx, index, &req).map(Outcome::Lint),
-        Request::Init(req) => ops_write::exec_init(&req).map(Outcome::Init),
-        Request::Feedback(req) => ops_write::exec_feedback(&req).map(Outcome::Feedback),
+        Request::Init(req) => fs_lock::exec_init(&req).map(Outcome::Init),
+        Request::Feedback(req) => fs_lock::exec_feedback(&req).map(Outcome::Feedback),
     }
 }

@@ -147,11 +147,7 @@ pub(crate) fn extract_facet_values(
     facet_lookup: Option<&CustomFacetMap>,
 ) -> Vec<String> {
     if group_field == "epistemic" || group_field == "epistemic_state" {
-        let label = serde_json::to_value(ep_state)
-            .ok()
-            .and_then(|v| v.as_str().map(str::to_owned))
-            .unwrap_or_else(|| "unknown".to_owned());
-        return vec![label];
+        return vec![ep_state.as_str().to_owned()];
     }
     if group_field == "kb" {
         return vec![cand.kb.clone()];

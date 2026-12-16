@@ -6,7 +6,7 @@ use fes2_model::{
     EntryHit, ErrorCode, FesError, FieldType, KbOrientSummary, KbTypeSummary, LeftOutItem,
     LintFinding, LintOutcome, LintRequest, LintSeverity, OrientOutcome, OrientRequest,
 };
-use fes2_patch::parse_entry;
+use fes2_patch::parse_entry_lenient;
 use fes2_protocols::lint_protocol_gates;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -44,11 +44,9 @@ pub fn exec_orient(
         for (eid, etype, _) in &rows {
             *type_counts.entry(etype.clone()).or_insert(0) += 1;
             if let Ok(ep) = compute_epistemic_summary(index, h.name(), eid) {
-                let label = serde_json::to_value(ep.state)
-                    .ok()
-                    .and_then(|v| v.as_str().map(str::to_owned))
-                    .unwrap_or_else(|| "unknown".to_owned());
-                *epistemic_counts.entry(label).or_insert(0) += 1;
+                *epistemic_counts
+                    .entry(ep.state.as_str().to_owned())
+                    .or_insert(0) += 1;
             }
         }
         kbs.push(KbOrientSummary {
@@ -350,7 +348,7 @@ fn lint_single_kb(
         *checked_entries += 1;
         let raw = std::fs::read_to_string(handle.root_dir().join(&rel_path))
             .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
-        let parsed = match parse_entry(&raw) {
+        let parsed = match parse_entry_lenient(&raw, &id) {
             Ok(p) => p,
             Err(err) => {
                 findings.push(LintFinding {

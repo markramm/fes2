@@ -62,7 +62,7 @@ where
     match engine.execute(request) {
         Ok(outcome) => {
             let rendered = render_outcome(&outcome, format);
-            if (!rendered.is_empty() || format != OutputFormat::Ids)
+            if (!rendered.is_empty() || !matches!(format, OutputFormat::Ids | OutputFormat::Jsonl))
                 && !write_stdout_line(&rendered)
             {
                 return 0;

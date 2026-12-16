@@ -22,6 +22,26 @@ pub enum EpistemicState {
     Unverified,
 }
 
+impl EpistemicState {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Refuted => "refuted",
+            Self::Contested => "contested",
+            Self::Stale => "stale",
+            Self::Compromised => "compromised",
+            Self::Verified => "verified",
+            Self::Supported => "supported",
+            Self::Unverified => "unverified",
+        }
+    }
+}
+
+impl std::fmt::Display for EpistemicState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompromisedDep {
     pub kb: String,
@@ -499,4 +519,27 @@ pub enum Outcome {
     Feedback(FeedbackOutcome),
     Sync(SyncOutcome),
     Health(HealthOutcome),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::EpistemicState;
+
+    #[test]
+    fn epistemic_state_as_str_matches_serde_snake_case() {
+        let all = [
+            EpistemicState::Refuted,
+            EpistemicState::Contested,
+            EpistemicState::Stale,
+            EpistemicState::Compromised,
+            EpistemicState::Verified,
+            EpistemicState::Supported,
+            EpistemicState::Unverified,
+        ];
+        for state in all {
+            let serialized = serde_json::to_value(state).unwrap();
+            assert_eq!(serialized.as_str(), Some(state.as_str()));
+            assert_eq!(state.to_string(), state.as_str());
+        }
+    }
 }

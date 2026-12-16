@@ -17,14 +17,18 @@ fn dogfoods_cleanly_on_real_fes2_kb() {
         .join("fes2-kb");
     let engine = Engine::new(&fes2_kb_dir).with_cache_dir(cache_tmp.path());
 
-    // 1. Lint passes with 0 errors and 0 warnings across all 24 entries
+    // 1. Lint passes with 0 errors and 0 warnings across all fes2-kb entries
     let Outcome::Lint(lint) = engine
         .execute(Request::Lint(LintRequest { kb: None }))
         .unwrap()
     else {
         panic!("expected Lint outcome");
     };
-    assert_eq!(lint.checked_entries, 24);
+    assert!(
+        lint.checked_entries >= 26,
+        "expected >= 26 entries in fes2-kb, got {}",
+        lint.checked_entries
+    );
     assert_eq!(lint.error_count, 0, "lint findings: {:?}", lint.findings);
     assert_eq!(lint.warning_count, 0);
 
@@ -365,4 +369,157 @@ fn query_hit_handle_and_hash_compose_into_dry_run_cas_patch() {
         panic!("expected Write");
     };
     assert_eq!(dry_patch.epistemic_state, EpistemicState::Refuted);
+}
+
+#[test]
+fn session_sync_indexes_out_of_band_files_and_batch_emits_distinct_meta_ids() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let tmp = TempDir::new().unwrap();
+    let kb_dir = tmp.path().join("batch-kb");
+    let cache_dir = tmp.path().join("cache");
+    let engine = seed_incident_kb(&kb_dir, cache_dir.clone()).unwrap();
+
+    // Open session first, then add an out-of-band file while session is open
+    let mut sess = engine.open_session().unwrap();
+    std::fs::create_dir_all(kb_dir.join("notes")).unwrap();
+    std::fs::write(
+        kb_dir.join("notes/oob-note.md"),
+        "---\nid: oob-note\ntitle: Out Of Band Note\ntype: note\n---\n\nAdded during open session.\n",
+    )
+    .unwrap();
+    let Outcome::Sync(sync_out) = sess.execute(Request::Sync { kb: None }).unwrap() else {
+        panic!("expected Sync");
+    };
+    assert_eq!(sync_out.files_indexed, 1);
+
+    // Also verify two back-to-back meta verify commands inside `fes batch` emit distinct IDs
+    let batch_input = concat!(
+        "[\"meta\", \"verify\", \"oob-note\", \"--target\", \"entry\", \"--source\", \"s1\", \"--note\", \"v1\"]\n",
+        "[\"meta\", \"verify\", \"oob-note\", \"--target\", \"entry\", \"--source\", \"s2\", \"--note\", \"v2\"]\n",
+    );
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fes"))
+        .args(["-C", kb_dir.to_str().unwrap(), "batch"])
+        .env("FES2_CACHE_DIR", &cache_dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(batch_input.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+
+    let lines: Vec<serde_json::Value> = String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 2);
+    let recs = lines[1]["result"]["records"].as_array().unwrap();
+    assert_eq!(recs.len(), 2);
+    assert_ne!(recs[0]["record"]["id"], recs[1]["record"]["id"]);
+}
+
+#[test]
+fn query_jsonl_zero_hits_emits_empty_stdout() {
+    use std::process::Command;
+
+    let tmp = TempDir::new().unwrap();
+    let kb_dir = tmp.path().join("jsonl-kb");
+    let cache_dir = tmp.path().join("cache");
+    let _engine = seed_incident_kb(&kb_dir, cache_dir.clone()).unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_fes"))
+        .args([
+            "-C",
+            kb_dir.to_str().unwrap(),
+            "query",
+            "definitelynonexistenttokenxyz",
+            "--jsonl",
+        ])
+        .env("FES2_CACHE_DIR", &cache_dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "");
+}
+
+#[test]
+fn legacy_uppercase_id_read_patch_verify_and_lint_succeed() {
+    let tmp = TempDir::new().unwrap();
+    let kb_dir = tmp.path().join("legacy-kb");
+    let cache_dir = tmp.path().join("cache");
+    let engine = seed_incident_kb(&kb_dir, cache_dir).unwrap();
+
+    std::fs::create_dir_all(kb_dir.join("notes")).unwrap();
+    std::fs::write(
+        kb_dir.join("notes/Legacy-Note-1.md"),
+        "---\nid: Legacy-Note-1\ntitle: Legacy Uppercase Entry\ntype: note\ntags:\n- legacy\n---\n\nLegacy note body.\n",
+    )
+    .unwrap();
+
+    let Outcome::Entry(got) = engine
+        .execute(Request::Get(GetRequest {
+            kb: None,
+            id: "Legacy-Note-1".into(),
+            max_body_lines: None,
+        }))
+        .unwrap()
+    else {
+        panic!("expected Entry");
+    };
+    assert_eq!(got.id, "Legacy-Note-1");
+
+    let Outcome::Write(patched) = engine
+        .execute(Request::Patch(PatchRequest {
+            kb: None,
+            id: "Legacy-Note-1".into(),
+            expect_hash: Some(got.content_hash),
+            reason: None,
+            ops: vec![PatchOp::Append {
+                field: "tags".into(),
+                value: json!("audited"),
+            }],
+            dry_run: false,
+        }))
+        .unwrap()
+    else {
+        panic!("expected Write");
+    };
+    assert!(patched.changed);
+
+    let Outcome::Meta(meta1) = engine
+        .execute(Request::MetaAppend(MetaAppendRequest {
+            kb: None,
+            id: "Legacy-Note-1".into(),
+            author: "tester".into(),
+            kind: MetaKind::Verification,
+            target: "entry".into(),
+            quote: None,
+            source_ref: Some("archive".into()),
+            scope: None,
+            verdict: Some("verified".into()),
+            resolved: false,
+            note: "Checked legacy ID".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected Meta");
+    };
+    assert_eq!(meta1.epistemic.state, EpistemicState::Verified);
+
+    let Outcome::Lint(lint) = engine
+        .execute(Request::Lint(LintRequest { kb: None }))
+        .unwrap()
+    else {
+        panic!("expected Lint");
+    };
+    assert_eq!(lint.error_count, 0, "findings: {:?}", lint.findings);
 }

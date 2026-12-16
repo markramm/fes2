@@ -23,6 +23,8 @@ ALLOWED_INTERNAL_DEPS: dict[str, set[str]] = {
 FORBIDDEN_EXTERNAL_DEPS: dict[str, set[str]] = {
     "fes2-model": {"rusqlite", "clap", "notify"},
     "fes2-patch": {"rusqlite", "clap", "notify"},
+    "fes2-protocols": {"rusqlite"},
+    "fes2-engine": {"rusqlite"},
     "fes2-surfaces": {"rusqlite"},
 }
 

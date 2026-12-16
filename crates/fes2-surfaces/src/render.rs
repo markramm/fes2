@@ -17,37 +17,21 @@ pub fn render_outcome(outcome: &Outcome, format: OutputFormat) -> String {
     }
 }
 
+fn join_jsonl<T: serde::Serialize>(items: &[T]) -> String {
+    items
+        .iter()
+        .filter_map(|item| serde_json::to_string(item).ok())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn render_jsonl_outcome(outcome: &Outcome) -> String {
     match outcome {
-        Outcome::Query(q) => q
-            .hits
-            .iter()
-            .filter_map(|h| serde_json::to_string(h).ok())
-            .collect::<Vec<_>>()
-            .join("\n"),
-        Outcome::Entries(entries) => entries
-            .iter()
-            .filter_map(|e| serde_json::to_string(e).ok())
-            .collect::<Vec<_>>()
-            .join("\n"),
-        Outcome::Neighbors(n) => n
-            .edges
-            .iter()
-            .filter_map(|e| serde_json::to_string(e).ok())
-            .collect::<Vec<_>>()
-            .join("\n"),
-        Outcome::Meta(m) => m
-            .records
-            .iter()
-            .filter_map(|r| serde_json::to_string(r).ok())
-            .collect::<Vec<_>>()
-            .join("\n"),
-        Outcome::Lint(l) => l
-            .findings
-            .iter()
-            .filter_map(|f| serde_json::to_string(f).ok())
-            .collect::<Vec<_>>()
-            .join("\n"),
+        Outcome::Query(q) => join_jsonl(&q.hits),
+        Outcome::Entries(entries) => join_jsonl(entries),
+        Outcome::Neighbors(n) => join_jsonl(&n.edges),
+        Outcome::Meta(m) => join_jsonl(&m.records),
+        Outcome::Lint(l) => join_jsonl(&l.findings),
         other => serde_json::to_string(other).unwrap_or_else(|_| "{}".to_owned()),
     }
 }

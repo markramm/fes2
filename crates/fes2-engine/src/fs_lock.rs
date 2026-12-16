@@ -1,0 +1,151 @@
+use crate::library::KbHandle;
+use chrono::Utc;
+use fes2_model::{
+    render_init_kb_yaml, EntryId, ErrorCode, FeedbackOutcome, FeedbackRequest, FesError,
+    InitOutcome, InitRequest, KbSchema,
+};
+use fs2::FileExt;
+use std::fs::{File, OpenOptions};
+use std::io::Write;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static TMP_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) struct KbWriteLock {
+    file: File,
+}
+
+impl KbWriteLock {
+    pub(crate) fn acquire(handle: &KbHandle) -> Result<Self, FesError> {
+        let kb_meta_dir = handle.root_dir().join(".kb");
+        std::fs::create_dir_all(&kb_meta_dir).map_err(|e| {
+            FesError::new(
+                ErrorCode::IoError,
+                format!("failed creating '{}': {e}", kb_meta_dir.display()),
+            )
+        })?;
+        let lock_path = kb_meta_dir.join(".write.lock");
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&lock_path)
+            .map_err(|e| {
+                FesError::new(
+                    ErrorCode::IoError,
+                    format!("failed opening lockfile '{}': {e}", lock_path.display()),
+                )
+            })?;
+        file.lock_exclusive().map_err(|e| {
+            FesError::new(
+                ErrorCode::IoError,
+                format!("failed acquiring KB write lock: {e}"),
+            )
+        })?;
+        Ok(Self { file })
+    }
+}
+
+impl Drop for KbWriteLock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
+}
+
+pub(crate) fn atomic_write_str(dest: &Path, content: &str) -> Result<(), FesError> {
+    let Some(parent) = dest.parent() else {
+        return Err(FesError::new(
+            ErrorCode::IoError,
+            "invalid file destination",
+        ));
+    };
+    std::fs::create_dir_all(parent).map_err(|e| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed creating directory '{}': {e}", parent.display()),
+        )
+    })?;
+    let fname = dest
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("entry.md");
+    let seq = TMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = parent.join(format!(".{fname}.fes2-tmp-{}-{seq}", std::process::id()));
+    {
+        let mut tmp_file = File::create(&tmp_path).map_err(|e| {
+            FesError::new(
+                ErrorCode::IoError,
+                format!("failed creating temp file '{}': {e}", tmp_path.display()),
+            )
+        })?;
+        tmp_file
+            .write_all(content.as_bytes())
+            .and_then(|()| tmp_file.sync_all())
+            .map_err(|e| {
+                FesError::new(ErrorCode::IoError, format!("failed writing temp file: {e}"))
+            })?;
+    }
+    std::fs::rename(&tmp_path, dest).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp_path);
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed renaming temp file into '{}': {e}", dest.display()),
+        )
+    })
+}
+
+pub fn exec_init(req: &InitRequest) -> Result<InitOutcome, FesError> {
+    std::fs::create_dir_all(&req.dir).map_err(|e| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed creating '{}': {e}", req.dir.display()),
+        )
+    })?;
+    let kb_yaml_path = req.dir.join("kb.yaml");
+    if kb_yaml_path.exists() {
+        return Err(FesError::new(
+            ErrorCode::DuplicateId,
+            format!("'{}' already exists", kb_yaml_path.display()),
+        ));
+    }
+    let inferred_name = req.name.clone().unwrap_or_else(|| {
+        req.dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(EntryId::slugify)
+            .unwrap_or_else(|| "kb".to_owned())
+    });
+    let yaml = render_init_kb_yaml(&inferred_name, req.template);
+    let schema = KbSchema::parse_yaml(&yaml)?;
+    atomic_write_str(&kb_yaml_path, &yaml)?;
+    std::fs::create_dir_all(req.dir.join(".kb").join("meta"))
+        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
+    Ok(InitOutcome {
+        library: format!("local-{inferred_name}"),
+        kb: inferred_name,
+        path: kb_yaml_path.to_string_lossy().into_owned(),
+        template: req.template,
+        types: schema.types.keys().cloned().collect(),
+    })
+}
+
+pub fn exec_feedback(req: &FeedbackRequest) -> Result<FeedbackOutcome, FesError> {
+    std::fs::create_dir_all(&req.dir)
+        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
+    let slug = EntryId::slugify(&req.slug);
+    let date_prefix = Utc::now().format("%Y-%m-%d").to_string();
+    let filename = format!("{date_prefix}-{slug}.md");
+    let path = req.dir.join(&filename);
+    let worked = req.worked_well.as_deref().unwrap_or("(none recorded)");
+    let md = format!(
+        "---\ndate: \"{date_prefix}\"\nslug: {slug}\npersona: {}\n---\n\n# Usability Feedback: {slug}\n\n## Command / Task Context\n\n{}\n\n## Friction Observed\n\n{}\n\n## What Worked Well\n\n{worked}\n",
+        req.persona, req.command_context, req.friction
+    );
+    atomic_write_str(&path, &md)?;
+    Ok(FeedbackOutcome {
+        path: path.to_string_lossy().into_owned(),
+        slug,
+    })
+}

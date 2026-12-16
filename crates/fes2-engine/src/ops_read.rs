@@ -278,11 +278,8 @@ pub(crate) fn locate_entry<'a>(
     kb_opt: Option<&str>,
     raw_id: &str,
 ) -> Result<(&'a KbHandle, String, String), FesError> {
-    let (effective_kb, id) = if let Some((prefix_kb, rest_id)) = raw_id.split_once(':') {
-        (Some(prefix_kb), rest_id)
-    } else {
-        (kb_opt, raw_id)
-    };
+    let (prefix_kb, id) = fes2_model::split_entry_ref(raw_id);
+    let effective_kb = prefix_kb.or(kb_opt);
     if let Some(kb) = effective_kb {
         let handle = ctx.resolve_kb(Some(kb))?;
         let Some(path) = index.entry_rel_path(handle.name(), id) else {

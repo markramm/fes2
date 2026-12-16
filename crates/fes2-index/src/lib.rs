@@ -7,6 +7,7 @@ mod query_facets;
 pub mod read_ops;
 pub mod schema_sql;
 pub mod sync;
+mod sync_entry;
 
 pub use epistemic::compute_epistemic_summary;
 pub use fs_scan::canonical_index_dump;

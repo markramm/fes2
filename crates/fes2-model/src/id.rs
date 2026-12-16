@@ -123,7 +123,7 @@ impl EntryId {
             .replace("%2F", "/")
             .replace("%2f", "/")
             .replace("%25", "%");
-        Self::parse(&decoded)
+        Self::parse_lenient(&decoded)
     }
 
     /// Converts an arbitrary title or string into a valid lowercase slug segment.
@@ -163,9 +163,18 @@ impl fmt::Display for EntryId {
     }
 }
 
+/// Splits an entry handle (`"kb:id"` or bare `"id"`) into `(Some(kb), id)` when a non-empty KB
+/// prefix precedes `':'`, or `(None, raw)` otherwise.
+pub fn split_entry_ref(raw: &str) -> (Option<&str>, &str) {
+    match raw.split_once(':') {
+        Some((kb, id)) if !kb.is_empty() => (Some(kb), id),
+        _ => (None, raw),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::EntryId;
+    use super::{split_entry_ref, EntryId};
 
     #[test]
     fn validates_and_encodes_nested_ids() {
@@ -176,6 +185,23 @@ mod tests {
         );
         let roundtrip = EntryId::from_encoded_meta_filename(&id.encoded_meta_filename()).unwrap();
         assert_eq!(roundtrip, id);
+
+        let legacy = EntryId::parse_lenient("Legacy/Case-42").unwrap();
+        assert_eq!(
+            EntryId::from_encoded_meta_filename(&legacy.encoded_meta_filename()).unwrap(),
+            legacy
+        );
+    }
+
+    #[test]
+    fn splits_entry_refs_cleanly() {
+        assert_eq!(split_entry_ref("boyd:ooda"), (Some("boyd"), "ooda"));
+        assert_eq!(
+            split_entry_ref("kb:events/2026-04"),
+            (Some("kb"), "events/2026-04")
+        );
+        assert_eq!(split_entry_ref("plain-id"), (None, "plain-id"));
+        assert_eq!(split_entry_ref(":bare"), (None, ":bare"));
     }
 
     #[test]

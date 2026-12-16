@@ -11,7 +11,7 @@ pub mod schema;
 pub mod templates;
 
 pub use error::{ErrorCode, ExitCategory, FesError, FieldViolation};
-pub use id::EntryId;
+pub use id::{split_entry_ref, EntryId};
 pub use interface::{
     CompromisedDep, CreateRequest, DeleteRequest, EntryHit, EntryProjection, EpistemicState,
     EpistemicSummary, FacetBucket, FeedbackOutcome, FeedbackRequest, GetRequest, HealthOutcome,
