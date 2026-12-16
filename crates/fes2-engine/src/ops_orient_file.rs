@@ -4,7 +4,7 @@ use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{EntryHit, EntryId, EpistemicState, ErrorCode, FesError, OrientSectionSpec};
 use fes2_patch::{compute_blake3_hex, parse_entry_lenient};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
 pub(crate) fn load_file_section_hits(
@@ -149,32 +149,36 @@ fn validate_contained_rel_path(
     Ok(cur)
 }
 
+struct WalkCtx<'a> {
+    root_dir: &'a Path,
+    canon_root: &'a Path,
+    pattern: &'a str,
+    include_kb_dir: bool,
+}
+
 fn collect_glob_matches(
     root_dir: &Path,
     canon_root: &Path,
     glob_raw: &str,
 ) -> Result<Vec<(String, PathBuf)>, FesError> {
     let norm_pat = glob_raw.replace('\\', "/");
-    let include_kb_dir = norm_pat.starts_with(".kb/");
-    let mut out = Vec::new();
-    walk_kb_files(
-        root_dir,
+    let ctx = WalkCtx {
         root_dir,
         canon_root,
-        &norm_pat,
-        include_kb_dir,
-        &mut out,
-    )?;
+        pattern: &norm_pat,
+        include_kb_dir: norm_pat.starts_with(".kb/"),
+    };
+    let mut visited = BTreeSet::new();
+    let mut out = Vec::new();
+    walk_kb_files(&ctx, root_dir, &mut visited, &mut out)?;
     out.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(out)
 }
 
 fn walk_kb_files(
-    root_dir: &Path,
+    ctx: &WalkCtx<'_>,
     cur_dir: &Path,
-    canon_root: &Path,
-    pattern: &str,
-    include_kb_dir: bool,
+    visited: &mut BTreeSet<PathBuf>,
     out: &mut Vec<(String, PathBuf)>,
 ) -> Result<(), FesError> {
     let canon_dir = std::fs::canonicalize(cur_dir).map_err(|_| {
@@ -183,7 +187,7 @@ fn walk_kb_files(
             format!("directory '{}' resolves outside KB root", cur_dir.display()),
         )
     })?;
-    if !canon_dir.starts_with(canon_root) {
+    if !canon_dir.starts_with(ctx.canon_root) {
         return Err(FesError::new(
             ErrorCode::OutsideKbRoot,
             format!(
@@ -191,6 +195,9 @@ fn walk_kb_files(
                 cur_dir.display()
             ),
         ));
+    }
+    if !visited.insert(canon_dir) {
+        return Ok(());
     }
     let Ok(entries) = std::fs::read_dir(cur_dir) else {
         return Ok(());
@@ -200,11 +207,11 @@ fn walk_kb_files(
     for entry in dir_entries {
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
-        if name_str == ".git" || (name_str == ".kb" && !include_kb_dir) {
+        if name_str == ".git" || (name_str == ".kb" && !ctx.include_kb_dir) {
             continue;
         }
         let path = entry.path();
-        let Ok(rel) = path.strip_prefix(root_dir) else {
+        let Ok(rel) = path.strip_prefix(ctx.root_dir) else {
             continue;
         };
         let rel_str = rel.to_string_lossy().replace('\\', "/");
@@ -215,30 +222,54 @@ fn walk_kb_files(
             )
         })?;
         if meta.file_type().is_symlink() {
+            let file_matches = glob_matches(ctx.pattern, &rel_str);
+            let dir_matches = dir_could_match_glob(ctx.pattern, &rel_str);
+            if !file_matches && !dir_matches {
+                continue;
+            }
             let resolved = std::fs::canonicalize(&path).map_err(|_| {
                 FesError::new(
                     ErrorCode::OutsideKbRoot,
                     format!("symlink '{rel_str}' resolves outside KB root"),
                 )
             })?;
-            if !resolved.starts_with(canon_root) {
+            if !resolved.starts_with(ctx.canon_root) {
                 return Err(FesError::new(
                     ErrorCode::OutsideKbRoot,
                     format!("symlink '{rel_str}' escapes KB root"),
                 ));
             }
-            if resolved.is_dir() {
-                walk_kb_files(root_dir, &path, canon_root, pattern, include_kb_dir, out)?;
-            } else if resolved.is_file() && glob_matches(pattern, &rel_str) {
+            if resolved.is_dir() && dir_matches {
+                walk_kb_files(ctx, &path, visited, out)?;
+            } else if resolved.is_file() && file_matches {
                 out.push((rel_str, path));
             }
         } else if meta.is_dir() {
-            walk_kb_files(root_dir, &path, canon_root, pattern, include_kb_dir, out)?;
-        } else if meta.is_file() && glob_matches(pattern, &rel_str) {
+            if dir_could_match_glob(ctx.pattern, &rel_str) {
+                walk_kb_files(ctx, &path, visited, out)?;
+            }
+        } else if meta.is_file() && glob_matches(ctx.pattern, &rel_str) {
             out.push((rel_str, path));
         }
     }
     Ok(())
+}
+
+fn dir_could_match_glob(pattern: &str, dir_rel: &str) -> bool {
+    let pat_segs: Vec<&str> = pattern.split('/').collect();
+    let dir_segs: Vec<&str> = dir_rel.split('/').filter(|s| !s.is_empty()).collect();
+    glob_dir_prefix_matches(&pat_segs, &dir_segs)
+}
+
+fn glob_dir_prefix_matches(pat: &[&str], dir_cand: &[&str]) -> bool {
+    match (pat.first(), dir_cand.first()) {
+        (_, None) => !pat.is_empty(),
+        (Some(&"**"), Some(_)) => true,
+        (Some(p), Some(c)) => {
+            segment_matches(p, c) && glob_dir_prefix_matches(&pat[1..], &dir_cand[1..])
+        }
+        (None, Some(_)) => false,
+    }
 }
 
 pub(crate) fn glob_matches(pattern: &str, candidate: &str) -> bool {
@@ -337,7 +368,7 @@ fn build_file_hit(
         .and_then(Value::as_str)
         .unwrap_or(&fallback_id)
         .to_owned();
-    let is_indexed = index.entry_exists(handle.name(), &entry_id);
+    let is_indexed = index.entry_rel_path(handle.name(), &entry_id).as_deref() == Some(rel_path);
     let entry_ref = if is_indexed {
         format!("{}:{entry_id}", handle.name())
     } else {

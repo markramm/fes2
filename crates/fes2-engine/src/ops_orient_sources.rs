@@ -305,15 +305,16 @@ pub(crate) fn select_meta_within_words(
     let mut used_words = 0usize;
     let mut selected = Vec::new();
     let mut omitted: BTreeMap<String, usize> = BTreeMap::new();
+    let mut exhausted_kinds: BTreeSet<String> = BTreeSet::new();
     for (idx, item) in ordered {
+        let kind = item.record.kind.as_str();
         let w = meta_record_words(&item);
-        if used_words + w <= word_cap {
+        if !exhausted_kinds.contains(kind) && used_words + w <= word_cap {
             used_words += w;
             selected.push((idx, item));
         } else {
-            *omitted
-                .entry(item.record.kind.as_str().to_owned())
-                .or_insert(0) += 1;
+            exhausted_kinds.insert(kind.to_owned());
+            *omitted.entry(kind.to_owned()).or_insert(0) += 1;
         }
     }
     selected.sort_by_key(|(idx, _)| *idx);

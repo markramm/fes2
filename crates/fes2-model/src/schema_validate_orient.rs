@@ -1,5 +1,6 @@
 use crate::error::{ErrorCode, FesError};
 use crate::schema::{OrientProfileSpec, OrientSectionSpec};
+use std::collections::BTreeSet;
 
 pub(crate) fn validate_orient_profile(
     prof_name: &str,
@@ -29,7 +30,17 @@ pub(crate) fn validate_orient_profile(
             kind,
         )?;
     }
+    let mut seen_sections = BTreeSet::new();
     for sec in &prof.sections {
+        if !seen_sections.insert(sec.name.as_str()) {
+            return Err(FesError::new(
+                ErrorCode::SchemaMismatch,
+                format!(
+                    "orient_profile '{prof_name}' declares duplicate section name '{}'",
+                    sec.name
+                ),
+            ));
+        }
         validate_orient_section(prof_name, sec)?;
     }
     Ok(())
@@ -76,6 +87,14 @@ fn validate_orient_section(prof_name: &str, sec: &OrientSectionSpec) -> Result<(
                     format!("{ctx} with source 'file' requires non-empty 'path'"),
                 ));
             }
+            if let Some(glob) = sec.fallback_glob.as_deref().map(str::trim) {
+                if has_unclosed_glob_bracket(glob) {
+                    return Err(FesError::new(
+                        ErrorCode::SchemaMismatch,
+                        format!("{ctx} has malformed fallback_glob '{glob}' (unclosed '[')"),
+                    ));
+                }
+            }
         }
         other => {
             return Err(FesError::new(
@@ -117,6 +136,18 @@ fn validate_meta_kind_name(ctx: &str, raw: &str) -> Result<(), FesError> {
             format!("{ctx} references unknown meta kind '{raw}'"),
         )),
     }
+}
+
+fn has_unclosed_glob_bracket(glob: &str) -> bool {
+    let mut in_bracket = false;
+    for ch in glob.chars() {
+        match ch {
+            '[' if !in_bracket => in_bracket = true,
+            ']' if in_bracket => in_bracket = false,
+            _ => {}
+        }
+    }
+    in_bracket
 }
 
 #[cfg(test)]
