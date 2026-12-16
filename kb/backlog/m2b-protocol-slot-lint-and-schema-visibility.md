@@ -7,8 +7,8 @@ effort: S
 kind: feature
 milestone: M2
 priority: medium
-rank: 0
-status: proposed
+rank: 7
+status: accepted
 touches:
   - fes2-protocols
   - fes2-engine
