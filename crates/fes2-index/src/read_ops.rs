@@ -1,6 +1,8 @@
 use crate::schema_sql::SqliteIndex;
 use fes2_model::{ErrorCode, FesError, KbSchema};
+use fes2_protocols::LintIndexLookup;
 use rusqlite::params;
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone)]
 pub struct IndexedEntrySummary {
@@ -11,6 +13,12 @@ pub struct IndexedEntrySummary {
     pub content_hash: String,
     pub summary: Option<String>,
     pub fields_json: String,
+}
+
+impl LintIndexLookup for SqliteIndex {
+    fn scalar_field_value(&self, kb: &str, id: &str, field: &str) -> Option<String> {
+        self.scalar_field_value(kb, id, field)
+    }
 }
 
 impl SqliteIndex {
@@ -112,6 +120,69 @@ impl SqliteIndex {
         Ok(rows)
     }
 
+    pub fn list_corrupt_files(&self, kb: &str) -> Result<Vec<String>, FesError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT rel_path FROM idx_file_stat WHERE kb = ?1 AND kind = 'corrupt' ORDER BY rel_path")
+            .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
+        let rows = stmt
+            .query_map(params![kb], |r| r.get::<_, String>(0))
+            .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?
+            .filter_map(Result::ok)
+            .collect();
+        Ok(rows)
+    }
+
+    pub fn list_duplicate_ids(&self, kb: &str) -> Result<Vec<(String, Vec<String>)>, FesError> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT entry_id, rel_path FROM idx_file_stat
+                 WHERE kb = ?1 AND kind = 'md' AND entry_id IN (
+                     SELECT entry_id FROM idx_file_stat
+                     WHERE kb = ?1 AND kind = 'md' AND entry_id != ''
+                     GROUP BY entry_id HAVING COUNT(*) > 1
+                 )
+                 ORDER BY entry_id, rel_path",
+            )
+            .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
+        let mut grouped: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for row in stmt
+            .query_map(params![kb], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })
+            .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?
+        {
+            let (eid, rel_path) =
+                row.map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
+            grouped.entry(eid).or_default().push(rel_path);
+        }
+        Ok(grouped.into_iter().collect())
+    }
+
+    pub fn list_orphan_meta_files(&self, kb: &str) -> Result<Vec<(String, String)>, FesError> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT rel_path, entry_id FROM idx_file_stat
+                 WHERE kb = ?1 AND kind = 'meta'
+                 AND NOT EXISTS (
+                     SELECT 1 FROM idx_entry e
+                     WHERE e.kb = idx_file_stat.kb AND e.id = idx_file_stat.entry_id
+                 )
+                 ORDER BY rel_path",
+            )
+            .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
+        let rows = stmt
+            .query_map(params![kb], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })
+            .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?
+            .filter_map(Result::ok)
+            .collect();
+        Ok(rows)
+    }
+
     pub fn outgoing_links(
         &self,
         kb: &str,
@@ -170,24 +241,24 @@ impl SqliteIndex {
         schema: &KbSchema,
         from_id: &str,
         hop_name: &str,
-    ) -> Vec<String> {
+    ) -> Vec<(String, String)> {
         let mut results = Vec::new();
         if let Ok(mut s1) = self.conn.prepare(
-            "SELECT dst_id FROM idx_link WHERE src_kb = ?1 AND src_id = ?2 AND relation = ?3",
+            "SELECT dst_kb, dst_id FROM idx_link WHERE src_kb = ?1 AND src_id = ?2 AND relation = ?3",
         ) {
-            if let Ok(rows) =
-                s1.query_map(params![kb, from_id, hop_name], |r| r.get::<_, String>(0))
-            {
+            if let Ok(rows) = s1.query_map(params![kb, from_id, hop_name], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            }) {
                 results.extend(rows.flatten());
             }
         }
         for (fwd_rel, rel_spec) in &schema.relations {
             if rel_spec.inverse == hop_name {
                 if let Ok(mut s2) = self.conn.prepare(
-                    "SELECT src_id FROM idx_link WHERE dst_kb = ?1 AND dst_id = ?2 AND relation = ?3",
+                    "SELECT src_kb, src_id FROM idx_link WHERE dst_kb = ?1 AND dst_id = ?2 AND relation = ?3",
                 ) {
                     if let Ok(rows) = s2.query_map(params![kb, from_id, fwd_rel], |r| {
-                        r.get::<_, String>(0)
+                        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
                     }) {
                         results.extend(rows.flatten());
                     }

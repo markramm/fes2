@@ -1,6 +1,5 @@
 //! Compiled Rust `Protocol` trait seam and declarative slot-binding validators (ADR-0002).
 
-use fes2_index::SqliteIndex;
 use fes2_model::{
     ErrorCode, FesError, KbSchema, LintFinding, LintSeverity, TypeSpec, UNIVERSAL_OPTIONAL_FIELDS,
     UNIVERSAL_REQUIRED_FIELDS,
@@ -15,12 +14,18 @@ pub const KNOWN_PROTOCOLS: &[&str] = &[
     "connective",
     "identifiable",
     "financial",
+    "quantifiable",
     "synthesizing",
 ];
 
+/// Read-only index lookup abstraction so `fes2-protocols` stays decoupled from `fes2-index` (ADR-0006 §1).
+pub trait LintIndexLookup {
+    fn scalar_field_value(&self, kb: &str, id: &str, field: &str) -> Option<String>;
+}
+
 /// Context passed to `Protocol::lint_entry` (`ADR-0006` <=6-arg struct pattern).
 pub struct ProtocolLintContext<'a> {
-    pub index: &'a SqliteIndex,
+    pub index: &'a dyn LintIndexLookup,
     pub kb: &'a str,
     pub id: &'a str,
     pub rel_path: &'a str,
@@ -73,7 +78,18 @@ fn validate_slot_references(
     };
     let field_slots: &[&str] = match proto_name {
         "temporal" => &["point", "start", "end"],
-        "locatable" => &["lat", "lon", "place", "region"],
+        "locatable" => &[
+            "lat",
+            "lon",
+            "place",
+            "country",
+            "region",
+            "subregion",
+            "code",
+            "state",
+            "fips",
+            "address",
+        ],
         "claimable" => &[
             "state",
             "assignee",
@@ -106,7 +122,7 @@ fn validate_slot_references(
 
 /// Evaluates declarative `claimable` ready-gates during `fes2 lint` (e.g., `has_section:Acceptance Criteria`, `no_unresolved_blockers`).
 pub fn lint_protocol_gates(
-    index: &SqliteIndex,
+    index: &dyn LintIndexLookup,
     kb: &str,
     id: &str,
     rel_path: &str,
@@ -182,7 +198,7 @@ pub fn lint_protocol_gates(
 }
 
 fn check_unresolved_blockers(
-    index: &SqliteIndex,
+    index: &dyn LintIndexLookup,
     kb: &str,
     id: &str,
     rel_path: &str,
@@ -220,4 +236,102 @@ fn check_unresolved_blockers(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{lint_protocol_gates, validate_schema_protocols, LintIndexLookup};
+    use fes2_model::KbSchema;
+    use fes2_patch::parse_entry;
+    use std::collections::BTreeMap;
+
+    struct MockLookup {
+        fields: BTreeMap<(String, String, String), String>,
+    }
+
+    impl LintIndexLookup for MockLookup {
+        fn scalar_field_value(&self, kb: &str, id: &str, field: &str) -> Option<String> {
+            self.fields
+                .get(&(kb.to_owned(), id.to_owned(), field.to_owned()))
+                .cloned()
+        }
+    }
+
+    #[test]
+    fn validates_protocol_slot_bindings_against_schema() {
+        let valid_yaml = concat!(
+            "version: 2\n",
+            "name: test\n",
+            "types:\n",
+            "  event:\n",
+            "    protocols:\n",
+            "      temporal: { point: happened_on }\n",
+            "    fields:\n",
+            "      happened_on: { type: date }\n",
+        );
+        let schema = KbSchema::parse_yaml(valid_yaml).unwrap();
+        assert!(validate_schema_protocols(&schema).is_ok());
+
+        let bad_slot = concat!(
+            "version: 2\n",
+            "name: test\n",
+            "types:\n",
+            "  event:\n",
+            "    protocols:\n",
+            "      temporal: { point: missing_field }\n",
+            "    fields: {}\n",
+        );
+        let bad_schema = KbSchema::parse_yaml(bad_slot).unwrap();
+        assert!(validate_schema_protocols(&bad_schema).is_err());
+    }
+
+    #[test]
+    fn evaluates_claimable_ready_gates_using_lookup_trait() {
+        let yaml = concat!(
+            "version: 2\n",
+            "name: sw\n",
+            "relations:\n",
+            "  blocked_by: { inverse: blocks }\n",
+            "types:\n",
+            "  backlog_item:\n",
+            "    protocols:\n",
+            "      claimable:\n",
+            "        state: status\n",
+            "        dispatchable_states: [accepted]\n",
+            "        board:\n",
+            "          gates:\n",
+            "            ready: [no_unresolved_blockers, \"has_section:Acceptance Criteria\"]\n",
+            "    state_machine:\n",
+            "      field: status\n",
+            "      initial: proposed\n",
+            "      settled: [done]\n",
+            "      states: [proposed, accepted, done]\n",
+            "    fields:\n",
+            "      status: { type: select, options: [proposed, accepted, done] }\n",
+            "      blocked_by: { type: ref_list, target_types: [backlog_item], inverse: blocks }\n",
+        );
+        let schema = KbSchema::parse_yaml(yaml).unwrap();
+        let tspec = schema.types.get("backlog_item").unwrap();
+
+        let md = concat!(
+            "---\n",
+            "id: task-2\n",
+            "title: Task 2\n",
+            "type: backlog_item\n",
+            "status: accepted\n",
+            "blocked_by: [task-1]\n",
+            "---\n\n",
+            "No acceptance section yet.\n",
+        );
+        let parsed = parse_entry(md).unwrap();
+        let mut fields = BTreeMap::new();
+        fields.insert(
+            ("sw".into(), "task-1".into(), "status".into()),
+            "proposed".into(),
+        );
+        let lookup = MockLookup { fields };
+        let findings = lint_protocol_gates(&lookup, "sw", "task-2", "task-2.md", tspec, &parsed);
+        assert_eq!(findings.len(), 2);
+        assert!(findings.iter().all(|f| f.rule == "claimable_ready_gate"));
+    }
 }

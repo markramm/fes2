@@ -1,5 +1,5 @@
 use crate::library::{KbHandle, LibraryContext};
-use fes2_index::{compute_epistemic_summary, FtsSearchBackend, SearchBackend, SqliteIndex};
+use fes2_index::{compute_epistemic_summary, QueryPlanner, SqliteIndex};
 use fes2_model::{
     EntryId, EntryProjection, ErrorCode, FesError, GetRequest, HealthOutcome, MetaAnchorTarget,
     MetaListRequest, MetaOutcome, MetaRecordWithStatus, NeighborEdge, NeighborsOutcome,
@@ -27,7 +27,7 @@ pub fn exec_query(
     for kb in &req.kbs {
         ctx.resolve_kb(Some(kb))?;
     }
-    FtsSearchBackend.execute_query(index, &ctx.library_name, &ctx.kb_names(), req)
+    QueryPlanner::default().execute_query(index, &ctx.library_name, &ctx.kb_names(), req)
 }
 
 pub fn exec_get(

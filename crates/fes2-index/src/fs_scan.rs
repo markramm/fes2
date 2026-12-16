@@ -38,8 +38,14 @@ fn walk_dir_md(base: &Path, current: &Path, out: &mut Vec<DiskFileStat>) -> Resu
             .metadata()
             .map_err(|err| FesError::new(ErrorCode::IoError, err.to_string()))?;
         if meta.is_dir() {
+            if name_str == "_templates" {
+                continue;
+            }
             walk_dir_md(base, &path, out)?;
         } else if meta.is_file() && name_str.ends_with(".md") {
+            if current == base && name_str.eq_ignore_ascii_case("readme.md") {
+                continue;
+            }
             out.push(stat_for_path(base, path, &meta));
         }
     }

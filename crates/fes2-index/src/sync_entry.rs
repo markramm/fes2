@@ -174,7 +174,12 @@ fn tally_meta_signals(doc: &ParsedEntry, records: &[MetaRecord]) -> (i64, i64, i
                 }
             }
             MetaKind::Challenge if !rec.resolved => challenges += 1,
-            MetaKind::Challenge | MetaKind::WorkLog | MetaKind::Review | MetaKind::Comment => {}
+            MetaKind::Challenge
+            | MetaKind::WorkLog
+            | MetaKind::PassLog
+            | MetaKind::Review
+            | MetaKind::Absorption
+            | MetaKind::Comment => {}
         }
     }
     (verified, stale, sweeps, corr_sweeps, challenges)
@@ -309,7 +314,10 @@ fn extract_ref_strings(val: &serde_json::Value) -> Vec<String> {
             .filter_map(serde_json::Value::as_str)
             .map(str::to_owned)
             .collect(),
-        _ => Vec::new(),
+        serde_json::Value::Null
+        | serde_json::Value::Bool(_)
+        | serde_json::Value::Number(_)
+        | serde_json::Value::Object(_) => Vec::new(),
     }
 }
 

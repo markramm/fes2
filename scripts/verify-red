@@ -11,6 +11,11 @@ if [[ "${1:-}" == "--check-receipt" ]]; then
     echo "verify-red: missing red-first receipt at ${RECEIPT_FILE}. Run scripts/verify-red <test_filter> or scripts/verify-red --bootstrap." >&2
     exit 1
   fi
+  RECEIPT_HEAD="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("head", ""))' "${RECEIPT_FILE}" 2>/dev/null || true)"
+  if [[ "${RECEIPT_HEAD}" != "${HEAD_SHA}" ]]; then
+    echo "verify-red: stale receipt (receipt head=${RECEIPT_HEAD}, current HEAD=${HEAD_SHA}). Re-run scripts/verify-red." >&2
+    exit 1
+  fi
   exit 0
 fi
 
@@ -37,7 +42,7 @@ trap cleanup EXIT
 
 git -C "${REPO_ROOT}" worktree add --detach "${TMP_WT}" "${BASE_REF}" >/dev/null 2>&1
 
-# Copy only test files from working tree onto base to prove the test fails on base code.
+# Copy integration test files from working tree onto base to prove the test compiles & fails on an assertion.
 while IFS= read -r rel_test; do
   if [[ -f "${REPO_ROOT}/${rel_test}" ]]; then
     mkdir -p "${TMP_WT}/$(dirname "${rel_test}")"
@@ -45,11 +50,16 @@ while IFS= read -r rel_test; do
   fi
 done < <(cd "${REPO_ROOT}" && find crates -path '*/tests/*.rs' -type f)
 
-if CARGO_TARGET_DIR="${SHARED_TARGET}" cargo test --manifest-path "${TMP_WT}/Cargo.toml" "${TEST_FILTER}" >/dev/null 2>&1; then
+if ! CARGO_TARGET_DIR="${SHARED_TARGET}" cargo test --offline --manifest-path "${TMP_WT}/Cargo.toml" --no-run "${TEST_FILTER}" >/dev/null 2>&1; then
+  echo "verify-red: test '${TEST_FILTER}' did not compile against base ${BASE_REF}; verify red on an assertion or record --bootstrap when introducing new public API." >&2
+  exit 1
+fi
+
+if CARGO_TARGET_DIR="${SHARED_TARGET}" cargo test --offline --manifest-path "${TMP_WT}/Cargo.toml" "${TEST_FILTER}" >/dev/null 2>&1; then
   echo "verify-red: FAILED — test '${TEST_FILTER}' unexpectedly passed on base ${BASE_REF}!" >&2
   exit 1
 fi
 
-CARGO_TARGET_DIR="${SHARED_TARGET}" cargo test --manifest-path "${REPO_ROOT}/Cargo.toml" "${TEST_FILTER}"
+CARGO_TARGET_DIR="${SHARED_TARGET}" cargo test --offline --manifest-path "${REPO_ROOT}/Cargo.toml" "${TEST_FILTER}"
 printf '{"mode":"red-green","filter":"%s","base":"%s","head":"%s"}\n' "${TEST_FILTER}" "${BASE_REF}" "${HEAD_SHA}" > "${RECEIPT_FILE}"
-echo "verify-red: OK — '${TEST_FILTER}' failed on ${BASE_REF} and passed on working tree."
+echo "verify-red: OK — '${TEST_FILTER}' compiled and failed on ${BASE_REF}, and passed on working tree."

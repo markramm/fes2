@@ -1,6 +1,7 @@
 use crate::error::{ErrorCode, FesError};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Append-only record types stored in `.kb/meta/<encoded-id>.jsonl` (ADR-0001 §4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -14,8 +15,12 @@ pub enum MetaKind {
     Challenge,
     /// Session or workflow pass log entry.
     WorkLog,
+    /// Structured workflow pass telemetry record (ADR-0001 §4).
+    PassLog,
     /// Independent review verdict (`approved`, `changes_requested`, `comment`).
     Review,
+    /// Queue or triage absorption outcome record (ADR-0001 §4).
+    Absorption,
     /// General human or agent note about the entry.
     Comment,
 }
@@ -27,7 +32,9 @@ impl MetaKind {
             Self::Sweep => "sweep",
             Self::Challenge => "challenge",
             Self::WorkLog => "work_log",
+            Self::PassLog => "pass_log",
             Self::Review => "review",
+            Self::Absorption => "absorption",
             Self::Comment => "comment",
         }
     }
@@ -121,6 +128,10 @@ pub struct MetaRecord {
     pub verdict: Option<String>,
     #[serde(default)]
     pub resolved: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supersedes: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub data: BTreeMap<String, serde_json::Value>,
     pub note: String,
 }
 

@@ -32,7 +32,14 @@ fn render_jsonl_outcome(outcome: &Outcome) -> String {
         Outcome::Neighbors(n) => join_jsonl(&n.edges),
         Outcome::Meta(m) => join_jsonl(&m.records),
         Outcome::Lint(l) => join_jsonl(&l.findings),
-        other => serde_json::to_string(other).unwrap_or_else(|_| "{}".to_owned()),
+        other @ (Outcome::Init(_)
+        | Outcome::Orient(_)
+        | Outcome::Entry(_)
+        | Outcome::Section(_)
+        | Outcome::Write(_)
+        | Outcome::Feedback(_)
+        | Outcome::Sync(_)
+        | Outcome::Health(_)) => serde_json::to_string(other).unwrap_or_else(|_| "{}".to_owned()),
     }
 }
 

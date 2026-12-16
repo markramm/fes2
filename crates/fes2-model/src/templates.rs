@@ -1,4 +1,4 @@
-use crate::interface::InitTemplate;
+use crate::request::InitTemplate;
 
 /// Renders a domain-neutral `kb.yaml` v2 starter file for `fes2 init`.
 pub fn render_init_kb_yaml(kb_name: &str, template: InitTemplate) -> String {

@@ -71,7 +71,10 @@ impl SqliteIndex {
                 )
                 .map_err(sql_err)?;
                 if st.kind == "md" {
-                    delete_entry_rows(&tx, src.kb_name, &st.entry_id)?;
+                    if !st.entry_id.is_empty() {
+                        delete_entry_rows(&tx, src.kb_name, &st.entry_id)?;
+                        dirty_entry_ids.insert(st.entry_id.clone());
+                    }
                     stats.files_removed += 1;
                 } else {
                     dirty_entry_ids.insert(st.entry_id.clone());

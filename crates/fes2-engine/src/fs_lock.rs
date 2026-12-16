@@ -4,7 +4,6 @@ use fes2_model::{
     render_init_kb_yaml, EntryId, ErrorCode, FeedbackOutcome, FeedbackRequest, FesError,
     InitOutcome, InitRequest, KbSchema,
 };
-use fs2::FileExt;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::Path;
@@ -38,7 +37,7 @@ impl KbWriteLock {
                     format!("failed opening lockfile '{}': {e}", lock_path.display()),
                 )
             })?;
-        file.lock_exclusive().map_err(|e| {
+        file.lock().map_err(|e| {
             FesError::new(
                 ErrorCode::IoError,
                 format!("failed acquiring KB write lock: {e}"),

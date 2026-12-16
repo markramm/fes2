@@ -206,7 +206,12 @@ fn coerce_patch_ops(handle: &KbHandle, entry_type: &str, ops: &[PatchOp]) -> Vec
                     value: coerced.remove(field).unwrap_or_else(|| value.clone()),
                 }
             }
-            other => other.clone(),
+            other @ (PatchOp::Append { .. }
+            | PatchOp::Remove { .. }
+            | PatchOp::Unset { .. }
+            | PatchOp::ReplaceSection { .. }
+            | PatchOp::AppendSection { .. }
+            | PatchOp::ReplaceBlock { .. }) => other.clone(),
         })
         .collect()
 }
@@ -250,14 +255,10 @@ pub fn exec_move(
 ) -> Result<WriteOutcome, FesError> {
     let (handle, clean_id, old_rel) = locate_entry(ctx, index, req.kb.as_deref(), &req.id)?;
     let _guard = KbWriteLock::acquire(handle)?;
-    if req.new_rel_path.contains("..") || !req.new_rel_path.ends_with(".md") {
-        return Err(FesError::new(
-            ErrorCode::InvalidArgument,
-            "destination path must be a relative '.md' path inside the KB",
-        ));
-    }
     let old_abs = handle.root_dir().join(&old_rel);
-    let new_abs = handle.root_dir().join(&req.new_rel_path);
+    let source_raw = std::fs::read_to_string(&old_abs)
+        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
+    let new_abs = validate_move_destination(handle, &clean_id, &source_raw, &req.new_rel_path)?;
     if new_abs.exists() {
         return Err(FesError::new(
             ErrorCode::DuplicateId,
@@ -267,12 +268,20 @@ pub fn exec_move(
     if let Some(parent) = new_abs.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
+        let canon_root = std::fs::canonicalize(handle.root_dir())
+            .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
+        let canon_parent = std::fs::canonicalize(parent)
+            .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
+        if !canon_parent.starts_with(&canon_root) {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                "destination path resolves outside KB root",
+            ));
+        }
     }
     std::fs::rename(&old_abs, &new_abs)
         .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
-    let raw = std::fs::read_to_string(&new_abs)
-        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
-    let content_hash = compute_blake3_hex(raw.as_bytes());
+    let content_hash = compute_blake3_hex(source_raw.as_bytes());
     index.sync_kb(&handle.as_disk_source())?;
     let ep = compute_epistemic_summary(index, handle.name(), &clean_id)?;
 
@@ -281,13 +290,80 @@ pub fn exec_move(
         entry_ref: format!("{}:{clean_id}", handle.name()),
         kb: handle.name().to_owned(),
         id: clean_id,
-        path: req.new_rel_path.clone(),
+        path: req.new_rel_path.replace('\\', "/"),
         content_hash,
         dry_run: false,
         changed: true,
         diff: None,
         epistemic_state: ep.state,
     })
+}
+
+fn validate_move_destination(
+    handle: &KbHandle,
+    clean_id: &str,
+    source_raw: &str,
+    raw_dest: &str,
+) -> Result<std::path::PathBuf, FesError> {
+    use std::path::{Component, Path};
+
+    let rel_path = Path::new(raw_dest);
+    if rel_path.is_absolute()
+        || !raw_dest.ends_with(".md")
+        || !rel_path
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+    {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "destination path must be a relative '.md' path inside the KB",
+        ));
+    }
+
+    let canon_root = std::fs::canonicalize(handle.root_dir())
+        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
+    let joined = handle.root_dir().join(rel_path);
+    let mut existing_ancestor = joined.parent();
+    while let Some(anc) = existing_ancestor {
+        if anc.exists() {
+            let canon_anc = std::fs::canonicalize(anc)
+                .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
+            if !canon_anc.starts_with(&canon_root) {
+                return Err(FesError::new(
+                    ErrorCode::InvalidArgument,
+                    "destination path escapes KB root via symlink",
+                ));
+            }
+            break;
+        }
+        existing_ancestor = anc.parent();
+    }
+
+    if let Ok(parsed) = parse_entry_lenient(source_raw, clean_id) {
+        let entry_type = parsed
+            .fields
+            .get("type")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("note");
+        if let Some(tspec) = handle.schema().types.get(entry_type) {
+            if tspec.enforce_path {
+                if let Some(def_path) = &tspec.default_path {
+                    let expected_prefix = def_path.split('{').next().unwrap_or("");
+                    let normalized_dest = raw_dest.replace('\\', "/");
+                    if !expected_prefix.is_empty() && !normalized_dest.starts_with(expected_prefix)
+                    {
+                        return Err(FesError::new(
+                            ErrorCode::SchemaMismatch,
+                            format!(
+                                "cannot move '{clean_id}' (type '{entry_type}', enforce_path=true) outside '{expected_prefix}'"
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(joined)
 }
 
 pub fn exec_delete(
@@ -377,6 +453,8 @@ pub fn exec_meta_append(
         scope: req.scope.clone(),
         verdict: req.verdict.clone(),
         resolved: req.resolved,
+        supersedes: None,
+        data: std::collections::BTreeMap::new(),
         note: req.note.clone(),
     };
 

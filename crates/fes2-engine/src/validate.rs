@@ -302,7 +302,13 @@ pub fn coerce_fields_for_type(
                     *v = serde_json::Value::String(b.to_string());
                 }
             }
-            _ => {}
+            FieldType::Number
+            | FieldType::Boolean
+            | FieldType::Timestamp
+            | FieldType::List
+            | FieldType::Object
+            | FieldType::Ref
+            | FieldType::RefList => {}
         }
     }
     out

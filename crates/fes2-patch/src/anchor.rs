@@ -44,7 +44,12 @@ fn canonical_json_string(value: &serde_json::Value) -> String {
             let parts: Vec<String> = items.iter().map(canonical_json_string).collect();
             format!("[{}]", parts.join(","))
         }
-        _ => serde_json::to_string(value).unwrap_or_else(|_| "null".to_owned()),
+        serde_json::Value::Null
+        | serde_json::Value::Bool(_)
+        | serde_json::Value::Number(_)
+        | serde_json::Value::String(_) => {
+            serde_json::to_string(value).unwrap_or_else(|_| "null".to_owned())
+        }
     }
 }
 
@@ -176,4 +181,24 @@ pub fn parse_meta_jsonl(raw: &str) -> Result<Vec<MetaRecord>, FesError> {
         out.push(rec);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{canonical_json_string, collapse_ascii_whitespace, parse_meta_jsonl};
+    use serde_json::json;
+
+    #[test]
+    fn collapses_ascii_whitespace_and_canonicalizes_json_keys() {
+        assert_eq!(collapse_ascii_whitespace("  a \n\t b\r\n c  "), "a b c");
+        let a = json!({"b": 1, "a": {"y": true, "x": "hi"}});
+        let b = json!({"a": {"x": "hi", "y": true}, "b": 1});
+        assert_eq!(canonical_json_string(&a), canonical_json_string(&b));
+    }
+
+    #[test]
+    fn rejects_corrupt_meta_jsonl_with_line_number() {
+        let err = parse_meta_jsonl("{\"not\": \"a meta record\"}\n").unwrap_err();
+        assert!(err.message.contains("line 1"));
+    }
 }

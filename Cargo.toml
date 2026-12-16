@@ -24,7 +24,6 @@ fes2-engine = { path = "crates/fes2-engine" }
 blake3 = "1.5"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4.5", features = ["derive"] }
-fs2 = "0.4"
 proptest = "1.5"
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1.0", features = ["derive"] }
@@ -48,3 +47,4 @@ unimplemented = "deny"
 dbg_macro = "deny"
 too_many_lines = "deny"
 too_many_arguments = "deny"
+wildcard_enum_match_arm = "deny"

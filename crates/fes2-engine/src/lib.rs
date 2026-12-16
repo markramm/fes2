@@ -57,7 +57,21 @@ impl Engine {
         match request {
             Request::Init(req) => fs_lock::exec_init(&req).map(Outcome::Init),
             Request::Feedback(req) => fs_lock::exec_feedback(&req).map(Outcome::Feedback),
-            other => self.execute_in_library(other),
+            other @ (Request::Orient(_)
+            | Request::Query(_)
+            | Request::Get(_)
+            | Request::GetMany(_)
+            | Request::Section(_)
+            | Request::Create(_)
+            | Request::Patch(_)
+            | Request::Move(_)
+            | Request::Delete(_)
+            | Request::MetaAppend(_)
+            | Request::MetaList(_)
+            | Request::Neighbors(_)
+            | Request::Lint(_)
+            | Request::Sync { .. }
+            | Request::Health) => self.execute_in_library(other),
         }
     }
 
@@ -95,7 +109,20 @@ impl EngineSession {
                     files_removed,
                 }))
             }
-            other => dispatch_with_index(&self.ctx, &mut self.index, other, 0, 0),
+            other @ (Request::Orient(_)
+            | Request::Query(_)
+            | Request::Get(_)
+            | Request::GetMany(_)
+            | Request::Section(_)
+            | Request::Create(_)
+            | Request::Patch(_)
+            | Request::Move(_)
+            | Request::Delete(_)
+            | Request::MetaAppend(_)
+            | Request::MetaList(_)
+            | Request::Neighbors(_)
+            | Request::Lint(_)
+            | Request::Health) => dispatch_with_index(&self.ctx, &mut self.index, other, 0, 0),
         }
     }
 }
@@ -119,7 +146,6 @@ fn extract_scoped_kbs(req: &Request) -> Option<Vec<String>> {
             Some(kbs.into_iter().collect())
         }
         Request::Section(s) => single(&s.kb, &s.id),
-        Request::Neighbors(n) => single(&n.kb, &n.id),
         Request::Create(c) => c.kb.as_ref().map(|k| vec![k.clone()]),
         Request::Patch(p) => single(&p.kb, &p.id),
         Request::Move(m) => single(&m.kb, &m.id),
@@ -127,8 +153,14 @@ fn extract_scoped_kbs(req: &Request) -> Option<Vec<String>> {
         Request::MetaAppend(m) => single(&m.kb, &m.id),
         Request::MetaList(m) => single(&m.kb, &m.id),
         Request::Orient(o) if o.profile.is_none() => o.kb.as_ref().map(|k| vec![k.clone()]),
-        Request::Lint(l) => l.kb.as_ref().map(|k| vec![k.clone()]),
-        _ => None,
+        Request::Query(_)
+        | Request::GetMany(_)
+        | Request::Neighbors(_)
+        | Request::Lint(_)
+        | Request::Orient(_)
+        | Request::Init(_)
+        | Request::Feedback(_)
+        | Request::Health => None,
     }
 }
 
@@ -177,5 +209,116 @@ fn dispatch_with_index(
         Request::Lint(req) => ops_orient_lint::exec_lint(ctx, index, &req).map(Outcome::Lint),
         Request::Init(req) => fs_lock::exec_init(&req).map(Outcome::Init),
         Request::Feedback(req) => fs_lock::exec_feedback(&req).map(Outcome::Feedback),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Engine;
+    use fes2_model::{
+        CreateRequest, ErrorCode, InitRequest, InitTemplate, LintRequest, MoveRequest, Outcome,
+        Request,
+    };
+    use std::collections::BTreeMap;
+    use tempfile::TempDir;
+
+    #[test]
+    fn move_rejects_absolute_parent_and_symlink_escapes_and_enforced_paths() {
+        let tmp = TempDir::new().unwrap();
+        let kb_dir = tmp.path().join("sec-kb");
+        let outside = tmp.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+
+        let engine = Engine::new(&kb_dir).with_cache_dir(tmp.path().join("cache"));
+        engine
+            .execute(Request::Init(InitRequest {
+                dir: kb_dir.clone(),
+                name: Some("sec".into()),
+                template: InitTemplate::Software,
+            }))
+            .unwrap();
+        engine
+            .execute(Request::Create(CreateRequest {
+                kb: None,
+                entry_type: "adr".into(),
+                id: None,
+                title: "Safe Move Test".into(),
+                summary: None,
+                tags: Vec::new(),
+                fields: BTreeMap::from([("date".into(), serde_json::json!("2026-12-16"))]),
+                body: "Body.".into(),
+                dry_run: false,
+            }))
+            .unwrap();
+
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, kb_dir.join("escape-link")).unwrap();
+
+        for bad_dest in [
+            "/tmp/escape.md",
+            "../outside/escape.md",
+            "escape-link/evil.md",
+        ] {
+            let err = engine
+                .execute(Request::Move(MoveRequest {
+                    kb: None,
+                    id: "adr-0001".into(),
+                    new_rel_path: bad_dest.into(),
+                }))
+                .unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidArgument, "dest: {bad_dest}");
+        }
+
+        // ADR enforce_path=true rejects moving outside adrs/
+        let schema_err = engine
+            .execute(Request::Move(MoveRequest {
+                kb: None,
+                id: "adr-0001".into(),
+                new_rel_path: "notes/adr-0001.md".into(),
+            }))
+            .unwrap_err();
+        assert_eq!(schema_err.code, ErrorCode::SchemaMismatch);
+    }
+
+    #[test]
+    fn lint_surfaces_corrupt_yaml_duplicate_ids_and_orphan_meta() {
+        let tmp = TempDir::new().unwrap();
+        let kb_dir = tmp.path().join("hygiene-kb");
+        let engine = Engine::new(&kb_dir).with_cache_dir(tmp.path().join("cache"));
+        engine
+            .execute(Request::Init(InitRequest {
+                dir: kb_dir.clone(),
+                name: Some("hygiene".into()),
+                template: InitTemplate::Notes,
+            }))
+            .unwrap();
+
+        std::fs::create_dir_all(kb_dir.join("notes")).unwrap();
+        std::fs::write(
+            kb_dir.join("notes/broken.md"),
+            "---\nid: [unclosed\n---\nBroken.\n",
+        )
+        .unwrap();
+        std::fs::write(
+            kb_dir.join("notes/dup-a.md"),
+            "---\nid: dup-id\ntitle: A\ntype: note\n---\nFirst.\n",
+        )
+        .unwrap();
+        std::fs::write(
+            kb_dir.join("notes/dup-b.md"),
+            "---\nid: dup-id\ntitle: B\ntype: note\n---\nSecond.\n",
+        )
+        .unwrap();
+        std::fs::write(kb_dir.join(".kb/meta/missing-entry.jsonl"), "").unwrap();
+
+        let Outcome::Lint(lint) = engine
+            .execute(Request::Lint(LintRequest { kb: None }))
+            .unwrap()
+        else {
+            panic!("expected Lint");
+        };
+        assert!(lint.findings.iter().any(|f| f.rule == "frontmatter_syntax"));
+        assert!(lint.findings.iter().any(|f| f.rule == "duplicate_id"));
+        assert!(lint.findings.iter().any(|f| f.rule == "orphan_meta"));
     }
 }

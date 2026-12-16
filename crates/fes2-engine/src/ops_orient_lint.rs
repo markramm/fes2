@@ -6,7 +6,7 @@ use fes2_model::{
     EntryHit, ErrorCode, FesError, FieldType, KbOrientSummary, KbTypeSummary, LeftOutItem,
     LintFinding, LintOutcome, LintRequest, LintSeverity, OrientOutcome, OrientRequest,
 };
-use fes2_patch::parse_entry_lenient;
+use fes2_patch::{parse_entry, parse_entry_lenient};
 use fes2_protocols::lint_protocol_gates;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -102,18 +102,18 @@ fn exec_profile_orient(
         if sec.source == "entry" && sec.id.as_deref() == Some("{id}") {
             continue;
         }
-        let target_ids = if sec.source == "entry" {
+        let target_refs: Vec<(String, String)> = if sec.source == "entry" {
             sec.id
                 .as_deref()
-                .map(|id_s| vec![id_s.replace("{id}", &clean_id)])
+                .map(|id_s| vec![(handle.name().to_owned(), id_s.replace("{id}", &clean_id))])
                 .unwrap_or_default()
         } else {
-            follow_relation_paths(index, handle, &clean_id, &sec.follow)
+            follow_relation_paths(ctx, index, handle, &clean_id, &sec.follow)
         };
 
         let mut sec_hits = Vec::new();
-        for tid in target_ids {
-            if let Some(hit) = load_hit_for_orient(index, handle.name(), &tid) {
+        for (tkb, tid) in target_refs {
+            if let Some(hit) = load_hit_for_orient(index, &tkb, &tid) {
                 let est_words = hit
                     .summary
                     .as_deref()
@@ -124,7 +124,7 @@ fn exec_profile_orient(
                 if used_words + est_words > budget {
                     left_out.push(LeftOutItem {
                         section: sec.name.clone(),
-                        id: tid,
+                        id: format!("{tkb}:{tid}"),
                         reason: format!("exceeded {budget}-word budget"),
                     });
                 } else {
@@ -149,27 +149,32 @@ fn exec_profile_orient(
 }
 
 fn follow_relation_paths(
+    ctx: &LibraryContext,
     index: &SqliteIndex,
-    handle: &KbHandle,
+    start_handle: &KbHandle,
     start_id: &str,
     paths: &[String],
-) -> Vec<String> {
+) -> Vec<(String, String)> {
     let mut collected = BTreeSet::new();
+    let start_pair = (start_handle.name().to_owned(), start_id.to_owned());
     for path_expr in paths {
         let hops: Vec<&str> = path_expr.split("->").map(str::trim).collect();
-        let mut frontier = vec![start_id.to_owned()];
+        let mut frontier = vec![start_pair.clone()];
         for hop in hops {
             let mut next_frontier = BTreeSet::new();
-            for cur in &frontier {
-                for nxt in index.step_relation_hop(handle.name(), handle.schema(), cur, hop) {
-                    next_frontier.insert(nxt);
+            for (cur_kb, cur_id) in &frontier {
+                let schema = ctx
+                    .resolve_kb(Some(cur_kb))
+                    .map_or_else(|_| start_handle.schema(), KbHandle::schema);
+                for (nxt_kb, nxt_id) in index.step_relation_hop(cur_kb, schema, cur_id, hop) {
+                    next_frontier.insert((nxt_kb, nxt_id));
                 }
             }
             frontier = next_frontier.into_iter().collect();
         }
-        for id in frontier {
-            if id != start_id {
-                collected.insert(id);
+        for pair in frontier {
+            if pair != start_pair {
+                collected.insert(pair);
             }
         }
     }
@@ -336,12 +341,67 @@ pub fn exec_lint(
     })
 }
 
+fn lint_kb_index_hygiene(
+    handle: &KbHandle,
+    index: &SqliteIndex,
+    checked_entries: &mut usize,
+    findings: &mut Vec<LintFinding>,
+) -> Result<(), FesError> {
+    for corrupt_rel in index.list_corrupt_files(handle.name())? {
+        *checked_entries += 1;
+        let msg = match std::fs::read_to_string(handle.root_dir().join(&corrupt_rel)) {
+            Ok(raw) => match parse_entry(&raw) {
+                Ok(_) => "entry failed lenient frontmatter/ID validation during sync".to_owned(),
+                Err(err) => err.message,
+            },
+            Err(err) => format!("failed reading file: {err}"),
+        };
+        findings.push(LintFinding {
+            kb: handle.name().to_owned(),
+            id: None,
+            path: corrupt_rel,
+            severity: LintSeverity::Error,
+            rule: "frontmatter_syntax".to_owned(),
+            message: msg,
+        });
+    }
+
+    for (dup_id, rel_paths) in index.list_duplicate_ids(handle.name())? {
+        for rel in &rel_paths {
+            findings.push(LintFinding {
+                kb: handle.name().to_owned(),
+                id: Some(dup_id.clone()),
+                path: rel.clone(),
+                severity: LintSeverity::Error,
+                rule: "duplicate_id".to_owned(),
+                message: format!(
+                    "duplicate entry id '{dup_id}' shared across: {}",
+                    rel_paths.join(", ")
+                ),
+            });
+        }
+    }
+
+    for (meta_rel, entry_id) in index.list_orphan_meta_files(handle.name())? {
+        findings.push(LintFinding {
+            kb: handle.name().to_owned(),
+            id: Some(entry_id.clone()),
+            path: meta_rel,
+            severity: LintSeverity::Warning,
+            rule: "orphan_meta".to_owned(),
+            message: format!("meta ledger references missing entry '{entry_id}'"),
+        });
+    }
+    Ok(())
+}
+
 fn lint_single_kb(
     handle: &KbHandle,
     index: &SqliteIndex,
     checked_entries: &mut usize,
     findings: &mut Vec<LintFinding>,
 ) -> Result<(), FesError> {
+    lint_kb_index_hygiene(handle, index, checked_entries, findings)?;
     let rows = index.list_kb_entries_with_paths(handle.name())?;
 
     for (id, etype, rel_path) in rows {

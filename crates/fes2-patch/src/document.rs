@@ -465,7 +465,10 @@ fn parse_frontmatter_values(
     match json_val {
         serde_json::Value::Null => Ok(BTreeMap::new()),
         serde_json::Value::Object(map) => Ok(map.into_iter().collect()),
-        _ => Err(FesError::new(
+        serde_json::Value::Bool(_)
+        | serde_json::Value::Number(_)
+        | serde_json::Value::String(_)
+        | serde_json::Value::Array(_) => Err(FesError::new(
             ErrorCode::ValidationFailed,
             "frontmatter root must be a YAML mapping",
         )),

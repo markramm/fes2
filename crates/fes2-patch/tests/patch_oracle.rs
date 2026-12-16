@@ -164,6 +164,8 @@ fn detects_verification_freshness_and_staleness_across_all_anchor_kinds() {
         scope: None,
         verdict: Some("verified".into()),
         resolved: false,
+        supersedes: None,
+        data: std::collections::BTreeMap::new(),
         note: "Checked against signed PDF.".into(),
     };
 

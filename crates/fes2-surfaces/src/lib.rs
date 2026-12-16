@@ -135,7 +135,21 @@ fn run_batch_stdin(cwd: &Path) -> i32 {
                     fes2_model::Request::Init(_) | fes2_model::Request::Feedback(_) => {
                         engine.execute(req)
                     }
-                    other => {
+                    other @ (fes2_model::Request::Orient(_)
+                    | fes2_model::Request::Query(_)
+                    | fes2_model::Request::Get(_)
+                    | fes2_model::Request::GetMany(_)
+                    | fes2_model::Request::Section(_)
+                    | fes2_model::Request::Create(_)
+                    | fes2_model::Request::Patch(_)
+                    | fes2_model::Request::Move(_)
+                    | fes2_model::Request::Delete(_)
+                    | fes2_model::Request::MetaAppend(_)
+                    | fes2_model::Request::MetaList(_)
+                    | fes2_model::Request::Neighbors(_)
+                    | fes2_model::Request::Lint(_)
+                    | fes2_model::Request::Sync { .. }
+                    | fes2_model::Request::Health) => {
                         let mut sess = engine.open_session()?;
                         let res = sess.execute(other);
                         session = Some(sess);

@@ -11,7 +11,9 @@ mod sync_entry;
 
 pub use epistemic::compute_epistemic_summary;
 pub use fs_scan::canonical_index_dump;
-pub use query::{FtsSearchBackend, SearchBackend};
+pub use query::{
+    FtsSearchBackend, LexicalCandidate, LexicalSearchResult, QueryPlanner, SearchBackend,
+};
 pub use read_ops::IndexedEntrySummary;
 pub use schema_sql::SqliteIndex;
 pub use sync::{KbDiskSource, KbSyncStats};

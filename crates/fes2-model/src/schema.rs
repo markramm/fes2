@@ -216,7 +216,10 @@ impl KbSchema {
             }
             if matches!(fspec.field_type, FieldType::Ref | FieldType::RefList) {
                 for target_t in &fspec.target_types {
-                    if !self.types.contains_key(target_t) {
+                    let is_cross_kb = target_t
+                        .split_once(':')
+                        .is_some_and(|(kb, ty)| !kb.is_empty() && !ty.is_empty());
+                    if !is_cross_kb && !self.types.contains_key(target_t) {
                         return Err(FesError::new(
                             ErrorCode::SchemaMismatch,
                             format!(
@@ -278,5 +281,32 @@ mod tests {
         assert!(schema.types.contains_key("backlog_item"));
         assert!(schema.orient_profiles.contains_key("dev"));
         assert!(schema.orient_profiles.contains_key("reviewer"));
+    }
+
+    #[test]
+    fn allows_cross_kb_target_types_and_rejects_unknown_local_types() {
+        let valid_yaml = concat!(
+            "version: 2\n",
+            "name: research\n",
+            "relations:\n",
+            "  cites_entity: { inverse: cited_by }\n",
+            "types:\n",
+            "  note:\n",
+            "    fields:\n",
+            "      cites_entity: { type: ref_list, target_types: [\"entities:person\", note], inverse: cited_by }\n",
+        );
+        assert!(KbSchema::parse_yaml(valid_yaml).is_ok());
+
+        let invalid_yaml = concat!(
+            "version: 2\n",
+            "name: research\n",
+            "relations:\n",
+            "  cites_entity: { inverse: cited_by }\n",
+            "types:\n",
+            "  note:\n",
+            "    fields:\n",
+            "      cites_entity: { type: ref_list, target_types: [bogus_local_type], inverse: cited_by }\n",
+        );
+        assert!(KbSchema::parse_yaml(invalid_yaml).is_err());
     }
 }

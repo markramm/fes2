@@ -1,7 +1,6 @@
 use chrono::Utc;
 use fes2_index::{
-    canonical_index_dump, compute_epistemic_summary, FtsSearchBackend, KbDiskSource, SearchBackend,
-    SqliteIndex,
+    canonical_index_dump, compute_epistemic_summary, KbDiskSource, QueryPlanner, SqliteIndex,
 };
 use fes2_model::{
     render_init_kb_yaml, EntryId, EpistemicState, InitTemplate, KbSchema, MetaAnchorTarget,
@@ -34,6 +33,25 @@ fn write_meta(root: &Path, eid: &str, rec: &MetaRecord) -> TestResult {
     Ok(())
 }
 
+fn make_verif_rec(id: &str, target: &str, vhash: String, source: &str) -> MetaRecord {
+    MetaRecord {
+        id: id.into(),
+        ts: Utc::now(),
+        author: "lab-bot".into(),
+        kind: MetaKind::Verification,
+        target: target.into(),
+        quote: None,
+        value_hash: Some(vhash),
+        source_ref: Some(source.into()),
+        scope: None,
+        verdict: Some("verified".into()),
+        resolved: false,
+        supersedes: None,
+        data: BTreeMap::new(),
+        note: "Confirmed verification anchor.".into(),
+    }
+}
+
 #[test]
 fn truth_functional_epistemic_propagation_tracks_staleness() -> TestResult {
     let tmp = TempDir::new()?;
@@ -63,20 +81,7 @@ fn truth_functional_epistemic_propagation_tracks_staleness() -> TestResult {
     write_meta(
         root,
         "claim-dose",
-        &MetaRecord {
-            id: "v1".into(),
-            ts: Utc::now(),
-            author: "lab-bot".into(),
-            kind: MetaKind::Verification,
-            target: "block:^ic50".into(),
-            quote: None,
-            value_hash: Some(vhash),
-            source_ref: Some("plate-run-04.csv".into()),
-            scope: None,
-            verdict: Some("verified".into()),
-            resolved: false,
-            note: "Confirmed 10nM IC50.".into(),
-        },
+        &make_verif_rec("v1", "block:^ic50", vhash, "plate-run-04.csv"),
     )?;
 
     let mut syn_fields = BTreeMap::new();
@@ -106,7 +111,6 @@ fn truth_functional_epistemic_propagation_tracks_staleness() -> TestResult {
         EpistemicState::Verified
     );
 
-    // Edit verified block -> claim goes Stale and synthesis goes Compromised
     let patched_claim = apply_patch_ops(
         &claim_md,
         &[PatchOp::ReplaceBlock {
@@ -125,7 +129,7 @@ fn truth_functional_epistemic_propagation_tracks_staleness() -> TestResult {
     assert_eq!(compromised_syn.state, EpistemicState::Compromised);
     assert_eq!(compromised_syn.compromised_premises[0].id, "claim-dose");
 
-    let q_out = FtsSearchBackend.execute_query(
+    let q_out = QueryPlanner::default().execute_query(
         &idx,
         "test-lib",
         &["lab".into()],
@@ -204,32 +208,129 @@ enum SimOp {
         slot: u8,
         title_ver: u8,
         tag: String,
+        target_slot: Option<u8>,
     },
     Delete {
         slot: u8,
     },
-    Sweep {
+    Verify {
         slot: u8,
+    },
+    DuplicatePair {
+        slot: u8,
+        delete_second: bool,
     },
 }
 
 fn sim_op_strategy() -> impl Strategy<Value = Vec<SimOp>> {
     prop::collection::vec(
         prop_oneof![
-            (0u8..5, 0u8..20, "[a-z]{3,7}").prop_map(|(slot, title_ver, tag)| SimOp::Upsert {
-                slot,
-                title_ver,
-                tag,
-            }),
+            (0u8..5, 0u8..20, "[a-z]{3,7}", prop::option::of(0u8..5)).prop_map(
+                |(slot, title_ver, tag, target_slot)| SimOp::Upsert {
+                    slot,
+                    title_ver,
+                    tag,
+                    target_slot,
+                },
+            ),
             (0u8..5).prop_map(|slot| SimOp::Delete { slot }),
-            (0u8..5).prop_map(|slot| SimOp::Sweep { slot }),
+            (0u8..5).prop_map(|slot| SimOp::Verify { slot }),
+            (0u8..3, any::<bool>()).prop_map(|(slot, delete_second)| SimOp::DuplicatePair {
+                slot,
+                delete_second
+            }),
         ],
         1..18,
     )
 }
 
+fn apply_sim_op(root: &Path, step: usize, op: SimOp) -> TestResult {
+    match op {
+        SimOp::Upsert {
+            slot,
+            title_ver,
+            tag,
+            target_slot,
+        } => {
+            let id = format!("note-{slot}");
+            let mut fields = BTreeMap::new();
+            let mut body = format!(
+                "Version {title_ver} step {step} {}",
+                "x".repeat(step + usize::from(title_ver))
+            );
+            if let Some(t) = target_slot.filter(|t| *t != slot) {
+                fields.insert("depends_on".into(), json!([format!("note-{t}")]));
+                body.push_str(&format!(" See [[note-{t}]]."));
+            }
+            let title = format!("Title {slot} v{title_ver}");
+            let tags = [tag];
+            let md = create_entry_markdown(&NewEntrySpec {
+                id: &id,
+                title: &title,
+                entry_type: "note",
+                summary: None,
+                tags: &tags,
+                fields: &fields,
+                body: &body,
+            });
+            std::fs::write(root.join(format!("{id}.md")), md)?;
+        }
+        SimOp::Delete { slot } => {
+            let _ = std::fs::remove_file(root.join(format!("note-{slot}.md")));
+            let _ = std::fs::remove_file(root.join(format!("dup-note-{slot}.md")));
+        }
+        SimOp::Verify { slot } => {
+            let id = format!("note-{slot}");
+            let path = root.join(format!("{id}.md"));
+            if let Ok(raw) = std::fs::read_to_string(&path) {
+                if let Ok(parsed) = parse_entry(&raw) {
+                    let vhash = compute_target_hash(&parsed, &MetaAnchorTarget::Entry, None)?;
+                    write_meta(
+                        root,
+                        &id,
+                        &make_verif_rec(&format!("v-{step}"), "entry", vhash, "oracle"),
+                    )?;
+                }
+            }
+        }
+        SimOp::DuplicatePair {
+            slot,
+            delete_second,
+        } => {
+            let id = format!("note-{slot}");
+            let empty = BTreeMap::new();
+            let md1 = create_entry_markdown(&NewEntrySpec {
+                id: &id,
+                title: &format!("Primary {slot} s{step}"),
+                entry_type: "note",
+                summary: None,
+                tags: &[],
+                fields: &empty,
+                body: "First copy.",
+            });
+            let md2 = create_entry_markdown(&NewEntrySpec {
+                id: &id,
+                title: &format!("Duplicate {slot} s{step}"),
+                entry_type: "note",
+                summary: None,
+                tags: &[],
+                fields: &empty,
+                body: "Second copy.",
+            });
+            std::fs::write(root.join(format!("{id}.md")), md1)?;
+            let dup_path = root.join(format!("dup-{id}.md"));
+            if delete_second && dup_path.exists() {
+                let _ = std::fs::remove_file(&dup_path);
+            } else {
+                std::fs::write(dup_path, md2)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(32))]
+    #![proptest_config(ProptestConfig::with_cases(64))]
     #[test]
     fn proptest_incremental_sync_equals_fresh_rebuild(ops in sim_op_strategy()) {
         let tmp = TempDir::new().unwrap();
@@ -246,53 +347,7 @@ proptest! {
 
         let mut incremental = SqliteIndex::open_in_memory().unwrap();
         for (step, op) in ops.into_iter().enumerate() {
-            match op {
-                SimOp::Upsert { slot, title_ver, tag } => {
-                    let id = format!("note-{slot}");
-                    let path = root.join(format!("{id}.md"));
-                    let body = format!("Version {title_ver} step {step} {}", "x".repeat(step + usize::from(title_ver)));
-                    let title = format!("Title {slot} v{title_ver}");
-                    let tags = [tag];
-                    let empty_fields = BTreeMap::new();
-                    let md = create_entry_markdown(&NewEntrySpec {
-                        id: &id,
-                        title: &title,
-                        entry_type: "note",
-                        summary: None,
-                        tags: &tags,
-                        fields: &empty_fields,
-                        body: &body,
-                    });
-                    std::fs::write(path, md).unwrap();
-                }
-                SimOp::Delete { slot } => {
-                    let path = root.join(format!("note-{slot}.md"));
-                    let _ = std::fs::remove_file(path);
-                }
-                SimOp::Sweep { slot } => {
-                    let id = format!("note-{slot}");
-                    if root.join(format!("{id}.md")).exists() {
-                        write_meta(
-                            root,
-                            &id,
-                            &MetaRecord {
-                                id: format!("sw-{step}"),
-                                ts: Utc::now(),
-                                author: "sim".into(),
-                                kind: MetaKind::Sweep,
-                                target: "entry".into(),
-                                quote: None,
-                                value_hash: None,
-                                source_ref: None,
-                                scope: Some("archive-a".into()),
-                                verdict: Some("negative".into()),
-                                resolved: false,
-                                note: format!("step {step}"),
-                            },
-                        ).unwrap();
-                    }
-                }
-            }
+            apply_sim_op(root, step, op).unwrap();
             incremental.sync_kb(&src).unwrap();
         }
 

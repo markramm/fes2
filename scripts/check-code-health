@@ -14,8 +14,8 @@ MAX_RS_LINES = 600
 ALLOWED_INTERNAL_DEPS: dict[str, set[str]] = {
     "fes2-model": set(),
     "fes2-patch": {"fes2-model"},
-    "fes2-index": {"fes2-model", "fes2-patch"},
-    "fes2-protocols": {"fes2-model", "fes2-patch", "fes2-index"},
+    "fes2-protocols": {"fes2-model", "fes2-patch"},
+    "fes2-index": {"fes2-model", "fes2-patch", "fes2-protocols"},
     "fes2-engine": {"fes2-model", "fes2-patch", "fes2-index", "fes2-protocols"},
     "fes2-surfaces": {"fes2-model", "fes2-engine"},
 }
