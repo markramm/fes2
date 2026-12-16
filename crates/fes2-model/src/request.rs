@@ -125,7 +125,7 @@ pub struct QueryRequest {
     pub tag: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
-    #[serde(default)]
+    #[serde(default, alias = "where")]
     pub where_clauses: Vec<WhereClause>,
     #[serde(default)]
     pub epistemic_filter: Option<EpistemicState>,

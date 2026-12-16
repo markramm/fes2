@@ -25,40 +25,56 @@ pub(crate) enum ProtocolSortTarget {
 pub(crate) fn parse_protocol_sort(raw: &str) -> Option<Result<(ProtocolSortTarget, bool), FesError>> {
     let trimmed = raw.trim();
     let (field_raw, dir_override) = split_sort_direction(trimmed);
-    let lower = field_raw.to_ascii_lowercase();
-    let (head, rest) = lower.split_once('.')?;
-    if !matches!(head, "quantifiable" | "financial" | "temporal" | "locatable") {
+    let (head_raw, rest_raw) = field_raw.split_once('.')?;
+    let head = head_raw.to_ascii_lowercase();
+    if !matches!(head.as_str(), "quantifiable" | "financial" | "temporal" | "locatable") {
         return None;
     }
-    let segs: Vec<&str> = rest.split('.').collect();
-    let (target, default_desc) = match (head, segs.as_slice()) {
-        ("quantifiable" | "financial", ["value"]) => {
+    let segs: Vec<&str> = rest_raw.split('.').collect();
+    let (target, default_desc) = match (head.as_str(), segs.as_slice()) {
+        ("quantifiable" | "financial", [col]) if col.eq_ignore_ascii_case("value") => {
             (ProtocolSortTarget::QuantityValue { slot: None }, true)
         }
-        ("quantifiable" | "financial", [s, "value"]) if !s.is_empty() => (
-            ProtocolSortTarget::QuantityValue {
-                slot: Some((*s).to_owned()),
-            },
-            true,
-        ),
-        ("temporal", ["start"]) => (ProtocolSortTarget::TemporalStart { slot: None }, true),
-        ("temporal", [s, "start"]) if !s.is_empty() => (
+        ("quantifiable" | "financial", [s, col])
+            if !s.is_empty() && col.eq_ignore_ascii_case("value") =>
+        {
+            (
+                ProtocolSortTarget::QuantityValue {
+                    slot: Some((*s).to_owned()),
+                },
+                true,
+            )
+        }
+        ("temporal", [col]) if col.eq_ignore_ascii_case("start") => {
+            (ProtocolSortTarget::TemporalStart { slot: None }, true)
+        }
+        ("temporal", [s, col]) if !s.is_empty() && col.eq_ignore_ascii_case("start") => (
             ProtocolSortTarget::TemporalStart {
                 slot: Some((*s).to_owned()),
             },
             true,
         ),
-        ("temporal", ["end"]) => (ProtocolSortTarget::TemporalEnd { slot: None }, true),
-        ("temporal", [s, "end"]) if !s.is_empty() => (
+        ("temporal", [col]) if col.eq_ignore_ascii_case("end") => {
+            (ProtocolSortTarget::TemporalEnd { slot: None }, true)
+        }
+        ("temporal", [s, col]) if !s.is_empty() && col.eq_ignore_ascii_case("end") => (
             ProtocolSortTarget::TemporalEnd {
                 slot: Some((*s).to_owned()),
             },
             true,
         ),
-        ("locatable", ["distance"]) => (ProtocolSortTarget::LocationDistance, false),
-        ("locatable", ["address"]) => (ProtocolSortTarget::LocationField(LocSortCol::Address), false),
-        ("locatable", ["country"]) => (ProtocolSortTarget::LocationField(LocSortCol::Country), false),
-        ("locatable", ["region"]) => (ProtocolSortTarget::LocationField(LocSortCol::Region), false),
+        ("locatable", [col]) if col.eq_ignore_ascii_case("distance") => {
+            (ProtocolSortTarget::LocationDistance, false)
+        }
+        ("locatable", [col]) if col.eq_ignore_ascii_case("address") => {
+            (ProtocolSortTarget::LocationField(LocSortCol::Address), false)
+        }
+        ("locatable", [col]) if col.eq_ignore_ascii_case("country") => {
+            (ProtocolSortTarget::LocationField(LocSortCol::Country), false)
+        }
+        ("locatable", [col]) if col.eq_ignore_ascii_case("region") => {
+            (ProtocolSortTarget::LocationField(LocSortCol::Region), false)
+        }
         _ => {
             return Some(Err(FesError::new(
                 ErrorCode::InvalidArgument,
@@ -158,7 +174,14 @@ fn load_quantity_sort_map(
         conds.push("slot = ?".to_owned());
         args.push(SqlValue::Text(s.to_owned()));
     }
-    let groups = plan.quantity_groups();
+    let all_groups = plan.quantity_groups();
+    let groups: Vec<&ProtoGroup> = match slot {
+        Some(s) => all_groups
+            .into_iter()
+            .filter(|g| g.slot.is_none() || g.slot.as_deref() == Some(s))
+            .collect(),
+        None => all_groups,
+    };
     append_quantity_group_sql(&groups, &mut conds, &mut args);
 
     let agg_fn = if desc { "MAX(value_micros)" } else { "MIN(value_micros)" };
@@ -249,7 +272,8 @@ pub(crate) fn load_protocol_facet_map(
     searched: &[String],
     field: &str,
 ) -> Result<Option<CustomFacetMap>, FesError> {
-    let (table, col) = match field.trim().to_ascii_lowercase().as_str() {
+    let trimmed = field.trim();
+    let (table, col) = match trimmed.to_ascii_lowercase().as_str() {
         "locatable.address" => ("idx_location", "normalized_address"),
         "locatable.country" => ("idx_location", "country"),
         "locatable.region" => ("idx_location", "region"),
@@ -259,7 +283,29 @@ pub(crate) fn load_protocol_facet_map(
         "temporal.precision" => ("idx_temporal", "precision"),
         "verifiable.state" | "verification.state" => ("idx_verification", "state"),
         "verifiable.source_tier" | "verification.source_tier" => ("idx_verification", "source_tier"),
-        _ => return Ok(None),
+        _ => {
+            if let Some((proto, _)) = trimmed.split_once('.') {
+                if matches!(
+                    proto.to_ascii_lowercase().as_str(),
+                    "locatable"
+                        | "quantifiable"
+                        | "financial"
+                        | "temporal"
+                        | "identifiable"
+                        | "alias"
+                        | "aliases"
+                        | "synthesizing"
+                        | "verifiable"
+                        | "verification"
+                ) {
+                    return Err(FesError::new(
+                        ErrorCode::InvalidArgument,
+                        format!("unsupported protocol group_by target '{field}'"),
+                    ));
+                }
+            }
+            return Ok(None);
+        }
     };
     if searched.is_empty() {
         return Ok(Some(BTreeMap::new()));

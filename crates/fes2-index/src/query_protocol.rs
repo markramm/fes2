@@ -47,6 +47,7 @@ pub(crate) struct WithinCircle {
 #[derive(Debug, Clone)]
 pub(crate) struct ProtoGroup {
     pub table: ProtoTable,
+    pub slot: Option<String>,
     pub sql_preds: Vec<String>,
     pub args: Vec<SqlValue>,
     pub within: Vec<WithinCircle>,
@@ -88,9 +89,14 @@ pub(crate) fn partition_where_clauses(
             plain.push(clause.clone());
             continue;
         };
-        let key = (table, slot.clone());
-        let group = plan.groups.entry(key).or_insert_with(|| ProtoGroup {
+        let key_discrim = if table == ProtoTable::Identifier && !matches!(col.as_str(), "scheme" | "value") {
+            Some(col.to_ascii_lowercase())
+        } else {
+            slot.clone()
+        };
+        let group = plan.groups.entry((table, key_discrim)).or_insert_with(|| ProtoGroup {
             table,
+            slot: slot.clone(),
             sql_preds: Vec::new(),
             args: Vec::new(),
             within: Vec::new(),
@@ -124,6 +130,12 @@ fn parse_protocol_target(
         };
         let segs: Vec<&str> = rest.split('.').collect();
         let (slot, col) = match segs.as_slice() {
+            [s] if !s.is_empty() && table == ProtoTable::Temporal && clause.op == WhereOperator::Overlaps => {
+                (Some((*s).to_owned()), "overlaps".to_owned())
+            }
+            [s] if !s.is_empty() && table == ProtoTable::Location && clause.op == WhereOperator::Within => {
+                (Some((*s).to_owned()), "within".to_owned())
+            }
             [c] if !c.is_empty() => (None, (*c).to_owned()),
             [s, c] if !s.is_empty() && !c.is_empty() => (Some((*s).to_owned()), (*c).to_owned()),
             _ => {
@@ -216,6 +228,9 @@ fn compile_temporal_pred(
     clause: &WhereClause,
 ) -> Result<(), FesError> {
     if clause.op == WhereOperator::Overlaps || col == "overlaps" {
+        if clause.op != WhereOperator::Overlaps {
+            return Err(unsupported_op(&clause.target, clause.op));
+        }
         let (q_start, q_end) = parse_overlap_interval(&clause.value)?;
         group.sql_preds.push("start_s < ? AND end_excl_s > ?".to_owned());
         group.args.push(SqlValue::Integer(q_end));
@@ -252,6 +267,9 @@ fn compile_location_pred(
     within_dist: &mut Option<BTreeMap<(String, String), f64>>,
 ) -> Result<(), FesError> {
     if clause.op == WhereOperator::Within || col == "within" {
+        if clause.op != WhereOperator::Within {
+            return Err(unsupported_op(&clause.target, clause.op));
+        }
         let circle = parse_within_circle(&clause.value)?;
         let hits = index.query_locations_within(scope, circle.lat, circle.lon, circle.radius_km)?;
         let mut map = BTreeMap::new();
@@ -372,9 +390,10 @@ pub(crate) fn entry_matches_protocol_plan(
     }
     let conn = index.connection();
     for group in plan.groups.values() {
-        let needs_geo_check = !group.within.is_empty() && !group.sql_preds.is_empty();
-        if !group.within.is_empty() && group.sql_preds.is_empty() {
-            // Pure within-only query already verified via R*Tree + Haversine in `within_distances`
+        let needs_geo_check =
+            !group.within.is_empty() && (!group.sql_preds.is_empty() || group.within.len() > 1);
+        if !group.within.is_empty() && group.sql_preds.is_empty() && group.within.len() <= 1 {
+            // Pure single-within query already verified via R*Tree + Haversine in `within_distances`
             continue;
         }
         let mut conds = vec!["kb = ?".to_owned(), "id = ?".to_owned()];

@@ -73,7 +73,8 @@ fn read_query_tools() -> Vec<Value> {
                                         "target": { "type": "string" },
                                         "op": { "type": "string", "enum": ["eq", "ne", "lt", "lte", "gt", "gte", "in", "within", "overlaps", "=", "!=", "<", "<=", ">", ">="] },
                                         "value": { "type": "string" }
-                                    }
+                                    },
+                                    "additionalProperties": false
                                 }
                             ]
                         },

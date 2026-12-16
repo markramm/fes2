@@ -188,10 +188,25 @@ fn summarize_query(q: &QueryOutcome) -> String {
             q.total
         ));
     }
-    for (key, agg) in &q.aggregations {
+    for (field, buckets) in &q.facets {
+        let parts: Vec<String> = buckets
+            .iter()
+            .take(4)
+            .map(|b| format!("{}={}", b.value, b.count))
+            .collect();
+        let extra = if buckets.len() > 4 { ", ..." } else { "" };
+        lines.push(format!("facets[{field}]: {}{extra}", parts.join(", ")));
+    }
+    for (key, agg) in q.aggregations.iter().take(5) {
         lines.push(format!(
             "agg[{key}]: sum={:.2} avg={:.2} min={:.2} max={:.2} (n={}, entries={})",
             agg.sum, agg.avg, agg.min, agg.max, agg.count, agg.entry_count
+        ));
+    }
+    if q.aggregations.len() > 5 {
+        lines.push(format!(
+            "  ... (+{} more aggregations in structuredContent)",
+            q.aggregations.len() - 5
         ));
     }
     lines.join("\n")

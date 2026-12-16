@@ -392,5 +392,26 @@ fn cli_text_agg_rendering_group_by_and_protocol_edge_filters() -> Result<(), Str
     assert_eq!(c4, 0, "stderr: {e4}");
     assert_eq!(v4["total"], 1, "v4={v4:?}");
     assert_eq!(v4["hits"][0]["id"], "g-2");
+
+    // 4. HTTP `/api/v2/rpc` `"where"` alias matches `"where_clauses"` identically
+    let daemon = start_daemon(DaemonConfig {
+        cwd: kb_dir.clone(),
+        bind: "127.0.0.1:0".to_owned(),
+        socket: None,
+        token_file: Some(tmp.path().join("edge-serve.token")),
+        sync_interval_ms: 150,
+        authorizer: None,
+    })
+    .map_err(|e| format!("start_daemon: {e}"))?;
+    let rpc_where_alias = json!({
+        "op": "query",
+        "params": {
+            "where": ["temporal.overlaps=2025-01-01.."]
+        }
+    });
+    let (st, env) = http_rpc(&daemon, &rpc_where_alias)?;
+    assert_eq!(st, 200, "env={env:?}");
+    assert_eq!(env["result"]["total"], 1);
+    assert_eq!(env["result"]["hits"][0]["id"], "g-2");
     Ok(())
 }
