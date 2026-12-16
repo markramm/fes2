@@ -353,5 +353,5 @@ fn is_valid_target_name(target: &str) -> bool {
     let Some(args) = rest.strip_suffix(')') else {
         return false;
     };
-    is_plain_ident(func) && !args.is_empty() && args.split(',').all(is_plain_ident)
+    is_plain_ident(func) && !args.is_empty() && args.split(',').map(str::trim).all(is_plain_ident)
 }

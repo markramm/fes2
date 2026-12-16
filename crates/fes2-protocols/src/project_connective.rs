@@ -146,9 +146,15 @@ fn emit_edge_pairs(
         let dst_refs = field_as_string_list(&parsed.fields, &dst_ep.field);
         for raw_s in &src_refs {
             let (sk_opt, si) = split_entry_ref(raw_s);
+            if si.is_empty() {
+                continue;
+            }
             let sk = sk_opt.unwrap_or(&meta.kb);
             for raw_d in &dst_refs {
                 let (dk_opt, di) = split_entry_ref(raw_d);
+                if di.is_empty() {
+                    continue;
+                }
                 let dk = dk_opt.unwrap_or(&meta.kb);
                 push_unique_edge(
                     &mut seen,

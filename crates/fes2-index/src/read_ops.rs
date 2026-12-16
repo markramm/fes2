@@ -241,6 +241,9 @@ impl SqliteIndex {
         id: &str,
         scope: &ReadScope,
     ) -> Result<Vec<(String, String, String)>, FesError> {
+        if !scope.contains(kb) {
+            return Ok(Vec::new());
+        }
         let mut stmt = self
             .conn
             .prepare(
@@ -273,6 +276,9 @@ impl SqliteIndex {
         id: &str,
         scope: &ReadScope,
     ) -> Result<Vec<(String, String, String)>, FesError> {
+        if !scope.contains(kb) {
+            return Ok(Vec::new());
+        }
         let rel_stem = self
             .entry_rel_path(kb, id)
             .map(|p| p.strip_suffix(".md").unwrap_or(&p).to_owned());
@@ -322,6 +328,9 @@ impl SqliteIndex {
         hop_name: &str,
         scope: &ReadScope,
     ) -> Vec<(String, String)> {
+        if !scope.contains(kb) {
+            return Vec::new();
+        }
         let mut results = Vec::new();
         if let Ok(mut s1) = self.conn.prepare(
             "SELECT dst_kb, dst_id, via_kb FROM idx_edge WHERE src_kb = ?1 AND src_id = ?2 AND relation = ?3",

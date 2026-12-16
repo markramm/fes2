@@ -1,5 +1,7 @@
 use crate::library::KbHandle;
-use fes2_index::{find_relation_cycles, list_relation_edges_in_scope, ScopedEdge, SqliteIndex};
+use fes2_index::{
+    find_edge_cycles, find_relation_cycles, list_relation_edges_in_scope, ScopedEdge, SqliteIndex,
+};
 use fes2_model::{FesError, LintFinding, LintSeverity, ReadScope, RelationTopology, TreeParent};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,10 +20,12 @@ pub(crate) fn lint_kb_topology(
                 let parent_dir = rel_spec.parent.unwrap_or(TreeParent::Dst);
                 let edges = list_relation_edges_in_scope(index, scope, rel_name)?;
                 check_tree_degree(kb, rel_name, parent_dir, &edges, index, findings);
-                check_acyclic(kb, rel_name, "tree", index, scope, findings)?;
+                let cycles = find_edge_cycles(&edges);
+                emit_cycle_findings(kb, rel_name, "tree", &cycles, index, findings);
             }
             RelationTopology::Dag => {
-                check_acyclic(kb, rel_name, "dag", index, scope, findings)?;
+                let cycles = find_relation_cycles(index, scope, rel_name)?;
+                emit_cycle_findings(kb, rel_name, "dag", &cycles, index, findings);
             }
             RelationTopology::Network | RelationTopology::Symmetric => {}
         }
@@ -99,19 +103,18 @@ fn check_tree_degree(
     }
 }
 
-fn check_acyclic(
+fn emit_cycle_findings(
     kb: &str,
     rel_name: &str,
     topo_label: &str,
+    cycles: &[Vec<(String, String)>],
     index: &SqliteIndex,
-    scope: &ReadScope,
     findings: &mut Vec<LintFinding>,
-) -> Result<(), FesError> {
-    let cycles = find_relation_cycles(index, scope, rel_name)?;
+) {
     for scc in cycles {
         let members: Vec<String> = scc.iter().map(|(k, id)| format!("{k}:{id}")).collect();
         let cycle_desc = members.join(", ");
-        for (node_kb, node_id) in &scc {
+        for (node_kb, node_id) in scc {
             if node_kb != kb {
                 continue;
             }
@@ -128,5 +131,4 @@ fn check_acyclic(
             });
         }
     }
-    Ok(())
 }

@@ -12,9 +12,10 @@ pub(crate) fn load_edges_with_via(
     scope: &ReadScope,
     relations: &[String],
     via_filter: &GraphViaFilter,
+    force_exclude_wikilinks: bool,
 ) -> Result<Vec<ScopedEdge>, FesError> {
     let conn = index.connection();
-    let wants_wikilink = relations.iter().any(|r| r == "wikilink");
+    let wants_wikilink = !force_exclude_wikilinks && relations.iter().any(|r| r == "wikilink");
     let mut conds = Vec::new();
     let mut args: Vec<SqlValue> = Vec::new();
     if !relations.is_empty() {
@@ -151,22 +152,60 @@ pub(crate) fn load_relation_parents(
     Ok(out)
 }
 
-pub(crate) fn uses_parent_src(
+fn edge_uses_parent_src(
     parent_meta: &BTreeMap<(String, String), String>,
-    relations: &[String],
-    seeds: &[(String, String)],
+    src_kb: &str,
+    relation: &str,
 ) -> bool {
-    for rel in relations {
-        for (skb, _) in seeds {
-            if let Some(p) = parent_meta.get(&(skb.clone(), rel.clone())) {
-                return p == "src";
-            }
-        }
-        if parent_meta.iter().any(|((_, r), p)| r == rel && p == "src") {
-            return true;
+    if let Some(p) = parent_meta.get(&(src_kb.to_owned(), relation.to_owned())) {
+        return p == "src";
+    }
+    parent_meta
+        .iter()
+        .find(|((_, r), _)| r == relation)
+        .is_some_and(|(_, p)| p == "src")
+}
+
+pub(crate) fn bfs_descendants(
+    edges: &[ScopedEdge],
+    parent_meta: &BTreeMap<(String, String), String>,
+    seeds: &[(String, String)],
+    max_depth: usize,
+) -> BTreeSet<(String, String)> {
+    let mut adj: HashMap<(&str, &str), Vec<(&str, &str)>> = HashMap::new();
+    for e in edges {
+        if edge_uses_parent_src(parent_meta, &e.src_kb, &e.relation) {
+            adj.entry((&e.src_kb, &e.src_id))
+                .or_default()
+                .push((&e.dst_kb, &e.dst_id));
+        } else {
+            adj.entry((&e.dst_kb, &e.dst_id))
+                .or_default()
+                .push((&e.src_kb, &e.src_id));
         }
     }
-    false
+    run_bounded_bfs(&adj, seeds, max_depth)
+}
+
+pub(crate) fn bfs_ancestors(
+    edges: &[ScopedEdge],
+    parent_meta: &BTreeMap<(String, String), String>,
+    seeds: &[(String, String)],
+    max_depth: usize,
+) -> BTreeSet<(String, String)> {
+    let mut adj: HashMap<(&str, &str), Vec<(&str, &str)>> = HashMap::new();
+    for e in edges {
+        if edge_uses_parent_src(parent_meta, &e.src_kb, &e.relation) {
+            adj.entry((&e.dst_kb, &e.dst_id))
+                .or_default()
+                .push((&e.src_kb, &e.src_id));
+        } else {
+            adj.entry((&e.src_kb, &e.src_id))
+                .or_default()
+                .push((&e.dst_kb, &e.dst_id));
+        }
+    }
+    run_bounded_bfs(&adj, seeds, max_depth)
 }
 
 pub(crate) fn resolve_seeds(
@@ -256,6 +295,9 @@ fn run_bounded_bfs(
             continue;
         };
         for &(nkb, nid) in nexts {
+            if seen.len() >= MAX_GRAPH_VISITED {
+                break;
+            }
             let next_key = (nkb.to_owned(), nid.to_owned());
             if seen.insert(next_key.clone()) {
                 reached.insert(next_key.clone());

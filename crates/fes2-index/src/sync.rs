@@ -159,7 +159,7 @@ fn purge_kb_derived_rows(tx: &Transaction<'_>, kb: &str, has_rtree: bool) -> Res
         "DELETE FROM idx_entry WHERE kb = ?1",
         "DELETE FROM idx_field_scalar WHERE kb = ?1",
         "DELETE FROM idx_field_list WHERE kb = ?1",
-        "DELETE FROM idx_edge WHERE src_kb = ?1 OR via_kb = ?1",
+        "DELETE FROM idx_edge WHERE (via_kb IS NULL AND src_kb = ?1) OR via_kb = ?1",
         "DELETE FROM idx_relation_meta WHERE kb = ?1",
         "DELETE FROM idx_span WHERE kb = ?1",
     ] {

@@ -27,7 +27,9 @@ pub use protocol_read::haversine_km;
 pub use query::{
     FtsSearchBackend, LexicalCandidate, LexicalSearchResult, QueryPlanner, SearchBackend,
 };
-pub use query_graph::{find_relation_cycles, list_relation_edges_in_scope, ScopedEdge};
+pub use query_graph::{
+    find_edge_cycles, find_relation_cycles, list_relation_edges_in_scope, ScopedEdge,
+};
 pub use read_ops::IndexedEntrySummary;
 pub use schema_sql::SqliteIndex;
 pub use sync::{KbDiskSource, KbSyncStats};

@@ -1,7 +1,7 @@
 use fes2_index::{
     canonical_index_dump, find_relation_cycles, KbDiskSource, QueryPlanner, SqliteIndex,
 };
-use fes2_model::{KbSchema, QueryOutcome, QueryRequest, ReadScope, WhereClause};
+use fes2_model::{ErrorCode, KbSchema, QueryOutcome, QueryRequest, ReadScope, WhereClause};
 use std::path::Path;
 use tempfile::TempDir;
 
@@ -249,5 +249,80 @@ fn idx_edge_deletion_rebuild_parity_and_scc_api() -> TestResult {
             ("corp".to_owned(), "loop-b".to_owned()),
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn cross_kb_connective_survives_src_purge_mixed_parent_and_stage3_rejections() -> TestResult {
+    let (tmp, mut idx) = setup_graph_fixture()?;
+    let pub_dir = tmp.path().join("corp");
+    let sec_dir = tmp.path().join("secret");
+    // Modify corp entry + change corp kb.yaml schema hash so purge_kb_derived_rows runs for `corp`
+    std::fs::write(
+        pub_dir.join("holding.md"),
+        "---\nid: holding\ntitle: Holding Co Updated\ntype: entity\nsubsidiary: [mid-co]\n---\n\nRoot updated.\n",
+    )?;
+    let pub_y2 = format!("{}\n# bumped\n", graph_kb_yaml("corp"));
+    std::fs::write(pub_dir.join("kb.yaml"), &pub_y2)?;
+    idx.sync_kb(&KbDiskSource {
+        kb_name: "corp",
+        root_dir: &pub_dir,
+        schema: &KbSchema::parse_yaml(&pub_y2)?,
+        schema_raw: &pub_y2,
+    })?;
+
+    // secret:secret-bridge connective edge from corp:holding -> corp:isolated MUST survive corp purge!
+    let full_scope = ReadScope::from_kbs(["corp", "secret"]);
+    assert_eq!(
+        query_ids(&idx, &full_scope, &["graph.reachable(owns)=corp:holding"])?,
+        ["isolated", "mid-co"]
+    );
+
+    let sec_y = graph_kb_yaml("secret");
+    let mut fresh = SqliteIndex::open_in_memory()?;
+    fresh.sync_kb(&KbDiskSource {
+        kb_name: "corp",
+        root_dir: &pub_dir,
+        schema: &KbSchema::parse_yaml(&pub_y2)?,
+        schema_raw: &pub_y2,
+    })?;
+    fresh.sync_kb(&KbDiskSource {
+        kb_name: "secret",
+        root_dir: &sec_dir,
+        schema: &KbSchema::parse_yaml(&sec_y)?,
+        schema_raw: &sec_y,
+    })?;
+    assert_eq!(canonical_index_dump(&idx)?, canonical_index_dump(&fresh)?);
+
+    // Mixed `parent: dst` (`parent_org`) + `parent: src` (`subsidiary`) in one descendants_of call
+    let corp_scope = ReadScope::from_kbs(["corp"]);
+    assert_eq!(
+        query_ids(
+            &idx,
+            &corp_scope,
+            &["graph.descendants_of(parent_org, subsidiary)=corp:holding"]
+        )?,
+        ["leaf-co", "mid-co"]
+    );
+
+    // Stage 3 rejections: standalone max_depth, unknown graph.via.*, invalid via.verifiable.state
+    for bad in [
+        "graph.max_depth=2",
+        "graph.via.bogus.field=1",
+        "graph.via.verifiable.state=bogus",
+    ] {
+        let err = QueryPlanner::default()
+            .execute_query(
+                &idx,
+                "lib",
+                &corp_scope,
+                &QueryRequest {
+                    where_clauses: vec![WhereClause::parse_expr(bad)?],
+                    ..QueryRequest::default()
+                },
+            )
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidArgument, "bad={bad}");
+    }
     Ok(())
 }

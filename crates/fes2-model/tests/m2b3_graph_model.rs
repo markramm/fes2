@@ -18,6 +18,12 @@ fn parses_parenthesized_graph_targets_and_topology_schema() -> TestResult {
             "corp:a",
         ),
         (
+            "graph.reachable(owns, controls)=corp:a",
+            "graph.reachable(owns, controls)",
+            WhereOperator::Eq,
+            "corp:a",
+        ),
+        (
             "graph.cycles(depends_on)=true",
             "graph.cycles(depends_on)",
             WhereOperator::Eq,
@@ -40,6 +46,7 @@ fn parses_parenthesized_graph_targets_and_topology_schema() -> TestResult {
         "graph.reachable(owns=a",
         "graph.reachable(owns)extra=a",
         "graph.reachable(owns,)=a",
+        "graph.reachable(owns, )=a",
     ] {
         let err = WhereClause::parse_expr(bad)
             .err()

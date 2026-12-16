@@ -1,6 +1,6 @@
 use crate::query_graph_algo::{
-    bfs_forward, bfs_reverse, compute_tarjan_sccs, load_edges_with_via, load_relation_parents,
-    resolve_seeds, uses_parent_src,
+    bfs_ancestors, bfs_descendants, bfs_forward, bfs_reverse, compute_tarjan_sccs,
+    load_edges_with_via, load_relation_parents, resolve_seeds,
 };
 use crate::query_protocol_sql::parse_overlap_interval;
 use crate::schema_sql::SqliteIndex;
@@ -104,12 +104,16 @@ pub(crate) fn build_graph_where_plan(
         return Ok(GraphWherePlan::default());
     }
     let mut max_depth = DEFAULT_MAX_GRAPH_DEPTH;
+    let mut has_max_depth = false;
     let mut via_filter = GraphViaFilter::default();
     let mut preds = Vec::new();
 
     for clause in clauses {
         match parse_graph_clause(clause)? {
-            ParsedGraphClause::MaxDepth(d) => max_depth = d,
+            ParsedGraphClause::MaxDepth(d) => {
+                max_depth = d;
+                has_max_depth = true;
+            }
             ParsedGraphClause::ViaTemporal(interval) => {
                 via_filter.temporal_overlap = Some(interval)
             }
@@ -122,6 +126,12 @@ pub(crate) fn build_graph_where_plan(
         return Err(FesError::new(
             ErrorCode::InvalidArgument,
             "graph.via.* filters require at least one graph.* traversal predicate",
+        ));
+    }
+    if preds.is_empty() && has_max_depth {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "graph.max_depth requires at least one graph.* traversal predicate",
         ));
     }
     if preds.is_empty() {
@@ -171,7 +181,8 @@ fn eval_graph_pred(
             seed,
             negated,
         } => {
-            let edges = load_edges_with_via(ctx.index, ctx.scope, &relations, ctx.via_filter)?;
+            let edges =
+                load_edges_with_via(ctx.index, ctx.scope, &relations, ctx.via_filter, false)?;
             let seeds = resolve_seeds(ctx.index, ctx.scope, &seed)?;
             push_node_set(plan, bfs_forward(&edges, &seeds, ctx.max_depth), negated);
         }
@@ -180,7 +191,8 @@ fn eval_graph_pred(
             seed,
             negated,
         } => {
-            let edges = load_edges_with_via(ctx.index, ctx.scope, &relations, ctx.via_filter)?;
+            let edges =
+                load_edges_with_via(ctx.index, ctx.scope, &relations, ctx.via_filter, false)?;
             let seeds = resolve_seeds(ctx.index, ctx.scope, &seed)?;
             push_node_set(plan, bfs_reverse(&edges, &seeds, ctx.max_depth), negated);
         }
@@ -189,13 +201,10 @@ fn eval_graph_pred(
             seed,
             negated,
         } => {
-            let edges = load_edges_with_via(ctx.index, ctx.scope, &relations, ctx.via_filter)?;
+            let edges =
+                load_edges_with_via(ctx.index, ctx.scope, &relations, ctx.via_filter, false)?;
             let seeds = resolve_seeds(ctx.index, ctx.scope, &seed)?;
-            let set = if uses_parent_src(ctx.parent_meta, &relations, &seeds) {
-                bfs_forward(&edges, &seeds, ctx.max_depth)
-            } else {
-                bfs_reverse(&edges, &seeds, ctx.max_depth)
-            };
+            let set = bfs_descendants(&edges, ctx.parent_meta, &seeds, ctx.max_depth);
             push_node_set(plan, set, negated);
         }
         GraphPred::Ancestors {
@@ -203,20 +212,18 @@ fn eval_graph_pred(
             seed,
             negated,
         } => {
-            let edges = load_edges_with_via(ctx.index, ctx.scope, &relations, ctx.via_filter)?;
+            let edges =
+                load_edges_with_via(ctx.index, ctx.scope, &relations, ctx.via_filter, false)?;
             let seeds = resolve_seeds(ctx.index, ctx.scope, &seed)?;
-            let set = if uses_parent_src(ctx.parent_meta, &relations, &seeds) {
-                bfs_reverse(&edges, &seeds, ctx.max_depth)
-            } else {
-                bfs_forward(&edges, &seeds, ctx.max_depth)
-            };
+            let set = bfs_ancestors(&edges, ctx.parent_meta, &seeds, ctx.max_depth);
             push_node_set(plan, set, negated);
         }
         GraphPred::Cycles {
             relations,
             want_cycles,
         } => {
-            let edges = load_edges_with_via(ctx.index, ctx.scope, &relations, ctx.via_filter)?;
+            let edges =
+                load_edges_with_via(ctx.index, ctx.scope, &relations, ctx.via_filter, false)?;
             let cycle_nodes = compute_tarjan_sccs(&edges).into_iter().flatten().collect();
             push_node_set(plan, cycle_nodes, !want_cycles);
         }
@@ -290,8 +297,38 @@ fn parse_graph_clause(clause: &WhereClause) -> Result<ParsedGraphClause, FesErro
                 "graph.via.verifiable.state only supports '='",
             ));
         }
-        return Ok(ParsedGraphClause::ViaVerifState(
-            clause.value.trim().to_ascii_lowercase(),
+        let state = clause.value.trim().to_ascii_lowercase();
+        const VALID_VERIF_STATES: &[&str] = &[
+            "fresh",
+            "stale",
+            "unverified",
+            "contested",
+            "refuted",
+            "compromised",
+            "verified",
+            "supported",
+            "superseded",
+            "wrong",
+        ];
+        if !VALID_VERIF_STATES.contains(&state.as_str()) {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!(
+                    "invalid graph.via.verifiable.state '{}'; expected one of: {}",
+                    clause.value.trim(),
+                    VALID_VERIF_STATES.join(", ")
+                ),
+            ));
+        }
+        return Ok(ParsedGraphClause::ViaVerifState(state));
+    }
+
+    if rest.len() >= 4 && rest[..4].eq_ignore_ascii_case("via.") {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!(
+                "unknown graph.via predicate '{raw_target}'; supported: graph.via.temporal.overlaps, graph.via.verifiable.state"
+            ),
         ));
     }
 
@@ -430,7 +467,13 @@ pub fn list_relation_edges_in_scope(
         scope,
         &[relation.to_owned()],
         &GraphViaFilter::default(),
+        true,
     )
+}
+
+/// Returns strongly connected components (length >= 2 or self-loop) over preloaded `ScopedEdge`s.
+pub fn find_edge_cycles(edges: &[ScopedEdge]) -> Vec<Vec<(String, String)>> {
+    compute_tarjan_sccs(edges)
 }
 
 /// Returns strongly connected components (length >= 2 or self-loop) for `relation` inside `scope`.

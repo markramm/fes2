@@ -28,17 +28,16 @@ pub(crate) fn delete_entry_rows(
             |r| r.get(0),
         )
         .ok();
-    let Some(rid) = existing_rowid else {
-        return Ok(());
-    };
-    tx.execute("DELETE FROM idx_fts WHERE rowid = ?1", params![rid])
-        .map_err(sql_err)?;
-    tx.execute("DELETE FROM idx_entry WHERE entry_rowid = ?1", params![rid])
-        .map_err(sql_err)?;
+    if let Some(rid) = existing_rowid {
+        tx.execute("DELETE FROM idx_fts WHERE rowid = ?1", params![rid])
+            .map_err(sql_err)?;
+        tx.execute("DELETE FROM idx_entry WHERE entry_rowid = ?1", params![rid])
+            .map_err(sql_err)?;
+    }
     for sql in [
         "DELETE FROM idx_field_scalar WHERE kb = ?1 AND id = ?2",
         "DELETE FROM idx_field_list WHERE kb = ?1 AND id = ?2",
-        "DELETE FROM idx_edge WHERE (src_kb = ?1 AND src_id = ?2) OR (via_kb = ?1 AND via_id = ?2)",
+        "DELETE FROM idx_edge WHERE (via_kb IS NULL AND src_kb = ?1 AND src_id = ?2) OR (via_kb = ?1 AND via_id = ?2)",
         "DELETE FROM idx_span WHERE kb = ?1 AND id = ?2",
     ] {
         tx.execute(sql, params![kb, id]).map_err(sql_err)?;
