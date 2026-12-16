@@ -68,3 +68,114 @@ types:
     assert!(!flagged_ids.contains(&"t-p1") && !flagged_ids.contains(&"t-p2"));
     Ok(())
 }
+
+#[test]
+fn tree_parent_src_enforces_single_parent_and_allows_fanout() -> TestResult {
+    let tmp = TempDir::new()?;
+    let kb_dir = tmp.path().join("src-tree-kb");
+    std::fs::create_dir_all(&kb_dir)?;
+
+    let kb_yaml = r#"version: 2
+name: src-tree-kb
+relations:
+  subsidiary: { inverse: parent_entity, topology: tree, parent: src }
+types:
+  org:
+    fields:
+      subsidiary: { type: ref_list, target_types: [org], inverse: parent_entity }
+"#;
+    std::fs::write(kb_dir.join("kb.yaml"), kb_yaml)?;
+
+    let files = [
+        // Valid fan-out: p1 -> [c1, c2] (each child has 1 parent)
+        // Multi-parent violation: p1 -> [shared] and p2 -> [shared] (shared has 2 parents)
+        (
+            "p1.md",
+            "---\nid: p1\ntitle: P1\ntype: org\nsubsidiary: [c1, c2, shared]\n---\n\nP1.\n",
+        ),
+        (
+            "p2.md",
+            "---\nid: p2\ntitle: P2\ntype: org\nsubsidiary: [shared]\n---\n\nP2.\n",
+        ),
+        ("c1.md", "---\nid: c1\ntitle: C1\ntype: org\n---\n\nC1.\n"),
+        ("c2.md", "---\nid: c2\ntitle: C2\ntype: org\n---\n\nC2.\n"),
+        (
+            "shared.md",
+            "---\nid: shared\ntitle: Shared\ntype: org\n---\n\nShared.\n",
+        ),
+    ];
+    for (name, body) in files {
+        std::fs::write(kb_dir.join(name), body)?;
+    }
+
+    let engine = Engine::new(&kb_dir).with_cache_dir(tmp.path().join("cache"));
+    let Outcome::Lint(lint) = engine.execute(fes2_model::Request::Lint(LintRequest {
+        rules: vec!["relation_topology".into()],
+        ..LintRequest::default()
+    }))?
+    else {
+        return Err("expected Lint outcome".into());
+    };
+
+    assert_eq!(lint.error_count, 1, "findings: {:?}", lint.findings);
+    let f = &lint.findings[0];
+    assert_eq!(f.id.as_deref(), Some("shared"));
+    assert_eq!(f.rule, "relation_topology");
+    assert!(f.message.contains("parent: src"));
+    assert!(f.message.contains("allows at most 1 parent, found 2"));
+    Ok(())
+}
+
+#[test]
+fn self_loop_cycles_flagged_in_dag_and_tree_lint() -> TestResult {
+    let tmp = TempDir::new()?;
+    let kb_dir = tmp.path().join("self-loop-kb");
+    std::fs::create_dir_all(&kb_dir)?;
+
+    let kb_yaml = r#"version: 2
+name: self-loop-kb
+relations:
+  dep: { inverse: dep_by, topology: dag }
+  parent_org: { inverse: child_orgs, topology: tree, parent: dst }
+types:
+  node:
+    fields:
+      dep: { type: ref_list, target_types: [node], inverse: dep_by }
+      parent_org: { type: ref, target_types: [node], inverse: child_orgs }
+"#;
+    std::fs::write(kb_dir.join("kb.yaml"), kb_yaml)?;
+    std::fs::write(
+        kb_dir.join("dag-self.md"),
+        "---\nid: dag-self\ntitle: Dag Self\ntype: node\ndep: [dag-self]\n---\n\nSelf.\n",
+    )?;
+    std::fs::write(
+        kb_dir.join("tree-self.md"),
+        "---\nid: tree-self\ntitle: Tree Self\ntype: node\nparent_org: tree-self\n---\n\nSelf.\n",
+    )?;
+
+    let engine = Engine::new(&kb_dir).with_cache_dir(tmp.path().join("cache"));
+    let Outcome::Lint(lint) = engine.execute(fes2_model::Request::Lint(LintRequest {
+        rules: vec!["relation_topology".into()],
+        ..LintRequest::default()
+    }))?
+    else {
+        return Err("expected Lint outcome".into());
+    };
+
+    assert_eq!(lint.error_count, 2, "findings: {:?}", lint.findings);
+    let dag_f = lint
+        .findings
+        .iter()
+        .find(|f| f.id.as_deref() == Some("dag-self"))
+        .ok_or("missing dag-self finding")?;
+    assert!(dag_f.message.contains("dag relation 'dep' contains cycle"));
+    let tree_f = lint
+        .findings
+        .iter()
+        .find(|f| f.id.as_deref() == Some("tree-self"))
+        .ok_or("missing tree-self finding")?;
+    assert!(tree_f
+        .message
+        .contains("tree relation 'parent_org' contains cycle"));
+    Ok(())
+}

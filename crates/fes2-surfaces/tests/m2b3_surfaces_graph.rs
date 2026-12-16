@@ -16,7 +16,12 @@ fn run_fes(cwd: &Path, args: &[&str]) -> Result<(i32, Value), Box<dyn std::error
         .arg("--json")
         .output()?;
     let code = out.status.code().unwrap_or(-1);
-    let parsed: Value = serde_json::from_slice(&out.stdout)?;
+    let raw = if out.stdout.is_empty() {
+        &out.stderr
+    } else {
+        &out.stdout
+    };
+    let parsed: Value = serde_json::from_slice(raw)?;
     Ok((code, parsed))
 }
 
@@ -159,7 +164,7 @@ fn cli_mcp_and_http_rpc_parity_for_graph_queries_and_topology_lint() -> TestResu
 
     // 3. HTTP /api/v2/rpc parity
     let daemon = start_daemon(DaemonConfig {
-        cwd: kb_dir,
+        cwd: kb_dir.clone(),
         bind: "127.0.0.1:0".to_owned(),
         socket: None,
         token_file: Some(tmp.path().join("serve.token")),
@@ -184,5 +189,29 @@ fn cli_mcp_and_http_rpc_parity_for_graph_queries_and_topology_lint() -> TestResu
         .filter_map(|h| h["id"].as_str())
         .collect();
     assert_eq!(rpc_hits, vec!["div", "hq"]);
+
+    // 4. Negation & upstream_of parity + InvalidArgument exit code 2 on malformed graph.* query
+    let (neg_code, neg_cli) = run_fes(
+        &kb_dir,
+        &[
+            "query",
+            "--where",
+            "graph.descendants_of(parent_org)!=gkb:hq",
+            "--sort",
+            "id:asc",
+        ],
+    )?;
+    assert_eq!(neg_code, 0);
+    let neg_hits: Vec<&str> = neg_cli["hits"]
+        .as_array()
+        .ok_or("neg hits")?
+        .iter()
+        .filter_map(|h| h["id"].as_str())
+        .collect();
+    assert_eq!(neg_hits, vec!["cyc", "hq"]);
+
+    let (bad_code, bad_cli) = run_fes(&kb_dir, &["query", "--where", "graph.max_depth=0"])?;
+    assert_eq!(bad_code, 2);
+    assert_eq!(bad_cli["error"]["code"].as_str(), Some("INVALID_ARGUMENT"));
     Ok(())
 }

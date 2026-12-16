@@ -96,3 +96,118 @@ fn projects_connective_from_to_and_endpoints_hyperedges() -> TestResult {
         && e.dst_role.as_deref() == Some("director")));
     Ok(())
 }
+
+fn edge_case_connective_schema_yaml() -> &'static str {
+    concat!(
+        "version: 2\n",
+        "name: graph\n",
+        "relations:\n",
+        "  lhs: { inverse: lhs_of }\n",
+        "  rhs: { inverse: rhs_of }\n",
+        "types:\n",
+        "  bad_binding:\n",
+        "    protocols:\n",
+        "      connective: true\n",
+        "    fields: {}\n",
+        "  missing_to:\n",
+        "    protocols:\n",
+        "      connective:\n",
+        "        from: { field: lhs }\n",
+        "    fields:\n",
+        "      lhs: { type: ref, inverse: lhs_of }\n",
+        "  blank_field:\n",
+        "    protocols:\n",
+        "      connective:\n",
+        "        src: { field: \"   \" }\n",
+        "        dst: rhs\n",
+        "    fields:\n",
+        "      rhs: { type: ref, inverse: rhs_of }\n",
+        "  malformed_eps:\n",
+        "    protocols:\n",
+        "      connective:\n",
+        "        endpoints:\n",
+        "          - 42\n",
+        "          - { field: \"\" }\n",
+        "          - lhs\n",
+        "    fields:\n",
+        "      lhs: { type: ref, inverse: lhs_of }\n",
+        "  alias_edge:\n",
+        "    protocols:\n",
+        "      connective:\n",
+        "        src: lhs\n",
+        "        dst: rhs\n",
+        "        weight: score\n",
+        "        epistemic_role: supports\n",
+        "    fields:\n",
+        "      lhs: { type: ref_list, inverse: lhs_of }\n",
+        "      rhs: { type: ref_list, inverse: rhs_of }\n",
+        "      score: { type: text }\n",
+    )
+}
+
+#[test]
+fn connective_handles_missing_malformed_endpoints_and_optional_metadata() -> TestResult {
+    let schema = KbSchema::parse_yaml(edge_case_connective_schema_yaml())?;
+    validate_schema_protocols(&schema)?;
+
+    for (ty, body) in [
+        (
+            "bad_binding",
+            "---\nid: e1\ntitle: E1\ntype: bad_binding\n---\n\nB.\n",
+        ),
+        (
+            "missing_to",
+            "---\nid: e2\ntitle: E2\ntype: missing_to\nlhs: n1\n---\n\nB.\n",
+        ),
+        (
+            "blank_field",
+            "---\nid: e3\ntitle: E3\ntype: blank_field\nrhs: n2\n---\n\nB.\n",
+        ),
+        (
+            "malformed_eps",
+            "---\nid: e4\ntitle: E4\ntype: malformed_eps\nlhs: n1\n---\n\nB.\n",
+        ),
+        (
+            "alias_edge",
+            "---\nid: e5\ntitle: E5\ntype: alias_edge\nlhs: n1\n---\n\nB.\n",
+        ),
+    ] {
+        let parsed = parse_entry(body)?;
+        let proj = project_entry_protocols("graph", "e", schema.types.get(ty), &parsed, &[]);
+        assert!(
+            proj.edges.is_empty(),
+            "expected 0 edges for {ty}, got {:?}",
+            proj.edges
+        );
+    }
+
+    // src/dst aliases, duplicate refs deduplicated, non-numeric weight ignored, default relation=type
+    let valid_md = concat!(
+        "---\n",
+        "id: e6\n",
+        "title: E6\n",
+        "type: alias_edge\n",
+        "lhs: [n1, n1]\n",
+        "rhs: [n2]\n",
+        "score: not-a-number\n",
+        "---\n\nB.\n",
+    );
+    let parsed_valid = parse_entry(valid_md)?;
+    let proj_valid = project_entry_protocols(
+        "graph",
+        "e6",
+        schema.types.get("alias_edge"),
+        &parsed_valid,
+        &[],
+    );
+    assert_eq!(proj_valid.edges.len(), 1);
+    assert_eq!(proj_valid.edges[0].relation, "alias_edge");
+    assert_eq!(proj_valid.edges[0].weight, None);
+    assert_eq!(
+        proj_valid.edges[0].epistemic_role.as_deref(),
+        Some("supports")
+    );
+    assert_eq!(proj_valid.edges[0].src_id, "n1");
+    assert_eq!(proj_valid.edges[0].dst_id, "n2");
+    Ok(())
+}
