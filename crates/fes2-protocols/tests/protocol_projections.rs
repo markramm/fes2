@@ -291,3 +291,49 @@ fn universal_aliases_and_verification_states_without_protocol_opt_in() -> TestRe
     assert_eq!(by_id["v5"].as_of.as_deref(), Some("2025-04-01"));
     Ok(())
 }
+
+#[test]
+fn financial_adr0002_slot_aliases_and_scale_overflow_saturation() -> TestResult {
+    let yaml = r#"version: 2
+name: fin2
+types:
+  fin_entry:
+    protocols:
+      financial:
+        entries:
+          - { slot: grant, amount: total_award, currency: cur, kind_literal: obligated, fiscal_year: fy, denominator: recipient }
+          - { slot: huge_pos, amount: huge_pos, currency: USD, kind_literal: cap }
+          - { slot: huge_neg, amount: huge_neg, currency: USD, kind_literal: cap }
+    fields:
+      total_award: { type: number }
+      cur: { type: text }
+      fy: { type: text }
+      huge_pos: { type: number }
+      huge_neg: { type: number }
+"#;
+    let schema = KbSchema::parse_yaml(yaml)?;
+    let md = concat!(
+        "---\n",
+        "id: fin-1\n",
+        "title: ADR-0002 Financial Aliases\n",
+        "type: fin_entry\n",
+        "total_award: 75000.25\n",
+        "cur: gbp\n",
+        "fy: FY2026\n",
+        "huge_pos: 1e305\n",
+        "huge_neg: -1e305\n",
+        "---\n\nBody.\n"
+    );
+    let parsed = parse_entry(md)?;
+    let proj = project_entry_protocols("fin2", "fin-1", schema.types.get("fin_entry"), &parsed, &[]);
+    assert_eq!(proj.quantities.len(), 3);
+    assert_eq!(proj.quantities[0].slot, "grant");
+    assert_eq!(proj.quantities[0].value_micros, 75_000_250_000);
+    assert_eq!(proj.quantities[0].unit, "GBP");
+    assert_eq!(proj.quantities[0].kind, "obligated");
+    assert_eq!(proj.quantities[0].period.as_deref(), Some("FY2026"));
+    assert_eq!(proj.quantities[0].denominator.as_deref(), Some("recipient"));
+    assert_eq!(proj.quantities[1].value_micros, i64::MAX);
+    assert_eq!(proj.quantities[2].value_micros, i64::MIN);
+    Ok(())
+}

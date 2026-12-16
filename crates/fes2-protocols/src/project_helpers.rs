@@ -145,20 +145,24 @@ pub(crate) fn resolve_slot_or_literal(
 }
 
 pub(crate) fn scale_to_micros(val: f64) -> i64 {
-    let scaled = (val * 1_000_000.0).round();
-    if !scaled.is_finite() {
+    if val.is_nan() {
         return 0;
     }
-    if scaled >= i64::MAX as f64 {
+    let scaled = (val * 1_000_000.0).round();
+    if scaled.is_nan() {
+        return 0;
+    }
+    if scaled == f64::INFINITY || scaled >= i64::MAX as f64 {
         return i64::MAX;
     }
-    if scaled <= i64::MIN as f64 {
+    if scaled == f64::NEG_INFINITY || scaled <= i64::MIN as f64 {
         return i64::MIN;
     }
     scaled as i64
 }
 
-pub(crate) fn is_promoting_verif_rec(rec: &MetaRecord) -> bool {
+/// Returns `true` if a `MetaRecord` is a promoting verification record (non-negative verdict, non-self-cite, non-tier-3).
+pub fn is_promoting_verification(rec: &MetaRecord) -> bool {
     if rec.kind != MetaKind::Verification {
         return false;
     }

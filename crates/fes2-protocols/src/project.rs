@@ -1,6 +1,6 @@
 use crate::project_helpers::{
     eval_verification_state, field_as_f64, field_as_str, field_as_string_list,
-    is_promoting_verif_rec, normalize_address, parse_temporal_bounds, resolve_slot_or_literal,
+    is_promoting_verification, normalize_address, parse_temporal_bounds, resolve_slot_or_literal,
     scale_to_micros, yaml_map_bool, yaml_map_str,
 };
 use fes2_model::{split_entry_ref, MetaKind, MetaRecord, TypeSpec};
@@ -240,10 +240,8 @@ fn project_locatable(
         "point"
     } else if normalized_address.is_some() {
         "address"
-    } else if country.is_some() || region.is_some() || subregion.is_some() || code.is_some() {
-        "jurisdiction"
     } else {
-        "area"
+        "jurisdiction"
     };
 
     let slot = yaml_map_str(map, "slot").unwrap_or("primary").to_owned();
@@ -298,23 +296,39 @@ fn push_quantity_map(
     parsed: &ParsedEntry,
     out: &mut Vec<QuantityRow>,
 ) {
-    let Some(val_field) = yaml_map_str(map, "value") else {
+    let Some(val_field) = yaml_map_str(map, "value").or_else(|| yaml_map_str(map, "amount")) else {
         return;
     };
     let Some(val) = field_as_f64(&parsed.fields, val_field).filter(|v| v.is_finite()) else {
         return;
     };
-    let unit = resolve_slot_or_literal(map, &parsed.fields, "unit", "UNIT").to_ascii_uppercase();
-    let kind = resolve_slot_or_literal(map, &parsed.fields, "kind", val_field);
+    let unit_slot = if yaml_map_str(map, "unit").is_some() {
+        "unit"
+    } else {
+        "currency"
+    };
+    let unit = resolve_slot_or_literal(map, &parsed.fields, unit_slot, "UNIT").to_ascii_uppercase();
+    let kind_slot = if yaml_map_str(map, "kind").is_some() {
+        "kind"
+    } else {
+        "kind_literal"
+    };
+    let kind = resolve_slot_or_literal(map, &parsed.fields, kind_slot, val_field);
     let default_summable = !matches!(
         kind.to_ascii_lowercase().as_str(),
         "per_diem" | "rate" | "ratio" | "percent" | "pct"
     );
     let summable = yaml_map_bool(map, "summable").unwrap_or(default_summable);
     let as_of = yaml_map_str(map, "as_of").and_then(|f| field_as_str(&parsed.fields, f));
-    let period = yaml_map_str(map, "period").and_then(|f| field_as_str(&parsed.fields, f));
-    let denominator =
-        yaml_map_str(map, "denominator").and_then(|f| field_as_str(&parsed.fields, f));
+    let period = yaml_map_str(map, "period")
+        .or_else(|| yaml_map_str(map, "fiscal_year"))
+        .and_then(|f| field_as_str(&parsed.fields, f));
+    let denominator = if yaml_map_str(map, "denominator").is_some() {
+        let d = resolve_slot_or_literal(map, &parsed.fields, "denominator", "");
+        (!d.is_empty()).then_some(d)
+    } else {
+        None
+    };
     let slot = yaml_map_str(map, "slot").unwrap_or(val_field).to_owned();
     out.push(QuantityRow {
         kb: kb.to_owned(),
@@ -437,7 +451,7 @@ fn project_verifications(
 ) {
     let superseded_ids: BTreeSet<&str> = records
         .iter()
-        .filter(|r| r.resolved || is_promoting_verif_rec(r))
+        .filter(|r| r.resolved || is_promoting_verification(r))
         .filter_map(|r| r.supersedes.as_deref())
         .collect();
     for rec in records {

@@ -6,10 +6,15 @@ use fes2_protocols::{
     normalize_address, AliasRow, HubSpokeRow, IdentifierRow, LocationRow, QuantityRow, TemporalRow,
     VerificationRow,
 };
-use rusqlite::{params, params_from_iter, types::Value as SqlValue};
+use rusqlite::{params_from_iter, types::Value as SqlValue};
 use std::collections::BTreeMap;
 
 const EARTH_RADIUS_KM: f64 = 6371.0088;
+const RTREE_F32_PAD_DEG: f64 = 1e-4;
+
+fn radius_to_lat_deg(radius_km: f64) -> f64 {
+    (radius_km / EARTH_RADIUS_KM).to_degrees() + RTREE_F32_PAD_DEG
+}
 
 fn scope_in_clause(scope: &ReadScope, col: &str) -> Option<(String, Vec<SqlValue>)> {
     let kbs = scope.kbs();
@@ -32,13 +37,13 @@ pub fn haversine_km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
 }
 
 fn lon_ranges_for_radius(lat: f64, lon: f64, radius_km: f64) -> Vec<(f64, f64)> {
-    let lat_deg = radius_km / 111.32;
+    let lat_deg = radius_to_lat_deg(radius_km);
     if lat.abs() + lat_deg >= 89.9 {
         return vec![(-180.0, 180.0)];
     }
     let max_lat = (lat.abs() + lat_deg).min(89.9);
     let cos_lat = max_lat.to_radians().cos().max(0.001);
-    let lon_deg = (radius_km / (111.32 * cos_lat)).min(180.0);
+    let lon_deg = (lat_deg / cos_lat).min(180.0);
     if lon_deg >= 180.0 {
         return vec![(-180.0, 180.0)];
     }
@@ -60,6 +65,9 @@ impl SqliteIndex {
         start_s: i64,
         end_excl_s: i64,
     ) -> Result<Vec<TemporalRow>, FesError> {
+        if start_s >= end_excl_s {
+            return Ok(Vec::new());
+        }
         let Some((in_sql, mut args)) = scope_in_clause(scope, "kb") else {
             return Ok(Vec::new());
         };
@@ -110,7 +118,7 @@ impl SqliteIndex {
         let Some((in_sql, base_args)) = scope_in_clause(scope, "l.kb") else {
             return Ok(Vec::new());
         };
-        let lat_deg = radius_km / 111.32;
+        let lat_deg = radius_to_lat_deg(radius_km);
         let min_lat = (lat - lat_deg).max(-90.0);
         let max_lat = (lat + lat_deg).min(90.0);
         let has_rtree = self.has_rtree_support();
@@ -380,7 +388,6 @@ impl SqliteIndex {
             args.push(SqlValue::Text(tier.trim().to_owned()));
         }
         sql.push_str(" ORDER BY kb, id, record_id");
-        let _ = params![];
         let mut stmt = self.conn.prepare(&sql).map_err(sql_err)?;
         let rows = stmt
             .query_map(params_from_iter(args), |r| {

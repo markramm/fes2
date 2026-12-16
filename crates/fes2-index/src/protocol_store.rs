@@ -228,13 +228,14 @@ pub(crate) fn append_protocol_dump_lines(
     lines: &mut Vec<String>,
 ) -> Result<(), FesError> {
     dump_temporal_loc_qty(conn, lines)?;
+    dump_location_rtree(conn, lines)?;
     dump_ident_hub_verif(conn, lines)
 }
 
 fn dump_temporal_loc_qty(conn: &Connection, lines: &mut Vec<String>) -> Result<(), FesError> {
     push_dump_rows(
         conn,
-        "SELECT kb, id, slot, start_s, end_excl_s, end_open, precision FROM idx_temporal ORDER BY kb, id, slot, start_s",
+        "SELECT kb, id, slot, start_s, end_excl_s, end_open, precision FROM idx_temporal ORDER BY kb, id, slot, start_s, end_excl_s, end_open, precision",
         |r| {
             Ok(format!(
                 "TEMPORAL|{}|{}|{}|{}..{}|open={}|{}",
@@ -268,7 +269,7 @@ fn dump_temporal_loc_qty(conn: &Connection, lines: &mut Vec<String>) -> Result<(
     )?;
     push_dump_rows(
         conn,
-        "SELECT kb, id, slot, value_micros, unit, kind, summable FROM idx_quantity ORDER BY kb, id, slot, unit, kind",
+        "SELECT kb, id, slot, value_micros, unit, kind, summable FROM idx_quantity ORDER BY kb, id, slot, unit, kind, value_micros, summable",
         |r| {
             Ok(format!(
                 "QTY|{}|{}|{}|{}|{}|{}|sum={}",
@@ -279,6 +280,43 @@ fn dump_temporal_loc_qty(conn: &Connection, lines: &mut Vec<String>) -> Result<(
                 r.get::<_, String>(4)?,
                 r.get::<_, String>(5)?,
                 r.get::<_, i64>(6)?,
+            ))
+        },
+        lines,
+    )
+}
+
+fn dump_location_rtree(conn: &Connection, lines: &mut Vec<String>) -> Result<(), FesError> {
+    let has_rtree: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name = 'idx_location_rtree'",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(sql_err)?;
+    if has_rtree == 0 {
+        return Ok(());
+    }
+    let count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM idx_location_rtree", [], |r| r.get(0))
+        .map_err(sql_err)?;
+    lines.push(format!("RTREE_COUNT|{count}"));
+    push_dump_rows(
+        conn,
+        "SELECT l.kb, l.id, l.slot, CAST(r.min_lat AS TEXT), CAST(r.max_lat AS TEXT), CAST(r.min_lon AS TEXT), CAST(r.max_lon AS TEXT)
+         FROM idx_location l
+         JOIN idx_location_rtree r ON l.loc_rowid = r.loc_rowid
+         ORDER BY l.kb, l.id, l.slot, r.min_lat, r.min_lon",
+        |r| {
+            Ok(format!(
+                "RTREE|{}|{}|{}|{},{},{},{}",
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?,
             ))
         },
         lines,
@@ -330,7 +368,7 @@ fn dump_ident_hub_verif(conn: &Connection, lines: &mut Vec<String>) -> Result<()
     )?;
     push_dump_rows(
         conn,
-        "SELECT kb, id, record_id, target, state, COALESCE(source_tier,'') FROM idx_verification ORDER BY kb, id, record_id",
+        "SELECT kb, id, record_id, target, state, COALESCE(source_tier,'') FROM idx_verification ORDER BY kb, id, record_id, target, state",
         |r| {
             Ok(format!(
                 "VERIF|{}|{}|{}|{}|{}|tier={}",

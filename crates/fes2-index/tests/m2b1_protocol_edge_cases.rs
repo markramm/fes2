@@ -389,3 +389,45 @@ fn polar_latitude_clamping_finds_cross_longitude_sites_at_both_poles() -> TestRe
     assert_eq!(err_rad.code, ErrorCode::InvalidArgument);
     Ok(())
 }
+
+#[test]
+fn location_spherical_perimeter_zero_radius_and_empty_temporal_guard() -> TestResult {
+    let tmp = TempDir::new()?;
+    let root = tmp.path().join("geo");
+    std::fs::create_dir_all(&root)?;
+    let yaml = edge_kb_yaml("geo", false);
+    std::fs::write(root.join("kb.yaml"), &yaml)?;
+
+    // (8.99, 0.0) is ~999.64 km from (0.0, 0.0), which exceeded the old 1000/111.32 (=8.983°) bbox
+    std::fs::write(
+        root.join("origin.md"),
+        "---\nid: origin\ntitle: Origin\ntype: contract_q\nlat: 0.0\nlon: 0.0\nstart_date: \"2025-01-01\"\nend_date: \"2025-01-10\"\n---\n\nOrigin.\n",
+    )?;
+    std::fs::write(
+        root.join("edge999.md"),
+        "---\nid: edge999\ntitle: Perimeter\ntype: contract_q\nlat: 8.99\nlon: 0.0\n---\n\nEdge.\n",
+    )?;
+
+    let schema = KbSchema::parse_yaml(&yaml)?;
+    let mut idx = SqliteIndex::open_in_memory()?;
+    idx.sync_kb(&KbDiskSource {
+        kb_name: "geo",
+        root_dir: &root,
+        schema: &schema,
+        schema_raw: &yaml,
+    })?;
+
+    let scope = ReadScope::from_kbs(["geo"]);
+    let hits_1000 = idx.query_locations_within(&scope, 0.0, 0.0, 1000.0)?;
+    let ids_1000: Vec<&str> = hits_1000.iter().map(|(_, id, _)| id.as_str()).collect();
+    assert_eq!(ids_1000, vec!["origin", "edge999"]);
+
+    let hits_zero = idx.query_locations_within(&scope, 0.0, 0.0, 0.0)?;
+    let ids_zero: Vec<&str> = hits_zero.iter().map(|(_, id, _)| id.as_str()).collect();
+    assert_eq!(ids_zero, vec!["origin"]);
+
+    let (jan5, _, _) = parse_temporal_bounds("2025-01-05").ok_or("date")?;
+    assert!(idx.query_temporal_overlaps(&scope, jan5, jan5)?.is_empty());
+    assert!(idx.query_temporal_overlaps(&scope, jan5 + 100, jan5)?.is_empty());
+    Ok(())
+}

@@ -77,11 +77,58 @@ pub(crate) fn index_single_md_file(
         .unwrap_or(&fallback_id);
     let eid =
         EntryId::parse_lenient(id_str).or_else(|_| EntryId::parse(&EntryId::slugify(id_str)))?;
+    let content_hash = compute_blake3_hex(raw.as_bytes());
+    let entry_type = parsed
+        .fields
+        .get("type")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("note");
+    let meta_records = read_entry_meta_records(src.root_dir, &eid)?;
+    if already_deleted_id != Some(eid.as_str()) {
+        delete_entry_rows(tx, src.kb_name, eid.as_str(), has_rtree)?;
+    }
+    insert_entry_and_fts_rows(
+        tx,
+        src.kb_name,
+        eid.as_str(),
+        (&f.rel_path, &content_hash),
+        &parsed,
+        &meta_records,
+    )?;
+
+    index_facets_and_links(
+        tx,
+        src.kb_name,
+        src.schema,
+        eid.as_str(),
+        entry_type,
+        &parsed,
+    )?;
+    let proj = fes2_protocols::project_entry_protocols(
+        src.kb_name,
+        eid.as_str(),
+        src.schema.types.get(entry_type),
+        &parsed,
+        &meta_records,
+    );
+    insert_protocol_projections(tx, &proj, has_rtree)?;
+    Ok(Some(eid.as_str().to_owned()))
+}
+
+fn insert_entry_and_fts_rows(
+    tx: &Transaction<'_>,
+    kb_name: &str,
+    eid: &str,
+    path_and_hash: (&str, &str),
+    parsed: &ParsedEntry,
+    meta_records: &[MetaRecord],
+) -> Result<i64, FesError> {
+    let (rel_path, content_hash) = path_and_hash;
     let title = parsed
         .fields
         .get("title")
         .and_then(serde_json::Value::as_str)
-        .unwrap_or(id_str);
+        .unwrap_or(eid);
     let entry_type = parsed
         .fields
         .get("type")
@@ -95,15 +142,9 @@ pub(crate) fn index_single_md_file(
         .fields
         .get("status")
         .and_then(serde_json::Value::as_str);
-    let content_hash = compute_blake3_hex(raw.as_bytes());
     let fields_json = serde_json::to_string(&parsed.fields).unwrap_or_else(|_| "{}".to_owned());
+    let (v_cnt, s_cnt, sw_cnt, corr_sw_cnt, ch_cnt) = tally_meta_signals(parsed, meta_records);
 
-    let meta_records = read_entry_meta_records(src.root_dir, &eid)?;
-    let (v_cnt, s_cnt, sw_cnt, corr_sw_cnt, ch_cnt) = tally_meta_signals(&parsed, &meta_records);
-
-    if already_deleted_id != Some(eid.as_str()) {
-        delete_entry_rows(tx, src.kb_name, eid.as_str(), has_rtree)?;
-    }
     tx.execute(
         "INSERT INTO idx_entry (
             kb, id, title, entry_type, rel_path, summary, content_hash,
@@ -111,11 +152,11 @@ pub(crate) fn index_single_md_file(
             direct_status, verified_anchors, stale_anchors, negative_sweeps, corroborating_sweeps, open_challenges
          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
         params![
-            src.kb_name,
-            eid.as_str(),
+            kb_name,
+            eid,
             title,
             entry_type,
-            f.rel_path,
+            rel_path,
             summary,
             content_hash,
             i64::try_from(parsed.frontmatter_lines.0).unwrap_or(1),
@@ -137,27 +178,10 @@ pub(crate) fn index_single_md_file(
     let tags_text = extract_list_strings(&parsed.fields, "tags").join(" ");
     tx.execute(
         "INSERT INTO idx_fts (rowid, kb, id, title, summary, tags_text, body_text) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![entry_rowid, src.kb_name, eid.as_str(), title, summary.unwrap_or(""), tags_text, parsed.body_str()],
+        params![entry_rowid, kb_name, eid, title, summary.unwrap_or(""), tags_text, parsed.body_str()],
     )
     .map_err(sql_err)?;
-
-    index_facets_and_links(
-        tx,
-        src.kb_name,
-        src.schema,
-        eid.as_str(),
-        entry_type,
-        &parsed,
-    )?;
-    let proj = fes2_protocols::project_entry_protocols(
-        src.kb_name,
-        eid.as_str(),
-        src.schema.types.get(entry_type),
-        &parsed,
-        &meta_records,
-    );
-    insert_protocol_projections(tx, &proj, has_rtree)?;
-    Ok(Some(eid.as_str().to_owned()))
+    Ok(entry_rowid)
 }
 
 fn tally_meta_signals(doc: &ParsedEntry, records: &[MetaRecord]) -> (i64, i64, i64, i64, i64) {
