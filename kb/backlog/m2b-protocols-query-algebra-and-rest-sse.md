@@ -24,6 +24,7 @@ tracks:
   - adr-0007
   - adr-0008
   - adr-0009
+  - adr-0010
 ---
 
 # M2b: Protocol projections, graph topologies, `CollectionStore` backends, layered artifacts, and remote daemon
@@ -46,6 +47,8 @@ Deliver generalized protocol table projections, unified `idx_edge` graph travers
 5. **Per-KB `CollectionStore` Backends & Shared-Server Remote Mode (`[[adr-0009]]` §1–§2)**
    - Extract the `CollectionStore` trait and ship concrete `sqlite` / `log_stream` backends alongside `markdown_dir`, all indexing into the shared FTS5, protocol, and epistemic engine.
    - Add remote client mode (`FES2_URL` / `--remote`) over TLS/Tailscale with authenticated per-KB `Principal` read/write scopes.
+6. **Zero-Cost Authz & Retention Seams (`[[adr-0010]]`)**
+   - Require explicit `ReadScope` on every `SqliteIndex` / `QueryPlanner` / `idx_location_rtree` / `idx_edge` query, route engine handle resolution through a default `AllowAll` `Authorizer` trait, tag `SseEvent` with `kb`, and add the durable->ephemeral `depends_on` `lint` invariant.
 
 ## Acceptance Criteria
 

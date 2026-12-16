@@ -86,7 +86,7 @@ cargo run -p fes2-surfaces --bin fes -- lint --format text
 ## Documentation & Workspace Crates
 
 - **Design overview:** [`kb/design.md`](kb/design.md)
-- **Architecture Decision Records:** [`kb/adrs/`](kb/adrs/) (ADR-0001 through ADR-0009)
+- **Architecture Decision Records:** [`kb/adrs/`](kb/adrs/) (ADR-0001 through ADR-0010)
 - **Workspace crates** (strict DAG leaf -> top):
   - `fes2-model` — pure domain types, schema parser, error contracts
   - `fes2-patch` — byte-preserving frontmatter/Markdown patcher & blake3 anchor hashing
