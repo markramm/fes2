@@ -1,5 +1,5 @@
 use fes2_index::{KbDiskSource, SqliteIndex};
-use fes2_model::{ErrorCode, FesError, KbSchema};
+use fes2_model::{EntryId, ErrorCode, FesError, KbSchema, RetentionPolicy, StorageKind};
 use fes2_patch::compute_blake3_hex;
 use fes2_protocols::validate_schema_protocols;
 use serde::Deserialize;
@@ -13,6 +13,8 @@ pub struct KbHandle {
     root_dir: PathBuf,
     schema: KbSchema,
     schema_raw: String,
+    storage: StorageKind,
+    retention: RetentionPolicy,
 }
 
 impl KbHandle {
@@ -30,6 +32,43 @@ impl KbHandle {
 
     pub fn schema_raw(&self) -> &str {
         &self.schema_raw
+    }
+
+    pub fn storage(&self) -> StorageKind {
+        self.storage
+    }
+
+    pub fn retention(&self) -> RetentionPolicy {
+        self.retention
+    }
+
+    pub fn read_entry_raw(&self, rel_path: &str) -> Result<String, FesError> {
+        let abs = self.root_dir.join(rel_path);
+        std::fs::read_to_string(&abs).map_err(|err| {
+            FesError::new(
+                ErrorCode::IoError,
+                format!("failed reading '{}': {err}", abs.display()),
+            )
+        })
+    }
+
+    pub fn read_meta_raw(&self, eid: &EntryId) -> Result<Option<String>, FesError> {
+        let meta_path = self
+            .root_dir
+            .join(".kb")
+            .join("meta")
+            .join(eid.encoded_meta_filename());
+        if !meta_path.exists() {
+            return Ok(None);
+        }
+        std::fs::read_to_string(&meta_path)
+            .map(Some)
+            .map_err(|err| {
+                FesError::new(
+                    ErrorCode::IoError,
+                    format!("failed reading '{}': {err}", meta_path.display()),
+                )
+            })
     }
 
     pub(crate) fn as_disk_source(&self) -> KbDiskSource<'_> {
@@ -92,15 +131,46 @@ impl LibraryContext {
 #[serde(untagged)]
 enum KbPathConfig {
     Simple(String),
-    Table { path: String },
+    Table {
+        path: String,
+        #[serde(default)]
+        storage: Option<StorageKind>,
+        #[serde(default)]
+        retention_ttl_days: Option<u32>,
+    },
 }
 
 impl KbPathConfig {
     fn as_path_str(&self) -> &str {
         match self {
             Self::Simple(s) => s,
-            Self::Table { path } => path,
+            Self::Table { path, .. } => path,
         }
+    }
+
+    fn resolved_storage_and_retention(&self) -> Result<(StorageKind, RetentionPolicy), FesError> {
+        let (storage, ttl) = match self {
+            Self::Simple(_) => (StorageKind::MarkdownDir, None),
+            Self::Table {
+                storage,
+                retention_ttl_days,
+                ..
+            } => (
+                storage.unwrap_or(StorageKind::MarkdownDir),
+                *retention_ttl_days,
+            ),
+        };
+        if matches!(storage, StorageKind::Sqlite | StorageKind::LogStream) {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!(
+                    "storage backend '{}' is planned for M2b (ADR-0009); omit storage or use 'markdown_dir'",
+                    storage.as_str()
+                ),
+            ));
+        }
+        let retention = ttl.map_or(RetentionPolicy::Permanent, RetentionPolicy::TtlDays);
+        Ok((storage, retention))
     }
 }
 
@@ -137,7 +207,12 @@ pub fn discover_library(
             .parent()
             .unwrap_or(&canonical_cwd)
             .to_path_buf();
-        let handle = load_kb_handle(None, &kb_dir)?;
+        let handle = load_kb_handle(
+            None,
+            &kb_dir,
+            StorageKind::MarkdownDir,
+            RetentionPolicy::Permanent,
+        )?;
         let lib_name = format!("local-{}", handle.name());
         let cache_db_path = compute_cache_db_path(&lib_name, &kb_dir, cache_dir_override);
         let mut kbs = BTreeMap::new();
@@ -263,7 +338,8 @@ fn load_from_library_toml(
                 resolved.display()
             )));
         }
-        let handle = load_kb_handle(Some(kb_name), &resolved)?;
+        let (storage, retention) = loc_cfg.resolved_storage_and_retention()?;
+        let handle = load_kb_handle(Some(kb_name), &resolved, storage, retention)?;
         kbs.insert(kb_name.clone(), handle);
     }
 
@@ -289,7 +365,8 @@ fn load_named_user_library(
                 format!("configured KB '{kb_name}' at '{path_str}' could not be opened: {err}"),
             )
         })?;
-        let handle = load_kb_handle(Some(kb_name), &resolved)?;
+        let (storage, retention) = loc_cfg.resolved_storage_and_retention()?;
+        let handle = load_kb_handle(Some(kb_name), &resolved, storage, retention)?;
         kbs.insert(kb_name.clone(), handle);
     }
     let cache_db_path = compute_cache_db_path(lib_name, Path::new(lib_name), cache_dir_override);
@@ -300,7 +377,12 @@ fn load_named_user_library(
     })
 }
 
-fn load_kb_handle(override_name: Option<&str>, kb_dir: &Path) -> Result<KbHandle, FesError> {
+fn load_kb_handle(
+    override_name: Option<&str>,
+    kb_dir: &Path,
+    storage: StorageKind,
+    retention: RetentionPolicy,
+) -> Result<KbHandle, FesError> {
     let schema_path = kb_dir.join("kb.yaml");
     let schema_raw = std::fs::read_to_string(&schema_path).map_err(|err| {
         FesError::new(
@@ -316,6 +398,8 @@ fn load_kb_handle(override_name: Option<&str>, kb_dir: &Path) -> Result<KbHandle
         root_dir: kb_dir.to_path_buf(),
         schema,
         schema_raw,
+        storage,
+        retention,
     })
 }
 
@@ -383,7 +467,9 @@ pub fn sync_specific_kbs(
     let mut indexed = 0usize;
     let mut removed = 0usize;
     for name in kb_names {
-        let handle = ctx.resolve_kb(Some(name))?;
+        let Ok(handle) = ctx.resolve_kb(Some(name)) else {
+            continue;
+        };
         let st = index.sync_kb(&handle.as_disk_source())?;
         indexed += st.files_indexed;
         removed += st.files_removed;

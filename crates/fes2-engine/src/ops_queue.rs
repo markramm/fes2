@@ -1,10 +1,11 @@
-use crate::library::{KbHandle, LibraryContext};
+use crate::authz::ScopedLibrary;
+use crate::library::KbHandle;
 use crate::ops_read::locate_entry;
 use crate::ops_write::exec_patch;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
-    split_entry_ref, EntryId, EpistemicState, FesError, LeaseOutcome, LeaseRecord, PatchOp,
-    PatchRequest, Principal, PulseEvent, QueueBoardOutcome, QueueBoardRequest, QueueClaimRequest,
+    split_entry_ref, Capability, EntryId, EpistemicState, FesError, LeaseOutcome, LeaseRecord,
+    PatchOp, PatchRequest, PulseEvent, QueueBoardOutcome, QueueBoardRequest, QueueClaimRequest,
     QueueHeartbeatRequest, QueueItem, QueuePulseOutcome, QueuePulseRequest, QueueReadyOutcome,
     QueueReadyRequest, QueueReleaseRequest, QueueTransitionRequest, TypeSpec,
 };
@@ -58,13 +59,13 @@ fn claimable_slots_for(tspec: &TypeSpec) -> Option<ClaimableSlots> {
 }
 
 fn target_handles<'a>(
-    ctx: &'a LibraryContext,
+    scoped: &ScopedLibrary<'a>,
     kb_opt: Option<&str>,
 ) -> Result<Vec<&'a KbHandle>, FesError> {
     if let Some(kb) = kb_opt {
-        Ok(vec![ctx.resolve_kb(Some(kb))?])
+        Ok(vec![scoped.resolve_kb_for(Some(kb), Capability::Read)?])
     } else {
-        Ok(ctx.handles().collect())
+        Ok(scoped.authorized_handles(Capability::Read))
     }
 }
 
@@ -139,12 +140,14 @@ fn build_queue_item(
 }
 
 fn collect_queue(
-    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     kb_opt: Option<&str>,
 ) -> Result<CollectedQueue, FesError> {
-    let handles = target_handles(ctx, kb_opt)?;
-    let active_leases = index.list_active_leases(kb_opt)?;
+    let handles = target_handles(scoped, kb_opt)?;
+    let scope = scoped.read_scope();
+    let mut active_leases = index.list_active_leases(kb_opt)?;
+    active_leases.retain(|l| scope.contains(&l.kb));
     let lease_map: HashMap<(String, String), LeaseRecord> = active_leases
         .iter()
         .map(|l| ((l.kb.clone(), l.id.clone()), l.clone()))
@@ -188,7 +191,7 @@ fn collect_queue(
 }
 
 fn blocker_is_settled(
-    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     collected: &CollectedQueue,
     bkb: &str,
@@ -206,7 +209,7 @@ fn blocker_is_settled(
                 |settled| settled.iter().any(|s| s == bstatus),
             );
     }
-    let Ok(blocker_kb) = ctx.resolve_kb(Some(bkb)) else {
+    let Ok(blocker_kb) = scoped.resolve_kb_for(Some(bkb), Capability::Read) else {
         return false;
     };
     let Some(summary) = index.get_entry_summary(blocker_kb.name(), bid) else {
@@ -237,7 +240,7 @@ fn blocker_is_settled(
 fn is_item_ready(
     item: &QueueItem,
     collected: &CollectedQueue,
-    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
 ) -> bool {
     if item.lease.is_some() {
@@ -250,7 +253,7 @@ fn is_item_ready(
     for raw_blocker in &item.blocked_by {
         let (kb_opt, bid) = split_entry_ref(raw_blocker);
         let bkb = kb_opt.unwrap_or(&item.kb);
-        if !blocker_is_settled(ctx, index, collected, bkb, bid) {
+        if !blocker_is_settled(scoped, index, collected, bkb, bid) {
             return false;
         }
     }
@@ -282,15 +285,15 @@ fn sort_queue_items(items: &mut [QueueItem]) {
 }
 
 pub fn exec_queue_board(
-    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     req: &QueueBoardRequest,
 ) -> Result<QueueBoardOutcome, FesError> {
-    let collected = collect_queue(ctx, index, req.kb.as_deref())?;
+    let collected = collect_queue(scoped, index, req.kb.as_deref())?;
     let ready_count = collected
         .items
         .iter()
-        .filter(|i| is_item_ready(i, &collected, ctx, index))
+        .filter(|i| is_item_ready(i, &collected, scoped, index))
         .count();
     let proposed_count = collected
         .items
@@ -310,7 +313,7 @@ pub fn exec_queue_board(
     }
 
     Ok(QueueBoardOutcome {
-        library: ctx.library_name.clone(),
+        library: scoped.library_name().to_owned(),
         lanes,
         active_leases: collected.active_leases,
         ready_count,
@@ -319,15 +322,15 @@ pub fn exec_queue_board(
 }
 
 pub fn exec_queue_ready(
-    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     req: &QueueReadyRequest,
 ) -> Result<QueueReadyOutcome, FesError> {
-    let collected = collect_queue(ctx, index, req.kb.as_deref())?;
+    let collected = collect_queue(scoped, index, req.kb.as_deref())?;
     let mut ready: Vec<QueueItem> = collected
         .items
         .iter()
-        .filter(|i| is_item_ready(i, &collected, ctx, index))
+        .filter(|i| is_item_ready(i, &collected, scoped, index))
         .cloned()
         .collect();
     sort_queue_items(&mut ready);
@@ -336,21 +339,21 @@ pub fn exec_queue_ready(
         ready.truncate(req.limit);
     }
     Ok(QueueReadyOutcome {
-        library: ctx.library_name.clone(),
+        library: scoped.library_name().to_owned(),
         total_ready,
         items: ready,
     })
 }
 
 pub fn exec_queue_claim(
-    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
     index: &mut SqliteIndex,
-    principal: &Principal,
     req: &QueueClaimRequest,
 ) -> Result<LeaseOutcome, FesError> {
-    let (handle, clean_id, _) = locate_entry(ctx, index, req.kb.as_deref(), &req.id)?;
+    let (handle, clean_id, _) =
+        locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Claim)?;
     let worker = if req.worker_id.trim().is_empty() {
-        &principal.actor
+        &scoped.principal().actor
     } else {
         &req.worker_id
     };
@@ -362,7 +365,7 @@ pub fn exec_queue_claim(
         req.ttl_secs,
     )?;
     Ok(LeaseOutcome {
-        library: ctx.library_name.clone(),
+        library: scoped.library_name().to_owned(),
         kb: handle.name().to_owned(),
         id: clean_id,
         action: "claimed".to_owned(),
@@ -371,20 +374,20 @@ pub fn exec_queue_claim(
 }
 
 pub fn exec_queue_heartbeat(
-    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
     index: &mut SqliteIndex,
-    principal: &Principal,
     req: &QueueHeartbeatRequest,
 ) -> Result<LeaseOutcome, FesError> {
-    let (handle, clean_id, _) = locate_entry(ctx, index, req.kb.as_deref(), &req.id)?;
+    let (handle, clean_id, _) =
+        locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Claim)?;
     let worker = if req.worker_id.trim().is_empty() {
-        &principal.actor
+        &scoped.principal().actor
     } else {
         &req.worker_id
     };
     let lease = index.heartbeat_lease(handle.name(), &clean_id, worker, req.ttl_secs)?;
     Ok(LeaseOutcome {
-        library: ctx.library_name.clone(),
+        library: scoped.library_name().to_owned(),
         kb: handle.name().to_owned(),
         id: clean_id,
         action: "heartbeat".to_owned(),
@@ -393,14 +396,15 @@ pub fn exec_queue_heartbeat(
 }
 
 pub fn exec_queue_release(
-    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
     index: &mut SqliteIndex,
     req: &QueueReleaseRequest,
 ) -> Result<LeaseOutcome, FesError> {
-    let (handle, clean_id, _) = locate_entry(ctx, index, req.kb.as_deref(), &req.id)?;
+    let (handle, clean_id, _) =
+        locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Claim)?;
     let removed = index.release_lease(handle.name(), &clean_id, req.worker_id.as_deref())?;
     Ok(LeaseOutcome {
-        library: ctx.library_name.clone(),
+        library: scoped.library_name().to_owned(),
         kb: handle.name().to_owned(),
         id: clean_id,
         action: if removed { "released" } else { "noop" }.to_owned(),
@@ -409,11 +413,12 @@ pub fn exec_queue_release(
 }
 
 pub fn exec_queue_transition(
-    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
     index: &mut SqliteIndex,
     req: &QueueTransitionRequest,
 ) -> Result<LeaseOutcome, FesError> {
-    let (handle, clean_id, _) = locate_entry(ctx, index, req.kb.as_deref(), &req.id)?;
+    let (handle, clean_id, _) =
+        locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Write)?;
     let state_field = index
         .get_entry_summary(handle.name(), &clean_id)
         .and_then(|s| handle.schema().types.get(&s.entry_type))
@@ -431,13 +436,13 @@ pub fn exec_queue_transition(
         }],
         dry_run: false,
     };
-    let _ = exec_patch(ctx, index, &patch_req)?;
+    let _ = exec_patch(scoped, index, &patch_req)?;
     if req.release_lease {
         let _ = index.release_lease(handle.name(), &clean_id, None)?;
     }
     let lease = index.active_lease_for(handle.name(), &clean_id)?;
     Ok(LeaseOutcome {
-        library: ctx.library_name.clone(),
+        library: scoped.library_name().to_owned(),
         kb: handle.name().to_owned(),
         id: clean_id,
         action: format!("transition:{}", req.to_status),
@@ -446,11 +451,11 @@ pub fn exec_queue_transition(
 }
 
 pub fn exec_queue_pulse(
-    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     req: &QueuePulseRequest,
 ) -> Result<QueuePulseOutcome, FesError> {
-    let collected = collect_queue(ctx, index, req.kb.as_deref())?;
+    let collected = collect_queue(scoped, index, req.kb.as_deref())?;
     let mut proposed: Vec<QueueItem> = collected
         .items
         .into_iter()
@@ -459,20 +464,12 @@ pub fn exec_queue_pulse(
     sort_queue_items(&mut proposed);
 
     let mut recent_meta = Vec::new();
-    for h in target_handles(ctx, req.kb.as_deref())? {
+    for h in target_handles(scoped, req.kb.as_deref())? {
         for (eid, _, _) in index.list_kb_entries_with_paths(h.name())? {
             let Ok(eid_parsed) = EntryId::parse_lenient(&eid) else {
                 continue;
             };
-            let meta_path = h
-                .root_dir()
-                .join(".kb")
-                .join("meta")
-                .join(eid_parsed.encoded_meta_filename());
-            if !meta_path.is_file() {
-                continue;
-            }
-            let Ok(meta_raw) = std::fs::read_to_string(&meta_path) else {
+            let Ok(Some(meta_raw)) = h.read_meta_raw(&eid_parsed) else {
                 continue;
             };
             if let Ok(recs) = parse_meta_jsonl(&meta_raw) {
@@ -498,7 +495,7 @@ pub fn exec_queue_pulse(
     }
 
     Ok(QueuePulseOutcome {
-        library: ctx.library_name.clone(),
+        library: scoped.library_name().to_owned(),
         active_leases: collected.active_leases,
         proposed,
         recent_meta,

@@ -413,6 +413,7 @@ fn serve_daemon_enforces_loopback_guards_and_token_auth() {
         socket: None,
         token_file: Some(tok_file.clone()),
         sync_interval_ms: 150,
+        authorizer: None,
     })
     .is_err());
 
@@ -422,6 +423,7 @@ fn serve_daemon_enforces_loopback_guards_and_token_auth() {
         socket: None,
         token_file: Some(tok_file.clone()),
         sync_interval_ms: 150,
+        authorizer: None,
     })
     .unwrap();
 
@@ -495,6 +497,7 @@ fn serve_daemon_streams_sse_mcp_and_routes_cli_with_wal_fallback() {
         socket: Some(sock_file.clone()),
         token_file: Some(tmp.path().join("state/serve.token")),
         sync_interval_ms: 150,
+        authorizer: None,
     })
     .unwrap();
     let addr = daemon.http_addr();

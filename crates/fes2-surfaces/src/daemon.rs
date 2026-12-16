@@ -1,12 +1,13 @@
+use crate::daemon_auth::{default_token_path, load_or_create_token};
 use crate::daemon_http::handle_http_connection;
-use fes2_engine::{Engine, EngineSession};
-use fes2_model::{ErrorCode, FesError, Outcome, Principal, Request, RpcEnvelope};
+use fes2_engine::{AllowAllAuthorizer, Authorizer, Engine, EngineSession};
+use fes2_model::{Capability, ErrorCode, FesError, Outcome, Principal, Request, RpcEnvelope};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener};
 #[cfg(unix)]
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 #[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -14,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 pub struct DaemonConfig {
     pub cwd: PathBuf,
@@ -22,11 +23,13 @@ pub struct DaemonConfig {
     pub socket: Option<PathBuf>,
     pub token_file: Option<PathBuf>,
     pub sync_interval_ms: u64,
+    pub authorizer: Option<Arc<dyn Authorizer>>,
 }
 
 #[derive(Clone, Debug)]
 pub struct SseEvent {
     pub name: &'static str,
+    pub kb: Option<String>,
     pub data_json: String,
 }
 
@@ -38,29 +41,48 @@ pub(crate) struct RpcWireRequest {
     pub request: Request,
 }
 
+struct SseSubscriber {
+    principal: Principal,
+    tx: mpsc::Sender<SseEvent>,
+}
+
 pub(crate) struct DaemonState {
     pub session: Mutex<EngineSession>,
+    pub authorizer: Arc<dyn Authorizer>,
     pub kb_roots: Vec<PathBuf>,
     pub cwd: PathBuf,
     pub token: String,
-    subscribers: Mutex<Vec<mpsc::Sender<SseEvent>>>,
+    subscribers: Mutex<Vec<SseSubscriber>>,
     pub shutdown: AtomicBool,
 }
 
 impl DaemonState {
-    pub(crate) fn subscribe(&self) -> mpsc::Receiver<SseEvent> {
+    pub(crate) fn subscribe(&self, principal: Principal) -> mpsc::Receiver<SseEvent> {
         let (tx, rx) = mpsc::channel();
         if let Ok(mut guard) = self.subscribers.lock() {
-            guard.push(tx);
+            guard.push(SseSubscriber { principal, tx });
         }
         rx
     }
 
-    pub(crate) fn broadcast(&self, name: &'static str, payload: Value) {
+    pub(crate) fn broadcast(&self, name: &'static str, kb: Option<String>, payload: Value) {
         let data_json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_owned());
-        let evt = SseEvent { name, data_json };
+        let evt = SseEvent {
+            name,
+            kb,
+            data_json,
+        };
         if let Ok(mut guard) = self.subscribers.lock() {
-            guard.retain(|tx| tx.send(evt.clone()).is_ok());
+            guard.retain(|sub| {
+                let allowed = evt
+                    .kb
+                    .as_deref()
+                    .is_none_or(|k| self.authorizer.permits(&sub.principal, k, Capability::Read));
+                if !allowed {
+                    return true;
+                }
+                sub.tx.send(evt.clone()).is_ok()
+            });
         }
     }
 
@@ -78,8 +100,8 @@ impl DaemonState {
             session.sync_for_request(&request)?;
             session.execute_as(principal, request)?
         };
-        if let Some((evt_name, payload)) = event_for_request(&req_snapshot, &outcome) {
-            self.broadcast(evt_name, payload);
+        if let Some((evt_name, evt_kb, payload)) = event_for_request(&req_snapshot, &outcome) {
+            self.broadcast(evt_name, evt_kb, payload);
         }
         Ok(outcome)
     }
@@ -146,21 +168,47 @@ impl DaemonHandle {
     }
 }
 
-pub fn event_for_request(req: &Request, outcome: &Outcome) -> Option<(&'static str, Value)> {
+pub fn event_for_request(
+    req: &Request,
+    outcome: &Outcome,
+) -> Option<(&'static str, Option<String>, Value)> {
     let payload = || serde_json::to_value(outcome).unwrap_or(Value::Null);
+    let outcome_kb = || match outcome {
+        Outcome::Write(w) => Some(w.kb.clone()),
+        Outcome::Meta(m) => Some(m.kb.clone()),
+        Outcome::Lease(l) => Some(l.kb.clone()),
+        Outcome::Orient(o) => o.focal_entry.as_ref().map(|f| f.kb.clone()),
+        Outcome::Init(_)
+        | Outcome::Query(_)
+        | Outcome::Entry(_)
+        | Outcome::Entries(_)
+        | Outcome::Section(_)
+        | Outcome::Neighbors(_)
+        | Outcome::Schema(_)
+        | Outcome::Lint(_)
+        | Outcome::Feedback(_)
+        | Outcome::QueueBoard(_)
+        | Outcome::QueueReady(_)
+        | Outcome::QueuePulse(_)
+        | Outcome::Commit(_)
+        | Outcome::Sync(_)
+        | Outcome::Health(_) => None,
+    };
     match req {
-        Request::Create(c) if !c.dry_run => Some(("entry.created", payload())),
-        Request::Patch(p) if !p.dry_run => Some(("entry.patched", payload())),
-        Request::Move(_) => Some(("entry.moved", payload())),
-        Request::Delete(d) if !d.dry_run => Some(("entry.deleted", payload())),
-        Request::MetaAppend(_) => Some(("meta.appended", payload())),
-        Request::MetaResolve(_) => Some(("meta.resolved", payload())),
+        Request::Create(c) if !c.dry_run => Some(("entry.created", outcome_kb(), payload())),
+        Request::Patch(p) if !p.dry_run => Some(("entry.patched", outcome_kb(), payload())),
+        Request::Move(_) => Some(("entry.moved", outcome_kb(), payload())),
+        Request::Delete(d) if !d.dry_run => Some(("entry.deleted", outcome_kb(), payload())),
+        Request::MetaAppend(_) => Some(("meta.appended", outcome_kb(), payload())),
+        Request::MetaResolve(_) => Some(("meta.resolved", outcome_kb(), payload())),
         Request::QueueClaim(_)
         | Request::QueueHeartbeat(_)
         | Request::QueueRelease(_)
-        | Request::QueueTransition(_) => Some(("lease.changed", payload())),
-        Request::Orient(o) if o.claim_worker.is_some() => Some(("lease.changed", payload())),
-        Request::Commit(c) if !c.dry_run => Some(("commit.created", payload())),
+        | Request::QueueTransition(_) => Some(("lease.changed", outcome_kb(), payload())),
+        Request::Orient(o) if o.claim_worker.is_some() => {
+            Some(("lease.changed", outcome_kb(), payload()))
+        }
+        Request::Commit(c) if !c.dry_run => Some(("commit.created", c.kb.clone(), payload())),
         Request::Init(_)
         | Request::Orient(_)
         | Request::Query(_)
@@ -185,7 +233,12 @@ pub fn event_for_request(req: &Request, outcome: &Outcome) -> Option<(&'static s
 }
 
 pub fn start_daemon(cfg: DaemonConfig) -> Result<DaemonHandle, FesError> {
-    let session = Engine::new(&cfg.cwd).open_session()?;
+    let authorizer: Arc<dyn Authorizer> = cfg
+        .authorizer
+        .unwrap_or_else(|| Arc::new(AllowAllAuthorizer));
+    let session = Engine::new(&cfg.cwd)
+        .with_authorizer(Arc::clone(&authorizer))
+        .open_session()?;
     let kb_roots = session.kb_roots();
     let library_name = session.library_name().to_owned();
     let token_file = cfg.token_file.unwrap_or_else(default_token_path);
@@ -220,6 +273,7 @@ pub fn start_daemon(cfg: DaemonConfig) -> Result<DaemonHandle, FesError> {
 
     let state = Arc::new(DaemonState {
         session: Mutex::new(session),
+        authorizer,
         kb_roots,
         cwd: cfg.cwd,
         token: token.clone(),
@@ -287,9 +341,7 @@ fn accept_http_loop(listener: TcpListener, state: Arc<DaemonState>) {
             Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(15));
             }
-            Err(_) => {
-                thread::sleep(Duration::from_millis(25));
-            }
+            Err(_) => thread::sleep(Duration::from_millis(25)),
         }
     }
 }
@@ -440,132 +492,10 @@ fn sync_watch_loop(state: Arc<DaemonState>, interval_ms: u64) {
             if indexed > 0 || removed > 0 {
                 state.broadcast(
                     "fs.synced",
+                    None,
                     json!({ "files_indexed": indexed, "files_removed": removed }),
                 );
             }
         }
     }
-}
-
-pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (x, y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
-}
-
-fn default_token_path() -> PathBuf {
-    if let Some(dir) = std::env::var_os("FES2_STATE_DIR").filter(|s| !s.is_empty()) {
-        return PathBuf::from(dir).join("serve.token");
-    }
-    if let Some(xdg) = std::env::var_os("XDG_STATE_HOME").filter(|s| !s.is_empty()) {
-        return PathBuf::from(xdg).join("fes2").join("serve.token");
-    }
-    if let Some(home) = std::env::var_os("HOME").filter(|s| !s.is_empty()) {
-        return PathBuf::from(home)
-            .join(".local")
-            .join("state")
-            .join("fes2")
-            .join("serve.token");
-    }
-    std::env::temp_dir().join("fes2-serve.token")
-}
-
-fn load_or_create_token(path: &Path) -> Result<String, FesError> {
-    if path.exists() {
-        let existing = std::fs::read_to_string(path).map_err(|e| {
-            FesError::new(
-                ErrorCode::IoError,
-                format!("failed reading token file '{}': {e}", path.display()),
-            )
-        })?;
-        let trimmed = existing.trim().to_owned();
-        if !trimmed.is_empty() {
-            if !trimmed.bytes().all(|b| b.is_ascii_graphic() && b != b';') {
-                return Err(FesError::new(
-                    ErrorCode::InvalidArgument,
-                    format!(
-                        "token file '{}' contains invalid non-HTTP-token characters",
-                        path.display()
-                    ),
-                ));
-            }
-            #[cfg(unix)]
-            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-            return Ok(trimmed);
-        }
-    }
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| {
-            FesError::new(
-                ErrorCode::IoError,
-                format!("failed creating token directory: {e}"),
-            )
-        })?;
-    }
-    let token = generate_random_hex_token();
-    #[cfg(unix)]
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(true)
-        .write(true)
-        .mode(0o600)
-        .open(path)
-        .map_err(|e| {
-            FesError::new(
-                ErrorCode::IoError,
-                format!("failed creating token file '{}': {e}", path.display()),
-            )
-        })?;
-    #[cfg(not(unix))]
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(true)
-        .write(true)
-        .open(path)
-        .map_err(|e| {
-            FesError::new(
-                ErrorCode::IoError,
-                format!("failed creating token file '{}': {e}", path.display()),
-            )
-        })?;
-    writeln!(file, "{token}").map_err(|e| {
-        FesError::new(
-            ErrorCode::IoError,
-            format!("failed writing token file '{}': {e}", path.display()),
-        )
-    })?;
-    #[cfg(unix)]
-    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-    Ok(token)
-}
-
-fn generate_random_hex_token() -> String {
-    let mut bytes = [0u8; 32];
-    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-        use std::io::Read;
-        if f.read_exact(&mut bytes).is_ok() {
-            return hex_encode(&bytes);
-        }
-    }
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let pid = u128::from(std::process::id());
-    let mixed = nanos ^ (pid.wrapping_mul(0x9E37_79B9_7F4A_7C15));
-    format!("{mixed:032x}{:032x}", mixed.rotate_left(41) ^ pid)
-}
-
-fn hex_encode(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    out
 }

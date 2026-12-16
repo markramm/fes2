@@ -1,12 +1,13 @@
+use crate::authz::ScopedLibrary;
 use crate::fs_lock::KbWriteLock;
-use crate::library::{KbHandle, LibraryContext};
+use crate::library::KbHandle;
 use crate::ops_read::{locate_entry, read_meta_with_status};
 use chrono::Utc;
 use fes2_index::compute_epistemic_summary;
 use fes2_index::SqliteIndex;
 use fes2_model::{
-    EntryId, ErrorCode, FesError, MetaAnchorTarget, MetaAppendRequest, MetaKind, MetaOutcome,
-    MetaRecord, MetaResolveRequest, Principal,
+    Capability, EntryId, ErrorCode, FesError, MetaAnchorTarget, MetaAppendRequest, MetaKind,
+    MetaOutcome, MetaRecord, MetaResolveRequest,
 };
 use fes2_patch::{compute_target_hash, encode_meta_jsonl_line, parse_entry_lenient};
 use std::fs::OpenOptions;
@@ -44,16 +45,20 @@ fn append_meta_record_line(
 }
 
 pub fn exec_meta_append(
-    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
     index: &mut SqliteIndex,
-    principal: &Principal,
     req: &MetaAppendRequest,
 ) -> Result<MetaOutcome, FesError> {
-    let (handle, clean_id, rel_path) = locate_entry(ctx, index, req.kb.as_deref(), &req.id)?;
+    let (handle, clean_id, rel_path) = locate_entry(
+        scoped,
+        index,
+        req.kb.as_deref(),
+        &req.id,
+        Capability::MetaAppend,
+    )?;
     let _guard = KbWriteLock::acquire(handle)?;
     validate_meta_append_policy(handle, req)?;
-    let raw = std::fs::read_to_string(handle.root_dir().join(&rel_path))
-        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
+    let raw = handle.read_entry_raw(&rel_path)?;
     let parsed = parse_entry_lenient(&raw, &clean_id)?;
     let eid = EntryId::parse_lenient(&clean_id)?;
 
@@ -71,7 +76,7 @@ pub fn exec_meta_append(
     };
 
     let actor = if req.author.trim().is_empty() {
-        principal.actor.clone()
+        scoped.principal().actor.clone()
     } else {
         req.author.clone()
     };
@@ -99,7 +104,7 @@ pub fn exec_meta_append(
     let epistemic = compute_epistemic_summary(index, handle.name(), &clean_id)?;
 
     Ok(MetaOutcome {
-        library: ctx.library_name.clone(),
+        library: scoped.library_name().to_owned(),
         kb: handle.name().to_owned(),
         id: clean_id,
         records: all_records,
@@ -108,15 +113,19 @@ pub fn exec_meta_append(
 }
 
 pub fn exec_meta_resolve(
-    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
     index: &mut SqliteIndex,
-    principal: &Principal,
     req: &MetaResolveRequest,
 ) -> Result<MetaOutcome, FesError> {
-    let (handle, clean_id, rel_path) = locate_entry(ctx, index, req.kb.as_deref(), &req.id)?;
+    let (handle, clean_id, rel_path) = locate_entry(
+        scoped,
+        index,
+        req.kb.as_deref(),
+        &req.id,
+        Capability::TransitionApprove,
+    )?;
     let _guard = KbWriteLock::acquire(handle)?;
-    let raw = std::fs::read_to_string(handle.root_dir().join(&rel_path))
-        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
+    let raw = handle.read_entry_raw(&rel_path)?;
     let parsed = parse_entry_lenient(&raw, &clean_id)?;
     let eid = EntryId::parse_lenient(&clean_id)?;
     let existing = read_meta_with_status(handle, &eid, &parsed)?;
@@ -168,7 +177,7 @@ pub fn exec_meta_resolve(
     }
 
     let actor = if req.author.trim().is_empty() {
-        principal.actor.clone()
+        scoped.principal().actor.clone()
     } else {
         req.author.clone()
     };
@@ -196,7 +205,7 @@ pub fn exec_meta_resolve(
     let epistemic = compute_epistemic_summary(index, handle.name(), &clean_id)?;
 
     Ok(MetaOutcome {
-        library: ctx.library_name.clone(),
+        library: scoped.library_name().to_owned(),
         kb: handle.name().to_owned(),
         id: clean_id,
         records: all_records,

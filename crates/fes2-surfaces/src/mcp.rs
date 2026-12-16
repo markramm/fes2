@@ -9,7 +9,7 @@ use std::path::Path;
 
 pub struct McpDispatchResult {
     pub response: Option<Value>,
-    pub event: Option<(&'static str, Value)>,
+    pub event: Option<(&'static str, Option<String>, Value)>,
 }
 
 pub fn handle_mcp_message(

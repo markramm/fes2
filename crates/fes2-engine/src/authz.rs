@@ -1,0 +1,135 @@
+use crate::library::{KbHandle, LibraryContext};
+use fes2_model::{Capability, ErrorCode, FesError, Principal, ReadScope};
+use std::path::Path;
+
+/// Authorization seam deciding whether `principal` holds `capability` on collection `kb` (ADR-0010 §3).
+pub trait Authorizer: Send + Sync {
+    fn permits(&self, principal: &Principal, kb: &str, capability: Capability) -> bool;
+}
+
+/// Default local single-user policy permitting every operation on every collection.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct AllowAllAuthorizer;
+
+impl Authorizer for AllowAllAuthorizer {
+    fn permits(&self, _principal: &Principal, _kb: &str, _capability: Capability) -> bool {
+        true
+    }
+}
+
+/// Capability-scoped view of a `LibraryContext` bound to one `(Principal, Authorizer)` pair.
+pub struct ScopedLibrary<'a> {
+    ctx: &'a LibraryContext,
+    principal: &'a Principal,
+    auth: &'a dyn Authorizer,
+}
+
+impl<'a> ScopedLibrary<'a> {
+    pub fn new(
+        ctx: &'a LibraryContext,
+        principal: &'a Principal,
+        auth: &'a dyn Authorizer,
+    ) -> Self {
+        Self {
+            ctx,
+            principal,
+            auth,
+        }
+    }
+
+    pub fn library_name(&self) -> &str {
+        &self.ctx.library_name
+    }
+
+    pub fn cache_db_path(&self) -> &Path {
+        &self.ctx.cache_db_path
+    }
+
+    pub fn principal(&self) -> &Principal {
+        self.principal
+    }
+
+    pub fn permits(&self, kb: &str, cap: Capability) -> bool {
+        self.auth.permits(self.principal, kb, cap)
+    }
+
+    pub fn read_scope(&self) -> ReadScope {
+        ReadScope::from_kbs(
+            self.authorized_handles(Capability::Read)
+                .into_iter()
+                .map(KbHandle::name),
+        )
+    }
+
+    pub fn authorized_handles(&self, cap: Capability) -> Vec<&'a KbHandle> {
+        self.ctx
+            .handles()
+            .filter(|h| self.auth.permits(self.principal, h.name(), cap))
+            .collect()
+    }
+
+    pub fn require_capability(&self, kb: &str, cap: Capability) -> Result<(), FesError> {
+        if self.auth.permits(self.principal, kb, cap) {
+            return Ok(());
+        }
+        Err(FesError::new(
+            ErrorCode::PermissionDenied,
+            format!(
+                "permission '{}' denied on KB '{kb}' for actor '{}'",
+                cap.as_str(),
+                self.principal.actor
+            ),
+        ))
+    }
+
+    pub fn resolve_kb_for(
+        &self,
+        requested: Option<&str>,
+        cap: Capability,
+    ) -> Result<&'a KbHandle, FesError> {
+        if let Some(name) = requested {
+            let Ok(handle) = self.ctx.resolve_kb(Some(name)) else {
+                return Err(FesError::new(
+                    ErrorCode::KbNotFound,
+                    format!(
+                        "knowledge base '{name}' not found in library '{}'",
+                        self.ctx.library_name
+                    ),
+                )
+                .with_candidate_kbs(self.read_scope().kbs()));
+            };
+            self.require_capability(handle.name(), cap)?;
+            return Ok(handle);
+        }
+
+        let candidates = self.authorized_handles(cap);
+        match candidates.len() {
+            1 => Ok(candidates[0]),
+            0 if self.ctx.kb_names().is_empty() => Err(FesError::new(
+                ErrorCode::KbNotFound,
+                "no knowledge bases registered",
+            )),
+            0 => Err(FesError::new(
+                ErrorCode::PermissionDenied,
+                format!(
+                    "permission '{}' denied for actor '{}' across library '{}'",
+                    cap.as_str(),
+                    self.principal.actor,
+                    self.ctx.library_name
+                ),
+            )),
+            _ => {
+                let names: Vec<String> = candidates.iter().map(|h| h.name().to_owned()).collect();
+                Err(FesError::new(
+                    ErrorCode::InvalidArgument,
+                    format!(
+                        "library '{}' contains multiple KBs ({}); specify one with -k <kb>",
+                        self.ctx.library_name,
+                        names.join(", ")
+                    ),
+                )
+                .with_candidate_kbs(names))
+            }
+        }
+    }
+}

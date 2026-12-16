@@ -1,3 +1,4 @@
+use crate::authz::{RetentionPolicy, StorageKind};
 use crate::epistemic::{EpistemicState, EpistemicSummary, MatchVerdict, SpanInfo};
 use crate::error::{ErrorCode, FesError};
 use crate::meta::{MetaRecord, VerificationStatus};
@@ -243,6 +244,10 @@ pub struct SchemaKbDetail {
     pub kb: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(default)]
+    pub storage: StorageKind,
+    #[serde(default)]
+    pub retention: RetentionPolicy,
     pub relations: BTreeMap<String, String>,
     pub types: BTreeMap<String, KbTypeSummary>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

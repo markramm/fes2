@@ -1,13 +1,14 @@
+use crate::authz::ScopedLibrary;
 use crate::fs_lock::{atomic_write_str, KbWriteLock};
-use crate::library::{KbHandle, LibraryContext};
+use crate::library::KbHandle;
 use crate::ops_read::{locate_entry, read_meta_with_status};
 use crate::validate::{
     coerce_fields_for_type, prepare_new_entry, validate_entry_fields, validate_state_transition,
 };
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
-    CreateRequest, DeleteRequest, EntryId, EpistemicState, ErrorCode, FesError, MoveRequest,
-    PatchOp, PatchRequest, VerificationStatus, WriteOutcome,
+    Capability, CreateRequest, DeleteRequest, EntryId, EpistemicState, ErrorCode, FesError,
+    MoveRequest, PatchOp, PatchRequest, VerificationStatus, WriteOutcome,
 };
 use fes2_patch::{
     apply_patch_ops, compute_blake3_hex, create_entry_markdown, parse_entry, parse_entry_lenient,
@@ -15,11 +16,11 @@ use fes2_patch::{
 };
 
 pub fn exec_create(
-    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
     index: &mut SqliteIndex,
     req: &CreateRequest,
 ) -> Result<WriteOutcome, FesError> {
-    let handle = ctx.resolve_kb(req.kb.as_deref())?;
+    let handle = scoped.resolve_kb_for(req.kb.as_deref(), Capability::Write)?;
     let _guard = KbWriteLock::acquire(handle)?;
     index.sync_kb(&handle.as_disk_source())?;
 
@@ -64,7 +65,7 @@ pub fn exec_create(
     if req.dry_run {
         let diff = render_unified_diff(&rel_path, "", &md);
         return Ok(WriteOutcome {
-            library: ctx.library_name.clone(),
+            library: scoped.library_name().to_owned(),
             entry_ref,
             kb: handle.name().to_owned(),
             id: eid.to_string(),
@@ -82,7 +83,7 @@ pub fn exec_create(
     let ep = compute_epistemic_summary(index, handle.name(), eid.as_str())?;
 
     Ok(WriteOutcome {
-        library: ctx.library_name.clone(),
+        library: scoped.library_name().to_owned(),
         entry_ref,
         kb: handle.name().to_owned(),
         id: eid.to_string(),
@@ -96,16 +97,16 @@ pub fn exec_create(
 }
 
 pub fn exec_patch(
-    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
     index: &mut SqliteIndex,
     req: &PatchRequest,
 ) -> Result<WriteOutcome, FesError> {
-    let (handle, clean_id, rel_path) = locate_entry(ctx, index, req.kb.as_deref(), &req.id)?;
+    let (handle, clean_id, rel_path) =
+        locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Write)?;
     let _guard = KbWriteLock::acquire(handle)?;
 
     let abs_path = handle.root_dir().join(&rel_path);
-    let current_raw = std::fs::read_to_string(&abs_path)
-        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
+    let current_raw = handle.read_entry_raw(&rel_path)?;
     let current_hash = compute_blake3_hex(current_raw.as_bytes());
 
     if let Some(expected) = &req.expect_hash {
@@ -142,6 +143,9 @@ pub fn exec_patch(
 
     validate_entry_fields(handle, entry_type, &patched.parsed.fields)?;
     if let Some(tspec) = handle.schema().types.get(entry_type) {
+        if transitions_into_settled(tspec, &before_parsed.fields, &patched.parsed.fields) {
+            scoped.require_capability(handle.name(), Capability::TransitionApprove)?;
+        }
         validate_state_transition(
             tspec,
             &before_parsed.fields,
@@ -158,7 +162,7 @@ pub fn exec_patch(
             .then(|| render_unified_diff(&rel_path, &current_raw, &patched.content));
         let sim_ep = simulate_dry_run_epistemic(handle, index, &clean_id, &patched.parsed)?;
         return Ok(WriteOutcome {
-            library: ctx.library_name.clone(),
+            library: scoped.library_name().to_owned(),
             entry_ref,
             kb: handle.name().to_owned(),
             id: clean_id,
@@ -178,7 +182,7 @@ pub fn exec_patch(
     let ep = compute_epistemic_summary(index, handle.name(), &clean_id)?;
 
     Ok(WriteOutcome {
-        library: ctx.library_name.clone(),
+        library: scoped.library_name().to_owned(),
         entry_ref,
         kb: handle.name().to_owned(),
         id: clean_id,
@@ -189,6 +193,21 @@ pub fn exec_patch(
         diff: None,
         epistemic_state: ep.state,
     })
+}
+
+fn transitions_into_settled(
+    tspec: &fes2_model::TypeSpec,
+    before: &std::collections::BTreeMap<String, serde_json::Value>,
+    after: &std::collections::BTreeMap<String, serde_json::Value>,
+) -> bool {
+    let Some(sm) = &tspec.state_machine else {
+        return false;
+    };
+    let before_val = before.get(&sm.field).and_then(serde_json::Value::as_str);
+    let Some(after_val) = after.get(&sm.field).and_then(serde_json::Value::as_str) else {
+        return false;
+    };
+    before_val != Some(after_val) && sm.settled.iter().any(|s| s == after_val)
 }
 
 fn coerce_patch_ops(handle: &KbHandle, entry_type: &str, ops: &[PatchOp]) -> Vec<PatchOp> {
@@ -253,15 +272,15 @@ fn simulate_dry_run_epistemic(
 }
 
 pub fn exec_move(
-    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
     index: &mut SqliteIndex,
     req: &MoveRequest,
 ) -> Result<WriteOutcome, FesError> {
-    let (handle, clean_id, old_rel) = locate_entry(ctx, index, req.kb.as_deref(), &req.id)?;
+    let (handle, clean_id, old_rel) =
+        locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Write)?;
     let _guard = KbWriteLock::acquire(handle)?;
     let old_abs = handle.root_dir().join(&old_rel);
-    let source_raw = std::fs::read_to_string(&old_abs)
-        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
+    let source_raw = handle.read_entry_raw(&old_rel)?;
     let new_abs = validate_move_destination(handle, &clean_id, &source_raw, &req.new_rel_path)?;
     if new_abs.exists() {
         return Err(FesError::new(
@@ -290,7 +309,7 @@ pub fn exec_move(
     let ep = compute_epistemic_summary(index, handle.name(), &clean_id)?;
 
     Ok(WriteOutcome {
-        library: ctx.library_name.clone(),
+        library: scoped.library_name().to_owned(),
         entry_ref: format!("{}:{clean_id}", handle.name()),
         kb: handle.name().to_owned(),
         id: clean_id,
@@ -371,15 +390,15 @@ fn validate_move_destination(
 }
 
 pub fn exec_delete(
-    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
     index: &mut SqliteIndex,
     req: &DeleteRequest,
 ) -> Result<WriteOutcome, FesError> {
-    let (handle, clean_id, rel_path) = locate_entry(ctx, index, req.kb.as_deref(), &req.id)?;
+    let (handle, clean_id, rel_path) =
+        locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Admin)?;
     let _guard = KbWriteLock::acquire(handle)?;
     let abs_path = handle.root_dir().join(&rel_path);
-    let raw = std::fs::read_to_string(&abs_path)
-        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
+    let raw = handle.read_entry_raw(&rel_path)?;
     let current_hash = compute_blake3_hex(raw.as_bytes());
     if let Some(expected) = &req.expect_hash {
         if expected != &current_hash {
@@ -395,7 +414,7 @@ pub fn exec_delete(
         let ep_state = compute_epistemic_summary(index, handle.name(), &clean_id)
             .map_or(EpistemicState::Unverified, |ep| ep.state);
         return Ok(WriteOutcome {
-            library: ctx.library_name.clone(),
+            library: scoped.library_name().to_owned(),
             entry_ref: format!("{}:{clean_id}", handle.name()),
             kb: handle.name().to_owned(),
             id: clean_id,
@@ -420,7 +439,7 @@ pub fn exec_delete(
     }
     index.sync_kb(&handle.as_disk_source())?;
     Ok(WriteOutcome {
-        library: ctx.library_name.clone(),
+        library: scoped.library_name().to_owned(),
         entry_ref: format!("{}:{clean_id}", handle.name()),
         kb: handle.name().to_owned(),
         id: clean_id,

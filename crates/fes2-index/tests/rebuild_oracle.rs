@@ -4,7 +4,7 @@ use fes2_index::{
 };
 use fes2_model::{
     render_init_kb_yaml, EntryId, EpistemicState, InitTemplate, KbSchema, MetaAnchorTarget,
-    MetaKind, MetaRecord, PatchOp, QueryRequest,
+    MetaKind, MetaRecord, PatchOp, QueryRequest, ReadScope,
 };
 use fes2_patch::{
     apply_patch_ops, compute_target_hash, create_entry_markdown, encode_meta_jsonl_line,
@@ -129,10 +129,11 @@ fn truth_functional_epistemic_propagation_tracks_staleness() -> TestResult {
     assert_eq!(compromised_syn.state, EpistemicState::Compromised);
     assert_eq!(compromised_syn.compromised_premises[0].id, "claim-dose");
 
+    let scope = ReadScope::from_kbs(["lab"]);
     let q_out = QueryPlanner::default().execute_query(
         &idx,
         "test-lib",
-        &["lab".into()],
+        &scope,
         &QueryRequest {
             kbs: vec!["lab".into()],
             text: None,

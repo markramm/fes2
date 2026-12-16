@@ -1,71 +1,79 @@
-use crate::library::{KbHandle, LibraryContext};
+use crate::authz::ScopedLibrary;
+use crate::library::KbHandle;
 use fes2_index::{compute_epistemic_summary, QueryPlanner, SqliteIndex};
 use fes2_model::{
-    EntryId, EntryProjection, ErrorCode, FesError, GetRequest, HealthOutcome, MetaAnchorTarget,
-    MetaListRequest, MetaOutcome, MetaRecordWithStatus, NeighborEdge, NeighborsOutcome,
-    NeighborsRequest, QueryOutcome, QueryRequest, SectionOutcome, SectionRequest,
+    Capability, EntryId, EntryProjection, ErrorCode, FesError, GetRequest, HealthOutcome,
+    MetaAnchorTarget, MetaListRequest, MetaOutcome, MetaRecordWithStatus, NeighborEdge,
+    NeighborsOutcome, NeighborsRequest, QueryOutcome, QueryRequest, SectionOutcome, SectionRequest,
 };
 use fes2_patch::{
     compute_blake3_hex, compute_target_hash, evaluate_verification, parse_entry_lenient,
     parse_meta_jsonl,
 };
 
-pub fn exec_health(ctx: &LibraryContext, index: &SqliteIndex) -> Result<HealthOutcome, FesError> {
+pub fn exec_health(
+    scoped: &ScopedLibrary<'_>,
+    index: &SqliteIndex,
+) -> Result<HealthOutcome, FesError> {
+    let scope = scoped.read_scope();
     Ok(HealthOutcome {
-        library: ctx.library_name.clone(),
-        cache_db_path: ctx.cache_db_path.to_string_lossy().into_owned(),
-        total_entries: index.total_entries(),
-        kbs: ctx.kb_names(),
+        library: scoped.library_name().to_owned(),
+        cache_db_path: scoped.cache_db_path().to_string_lossy().into_owned(),
+        total_entries: index.total_entries_in_scope(&scope),
+        kbs: scope.kbs(),
     })
 }
 
 pub fn exec_query(
-    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     req: &QueryRequest,
 ) -> Result<QueryOutcome, FesError> {
     for kb in &req.kbs {
-        ctx.resolve_kb(Some(kb))?;
+        scoped.resolve_kb_for(Some(kb), Capability::Read)?;
     }
-    QueryPlanner::default().execute_query(index, &ctx.library_name, &ctx.kb_names(), req)
+    let scope = scoped.read_scope();
+    QueryPlanner::default().execute_query(index, scoped.library_name(), &scope, req)
 }
 
 pub fn exec_get(
-    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     req: &GetRequest,
 ) -> Result<EntryProjection, FesError> {
-    let (handle, clean_id, rel_path) = locate_entry(ctx, index, req.kb.as_deref(), &req.id)?;
-    load_entry_projection(ctx, index, handle, &clean_id, &rel_path, req.max_body_lines)
+    let (handle, clean_id, rel_path) =
+        locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Read)?;
+    load_entry_projection(
+        scoped,
+        index,
+        handle,
+        &clean_id,
+        &rel_path,
+        req.max_body_lines,
+    )
 }
 
 pub fn exec_get_many(
-    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     reqs: &[GetRequest],
 ) -> Result<Vec<EntryProjection>, FesError> {
     let mut out = Vec::with_capacity(reqs.len());
     for req in reqs {
-        out.push(exec_get(ctx, index, req)?);
+        out.push(exec_get(scoped, index, req)?);
     }
     Ok(out)
 }
 
 pub(crate) fn load_entry_projection(
-    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     handle: &KbHandle,
     id: &str,
     rel_path: &str,
     max_body_lines: Option<usize>,
 ) -> Result<EntryProjection, FesError> {
-    let abs_path = handle.root_dir().join(rel_path);
-    let raw = std::fs::read_to_string(&abs_path).map_err(|err| {
-        FesError::new(
-            ErrorCode::IoError,
-            format!("failed reading '{}': {err}", abs_path.display()),
-        )
-    })?;
+    let raw = handle.read_entry_raw(rel_path)?;
     let parsed = parse_entry_lenient(&raw, id)?;
     let content_hash = compute_blake3_hex(raw.as_bytes());
     let title = parsed
@@ -98,7 +106,7 @@ pub(crate) fn load_entry_projection(
     let meta_records = read_meta_with_status(handle, &eid, &parsed)?;
 
     Ok(EntryProjection {
-        library: ctx.library_name.clone(),
+        library: scoped.library_name().to_owned(),
         entry_ref: format!("{}:{id}", handle.name()),
         kb: handle.name().to_owned(),
         id: id.to_owned(),
@@ -118,13 +126,13 @@ pub(crate) fn load_entry_projection(
 }
 
 pub fn exec_section(
-    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     req: &SectionRequest,
 ) -> Result<SectionOutcome, FesError> {
-    let (handle, clean_id, rel_path) = locate_entry(ctx, index, req.kb.as_deref(), &req.id)?;
-    let raw = std::fs::read_to_string(handle.root_dir().join(&rel_path))
-        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
+    let (handle, clean_id, rel_path) =
+        locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Read)?;
+    let raw = handle.read_entry_raw(&rel_path)?;
     let parsed = parse_entry_lenient(&raw, &clean_id)?;
     let content_hash = compute_blake3_hex(raw.as_bytes());
     let entry_ref = format!("{}:{clean_id}", handle.name());
@@ -148,7 +156,7 @@ pub fn exec_section(
         let target = MetaAnchorTarget::Heading(h.slug.clone());
         let value_hash = compute_target_hash(&parsed, &target, None)?;
         return Ok(SectionOutcome {
-            library: ctx.library_name.clone(),
+            library: scoped.library_name().to_owned(),
             entry_ref,
             kb: handle.name().to_owned(),
             id: clean_id,
@@ -174,7 +182,7 @@ pub fn exec_section(
         let target = MetaAnchorTarget::Block(clean.to_owned());
         let value_hash = compute_target_hash(&parsed, &target, None)?;
         return Ok(SectionOutcome {
-            library: ctx.library_name.clone(),
+            library: scoped.library_name().to_owned(),
             entry_ref,
             kb: handle.name().to_owned(),
             id: clean_id,
@@ -193,13 +201,13 @@ pub fn exec_section(
 }
 
 pub fn exec_meta_list(
-    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     req: &MetaListRequest,
 ) -> Result<MetaOutcome, FesError> {
-    let (handle, clean_id, rel_path) = locate_entry(ctx, index, req.kb.as_deref(), &req.id)?;
-    let raw = std::fs::read_to_string(handle.root_dir().join(rel_path))
-        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
+    let (handle, clean_id, rel_path) =
+        locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Read)?;
+    let raw = handle.read_entry_raw(&rel_path)?;
     let parsed = parse_entry_lenient(&raw, &clean_id)?;
     let eid = EntryId::parse_lenient(&clean_id)?;
     let mut records = read_meta_with_status(handle, &eid, &parsed)?;
@@ -208,7 +216,7 @@ pub fn exec_meta_list(
     }
     let epistemic = compute_epistemic_summary(index, handle.name(), &clean_id)?;
     Ok(MetaOutcome {
-        library: ctx.library_name.clone(),
+        library: scoped.library_name().to_owned(),
         kb: handle.name().to_owned(),
         id: clean_id,
         records,
@@ -217,14 +225,16 @@ pub fn exec_meta_list(
 }
 
 pub fn exec_neighbors(
-    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     req: &NeighborsRequest,
 ) -> Result<NeighborsOutcome, FesError> {
-    let (handle, clean_id, _) = locate_entry(ctx, index, req.kb.as_deref(), &req.id)?;
+    let (handle, clean_id, _) =
+        locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Read)?;
+    let scope = scoped.read_scope();
     let mut edges = Vec::new();
 
-    for (rel, dst_kb, dst_id) in index.outgoing_links(handle.name(), &clean_id)? {
+    for (rel, dst_kb, dst_id) in index.outgoing_links_in_scope(handle.name(), &clean_id, &scope)? {
         let title_opt = index.entry_title(&dst_kb, &dst_id);
         let resolved = title_opt.is_some();
         let ep = resolved
@@ -242,7 +252,7 @@ pub fn exec_neighbors(
         });
     }
 
-    for (rel, src_kb, src_id) in index.incoming_links(handle.name(), &clean_id)? {
+    for (rel, src_kb, src_id) in index.incoming_links_in_scope(handle.name(), &clean_id, &scope)? {
         let inv_rel = handle
             .schema()
             .relations
@@ -264,24 +274,26 @@ pub fn exec_neighbors(
     }
 
     Ok(NeighborsOutcome {
-        library: ctx.library_name.clone(),
+        library: scoped.library_name().to_owned(),
         kb: handle.name().to_owned(),
         id: clean_id,
         edges,
     })
 }
 
-/// Resolves `id` or `"kb:id"` across the active library, returning `(handle, clean_id, rel_path)`.
+/// Resolves `id` or `"kb:id"` inside the caller's authorized scope, requiring `Capability::Read` and `cap`.
 pub(crate) fn locate_entry<'a>(
-    ctx: &'a LibraryContext,
+    scoped: &ScopedLibrary<'a>,
     index: &SqliteIndex,
     kb_opt: Option<&str>,
     raw_id: &str,
+    cap: Capability,
 ) -> Result<(&'a KbHandle, String, String), FesError> {
     let (prefix_kb, id) = fes2_model::split_entry_ref(raw_id);
     let effective_kb = prefix_kb.or(kb_opt);
     if let Some(kb) = effective_kb {
-        let handle = ctx.resolve_kb(Some(kb))?;
+        let handle = scoped.resolve_kb_for(Some(kb), Capability::Read)?;
+        scoped.require_capability(handle.name(), cap)?;
         let Some(path) = index.entry_rel_path(handle.name(), id) else {
             return Err(FesError::new(
                 ErrorCode::NotFound,
@@ -291,7 +303,7 @@ pub(crate) fn locate_entry<'a>(
         Ok((handle, id.to_owned(), path))
     } else {
         let mut matches = Vec::new();
-        for h in ctx.handles() {
+        for h in scoped.authorized_handles(Capability::Read) {
             if let Some(path) = index.entry_rel_path(h.name(), id) {
                 matches.push((h, path));
             }
@@ -299,10 +311,14 @@ pub(crate) fn locate_entry<'a>(
         match matches.len() {
             0 => Err(FesError::new(
                 ErrorCode::NotFound,
-                format!("entry '{id}' not found in library '{}'", ctx.library_name),
+                format!(
+                    "entry '{id}' not found in library '{}'",
+                    scoped.library_name()
+                ),
             )),
             1 => {
                 let (h, path) = matches.remove(0);
+                scoped.require_capability(h.name(), cap)?;
                 Ok((h, id.to_owned(), path))
             }
             _ => {
@@ -325,16 +341,9 @@ pub(crate) fn read_meta_with_status(
     eid: &EntryId,
     parsed: &fes2_patch::ParsedEntry,
 ) -> Result<Vec<MetaRecordWithStatus>, FesError> {
-    let path = handle
-        .root_dir()
-        .join(".kb")
-        .join("meta")
-        .join(eid.encoded_meta_filename());
-    if !path.exists() {
+    let Some(raw) = handle.read_meta_raw(eid)? else {
         return Ok(Vec::new());
-    }
-    let raw = std::fs::read_to_string(&path)
-        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
+    };
     let recs = parse_meta_jsonl(&raw)?;
     Ok(recs
         .into_iter()

@@ -8,6 +8,7 @@ pub mod cli_meta_args;
 mod cli_meta_convert;
 pub mod cli_queue_args;
 pub mod daemon;
+mod daemon_auth;
 mod daemon_client;
 mod daemon_http;
 pub mod mcp;
@@ -130,6 +131,7 @@ fn dispatch_transport_command(cmd: &Commands, cwd: &Path, format: OutputFormat) 
             socket: socket.clone(),
             token_file: token_file.clone(),
             sync_interval_ms: 250,
+            authorizer: None,
         })),
         Commands::Init { .. }
         | Commands::Orient { .. }

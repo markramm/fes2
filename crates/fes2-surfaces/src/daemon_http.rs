@@ -1,4 +1,5 @@
-use crate::daemon::{constant_time_eq, DaemonState};
+use crate::daemon::DaemonState;
+use crate::daemon_auth::constant_time_eq;
 use crate::mcp::handle_mcp_message;
 use fes2_model::{ErrorCode, FesError, Principal, Request, RpcEnvelope};
 use serde_json::{json, Value};
@@ -220,8 +221,8 @@ fn handle_mcp_http(stream: &mut HttpStream, req: &HttpRequest, state: &DaemonSta
         };
         handle_mcp_message(&mut session, &state.cwd, &principal, raw)
     };
-    if let Some((evt_name, payload)) = dispatched.event {
-        state.broadcast(evt_name, payload);
+    if let Some((evt_name, evt_kb, payload)) = dispatched.event {
+        state.broadcast(evt_name, evt_kb, payload);
     }
     match dispatched.response {
         Some(val) => write_json_response(stream, 200, "OK", &val, None),
@@ -238,7 +239,8 @@ fn handle_sse(stream: &mut HttpStream, req: &HttpRequest, state: &DaemonState) {
         write_unauthorized(stream);
         return;
     }
-    let rx = state.subscribe();
+    let principal = extract_actor_principal(&req.headers, "sse");
+    let rx = state.subscribe(principal);
     let headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n: connected\n\n";
     if stream.write_all(headers.as_bytes()).is_err() || stream.flush().is_err() {
         return;

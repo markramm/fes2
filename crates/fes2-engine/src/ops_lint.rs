@@ -1,27 +1,30 @@
-use crate::library::{KbHandle, LibraryContext};
+use crate::authz::ScopedLibrary;
+use crate::library::KbHandle;
 use crate::validate::validate_entry_fields;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
-    EpistemicState, ErrorCode, FesError, LintFinding, LintOutcome, LintRequest, LintSeverity,
+    Capability, EpistemicState, FesError, LintFinding, LintOutcome, LintRequest, LintSeverity,
+    ReadScope,
 };
 use fes2_patch::{parse_entry, parse_entry_lenient};
 use fes2_protocols::lint_protocol_gates;
 
 pub fn exec_lint(
-    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     req: &LintRequest,
 ) -> Result<LintOutcome, FesError> {
     let handles: Vec<&KbHandle> = if let Some(kb) = &req.kb {
-        vec![ctx.resolve_kb(Some(kb))?]
+        vec![scoped.resolve_kb_for(Some(kb), Capability::Read)?]
     } else {
-        ctx.handles().collect()
+        scoped.authorized_handles(Capability::Read)
     };
+    let scope = scoped.read_scope();
 
     let mut findings = Vec::new();
     let mut checked_entries = 0usize;
     for handle in handles {
-        lint_single_kb(handle, index, &mut checked_entries, &mut findings)?;
+        lint_single_kb(handle, index, &scope, &mut checked_entries, &mut findings)?;
     }
 
     let error_count = findings
@@ -34,7 +37,7 @@ pub fn exec_lint(
         .count();
 
     Ok(LintOutcome {
-        library: ctx.library_name.clone(),
+        library: scoped.library_name().to_owned(),
         checked_entries,
         error_count,
         warning_count,
@@ -50,12 +53,12 @@ fn lint_kb_index_hygiene(
 ) -> Result<(), FesError> {
     for corrupt_rel in index.list_corrupt_files(handle.name())? {
         *checked_entries += 1;
-        let msg = match std::fs::read_to_string(handle.root_dir().join(&corrupt_rel)) {
+        let msg = match handle.read_entry_raw(&corrupt_rel) {
             Ok(raw) => match parse_entry(&raw) {
                 Ok(_) => "entry failed lenient frontmatter/ID validation during sync".to_owned(),
                 Err(err) => err.message,
             },
-            Err(err) => format!("failed reading file: {err}"),
+            Err(err) => err.message,
         };
         findings.push(LintFinding {
             kb: handle.name().to_owned(),
@@ -99,6 +102,7 @@ fn lint_kb_index_hygiene(
 fn lint_single_kb(
     handle: &KbHandle,
     index: &SqliteIndex,
+    scope: &ReadScope,
     checked_entries: &mut usize,
     findings: &mut Vec<LintFinding>,
 ) -> Result<(), FesError> {
@@ -107,8 +111,7 @@ fn lint_single_kb(
 
     for (id, etype, rel_path) in rows {
         *checked_entries += 1;
-        let raw = std::fs::read_to_string(handle.root_dir().join(&rel_path))
-            .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
+        let raw = handle.read_entry_raw(&rel_path)?;
         let parsed = match parse_entry_lenient(&raw, &id) {
             Ok(p) => p,
             Err(err) => {
@@ -167,7 +170,13 @@ fn lint_single_kb(
             .fields
             .get("status")
             .and_then(serde_json::Value::as_str);
-        check_links_and_epistemic(handle, index, &id, &rel_path, direct_status, findings)?;
+        check_links_and_epistemic(
+            handle,
+            index,
+            scope,
+            (&id, &rel_path, direct_status),
+            findings,
+        )?;
     }
     Ok(())
 }
@@ -175,12 +184,11 @@ fn lint_single_kb(
 fn check_links_and_epistemic(
     handle: &KbHandle,
     index: &SqliteIndex,
-    id: &str,
-    rel_path: &str,
-    direct_status: Option<&str>,
+    scope: &ReadScope,
+    (id, rel_path, direct_status): (&str, &str, Option<&str>),
     findings: &mut Vec<LintFinding>,
 ) -> Result<(), FesError> {
-    for (rel, dst_kb, dst_id) in index.outgoing_links(handle.name(), id)? {
+    for (rel, dst_kb, dst_id) in index.outgoing_links_in_scope(handle.name(), id, scope)? {
         if index.entry_title(&dst_kb, &dst_id).is_none() {
             findings.push(LintFinding {
                 kb: handle.name().to_owned(),

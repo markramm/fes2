@@ -1,5 +1,5 @@
 use crate::schema_sql::SqliteIndex;
-use fes2_model::{ErrorCode, FesError, KbSchema};
+use fes2_model::{ErrorCode, FesError, KbSchema, ReadScope};
 use fes2_protocols::LintIndexLookup;
 use rusqlite::params;
 use std::collections::BTreeMap;
@@ -22,12 +22,25 @@ impl LintIndexLookup for SqliteIndex {
 }
 
 impl SqliteIndex {
-    pub fn total_entries(&self) -> usize {
-        let count: i64 = self
+    pub fn total_entries_in_scope(&self, scope: &ReadScope) -> usize {
+        if scope.is_empty() {
+            return 0;
+        }
+        let mut stmt = match self
             .conn
-            .query_row("SELECT COUNT(*) FROM idx_entry", [], |r| r.get(0))
-            .unwrap_or(0);
-        usize::try_from(count).unwrap_or(0)
+            .prepare("SELECT kb, COUNT(*) FROM idx_entry GROUP BY kb")
+        {
+            Ok(s) => s,
+            Err(_) => return 0,
+        };
+        let rows = match stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))) {
+            Ok(r) => r,
+            Err(_) => return 0,
+        };
+        rows.flatten()
+            .filter(|(kb, _)| scope.contains(kb))
+            .map(|(_, c)| usize::try_from(c).unwrap_or(0))
+            .sum()
     }
 
     pub fn entry_exists(&self, kb: &str, id: &str) -> bool {
@@ -183,10 +196,11 @@ impl SqliteIndex {
         Ok(rows)
     }
 
-    pub fn outgoing_links(
+    pub fn outgoing_links_in_scope(
         &self,
         kb: &str,
         id: &str,
+        scope: &ReadScope,
     ) -> Result<Vec<(String, String, String)>, FesError> {
         let mut stmt = self
             .conn
@@ -205,14 +219,16 @@ impl SqliteIndex {
             })
             .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?
             .filter_map(Result::ok)
+            .filter(|(_, dst_kb, _)| scope.contains(dst_kb))
             .collect();
         Ok(rows)
     }
 
-    pub fn incoming_links(
+    pub fn incoming_links_in_scope(
         &self,
         kb: &str,
         id: &str,
+        scope: &ReadScope,
     ) -> Result<Vec<(String, String, String)>, FesError> {
         let mut stmt = self
             .conn
@@ -231,16 +247,18 @@ impl SqliteIndex {
             })
             .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?
             .filter_map(Result::ok)
+            .filter(|(_, src_kb, _)| scope.contains(src_kb))
             .collect();
         Ok(rows)
     }
 
-    pub fn step_relation_hop(
+    pub fn step_relation_hop_in_scope(
         &self,
         kb: &str,
         schema: &KbSchema,
         from_id: &str,
         hop_name: &str,
+        scope: &ReadScope,
     ) -> Vec<(String, String)> {
         let mut results = Vec::new();
         if let Ok(mut s1) = self.conn.prepare(
@@ -249,7 +267,7 @@ impl SqliteIndex {
             if let Ok(rows) = s1.query_map(params![kb, from_id, hop_name], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
             }) {
-                results.extend(rows.flatten());
+                results.extend(rows.flatten().filter(|(dst_kb, _)| scope.contains(dst_kb)));
             }
         }
         for (fwd_rel, rel_spec) in &schema.relations {
@@ -260,7 +278,7 @@ impl SqliteIndex {
                     if let Ok(rows) = s2.query_map(params![kb, from_id, fwd_rel], |r| {
                         Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
                     }) {
-                        results.extend(rows.flatten());
+                        results.extend(rows.flatten().filter(|(src_kb, _)| scope.contains(src_kb)));
                     }
                 }
             }

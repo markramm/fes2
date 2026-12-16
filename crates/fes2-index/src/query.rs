@@ -5,7 +5,9 @@ use crate::query_facets::{
     rescue_tag_and_id_matches, CandidateRow,
 };
 use crate::schema_sql::SqliteIndex;
-use fes2_model::{EntryHit, ErrorCode, FesError, MatchVerdict, QueryOutcome, QueryRequest};
+use fes2_model::{
+    EntryHit, ErrorCode, FesError, MatchVerdict, QueryOutcome, QueryRequest, ReadScope,
+};
 use rusqlite::params;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -55,20 +57,39 @@ impl<B: SearchBackend> QueryPlanner<B> {
         &self,
         index: &SqliteIndex,
         library_name: &str,
-        all_library_kbs: &[String],
+        scope: &ReadScope,
         req: &QueryRequest,
     ) -> Result<QueryOutcome, FesError> {
+        let scope_kbs = scope.kbs();
         let searched: Vec<String> = if req.kbs.is_empty() {
-            all_library_kbs.to_vec()
+            scope_kbs.clone()
         } else {
-            req.kbs.clone()
+            req.kbs
+                .iter()
+                .filter(|kb| scope.contains(kb))
+                .cloned()
+                .collect()
         };
         let searched_set: BTreeSet<&str> = searched.iter().map(String::as_str).collect();
-        let not_searched: Vec<String> = all_library_kbs
+        let not_searched: Vec<String> = scope_kbs
             .iter()
             .filter(|kb| !searched_set.contains(kb.as_str()))
             .cloned()
             .collect();
+        if searched.is_empty() {
+            return Ok(QueryOutcome {
+                library: library_name.to_owned(),
+                match_verdict: MatchVerdict::None,
+                match_basis: Vec::new(),
+                searched,
+                not_searched,
+                total: 0,
+                hits: Vec::new(),
+                tag_matches: Vec::new(),
+                identifier_matches: Vec::new(),
+                facets: BTreeMap::new(),
+            });
+        }
 
         let (candidates, used_relaxed_or) =
             fetch_candidates(&self.backend, index, &searched, req.text.as_deref())?;
@@ -422,11 +443,12 @@ mod tests {
         .unwrap();
 
         let planner = QueryPlanner::default();
+        let scope = fes2_model::ReadScope::from_kbs(["tiny"]);
         let and_out = planner
             .execute_query(
                 &idx,
                 "tiny-lib",
-                &["tiny".into()],
+                &scope,
                 &QueryRequest {
                     kbs: vec!["tiny".into()],
                     text: Some("cobalt catalyst".into()),
@@ -447,7 +469,7 @@ mod tests {
             .execute_query(
                 &idx,
                 "tiny-lib",
-                &["tiny".into()],
+                &scope,
                 &QueryRequest {
                     kbs: vec!["tiny".into()],
                     text: Some("cobalt unicorn".into()),

@@ -3,6 +3,7 @@
 //!
 //! Leaf crate of the FeS2 DAG: zero filesystem, SQLite, Git, or network I/O.
 
+pub mod authz;
 pub mod epistemic;
 pub mod error;
 pub mod id;
@@ -13,6 +14,7 @@ pub mod request;
 pub mod schema;
 pub mod templates;
 
+pub use authz::{Capability, ReadScope, RetentionPolicy, StorageKind};
 pub use epistemic::{CompromisedDep, EpistemicState, EpistemicSummary, MatchVerdict, SpanInfo};
 pub use error::{ErrorCode, ExitCategory, FesError, FieldViolation};
 pub use id::{split_entry_ref, EntryId};

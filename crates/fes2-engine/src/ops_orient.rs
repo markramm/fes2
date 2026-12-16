@@ -1,23 +1,24 @@
-use crate::library::{KbHandle, LibraryContext};
+use crate::authz::ScopedLibrary;
+use crate::library::KbHandle;
 use crate::ops_read::{load_entry_projection, locate_entry};
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
-    EntryHit, EntryProjection, ErrorCode, FesError, FieldType, KbOrientSummary, KbTypeSummary,
-    LeftOutItem, MetaRecordWithStatus, OrientOutcome, OrientRequest, OrientSectionSpec,
-    SchemaKbDetail, SchemaOutcome, SchemaRequest,
+    Capability, EntryHit, EntryProjection, ErrorCode, FesError, FieldType, KbOrientSummary,
+    KbTypeSummary, LeftOutItem, MetaRecordWithStatus, OrientOutcome, OrientRequest,
+    OrientSectionSpec, ReadScope, SchemaKbDetail, SchemaOutcome, SchemaRequest,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
 pub fn exec_orient(
-    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
     index: &mut SqliteIndex,
     req: &OrientRequest,
 ) -> Result<OrientOutcome, FesError> {
     if let (Some(profile_name), Some(focal_id)) = (&req.profile, &req.id) {
-        return exec_profile_orient(ctx, index, req, profile_name, focal_id);
+        return exec_profile_orient(scoped, index, req, profile_name, focal_id);
     }
     if let (Some(single_arg), None) = (&req.profile, &req.id) {
-        return exec_single_arg_orient(ctx, index, req, single_arg);
+        return exec_single_arg_orient(scoped, index, req, single_arg);
     }
     if req.claim_worker.is_some() {
         return Err(FesError::new(
@@ -27,9 +28,9 @@ pub fn exec_orient(
     }
 
     let handles: Vec<&KbHandle> = if let Some(kb_name) = &req.kb {
-        vec![ctx.resolve_kb(Some(kb_name))?]
+        vec![scoped.resolve_kb_for(Some(kb_name), Capability::Read)?]
     } else {
-        ctx.handles().collect()
+        scoped.authorized_handles(Capability::Read)
     };
 
     let mut kbs = Vec::with_capacity(handles.len());
@@ -60,7 +61,7 @@ pub fn exec_orient(
     }
 
     Ok(OrientOutcome {
-        library: ctx.library_name.clone(),
+        library: scoped.library_name().to_owned(),
         profile: None,
         kbs,
         focal_entry: None,
@@ -93,13 +94,14 @@ fn apply_focal_section_filters(focal: &mut EntryProjection, sec: &OrientSectionS
 }
 
 fn exec_profile_orient(
-    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
     index: &mut SqliteIndex,
     req: &OrientRequest,
     profile_name: &str,
     focal_id: &str,
 ) -> Result<OrientOutcome, FesError> {
-    let (handle, clean_id, rel_path) = locate_entry(ctx, index, req.kb.as_deref(), focal_id)?;
+    let (handle, clean_id, rel_path) =
+        locate_entry(scoped, index, req.kb.as_deref(), focal_id, Capability::Read)?;
     let Some(prof) = handle.schema().orient_profiles.get(profile_name) else {
         return Err(FesError::new(
             ErrorCode::NotFound,
@@ -111,6 +113,7 @@ fn exec_profile_orient(
         .with_did_you_mean(handle.schema().orient_profiles.keys().cloned().collect()));
     };
     if let Some(worker) = &req.claim_worker {
+        scoped.require_capability(handle.name(), Capability::Claim)?;
         let _ = index.claim_lease(
             handle.name(),
             &clean_id,
@@ -120,7 +123,8 @@ fn exec_profile_orient(
         )?;
     }
 
-    let mut focal = load_entry_projection(ctx, index, handle, &clean_id, &rel_path, None)?;
+    let scope = scoped.read_scope();
+    let mut focal = load_entry_projection(scoped, index, handle, &clean_id, &rel_path, None)?;
     if let Some(focal_sec) = prof
         .sections
         .iter()
@@ -144,12 +148,15 @@ fn exec_profile_orient(
                 .map(|id_s| vec![(handle.name().to_owned(), id_s.replace("{id}", &clean_id))])
                 .unwrap_or_default()
         } else {
-            follow_relation_paths(ctx, index, handle, &clean_id, &sec.follow)
+            follow_relation_paths(scoped, index, &scope, handle, &clean_id, &sec.follow)
         };
 
         let mut sec_hits = Vec::new();
         let mut sec_words = 0usize;
         for (tkb, tid) in target_refs {
+            if !scope.contains(&tkb) {
+                continue;
+            }
             if let Some(mut hit) = load_hit_for_orient(index, &tkb, &tid) {
                 let est_words = hit
                     .summary
@@ -191,7 +198,7 @@ fn exec_profile_orient(
     }
 
     Ok(OrientOutcome {
-        library: ctx.library_name.clone(),
+        library: scoped.library_name().to_owned(),
         profile: Some(profile_name.to_owned()),
         kbs: Vec::new(),
         focal_entry: Some(focal),
@@ -201,8 +208,9 @@ fn exec_profile_orient(
 }
 
 fn follow_relation_paths(
-    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
+    scope: &ReadScope,
     start_handle: &KbHandle,
     start_id: &str,
     paths: &[String],
@@ -215,10 +223,12 @@ fn follow_relation_paths(
         for hop in hops {
             let mut next_frontier = BTreeSet::new();
             for (cur_kb, cur_id) in &frontier {
-                let schema = ctx
-                    .resolve_kb(Some(cur_kb))
+                let schema = scoped
+                    .resolve_kb_for(Some(cur_kb), Capability::Read)
                     .map_or_else(|_| start_handle.schema(), KbHandle::schema);
-                for (nxt_kb, nxt_id) in index.step_relation_hop(cur_kb, schema, cur_id, hop) {
+                for (nxt_kb, nxt_id) in
+                    index.step_relation_hop_in_scope(cur_kb, schema, cur_id, hop, scope)
+                {
                     next_frontier.insert((nxt_kb, nxt_id));
                 }
             }
@@ -234,15 +244,20 @@ fn follow_relation_paths(
 }
 
 fn exec_single_arg_orient(
-    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
     index: &mut SqliteIndex,
     req: &OrientRequest,
     single_arg: &str,
 ) -> Result<OrientOutcome, FesError> {
-    if let Ok((handle, clean_id, rel_path)) =
-        locate_entry(ctx, index, req.kb.as_deref(), single_arg)
-    {
+    if let Ok((handle, clean_id, rel_path)) = locate_entry(
+        scoped,
+        index,
+        req.kb.as_deref(),
+        single_arg,
+        Capability::Read,
+    ) {
         if let Some(worker) = &req.claim_worker {
+            scoped.require_capability(handle.name(), Capability::Claim)?;
             let _ = index.claim_lease(
                 handle.name(),
                 &clean_id,
@@ -251,9 +266,12 @@ fn exec_single_arg_orient(
                 req.claim_ttl_secs.unwrap_or(1800),
             )?;
         }
-        let focal = load_entry_projection(ctx, index, handle, &clean_id, &rel_path, None)?;
+        let scope = scoped.read_scope();
+        let focal = load_entry_projection(scoped, index, handle, &clean_id, &rel_path, None)?;
         let mut sections: BTreeMap<String, Vec<EntryHit>> = BTreeMap::new();
-        for (_, dst_kb, dst_id) in index.outgoing_links(handle.name(), &clean_id)? {
+        for (_, dst_kb, dst_id) in
+            index.outgoing_links_in_scope(handle.name(), &clean_id, &scope)?
+        {
             if let Some(hit) = load_hit_for_orient(index, &dst_kb, &dst_id) {
                 sections
                     .entry("outgoing_links".to_owned())
@@ -261,7 +279,9 @@ fn exec_single_arg_orient(
                     .push(hit);
             }
         }
-        for (_, src_kb, src_id) in index.incoming_links(handle.name(), &clean_id)? {
+        for (_, src_kb, src_id) in
+            index.incoming_links_in_scope(handle.name(), &clean_id, &scope)?
+        {
             if let Some(hit) = load_hit_for_orient(index, &src_kb, &src_id) {
                 sections
                     .entry("incoming_links".to_owned())
@@ -270,7 +290,7 @@ fn exec_single_arg_orient(
             }
         }
         return Ok(OrientOutcome {
-            library: ctx.library_name.clone(),
+            library: scoped.library_name().to_owned(),
             profile: Some("default".to_owned()),
             kbs: Vec::new(),
             focal_entry: Some(focal),
@@ -278,7 +298,7 @@ fn exec_single_arg_orient(
             left_out: Vec::new(),
         });
     }
-    for h in ctx.handles() {
+    for h in scoped.authorized_handles(Capability::Read) {
         if h.schema().orient_profiles.contains_key(single_arg) {
             return Err(FesError::new(
                 ErrorCode::InvalidArgument,
@@ -369,17 +389,22 @@ fn load_hit_for_orient(index: &SqliteIndex, kb: &str, id: &str) -> Option<EntryH
     })
 }
 
-pub fn exec_schema(ctx: &LibraryContext, req: &SchemaRequest) -> Result<SchemaOutcome, FesError> {
+pub fn exec_schema(
+    scoped: &ScopedLibrary<'_>,
+    req: &SchemaRequest,
+) -> Result<SchemaOutcome, FesError> {
     let handles: Vec<&KbHandle> = if let Some(kb_name) = &req.kb {
-        vec![ctx.resolve_kb(Some(kb_name))?]
+        vec![scoped.resolve_kb_for(Some(kb_name), Capability::Read)?]
     } else {
-        ctx.handles().collect()
+        scoped.authorized_handles(Capability::Read)
     };
     let kbs = handles
         .into_iter()
         .map(|h| SchemaKbDetail {
             kb: h.name().to_owned(),
             description: h.schema().description.clone(),
+            storage: h.storage(),
+            retention: h.retention(),
             relations: summarize_schema_relations(h),
             types: summarize_schema_types(h),
             context: h.schema().context.clone(),
@@ -387,7 +412,7 @@ pub fn exec_schema(ctx: &LibraryContext, req: &SchemaRequest) -> Result<SchemaOu
         })
         .collect();
     Ok(SchemaOutcome {
-        library: ctx.library_name.clone(),
+        library: scoped.library_name().to_owned(),
         kbs,
     })
 }

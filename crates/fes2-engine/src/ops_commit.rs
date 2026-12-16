@@ -1,7 +1,7 @@
-use crate::library::LibraryContext;
+use crate::authz::ScopedLibrary;
 use crate::ops_read::locate_entry;
 use fes2_index::SqliteIndex;
-use fes2_model::{CommitOutcome, CommitRequest, EntryId, ErrorCode, FesError};
+use fes2_model::{Capability, CommitOutcome, CommitRequest, EntryId, ErrorCode, FesError};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -49,7 +49,7 @@ fn is_tracked_in_git(repo_root: &Path, rel_posix: &str) -> bool {
 }
 
 fn resolve_commit_targets(
-    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     req: &CommitRequest,
 ) -> Result<(PathBuf, Vec<String>), FesError> {
@@ -57,7 +57,8 @@ fn resolve_commit_targets(
     let mut rel_paths = BTreeSet::new();
 
     for raw_id in &req.ids {
-        let (handle, clean_id, rel_md) = locate_entry(ctx, index, req.kb.as_deref(), raw_id)?;
+        let (handle, clean_id, rel_md) =
+            locate_entry(scoped, index, req.kb.as_deref(), raw_id, Capability::Admin)?;
         let this_root = git_repo_root(handle.root_dir())?;
         if let Some(prev) = &repo_root {
             if prev != &this_root {
@@ -109,7 +110,7 @@ fn resolve_commit_targets(
 }
 
 pub fn exec_commit(
-    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     req: &CommitRequest,
 ) -> Result<CommitOutcome, FesError> {
@@ -126,14 +127,14 @@ pub fn exec_commit(
         ));
     }
 
-    let (root, committed_paths) = resolve_commit_targets(ctx, index, req)?;
+    let (root, committed_paths) = resolve_commit_targets(scoped, index, req)?;
 
     let mut status_args = vec!["status", "--porcelain", "--"];
     status_args.extend(committed_paths.iter().map(String::as_str));
     let dirty_status = run_git(&root, &status_args)?;
     if dirty_status.trim().is_empty() {
         return Ok(CommitOutcome {
-            library: ctx.library_name.clone(),
+            library: scoped.library_name().to_owned(),
             repo_root: root.to_string_lossy().into_owned(),
             commit_sha: None,
             committed_paths: Vec::new(),
@@ -143,7 +144,7 @@ pub fn exec_commit(
 
     if req.dry_run {
         return Ok(CommitOutcome {
-            library: ctx.library_name.clone(),
+            library: scoped.library_name().to_owned(),
             repo_root: root.to_string_lossy().into_owned(),
             commit_sha: None,
             committed_paths,
@@ -193,7 +194,7 @@ pub fn exec_commit(
     let sha = run_git(&root, &["rev-parse", "--short", "HEAD"])?;
 
     Ok(CommitOutcome {
-        library: ctx.library_name.clone(),
+        library: scoped.library_name().to_owned(),
         repo_root: root.to_string_lossy().into_owned(),
         commit_sha: Some(sha),
         committed_paths,
