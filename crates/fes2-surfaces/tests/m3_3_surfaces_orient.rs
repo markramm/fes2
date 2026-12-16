@@ -1,8 +1,10 @@
 #![allow(clippy::unwrap_used)]
 
 use fes2_model::{OrientRequest, Request, RpcEnvelope};
+use fes2_surfaces::daemon::{start_daemon, DaemonConfig};
 use fes2_surfaces::mcp::handle_mcp_message;
 use serde_json::{json, Value};
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::Command;
 use tempfile::TempDir;
@@ -31,6 +33,7 @@ name: surf
 relations:
   parent: { inverse: children }
   hubs: { inverse: hub_members }
+  contradicts: { inverse: contradicted_by }
 types:
   hub:
     fields:
@@ -38,6 +41,9 @@ types:
   epic:
     fields:
       status: { type: text }
+  claim:
+    fields:
+      contradicts: { type: ref_list, target_types: [draft], inverse: contradicted_by }
   draft:
     fields:
       status: { type: text }
@@ -102,6 +108,20 @@ fn seed_surface_kb(kb_dir: &Path, cache_dir: &Path) {
         &[
             "meta", "log", "d-1", "--kind", "pass-log", "--verdict", "revised",
             "--note", "Tightened lead",
+        ],
+        &[
+            "meta", "verify", "d-1", "--target", "entry", "--source-tier", "1A",
+            "--source", "https://secret.example/filing",
+            "--note", "Verified claim-secret",
+        ],
+        &[
+            "meta", "challenge", "d-1", "--target", "entry",
+            "--note", "Challenge secret-discrepancy",
+        ],
+        &[
+            "create", "-t", "claim", "--id", "c-contra", "--title", "Counter Claim",
+            "-f", "contradicts=[\"d-1\"]",
+            "--body", "Contradicting evidence.",
         ],
     ];
     for args in cmds {
@@ -270,4 +290,191 @@ fn cli_orient_file_traversal_returns_outside_kb_root_error_json() {
     assert_eq!(code, 1);
     let v: Value = serde_json::from_str(&err).unwrap();
     assert_eq!(v["error"]["code"], "OUTSIDE_KB_ROOT");
+}
+
+const COLD_COPY_FORBIDDEN: &[&str] = &[
+    "hidden-name",
+    "author_secret",
+    "Tightened lead",
+    "Long comment",
+    "Verified claim-secret",
+    "https://secret.example/filing",
+    "Challenge secret-discrepancy",
+    "c-contra",
+    "ep-1",
+    "hub-a",
+    "d-2",
+    "Draft Two",
+    "Keep sentences crisp",
+    "refuted",
+    "contested",
+];
+
+fn assert_cold_copy_json_zero_leak(result_val: &Value, context: &str) {
+    assert_eq!(result_val["cold_copy"], true, "{context}");
+    assert!(result_val.get("sections").is_none(), "{context}");
+    let focal = &result_val["focal_entry"];
+    assert!(focal["fields"].as_object().unwrap().is_empty(), "{context}");
+    assert!(focal.get("meta_tail").is_none(), "{context}");
+    assert!(focal.get("meta_tail_omitted").is_none(), "{context}");
+    assert_eq!(focal["epistemic"]["state"], "unverified", "{context}");
+    assert_eq!(focal["epistemic"]["verified_anchors"], 0, "{context}");
+    assert_eq!(focal["epistemic"]["open_challenges"], 0, "{context}");
+    assert!(
+        focal["epistemic"].get("contradicted_by").is_none(),
+        "{context}"
+    );
+    assert!(
+        focal["epistemic"].get("supported_by").is_none(),
+        "{context}"
+    );
+    assert!(
+        focal["epistemic"].get("compromised_premises").is_none(),
+        "{context}"
+    );
+
+    let serialized = serde_json::to_string(result_val).unwrap();
+    for forbidden in COLD_COPY_FORBIDDEN {
+        assert!(
+            !serialized.contains(forbidden),
+            "{context} leaked '{forbidden}':\n{serialized}"
+        );
+    }
+}
+
+fn http_request(daemon: &fes2_surfaces::daemon::DaemonHandle, raw_req: &str) -> String {
+    let mut stream = daemon.open_http_pair_stream().unwrap();
+    stream.write_all(raw_req.as_bytes()).unwrap();
+    let mut resp = String::new();
+    stream.read_to_string(&mut resp).unwrap();
+    let (_, body) = resp.split_once("\r\n\r\n").unwrap();
+    body.to_owned()
+}
+
+fn assert_http_rpc_cold_copy(tmp_path: &Path, kb_dir: &Path) {
+    let daemon = start_daemon(DaemonConfig {
+        cwd: kb_dir.to_path_buf(),
+        bind: "127.0.0.1:0".to_owned(),
+        socket: None,
+        token_file: Some(tmp_path.join("state/serve.token")),
+        sync_interval_ms: 200,
+        authorizer: None,
+    })
+    .unwrap();
+    let addr = daemon.http_addr();
+    let tok = daemon.token().to_owned();
+
+    let disc_body = http_request(
+        &daemon,
+        &format!("GET /api/v2 HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {tok}\r\nConnection: close\r\n\r\n"),
+    );
+    let disc: Value = serde_json::from_str(&disc_body).unwrap();
+    assert!(disc["rpc_ops"]["orient"]["params"]
+        .get("cold_copy")
+        .is_some());
+
+    let rpc_payload = json!({
+        "op": "orient",
+        "params": {
+            "profile": "editor",
+            "id": "d-1",
+            "cold_copy": true,
+            "budget_words": 8
+        }
+    })
+    .to_string();
+    let rpc_body = http_request(
+        &daemon,
+        &format!(
+            "POST /api/v2/rpc HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {tok}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            rpc_payload.len(),
+            rpc_payload
+        ),
+    );
+    daemon.shutdown();
+    let rpc_json: Value = serde_json::from_str(&rpc_body).unwrap();
+    assert_eq!(rpc_json["ok"], true);
+    assert_cold_copy_json_zero_leak(&rpc_json["result"], "HTTP /api/v2/rpc");
+}
+
+#[test]
+fn cold_copy_zero_leak_across_cli_mcp_and_http_rpc() {
+    let tmp = TempDir::new().unwrap();
+    let kb_dir = tmp.path().join("kb");
+    let cache_dir = tmp.path().join("cache");
+    seed_surface_kb(&kb_dir, &cache_dir);
+
+    let (base_code, base_json_str, base_err) =
+        run_fes(&kb_dir, &cache_dir, &["orient", "editor", "d-1", "--json"]);
+    assert_eq!(base_code, 0, "stderr: {base_err}");
+    let base: Value = serde_json::from_str(&base_json_str).unwrap();
+    assert_eq!(base["focal_entry"]["epistemic"]["state"], "contested");
+    assert_eq!(base["focal_entry"]["epistemic"]["open_challenges"], 1);
+    assert_eq!(
+        base["focal_entry"]["epistemic"]["contradicted_by"][0],
+        "c-contra"
+    );
+
+    let (t_code, t_out, t_err) = run_fes(
+        &kb_dir,
+        &cache_dir,
+        &[
+            "orient",
+            "editor",
+            "d-1",
+            "--cold-copy",
+            "--budget",
+            "8",
+            "--format",
+            "text",
+        ],
+    );
+    assert_eq!(t_code, 0, "stderr: {t_err}");
+    assert!(t_out.contains("First sentence of cold prose."));
+    for forbidden in COLD_COPY_FORBIDDEN {
+        assert!(
+            !t_out.contains(forbidden),
+            "CLI text leaked '{forbidden}':\n{t_out}"
+        );
+    }
+
+    let (j_code, j_out, j_err) = run_fes(
+        &kb_dir,
+        &cache_dir,
+        &[
+            "orient",
+            "editor",
+            "d-1",
+            "--cold-copy",
+            "--budget",
+            "8",
+            "--json",
+        ],
+    );
+    assert_eq!(j_code, 0, "stderr: {j_err}");
+    let j_val: Value = serde_json::from_str(&j_out).unwrap();
+    assert_cold_copy_json_zero_leak(&j_val, "CLI JSON");
+
+    let eng = fes2_engine::Engine::new(&kb_dir).with_cache_dir(&cache_dir);
+    let mut sess = eng.open_session().unwrap();
+    let principal = fes2_model::Principal::local("mcp-cold");
+    let mcp_raw = handle_mcp_message(
+        &mut sess,
+        &kb_dir,
+        &principal,
+        r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"kb_orient","arguments":{"profile":"editor","id":"d-1","cold_copy":true,"budget_words":8}}}"#,
+    )
+    .response
+    .unwrap();
+    let mcp_res = &mcp_raw["result"];
+    let mcp_text = mcp_res["content"][0]["text"].as_str().unwrap();
+    for forbidden in COLD_COPY_FORBIDDEN {
+        assert!(
+            !mcp_text.contains(forbidden),
+            "MCP text leaked '{forbidden}':\n{mcp_text}"
+        );
+    }
+    assert_cold_copy_json_zero_leak(&mcp_res["structuredContent"], "MCP structuredContent");
+
+    assert_http_rpc_cold_copy(tmp.path(), &kb_dir);
 }
