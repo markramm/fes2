@@ -4,6 +4,7 @@ pub mod epistemic;
 mod fs_scan;
 mod fts_backend;
 mod lease;
+pub mod neighbors;
 pub mod query;
 mod query_facets;
 pub mod read_ops;
@@ -13,6 +14,7 @@ mod sync_entry;
 
 pub use epistemic::compute_epistemic_summary;
 pub use fs_scan::canonical_index_dump;
+pub use neighbors::{traverse_neighbors, NeighborsQuery};
 pub use query::{
     FtsSearchBackend, LexicalCandidate, LexicalSearchResult, QueryPlanner, SearchBackend,
 };
