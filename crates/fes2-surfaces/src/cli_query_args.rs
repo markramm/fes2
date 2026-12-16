@@ -56,7 +56,7 @@ pub struct QueryArgs {
     /// Aggregate facet counts by field name, `epistemic`, or `kb`
     #[arg(long = "group-by")]
     pub group_by: Option<String>,
-    /// Sort hits by field or direction (`field`, `-field`, `asc:field`, `desc:field`, `score`)
+    /// Sort hits (`score`, `date[:asc|:desc]`, `importance[:asc|:desc]`, `title[:asc|:desc]`, `id[:asc|:desc]`, or `-field`)
     #[arg(long = "sort", allow_hyphen_values = true)]
     pub sort: Option<String>,
     /// Include entries at or after ISO date / RFC3339 timestamp

@@ -417,20 +417,22 @@ pub(crate) fn parse_sort_spec(raw: Option<&str>) -> Result<SortSpec, FesError> {
         return Ok(SortSpec::ScoreDesc);
     };
     match s.to_ascii_lowercase().as_str() {
-        "score" | "score:desc" => Ok(SortSpec::ScoreDesc),
-        "score:asc" => Ok(SortSpec::ScoreAsc),
-        "date" | "date:desc" => Ok(SortSpec::DateDesc),
-        "date:asc" => Ok(SortSpec::DateAsc),
-        "importance" | "importance:desc" => Ok(SortSpec::ImportanceDesc),
-        "importance:asc" => Ok(SortSpec::ImportanceAsc),
-        "title" | "title:asc" => Ok(SortSpec::TitleAsc),
-        "title:desc" => Ok(SortSpec::TitleDesc),
-        "id" | "id:asc" => Ok(SortSpec::IdAsc),
-        "id:desc" => Ok(SortSpec::IdDesc),
+        "score" | "score:desc" | "-score" | "desc:score" => Ok(SortSpec::ScoreDesc),
+        "score:asc" | "asc:score" => Ok(SortSpec::ScoreAsc),
+        "date" | "date:desc" | "-date" | "desc:date" => Ok(SortSpec::DateDesc),
+        "date:asc" | "asc:date" => Ok(SortSpec::DateAsc),
+        "importance" | "importance:desc" | "-importance" | "desc:importance" => {
+            Ok(SortSpec::ImportanceDesc)
+        }
+        "importance:asc" | "asc:importance" => Ok(SortSpec::ImportanceAsc),
+        "title" | "title:asc" | "asc:title" => Ok(SortSpec::TitleAsc),
+        "title:desc" | "-title" | "desc:title" => Ok(SortSpec::TitleDesc),
+        "id" | "id:asc" | "asc:id" => Ok(SortSpec::IdAsc),
+        "id:desc" | "-id" | "desc:id" => Ok(SortSpec::IdDesc),
         _ => Err(FesError::new(
             ErrorCode::InvalidArgument,
             format!(
-                "unsupported sort '{s}'; expected score, date[:asc|:desc], importance[:asc|:desc], title[:asc|:desc], or id[:asc|:desc]"
+                "unsupported sort '{s}'; expected score, date[:asc|:desc], importance[:asc|:desc], title[:asc|:desc], or id[:asc|:desc] (also -field, asc:field, desc:field)"
             ),
         )),
     }
