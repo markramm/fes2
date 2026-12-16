@@ -476,4 +476,22 @@ fn cli_fes2_library_did_you_mean_and_trusted_library_tilde_expansion() {
         err_json["error"]["did_you_mean"],
         serde_json::json!(["alpha", "beta"])
     );
+
+    let missing_cfg = tmp.path().join("does-not-exist.toml");
+    let (miss_code, _, miss_err) = run_fes_env(
+        &ws,
+        &[
+            ("HOME", home_s),
+            ("FES2_CONFIG", missing_cfg.to_str().unwrap()),
+            ("FES2_CACHE_DIR", cache_s),
+        ],
+        &["health", "--json"],
+    );
+    assert_ne!(miss_code, 0);
+    let miss_json: Value = serde_json::from_str(&miss_err).unwrap();
+    assert_eq!(miss_json["error"]["code"], "KB_NOT_FOUND");
+    assert!(miss_json["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("does-not-exist.toml"));
 }

@@ -334,30 +334,43 @@ fn expand_tilde(raw: &str) -> PathBuf {
     PathBuf::from(trimmed)
 }
 
-fn resolve_user_config_path() -> Option<PathBuf> {
+fn resolve_user_config_path() -> Option<(PathBuf, bool)> {
     if let Some(raw) = env_non_empty("FES2_CONFIG") {
-        return Some(expand_tilde(&raw));
+        return Some((expand_tilde(&raw), true));
     }
-    home_dir().map(|h| h.join(".config").join("fes2").join("config.toml"))
+    home_dir().map(|h| (h.join(".config").join("fes2").join("config.toml"), false))
 }
 
 fn load_user_config() -> Result<UserConfigToml, FesError> {
     let mut cfg = match resolve_user_config_path() {
-        Some(path) if path.is_file() => {
-            let raw = std::fs::read_to_string(&path).map_err(|err| {
-                FesError::new(
-                    ErrorCode::IoError,
-                    format!("failed reading '{}': {err}", path.display()),
-                )
-            })?;
-            toml::from_str::<UserConfigToml>(&raw).map_err(|err| {
-                FesError::new(
-                    ErrorCode::SchemaMismatch,
-                    format!("invalid config '{}': {err}", path.display()),
-                )
-            })?
+        Some((path, is_explicit_env)) => {
+            if !path.is_file() {
+                if is_explicit_env {
+                    return Err(FesError::new(
+                        ErrorCode::KbNotFound,
+                        format!(
+                            "config file '{}' (from FES2_CONFIG) does not exist",
+                            path.display()
+                        ),
+                    ));
+                }
+                UserConfigToml::default()
+            } else {
+                let raw = std::fs::read_to_string(&path).map_err(|err| {
+                    FesError::new(
+                        ErrorCode::IoError,
+                        format!("failed reading '{}': {err}", path.display()),
+                    )
+                })?;
+                toml::from_str::<UserConfigToml>(&raw).map_err(|err| {
+                    FesError::new(
+                        ErrorCode::SchemaMismatch,
+                        format!("invalid config '{}': {err}", path.display()),
+                    )
+                })?
+            }
         }
-        _ => UserConfigToml::default(),
+        None => UserConfigToml::default(),
     };
 
     if let Some(extra) = std::env::var_os("FES2_TRUSTED_LIBRARY_FILES") {

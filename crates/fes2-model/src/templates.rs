@@ -140,7 +140,7 @@ orient_profiles:
         source: entry
         id: "{id}"
         cap_words: 2000
-        meta_tail: { verification: 15, challenge: 10, sweep: 5, pass_log: 10, review: 5 }
+        meta_tail: { verification: 15, challenge: 10, sweep: 5, pass_log: 10, review: 5, comment: 10 }
       - name: evidence
         source: refs
         follow: [supports, contradicts, depends_on, supported_by, contradicted_by, depended_on_by]

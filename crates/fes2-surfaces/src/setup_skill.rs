@@ -5,6 +5,7 @@ use fes2_model::{ErrorCode, FesError};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
+/// Supported coding-agent skill targets for `fes skill install`.
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum SkillTarget {
     Claude,
@@ -14,6 +15,7 @@ pub enum SkillTarget {
 }
 
 impl SkillTarget {
+    /// Returns lowercase CLI identifier for this agent target.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Claude => "claude",
@@ -33,6 +35,7 @@ impl SkillTarget {
     }
 }
 
+/// Prints or updates `.mcp.json` with a direct `fes2 mcp` server entry.
 pub fn run_mcp_setup(
     cwd: &Path,
     project: bool,
@@ -66,65 +69,7 @@ pub fn run_mcp_setup(
     });
 
     if project {
-        let target_path = canonical.join(".mcp.json");
-        let mut root_obj = match std::fs::read_to_string(&target_path) {
-            Ok(existing) => {
-                match serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&existing)
-                {
-                    Ok(map) => map,
-                    Err(e) => {
-                        let fe = FesError::new(
-                            ErrorCode::IoError,
-                            format!(
-                                "existing '{}' is not a JSON object: {e}",
-                                target_path.display()
-                            ),
-                        );
-                        eprintln!("{}", render_error(&fe, format));
-                        return 3;
-                    }
-                }
-            }
-            Err(_) => serde_json::Map::new(),
-        };
-        let mut servers = root_obj
-            .get("mcpServers")
-            .and_then(serde_json::Value::as_object)
-            .cloned()
-            .unwrap_or_default();
-        servers.insert("fes2".to_owned(), entry);
-        root_obj.insert("mcpServers".to_owned(), serde_json::Value::Object(servers));
-        let rendered = match serde_json::to_string_pretty(&serde_json::Value::Object(root_obj)) {
-            Ok(s) => format!("{s}\n"),
-            Err(e) => {
-                let fe = FesError::new(ErrorCode::IoError, e.to_string());
-                eprintln!("{}", render_error(&fe, format));
-                return 3;
-            }
-        };
-        if let Err(e) = std::fs::write(&target_path, rendered) {
-            let fe = FesError::new(
-                ErrorCode::IoError,
-                format!("failed writing '{}': {e}", target_path.display()),
-            );
-            eprintln!("{}", render_error(&fe, format));
-            return 3;
-        }
-        let doc = json!({
-            "ok": true,
-            "written": target_path.display().to_string(),
-            "config": snippet
-        });
-        let payload = match format {
-            OutputFormat::Json => serde_json::to_string_pretty(&doc).unwrap_or_default(),
-            OutputFormat::Jsonl => serde_json::to_string(&doc).unwrap_or_default(),
-            OutputFormat::Yaml => serde_yaml::to_string(&snippet).unwrap_or_default(),
-            OutputFormat::Ids | OutputFormat::Text => {
-                format!("Wrote MCP configuration to {}\n", target_path.display())
-            }
-        };
-        let _ = crate::write_stdout_line(payload.trim_end());
-        return 0;
+        return write_project_mcp_json(&canonical, &entry, &snippet, format);
     }
 
     let payload = match format {
@@ -138,6 +83,73 @@ pub fn run_mcp_setup(
     0
 }
 
+fn write_project_mcp_json(
+    canonical: &Path,
+    entry: &serde_json::Value,
+    snippet: &serde_json::Value,
+    format: OutputFormat,
+) -> i32 {
+    let target_path = canonical.join(".mcp.json");
+    let mut root_obj = match std::fs::read_to_string(&target_path) {
+        Ok(existing) => {
+            match serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&existing) {
+                Ok(map) => map,
+                Err(e) => {
+                    let fe = FesError::new(
+                        ErrorCode::InvalidArgument,
+                        format!(
+                            "existing '{}' is not a JSON object: {e}",
+                            target_path.display()
+                        ),
+                    );
+                    eprintln!("{}", render_error(&fe, format));
+                    return fe.code.exit_category().exit_code();
+                }
+            }
+        }
+        Err(_) => serde_json::Map::new(),
+    };
+    let mut servers = root_obj
+        .get("mcpServers")
+        .and_then(serde_json::Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    servers.insert("fes2".to_owned(), entry.clone());
+    root_obj.insert("mcpServers".to_owned(), serde_json::Value::Object(servers));
+    let rendered = match serde_json::to_string_pretty(&serde_json::Value::Object(root_obj)) {
+        Ok(s) => format!("{s}\n"),
+        Err(e) => {
+            let fe = FesError::new(ErrorCode::IoError, e.to_string());
+            eprintln!("{}", render_error(&fe, format));
+            return fe.code.exit_category().exit_code();
+        }
+    };
+    if let Err(e) = std::fs::write(&target_path, rendered) {
+        let fe = FesError::new(
+            ErrorCode::IoError,
+            format!("failed writing '{}': {e}", target_path.display()),
+        );
+        eprintln!("{}", render_error(&fe, format));
+        return fe.code.exit_category().exit_code();
+    }
+    let doc = json!({
+        "ok": true,
+        "written": target_path.display().to_string(),
+        "config": snippet
+    });
+    let payload = match format {
+        OutputFormat::Json => serde_json::to_string_pretty(&doc).unwrap_or_default(),
+        OutputFormat::Jsonl => serde_json::to_string(&doc).unwrap_or_default(),
+        OutputFormat::Yaml => serde_yaml::to_string(snippet).unwrap_or_default(),
+        OutputFormat::Ids | OutputFormat::Text => {
+            format!("Wrote MCP configuration to {}\n", target_path.display())
+        }
+    };
+    let _ = crate::write_stdout_line(payload.trim_end());
+    0
+}
+
+/// Writes the bundled FeS2 agent skill file to a target-specific relative path under `dir` (or `cwd`).
 pub fn run_skill_install(
     cwd: &Path,
     target: SkillTarget,

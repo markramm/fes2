@@ -354,8 +354,10 @@ pub struct MigrateRequest {
     pub dry_run: bool,
     #[serde(default)]
     pub max_entries: Option<usize>,
+    /// Override target KB name during migration.
     #[serde(default)]
     pub kb_name: Option<String>,
+    /// Pre-flight ID pinning mode: insert missing `id:` lines while preserving existing IDs and bodies.
     #[serde(default)]
     pub pin_ids: bool,
 }

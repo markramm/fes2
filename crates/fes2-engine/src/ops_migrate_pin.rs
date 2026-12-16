@@ -1,4 +1,4 @@
-use crate::fs_lock::atomic_write_bytes;
+use crate::fs_lock::{atomic_write_bytes, copy_kb_tree_safe, validate_out_not_nested_in_source};
 use crate::ops_migrate::{collect_markdown_files, write_library_toml_entries, DiscoveredKb};
 use crate::ops_migrate_transform::value_as_trimmed_string;
 use crate::ops_migrate_yaml::{parse_yaml_frontmatter, split_frontmatter_bytes};
@@ -28,6 +28,9 @@ pub(crate) fn exec_migrate_pin_ids(
     kbs: &[DiscoveredKb],
     multi_kb: bool,
 ) -> Result<MigrateOutcome, FesError> {
+    if let Some(out_root) = &req.out {
+        validate_out_not_nested_in_source(&req.source, out_root)?;
+    }
     let mut outcome = MigrateOutcome {
         source: req.source.to_string_lossy().into_owned(),
         output_dir: req.out.as_ref().map(|p| p.to_string_lossy().into_owned()),
@@ -188,15 +191,22 @@ fn check_kb_yaml_warning(kb: &DiscoveredKb, outcome: &mut MigrateOutcome) {
     match std::fs::read_to_string(&kb_yaml_path) {
         Ok(raw) => {
             if let Err(err) = KbSchema::parse_yaml(&raw) {
-                outcome.warnings.push(format!(
-                    "KB '{}': kb.yaml is not valid v2 ({}) and was left untouched by --pin-ids; run without --pin-ids to convert kb.yaml",
-                    kb.name, err.message
-                ));
+                if serde_yaml::from_str::<serde_yaml::Value>(&raw).is_ok() {
+                    outcome.warnings.push(format!(
+                        "KB '{}': legacy v1 kb.yaml left untouched by --pin-ids (run full 'fes migrate' to convert schema to v2)",
+                        kb.name
+                    ));
+                } else {
+                    outcome.warnings.push(format!(
+                        "KB '{}': kb.yaml could not be parsed ({}) and was left untouched by --pin-ids",
+                        kb.name, err.message
+                    ));
+                }
             }
         }
         Err(_) => {
             outcome.warnings.push(format!(
-                "KB '{}': kb.yaml missing and was left untouched by --pin-ids; run without --pin-ids to synthesize v2 kb.yaml",
+                "KB '{}': kb.yaml missing and was left untouched by --pin-ids (run full 'fes migrate' to synthesize v2 kb.yaml)",
                 kb.name
             ));
         }
@@ -352,16 +362,26 @@ fn pin_id_in_markdown(rel_path: &Path, raw: &[u8], assigned_id: &str) -> Result<
     };
     let bom_len = if has_bom { 3usize } else { 0usize };
 
-    if let Some((line_start, line_end_excl_nl)) =
-        find_top_level_id_line(raw, bom_len + open_len, fm_bytes_before)
-    {
-        let replacement =
-            format_yaml_top_level_field("id", &Value::String(assigned_id.to_owned()), "", None);
-        let mut out = Vec::with_capacity(raw.len() + replacement.len());
-        out.extend_from_slice(&raw[..line_start]);
-        out.extend_from_slice(replacement.as_bytes());
-        out.extend_from_slice(&raw[line_end_excl_nl..]);
-        return Ok(out);
+    match find_top_level_id_line(raw, bom_len + open_len, fm_bytes_before) {
+        IdLineMatch::Replace(line_start, line_end_excl_nl) => {
+            let replacement =
+                format_yaml_top_level_field("id", &Value::String(assigned_id.to_owned()), "", None);
+            let mut out = Vec::with_capacity(raw.len() + replacement.len());
+            out.extend_from_slice(&raw[..line_start]);
+            out.extend_from_slice(replacement.as_bytes());
+            out.extend_from_slice(&raw[line_end_excl_nl..]);
+            return Ok(out);
+        }
+        IdLineMatch::MultiLineUnsafe => {
+            return Err(FesError::new(
+                ErrorCode::ValidationFailed,
+                format!(
+                    "existing multi-line empty 'id:' block in '{}' cannot be pinned safely without risking duplicate keys",
+                    rel_path.display()
+                ),
+            ));
+        }
+        IdLineMatch::Absent => {}
     }
 
     let insert_at = bom_len + open_len;
@@ -374,11 +394,35 @@ fn pin_id_in_markdown(rel_path: &Path, raw: &[u8], assigned_id: &str) -> Result<
     Ok(out)
 }
 
-fn find_top_level_id_line(
-    raw: &[u8],
-    fm_start: usize,
-    fm_bytes_before: usize,
-) -> Option<(usize, usize)> {
+enum IdLineMatch {
+    Replace(usize, usize),
+    MultiLineUnsafe,
+    Absent,
+}
+
+fn is_empty_yaml_id_rhs(rhs_raw: &str) -> bool {
+    let trimmed = rhs_raw.trim_start();
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return true;
+    }
+    if let Some(quote) = trimmed.chars().next().filter(|&c| c == '"' || c == '\'') {
+        if let Some(rest) = trimmed[1..].find(quote) {
+            let inner = &trimmed[1..1 + rest];
+            let after_close = trimmed[2 + rest..].trim();
+            if inner.trim().is_empty() && (after_close.is_empty() || after_close.starts_with('#')) {
+                return true;
+            }
+        }
+    }
+    let before_comment = trimmed.split(" #").next().unwrap_or(trimmed).trim();
+    before_comment.is_empty()
+        || before_comment.eq_ignore_ascii_case("null")
+        || before_comment == "~"
+        || before_comment == "[]"
+        || before_comment == "{}"
+}
+
+fn find_top_level_id_line(raw: &[u8], fm_start: usize, fm_bytes_before: usize) -> IdLineMatch {
     let limit = fm_bytes_before.min(raw.len());
     let mut pos = fm_start;
     while pos < limit {
@@ -393,19 +437,22 @@ fn find_top_level_id_line(
             break;
         }
         if let Some(after) = line.strip_prefix(b"id:") {
-            let trimmed = std::str::from_utf8(after).ok()?.trim();
-            if trimmed.is_empty()
-                || trimmed == "\"\""
-                || trimmed == "''"
-                || trimmed == "null"
-                || trimmed == "~"
-            {
-                return Some((pos, line_end));
+            let Ok(rhs) = std::str::from_utf8(after) else {
+                return IdLineMatch::MultiLineUnsafe;
+            };
+            if is_empty_yaml_id_rhs(rhs) {
+                let next_is_indented = raw
+                    .get(line_end_with_nl)
+                    .is_some_and(|&b| (b == b' ' || b == b'\t') && line_end_with_nl < limit);
+                if next_is_indented {
+                    return IdLineMatch::MultiLineUnsafe;
+                }
+                return IdLineMatch::Replace(pos, line_end);
             }
         }
         pos = line_end_with_nl;
     }
-    None
+    IdLineMatch::Absent
 }
 
 fn extract_h1_title(body: &str) -> Option<String> {
@@ -427,7 +474,9 @@ fn write_pinned_kbs(
 ) -> Result<(), FesError> {
     for prep in prepared {
         if req.out.is_some() {
-            copy_kb_tree(&prep.source_dir, &prep.dest_dir)?;
+            let canon_root =
+                std::fs::canonicalize(&prep.source_dir).unwrap_or_else(|_| prep.source_dir.clone());
+            copy_kb_tree_safe(&canon_root, &prep.source_dir, &prep.dest_dir)?;
         }
         for (rel_path, bytes) in &prep.changed_files {
             let dest_md = prep.dest_dir.join(rel_path);
@@ -441,47 +490,6 @@ fn write_pinned_kbs(
                 .map(|p| (p.name.as_str(), p.rel_dir.as_path()))
                 .collect();
             write_library_toml_entries(out_root, &refs)?;
-        }
-    }
-    Ok(())
-}
-
-fn copy_kb_tree(src: &Path, dst: &Path) -> Result<(), FesError> {
-    std::fs::create_dir_all(dst).map_err(|e| {
-        FesError::new(
-            ErrorCode::IoError,
-            format!("failed creating '{}': {e}", dst.display()),
-        )
-    })?;
-    let rd = std::fs::read_dir(src).map_err(|e| {
-        FesError::new(
-            ErrorCode::IoError,
-            format!("failed reading '{}': {e}", src.display()),
-        )
-    })?;
-    let mut children: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
-    children.sort();
-    for path in children {
-        let Some(fname) = path.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        if fname == ".git" || fname == ".write.lock" {
-            continue;
-        }
-        let target = dst.join(fname);
-        if path.is_dir() {
-            copy_kb_tree(&path, &target)?;
-        } else if path.is_file() {
-            std::fs::copy(&path, &target).map_err(|e| {
-                FesError::new(
-                    ErrorCode::IoError,
-                    format!(
-                        "failed copying '{}' to '{}': {e}",
-                        path.display(),
-                        target.display()
-                    ),
-                )
-            })?;
         }
     }
     Ok(())

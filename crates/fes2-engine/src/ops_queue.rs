@@ -44,7 +44,7 @@ fn build_queue_item(
         .unwrap_or("open")
         .to_owned();
     let effective_status = if lease.is_some() {
-        "in_progress".to_owned()
+        slots.effective_in_progress_state.clone()
     } else {
         disk_status.clone()
     };
@@ -95,6 +95,7 @@ fn collect_queue(
         .map(|l| ((l.kb.clone(), l.id.clone()), l.clone()))
         .collect();
 
+    let mut dispatchable_by_type = HashMap::new();
     let mut settled_by_type = HashMap::new();
     let mut status_by_ref = HashMap::new();
     let mut depends_on_by_ref = HashMap::new();
@@ -103,6 +104,10 @@ fn collect_queue(
     for h in handles {
         for (tname, tspec) in &h.schema().types {
             if let Some(slots) = claimable_slots_for(tspec) {
+                dispatchable_by_type.insert(
+                    (h.name().to_owned(), tname.clone()),
+                    slots.dispatchable_states,
+                );
                 settled_by_type.insert((h.name().to_owned(), tname.clone()), slots.settled);
             } else if let Some(sm) = &tspec.state_machine {
                 settled_by_type.insert((h.name().to_owned(), tname.clone()), sm.settled.clone());
@@ -121,14 +126,13 @@ fn collect_queue(
                     }
                     items.push(item);
                 }
-            } else {
-                let state_field = h
-                    .schema()
-                    .types
-                    .get(&etype)
-                    .and_then(|t| t.state_machine.as_ref())
-                    .map_or("status", |sm| sm.field.as_str());
-                if let Some(status) = index.scalar_field_value(h.name(), &eid, state_field) {
+            } else if let Some(sm) = h
+                .schema()
+                .types
+                .get(&etype)
+                .and_then(|t| t.state_machine.as_ref())
+            {
+                if let Some(status) = index.scalar_field_value(h.name(), &eid, &sm.field) {
                     status_by_ref.insert((h.name().to_owned(), eid), (etype, status));
                 }
             }
@@ -137,6 +141,7 @@ fn collect_queue(
 
     let mut collected = CollectedQueue {
         items,
+        dispatchable_by_type,
         settled_by_type,
         status_by_ref,
         depends_on_by_ref,

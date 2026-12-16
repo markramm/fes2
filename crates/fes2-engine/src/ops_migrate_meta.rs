@@ -90,7 +90,7 @@ pub(crate) fn extract_meta_records(
         )?);
     }
 
-    if claims.is_empty() && !sources.is_empty() {
+    if !sources.is_empty() {
         let entry_date = fm.get("date").and_then(value_as_trimmed_string);
         let src_ctx = SourceContext {
             verification: verification.as_deref(),

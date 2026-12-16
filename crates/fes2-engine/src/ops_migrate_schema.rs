@@ -506,7 +506,14 @@ fn default_orient_profiles() -> BTreeMap<String, OrientProfileSpec> {
             (
                 "draft",
                 2000,
-                &[("verification", 15), ("challenge", 10), ("sweep", 5), ("pass_log", 10), ("review", 5)],
+                &[
+                    ("verification", 15),
+                    ("challenge", 10),
+                    ("sweep", 5),
+                    ("pass_log", 10),
+                    ("review", 5),
+                    ("comment", 10),
+                ],
             ),
             ("evidence", 2000, &evidence_follow, &keep_summary),
         ),

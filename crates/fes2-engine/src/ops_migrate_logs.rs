@@ -109,105 +109,84 @@ fn build_single_log_record(
     kind: MetaKind,
     item_idx: Option<usize>,
 ) -> Option<MetaRecord> {
-    match item {
-        Value::Object(map) => {
-            if map.is_empty() {
-                return None;
-            }
-            let mut data: BTreeMap<String, Value> =
-                map.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-            data.entry("source_key".to_owned())
-                .or_insert_with(|| Value::String(key.to_owned()));
-            if let Some(idx) = item_idx {
-                data.entry("pass_index".to_owned())
-                    .or_insert_with(|| Value::Number(idx.into()));
-            }
-            let verdict = extract_log_verdict(map);
-            let note = format_object_log_note(key, map);
-            Some(make_meta_record(NewMetaSpec {
-                kind,
-                target: "entry",
-                quote: None,
-                value_hash: None,
-                source_ref: None,
-                verdict: verdict.as_deref(),
-                data,
-                note,
-            }))
-        }
+    let Value::Object(map) = item else {
+        return build_scalar_or_array_log_record(key, item, kind, item_idx);
+    };
+    if map.is_empty() {
+        return None;
+    }
+    let mut data: BTreeMap<String, Value> =
+        map.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    data.entry("source_key".to_owned())
+        .or_insert_with(|| Value::String(key.to_owned()));
+    if let Some(idx) = item_idx {
+        data.entry("pass_index".to_owned())
+            .or_insert_with(|| Value::Number(idx.into()));
+    }
+    let verdict = extract_log_verdict(map);
+    let note = format_object_log_note(key, map);
+    Some(make_meta_record(NewMetaSpec {
+        kind,
+        target: "entry",
+        quote: None,
+        value_hash: None,
+        source_ref: None,
+        verdict: verdict.as_deref(),
+        data,
+        note,
+    }))
+}
+
+fn build_scalar_or_array_log_record(
+    key: &str,
+    item: &Value,
+    kind: MetaKind,
+    item_idx: Option<usize>,
+) -> Option<MetaRecord> {
+    let mut data = BTreeMap::new();
+    data.insert("source_key".to_owned(), Value::String(key.to_owned()));
+    if let Some(idx) = item_idx {
+        data.insert("pass_index".to_owned(), Value::Number(idx.into()));
+    }
+    let note = match item {
         Value::String(s) => {
             let trimmed = s.trim();
             if trimmed.is_empty() {
                 return None;
             }
-            let mut data = BTreeMap::new();
-            data.insert("source_key".to_owned(), Value::String(key.to_owned()));
-            if let Some(idx) = item_idx {
-                data.insert("pass_index".to_owned(), Value::Number(idx.into()));
-            }
             if trimmed.chars().count() > 240 {
                 data.insert("raw_text".to_owned(), Value::String(trimmed.to_owned()));
             }
-            Some(make_meta_record(NewMetaSpec {
-                kind,
-                target: "entry",
-                quote: None,
-                value_hash: None,
-                source_ref: None,
-                verdict: None,
-                data,
-                note: format!("Migrated v1 {key}: {}", truncate_text(trimmed, 240)),
-            }))
+            format!("Migrated v1 {key}: {}", truncate_text(trimmed, 240))
         }
         Value::Bool(b) => {
-            let mut data = BTreeMap::new();
-            data.insert("source_key".to_owned(), Value::String(key.to_owned()));
-            Some(make_meta_record(NewMetaSpec {
-                kind,
-                target: "entry",
-                quote: None,
-                value_hash: None,
-                source_ref: None,
-                verdict: None,
-                data,
-                note: format!("Migrated v1 {key}: {b}"),
-            }))
+            data.insert("value".to_owned(), Value::Bool(*b));
+            format!("Migrated v1 {key}: {b}")
         }
         Value::Number(n) => {
-            let mut data = BTreeMap::new();
-            data.insert("source_key".to_owned(), Value::String(key.to_owned()));
-            Some(make_meta_record(NewMetaSpec {
-                kind,
-                target: "entry",
-                quote: None,
-                value_hash: None,
-                source_ref: None,
-                verdict: None,
-                data,
-                note: format!("Migrated v1 {key}: {n}"),
-            }))
+            data.insert("value".to_owned(), Value::Number(n.clone()));
+            format!("Migrated v1 {key}: {n}")
         }
         Value::Array(arr) => {
             if arr.is_empty() {
                 return None;
             }
             let rendered = serde_json::to_string(arr).unwrap_or_default();
-            let mut data = BTreeMap::new();
-            data.insert("source_key".to_owned(), Value::String(key.to_owned()));
             data.insert("items".to_owned(), item.clone());
-            Some(make_meta_record(NewMetaSpec {
-                kind,
-                target: "entry",
-                quote: None,
-                value_hash: None,
-                source_ref: None,
-                verdict: None,
-                data,
-                note: format!("Migrated v1 {key}: {}", truncate_text(&rendered, 240)),
-            }))
+            format!("Migrated v1 {key}: {}", truncate_text(&rendered, 240))
         }
-        Value::Null => None,
-    }
+        Value::Object(_) | Value::Null => return None,
+    };
+    Some(make_meta_record(NewMetaSpec {
+        kind,
+        target: "entry",
+        quote: None,
+        value_hash: None,
+        source_ref: None,
+        verdict: None,
+        data,
+        note,
+    }))
 }
 
 fn extract_log_verdict(map: &serde_json::Map<String, Value>) -> Option<String> {
