@@ -24,6 +24,7 @@ Never stage files with `git add -A`, `git add -u`, or `git add .`—always stage
    - [`0006-rust-anti-sprawl-and-test-architecture.md`](kb/adrs/0006-rust-anti-sprawl-and-test-architecture.md) — 6-crate DAG layer walls, "Boring Rust" lints, zero internal mocks, red-first gates (`scripts/verify-red`), and Small/Medium/Large `cargo-nextest` tiers.
    - [`0007-protocol-table-projections-unified-graph-topologies-and-query-algebra.md`](kb/adrs/0007-protocol-table-projections-unified-graph-topologies-and-query-algebra.md) — Protocols as fixed-schema index table projections, unified `locatable`/`quantifiable`, `idx_edge` topologies (`tree`/`dag`/`network`), and dotted query algebra (`proposed`).
    - [`0008-truth-functional-epistemic-engine-source-tiers-and-artifact-bridge.md`](kb/adrs/0008-truth-functional-epistemic-engine-source-tiers-and-artifact-bridge.md) — Canonical `EpistemicState` lattice, primary-source tiering, double-ended meta anchoring, and Proviso + artifact digest bridge (`proposed`).
+   - [`0009-service-daemon-topology-pluggable-stores-and-layered-artifacts.md`](kb/adrs/0009-service-daemon-topology-pluggable-stores-and-layered-artifacts.md) — Persistent `fes2 serve` daemon topology (local/remote CLI, HTTP `/mcp`, REST+SSE), per-KB `CollectionStore` backends, and layered OCR/log artifacts (`proposed`).
 3. Check the enforced standards in [`kb/standards/`](kb/standards/) and active milestone items in [`kb/backlog/`](kb/backlog/).
 
 ## Non-negotiable engineering rules

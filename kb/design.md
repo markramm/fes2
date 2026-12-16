@@ -15,13 +15,13 @@ tags:
 
 ## What FeS2 is
 
-**FeS2** ($\text{FeS}_2$ — iron disulfide; Pyrite, distilled in Rust) is a **verifiable local-first knowledge substrate**: a single headless binary (`fes2`, with `fes` interactive alias) over plain Markdown files in Git. It sits cleanly between upstream ingest tools and downstream human or agent applications:
+**FeS2** ($\text{FeS}_2$ — iron disulfide; Pyrite, distilled in Rust) is a **verifiable local-first knowledge substrate** designed to run either serverless against disk or as a persistent daemon (`fes2 serve`) on a workstation or trusted shared server (`[[adr-0009]]`). It ships a single headless binary (`fes2`, with `fes` interactive alias) sitting cleanly between upstream ingest tools and downstream human or agent applications:
 
-- **Ingest below (`Proviso`, importers, scrapers)** handles volatile external APIs, primary document archival, and structured extraction—handing FeS2 typed entries and SHA-256 artifact receipts (`[[adr-0008]]`).
-- **FeS2 in the middle** provides byte-preserving writes, derived SQLite FTS5 + protocol indexing, truth-functional epistemic tracking, and multi-agent work queues across plain-text Git repositories.
+- **Ingest below (`Proviso`, importers, scrapers)** handles volatile external APIs, primary document archival, and OCR/transcription—handing FeS2 typed entries and layered SHA-256 artifact bundles (`raw_sha256` + immutable `layer_hash` text/OCR/table layers, `[[adr-0008]]`, `[[adr-0009]]`).
+- **FeS2 in the middle** provides byte-preserving writes, pluggable per-KB storage (`markdown_dir` with optional Git by default, plus planned `sqlite`, `log_stream`, and `artifact_store` backends), derived SQLite FTS5 + protocol indexing, truth-functional epistemic tracking, and multi-agent work queues through one shared daemon/engine layer.
 - **Applications & actors above** build cleanly on top:
-  1. **AI Agent Users** (interactive coding/research assistants, bounded queue workers, conductor loops, and cold reviewers) — via a sub-5ms CLI (with auto-JSON piping and `batch` mode) and a future static MCP server (`[[m2a-coordination-leases-orient-commit-mcp]]`).
-  2. **Human Users & Downstream Applications** (local note-takers, team knowledge tools, custom review/pipeline UIs, and editors like VS Code/Zed/Neovim/Obsidian) — via plain `.md` files on disk, a planned localhost REST + SSE daemon (`[[m2b-protocols-query-algebra-and-rest-sse]]`), and a planned built-in LSP (`[[m4-editor-lsp-and-polish]]`).
+  1. **AI Agent Users** (interactive coding/research assistants, bounded queue workers, conductor loops, and cold reviewers) — via a sub-5ms CLI (with auto-JSON piping, `batch` mode, and auto-daemon / remote `FES2_URL` routing) plus stdio and Streamable HTTP `/mcp` tools (`[[m2a-coordination-leases-orient-commit-mcp]]`).
+  2. **Human Users & Downstream Applications** (local note-takers, team knowledge tools, custom review/pipeline UIs, and editors like VS Code/Zed/Neovim/Obsidian) — via plain `.md` files on disk, the shared `fes2 serve` REST + SSE service daemon (`[[m2a-coordination-leases-orient-commit-mcp]]`, `[[m2b-protocols-query-algebra-and-rest-sse]]`), and a planned built-in LSP (`[[m4-editor-lsp-and-polish]]`).
 
 Its purpose is to make **knowledge that agents and humans build fast to query, structured to compound, and truth-functionally verifiable**—across tens of thousands of entries and multiple federated knowledge bases.
 
@@ -64,7 +64,7 @@ Its purpose is to make **knowledge that agents and humans build fast to query, s
 
 - **Not an ingest pipeline or web scraper.** Source acquisition, API pagination, and PDF/HTML archiving stay cleanly decoupled in external tools such as Proviso (`[[adr-0008]]`).
 - **Not a monolithic Wiki or opinionated SaaS editor.** Humans read/edit `.md` files in any editor (VS Code, Obsidian, Zed, Neovim), while note-taking apps, team workflows, and operator dashboards build on top of FeS2's storage, CLI, and planned REST+SSE/MCP APIs.
-- **Not a multi-tenant untrusted cloud service.** Built first for local-first single-operator and team Git repositories, with localhost surfaces.
+- **Not a multi-tenant untrusted public cloud.** Built for local workstations and trusted team servers (TLS / Tailscale with explicit per-KB `Principal` scopes), never arbitrary untrusted public signups.
 - **Not an agent orchestrator.** Conductors, worker prompts, and editorial policies live in external agent skills and clients; `fes2` is the fast, verifiable substrate they coordinate through.
 - **Not a formatter.** It never rewrites YAML or Markdown it was not asked to patch.
 
@@ -81,11 +81,12 @@ Its purpose is to make **knowledge that agents and humans build fast to query, s
 | Boring Rust guardrails, crate layer walls, red-first gates & S/M/L test tiers | [[adr-0006]] |
 | Protocol table projections, unified graph topologies (`tree`/`dag`/`network`) & dotted query algebra | [[adr-0007]] |
 | Truth-functional epistemic lattice, source tiers, double-ended anchors & Proviso bridge | [[adr-0008]] |
+| Persistent service daemon (`fes2 serve`), pluggable `CollectionStore`s, layered OCR/log artifacts | [[adr-0009]] |
 | Workspace crate seams (DAG leaf -> top) | [[fes2-model]], [[fes2-patch]], [[fes2-index]], [[fes2-protocols]], [[fes2-engine]], [[fes2-surfaces]] |
 | Programmatic validations & judgment conventions | [[val-clippy-and-size-budgets]], [[val-red-first-and-prepush-suite]], [[val-patch-and-rebuild-oracles]], [[conv-boring-rust-and-small-seams]], [[conv-agent-interviews-and-hallway-tests]] |
 | Milestone 1 (Implemented): Core storage, patcher, FTS5/facets, epistemic lattice & CLI | [[m1-storage-patcher-and-core-cli]] |
-| Milestone 2a (Planned): Coordination leases, role `orient`, path-scoped `commit`, static MCP & skills | [[m2a-coordination-leases-orient-commit-mcp]] |
-| Milestone 2b (Planned): Protocol tables, graph topologies, dotted query algebra & REST+SSE daemon | [[m2b-protocols-query-algebra-and-rest-sse]] |
+| Milestone 2a (Planned): Service daemon foundation (`fes2 serve`), WAL leases, role `orient`, `commit` & MCP | [[m2a-coordination-leases-orient-commit-mcp]] |
+| Milestone 2b (Planned): Protocol tables, graph topologies, `CollectionStore` backends, layered artifacts & remote | [[m2b-protocols-query-algebra-and-rest-sse]] |
 | Search Spike (Planned): SQLite+ONNX vs. Tantivy+reranker on ~28k-file benchmark corpus | [[spike-search-backend-benchmark]] |
 | Milestone 3 (Planned): `fes2 migrate` & production cutover | [[m3-migration-and-production-cutover]] |
 | Milestone 4 (Planned): Built-in `fes2 lsp` for VS Code / Zed / Neovim / Obsidian | [[m4-editor-lsp-and-polish]] |

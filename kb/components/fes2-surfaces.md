@@ -10,6 +10,7 @@ implements:
   - adr-0003
   - adr-0005
   - adr-0006
+  - adr-0009
 depends_on:
   - fes2-model
   - fes2-engine
@@ -27,7 +28,7 @@ Top of the crate DAG (`depends_on: [fes2-model, fes2-engine]` **only**—physica
 
 ## Public Seam & Binaries
 
-- **Binaries (`fes2` and `fes`):** Both `[[bin]]` targets invoke `fes2_surfaces::cli::run()`, rendering JSON/YAML/human-text outcomes and mapping `Outcome` / `FesError` exhaustively (no `_ =>` wildcard) to exit codes `0`/`1`/`2`/`3`/`4`.
-- **Loopback REST + SSE (`serve`, M2):** Enforces `127.0.0.1` `Host` & `Origin` checks, `0600` token + `HttpOnly; SameSite=Strict` cookie exchange for `EventSource` SSE, and `notify` filesystem watching.
-- **Static 15-Tool MCP (`mcp`, M2):** 8 read-only tools (`readOnlyHint: true`) + 7 write tools (`readOnlyHint: false`), `isError: true` on all `FesError`s, unknown write-arg rejection (`did_you_mean`), plus `skill install` and `mcp-setup`.
+- **Binaries (`fes2` and `fes`):** Both `[[bin]]` targets invoke `fes2_surfaces::run_cli()`, rendering JSON/JSONL/ids/YAML/human-text outcomes and mapping `Outcome` / `FesError` exhaustively (no `_ =>` wildcard) to exit codes `0`/`1`/`2`/`3`/`4`. In Milestone 2 (`[[adr-0009]]`), routes automatically through a running local daemon (with direct WAL fallback when stopped) or connects remotely via `FES2_URL`.
+- **Service Daemon REST + SSE (`serve`, M2):** Long-running daemon on laptop loopback/Unix socket or trusted server enforcing `Host` & `Origin` checks, `0600` token + `HttpOnly; SameSite=Strict` cookie exchange for `EventSource` SSE, Streamable HTTP `/mcp`, `Principal` auth scopes, and `notify` filesystem watching.
+- **Static 15-Tool MCP (`mcp`, M2):** 8 read-only tools (`readOnlyHint: true`) + 7 write tools (`readOnlyHint: false`), stdio and Streamable HTTP `/mcp` transports, `isError: true` on all `FesError`s, unknown write-arg rejection (`did_you_mean`), plus `skill install` and `mcp-setup`.
 - **Stdio LSP (`lsp`, M4):** Completion, hover with staleness badges, go-to-definition, and live `kb.yaml` / link diagnostics for VS Code, Zed, and Neovim.

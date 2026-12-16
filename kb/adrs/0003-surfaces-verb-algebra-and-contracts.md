@@ -12,6 +12,7 @@ related_adrs:
   - adr-0002
   - adr-0004
   - adr-0005
+  - adr-0009
 tags:
   - surfaces
   - cli
@@ -50,8 +51,10 @@ A cold-read audit of the initial draft surfaced five surface-level hazards to pr
   - `2` — `usage_error` (bad CLI flag/syntax; still emits structured JSON when `--format json` or piped)
   - `3` — `partial` (some batch items succeeded and some failed)
   - `4` — `claim_lost` (atomic `orient --claim` or `queue claim` lost a race; emits zero task context on stdout)
-- **Localhost REST + SSE Daemon (`fes2 serve`, Milestone 2):**
-  - Bound to `127.0.0.1` by default. Rejects any request whose `Host` header is not `127.0.0.1[:port]` or `localhost[:port]` (DNS-rebinding guard) and rejects cross-origin browser requests (`Origin` must match the server's loopback origin).
+- **Persistent Service Daemon (`fes2 serve`, Milestone 2; expanded in `[[adr-0009]]`):**
+  - Serves as the shared long-running backend on a workstation (Unix socket / `127.0.0.1` loopback) or trusted team server (TLS / Tailscale + authenticated `Principal` context), while local CLI continues falling back cleanly to direct SQLite WAL when stopped and supports thin remote client mode (`FES2_URL`).
+  - Uses wire-serializable `Request` + tagged RPC envelopes and exposes `/api/v2/*` REST, `/api/v2/events` SSE, and Streamable HTTP `/mcp` over the single `Engine::execute` chokepoint.
+  - Enforces loopback `Host` (`127.0.0.1[:port]` / `localhost[:port]`) and `Origin` guards against DNS-rebinding by default.
   - Protected by a `0600` local token (`$XDG_STATE_HOME/fes2/serve.token`): accepted via `Authorization: Bearer <tok>` / `X-Fes2-Token` for CLI/script callers, or exchanged once at `GET /auth/session` (via the printed localhost startup link) for an `HttpOnly; SameSite=Strict` loopback cookie so browser UIs can open standard `EventSource("/api/v2/events")` SSE streams without leaking tokens in URLs.
   - Runs an OS `notify` file watcher updating SQLite WAL within milliseconds of CLI or editor writes and pushing typed SSE events.
 - **Static, Split Read/Write MCP Server (`fes2 mcp`, Milestone 2):**

@@ -76,8 +76,8 @@ cargo run -p fes2-surfaces --bin fes -- lint --format text
 | Declarative `kb.yaml` v2 schemas, state machines & lint | **Shipped (M1)** | Enum, ref, target type, required field, path, orphan meta & corrupt frontmatter checks |
 | Hash-anchored meta ledger & truth-functional epistemics | **Shipped (M1)** | `meta verify`, `sweep`, `challenge`, `resolve`, `log`, `list`; `depends_on` compromise propagation |
 | Dual CLI (`fes2` / `fes`), `orient`, `schema`, `query`, `neighbors`, `batch` | **Shipped (M1)** | Auto-JSON when piped, `--body-file`/`--content-file` (`-` stdin), JSON-argv `batch` |
-| Worker WAL claim leases, role `orient`, path-scoped `commit`, static MCP | **Planned (M2a)** | See [`kb/backlog/m2a-coordination-leases-orient-commit-mcp.md`](kb/backlog/m2a-coordination-leases-orient-commit-mcp.md) |
-| Protocol table projections, unified graph topologies, REST+SSE daemon | **Planned (M2b)** | See [`kb/backlog/m2b-protocols-query-algebra-and-rest-sse.md`](kb/backlog/m2b-protocols-query-algebra-and-rest-sse.md) |
+| Service daemon (`fes2 serve` REST+SSE & `/mcp`), WAL claim leases, role `orient`, `commit`, stdio MCP | **Planned (M2a)** | See [`kb/backlog/m2a-coordination-leases-orient-commit-mcp.md`](kb/backlog/m2a-coordination-leases-orient-commit-mcp.md) |
+| Protocol projections, graph topologies, `CollectionStore` backends, layered artifacts & remote mode | **Planned (M2b)** | See [`kb/backlog/m2b-protocols-query-algebra-and-rest-sse.md`](kb/backlog/m2b-protocols-query-algebra-and-rest-sse.md) |
 | Large-corpus hybrid/semantic search spike & `fes2 migrate` | **Planned (M3)** | See [`kb/backlog/m3-migration-and-production-cutover.md`](kb/backlog/m3-migration-and-production-cutover.md) |
 | Built-in LSP server (`fes2 lsp`) | **Planned (M4)** | See [`kb/backlog/m4-editor-lsp-and-polish.md`](kb/backlog/m4-editor-lsp-and-polish.md) |
 
@@ -86,7 +86,7 @@ cargo run -p fes2-surfaces --bin fes -- lint --format text
 ## Documentation & Workspace Crates
 
 - **Design overview:** [`kb/design.md`](kb/design.md)
-- **Architecture Decision Records:** [`kb/adrs/`](kb/adrs/) (ADR-0001 through ADR-0008)
+- **Architecture Decision Records:** [`kb/adrs/`](kb/adrs/) (ADR-0001 through ADR-0009)
 - **Workspace crates** (strict DAG leaf -> top):
   - `fes2-model` — pure domain types, schema parser, error contracts
   - `fes2-patch` — byte-preserving frontmatter/Markdown patcher & blake3 anchor hashing

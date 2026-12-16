@@ -12,6 +12,7 @@ related_adrs:
   - adr-0002
   - adr-0004
   - adr-0007
+  - adr-0009
 status: proposed
 tags:
   - epistemic
@@ -91,6 +92,7 @@ Proviso and FeS2 stay **decoupled by contract** (one JSON + SHA-256 evidence han
   - Proviso `Hit` (`exit 10`) maps to source-anchored `verification` carrying `source_tier: 1B` (or `1A` for extracted PDFs), `source_hash`, `source_locator`, and `as_of`.
   - Proviso `VerifiedAbsence` (`exit 11`) is accepted as a scoped negative `sweep` **only** when `coverage.is_clean == true`, recording `asked`, `not_searched`, and `caveats` into `.kb/meta/`.
   - Proviso `AccessBlocker` (`exit 12`), `RateLimited` (`exit 13`), `AwaitingHuman` (`exit 14`), and `Held` (`exit 15`) are **refused** as negative sweeps and may only be logged as operational `work_log` / `pass_log` entries so incomplete searches never become `supported`.
+- **Layered artifacts & log slices (`[[adr-0009]]` §3):** Primary sources remain immutable `raw_sha256` blobs while OCR text, transcripts, and extracted tables attach as immutable `layer_hash` artifacts (`fes2 artifact attach-layer` or automatic single-shot `fes2 artifact ingest --from-proviso -`) with double-ended `(source_hash, layer_hash, source_locator)` anchoring and line/row slice locators for logs.
 
 ## Consequences
 

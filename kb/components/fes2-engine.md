@@ -13,6 +13,7 @@ implements:
   - adr-0004
   - adr-0005
   - adr-0006
+  - adr-0009
 depends_on:
   - fes2-model
   - fes2-patch
@@ -34,3 +35,4 @@ The single application chokepoint (`depends_on: [fes2-model, fes2-patch, fes2-in
 - **`Engine::execute(Request) -> Result<Outcome, FesError>`:**
   - Acquires per-KB `flock` + verifies whole-file `blake3` CAS + runs `TypeSpec` & `Protocol` validation + `fsync`/atomic `rename` + synchronous SQLite index projection on every write.
   - Executes persona-oriented UX projections (`ADR-0005`): role-profiled, word-budgeted `orient` (with 2-hop traversal, line offsets, `left_out`, and atomic `--claim`), epistemic `query` planning, `queue` workflows, `lint`, `feedback`, `migrate`, and Milestone 2's path-scoped `commit`.
+  - Milestone 2 evolution (`[[adr-0009]]`): attaches authenticated `Principal` context on `Engine::execute`, adds `CollectionStore` storage abstraction beneath `KbHandle` for non-`.md` backends (`sqlite`, `log_stream`), and hosts a serialized write coordinator inside `EngineSession` for `fes2 serve`.
