@@ -301,3 +301,190 @@ fn import_v1_rejects_malformed_yaml_invalid_names_and_missing_source() {
     );
     assert!(!fes_cfg.exists());
 }
+
+#[test]
+fn import_v1_empty_list_and_duplicate_names_in_same_yaml() {
+    let tmp = TempDir::new().unwrap();
+    let cache = tmp.path().join("cache");
+    let fake_home = tmp.path().join("home");
+    std::fs::create_dir_all(&fake_home).unwrap();
+    let fes_cfg = tmp.path().join("config.toml");
+    let _env = ScopedEnv::set(&fes_cfg, &fake_home);
+
+    // Empty knowledge_bases: [] succeeds as a no-op and does not create config.toml
+    let empty_yaml = tmp.path().join("empty.yaml");
+    std::fs::write(&empty_yaml, "knowledge_bases: []\n").unwrap();
+    let empty_out = import_v1_registry(tmp.path(), &empty_yaml, None, false, false).unwrap();
+    assert_eq!(empty_out.added_count, 0);
+    assert_eq!(empty_out.existing_count, 0);
+    assert_eq!(empty_out.conflict_count, 0);
+    assert_eq!(empty_out.skipped_count, 0);
+    assert!(empty_out.entries.is_empty());
+    assert!(!fes_cfg.exists(), "empty import must not write config.toml");
+
+    // Duplicate KB names in the same config.yaml:
+    // - same name + same resolved dir -> added then existing
+    // - same name + different dir -> added then conflict (first entry kept)
+    let dir_a = tmp.path().join("dir-a");
+    let dir_b = tmp.path().join("dir-b");
+    init_v2_kb(&dir_a, &cache, "alpha");
+    init_v2_kb(&dir_b, &cache, "beta");
+
+    let dup_yaml = tmp.path().join("dups.yaml");
+    std::fs::write(
+        &dup_yaml,
+        r#"knowledge_bases:
+  - name: dup-same
+    path: ./dir-a
+  - name: dup-same
+    path: ././dir-a
+  - name: dup-diff
+    path: ./dir-a
+  - name: dup-diff
+    path: ./dir-b
+"#,
+    )
+    .unwrap();
+
+    let out = import_v1_registry(tmp.path(), &dup_yaml, Some("work"), false, false).unwrap();
+    assert_eq!(out.added_count, 2);
+    assert_eq!(out.existing_count, 1);
+    assert_eq!(out.conflict_count, 1);
+    assert_eq!(out.skipped_count, 0);
+    assert_eq!(out.entries.len(), 4);
+    assert_eq!(out.entries[0].action, "added");
+    assert_eq!(out.entries[1].action, "existing");
+    assert_eq!(out.entries[2].action, "added");
+    assert_eq!(out.entries[3].action, "conflict");
+    assert!(out.entries[3]
+        .reason
+        .as_deref()
+        .unwrap_or("")
+        .contains("already registered"));
+
+    let listed = list_registered_kbs(Some("work")).unwrap();
+    let dup_diff = listed.kbs.iter().find(|k| k.kb == "dup-diff").unwrap();
+    assert_eq!(
+        Path::new(&dup_diff.resolved_path),
+        std::fs::canonicalize(&dir_a).unwrap()
+    );
+}
+
+#[test]
+fn import_v1_existing_dir_without_kb_yaml_and_combined_dry_run_skip_missing() {
+    let tmp = TempDir::new().unwrap();
+    let cache = tmp.path().join("cache");
+    let fake_home = tmp.path().join("home");
+    std::fs::create_dir_all(&fake_home).unwrap();
+    let fes_cfg = tmp.path().join("config.toml");
+    let _env = ScopedEnv::set(&fes_cfg, &fake_home);
+
+    let v2_dir = tmp.path().join("v2-kb");
+    init_v2_kb(&v2_dir, &cache, "v2");
+
+    // Existing directory lacking kb.yaml (e.g., pre-migration legacy v1 folder)
+    let raw_v1_dir = tmp.path().join("legacy-no-kb-yaml");
+    std::fs::create_dir_all(&raw_v1_dir).unwrap();
+    std::fs::write(raw_v1_dir.join("note.md"), "# Legacy note\n").unwrap();
+
+    // Normal mode (skip_missing=false) accepts an existing directory without kb.yaml
+    let only_raw_yaml = tmp.path().join("only-raw.yaml");
+    std::fs::write(
+        &only_raw_yaml,
+        "knowledge_bases:\n  - name: legacy-raw\n    path: ./legacy-no-kb-yaml\n",
+    )
+    .unwrap();
+    let normal_dry =
+        import_v1_registry(tmp.path(), &only_raw_yaml, Some("legacy"), true, false).unwrap();
+    assert_eq!(normal_dry.added_count, 1);
+    assert_eq!(normal_dry.skipped_count, 0);
+    assert_eq!(normal_dry.entries[0].action, "added");
+    assert!(!fes_cfg.exists());
+
+    // Combined --dry-run + --skip-missing accepts existing dir without kb.yaml, skips missing path, writes nothing
+    let mixed_yaml = tmp.path().join("mixed.yaml");
+    std::fs::write(
+        &mixed_yaml,
+        r#"knowledge_bases:
+  - name: v2-ready
+    path: ./v2-kb
+  - name: legacy-raw
+    path: ./legacy-no-kb-yaml
+  - name: missing-dir
+    path: ./does-not-exist
+"#,
+    )
+    .unwrap();
+    let dry_skip = import_v1_registry(tmp.path(), &mixed_yaml, Some("legacy"), true, true).unwrap();
+    assert!(dry_skip.dry_run);
+    assert!(dry_skip.skip_missing);
+    assert_eq!(dry_skip.added_count, 2);
+    assert_eq!(dry_skip.skipped_count, 1);
+    assert_eq!(dry_skip.entries[1].kb, "legacy-raw");
+    assert_eq!(dry_skip.entries[1].action, "added");
+    assert_eq!(dry_skip.entries[2].kb, "missing-dir");
+    assert_eq!(dry_skip.entries[2].action, "skipped");
+    assert!(!fes_cfg.exists());
+
+    // Applying with skip_missing=true registers legacy-raw; list_registered_kbs marks exists=false without kb.yaml
+    let applied = import_v1_registry(tmp.path(), &mixed_yaml, Some("legacy"), false, true).unwrap();
+    assert_eq!(applied.added_count, 2);
+    assert_eq!(applied.skipped_count, 1);
+    let listed = list_registered_kbs(Some("legacy")).unwrap();
+    let raw_entry = listed.kbs.iter().find(|k| k.kb == "legacy-raw").unwrap();
+    assert!(!raw_entry.exists);
+
+    // A regular file path is rejected with InvalidArgument even when skip_missing=true
+    let file_path = tmp.path().join("not-a-dir.txt");
+    std::fs::write(&file_path, "plain file\n").unwrap();
+    let file_yaml = tmp.path().join("file-entry.yaml");
+    std::fs::write(
+        &file_yaml,
+        "knowledge_bases:\n  - name: bad-file\n    path: ./not-a-dir.txt\n",
+    )
+    .unwrap();
+    let file_err = import_v1_registry(tmp.path(), &file_yaml, None, false, true).unwrap_err();
+    assert_eq!(file_err.code, ErrorCode::InvalidArgument);
+}
+
+#[test]
+fn import_v1_expands_tilde_in_fes2_config_and_source_path() {
+    let tmp = TempDir::new().unwrap();
+    let cache = tmp.path().join("cache");
+    let fake_home = tmp.path().join("home");
+    let legacy_dir = fake_home.join("legacy-cfg");
+    let kb_dir = fake_home.join("notes-kb");
+    std::fs::create_dir_all(&legacy_dir).unwrap();
+    init_v2_kb(&kb_dir, &cache, "notes");
+
+    let v1_yaml = legacy_dir.join("config.yaml");
+    std::fs::write(
+        &v1_yaml,
+        "knowledge_bases:\n  - name: home-notes\n    path: ~/notes-kb\n",
+    )
+    .unwrap();
+
+    let tilde_cfg = Path::new("~/fes2-alt/config.toml");
+    let _env = ScopedEnv::set(tilde_cfg, &fake_home);
+
+    let out = import_v1_registry(
+        tmp.path(),
+        Path::new("~/legacy-cfg/config.yaml"),
+        Some("home-lib"),
+        false,
+        false,
+    )
+    .unwrap();
+    let expected_cfg = fake_home.join("fes2-alt").join("config.toml");
+    assert_eq!(Path::new(&out.config_path), expected_cfg);
+    assert!(expected_cfg.is_file());
+    assert_eq!(
+        Path::new(&out.source_config),
+        std::fs::canonicalize(&v1_yaml).unwrap()
+    );
+    assert_eq!(out.added_count, 1);
+
+    let listed = list_registered_kbs(Some("home-lib")).unwrap();
+    assert_eq!(listed.kbs.len(), 1);
+    assert_eq!(listed.kbs[0].kb, "home-notes");
+}
