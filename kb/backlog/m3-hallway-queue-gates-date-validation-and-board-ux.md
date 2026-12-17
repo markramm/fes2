@@ -6,7 +6,7 @@ summary: "Close workflow-bypass gaps in queue submit/review, validate ISO dates 
 kind: bug
 priority: high
 rank: 20
-status: accepted
+status: done
 tags:
   - m3
   - queue
