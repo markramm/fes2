@@ -24,6 +24,21 @@ pub(crate) fn next_meta_record_id() -> (chrono::DateTime<Utc>, String) {
     (now, rec_id)
 }
 
+pub(crate) fn is_migrated_meta_record(record: &MetaRecord) -> bool {
+    record.author == "fes-migrate" || record.id.starts_with("m-mig-")
+}
+
+pub(crate) fn entry_level_supersede_key(source_ref: Option<&str>, note: &str) -> Option<String> {
+    source_ref
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("src:{s}"))
+        .or_else(|| {
+            let trimmed = note.trim();
+            (!trimmed.is_empty()).then(|| format!("note:{trimmed}"))
+        })
+}
+
 pub(crate) fn is_delete_tombstone(record: &MetaRecord) -> bool {
     record.kind == MetaKind::WorkLog
         && record.data.get("tombstone") == Some(&serde_json::Value::Bool(true))
@@ -464,6 +479,8 @@ fn find_superseded_verification_id(
     };
     let records = parse_meta_jsonl(&raw)?;
     let req_quote = normalize_anchor_quote(req.quote.as_deref());
+    let req_entry_key = (lookup.target_compact == "entry")
+        .then(|| entry_level_supersede_key(req.source_ref.as_deref(), &req.note));
     let policy = &handle.schema().epistemic;
     let prev = records.iter().rev().find(|r| {
         if r.kind != MetaKind::Verification
@@ -484,6 +501,13 @@ fn find_superseded_verification_id(
             let quote_matches =
                 req_quote.is_some() && normalize_anchor_quote(r.quote.as_deref()) == req_quote;
             hash_matches || quote_matches
+        } else if lookup.target_compact == "entry" {
+            if is_migrated_meta_record(r) {
+                return false;
+            }
+            normalize_anchor_quote(r.quote.as_deref()) == req_quote
+                && entry_level_supersede_key(r.source_ref.as_deref(), &r.note)
+                    == req_entry_key.clone().flatten()
         } else {
             normalize_anchor_quote(r.quote.as_deref()) == req_quote
         }

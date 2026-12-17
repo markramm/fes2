@@ -11,10 +11,11 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 pub(crate) fn build_query_request(q: QueryArgs) -> Result<Request, FesError> {
-    if q.limit == 0 {
+    let has_group_by = q.group_by.as_deref().is_some_and(|g| !g.trim().is_empty());
+    if q.limit == 0 && !has_group_by && !q.facets_only {
         return Err(FesError::new(
             ErrorCode::InvalidArgument,
-            "query --limit must be >= 1",
+            "query --limit must be >= 1 (or pass --group-by / --facets-only with --limit 0)",
         ));
     }
     let mut where_clauses = Vec::with_capacity(q.where_clauses.len());
@@ -61,6 +62,7 @@ pub(crate) fn build_query_request(q: QueryArgs) -> Result<Request, FesError> {
         until: q.until,
         include_fields: q.include_fields,
         fields,
+        facets_only: q.facets_only,
         limit: q.limit,
         offset: q.offset,
     }))
@@ -90,6 +92,7 @@ pub(crate) fn build_tags_request(t: TagsArgs) -> Result<Request, FesError> {
         until: t.until,
         include_fields: false,
         fields: Vec::new(),
+        facets_only: false,
         limit: 1,
         offset: 0,
     }))
@@ -165,6 +168,7 @@ pub(crate) fn build_timeline_request(t: TimelineArgs) -> Result<Request, FesErro
         until,
         include_fields: t.include_fields,
         fields,
+        facets_only: false,
         limit: t.limit,
         offset: t.offset,
     }))

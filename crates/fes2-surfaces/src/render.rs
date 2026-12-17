@@ -3,6 +3,7 @@ use crate::render_artifact::{
     render_artifact_attach_text, render_artifact_slice_text, render_artifact_verify_text,
 };
 use crate::render_markdown::render_markdown_outcome;
+use crate::render_meta::{format_query_hit_fields, render_meta_text, slice_meta_for_limit};
 use crate::render_orient::render_orient_text;
 use crate::render_queue::{
     render_commit_text, render_lease_text, render_queue_asks_text, render_queue_board_text,
@@ -12,16 +13,17 @@ use crate::render_queue::{
 };
 use crate::render_schema::{render_lint_text, render_migrate_text, render_schema_text};
 use fes2_model::{
-    EntryProjection, EpistemicState, FesError, MetaKind, MetaOutcome, NeighborsOutcome, Outcome,
-    QueryOutcome, VerificationStatus,
+    EntryProjection, EpistemicState, FesError, NeighborsOutcome, Outcome, QueryOutcome,
 };
 use serde_json::json;
-use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RenderView {
     pub hide_entry_fields: bool,
     pub tags_only: bool,
+    pub meta_latest_only: bool,
+    pub meta_compact: bool,
+    pub meta_limit: Option<usize>,
 }
 
 pub fn render_outcome(outcome: &Outcome, format: OutputFormat) -> String {
@@ -38,7 +40,7 @@ pub fn render_outcome_with_opts(
         format,
         RenderView {
             hide_entry_fields,
-            tags_only: false,
+            ..RenderView::default()
         },
     )
 }
@@ -50,11 +52,27 @@ pub fn render_outcome_with_view(
 ) -> String {
     match format {
         OutputFormat::Json => {
+            if let (Outcome::Meta(m), Some(lim)) = (outcome, view.meta_limit) {
+                let sliced = Outcome::Meta(slice_meta_for_limit(m, lim));
+                return serde_json::to_string_pretty(&sliced).unwrap_or_else(|_| "{}".to_owned());
+            }
             serde_json::to_string_pretty(outcome).unwrap_or_else(|_| "{}".to_owned())
         }
-        OutputFormat::Jsonl => render_jsonl_outcome(outcome, view.tags_only),
+        OutputFormat::Jsonl => {
+            if let (Outcome::Meta(m), Some(lim)) = (outcome, view.meta_limit) {
+                let sliced = Outcome::Meta(slice_meta_for_limit(m, lim));
+                return render_jsonl_outcome(&sliced, view.tags_only);
+            }
+            render_jsonl_outcome(outcome, view.tags_only)
+        }
         OutputFormat::Ids => render_ids_outcome(outcome, view.tags_only),
-        OutputFormat::Yaml => serde_yaml::to_string(outcome).unwrap_or_else(|_| "---\n".to_owned()),
+        OutputFormat::Yaml => {
+            if let (Outcome::Meta(m), Some(lim)) = (outcome, view.meta_limit) {
+                let sliced = Outcome::Meta(slice_meta_for_limit(m, lim));
+                return serde_yaml::to_string(&sliced).unwrap_or_else(|_| "---\n".to_owned());
+            }
+            serde_yaml::to_string(outcome).unwrap_or_else(|_| "---\n".to_owned())
+        }
         OutputFormat::Text => render_text_outcome(outcome, view),
         OutputFormat::Markdown => {
             render_markdown_outcome(outcome, view.hide_entry_fields, view.tags_only)
@@ -292,8 +310,9 @@ fn render_text_outcome(outcome: &Outcome, view: RenderView) -> String {
             s.content.trim_end()
         ),
         Outcome::Write(w) => {
+            let dry_tag = if w.dry_run { " (dry-run)" } else { "" };
             let mut out = format!(
-                "[{}] {} -> {} [{}] (changed={}, hash={})",
+                "[{}] {} -> {} [{}]{dry_tag} (changed={}, hash={})",
                 w.library,
                 w.entry_ref,
                 w.path,
@@ -307,7 +326,7 @@ fn render_text_outcome(outcome: &Outcome, view: RenderView) -> String {
             }
             out
         }
-        Outcome::Meta(m) => render_meta_text(m),
+        Outcome::Meta(m) => render_meta_text(m, view),
         Outcome::Neighbors(n) => render_neighbors_text(n),
         Outcome::Schema(s) => render_schema_text(s),
         Outcome::Lint(l) => render_lint_text(l),
@@ -443,6 +462,9 @@ fn render_query_text(q: &QueryOutcome) -> String {
             date_suffix,
             h.title
         ));
+        if let Some(fields_line) = format_query_hit_fields(&h.fields) {
+            lines.push(format!("    fields: {fields_line}"));
+        }
         if let Some(snip) = &h.snippet {
             lines.push(format!("    {}", snip.replace('\n', " ")));
         }
@@ -510,68 +532,6 @@ fn render_entry_text(e: &EntryProjection, hide_fields: bool) -> String {
     lines.push(e.body.trim_end().to_owned());
     if e.body_truncated {
         lines.push("[body truncated — omit --max-lines for full body]".to_owned());
-    }
-    lines.join("\n")
-}
-
-fn render_meta_text(m: &MetaOutcome) -> String {
-    let mut lines = vec![format!(
-        "[{}] {}:{} epistemic=[{}] records={}",
-        m.library,
-        m.kb,
-        m.id,
-        epistemic_badge(m.epistemic.state),
-        m.records.len()
-    )];
-    let resolved_ids: HashSet<&str> = m
-        .records
-        .iter()
-        .filter(|w| w.record.resolved)
-        .filter_map(|w| w.record.supersedes.as_deref())
-        .collect();
-    for item in &m.records {
-        let rec = &item.record;
-        let is_contradicting_sweep = rec.kind == MetaKind::Sweep
-            && rec.verdict.as_deref().is_some_and(|v| {
-                matches!(
-                    v.to_ascii_lowercase().as_str(),
-                    "contradicts" | "falsifies" | "refutes"
-                )
-            });
-        let status_label = match &item.verification_status {
-            Some(VerificationStatus::Fresh) => " [FRESH]".to_owned(),
-            Some(VerificationStatus::Stale { .. }) => " [STALE]".to_owned(),
-            Some(VerificationStatus::Superseded { superseded_by }) => {
-                format!(" [SUPERSEDED by {superseded_by}]")
-            }
-            None if rec.kind == MetaKind::Challenge || is_contradicting_sweep => {
-                if rec.resolved
-                    || resolved_ids.contains(rec.id.as_str())
-                    || m.epistemic.open_challenges == 0
-                {
-                    " [RESOLVED]".to_owned()
-                } else {
-                    " [OPEN]".to_owned()
-                }
-            }
-            None => String::new(),
-        };
-        let verdict_label = rec
-            .verdict
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map_or_else(String::new, |v| format!(" verdict={v}"));
-        lines.push(format!(
-            "  - {} {} {} ({}){}{}: {}",
-            rec.id,
-            rec.kind.as_str(),
-            rec.target,
-            rec.author,
-            verdict_label,
-            status_label,
-            rec.note
-        ));
     }
     lines.join("\n")
 }

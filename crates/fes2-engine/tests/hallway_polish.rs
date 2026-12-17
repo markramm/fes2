@@ -370,7 +370,7 @@ fn queue_board_dedup_blockers_orient_newlines_and_schema_details() -> TestResult
     );
 
     // Schema exposes state_machine transitions + orient_profile_details
-    let Outcome::Schema(schema) = engine.execute(Request::Schema(SchemaRequest { kb: None }))?
+    let Outcome::Schema(schema) = engine.execute(Request::Schema(SchemaRequest::default()))?
     else {
         return Err("expected Schema".into());
     };

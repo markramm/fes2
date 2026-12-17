@@ -290,6 +290,7 @@ fn move_followed_by_fresh_engine_commit_stages_old_removal_and_new_addition_with
             kb: None,
             id: "mov-1".into(),
             new_rel_path: "archive/step-1.md".into(),
+            dry_run: false,
         }))
         .unwrap();
     engine
@@ -297,6 +298,7 @@ fn move_followed_by_fresh_engine_commit_stages_old_removal_and_new_addition_with
             kb: None,
             id: "mov-1".into(),
             new_rel_path: "archive/final-mov-1.md".into(),
+            dry_run: false,
         }))
         .unwrap();
 

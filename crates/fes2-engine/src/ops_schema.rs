@@ -1,10 +1,10 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use fes2_model::{
-    Capability, FesError, FieldItemSpec, FieldSpec, FieldType, KbTypeSummary, SchemaKbDetail,
-    SchemaOutcome, SchemaRequest,
+    Capability, ErrorCode, FesError, FieldItemSpec, FieldSpec, FieldType, KbTypeSummary,
+    SchemaKbDetail, SchemaOutcome, SchemaRequest, TypeSpec,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn summarize_schema_relations(handle: &KbHandle) -> BTreeMap<String, String> {
     handle
@@ -68,16 +68,90 @@ fn summarize_field_spec(fspec: &FieldSpec) -> String {
     }
 }
 
+fn collect_protocol_bound_fields(tspec: &TypeSpec) -> BTreeMap<String, Vec<String>> {
+    let mut by_field: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (proto_name, proto_val) in &tspec.protocols {
+        match proto_val {
+            serde_yaml::Value::Mapping(map) => {
+                for (_, val) in map {
+                    if let Some(fname) = val.as_str() {
+                        if tspec.fields.contains_key(fname) {
+                            by_field
+                                .entry(fname.to_owned())
+                                .or_default()
+                                .insert(proto_name.clone());
+                        }
+                    } else if let Some(seq) = val.as_sequence() {
+                        for item in seq {
+                            if let Some(fname) = item.as_str() {
+                                if tspec.fields.contains_key(fname) {
+                                    by_field
+                                        .entry(fname.to_owned())
+                                        .or_default()
+                                        .insert(proto_name.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            serde_yaml::Value::Bool(true) => {
+                let defaults: &[&str] = match proto_name.as_str() {
+                    "claimable" => &[
+                        "status",
+                        "priority",
+                        "rank",
+                        "assignee",
+                        "blocked_by",
+                        "parked_awaiting",
+                        "retest_after",
+                    ],
+                    "temporal" => &["date", "start_date", "end_date"],
+                    "quantifiable" => &["value", "amount", "unit", "currency"],
+                    "locatable" => &["lat", "lon", "location", "address"],
+                    "identifiable" => &["canonical_id", "external_id"],
+                    _ => &[],
+                };
+                for &fname in defaults {
+                    if tspec.fields.contains_key(fname) {
+                        by_field
+                            .entry(fname.to_owned())
+                            .or_default()
+                            .insert(proto_name.clone());
+                    }
+                }
+            }
+            serde_yaml::Value::Null
+            | serde_yaml::Value::Bool(false)
+            | serde_yaml::Value::Number(_)
+            | serde_yaml::Value::String(_)
+            | serde_yaml::Value::Sequence(_)
+            | serde_yaml::Value::Tagged(_) => {}
+        }
+    }
+    by_field
+        .into_iter()
+        .map(|(k, v)| (k, v.into_iter().collect()))
+        .collect()
+}
+
 pub(crate) fn summarize_schema_types(handle: &KbHandle) -> BTreeMap<String, KbTypeSummary> {
     handle
         .schema()
         .types
         .iter()
         .map(|(tname, tspec)| {
+            let proto_fields = collect_protocol_bound_fields(tspec);
             let fields = tspec
                 .fields
                 .iter()
-                .map(|(fname, fspec)| (fname.clone(), summarize_field_spec(fspec)))
+                .map(|(fname, fspec)| {
+                    let mut desc = summarize_field_spec(fspec);
+                    if let Some(protos) = proto_fields.get(fname) {
+                        desc.push_str(&format!(" (protocol: {})", protos.join(", ")));
+                    }
+                    (fname.clone(), desc)
+                })
                 .collect();
             let states = tspec
                 .state_machine
@@ -107,20 +181,47 @@ pub fn exec_schema(
     } else {
         scoped.authorized_handles(Capability::Read)
     };
-    let kbs = handles
-        .into_iter()
-        .map(|h| SchemaKbDetail {
+    let type_filter = req
+        .entry_type
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let mut all_declared_types = BTreeSet::new();
+    let mut kbs = Vec::with_capacity(handles.len());
+    for h in &handles {
+        let mut types = summarize_schema_types(h);
+        if let Some(target_type) = type_filter {
+            all_declared_types.extend(types.keys().cloned());
+            types.retain(|k, _| k == target_type);
+            if types.is_empty() {
+                continue;
+            }
+        }
+        kbs.push(SchemaKbDetail {
             kb: h.name().to_owned(),
             description: h.schema().description.clone(),
             storage: h.storage(),
             retention: h.retention(),
             relations: summarize_schema_relations(h),
-            types: summarize_schema_types(h),
+            types,
             context: h.schema().context.clone(),
             orient_profiles: h.schema().orient_profiles.keys().cloned().collect(),
             orient_profile_details: h.schema().orient_profiles.clone(),
-        })
-        .collect();
+        });
+    }
+    if let Some(target_type) = type_filter {
+        if kbs.is_empty() {
+            let scope_label = match &req.kb {
+                Some(kb) => format!("KB '{kb}'"),
+                None => format!("library '{}'", scoped.library_name()),
+            };
+            return Err(FesError::new(
+                ErrorCode::NotFound,
+                format!("entry type '{target_type}' not found in {scope_label}"),
+            )
+            .with_did_you_mean(all_declared_types.into_iter().collect()));
+        }
+    }
     Ok(SchemaOutcome {
         library: scoped.library_name().to_owned(),
         kbs,

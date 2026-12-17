@@ -3,9 +3,9 @@ use crate::fs_lock::{
 };
 use crate::ops_migrate_io::{
     check_ancestors_contained, check_git_worktree_state, copy_existing_meta_files,
-    copy_skipped_entries_to_out, infer_single_kb_name, resolve_contained_dest_dir,
-    resolve_contained_source_dir, write_library_toml_entries, write_meta_file_merged,
-    GitWorktreeState,
+    copy_skipped_entries_to_out, filter_unencodable_meta_entries, infer_single_kb_name,
+    resolve_contained_dest_dir, resolve_contained_source_dir, write_library_toml_entries,
+    write_meta_file_merged, GitWorktreeState,
 };
 use crate::ops_migrate_pin::diff_label;
 use crate::ops_migrate_schema::{build_v2_kb_yaml, SchemaEntryInput};
@@ -344,7 +344,7 @@ fn prepare_kb(
     );
     let mut entries = scanned.entries;
     let schema_inputs = scanned.schema_inputs;
-    let skipped_paths = scanned.skipped_paths;
+    let mut skipped_paths = scanned.skipped_paths;
 
     let (kb_yaml, kb_yaml_unchanged) = if kb_cfg.is_valid_v2 {
         (kb_cfg.raw_yaml.unwrap_or_default(), true)
@@ -355,6 +355,7 @@ fn prepare_kb(
             &kb_cfg.ignore_globs,
             &schema_inputs,
         )?;
+        outcome.warnings.extend(synthesized.warnings);
         let fm_delta = coerce_mixed_scalars_for_schema(&mut entries, &synthesized.field_types)?;
         if fm_delta >= 0 {
             outcome.frontmatter_bytes_after += fm_delta as usize;
@@ -365,6 +366,13 @@ fn prepare_kb(
         }
         (synthesized.yaml, false)
     };
+    filter_unencodable_meta_entries(
+        &kb.name,
+        &mut entries,
+        &mut skipped_paths,
+        outcome,
+        migrated_ids,
+    );
 
     let dest_dir = match &req.out {
         Some(out_root) => resolve_contained_dest_dir(out_root, &kb.rel_dir, &kb.name)?,

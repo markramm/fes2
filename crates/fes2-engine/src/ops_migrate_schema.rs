@@ -3,6 +3,7 @@ use crate::ops_migrate_protocols::{
 };
 use crate::ops_migrate_task::{
     build_task_state_machine, collect_task_states, default_orient_profiles, insert_task_fields,
+    resolve_type_default_path,
 };
 use crate::ops_migrate_transform::RELATION_FIELDS;
 use crate::ops_migrate_types::normalize_type_kebab;
@@ -19,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) struct SynthesizedSchema {
     pub yaml: String,
     pub field_types: BTreeMap<(String, String), FieldType>,
+    pub warnings: Vec<String>,
 }
 
 pub(crate) struct SchemaEntryInput {
@@ -68,6 +70,7 @@ pub(crate) fn build_v2_kb_yaml(
         .and_then(Value::as_object);
 
     let mut types = BTreeMap::new();
+    let mut warnings = Vec::new();
     for (etype, observed) in by_type {
         let v1_type_obj = v1_types
             .and_then(|t| {
@@ -80,12 +83,15 @@ pub(crate) fn build_v2_kb_yaml(
             .and_then(Value::as_object);
         let extra_rels = type_relations.get(&etype);
         let tspec = build_type_spec(
-            kb_name,
-            &etype,
+            &TypeBuildCtx {
+                kb_name,
+                etype: &etype,
+                all_relations: &relations,
+                v1_type: v1_type_obj,
+            },
             &observed,
             extra_rels,
-            &relations,
-            v1_type_obj,
+            &mut warnings,
         );
         types.insert(etype, tspec);
     }
@@ -123,6 +129,7 @@ pub(crate) fn build_v2_kb_yaml(
     Ok(SynthesizedSchema {
         yaml: clean_yaml,
         field_types,
+        warnings,
     })
 }
 
@@ -183,14 +190,23 @@ fn is_universal_field(name: &str) -> bool {
     UNIVERSAL_REQUIRED_FIELDS.contains(&name) || UNIVERSAL_OPTIONAL_FIELDS.contains(&name)
 }
 
+struct TypeBuildCtx<'a> {
+    kb_name: &'a str,
+    etype: &'a str,
+    all_relations: &'a BTreeMap<String, RelationSpec>,
+    v1_type: Option<&'a serde_json::Map<String, Value>>,
+}
+
 fn build_type_spec(
-    kb_name: &str,
-    etype: &str,
+    ctx: &TypeBuildCtx<'_>,
     observed: &BTreeMap<String, Vec<Value>>,
     extra_rels: Option<&BTreeSet<String>>,
-    all_relations: &BTreeMap<String, RelationSpec>,
-    v1_type: Option<&serde_json::Map<String, Value>>,
+    warnings: &mut Vec<String>,
 ) -> TypeSpec {
+    let kb_name = ctx.kb_name;
+    let etype = ctx.etype;
+    let all_relations = ctx.all_relations;
+    let v1_type = ctx.v1_type;
     let v1_fields = v1_type
         .and_then(|t| t.get("fields"))
         .and_then(Value::as_object);
@@ -203,7 +219,7 @@ fn build_type_spec(
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .or_else(|| Some(format!("Migrated v2 '{etype}' entries in {kb_name}")));
-    let default_path = resolve_type_default_path(etype, v1_type);
+    let default_path = resolve_type_default_path(kb_name, etype, v1_type, warnings);
 
     let state_machine = if etype == "task" {
         let observed_statuses = observed.get("status").map(Vec::as_slice).unwrap_or(&[]);
@@ -294,83 +310,6 @@ fn populate_type_fields(
         fields.insert(fname.clone(), infer_field_spec(fname, vals, v1_f));
     }
     fields
-}
-
-fn resolve_type_default_path(
-    etype: &str,
-    v1_type: Option<&serde_json::Map<String, Value>>,
-) -> Option<String> {
-    if let Some(clean_dp) = v1_type
-        .and_then(|t| t.get("default_path"))
-        .and_then(Value::as_str)
-        .and_then(sanitize_rel_path_segments)
-    {
-        return Some(clean_dp);
-    }
-
-    let filename = resolve_v1_file_pattern(v1_type);
-
-    if let Some(sub_val) = v1_type.and_then(|t| t.get("subdirectory")) {
-        match sub_val {
-            Value::Null => return Some(filename),
-            Value::String(raw_sub) => {
-                return match sanitize_rel_path_segments(raw_sub) {
-                    Some(clean_sub) => Some(format!("{clean_sub}/{filename}")),
-                    None => Some(filename),
-                };
-            }
-            Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_) => {}
-        }
-    }
-
-    if etype == "timeline_event" {
-        Some(filename)
-    } else if etype == "task" {
-        Some(format!("notes/{filename}"))
-    } else {
-        Some(format!("{etype}s/{filename}"))
-    }
-}
-
-fn resolve_v1_file_pattern(v1_type: Option<&serde_json::Map<String, Value>>) -> String {
-    let Some(raw) = v1_type
-        .and_then(|t| t.get("file_pattern"))
-        .and_then(Value::as_str)
-    else {
-        return "{id}.md".to_owned();
-    };
-    let Some(mut clean) = sanitize_rel_path_segments(raw) else {
-        return "{id}.md".to_owned();
-    };
-    if !clean.ends_with(".md") {
-        clean.push_str(".md");
-    }
-    clean
-}
-
-fn sanitize_rel_path_segments(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.contains('\0') || trimmed.contains('\\') {
-        return None;
-    }
-    let has_drive = trimmed.len() >= 2
-        && trimmed.as_bytes()[0].is_ascii_alphabetic()
-        && trimmed.as_bytes()[1] == b':';
-    if has_drive {
-        return None;
-    }
-    let mut segs = Vec::new();
-    for seg in trimmed.split('/') {
-        let s = seg.trim();
-        if s.is_empty() || s == "." {
-            continue;
-        }
-        if s == ".." {
-            return None;
-        }
-        segs.push(s);
-    }
-    (!segs.is_empty()).then(|| segs.join("/"))
 }
 
 fn infer_field_spec(
@@ -542,28 +481,29 @@ fn is_valid_schema_date_str(raw: &str) -> bool {
     strict_ymd && NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").is_ok()
 }
 
+const DATE_LIKE_FIELDS: &[&str] = &[
+    "date",
+    "start_date",
+    "end_date",
+    "date_start",
+    "date_end",
+    "valid_from",
+    "valid_to",
+    "effective_date",
+    "expiration_date",
+    "period_start",
+    "period_end",
+    "event_date",
+    "happened_on",
+    "occurred_on",
+    "published_date",
+    "source_published_date",
+    "retest_after",
+    "as_of",
+];
+
 fn is_date_like_field_name(fname: &str) -> bool {
-    matches!(
-        fname,
-        "date"
-            | "start_date"
-            | "end_date"
-            | "date_start"
-            | "date_end"
-            | "valid_from"
-            | "valid_to"
-            | "effective_date"
-            | "expiration_date"
-            | "period_start"
-            | "period_end"
-            | "event_date"
-            | "happened_on"
-            | "occurred_on"
-            | "published_date"
-            | "source_published_date"
-            | "retest_after"
-            | "as_of"
-    ) || fname.ends_with("_date")
+    DATE_LIKE_FIELDS.contains(&fname) || fname.ends_with("_date")
 }
 
 fn plain_field_spec(field_type: FieldType) -> FieldSpec {

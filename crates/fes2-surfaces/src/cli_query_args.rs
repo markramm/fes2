@@ -96,7 +96,10 @@ pub struct QueryArgs {
     /// Specific frontmatter field names to project onto hits (comma-separated or repeatable)
     #[arg(long = "fields", value_delimiter = ',')]
     pub fields: Vec<String>,
-    /// Maximum hits to return (must be >= 1)
+    /// Return facet counts without listing hit rows (useful with `--group-by`)
+    #[arg(long = "facets-only")]
+    pub facets_only: bool,
+    /// Maximum hits to return (>= 1, or 0 when `--group-by` / `--facets-only` is set)
     #[arg(long, default_value_t = 25)]
     pub limit: usize,
     /// Pagination offset

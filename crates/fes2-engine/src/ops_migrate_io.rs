@@ -3,7 +3,7 @@ use crate::ops_migrate::PreparedKb;
 use crate::ops_migrate_transform::TransformedEntry;
 use fes2_model::{EntryId, ErrorCode, FesError, MetaRecord, MigrateOutcome};
 use fes2_patch::{encode_meta_jsonl_line, parse_meta_jsonl};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
@@ -535,4 +535,52 @@ pub(crate) fn write_library_toml_entries(
         )
     })?;
     atomic_write_str(&out_root.join(".fes2-library.toml"), &out)
+}
+
+pub(crate) fn filter_unencodable_meta_entries(
+    kb_name: &str,
+    entries: &mut Vec<(PathBuf, TransformedEntry)>,
+    skipped_paths: &mut Vec<PathBuf>,
+    outcome: &mut MigrateOutcome,
+    migrated_ids: &mut BTreeSet<(String, String)>,
+) {
+    let mut kept = Vec::with_capacity(entries.len());
+    for (rel_path, entry) in entries.drain(..) {
+        if !entry.meta_records.is_empty() {
+            if let Err(err) = EntryId::parse_lenient(&entry.id) {
+                outcome
+                    .skipped
+                    .push(format!("{kb_name}:{}", rel_path.display()));
+                outcome.warnings.push(format!(
+                    "skipped '{kb_name}:{}': cannot encode meta ledger for id '{}': {}",
+                    rel_path.display(),
+                    entry.id,
+                    err.message
+                ));
+                outcome.frontmatter_bytes_before = outcome
+                    .frontmatter_bytes_before
+                    .saturating_sub(entry.fm_bytes_before);
+                outcome.frontmatter_bytes_after = outcome
+                    .frontmatter_bytes_after
+                    .saturating_sub(entry.fm_bytes_after);
+                outcome.meta_records_written = outcome
+                    .meta_records_written
+                    .saturating_sub(entry.meta_records.len());
+                outcome.tier3_downgrades = outcome
+                    .tier3_downgrades
+                    .saturating_sub(entry.tier3_downgrades);
+                outcome.yaml_aliases_resolved = outcome
+                    .yaml_aliases_resolved
+                    .saturating_sub(entry.yaml_aliases_resolved);
+                outcome.relations_normalized = outcome
+                    .relations_normalized
+                    .saturating_sub(entry.relations_normalized);
+                migrated_ids.remove(&(kb_name.to_owned(), entry.id));
+                skipped_paths.push(rel_path);
+                continue;
+            }
+        }
+        kept.push((rel_path, entry));
+    }
+    *entries = kept;
 }

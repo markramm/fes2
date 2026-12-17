@@ -92,6 +92,7 @@ fn build_denied_write_requests() -> Vec<(&'static str, Request)> {
                 kb: Some("ref".into()),
                 id: "t-1".into(),
                 new_rel_path: "tickets/t-1-moved.md".into(),
+                dry_run: false,
             }),
         ),
         (

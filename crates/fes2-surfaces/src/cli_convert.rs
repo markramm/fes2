@@ -27,11 +27,19 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
         Commands::Migrate(m) => Ok(build_migrate_request(m, base_cwd)),
         Commands::Sync { kb, embed } => Ok(Request::Sync { kb, embed }),
         Commands::Health => Ok(Request::Health),
-        Commands::Schema { kb } => Ok(Request::Schema(SchemaRequest { kb })),
-        Commands::Move { id, new_path, kb } => Ok(Request::Move(MoveRequest {
+        Commands::Schema { kb, entry_type } => {
+            Ok(Request::Schema(SchemaRequest { kb, entry_type }))
+        }
+        Commands::Move {
+            id,
+            new_path,
+            kb,
+            dry_run,
+        } => Ok(Request::Move(MoveRequest {
             kb,
             id,
             new_rel_path: new_path,
+            dry_run,
         })),
         Commands::Delete {
             id,

@@ -424,10 +424,32 @@ pub fn exec_move(
             format!("destination '{}' already exists", req.new_rel_path),
         ));
     }
+    let hashes = compute_entry_hashes(&source_raw);
+    let normalized_dest = req.new_rel_path.replace('\\', "/");
+    if req.dry_run {
+        let scope = scoped.read_scope();
+        let ep = compute_epistemic_summary(index, handle.name(), &clean_id, &scope)?;
+        let diff = format!("--- a/{old_rel}\n+++ b/{normalized_dest}\n");
+        let changed = old_rel != normalized_dest;
+        return Ok(WriteOutcome {
+            library: scoped.library_name().to_owned(),
+            entry_ref: format!("{}:{clean_id}", handle.name()),
+            kb: handle.name().to_owned(),
+            id: clean_id,
+            path: normalized_dest,
+            content_hash: hashes.content_hash,
+            frontmatter_hash: hashes.frontmatter_hash,
+            body_hash: hashes.body_hash,
+            changed_layers: Vec::new(),
+            dry_run: true,
+            changed,
+            diff: Some(diff),
+            epistemic_state: ep.state,
+        });
+    }
     ensure_contained_parent_dir(handle, &new_abs, "destination")?;
     std::fs::rename(&old_abs, &new_abs)
         .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
-    let hashes = compute_entry_hashes(&source_raw);
     index.sync_kb(&handle.as_disk_source())?;
     let scope = scoped.read_scope();
     let ep = compute_epistemic_summary(index, handle.name(), &clean_id, &scope)?;
@@ -437,7 +459,7 @@ pub fn exec_move(
         entry_ref: format!("{}:{clean_id}", handle.name()),
         kb: handle.name().to_owned(),
         id: clean_id,
-        path: req.new_rel_path.replace('\\', "/"),
+        path: normalized_dest,
         content_hash: hashes.content_hash,
         frontmatter_hash: hashes.frontmatter_hash,
         body_hash: hashes.body_hash,

@@ -190,6 +190,12 @@ pub enum MetaSubcommand {
         /// Filter by record kind
         #[arg(long, value_enum)]
         kind: Option<CliMetaKind>,
+        /// Truncate long record notes cleanly to single-line summaries in text output
+        #[arg(long, visible_alias = "summary")]
+        compact: bool,
+        /// Show only the N most recent meta records (must be >= 1)
+        #[arg(long)]
+        limit: Option<usize>,
     },
     /// Record a hash-anchored verification on `entry`, `field:<name>`, `^block-id`, `#heading`, or `quote`
     #[command(after_help = VERIFY_HELP)]

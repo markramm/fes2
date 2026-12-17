@@ -160,6 +160,7 @@ pub struct QueryRequest {
     pub until: Option<String>,
     pub include_fields: bool,
     pub fields: Vec<String>,
+    pub facets_only: bool,
     pub limit: usize,
     pub offset: usize,
 }
@@ -183,6 +184,7 @@ impl Default for QueryRequest {
             until: None,
             include_fields: false,
             fields: Vec::new(),
+            facets_only: false,
             limit: 25,
             offset: 0,
         }
@@ -264,12 +266,14 @@ pub struct PatchRequest {
     pub dry_run: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MoveRequest {
     #[serde(default)]
     pub kb: Option<String>,
     pub id: String,
     pub new_rel_path: String,
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -332,10 +336,12 @@ pub struct MetaListRequest {
     pub kind: Option<MetaKind>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SchemaRequest {
     #[serde(default)]
     pub kb: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry_type: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

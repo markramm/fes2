@@ -359,8 +359,7 @@ fn unique_while_open_blocks_duplicates_until_settled_and_lint_reports_existing()
 fn schema_exposes_state_requirements_nested_objects_and_unique_while_open() -> TestResult {
     let (_tmp, _kb_dir, engine) = init_engine()?;
 
-    let Outcome::Schema(schema) = engine.execute(Request::Schema(SchemaRequest { kb: None }))?
-    else {
+    let Outcome::Schema(schema) = engine.execute(Request::Schema(SchemaRequest::default()))? else {
         return Err("expected Schema".into());
     };
     let kb = &schema.kbs[0];

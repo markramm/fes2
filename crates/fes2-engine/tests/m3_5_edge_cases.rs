@@ -460,6 +460,7 @@ fn software_template_standards_move_delete_and_lint_enforcement() {
             kb: None,
             id: "conv-err".into(),
             new_rel_path: "notes/conv-err.md".into(),
+            dry_run: false,
         }))
         .unwrap_err();
     assert_eq!(mv_err.code, ErrorCode::SchemaMismatch);

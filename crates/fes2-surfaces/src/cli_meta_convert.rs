@@ -35,11 +35,25 @@ fn base_meta_append(
 
 pub(crate) fn build_meta_request(m: MetaSubcommand) -> Result<Request, FesError> {
     match m {
-        MetaSubcommand::List { id, kb, kind } => Ok(Request::MetaList(MetaListRequest {
-            kb,
+        MetaSubcommand::List {
             id,
-            kind: kind.map(Into::into),
-        })),
+            kb,
+            kind,
+            compact: _,
+            limit,
+        } => {
+            if limit == Some(0) {
+                return Err(FesError::new(
+                    ErrorCode::InvalidArgument,
+                    "meta list --limit must be >= 1",
+                ));
+            }
+            Ok(Request::MetaList(MetaListRequest {
+                kb,
+                id,
+                kind: kind.map(Into::into),
+            }))
+        }
         MetaSubcommand::Verify(verify) => build_verify_meta(*verify),
         sweep @ MetaSubcommand::Sweep { .. } => build_sweep_meta(sweep),
         MetaSubcommand::Challenge {

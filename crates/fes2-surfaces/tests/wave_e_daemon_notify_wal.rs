@@ -183,6 +183,7 @@ fn build_worker_read_request(worker_idx: usize) -> Request {
         }),
         5 => Request::Schema(SchemaRequest {
             kb: Some("public".into()),
+            entry_type: None,
         }),
         6 => Request::QueueBoard(QueueBoardRequest {
             kb: Some("public".into()),

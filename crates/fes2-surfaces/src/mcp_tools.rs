@@ -1,9 +1,9 @@
 use crate::mcp_write_tools::{
     build_create, build_delete, build_feedback, build_meta_append, build_move, build_patch,
-    build_queue_act,
+    build_queue_act, parse_meta_kind,
 };
 use fes2_model::{
-    EpistemicState, ErrorCode, FesError, GetRequest, LintRequest, MetaKind, MetaListRequest,
+    EpistemicState, ErrorCode, FesError, GetRequest, LintRequest, MetaListRequest,
     NeighborsRequest, OrientRequest, QueryRequest, QueueAsksRequest, QueueBoardRequest,
     QueueCheckReadyRequest, QueueOldestRequest, QueuePulseRequest, QueueReadyRequest,
     QueueRetestDueRequest, QueueReviewQueueRequest, Request, SearchMode, SectionRequest,
@@ -111,6 +111,7 @@ fn build_query(obj: &Obj) -> Result<Request, FesError> {
             "until",
             "include_fields",
             "fields",
+            "facets_only",
             "limit",
             "offset",
         ],
@@ -144,7 +145,10 @@ fn build_query(obj: &Obj) -> Result<Request, FesError> {
     }
     let tag = tag_single.or_else(|| (tags.len() == 1).then(|| tags[0].clone()));
 
-    let limit = opt_min_usize(obj, "limit", 1)?.unwrap_or(25);
+    let group_by = opt_str(obj, "group_by")?;
+    let facets_only = opt_bool(obj, "facets_only")?.unwrap_or(false);
+    let min_limit = usize::from(group_by.is_none() && !facets_only);
+    let limit = opt_min_usize(obj, "limit", min_limit)?.unwrap_or(25);
     Ok(Request::Query(QueryRequest {
         kbs: opt_str_list(obj, "kbs")?,
         text: opt_str(obj, "text")?,
@@ -156,12 +160,13 @@ fn build_query(obj: &Obj) -> Result<Request, FesError> {
         tags,
         where_clauses,
         epistemic_filter,
-        group_by: opt_str(obj, "group_by")?,
+        group_by,
         sort: opt_str(obj, "sort")?,
         since: opt_str(obj, "since")?,
         until: opt_str(obj, "until")?,
         include_fields: opt_bool(obj, "include_fields")?.unwrap_or(false),
         fields: opt_str_list(obj, "fields")?,
+        facets_only,
         limit,
         offset: opt_usize(obj, "offset")?.unwrap_or(0),
     }))
@@ -520,37 +525,6 @@ fn parse_mcp_where_clauses(obj: &Obj) -> Result<Vec<WhereClause>, FesError> {
         Some(_) => Err(FesError::new(
             ErrorCode::InvalidArgument,
             "argument 'where' must be an array of filter expressions or {target, op, value} objects",
-        )),
-    }
-}
-
-pub(crate) fn parse_meta_kind(raw: &str) -> Result<MetaKind, FesError> {
-    match raw.trim().to_ascii_lowercase().replace('-', "_").as_str() {
-        "verification" => Ok(MetaKind::Verification),
-        "sweep" => Ok(MetaKind::Sweep),
-        "challenge" => Ok(MetaKind::Challenge),
-        "work_log" => Ok(MetaKind::WorkLog),
-        "pass_log" => Ok(MetaKind::PassLog),
-        "review" => Ok(MetaKind::Review),
-        "absorption" => Ok(MetaKind::Absorption),
-        "comment" => Ok(MetaKind::Comment),
-        _ => Err(FesError::new(
-            ErrorCode::InvalidArgument,
-            format!("unknown meta kind '{raw}'"),
-        )
-        .with_did_you_mean(
-            [
-                "verification",
-                "sweep",
-                "challenge",
-                "work_log",
-                "pass_log",
-                "review",
-                "absorption",
-                "comment",
-            ]
-            .map(str::to_owned)
-            .to_vec(),
         )),
     }
 }

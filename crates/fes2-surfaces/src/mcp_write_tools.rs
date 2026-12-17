@@ -1,11 +1,10 @@
-use crate::mcp_tools::{
-    opt_bool, opt_str, opt_str_list, opt_u64, parse_meta_kind, reject_unknown, req_str, Obj,
-};
+use crate::mcp_tools::{opt_bool, opt_str, opt_str_list, opt_u64, reject_unknown, req_str, Obj};
 use fes2_model::{
     CreateRequest, DeleteRequest, ErrorCode, FeedbackRequest, FesError, MetaAppendRequest,
-    MetaResolveRequest, MoveRequest, PatchOp, PatchRequest, QueueAbsorbRequest, QueueClaimRequest,
-    QueueHeartbeatRequest, QueueParkRequest, QueuePullNextRequest, QueueReleaseRequest,
-    QueueReviewRequest, QueueSubmitRequest, QueueTransitionRequest, Request, ReviewVerdict,
+    MetaKind, MetaResolveRequest, MoveRequest, PatchOp, PatchRequest, QueueAbsorbRequest,
+    QueueClaimRequest, QueueHeartbeatRequest, QueueParkRequest, QueuePullNextRequest,
+    QueueReleaseRequest, QueueReviewRequest, QueueSubmitRequest, QueueTransitionRequest, Request,
+    ReviewVerdict,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -177,11 +176,12 @@ fn parse_patch_op(val: &Value) -> Result<PatchOp, FesError> {
 }
 
 pub(crate) fn build_move(obj: &Obj) -> Result<Request, FesError> {
-    reject_unknown(obj, &["kb", "id", "new_rel_path"])?;
+    reject_unknown(obj, &["kb", "id", "new_rel_path", "dry_run"])?;
     Ok(Request::Move(MoveRequest {
         kb: opt_str(obj, "kb")?,
         id: req_str(obj, "id")?,
         new_rel_path: req_str(obj, "new_rel_path")?,
+        dry_run: opt_bool(obj, "dry_run")?.unwrap_or(false),
     }))
 }
 
@@ -456,4 +456,35 @@ pub(crate) fn build_feedback(obj: &Obj, cwd: &Path) -> Result<Request, FesError>
         friction: req_str(obj, "friction")?,
         worked_well: opt_str(obj, "worked_well")?,
     }))
+}
+
+pub(crate) fn parse_meta_kind(raw: &str) -> Result<MetaKind, FesError> {
+    match raw.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+        "verification" => Ok(MetaKind::Verification),
+        "sweep" => Ok(MetaKind::Sweep),
+        "challenge" => Ok(MetaKind::Challenge),
+        "work_log" => Ok(MetaKind::WorkLog),
+        "pass_log" => Ok(MetaKind::PassLog),
+        "review" => Ok(MetaKind::Review),
+        "absorption" => Ok(MetaKind::Absorption),
+        "comment" => Ok(MetaKind::Comment),
+        _ => Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("unknown meta kind '{raw}'"),
+        )
+        .with_did_you_mean(
+            [
+                "verification",
+                "sweep",
+                "challenge",
+                "work_log",
+                "pass_log",
+                "review",
+                "absorption",
+                "comment",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        )),
+    }
 }

@@ -60,7 +60,8 @@ pub(crate) fn write_entry_tools() -> Vec<Value> {
                 "properties": {
                     "kb": { "type": "string", "description": "Optional knowledge base name when 'id' is unqualified." },
                     "id": { "type": "string", "description": "Entry ID or 'kb:id' handle to move." },
-                    "new_rel_path": { "type": "string", "description": "Destination relative '.md' path inside the KB root." }
+                    "new_rel_path": { "type": "string", "description": "Destination relative '.md' path inside the KB root." },
+                    "dry_run": { "type": "boolean", "description": "Preview destination and checks without mutating disk." }
                 },
                 "additionalProperties": false
             }),

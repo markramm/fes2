@@ -47,6 +47,7 @@ fn move_rejects_absolute_parent_and_symlink_escapes_and_enforced_paths() {
                 kb: None,
                 id: "adr-0001".into(),
                 new_rel_path: bad_dest.into(),
+                dry_run: false,
             }))
             .unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidArgument, "dest: {bad_dest}");
@@ -57,6 +58,7 @@ fn move_rejects_absolute_parent_and_symlink_escapes_and_enforced_paths() {
             kb: None,
             id: "adr-0001".into(),
             new_rel_path: "notes/adr-0001.md".into(),
+            dry_run: false,
         }))
         .unwrap_err();
     assert_eq!(schema_err.code, ErrorCode::SchemaMismatch);

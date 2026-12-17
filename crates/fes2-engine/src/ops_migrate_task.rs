@@ -389,3 +389,105 @@ fn build_two_section_profile(
         ],
     }
 }
+
+pub(crate) fn resolve_type_default_path(
+    kb_name: &str,
+    etype: &str,
+    v1_type: Option<&serde_json::Map<String, Value>>,
+    warnings: &mut Vec<String>,
+) -> Option<String> {
+    if let Some(raw_dp) = v1_type
+        .and_then(|t| t.get("default_path"))
+        .and_then(Value::as_str)
+    {
+        if let Some(clean_dp) = sanitize_rel_path_segments(raw_dp) {
+            return Some(clean_dp);
+        }
+        if !raw_dp.trim().is_empty() {
+            warnings.push(format!(
+                "kb '{kb_name}' type '{etype}': rejected unsafe default_path '{raw_dp}'; falling back"
+            ));
+        }
+    }
+
+    let filename = resolve_v1_file_pattern(kb_name, etype, v1_type, warnings);
+
+    if let Some(sub_val) = v1_type.and_then(|t| t.get("subdirectory")) {
+        match sub_val {
+            Value::Null => return Some(filename),
+            Value::String(raw_sub) => {
+                return match sanitize_rel_path_segments(raw_sub) {
+                    Some(clean_sub) => Some(format!("{clean_sub}/{filename}")),
+                    None => {
+                        if !raw_sub.trim().is_empty() {
+                            warnings.push(format!(
+                                "kb '{kb_name}' type '{etype}': rejected unsafe subdirectory '{raw_sub}'; falling back to root '{filename}'"
+                            ));
+                        }
+                        Some(filename)
+                    }
+                };
+            }
+            Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_) => {}
+        }
+    }
+
+    if etype == "timeline_event" {
+        Some(filename)
+    } else if etype == "task" {
+        Some(format!("notes/{filename}"))
+    } else {
+        Some(format!("{etype}s/{filename}"))
+    }
+}
+
+fn resolve_v1_file_pattern(
+    kb_name: &str,
+    etype: &str,
+    v1_type: Option<&serde_json::Map<String, Value>>,
+    warnings: &mut Vec<String>,
+) -> String {
+    let Some(raw) = v1_type
+        .and_then(|t| t.get("file_pattern"))
+        .and_then(Value::as_str)
+    else {
+        return "{id}.md".to_owned();
+    };
+    let Some(mut clean) = sanitize_rel_path_segments(raw) else {
+        if !raw.trim().is_empty() {
+            warnings.push(format!(
+                "kb '{kb_name}' type '{etype}': rejected unsafe file_pattern '{raw}'; falling back to '{{id}}.md'"
+            ));
+        }
+        return "{id}.md".to_owned();
+    };
+    if !clean.ends_with(".md") {
+        clean.push_str(".md");
+    }
+    clean
+}
+
+fn sanitize_rel_path_segments(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') || trimmed.contains('\\') {
+        return None;
+    }
+    let has_drive = trimmed.len() >= 2
+        && trimmed.as_bytes()[0].is_ascii_alphabetic()
+        && trimmed.as_bytes()[1] == b':';
+    if has_drive {
+        return None;
+    }
+    let mut segs = Vec::new();
+    for seg in trimmed.split('/') {
+        let s = seg.trim();
+        if s.is_empty() || s == "." {
+            continue;
+        }
+        if s == ".." {
+            return None;
+        }
+        segs.push(s);
+    }
+    (!segs.is_empty()).then(|| segs.join("/"))
+}

@@ -110,7 +110,13 @@ fn scoped_authorizer_enforces_read_scope_and_verb_capabilities() {
     assert_eq!(health.total_entries, 1);
 
     let Outcome::Schema(schema) = engine
-        .execute_as(&reader, Request::Schema(SchemaRequest { kb: None }))
+        .execute_as(
+            &reader,
+            Request::Schema(SchemaRequest {
+                kb: None,
+                entry_type: None,
+            }),
+        )
         .unwrap()
     else {
         panic!("expected Schema");

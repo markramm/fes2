@@ -38,13 +38,33 @@ pub fn exec_query(
         scoped.resolve_kb_for(Some(kb), Capability::Read)?;
     }
     let scope = scoped.read_scope();
+    let has_group_by = req
+        .group_by
+        .as_deref()
+        .is_some_and(|g| !g.trim().is_empty());
+    let suppress_hits = req.facets_only || (req.limit == 0 && has_group_by);
+    let effective_req;
+    let query_req = if suppress_hits {
+        let mut cloned = req.clone();
+        cloned.facets_only = true;
+        cloned.limit = 1;
+        cloned.include_fields = false;
+        cloned.fields.clear();
+        effective_req = cloned;
+        &effective_req
+    } else {
+        req
+    };
     let mut outcome = QueryPlanner::default().execute_query_with_semantic(
         index,
         scoped.library_name(),
         &scope,
-        req,
+        query_req,
         semantic_ctx,
     )?;
+    if suppress_hits {
+        outcome.hits.clear();
+    }
     if req.kbs.is_empty() {
         let unreadable = scoped.unreadable_kbs();
         for u in &unreadable {
@@ -517,7 +537,7 @@ pub(crate) fn read_meta_with_status(
         }
     }
     let mut latest_promoting_by_anchor: std::collections::HashMap<
-        (String, Option<String>),
+        (String, Option<String>, Option<String>),
         String,
     > = std::collections::HashMap::new();
     for rec in &recs {
@@ -531,13 +551,21 @@ pub(crate) fn read_meta_with_status(
         {
             continue;
         }
+        if rec.target == "entry" && crate::ops_meta::is_migrated_meta_record(rec) {
+            continue;
+        }
         let anchor_key = if rec.target == "quote" {
             fes2_index::epistemic::normalize_anchor_quote(rec.quote.as_deref())
                 .or_else(|| rec.value_hash.clone())
         } else {
             fes2_index::epistemic::normalize_anchor_quote(rec.quote.as_deref())
         };
-        let key = (rec.target.clone(), anchor_key);
+        let entry_scope = (rec.target == "entry")
+            .then(|| {
+                crate::ops_meta::entry_level_supersede_key(rec.source_ref.as_deref(), &rec.note)
+            })
+            .flatten();
+        let key = (rec.target.clone(), anchor_key, entry_scope);
         if let Some(prev_id) = latest_promoting_by_anchor.insert(key, rec.id.clone()) {
             superseded_by
                 .entry(prev_id)

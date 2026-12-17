@@ -34,13 +34,14 @@ mod proviso_verify;
 pub mod render;
 mod render_artifact;
 mod render_markdown;
+mod render_meta;
 mod render_orient;
 pub mod render_queue;
 pub mod render_schema;
 pub mod setup_skill;
 
 use clap::Parser;
-use cli_args::{Cli, Commands, OutputFormat, SkillSubcommand};
+use cli_args::{Cli, Commands, MetaSubcommand, OutputFormat, SkillSubcommand};
 use cli_convert::into_engine_request;
 use fes2_engine::Engine;
 use fes2_model::{ErrorCode, FesError, Outcome, Request};
@@ -90,6 +91,13 @@ where
     }
 
     let tags_only = matches!(cli.command, Commands::Tags(_));
+    let meta_latest_only = matches!(cli.command, Commands::Meta(MetaSubcommand::Log { .. }));
+    let (meta_compact, meta_limit) =
+        if let Commands::Meta(MetaSubcommand::List { compact, limit, .. }) = &cli.command {
+            (*compact, *limit)
+        } else {
+            (false, None)
+        };
     let request = match into_engine_request(cli.command, &cwd) {
         Ok(req) => req,
         Err(err) => {
@@ -123,6 +131,9 @@ where
                 RenderView {
                     hide_entry_fields,
                     tags_only,
+                    meta_latest_only,
+                    meta_compact,
+                    meta_limit,
                 },
             );
             if (!rendered.is_empty() || !matches!(format, OutputFormat::Ids | OutputFormat::Jsonl))

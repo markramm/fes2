@@ -202,6 +202,9 @@ pub enum Commands {
         /// Optional knowledge base name filter
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
+        /// Filter schema output to a single declared entry type
+        #[arg(short = 't', long = "type")]
+        entry_type: Option<String>,
     },
 
     /// Search and filter entries with epistemic verdicts, `content_hash`, and facet counts
@@ -291,6 +294,9 @@ pub enum Commands {
         /// Optional knowledge base name
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
+        /// Preview move destination and checks without touching disk
+        #[arg(long = "dry-run")]
+        dry_run: bool,
     },
 
     /// Delete an entry (preserving its `.kb/meta/` ledger with a tombstone unless `--purge-meta` is passed)

@@ -199,18 +199,41 @@ pub(crate) fn render_schema_text(s: &SchemaOutcome) -> String {
     lines.join("\n")
 }
 
+fn is_priority_schema_field(fname: &str, fdesc: &str, tsum: &fes2_model::KbTypeSummary) -> bool {
+    let is_sm_field = tsum
+        .state_machine
+        .as_ref()
+        .is_some_and(|sm| sm.field == fname);
+    let is_required = fdesc.ends_with(" (required)") || fdesc.contains(" (required) (protocol:");
+    let is_protocol = fdesc.contains("(protocol:");
+    is_sm_field || is_required || is_protocol
+}
+
 fn render_type_summary(lines: &mut Vec<String>, tname: &str, tsum: &fes2_model::KbTypeSummary) {
-    let fields: Vec<String> = tsum
-        .fields
-        .iter()
-        .map(|(fk, fv)| format!("{fk}:{fv}"))
-        .collect();
-    let fields_str = if fields.is_empty() {
-        "(base fields only)".to_owned()
+    let mut priority_fields = Vec::new();
+    let mut optional_fields = Vec::new();
+    for (fk, fv) in &tsum.fields {
+        let entry = format!("{fk}:{fv}");
+        if is_priority_schema_field(fk, fv, tsum) {
+            priority_fields.push(entry);
+        } else {
+            optional_fields.push(entry);
+        }
+    }
+    let total_fields = priority_fields.len() + optional_fields.len();
+    if total_fields == 0 {
+        lines.push(format!("    - {tname}: (base fields only)"));
+    } else if !priority_fields.is_empty() && !optional_fields.is_empty() && total_fields > 6 {
+        lines.push(format!("    - {tname}:"));
+        lines.push(format!(
+            "      required/protocol: {}",
+            priority_fields.join(", ")
+        ));
+        lines.push(format!("      optional: {}", optional_fields.join(", ")));
     } else {
-        fields.join(", ")
-    };
-    lines.push(format!("    - {tname}: {fields_str}"));
+        priority_fields.extend(optional_fields);
+        lines.push(format!("    - {tname}: {}", priority_fields.join(", ")));
+    }
     if !tsum.states.is_empty() {
         lines.push(format!("      states: [{}]", tsum.states.join(", ")));
     }

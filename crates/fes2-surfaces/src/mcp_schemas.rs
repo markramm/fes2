@@ -96,7 +96,8 @@ fn read_query_tools() -> Vec<Value> {
                     "until": { "type": "string", "description": "Include entries updated/dated on or before this ISO date or RFC3339 timestamp." },
                     "include_fields": { "type": "boolean", "description": "Include frontmatter 'fields' map on each hit (defaults to false for compact results)." },
                     "fields": { "type": "array", "items": { "type": "string" }, "description": "Specific frontmatter field names to project onto each hit." },
-                    "limit": { "type": "integer", "minimum": 1, "description": "Maximum hits to return (must be >= 1; defaults to 25)." },
+                    "facets_only": { "type": "boolean", "description": "Return facet counts without listing hit rows (useful with group_by)." },
+                    "limit": { "type": "integer", "minimum": 0, "description": "Maximum hits to return (>= 1, or 0 when group_by or facets_only is set; defaults to 25)." },
                     "offset": { "type": "integer", "minimum": 0, "description": "Pagination offset into matched results (defaults to 0)." }
                 },
                 "additionalProperties": false
