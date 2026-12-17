@@ -276,7 +276,7 @@ fn daemon_policy_auth_pins_cookie_mcp_and_unix_principals() {
     })
     .unwrap();
     let addr = daemon.http_addr();
-    let reader_tok = daemon.issue_token("reader-agent");
+    let reader_tok = daemon.issue_token("reader-agent").unwrap();
 
     let get_pub = json!({ "op": "get", "params": { "kb": "public", "id": "p-1" } }).to_string();
     let (st_ok, _, body_ok) = http_exchange(

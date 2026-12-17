@@ -108,7 +108,7 @@ pub fn exec_patch(
         locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Write)?;
     let _guard = KbWriteLock::acquire(handle)?;
 
-    let abs_path = handle.root_dir().join(&rel_path);
+    let abs_path = resolve_contained_md_path(handle, &rel_path, "patch")?;
     let current_raw = handle.read_entry_raw(&rel_path)?;
     let current_hash = compute_blake3_hex(current_raw.as_bytes());
 
@@ -415,7 +415,7 @@ fn resolve_contained_md_path(
         if meta.file_type().is_symlink() {
             return Err(FesError::new(
                 ErrorCode::InvalidArgument,
-                format!("{label} path escapes KB root via symlink"),
+                format!("{label} path '{raw_rel}' escapes KB root via symlink"),
             ));
         }
     }
@@ -425,13 +425,13 @@ fn resolve_contained_md_path(
             let canon_anc = std::fs::canonicalize(anc).map_err(|_| {
                 FesError::new(
                     ErrorCode::InvalidArgument,
-                    format!("{label} path escapes KB root via symlink"),
+                    format!("{label} path '{raw_rel}' escapes KB root via symlink"),
                 )
             })?;
             if !canon_anc.starts_with(&canon_root) {
                 return Err(FesError::new(
                     ErrorCode::InvalidArgument,
-                    format!("{label} path escapes KB root via symlink"),
+                    format!("{label} path '{raw_rel}' escapes KB root via symlink"),
                 ));
             }
             break;

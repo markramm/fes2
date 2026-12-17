@@ -1,8 +1,8 @@
-#[cfg(unix)]
-use crate::daemon_auth::bind_unix_socket;
 use crate::daemon_auth::{default_token_path, load_or_create_token, DaemonAuthStore};
 pub use crate::daemon_events::event_for_request;
 use crate::daemon_http::handle_http_connection;
+#[cfg(unix)]
+use crate::daemon_unix::bind_unix_socket;
 use fes2_engine::{AllowAllAuthorizer, Authorizer, Engine, EngineSession};
 use fes2_model::{Capability, ErrorCode, FesError, Outcome, Principal, Request, RpcEnvelope};
 use serde::{Deserialize, Serialize};
@@ -117,7 +117,7 @@ impl DaemonState {
                 .session
                 .lock()
                 .map_err(|_| FesError::new(ErrorCode::IoError, "daemon session lock poisoned"))?;
-            session.sync_for_request(&request)?;
+            session.sync_for_request(principal, &request)?;
             session.execute_as(principal, request)?
         };
         if let Some((evt_name, evt_kb, payload)) = event_for_request(&req_snapshot, &outcome) {
@@ -154,7 +154,7 @@ impl DaemonHandle {
         &self.token
     }
 
-    pub fn issue_token(&self, actor: impl Into<String>) -> String {
+    pub fn issue_token(&self, actor: impl Into<String>) -> Result<String, FesError> {
         self.state.auth.issue_token(actor)
     }
 
@@ -379,7 +379,16 @@ fn handle_unix_connection(stream: UnixStream, state: Arc<DaemonState>) {
     }
     let resp_json = match serde_json::from_str::<RpcWireRequest>(&line) {
         Ok(wire) => {
-            if !cwd_belongs_to_library(&wire.cwd, &state.kb_roots) {
+            if matches!(
+                wire.request,
+                Request::Init(_) | Request::Feedback(_) | Request::Migrate(_)
+            ) {
+                let env = RpcEnvelope::failure(FesError::new(
+                    ErrorCode::PermissionDenied,
+                    "host filesystem operations ('init', 'migrate', 'feedback') are disabled over the daemon Unix socket; run locally via CLI",
+                ));
+                serde_json::to_string(&env).unwrap_or_else(|_| "{}".to_owned())
+            } else if !cwd_belongs_to_library(&wire.cwd, &state.kb_roots) {
                 serde_json::to_string(&json!({ "library_mismatch": true }))
                     .unwrap_or_else(|_| "{\"library_mismatch\":true}".to_owned())
             } else {

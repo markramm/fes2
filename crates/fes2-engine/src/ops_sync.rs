@@ -1,6 +1,6 @@
 use crate::authz::ScopedLibrary;
 use crate::library::LibraryContext;
-use crate::library_cache::{sync_all_kbs, sync_specific_kbs};
+use crate::library_cache::sync_specific_kbs;
 use fes2_index::{SemanticQueryContext, SqliteIndex};
 #[cfg(feature = "semantic")]
 use fes2_model::FesError;
@@ -31,21 +31,11 @@ pub(crate) fn exec_sync(
         ((meta.files_indexed, meta.files_removed), synced)
     } else {
         let mut cloned_ctx = ctx.clone();
-        let counts = if let Some(name) = &kb {
-            sync_specific_kbs(&mut cloned_ctx, index, std::slice::from_ref(name))?
-        } else {
-            sync_all_kbs(&mut cloned_ctx, index)?
-        };
-        let synced = if let Some(name) = kb {
-            vec![name]
-        } else {
-            cloned_ctx
-                .kb_names()
-                .into_iter()
-                .filter(|name| scoped.permits(name, fes2_model::Capability::Read))
-                .collect()
-        };
-        (counts, synced)
+        let target_kbs = kb
+            .as_ref()
+            .map_or_else(|| scoped.read_scope().kbs(), |name| vec![name.clone()]);
+        let counts = sync_specific_kbs(&mut cloned_ctx, index, &target_kbs)?;
+        (counts, target_kbs)
     };
     let vec_stats = if embed {
         run_sync_embeddings(index, &kbs_synced, meta.semantic)?

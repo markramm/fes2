@@ -1,7 +1,7 @@
 use crate::daemon::DaemonState;
 use crate::daemon_auth::{
-    is_allowed_origin, is_json_content_type, is_loopback_authority, DaemonAuthStore,
-    SESSION_TTL_SECS,
+    extract_header_token, is_allowed_origin, is_json_content_type, is_loopback_authority,
+    parse_http_headers, DaemonAuthStore, SESSION_TTL_SECS,
 };
 use crate::mcp::handle_mcp_message;
 use fes2_model::{ErrorCode, FesError, Principal, Request, RpcEnvelope};
@@ -126,11 +126,11 @@ fn handle_http_io(mut stream: HttpStream, state: Arc<DaemonState>) {
         if req.method == "POST" {
             handle_auth_session(&mut stream, &req, &state);
         } else {
-            write_method_not_allowed(
-                &mut stream,
-                "POST",
-                "GET /auth/session is disabled; use POST /auth/session with Authorization header or JSON body",
+            let msg = format!(
+                "{} /auth/session is not allowed; use POST /auth/session with Authorization header or JSON body",
+                req.method
             );
+            write_method_not_allowed(&mut stream, "POST", &msg);
         }
         return;
     }
@@ -240,22 +240,25 @@ fn handle_auth_session(stream: &mut HttpStream, req: &HttpRequest, state: &Daemo
     };
     let supplied = extract_header_token(&req.headers).or(body_token.as_deref());
     let Some(tok) = supplied else {
-        write_unauthorized(stream);
+        write_bearer_unauthorized(stream);
         return;
     };
     let Some(principal) = state.auth.verify_bearer(tok) else {
-        write_unauthorized(stream);
+        write_bearer_unauthorized(stream);
         return;
     };
-    let Some(session_id) = state.auth.mint_session(principal) else {
-        write_json_response(
-            stream,
-            500,
-            "Internal Server Error",
-            &json!({ "error": "failed minting ephemeral session" }),
-            None,
-        );
-        return;
+    let session_id = match state.auth.mint_session(principal) {
+        Ok(sid) => sid,
+        Err(err) => {
+            write_json_response(
+                stream,
+                500,
+                "Internal Server Error",
+                &json!({ "error": format!("failed minting ephemeral session: {}", err.message) }),
+                None,
+            );
+            return;
+        }
     };
     let cookie = format!(
         "fes2_session={session_id}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_TTL_SECS}"
@@ -431,12 +434,7 @@ fn read_http_request(stream: &mut HttpStream) -> Result<HttpRequest, (u16, &'sta
         .ok_or_else(|| (400, "Bad Request", "missing HTTP target".to_owned()))?;
     let (path, query) = split_query(raw_target);
 
-    let mut headers = BTreeMap::new();
-    for hline in lines.iter().skip(1) {
-        if let Some((k, v)) = hline.split_once(':') {
-            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_owned());
-        }
-    }
+    let headers = parse_http_headers(&lines[1..])?;
     let content_len = match headers.get("content-length") {
         None => 0usize,
         Some(raw) => raw.parse::<usize>().map_err(|_| {
@@ -495,7 +493,9 @@ fn check_loopback_guards(
     }
     if let Some(origin) = headers.get("origin") {
         if !is_allowed_origin(origin, bound_addr, allowed_origins) {
-            return Err(format!("unpermitted Origin '{origin}' rejected"));
+            return Err(format!(
+                "unpermitted Origin '{origin}' rejected (expected 'http://{bound_addr}')"
+            ));
         }
     }
     Ok(())
@@ -521,16 +521,14 @@ fn authenticate_request(req: &HttpRequest, auth: &DaemonAuthStore) -> Option<Pri
     None
 }
 
-fn extract_header_token(headers: &BTreeMap<String, String>) -> Option<&str> {
-    if let Some(auth) = headers.get("authorization") {
-        if let Some(tok) = auth
-            .strip_prefix("Bearer ")
-            .or_else(|| auth.strip_prefix("bearer "))
-        {
-            return Some(tok.trim());
-        }
-    }
-    headers.get("x-fes2-token").map(|s| s.trim())
+fn write_bearer_unauthorized(stream: &mut HttpStream) {
+    write_json_response(
+        stream,
+        401,
+        "Unauthorized",
+        &json!({ "error": "missing or invalid bearer token" }),
+        None,
+    );
 }
 
 fn write_unauthorized(stream: &mut HttpStream) {

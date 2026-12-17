@@ -3,25 +3,27 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::net::SocketAddr;
 #[cfg(unix)]
-use std::os::unix::fs::{DirBuilderExt, FileTypeExt, OpenOptionsExt, PermissionsExt};
-#[cfg(unix)]
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 pub(crate) const SESSION_TTL_SECS: u64 = 3600;
 const MAX_ACTIVE_SESSIONS: usize = 1024;
+pub(crate) const MAX_SESSIONS_PER_ACTOR: usize = 32;
 
 struct SessionRecord {
     principal: Principal,
     expires_at: Instant,
+    seq: u64,
 }
 
 pub(crate) struct DaemonAuthStore {
     master_token: String,
     issued_tokens: Mutex<Vec<(String, Principal)>>,
     sessions: Mutex<HashMap<String, SessionRecord>>,
+    session_seq: AtomicU64,
 }
 
 impl DaemonAuthStore {
@@ -30,16 +32,19 @@ impl DaemonAuthStore {
             master_token,
             issued_tokens: Mutex::new(Vec::new()),
             sessions: Mutex::new(HashMap::new()),
+            session_seq: AtomicU64::new(0),
         }
     }
 
-    pub(crate) fn issue_token(&self, actor: impl Into<String>) -> String {
-        let token = generate_random_hex_token();
+    pub(crate) fn issue_token(&self, actor: impl Into<String>) -> Result<String, FesError> {
+        let token = generate_random_hex_token()?;
         let principal = Principal::token(actor);
-        if let Ok(mut guard) = self.issued_tokens.lock() {
-            guard.push((token.clone(), principal));
-        }
-        token
+        let mut guard = self
+            .issued_tokens
+            .lock()
+            .map_err(|_| FesError::new(ErrorCode::IoError, "daemon auth token lock poisoned"))?;
+        guard.push((token.clone(), principal));
+        Ok(token)
     }
 
     pub(crate) fn verify_bearer(&self, supplied: &str) -> Option<Principal> {
@@ -53,33 +58,54 @@ impl DaemonAuthStore {
         }
         if constant_time_eq(supplied.as_bytes(), self.master_token.as_bytes()) && matched.is_none()
         {
-            matched = Some(Principal::token("daemon"));
+            matched = Some(Principal::token("http-token"));
         }
         matched
     }
 
-    pub(crate) fn mint_session(&self, principal: Principal) -> Option<String> {
+    pub(crate) fn mint_session(&self, principal: Principal) -> Result<String, FesError> {
+        let sid = generate_random_hex_token()?;
         let now = Instant::now();
-        let mut guard = self.sessions.lock().ok()?;
+        let mut guard = self
+            .sessions
+            .lock()
+            .map_err(|_| FesError::new(ErrorCode::IoError, "daemon session store lock poisoned"))?;
         guard.retain(|_, rec| rec.expires_at > now);
-        if guard.len() >= MAX_ACTIVE_SESSIONS {
-            if let Some(oldest_key) = guard
+
+        while guard
+            .values()
+            .filter(|rec| rec.principal.actor == principal.actor)
+            .count()
+            >= MAX_SESSIONS_PER_ACTOR
+        {
+            let Some(oldest_actor_key) = guard
                 .iter()
-                .min_by_key(|(_, rec)| rec.expires_at)
+                .filter(|(_, rec)| rec.principal.actor == principal.actor)
+                .min_by_key(|(_, rec)| (rec.expires_at, rec.seq))
                 .map(|(k, _)| k.clone())
-            {
-                guard.remove(&oldest_key);
-            }
+            else {
+                break;
+            };
+            guard.remove(&oldest_actor_key);
         }
-        let sid = generate_random_hex_token();
+
+        if guard.len() >= MAX_ACTIVE_SESSIONS {
+            return Err(FesError::new(
+                ErrorCode::IoError,
+                "active session capacity reached",
+            ));
+        }
+
+        let seq = self.session_seq.fetch_add(1, Ordering::Relaxed);
         guard.insert(
             sid.clone(),
             SessionRecord {
                 principal,
                 expires_at: now + Duration::from_secs(SESSION_TTL_SECS),
+                seq,
             },
         );
-        Some(sid)
+        Ok(sid)
     }
 
     pub(crate) fn verify_session(&self, sid: &str) -> Option<Principal> {
@@ -94,6 +120,65 @@ impl DaemonAuthStore {
         }
         matched
     }
+}
+
+pub(crate) fn parse_http_headers(
+    lines: &[String],
+) -> Result<BTreeMap<String, String>, (u16, &'static str, String)> {
+    let mut headers: BTreeMap<String, String> = BTreeMap::new();
+    for hline in lines {
+        let Some((raw_k, raw_v)) = hline.split_once(':') else {
+            continue;
+        };
+        let key = raw_k.trim().to_ascii_lowercase();
+        let val = raw_v.trim().to_owned();
+        if matches!(key.as_str(), "host" | "origin" | "content-length")
+            && headers.contains_key(&key)
+        {
+            return Err((
+                400,
+                "Bad Request",
+                format!("duplicate '{key}' header rejected"),
+            ));
+        }
+        if key == "cookie" {
+            if let Some(existing) = headers.get_mut(&key) {
+                if !val.is_empty() {
+                    if !existing.is_empty() {
+                        existing.push_str("; ");
+                    }
+                    existing.push_str(&val);
+                }
+                continue;
+            }
+        }
+        headers.insert(key, val);
+    }
+    Ok(headers)
+}
+
+pub(crate) fn extract_header_token(headers: &BTreeMap<String, String>) -> Option<&str> {
+    if let Some(auth) = headers.get("authorization") {
+        let trimmed = auth.trim();
+        if trimmed.len() > 7
+            && trimmed
+                .get(..6)
+                .is_some_and(|scheme| scheme.eq_ignore_ascii_case("bearer"))
+            && trimmed
+                .as_bytes()
+                .get(6)
+                .is_some_and(|b| *b == b' ' || *b == b'\t')
+        {
+            let tok = trimmed[7..].trim();
+            if !tok.is_empty() {
+                return Some(tok);
+            }
+        }
+    }
+    headers
+        .get("x-fes2-token")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
 }
 
 pub(crate) fn is_loopback_authority(raw: &str) -> bool {
@@ -173,268 +258,159 @@ pub(crate) fn default_token_path() -> PathBuf {
 }
 
 pub(crate) fn load_or_create_token(path: &Path) -> Result<String, FesError> {
-    if path.exists() {
-        let existing = std::fs::read_to_string(path).map_err(|e| {
-            FesError::new(
-                ErrorCode::IoError,
-                format!("failed reading token file '{}': {e}", path.display()),
-            )
-        })?;
-        let trimmed = existing.trim().to_owned();
-        if !trimmed.is_empty() {
-            if !trimmed.bytes().all(|b| b.is_ascii_graphic() && b != b';') {
+    let mut existed_empty = false;
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
                 return Err(FesError::new(
                     ErrorCode::InvalidArgument,
-                    format!(
-                        "token file '{}' contains invalid non-HTTP-token characters",
-                        path.display()
-                    ),
+                    format!("refusing symlink at token file '{}'", path.display()),
                 ));
             }
-            #[cfg(unix)]
-            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-            return Ok(trimmed);
+            if !meta.is_file() {
+                return Err(FesError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("token file path '{}' is not a regular file", path.display()),
+                ));
+            }
+            let existing = std::fs::read_to_string(path).map_err(|e| {
+                FesError::new(
+                    ErrorCode::IoError,
+                    format!("failed reading token file '{}': {e}", path.display()),
+                )
+            })?;
+            let trimmed = existing.trim().to_owned();
+            if !trimmed.is_empty() {
+                if !trimmed.bytes().all(|b| b.is_ascii_graphic() && b != b';') {
+                    return Err(FesError::new(
+                        ErrorCode::InvalidArgument,
+                        format!(
+                            "token file '{}' contains invalid non-HTTP-token characters",
+                            path.display()
+                        ),
+                    ));
+                }
+                #[cfg(unix)]
+                let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+                return Ok(trimmed);
+            }
+            existed_empty = true;
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            return Err(FesError::new(
+                ErrorCode::IoError,
+                format!("failed inspecting token file '{}': {e}", path.display()),
+            ));
         }
     }
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| {
-            FesError::new(
-                ErrorCode::IoError,
-                format!("failed creating token directory: {e}"),
-            )
-        })?;
-    }
-    let token = generate_random_hex_token();
-    #[cfg(unix)]
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(true)
-        .write(true)
-        .mode(0o600)
-        .open(path)
-        .map_err(|e| {
-            FesError::new(
-                ErrorCode::IoError,
-                format!("failed creating token file '{}': {e}", path.display()),
-            )
-        })?;
-    #[cfg(not(unix))]
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(true)
-        .write(true)
-        .open(path)
-        .map_err(|e| {
-            FesError::new(
-                ErrorCode::IoError,
-                format!("failed creating token file '{}': {e}", path.display()),
-            )
-        })?;
-    writeln!(file, "{token}").map_err(|e| {
-        FesError::new(
-            ErrorCode::IoError,
-            format!("failed writing token file '{}': {e}", path.display()),
-        )
-    })?;
-    #[cfg(unix)]
-    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-    Ok(token)
-}
 
-pub(crate) fn generate_random_hex_token() -> String {
-    let mut bytes = [0u8; 32];
-    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-        use std::io::Read;
-        if f.read_exact(&mut bytes).is_ok() {
-            return hex_encode(&bytes);
-        }
-    }
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let pid = u128::from(std::process::id());
-    let mixed = nanos ^ (pid.wrapping_mul(0x9E37_79B9_7F4A_7C15));
-    format!("{mixed:032x}{:032x}", mixed.rotate_left(41) ^ pid)
-}
-
-#[cfg(unix)]
-pub(crate) fn generate_short_hex_id() -> String {
-    let full = generate_random_hex_token();
-    full.chars().take(6).collect()
-}
-
-#[cfg(unix)]
-pub(crate) fn bind_unix_socket(
-    socket: Option<PathBuf>,
-) -> Result<(Option<UnixListener>, Option<PathBuf>), FesError> {
-    let Some(sock_path) = socket else {
-        return Ok((None, None));
-    };
-    let parent = sock_path
+    let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    ensure_socket_parent_dir(parent)?;
-    validate_existing_socket_path(&sock_path)?;
-
-    let stage_dir = create_private_socket_stage_dir(parent)?;
-    let staged_sock = stage_dir.join("s");
-    let ul = match UnixListener::bind(&staged_sock) {
-        Ok(listener) => listener,
-        Err(e) => {
-            let _ = std::fs::remove_dir(&stage_dir);
-            return Err(FesError::new(
-                ErrorCode::IoError,
-                format!("failed binding unix socket '{}': {e}", sock_path.display()),
-            ));
-        }
-    };
-    if let Err(err) = harden_and_publish_socket(&staged_sock, &sock_path) {
-        drop(ul);
-        let _ = std::fs::remove_file(&staged_sock);
-        let _ = std::fs::remove_dir(&stage_dir);
-        return Err(err);
+    ensure_token_parent_dir(parent)?;
+    let token = generate_random_hex_token()?;
+    if existed_empty {
+        write_token_via_exclusive_temp(parent, path, &token)?;
+    } else {
+        write_token_exclusive(path, &token)?;
     }
-    let _ = std::fs::remove_dir(&stage_dir);
-    ul.set_nonblocking(true)
-        .map_err(|e| FesError::new(ErrorCode::IoError, format!("unix nonblocking failed: {e}")))?;
-    Ok((Some(ul), Some(sock_path)))
+    Ok(token)
 }
 
-#[cfg(unix)]
-fn ensure_socket_parent_dir(parent: &Path) -> Result<(), FesError> {
+fn ensure_token_parent_dir(parent: &Path) -> Result<(), FesError> {
     if parent.exists() {
         return Ok(());
     }
-    std::fs::DirBuilder::new()
+    #[cfg(unix)]
+    let res = std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
-        .create(parent)
-        .map_err(|e| {
+        .create(parent);
+    #[cfg(not(unix))]
+    let res = std::fs::create_dir_all(parent);
+    res.map_err(|e| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed creating token directory: {e}"),
+        )
+    })
+}
+
+fn open_exclusive_token_file(path: &Path) -> Result<std::fs::File, FesError> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create_new(true).write(true);
+    #[cfg(unix)]
+    opts.mode(0o600);
+    opts.open(path).map_err(|e| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed creating token file '{}': {e}", path.display()),
+        )
+    })
+}
+
+fn write_token_exclusive(path: &Path, token: &str) -> Result<(), FesError> {
+    let mut file = open_exclusive_token_file(path)?;
+    if let Err(e) = writeln!(file, "{token}").and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = std::fs::remove_file(path);
+        return Err(FesError::new(
+            ErrorCode::IoError,
+            format!("failed writing token file '{}': {e}", path.display()),
+        ));
+    }
+    #[cfg(unix)]
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    Ok(())
+}
+
+fn write_token_via_exclusive_temp(parent: &Path, dest: &Path, token: &str) -> Result<(), FesError> {
+    let suffix = generate_random_hex_token()?;
+    let tmp = parent.join(format!(".fes2-tok-{}", &suffix[..16]));
+    write_token_exclusive(&tmp, token)?;
+    std::fs::rename(&tmp, dest).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed replacing token file '{}': {e}", dest.display()),
+        )
+    })
+}
+
+pub(crate) fn generate_random_hex_token() -> Result<String, FesError> {
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        let mut bytes = [0u8; 32];
+        let mut f = std::fs::File::open("/dev/urandom").map_err(|e| {
             FesError::new(
                 ErrorCode::IoError,
-                format!("failed creating socket parent dir: {e}"),
+                format!("failed opening OS CSPRNG (/dev/urandom): {e}"),
             )
-        })
-}
-
-#[cfg(unix)]
-fn validate_existing_socket_path(sock_path: &Path) -> Result<(), FesError> {
-    let meta = match std::fs::symlink_metadata(sock_path) {
-        Ok(m) => m,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => {
-            return Err(FesError::new(
+        })?;
+        f.read_exact(&mut bytes).map_err(|e| {
+            FesError::new(
                 ErrorCode::IoError,
-                format!(
-                    "failed inspecting socket path '{}': {e}",
-                    sock_path.display()
-                ),
-            ));
-        }
-    };
-    if meta.file_type().is_symlink() {
-        return Err(FesError::new(
-            ErrorCode::InvalidArgument,
-            format!(
-                "refusing symlink at daemon socket '{}'",
-                sock_path.display()
-            ),
-        ));
+                format!("failed reading OS CSPRNG (/dev/urandom): {e}"),
+            )
+        })?;
+        Ok(hex_encode(&bytes))
     }
-    if !meta.file_type().is_socket() {
-        return Err(FesError::new(
-            ErrorCode::Conflict,
-            format!(
-                "socket path '{}' exists and is not a unix socket",
-                sock_path.display()
-            ),
-        ));
+    #[cfg(not(unix))]
+    {
+        Err(FesError::new(
+            ErrorCode::IoError,
+            "OS CSPRNG unavailable on this platform",
+        ))
     }
-    if UnixStream::connect(sock_path).is_ok() {
-        return Err(FesError::new(
-            ErrorCode::Conflict,
-            format!("daemon socket '{}' is already active", sock_path.display()),
-        ));
-    }
-    Ok(())
 }
 
 #[cfg(unix)]
-fn create_private_socket_stage_dir(parent: &Path) -> Result<PathBuf, FesError> {
-    for _ in 0..16 {
-        let candidate = parent.join(format!(".s{}", generate_short_hex_id()));
-        match std::fs::DirBuilder::new().mode(0o700).create(&candidate) {
-            Ok(()) => {
-                let mode = std::fs::symlink_metadata(&candidate)
-                    .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?
-                    .permissions()
-                    .mode()
-                    & 0o777;
-                if mode != 0o700 {
-                    let _ = std::fs::remove_dir(&candidate);
-                    return Err(FesError::new(
-                        ErrorCode::IoError,
-                        "failed enforcing 0700 mode on private socket staging directory",
-                    ));
-                }
-                return Ok(candidate);
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => {
-                return Err(FesError::new(
-                    ErrorCode::IoError,
-                    format!("failed creating private socket staging directory: {e}"),
-                ));
-            }
-        }
-    }
-    Err(FesError::new(
-        ErrorCode::IoError,
-        "failed creating unique private socket staging directory after retries",
-    ))
-}
-
-#[cfg(unix)]
-fn harden_and_publish_socket(staged_sock: &Path, sock_path: &Path) -> Result<(), FesError> {
-    std::fs::set_permissions(staged_sock, std::fs::Permissions::from_mode(0o600)).map_err(|e| {
-        FesError::new(
-            ErrorCode::IoError,
-            format!("failed setting 0600 permissions on staged socket: {e}"),
-        )
-    })?;
-    let staged_mode = std::fs::symlink_metadata(staged_sock)
-        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?
-        .permissions()
-        .mode()
-        & 0o777;
-    if staged_mode != 0o600 {
-        return Err(FesError::new(
-            ErrorCode::IoError,
-            "staged unix socket does not have expected 0600 permissions",
-        ));
-    }
-    std::fs::rename(staged_sock, sock_path).map_err(|e| {
-        FesError::new(
-            ErrorCode::IoError,
-            format!(
-                "failed publishing unix socket '{}': {e}",
-                sock_path.display()
-            ),
-        )
-    })?;
-    let final_mode = std::fs::symlink_metadata(sock_path)
-        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?
-        .permissions()
-        .mode()
-        & 0o777;
-    if final_mode != 0o600 {
-        return Err(FesError::new(
-            ErrorCode::IoError,
-            "published unix socket does not have expected 0600 permissions",
-        ));
-    }
-    Ok(())
+pub(crate) fn generate_short_hex_id() -> Result<String, FesError> {
+    let full = generate_random_hex_token()?;
+    Ok(full.chars().take(6).collect())
 }
 
 fn hex_encode(bytes: &[u8]) -> String {

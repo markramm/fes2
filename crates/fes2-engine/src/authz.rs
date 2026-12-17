@@ -208,7 +208,7 @@ pub(crate) fn require_host_admin_access(
         return Err(FesError::new(
             ErrorCode::PermissionDenied,
             format!(
-                "operation '{op}' requires local admin authorization; non-local actor '{}' denied",
+                "operation '{op}' is restricted to direct local CLI/in-process callers; HTTP/RPC token caller '{}' is not permitted",
                 principal.actor
             ),
         ));

@@ -128,6 +128,11 @@ pub(crate) fn atomic_write_bytes(dest: &Path, content: &[u8]) -> Result<(), FesE
         })?;
         parent
     };
+    #[cfg(unix)]
+    let existing_perms = std::fs::symlink_metadata(dest)
+        .ok()
+        .filter(|m| m.is_file())
+        .map(|m| m.permissions());
     let (tmp_path, mut tmp_file) = create_unique_tmp_file(tmp_dir)?;
     let write_res = tmp_file
         .write_all(content)
@@ -139,6 +144,16 @@ pub(crate) fn atomic_write_bytes(dest: &Path, content: &[u8]) -> Result<(), FesE
             ErrorCode::IoError,
             format!("failed writing temp file: {e}"),
         ));
+    }
+    #[cfg(unix)]
+    if let Some(perms) = existing_perms {
+        if let Err(e) = std::fs::set_permissions(&tmp_path, perms) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(FesError::new(
+                ErrorCode::IoError,
+                format!("failed preserving permissions on '{}': {e}", dest.display()),
+            ));
+        }
     }
     std::fs::rename(&tmp_path, dest).map_err(|e| {
         let _ = std::fs::remove_file(&tmp_path);

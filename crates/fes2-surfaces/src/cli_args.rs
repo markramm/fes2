@@ -359,7 +359,7 @@ pub enum Commands {
         /// Loopback TCP address (`127.0.0.1:8787` or `127.0.0.1:0`)
         #[arg(long, default_value = "127.0.0.1:8787")]
         bind: String,
-        /// Optional Unix domain socket path for local CLI fast-path RPC
+        /// Optional Unix domain socket path for local CLI fast-path RPC (clients connect via `FES2_DAEMON_SOCKET`)
         #[arg(long)]
         socket: Option<PathBuf>,
         /// Bearer token file path (defaults to `$XDG_STATE_HOME/fes2/serve.token` with `0600` permissions)

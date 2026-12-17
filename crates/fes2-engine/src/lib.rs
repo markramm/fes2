@@ -205,19 +205,17 @@ impl Engine {
     ) -> Result<Outcome, FesError> {
         let mut ctx = discover_library(&self.cwd, self.cache_dir_override.as_deref())?;
         let mut index = SqliteIndex::open(&ctx.cache_db_path)?;
-        let scoped_kbs = extract_scoped_kbs(&request);
-        let (files_indexed, files_removed) = if let Some(kbs) = &scoped_kbs {
-            let allowed_kbs: Vec<String> = {
-                let scoped = ScopedLibrary::new(&ctx, principal, self.authorizer.as_ref());
-                kbs.iter()
+        let allowed_kbs: Vec<String> = {
+            let scoped = ScopedLibrary::new(&ctx, principal, self.authorizer.as_ref());
+            match extract_scoped_kbs(&request) {
+                Some(kbs) => kbs
+                    .into_iter()
                     .filter(|kb| scoped.permits(kb, fes2_model::Capability::Read))
-                    .cloned()
-                    .collect()
-            };
-            sync_specific_kbs(&mut ctx, &mut index, &allowed_kbs)?
-        } else {
-            sync_all_kbs(&mut ctx, &mut index)?
+                    .collect(),
+                None => scoped.read_scope().kbs(),
+            }
         };
+        let (files_indexed, files_removed) = sync_specific_kbs(&mut ctx, &mut index, &allowed_kbs)?;
         let scoped = ScopedLibrary::new(&ctx, principal, self.authorizer.as_ref());
         let sem = build_semantic_ctx(
             #[cfg(feature = "semantic")]
@@ -258,18 +256,28 @@ impl EngineSession {
         sync_all_kbs(&mut self.ctx, &mut self.index)
     }
 
-    pub fn sync_for_request(&mut self, request: &Request) -> Result<(usize, usize), FesError> {
+    pub fn sync_for_request(
+        &mut self,
+        principal: &Principal,
+        request: &Request,
+    ) -> Result<(usize, usize), FesError> {
         if matches!(
             request,
             Request::Init(_) | Request::Feedback(_) | Request::Migrate(_) | Request::Sync { .. }
         ) {
             return Ok((0, 0));
         }
-        if let Some(kbs) = extract_scoped_kbs(request) {
-            sync_specific_kbs(&mut self.ctx, &mut self.index, &kbs)
-        } else {
-            sync_all_kbs(&mut self.ctx, &mut self.index)
-        }
+        let allowed_kbs: Vec<String> = {
+            let scoped = ScopedLibrary::new(&self.ctx, principal, self.authorizer.as_ref());
+            match extract_scoped_kbs(request) {
+                Some(kbs) => kbs
+                    .into_iter()
+                    .filter(|kb| scoped.permits(kb, fes2_model::Capability::Read))
+                    .collect(),
+                None => scoped.read_scope().kbs(),
+            }
+        };
+        sync_specific_kbs(&mut self.ctx, &mut self.index, &allowed_kbs)
     }
 
     pub fn execute(&mut self, request: Request) -> Result<Outcome, FesError> {

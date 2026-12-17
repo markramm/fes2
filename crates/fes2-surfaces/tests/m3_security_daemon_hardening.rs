@@ -251,8 +251,8 @@ fn daemon_http_blocks_host_fs_ops_and_actor_header_spoofing() {
     .unwrap();
     let addr = daemon.http_addr();
     let master_tok = daemon.token().to_owned();
-    let reader_tok = daemon.issue_token("reader-agent");
-    let admin_tok = daemon.issue_token("admin");
+    let reader_tok = daemon.issue_token("reader-agent").unwrap();
+    let admin_tok = daemon.issue_token("admin").unwrap();
 
     let create_secret = json!({
         "op": "create",

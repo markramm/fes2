@@ -282,8 +282,8 @@ fn sse_events_filter_by_subscriber_principal_and_sqlite_backend_is_gated() {
     })
     .unwrap();
     let addr = daemon.http_addr();
-    let reader_tok = daemon.issue_token("reader-agent");
-    let admin_tok = daemon.issue_token("admin");
+    let reader_tok = daemon.issue_token("reader-agent").unwrap();
+    let admin_tok = daemon.issue_token("admin").unwrap();
 
     let mut sse_stream = daemon.open_http_pair_stream().unwrap();
     sse_stream

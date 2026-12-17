@@ -99,7 +99,7 @@ fn dispatch_tool_call(
     };
     let args = params.get("arguments").cloned().unwrap_or(Value::Null);
     let outcome_res = build_mcp_request(name, &args, cwd).and_then(|req| {
-        session.sync_for_request(&req)?;
+        session.sync_for_request(principal, &req)?;
         let req_clone = req.clone();
         let out = session.execute_as(principal, req)?;
         Ok((req_clone, out))
