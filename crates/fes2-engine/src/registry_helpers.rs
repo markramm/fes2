@@ -242,8 +242,13 @@ fn walk_kb_dirs(
     if kb_yaml.is_file() {
         if let Ok(raw) = std::fs::read_to_string(&kb_yaml) {
             if let Ok(schema) = KbSchema::parse_yaml(&raw) {
-                if validate_kb_name(&schema.name).is_ok() {
-                    out.push((schema.name, canon.clone()));
+                let kb_name = if schema.name.is_empty() && schema.is_format1() {
+                    crate::library_schemaless::derive_kb_name_from_dir(&canon)
+                } else {
+                    schema.name
+                };
+                if validate_kb_name(&kb_name).is_ok() {
+                    out.push((kb_name, canon.clone()));
                 }
             }
         }

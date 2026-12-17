@@ -1,11 +1,22 @@
 //! Native Format-1 `links: [{target, relation, kb?, note?}]` frontmatter graph edge indexing.
 
-use crate::sync::KbSyncStats;
+use crate::fs_scan::{collect_meta_files, DiskFileStat};
+use crate::sync::{KbDiskSource, KbSyncStats};
 use crate::sync_entry::{epistemic_role_str, sql_err};
 use fes2_model::{default_epistemic_role, split_entry_ref, FesError, KbSchema};
 use fes2_patch::{compute_blake3_hex, ParsedEntry};
 use rusqlite::{params, Transaction};
 use std::collections::BTreeSet;
+
+pub(crate) fn collect_supported_meta_files(
+    src: &KbDiskSource<'_>,
+) -> Result<Vec<DiskFileStat>, FesError> {
+    if src.schema.has_unsupported_meta_format() {
+        Ok(Vec::new())
+    } else {
+        collect_meta_files(src.root_dir)
+    }
+}
 
 pub(crate) fn stats_with_warnings(
     kb: &str,

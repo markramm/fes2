@@ -83,7 +83,9 @@ fn is_bare_link(
         });
     }
     if let Some(val) = parsed.fields.get(rel) {
-        return value_contains_bare_ref(val, dst_id);
+        if value_contains_bare_ref(val, dst_id) {
+            return true;
+        }
     }
     if let Some(links_arr) = parsed.fields.get("links").and_then(Value::as_array) {
         if links_array_contains_bare_ref(links_arr, rel, dst_id) {

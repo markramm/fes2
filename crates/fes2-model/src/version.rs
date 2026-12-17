@@ -45,7 +45,7 @@ pub const LEASE_SCHEMA_VERSION: i64 = 1;
 #[derive(Deserialize)]
 struct KbYamlVersionProbe {
     #[serde(default)]
-    version: Option<u32>,
+    version: Option<serde_yaml::Value>,
 }
 
 /// Pre-checks raw `kb.yaml` text for an unsupported `version` before full deserialization so
@@ -57,10 +57,55 @@ pub fn check_raw_kb_yaml_version(raw: &str) -> Result<(), FesError> {
     let Ok(probe) = serde_yaml::from_str::<KbYamlVersionProbe>(raw) else {
         return Ok(());
     };
-    if let Some(ver) = probe.version {
-        validate_kb_schema_version(ver)?;
+    let Some(val) = probe.version else {
+        return Ok(());
+    };
+    validate_raw_version_value(&val)
+}
+
+fn validate_raw_version_value(val: &serde_yaml::Value) -> Result<(), FesError> {
+    match val {
+        serde_yaml::Value::Null => Ok(()),
+        serde_yaml::Value::Number(n) => {
+            if let Some(u) = n.as_u64() {
+                match u32::try_from(u) {
+                    Ok(v) => validate_kb_schema_version(v),
+                    Err(_) => Err(future_kb_schema_version_error(u32::MAX)),
+                }
+            } else {
+                Err(invalid_kb_schema_version_value_error(&n.to_string()))
+            }
+        }
+        serde_yaml::Value::String(s) => {
+            let trimmed = s.trim();
+            if let Ok(parsed) = trimmed.parse::<u32>() {
+                validate_kb_schema_version(parsed)?;
+            }
+            Err(invalid_kb_schema_version_value_error(&format!(
+                "\"{trimmed}\""
+            )))
+        }
+        serde_yaml::Value::Bool(_)
+        | serde_yaml::Value::Sequence(_)
+        | serde_yaml::Value::Mapping(_)
+        | serde_yaml::Value::Tagged(_) => {
+            Err(invalid_kb_schema_version_value_error("non-integer value"))
+        }
     }
-    Ok(())
+}
+
+fn invalid_kb_schema_version_value_error(found: &str) -> FesError {
+    FesError::new(
+        ErrorCode::SchemaMismatch,
+        format!(
+            "unsupported kb.yaml version {found}; expected an integer in \
+             {KB_SCHEMA_VERSION_MIN}..={KB_SCHEMA_VERSION_MAX} (current fes2 binary version {})",
+            env!("CARGO_PKG_VERSION")
+        ),
+    )
+    .with_suggestion(format!(
+        "Set integer 'version: {KB_SCHEMA_VERSION_MIN}' or 'version: {KB_SCHEMA_VERSION_MAX}' (or omit 'version:' for Format 1) in kb.yaml."
+    ))
 }
 
 /// Validates a parsed `kb.yaml` format version against `KB_SCHEMA_VERSION_MIN..=KB_SCHEMA_VERSION_MAX`.
@@ -134,5 +179,20 @@ mod tests {
         let err_v = validate_kb_schema_version(42).unwrap_err();
         assert_eq!(err_v.code, ErrorCode::SchemaMismatch);
         assert!(err_v.message.contains("42"));
+
+        let err_str = check_raw_kb_yaml_version("version: \"3\"\nname: bad\n").unwrap_err();
+        assert_eq!(err_str.code, ErrorCode::SchemaMismatch);
+        assert!(err_str.message.contains("3"));
+        assert!(err_str.message.contains(&format!(
+            "{KB_SCHEMA_VERSION_MIN}..={KB_SCHEMA_VERSION_MAX}"
+        )));
+
+        let err_alpha = check_raw_kb_yaml_version("version: \"abc\"\nname: bad\n").unwrap_err();
+        assert_eq!(err_alpha.code, ErrorCode::SchemaMismatch);
+        assert!(err_alpha.message.contains("\"abc\""));
+
+        let err_float = check_raw_kb_yaml_version("version: 3.0\nname: bad\n").unwrap_err();
+        assert_eq!(err_float.code, ErrorCode::SchemaMismatch);
+        assert!(err_float.message.contains("3.0"));
     }
 }

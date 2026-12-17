@@ -497,6 +497,9 @@ pub fn exec_delete(
         locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Admin)?;
     let _guard = KbWriteLock::acquire(handle)?;
     reconcile_pending_deletes_locked(handle)?;
+    if req.purge_meta {
+        crate::ops_meta::require_supported_meta_format_for_write(handle)?;
+    }
     let raw = handle.read_entry_raw(&rel_path)?;
     let hashes = compute_entry_hashes(&raw);
     verify_delete_cas(&clean_id, &hashes, req.expect_hash.as_deref(), req.force)?;

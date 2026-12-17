@@ -5,7 +5,10 @@ use crate::library::KbHandle;
 use crate::validate::{
     is_format1_links_field, validate_entry_fields_for_lint, LintValidationContext,
 };
-use fes2_model::{LintFinding, LintSeverity, UNIVERSAL_OPTIONAL_FIELDS, UNIVERSAL_REQUIRED_FIELDS};
+use fes2_model::{
+    split_entry_ref, LintFinding, LintSeverity, UNIVERSAL_OPTIONAL_FIELDS,
+    UNIVERSAL_REQUIRED_FIELDS,
+};
 use fes2_patch::ParsedEntry;
 
 /// Emits KB-level format compatibility warnings (unsupported `meta_format_version`,
@@ -79,9 +82,11 @@ pub(crate) fn lint_entry_schema_and_links(
             for (key, val) in &parsed.fields {
                 let is_universal = UNIVERSAL_REQUIRED_FIELDS.contains(&key.as_str())
                     || UNIVERSAL_OPTIONAL_FIELDS.contains(&key.as_str());
+                let is_links_key = schema.is_format1() && key == "links";
                 if !is_universal
                     && !tspec.fields.contains_key(key)
                     && !is_format1_links_field(schema, key, val)
+                    && !is_links_key
                 {
                     findings.push(LintFinding::new(
                         handle.name(),
@@ -98,7 +103,10 @@ pub(crate) fn lint_entry_schema_and_links(
             lint_format1_links_shape(handle.name(), id, rel_path, parsed, findings);
         }
     } else {
-        if !schema.is_schemaless && !(schema.is_format1() && schema.types.is_empty()) {
+        if !vctx.permissive
+            && !schema.is_schemaless
+            && !(schema.is_format1() && schema.types.is_empty())
+        {
             let severity = if schema.is_format1() && !schema.is_strict_fields(None) {
                 LintSeverity::Warning
             } else {
@@ -117,6 +125,23 @@ pub(crate) fn lint_entry_schema_and_links(
     }
 }
 
+fn push_links_warning(
+    findings: &mut Vec<LintFinding>,
+    kb_name: &str,
+    id: &str,
+    rel_path: &str,
+    message: String,
+) {
+    findings.push(LintFinding::new(
+        kb_name,
+        Some(id.to_owned()),
+        rel_path,
+        LintSeverity::Warning,
+        "schema_validation",
+        message,
+    ));
+}
+
 fn lint_format1_links_shape(
     kb_name: &str,
     id: &str,
@@ -124,28 +149,109 @@ fn lint_format1_links_shape(
     parsed: &ParsedEntry,
     findings: &mut Vec<LintFinding>,
 ) {
-    let Some(items) = parsed
-        .fields
-        .get("links")
-        .and_then(serde_json::Value::as_array)
-    else {
+    let Some(links_val) = parsed.fields.get("links") else {
+        return;
+    };
+    if links_val.is_null() {
+        return;
+    }
+    let Some(items) = links_val.as_array() else {
+        push_links_warning(
+            findings,
+            kb_name,
+            id,
+            rel_path,
+            "links must be a list of link objects".to_owned(),
+        );
         return;
     };
     for (idx, item) in items.iter().enumerate() {
-        let valid_target = item
-            .as_object()
-            .and_then(|obj| obj.get("target"))
-            .and_then(serde_json::Value::as_str)
-            .is_some_and(|s| !s.trim().is_empty());
-        if !valid_target {
-            findings.push(LintFinding::new(
+        lint_single_format1_link(kb_name, id, rel_path, idx, item, findings);
+    }
+}
+
+fn lint_single_format1_link(
+    kb_name: &str,
+    id: &str,
+    rel_path: &str,
+    idx: usize,
+    item: &serde_json::Value,
+    findings: &mut Vec<LintFinding>,
+) {
+    let Some(obj) = item.as_object() else {
+        push_links_warning(
+            findings,
+            kb_name,
+            id,
+            rel_path,
+            format!("links[{idx}] is missing a non-empty string 'target'"),
+        );
+        return;
+    };
+    if let Some(rel_val) = obj.get("relation") {
+        if !rel_val.is_null() && !rel_val.is_string() {
+            push_links_warning(
+                findings,
                 kb_name,
-                Some(id.to_owned()),
+                id,
                 rel_path,
-                LintSeverity::Warning,
-                "schema_validation",
-                format!("links[{idx}] is missing a non-empty string 'target'"),
-            ));
+                format!("links[{idx}] 'relation' must be a string"),
+            );
+        }
+    }
+    let mut explicit_kb: Option<&str> = None;
+    if let Some(kb_val) = obj.get("kb") {
+        if !kb_val.is_null() {
+            match kb_val.as_str().map(str::trim) {
+                Some(s) if !s.is_empty() => explicit_kb = Some(s),
+                Some(_) => {}
+                None => push_links_warning(
+                    findings,
+                    kb_name,
+                    id,
+                    rel_path,
+                    format!("links[{idx}] 'kb' must be a string"),
+                ),
+            }
+        }
+    }
+    let target_raw = obj
+        .get("target")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let Some(target_raw) = target_raw else {
+        push_links_warning(
+            findings,
+            kb_name,
+            id,
+            rel_path,
+            format!("links[{idx}] is missing a non-empty string 'target'"),
+        );
+        return;
+    };
+    let (target_kb_opt, raw_id) = split_entry_ref(target_raw);
+    let dst_id = raw_id.strip_suffix(".md").unwrap_or(raw_id).trim();
+    if dst_id.is_empty() {
+        push_links_warning(
+            findings,
+            kb_name,
+            id,
+            rel_path,
+            format!("links[{idx}] 'target' resolves to an empty entry id"),
+        );
+    }
+    if let (Some(exp_kb), Some(pref_kb)) = (explicit_kb, target_kb_opt) {
+        if exp_kb != pref_kb {
+            push_links_warning(
+                findings,
+                kb_name,
+                id,
+                rel_path,
+                format!(
+                    "links[{idx}] explicit kb '{exp_kb}' conflicts with target prefix '{pref_kb}:'"
+                ),
+            );
         }
     }
 }

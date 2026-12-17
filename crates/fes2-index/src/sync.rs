@@ -1,11 +1,11 @@
 use crate::fs_scan::{
-    collect_artifact_manifest_stat, collect_markdown_files, collect_meta_files,
-    load_artifact_superseded_layers, DiskFileStat,
+    collect_artifact_manifest_stat, collect_markdown_files, load_artifact_superseded_layers,
+    DiskFileStat,
 };
 use crate::protocol_store::purge_kb_protocol_rows;
 use crate::schema_sql::SqliteIndex;
 use crate::sync_entry::{delete_entry_rows, dt_to_sortable_ns, index_single_md_file, sql_err};
-use crate::sync_links::{compute_schema_hash, stats_with_warnings};
+use crate::sync_links::{collect_supported_meta_files, compute_schema_hash, stats_with_warnings};
 use fes2_model::{EntryId, ErrorCode, FesError, KbSchema, SupersededLayerIndex};
 use fes2_patch::parse_meta_jsonl;
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
@@ -137,14 +137,6 @@ impl SqliteIndex {
 
         tx.commit().map_err(sql_err)?;
         Ok(stats)
-    }
-}
-
-fn collect_supported_meta_files(src: &KbDiskSource<'_>) -> Result<Vec<DiskFileStat>, FesError> {
-    if src.schema.has_unsupported_meta_format() {
-        Ok(Vec::new())
-    } else {
-        collect_meta_files(src.root_dir)
     }
 }
 

@@ -137,15 +137,16 @@ impl<'de> Deserialize<'de> for FieldSpec {
     }
 }
 
-/// Deserializes `types:` map while gracefully treating `null` / empty type blocks (`note:`) as
-/// an empty [`TypeSpec`].
+/// Deserializes `types:` map while gracefully treating `types: null` or `null` / empty type
+/// blocks (`note:`) as empty maps / empty [`TypeSpec`] values.
 pub(crate) fn deserialize_types_map<'de, D>(
     deserializer: D,
 ) -> Result<BTreeMap<String, TypeSpec>, D::Error>
 where
     D: Deserializer<'de>,
 {
-    let raw = BTreeMap::<String, Option<TypeSpec>>::deserialize(deserializer)?;
+    let raw = Option::<BTreeMap<String, Option<TypeSpec>>>::deserialize(deserializer)?
+        .unwrap_or_default();
     Ok(raw
         .into_iter()
         .map(|(k, v)| (k, v.unwrap_or_default()))
@@ -476,5 +477,13 @@ mod tests {
             let err = KbSchema::parse_yaml(&bad_yaml).unwrap_err();
             assert_eq!(err.code, ErrorCode::SchemaMismatch, "glob={bad_glob}");
         }
+    }
+
+    #[test]
+    fn parses_null_types_block_as_empty_map() {
+        let yaml = "name: null-types\ntypes: null\n";
+        let schema = KbSchema::parse_yaml(yaml).unwrap();
+        assert_eq!(schema.version, 1);
+        assert!(schema.types.is_empty());
     }
 }

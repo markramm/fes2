@@ -311,7 +311,13 @@ fn check_ref_values_against_targets(
             .scoped
             .resolve_kb_for(Some(target_kb), Capability::Read)
             .ok()
-            .is_none_or(|h| h.schema().types.contains_key(&actual_type) || actual_type == "note");
+            .is_none_or(|h| {
+                let s = h.schema();
+                s.is_schemaless
+                    || (s.is_format1() && s.types.is_empty())
+                    || s.types.contains_key(&actual_type)
+                    || actual_type == "note"
+            });
         let type_allowed = target_declared_ok
             && target_types.iter().any(|allowed| {
                 if let Some((allowed_kb, allowed_ty)) = allowed.split_once(':') {

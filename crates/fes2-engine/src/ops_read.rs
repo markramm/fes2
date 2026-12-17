@@ -204,6 +204,12 @@ pub(crate) fn load_entry_projection_from_index(
     let epistemic = compute_epistemic_summary(index, kb, id, &scope)?;
     let (body, body_truncated) = truncate_body_lines(&rec.body_text, max_body_lines);
     let body_hash = compute_blake3_hex(rec.body_text.as_bytes());
+    let warnings = scoped
+        .resolve_kb_for(Some(kb), Capability::Read)
+        .ok()
+        .and_then(|h| h.schema().unsupported_meta_format_warning(h.name()))
+        .into_iter()
+        .collect();
     Ok(EntryProjection {
         library: scoped.library_name().to_owned(),
         entry_ref: format!("{kb}:{id}"),
@@ -225,7 +231,7 @@ pub(crate) fn load_entry_projection_from_index(
         meta_tail: Vec::new(),
         meta_tail_omitted: std::collections::BTreeMap::new(),
         from_index: true,
-        warnings: Vec::new(),
+        warnings,
     })
 }
 

@@ -64,6 +64,9 @@ pub(crate) fn validate_field_recursive(
     permissive: bool,
     violations: &mut Vec<FieldViolation>,
 ) {
+    if fspec.unknown_type_name.is_some() {
+        return;
+    }
     match fspec.field_type {
         FieldType::Object => {
             let Some(map) = val.as_object() else {
@@ -199,6 +202,9 @@ fn check_scalar_or_ref_value(
     fspec: &FieldSpec,
     val: &serde_json::Value,
 ) -> Option<FieldViolation> {
+    if fspec.unknown_type_name.is_some() {
+        return None;
+    }
     match fspec.field_type {
         FieldType::Select => {
             let Some(s) = val.as_str() else {

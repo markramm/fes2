@@ -99,6 +99,7 @@ where
             return err.code.exit_category().exit_code();
         }
     };
+    let has_explicit_cwd = cli.cwd.is_some();
     let cwd = match cli.cwd {
         Some(dir) => dir,
         None => match std::env::current_dir() {
@@ -131,7 +132,9 @@ where
     {
         daemon_res
     } else {
-        Engine::new(&cwd).execute_as(&principal, request)
+        Engine::new(&cwd)
+            .with_explicit_cwd(has_explicit_cwd)
+            .execute_as(&principal, request)
     };
     match exec_result {
         Ok(outcome) => render_and_exit_outcome(outcome, format, view),
