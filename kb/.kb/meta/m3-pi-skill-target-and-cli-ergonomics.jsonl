@@ -1,0 +1,1 @@
+{"id":"m-1797489417603-0","ts":"2026-12-17T06:36:57.603508Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"note":"Merged 3e3af03: SkillTarget::Pi (--target pi, --project/--global), lean CLI-first Pi SKILL.md without MCP bloat, zero-dep package.json + skills/fes2/SKILL.md, and CLI exit-code contract tests."}

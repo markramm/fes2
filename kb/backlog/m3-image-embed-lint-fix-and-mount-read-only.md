@@ -8,7 +8,7 @@ kind: bug
 milestone: M3
 priority: high
 rank: 6
-status: accepted
+status: done
 subtask_of: m3-migration-and-production-cutover
 touches:
   - fes2-model

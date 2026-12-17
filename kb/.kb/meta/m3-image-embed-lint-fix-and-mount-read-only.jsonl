@@ -1,0 +1,1 @@
+{"id":"m-1797489417505-0","ts":"2026-12-17T06:36:57.505129Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"note":"Merged 3e3af03: mount-level read_only=true in .fes2-library.toml & config.toml enforced at ScopedLibrary single choke point; extracted markdown_embeds.rs for ![[asset]] detection and lint_asset_embeds canonical KB-root containment."}

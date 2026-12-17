@@ -4,7 +4,7 @@ title: "M3.x: Add SkillTarget::Pi (fes skill install --target pi), lean Pi SKILL
 type: backlog_item
 summary: "Add SkillTarget::Pi to fes skill install, ship a lean CLI-first Pi SKILL.md and zero-dependency package.json Pi skill package, and audit CLI exit codes for Pi's bash tool."
 kind: feature
-status: accepted
+status: done
 milestone: M3
 priority: high
 rank: 7
