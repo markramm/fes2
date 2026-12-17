@@ -114,6 +114,30 @@ fn serde_object_supports_protocol_sugar_and_rejects_bad_targets() -> TestResult 
             WhereOperator::Within,
             "40.7,-74.0,5km",
         ),
+        (
+            r#"{"target":"temporal.overlaps","op":"overlaps","value":"2025-01..2025-06"}"#,
+            "temporal",
+            WhereOperator::Overlaps,
+            "2025-01..2025-06",
+        ),
+        (
+            r#"{"target":"temporal.award.overlaps","op":"overlaps","value":"2024..2025"}"#,
+            "temporal.award",
+            WhereOperator::Overlaps,
+            "2024..2025",
+        ),
+        (
+            r#"{"target":"locatable.within","op":"within","value":"35.6,139.7,10km"}"#,
+            "locatable",
+            WhereOperator::Within,
+            "35.6,139.7,10km",
+        ),
+        (
+            r#"{"target":"locatable.hq.within","op":"within","value":"40.7,-74.0,5km"}"#,
+            "locatable.hq",
+            WhereOperator::Within,
+            "40.7,-74.0,5km",
+        ),
     ];
     assert_serde_cases(&cases)?;
 
@@ -236,6 +260,50 @@ fn parse_expr_supports_word_ops_sugar_and_serde_string() -> TestResult {
 }
 
 #[test]
+fn protocol_sugar_normalizes_with_explicit_overlaps_and_within_operators() -> TestResult {
+    let cases = [
+        (
+            "temporal.overlaps OVERLAPS 2025",
+            "temporal",
+            WhereOperator::Overlaps,
+            "2025",
+        ),
+        (
+            "temporal.overlaps overlaps 2025-01..2025-06",
+            "temporal",
+            WhereOperator::Overlaps,
+            "2025-01..2025-06",
+        ),
+        (
+            "temporal.award.overlaps OVERLAPS 2024..2025",
+            "temporal.award",
+            WhereOperator::Overlaps,
+            "2024..2025",
+        ),
+        (
+            "locatable.within WITHIN 35.6,139.7,10km",
+            "locatable",
+            WhereOperator::Within,
+            "35.6,139.7,10km",
+        ),
+        (
+            "locatable.hq.within within 40.7,-74.0,5km",
+            "locatable.hq",
+            WhereOperator::Within,
+            "40.7,-74.0,5km",
+        ),
+    ];
+    for (raw, target, op, value) in cases {
+        let parsed = WhereClause::parse_expr(raw)?;
+        assert_eq!(parsed, WhereClause::new(target, op, value), "raw={raw}");
+        let json_str = serde_json::to_string(raw)?;
+        let from_serde: WhereClause = serde_json::from_str(&json_str)?;
+        assert_eq!(from_serde, parsed);
+    }
+    Ok(())
+}
+
+#[test]
 fn legacy_pairs_parse_and_deserialize() -> TestResult {
     let cases = [
         ("status", "done", "status", WhereOperator::Eq, "done"),
@@ -292,6 +360,20 @@ fn legacy_pairs_parse_and_deserialize() -> TestResult {
         (
             "locatable.within",
             "40.7,-74.0,5km",
+            "locatable",
+            WhereOperator::Within,
+            "40.7,-74.0,5km",
+        ),
+        (
+            "temporal.overlaps",
+            "overlaps:2025",
+            "temporal",
+            WhereOperator::Overlaps,
+            "2025",
+        ),
+        (
+            "locatable.within",
+            "within:40.7,-74.0,5km",
             "locatable",
             WhereOperator::Within,
             "40.7,-74.0,5km",

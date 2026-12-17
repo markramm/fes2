@@ -244,6 +244,8 @@ pub struct CommitOutcome {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit_sha: Option<String>,
     pub committed_paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub committed_kbs: Vec<String>,
     pub dry_run: bool,
 }
 

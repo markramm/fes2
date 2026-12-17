@@ -1,4 +1,4 @@
-use crate::daemon::event_for_request;
+use crate::daemon::{event_for_request, DaemonEvent};
 use crate::mcp_schemas::tool_definitions;
 use crate::mcp_summary::summarize_outcome_for_mcp;
 use crate::mcp_tools::build_mcp_request;
@@ -10,7 +10,7 @@ use std::path::Path;
 
 pub struct McpDispatchResult {
     pub response: Option<Value>,
-    pub event: Option<(&'static str, Option<String>, Value)>,
+    pub event: Option<DaemonEvent>,
 }
 
 pub fn handle_mcp_message(

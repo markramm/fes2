@@ -11,8 +11,48 @@ use crate::ops_read::locate_entry;
 use fes2_index::SqliteIndex;
 use fes2_model::{Capability, CommitOutcome, CommitRequest, EntryId, ErrorCode, FesError};
 use fes2_patch::parse_meta_jsonl;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+
+#[derive(Default)]
+struct TargetAccumulator {
+    repo_root: Option<PathBuf>,
+    rel_paths: BTreeSet<String>,
+    path_kbs: BTreeMap<String, String>,
+    all_kbs: BTreeSet<String>,
+}
+
+impl TargetAccumulator {
+    fn insert_path(&mut self, kb: &str, path: String) {
+        self.all_kbs.insert(kb.to_owned());
+        self.path_kbs.insert(path.clone(), kb.to_owned());
+        self.rel_paths.insert(path);
+    }
+}
+
+struct CommitTargets {
+    root: PathBuf,
+    candidate_paths: Vec<String>,
+    path_kbs: BTreeMap<String, String>,
+    all_kbs: BTreeSet<String>,
+}
+
+impl CommitTargets {
+    fn kbs_for_paths(&self, paths: &[String]) -> Vec<String> {
+        if paths.is_empty() {
+            return Vec::new();
+        }
+        let mut kbs = BTreeSet::new();
+        for path in paths {
+            if let Some(kb) = self.path_kbs.get(path) {
+                kbs.insert(kb.clone());
+            } else {
+                kbs.extend(self.all_kbs.iter().cloned());
+            }
+        }
+        kbs.into_iter().collect()
+    }
+}
 
 fn same_repo_root(repo_root: &mut Option<PathBuf>, candidate: &Path) -> Result<(), FesError> {
     if let Some(prev) = repo_root.as_ref() {
@@ -66,14 +106,13 @@ fn collect_live_entry_paths(
     handle: &KbHandle,
     clean_id: &str,
     rel_md: &str,
-    repo_root_slot: &mut Option<PathBuf>,
-    rel_paths: &mut BTreeSet<String>,
+    acc: &mut TargetAccumulator,
 ) -> Result<(), FesError> {
     let (this_root, kb_canon, kb_prefix) = kb_repo_layout(handle)?;
-    same_repo_root(repo_root_slot, &this_root)?;
+    same_repo_root(&mut acc.repo_root, &this_root)?;
     ensure_path_within_kb(&kb_canon, rel_md)?;
 
-    rel_paths.insert(join_repo_rel(&kb_prefix, rel_md));
+    acc.insert_path(handle.name(), join_repo_rel(&kb_prefix, rel_md));
 
     let has_head = git_has_head(&this_root);
     let scope = KbGitScope {
@@ -84,7 +123,7 @@ fn collect_live_entry_paths(
         has_head,
     };
     for old_repo_rel in find_deleted_md_paths_for_id(&scope, clean_id)? {
-        rel_paths.insert(old_repo_rel);
+        acc.insert_path(handle.name(), old_repo_rel);
     }
 
     let eid = EntryId::parse_lenient(clean_id)?;
@@ -96,7 +135,7 @@ fn collect_live_entry_paths(
         || is_tracked_in_git_or_head(&this_root, &meta_repo_rel, has_head)
     {
         ensure_path_within_kb(&kb_canon, &meta_rel)?;
-        rel_paths.insert(meta_repo_rel);
+        acc.insert_path(handle.name(), meta_repo_rel);
     }
     Ok(())
 }
@@ -166,8 +205,7 @@ fn collect_deleted_entry_paths(
     req_kb: Option<&str>,
     raw_id: &str,
     not_found_err: FesError,
-    repo_root_slot: &mut Option<PathBuf>,
-    rel_paths: &mut BTreeSet<String>,
+    acc: &mut TargetAccumulator,
 ) -> Result<(), FesError> {
     let (prefix_kb, id_part) = fes2_model::split_entry_ref(raw_id);
     let effective_kb = prefix_kb.or(req_kb);
@@ -192,9 +230,9 @@ fn collect_deleted_entry_paths(
         1 => {
             let found = matches.remove(0);
             scoped.require_capability(found.handle.name(), Capability::Admin)?;
-            same_repo_root(repo_root_slot, &found.repo_root)?;
+            same_repo_root(&mut acc.repo_root, &found.repo_root)?;
             for path in found.paths {
-                rel_paths.insert(path);
+                acc.insert_path(found.handle.name(), path);
             }
             Ok(())
         }
@@ -216,39 +254,30 @@ fn resolve_commit_targets(
     scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     req: &CommitRequest,
-) -> Result<(PathBuf, Vec<String>), FesError> {
-    let mut repo_root: Option<PathBuf> = None;
-    let mut rel_paths = BTreeSet::new();
+) -> Result<CommitTargets, FesError> {
+    let mut acc = TargetAccumulator::default();
 
     for raw_id in &req.ids {
         match locate_entry(scoped, index, req.kb.as_deref(), raw_id, Capability::Admin) {
             Ok((handle, clean_id, rel_md)) => {
-                collect_live_entry_paths(
-                    handle,
-                    &clean_id,
-                    &rel_md,
-                    &mut repo_root,
-                    &mut rel_paths,
-                )?;
+                collect_live_entry_paths(handle, &clean_id, &rel_md, &mut acc)?;
             }
             Err(err) if err.code == ErrorCode::NotFound => {
-                collect_deleted_entry_paths(
-                    scoped,
-                    req.kb.as_deref(),
-                    raw_id,
-                    err,
-                    &mut repo_root,
-                    &mut rel_paths,
-                )?;
+                collect_deleted_entry_paths(scoped, req.kb.as_deref(), raw_id, err, &mut acc)?;
             }
             Err(err) => return Err(err),
         }
     }
 
-    let root = repo_root.ok_or_else(|| {
+    let root = acc.repo_root.ok_or_else(|| {
         FesError::new(ErrorCode::InvalidArgument, "no entries resolved for commit")
     })?;
-    Ok((root, rel_paths.into_iter().collect()))
+    Ok(CommitTargets {
+        root,
+        candidate_paths: acc.rel_paths.into_iter().collect(),
+        path_kbs: acc.path_kbs,
+        all_kbs: acc.all_kbs,
+    })
 }
 
 fn dirty_records_for_candidates(
@@ -337,49 +366,51 @@ fn noop_outcome(library: &str, root: &Path, dry_run: bool) -> CommitOutcome {
         repo_root: root.to_string_lossy().into_owned(),
         commit_sha: None,
         committed_paths: Vec::new(),
+        committed_kbs: Vec::new(),
         dry_run,
     }
 }
 
 fn finalize_commit_outcome(
     library: &str,
-    root: &Path,
+    targets: &CommitTargets,
     staged_paths: Vec<String>,
     commit_stdout: &str,
 ) -> Result<CommitOutcome, FesError> {
     let sha = match parse_commit_sha_from_output(commit_stdout) {
         Some(s) => s,
-        None => run_git_ro(root, &["rev-parse", "--short", "HEAD"])?,
+        None => run_git_ro(&targets.root, &["rev-parse", "--short", "HEAD"])?,
     };
+    let committed_kbs = targets.kbs_for_paths(&staged_paths);
     Ok(CommitOutcome {
         library: library.to_owned(),
-        repo_root: root.to_string_lossy().into_owned(),
+        repo_root: targets.root.to_string_lossy().into_owned(),
         commit_sha: Some(sha),
         committed_paths: staged_paths,
+        committed_kbs,
         dry_run: false,
     })
 }
 
 fn execute_unborn_commit(
     library: &str,
-    root: &Path,
-    candidate_paths: &[String],
+    targets: &CommitTargets,
     message: &str,
 ) -> Result<Option<CommitOutcome>, FesError> {
-    let _unborn_guard = UnbornCommitLock::acquire(root)?;
-    if git_has_head(root) {
+    let _unborn_guard = UnbornCommitLock::acquire(&targets.root)?;
+    if git_has_head(&targets.root) {
         return Ok(None);
     }
-    ensure_unborn_has_no_unrelated_staged(root, candidate_paths)?;
-    stage_scoped_paths(root, candidate_paths)?;
-    let staged_paths = list_staged_diff_paths(root, candidate_paths, false)?;
+    ensure_unborn_has_no_unrelated_staged(&targets.root, &targets.candidate_paths)?;
+    stage_scoped_paths(&targets.root, &targets.candidate_paths)?;
+    let staged_paths = list_staged_diff_paths(&targets.root, &targets.candidate_paths, false)?;
     if staged_paths.is_empty() {
-        return Ok(Some(noop_outcome(library, root, false)));
+        return Ok(Some(noop_outcome(library, &targets.root, false)));
     }
-    let commit_stdout = run_git_rw(root, &["commit", "-m", message])?;
+    let commit_stdout = run_git_rw(&targets.root, &["commit", "-m", message])?;
     Ok(Some(finalize_commit_outcome(
         library,
-        root,
+        targets,
         staged_paths,
         &commit_stdout,
     )?))
@@ -387,25 +418,26 @@ fn execute_unborn_commit(
 
 fn execute_head_commit(
     library: &str,
-    root: &Path,
-    candidate_paths: &[String],
+    targets: &CommitTargets,
     message: &str,
 ) -> Result<CommitOutcome, FesError> {
-    stage_scoped_paths(root, candidate_paths)?;
-    let staged_paths = list_staged_diff_paths(root, candidate_paths, true)?;
+    stage_scoped_paths(&targets.root, &targets.candidate_paths)?;
+    let staged_paths = list_staged_diff_paths(&targets.root, &targets.candidate_paths, true)?;
     if staged_paths.is_empty() {
-        return Ok(noop_outcome(library, root, false));
+        return Ok(noop_outcome(library, &targets.root, false));
     }
 
     let mut commit_args = vec!["commit", "--only", "-m", message, "--"];
     commit_args.extend(staged_paths.iter().map(String::as_str));
-    match run_git_rw(root, &commit_args) {
-        Ok(stdout) => finalize_commit_outcome(library, root, staged_paths, &stdout),
+    match run_git_rw(&targets.root, &commit_args) {
+        Ok(stdout) => finalize_commit_outcome(library, targets, staged_paths, &stdout),
         Err(err) if err.code == ErrorCode::IoError => {
-            let still_staged = list_staged_diff_paths(root, candidate_paths, true)?;
-            let still_dirty = dirty_records_for_candidates(root, candidate_paths)?;
+            let still_staged =
+                list_staged_diff_paths(&targets.root, &targets.candidate_paths, true)?;
+            let still_dirty =
+                dirty_records_for_candidates(&targets.root, &targets.candidate_paths)?;
             if still_staged.is_empty() && still_dirty.is_empty() {
-                Ok(noop_outcome(library, root, false))
+                Ok(noop_outcome(library, &targets.root, false))
             } else {
                 Err(err)
             }
@@ -432,17 +464,21 @@ pub fn exec_commit(
         ));
     }
 
-    let (root, candidate_paths) = resolve_commit_targets(scoped, index, req)?;
-    ensure_repo_not_in_progress(&root)?;
+    let targets = resolve_commit_targets(scoped, index, req)?;
+    ensure_repo_not_in_progress(&targets.root)?;
 
-    let dirty_records = dirty_records_for_candidates(&root, &candidate_paths)?;
+    let dirty_records = dirty_records_for_candidates(&targets.root, &targets.candidate_paths)?;
     if dirty_records.is_empty() {
-        return Ok(noop_outcome(scoped.library_name(), &root, req.dry_run));
+        return Ok(noop_outcome(
+            scoped.library_name(),
+            &targets.root,
+            req.dry_run,
+        ));
     }
 
-    let has_head = git_has_head(&root);
+    let has_head = git_has_head(&targets.root);
     if !has_head {
-        ensure_unborn_has_no_unrelated_staged(&root, &candidate_paths)?;
+        ensure_unborn_has_no_unrelated_staged(&targets.root, &targets.candidate_paths)?;
     }
 
     if req.dry_run {
@@ -453,32 +489,26 @@ pub fn exec_commit(
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
+        let committed_kbs = targets.kbs_for_paths(&preview_paths);
         return Ok(CommitOutcome {
             library: scoped.library_name().to_owned(),
-            repo_root: root.to_string_lossy().into_owned(),
+            repo_root: targets.root.to_string_lossy().into_owned(),
             commit_sha: None,
             committed_paths: preview_paths,
+            committed_kbs,
             dry_run: true,
         });
     }
 
     if !has_head {
-        if let Some(outcome) = execute_unborn_commit(
-            scoped.library_name(),
-            &root,
-            &candidate_paths,
-            req.message.as_str(),
-        )? {
+        if let Some(outcome) =
+            execute_unborn_commit(scoped.library_name(), &targets, req.message.as_str())?
+        {
             return Ok(outcome);
         }
     }
 
-    execute_head_commit(
-        scoped.library_name(),
-        &root,
-        &candidate_paths,
-        req.message.as_str(),
-    )
+    execute_head_commit(scoped.library_name(), &targets, req.message.as_str())
 }
 
 fn is_lower_hex_sha(token: &str) -> bool {

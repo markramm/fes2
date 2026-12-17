@@ -317,7 +317,7 @@ fn strip_keyword_prefix<'a>(v: &'a str, kw: &str) -> Option<&'a str> {
 }
 
 fn normalize_sugar(mut clause: WhereClause) -> WhereClause {
-    if clause.op == WhereOperator::Eq {
+    if matches!(clause.op, WhereOperator::Eq | WhereOperator::Overlaps) {
         if clause.target == "temporal.overlaps" {
             clause.target = "temporal".to_owned();
             clause.op = WhereOperator::Overlaps;
@@ -325,7 +325,10 @@ fn normalize_sugar(mut clause: WhereClause) -> WhereClause {
             let trimmed = clause.target.trim_end_matches(".overlaps").to_owned();
             clause.target = trimmed;
             clause.op = WhereOperator::Overlaps;
-        } else if clause.target == "locatable.within" {
+        }
+    }
+    if matches!(clause.op, WhereOperator::Eq | WhereOperator::Within) {
+        if clause.target == "locatable.within" {
             clause.target = "locatable".to_owned();
             clause.op = WhereOperator::Within;
         } else if clause.target.starts_with("locatable.") && clause.target.ends_with(".within") {

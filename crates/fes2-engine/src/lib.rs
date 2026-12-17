@@ -52,6 +52,7 @@ mod validate_state_rules;
 
 pub use authz::{AllowAllAuthorizer, Authorizer, ScopedLibrary};
 pub use library::{discover_library, discover_library_roots, KbHandle, LibraryContext};
+pub use library_cache::KbSyncCounts;
 pub use registry::{
     add_registered_kb, discover_and_register_kbs, list_registered_kbs, remove_registered_kb,
     trust_library_file,
@@ -270,6 +271,15 @@ impl EngineSession {
         Ok((res.files_indexed, res.files_removed))
     }
 
+    pub fn sync_all_per_kb(&mut self) -> Result<Vec<KbSyncCounts>, FesError> {
+        let res = sync_all_kbs(&mut self.ctx, &mut self.index)?;
+        Ok(res.per_kb)
+    }
+
+    pub fn write_tx_count(&self) -> usize {
+        self.index.write_tx_count()
+    }
+
     pub fn sync_for_request(
         &mut self,
         principal: &Principal,
@@ -353,15 +363,6 @@ fn extract_scoped_kbs(req: &Request) -> Option<Vec<String>> {
     let single = |kb: &Option<String>, id: &str| scope_from_kb_or_id(kb, id).map(|k| vec![k]);
     match req {
         Request::Sync { kb, .. } => kb.as_ref().map(|k| vec![k.clone()]),
-        Request::Query(q) if !q.kbs.is_empty() => Some(q.kbs.clone()),
-        Request::Get(g) => single(&g.kb, &g.id),
-        Request::GetMany(reqs) if !reqs.is_empty() => {
-            let mut kbs = BTreeSet::new();
-            for item in reqs {
-                kbs.insert(scope_from_kb_or_id(&item.kb, &item.id)?);
-            }
-            Some(kbs.into_iter().collect())
-        }
         Request::Section(s) => single(&s.kb, &s.id),
         Request::Create(c) => c.kb.as_ref().map(|k| vec![k.clone()]),
         Request::Patch(p) => single(&p.kb, &p.id),
@@ -369,19 +370,11 @@ fn extract_scoped_kbs(req: &Request) -> Option<Vec<String>> {
         Request::Delete(d) => single(&d.kb, &d.id),
         Request::MetaAppend(m) => single(&m.kb, &m.id),
         Request::MetaResolve(m) => single(&m.kb, &m.id),
-        Request::MetaList(m) => single(&m.kb, &m.id),
-        Request::Orient(o) if o.profile.is_none() && o.claim_worker.is_none() => {
-            o.kb.as_ref().map(|k| vec![k.clone()])
-        }
         Request::Schema(s) => s.kb.as_ref().map(|k| vec![k.clone()]),
-        Request::QueueBoard(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
-        Request::QueueReady(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
-        Request::QueueCheckReady(q) => single(&q.kb, &q.id),
         Request::QueueReviewQueue(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
         Request::QueueOldest(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
         Request::QueueRetestDue(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
         Request::QueueAsks(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
-        Request::QueuePullNext(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
         Request::QueueHeartbeat(q) => single(&q.kb, &q.id),
         Request::QueueRelease(q) => single(&q.kb, &q.id),
         Request::QueueSubmit(q) => single(&q.kb, &q.id),
@@ -390,23 +383,28 @@ fn extract_scoped_kbs(req: &Request) -> Option<Vec<String>> {
         Request::QueueAbsorb(q) => single(&q.kb, &q.id),
         Request::QueueTransition(q) => single(&q.kb, &q.id),
         Request::QueuePulse(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
-        Request::Commit(c) => {
-            if let Some(kb) = &c.kb {
-                Some(vec![kb.clone()])
-            } else {
-                let mut kbs = BTreeSet::new();
-                for id in &c.ids {
-                    kbs.insert(scope_from_kb_or_id(&c.kb, id)?);
-                }
-                Some(kbs.into_iter().collect())
+        Request::Commit(c) if !c.ids.is_empty() => {
+            let mut kbs = BTreeSet::new();
+            for id in &c.ids {
+                kbs.insert(scope_from_kb_or_id(&c.kb, id)?);
             }
+            Some(kbs.into_iter().collect())
         }
+        // Operations that evaluate cross-KB epistemic edges or cross-KB blockers sync all
+        // readable KBs (unchanged KBs take zero write locks via stat-only checks).
         Request::Query(_)
+        | Request::Get(_)
         | Request::GetMany(_)
+        | Request::MetaList(_)
         | Request::Neighbors(_)
         | Request::Lint(_)
         | Request::Orient(_)
+        | Request::QueueBoard(_)
+        | Request::QueueReady(_)
+        | Request::QueueCheckReady(_)
+        | Request::QueuePullNext(_)
         | Request::QueueClaim(_)
+        | Request::Commit(_)
         | Request::Init(_)
         | Request::Feedback(_)
         | Request::Migrate(_)

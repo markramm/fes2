@@ -1,10 +1,40 @@
 use fes2_model::{Outcome, Request};
 use serde_json::Value;
 
-pub fn event_for_request(
-    req: &Request,
-    outcome: &Outcome,
-) -> Option<(&'static str, Option<String>, Value)> {
+#[derive(Clone, Debug)]
+pub struct DaemonEvent {
+    pub name: &'static str,
+    pub kb: Option<String>,
+    pub required_kbs: Vec<String>,
+    pub payload: Value,
+}
+
+impl DaemonEvent {
+    pub fn for_kb(name: &'static str, kb: String, payload: Value) -> Self {
+        Self {
+            name,
+            kb: Some(kb.clone()),
+            required_kbs: vec![kb],
+            payload,
+        }
+    }
+
+    pub fn for_kbs(name: &'static str, kbs: Vec<String>, payload: Value) -> Self {
+        let kb = if kbs.len() == 1 {
+            kbs.first().cloned()
+        } else {
+            None
+        };
+        Self {
+            name,
+            kb,
+            required_kbs: kbs,
+            payload,
+        }
+    }
+}
+
+pub fn event_for_request(req: &Request, outcome: &Outcome) -> Option<DaemonEvent> {
     let payload = || serde_json::to_value(outcome).unwrap_or(Value::Null);
     let outcome_kb = || match outcome {
         Outcome::Write(w) => Some(w.kb.clone()),
@@ -35,38 +65,49 @@ pub fn event_for_request(
         | Outcome::Sync(_)
         | Outcome::Health(_) => None,
     };
+    let single =
+        |name: &'static str| outcome_kb().map(|kb| DaemonEvent::for_kb(name, kb, payload()));
     match req {
-        Request::Create(c) if !c.dry_run => Some(("entry.created", outcome_kb(), payload())),
-        Request::Patch(p) if !p.dry_run => Some(("entry.patched", outcome_kb(), payload())),
-        Request::Move(_) => Some(("entry.moved", outcome_kb(), payload())),
-        Request::Delete(d) if !d.dry_run => Some(("entry.deleted", outcome_kb(), payload())),
-        Request::MetaAppend(_) => Some(("meta.appended", outcome_kb(), payload())),
-        Request::MetaResolve(_) => Some(("meta.resolved", outcome_kb(), payload())),
+        Request::Create(c) if !c.dry_run => single("entry.created"),
+        Request::Patch(p) if !p.dry_run => single("entry.patched"),
+        Request::Move(_) => single("entry.moved"),
+        Request::Delete(d) if !d.dry_run => single("entry.deleted"),
+        Request::MetaAppend(_) => single("meta.appended"),
+        Request::MetaResolve(_) => single("meta.resolved"),
         Request::QueueClaim(_)
         | Request::QueueHeartbeat(_)
         | Request::QueueTransition(_)
         | Request::QueueSubmit(_)
-        | Request::QueueReview(_) => Some(("lease.changed", outcome_kb(), payload())),
+        | Request::QueueReview(_) => single("lease.changed"),
         Request::QueuePullNext(_) => {
             if matches!(outcome, Outcome::QueuePullNext(p) if p.claimed) {
-                Some(("lease.changed", outcome_kb(), payload()))
+                single("lease.changed")
             } else {
                 None
             }
         }
-        Request::QueuePark(_) => Some(("entry.patched", outcome_kb(), payload())),
-        Request::QueueAbsorb(_) => Some(("meta.appended", outcome_kb(), payload())),
+        Request::QueuePark(_) => single("entry.patched"),
+        Request::QueueAbsorb(_) => single("meta.appended"),
         Request::QueueRelease(_) => {
             if matches!(outcome, Outcome::Lease(l) if l.action == "noop") {
                 None
             } else {
-                Some(("lease.changed", outcome_kb(), payload()))
+                single("lease.changed")
             }
         }
-        Request::Orient(o) if o.claim_worker.is_some() => {
-            Some(("lease.changed", outcome_kb(), payload()))
+        Request::Orient(o) if o.claim_worker.is_some() => single("lease.changed"),
+        Request::Commit(c) if !c.dry_run => {
+            if let Outcome::Commit(co) = outcome {
+                if co.commit_sha.is_some() {
+                    return Some(DaemonEvent::for_kbs(
+                        "commit.created",
+                        co.committed_kbs.clone(),
+                        payload(),
+                    ));
+                }
+            }
+            None
         }
-        Request::Commit(c) if !c.dry_run => Some(("commit.created", c.kb.clone(), payload())),
         Request::Init(_)
         | Request::Orient(_)
         | Request::Query(_)

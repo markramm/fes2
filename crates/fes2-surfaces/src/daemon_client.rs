@@ -43,9 +43,14 @@ pub fn try_execute_via_daemon(
     let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
 
+    let library_override = std::env::var("FES2_LIBRARY")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
     let wire = crate::daemon::RpcWireRequest {
         cwd: cwd.to_path_buf(),
         principal: Some(principal.clone()),
+        library_override,
         request: request.clone(),
     };
     let line = match serde_json::to_string(&wire) {
