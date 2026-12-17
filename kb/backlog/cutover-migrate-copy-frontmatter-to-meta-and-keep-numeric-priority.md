@@ -39,12 +39,12 @@ Migration also rewrites numeric `priority` (1-10) into a select label (`7 -> hig
 
 ## Scope addition: declare every field in use
 
-Found while porting the desk CLI to FeS2 (Dec 17), tested against the shadow desk with the real `fes`: the `kb.yaml` v2 that `fes migrate` synthesizes leaves out fields that production tools write, and fes refuses undeclared fields, so those writes fail after migration. `desk sent` was refused with `sent_at / sent_to / response_due: undeclared field on type 'task'`.
+Found while porting a workflow CLI to FeS2 (Dec 17), tested against a shadow ops KB with the real `fes`: the `kb.yaml` v2 that `fes migrate` synthesizes leaves out fields that production tools write, and fes refuses undeclared fields, so those writes fail after migration. Recording a sent event was refused with `sent_at / sent_to / response_due: undeclared field on type 'task'`.
 
 Missing from the synthesized schemas:
-- desk `task`: `sent_*`, `response_*`, `for_item`, `published_url`
+- ops `task`: `sent_*`, `response_*`, `for_item`, `published_url`
 - research and drafts `task`: `committed_*`, `sent_*`, `response_*`; drafts `task` also `human_step`
-- drafts pieces: `substack_loaded_at`, `note_posted`, `amy_status`, `sent_*`
+- drafts pieces: `cms_loaded_at`, `note_posted`, `reviewer_status`, `sent_*`
 
 Many of these are written only occasionally (when an item is sent or published), so the current corpus is not a complete inventory of the fields in use.
 
@@ -52,4 +52,4 @@ Add to scope:
 - `fes migrate` declares every frontmatter field found on any entry of a type, not only the common ones. Report the fields it declared from fewer than N entries so a person can review them.
 - An opt-in per-type (or per-KB) `kb.yaml` setting that allows undeclared fields, treating them as text with a lint warning instead of a write refusal. This is for cutover, where external tools write fields the schema has not caught up with.
 
-Acceptance: on a re-migrated shadow desk, `desk sent`, `desk received` and `desk published` succeed through the fes adapter (`~/pi-pyrite/desk/prototype/tests/test_fes_v2.py` covers the calls).
+Acceptance: on a re-migrated shadow ops KB, recording sent/received/published field patches succeeds through the fes adapter.
