@@ -29,7 +29,8 @@ pub struct HeadingSpan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockSpan {
     pub id: String,
-    pub line: usize,
+    pub start_line: usize,
+    pub end_line: usize,
     pub byte_start: usize,
     pub byte_end: usize,
 }
@@ -78,8 +79,8 @@ impl ParsedEntry {
             out.push(SpanInfo {
                 kind: "block".to_owned(),
                 selector: format!("^{}", b.id),
-                start_line: b.line,
-                end_line: b.line,
+                start_line: b.start_line,
+                end_line: b.end_line,
             });
         }
         out
@@ -312,7 +313,7 @@ fn detect_yaml_node_anchor_or_alias(line_text: &str) -> Option<&str> {
     let candidate_rhs = if let Some(after_dash) = trimmed.strip_prefix("- ") {
         after_dash.trim_start()
     } else if !(line_text.starts_with(' ') || line_text.starts_with('\t')) {
-        let (_, after_colon) = line_text.split_once(':')?;
+        let (_, after_colon) = split_top_level_key_colon(line_text)?;
         after_colon.trim_start()
     } else {
         return None;
@@ -328,6 +329,70 @@ fn detect_yaml_node_anchor_or_alias(line_text: &str) -> Option<&str> {
     } else {
         None
     }
+}
+
+pub(crate) fn split_top_level_key_colon(line: &str) -> Option<(String, &str)> {
+    if line.starts_with('"') {
+        let mut escaped = false;
+        for (idx, ch) in line.char_indices().skip(1) {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                let key_raw = &line[..=idx];
+                let rest = line[(idx + 1)..].trim_start_matches([' ', '\t']);
+                let after_colon = rest.strip_prefix(':')?;
+                let parsed_key: String = serde_yaml::from_str(key_raw).ok()?;
+                return Some((parsed_key, after_colon));
+            }
+        }
+        return None;
+    }
+    if line.starts_with('\'') {
+        let bytes = line.as_bytes();
+        let mut idx = 1usize;
+        while idx < bytes.len() {
+            if bytes[idx] == b'\'' {
+                if bytes.get(idx + 1) == Some(&b'\'') {
+                    idx += 2;
+                    continue;
+                }
+                let inner = &line[1..idx];
+                let rest = line[(idx + 1)..].trim_start_matches([' ', '\t']);
+                let after_colon = rest.strip_prefix(':')?;
+                return Some((inner.replace("''", "'"), after_colon));
+            }
+            idx += 1;
+        }
+        return None;
+    }
+    let sep_idx = find_unquoted_key_colon(line)?;
+    let raw_key = &line[..sep_idx];
+    let after_colon = &line[(sep_idx + 1)..];
+    let trimmed_key = raw_key.trim();
+    if trimmed_key.is_empty() || trimmed_key.starts_with('#') {
+        return None;
+    }
+    Some((trimmed_key.to_owned(), after_colon))
+}
+
+fn find_unquoted_key_colon(line: &str) -> Option<usize> {
+    let bytes = line.as_bytes();
+    for (idx, &b) in bytes.iter().enumerate() {
+        if b == b':' {
+            let next = bytes.get(idx + 1).copied();
+            if matches!(next, None | Some(b' ' | b'\t')) {
+                return Some(idx);
+            }
+        }
+    }
+    None
+}
+
+fn is_block_scalar_header(after_colon: &str) -> bool {
+    let trimmed = after_colon.trim_start();
+    trimmed.starts_with('|') || trimmed.starts_with('>')
 }
 
 fn scan_frontmatter_key_spans(
@@ -352,7 +417,7 @@ fn scan_frontmatter_key_spans(
             idx += 1;
             continue;
         }
-        let Some((raw_key, after_colon)) = line.text.split_once(':') else {
+        let Some((key, after_colon)) = split_top_level_key_colon(line.text) else {
             return Err(FesError::new(
                 ErrorCode::ValidationFailed,
                 format!(
@@ -361,7 +426,6 @@ fn scan_frontmatter_key_spans(
                 ),
             ));
         };
-        let key = raw_key.trim().to_owned();
         if !seen_keys.insert(key.clone()) {
             return Err(FesError::new(
                 ErrorCode::UnsafeYamlConstruct,
@@ -370,6 +434,7 @@ fn scan_frontmatter_key_spans(
         }
 
         let inline_comment = extract_inline_comment(after_colon);
+        let is_block_scalar = is_block_scalar_header(after_colon);
         let mut last_value_end = line.byte_end;
         let mut lookahead = idx + 1;
         while lookahead < fm_lines.len() {
@@ -379,15 +444,20 @@ fn scan_frontmatter_key_spans(
                 lookahead += 1;
                 continue;
             }
-            let next_is_continuation = next.text.starts_with(' ')
-                || next.text.starts_with('\t')
-                || next.text.starts_with("- ")
-                || next_trim == "-"
-                || !next.text.contains(':');
-            if next_is_continuation {
-                if !next_trim.starts_with('#') {
+            let next_indented = next.text.starts_with(' ') || next.text.starts_with('\t');
+            if next_trim.starts_with('#') {
+                if is_block_scalar && next_indented {
                     last_value_end = next.byte_end;
                 }
+                lookahead += 1;
+                continue;
+            }
+            let next_is_continuation = next_indented
+                || next.text.starts_with("- ")
+                || next_trim == "-"
+                || split_top_level_key_colon(next.text).is_none();
+            if next_is_continuation {
+                last_value_end = next.byte_end;
                 lookahead += 1;
             } else {
                 break;
@@ -406,7 +476,7 @@ fn scan_frontmatter_key_spans(
     Ok(spans)
 }
 
-fn extract_inline_comment(after_colon: &str) -> Option<String> {
+pub(crate) fn extract_inline_comment(after_colon: &str) -> Option<String> {
     let mut in_single = false;
     let mut in_double = false;
     let mut prev_backslash = false;

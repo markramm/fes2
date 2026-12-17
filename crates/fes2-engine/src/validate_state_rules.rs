@@ -1,10 +1,12 @@
 use crate::library::KbHandle;
+use crate::validate::build_validation_error;
 use fes2_index::SqliteIndex;
 use fes2_model::{
     DedupeSpec, ErrorCode, FesError, FieldItemSpec, FieldSpec, FieldType, FieldViolation,
-    LintFinding, LintSeverity, TypeSpec,
+    LintFinding, LintSeverity, PatchOp, TypeSpec, UNIVERSAL_OPTIONAL_FIELDS,
+    UNIVERSAL_REQUIRED_FIELDS,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Validates a value recursively against `FieldSpec` (scalar types, `select`, `object.properties`, `list.items`).
 pub(crate) fn validate_field_recursive(
@@ -205,6 +207,16 @@ pub(crate) fn validate_state_requirements(
     fields: &BTreeMap<String, serde_json::Value>,
     violations: &mut Vec<FieldViolation>,
 ) {
+    validate_state_requirements_scoped(tspec, fields, None, violations);
+}
+
+/// Validates declarative `state_machine.state_requirements`, optionally scoped to touched fields on `patch`.
+pub(crate) fn validate_state_requirements_scoped(
+    tspec: &TypeSpec,
+    fields: &BTreeMap<String, serde_json::Value>,
+    touched_fields: Option<&BTreeSet<String>>,
+    violations: &mut Vec<FieldViolation>,
+) {
     let Some(sm) = &tspec.state_machine else {
         return;
     };
@@ -217,7 +229,14 @@ pub(crate) fn validate_state_requirements(
     let Some(reqs) = sm.state_requirements.get(current_state) else {
         return;
     };
+    let state_touched = touched_fields.is_none_or(|t| t.contains(&sm.field));
     for req in reqs {
+        if let Some(touched) = touched_fields {
+            let req_root = req.path.split('.').next().map(str::trim).unwrap_or("");
+            if !state_touched && !touched.contains(req_root) {
+                continue;
+            }
+        }
         let resolved = resolve_dotted_path(fields, &req.path);
         if !req.any_item_matches.is_empty() {
             let matched = resolved
@@ -454,6 +473,115 @@ pub(crate) fn lint_kb_unique_while_open(
                 ));
             }
         }
+    }
+    Ok(())
+}
+
+fn collect_patch_field_sets(ops: &[PatchOp]) -> (BTreeSet<String>, BTreeSet<String>) {
+    let mut touched = BTreeSet::new();
+    let mut written = BTreeSet::new();
+    for op in ops {
+        match op {
+            PatchOp::Set { field, .. } | PatchOp::Append { field, .. } => {
+                touched.insert(field.clone());
+                written.insert(field.clone());
+            }
+            PatchOp::Remove { field, .. } | PatchOp::Unset { field } => {
+                touched.insert(field.clone());
+            }
+            PatchOp::ReplaceSection { .. }
+            | PatchOp::AppendSection { .. }
+            | PatchOp::ReplaceBlock { .. } => {}
+        }
+    }
+    (touched, written)
+}
+
+/// Validates only caller-touched frontmatter fields on `patch`, allowing pre-existing untouched
+/// legacy/undeclared fields or legacy types on disk without failing the whole-entry validator.
+pub fn validate_patch_fields(
+    handle: &KbHandle,
+    entry_type: &str,
+    after_fields: &BTreeMap<String, serde_json::Value>,
+    ops: &[PatchOp],
+) -> Result<(), FesError> {
+    let (touched_fields, written_fields) = collect_patch_field_sets(ops);
+    let mut violations = Vec::new();
+    for req_base in UNIVERSAL_REQUIRED_FIELDS {
+        if !touched_fields.contains(*req_base) {
+            continue;
+        }
+        let present = after_fields
+            .get(*req_base)
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty());
+        if !present {
+            violations.push(FieldViolation {
+                field: (*req_base).to_owned(),
+                message: "missing universal required field".to_owned(),
+                expected: Some("non-empty string".to_owned()),
+                actual: after_fields.get(*req_base).map(ToString::to_string),
+            });
+        }
+    }
+
+    let Some(tspec) = handle.schema().types.get(entry_type) else {
+        if touched_fields.contains("type") {
+            let valid_types: Vec<String> = handle.schema().types.keys().cloned().collect();
+            return Err(FesError::new(
+                ErrorCode::ValidationFailed,
+                format!(
+                    "unknown entry type '{entry_type}' in KB '{}'",
+                    handle.name()
+                ),
+            )
+            .with_did_you_mean(valid_types));
+        }
+        return if violations.is_empty() {
+            Ok(())
+        } else {
+            Err(build_validation_error(entry_type, violations))
+        };
+    };
+
+    for key in &written_fields {
+        if !after_fields.contains_key(key) {
+            continue;
+        }
+        let is_universal = UNIVERSAL_REQUIRED_FIELDS.contains(&key.as_str())
+            || UNIVERSAL_OPTIONAL_FIELDS.contains(&key.as_str());
+        if !is_universal && !tspec.fields.contains_key(key) {
+            violations.push(FieldViolation {
+                field: key.clone(),
+                message: format!("undeclared field on type '{entry_type}'"),
+                expected: Some(tspec.fields.keys().cloned().collect::<Vec<_>>().join(", ")),
+                actual: Some(key.clone()),
+            });
+        }
+    }
+
+    for (fname, fspec) in &tspec.fields {
+        if !touched_fields.contains(fname) {
+            continue;
+        }
+        match after_fields.get(fname) {
+            None | Some(serde_json::Value::Null) => {
+                if fspec.required {
+                    violations.push(FieldViolation {
+                        field: fname.clone(),
+                        message: "missing required field".to_owned(),
+                        expected: Some(format!("{:?}", fspec.field_type)),
+                        actual: None,
+                    });
+                }
+            }
+            Some(val) => validate_field_recursive(fname, fspec, val, false, &mut violations),
+        }
+    }
+
+    validate_state_requirements_scoped(tspec, after_fields, Some(&touched_fields), &mut violations);
+    if !violations.is_empty() {
+        return Err(build_validation_error(entry_type, violations));
     }
     Ok(())
 }

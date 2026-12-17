@@ -53,6 +53,24 @@ fn canonical_json_string(value: &serde_json::Value) -> String {
     }
 }
 
+fn strip_trailing_block_marker<'a>(raw_block: &'a str, clean_id: &str) -> &'a str {
+    let trimmed = raw_block.trim_end();
+    let marker = format!("^{clean_id}");
+    let Some(prefix) = trimmed.strip_suffix(&marker) else {
+        return trimmed;
+    };
+    if prefix.is_empty()
+        || prefix
+            .bytes()
+            .last()
+            .is_some_and(|b| b.is_ascii_whitespace())
+    {
+        prefix.trim_end()
+    } else {
+        trimmed
+    }
+}
+
 /// Computes `value_hash` for an anchor target inside `doc` (ADR-0001 §4).
 pub fn compute_target_hash(
     doc: &ParsedEntry,
@@ -79,10 +97,8 @@ pub fn compute_target_hash(
                     format!("cannot anchor to missing block '^{clean_id}'"),
                 ));
             };
-            let raw_block = doc.raw[blk.byte_start..blk.byte_end].trim_end();
-            let without_marker = raw_block
-                .strip_suffix(&format!(" ^{clean_id}"))
-                .unwrap_or(raw_block);
+            let raw_block = &doc.raw[blk.byte_start..blk.byte_end];
+            let without_marker = strip_trailing_block_marker(raw_block, clean_id);
             let normalized = collapse_ascii_whitespace(without_marker);
             Ok(compute_blake3_hex(normalized.as_bytes()))
         }

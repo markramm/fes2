@@ -5,25 +5,43 @@ const YAML_11_AMBIGUOUS_LITERALS: &[&str] = &[
     ".nan",
 ];
 
+fn double_quote_yaml(s: &str) -> String {
+    let mut escaped = String::with_capacity(s.len() + 4);
+    escaped.push('"');
+    for ch in s.chars() {
+        match ch {
+            '\\' => escaped.push_str("\\\\"),
+            '"' => escaped.push_str("\\\""),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            '\t' => escaped.push_str("\\t"),
+            c if c.is_control() => escaped.push_str(&format!("\\u{:04x}", u32::from(c))),
+            _ => escaped.push(ch),
+        }
+    }
+    escaped.push('"');
+    escaped
+}
+
 /// Emits a string scalar safely across both YAML 1.1 and YAML 1.2 parsers (ADR-0001 §3).
 pub fn format_yaml_scalar(s: &str) -> String {
     if needs_double_quoting(s) {
-        let mut escaped = String::with_capacity(s.len() + 4);
-        escaped.push('"');
-        for ch in s.chars() {
-            match ch {
-                '\\' => escaped.push_str("\\\\"),
-                '"' => escaped.push_str("\\\""),
-                '\n' => escaped.push_str("\\n"),
-                '\r' => escaped.push_str("\\r"),
-                '\t' => escaped.push_str("\\t"),
-                _ => escaped.push(ch),
-            }
-        }
-        escaped.push('"');
-        escaped
+        double_quote_yaml(s)
     } else {
         s.to_owned()
+    }
+}
+
+/// Emits a YAML mapping key safely across both YAML 1.1 and YAML 1.2 parsers.
+pub fn format_yaml_key(key: &str) -> String {
+    if needs_double_quoting(key)
+        || key.chars().any(char::is_whitespace)
+        || key.contains('\\')
+        || key.starts_with(['+', '.'])
+    {
+        double_quote_yaml(key)
+    } else {
+        key.to_owned()
     }
 }
 
@@ -95,21 +113,25 @@ pub fn format_yaml_top_level_field(
     newline: &str,
     inline_comment: Option<&str>,
 ) -> String {
+    let rendered_key = format_yaml_key(key);
     let comment = inline_comment.unwrap_or("");
     match value {
-        serde_json::Value::Null => format!("{key}: null{comment}{newline}"),
-        serde_json::Value::Bool(b) => format!("{key}: {b}{comment}{newline}"),
-        serde_json::Value::Number(n) => format!("{key}: {n}{comment}{newline}"),
+        serde_json::Value::Null => format!("{rendered_key}: null{comment}{newline}"),
+        serde_json::Value::Bool(b) => format!("{rendered_key}: {b}{comment}{newline}"),
+        serde_json::Value::Number(n) => format!("{rendered_key}: {n}{comment}{newline}"),
         serde_json::Value::String(s) => {
-            format!("{key}: {}{comment}{newline}", format_yaml_scalar(s))
+            format!(
+                "{rendered_key}: {}{comment}{newline}",
+                format_yaml_scalar(s)
+            )
         }
         serde_json::Value::Array(items) => {
             if items.is_empty() {
-                format!("{key}: []{comment}{newline}")
+                format!("{rendered_key}: []{comment}{newline}")
             } else {
-                let mut out = format!("{key}:{newline}");
+                let mut out = format!("{rendered_key}:{newline}");
                 for item in items {
-                    let rendered = format_inline_value(item);
+                    let rendered = format_yaml_inline_value(item);
                     out.push_str(&format!("  - {rendered}{newline}"));
                 }
                 out
@@ -117,11 +139,15 @@ pub fn format_yaml_top_level_field(
         }
         serde_json::Value::Object(map) => {
             if map.is_empty() {
-                format!("{key}: {{}}{comment}{newline}")
+                format!("{rendered_key}: {{}}{comment}{newline}")
             } else {
-                let mut out = format!("{key}:{newline}");
+                let mut out = format!("{rendered_key}:{newline}");
                 for (k, v) in map {
-                    out.push_str(&format!("  {k}: {}{newline}", format_inline_value(v)));
+                    out.push_str(&format!(
+                        "  {}: {}{newline}",
+                        format_yaml_key(k),
+                        format_yaml_inline_value(v)
+                    ));
                 }
                 out
             }
@@ -129,7 +155,7 @@ pub fn format_yaml_top_level_field(
     }
 }
 
-fn format_inline_value(value: &serde_json::Value) -> String {
+pub(crate) fn format_yaml_inline_value(value: &serde_json::Value) -> String {
     match value {
         serde_json::Value::Null => "null".to_owned(),
         serde_json::Value::Bool(b) => b.to_string(),

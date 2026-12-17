@@ -3,7 +3,8 @@ use crate::fs_lock::{atomic_write_str, KbWriteLock};
 use crate::library::KbHandle;
 use crate::ops_read::{locate_entry, read_meta_with_status};
 use crate::validate::{
-    coerce_fields_for_type, prepare_new_entry, validate_entry_fields, validate_state_transition,
+    coerce_fields_for_type, prepare_new_entry, validate_entry_fields, validate_patch_fields,
+    validate_state_transition,
 };
 use crate::validate_state_rules::check_unique_while_open;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
@@ -143,7 +144,7 @@ pub fn exec_patch(
         .and_then(serde_json::Value::as_str)
         .unwrap_or("note");
 
-    validate_entry_fields(handle, entry_type, &patched.parsed.fields)?;
+    validate_patch_fields(handle, entry_type, &patched.parsed.fields, &coerced_ops)?;
     enforce_patch_state_and_dedupe(
         &PatchStateCtx {
             scoped,

@@ -1,6 +1,6 @@
-use crate::document::{parse_entry, ParsedEntry};
+use crate::document::{parse_entry, split_top_level_key_colon, ParsedEntry};
 use crate::markdown_scan::scan_body_wikilink_spans;
-use crate::yaml_emit::format_yaml_top_level_field;
+use crate::yaml_emit::{format_yaml_inline_value, format_yaml_top_level_field};
 use fes2_model::{EntryId, ErrorCode, FesError, PatchOp};
 use similar::TextDiff;
 
@@ -102,6 +102,32 @@ fn apply_set(
     }
 }
 
+fn detect_block_list_indent(span_text: &str) -> Option<String> {
+    if !span_text.ends_with('\n') {
+        return None;
+    }
+    let mut lines = span_text.lines();
+    let header = lines.next()?;
+    let (_, after_colon) = split_top_level_key_colon(header)?;
+    let after_trimmed = after_colon.trim_start();
+    if !after_trimmed.is_empty() && !after_trimmed.starts_with('#') {
+        return None;
+    }
+    for line in lines {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indent_len = line.bytes().take_while(|&b| b == b' ').count();
+        let after_indent = &line[indent_len..];
+        if after_indent.starts_with("- ") || after_indent == "-" {
+            return Some(line[..indent_len].to_owned());
+        }
+        return None;
+    }
+    None
+}
+
 fn apply_append(
     doc: &ParsedEntry,
     field: &str,
@@ -119,6 +145,21 @@ fn apply_append(
     };
     if items.contains(value) {
         return Ok(doc.raw.clone());
+    }
+    if !items.is_empty() {
+        if let Some(span) = doc.key_spans.iter().find(|s| s.key == field) {
+            let span_text = &doc.raw[span.key_line_start..span.value_end];
+            if let Some(indent) = detect_block_list_indent(span_text) {
+                let nl = doc.newline;
+                let rendered = format_yaml_inline_value(value);
+                let insert = format!("{indent}- {rendered}{nl}");
+                let mut out = String::with_capacity(doc.raw.len() + insert.len());
+                out.push_str(&doc.raw[..span.value_end]);
+                out.push_str(&insert);
+                out.push_str(&doc.raw[span.value_end..]);
+                return Ok(out);
+            }
+        }
     }
     items.push(value.clone());
     apply_set(doc, field, &serde_json::Value::Array(items))
@@ -225,6 +266,42 @@ fn apply_append_section(
     }
 }
 
+fn normalize_newlines(text: &str, nl: &str) -> String {
+    let lf_only = text.replace("\r\n", "\n").replace('\r', "\n");
+    if nl == "\r\n" {
+        lf_only.replace('\n', "\r\n")
+    } else {
+        lf_only
+    }
+}
+
+fn ends_with_block_marker(text: &str, clean_id: &str) -> bool {
+    let trimmed = text.trim_end_matches([' ', '\t']);
+    let marker = format!("^{clean_id}");
+    trimmed.strip_suffix(&marker).is_some_and(|prefix| {
+        prefix.is_empty()
+            || prefix
+                .bytes()
+                .last()
+                .is_some_and(|b| b.is_ascii_whitespace())
+    })
+}
+
+fn original_uses_standalone_marker(raw_block: &str, clean_id: &str) -> bool {
+    let marker = format!("^{clean_id}");
+    let mut lines = raw_block.lines();
+    let Some(first) = lines.next() else {
+        return false;
+    };
+    let mut last = first;
+    let mut count = 1usize;
+    for l in lines {
+        last = l;
+        count += 1;
+    }
+    count > 1 && last.trim() == marker
+}
+
 fn apply_replace_block(
     doc: &ParsedEntry,
     block_id: &str,
@@ -238,9 +315,14 @@ fn apply_replace_block(
         ));
     };
     let nl = doc.newline;
-    let clean_text = content.trim_end_matches(['\n', '\r']);
-    let with_marker = if clean_text.ends_with(&format!(" ^{clean_id}")) {
+    let clean_text = normalize_newlines(content.trim_end_matches(['\n', '\r']), nl);
+    let raw_block = &doc.raw[blk.byte_start..blk.byte_end];
+    let with_marker = if ends_with_block_marker(&clean_text, clean_id) {
         format!("{clean_text}{nl}")
+    } else if clean_text.is_empty() {
+        format!("^{clean_id}{nl}")
+    } else if original_uses_standalone_marker(raw_block, clean_id) {
+        format!("{clean_text}{nl}^{clean_id}{nl}")
     } else {
         format!("{clean_text} ^{clean_id}{nl}")
     };

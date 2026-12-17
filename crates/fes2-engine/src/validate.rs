@@ -1,5 +1,6 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
+pub use crate::validate_state_rules::validate_patch_fields;
 use crate::validate_state_rules::{validate_field_recursive, validate_state_requirements};
 use fes2_index::SqliteIndex;
 use fes2_model::{
@@ -110,21 +111,28 @@ fn validate_entry_fields_inner(
     validate_state_requirements(tspec, fields, &mut violations);
 
     if !violations.is_empty() {
-        let summary = violations
-            .iter()
-            .map(|v| format!("{}: {}", v.field, v.message))
-            .collect::<Vec<_>>()
-            .join("; ");
-        let mut err = FesError::new(
-            ErrorCode::ValidationFailed,
-            format!("schema validation failed for type '{entry_type}': {summary}"),
-        );
-        for v in violations {
-            err = err.with_violation(v);
-        }
-        return Err(err);
+        return Err(build_validation_error(entry_type, violations));
     }
     Ok(())
+}
+
+pub(crate) fn build_validation_error(
+    entry_type: &str,
+    violations: Vec<FieldViolation>,
+) -> FesError {
+    let summary = violations
+        .iter()
+        .map(|v| format!("{}: {}", v.field, v.message))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let mut err = FesError::new(
+        ErrorCode::ValidationFailed,
+        format!("schema validation failed for type '{entry_type}': {summary}"),
+    );
+    for v in violations {
+        err = err.with_violation(v);
+    }
+    err
 }
 
 fn check_ref_target_types(

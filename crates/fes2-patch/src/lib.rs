@@ -21,5 +21,6 @@ pub use patcher::{
     RewrittenWikilinks, WikilinkResolution, WikilinkRewrite,
 };
 pub use yaml_emit::{
-    create_entry_markdown, format_yaml_scalar, format_yaml_top_level_field, NewEntrySpec,
+    create_entry_markdown, format_yaml_key, format_yaml_scalar, format_yaml_top_level_field,
+    NewEntrySpec,
 };
