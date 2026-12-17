@@ -228,6 +228,7 @@ fn scoped_authorizer_allows_meta_append_blocks_writes_and_filters_lint() {
                 id: "p-1".into(),
                 expect_hash: None,
                 dry_run: true,
+                purge_meta: false,
             }),
         )
         .unwrap_err();

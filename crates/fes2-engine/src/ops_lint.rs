@@ -254,6 +254,9 @@ fn lint_kb_index_hygiene(
     }
 
     for (meta_rel, entry_id) in index.list_orphan_meta_files(handle.name())? {
+        if is_tombstoned_meta_file(handle, &meta_rel) {
+            continue;
+        }
         findings.push(LintFinding::new(
             handle.name(),
             Some(entry_id.clone()),
@@ -264,6 +267,19 @@ fn lint_kb_index_hygiene(
         ));
     }
     Ok(())
+}
+
+fn is_tombstoned_meta_file(handle: &KbHandle, meta_rel: &str) -> bool {
+    let full_path = handle.root_dir().join(meta_rel);
+    let Ok(raw) = std::fs::read_to_string(&full_path) else {
+        return false;
+    };
+    let Ok(records) = parse_meta_jsonl(&raw) else {
+        return false;
+    };
+    records
+        .last()
+        .is_some_and(crate::ops_meta::is_delete_tombstone)
 }
 
 fn lint_single_kb(

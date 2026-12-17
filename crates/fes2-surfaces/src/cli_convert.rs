@@ -36,11 +36,13 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
             kb,
             expect_hash,
             dry_run,
+            purge_meta,
         } => Ok(Request::Delete(DeleteRequest {
             kb,
             id,
             expect_hash,
             dry_run,
+            purge_meta,
         })),
         Commands::Commit {
             targets,

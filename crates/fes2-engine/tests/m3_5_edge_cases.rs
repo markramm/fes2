@@ -485,6 +485,7 @@ fn software_template_standards_move_delete_and_lint_enforcement() {
             id: "conv-err".into(),
             expect_hash: None,
             dry_run: false,
+            purge_meta: false,
         }))
         .unwrap();
     assert!(matches!(del, Outcome::Write(w) if w.changed));

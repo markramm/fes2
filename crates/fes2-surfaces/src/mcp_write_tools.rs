@@ -168,12 +168,13 @@ pub(crate) fn build_move(obj: &Obj) -> Result<Request, FesError> {
 }
 
 pub(crate) fn build_delete(obj: &Obj) -> Result<Request, FesError> {
-    reject_unknown(obj, &["kb", "id", "expect_hash", "dry_run"])?;
+    reject_unknown(obj, &["kb", "id", "expect_hash", "dry_run", "purge_meta"])?;
     Ok(Request::Delete(DeleteRequest {
         kb: opt_str(obj, "kb")?,
         id: req_str(obj, "id")?,
         expect_hash: opt_str(obj, "expect_hash")?,
         dry_run: opt_bool(obj, "dry_run")?.unwrap_or(false),
+        purge_meta: opt_bool(obj, "purge_meta")?.unwrap_or(false),
     }))
 }
 

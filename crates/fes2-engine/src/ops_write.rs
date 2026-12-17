@@ -501,8 +501,35 @@ pub fn exec_delete(
         .join(".kb")
         .join("meta")
         .join(eid.encoded_meta_filename());
-    if meta_path.exists() {
-        let _ = std::fs::remove_file(meta_path);
+    if req.purge_meta {
+        if meta_path.exists() {
+            std::fs::remove_file(&meta_path)
+                .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
+        }
+    } else {
+        let (now, rec_id) = crate::ops_meta::next_meta_record_id();
+        let mut data = std::collections::BTreeMap::new();
+        data.insert("event".to_owned(), serde_json::json!("deleted"));
+        data.insert("tombstone".to_owned(), serde_json::json!(true));
+        data.insert("deleted_path".to_owned(), serde_json::json!(&rel_path));
+        data.insert("deleted_hash".to_owned(), serde_json::json!(&current_hash));
+        let tombstone = fes2_model::MetaRecord {
+            id: rec_id,
+            ts: now,
+            author: scoped.principal().actor.clone(),
+            kind: fes2_model::MetaKind::WorkLog,
+            target: "entry".to_owned(),
+            quote: None,
+            value_hash: None,
+            source_ref: None,
+            scope: None,
+            verdict: Some("deleted".to_owned()),
+            resolved: false,
+            supersedes: None,
+            data,
+            note: format!("Deleted entry '{clean_id}' (was '{rel_path}')"),
+        };
+        crate::ops_meta::append_meta_record_line(handle, &eid, &tombstone)?;
     }
     index.sync_kb(&handle.as_disk_source())?;
     Ok(WriteOutcome {

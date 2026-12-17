@@ -295,6 +295,8 @@ pub struct DeleteRequest {
     pub expect_hash: Option<String>,
     #[serde(default)]
     pub dry_run: bool,
+    #[serde(default)]
+    pub purge_meta: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
