@@ -54,7 +54,8 @@ Every KB entry has a deterministic computed `EpistemicState` evaluated in **stri
 | **`supported`** | Corroborated by incoming `supports` edges or clean `supports_absence` / `corroborates` sweeps, with zero higher-precedence conflicts. |
 | **`unverified`** | Default baseline—including `unconfirmed`, `unverifiable_at_tier_1_2`, `undisclosed_scoping`, and coverage-only `negative` sweeps. |
 
-- **Reconciling frontmatter `status` vs. computed `epistemic_state`:** Frontmatter `status` captures editorial/workflow lifecycle (`hypothesis`, `reported`, `draft`, `accepted`, `refuted`) and is never silently overwritten by index runs. `epistemic_state` is always derived dynamically from disk hashes, `.kb/meta/`, and `idx_edge`. `fes2 lint` warns whenever frontmatter `status` asserts `verified` while computed `epistemic_state` is `unverified`, `stale`, `contested`, or `compromised`.
+- **Reconciling frontmatter `status` vs. computed `epistemic_state`:** Frontmatter `status` captures editorial/workflow lifecycle (`hypothesis`, `reported`, `draft`, `accepted`, `refuted`) and is never silently overwritten by index runs. `epistemic_state` is always derived dynamically from disk hashes, `.kb/meta/`, and `idx_edge`: frontmatter `status: supported` alone never self-promotes an entry to `supported`, and sources (or connective `via` nodes) with `status` in `{refuted, retracted, rejected}` deactivate their outgoing `supports`/`contradicts` edges. `fes2 lint` warns whenever frontmatter `status` asserts `verified` while computed `epistemic_state` is `unverified`, `stale`, `contested`, or `compromised`.
+- **Cross-KB `ReadScope` redaction (`[[adr-0010]]`):** Epistemic rollups enforce caller `ReadScope` across `get`, `query`, `orient`, `neighbors`, `meta`, `lint`, and `queue`. Out-of-scope `supports`/`contradicts` edges are omitted from `supported_by`/`contradicted_by`/`state`, while out-of-scope `depends_on` failures preserve `compromised` taint with redacted `kb: "<restricted>"`, `id: "<restricted>"` entries deduplicated by failure state (and without exposing missing out-of-scope targets).
 
 ### 2. Primary-Source Tiering ("The KB Is a Map, Never a Source")
 
@@ -64,7 +65,7 @@ Verifications carry an explicit `source_tier` aligned with investigative editori
 - **`1B` — Live System of Record:** Re-queried authoritative API or database (e.g., Proviso query, statutory register, court docket) paired with an explicit `as_of` date.
 - **`2` — Established Original Reporting:** Full-text verified primary journalism fetched and read in full.
 - **`3` — Background & Leads:** Commentary, aggregators, blogs, secondary summaries (valid leads, **never** sufficient for `verified` alone).
-- **Anti-laundering rule:** Another KB entry (`kb:*`) is an internal map pointer, never a primary verification source. Under the default `kb.yaml` `epistemic:` policy, a `verification` citing `kb:*` or `source_tier: "3"` alone cannot promote an entry to `verified` (informal personal KBs may opt out declaratively in `kb.yaml` under `epistemic.require_primary_tier: false`).
+- **Anti-laundering rule:** Another KB entry (`kb:<id>` or cross-KB `<kb>:<id>`) is an internal map pointer, never a primary verification source. A `verification` record with empty provenance (neither `source_ref` nor `source_tier`), `source_tier: "3"`, or an internal KB handle cannot promote an entry to `verified` (unless `epistemic.allow_kb_self_citation: true`). When `epistemic.require_primary_tier: true` is configured in `kb.yaml`, an explicit `source_tier` in `{1A, 1B, 2}` is required on both `meta verify` write validation and index projection.
 
 ### 3. Double-Ended Anchoring & Adversarial Two-Pass Ledger (`.kb/meta/<encoded-id>.jsonl`)
 

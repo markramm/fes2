@@ -410,3 +410,114 @@ fn kb_yaml_require_primary_tier_is_honored_end_to_end() -> TestResult {
     assert_eq!(ep_after.verified_anchors, 1);
     Ok(())
 }
+
+#[test]
+fn rejected_sources_non_positive_verdicts_and_redacted_state_dedup() -> TestResult {
+    let default_policy = EpistemicPolicySpec::default();
+    let strict_policy = EpistemicPolicySpec {
+        require_primary_tier: true,
+        allow_kb_self_citation: false,
+    };
+
+    // Non-positive verdicts and whitespace-only source_tier never promote.
+    for verdict in [
+        "wrong",
+        "overstated",
+        "understated",
+        "unconfirmed",
+        "unknown",
+    ] {
+        let mut rec = make_verif(
+            "v-neg",
+            "blake3:abc".into(),
+            Some("https://sec.gov/1"),
+            Some("1A"),
+        );
+        rec.verdict = Some(verdict.into());
+        assert!(
+            !is_promoting_verification(&rec, &default_policy),
+            "verdict={verdict} must not promote"
+        );
+    }
+    let blank_tier = make_verif(
+        "v-blank-tier",
+        "blake3:abc".into(),
+        Some("https://sec.gov/1"),
+        Some("   "),
+    );
+    assert!(!is_promoting_verification(&blank_tier, &strict_policy));
+    assert!(is_promoting_verification(&blank_tier, &default_policy));
+
+    // Multiple restricted refuted premises deduplicate to one redacted Refuted row;
+    // rejected source deactivates outgoing supports edge.
+    let tmp = TempDir::new()?;
+    let pub_dir = tmp.path().join("pub_kb");
+    let sec_dir = tmp.path().join("sec_kb");
+    std::fs::create_dir_all(&pub_dir)?;
+    std::fs::create_dir_all(&sec_dir)?;
+    let pub_yaml = render_init_kb_yaml("pub_kb", InitTemplate::Notes);
+    let sec_yaml = render_init_kb_yaml("sec_kb", InitTemplate::Notes);
+    std::fs::write(pub_dir.join("kb.yaml"), &pub_yaml)?;
+    std::fs::write(sec_dir.join("kb.yaml"), &sec_yaml)?;
+    let pub_schema = KbSchema::parse_yaml(&pub_yaml)?;
+    let sec_schema = KbSchema::parse_yaml(&sec_yaml)?;
+
+    write_claim_entry(
+        &pub_dir,
+        "c-multi",
+        BTreeMap::from([(
+            "depends_on".into(),
+            json!(["sec_kb:ref-a", "sec_kb:ref-b", "sec_kb:missing-secret"]),
+        )]),
+    )?;
+    write_claim_entry(&pub_dir, "c-rej-target", BTreeMap::new())?;
+    write_claim_entry(
+        &pub_dir,
+        "src-rejected",
+        BTreeMap::from([
+            ("status".into(), json!("rejected")),
+            ("supports".into(), json!(["c-rej-target"])),
+        ]),
+    )?;
+    write_claim_entry(
+        &sec_dir,
+        "ref-a",
+        BTreeMap::from([("status".into(), json!("refuted"))]),
+    )?;
+    write_claim_entry(
+        &sec_dir,
+        "ref-b",
+        BTreeMap::from([("status".into(), json!("retracted"))]),
+    )?;
+
+    let mut idx = SqliteIndex::open_in_memory()?;
+    idx.sync_kb(&KbDiskSource {
+        kb_name: "pub_kb",
+        root_dir: &pub_dir,
+        schema: &pub_schema,
+        schema_raw: &pub_yaml,
+    })?;
+    idx.sync_kb(&KbDiskSource {
+        kb_name: "sec_kb",
+        root_dir: &sec_dir,
+        schema: &sec_schema,
+        schema_raw: &sec_yaml,
+    })?;
+
+    let pub_scope = ReadScope::from_kbs(["pub_kb"]);
+    let rej_ep = compute_epistemic_summary(&idx, "pub_kb", "c-rej-target", &pub_scope)?;
+    assert_eq!(rej_ep.state, EpistemicState::Unverified);
+    assert!(rej_ep.supported_by.is_empty());
+
+    let multi_ep = compute_epistemic_summary(&idx, "pub_kb", "c-multi", &pub_scope)?;
+    assert_eq!(multi_ep.state, EpistemicState::Compromised);
+    // Two restricted refuted premises dedup to a single redacted entry; missing restricted premise is hidden.
+    assert_eq!(multi_ep.compromised_premises.len(), 1);
+    assert_eq!(multi_ep.compromised_premises[0].kb, REDACTED_KB);
+    assert_eq!(multi_ep.compromised_premises[0].id, REDACTED_ID);
+    assert_eq!(
+        multi_ep.compromised_premises[0].state,
+        EpistemicState::Refuted
+    );
+    Ok(())
+}

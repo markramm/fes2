@@ -130,22 +130,33 @@ fn assert_hostile_fts5_queries_never_crash(idx: &SqliteIndex, scope: &ReadScope)
         "\"",
         "\"\"",
         "\"\"\"",
+        "\"unbalanced",
         "\"unclosed phrase",
+        "foo\"",
+        "foo\"bar\"baz",
+        "\"a\"\"b\"",
+        "foo\"bar\"*",
+        "\"foo\\\"",
         "municipal \"unclosed conduit",
         "*",
+        "**",
         "***",
         "---*",
         "\"\"*",
         "foo-*",
         "287(g)*",
         "()",
+        "(())",
         "(((",
         ")))",
+        "(\"municipal\" OR )",
         "AND",
         "OR",
         "NOT",
         "AND OR NOT",
+        "title:secret",
         "title:municipal",
+        "nonexistent_col:municipal",
         "NEAR(municipal bond)",
         "^municipal",
         "municipal + bond - audit",
@@ -155,8 +166,98 @@ fn assert_hostile_fts5_queries_never_crash(idx: &SqliteIndex, scope: &ReadScope)
         let out = run(hostile)?;
         assert!(out.total <= 3, "hostile query {hostile:?} failed cleanly");
     }
+    // Column-filter injection syntax is quoted as a literal term, never executed as an FTS5 column filter.
+    assert_eq!(run("title:secret")?.total, 0);
+    assert_eq!(run("nonexistent_col:municipal")?.total, 0);
     let unclosed_hit = run("municipal \"unclosed conduit")?;
     assert!(unclosed_hit.total >= 1);
+    Ok(())
+}
+
+#[test]
+fn fts5_unicode_exact_phrases_and_prefixes() -> TestResult {
+    let tmp = TempDir::new()?;
+    let root = tmp.path();
+    let kb_yaml = render_init_kb_yaml("unikb", InitTemplate::Notes);
+    std::fs::write(root.join("kb.yaml"), &kb_yaml)?;
+    let schema = KbSchema::parse_yaml(&kb_yaml)?;
+    let empty = BTreeMap::new();
+
+    for (id, title, body) in [
+        (
+            "uni-contig",
+            "Café Résumé Notes",
+            "Detailed café résumé for Überwachung audit and 東京 会議 minutes.",
+        ),
+        (
+            "uni-scattered",
+            "Scattered Unicode",
+            "Separate résumé notes far from café, plus 会議 summary about 東京.",
+        ),
+    ] {
+        std::fs::write(
+            root.join(format!("{id}.md")),
+            create_entry_markdown(&NewEntrySpec {
+                id,
+                title,
+                entry_type: "note",
+                summary: None,
+                tags: &[],
+                fields: &empty,
+                body,
+            }),
+        )?;
+    }
+
+    let mut idx = SqliteIndex::open_in_memory()?;
+    idx.sync_kb(&KbDiskSource {
+        kb_name: "unikb",
+        root_dir: root,
+        schema: &schema,
+        schema_raw: &kb_yaml,
+    })?;
+
+    let planner = QueryPlanner::default();
+    let scope = ReadScope::from_kbs(["unikb"]);
+    let run = |text: &str| {
+        planner.execute_query(
+            &idx,
+            "lib",
+            &scope,
+            &QueryRequest {
+                text: Some(text.into()),
+                ..QueryRequest::default()
+            },
+        )
+    };
+
+    let latin_phrase = run("\"café résumé\"")?;
+    assert_eq!(latin_phrase.match_verdict, MatchVerdict::Strong);
+    assert_eq!(latin_phrase.total, 1);
+    assert_eq!(latin_phrase.hits[0].id, "uni-contig");
+
+    let cjk_phrase = run("\"東京 会議\"")?;
+    assert_eq!(cjk_phrase.match_verdict, MatchVerdict::Strong);
+    assert_eq!(cjk_phrase.total, 1);
+    assert_eq!(cjk_phrase.hits[0].id, "uni-contig");
+
+    let non_contig_uni = run("\"café audit\"")?;
+    assert_eq!(non_contig_uni.match_verdict, MatchVerdict::None);
+    assert_eq!(non_contig_uni.total, 0);
+
+    let umlaut_pref = run("überw*")?;
+    assert_eq!(umlaut_pref.match_verdict, MatchVerdict::Strong);
+    assert_eq!(umlaut_pref.total, 1);
+    assert_eq!(umlaut_pref.hits[0].id, "uni-contig");
+
+    let cjk_pref = run("東京*")?;
+    assert_eq!(cjk_pref.match_verdict, MatchVerdict::Strong);
+    assert_eq!(cjk_pref.total, 2);
+
+    // Hostile Unicode quotes/prefixes never crash.
+    for hostile in ["\"café", "résumé\"", "\"東京\"*", "über*\"café"] {
+        let _ = run(hostile)?;
+    }
     Ok(())
 }
 
@@ -243,6 +344,114 @@ fn fts5_indexes_aliases_identifiable_values_and_upgrades_legacy_schema() -> Test
         assert_eq!(out.match_verdict, MatchVerdict::Strong, "needle={needle}");
         assert_eq!(out.total, 1, "needle={needle}");
         assert_eq!(out.hits[0].id, "e-northstar", "needle={needle}");
+    }
+    Ok(())
+}
+
+#[test]
+fn legacy_populated_six_col_fts_db_upgrades_transparently_and_reindexes_aliases() -> TestResult {
+    let tmp = TempDir::new()?;
+    let kb_dir = tmp.path().join("legacykb");
+    std::fs::create_dir_all(&kb_dir)?;
+    let kb_yaml = concat!(
+        "version: 2\n",
+        "name: legacykb\n",
+        "types:\n",
+        "  entity:\n",
+        "    protocols:\n",
+        "      identifiable:\n",
+        "        schemes:\n",
+        "          docket: docket_no\n",
+        "    fields:\n",
+        "      docket_no: { type: text }\n",
+    );
+    std::fs::write(kb_dir.join("kb.yaml"), kb_yaml)?;
+    let schema = KbSchema::parse_yaml(kb_yaml)?;
+
+    let mut fields = BTreeMap::new();
+    fields.insert("aliases".into(), json!(["Legacy Harbor Corp"]));
+    fields.insert("docket_no".into(), json!("DKT-2026-4411"));
+    std::fs::write(
+        kb_dir.join("e-harbor.md"),
+        create_entry_markdown(&NewEntrySpec {
+            id: "e-harbor",
+            title: "Harbor Terminal",
+            entry_type: "entity",
+            summary: None,
+            tags: &[],
+            fields: &fields,
+            body: "Port infrastructure entity.",
+        }),
+    )?;
+
+    let db_path = tmp.path().join("populated-legacy.db");
+    let src = KbDiskSource {
+        kb_name: "legacykb",
+        root_dir: &kb_dir,
+        schema: &schema,
+        schema_raw: kb_yaml,
+    };
+    {
+        let mut init_idx = SqliteIndex::open(&db_path)?;
+        init_idx.sync_kb(&src)?;
+    }
+
+    // Downgrade idx_fts on disk to the legacy 6-column schema while leaving idx_kb_state
+    // and idx_file_stat populated (simulating a pre-M3 index cache on disk).
+    {
+        let raw_conn = rusqlite::Connection::open(&db_path)?;
+        raw_conn.execute_batch(
+            "DROP TABLE idx_fts;
+             CREATE VIRTUAL TABLE idx_fts USING fts5(
+                 kb UNINDEXED, id, title, summary, tags_text, body_text,
+                 tokenize = 'porter unicode61'
+             );
+             INSERT INTO idx_fts (rowid, kb, id, title, summary, tags_text, body_text)
+             SELECT entry_rowid, kb, id, title, COALESCE(summary, ''), '', '' FROM idx_entry;",
+        )?;
+        let kb_state_cnt: i64 =
+            raw_conn.query_row("SELECT COUNT(*) FROM idx_kb_state", [], |r| r.get(0))?;
+        assert_eq!(kb_state_cnt, 1);
+    }
+
+    // Reopening upgrades idx_fts to 8 columns and invalidates cached sync watermarks.
+    let mut upgraded = SqliteIndex::open(&db_path)?;
+    {
+        let conn = upgraded.connection();
+        let mut stmt = conn.prepare("PRAGMA table_info(idx_fts)")?;
+        let cols: Vec<String> = stmt
+            .query_map([], |r| r.get::<_, String>(1))?
+            .filter_map(Result::ok)
+            .collect();
+        assert!(cols.iter().any(|c| c == "aliases_text"));
+        assert!(cols.iter().any(|c| c == "identifiers_text"));
+        let kb_state_after: i64 =
+            conn.query_row("SELECT COUNT(*) FROM idx_kb_state", [], |r| r.get(0))?;
+        let file_stat_after: i64 =
+            conn.query_row("SELECT COUNT(*) FROM idx_file_stat", [], |r| r.get(0))?;
+        assert_eq!(kb_state_after, 0);
+        assert_eq!(file_stat_after, 0);
+    }
+
+    // Syncing repopulates aliases_text & identifiers_text without needing manual rebuild.
+    let stats = upgraded.sync_kb(&src)?;
+    assert_eq!(stats.files_indexed, 1);
+
+    let planner = QueryPlanner::default();
+    let scope = ReadScope::from_kbs(["legacykb"]);
+    for needle in ["\"Legacy Harbor Corp\"", "DKT-2026-4411", "DKT-2026*"] {
+        let out = planner.execute_query(
+            &upgraded,
+            "lib",
+            &scope,
+            &QueryRequest {
+                text: Some(needle.into()),
+                ..QueryRequest::default()
+            },
+        )?;
+        assert_eq!(out.match_verdict, MatchVerdict::Strong, "needle={needle}");
+        assert_eq!(out.total, 1, "needle={needle}");
+        assert_eq!(out.hits[0].id, "e-harbor", "needle={needle}");
     }
     Ok(())
 }
