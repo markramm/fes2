@@ -6,7 +6,7 @@ summary: "Expose m-... IDs and status in meta text output, accept empty params o
 kind: bug
 priority: high
 rank: 21
-status: accepted
+status: done
 tags:
   - m3
   - daemon
