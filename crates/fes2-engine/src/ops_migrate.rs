@@ -1,5 +1,5 @@
 use crate::fs_lock::{
-    atomic_write_bytes, atomic_write_str, copy_non_entry_files, ensure_gitignore_entry,
+    atomic_write_bytes, atomic_write_str, copy_non_entry_files, ensure_kb_gitignore_entries,
 };
 use crate::ops_migrate_io::{
     check_ancestors_contained, check_git_worktree_state, copy_existing_meta_files,
@@ -536,7 +536,7 @@ fn write_migrated_kbs(
         if !req.in_place || !prep.kb_yaml_unchanged {
             atomic_write_str(&prep.dest_dir.join("kb.yaml"), &prep.kb_yaml)?;
         }
-        ensure_gitignore_entry(&prep.dest_dir, ".kb/.write.lock")?;
+        ensure_kb_gitignore_entries(&prep.dest_dir)?;
     }
     outcome.meta_records_written = written_meta_total;
 

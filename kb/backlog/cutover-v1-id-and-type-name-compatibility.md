@@ -24,10 +24,10 @@ The Dec 17 shadow trial found that v1 (Pyrite) and v2 (fes) disagree on identity
 
 ## Scope
 
-- `fes migrate --pin-ids` must reproduce Pyrite's id for files without `id:` (title slug, same algorithm) or pin the v1 id explicitly, so existing links keep resolving. Report every file whose id would change.
-- Type aliases in `kb.yaml` v2 (`aliases: [conductor_tick]`) so the old spelling resolves on query and create; or make `--normalize-types` opt-in per type. An unknown `-t` on `query` must error, never return empty with exit 0.
-- `import-v1` accepts Pyrite's `string` field type (map to text).
-- Ambiguous ids: `fes get` returns `AMBIGUOUS` (non-zero) and lists candidates; lint already counts them.
+- `fes migrate --pin-ids` must reproduce Pyrite's id for files without `id:` (title slug, same algorithm) or pin the v1 id explicitly, so existing links keep resolving. Report every file whose id would change, and disallow `/` in newly created ids (only encoding legacy path ids).
+- Type aliases in `kb.yaml` v2 (`aliases: [conductor_tick]`) so the old spelling resolves on query and create; `--normalize-types` stays strictly opt-in and never part of a default conversion. An unknown `-t` on `query` must error, never return empty with exit 0.
+- `import-v1` accepts Pyrite's `string` (and other Format-1) field types.
+- Ambiguous ids: `fes get` never silently picks one without reporting — confirm whether to return `AMBIGUOUS` (non-zero) listing all candidate paths, or return the lexicographically first path with a loud duplicate warning to match the Format-1 contract.
 
 ## Acceptance criteria
 

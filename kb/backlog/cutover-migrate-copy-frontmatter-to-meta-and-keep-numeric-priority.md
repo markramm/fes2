@@ -28,9 +28,11 @@ Revised Dec 17 (original scope was a copy-not-move default): the move stays. Rea
 
 ## Scope
 
-- **Keep the move as the default.** No copy mode by default. An opt-in `--keep-frontmatter <fields>` is acceptable as a per-field escape hatch for a reader that cannot be ported before cutover. It must report what it kept.
+- **Move only declared fields (Format 2 opt-in by `kb.yaml` declaration — inverted default):**
+  - Moving fields out of frontmatter into `.kb/meta/*.jsonl` is driven strictly by the per-type field list declared in `kb.yaml` (never `id`, `type`, `title`, `tags`, `aliases`, or `links`). There is no "move everything with `--keep-frontmatter` as an escape hatch" default: a KB with no declaration opens as Format 1 in place (and a conversion with nothing declared moves nothing, leaving frontmatter byte-identical). `fes migrate` can propose a declaration from the corpus (e.g. log/history fields) and reports per KB and per field what moved.
+  - Provide the **inverse (`inline` / export) command** that writes declared record fields back into entry frontmatter so "move, then inline" round-trips every entry to an equal parsed YAML value (both rollback and static-site export).
 - **A stable reader API for moved fields**, so downstream code stops reverse-engineering records:
-  - `fes get <id> --with-meta-fields` (and the same on RPC/MCP) returns the v1-shaped value of every moved field, rebuilt from meta, under a clearly marked key. Order follows `pass_index`, scalars and mappings round-trip, and a lifted `verdict` is restored.
+  - `fes get <id> --with-meta-fields` (and the same on RPC/MCP) returns the v1-shaped value of every moved/declared field, rebuilt from meta, under a clearly marked key (never mixed into the file's own `fields`). Order follows `pass_index`, scalars and mappings round-trip, and a lifted `verdict` is restored.
   - The same rebuild is available in bulk (`fes query --with-meta-fields`) for state scripts that scan a whole KB.
   - Record shape and rebuild rules are defined in the meta-format spec ([[meta-format-spec-and-conformance-vectors]]), not only in code.
 - **Keep `priority` numeric** when the source KB uses numbers: preserve the value and type, or synthesize a numeric `priority` field (with `rank` optional), so `-f priority=5` validates and `priority >= 7` filters work.
@@ -38,10 +40,11 @@ Revised Dec 17 (original scope was a copy-not-move default): the move stays. Rea
 
 ## Acceptance criteria
 
-- `fes get --with-meta-fields` on a migrated editorial entry returns `revision_log`, `fact_check_log`, `manuscript_review` and `publish_audit` equal (as parsed YAML) to the v1 frontmatter values, for every entry in the shadow trial's 20-entry sample.
-- The bulk form lets a state-bucketing script give identical results on real vs migrated KBs without reading `.kb/meta` files directly.
-- `fes create -t task -f priority=5` succeeds on a migrated numeric-priority KB, and `fes query` can filter `priority >= 7`.
-- Red-first test on a fixture with `sources`, `claims`, a list pass log, a mapping pass log and a string pass log.
+- A conversion with no fields declared in `kb.yaml` moves zero frontmatter fields and leaves untouched entry bytes identical; a conversion with declared fields moves only those fields and reports per-KB / per-field counts.
+- Running convert then the inverse (`inline`) command round-trips a fixture containing `sources`, `claims`, a list pass log, a mapping pass log, a string pass log, and an entry with no declared fields to equal parsed YAML values.
+- `fes get --with-meta-fields` on a migrated editorial entry returns `revision_log`, `fact_check_log`, `manuscript_review` and `publish_audit` equal (as parsed YAML) to the v1 frontmatter values, under a clearly marked key.
+- The bulk form (`fes query --with-meta-fields`) lets a state-bucketing script give identical results on real vs migrated KBs without reading `.kb/meta` files directly.
+- `fes create -t task -f priority=5` succeeds on a migrated numeric-priority KB, and `fes query` can filter `priority >= 7` (including `10 >= 7`).
 
 ## Scope addition: declare every field in use
 

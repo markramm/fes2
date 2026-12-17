@@ -31,24 +31,24 @@ Every independent reader re-derives this. Any change to it breaks them silently.
 
 ## Scope
 
-- **Written spec** (`docs/meta-format.md`, linked from ADR-0001), with a `format_version`:
-  - filename encoding: both the direct and the hashed form, with the exact character rules and the 180-byte bounds;
-  - the record envelope and required keys; record kinds;
-  - the v1-migration mapping (`source_key`, `pass_index`, `raw_text`, lifted `verdict`, snapshots);
-  - the rebuild rules that turn records back into v1-shaped field values (list / mapping / string);
-  - append-only and tombstone semantics;
-  - which fields readers may rely on, and which are internal.
-- **Conformance test cases** (`tests/conformance/meta/`) that are language-neutral and readable without fes2:
-  - id → filename pairs, covering short ids, slashes, non-ASCII ids and ids over 180 characters;
-  - `.jsonl` inputs with the expected parsed records, including malformed lines to skip;
-  - migration inputs (v1 frontmatter) with the expected records;
-  - records with the expected rebuilt v1 fields.
-- **fes2 runs the cases in CI.** A change to the format either updates the cases with a `format_version` bump or fails.
-- **A version marker on disk**, so readers can refuse a version they don't know. For example, `meta_format_version` in kb.yaml v2, or a header record.
+- **Written spec** (`docs/meta-format.md`, linked from ADR-0001 §4), with a `record_format_version` (confirm naming vs `meta_format_version`):
+  - **Declaration & version marker in `kb.yaml`:** `version: 2`, `record_format_version: <n>` beside it, and per-type list of fields kept in the record file (never `id`, `type`, `title`, `tags`, `aliases`, or `links`). A reader learns from `kb.yaml` alone where every field lives and refuses an unknown `record_format_version` before opening any record file.
+  - **Filename encoding:** both the direct `%2F`/`%25` percent-encoded form and the hashed `<prefix>--h<32-hex fnv1a_128>.jsonl` form for ids over 180 bytes (`fes2-model/src/id.rs` `encoded_meta_filename`), including exact UTF-8 byte bounds, case-only differences on case-insensitive filesystems, and stating that `/` is disallowed in new Format-2 ids (encoded only for legacy ids).
+  - **Record envelope (pinned to code):** resolve the ADR-0001 (`actor` + object `target`) vs code (`author` + string `target`) discrepancy once and pin the canonical envelope, required keys, record kinds, and which fields are public/stable vs internal.
+  - **v1 migration mapping & rebuild rules:** `source_key`, `pass_index`, `raw_text`, lifted `verdict`, `v1_snapshot` comments, and deterministic rebuild rules turning records back into v1-shaped field values (list / mapping / string).
+  - **Inverse (`inline`), untouched keys, identity, rename/delete & hand edits:** move-then-inline round-trip contract, byte-identical preservation of untouched entry keys, id & type stability, numeric value preservation, and what tools do with record files on rename, delete, or orphan records.
+- **Language-neutral conformance vectors** under `tests/conformance/meta/` using one directory per class (plain JSON `{input, expected}` files, no code, ready to mirror into shared `conformance/records/` once frozen):
+  - `filename/`: short id, `%`, `/`, non-ASCII, exactly 180 and 181 bytes, >180-byte `fnv1a_128` hash, and case-only collision cases;
+  - `parse/`: `.jsonl` inputs with expected parsed records, including blank and malformed lines to skip;
+  - `rebuild/`: records -> expected rebuilt v1 fields (list, mapping, string, `pass_index` ordering, lifted `verdict`, ignoring internal snapshots);
+  - `convert/`: v1 frontmatter + `kb.yaml` declarations -> expected records, untouched-keys byte identity, id-less / id-differs-from-filename / `_`-and-`-` type stability, and numeric `priority`;
+  - `inline/`: move-then-inline round-trip vectors (list log, mapping log, string log, `sources`, `claims`, and an entry with nothing declared).
+- **fes2 runs all vectors in CI.** A change to encoding, envelope, or rebuild rules either updates the vectors with a `record_format_version` bump or fails CI.
 
 ## Acceptance criteria
 
-- `docs/meta-format.md` exists and ADR-0001 §4 links to it. The hashed-filename rule is documented.
-- fes2's own tests pass every conformance case: filename encoding, parse, migrate and rebuild.
-- An external reader passes the filename and rebuild cases using only the spec and the cases, without reading fes2 source.
-- A deliberate encoding change without a `format_version` bump fails CI.
+- `docs/meta-format.md` exists and ADR-0001 §4 links to it; both the hashed-filename rule and the canonical envelope (`author` / `target`) are pinned.
+- `kb.yaml` carries `record_format_version` and per-type declared record fields; unknown versions are refused loudly before reading records.
+- fes2's CI tests pass every vector across `filename/`, `parse/`, `rebuild/`, `convert/`, and `inline/`.
+- An external reader can pass `filename/` and `rebuild/` using only `docs/meta-format.md` and the JSON vectors, without reading fes2 source.
+- A deliberate encoding or rebuild change without a version bump fails CI.

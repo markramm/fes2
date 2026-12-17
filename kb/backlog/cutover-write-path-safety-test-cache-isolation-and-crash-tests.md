@@ -7,7 +7,7 @@ kind: bug
 milestone: M3
 priority: critical
 rank: 0
-status: accepted
+status: done
 subtask_of: m3-migration-and-production-cutover
 ---
 
