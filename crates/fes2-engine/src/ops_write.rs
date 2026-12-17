@@ -2,6 +2,10 @@ use crate::authz::ScopedLibrary;
 use crate::fs_lock::{atomic_write_str, KbWriteLock};
 use crate::library::KbHandle;
 use crate::ops_read::{locate_entry, read_meta_with_status};
+use crate::ops_write_cas::{
+    compute_changed_layers, compute_entry_hashes, verify_delete_cas, verify_patch_cas,
+    EntryLayerHashes,
+};
 use crate::ops_write_paths::{
     archive_stale_meta_ledger, ensure_contained_parent_dir, resolve_contained_md_path,
     validate_move_destination,
@@ -17,8 +21,8 @@ use fes2_model::{
     MoveRequest, PatchOp, PatchRequest, VerificationStatus, WriteOutcome,
 };
 use fes2_patch::{
-    apply_patch_ops, compute_blake3_hex, create_entry_markdown, parse_entry, parse_entry_lenient,
-    render_unified_diff, NewEntrySpec,
+    apply_patch_ops, create_entry_markdown, parse_entry, parse_entry_lenient, render_unified_diff,
+    NewEntrySpec,
 };
 
 pub fn exec_create(
@@ -67,8 +71,9 @@ pub fn exec_create(
         ));
     }
 
-    let content_hash = compute_blake3_hex(md.as_bytes());
+    let hashes = compute_entry_hashes(&md);
     let entry_ref = format!("{}:{eid}", handle.name());
+    let created_layers = vec!["frontmatter".to_owned(), "body".to_owned()];
     if req.dry_run {
         let diff = render_unified_diff(&rel_path, "", &md);
         return Ok(WriteOutcome {
@@ -77,7 +82,10 @@ pub fn exec_create(
             kb: handle.name().to_owned(),
             id: eid.to_string(),
             path: rel_path,
-            content_hash,
+            content_hash: hashes.content_hash,
+            frontmatter_hash: hashes.frontmatter_hash,
+            body_hash: hashes.body_hash,
+            changed_layers: created_layers,
             dry_run: true,
             changed: true,
             diff: Some(diff),
@@ -103,7 +111,10 @@ pub fn exec_create(
         kb: handle.name().to_owned(),
         id: eid.to_string(),
         path: rel_path,
-        content_hash,
+        content_hash: hashes.content_hash,
+        frontmatter_hash: hashes.frontmatter_hash,
+        body_hash: hashes.body_hash,
+        changed_layers: created_layers,
         dry_run: false,
         changed: true,
         diff: None,
@@ -122,24 +133,8 @@ pub fn exec_patch(
 
     let abs_path = resolve_contained_md_path(handle, &rel_path, "patch")?;
     let current_raw = handle.read_entry_raw(&rel_path)?;
-    let current_hash = compute_blake3_hex(current_raw.as_bytes());
-
-    if let Some(expected) = &req.expect_hash {
-        if expected == "truncated" {
-            return Err(FesError::new(
-                ErrorCode::TruncatedReadWriteRefused,
-                "write refused: expect_hash came from a truncated read",
-            ));
-        }
-        if expected != &current_hash {
-            return Err(FesError::new(
-                ErrorCode::Conflict,
-                format!("CAS conflict on '{clean_id}': expected {expected}, found {current_hash}"),
-            )
-            .with_retryable(true)
-            .with_suggestion("Re-read the entry with 'fes2 get' and re-apply your patch."));
-        }
-    }
+    let before_hashes = compute_entry_hashes(&current_raw);
+    verify_patch_cas(&clean_id, &before_hashes, req)?;
 
     let before_parsed = parse_entry_lenient(&current_raw, &clean_id)?;
     let before_type = before_parsed
@@ -186,6 +181,7 @@ pub fn exec_patch(
             rel_path: &rel_path,
             abs_path: &abs_path,
             current_raw: &current_raw,
+            before_hashes: &before_hashes,
             dry_run: req.dry_run,
         },
         index,
@@ -200,6 +196,7 @@ struct PatchFinalizeCtx<'a> {
     rel_path: &'a str,
     abs_path: &'a std::path::Path,
     current_raw: &'a str,
+    before_hashes: &'a EntryLayerHashes,
     dry_run: bool,
 }
 
@@ -208,7 +205,8 @@ fn finalize_patch_outcome(
     index: &mut SqliteIndex,
     patched: &fes2_patch::PatchedDocument,
 ) -> Result<WriteOutcome, FesError> {
-    let new_hash = compute_blake3_hex(patched.content.as_bytes());
+    let after_hashes = compute_entry_hashes(&patched.content);
+    let changed_layers = compute_changed_layers(ctx.before_hashes, &after_hashes);
     let entry_ref = format!("{}:{}", ctx.handle.name(), ctx.clean_id);
     if ctx.dry_run {
         let diff = patched
@@ -227,7 +225,10 @@ fn finalize_patch_outcome(
             kb: ctx.handle.name().to_owned(),
             id: ctx.clean_id.to_owned(),
             path: ctx.rel_path.to_owned(),
-            content_hash: new_hash,
+            content_hash: after_hashes.content_hash,
+            frontmatter_hash: after_hashes.frontmatter_hash,
+            body_hash: after_hashes.body_hash,
+            changed_layers,
             dry_run: true,
             changed: patched.changed,
             diff,
@@ -236,6 +237,9 @@ fn finalize_patch_outcome(
     }
 
     if patched.changed {
+        // Post-merge invariant: re-parse the merged post-patch document before persisting and
+        // refreshing SQLite projections + `.kb/meta/` staleness evaluation.
+        let _merged_parsed = parse_entry(&patched.content)?;
         atomic_write_str(ctx.abs_path, &patched.content)?;
         index.sync_kb(&ctx.handle.as_disk_source())?;
     }
@@ -248,7 +252,10 @@ fn finalize_patch_outcome(
         kb: ctx.handle.name().to_owned(),
         id: ctx.clean_id.to_owned(),
         path: ctx.rel_path.to_owned(),
-        content_hash: new_hash,
+        content_hash: after_hashes.content_hash,
+        frontmatter_hash: after_hashes.frontmatter_hash,
+        body_hash: after_hashes.body_hash,
+        changed_layers,
         dry_run: false,
         changed: patched.changed,
         diff: None,
@@ -316,7 +323,8 @@ fn resolve_patch_target_type<'a>(before_type: &'a str, ops: &'a [PatchOp]) -> &'
             | PatchOp::Unset { .. }
             | PatchOp::ReplaceSection { .. }
             | PatchOp::AppendSection { .. }
-            | PatchOp::ReplaceBlock { .. } => None,
+            | PatchOp::ReplaceBlock { .. }
+            | PatchOp::ReplaceBody { .. } => None,
         })
         .unwrap_or(before_type)
 }
@@ -349,7 +357,8 @@ fn coerce_patch_ops(handle: &KbHandle, entry_type: &str, ops: &[PatchOp]) -> Vec
             | PatchOp::Unset { .. }
             | PatchOp::ReplaceSection { .. }
             | PatchOp::AppendSection { .. }
-            | PatchOp::ReplaceBlock { .. }) => other.clone(),
+            | PatchOp::ReplaceBlock { .. }
+            | PatchOp::ReplaceBody { .. }) => other.clone(),
         })
         .collect()
 }
@@ -418,7 +427,7 @@ pub fn exec_move(
     ensure_contained_parent_dir(handle, &new_abs, "destination")?;
     std::fs::rename(&old_abs, &new_abs)
         .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
-    let content_hash = compute_blake3_hex(source_raw.as_bytes());
+    let hashes = compute_entry_hashes(&source_raw);
     index.sync_kb(&handle.as_disk_source())?;
     let scope = scoped.read_scope();
     let ep = compute_epistemic_summary(index, handle.name(), &clean_id, &scope)?;
@@ -429,7 +438,10 @@ pub fn exec_move(
         kb: handle.name().to_owned(),
         id: clean_id,
         path: req.new_rel_path.replace('\\', "/"),
-        content_hash,
+        content_hash: hashes.content_hash,
+        frontmatter_hash: hashes.frontmatter_hash,
+        body_hash: hashes.body_hash,
+        changed_layers: Vec::new(),
         dry_run: false,
         changed: true,
         diff: None,
@@ -447,17 +459,8 @@ pub fn exec_delete(
     let _guard = KbWriteLock::acquire(handle)?;
     let abs_path = handle.root_dir().join(&rel_path);
     let raw = handle.read_entry_raw(&rel_path)?;
-    let current_hash = compute_blake3_hex(raw.as_bytes());
-    if let Some(expected) = &req.expect_hash {
-        if expected != &current_hash {
-            return Err(FesError::new(
-                ErrorCode::Conflict,
-                format!(
-                    "CAS conflict deleting '{clean_id}': expected {expected}, found {current_hash}"
-                ),
-            ));
-        }
-    }
+    let hashes = compute_entry_hashes(&raw);
+    verify_delete_cas(&clean_id, &hashes, req.expect_hash.as_deref())?;
     if req.dry_run {
         let scope = scoped.read_scope();
         let ep_state = compute_epistemic_summary(index, handle.name(), &clean_id, &scope)
@@ -468,7 +471,10 @@ pub fn exec_delete(
             kb: handle.name().to_owned(),
             id: clean_id,
             path: rel_path.clone(),
-            content_hash: current_hash,
+            content_hash: hashes.content_hash,
+            frontmatter_hash: hashes.frontmatter_hash,
+            body_hash: hashes.body_hash,
+            changed_layers: Vec::new(),
             dry_run: true,
             changed: true,
             diff: Some(render_unified_diff(&rel_path, &raw, "")),
@@ -494,7 +500,10 @@ pub fn exec_delete(
         data.insert("event".to_owned(), serde_json::json!("deleted"));
         data.insert("tombstone".to_owned(), serde_json::json!(true));
         data.insert("deleted_path".to_owned(), serde_json::json!(&rel_path));
-        data.insert("deleted_hash".to_owned(), serde_json::json!(&current_hash));
+        data.insert(
+            "deleted_hash".to_owned(),
+            serde_json::json!(&hashes.content_hash),
+        );
         let tombstone = fes2_model::MetaRecord {
             id: rec_id,
             ts: now,
@@ -520,7 +529,10 @@ pub fn exec_delete(
         kb: handle.name().to_owned(),
         id: clean_id,
         path: rel_path,
-        content_hash: current_hash,
+        content_hash: hashes.content_hash,
+        frontmatter_hash: hashes.frontmatter_hash,
+        body_hash: hashes.body_hash,
+        changed_layers: Vec::new(),
         dry_run: false,
         changed: true,
         diff: None,

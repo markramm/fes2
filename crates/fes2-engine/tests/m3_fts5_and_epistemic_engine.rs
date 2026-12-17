@@ -91,7 +91,7 @@ fn patch_status(
                 field: "status".into(),
                 value: json!(status),
             }],
-            dry_run: false,
+            ..Default::default()
         }),
     )?;
     Ok(())

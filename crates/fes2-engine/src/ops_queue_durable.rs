@@ -221,7 +221,7 @@ pub(crate) fn apply_durable_claim_on_disk(
                 expect_hash: Some(params.info.content_hash.clone()),
                 reason: Some(format!("durable claim by {}", params.worker)),
                 ops,
-                dry_run: false,
+                ..PatchRequest::default()
             },
         )?;
         if write_out.changed && compute_blake3_hex(&orig_bytes) == params.info.content_hash {
@@ -355,7 +355,7 @@ pub(crate) fn release_durable_claim_on_disk(
                 expect_hash: Some(params.info.content_hash.clone()),
                 reason: Some(format!("durable claim released by {}", params.caller)),
                 ops,
-                dry_run: false,
+                ..PatchRequest::default()
             },
         )?;
     }
@@ -401,7 +401,8 @@ pub(crate) fn maybe_release_durable_claim_after_manual_patch(
             | PatchOp::Unset { field } => field == name,
             PatchOp::ReplaceSection { .. }
             | PatchOp::AppendSection { .. }
-            | PatchOp::ReplaceBlock { .. } => false,
+            | PatchOp::ReplaceBlock { .. }
+            | PatchOp::ReplaceBody { .. } => false,
         })
     };
     if !touched_field(&slots.state_field) && !touched_field(&slots.assignee_field) {

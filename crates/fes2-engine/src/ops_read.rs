@@ -10,8 +10,8 @@ use fes2_model::{
     NeighborsRequest, QueryOutcome, QueryRequest, SectionOutcome, SectionRequest,
 };
 use fes2_patch::{
-    compute_blake3_hex, compute_target_hash, evaluate_verification, parse_entry_lenient,
-    parse_meta_jsonl,
+    compute_blake3_hex, compute_layer_hashes, compute_target_hash, evaluate_verification,
+    parse_entry_lenient, parse_meta_jsonl,
 };
 
 pub fn exec_health(
@@ -108,6 +108,7 @@ pub(crate) fn load_entry_projection(
     let raw = handle.read_entry_raw(rel_path)?;
     let parsed = parse_entry_lenient(&raw, id)?;
     let content_hash = compute_blake3_hex(raw.as_bytes());
+    let (frontmatter_hash, body_hash) = compute_layer_hashes(&raw);
     let title = parsed
         .fields
         .get("title")
@@ -139,6 +140,8 @@ pub(crate) fn load_entry_projection(
         entry_type,
         path: rel_path.to_owned(),
         content_hash,
+        frontmatter_hash,
+        body_hash,
         frontmatter_lines: parsed.frontmatter_lines,
         body_lines: parsed.body_lines,
         fields: parsed.fields.clone(),
@@ -183,6 +186,7 @@ pub(crate) fn load_entry_projection_from_index(
     let scope = crate::ops_orient_index::build_orient_read_scope(scoped, true);
     let epistemic = compute_epistemic_summary(index, kb, id, &scope)?;
     let (body, body_truncated) = truncate_body_lines(&rec.body_text, max_body_lines);
+    let body_hash = compute_blake3_hex(rec.body_text.as_bytes());
     Ok(EntryProjection {
         library: scoped.library_name().to_owned(),
         entry_ref: format!("{kb}:{id}"),
@@ -192,6 +196,8 @@ pub(crate) fn load_entry_projection_from_index(
         entry_type: rec.entry_type,
         path: rec.rel_path,
         content_hash: rec.content_hash,
+        frontmatter_hash: String::new(),
+        body_hash,
         frontmatter_lines: rec.frontmatter_lines,
         body_lines: rec.body_lines,
         fields,

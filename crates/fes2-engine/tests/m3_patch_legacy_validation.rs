@@ -67,7 +67,7 @@ fn patch(engine: &Engine, id: &str, ops: Vec<PatchOp>) -> Result<Outcome, fes2_m
         expect_hash: None,
         reason: None,
         ops,
-        dry_run: false,
+        ..Default::default()
     }))
 }
 

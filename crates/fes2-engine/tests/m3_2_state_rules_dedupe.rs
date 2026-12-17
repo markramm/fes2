@@ -145,7 +145,7 @@ fn patch_sets(
         expect_hash: None,
         reason: None,
         ops,
-        dry_run: false,
+        ..Default::default()
     }))
 }
 

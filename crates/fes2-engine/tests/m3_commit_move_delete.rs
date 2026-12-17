@@ -387,7 +387,7 @@ fn commit_fails_closed_on_mid_merge_mid_rebase_and_symlink_escape() {
                 field: "summary".into(),
                 value: serde_json::json!("Updated summary"),
             }],
-            dry_run: false,
+            ..Default::default()
         }))
         .unwrap();
 

@@ -208,7 +208,7 @@ fn concurrent_same_entry_commit_returns_idempotent_noop_for_losers() {
                 field: "summary".into(),
                 value: serde_json::json!("Updated once"),
             }],
-            dry_run: false,
+            ..Default::default()
         }))
         .unwrap();
 

@@ -52,7 +52,16 @@ pub(crate) fn build_create(obj: &Obj) -> Result<Request, FesError> {
 pub(crate) fn build_patch(obj: &Obj) -> Result<Request, FesError> {
     reject_unknown(
         obj,
-        &["kb", "id", "expect_hash", "reason", "ops", "dry_run"],
+        &[
+            "kb",
+            "id",
+            "expect_hash",
+            "expect_body_hash",
+            "expect_frontmatter_hash",
+            "reason",
+            "ops",
+            "dry_run",
+        ],
     )?;
     let raw_ops = obj.get("ops").and_then(Value::as_array).ok_or_else(|| {
         FesError::new(ErrorCode::InvalidArgument, "kb_patch requires 'ops' array")
@@ -71,6 +80,8 @@ pub(crate) fn build_patch(obj: &Obj) -> Result<Request, FesError> {
         kb: opt_str(obj, "kb")?,
         id: req_str(obj, "id")?,
         expect_hash: opt_str(obj, "expect_hash")?,
+        expect_body_hash: opt_str(obj, "expect_body_hash")?,
+        expect_frontmatter_hash: opt_str(obj, "expect_frontmatter_hash")?,
         reason: opt_str(obj, "reason")?,
         ops,
         dry_run: opt_bool(obj, "dry_run")?.unwrap_or(false),
@@ -131,6 +142,12 @@ fn parse_patch_op(val: &Value) -> Result<PatchOp, FesError> {
                     content: req_str(obj, "content")?,
                 })
             }
+            "replace_body" => {
+                reject_unknown(obj, &["op", "content"])?;
+                Ok(PatchOp::ReplaceBody {
+                    content: req_str(obj, "content")?,
+                })
+            }
             _ => Err(FesError::new(
                 ErrorCode::InvalidArgument,
                 format!("unknown patch op '{op_name}'"),
@@ -144,6 +161,7 @@ fn parse_patch_op(val: &Value) -> Result<PatchOp, FesError> {
                     "replace_section",
                     "append_section",
                     "replace_block",
+                    "replace_body",
                 ]
                 .map(str::to_owned)
                 .to_vec(),

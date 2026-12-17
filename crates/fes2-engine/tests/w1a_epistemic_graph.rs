@@ -79,7 +79,7 @@ fn reverifying_stale_anchor_supersedes_old_verification_and_clears_stale() -> Te
             block_id: "b1".into(),
             content: "Rate is 4.50%.".into(),
         }],
-        dry_run: false,
+        ..Default::default()
     }))?;
 
     let Outcome::Entry(stale_get) = engine.execute(Request::Get(fes2_model::GetRequest {
@@ -114,15 +114,13 @@ fn reverifying_stale_anchor_supersedes_old_verification_and_clears_stale() -> Te
 
     // Dry-run patch on unrelated field must not resurrect superseded stale status
     let Outcome::Write(dry) = engine.execute(Request::Patch(PatchRequest {
-        kb: None,
         id: "c1".into(),
-        expect_hash: None,
-        reason: None,
         ops: vec![PatchOp::Set {
             field: "tags".into(),
             value: json!(["updated"]),
         }],
         dry_run: true,
+        ..Default::default()
     }))?
     else {
         return Err("expected Write".into());

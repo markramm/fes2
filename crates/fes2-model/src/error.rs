@@ -111,6 +111,12 @@ pub struct FesErrorDetails {
     pub candidate_kbs: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub violations: Vec<FieldViolation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_body_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_frontmatter_hash: Option<String>,
 }
 
 impl FesErrorDetails {
@@ -119,6 +125,9 @@ impl FesErrorDetails {
             && self.did_you_mean.is_empty()
             && self.candidate_kbs.is_empty()
             && self.violations.is_empty()
+            && self.current_hash.is_none()
+            && self.current_body_hash.is_none()
+            && self.current_frontmatter_hash.is_none()
     }
 }
 
@@ -172,6 +181,24 @@ impl FesError {
             .map_or(&[], |d| d.violations.as_slice())
     }
 
+    pub fn current_hash(&self) -> Option<&str> {
+        self.details
+            .as_deref()
+            .and_then(|d| d.current_hash.as_deref())
+    }
+
+    pub fn current_body_hash(&self) -> Option<&str> {
+        self.details
+            .as_deref()
+            .and_then(|d| d.current_body_hash.as_deref())
+    }
+
+    pub fn current_frontmatter_hash(&self) -> Option<&str> {
+        self.details
+            .as_deref()
+            .and_then(|d| d.current_frontmatter_hash.as_deref())
+    }
+
     pub fn with_retryable(mut self, retryable: bool) -> Self {
         self.retryable = retryable;
         self
@@ -205,6 +232,19 @@ impl FesError {
         {
             self.details = None;
         }
+        self
+    }
+
+    pub fn with_conflict_hashes(
+        mut self,
+        current_hash: impl Into<String>,
+        current_body_hash: impl Into<String>,
+        current_frontmatter_hash: impl Into<String>,
+    ) -> Self {
+        let details = self.details_mut();
+        details.current_hash = Some(current_hash.into());
+        details.current_body_hash = Some(current_body_hash.into());
+        details.current_frontmatter_hash = Some(current_frontmatter_hash.into());
         self
     }
 }

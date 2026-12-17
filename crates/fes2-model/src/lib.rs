@@ -11,6 +11,7 @@ pub mod id;
 pub mod meta;
 pub mod outcome;
 mod outcome_lint;
+mod outcome_write;
 pub mod queue;
 pub mod queue_workflows;
 pub mod registry;

@@ -131,7 +131,7 @@ fn non_semantic_ops_never_trigger_ml_lazy_init() {
             field: "summary".into(),
             value: json!("Updated summary"),
         }],
-        dry_run: false,
+        ..Default::default()
     }))
     .unwrap();
     eng.execute(Request::Sync {
@@ -262,7 +262,7 @@ fn engine_sync_embed_and_query_respect_authz_where_and_incremental_updates() {
                 field: "summary".into(),
                 value: json!("Revised catalyst summary"),
             }],
-            dry_run: false,
+            ..Default::default()
         }),
     )
     .unwrap();

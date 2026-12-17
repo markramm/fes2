@@ -32,7 +32,8 @@ fn collect_patch_field_sets(ops: &[PatchOp]) -> (BTreeSet<String>, BTreeSet<Stri
             }
             PatchOp::ReplaceSection { .. }
             | PatchOp::AppendSection { .. }
-            | PatchOp::ReplaceBlock { .. } => {}
+            | PatchOp::ReplaceBlock { .. }
+            | PatchOp::ReplaceBody { .. } => {}
         }
     }
     (touched, written)

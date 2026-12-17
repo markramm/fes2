@@ -169,7 +169,7 @@ pub fn exec_queue_submit(
                 field: info.slots.state_field.clone(),
                 value: Value::String(review_state.clone()),
             }],
-            dry_run: false,
+            ..PatchRequest::default()
         },
     )?;
     if write_out.changed || from_status != review_state {
@@ -255,7 +255,7 @@ pub fn exec_queue_review(
                 field: state_field,
                 value: Value::String(target_status.clone()),
             }],
-            dry_run: false,
+            ..PatchRequest::default()
         },
     )?;
     let clean_reason = req
@@ -405,7 +405,7 @@ pub fn exec_queue_park(
             expect_hash: req.expect_hash.clone(),
             reason: patch_reason,
             ops,
-            dry_run: false,
+            ..PatchRequest::default()
         },
     )?;
     crate::ops_queue::release_after_workflow(

@@ -62,6 +62,7 @@ fn apply_single_op(raw: &str, op: &PatchOp) -> Result<String, FesError> {
         }
         PatchOp::AppendSection { heading, content } => apply_append_section(&doc, heading, content),
         PatchOp::ReplaceBlock { block_id, content } => apply_replace_block(&doc, block_id, content),
+        PatchOp::ReplaceBody { content } => apply_replace_body(&doc, content),
     }
 }
 
@@ -402,6 +403,22 @@ fn apply_replace_block(
     out.push_str(&doc.raw[..blk.byte_start]);
     out.push_str(&with_marker);
     out.push_str(&doc.raw[blk.byte_end..]);
+    Ok(out)
+}
+
+fn apply_replace_body(doc: &ParsedEntry, content: &str) -> Result<String, FesError> {
+    let fm_prefix = &doc.raw[..doc.body_byte_start];
+    let needs_sep = !fm_prefix.ends_with('\n')
+        && !content.is_empty()
+        && !content.starts_with('\n')
+        && !content.starts_with('\r');
+    let extra = if needs_sep { doc.newline.len() } else { 0 };
+    let mut out = String::with_capacity(fm_prefix.len() + extra + content.len());
+    out.push_str(fm_prefix);
+    if needs_sep {
+        out.push_str(doc.newline);
+    }
+    out.push_str(content);
     Ok(out)
 }
 
