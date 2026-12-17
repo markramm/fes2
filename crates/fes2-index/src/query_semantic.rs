@@ -13,7 +13,7 @@ use crate::vec_chunker::{
 };
 use crate::vec_store::SemanticEntryHit;
 #[cfg(feature = "semantic")]
-use crate::vec_store::{find_unembedded_kbs, search_cosine_chunks};
+use crate::vec_store::{find_unembedded_kbs, has_any_embedded_chunks, search_cosine_chunks};
 #[cfg(not(feature = "semantic"))]
 use fes2_model::ErrorCode;
 use fes2_model::{EpistemicState, FesError, MatchVerdict, QueryRequest, SearchMode};
@@ -120,9 +120,13 @@ fn fetch_semantic_only(
     let has_unembedded = !unembedded.is_empty();
     let unembedded_notes = format_unembedded_notes(&unembedded);
 
-    let mut q_vec = embedder.embed_query(qraw)?;
-    l2_normalize(&mut q_vec);
-    let sem_ranked = search_cosine_chunks(index, searched_kbs, embedder.model_id(), &q_vec)?;
+    let sem_ranked = if has_any_embedded_chunks(index, searched_kbs, embedder.model_id())? {
+        let mut q_vec = embedder.embed_query(qraw)?;
+        l2_normalize(&mut q_vec);
+        search_cosine_chunks(index, searched_kbs, embedder.model_id(), &q_vec)?
+    } else {
+        Vec::new()
+    };
 
     let mut candidates = Vec::new();
     let mut sem_hits = HashMap::new();
@@ -169,9 +173,13 @@ fn fetch_hybrid<B: SearchBackend>(
     let has_unembedded = !unembedded.is_empty();
     let unembedded_notes = format_unembedded_notes(&unembedded);
 
-    let mut q_vec = embedder.embed_query(qraw)?;
-    l2_normalize(&mut q_vec);
-    let sem_ranked = search_cosine_chunks(index, searched_kbs, embedder.model_id(), &q_vec)?;
+    let sem_ranked = if has_any_embedded_chunks(index, searched_kbs, embedder.model_id())? {
+        let mut q_vec = embedder.embed_query(qraw)?;
+        l2_normalize(&mut q_vec);
+        search_cosine_chunks(index, searched_kbs, embedder.model_id(), &q_vec)?
+    } else {
+        Vec::new()
+    };
 
     let mut sem_kept = Vec::new();
     let mut sem_hits = HashMap::new();
@@ -263,6 +271,9 @@ pub(crate) fn apply_optional_rerank(
         return Ok(false);
     }
     ensure_semantic_feature_available(req)?;
+    if req.offset >= 64 {
+        return Ok(false);
+    }
     #[cfg(feature = "semantic")]
     {
         let owned_rr;

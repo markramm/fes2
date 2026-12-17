@@ -26,17 +26,27 @@ pub(crate) fn exec_sync(
     if let Some(name) = &kb {
         scoped.resolve_kb_for(Some(name), fes2_model::Capability::Read)?;
     }
-    let (idx_n, rem_n) = if meta.already_synced {
-        (meta.files_indexed, meta.files_removed)
+    let ((idx_n, rem_n), kbs_synced) = if meta.already_synced {
+        let synced = kb.map_or_else(|| scoped.read_scope().kbs(), |k| vec![k]);
+        ((meta.files_indexed, meta.files_removed), synced)
     } else {
         let mut cloned_ctx = ctx.clone();
-        if let Some(name) = &kb {
+        let counts = if let Some(name) = &kb {
             sync_specific_kbs(&mut cloned_ctx, index, std::slice::from_ref(name))?
         } else {
             sync_all_kbs(&mut cloned_ctx, index)?
-        }
+        };
+        let synced = if let Some(name) = kb {
+            vec![name]
+        } else {
+            cloned_ctx
+                .kb_names()
+                .into_iter()
+                .filter(|name| scoped.permits(name, fes2_model::Capability::Read))
+                .collect()
+        };
+        (counts, synced)
     };
-    let kbs_synced = kb.map_or_else(|| scoped.read_scope().kbs(), |k| vec![k]);
     let vec_stats = if embed {
         run_sync_embeddings(index, &kbs_synced, meta.semantic)?
     } else {

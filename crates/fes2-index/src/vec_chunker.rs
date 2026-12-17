@@ -99,7 +99,7 @@ pub fn extract_passage_snippet(body: &str, char_start: usize, char_end: usize) -
     let max_preview = 320usize;
     let mut preview: String = normalized.chars().take(max_preview).collect();
     let truncated = normalized.chars().count() > max_preview;
-    if char_start > 0 {
+    if body.chars().take(char_start).any(|c| !c.is_whitespace()) {
         preview = format!("... {preview}");
     }
     if truncated {

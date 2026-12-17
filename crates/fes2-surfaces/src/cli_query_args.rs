@@ -57,10 +57,10 @@ impl CliNeighborDirection {
 pub struct QueryArgs {
     /// Search terms (omit for pure structured/epistemic filtering)
     pub text: Option<String>,
-    /// Retrieval mode (`lexical` [default], `semantic`, or `hybrid`)
+    /// Retrieval mode (`lexical` [default], `semantic` [exact cosine over cached passage embeddings, tau=0.38], or `hybrid` [FTS5 + cosine RRF]; run `fes sync --embed` first)
     #[arg(long = "mode", value_enum, default_value_t = CliSearchMode::Lexical)]
     pub mode: CliSearchMode,
-    /// Rescore top candidates with the cross-encoder reranker
+    /// Rescore top candidates (up to 64) with the cross-encoder reranker (replaces hit scores with raw cross-encoder logits)
     #[arg(long = "rerank")]
     pub rerank: bool,
     /// Restrict search to specific KB(s)

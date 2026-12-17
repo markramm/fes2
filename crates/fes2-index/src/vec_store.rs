@@ -254,6 +254,43 @@ pub fn find_unembedded_kbs(
     Ok(out)
 }
 
+/// Returns `true` if any current entry in `searched_kbs` has cached vectors for `model_id`.
+pub fn has_any_embedded_chunks(
+    index: &SqliteIndex,
+    searched_kbs: &[String],
+    model_id: &str,
+) -> Result<bool, FesError> {
+    if searched_kbs.is_empty() {
+        return Ok(false);
+    }
+    let mut placeholders = Vec::with_capacity(searched_kbs.len());
+    for i in 0..searched_kbs.len() {
+        placeholders.push(format!("?{}", i + 2));
+    }
+    let sql = format!(
+        "SELECT EXISTS(
+             SELECT 1
+             FROM idx_vec_chunk v
+             JOIN idx_entry e
+               ON e.kb = v.kb AND e.id = v.id AND e.content_hash = v.content_hash
+             WHERE v.model_id = ?1
+               AND v.kb IN ({})
+         )",
+        placeholders.join(", ")
+    );
+    let mut param_values: Vec<rusqlite::types::Value> = Vec::with_capacity(1 + searched_kbs.len());
+    param_values.push(rusqlite::types::Value::from(model_id.to_owned()));
+    for kb in searched_kbs {
+        param_values.push(rusqlite::types::Value::from(kb.clone()));
+    }
+    let conn = index.connection();
+    let mut stmt = conn.prepare(&sql).map_err(sql_err)?;
+    let exists: i64 = stmt
+        .query_row(rusqlite::params_from_iter(param_values), |r| r.get(0))
+        .map_err(sql_err)?;
+    Ok(exists != 0)
+}
+
 /// Performs pure-Rust exact cosine dot-product scan over L2-normalized vectors in `idx_vec_chunk`,
 /// strictly scoped to `searched_kbs` and current `idx_entry.content_hash` + `model_id`.
 pub fn search_cosine_chunks(

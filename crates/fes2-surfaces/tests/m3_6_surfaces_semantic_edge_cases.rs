@@ -158,6 +158,7 @@ fn cli_semantic_hybrid_rerank_formats_and_kb_scoped_sync_embed() {
     let (sh_code, sh_out, _) = run_fes(root, &cache, &["sync", "--help"], None).unwrap();
     assert_eq!(sh_code, 0);
     assert!(sh_out.contains("--embed"));
+    assert!(sh_out.contains("FES2_MODEL_CACHE_DIR"));
 
     let (qh_code, qh_out, _) = run_fes(root, &cache, &["query", "--help"], None).unwrap();
     assert_eq!(qh_code, 0);
@@ -166,6 +167,7 @@ fn cli_semantic_hybrid_rerank_formats_and_kb_scoped_sync_embed() {
     assert!(qh_out.contains("semantic"));
     assert!(qh_out.contains("hybrid"));
     assert!(qh_out.contains("--rerank"));
+    assert!(qh_out.contains("logits"));
 
     let (s_code, s_out, s_err) = run_fes(
         root,
@@ -443,4 +445,6 @@ fn no_default_features_refuses_semantic_rerank_and_embed_across_cli_http_and_mcp
     assert_eq!(mcp_res["result"]["isError"], true);
     let txt = mcp_res["result"]["content"][0]["text"].as_str().unwrap();
     assert!(txt.contains("INVALID_ARGUMENT"));
+    assert!(txt.contains("'mode': 'lexical'"), "MCP text:\n{txt}");
+    assert!(txt.contains("'rerank'"), "MCP text:\n{txt}");
 }
