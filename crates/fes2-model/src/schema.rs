@@ -366,6 +366,7 @@ pub struct EpistemicPolicySpec {
 /// Declarative `kb.yaml` v2 schema (ADR-0002).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct KbSchema {
+    #[serde(alias = "schema_version")]
     pub version: u32,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -390,6 +391,7 @@ pub struct KbSchema {
 
 impl KbSchema {
     pub fn parse_yaml(raw: &str) -> Result<Self, FesError> {
+        crate::version::check_raw_kb_yaml_version(raw)?;
         let schema: Self = serde_yaml::from_str(raw).map_err(|err| {
             FesError::new(
                 ErrorCode::SchemaMismatch,

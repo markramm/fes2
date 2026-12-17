@@ -1,6 +1,43 @@
-use fes2_model::{ErrorCode, FesError};
+use fes2_model::{ErrorCode, FesError, INDEX_SCHEMA_VERSION, INDEX_SCHEMA_VERSION_BASE};
 use fes2_protocols::parse_temporal_bounds;
 use rusqlite::{params, Connection};
+
+pub(crate) fn read_user_version(conn: &Connection) -> Result<i64, FesError> {
+    conn.query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(|err| {
+            FesError::new(
+                ErrorCode::IndexError,
+                format!("failed reading SQLite user_version: {err}"),
+            )
+        })
+}
+
+pub(crate) fn has_rtree_conn(conn: &Connection) -> bool {
+    conn.query_row(
+        "SELECT sqlite_compileoption_used('ENABLE_RTREE')",
+        [],
+        |r| r.get::<_, i64>(0),
+    )
+    .map(|v| v != 0)
+    .unwrap_or(false)
+}
+
+pub(crate) fn expected_index_schema_version(has_rtree: bool) -> i64 {
+    if has_rtree {
+        INDEX_SCHEMA_VERSION
+    } else {
+        INDEX_SCHEMA_VERSION_BASE
+    }
+}
+
+pub(crate) fn check_readable_index_schema_version(conn: &Connection) -> Result<(), FesError> {
+    let expected = expected_index_schema_version(has_rtree_conn(conn));
+    let current = read_user_version(conn)?;
+    if current > expected {
+        return Err(future_index_schema_error(current, expected));
+    }
+    Ok(())
+}
 
 pub(crate) const LEASE_TABLE_DDL: &str = "
 CREATE TABLE IF NOT EXISTS idx_lease (
@@ -27,6 +64,32 @@ CREATE VIRTUAL TABLE IF NOT EXISTS idx_fts USING fts5(
     identifiers_text,
     tokenize = 'porter unicode61'
 );";
+
+pub(crate) fn future_index_schema_error(found: i64, expected: i64) -> FesError {
+    FesError::new(
+        ErrorCode::SchemaMismatch,
+        format!(
+            "unsupported future SQLite index schema version v{found}; this fes2 {} binary supports up to v{expected}",
+            env!("CARGO_PKG_VERSION")
+        ),
+    )
+    .with_suggestion(
+        "Upgrade fes2 to match the SQLite cache schema version, or delete the derived SQLite cache file (or point FES2_CACHE_DIR to a fresh directory) and run 'fes sync' to rebuild it from Markdown.",
+    )
+}
+
+pub(crate) fn future_lease_schema_error(found: i64, expected: i64) -> FesError {
+    FesError::new(
+        ErrorCode::SchemaMismatch,
+        format!(
+            "unsupported future SQLite lease DB schema version v{found}; this fes2 {} binary supports up to v{expected}",
+            env!("CARGO_PKG_VERSION")
+        ),
+    )
+    .with_suggestion(
+        "Upgrade fes2 to match the lease DB schema version, or stop active workers and remove leases.db in the cache directory.",
+    )
+}
 
 pub(crate) fn apply_legacy_schema_upgrades(conn: &Connection) -> Result<(), FesError> {
     ensure_lease_schema_upgraded(conn)?;
@@ -289,4 +352,45 @@ pub(crate) fn ensure_location_rtree_upgraded(conn: &Connection) -> Result<(), Fe
             format!("failed to initialize or backfill idx_location_rtree: {err}"),
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::schema_sql::SqliteIndex;
+    use fes2_model::ErrorCode;
+    use rusqlite::Connection;
+    use tempfile::TempDir;
+
+    #[test]
+    fn future_sqlite_index_and_lease_versions_emit_actionable_diagnostics() {
+        let tmp = TempDir::new().unwrap();
+        let db_path = tmp.path().join("future.db");
+        {
+            let _idx = SqliteIndex::open(&db_path).unwrap();
+        }
+        {
+            let raw = Connection::open(&db_path).unwrap();
+            raw.execute_batch("PRAGMA user_version = 999;").unwrap();
+        }
+        let err_rw = SqliteIndex::open(&db_path).err().unwrap();
+        assert_eq!(err_rw.code, ErrorCode::SchemaMismatch);
+        assert!(err_rw.message.contains("v999"));
+        assert!(err_rw.suggestion().unwrap_or("").contains("Upgrade fes2"));
+
+        let err_ro = SqliteIndex::open_read_only(&db_path).err().unwrap();
+        assert_eq!(err_ro.code, ErrorCode::SchemaMismatch);
+        assert!(err_ro.message.contains("v999"));
+
+        let lease_dir = tmp.path().join("lease-case");
+        std::fs::create_dir_all(&lease_dir).unwrap();
+        let lease_db = lease_dir.join("leases.db");
+        {
+            let raw = Connection::open(&lease_db).unwrap();
+            raw.execute_batch("PRAGMA user_version = 99;").unwrap();
+        }
+        let err_lease = SqliteIndex::open(&lease_dir.join("idx.db")).err().unwrap();
+        assert_eq!(err_lease.code, ErrorCode::SchemaMismatch);
+        assert!(err_lease.message.contains("v99"));
+        assert!(err_lease.suggestion().unwrap_or("").contains("leases.db"));
+    }
 }

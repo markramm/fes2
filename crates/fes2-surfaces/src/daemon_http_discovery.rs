@@ -1,7 +1,12 @@
 //! HTTP API v2 route discovery (`GET /api/v2`) and JSON Schema endpoint (`GET /api/v2/schema.json`).
 
 use crate::daemon_http_wire::{write_json_response, write_raw_response, HttpStream};
-use fes2_model::Request;
+use crate::mcp_schemas::tool_definitions;
+use fes2_model::{
+    Request, DEPRECATION_HEADERS, HTTP_API_VERSION, INDEX_SCHEMA_VERSION, KB_SCHEMA_VERSION_MAX,
+    KB_SCHEMA_VERSION_MIN, MCP_PROTOCOL_VERSION, MCP_TOOL_CONTRACT_VERSION,
+    SUPPORTED_HTTP_API_VERSIONS,
+};
 use serde_json::{json, Value};
 
 pub(crate) fn handle_api_discovery(stream: &mut HttpStream, validated_origin: Option<&str>) {
@@ -11,7 +16,29 @@ pub(crate) fn handle_api_discovery(stream: &mut HttpStream, validated_origin: Op
         "OK",
         &json!({
             "ok": true,
-            "api_version": "v2",
+            "api_version": HTTP_API_VERSION,
+            "supported_api_versions": SUPPORTED_HTTP_API_VERSIONS,
+            "binary_version": env!("CARGO_PKG_VERSION"),
+            "kb_schema_version_range": {
+                "min": KB_SCHEMA_VERSION_MIN,
+                "max": KB_SCHEMA_VERSION_MAX
+            },
+            "index_schema_version": INDEX_SCHEMA_VERSION,
+            "mcp_protocol_version": MCP_PROTOCOL_VERSION,
+            "mcp_tool_contract_version": MCP_TOOL_CONTRACT_VERSION,
+            "mcp_tool_count": tool_definitions().len(),
+            "features": {
+                "semantic": cfg!(feature = "semantic"),
+                "assets": true,
+                "batch_rpc": true,
+                "sse_replay": true,
+                "layered_artifacts": true
+            },
+            "deprecation_policy": {
+                "additive_within_major": true,
+                "breaking_uses_new_prefix": "/api/v3",
+                "headers": DEPRECATION_HEADERS
+            },
             "routes": [
                 { "method": "POST", "path": "/auth/session", "auth": "bearer_or_json_body" },
                 { "method": "POST", "path": "/auth/logout", "auth": "bearer_or_cookie" },

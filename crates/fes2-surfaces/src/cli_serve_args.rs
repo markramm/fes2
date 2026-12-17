@@ -14,7 +14,13 @@ HTTP / SSE / MCP ENDPOINTS (loopback-only, Bearer token or HttpOnly session cook
   GET  /api/v2/events?kb=<name> Stream SSE events (supports Last-Event-ID / ?since_seq=<u64> replay)
   GET  /api/v2/assets/:kb/<path> Fetch a path-contained KB static asset (nosniff + sandbox CSP on active types)
   POST /api/v2/assets/:kb/<path> Upload a path-contained KB static asset (atomic write, up to 4 MiB, emits SSE)
-  POST /mcp                     Streamable HTTP MCP JSON-RPC 2.0 endpoint";
+  POST /mcp                     Streamable HTTP MCP JSON-RPC 2.0 endpoint
+
+EXAMPLES:
+  fes serve                                       # Loopback HTTP + SSE + /mcp daemon on 127.0.0.1:8787
+  fes serve --bind 127.0.0.1:0 --token-file ./serve.token
+  fes serve --allow-origin http://localhost:5173  # Permit verified local web UI origin
+  fes serve --socket /tmp/fes2.sock               # Also listen on a local Unix domain socket";
 
 #[derive(Debug, Clone, Args)]
 #[command(after_long_help = SERVE_HELP)]

@@ -6,16 +6,7 @@ use crate::schema::{
 
 impl KbSchema {
     pub fn validate_self(&self) -> Result<(), FesError> {
-        if self.version != 2 {
-            return Err(FesError::new(
-                ErrorCode::SchemaMismatch,
-                format!(
-                    "unsupported kb.yaml version {}; expected version: 2",
-                    self.version
-                ),
-            )
-            .with_suggestion("Run 'fes2 migrate' or set 'version: 2' in kb.yaml."));
-        }
+        crate::version::validate_kb_schema_version(self.version)?;
         crate::validate_safe_name("kb.yaml 'name'", &self.name)?;
         crate::glob::validate_ignore_globs(&self.ignore_globs)?;
         for (rel_name, rel) in &self.relations {

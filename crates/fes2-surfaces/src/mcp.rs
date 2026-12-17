@@ -60,7 +60,7 @@ where
             response: Some(json_rpc_ok(
                 req_id,
                 json!({
-                    "protocolVersion": "2024-11-05",
+                    "protocolVersion": fes2_model::MCP_PROTOCOL_VERSION,
                     "capabilities": { "tools": { "listChanged": false } },
                     "serverInfo": {
                         "name": "fes2",

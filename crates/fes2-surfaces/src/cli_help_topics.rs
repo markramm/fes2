@@ -1,0 +1,123 @@
+//! Copy-pasteable `EXAMPLES` (`after_long_help`) blocks for CLI commands.
+
+pub(crate) const ROOT_AFTER_LONG_HELP: &str = "\
+EXAMPLES:
+  fes init ./my-kb --template research
+  fes orient                                      # KB schema overview (text on TTY, JSON when piped)
+  fes schema                                      # Inspect declared types, fields, relations, states
+  fes queue ready                                 # Dispatchable unleased/unblocked work items
+  fes orient dev task-1 --claim worker-a          # Atomically acquire WAL lease + load budgeted context
+  fes create -t claim --title \"Rate held\" --body-file note.md
+  fes query \"rate\" --where status=open --group-by type
+  fes patch claim-1 --expect-hash blake3:... --replace-section Summary --content-file - < summary.md
+  fes meta verify claim-1 --target ^b1 --source \"filing-p12\" --note \"Confirmed figure\"
+  fes meta resolve claim-1 --challenge m-123-0 --note \"Updated source resolves discrepancy\"
+  fes commit claim-1 -m \"Verify primary rate figure\"
+  fes version --format json                       # Inspect binary, API, kb.yaml, and index versions
+  fes completions zsh                             # Generate shell completion script (bash, zsh, fish)
+
+TOPIC GUIDES (run `fes help <topic>` or `fes guide <topic>`):
+  schema                kb.yaml v2 fields, protocols, relations, orient_profiles, state_machine
+  query-syntax          --where predicates, operators, --sort, --group-by, --path, --mode
+  epistemics            verify, sweep, challenge, resolve, source tiers (1A/1B/2/3), staleness
+  queues                board, ready, pull-next, claim, heartbeat, submit, review, park, absorb, release
+  libraries-and-trust   .fes2-library.toml, read_only mounts, $PROVISO_ARCHIVE, fes library trust
+
+MULTI-KB LIBRARY (.fes2-library.toml in workspace root):
+  library = \"my-workspace\"
+  [kbs]
+  notes = \"notes\"            # or { path = \"kb/notes\", read_only = true }";
+
+pub(crate) const EXAMPLES_BATCH: &str = "\
+EXAMPLES (NDJSON argv in -> NDJSON envelope out):
+  printf '[\"health\"]\\n[\"query\",\"rate\",\"--limit\",\"5\"]\\n' | fes batch
+  # -> {\"ok\":true,\"step\":0,\"result\":{...}}
+  # -> {\"ok\":false,\"step\":1,\"error\":{\"code\":\"INVALID_ARGUMENT\",...}}";
+
+pub(crate) const EXAMPLES_INIT: &str = "\
+EXAMPLES:
+  fes init ./my-notes --template notes
+  fes init ./investigation --name research-kb --template research
+  fes init ./eng-kb --template software
+  fes init ./desk --template editorial
+  fes help schema                                 # Learn kb.yaml fields, protocols, and orient_profiles";
+
+pub(crate) const EXAMPLES_CREATE: &str = "\
+EXAMPLES:
+  fes create -t note --title \"Initial summary\" --tag draft --body \"First observations.\"
+  fes create -t claim --id claim-01 --title \"Q4 revenue\" -f status=open -f amount=\"4200 USD\" --body-file claim.md
+  fes create -k research -t person --title \"Alex Rivera\" -f role=director --body-file - < bio.md
+  fes create -t task --title \"Audit cache\" --dry-run";
+
+pub(crate) const EXAMPLES_QUERY: &str = "\
+EXAMPLES:
+  fes query \"budget\" --type claim --where status=open
+  fes query --where \"priority IN high,critical\" --where \"rank<=5\" --sort rank
+  fes query --path \"adrs/**\" --group-by status --limit 50
+  fes query \"supply chain\" --mode hybrid --rerank
+  fes query --epistemic stale --format ids | fes get -
+  fes help query-syntax                           # Full predicate, dotted-path, and sort syntax";
+
+pub(crate) const EXAMPLES_ORIENT: &str = "\
+EXAMPLES:
+  fes orient                                      # Overview of all KBs, types, relations, orient_profiles
+  fes orient -k research                          # Overview scoped to one KB
+  fes orient task-42                              # Default focal brief for an entry
+  fes orient dev task-42 --claim worker-a         # Atomically claim WAL lease + load budgeted dev profile
+  fes orient reviewer task-42 --cold-copy         # Blind-review prose body without frontmatter/meta_tail
+  fes orient -k archive --from-index              # Read summary from SQLite index when source is unreadable";
+
+pub(crate) const EXAMPLES_QUEUE: &str = "\
+EXAMPLES:
+  fes queue board                                 # Active lanes and WAL leases
+  fes queue ready --leaf-only --where priority=high
+  fes queue pull-next --worker worker-a           # Atomically claim the top-ranked ready item
+  fes queue claim task-42 --worker worker-a --ttl 1800
+  fes queue heartbeat task-42 --worker worker-a
+  fes queue submit task-42 --worker worker-a --note \"Implemented and tested\"
+  fes queue review task-42 --verdict approved --reviewer reviewer-a
+  fes queue park task-42 --awaiting external-review --retest-after 2026-06-01
+  fes queue release task-42 --worker worker-a
+  fes help queues                                 # Full queue lifecycle & lease semantics";
+
+pub(crate) const EXAMPLES_KB: &str = "\
+EXAMPLES:
+  fes kb list                                     # Show registered libraries and KBs in active config
+  fes kb add research ./kbs/research --library workspace
+  fes kb discover ./workspace --library workspace # Recursively register every kb.yaml under a directory
+  fes kb remove research --library workspace
+  fes kb import-v1 ./legacy/config.yaml --dry-run # Preview v1 registry import before writing config
+  fes help libraries-and-trust                    # Config precedence ($FES2_CONFIG / XDG / ~/.config/fes2)";
+
+pub(crate) const EXAMPLES_LIBRARY: &str = "\
+EXAMPLES:
+  fes library trust                               # Trust nearest ancestor .fes2-library.toml from cwd
+  fes library trust ./workspace/.fes2-library.toml
+  fes help libraries-and-trust                    # Containment rules, read_only mounts, and $PROVISO_ARCHIVE";
+
+pub(crate) const EXAMPLES_MIGRATE: &str = "\
+EXAMPLES:
+  fes migrate ./legacy-kb --out ./v2-kb --dry-run # Preview migration plan without writing files
+  fes migrate ./legacy-kb --out ./v2-kb --pin-ids --normalize-types
+  fes migrate ./legacy-ws --out ./v2-ws --qualify-cross-kb-links";
+
+pub(crate) const EXAMPLES_MCP_SETUP: &str = "\
+EXAMPLES:
+  fes mcp-setup                                   # Print .mcp.json snippet for this workspace
+  fes mcp-setup --project                         # Write or merge .mcp.json into current project root
+  fes mcp-setup --no-cwd --command fes2           # Resolve KB via user config or client working directory";
+
+pub(crate) const EXAMPLES_GUIDE: &str = "\
+EXAMPLES:
+  fes guide                                       # List all built-in topic guides
+  fes guide schema
+  fes guide query-syntax
+  fes guide epistemics
+  fes guide queues
+  fes guide libraries-and-trust";
+
+pub(crate) const EXAMPLES_COMPLETIONS: &str = "\
+EXAMPLES:
+  fes completions bash > ~/.local/share/bash-completion/completions/fes2
+  fes completions zsh > ~/.zsh/completions/_fes2
+  fes completions fish > ~/.config/fish/completions/fes2.fish";

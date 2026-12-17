@@ -1,5 +1,6 @@
 use clap::{Args, Subcommand, ValueEnum};
 use fes2_model::{EpistemicState, InitTemplate, MetaKind};
+use std::path::PathBuf;
 
 const VERIFY_HELP: &str = "\
 PROVENANCE & SOURCE-TIER RULES:
@@ -289,5 +290,64 @@ pub enum MetaSubcommand {
         author: Option<String>,
         #[arg(long, allow_hyphen_values = true)]
         note: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum KbSubcommand {
+    /// List configured knowledge bases from user config
+    List {
+        /// Optional library name filter
+        #[arg(long = "library")]
+        library: Option<String>,
+    },
+    /// Register a knowledge base path in user config atomically
+    Add {
+        /// Knowledge base name
+        name: String,
+        /// Path to the knowledge base directory containing `kb.yaml`
+        path: PathBuf,
+        /// Target library name in config (defaults to `default_library`, single library, or `default`)
+        #[arg(long = "library")]
+        library: Option<String>,
+    },
+    /// Remove a knowledge base entry from user config atomically
+    Remove {
+        /// Knowledge base name to remove
+        name: String,
+        /// Target library name in config (optional when unambiguous)
+        #[arg(long = "library")]
+        library: Option<String>,
+    },
+    /// Recursively discover `kb.yaml` directories under `<ROOT>` and register them atomically
+    Discover {
+        /// Root directory to scan for `kb.yaml` files
+        root: PathBuf,
+        /// Target library name in config (defaults to `default_library`, single library, or `default`)
+        #[arg(long = "library")]
+        library: Option<String>,
+    },
+    /// Import a legacy v1 `config.yaml` (`knowledge_bases: [{ name, path, read_only, description }]`) into user config atomically
+    ImportV1 {
+        /// Path to legacy v1 `config.yaml`
+        path: PathBuf,
+        /// Target library name in config (defaults to `default_library`, single library, or `default`)
+        #[arg(long = "library")]
+        library: Option<String>,
+        /// Preview imported entries without writing user config
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+        /// Skip entries whose target directory does not exist instead of failing
+        #[arg(long = "skip-missing")]
+        skip_missing: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum LibrarySubcommand {
+    /// Add a canonical `.fes2-library.toml` path to `trusted_library_files` in user config
+    Trust {
+        /// Path to `.fes2-library.toml` or its containing directory (defaults to nearest ancestor from cwd)
+        path: Option<PathBuf>,
     },
 }

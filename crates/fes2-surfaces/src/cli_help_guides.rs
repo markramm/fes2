@@ -1,0 +1,325 @@
+//! Built-in CLI topic reference guides (`fes help <topic>` and `fes guide <topic>`).
+
+use crate::cli_args::OutputFormat;
+use crate::render::render_error;
+use fes2_model::{ErrorCode, FesError};
+use serde_json::json;
+use std::ffi::OsString;
+
+/// Canonical topic slugs supported by `fes help <topic>` and `fes guide <topic>`.
+pub const HELP_TOPIC_NAMES: &[&str] = &[
+    "schema",
+    "query-syntax",
+    "epistemics",
+    "queues",
+    "libraries-and-trust",
+];
+
+const GUIDE_TOPICS_INDEX: &str = "\
+FeS2 Built-In Topic Guides
+==========================
+
+Run `fes help <topic>` or `fes guide <topic>` to read a reference page:
+
+  schema                kb.yaml v2 fields, protocols, relations, orient_profiles, state_machine
+  query-syntax          --where predicates, operators, --sort, --group-by, --path, --mode
+  epistemics            verify, sweep, challenge, resolve, source tiers (1A/1B/2/3), staleness
+  queues                board, ready, pull-next, claim, heartbeat, submit, review, park, absorb, release
+  libraries-and-trust   .fes2-library.toml, read_only mounts, $PROVISO_ARCHIVE, fes library trust
+
+Tip: Run `fes <command> --help` for copy-pasteable EXAMPLES on any subcommand.";
+
+const GUIDE_SCHEMA: &str = "\
+TOPIC: schema — Declarative kb.yaml v2 Schema Reference
+=======================================================
+
+Every knowledge base is anchored by a `kb.yaml` (`version: 2`) at its root.
+
+1. TOP-LEVEL KEYS
+  version: 2                      # Active schema version (supported range: 1..=2; use `fes migrate` for v1)
+  name: my-kb                     # Safe identifier [a-z0-9_-]
+  description: \"...\"              # Shown in `fes orient` and `fes schema`
+  read_only: false                # Optional KB-level write lock
+  ignore_globs: [\"**/README*.md\"]# Paths skipped by indexer and linter
+  context: { \"/\": \"...\" }         # Directory guidance surfaced by `fes orient`
+  relations: { ... }              # Typed graph edges + topologies
+  types: { ... }                  # Declared entry types, fields, protocols, state machines
+  orient_profiles: { ... }        # Budgeted role context bundles (`fes orient <profile> <id>`)
+  archives: { ... }               # External artifact/Proviso archive roots
+
+2. FIELD TYPES (universal base fields: required id, title, type; optional summary, tags, aliases)
+  text, select (options: [...]), number, bool, date, ref, ref_list, list, object (properties: {...})
+  Common attributes: required, default, options, target_types, inverse, items, properties.
+
+3. PROTOCOLS (attached to a type via `protocols: [...]`)
+  temporal      Indexes date/range intervals for `fes timeline` and date range queries
+  locatable     Indexes coordinates/places (`loc.near(lat,lon,km)`) with SQLite R-Tree
+  quantifiable  Indexes numeric quantities + units for dotted queries and aggregation
+  identifiable  Indexes external identifiers/aliases for FTS5 lookup
+
+4. RELATIONS & TOPOLOGIES
+  relations:
+    subtask_of: { inverse: subtasks, topology: tree, parent: dst }
+    depends_on: { inverse: depended_on_by, topology: dag, epistemic_role: depends_on }
+    supports:   { inverse: supported_by, epistemic_role: supports }
+    related_to: { inverse: related_to, topology: symmetric }
+  Topologies: tree (requires parent: dst|src), dag, network (default), symmetric.
+
+5. STATE MACHINES (for workflow / queue types)
+  state_machine:
+    field: status
+    initial: proposed
+    states: [proposed, accepted, in_progress, in_review, parked, done, cancelled]
+    settled: [done, cancelled]
+    transitions:
+      - { from: accepted, to: in_progress }
+    state_requirements:
+      in_review:
+        - { path: summary }
+
+6. ORIENT PROFILES
+  orient_profiles:
+    dev:
+      description: \"Focused implementation brief\"
+      budget_words: 3500
+      sections:
+        - { name: focal, source: focal_entry, meta_tail: { work_log: 3 } }
+        - { name: deps, source: linked, follow: [tracks, depends_on], max: 5, cap_words: 400 }
+  Run `fes schema` to inspect your active KB schema or `fes orient <profile> <id>` to render one.";
+
+const GUIDE_QUERY_SYNTAX: &str = "\
+TOPIC: query-syntax — Search, Predicates, Sorting, and Facets
+=============================================================
+
+USAGE:
+  fes query [TEXT] [OPTIONS]
+
+1. SEARCH MODES (`--mode`)
+  lexical   BM25 FTS5 full-text search across title, summary, tags, body, aliases, identifiers (default)
+  semantic  Dense passage vector similarity (`AllMiniLML6V2Q`; run `fes sync --embed` first)
+  hybrid    Reciprocal Rank Fusion (RRF) combining lexical + semantic (add `--rerank` for cross-encoder)
+
+2. PREDICATE FILTERS (`--where`, `-w`, repeatable = logical AND)
+  Equality / inequality:  --where status=open          --where status!=done
+  Numeric / date compare: --where rank<=5              --where score>0.8
+  Substring match:        --where title~\"audit\"
+  Set membership:         --where \"priority IN high,critical\"
+  Presence checks:        --where \"assignee EXISTS\"    --where \"retest_after MISSING\"
+  Dotted nested/protocol: --where \"amount.usd>=1000\"   --where \"schedule.due_date<2026-07-01\"
+
+3. TYPE, TAG, PATH, AND EPISTEMIC FILTERS
+  -t, --type <TYPE>        Filter by declared entry type (repeatable)
+  --tag <TAG>              Filter by tag (repeatable)
+  --path <GLOB>            Filter by KB-relative path glob (e.g. --path \"adrs/**\", --path \"notes/*.md\")
+  --epistemic <STATE>      Filter by epistemic state (unverified, verified, stale, contested, compromised)
+  -k, --kb <KB>            Scope query to a single KB in a multi-KB library
+
+4. SORTING, GROUPING, AND OUTPUT FORMATS
+  --sort <FIELD>           Sort by relevance, mtime, date, title, id, or scalar field (`-` for descending)
+  --group-by <FIELD>       Return facet bucket counts (e.g. --group-by status, --group-by type)
+  --limit <N>              Cap returned hits (default 25)
+  --format text|json|jsonl|ids|yaml|markdown   (shorthands: -j/--json, --jsonl, --ids)
+
+EXAMPLES:
+  fes query \"lease\" --type adr --where status=accepted --sort -date
+  fes query --where \"status IN proposed,accepted\" --group-by priority
+  fes query --epistemic stale --ids | fes get -";
+
+const GUIDE_EPISTEMICS: &str = "\
+TOPIC: epistemics — Hash-Anchored Verification, Sweeps, and Staleness
+=====================================================================
+
+FeS2 stores epistemic records in append-only `.kb/meta/<encoded-id>.jsonl` ledgers,
+keeping Markdown prose clean while anchoring every check to a cryptographic `value_hash`.
+
+1. ANCHOR TARGETS (`--target`)
+  entry             Whole-entry anchor (default)
+  ^block-id         Trailing block anchor (inspect hash via `fes section <id> ^block-id`)
+  #heading          Heading subtree anchor (inspect via `fes section <id> '#Summary'`)
+  field:<name>      Single frontmatter field anchor
+
+2. SOURCE TIERS (`--source-tier`)
+  1A   Primary authoritative record (court filing, official registry, signed artifact, primary dataset)
+  1B   Primary contemporaneous source (transcript, official letter, direct archived capture)
+  2    Secondary corroborated reporting (reputable publication citing primary material)
+  3    Unverified/tertiary lead or commentary (never satisfies `require_primary_tier: true`)
+
+3. CORE EPISTEMIC COMMANDS
+  fes meta verify <id> --target ^b1 --source \"filing-p12\" --source-tier 1A --note \"Confirmed figure\"
+  fes meta sweep <id> --verdict negative --source \"registry-search\" --note \"No matching filing found\"
+  fes meta sweep <id> --from-proviso capture.json --source-tier 1A
+  fes meta challenge <id> --target ^b1 --source \"filing-p14\" --note \"Table 2 reports different total\"
+  fes meta resolve <id> --challenge m-... --note \"Corrected figure and re-verified against Table 2\"
+  fes meta list <id>                    # Inspect ledger records and current anchor status
+  fes meta stale-diff <id>              # Show exact diff between anchored snapshot and current text
+
+4. STALENESS & PROPAGATION
+  Editing an anchored span invalidates its `value_hash`, flipping status to `stale` automatically.
+  Open challenges mark an entry `contested`; `depends_on` dependents surface `compromised_premise`
+  findings in `fes lint` and `fes neighbors`.";
+
+const GUIDE_QUEUES: &str = "\
+TOPIC: queues — Multi-Agent Pull-Kanban & WAL TTL Leases
+========================================================
+
+FeS2 coordinates concurrent workers using ephemeral SQLite WAL leases (in shared `leases.db`)
+paired with declarative `kb.yaml` `state_machine` rules.
+
+1. INSPECTING WORK
+  fes queue board                       # Active lanes (projecting live leases as in_progress)
+  fes queue ready [--leaf-only]         # Dispatchable unleased/unblocked items by priority & rank
+  fes queue check-ready <id>            # Diagnose exact blockers, lease owner, and missing gates
+  fes queue review-queue                # Items awaiting review
+  fes queue oldest                      # Age-ordered ready items to prevent starvation
+  fes queue retest-due [--undated]      # Parked items whose retest_after date has arrived
+  fes queue asks [--for <actor>]        # Open structured asks and parked_awaiting items
+  fes queue pulse [--since <iso>]       # Recent queue and meta activity stream
+
+2. CLAIMING & EXECUTING WORK
+  fes queue pull-next --worker worker-a # Atomically claim the top-ranked ready item
+  fes orient dev <id> --claim worker-a  # Atomically claim <id> and load budgeted dev context
+  fes queue claim <id> --worker worker-a --ttl 1800 [--durable]
+  fes queue heartbeat <id> --worker worker-a --ttl 1800
+  fes queue release <id> --worker worker-a
+
+  Ephemeral vs. `--durable`:
+  - Default WAL leases expire automatically after `--ttl` seconds (no stale Git diffs on crash).
+  - `--durable` also patches frontmatter (`status`/`assignee`) and appends a meta claim record.
+
+3. SUBMITTING, REVIEWING, PARKING, AND ABSORBING
+  fes queue submit <id> --worker worker-a --note \"PR ready; tests green\"
+  fes queue review <id> --verdict approved|changes_requested --reviewer rev-a --reason \"...\"
+  fes queue park <id> --awaiting <who/what> --retest-after 2026-06-15
+  fes queue absorb <id> --note \"Absorbed into sibling item\"
+  fes queue transition <id> --to <state> --reason \"...\"";
+
+const GUIDE_LIBRARIES_AND_TRUST: &str = "\
+TOPIC: libraries-and-trust — Multi-KB Libraries, Config, and Containment
+========================================================================
+
+1. WORKSPACE LIBRARY FILE (`.fes2-library.toml`)
+  Place `.fes2-library.toml` at a workspace root to combine multiple KBs and archive roots:
+
+    library = \"workspace\"
+
+    [kbs]
+    notes = \"notes\"
+    archive = { path = \"../shared-archive\", read_only = true }
+
+    [archives]
+    proviso = { path = \"$PROVISO_ARCHIVE\", kind = \"proviso_manifest\", read_only = true }
+
+2. CONTAINMENT & TRUST BOUNDARIES (`LibraryTrustViolation`)
+  By default, a `.fes2-library.toml` may only reference KBs and archives inside its own directory tree.
+  If a library references paths outside its root (e.g. `../shared-archive` or `$PROVISO_ARCHIVE`),
+  FeS2 fails closed until you explicitly trust that manifest:
+
+    fes library trust /path/to/.fes2-library.toml
+
+  This appends the canonical path to `trusted_library_files` in your active user config.
+  For CI/automation you can also set `FES2_TRUSTED_LIBRARY_FILES=/path/a:/path/b`.
+
+3. USER CONFIG PRECEDENCE & OPERATOR REGISTRY
+  FeS2 resolves user config in strict order:
+    1. `$FES2_CONFIG`
+    2. `$XDG_CONFIG_HOME/fes2/config.toml`
+    3. `~/.config/fes2/config.toml`
+
+  Select a named library from config via `FES2_LIBRARY=<name>` or `default_library = \"<name>\"`.
+  Manage registered KBs atomically:
+    fes kb list
+    fes kb add <name> <path> [--library <lib>]
+    fes kb discover <root> [--library <lib>]
+    fes kb import-v1 <legacy-config.yaml> [--dry-run]
+    fes kb remove <name> [--library <lib>]";
+
+/// Looks up a built-in topic guide by slug (or `"topics"` for the index).
+pub fn lookup_help_topic(topic: &str) -> Option<&'static str> {
+    match topic.trim().to_ascii_lowercase().as_str() {
+        "topics" => Some(GUIDE_TOPICS_INDEX),
+        "schema" => Some(GUIDE_SCHEMA),
+        "query-syntax" => Some(GUIDE_QUERY_SYNTAX),
+        "epistemics" => Some(GUIDE_EPISTEMICS),
+        "queues" => Some(GUIDE_QUEUES),
+        "libraries-and-trust" => Some(GUIDE_LIBRARIES_AND_TRUST),
+        _ => None,
+    }
+}
+
+/// Intercepts `fes [global-opts] help <topic>` when `<topic>` matches a built-in topic guide
+/// or `"topics"`, leaving `fes help` and `fes help <subcommand>` to Clap natively.
+pub(crate) fn try_intercept_help_topic(args: &[OsString]) -> Option<&'static str> {
+    let mut idx = 1usize;
+    while idx < args.len() {
+        let tok = args[idx].to_str()?;
+        if matches!(tok, "-C" | "--cwd" | "--format") {
+            idx += 2;
+            continue;
+        }
+        if tok.starts_with("--cwd=")
+            || tok.starts_with("--format=")
+            || matches!(tok, "-j" | "--json" | "--jsonl" | "--ids")
+        {
+            idx += 1;
+            continue;
+        }
+        if tok == "help" {
+            if idx + 2 == args.len() {
+                return args[idx + 1].to_str().and_then(lookup_help_topic);
+            }
+            return None;
+        }
+        return None;
+    }
+    None
+}
+
+/// Executes `fes guide [topic]`. Prints readable guide prose by default (even when piped),
+/// or structured JSON/YAML when explicitly requested via `--json`/`--format json|yaml`.
+pub(crate) fn run_guide_command(topic: Option<&str>, explicit_format: Option<OutputFormat>) -> i32 {
+    let key = topic.map(str::trim).filter(|s| !s.is_empty());
+    let (resolved_name, content) = match key {
+        None => ("topics", GUIDE_TOPICS_INDEX),
+        Some(name) => match lookup_help_topic(name) {
+            Some(text) => (name, text),
+            None => {
+                let err = FesError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("unknown help topic '{name}'"),
+                )
+                .with_did_you_mean(HELP_TOPIC_NAMES.iter().map(|s| (*s).to_owned()).collect())
+                .with_suggestion(format!(
+                    "Run `fes help topics` or `fes guide <topic>` with one of: {}.",
+                    HELP_TOPIC_NAMES.join(", ")
+                ));
+                let err_fmt = explicit_format.unwrap_or(OutputFormat::Text);
+                eprintln!("{}", render_error(&err, err_fmt));
+                return err.code.exit_category().exit_code();
+            }
+        },
+    };
+    let output = match explicit_format {
+        Some(OutputFormat::Json) => serde_json::to_string_pretty(&json!({
+            "topic": resolved_name,
+            "available_topics": HELP_TOPIC_NAMES,
+            "content": content,
+        }))
+        .unwrap_or_else(|_| "{}".to_owned()),
+        Some(OutputFormat::Jsonl) => serde_json::to_string(&json!({
+            "topic": resolved_name,
+            "available_topics": HELP_TOPIC_NAMES,
+            "content": content,
+        }))
+        .unwrap_or_else(|_| "{}".to_owned()),
+        Some(OutputFormat::Yaml) => serde_yaml::to_string(&json!({
+            "topic": resolved_name,
+            "available_topics": HELP_TOPIC_NAMES,
+            "content": content,
+        }))
+        .unwrap_or_else(|_| "---\n".to_owned()),
+        Some(OutputFormat::Ids) => HELP_TOPIC_NAMES.join("\n"),
+        Some(OutputFormat::Text | OutputFormat::Markdown) | None => content.to_owned(),
+    };
+    let _ = crate::write_stdout_line(&output);
+    0
+}

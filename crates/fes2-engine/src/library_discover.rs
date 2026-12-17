@@ -3,8 +3,8 @@ use crate::library::{
     LocalLibraryToml, UserConfigToml,
 };
 use crate::library_cache::{
-    compute_cache_db_path, env_non_empty, io_kind_to_error_code, load_user_config,
-    resolve_config_kb_path, resolve_user_config_path,
+    active_config_path_hint, compute_cache_db_path, env_non_empty, io_kind_to_error_code,
+    load_user_config, resolve_config_kb_path,
 };
 use fes2_model::{validate_safe_name, EntryId, ErrorCode, FesError, UnreadableKb};
 use std::collections::BTreeMap;
@@ -125,11 +125,15 @@ fn resolve_discovery_plan(cwd: &Path) -> Result<DiscoveryPlan, FesError> {
             return Err(cfg_err);
         }
         let configured: Vec<String> = user_cfg.libraries.keys().cloned().collect();
+        let cfg_hint = active_config_path_hint();
         return Err(FesError::new(
             ErrorCode::KbNotFound,
             format!("library '{env_lib}' (from FES2_LIBRARY) not found in user config"),
         )
-        .with_did_you_mean(configured));
+        .with_did_you_mean(configured)
+        .with_suggestion(format!(
+            "Run `fes kb list` to inspect configured libraries in {cfg_hint}, or unset FES2_LIBRARY."
+        )));
     }
 
     if let Some(kb_yaml_path) = find_ancestor_file(&canonical_cwd, "kb.yaml") {
@@ -163,6 +167,7 @@ fn resolve_discovery_plan(cwd: &Path) -> Result<DiscoveryPlan, FesError> {
                 });
             }
             let configured: Vec<String> = user_cfg.libraries.keys().cloned().collect();
+            let cfg_hint = active_config_path_hint();
             return Err(FesError::new(
                 ErrorCode::KbNotFound,
                 format!(
@@ -170,9 +175,9 @@ fn resolve_discovery_plan(cwd: &Path) -> Result<DiscoveryPlan, FesError> {
                 ),
             )
             .with_did_you_mean(configured)
-            .with_suggestion(
-                "Update `default_library` in config.toml, set FES2_LIBRARY, or run inside a KB or .fes2-library.toml directory.",
-            ));
+            .with_suggestion(format!(
+                "Update `default_library` in {cfg_hint}, run `fes kb list`, set FES2_LIBRARY, or run inside a KB or .fes2-library.toml directory."
+            )));
         }
     }
 
@@ -498,10 +503,7 @@ fn is_readable_kb_yaml(kb_dir: &Path) -> bool {
 }
 
 fn trust_violation_error(canonical_toml: &Path, resolved: &Path, kb_name: &str) -> FesError {
-    let cfg_hint = resolve_user_config_path().map_or_else(
-        || "~/.config/fes2/config.toml".to_owned(),
-        |(p, _)| p.display().to_string(),
-    );
+    let cfg_hint = active_config_path_hint();
     FesError::new(
         ErrorCode::LibraryTrustViolation,
         format!(
