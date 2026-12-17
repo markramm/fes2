@@ -4,7 +4,7 @@ title: "M4.x: Add PatchOp::ReplaceBody for full-body Markdown saves preserving f
 type: backlog_item
 summary: "Add PatchOp::ReplaceBody to fes2-model, fes2-patch, fes2-engine, and fes2-surfaces so Markdown editors can save full body edits under blake3 CAS without re-serializing YAML frontmatter bytes."
 kind: feature
-status: accepted
+status: done
 milestone: M4
 priority: high
 effort: S
