@@ -69,10 +69,14 @@ impl<'a> ScopedLibrary<'a> {
     }
 
     pub fn unreadable_kbs(&self) -> Vec<UnreadableKb> {
+        self.unreadable_kbs_for(Capability::Read)
+    }
+
+    fn unreadable_kbs_for(&self, cap: Capability) -> Vec<UnreadableKb> {
         self.ctx
             .unreadable_kbs()
             .iter()
-            .filter(|u| self.auth.permits(self.principal, &u.kb, Capability::Read))
+            .filter(|u| self.auth.permits(self.principal, &u.kb, cap))
             .cloned()
             .collect()
     }
@@ -135,7 +139,7 @@ impl<'a> ScopedLibrary<'a> {
         match candidates.len() {
             1 => Ok(candidates[0]),
             0 if self.ctx.kb_names().is_empty() => {
-                if let Some(first) = self.unreadable_kbs().first() {
+                if let Some(first) = self.unreadable_kbs_for(cap).first() {
                     return Err(FesError::new(
                         first.error_code,
                         format!(
@@ -145,6 +149,17 @@ impl<'a> ScopedLibrary<'a> {
                     )
                     .with_suggestion(
                         "Check directory permissions/sandbox access, or pass --from-index on `get` / `orient` to read cached index data.",
+                    ));
+                }
+                if !self.ctx.unreadable_kbs().is_empty() {
+                    return Err(FesError::new(
+                        ErrorCode::PermissionDenied,
+                        format!(
+                            "permission '{}' denied for actor '{}' across library '{}'",
+                            cap.as_str(),
+                            self.principal.actor,
+                            self.ctx.library_name
+                        ),
                     ));
                 }
                 Err(FesError::new(

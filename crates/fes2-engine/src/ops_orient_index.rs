@@ -5,8 +5,8 @@ use crate::ops_read::{locate_entry, locate_indexed_entry};
 use crate::ops_schema::{summarize_schema_relations, summarize_schema_types};
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
-    Capability, EntryHit, EntryProjection, FesError, KbOrientSummary, KbSchema, KbTypeSummary,
-    LeaseRecord, OrientOutcome, OrientRequest, ReadScope,
+    Capability, EntryHit, EntryProjection, ErrorCode, FesError, KbOrientSummary, KbSchema,
+    KbTypeSummary, LeaseRecord, OrientOutcome, OrientRequest, ReadScope, UnreadableKb,
 };
 use std::collections::BTreeMap;
 
@@ -21,30 +21,87 @@ pub(crate) fn resolve_profile_orient_entry<'a>(
         Ok(found) => Ok(found),
         Err(err) => {
             if req.from_index {
-                if let Ok((idx_kb, _)) = locate_indexed_entry(
+                match locate_indexed_entry(
                     scoped,
                     index,
                     req.kb.as_deref(),
                     focal_id,
                     Capability::Read,
                 ) {
-                    if let Some(u) = scoped.find_unreadable(&idx_kb) {
-                        return Err(FesError::new(
-                            u.error_code,
-                            format!(
-                                "KB '{idx_kb}' is unreadable so orient profile '{profile_name}' cannot be loaded from kb.yaml: {}",
-                                u.reason
-                            ),
-                        )
-                        .with_suggestion(format!(
-                            "Omit the profile (`fes orient {focal_id} --from-index`) for index-backed default orientation."
-                        )));
+                    Ok((idx_kb, _)) => {
+                        if let Some(u) = scoped.find_unreadable(&idx_kb) {
+                            return Err(FesError::new(
+                                u.error_code,
+                                format!(
+                                    "KB '{idx_kb}' is unreadable so orient profile '{profile_name}' cannot be loaded from kb.yaml: {}",
+                                    u.reason
+                                ),
+                            )
+                            .with_suggestion(format!(
+                                "Omit the profile (`fes orient {focal_id} --from-index`) for index-backed default orientation."
+                            )));
+                        }
                     }
+                    Err(idx_err) if idx_err.code == ErrorCode::InvalidArgument => {
+                        return Err(idx_err);
+                    }
+                    Err(_) => {}
                 }
             }
             Err(err)
         }
     }
+}
+
+pub(crate) fn scoped_orient_unreadable(
+    scoped: &ScopedLibrary<'_>,
+    req_kb: Option<&str>,
+) -> Vec<UnreadableKb> {
+    let all = scoped.unreadable_kbs();
+    match req_kb {
+        Some(kb) => all.into_iter().filter(|u| u.kb == kb).collect(),
+        None => all,
+    }
+}
+
+pub(crate) fn single_arg_fallback_error(
+    scoped: &ScopedLibrary<'_>,
+    req: &OrientRequest,
+    single_arg: &str,
+    lookup_err: FesError,
+) -> FesError {
+    if lookup_err.code != ErrorCode::NotFound || fes2_model::split_entry_ref(single_arg).0.is_some()
+    {
+        return lookup_err;
+    }
+    for h in scoped.authorized_handles(Capability::Read) {
+        if let Some(kb) = req.kb.as_deref() {
+            if h.name() != kb {
+                continue;
+            }
+        }
+        if h.schema().orient_profiles.contains_key(single_arg) {
+            return FesError::new(
+                ErrorCode::InvalidArgument,
+                format!(
+                    "orient profile '{single_arg}' requires an entry ID: 'fes orient {single_arg} <id>'"
+                ),
+            );
+        }
+    }
+    let mut err = FesError::new(
+        ErrorCode::NotFound,
+        format!("'{single_arg}' is neither an entry ID nor a declared orient profile"),
+    );
+    let unreadable = scoped_orient_unreadable(scoped, req.kb.as_deref());
+    if !req.from_index && !unreadable.is_empty() {
+        let names: Vec<&str> = unreadable.iter().map(|u| u.kb.as_str()).collect();
+        err = err.with_suggestion(format!(
+            "Unreadable KB(s) skipped ({}). Pass --from-index to read cached index entries.",
+            names.join(", ")
+        ));
+    }
+    err
 }
 
 pub(crate) struct SingleArgOrientInput<'a> {
@@ -209,7 +266,7 @@ pub(crate) fn finish_single_arg_orient(
         lease: input.lease,
         sections,
         left_out,
-        unreadable_kbs: scoped.unreadable_kbs(),
+        unreadable_kbs: scoped_orient_unreadable(scoped, input.req.kb.as_deref()),
     })
 }
 

@@ -240,7 +240,7 @@ fn assert_restricted_kb_hidden_from_index(eng: &Engine, reader: &Principal) {
             }),
         )
         .unwrap_err();
-    assert_eq!(err_orient.code, ErrorCode::NotFound);
+    assert_eq!(err_orient.code, ErrorCode::PermissionDenied);
     assert!(!err_orient.message.contains("ws/beta"));
     assert!(err_orient.suggestion().is_none());
 

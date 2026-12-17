@@ -38,13 +38,15 @@ pub fn exec_query(
     let scope = scoped.read_scope();
     let mut outcome =
         QueryPlanner::default().execute_query(index, scoped.library_name(), &scope, req)?;
-    let unreadable = scoped.unreadable_kbs();
-    for u in &unreadable {
-        if !outcome.not_searched.contains(&u.kb) {
-            outcome.not_searched.push(u.kb.clone());
+    if req.kbs.is_empty() {
+        let unreadable = scoped.unreadable_kbs();
+        for u in &unreadable {
+            if !outcome.not_searched.contains(&u.kb) {
+                outcome.not_searched.push(u.kb.clone());
+            }
         }
+        outcome.unreadable_kbs = unreadable;
     }
-    outcome.unreadable_kbs = unreadable;
     Ok(outcome)
 }
 
@@ -403,7 +405,26 @@ pub(crate) fn locate_indexed_entry(
         let is_readable = scoped.resolve_kb_for(Some(kb), Capability::Read).is_ok();
         let is_unreadable = scoped.find_unreadable(kb).is_some();
         if !is_readable && !is_unreadable {
-            scoped.resolve_kb_for(Some(kb), Capability::Read)?;
+            if let Err(err) = scoped.resolve_kb_for(Some(kb), Capability::Read) {
+                if err.code == ErrorCode::KbNotFound {
+                    let mut candidates: std::collections::BTreeSet<String> =
+                        scoped.read_scope().kbs().into_iter().collect();
+                    for u in scoped.unreadable_kbs() {
+                        if index.has_indexed_kb(&u.kb) {
+                            candidates.insert(u.kb);
+                        }
+                    }
+                    return Err(FesError::new(
+                        ErrorCode::KbNotFound,
+                        format!(
+                            "knowledge base '{kb}' not found in library '{}'",
+                            scoped.library_name()
+                        ),
+                    )
+                    .with_candidate_kbs(candidates.into_iter().collect()));
+                }
+                return Err(err);
+            }
         }
         scoped.require_capability(kb, cap)?;
         if !index.entry_exists(kb, id) {

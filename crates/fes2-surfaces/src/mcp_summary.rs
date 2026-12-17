@@ -324,11 +324,13 @@ fn summarize_entries(list: &[EntryProjection]) -> String {
     let mut lines = vec![format!("entries: {} returned", list.len())];
     let max_rows = if list.len() > 5 { 4 } else { 5 };
     for e in list.iter().take(max_rows) {
+        let index_tag = if e.from_index { " [from_index]" } else { "" };
         lines.push(format!(
-            "  {} [{}] ({}) — {}",
+            "  {} [{}] ({}){} — {}",
             e.entry_ref,
             ep_label(e.epistemic.state),
             e.entry_type,
+            index_tag,
             e.title
         ));
     }

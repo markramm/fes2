@@ -98,11 +98,17 @@ fn render_orient_kb_summary(kb: &fes2_model::KbOrientSummary, lines: &mut Vec<St
 
 fn render_orient_focal_and_sections(o: &OrientOutcome, lines: &mut Vec<String>) {
     if let Some(focal) = &o.focal_entry {
+        let index_tag = if focal.from_index {
+            " [from_index]"
+        } else {
+            ""
+        };
         lines.push(format!(
-            "\n=== Focal Entry: {} [{}] ({}) ===",
+            "\n=== Focal Entry: {} [{}] ({}){} ===",
             focal.entry_ref,
             epistemic_badge(focal.epistemic.state),
-            focal.path
+            focal.path,
+            index_tag
         ));
         lines.push(focal.body.trim().to_owned());
         if focal.body_truncated {

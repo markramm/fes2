@@ -1,6 +1,6 @@
 use crate::library_cache::{
-    compute_cache_db_path, env_non_empty, io_kind_to_error_code, is_unreadable_error,
-    load_user_config,
+    compute_cache_db_path, env_non_empty, io_entry_read_error, io_kind_to_error_code,
+    is_unreadable_error, load_user_config,
 };
 pub(crate) use crate::library_cache::{expand_tilde, resolve_user_config_path};
 use fes2_index::KbDiskSource;
@@ -51,12 +51,7 @@ impl KbHandle {
 
     pub fn read_entry_raw(&self, rel_path: &str) -> Result<String, FesError> {
         let abs = self.root_dir.join(rel_path);
-        std::fs::read_to_string(&abs).map_err(|err| {
-            FesError::new(
-                ErrorCode::IoError,
-                format!("failed reading '{}': {err}", abs.display()),
-            )
-        })
+        std::fs::read_to_string(&abs).map_err(|err| io_entry_read_error(&abs, &err))
     }
 
     pub fn read_meta_raw(&self, eid: &EntryId) -> Result<Option<String>, FesError> {
@@ -70,12 +65,7 @@ impl KbHandle {
         }
         std::fs::read_to_string(&meta_path)
             .map(Some)
-            .map_err(|err| {
-                FesError::new(
-                    ErrorCode::IoError,
-                    format!("failed reading '{}': {err}", meta_path.display()),
-                )
-            })
+            .map_err(|err| io_entry_read_error(&meta_path, &err))
     }
 
     pub(crate) fn as_disk_source(&self) -> KbDiskSource<'_> {
@@ -255,6 +245,14 @@ pub fn discover_library(
     if let Some(kb_yaml_path) = find_ancestor_file(&canonical_cwd, "kb.yaml") {
         let kb_dir = kb_yaml_path.parent().unwrap_or(&canonical_cwd);
         return load_standalone_kb(kb_dir, cache_dir_override);
+    }
+
+    if let Err(err) = std::fs::metadata(canonical_cwd.join("kb.yaml")) {
+        if err.kind() == ErrorKind::PermissionDenied
+            && !is_kb_listed_in_ancestor_library_toml(&canonical_cwd)
+        {
+            return load_standalone_kb(&canonical_cwd, cache_dir_override);
+        }
     }
 
     if let Some(def_lib) = &user_cfg.default_library {

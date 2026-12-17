@@ -7,8 +7,8 @@ use crate::ops_orient_budget::{
 use crate::ops_orient_file::load_file_section_hits;
 use crate::ops_orient_index::{
     build_orient_read_scope, finish_single_arg_orient, load_hit_for_orient,
-    resolve_profile_orient_entry, summarize_handle_for_orient, summarize_kb_from_index,
-    SingleArgOrientInput,
+    resolve_profile_orient_entry, scoped_orient_unreadable, single_arg_fallback_error,
+    summarize_handle_for_orient, summarize_kb_from_index, SingleArgOrientInput,
 };
 use crate::ops_orient_sources::{
     collect_hub_field_names, extract_direct_field_refs, filter_meta_tail_with_caps,
@@ -109,7 +109,7 @@ pub fn exec_orient(
         lease: None,
         sections: BTreeMap::new(),
         left_out: Vec::new(),
-        unreadable_kbs: scoped.unreadable_kbs(),
+        unreadable_kbs: scoped_orient_unreadable(scoped, req.kb.as_deref()),
     })
 }
 
@@ -251,7 +251,7 @@ fn exec_profile_orient(
         lease,
         sections,
         left_out,
-        unreadable_kbs: scoped.unreadable_kbs(),
+        unreadable_kbs: scoped_orient_unreadable(scoped, req.kb.as_deref()),
     })
 }
 
@@ -407,77 +407,66 @@ fn exec_single_arg_orient(
     single_arg: &str,
 ) -> Result<OrientOutcome, FesError> {
     if req.from_index {
-        if let Ok((kb_name, clean_id)) = locate_indexed_entry(
+        match locate_indexed_entry(
             scoped,
             index,
             req.kb.as_deref(),
             single_arg,
             Capability::Read,
         ) {
-            let lease = maybe_claim_orient_lease(scoped, index, &kb_name, &clean_id, req)?;
-            let scope = build_orient_read_scope(scoped, true);
-            let focal = load_entry_projection_from_index(scoped, index, &kb_name, &clean_id, None)?;
-            let schema_opt = scoped
-                .resolve_kb_for(Some(&kb_name), Capability::Read)
-                .ok()
-                .map(KbHandle::schema);
-            return finish_single_arg_orient(
-                scoped,
-                index,
-                SingleArgOrientInput {
-                    scope: &scope,
-                    req,
-                    kb_name: &kb_name,
-                    clean_id: &clean_id,
-                    schema_opt,
-                    focal,
-                    lease,
-                },
-            );
+            Ok((kb_name, clean_id)) => {
+                let lease = maybe_claim_orient_lease(scoped, index, &kb_name, &clean_id, req)?;
+                let scope = build_orient_read_scope(scoped, true);
+                let focal =
+                    load_entry_projection_from_index(scoped, index, &kb_name, &clean_id, None)?;
+                let schema_opt = scoped
+                    .resolve_kb_for(Some(&kb_name), Capability::Read)
+                    .ok()
+                    .map(KbHandle::schema);
+                finish_single_arg_orient(
+                    scoped,
+                    index,
+                    SingleArgOrientInput {
+                        scope: &scope,
+                        req,
+                        kb_name: &kb_name,
+                        clean_id: &clean_id,
+                        schema_opt,
+                        focal,
+                        lease,
+                    },
+                )
+            }
+            Err(err) => Err(single_arg_fallback_error(scoped, req, single_arg, err)),
         }
-    } else if let Ok((handle, clean_id, rel_path)) = locate_entry(
-        scoped,
-        index,
-        req.kb.as_deref(),
-        single_arg,
-        Capability::Read,
-    ) {
-        let lease = maybe_claim_orient_lease(scoped, index, handle.name(), &clean_id, req)?;
-        let scope = build_orient_read_scope(scoped, false);
-        let focal = load_entry_projection(scoped, index, handle, &clean_id, &rel_path, None)?;
-        return finish_single_arg_orient(
+    } else {
+        match locate_entry(
             scoped,
             index,
-            SingleArgOrientInput {
-                scope: &scope,
-                req,
-                kb_name: handle.name(),
-                clean_id: &clean_id,
-                schema_opt: Some(handle.schema()),
-                focal,
-                lease,
-            },
-        );
-    }
-    for h in scoped.authorized_handles(Capability::Read) {
-        if h.schema().orient_profiles.contains_key(single_arg) {
-            return Err(FesError::new(
-                ErrorCode::InvalidArgument,
-                format!("orient profile '{single_arg}' requires an entry ID: 'fes orient {single_arg} <id>'"),
-            ));
+            req.kb.as_deref(),
+            single_arg,
+            Capability::Read,
+        ) {
+            Ok((handle, clean_id, rel_path)) => {
+                let lease = maybe_claim_orient_lease(scoped, index, handle.name(), &clean_id, req)?;
+                let scope = build_orient_read_scope(scoped, false);
+                let focal =
+                    load_entry_projection(scoped, index, handle, &clean_id, &rel_path, None)?;
+                finish_single_arg_orient(
+                    scoped,
+                    index,
+                    SingleArgOrientInput {
+                        scope: &scope,
+                        req,
+                        kb_name: handle.name(),
+                        clean_id: &clean_id,
+                        schema_opt: Some(handle.schema()),
+                        focal,
+                        lease,
+                    },
+                )
+            }
+            Err(err) => Err(single_arg_fallback_error(scoped, req, single_arg, err)),
         }
     }
-    let mut err = FesError::new(
-        ErrorCode::NotFound,
-        format!("'{single_arg}' is neither an entry ID nor a declared orient profile"),
-    );
-    let unreadable = scoped.unreadable_kbs();
-    if !req.from_index && !unreadable.is_empty() {
-        let names: Vec<&str> = unreadable.iter().map(|u| u.kb.as_str()).collect();
-        err = err.with_suggestion(format!(
-            "Unreadable KB(s) skipped ({}). Pass --from-index to read cached index entries.",
-            names.join(", ")
-        ));
-    }
-    Err(err)
 }

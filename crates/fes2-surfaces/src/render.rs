@@ -330,8 +330,14 @@ fn render_text_outcome(outcome: &Outcome, view: RenderView) -> String {
 }
 
 fn render_tags_text(q: &QueryOutcome) -> String {
+    let unrd = if q.unreadable_kbs.is_empty() {
+        String::new()
+    } else {
+        let names: Vec<&str> = q.unreadable_kbs.iter().map(|u| u.kb.as_str()).collect();
+        format!(" unreadable=[{}]", names.join(", "))
+    };
     let mut lines = vec![format!(
-        "[{}] tags (entries={}, searched=[{}])",
+        "[{}] tags (entries={}, searched=[{}]){unrd}",
         q.library,
         q.total,
         q.searched.join(", ")

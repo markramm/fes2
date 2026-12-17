@@ -167,10 +167,10 @@ fn handle_api_discovery(stream: &mut HttpStream) {
             "sse_kb_filter": "?kb=<name>",
             "mcp_endpoint": "/mcp",
             "rpc_ops": {
-                "orient": { "params": { "kb": "optional", "profile": "optional", "id": "optional", "budget_words": "optional", "claim_worker": "optional", "cold_copy": false } },
+                "orient": { "params": { "kb": "optional", "profile": "optional", "id": "optional", "budget_words": "optional", "claim_worker": "optional", "cold_copy": false, "from_index": false } },
                 "schema": { "params": { "kb": "optional" } },
                 "query": { "params": { "text": "optional", "entry_type": "optional", "where_clauses": "optional (WhereClause {target, op, value} | expr)", "sort": "optional", "group_by": "optional", "limit": 25 } },
-                "get": { "params": { "id": "required", "kb": "optional", "include_fields": true } },
+                "get": { "params": { "id": "required", "kb": "optional", "include_fields": true, "from_index": false } },
                 "create": { "params": { "title": "required", "entry_type": "note", "kb": "optional", "tags": [], "fields": {}, "body": "" } },
                 "patch": { "params": { "id": "required", "ops": "required[]", "expect_hash": "optional", "reason": "optional", "dry_run": false } },
                 "meta_append": { "params": { "id": "required", "kind": "required", "note": "required", "target": "entry", "supersedes": "optional" } },

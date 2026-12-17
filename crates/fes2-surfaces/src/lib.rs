@@ -139,7 +139,7 @@ where
 fn format_unreadable_kbs_warning(unreadable: &[fes2_model::UnreadableKb]) -> String {
     let names: Vec<String> = unreadable
         .iter()
-        .map(|u| format!("{} ({:?})", u.kb, u.error_code))
+        .map(|u| format!("{} ({})", u.kb, u.error_code.as_str()))
         .collect();
     format!(
         "warning: skipped {} unreadable KB(s): {}",

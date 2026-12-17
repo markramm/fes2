@@ -92,6 +92,17 @@ pub(crate) fn io_kind_to_error_code(kind: ErrorKind) -> ErrorCode {
     }
 }
 
+pub(crate) fn io_entry_read_error(path: &Path, err: &std::io::Error) -> FesError {
+    let code = if err.kind() == ErrorKind::PermissionDenied {
+        ErrorCode::PermissionDenied
+    } else if err.kind() == ErrorKind::NotFound {
+        ErrorCode::NotFound
+    } else {
+        ErrorCode::IoError
+    };
+    FesError::new(code, format!("failed reading '{}': {err}", path.display()))
+}
+
 pub(crate) fn is_unreadable_error(err: &FesError) -> bool {
     matches!(
         err.code,
