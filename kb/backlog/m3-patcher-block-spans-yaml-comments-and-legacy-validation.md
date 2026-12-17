@@ -4,7 +4,7 @@ title: "M3.x: Fix multi-line ^block-id spans, colon-in-comment YAML slicing, map
 type: backlog_item
 summary: "Expand ^block-id anchors to full paragraphs (with wrap-insensitive verification), fix column-0 comment colon truncation in frontmatter key spans, quote YAML map keys, handle nested/mixed code fences, and allow patching legacy entries with undeclared fields."
 kind: bug
-status: accepted
+status: done
 milestone: M3
 priority: high
 effort: M
