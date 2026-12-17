@@ -4,7 +4,7 @@ title: "M3.x: Eliminate read-path BEGIN IMMEDIATE locks, push QueryPlanner filte
 type: backlog_item
 summary: "Avoid exclusive SQLite BEGIN IMMEDIATE writer locks on unchanged read syncs, push QueryPlanner filters (--tag, --since/--until, --where, kbs) into SQL, eliminate N+1 loops in orient/queue_pulse/cwd_belongs_to_library, bound daemon concurrency, and prevent silent $PWD library hijacking."
 kind: refactor
-status: accepted
+status: done
 milestone: M3
 priority: high
 effort: M
