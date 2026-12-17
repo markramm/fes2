@@ -6,9 +6,11 @@ use std::collections::BTreeMap;
 
 use crate::ops_migrate_logs::{
     append_log_records, compute_deterministic_meta_id, disambiguate_record_ids, entry_default_ts,
-    make_meta_record, map_source_tier, map_verdict, normalize_as_of, object_timestamp, NewMetaSpec,
+    insert_normalized_data_field, insert_normalized_json_field, make_meta_record, map_source_tier,
+    map_verdict, normalize_as_of, object_timestamp, NewMetaSpec,
 };
 use crate::ops_migrate_rels::LinkMetaItem;
+use crate::ops_migrate_sources::{append_source_records, SourceContext};
 use crate::ops_migrate_transform::value_as_trimmed_string;
 
 pub(crate) fn extract_meta_records(
@@ -21,10 +23,9 @@ pub(crate) fn extract_meta_records(
     let mut records = Vec::new();
     let mut tier3_downgrades = 0usize;
     let body_norm = collapse_ascii_whitespace(body_lossy);
-
-    let verification = fm.get("verification").and_then(value_as_trimmed_string);
-    let last_verified = fm.get("last_verified").and_then(value_as_trimmed_string);
-    let verified_at = fm.get("verified_at").and_then(value_as_trimmed_string);
+    let verification = non_empty_scalar(fm.get("verification"));
+    let last_verified = non_empty_scalar(fm.get("last_verified"));
+    let verified_at = non_empty_scalar(fm.get("verified_at"));
     let entry_ts = entry_default_ts(fm);
     let default_as_of = [
         fm.get("source_published_date"),
@@ -37,12 +38,11 @@ pub(crate) fn extract_meta_records(
 
     let claims_items = value_as_item_slice(fm.get("claims"));
     let sources_items = value_as_item_slice(fm.get("sources"));
-    let has_summary = clean_fm.contains_key("summary");
     let mut attached_entry_verif = false;
 
     if !claims_items.is_empty() {
         let claim_batch = ClaimBatchCtx {
-            has_summary,
+            has_summary: clean_fm.contains_key("summary"),
             body_norm: &body_norm,
             verification: verification.as_deref(),
             last_verified: last_verified.as_deref(),
@@ -79,21 +79,62 @@ pub(crate) fn extract_meta_records(
         )?;
     }
 
-    if !attached_entry_verif
-        && (verification.is_some() || last_verified.is_some() || verified_at.is_some())
+    let post_ctx = PostVerifCtx {
+        fm,
+        verification: verification.as_deref(),
+        last_verified: last_verified.as_deref(),
+        verified_at: verified_at.as_deref(),
+        entry_ts,
+        attached_entry_verif,
+    };
+    emit_post_verification_records(parsed, &post_ctx, &mut records)?;
+    append_log_records(fm, link_items, entry_ts, &mut records);
+    disambiguate_record_ids(&mut records);
+    Ok((records, tier3_downgrades))
+}
+
+fn non_empty_scalar(val: Option<&Value>) -> Option<String> {
+    val.and_then(value_as_trimmed_string)
+        .filter(|s| !s.is_empty())
+}
+
+struct PostVerifCtx<'a> {
+    fm: &'a BTreeMap<String, Value>,
+    verification: Option<&'a str>,
+    last_verified: Option<&'a str>,
+    verified_at: Option<&'a str>,
+    entry_ts: Option<DateTime<Utc>>,
+    attached_entry_verif: bool,
+}
+
+fn emit_post_verification_records(
+    parsed: &ParsedEntry,
+    ctx: &PostVerifCtx<'_>,
+    records: &mut Vec<MetaRecord>,
+) -> Result<(), FesError> {
+    if !ctx.attached_entry_verif
+        && (ctx.verification.is_some() || ctx.last_verified.is_some() || ctx.verified_at.is_some())
     {
         append_bare_verification(
             parsed,
-            verification.as_deref(),
-            last_verified.as_deref(),
-            verified_at.as_deref(),
-            entry_ts,
-            &mut records,
+            ctx.verification,
+            ctx.last_verified,
+            ctx.verified_at,
+            ctx.entry_ts,
+            records,
         )?;
     }
 
-    if verification
-        .as_deref()
+    for key in ["verification", "last_verified", "verified_at"] {
+        if let Some(raw_val) = ctx.fm.get(key) {
+            if !raw_val.is_null() && non_empty_scalar(Some(raw_val)).is_none() {
+                records.push(build_raw_field_record(key, raw_val, ctx.entry_ts));
+            }
+        }
+    }
+
+    if ctx
+        .verification
         .is_some_and(|v| v.eq_ignore_ascii_case("disputed"))
     {
         let mut data = BTreeMap::new();
@@ -110,24 +151,41 @@ pub(crate) fn extract_meta_records(
             verdict: None,
             data,
             note: "Migrated v1 verification=disputed flag".to_owned(),
-            ts: entry_ts,
+            ts: ctx.entry_ts,
         }));
     }
+    Ok(())
+}
 
-    append_log_records(fm, link_items, entry_ts, &mut records);
-    disambiguate_record_ids(&mut records);
-    Ok((records, tier3_downgrades))
+fn build_raw_field_record(key: &str, raw_val: &Value, ts: Option<DateTime<Utc>>) -> MetaRecord {
+    let mut data = BTreeMap::new();
+    data.insert("source_key".to_owned(), Value::String(key.to_owned()));
+    data.insert("raw_value".to_owned(), raw_val.clone());
+    let rendered = serde_json::to_string(raw_val).unwrap_or_default();
+    make_meta_record(NewMetaSpec {
+        kind: MetaKind::Comment,
+        target: "entry",
+        quote: None,
+        value_hash: None,
+        source_ref: None,
+        verdict: None,
+        data,
+        note: format!("Migrated v1 {key}: {rendered}"),
+        ts,
+    })
 }
 
 fn value_as_item_slice(val: Option<&Value>) -> &[Value] {
     match val {
         Some(Value::Array(arr)) => arr.as_slice(),
-        Some(v @ Value::Object(_)) => std::slice::from_ref(v),
-        Some(Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_)) | None => &[],
+        Some(v @ (Value::Object(_) | Value::String(_) | Value::Number(_) | Value::Bool(_))) => {
+            std::slice::from_ref(v)
+        }
+        Some(Value::Null) | None => &[],
     }
 }
 
-fn attach_entry_verification_meta(
+pub(crate) fn attach_entry_verification_meta(
     data: &mut BTreeMap<String, Value>,
     verification: Option<&str>,
     last_verified: Option<&str>,
@@ -155,7 +213,7 @@ fn attach_entry_verification_meta(
     }
 }
 
-fn build_fallback_item_record(
+pub(crate) fn build_fallback_item_record(
     source_key: &str,
     idx: usize,
     item: &Value,
@@ -249,16 +307,8 @@ fn build_claim_verification(
     ctx: &ClaimContext<'_>,
     tier3_downgrades: &mut usize,
 ) -> Result<MetaRecord, FesError> {
-    let cid = obj
-        .get("id")
-        .and_then(value_as_trimmed_string)
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| format!("c{}", ctx.idx + 1));
-    let ctype = obj
-        .get("type")
-        .and_then(value_as_trimmed_string)
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "claim".to_owned());
+    let cid = non_empty_scalar(obj.get("id")).unwrap_or_else(|| format!("c{}", ctx.idx + 1));
+    let ctype = non_empty_scalar(obj.get("type")).unwrap_or_else(|| "claim".to_owned());
     let cval = obj
         .get("value")
         .and_then(value_as_trimmed_string)
@@ -281,7 +331,6 @@ fn build_claim_verification(
 
     let (parsed_target, quote_opt) = select_claim_anchor(ctx, &cval);
     let note = format_claim_note(&cid, &ctype, &cval, &cqual);
-
     let mut verdict = map_verdict(ctx.verification, cread.as_deref(), !curl.is_empty());
     let tier = map_source_tier(raw_tier.as_deref(), csource_kind.as_deref(), &curl);
     if tier == "3" && verdict == "verified" {
@@ -289,27 +338,7 @@ fn build_claim_verification(
         *tier3_downgrades += 1;
     }
 
-    let mut data: BTreeMap<String, Value> =
-        obj.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-    data.insert("source_key".to_owned(), Value::String("claims".to_owned()));
-    data.insert("claim_index".to_owned(), Value::Number(ctx.idx.into()));
-    insert_normalized_data_field(&mut data, "source_tier", "v1_source_tier", tier);
-    data.insert("v1_claim_id".to_owned(), Value::String(cid));
-    let excerpt = (!cspan.is_empty())
-        .then_some(cspan)
-        .or_else(|| (!cval.is_empty()).then_some(cval));
-    if let Some(ex) = excerpt {
-        data.entry("excerpt".to_owned())
-            .or_insert_with(|| Value::String(ex));
-    }
-    let as_of = ["as_of", "date", "verified_at", "last_verified"]
-        .into_iter()
-        .find_map(|k| normalize_as_of(obj.get(k).and_then(value_as_trimmed_string)))
-        .or_else(|| ctx.default_as_of.map(str::to_owned));
-    if let Some(ao) = as_of {
-        insert_normalized_data_field(&mut data, "as_of", "v1_as_of", &ao);
-    }
-
+    let data = build_claim_data_map(obj, ctx, &cid, tier, &cspan, &cval);
     let record_ts = object_timestamp(
         obj,
         &[
@@ -328,19 +357,55 @@ fn build_claim_verification(
         &parsed_target,
         quote_opt.as_deref(),
     )?);
-    let source_ref = (!curl.is_empty()).then_some(curl);
 
     Ok(make_meta_record(NewMetaSpec {
         kind: MetaKind::Verification,
         target: &target_str,
         quote: quote_opt,
         value_hash,
-        source_ref,
+        source_ref: (!curl.is_empty()).then_some(curl),
         verdict: Some(verdict),
         data,
         note,
         ts: record_ts,
     }))
+}
+
+fn build_claim_data_map(
+    obj: &serde_json::Map<String, Value>,
+    ctx: &ClaimContext<'_>,
+    cid: &str,
+    tier: &str,
+    cspan: &str,
+    cval: &str,
+) -> BTreeMap<String, Value> {
+    let mut data: BTreeMap<String, Value> =
+        obj.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    insert_normalized_data_field(&mut data, "source_key", "v1_source_key", "claims");
+    insert_normalized_json_field(
+        &mut data,
+        "claim_index",
+        "v1_claim_index",
+        Value::Number(ctx.idx.into()),
+    );
+    insert_normalized_data_field(&mut data, "source_tier", "v1_source_tier", tier);
+    insert_normalized_data_field(&mut data, "v1_claim_id", "v1_orig_claim_id", cid);
+
+    let excerpt = (!cspan.is_empty())
+        .then_some(cspan)
+        .or_else(|| (!cval.is_empty()).then_some(cval));
+    if let Some(ex) = excerpt {
+        data.entry("excerpt".to_owned())
+            .or_insert_with(|| Value::String(ex.to_owned()));
+    }
+    let as_of = ["as_of", "date", "verified_at", "last_verified"]
+        .into_iter()
+        .find_map(|k| normalize_as_of(obj.get(k).and_then(value_as_trimmed_string)))
+        .or_else(|| ctx.default_as_of.map(str::to_owned));
+    if let Some(ao) = as_of {
+        insert_normalized_data_field(&mut data, "as_of", "v1_as_of", &ao);
+    }
+    data
 }
 
 fn select_claim_anchor(ctx: &ClaimContext<'_>, cval: &str) -> (MetaAnchorTarget, Option<String>) {
@@ -363,156 +428,6 @@ fn format_claim_note(cid: &str, ctype: &str, cval: &str, cqual: &str) -> String 
         note_parts.push(format!("({})", collapse_ascii_whitespace(cqual)));
     }
     note_parts.join(" ")
-}
-
-struct SourceContext<'a> {
-    verification: Option<&'a str>,
-    last_verified: Option<&'a str>,
-    verified_at: Option<&'a str>,
-    entry_date: Option<&'a str>,
-    entry_ts: Option<DateTime<Utc>>,
-}
-
-fn append_source_records(
-    sources: &[Value],
-    parsed: &ParsedEntry,
-    ctx: &SourceContext<'_>,
-    attached_entry_verif: &mut bool,
-    records: &mut Vec<MetaRecord>,
-    tier3_downgrades: &mut usize,
-) -> Result<(), FesError> {
-    let entry_hash = compute_target_hash(parsed, &MetaAnchorTarget::Entry, None)?;
-    for (idx, item) in sources.iter().enumerate() {
-        if item.is_string() {
-            continue;
-        }
-        let Some(obj) = item.as_object() else {
-            records.push(build_fallback_item_record(
-                "sources",
-                idx,
-                item,
-                ctx.entry_ts,
-            ));
-            continue;
-        };
-        let rec = build_single_source_record(
-            idx,
-            obj,
-            &entry_hash,
-            ctx,
-            attached_entry_verif,
-            tier3_downgrades,
-        );
-        records.push(rec);
-    }
-    Ok(())
-}
-
-fn build_single_source_record(
-    idx: usize,
-    obj: &serde_json::Map<String, Value>,
-    entry_hash: &str,
-    ctx: &SourceContext<'_>,
-    attached_entry_verif: &mut bool,
-    tier3_downgrades: &mut usize,
-) -> MetaRecord {
-    let stitle = obj
-        .get("title")
-        .and_then(value_as_trimmed_string)
-        .unwrap_or_default();
-    let surl = obj
-        .get("url")
-        .and_then(value_as_trimmed_string)
-        .unwrap_or_default();
-    let spub = obj
-        .get("publisher")
-        .and_then(value_as_trimmed_string)
-        .unwrap_or_default();
-    let as_of = [
-        obj.get("date").and_then(value_as_trimmed_string),
-        obj.get("fetched").and_then(value_as_trimmed_string),
-        obj.get("accessed").and_then(value_as_trimmed_string),
-        ctx.last_verified.map(str::to_owned),
-        ctx.entry_date.map(str::to_owned),
-    ]
-    .into_iter()
-    .find_map(normalize_as_of);
-
-    let raw_tier = obj.get("tier").and_then(value_as_trimmed_string);
-    let source_kind = obj.get("source_kind").and_then(value_as_trimmed_string);
-    let tier = map_source_tier(raw_tier.as_deref(), source_kind.as_deref(), &surl);
-    let is_verified = ctx
-        .verification
-        .is_some_and(|v| v.eq_ignore_ascii_case("source-verified"))
-        || (ctx.last_verified.is_some() && !surl.is_empty());
-    let mut verdict = if is_verified {
-        "verified"
-    } else {
-        "unconfirmed"
-    };
-    if tier == "3" && verdict == "verified" {
-        verdict = "unconfirmed";
-        *tier3_downgrades += 1;
-    }
-
-    let label = if !stitle.is_empty() {
-        stitle.as_str()
-    } else if !surl.is_empty() {
-        surl.as_str()
-    } else {
-        "source"
-    };
-    let mut note = format!("Migrated v1 source: {}", collapse_ascii_whitespace(label));
-    if !spub.is_empty() {
-        note.push_str(&format!(" ({spub})"));
-    }
-
-    let mut data: BTreeMap<String, Value> =
-        obj.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-    data.insert("source_key".to_owned(), Value::String("sources".to_owned()));
-    data.insert("source_index".to_owned(), Value::Number(idx.into()));
-    insert_normalized_data_field(&mut data, "source_tier", "v1_source_tier", tier);
-    if let Some(ao) = as_of {
-        insert_normalized_data_field(&mut data, "as_of", "v1_as_of", &ao);
-    }
-    if !*attached_entry_verif {
-        attach_entry_verification_meta(
-            &mut data,
-            ctx.verification,
-            ctx.last_verified,
-            ctx.verified_at,
-        );
-        *attached_entry_verif = true;
-    }
-
-    let record_ts = object_timestamp(
-        obj,
-        &[
-            "fetched",
-            "verified_at",
-            "ts",
-            "timestamp",
-            "accessed",
-            "date",
-            "as_of",
-        ],
-    )
-    .or(ctx.entry_ts);
-    let source_ref = (!surl.is_empty())
-        .then_some(surl)
-        .or_else(|| (!stitle.is_empty()).then_some(stitle));
-
-    make_meta_record(NewMetaSpec {
-        kind: MetaKind::Verification,
-        target: "entry",
-        quote: None,
-        value_hash: Some(entry_hash.to_owned()),
-        source_ref,
-        verdict: Some(verdict),
-        data,
-        note,
-        ts: record_ts,
-    })
 }
 
 fn append_bare_verification(
@@ -552,19 +467,4 @@ fn append_bare_verification(
         ts: entry_ts,
     }));
     Ok(())
-}
-
-fn insert_normalized_data_field(
-    data: &mut BTreeMap<String, Value>,
-    key: &str,
-    backup_key: &str,
-    normalized: &str,
-) {
-    let norm_val = Value::String(normalized.to_owned());
-    if let Some(prev) = data.get(key) {
-        if prev != &norm_val {
-            data.insert(backup_key.to_owned(), prev.clone());
-        }
-    }
-    data.insert(key.to_owned(), norm_val);
 }

@@ -28,6 +28,18 @@ pub(crate) fn check_git_worktree_state(dir: &Path) -> GitWorktreeState {
     if !inside.status.success() || String::from_utf8_lossy(&inside.stdout).trim() != "true" {
         return GitWorktreeState::NotAGitRepo("directory is not inside a git work tree".to_owned());
     }
+    if let Ok(ignored) = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["check-ignore", "-q", "."])
+        .output()
+    {
+        if ignored.status.code() == Some(0) {
+            return GitWorktreeState::NotAGitRepo(
+                "directory is gitignored inside parent git repository".to_owned(),
+            );
+        }
+    }
     let status = match Command::new("git")
         .arg("-C")
         .arg(dir)
@@ -88,7 +100,42 @@ pub(crate) fn copy_existing_meta_files(source_dir: &Path, dest_dir: &Path) -> Re
                     ),
                 )
             })?;
+        } else {
+            merge_meta_file_paths(&path, &target)?;
         }
+    }
+    Ok(())
+}
+
+fn merge_meta_file_paths(src_path: &Path, dst_path: &Path) -> Result<(), FesError> {
+    let src_raw = std::fs::read_to_string(src_path).map_err(|e| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed reading '{}': {e}", src_path.display()),
+        )
+    })?;
+    let dst_raw = std::fs::read_to_string(dst_path).map_err(|e| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed reading '{}': {e}", dst_path.display()),
+        )
+    })?;
+    let Ok(src_recs) = parse_meta_jsonl(&src_raw) else {
+        return Ok(());
+    };
+    let Ok(mut dst_recs) = parse_meta_jsonl(&dst_raw) else {
+        return Ok(());
+    };
+    let (added, updated) = merge_meta_records(&mut dst_recs, &src_recs);
+    if added == 0 && !updated {
+        return Ok(());
+    }
+    let mut buf = String::new();
+    for rec in &dst_recs {
+        buf.push_str(&encode_meta_jsonl_line(rec)?);
+    }
+    if buf != dst_raw {
+        atomic_write_bytes(dst_path, buf.as_bytes())?;
     }
     Ok(())
 }
@@ -147,13 +194,17 @@ pub(crate) fn write_meta_file_merged(
     let dest_meta_path = prep.dest_dir.join(".kb").join("meta").join(&filename);
     let src_meta_path = prep.source_dir.join(".kb").join("meta").join(&filename);
 
+    let mut src_added = 0usize;
+    let mut src_updated = false;
     let (existing_raw, mut merged) = if dest_meta_path.is_file() {
         let (raw, mut recs) =
             load_existing_meta_records(&dest_meta_path, prep, &entry.id, outcome)?;
         if prep.source_dir != prep.dest_dir && src_meta_path.is_file() {
             let (_, src_recs) =
                 load_existing_meta_records(&src_meta_path, prep, &entry.id, outcome)?;
-            let _ = merge_meta_records(&mut recs, &src_recs);
+            let (sa, su) = merge_meta_records(&mut recs, &src_recs);
+            src_added = sa;
+            src_updated = su;
         }
         (raw, recs)
     } else if prep.source_dir != prep.dest_dir && src_meta_path.is_file() {
@@ -163,7 +214,9 @@ pub(crate) fn write_meta_file_merged(
     };
 
     let (added, updated) = merge_meta_records(&mut merged, &entry.meta_records);
-    if existing_raw.is_some() && added == 0 && !updated && dest_meta_path.is_file() {
+    let total_added = src_added + added;
+    let any_updated = src_updated || updated;
+    if existing_raw.is_some() && total_added == 0 && !any_updated && dest_meta_path.is_file() {
         return Ok(0);
     }
 
@@ -175,7 +228,7 @@ pub(crate) fn write_meta_file_merged(
         return Ok(0);
     }
     atomic_write_bytes(&dest_meta_path, buf.as_bytes())?;
-    Ok(added)
+    Ok(total_added)
 }
 
 fn load_existing_meta_records(
@@ -268,4 +321,29 @@ fn migrated_record_fingerprint(rec: &MetaRecord) -> String {
     blake3::hash(payload.to_string().as_bytes())
         .to_hex()
         .to_string()
+}
+
+pub(crate) fn infer_single_kb_name(kb_dir: &Path, override_name: Option<&str>) -> String {
+    if let Some(explicit) = override_name.map(str::trim).filter(|s| !s.is_empty()) {
+        return explicit.to_owned();
+    }
+    let kb_yaml_path = kb_dir.join("kb.yaml");
+    if let Ok(raw) = std::fs::read_to_string(&kb_yaml_path) {
+        if let Ok(val) = serde_yaml::from_str::<serde_yaml::Value>(&raw) {
+            if let Some(name) = val
+                .get("name")
+                .and_then(serde_yaml::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                return name.to_owned();
+            }
+        }
+    }
+    let canon = std::fs::canonicalize(kb_dir).unwrap_or_else(|_| kb_dir.to_path_buf());
+    canon
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(EntryId::slugify)
+        .unwrap_or_else(|| "kb".to_owned())
 }

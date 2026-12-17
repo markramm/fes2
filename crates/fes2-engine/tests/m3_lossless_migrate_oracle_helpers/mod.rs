@@ -42,14 +42,41 @@ pub fn assert_zero_loss_entry(
         if trimmed.is_empty() {
             continue;
         }
-        let found = v2_haystack_vals
-            .iter()
-            .any(|cand| cand == trimmed || cand.contains(trimmed));
+        let require_exact = trimmed.len() <= 4 || trimmed.bytes().all(|b| b.is_ascii_digit());
+        let found = v2_haystack_vals.iter().any(|cand| {
+            if require_exact {
+                cand == trimmed
+            } else {
+                cand == trimmed || cand.contains(trimmed)
+            }
+        });
         assert!(
             found,
             "ZERO-LOSS ORACLE FAILURE on '{entry_label}' at v1 path '{path}': value {trimmed:?} was lost or truncated!"
         );
     }
+}
+
+/// Asserts exact byte-for-byte Markdown body preservation across migration.
+pub fn assert_exact_body_preserved(entry_label: &str, v1_raw: &str, v2_raw: &str) {
+    assert_eq!(
+        extract_markdown_body(v1_raw),
+        extract_markdown_body(v2_raw),
+        "BODY DRIFT on '{entry_label}': Markdown body changed during migration"
+    );
+}
+
+fn extract_markdown_body(raw: &str) -> &str {
+    let Some(rest) = raw.strip_prefix("---\n") else {
+        return raw;
+    };
+    let Some((_, after)) = rest.split_once("\n---") else {
+        return raw;
+    };
+    after
+        .strip_prefix("\r\n")
+        .or_else(|| after.strip_prefix('\n'))
+        .unwrap_or(after)
 }
 
 fn collect_leaf_strings(v: &Value, out: &mut Vec<String>) {
@@ -102,6 +129,7 @@ pub fn parse_yaml_fm_map(raw: &str) -> BTreeMap<String, Value> {
         .collect()
 }
 
+#[allow(dead_code)]
 pub fn write_rich_v1_corpus(src: &Path) -> (String, String, String, String) {
     let research = src.join("research-kb");
     let archive = src.join("archive-kb");

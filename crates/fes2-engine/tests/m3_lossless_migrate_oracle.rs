@@ -10,7 +10,9 @@ use fes2_model::{
     MigrateRequest, NeighborsRequest, Outcome, QueryRequest, Request, WhereClause,
 };
 use fes2_patch::{parse_entry, parse_meta_jsonl};
-use helpers::{assert_zero_loss_entry, parse_yaml_fm_map, write_rich_v1_corpus};
+use helpers::{
+    assert_exact_body_preserved, assert_zero_loss_entry, parse_yaml_fm_map, write_rich_v1_corpus,
+};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -243,6 +245,7 @@ fn assert_zero_loss_across_all_entries(src: &Path, out: &Path) {
         } else {
             Vec::new()
         };
+        assert_exact_body_preserved(rel, &v1_raw, &v2_raw);
         assert_zero_loss_entry(rel, &v1_fm, &v2_fm, &meta);
     }
 }

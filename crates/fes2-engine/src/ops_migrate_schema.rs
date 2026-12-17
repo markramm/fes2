@@ -1,14 +1,15 @@
 use crate::ops_migrate_protocols::{
     infer_relation_spec, normalize_relation_name, synthesize_type_protocols,
 };
-use crate::ops_migrate_task::{build_task_state_machine, collect_task_states, insert_task_fields};
+use crate::ops_migrate_task::{
+    build_task_state_machine, collect_task_states, default_orient_profiles, insert_task_fields,
+};
 use crate::ops_migrate_transform::{is_iso_date_str, RELATION_FIELDS};
 use crate::ops_migrate_types::normalize_type_kebab;
 use crate::ops_migrate_yaml::yaml_to_json_map;
 use fes2_model::{
-    EpistemicPolicySpec, ErrorCode, FesError, FieldSpec, FieldType, KbSchema, OrientProfileSpec,
-    OrientSectionSpec, RelationSpec, TypeSpec, UNIVERSAL_OPTIONAL_FIELDS,
-    UNIVERSAL_REQUIRED_FIELDS,
+    EpistemicPolicySpec, ErrorCode, FesError, FieldSpec, FieldType, KbSchema, RelationSpec,
+    TypeSpec, UNIVERSAL_OPTIONAL_FIELDS, UNIVERSAL_REQUIRED_FIELDS,
 };
 use fes2_protocols::validate_schema_protocols;
 use serde_json::Value;
@@ -191,20 +192,80 @@ fn build_type_spec(
     let v1_fields = v1_type
         .and_then(|t| t.get("fields"))
         .and_then(Value::as_object);
+    let mut fields = populate_type_fields(etype, observed, extra_rels, all_relations, v1_fields);
 
+    let description = v1_type
+        .and_then(|t| t.get("description"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| Some(format!("Migrated v2 '{etype}' entries in {kb_name}")));
+    let default_path = resolve_type_default_path(etype, v1_type);
+
+    let state_machine = if etype == "task" {
+        let observed_statuses = observed.get("status").map(Vec::as_slice).unwrap_or(&[]);
+        let states = collect_task_states(observed_statuses, v1_fields);
+        let blocked_inv = all_relations
+            .get("blocked_by")
+            .map_or("blocks", |r| r.inverse.as_str());
+        insert_task_fields(&mut fields, &states, blocked_inv);
+        Some(build_task_state_machine(&states))
+    } else {
+        None
+    };
+
+    let protocols = synthesize_type_protocols(etype, &fields, v1_type, v1_fields);
+
+    TypeSpec {
+        description,
+        id_template: None,
+        default_path,
+        enforce_path: false,
+        protocols,
+        state_machine,
+        unique_while_open: None,
+        fields,
+    }
+}
+
+fn is_observed_ref_list_compatible(vals: Option<&Vec<Value>>) -> bool {
+    let Some(items) = vals else {
+        return true;
+    };
+    items.iter().all(|v| match v {
+        Value::Null | Value::String(_) | Value::Number(_) | Value::Bool(_) => true,
+        Value::Array(arr) => arr
+            .iter()
+            .all(|e| matches!(e, Value::String(_) | Value::Number(_) | Value::Bool(_))),
+        Value::Object(_) => false,
+    })
+}
+
+fn populate_type_fields(
+    etype: &str,
+    observed: &BTreeMap<String, Vec<Value>>,
+    extra_rels: Option<&BTreeSet<String>>,
+    all_relations: &BTreeMap<String, RelationSpec>,
+    v1_fields: Option<&serde_json::Map<String, Value>>,
+) -> BTreeMap<String, FieldSpec> {
     let mut fields = BTreeMap::new();
-    let mut declared_rels: BTreeSet<String> =
+    let mut candidate_rels: BTreeSet<String> =
         RELATION_FIELDS.iter().map(|r| (*r).to_owned()).collect();
     if let Some(rels) = extra_rels {
         for r in rels {
-            declared_rels.insert(r.clone());
+            candidate_rels.insert(r.clone());
         }
     }
-    for rel in &declared_rels {
-        let inverse = all_relations
-            .get(rel)
-            .map_or("related", |spec| spec.inverse.as_str());
-        fields.insert(rel.clone(), relation_field_spec(inverse));
+    let mut declared_rels = BTreeSet::new();
+    for rel in candidate_rels {
+        if is_observed_ref_list_compatible(observed.get(&rel)) {
+            let inverse = all_relations
+                .get(&rel)
+                .map_or("related", |spec| spec.inverse.as_str());
+            fields.insert(rel.clone(), relation_field_spec(inverse));
+            declared_rels.insert(rel);
+        }
     }
 
     for (fname, vals) in observed {
@@ -230,16 +291,14 @@ fn build_type_spec(
             .and_then(Value::as_object);
         fields.insert(fname.clone(), infer_field_spec(fname, vals, v1_f));
     }
+    fields
+}
 
-    let description = v1_type
-        .and_then(|t| t.get("description"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .or_else(|| Some(format!("Migrated v2 '{etype}' entries in {kb_name}")));
-
-    let default_path = v1_type
+fn resolve_type_default_path(
+    etype: &str,
+    v1_type: Option<&serde_json::Map<String, Value>>,
+) -> Option<String> {
+    v1_type
         .and_then(|t| t.get("default_path"))
         .and_then(Value::as_str)
         .map(str::to_owned)
@@ -257,29 +316,7 @@ fn build_type_spec(
             } else {
                 Some(format!("{etype}s/{{id}}.md"))
             }
-        });
-
-    let state_machine = if etype == "task" {
-        let observed_statuses = observed.get("status").map(Vec::as_slice).unwrap_or(&[]);
-        let states = collect_task_states(observed_statuses, v1_fields);
-        insert_task_fields(&mut fields, &states);
-        Some(build_task_state_machine(&states))
-    } else {
-        None
-    };
-
-    let protocols = synthesize_type_protocols(etype, &fields, v1_type, v1_fields);
-
-    TypeSpec {
-        description,
-        id_template: None,
-        default_path,
-        enforce_path: false,
-        protocols,
-        state_machine,
-        unique_while_open: None,
-        fields,
-    }
+        })
 }
 
 fn infer_field_spec(
@@ -422,142 +459,5 @@ fn relation_field_spec(inverse: &str) -> FieldSpec {
         properties: BTreeMap::new(),
         target_types: Vec::new(),
         inverse: Some(inverse.to_owned()),
-    }
-}
-
-fn default_orient_profiles() -> BTreeMap<String, OrientProfileSpec> {
-    let mut profiles = BTreeMap::new();
-    let keep_summary: Vec<String> = ["id", "title", "type", "status", "summary"]
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-    let evidence_follow: Vec<String> = [
-        "supports",
-        "contradicts",
-        "depends_on",
-        "related",
-        "supported_by",
-        "contradicted_by",
-        "depended_on_by",
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect();
-    let reviser_follow: Vec<String> = [
-        "related",
-        "supports",
-        "depends_on",
-        "supported_by",
-        "depended_on_by",
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect();
-
-    profiles.insert(
-        "investigator".to_owned(),
-        build_two_section_profile(
-            "Focal entry with verification tail and 1-hop relations",
-            1200,
-            (
-                "focal",
-                600,
-                &[("verification", 5), ("work_log", 3), ("comment", 3)],
-            ),
-            ("linked", 600, &evidence_follow, &keep_summary),
-        ),
-    );
-    profiles.insert(
-        "research-worker".to_owned(),
-        build_two_section_profile(
-            "Research worker context: focal entry, verifications/sweeps, and 1-hop evidence",
-            2400,
-            (
-                "focal",
-                1200,
-                &[
-                    ("verification", 8),
-                    ("sweep", 5),
-                    ("challenge", 5),
-                    ("work_log", 5),
-                ],
-            ),
-            ("evidence", 1200, &evidence_follow, &keep_summary),
-        ),
-    );
-    profiles.insert(
-        "editorial-reviser".to_owned(),
-        build_two_section_profile(
-            "Editorial reviser context: draft body, pass logs, review notes, and sources",
-            3500,
-            (
-                "draft",
-                2200,
-                &[
-                    ("pass_log", 10),
-                    ("review", 5),
-                    ("comment", 5),
-                    ("challenge", 5),
-                ],
-            ),
-            ("sources", 1300, &reviser_follow, &keep_summary),
-        ),
-    );
-    profiles.insert(
-        "editorial-fact-checker".to_owned(),
-        build_two_section_profile(
-            "Adversarial editorial fact-checker context: draft anchors, verifications, challenges, sweeps, and evidence",
-            4000,
-            (
-                "draft",
-                2000,
-                &[
-                    ("verification", 15),
-                    ("challenge", 10),
-                    ("sweep", 5),
-                    ("pass_log", 10),
-                    ("review", 5),
-                    ("comment", 10),
-                ],
-            ),
-            ("evidence", 2000, &evidence_follow, &keep_summary),
-        ),
-    );
-    profiles
-}
-
-fn build_two_section_profile(
-    description: &str,
-    budget_words: usize,
-    focal_spec: (&str, usize, &[(&str, usize)]),
-    refs_spec: (&str, usize, &[String], &[String]),
-) -> OrientProfileSpec {
-    let mut meta_tail = BTreeMap::new();
-    for (k, n) in focal_spec.2 {
-        meta_tail.insert((*k).to_owned(), *n);
-    }
-    OrientProfileSpec {
-        description: Some(description.to_owned()),
-        budget_words,
-        meta_tail_cap_words: None,
-        priority_kinds: Vec::new(),
-        sections: vec![
-            OrientSectionSpec {
-                name: focal_spec.0.to_owned(),
-                source: "entry".to_owned(),
-                id: Some("{id}".to_owned()),
-                cap_words: Some(focal_spec.1),
-                meta_tail,
-                ..OrientSectionSpec::default()
-            },
-            OrientSectionSpec {
-                name: refs_spec.0.to_owned(),
-                source: "refs".to_owned(),
-                follow: refs_spec.2.to_vec(),
-                keep: refs_spec.3.to_vec(),
-                cap_words: Some(refs_spec.1),
-                ..OrientSectionSpec::default()
-            },
-        ],
     }
 }

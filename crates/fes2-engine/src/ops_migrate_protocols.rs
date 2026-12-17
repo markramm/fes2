@@ -183,7 +183,7 @@ pub(crate) fn synthesize_type_protocols(
     if let Some(binding) = synthesize_temporal(fields, &presets) {
         protocols.insert("temporal".to_owned(), binding);
     }
-    if let Some(binding) = synthesize_locatable(fields) {
+    if let Some(binding) = synthesize_locatable(fields, &presets) {
         protocols.insert("locatable".to_owned(), binding);
     }
     if let Some(binding) = synthesize_quantifiable(etype, fields, v1_fields, &presets) {
@@ -272,7 +272,10 @@ fn synthesize_temporal(
     None
 }
 
-fn synthesize_locatable(fields: &BTreeMap<String, FieldSpec>) -> Option<serde_yaml::Value> {
+fn synthesize_locatable(
+    fields: &BTreeMap<String, FieldSpec>,
+    presets: &BTreeSet<String>,
+) -> Option<serde_yaml::Value> {
     let mut m = serde_yaml::Mapping::new();
     let s = |v: &str| serde_yaml::Value::String(v.to_owned());
 
@@ -301,15 +304,29 @@ fn synthesize_locatable(fields: &BTreeMap<String, FieldSpec>) -> Option<serde_ya
     for (slot, candidates) in [
         ("country", &["country", "country_code"][..]),
         ("region", &["region", "province"][..]),
-        ("state", &["state"][..]),
         ("subregion", &["subregion", "county", "city"][..]),
-        ("code", &["code", "postal_code", "zip"][..]),
         ("fips", &["fips", "fips_code"][..]),
         ("address", &["address", "street_address"][..]),
         ("place", &["place", "location"][..]),
     ] {
         if let Some(field) = find_text(candidates) {
             m.insert(s(slot), s(field));
+        }
+    }
+
+    let has_geo_preset = presets.contains("locatable")
+        || presets.contains("geo")
+        || presets.contains("location")
+        || presets.contains("place")
+        || presets.contains("facility");
+    if !m.is_empty() || has_geo_preset {
+        for (slot, candidates) in [
+            ("state", &["state"][..]),
+            ("code", &["code", "postal_code", "zip"][..]),
+        ] {
+            if let Some(field) = find_text(candidates) {
+                m.insert(s(slot), s(field));
+            }
         }
     }
 

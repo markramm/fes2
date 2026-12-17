@@ -419,34 +419,120 @@ const GOV_DOMAINS: &[&str] = &[
     "senate.gov",
 ];
 
+pub(crate) fn insert_normalized_json_field(
+    data: &mut BTreeMap<String, Value>,
+    key: &str,
+    backup_key: &str,
+    normalized: Value,
+) {
+    if let Some(prev) = data.get(key).filter(|p| *p != &normalized).cloned() {
+        data.entry(backup_key.to_owned()).or_insert(prev);
+    }
+    data.insert(key.to_owned(), normalized);
+}
+
+pub(crate) fn insert_normalized_data_field(
+    data: &mut BTreeMap<String, Value>,
+    key: &str,
+    backup_key: &str,
+    normalized: &str,
+) {
+    insert_normalized_json_field(data, key, backup_key, Value::String(normalized.to_owned()));
+}
+
+fn extract_url_host(url: &str) -> Option<&str> {
+    let trimmed = url.trim();
+    let (_, after_scheme) = trimmed.split_once("://")?;
+    let authority = after_scheme.split(['/', '?', '#']).next()?;
+    let host_port = authority.rsplit_once('@').map_or(authority, |(_, hp)| hp);
+    let host = if let Some(rest) = host_port.strip_prefix('[') {
+        rest.split(']').next()?
+    } else {
+        host_port.split(':').next()?
+    };
+    let clean = host.trim_end_matches('.');
+    (!clean.is_empty()).then_some(clean)
+}
+
+fn is_gov_host(url: &str) -> bool {
+    let Some(host) = extract_url_host(url) else {
+        return false;
+    };
+    let h = host.to_ascii_lowercase();
+    GOV_DOMAINS.iter().any(|dom| {
+        if dom.starts_with('.') {
+            h.ends_with(dom)
+        } else {
+            h == *dom || h.ends_with(&format!(".{dom}"))
+        }
+    })
+}
+
+fn normalize_tier_token(raw: Option<&str>) -> String {
+    let lowered = raw.unwrap_or("").trim().to_ascii_lowercase();
+    let mut out = String::with_capacity(lowered.len());
+    let mut prev_dash = false;
+    for ch in lowered.chars() {
+        if ch.is_ascii_whitespace() || ch == '_' || ch == '-' {
+            if !out.is_empty() && !prev_dash {
+                out.push('-');
+                prev_dash = true;
+            }
+        } else {
+            out.push(ch);
+            prev_dash = false;
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    out
+}
+
 pub(crate) fn map_source_tier(
     raw_tier: Option<&str>,
     source_kind: Option<&str>,
     url: &str,
 ) -> &'static str {
-    let t = raw_tier.unwrap_or("").trim().to_ascii_lowercase();
-    let sk = source_kind.unwrap_or("").trim().to_ascii_lowercase();
-    let u = url.to_ascii_lowercase();
-    let is_gov = GOV_DOMAINS.iter().any(|dom| u.contains(dom));
+    let t = normalize_tier_token(raw_tier);
+    let sk = normalize_tier_token(source_kind);
+    let is_gov = is_gov_host(url);
 
     if matches!(
         t.as_str(),
-        "0" | "0-primary" | "1" | "1a" | "1b" | "1-equivalent" | "1-equiv" | "primary" | "tier1"
+        "0" | "0-primary"
+            | "1"
+            | "1a"
+            | "1b"
+            | "1-equivalent"
+            | "1-equiv"
+            | "primary"
+            | "tier1"
+            | "tier-1"
+            | "tier-1a"
+            | "tier-1b"
     ) || matches!(
         sk.as_str(),
-        "primary" | "primary-party" | "primary (publisher's own description)" | "tier1"
+        "primary" | "primary-party" | "primary-(publisher's-own-description)" | "tier1" | "tier-1"
     ) {
-        if t == "1b" {
+        if matches!(t.as_str(), "1b" | "tier-1b") {
             return "1B";
         }
         return if is_gov { "1A" } else { "1B" };
     }
     if matches!(
         t.as_str(),
-        "3" | "3-commentary" | "tier3" | "commentary" | "tertiary" | "blog" | "opinion" | "social"
+        "3" | "3-commentary"
+            | "tier3"
+            | "tier-3"
+            | "commentary"
+            | "tertiary"
+            | "blog"
+            | "opinion"
+            | "social"
     ) || matches!(
         sk.as_str(),
-        "commentary" | "blog" | "opinion" | "social" | "tertiary" | "tier3"
+        "commentary" | "blog" | "opinion" | "social" | "tertiary" | "tier3" | "tier-3"
     ) {
         return "3";
     }

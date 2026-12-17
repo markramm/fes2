@@ -116,3 +116,16 @@ MCP preserves the static 15-tool surface (`ADR-0003`):
 - `kb_query` accepts `mode` (`"lexical" | "semantic" | "hybrid"`) and `rerank` (`boolean`).
 - `tools/call` responses return `{ "content": [{ "type": "text", "text": "..." }], "structuredContent": <Outcome>, "isError": false }` on success, or `{ "content": [{ "type": "text", "text": "<FesError JSON>" }], "isError": true }` on refusal.
 - Builds compiled with `--no-default-features` refuse `"semantic"`, `"hybrid"`, `rerank: true`, and `sync { embed: true }` with `INVALID_ARGUMENT` across CLI, HTTP `/api/v2/rpc`, and MCP.
+
+---
+
+## 5. Migration & Read-Only KB Contracts (`migrate`, `KbSchema.read_only`)
+
+- **Read-only KB enforcement (`kb.yaml`):**
+  - `read_only: true` (default `false`) marks a KB as immutable at runtime.
+  - All mutating requests targeting a read-only KB (`create`, `patch`, `delete`, `claim`, `release`, `transition`, `annotate`, `meta_resolve`, `schema_evolve`) fail with `PERMISSION_DENIED`.
+- **Fail-closed `--in-place` migration:**
+  - `migrate --in-place` without `--force` fails with `CONFLICT` when the source directory is dirty, is not inside a git work tree, or is gitignored inside a parent git repository.
+- **Lossless meta merge & skipped accounting (`MigrateOutcome`):**
+  - Re-running `migrate` merges `.kb/meta/<encoded-id>.jsonl` idempotently by deterministic record ID and content fingerprint, preserving hand-authored destination records and merging newly added source records on `--out --force`.
+  - Unparseable files and `--max-entries`-excluded files are reported in `skipped` and `warnings`; unparseable files are also copied verbatim into `--out` so non-migrated files never vanish silently.

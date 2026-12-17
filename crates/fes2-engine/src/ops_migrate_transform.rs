@@ -62,6 +62,7 @@ pub(crate) fn transform_markdown_bytes(
     raw: &[u8],
     normalizer: &TypeNormalizer,
     schema_types: &BTreeSet<String>,
+    is_valid_v2: bool,
 ) -> Result<TransformedEntry, FesError> {
     let (fm_inner, sep, body_bytes, fm_bytes_before) = split_frontmatter_bytes(raw);
     let fm_str = std::str::from_utf8(fm_inner).map_err(|e| {
@@ -90,7 +91,7 @@ pub(crate) fn transform_markdown_bytes(
     let etype = normalizer.resolve(&raw_etype, schema_types)?;
     let type_normalized = normalizer.is_active() && etype != raw_etype;
 
-    if can_preserve_v2_frontmatter(raw, &fm_map, &etype, STRIP_KEYS) {
+    if can_preserve_v2_frontmatter(raw, &fm_map, &etype, STRIP_KEYS, is_valid_v2) {
         let (cleaned_bytes, fm_bytes_after, changed_type) =
             apply_preserve_v2_type(raw, &etype, type_normalized, &mut fm_map)?;
         return Ok(TransformedEntry {
@@ -122,6 +123,7 @@ pub(crate) fn transform_markdown_bytes(
             fm_bytes_before,
             yaml_aliases_resolved,
             type_normalized,
+            is_valid_v2,
         },
         &fm_map,
     )
@@ -137,6 +139,7 @@ struct V1TransformArgs<'a> {
     fm_bytes_before: usize,
     yaml_aliases_resolved: usize,
     type_normalized: bool,
+    is_valid_v2: bool,
 }
 
 fn transform_v1_entry(
@@ -151,9 +154,17 @@ fn transform_v1_entry(
         .or_else(|| extract_first_h1(&body_lossy))
         .unwrap_or_else(|| args.eid.clone());
 
-    let (mut clean_fm, normalized_snapshot) =
-        build_clean_frontmatter(fm_map, &args.eid, &title, &args.etype);
-    let mut normalized = normalize_links_and_events(args.kb, &args.eid, fm_map, &clean_fm);
+    let (mut clean_fm, mut normalized_snapshot) =
+        build_clean_frontmatter(fm_map, &args.eid, &title, &args.etype, args.is_valid_v2);
+    let mut normalized =
+        normalize_links_and_events(args.kb, &args.eid, &args.etype, fm_map, &clean_fm);
+    let mut emitted_relations = BTreeSet::new();
+    for (rel_name, handles) in normalized.buckets {
+        if !handles.is_empty() {
+            emitted_relations.insert(rel_name.clone());
+            merge_relation_handles(&mut clean_fm, &rel_name, handles, &mut normalized_snapshot);
+        }
+    }
     if !normalized_snapshot.is_empty() {
         let mut data = BTreeMap::new();
         data.insert(
@@ -171,16 +182,14 @@ fn transform_v1_entry(
                 data,
             });
     }
-    let mut emitted_relations = BTreeSet::new();
-    for (rel_name, handles) in normalized.buckets {
-        if !handles.is_empty() {
-            emitted_relations.insert(rel_name.clone());
-            merge_relation_handles(&mut clean_fm, &rel_name, handles);
-        }
-    }
 
-    let (cleaned_bytes, fm_bytes_after) =
-        render_migrated_entry_bytes(args.raw, &clean_fm, args.sep, args.body_bytes)?;
+    let (cleaned_bytes, fm_bytes_after) = render_migrated_entry_bytes(
+        args.raw,
+        &clean_fm,
+        args.sep,
+        args.body_bytes,
+        args.yaml_aliases_resolved,
+    )?;
     let cleaned_lossy = String::from_utf8_lossy(&cleaned_bytes);
     let parsed_cleaned = parse_entry_lenient(&cleaned_lossy, &args.eid)?;
     let (meta_records, tier3_downgrades) = extract_meta_records(
@@ -213,14 +222,33 @@ fn merge_relation_handles(
     clean_fm: &mut BTreeMap<String, Value>,
     rel_name: &str,
     handles: Vec<String>,
+    snapshot: &mut BTreeMap<String, Value>,
 ) {
     let mut merged: Vec<String> = match clean_fm.get(rel_name) {
-        Some(Value::Array(arr)) => arr.iter().filter_map(value_as_trimmed_string).collect(),
+        Some(existing @ Value::Array(arr)) => {
+            let mut items = Vec::with_capacity(arr.len());
+            let mut dropped_any = false;
+            for item in arr {
+                match value_as_trimmed_string(item) {
+                    Some(s) if !s.is_empty() => items.push(s),
+                    Some(_) | None => dropped_any = true,
+                }
+            }
+            if dropped_any {
+                snapshot
+                    .entry(rel_name.to_owned())
+                    .or_insert_with(|| existing.clone());
+            }
+            items
+        }
         Some(Value::String(s)) if !s.trim().is_empty() => vec![s.trim().to_owned()],
-        Some(
-            Value::String(_) | Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_),
-        )
-        | None => Vec::new(),
+        Some(Value::String(_) | Value::Null) | None => Vec::new(),
+        Some(other @ (Value::Bool(_) | Value::Number(_) | Value::Object(_))) => {
+            snapshot
+                .entry(rel_name.to_owned())
+                .or_insert_with(|| other.clone());
+            Vec::new()
+        }
     };
     for h in handles {
         if !merged.contains(&h) {
@@ -238,31 +266,36 @@ fn render_migrated_entry_bytes(
     clean_fm: &BTreeMap<String, Value>,
     sep: &[u8],
     body_bytes: &[u8],
+    yaml_aliases_resolved: usize,
 ) -> Result<(Vec<u8>, usize), FesError> {
-    if let Ok(raw_str) = std::str::from_utf8(raw) {
-        if let Ok(parsed) = parse_entry(raw_str) {
-            let mut ops = Vec::new();
-            for existing_key in parsed.fields.keys() {
-                if !clean_fm.contains_key(existing_key)
-                    && !matches!(existing_key.as_str(), "id" | "title" | "type")
-                {
-                    ops.push(PatchOp::Unset {
-                        field: existing_key.clone(),
-                    });
+    if yaml_aliases_resolved == 0 {
+        if let Ok(raw_str) = std::str::from_utf8(raw) {
+            if let Ok(parsed) = parse_entry(raw_str) {
+                let mut ops = Vec::new();
+                for existing_key in parsed.fields.keys() {
+                    if !clean_fm.contains_key(existing_key)
+                        && !matches!(existing_key.as_str(), "id" | "title" | "type")
+                    {
+                        ops.push(PatchOp::Unset {
+                            field: existing_key.clone(),
+                        });
+                    }
                 }
-            }
-            for (k, v) in clean_fm {
-                if parsed.fields.get(k) != Some(v) {
-                    ops.push(PatchOp::Set {
-                        field: k.clone(),
-                        value: v.clone(),
-                    });
+                for (k, v) in clean_fm {
+                    if parsed.fields.get(k) != Some(v) {
+                        ops.push(PatchOp::Set {
+                            field: k.clone(),
+                            value: v.clone(),
+                        });
+                    }
                 }
-            }
-            if let Ok(patched) = apply_patch_ops(raw_str, &ops) {
-                let bytes = patched.content.into_bytes();
-                let fm_len = split_frontmatter_bytes(&bytes).3;
-                return Ok((bytes, fm_len));
+                if let Ok(patched) = apply_patch_ops(raw_str, &ops) {
+                    if patched.parsed.fields == *clean_fm {
+                        let bytes = patched.content.into_bytes();
+                        let fm_len = split_frontmatter_bytes(&bytes).3;
+                        return Ok((bytes, fm_len));
+                    }
+                }
             }
         }
     }
@@ -290,11 +323,18 @@ pub(crate) fn extract_first_h1(body: &str) -> Option<String> {
     None
 }
 
+struct CleanFieldCtx<'a> {
+    etype: &'a str,
+    is_valid_v2: bool,
+    fm: &'a BTreeMap<String, Value>,
+}
+
 fn build_clean_frontmatter(
     fm: &BTreeMap<String, Value>,
     eid: &str,
     title: &str,
     etype: &str,
+    is_valid_v2: bool,
 ) -> (BTreeMap<String, Value>, BTreeMap<String, Value>) {
     let mut clean = BTreeMap::new();
     let mut snapshot = BTreeMap::new();
@@ -302,6 +342,11 @@ fn build_clean_frontmatter(
     clean.insert("title".to_owned(), Value::String(title.to_owned()));
     clean.insert("type".to_owned(), Value::String(etype.to_owned()));
 
+    let ctx = CleanFieldCtx {
+        etype,
+        is_valid_v2,
+        fm,
+    };
     for (k, v) in fm {
         if STRIP_KEYS.contains(&k.as_str())
             || matches!(k.as_str(), "id" | "title" | "type")
@@ -309,10 +354,10 @@ fn build_clean_frontmatter(
         {
             continue;
         }
-        apply_clean_field(k, v, etype, fm, &mut clean, &mut snapshot);
+        apply_clean_field(k, v, &ctx, &mut clean, &mut snapshot);
     }
 
-    if etype == "task" {
+    if etype == "task" && !is_valid_v2 {
         clean
             .entry("status".to_owned())
             .or_insert_with(|| Value::String("open".to_owned()));
@@ -326,8 +371,7 @@ fn build_clean_frontmatter(
 fn apply_clean_field(
     k: &str,
     v: &Value,
-    etype: &str,
-    fm: &BTreeMap<String, Value>,
+    ctx: &CleanFieldCtx<'_>,
     clean: &mut BTreeMap<String, Value>,
     snapshot: &mut BTreeMap<String, Value>,
 ) {
@@ -362,25 +406,69 @@ fn apply_clean_field(
         }
         return;
     }
-    if k == "status" && etype == "task" {
-        clean.insert(k.to_owned(), Value::String(preserve_task_status(Some(v))));
+    if ctx.etype == "task"
+        && !ctx.is_valid_v2
+        && apply_task_clean_field(k, v, ctx.fm, clean, snapshot)
+    {
         return;
     }
-    if k == "priority" && etype == "task" {
+    clean.insert(k.to_owned(), v.clone());
+}
+
+fn apply_task_clean_field(
+    k: &str,
+    v: &Value,
+    fm: &BTreeMap<String, Value>,
+    clean: &mut BTreeMap<String, Value>,
+    snapshot: &mut BTreeMap<String, Value>,
+) -> bool {
+    if k == "status" {
+        let (status_str, fell_back) = preserve_task_status(Some(v));
+        if fell_back && !v.is_null() && v.as_str() != Some("") {
+            snapshot.insert("status".to_owned(), v.clone());
+        }
+        clean.insert(k.to_owned(), Value::String(status_str));
+        return true;
+    }
+    if k == "priority" {
         let (prio_str, prio_rank, lossy) = map_task_priority(Some(v));
         clean.insert("priority".to_owned(), Value::String(prio_str));
+        let mut rank_blocked = false;
         if let Some(rank) = prio_rank {
             if !fm.contains_key("rank") {
                 clean.insert("rank".to_owned(), Value::Number(rank.into()));
             } else {
-                snapshot.insert("priority".to_owned(), v.clone());
+                rank_blocked = true;
             }
-        } else if lossy {
+        }
+        if lossy || rank_blocked {
             snapshot.insert("priority".to_owned(), v.clone());
         }
-        return;
+        return true;
     }
-    clean.insert(k.to_owned(), v.clone());
+    if k == "rank" {
+        match v {
+            Value::Number(n) if n.as_i64().is_some() => {
+                clean.insert(k.to_owned(), v.clone());
+            }
+            Value::String(s) => {
+                if let Ok(parsed) = s.trim().parse::<i64>() {
+                    clean.insert(k.to_owned(), Value::Number(parsed.into()));
+                } else {
+                    snapshot.insert("rank".to_owned(), v.clone());
+                }
+            }
+            Value::Number(_)
+            | Value::Bool(_)
+            | Value::Array(_)
+            | Value::Object(_)
+            | Value::Null => {
+                snapshot.insert("rank".to_owned(), v.clone());
+            }
+        }
+        return true;
+    }
+    false
 }
 
 pub(crate) fn serialize_entry_bytes(
@@ -429,8 +517,12 @@ fn map_task_priority(raw: Option<&Value>) -> (String, Option<i64>, bool) {
     };
     match val {
         Value::Number(n) => {
-            if let Some(num) = n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)) {
+            if let Some(num) = n.as_i64() {
                 return (numeric_priority_bucket(num).to_owned(), Some(num), false);
+            }
+            if let Some(f) = n.as_f64() {
+                let num = f as i64;
+                return (numeric_priority_bucket(num).to_owned(), Some(num), true);
             }
             ("medium".to_owned(), None, true)
         }
@@ -462,10 +554,14 @@ fn numeric_priority_bucket(n: i64) -> &'static str {
     }
 }
 
-fn preserve_task_status(raw: Option<&Value>) -> String {
-    raw.and_then(value_as_trimmed_string)
+fn preserve_task_status(raw: Option<&Value>) -> (String, bool) {
+    match raw
+        .and_then(value_as_trimmed_string)
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "open".to_owned())
+    {
+        Some(s) => (s, false),
+        None => ("open".to_owned(), true),
+    }
 }
 
 pub(crate) fn is_iso_date_str(s: &str) -> bool {

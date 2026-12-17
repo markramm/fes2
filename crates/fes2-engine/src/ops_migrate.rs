@@ -3,7 +3,7 @@ use crate::fs_lock::{
 };
 use crate::ops_migrate_io::{
     check_git_worktree_state, copy_existing_meta_files, copy_skipped_entries_to_out,
-    write_meta_file_merged, GitWorktreeState,
+    infer_single_kb_name, write_meta_file_merged, GitWorktreeState,
 };
 use crate::ops_migrate_pin::diff_label;
 use crate::ops_migrate_schema::{build_v2_kb_yaml, SchemaEntryInput};
@@ -289,31 +289,6 @@ fn discover_from_library_toml(
     Ok(out)
 }
 
-fn infer_single_kb_name(kb_dir: &Path, override_name: Option<&str>) -> String {
-    if let Some(explicit) = override_name.map(str::trim).filter(|s| !s.is_empty()) {
-        return explicit.to_owned();
-    }
-    let kb_yaml_path = kb_dir.join("kb.yaml");
-    if let Ok(raw) = std::fs::read_to_string(&kb_yaml_path) {
-        if let Ok(val) = serde_yaml::from_str::<serde_yaml::Value>(&raw) {
-            if let Some(name) = val
-                .get("name")
-                .and_then(serde_yaml::Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                return name.to_owned();
-            }
-        }
-    }
-    let canon = std::fs::canonicalize(kb_dir).unwrap_or_else(|_| kb_dir.to_path_buf());
-    canon
-        .file_name()
-        .and_then(|s| s.to_str())
-        .map(EntryId::slugify)
-        .unwrap_or_else(|| "kb".to_owned())
-}
-
 fn prepare_kb(
     ctx: &PrepareKbCtx<'_>,
     outcome: &mut MigrateOutcome,
@@ -346,7 +321,14 @@ fn prepare_kb(
         }
     }
 
-    let scanned = scan_migrate_entries(ctx, &kb_cfg.schema_types, md_files, outcome, migrated_ids);
+    let scanned = scan_migrate_entries(
+        ctx,
+        &kb_cfg.schema_types,
+        kb_cfg.is_valid_v2,
+        md_files,
+        outcome,
+        migrated_ids,
+    );
     let mut entries = scanned.entries;
     let schema_inputs = scanned.schema_inputs;
     let skipped_paths = scanned.skipped_paths;
@@ -405,6 +387,7 @@ struct ScannedKbEntries {
 fn scan_migrate_entries(
     ctx: &PrepareKbCtx<'_>,
     schema_types: &BTreeSet<String>,
+    is_valid_v2: bool,
     md_files: Vec<PathBuf>,
     outcome: &mut MigrateOutcome,
     migrated_ids: &mut BTreeSet<(String, String)>,
@@ -430,7 +413,14 @@ fn scan_migrate_entries(
                 continue;
             }
         };
-        match transform_markdown_bytes(&kb.name, &rel_path, &raw, ctx.normalizer, schema_types) {
+        match transform_markdown_bytes(
+            &kb.name,
+            &rel_path,
+            &raw,
+            ctx.normalizer,
+            schema_types,
+            is_valid_v2,
+        ) {
             Ok(tr) => {
                 outcome.frontmatter_bytes_before += tr.fm_bytes_before;
                 outcome.frontmatter_bytes_after += tr.fm_bytes_after;

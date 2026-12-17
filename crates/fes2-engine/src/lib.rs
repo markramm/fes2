@@ -19,6 +19,7 @@ mod ops_migrate_pin;
 mod ops_migrate_protocols;
 mod ops_migrate_rels;
 mod ops_migrate_schema;
+mod ops_migrate_sources;
 mod ops_migrate_task;
 mod ops_migrate_transform;
 mod ops_migrate_types;

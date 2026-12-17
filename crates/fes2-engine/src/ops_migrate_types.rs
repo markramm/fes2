@@ -1,4 +1,7 @@
-use crate::ops_migrate_transform::{serialize_entry_bytes, TransformedEntry};
+use crate::ops_migrate_logs::{make_meta_record, NewMetaSpec};
+use crate::ops_migrate_transform::{
+    serialize_entry_bytes, value_as_trimmed_string, TransformedEntry,
+};
 use crate::ops_migrate_yaml::split_frontmatter_bytes;
 use fes2_model::glob::{is_dir_ignored_by_globs, is_ignored_by_globs, validate_ignore_globs};
 use fes2_model::{
@@ -261,6 +264,7 @@ pub(crate) fn can_preserve_v2_frontmatter(
     fm_map: &BTreeMap<String, Value>,
     resolved_type: &str,
     strip_keys: &[&str],
+    is_valid_v2: bool,
 ) -> bool {
     let Ok(raw_str) = std::str::from_utf8(raw) else {
         return false;
@@ -295,36 +299,58 @@ pub(crate) fn can_preserve_v2_frontmatter(
     if fm_map.get("summary").is_some_and(|v| !v.is_string()) {
         return false;
     }
-    if resolved_type == "task" {
+    if resolved_type == "task" && !is_valid_v2 {
         let valid_status = fm_map
             .get("status")
             .and_then(Value::as_str)
-            .is_some_and(|s| !s.trim().is_empty());
+            .is_some_and(|s| s == s.trim() && !s.is_empty());
         let valid_prio = fm_map
             .get("priority")
             .and_then(Value::as_str)
             .is_some_and(|p| matches!(p, "critical" | "high" | "medium" | "low"));
-        if !valid_status || !valid_prio {
+        let valid_rank = fm_map.get("rank").is_none_or(|v| v.as_i64().is_some());
+        if !valid_status || !valid_prio || !valid_rank {
             return false;
         }
     }
     true
 }
 
-fn coerce_value_for_field_type(ftype: FieldType, val: &Value) -> Option<Value> {
+fn coerce_value_for_field_type(ftype: FieldType, val: &Value) -> Option<(Value, Option<Value>)> {
     match ftype {
-        FieldType::List | FieldType::RefList => match val {
-            Value::String(s) => Some(Value::Array(vec![Value::String(s.clone())])),
-            Value::Number(n) => Some(Value::Array(vec![Value::String(n.to_string())])),
-            Value::Bool(b) => Some(Value::Array(vec![Value::String(b.to_string())])),
-            Value::Array(_) | Value::Object(_) | Value::Null => None,
+        FieldType::List => match val {
+            Value::String(s) => Some((Value::Array(vec![Value::String(s.clone())]), None)),
+            Value::Number(n) => Some((Value::Array(vec![Value::String(n.to_string())]), None)),
+            Value::Bool(b) => Some((Value::Array(vec![Value::String(b.to_string())]), None)),
+            Value::Object(_) => Some((Value::Array(Vec::new()), Some(val.clone()))),
+            Value::Array(_) | Value::Null => None,
+        },
+        FieldType::RefList => match val {
+            Value::String(s) => Some((Value::Array(vec![Value::String(s.clone())]), None)),
+            Value::Number(n) => Some((Value::Array(vec![Value::String(n.to_string())]), None)),
+            Value::Bool(b) => Some((Value::Array(vec![Value::String(b.to_string())]), None)),
+            Value::Array(arr) if arr.iter().any(|item| !item.is_string()) => {
+                let mut coerced = Vec::with_capacity(arr.len());
+                let mut displaced = Vec::new();
+                for item in arr {
+                    if let Some(s) = value_as_trimmed_string(item) {
+                        coerced.push(Value::String(s));
+                    } else {
+                        displaced.push(item.clone());
+                    }
+                }
+                let snap = (!displaced.is_empty()).then_some(Value::Array(displaced));
+                Some((Value::Array(coerced), snap))
+            }
+            Value::Object(_) => Some((Value::Array(Vec::new()), Some(val.clone()))),
+            Value::Array(_) | Value::Null => None,
         },
         FieldType::Text | FieldType::Date | FieldType::Timestamp | FieldType::Ref => match val {
-            Value::Number(n) => Some(Value::String(n.to_string())),
-            Value::Bool(b) => Some(Value::String(b.to_string())),
-            Value::Array(_) | Value::Object(_) => {
-                serde_json::to_string(val).ok().map(Value::String)
-            }
+            Value::Number(n) => Some((Value::String(n.to_string()), None)),
+            Value::Bool(b) => Some((Value::String(b.to_string()), None)),
+            Value::Array(_) | Value::Object(_) => serde_json::to_string(val)
+                .ok()
+                .map(|s| (Value::String(s), None)),
             Value::String(_) | Value::Null => None,
         },
         FieldType::Select
@@ -342,17 +368,40 @@ pub(crate) fn coerce_mixed_scalars_for_schema(
     let mut fm_bytes_delta: isize = 0;
     for (_, entry) in entries.iter_mut() {
         let mut coerced_ops = Vec::new();
+        let mut displaced_map = serde_json::Map::new();
         for (fname, val) in entry.clean_fields.iter_mut() {
             let Some(&ftype) = field_types.get(&(entry.entry_type.clone(), fname.clone())) else {
                 continue;
             };
-            if let Some(new_val) = coerce_value_for_field_type(ftype, val) {
+            if let Some((new_val, displaced)) = coerce_value_for_field_type(ftype, val) {
+                if let Some(disp) = displaced {
+                    displaced_map.insert(fname.clone(), disp);
+                }
                 *val = new_val.clone();
                 coerced_ops.push(PatchOp::Set {
                     field: fname.clone(),
                     value: new_val,
                 });
             }
+        }
+        if !displaced_map.is_empty() {
+            let mut data = BTreeMap::new();
+            data.insert(
+                "source_key".to_owned(),
+                Value::String("v1_snapshot".to_owned()),
+            );
+            data.insert("v1_coerced_fields".to_owned(), Value::Object(displaced_map));
+            entry.meta_records.push(make_meta_record(NewMetaSpec {
+                kind: MetaKind::Comment,
+                target: "entry",
+                quote: None,
+                value_hash: None,
+                source_ref: None,
+                verdict: None,
+                data,
+                note: "Archived non-scalar items displaced during schema coercion".to_owned(),
+                ts: None,
+            }));
         }
         if coerced_ops.is_empty() {
             continue;
