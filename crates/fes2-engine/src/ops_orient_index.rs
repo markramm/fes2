@@ -304,5 +304,6 @@ pub(crate) fn load_hit_for_orient(
         score: None,
         snippet: None,
         fields,
+        meta_fields: None,
     })
 }

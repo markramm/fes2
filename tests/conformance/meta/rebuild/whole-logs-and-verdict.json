@@ -1,0 +1,91 @@
+{
+  "format_version": 1,
+  "id": "rebuild-whole-logs-and-verdict",
+  "description": "Rebuilds list pass logs ordered by pass_index/source_index with lifted verdict, mapping pass logs, and string pass logs while ignoring internal v1_snapshot records.",
+  "input": {
+    "frontmatter": {},
+    "declared_meta_fields": ["revision_log", "publish_audit", "editorial_notes"],
+    "records": [
+      {
+        "id": "m-snap-1",
+        "ts": "2026-04-01T00:00:00Z",
+        "author": "tool:migrate",
+        "kind": "work_log",
+        "target": "entry",
+        "data": { "source_key": "v1_snapshot", "raw": "internal" },
+        "note": "internal v1 snapshot"
+      },
+      {
+        "id": "m-rev-2",
+        "ts": "2026-04-02T12:00:00Z",
+        "author": "agent:editor",
+        "kind": "work_log",
+        "target": "field:revision_log",
+        "verdict": "approved",
+        "data": {
+          "source_key": "revision_log",
+          "pass_index": 1,
+          "date": "2026-04-02",
+          "editor": "agent:editor"
+        },
+        "note": "second pass"
+      },
+      {
+        "id": "m-rev-1",
+        "ts": "2026-04-01T12:00:00Z",
+        "author": "agent:drafter",
+        "kind": "work_log",
+        "target": "field:revision_log",
+        "data": {
+          "source_key": "revision_log",
+          "source_index": 0,
+          "date": "2026-04-01",
+          "summary": "Initial draft"
+        },
+        "note": "first pass"
+      },
+      {
+        "id": "m-audit-1",
+        "ts": "2026-04-03T09:00:00Z",
+        "author": "human:lead",
+        "kind": "work_log",
+        "target": "field:publish_audit",
+        "verdict": "ready",
+        "data": {
+          "source_key": "publish_audit",
+          "reviewer": "human:lead",
+          "checked_at": "2026-04-03"
+        },
+        "note": "publish audit"
+      },
+      {
+        "id": "m-notes-1",
+        "ts": "2026-04-03T10:00:00Z",
+        "author": "human:lead",
+        "kind": "comment",
+        "target": "field:editorial_notes",
+        "data": {
+          "source_key": "editorial_notes",
+          "raw_text": "Tighten the lead paragraph before release."
+        },
+        "note": "editorial note"
+      }
+    ]
+  },
+  "expected": {
+    "fields": {
+      "revision_log": [
+        { "date": "2026-04-01", "summary": "Initial draft" },
+        { "date": "2026-04-02", "editor": "agent:editor", "verdict": "approved" }
+      ],
+      "publish_audit": {
+        "reviewer": "human:lead",
+        "checked_at": "2026-04-03",
+        "verdict": "ready"
+      },
+      "editorial_notes": "Tighten the lead paragraph before release."
+    },
+    "stale_record_ids": [],
+    "orphaned_record_ids": []
+  }
+}

@@ -114,8 +114,16 @@ fn into_core_request(cmd: Commands, base_cwd: &Path) -> Result<Request, FesError
             kb,
             max_lines,
             no_fields,
+            with_meta_fields,
             from_index,
-        } => build_get_request(targets, kb, max_lines, !no_fields, from_index),
+        } => build_get_request(
+            targets,
+            kb,
+            max_lines,
+            !no_fields,
+            with_meta_fields,
+            from_index,
+        ),
         Commands::Section {
             id,
             selector,
@@ -315,6 +323,7 @@ fn build_get_request(
     kb: Option<String>,
     max_lines: Option<usize>,
     include_fields: bool,
+    with_meta_fields: bool,
     from_index: bool,
 ) -> Result<Request, FesError> {
     if let Some(lines) = max_lines {
@@ -349,6 +358,7 @@ fn build_get_request(
             id: expanded.remove(0),
             max_body_lines: max_lines,
             include_fields,
+            with_meta_fields,
             from_index,
         }))
     } else {
@@ -359,6 +369,7 @@ fn build_get_request(
                 id,
                 max_body_lines: max_lines,
                 include_fields,
+                with_meta_fields,
                 from_index,
             })
             .collect();

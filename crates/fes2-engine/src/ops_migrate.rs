@@ -59,6 +59,9 @@ pub fn exec_migrate(req: &MigrateRequest) -> Result<MigrateOutcome, FesError> {
     if req.pin_ids {
         return crate::ops_migrate_pin::exec_migrate_pin_ids(req, &kbs, multi_kb, &normalizer);
     }
+    if req.inline {
+        return crate::ops_meta_inline::exec_migrate_inline(req, &kbs, multi_kb);
+    }
 
     let mut outcome = MigrateOutcome {
         source: req.source.to_string_lossy().into_owned(),
@@ -73,12 +76,22 @@ pub fn exec_migrate(req: &MigrateRequest) -> Result<MigrateOutcome, FesError> {
     let mut migrated_ids: BTreeSet<(String, String)> = BTreeSet::new();
 
     for kb in &kbs {
-        let ctx = PrepareKbCtx {
-            req,
-            kb,
-            normalizer: &normalizer,
+        let prep = if req.legacy_v1_move {
+            let ctx = PrepareKbCtx {
+                req,
+                kb,
+                normalizer: &normalizer,
+            };
+            prepare_kb(&ctx, &mut outcome, &mut migrated_ids)?
+        } else {
+            crate::ops_migrate_declared::prepare_kb_declared(
+                req,
+                kb,
+                &normalizer,
+                &mut outcome,
+                &mut migrated_ids,
+            )?
         };
-        let prep = prepare_kb(&ctx, &mut outcome, &mut migrated_ids)?;
         outcome.kbs_migrated.push(kb.name.clone());
         prepared.push(prep);
     }
@@ -518,12 +531,15 @@ fn write_migrated_kbs(
             copy_existing_meta_files(&prep.source_dir, &prep.dest_dir)?;
             copy_skipped_entries_to_out(&prep.source_dir, &prep.dest_dir, &prep.skipped_paths)?;
         }
-        std::fs::create_dir_all(prep.dest_dir.join(".kb").join("meta")).map_err(|e| {
-            FesError::new(
-                ErrorCode::IoError,
-                format!("failed creating '{}': {e}", prep.dest_dir.display()),
-            )
-        })?;
+        let has_any_meta = prep.entries.iter().any(|(_, e)| !e.meta_records.is_empty());
+        if has_any_meta {
+            std::fs::create_dir_all(prep.dest_dir.join(".kb").join("meta")).map_err(|e| {
+                FesError::new(
+                    ErrorCode::IoError,
+                    format!("failed creating '{}': {e}", prep.dest_dir.display()),
+                )
+            })?;
+        }
         for (rel_path, entry) in &prep.entries {
             if !entry.meta_records.is_empty() {
                 written_meta_total += write_meta_file_merged(prep, entry, outcome)?;

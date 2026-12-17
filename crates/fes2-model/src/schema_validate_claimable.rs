@@ -94,7 +94,8 @@ fn is_scalar_assignee_field_type(ft: FieldType) -> bool {
         | FieldType::Sequence
         | FieldType::List
         | FieldType::Object
-        | FieldType::RefList => false,
+        | FieldType::RefList
+        | FieldType::Any => false,
     }
 }
 

@@ -9,8 +9,11 @@ pub mod epistemic;
 pub mod error;
 pub mod glob;
 pub mod id;
+pub mod jcs;
 pub mod json_schema;
 pub mod meta;
+pub mod meta_decl;
+pub mod meta_rebuild;
 pub mod outcome;
 mod outcome_lint;
 mod outcome_write;
@@ -27,6 +30,7 @@ pub mod schema_compat;
 mod schema_validate;
 mod schema_validate_claimable;
 mod schema_validate_orient;
+pub mod sha256;
 pub mod templates;
 mod templates_vibecheck;
 pub mod version;
@@ -43,18 +47,40 @@ pub use artifact::{
 pub use authz::{Capability, ReadScope, RetentionPolicy, StorageKind};
 pub use epistemic::{CompromisedDep, EpistemicState, EpistemicSummary, MatchVerdict, SpanInfo};
 pub use error::{ErrorCode, ExitCategory, FesError, FieldViolation};
-pub use id::{split_entry_ref, EntryId};
+pub use id::{
+    decode_direct_meta_filename_str, encode_meta_filename_str, meta_filenames_collide_ci,
+    split_entry_ref, EntryId,
+};
+pub use jcs::{
+    compute_item_value_hash, jcs_serialize, jcs_sha256_value_hash, strip_closed_split_keys,
+    yaml_value_to_jcs_json,
+};
 pub use meta::{
-    MetaAnchorTarget, MetaIngestProvisoRequest, MetaKind, MetaRecord, MetaStaleDiffOutcome,
-    MetaStaleDiffRequest, ProvisoIngestMode, StaleAnchorDiff, StaleDiffRecord, VerificationStatus,
+    MetaAnchorTarget, MetaIngestProvisoRequest, MetaInlineOutcome, MetaInlineRequest, MetaKind,
+    MetaRecord, MetaStaleDiffOutcome, MetaStaleDiffRequest, ProvisoIngestMode, StaleAnchorDiff,
+    StaleDiffRecord, VerificationStatus,
+};
+pub use meta_decl::{
+    closed_split_keys_for_field, default_meta_fields_for_type, fold_canonical_key,
+    is_meta_writer_token, is_never_meta_field, parse_and_validate_meta_field_decl,
+    parse_and_validate_meta_field_list, MetaFieldDecl, MetaFieldsConfig, CLAIMS_CLOSED_SPLIT_KEYS,
+    DEFAULT_META_FIELDS, META_WRITER_TOKENS, NEVER_META_FIELDS, SOURCES_CLOSED_SPLIT_KEYS,
+};
+pub use meta_rebuild::{
+    active_records_after_delete, compute_object_split_value_hash, extract_item_id,
+    extract_list_item_key, extract_record_item_key, extract_source_ref,
+    filter_list_items_for_remove, get_nested_key, insert_nested_key, is_delete_boundary_record,
+    is_internal_meta_record, parse_meta_jsonl_tolerant, rebuild_meta_fields, remove_nested_key,
+    value_as_key_str, MetaRebuildDiagnostic, ParsedMetaLedger, RebuiltMetaFields, SkippedMetaLine,
 };
 pub use outcome::{
     BrokenLinkBreakdown, BrokenLinkClassification, CacheGcEntry, CacheGcOutcome, EntryHit,
     EntryProjection, FacetBucket, FeedbackOutcome, HealthOutcome, InitOutcome, KbLintSummary,
     KbOrientSummary, KbTypeSummary, LeftOutItem, LintFinding, LintOutcome, LintSeverity,
     MetaOutcome, MetaRecordWithStatus, MigrateOutcome, NeighborEdge, NeighborsOutcome,
-    OrientOutcome, Outcome, QualifiedLinkDetail, QuantityAggregation, QueryOutcome, SchemaKbDetail,
-    SchemaOutcome, SectionOutcome, SyncOutcome, UnreadableKb, WriteOutcome, KNOWN_LINT_RULES,
+    OrientOutcome, Outcome, QualifiedLinkDetail, QuantityAggregation, QueryOutcome,
+    RareFieldReport, SchemaKbDetail, SchemaOutcome, SectionOutcome, SyncOutcome, UnreadableKb,
+    WriteOutcome, KNOWN_LINT_RULES,
 };
 pub use queue::{
     AuthMode, CommitOutcome, CommitRequest, LeaseOutcome, LeaseRecord, Principal, PulseEvent,

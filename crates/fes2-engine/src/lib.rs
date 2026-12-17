@@ -25,10 +25,13 @@ mod ops_commit_path;
 mod ops_delete_journal;
 mod ops_lint;
 mod ops_meta;
+mod ops_meta_inline;
 mod ops_meta_proviso;
 mod ops_meta_proviso_common;
 mod ops_meta_proviso_sweep;
 mod ops_migrate;
+mod ops_migrate_declared;
+mod ops_migrate_extract;
 mod ops_migrate_io;
 mod ops_migrate_links;
 mod ops_migrate_logs;
@@ -37,6 +40,7 @@ mod ops_migrate_pin;
 mod ops_migrate_protocols;
 mod ops_migrate_rels;
 mod ops_migrate_schema;
+mod ops_migrate_schema_synth;
 mod ops_migrate_sources;
 mod ops_migrate_task;
 mod ops_migrate_transform;
@@ -55,10 +59,12 @@ mod ops_queue_inspect;
 mod ops_queue_workflows;
 mod ops_queue_write_through;
 mod ops_read;
+mod ops_read_meta;
 mod ops_schema;
 mod ops_sync;
 mod ops_write;
 mod ops_write_cas;
+mod ops_write_meta;
 mod ops_write_paths;
 pub mod registry;
 mod registry_helpers;
@@ -81,6 +87,8 @@ pub use library_archives::{
     ProvisoLayerKind, ProvisoManifestArchive, ProvisoManifestEntry, ResolvedArchiveBlob,
 };
 pub use library_cache::KbSyncCounts;
+pub use ops_meta_inline::{inline_entry_markdown, InlineEntryResult};
+pub use ops_migrate_extract::{extract_declared_meta_from_markdown, DeclaredExtractResult};
 pub use registry::{
     add_registered_kb, discover_and_register_kbs, list_registered_kbs, remove_registered_kb,
     trust_library_file,
@@ -250,6 +258,7 @@ impl Engine {
             | Request::MetaList(_)
             | Request::MetaStaleDiff(_)
             | Request::MetaIngestProviso(_)
+            | Request::MetaInline(_)
             | Request::Neighbors(_)
             | Request::Schema(_)
             | Request::Lint(_)

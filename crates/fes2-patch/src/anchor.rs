@@ -355,6 +355,52 @@ fn build_excerpt_unified_diff(target: &str, prior: &str, current: &str) -> Optio
     (!diff.is_empty()).then_some(diff)
 }
 
+fn evaluate_sha256_field_verification(
+    doc: &ParsedEntry,
+    field: &str,
+    record: &MetaRecord,
+    recorded_hash: &str,
+) -> VerificationStatus {
+    let Some(val) = doc.fields.get(field) else {
+        return VerificationStatus::Stale {
+            recorded_hash: recorded_hash.to_owned(),
+            current_hash: None,
+            reason: format!("frontmatter field '{field}' removed since verification"),
+        };
+    };
+    let item_key = fes2_model::extract_record_item_key(field, record);
+    let current = if let (Some(key), Some(items)) = (item_key.as_deref(), val.as_array()) {
+        match items
+            .iter()
+            .find(|it| fes2_model::extract_list_item_key(field, it).as_deref() == Some(key))
+        {
+            Some(matched) => fes2_model::compute_item_value_hash(field, matched),
+            None => {
+                return VerificationStatus::Stale {
+                    recorded_hash: recorded_hash.to_owned(),
+                    current_hash: None,
+                    reason: format!("item '{key}' removed from '{field}' since verification"),
+                };
+            }
+        }
+    } else {
+        fes2_model::jcs_sha256_value_hash(val)
+    };
+    match current {
+        Ok(cur) if cur == recorded_hash => VerificationStatus::Fresh,
+        Ok(cur) => VerificationStatus::Stale {
+            recorded_hash: recorded_hash.to_owned(),
+            current_hash: Some(cur),
+            reason: format!("content at 'field:{field}' changed since verification"),
+        },
+        Err(err) => VerificationStatus::Stale {
+            recorded_hash: recorded_hash.to_owned(),
+            current_hash: None,
+            reason: err.message,
+        },
+    }
+}
+
 /// Evaluates whether a `MetaRecord` verification is still `Fresh` or `Stale` against current `doc`.
 pub fn evaluate_verification(doc: &ParsedEntry, record: &MetaRecord) -> Option<VerificationStatus> {
     if record.kind != MetaKind::Verification {
@@ -370,6 +416,16 @@ pub fn evaluate_verification(doc: &ParsedEntry, record: &MetaRecord) -> Option<V
             reason: format!("malformed anchor target '{}'", record.target),
         });
     };
+    if recorded_hash.starts_with("sha256:") {
+        if let MetaAnchorTarget::Field(name) = &target {
+            return Some(evaluate_sha256_field_verification(
+                doc,
+                name,
+                record,
+                recorded_hash,
+            ));
+        }
+    }
     match compute_target_hash(doc, &target, record.quote.as_deref()) {
         Ok(current_hash) if &current_hash == recorded_hash => Some(VerificationStatus::Fresh),
         Ok(current_hash) => Some(VerificationStatus::Stale {

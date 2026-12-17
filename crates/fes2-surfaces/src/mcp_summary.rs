@@ -46,6 +46,10 @@ pub(crate) fn summarize_outcome_for_mcp(outcome: &Outcome) -> String {
             ep_label(m.epistemic.state),
             m.stale_count
         ),
+        Outcome::MetaInline(m) => format!(
+            "[{}] meta inline (dry_run={}): scanned={}, updated={}",
+            m.library, m.dry_run, m.entries_scanned, m.entries_updated
+        ),
         Outcome::Neighbors(n) => summarize_neighbors(n),
         Outcome::Schema(s) => summarize_schema(s),
         Outcome::Lint(l) => summarize_lint(l),
@@ -225,6 +229,7 @@ fn summarize_queue_outcome(outcome: &Outcome) -> String {
         | Outcome::Write(_)
         | Outcome::Meta(_)
         | Outcome::MetaStaleDiff(_)
+        | Outcome::MetaInline(_)
         | Outcome::Neighbors(_)
         | Outcome::Schema(_)
         | Outcome::Lint(_)
@@ -391,6 +396,10 @@ fn summarize_entry(e: &EntryProjection) -> String {
         e.content_hash,
         preview
     );
+    if let Some(mf) = &e.meta_fields {
+        let keys: Vec<&str> = mf.keys().map(String::as_str).collect();
+        out.push_str(&format!("\nmeta_fields: [{}]", keys.join(", ")));
+    }
     for warn in &e.warnings {
         out.push_str(&format!("\nwarning: {warn}"));
     }

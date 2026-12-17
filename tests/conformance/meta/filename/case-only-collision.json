@@ -1,0 +1,19 @@
+{
+  "format_version": 1,
+  "id": "filename-case-only-collision",
+  "description": "Case-only ID differences produce distinct strings that collide on case-insensitive filesystems (APFS/NTFS).",
+  "input": {
+    "pairs": [
+      { "id_a": "Alpha-Note", "id_b": "alpha-note" },
+      { "id_a": "events/Case-One", "id_b": "events/case-one" },
+      { "id_a": "alpha-1", "id_b": "alpha-2" }
+    ]
+  },
+  "expected": {
+    "pairs": [
+      { "filename_a": "Alpha-Note.jsonl", "filename_b": "alpha-note.jsonl", "case_insensitive_collision": true },
+      { "filename_a": "events%2FCase-One.jsonl", "filename_b": "events%2Fcase-one.jsonl", "case_insensitive_collision": true },
+      { "filename_a": "alpha-1.jsonl", "filename_b": "alpha-2.jsonl", "case_insensitive_collision": false }
+    ]
+  }
+}

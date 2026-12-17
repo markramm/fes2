@@ -214,7 +214,8 @@ fn check_ref_target_types(
         | FieldType::Sequence
         | FieldType::Object
         | FieldType::Ref
-        | FieldType::RefList => {}
+        | FieldType::RefList
+        | FieldType::Any => {}
     }
 }
 
@@ -276,7 +277,8 @@ fn check_item_ref_target_types(
         | FieldType::Sequence
         | FieldType::Object
         | FieldType::Ref
-        | FieldType::RefList => {}
+        | FieldType::RefList
+        | FieldType::Any => {}
     }
 }
 
@@ -503,7 +505,8 @@ pub fn coerce_fields_for_type(
             | FieldType::List
             | FieldType::Object
             | FieldType::Ref
-            | FieldType::RefList => {}
+            | FieldType::RefList
+            | FieldType::Any => {}
         }
     }
     out

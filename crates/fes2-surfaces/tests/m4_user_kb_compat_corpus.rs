@@ -228,6 +228,12 @@ fn corpus_legacy_v1_schema_migrates_logs_and_passes_full_lifecycle() -> TestResu
     let fixture = workspace_root().join("tests/fixtures/user-kbs/legacy-v1-schema");
     copy_dir_recursive(&fixture, &src_dir)?;
 
+    // Declare meta_fields on version: 1 kb.yaml per ADR-0055 move-only-declared contract
+    std::fs::write(
+        src_dir.join("kb.yaml"),
+        "version: 1\nmeta_format_version: 1\nname: legacy-v1-schema\ntypes:\n  note:\n    meta_fields:\n      - work_log\n      - revision_log\n      - verification\n    fields:\n      status:\n        type: text\n",
+    )?;
+
     // Dry-run migrate first
     let (dc, d_val, de) = run_fes(
         tmp.path(),
@@ -238,7 +244,7 @@ fn corpus_legacy_v1_schema_migrates_logs_and_passes_full_lifecycle() -> TestResu
     assert_eq!(d_val["dry_run"], true);
     assert_eq!(d_val["entries_migrated"], 1);
 
-    // Materialize migrated v2 KB
+    // Materialize migrated KB
     let (mc, m_val, me) = run_fes(
         tmp.path(),
         &cache,
@@ -252,9 +258,11 @@ fn corpus_legacy_v1_schema_migrates_logs_and_passes_full_lifecycle() -> TestResu
     assert_eq!(mc, 0, "migrate failed: {me}");
     assert_eq!(m_val["entries_migrated"], 1);
     assert!(
-        m_val["meta_records_written"].as_u64().unwrap_or(0) >= 3,
-        "expected verification + work_log + revision_log migrated into .kb/meta/: {m_val}"
+        m_val["meta_records_written"].as_u64().unwrap_or(0) >= 2,
+        "expected work_log + revision_log migrated into .kb/meta/: {m_val}"
     );
+    assert_eq!(m_val["moved_fields"]["work_log"], 1);
+    assert_eq!(m_val["moved_fields"]["revision_log"], 1);
 
     // Exercise sync, query, get, meta list, patch, lint on migrated KB
     let (sc, _, se) = run_fes(&out_dir, &cache, &["sync"])?;
@@ -265,11 +273,16 @@ fn corpus_legacy_v1_schema_migrates_logs_and_passes_full_lifecycle() -> TestResu
     assert_eq!(q_val["total"], 1);
     assert_eq!(q_val["hits"][0]["id"], "legacy-claim-01");
 
-    let (gc, g_val, ge) = run_fes(&out_dir, &cache, &["get", "legacy-claim-01"])?;
+    let (gc, g_val, ge) = run_fes(
+        &out_dir,
+        &cache,
+        &["get", "legacy-claim-01", "--with-meta-fields"],
+    )?;
     assert_eq!(gc, 0, "get failed: {ge}");
-    assert_eq!(g_val["epistemic"]["state"], "verified");
     assert!(g_val["fields"].get("work_log").is_none());
     assert!(g_val["fields"].get("revision_log").is_none());
+    assert!(g_val["meta_fields"].get("work_log").is_some());
+    assert!(g_val["meta_fields"].get("revision_log").is_some());
 
     let (mlc, ml_val, mle) = run_fes(&out_dir, &cache, &["meta", "list", "legacy-claim-01"])?;
     assert_eq!(mlc, 0, "meta list failed: {mle}");

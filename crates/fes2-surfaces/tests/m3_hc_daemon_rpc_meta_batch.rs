@@ -234,6 +234,7 @@ fn sample_every_request_json() -> &'static [&'static str] {
         r#"{"op":"meta_list","params":{"id":"a"}}"#,
         r#"{"op":"meta_stale_diff","params":{"id":"a"}}"#,
         r#"{"op":"meta_ingest_proviso","params":{"id":"a","mode":"sweep","payload":{}}}"#,
+        r#"{"op":"meta_inline","params":{"dry_run":true}}"#,
         r#"{"op":"neighbors","params":{"id":"a"}}"#,
         r#"{"op":"schema","params":{}}"#,
         r#"{"op":"lint","params":{}}"#,

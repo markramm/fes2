@@ -1,0 +1,30 @@
+{
+  "format_version": 1,
+  "id": "inline-roundtrip-all-shapes",
+  "description": "Extracting declared meta_fields and then running inline round-trips every entry to an equal parsed frontmatter value across split sources[]/claims[], list pass logs, mapping pass logs, string pass logs, dotted object sub-keys, and entries with nothing declared.",
+  "input": {
+    "declared_meta_fields": [
+      "revision_log",
+      "publish_audit",
+      "editorial_notes",
+      "sources[].verified",
+      "sources[].archive_url",
+      "claims[].outcome",
+      "provenance.agent_confidence"
+    ],
+    "entries": [
+      {
+        "id": "rich-entry",
+        "markdown": "---\nid: rich-entry\ntype: report\ntitle: Rich Entry\nrevision_log:\n  - date: '2026-04-01'\n    summary: Draft\n  - date: '2026-04-02'\n    editor: agent:reviewer\n    verdict: approved\npublish_audit:\n  reviewer: human:lead\n  verdict: ready\neditorial_notes: Check footnote 3 before release.\nsources:\n  - url: https://example.gov/filing/1\n    title: Primary Filing\n    publisher: Agency\n    verified: true\n    archive_url: https://archive.example/1\n  - title: Archival Ledger 1998\n    publisher: County Clerk\nclaims:\n  - id: c1\n    assertion: Obligated $13M in Q3 2026.\n    outcome: supported\nprovenance:\n  model: editor-v1\n  agent_confidence: 0.92\n---\nRich body.\n"
+      },
+      {
+        "id": "plain-entry",
+        "markdown": "---\nid: plain-entry\ntype: report\ntitle: Plain Entry\ntags:\n  - brief\n---\nNo declared meta fields here.\n"
+      }
+    ]
+  },
+  "expected": {
+    "roundtrip_frontmatter_equal": true,
+    "plain_entry_bytes_identical": true
+  }
+}

@@ -3,8 +3,8 @@ use crate::cli_convert::resolve_actor;
 use crate::cli_meta_args::MetaVerifyArgs;
 use crate::proviso_common::parse_proviso_json;
 use fes2_model::{
-    ErrorCode, FesError, MetaAppendRequest, MetaIngestProvisoRequest, MetaKind, MetaListRequest,
-    MetaResolveRequest, MetaStaleDiffRequest, ProvisoIngestMode, Request,
+    ErrorCode, FesError, MetaAppendRequest, MetaIngestProvisoRequest, MetaInlineRequest, MetaKind,
+    MetaListRequest, MetaResolveRequest, MetaStaleDiffRequest, ProvisoIngestMode, Request,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -98,6 +98,9 @@ pub(crate) fn build_meta_request(m: MetaSubcommand, base_cwd: &Path) -> Result<R
             author: resolve_actor(author),
             note,
         })),
+        MetaSubcommand::Inline { kb, id, dry_run } => {
+            Ok(Request::MetaInline(MetaInlineRequest { kb, id, dry_run }))
+        }
         MetaSubcommand::Log {
             id,
             kb,

@@ -1,0 +1,17 @@
+{
+  "format_version": 1,
+  "id": "parse-unknown-meta-format-version",
+  "description": "An unknown future meta_format_version degrades gracefully: Markdown content reads normally, .kb/meta/ is skipped, and a diagnostic warning is emitted.",
+  "input": {
+    "kb_yaml": "version: 1\nmeta_format_version: 99\nname: future-kb\ntypes:\n  note:\n    meta_fields:\n      - revision_log\n    fields: {}\n",
+    "entry_md": "---\nid: n-future\ntitle: Future Entry\ntype: note\n---\n\nReadable prose body.\n",
+    "meta_jsonl": "{\"id\":\"m-1\",\"ts\":\"2026-04-12T00:00:00Z\",\"author\":\"future-tool\",\"kind\":\"pass_log\",\"target\":\"entry\",\"data\":{\"source_key\":\"revision_log\",\"pass_index\":0,\"summary\":\"future\"},\"note\":\"future\"}\n"
+  },
+  "expected": {
+    "unsupported_meta_format": true,
+    "entry_title": "Future Entry",
+    "body_contains": "Readable prose body.",
+    "meta_tail_len": 0,
+    "warning_contains": "meta_format_version: 99"
+  }
+}

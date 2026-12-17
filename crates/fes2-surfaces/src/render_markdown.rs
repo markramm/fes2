@@ -3,7 +3,9 @@ use crate::render_artifact::{
     render_artifact_attach_markdown, render_artifact_slice_markdown,
     render_artifact_verify_markdown,
 };
-use crate::render_meta::{render_meta_markdown, render_meta_stale_diff_markdown};
+use crate::render_meta::{
+    render_meta_inline_markdown, render_meta_markdown, render_meta_stale_diff_markdown,
+};
 use fes2_model::{
     EntryProjection, EpistemicState, LintOutcome, LintSeverity, NeighborsOutcome, OrientOutcome,
     Outcome, QueryOutcome, SchemaOutcome,
@@ -24,6 +26,7 @@ pub(crate) fn render_markdown_outcome(outcome: &Outcome, view: RenderView) -> St
         Outcome::Neighbors(n) => render_neighbors_markdown(n),
         Outcome::Meta(m) => render_meta_markdown(m, view),
         Outcome::MetaStaleDiff(m) => render_meta_stale_diff_markdown(m),
+        Outcome::MetaInline(m) => render_meta_inline_markdown(m),
         Outcome::Lint(l) => render_lint_markdown(l),
         Outcome::Schema(s) => render_schema_markdown(s),
         Outcome::Init(i) => format!(
@@ -56,6 +59,9 @@ pub(crate) fn render_markdown_outcome(outcome: &Outcome, view: RenderView) -> St
                 out.push_str("\n\n```diff\n");
                 out.push_str(diff.trim_end());
                 out.push_str("\n```");
+            }
+            for warn in &w.warnings {
+                out.push_str(&format!("\n- Warning: {warn}"));
             }
             out
         }
@@ -112,6 +118,26 @@ fn render_migrate_markdown(m: &fes2_model::MigrateOutcome) -> String {
             "\n- Links qualified: {} | Ambiguous skipped: {} | Missing skipped: {}",
             m.links_qualified, m.links_ambiguous_skipped, m.links_missing_skipped
         ));
+    }
+    if !m.moved_fields.is_empty() {
+        let pairs: Vec<String> = m
+            .moved_fields
+            .iter()
+            .map(|(k, v)| format!("`{k}`={v}"))
+            .collect();
+        out.push_str(&format!("\n- Moved fields: {}", pairs.join(", ")));
+    }
+    for (kb, fields) in &m.per_kb_moved_fields {
+        let pairs: Vec<String> = fields.iter().map(|(k, v)| format!("`{k}`={v}")).collect();
+        out.push_str(&format!("\n- Moved (`{kb}`): {}", pairs.join(", ")));
+    }
+    if !m.rare_fields.is_empty() {
+        let items: Vec<String> = m
+            .rare_fields
+            .iter()
+            .map(|r| format!("`{}:{}.{}` ({})", r.kb, r.entry_type, r.field, r.count))
+            .collect();
+        out.push_str(&format!("\n- Rare fields (<3): {}", items.join(", ")));
     }
     out
 }
@@ -280,6 +306,10 @@ fn render_entry_markdown(e: &EntryProjection, hide_fields: bool) -> String {
         if !domain_fields.is_empty() {
             lines.push(format!("- Fields: {}", domain_fields.join(", ")));
         }
+    }
+    if let Some(mf) = e.meta_fields.as_ref().filter(|m| !m.is_empty()) {
+        let pairs: Vec<String> = mf.iter().map(|(k, v)| format!("`{k}={v}`")).collect();
+        lines.push(format!("- Meta fields: {}", pairs.join(", ")));
     }
     for warn in &e.warnings {
         lines.push(format!("- Warning: {warn}"));
@@ -509,6 +539,7 @@ fn render_queue_markdown(outcome: &Outcome) -> String {
         | Outcome::Write(_)
         | Outcome::Meta(_)
         | Outcome::MetaStaleDiff(_)
+        | Outcome::MetaInline(_)
         | Outcome::Neighbors(_)
         | Outcome::Schema(_)
         | Outcome::Lint(_)

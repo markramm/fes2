@@ -1,0 +1,19 @@
+{
+  "format_version": 1,
+  "id": "filename-short-and-slash",
+  "description": "Short ASCII IDs and slash-delimited path IDs use direct %2F encoding.",
+  "input": {
+    "cases": [
+      { "entry_id": "note-1" },
+      { "entry_id": "events/2026-04-12_hearing" },
+      { "entry_id": "a/b/c.1" }
+    ]
+  },
+  "expected": {
+    "cases": [
+      { "filename": "note-1.jsonl", "hashed": false, "roundtrip_id": "note-1" },
+      { "filename": "events%2F2026-04-12_hearing.jsonl", "hashed": false, "roundtrip_id": "events/2026-04-12_hearing" },
+      { "filename": "a%2Fb%2Fc.1.jsonl", "hashed": false, "roundtrip_id": "a/b/c.1" }
+    ]
+  }
+}

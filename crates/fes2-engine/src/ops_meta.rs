@@ -29,8 +29,7 @@ pub(crate) fn next_meta_record_id() -> (chrono::DateTime<Utc>, String) {
 }
 
 pub(crate) fn is_delete_tombstone(record: &MetaRecord) -> bool {
-    record.kind == MetaKind::WorkLog
-        && record.data.get("tombstone") == Some(&serde_json::Value::Bool(true))
+    fes2_model::is_delete_boundary_record(record)
 }
 
 pub(crate) fn require_supported_meta_format_for_write(handle: &KbHandle) -> Result<(), FesError> {

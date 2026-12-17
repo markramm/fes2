@@ -263,6 +263,7 @@ fn build_query(obj: &Obj) -> Result<Request, FesError> {
         since: opt_str(obj, "since")?,
         until: opt_str(obj, "until")?,
         include_fields: opt_bool(obj, "include_fields")?.unwrap_or(false),
+        with_meta_fields: opt_bool(obj, "with_meta_fields")?.unwrap_or(false),
         fields: opt_str_list(obj, "fields")?,
         facets_only,
         limit,
@@ -276,6 +277,7 @@ fn build_get(obj: &Obj) -> Result<Request, FesError> {
         .map(validate_max_body_lines)
         .transpose()?;
     let include_fields = opt_bool(obj, "include_fields")?.unwrap_or(true);
+    let with_meta_fields = opt_bool(obj, "with_meta_fields")?.unwrap_or(false);
     let from_index = opt_bool(obj, "from_index")?.unwrap_or(false);
     let has_ids = obj.get("ids").is_some_and(|v| !v.is_null());
     if has_ids {
@@ -299,6 +301,7 @@ fn build_get(obj: &Obj) -> Result<Request, FesError> {
                     id,
                     max_body_lines,
                     include_fields,
+                    with_meta_fields,
                     from_index,
                 })
                 .collect(),
@@ -310,6 +313,7 @@ fn build_get(obj: &Obj) -> Result<Request, FesError> {
         id,
         max_body_lines,
         include_fields,
+        with_meta_fields,
         from_index,
     }))
 }

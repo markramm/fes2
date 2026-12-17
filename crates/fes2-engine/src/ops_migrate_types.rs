@@ -3,7 +3,7 @@ use crate::ops_migrate_transform::{value_as_trimmed_string, TransformedEntry};
 use crate::ops_migrate_yaml::{
     has_v1_empty_placeholder, serialize_entry_bytes, split_frontmatter_bytes,
 };
-use fes2_model::glob::{is_dir_ignored_by_globs, is_ignored_by_globs, validate_ignore_globs};
+use fes2_model::glob::{is_dir_ignored_by_globs, is_ignored_by_globs};
 use fes2_model::{
     ErrorCode, FesError, FieldType, KbSchema, MetaAnchorTarget, MetaKind, MigrateRequest, PatchOp,
 };
@@ -99,53 +99,19 @@ pub(crate) fn load_kb_migrate_config(kb_dir: &Path) -> Result<KbMigrateConfig, F
             is_valid_v2: schema.version >= 2,
             raw_yaml: Some(raw),
         }),
-        Err(v2_err) => parse_v1_kb_migrate_config(&raw, v2_err),
+        Err(v2_err) => crate::ops_migrate_schema_synth::parse_v1_kb_migrate_config(&raw, v2_err),
     }
-}
-
-fn parse_v1_kb_migrate_config(raw: &str, v2_err: FesError) -> Result<KbMigrateConfig, FesError> {
-    let root: serde_yaml::Value = serde_yaml::from_str(raw).map_err(|_| v2_err.clone())?;
-    let Some(map) = root.as_mapping() else {
-        return Err(v2_err);
-    };
-    let version_key = serde_yaml::Value::String("version".to_owned());
-    if map.get(&version_key).and_then(serde_yaml::Value::as_u64) == Some(2) {
-        return Err(v2_err);
-    }
-
-    let ignore_key = serde_yaml::Value::String("ignore_globs".to_owned());
-    let ignore_globs = match map.get(&ignore_key) {
-        None | Some(serde_yaml::Value::Null) => Vec::new(),
-        Some(val) => {
-            let globs: Vec<String> = serde_yaml::from_value(val.clone()).map_err(|e| {
-                FesError::new(
-                    ErrorCode::SchemaMismatch,
-                    format!("invalid 'ignore_globs' in kb.yaml: {e}"),
-                )
-            })?;
-            validate_ignore_globs(&globs)?;
-            globs
-        }
-    };
-
-    Ok(KbMigrateConfig {
-        ignore_globs,
-        schema_types: BTreeSet::new(),
-        is_valid_v2: false,
-        raw_yaml: Some(raw.to_owned()),
-    })
 }
 
 fn load_type_map_file(path: &Path) -> Result<BTreeMap<String, String>, FesError> {
-    if !path.exists() {
-        return Err(FesError::new(
-            ErrorCode::NotFound,
-            format!("type-map file '{}' does not exist", path.display()),
-        ));
-    }
     if !path.is_file() {
+        let code = if path.exists() {
+            ErrorCode::InvalidArgument
+        } else {
+            ErrorCode::NotFound
+        };
         return Err(FesError::new(
-            ErrorCode::InvalidArgument,
+            code,
             format!("type-map path '{}' is not a file", path.display()),
         ));
     }
@@ -407,9 +373,11 @@ fn coerce_value_for_field_type(ftype: FieldType, val: &Value) -> CoerceAction {
             }),
             Value::Object(_) | Value::String(_) | Value::Null => CoerceAction::Keep,
         },
-        FieldType::Select | FieldType::Sequence | FieldType::Number | FieldType::Boolean => {
-            CoerceAction::Keep
-        }
+        FieldType::Select
+        | FieldType::Sequence
+        | FieldType::Number
+        | FieldType::Boolean
+        | FieldType::Any => CoerceAction::Keep,
     }
 }
 

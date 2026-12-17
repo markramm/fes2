@@ -73,6 +73,7 @@ fn read_query_tools() -> Vec<Value> {
                     "ids": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Non-empty batch of entry IDs or 'kb:id' handles." },
                     "max_body_lines": { "type": "integer", "minimum": MIN_MAX_BODY_LINES, "maximum": MAX_MAX_BODY_LINES, "description": "Truncate Markdown body to N lines (sets body_truncated=true)." },
                     "include_fields": { "type": "boolean", "description": "Include frontmatter 'fields' map in projection (defaults to true; set false for body-only)." },
+                    "with_meta_fields": { "type": "boolean", "description": "Rebuild declared 'meta_fields' from .kb/meta/ under a separate 'meta_fields' key (never mixed into 'fields')." },
                     "from_index": { "type": "boolean", "description": "Read indexed entry metadata, body, and epistemic status from SQLite cache when the source KB folder is unreadable." }
                 },
                 "additionalProperties": false
@@ -144,6 +145,7 @@ fn kb_query_tool() -> Value {
                 "since": { "type": "string", "description": "Include entries updated/dated on or after this ISO date or RFC3339 timestamp." },
                 "until": { "type": "string", "description": "Include entries updated/dated on or before this ISO date or RFC3339 timestamp." },
                 "include_fields": { "type": "boolean", "description": "Include frontmatter 'fields' map on each hit (defaults to false for compact results)." },
+                "with_meta_fields": { "type": "boolean", "description": "Rebuild declared 'meta_fields' from .kb/meta/ onto each hit under 'meta_fields'." },
                 "fields": { "type": "array", "items": { "type": "string" }, "description": "Specific frontmatter field names to project onto each hit." },
                 "facets_only": { "type": "boolean", "description": "Return facet counts without listing hit rows (useful with group_by)." },
                 "limit": { "type": "integer", "minimum": 0, "maximum": MAX_QUERY_LIMIT, "description": "Maximum hits to return (>= 1, or 0 when group_by or facets_only is set; defaults to 25)." },

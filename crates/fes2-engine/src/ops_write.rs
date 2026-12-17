@@ -2,10 +2,13 @@ use crate::authz::ScopedLibrary;
 use crate::fs_lock::{atomic_write_str, sync_dir, KbWriteLock};
 use crate::library::KbHandle;
 use crate::ops_delete_journal::{execute_durable_delete, reconcile_pending_deletes_locked};
-use crate::ops_read::{locate_entry, read_meta_with_status};
+use crate::ops_read::locate_entry;
 use crate::ops_write_cas::{
     compute_changed_layers, compute_entry_hashes, verify_delete_cas, verify_move_cas,
     verify_patch_cas, EntryLayerHashes,
+};
+use crate::ops_write_meta::{
+    append_patch_stale_records, reconcile_patch_split_meta, simulate_dry_run_epistemic,
 };
 use crate::ops_write_paths::{
     archive_stale_meta_ledger, ensure_contained_parent_dir, resolve_contained_md_path,
@@ -18,8 +21,8 @@ use crate::validate::{
 use crate::validate_state_rules::check_unique_while_open;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
-    Capability, CreateRequest, DeleteRequest, EntryId, EpistemicState, ErrorCode, FesError,
-    MoveRequest, PatchOp, PatchRequest, VerificationStatus, WriteOutcome,
+    Capability, CreateRequest, DeleteRequest, EpistemicState, ErrorCode, FesError, MetaRecord,
+    MoveRequest, PatchOp, PatchRequest, WriteOutcome,
 };
 use fes2_patch::{
     apply_patch_ops, create_entry_markdown, parse_entry, parse_entry_lenient, render_unified_diff,
@@ -92,6 +95,7 @@ pub fn exec_create(
             changed: true,
             diff: Some(diff),
             epistemic_state: EpistemicState::Unverified,
+            warnings: Vec::new(),
         });
     }
 
@@ -121,6 +125,7 @@ pub fn exec_create(
         changed: true,
         diff: None,
         epistemic_state: ep.state,
+        warnings: Vec::new(),
     })
 }
 
@@ -176,7 +181,15 @@ pub(crate) fn exec_patch_locked(
         .unwrap_or("note");
     let target_type = resolve_patch_target_type(before_type, &req.ops);
     let coerced_ops = coerce_patch_ops(handle, target_type, &req.ops);
-    let patched = apply_patch_ops(&current_raw, &coerced_ops)?;
+    let reconciled = reconcile_patch_split_meta(
+        handle,
+        clean_id,
+        target_type,
+        &scoped.principal().actor,
+        &before_parsed.fields,
+        &coerced_ops,
+    )?;
+    let patched = apply_patch_ops(&current_raw, &reconciled.ops)?;
     let entry_type = patched
         .parsed
         .fields
@@ -190,7 +203,7 @@ pub(crate) fn exec_patch_locked(
         entry_type,
         before_fields: &before_parsed.fields,
         after_fields: &patched.parsed.fields,
-        ops: &coerced_ops,
+        ops: &reconciled.ops,
     })?;
     enforce_patch_state_and_dedupe(
         &PatchStateCtx {
@@ -214,7 +227,9 @@ pub(crate) fn exec_patch_locked(
             abs_path: &abs_path,
             current_raw: &current_raw,
             before_hashes: &before_hashes,
-            ops: &coerced_ops,
+            ops: &reconciled.ops,
+            stale_records: &reconciled.stale_records,
+            warnings: &reconciled.warnings,
             dry_run: req.dry_run,
         },
         index,
@@ -231,6 +246,8 @@ struct PatchFinalizeCtx<'a> {
     current_raw: &'a str,
     before_hashes: &'a EntryLayerHashes,
     ops: &'a [PatchOp],
+    stale_records: &'a [MetaRecord],
+    warnings: &'a [String],
     dry_run: bool,
 }
 
@@ -267,6 +284,7 @@ fn finalize_patch_outcome(
             changed: patched.changed,
             diff,
             epistemic_state: sim_ep,
+            warnings: ctx.warnings.to_vec(),
         });
     }
 
@@ -277,6 +295,7 @@ fn finalize_patch_outcome(
         let merged_parsed = parse_entry(&patched.content)?;
         verify_untouched_frontmatter_keys(&before_strict.fields, &merged_parsed.fields, ctx.ops)?;
         atomic_write_str(ctx.abs_path, &patched.content)?;
+        append_patch_stale_records(ctx.handle, ctx.clean_id, ctx.stale_records)?;
         index.sync_kb(&ctx.handle.as_disk_source())?;
     }
     let scope = ctx.scoped.read_scope();
@@ -296,6 +315,7 @@ fn finalize_patch_outcome(
         changed: patched.changed,
         diff: None,
         epistemic_state: ep.state,
+        warnings: ctx.warnings.to_vec(),
     })
 }
 
@@ -399,50 +419,6 @@ fn coerce_patch_ops(handle: &KbHandle, entry_type: &str, ops: &[PatchOp]) -> Vec
         .collect()
 }
 
-fn simulate_dry_run_epistemic(
-    scoped: &ScopedLibrary<'_>,
-    handle: &KbHandle,
-    index: &SqliteIndex,
-    clean_id: &str,
-    patched_doc: &fes2_patch::ParsedEntry,
-) -> Result<EpistemicState, FesError> {
-    let scope = scoped.read_scope();
-    let current = compute_epistemic_summary(index, handle.name(), clean_id, &scope)?;
-    if patched_doc
-        .fields
-        .get("status")
-        .and_then(serde_json::Value::as_str)
-        .is_some_and(|s| {
-            matches!(
-                s.to_ascii_lowercase().as_str(),
-                "refuted" | "retracted" | "rejected"
-            )
-        })
-    {
-        return Ok(EpistemicState::Refuted);
-    }
-    if current.open_challenges > 0 || !current.contradicted_by.is_empty() {
-        return Ok(EpistemicState::Contested);
-    }
-    let eid = EntryId::parse_lenient(clean_id)?;
-    let policy = &handle.schema().epistemic;
-    let known_kbs = scoped.all_library_kb_names();
-    let meta = read_meta_with_status(handle, &eid, patched_doc, &known_kbs)?;
-    if meta.iter().any(|m| {
-        fes2_index::epistemic::is_promoting_verification_with_kbs(
-            &m.record,
-            policy,
-            Some(&known_kbs),
-        ) && matches!(
-            m.verification_status,
-            Some(VerificationStatus::Stale { .. })
-        )
-    }) {
-        return Ok(EpistemicState::Stale);
-    }
-    Ok(current.state)
-}
-
 pub fn exec_move(
     scoped: &ScopedLibrary<'_>,
     index: &mut SqliteIndex,
@@ -483,6 +459,7 @@ pub fn exec_move(
             changed,
             diff: Some(diff),
             epistemic_state: ep.state,
+            warnings: Vec::new(),
         });
     }
     ensure_contained_parent_dir(handle, &new_abs, "destination")?;
@@ -514,6 +491,7 @@ pub fn exec_move(
         changed: true,
         diff: None,
         epistemic_state: ep.state,
+        warnings: Vec::new(),
     })
 }
 
@@ -550,6 +528,7 @@ pub fn exec_delete(
             changed: true,
             diff: Some(render_unified_diff(&rel_path, &raw, "")),
             epistemic_state: ep_state,
+            warnings: Vec::new(),
         });
     }
     let tombstone =
@@ -590,5 +569,6 @@ pub fn exec_delete(
         changed: true,
         diff: None,
         epistemic_state: EpistemicState::Unverified,
+        warnings: Vec::new(),
     })
 }

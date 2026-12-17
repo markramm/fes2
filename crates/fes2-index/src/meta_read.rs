@@ -67,4 +67,31 @@ impl SqliteIndex {
         }
         Ok(events)
     }
+
+    /// Returns active indexed meta records for `(kb, id)` ordered by ledger sequence (`seq ASC`).
+    pub fn list_meta_records_for_entry(
+        &self,
+        kb: &str,
+        id: &str,
+    ) -> Result<Vec<MetaRecord>, FesError> {
+        let mut stmt = self
+            .conn
+            .prepare_cached(
+                "SELECT record_json FROM idx_meta_record
+                 WHERE kb = ?1 AND id = ?2
+                 ORDER BY seq ASC",
+            )
+            .map_err(sql_err)?;
+        let rows = stmt
+            .query_map(rusqlite::params![kb, id], |r| r.get::<_, String>(0))
+            .map_err(sql_err)?;
+        let mut out = Vec::new();
+        for row in rows {
+            let json = row.map_err(sql_err)?;
+            if let Ok(rec) = serde_json::from_str::<MetaRecord>(&json) {
+                out.push(rec);
+            }
+        }
+        Ok(out)
+    }
 }

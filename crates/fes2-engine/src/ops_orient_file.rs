@@ -490,5 +490,6 @@ fn build_file_hit(
         score: None,
         snippet: Some(snippet),
         fields,
+        meta_fields: None,
     })))
 }

@@ -1,7 +1,8 @@
 use crate::render::{epistemic_badge, RenderView};
 use crate::render_markdown::esc_cell;
 use fes2_model::{
-    MetaKind, MetaOutcome, MetaStaleDiffOutcome, StaleAnchorDiff, VerificationStatus,
+    MetaInlineOutcome, MetaKind, MetaOutcome, MetaStaleDiffOutcome, NeighborsOutcome,
+    StaleAnchorDiff, VerificationStatus,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
@@ -368,4 +369,92 @@ pub(crate) fn render_meta_stale_diff_markdown(m: &MetaStaleDiffOutcome) -> Strin
         lines.push(String::new());
     }
     lines.join("\n").trim_end().to_owned()
+}
+
+pub(crate) fn render_neighbors_text(n: &NeighborsOutcome) -> String {
+    let mut lines = vec![format!(
+        "[{}] {}:{} ({} edges)",
+        n.library,
+        n.kb,
+        n.id,
+        n.edges.len()
+    )];
+    for e in &n.edges {
+        let ep_str = crate::render::format_neighbor_status(e);
+        let hop_tag = if e.hop > 1 {
+            format!(" [hop={} via={}]", e.hop, e.via.as_deref().unwrap_or("-"))
+        } else {
+            String::new()
+        };
+        lines.push(format!(
+            "  {} --{}--> {}:{} [{}]{hop_tag}",
+            e.direction, e.relation, e.kb, e.id, ep_str
+        ));
+    }
+    lines.join("\n")
+}
+
+pub(crate) fn render_meta_inline_text(m: &MetaInlineOutcome) -> String {
+    let mut lines = vec![format!(
+        "[{}] meta inline (dry_run={}): scanned={} updated={} kbs=[{}]",
+        m.library,
+        m.dry_run,
+        m.entries_scanned,
+        m.entries_updated,
+        m.kbs_processed.join(", ")
+    )];
+    if !m.inlined_fields.is_empty() {
+        let pairs: Vec<String> = m
+            .inlined_fields
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect();
+        lines.push(format!("  inlined_fields: {}", pairs.join(", ")));
+    }
+    for st in &m.stale_records {
+        lines.push(format!(
+            "  stale: {} ({}): {}",
+            st.record_id, st.field, st.reason
+        ));
+    }
+    for orph in &m.orphaned_records {
+        lines.push(format!(
+            "  orphaned: {} ({}): {}",
+            orph.record_id, orph.field, orph.reason
+        ));
+    }
+    for diff in &m.diffs {
+        lines.push(String::new());
+        lines.push(diff.trim_end().to_owned());
+    }
+    for warn in &m.warnings {
+        lines.push(format!("  warning: {warn}"));
+    }
+    lines.join("\n")
+}
+
+pub(crate) fn render_meta_inline_markdown(m: &MetaInlineOutcome) -> String {
+    let mut lines = vec![
+        format!("## Meta Inline (`{}`)", m.library),
+        String::new(),
+        format!(
+            "- Dry run: `{}` | Scanned: {} | Updated: {} | KBs: `{}`",
+            m.dry_run,
+            m.entries_scanned,
+            m.entries_updated,
+            m.kbs_processed.join("`, `")
+        ),
+    ];
+    if !m.inlined_fields.is_empty() {
+        let pairs: Vec<String> = m
+            .inlined_fields
+            .iter()
+            .map(|(k, v)| format!("`{k}`={v}"))
+            .collect();
+        lines.push(format!("- Inlined fields: {}", pairs.join(", ")));
+    }
+    for warn in &m.warnings {
+        lines.push(format!("- Warning: {warn}"));
+    }
+    lines.join("\n")
 }

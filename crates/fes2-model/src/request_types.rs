@@ -107,6 +107,12 @@ pub struct MigrateRequest {
     /// Rewrite unambiguous bare `[[slug]]` cross-KB wikilinks to `[[target-kb:slug]]`.
     #[serde(default)]
     pub qualify_cross_kb_links: bool,
+    /// Inverse mode: inline declared `.kb/meta/` fields/sub-keys back into entry frontmatter.
+    #[serde(default)]
+    pub inline: bool,
+    /// Explicit opt-in for legacy v1 hardcoded-key heuristic migration (default is false: move only declared `meta_fields`).
+    #[serde(default)]
+    pub legacy_v1_move: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

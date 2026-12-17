@@ -69,6 +69,26 @@ pub(crate) fn render_migrate_text(m: &MigrateOutcome) -> String {
             m.out_of_scope_links
         ));
     }
+    if !m.moved_fields.is_empty() {
+        let pairs: Vec<String> = m
+            .moved_fields
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect();
+        lines.push(format!("  moved_fields: {}", pairs.join(", ")));
+    }
+    for (kb, fields) in &m.per_kb_moved_fields {
+        let pairs: Vec<String> = fields.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        lines.push(format!("  moved_fields[{kb}]: {}", pairs.join(", ")));
+    }
+    if !m.rare_fields.is_empty() {
+        let items: Vec<String> = m
+            .rare_fields
+            .iter()
+            .map(|r| format!("{}:{}.{}({})", r.kb, r.entry_type, r.field, r.count))
+            .collect();
+        lines.push(format!("  rare_fields: {}", items.join(", ")));
+    }
     for diff in &m.diffs {
         lines.push(String::new());
         lines.push(diff.trim_end().to_owned());
