@@ -1,5 +1,7 @@
 # FeS2 (`fes2` / `fes`)
 
+> **Experimental.** FeS2 is an experimental rewrite based on the ideas of [Pyrite](https://github.com/pyrite-wiki/pyrite). It is not ready for use, its file format is not stable, and it has no support. Pyrite is the project; use Pyrite.
+
 **A local-first, truth-functional knowledge substrate over plain Markdown files in Git.**
 
 FeS2 ($\text{FeS}_2$ — iron disulfide; *Pyrite, distilled in Rust*) is a clean-sheet Rust rethink inspired by [**Pyrite**](https://github.com/pyrite-wiki/pyrite). While Pyrite continues as a living project, FeS2 distills the lessons of running multi-agent knowledge bases into a single headless binary (`fes2`, with the 3-keystroke interactive CLI alias `fes`) that keeps your knowledge human-readable on disk while making it fast to query, schema-validated, surgically patchable, and epistemically verifiable for both humans and AI agents.
