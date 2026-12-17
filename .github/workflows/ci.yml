@@ -5,12 +5,42 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  lint-and-hygiene:
+    name: Format, Code Health & Hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Check code health (DAG, line budgets, boundary deps)
+        run: python3 scripts/check-code-health
+      - name: Public hygiene check (no local paths, keys, or conflict markers)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git grep -nE '/[U]sers/[A-Za-z0-9._-]+/|/[h]ome/[A-Za-z0-9._-]+/|C:\\[U]sers\\|-----[B]EGIN ([A-Z]+ )?PRIVATE KEY-----|[f]ile:///|^[<]{7} |^[>]{7} '; then
+            echo "ERROR: public hygiene check failed (found local path, private key header, or conflict marker)" >&2
+            exit 1
+          fi
+          echo "public-hygiene: OK"
+
   checks:
-    name: ${{ matrix.os }}
+    name: Build & Test (${{ matrix.os }})
+    needs: lint-and-hygiene
     strategy:
       fail-fast: false
       matrix:
@@ -23,10 +53,14 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - name: Check formatting
-        run: cargo fmt --check
-      - name: Check code health (DAG, line budgets, exhaustive errors)
-        run: python3 scripts/check-code-health
-      - name: Clippy
+        run: cargo fmt --all -- --check
+      - name: Clippy (--no-default-features)
+        run: cargo clippy --workspace --all-targets --no-default-features -- -D warnings
+      - name: Test workspace (--no-default-features)
+        run: cargo test --workspace --no-default-features
+      - name: Clippy (default features)
         run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Test workspace
+      - name: Test workspace (default features)
         run: cargo test --workspace
+      - name: Lint dogfooded project KB via built fes binary
+        run: cargo run --locked -p fes2-surfaces --bin fes -- -C kb lint --format text

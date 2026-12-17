@@ -1,0 +1,74 @@
+name: Bug Report
+description: Report a crash, incorrect output, schema/lint bug, or regression in FeS2.
+title: "[bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! For security vulnerabilities, please use [GitHub Security Advisories](https://github.com/markramm/fes2/security/advisories/new) instead.
+
+  - type: input
+    id: version
+    attributes:
+      label: FeS2 Version
+      description: Output of `fes --version` (or commit SHA if built from source).
+      placeholder: "fes2 0.1.0"
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating System & Rust Toolchain
+      description: OS/arch and `rustc --version` (if built from source).
+      placeholder: "macOS 15 arm64 / Ubuntu 24.04 x86_64 / Windows 11"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: features
+    attributes:
+      label: Build Configuration
+      options:
+        - Default features (includes semantic)
+        - --no-default-features
+        - Prebuilt binary / unknown
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal Reproduction Command & Setup
+      description: Exact `fes` / `fes2` commands, flags, pipes, and minimal `kb.yaml` or entry snippet needed to reproduce.
+      placeholder: |
+        fes init ./repro-kb --template research
+        fes -C ./repro-kb ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual Output & Exit Code
+      description: Paste exact stdout/stderr and exit code (redact any private paths or subjects).
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What did you expect FeS2 to do or return?
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: hygiene
+    attributes:
+      label: Privacy & Redaction Check
+      options:
+        - label: I removed personal/local absolute paths, tokens, and any private subject names from this report.
+          required: true

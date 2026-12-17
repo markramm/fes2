@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a Security Vulnerability
+    url: https://github.com/markramm/fes2/security/advisories/new
+    about: Privately report security issues (path containment, daemon auth/CSRF, symlink boundaries).
+  - name: Design Principles & ADRs
+    url: https://github.com/markramm/fes2/blob/main/kb/design.md
+    about: Read FeS2's design principles, non-goals, and ADRs before proposing changes.

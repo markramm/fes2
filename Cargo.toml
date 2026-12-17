@@ -17,8 +17,10 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.89"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/pyrite-wiki/fes2"
+repository = "https://github.com/markramm/fes2"
+homepage = "https://github.com/markramm/fes2"
 readme = "README.md"
+exclude = [".DS_Store", "*.tmp"]
 keywords = ["knowledge-base", "markdown", "sqlite", "cli", "epistemic"]
 categories = ["command-line-utilities", "text-processing", "database"]
 

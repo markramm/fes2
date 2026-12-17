@@ -1,0 +1,50 @@
+name: Feature Request
+description: Propose a new capability or ergonomics improvement aligned with FeS2's design principles.
+title: "[feat]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        FeS2 is a local-first, truth-functional knowledge substrate over plain Markdown files in Git.
+        Before proposing a feature, please review [`kb/design.md`](https://github.com/markramm/fes2/blob/main/kb/design.md) ("The twelve principles" and "What FeS2 is not").
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement
+      description: What workflow or task is blocked, error-prone, or awkward today? Start with the concrete problem before jumping to a solution.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: surfaces
+    attributes:
+      label: Affected Personas & Surfaces
+      options:
+        - label: Interactive Human CLI (`fes`)
+        - label: AI Agent CLI (JSON/JSONL/ids pipes, `batch`, `orient`)
+        - label: MCP Server (stdio / Streamable HTTP `/mcp`)
+        - label: Service Daemon (`fes2 serve` REST + SSE)
+        - label: Schema / Protocols / Query Algebra / Epistemics
+        - label: Migration / Library Containment / Git `commit`
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Behavior or Interface
+      description: Describe the desired CLI flags, schema syntax, query predicate, or API contract (optional if you want to discuss options first).
+
+  - type: textarea
+    id: design_alignment
+    attributes:
+      label: Alignment with `kb/design.md`
+      description: How does this fit FeS2's core invariants (plain `.md` canonical files, byte-preserving patches, declarative `kb.yaml` protocols, zero silent fallbacks, and non-goals)?
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or Workarounds Considered
+      description: Have you tried solving this with existing flags, pipes, or an external script/tool?

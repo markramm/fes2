@@ -4,14 +4,33 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-echo "[pre-push] cargo fmt --check"
-cargo fmt --check
+echo "[pre-push] cargo fmt --all -- --check"
+cargo fmt --all -- --check
 
 echo "[pre-push] python3 scripts/check-code-health"
 python3 scripts/check-code-health
 
-echo "[pre-push] cargo clippy --workspace --all-targets -- -D warnings"
-cargo clippy --workspace --all-targets -- -D warnings
+echo "[pre-push] public hygiene check"
+if git grep -nE '/[U]sers/[A-Za-z0-9._-]+/|/[h]ome/[A-Za-z0-9._-]+/|C:\\[U]sers\\|-----[B]EGIN ([A-Z]+ )?PRIVATE KEY-----|[f]ile:///|^[<]{7} |^[>]{7} '; then
+  echo "ERROR: public hygiene check failed (found local path, private key header, or conflict marker)" >&2
+  exit 1
+fi
 
-echo "[pre-push] cargo test --workspace"
-cargo test --workspace
+echo "[pre-push] cargo clippy --workspace --all-targets --no-default-features -- -D warnings"
+cargo clippy --workspace --all-targets --no-default-features -- -D warnings
+
+echo "[pre-push] cargo test --workspace --no-default-features"
+cargo test --workspace --no-default-features
+
+echo "[pre-push] fes -C kb lint (via built --no-default-features binary)"
+cargo run -q --no-default-features -p fes2-surfaces --bin fes -- -C kb lint --format text
+
+if [[ "${FES2_PREPUSH_FULL:-0}" == "1" ]]; then
+  echo "[pre-push] cargo clippy --workspace --all-targets -- -D warnings (default features)"
+  cargo clippy --workspace --all-targets -- -D warnings
+
+  echo "[pre-push] cargo test --workspace (default features)"
+  cargo test --workspace
+else
+  echo "[pre-push] OK (fast --no-default-features checks passed; set FES2_PREPUSH_FULL=1 to also run default-features clippy + tests locally)"
+fi

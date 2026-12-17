@@ -1,0 +1,97 @@
+name: Hallway Usability Friction (Agent / Human)
+description: Report CLI/MCP/daemon UX friction, silent workarounds, or surprising defaults (ADR-0005).
+title: "[friction]: "
+labels: ["ux", "hallway-testing"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        FeS2 treats both humans and AI agents as first-class users (`ADR-0005`).
+        **Report silent workarounds first**—even if you eventually succeeded, tell us what cost extra guesses or turns.
+        See [`feedback/README.md`](https://github.com/markramm/fes2/blob/main/feedback/README.md) for guidelines.
+
+  - type: dropdown
+    id: persona
+    attributes:
+      label: User Persona
+      options:
+        - AI Agent (coding / research / worker)
+        - Human (interactive CLI / editor)
+        - Pipeline / Automation Script
+    validations:
+      required: true
+
+  - type: input
+    id: context
+    attributes:
+      label: Task Context & Version
+      description: Short description of the task, model/client (if agent), and `fes --version`.
+      placeholder: "triage incident KB · fes2 0.1.0"
+    validations:
+      required: true
+
+  - type: textarea
+    id: command
+    attributes:
+      label: Exact Command or MCP Payload
+      description: Quote the exact invocation, pipes, or MCP tool call verbatim.
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+      description: What did you expect to happen?
+    validations:
+      required: true
+
+  - type: textarea
+    id: observed
+    attributes:
+      label: Observed Output & Exit Code
+      description: Paste the exact exit code and observed output shape (separate observation from hypothesis).
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: workaround
+    attributes:
+      label: Worked Around / Had to Look Up
+      description: What forced extra turns, re-reads, manual filtering, or flag guessing?
+    validations:
+      required: true
+
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: What Would Have Helped
+      description: Specific flag alias, error hint, schema field, or default that would have eliminated the friction.
+
+  - type: textarea
+    id: worked_well
+    attributes:
+      label: What Worked Well
+      description: Parts of the workflow that worked cleanly on the first try (optional).
+
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      options:
+        - blocked
+        - slowed
+        - annoyed
+        - cosmetic
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: redaction
+    attributes:
+      label: Redaction Check (ADR-0005)
+      options:
+        - label: All real people, organizations, locations, local paths, and secrets have been replaced with neutral placeholders (`<person-a>`, `<vendor-b>`).
+          required: true
