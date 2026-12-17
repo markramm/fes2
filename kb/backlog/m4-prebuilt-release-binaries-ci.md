@@ -4,7 +4,7 @@ title: "M4.x: Automated prebuilt fes/fes2 GitHub Release binaries (macOS & Linux
 type: backlog_item
 summary: "Ship automated signed/checksummed prebuilt fes and fes2 GitHub Release tarballs (default ONNX semantic + minimal lexical-only builds) at Phase 0 cutover so early Phase 1 testers avoid compiling Rust/ONNX from source."
 kind: chore
-status: accepted
+status: done
 milestone: M4
 priority: high
 rank: 8

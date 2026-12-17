@@ -1,0 +1,199 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Version label for dry-run or release archives (e.g. v0.1.0)"
+        required: false
+        type: string
+      publish_release:
+        description: "Upload archives and SHA256SUMS.txt to a GitHub Release (requires tag)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }} (${{ matrix.variant }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            variant: semantic
+            cargo_args: ""
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            variant: lexical
+            cargo_args: "--no-default-features"
+          - target: x86_64-apple-darwin
+            os: macos-15-intel
+            variant: semantic
+            cargo_args: ""
+          - target: x86_64-apple-darwin
+            os: macos-15-intel
+            variant: lexical
+            cargo_args: "--no-default-features"
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-24.04
+            variant: semantic
+            cargo_args: ""
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-24.04
+            variant: lexical
+            cargo_args: "--no-default-features"
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            variant: semantic
+            cargo_args: ""
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            variant: lexical
+            cargo_args: "--no-default-features"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}-${{ matrix.variant }}
+
+      - name: Determine release version label
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+            VERSION="${GITHUB_REF_NAME}"
+          elif [[ -n "${{ inputs.tag }}" ]]; then
+            VERSION="${{ inputs.tag }}"
+          else
+            VERSION="v0.0.0-dev.${GITHUB_SHA:0:7}"
+          fi
+          ARCHIVE_STEM="fes2-${VERSION}-${{ matrix.target }}-${{ matrix.variant }}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "archive_stem=${ARCHIVE_STEM}" >> "$GITHUB_OUTPUT"
+
+      - name: Build release binaries (fes and fes2)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --locked \
+            --target "${{ matrix.target }}" \
+            --bin fes --bin fes2 \
+            ${{ matrix.cargo_args }}
+
+      - name: Package tarball
+        shell: bash
+        run: |
+          set -euo pipefail
+          STEM="${{ steps.meta.outputs.archive_stem }}"
+          STAGE="${RUNNER_TEMP}/pkg/${STEM}"
+          mkdir -p "${STAGE}" dist
+          cp "target/${{ matrix.target }}/release/fes" "${STAGE}/fes"
+          cp "target/${{ matrix.target }}/release/fes2" "${STAGE}/fes2"
+          cp README.md LICENSE-MIT LICENSE-APACHE "${STAGE}/"
+          chmod 0755 "${STAGE}/fes" "${STAGE}/fes2"
+          tar -C "${RUNNER_TEMP}/pkg" -czf "dist/${STEM}.tar.gz" "${STEM}"
+
+      - name: Smoke-test extracted binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          STEM="${{ steps.meta.outputs.archive_stem }}"
+          SMOKE_DIR="$(mktemp -d)"
+          trap 'rm -rf "${SMOKE_DIR}"' EXIT
+          tar -C "${SMOKE_DIR}" -xzf "dist/${STEM}.tar.gz"
+          BIN_DIR="${SMOKE_DIR}/${STEM}"
+          "${BIN_DIR}/fes" --version
+          "${BIN_DIR}/fes2" --version
+          "${BIN_DIR}/fes" -C kb lint --summary
+          "${BIN_DIR}/fes" init "${SMOKE_DIR}/test-kb" --name smoke --template notes
+          "${BIN_DIR}/fes" -C "${SMOKE_DIR}/test-kb" create -t note --id s-1 --title "Release Smoke" --body "Verified archive."
+          "${BIN_DIR}/fes" -C "${SMOKE_DIR}/test-kb" lint --summary
+
+      - name: Upload release archive artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.meta.outputs.archive_stem }}
+          path: dist/${{ steps.meta.outputs.archive_stem }}.tar.gz
+          if-no-files-found: error
+
+  publish:
+    name: Checksums, Provenance & GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download all release archives
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          LC_ALL=C sha256sum fes2-*.tar.gz | sort -k2 > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+
+      - name: Generate artifact provenance attestations
+        if: github.ref_type == 'tag' || inputs.publish_release == true
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/fes2-*.tar.gz
+            dist/SHA256SUMS.txt
+
+      - name: Upload checksummed release bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fes2-release-bundle
+          path: |
+            dist/fes2-*.tar.gz
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag' || (inputs.publish_release == true && inputs.tag != '')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "${GITHUB_REF_TYPE:-}" != "tag" ]]; then
+            TAG="${{ inputs.tag }}"
+          fi
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist/fes2-*.tar.gz dist/SHA256SUMS.txt --clobber
+          else
+            gh release create "${TAG}" dist/fes2-*.tar.gz dist/SHA256SUMS.txt \
+              --title "${TAG}" \
+              --generate-notes
+          fi

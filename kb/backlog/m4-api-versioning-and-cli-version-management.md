@@ -8,7 +8,7 @@ kind: feature
 milestone: M4
 priority: high
 rank: 5
-status: proposed
+status: accepted
 touches:
   - fes2-model
   - fes2-engine
