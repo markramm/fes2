@@ -153,3 +153,85 @@ fn deny_default_cache_guard_refuses_home_and_xdg_fallback() {
     assert!(!fake_home.join(".cache").join("fes2").exists());
     assert!(!fake_xdg.join("fes2").exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn cache_gc_keeps_db_when_kb_root_is_permission_denied() {
+    use std::os::unix::fs::PermissionsExt;
+
+    struct ChmodRestore {
+        path: std::path::PathBuf,
+        mode: u32,
+    }
+    impl Drop for ChmodRestore {
+        fn drop(&mut self) {
+            let _ =
+                std::fs::set_permissions(&self.path, std::fs::Permissions::from_mode(self.mode));
+        }
+    }
+
+    let tmp = TempDir::new().unwrap();
+    let cache = TestCache::new();
+    let sealed_parent = tmp.path().join("sealed");
+    let kb_dir = sealed_parent.join("sealed-kb-dir");
+    let host_kb = tmp.path().join("host-kb");
+    std::fs::create_dir_all(&sealed_parent).unwrap();
+
+    run_fes_json(
+        &cache,
+        tmp.path(),
+        &[
+            "--json",
+            "init",
+            kb_dir.to_str().unwrap(),
+            "--name",
+            "perm-kb",
+        ],
+    );
+    run_fes_json(
+        &cache,
+        tmp.path(),
+        &[
+            "--json",
+            "init",
+            host_kb.to_str().unwrap(),
+            "--name",
+            "host-kb",
+        ],
+    );
+    run_fes_json(
+        &cache,
+        &kb_dir,
+        &[
+            "--json", "create", "--id", "p-1", "--title", "Secret", "--body", "Indexed.",
+        ],
+    );
+    let health = run_fes_json(&cache, &kb_dir, &["--json", "health"]);
+    let perm_db = std::path::PathBuf::from(health["cache_db_path"].as_str().unwrap());
+    assert!(perm_db.is_file());
+
+    // Seal both kb_dir and its parent directory with 000 so stat(kb_dir) yields PermissionDenied.
+    let _restore_kb = ChmodRestore {
+        path: kb_dir.clone(),
+        mode: 0o755,
+    };
+    let _restore_parent = ChmodRestore {
+        path: sealed_parent.clone(),
+        mode: 0o755,
+    };
+    std::fs::set_permissions(&kb_dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+    std::fs::set_permissions(&sealed_parent, std::fs::Permissions::from_mode(0o000)).unwrap();
+    assert_eq!(
+        std::fs::metadata(&kb_dir).unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+
+    let gc = run_fes_json(&cache, &host_kb, &["--json", "cache", "gc"]);
+    assert_eq!(
+        gc["removed_dbs"], 0,
+        "gc must keep PermissionDenied KB DB: {gc}"
+    );
+    assert_eq!(gc["scanned_dbs"], 1, "gc={gc}");
+    assert_eq!(gc["kept_dbs"], 1, "gc={gc}");
+    assert!(perm_db.is_file(), "perm_db was wrongly deleted by cache gc");
+}

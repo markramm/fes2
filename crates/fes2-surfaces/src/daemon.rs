@@ -522,11 +522,11 @@ fn handle_unix_connection(stream: UnixStream, state: Arc<DaemonState>) {
         Ok(wire) => {
             if matches!(
                 wire.request,
-                Request::Init(_) | Request::Feedback(_) | Request::Migrate(_)
+                Request::Init(_) | Request::Feedback(_) | Request::Migrate(_) | Request::CacheGc(_)
             ) {
                 let env = RpcEnvelope::failure(FesError::new(
                     ErrorCode::PermissionDenied,
-                    "host filesystem operations ('init', 'migrate', 'feedback') are disabled over the daemon Unix socket; run locally via CLI",
+                    "host filesystem operations ('init', 'migrate', 'feedback', 'cache_gc') are disabled over the daemon Unix socket; run locally via CLI",
                 ));
                 serde_json::to_string(&env).unwrap_or_else(|_| "{}".to_owned())
             } else if wire

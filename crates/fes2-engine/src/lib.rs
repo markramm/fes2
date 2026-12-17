@@ -67,6 +67,7 @@ mod validate_patch;
 mod validate_state_rules;
 
 pub use authz::{AllowAllAuthorizer, Authorizer, ScopedLibrary};
+pub use fs_lock::ensure_kb_gitignore_entries;
 pub use library::{discover_library, discover_library_roots, KbHandle, LibraryContext};
 pub use library_archives::{
     resolve_configured_archive_hash, verify_configured_archive_blob, BlobVerification,

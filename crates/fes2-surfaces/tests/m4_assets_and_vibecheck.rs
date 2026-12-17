@@ -541,6 +541,8 @@ fn vibecheck_template_init_entries_orient_profiles_and_lint_clean() -> TestResul
             "--name",
             "studio",
         ])
+        .env("FES2_CACHE_DIR", tmp.path().join("cache"))
+        .env("FES2_NO_DAEMON", "1")
         .stdin(Stdio::null())
         .output()?;
     assert!(
@@ -548,12 +550,10 @@ fn vibecheck_template_init_entries_orient_profiles_and_lint_clean() -> TestResul
         "init failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-
     std::fs::create_dir_all(kb_dir.join("assets"))?;
     std::fs::write(kb_dir.join("assets/home-v1.png"), b"\x89PNG\r\n\x1a\n")?;
     let eng = Engine::new(&kb_dir).with_cache_dir(tmp.path().join("cache"));
     seed_vibecheck_entries(&eng)?;
-
     let has = |secs: &BTreeMap<String, Vec<fes2_model::EntryHit>>, sec: &str, id: &str| {
         secs.get(sec)
             .is_some_and(|hits| hits.iter().any(|h| h.id == id))

@@ -135,15 +135,7 @@ pub fn exec_init(req: &InitRequest) -> Result<InitOutcome, FesError> {
     atomic_write_str(&kb_yaml_path, &yaml)?;
     std::fs::create_dir_all(req.dir.join(".kb").join("meta"))
         .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
-    for entry in [
-        ".kb/.write.lock",
-        ".kb/.tmp/",
-        ".kb/.pending-delete/",
-        ".fes2-tmp-*",
-        ".fes2-asset-tmp-*",
-    ] {
-        ensure_gitignore_entry(&req.dir, entry)?;
-    }
+    ensure_kb_gitignore_entries(&req.dir)?;
     Ok(InitOutcome {
         library: format!("local-{inferred_name}"),
         kb: inferred_name,
@@ -151,6 +143,20 @@ pub fn exec_init(req: &InitRequest) -> Result<InitOutcome, FesError> {
         template: req.template,
         types: schema.types.keys().cloned().collect(),
     })
+}
+
+/// Ensures standard FeS2 lock/temp/journal ignore patterns exist in `<kb_dir>/.gitignore`.
+pub fn ensure_kb_gitignore_entries(kb_dir: &Path) -> Result<(), FesError> {
+    for entry in [
+        ".kb/.write.lock",
+        ".kb/.tmp/",
+        ".kb/.pending-delete/",
+        ".fes2-tmp-*",
+        ".fes2-asset-tmp-*",
+    ] {
+        ensure_gitignore_entry(kb_dir, entry)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn ensure_gitignore_entry(kb_dir: &Path, entry: &str) -> Result<(), FesError> {

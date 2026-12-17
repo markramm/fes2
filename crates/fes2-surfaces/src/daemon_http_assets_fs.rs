@@ -115,7 +115,7 @@ pub(crate) fn write_contained_asset(
     // Place asset temp files in `<kb_root>/.kb/.tmp/` (with self-ignoring `.gitignore`)
     // so crashed uploads never leave untracked files in `git status`, while staying on the
     // same filesystem for atomic link/rename.
-    let tmp_dir = resolve_asset_tmp_dir(&canon_root, &parent_dir);
+    let tmp_dir = resolve_asset_tmp_dir(&canon_root)?;
     let tmp_path = tmp_dir.join(format!(".fes2-asset-tmp-{rand_suffix}"));
     write_temp_asset_file(&tmp_path, body)?;
 
@@ -152,33 +152,105 @@ pub(crate) fn write_contained_asset(
     sync_asset_dir(&parent_dir)
 }
 
-fn resolve_asset_tmp_dir(canon_root: &Path, fallback: &Path) -> PathBuf {
+fn ensure_real_asset_internal_dir(dir: &Path) -> Result<(), AssetError> {
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) => {
+            if is_symlink_or_reparse(&meta) {
+                return Err(AssetError::Forbidden(
+                    "OUTSIDE_KB_ROOT",
+                    format!(
+                        "refusing symlinked KB internal directory '{}'",
+                        dir.display()
+                    ),
+                ));
+            }
+            if !meta.is_dir() {
+                return Err(AssetError::Internal(format!(
+                    "expected directory at '{}'",
+                    dir.display()
+                )));
+            }
+            Ok(())
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            if let Err(ce) = std::fs::create_dir(dir) {
+                if ce.kind() != ErrorKind::AlreadyExists {
+                    return Err(AssetError::Internal(format!(
+                        "failed creating '{}': {ce}",
+                        dir.display()
+                    )));
+                }
+            }
+            let meta = std::fs::symlink_metadata(dir).map_err(|se| {
+                AssetError::Internal(format!("failed verifying '{}': {se}", dir.display()))
+            })?;
+            if is_symlink_or_reparse(&meta) || !meta.is_dir() {
+                return Err(AssetError::Forbidden(
+                    "OUTSIDE_KB_ROOT",
+                    format!("refusing invalid KB internal directory '{}'", dir.display()),
+                ));
+            }
+            Ok(())
+        }
+        Err(e) => Err(AssetError::Internal(format!(
+            "failed inspecting '{}': {e}",
+            dir.display()
+        ))),
+    }
+}
+
+fn resolve_asset_tmp_dir(canon_root: &Path) -> Result<PathBuf, AssetError> {
     let kb_dir = canon_root.join(".kb");
-    if let Ok(meta) = std::fs::symlink_metadata(&kb_dir) {
-        if is_symlink_or_reparse(&meta) || !meta.is_dir() {
-            return fallback.to_path_buf();
-        }
-    } else if std::fs::create_dir(&kb_dir).is_err() {
-        return fallback.to_path_buf();
-    }
+    ensure_real_asset_internal_dir(&kb_dir)?;
     let tmp_dir = kb_dir.join(".tmp");
-    if let Ok(meta) = std::fs::symlink_metadata(&tmp_dir) {
-        if is_symlink_or_reparse(&meta) || !meta.is_dir() {
-            return fallback.to_path_buf();
-        }
-    } else if std::fs::create_dir(&tmp_dir).is_err() {
-        return fallback.to_path_buf();
-    }
+    ensure_real_asset_internal_dir(&tmp_dir)?;
     let ignore_path = tmp_dir.join(".gitignore");
-    if std::fs::symlink_metadata(&ignore_path).is_err() {
-        let mut opts = OpenOptions::new();
-        opts.write(true).create_new(true);
-        apply_nofollow_write(&mut opts);
-        if let Ok(mut f) = opts.open(&ignore_path) {
-            let _ = f.write_all(b"*\n").and_then(|()| f.sync_all());
+    let needs_write = match std::fs::symlink_metadata(&ignore_path) {
+        Ok(meta) => {
+            if is_symlink_or_reparse(&meta) {
+                return Err(AssetError::Forbidden(
+                    "OUTSIDE_KB_ROOT",
+                    format!(
+                        "refusing symlinked KB internal ignore file '{}'",
+                        ignore_path.display()
+                    ),
+                ));
+            }
+            if !meta.is_file() {
+                return Err(AssetError::Internal(format!(
+                    "expected regular file at '{}'",
+                    ignore_path.display()
+                )));
+            }
+            let existing = std::fs::read(&ignore_path).map_err(|e| {
+                AssetError::Internal(format!("failed reading '{}': {e}", ignore_path.display()))
+            })?;
+            existing != b"*\n"
         }
+        Err(e) if e.kind() == ErrorKind::NotFound => true,
+        Err(e) => {
+            return Err(AssetError::Internal(format!(
+                "failed inspecting '{}': {e}",
+                ignore_path.display()
+            )));
+        }
+    };
+    if needs_write {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        apply_nofollow_write(&mut opts);
+        let mut f = opts.open(&ignore_path).map_err(|e| {
+            AssetError::Internal(format!("failed writing '{}': {e}", ignore_path.display()))
+        })?;
+        f.write_all(b"*\n")
+            .and_then(|()| f.sync_all())
+            .map_err(|e| {
+                AssetError::Internal(format!("failed syncing '{}': {e}", ignore_path.display()))
+            })?;
+        drop(f);
+        sync_asset_dir(&tmp_dir)?;
     }
-    tmp_dir
+    Ok(tmp_dir)
 }
 
 fn sync_asset_dir(dir: &Path) -> Result<(), AssetError> {

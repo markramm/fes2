@@ -433,6 +433,84 @@ fn yaml_rust_lookup<'a>(doc: &'a yaml_rust2::Yaml, key: &str) -> Option<&'a yaml
         .and_then(|h| h.get(&yaml_rust2::Yaml::String(key.to_owned())))
 }
 
+struct NestedDocInputs<'a> {
+    block_items: &'a [String],
+    flow_items: &'a [String],
+    map_k1: &'a str,
+    map_v1: &'a str,
+    map_num: i64,
+    ml_line1: &'a str,
+    ml_line2: &'a str,
+    comment_a: &'a str,
+    comment_b: &'a str,
+    zero_indent_list: bool,
+}
+
+fn render_nested_yaml_doc(inp: &NestedDocInputs<'_>) -> String {
+    let indent = if inp.zero_indent_list { "" } else { "  " };
+    let block_seq: String = inp
+        .block_items
+        .iter()
+        .map(|s| format!("{indent}- {}\n", format_yaml_scalar(s)))
+        .collect();
+    let flow_seq = inp
+        .flow_items
+        .iter()
+        .map(|s| format!("\"{s}\""))
+        .collect::<Vec<_>>()
+        .join(",\n  ");
+    format!(
+        concat!(
+            "---\n",
+            "# {ca}\n",
+            "id: nested-prop\n",
+            "title: Nested Oracle\n",
+            "type: note\n",
+            "untouched_block_list:\n",
+            "{bseq}",
+            "untouched_flow_list: [\n",
+            "  {fseq}\n",
+            "  ]\n",
+            "target:\n",
+            "  old_key: old_val\n",
+            "  old_list:\n",
+            "    - item_one\n",
+            "ml_target: |\n",
+            "  first old line\n",
+            "  nested_colon: still_scalar\n",
+            "flow_target: [\"keep-flow\", \"drop-flow\"]\n",
+            "drop_map:\n",
+            "  nested: true\n",
+            "  items: [1, 2]\n",
+            "# {cb}\n",
+            "untouched_map:\n",
+            "  {mk1}: {mv1}\n",
+            "  nested_arr:\n",
+            "    - name: alpha\n",
+            "      count: {mnum}\n",
+            "  note: |\n",
+            "    {ml1}\n",
+            "    key_inside_block: not_a_top_key\n",
+            "    {ml2}\n",
+            "tags:\n",
+            "  - base-tag\n",
+            "  - drop-tag\n",
+            "---\n\n",
+            "# Nested Oracle\n\n",
+            "Body stays verbatim.\n"
+        ),
+        ca = inp.comment_a,
+        bseq = block_seq,
+        fseq = flow_seq,
+        cb = inp.comment_b,
+        mk1 = inp.map_k1,
+        mv1 = format_yaml_scalar(inp.map_v1),
+        mnum = inp.map_num,
+        ml1 = inp.ml_line1,
+        ml2 = inp.ml_line2,
+    )
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(48))]
 
@@ -451,92 +529,51 @@ proptest! {
         append_tag in "[a-z][a-z0-9_-]{2,10}",
         zero_indent_list in any::<bool>(),
     ) {
-        let indent = if zero_indent_list { "" } else { "  " };
-        let block_seq: String = block_items
-            .iter()
-            .map(|s| format!("{indent}- {}\n", format_yaml_scalar(s)))
-            .collect();
-        let flow_seq = flow_items
-            .iter()
-            .map(|s| format!("\"{s}\""))
-            .collect::<Vec<_>>()
-            .join(",\n  ");
-        let base = format!(
-            concat!(
-                "---\n",
-                "# {ca}\n",
-                "id: nested-prop\n",
-                "title: Nested Oracle\n",
-                "type: note\n",
-                "untouched_block_list:\n",
-                "{bseq}",
-                "untouched_flow_list: [\n",
-                "  {fseq}\n",
-                "  ]\n",
-                "target:\n",
-                "  old_key: old_val\n",
-                "  old_list:\n",
-                "    - item_one\n",
-                "# {cb}\n",
-                "untouched_map:\n",
-                "  {mk1}: {mv1}\n",
-                "  nested_arr:\n",
-                "    - name: alpha\n",
-                "      count: {mnum}\n",
-                "  note: |\n",
-                "    {ml1}\n",
-                "    key_inside_block: not_a_top_key\n",
-                "    {ml2}\n",
-                "tags:\n",
-                "  - base-tag\n",
-                "---\n\n",
-                "# Nested Oracle\n\n",
-                "Body stays verbatim.\n"
-            ),
-            ca = comment_a,
-            bseq = block_seq,
-            fseq = flow_seq,
-            cb = comment_b,
-            mk1 = map_k1,
-            mv1 = format_yaml_scalar(&map_v1),
-            mnum = map_num,
-            ml1 = ml_line1,
-            ml2 = ml_line2,
-        );
-
+        let base = render_nested_yaml_doc(&NestedDocInputs {
+            block_items: &block_items,
+            flow_items: &flow_items,
+            map_k1: &map_k1,
+            map_v1: &map_v1,
+            map_num,
+            ml_line1: &ml_line1,
+            ml_line2: &ml_line2,
+            comment_a: &comment_a,
+            comment_b: &comment_b,
+            zero_indent_list,
+        });
         let before = parse_entry(&base).unwrap();
         let before_fm = &base[before.fm_content_start..before.fm_content_end];
         let before_yaml2 = &yaml_rust2::YamlLoader::load_from_str(before_fm).unwrap()[0];
 
+        let new_ml = format!("{ml_line1}\n{ml_line2}");
         let ops = vec![
-            PatchOp::Set {
-                field: "target".into(),
-                value: new_target.clone(),
-            },
-            PatchOp::Append {
-                field: "tags".into(),
-                value: Value::String(append_tag.clone()),
-            },
+            PatchOp::Set { field: "target".into(), value: new_target.clone() },
+            PatchOp::Set { field: "ml_target".into(), value: Value::String(new_ml.clone()) },
+            PatchOp::Append { field: "flow_target".into(), value: Value::String(append_tag.clone()) },
+            PatchOp::Remove { field: "flow_target".into(), value: json!("drop-flow") },
+            PatchOp::Append { field: "tags".into(), value: Value::String(append_tag.clone()) },
+            PatchOp::Remove { field: "tags".into(), value: json!("drop-tag") },
+            PatchOp::Unset { field: "drop_map".into() },
         ];
         let patched = apply_patch_ops(&base, &ops).unwrap();
 
-        // 1. Both serde_yaml and independent yaml_rust2 agree on EVERY untouched key.
         let after_fm = &patched.content[patched.parsed.fm_content_start..patched.parsed.fm_content_end];
         let after_yaml2 = &yaml_rust2::YamlLoader::load_from_str(after_fm).unwrap()[0];
         for key in ["id", "title", "type", "untouched_block_list", "untouched_flow_list", "untouched_map"] {
             prop_assert_eq!(patched.parsed.fields.get(key), before.fields.get(key));
-            prop_assert_eq!(
-                yaml_rust_lookup(after_yaml2, key),
-                yaml_rust_lookup(before_yaml2, key)
-            );
+            prop_assert_eq!(yaml_rust_lookup(after_yaml2, key), yaml_rust_lookup(before_yaml2, key));
         }
 
-        // 2. Patched complex target and appended tag parsed back with exact semantic value.
         prop_assert_eq!(patched.parsed.fields.get("target"), Some(&new_target));
+        prop_assert_eq!(patched.parsed.fields.get("ml_target"), Some(&Value::String(new_ml)));
+        prop_assert!(!patched.parsed.fields.contains_key("drop_map"));
+        let flow_after = patched.parsed.fields.get("flow_target").and_then(Value::as_array).unwrap();
+        prop_assert!(flow_after.contains(&json!("keep-flow")));
+        prop_assert!(flow_after.contains(&Value::String(append_tag.clone())));
+        prop_assert!(!flow_after.contains(&json!("drop-flow")));
         let tags = patched.parsed.fields.get("tags").and_then(Value::as_array).unwrap();
         prop_assert!(tags.contains(&Value::String(append_tag)));
-
-        // 3. Comments and body survived verbatim.
+        prop_assert!(!tags.contains(&json!("drop-tag")));
         let exp_ca = format!("# {comment_a}\n");
         let exp_cb = format!("# {comment_b}\n");
         prop_assert!(patched.content.contains(&exp_ca));

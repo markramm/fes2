@@ -458,3 +458,53 @@ fn delete_pending_journal_recovers_after_simulated_mid_delete_crash() {
     let after_sync = std::fs::read_to_string(&meta_path).unwrap();
     assert_eq!(after_sync.lines().count(), 1);
 }
+
+#[test]
+fn atomic_write_repairs_zero_byte_tmp_gitignore_keeping_git_status_clean() {
+    let tmp = TempDir::new().unwrap();
+    let cache = TestCache::new();
+    let repo = tmp.path().join("repo");
+    let kb_dir = repo.join("kb");
+    std::fs::create_dir_all(&kb_dir).unwrap();
+    // Create a pre-existing KB without root .gitignore entries
+    std::fs::write(
+        kb_dir.join("kb.yaml"),
+        "version: 2\nname: legacy-git\ntypes:\n  note:\n    fields: {}\n",
+    )
+    .unwrap();
+    run_git(&repo, &["init"]);
+    run_git(&repo, &["config", "user.name", "FeS2 Test"]);
+    run_git(&repo, &["config", "user.email", "test@fes2.local"]);
+    run_git(&repo, &["add", "."]);
+    run_git(&repo, &["commit", "-m", "initial"]);
+
+    // Plant a 0-byte .kb/.tmp/.gitignore (simulating crash right after open(O_CREAT))
+    let tmp_dir = kb_dir.join(".kb").join(".tmp");
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let ignore_path = tmp_dir.join(".gitignore");
+    std::fs::write(&ignore_path, b"").unwrap();
+    std::fs::write(tmp_dir.join(".fes2-tmp-stale"), b"leftover").unwrap();
+
+    // Perform an atomic write (fes create); it must repair .kb/.tmp/.gitignore to "*\n"
+    run_fes_json(
+        &cache,
+        &kb_dir,
+        &[
+            "--json",
+            "create",
+            "--id",
+            "repaired-1",
+            "--title",
+            "Repaired",
+            "--body",
+            "Clean git.",
+        ],
+        None,
+    );
+    assert_eq!(std::fs::read(&ignore_path).unwrap(), b"*\n");
+    let status = run_git(&repo, &["status", "--porcelain"]);
+    assert!(
+        !status.contains(".tmp") && !status.contains(".gitignore"),
+        "git status leaked .kb/.tmp artifacts: {status}"
+    );
+}

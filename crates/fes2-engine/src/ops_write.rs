@@ -423,7 +423,7 @@ pub fn exec_move(
         locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Write)?;
     let _guard = KbWriteLock::acquire(handle)?;
     reconcile_pending_deletes_locked(handle)?;
-    let old_abs = handle.root_dir().join(&old_rel);
+    let old_abs = resolve_contained_md_path(handle, &old_rel, "source")?;
     let source_raw = handle.read_entry_raw(&old_rel)?;
     let hashes = compute_entry_hashes(&source_raw);
     verify_move_cas(&clean_id, &hashes, req.expect_hash.as_deref(), req.force)?;

@@ -72,7 +72,7 @@ fn process_cache_candidate(
         return Ok(());
     };
     outcome.scanned_dbs += 1;
-    if roots.is_empty() || roots.iter().any(|root| root.is_dir()) {
+    if roots.is_empty() || !roots.iter().all(|root| is_root_known_missing(root)) {
         outcome.kept_dbs += 1;
         return Ok(());
     }
@@ -109,6 +109,16 @@ fn process_cache_candidate(
         companion_files: companion_names,
     });
     Ok(())
+}
+
+/// Returns `true` ONLY when the KB root is proven missing (`NotFound`) or no longer a directory.
+/// `PermissionDenied` (e.g. chmod 000 / `--from-index` KBs) and other transient I/O errors are
+/// treated conservatively as live ("keep") so `cache gc` never deletes an inaccessible live KB's DB.
+fn is_root_known_missing(root: &Path) -> bool {
+    match std::fs::metadata(root) {
+        Ok(meta) => !meta.is_dir(),
+        Err(err) => err.kind() == ErrorKind::NotFound,
+    }
 }
 
 fn remove_file_if_present(path: &Path) -> Result<(), FesError> {

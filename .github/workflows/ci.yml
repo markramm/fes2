@@ -64,11 +64,19 @@ jobs:
           set -euo pipefail
           PY=python3
           command -v python3 >/dev/null 2>&1 || PY=python
-          before=$($PY -c 'import pathlib; p = pathlib.Path.home() / ".cache" / "fes2"; print(sorted(str(x.relative_to(p)) for x in p.rglob("*")) if p.exists() else [])')
+          SNAP='import os, pathlib
+          def snap(p):
+              return (p.exists(), sorted((str(x.relative_to(p)), x.lstat().st_size, x.lstat().st_mtime_ns) for x in p.rglob("*")) if p.exists() else [])
+          paths = [pathlib.Path.home() / ".cache" / "fes2"]
+          xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
+          if xdg:
+              paths.append(pathlib.Path(xdg) / "fes2")
+          print([(str(p), snap(p)) for p in paths])'
+          before=$($PY -c "$SNAP")
           cargo test --workspace --no-default-features
-          after=$($PY -c 'import pathlib; p = pathlib.Path.home() / ".cache" / "fes2"; print(sorted(str(x.relative_to(p)) for x in p.rglob("*")) if p.exists() else [])')
+          after=$($PY -c "$SNAP")
           if [ "$before" != "$after" ]; then
-            echo "ERROR: cargo test modified ~/.cache/fes2!" >&2
+            echo "ERROR: cargo test modified default fes2 cache directory!" >&2
             echo "before=$before" >&2
             echo "after=$after" >&2
             exit 1
@@ -83,11 +91,19 @@ jobs:
           set -euo pipefail
           PY=python3
           command -v python3 >/dev/null 2>&1 || PY=python
-          before=$($PY -c 'import pathlib; p = pathlib.Path.home() / ".cache" / "fes2"; print(sorted(str(x.relative_to(p)) for x in p.rglob("*")) if p.exists() else [])')
+          SNAP='import os, pathlib
+          def snap(p):
+              return (p.exists(), sorted((str(x.relative_to(p)), x.lstat().st_size, x.lstat().st_mtime_ns) for x in p.rglob("*")) if p.exists() else [])
+          paths = [pathlib.Path.home() / ".cache" / "fes2"]
+          xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
+          if xdg:
+              paths.append(pathlib.Path(xdg) / "fes2")
+          print([(str(p), snap(p)) for p in paths])'
+          before=$($PY -c "$SNAP")
           cargo test --workspace
-          after=$($PY -c 'import pathlib; p = pathlib.Path.home() / ".cache" / "fes2"; print(sorted(str(x.relative_to(p)) for x in p.rglob("*")) if p.exists() else [])')
+          after=$($PY -c "$SNAP")
           if [ "$before" != "$after" ]; then
-            echo "ERROR: cargo test modified ~/.cache/fes2!" >&2
+            echo "ERROR: cargo test modified default fes2 cache directory!" >&2
             echo "before=$before" >&2
             echo "after=$after" >&2
             exit 1

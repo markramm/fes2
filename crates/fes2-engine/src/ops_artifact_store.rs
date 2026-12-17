@@ -381,7 +381,9 @@ fn finalize_atomic_blob(tmp_path: &Path, target_path: &Path) -> Result<(), FesEr
         let _ = std::fs::remove_file(tmp_path);
         return Err(map_artifact_io_err(target_path, &err));
     }
-    Ok(())
+    target_path
+        .parent()
+        .map_or(Ok(()), crate::fs_atomic::sync_dir)
 }
 
 pub(crate) fn resolve_contained_local_artifact_path(

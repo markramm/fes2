@@ -30,14 +30,13 @@ pub(crate) fn atomic_write_bytes(dest: &Path, content: &[u8]) -> Result<(), FesE
         parent
     };
 
-    let tmp_dir = resolve_atomic_tmp_dir(target_parent);
+    let tmp_dir = resolve_atomic_tmp_dir(target_parent)?;
     match write_and_rename(dest, target_parent, &tmp_dir, content) {
         Ok(()) => Ok(()),
-        Err((err, true)) if tmp_dir != target_parent => {
+        Err((_exdev_err, true)) if tmp_dir != target_parent => {
             // Cross-device rename fallback when `.kb` sits on a separate mount point.
             write_and_rename(dest, target_parent, target_parent, content)
                 .map_err(|(fallback_err, _)| fallback_err)
-                .or(Err(err))
         }
         Err((err, _)) => Err(err),
     }
@@ -171,23 +170,59 @@ pub(crate) fn ensure_self_ignored_dir(kb_root: &Path, sub_name: &str) -> Result<
     let target_dir = kb_dir.join(sub_name);
     ensure_real_dir(&target_dir)?;
     let ignore_path = target_dir.join(".gitignore");
-    if std::fs::symlink_metadata(&ignore_path).is_err() {
-        let mut opts = OpenOptions::new();
-        opts.write(true).create_new(true);
-        crate::ops_write_paths::apply_nofollow(&mut opts);
-        match opts.open(&ignore_path) {
-            Ok(mut f) => {
-                let _ = f.write_all(b"*\n").and_then(|()| f.sync_all());
-                let _ = sync_dir(&target_dir);
-            }
-            Err(err) if err.kind() == ErrorKind::AlreadyExists => {}
-            Err(err) => {
+    let needs_write = match std::fs::symlink_metadata(&ignore_path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
                 return Err(FesError::new(
-                    ErrorCode::IoError,
-                    format!("failed creating '{}': {err}", ignore_path.display()),
+                    ErrorCode::OutsideKbRoot,
+                    format!(
+                        "refusing symlinked KB internal ignore file '{}'",
+                        ignore_path.display()
+                    ),
                 ));
             }
+            if !meta.is_file() {
+                return Err(FesError::new(
+                    ErrorCode::IoError,
+                    format!("expected regular file at '{}'", ignore_path.display()),
+                ));
+            }
+            let existing = std::fs::read(&ignore_path).map_err(|err| {
+                FesError::new(
+                    ErrorCode::IoError,
+                    format!("failed reading '{}': {err}", ignore_path.display()),
+                )
+            })?;
+            existing != b"*\n"
         }
+        Err(err) if err.kind() == ErrorKind::NotFound => true,
+        Err(err) => {
+            return Err(FesError::new(
+                ErrorCode::IoError,
+                format!("failed inspecting '{}': {err}", ignore_path.display()),
+            ));
+        }
+    };
+    if needs_write {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        crate::ops_write_paths::apply_nofollow(&mut opts);
+        let mut f = opts.open(&ignore_path).map_err(|err| {
+            FesError::new(
+                ErrorCode::IoError,
+                format!("failed writing '{}': {err}", ignore_path.display()),
+            )
+        })?;
+        f.write_all(b"*\n")
+            .and_then(|()| f.sync_all())
+            .map_err(|err| {
+                FesError::new(
+                    ErrorCode::IoError,
+                    format!("failed syncing '{}': {err}", ignore_path.display()),
+                )
+            })?;
+        drop(f);
+        sync_dir(&target_dir)?;
     }
     Ok(target_dir)
 }
@@ -242,11 +277,11 @@ fn ensure_real_dir(dir: &Path) -> Result<(), FesError> {
     }
 }
 
-fn resolve_atomic_tmp_dir(target_parent: &Path) -> PathBuf {
+fn resolve_atomic_tmp_dir(target_parent: &Path) -> Result<PathBuf, FesError> {
     let Some(kb_root) = find_kb_root_for_dir(target_parent) else {
-        return target_parent.to_path_buf();
+        return Ok(target_parent.to_path_buf());
     };
-    ensure_self_ignored_dir(&kb_root, ".tmp").unwrap_or_else(|_| target_parent.to_path_buf())
+    ensure_self_ignored_dir(&kb_root, ".tmp")
 }
 
 fn generate_tmp_suffix() -> String {
@@ -376,6 +411,36 @@ mod tests {
             let err_dangle = open_exclusive_tmp(&planted_dangling).unwrap_err();
             assert_eq!(err_dangle.kind(), std::io::ErrorKind::AlreadyExists);
             assert!(!missing_victim.exists());
+        }
+    }
+
+    #[test]
+    fn atomic_write_repairs_empty_gitignore_and_rejects_symlinked_kb_tmp() {
+        let tmp = TempDir::new().unwrap();
+        let kb = tmp.path().join("kb");
+        let tmp_dir = kb.join(".kb").join(".tmp");
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        std::fs::write(kb.join("kb.yaml"), "version: 2\nname: repair\ntypes: {}\n").unwrap();
+        // Simulate crash leaving a 0-byte .kb/.tmp/.gitignore
+        let ignore_path = tmp_dir.join(".gitignore");
+        std::fs::write(&ignore_path, b"").unwrap();
+        assert_eq!(std::fs::read(&ignore_path).unwrap(), b"");
+
+        let note = kb.join("notes/a.md");
+        atomic_write_bytes(&note, b"hello").unwrap();
+        assert_eq!(std::fs::read(&ignore_path).unwrap(), b"*\n");
+        assert_eq!(std::fs::read(&note).unwrap(), b"hello");
+
+        #[cfg(unix)]
+        {
+            let outside = tmp.path().join("outside");
+            std::fs::create_dir_all(&outside).unwrap();
+            let kb2 = tmp.path().join("kb2");
+            std::fs::create_dir_all(kb2.join(".kb")).unwrap();
+            std::fs::write(kb2.join("kb.yaml"), "version: 2\nname: sym\ntypes: {}\n").unwrap();
+            std::os::unix::fs::symlink(&outside, kb2.join(".kb").join(".tmp")).unwrap();
+            let err = atomic_write_bytes(&kb2.join("notes/b.md"), b"x").unwrap_err();
+            assert_eq!(err.code, ErrorCode::OutsideKbRoot);
         }
     }
 }

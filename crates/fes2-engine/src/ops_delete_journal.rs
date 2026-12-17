@@ -156,6 +156,18 @@ fn apply_pending_delete_record(
     let meta_dir = handle.root_dir().join(".kb").join("meta");
     let meta_path = meta_dir.join(eid.encoded_meta_filename());
     if record.purge_meta {
+        for dir in [handle.root_dir().join(".kb"), meta_dir.clone()] {
+            if let Ok(dm) = std::fs::symlink_metadata(&dir) {
+                if dm.file_type().is_symlink() {
+                    return Err(FesError::new(
+                        ErrorCode::OutsideKbRoot,
+                        format!("refusing symlinked KB meta directory '{}'", dir.display()),
+                    ));
+                }
+            }
+        }
+        // `remove_file` unlinks only the leaf inside `.kb/meta/` (including dangling symlinks,
+        // per `m3_commit_stage3`) without ever following or touching any symlink target.
         if meta_path.symlink_metadata().is_ok() {
             match std::fs::remove_file(&meta_path) {
                 Ok(()) => sync_dir(&meta_dir)?,
@@ -166,10 +178,19 @@ fn apply_pending_delete_record(
             }
         }
     } else if let Some(tombstone) = &record.tombstone {
-        let already_recorded = read_meta_file_safe(handle, &eid)?
-            .and_then(|raw| parse_meta_jsonl(&raw).ok())
-            .is_some_and(|recs| recs.iter().any(|r| r.id == tombstone.id));
+        let existing_raw = read_meta_file_safe(handle, &eid)?;
+        let already_recorded = match existing_raw.as_deref() {
+            Some(raw) => parse_meta_jsonl(raw)?.iter().any(|r| r.id == tombstone.id),
+            None => false,
+        };
         if !already_recorded {
+            if let Some(raw) = existing_raw.as_deref() {
+                if !raw.is_empty() && !raw.ends_with('\n') {
+                    let mut normalized = raw.to_owned();
+                    normalized.push('\n');
+                    atomic_write_bytes(&meta_path, normalized.as_bytes())?;
+                }
+            }
             append_meta_record_line(handle, &eid, tombstone)?;
         }
     }

@@ -177,7 +177,16 @@ fn clean_cli_flags(raw: &str) -> String {
     .replace("--heading", "'heading'")
     .replace("--block", "'block'")
     .replace("fes2 get", "kb_get")
+    .replace("fes get", "kb_get")
+    .replace("fes orient", "kb_orient")
     .replace("fes2 migrate", "migration")
+    .replace(", or pass --force on the CLI.", ".")
+    .replace(" (or --force on the CLI).", ".")
+    .replace("--expect-hash <hash>", "'expect_hash'")
+    .replace("--expect-body-hash <body_hash>", "'expect_body_hash'")
+    .replace("--expect-frontmatter-hash", "'expect_frontmatter_hash'")
+    .replace("--expect-body-hash", "'expect_body_hash'")
+    .replace("--expect-hash", "'expect_hash'")
     .replace(
         "Pass --source-tier 1A|1B|2 with --source <primary-ref>.",
         "Pass data.source_tier ('1A'|'1B'|'2') with 'source_ref'.",

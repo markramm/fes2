@@ -466,7 +466,10 @@ pub(crate) fn dispatch_with_index(
         }
         Request::Migrate(req) => {
             scoped.require_host_admin("migrate")?;
-            ops_migrate::exec_migrate(&req).map(Outcome::Migrate)
+            crate::library_cache::with_scoped_cache_dir_override(ctx.cache_db_path.parent(), || {
+                ops_migrate::exec_migrate(&req)
+            })
+            .map(Outcome::Migrate)
         }
         Request::CacheGc(req) => {
             scoped.require_host_admin("cache_gc")?;

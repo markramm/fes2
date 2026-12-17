@@ -154,6 +154,8 @@ fn http_header_hardening_case_insensitive_bearer_duplicate_headers_and_ux_messag
     // 5. `fes serve --help` mentions FES2_DAEMON_SOCKET.
     let out = Command::new(env!("CARGO_BIN_EXE_fes"))
         .args(["serve", "--help"])
+        .env("FES2_CACHE_DIR", tmp.path().join("cache"))
+        .env("FES2_NO_DAEMON", "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
