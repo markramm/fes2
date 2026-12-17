@@ -4,7 +4,7 @@ title: "M3.x: Fix FTS5 exact-phrase/prefix queries, index aliases/identifiable, 
 type: backlog_item
 summary: "Preserve quoted exact phrases and prefix* operators in FTS5 parsing, index aliases and identifiable fields into idx_fts, enforce ReadScope filtering in compute_epistemic_summary, prevent evidence-free status self-promotion, deactivate refuted edges, and honor kb.yaml epistemic policy."
 kind: bug
-status: accepted
+status: done
 milestone: M3
 priority: high
 effort: M
