@@ -194,3 +194,46 @@ fn qualify_bare_wikilinks_handles_adjacent_links_triple_brackets_and_stage0_bom_
     assert!(!second.changed);
     assert_eq!(second.content, res.content);
 }
+
+#[test]
+fn qualify_bare_wikilinks_skips_escaped_indented_code_unclosed_outer_and_empty_prefix() {
+    let original = concat!(
+        "---\n",
+        "id: stage3-patch\n",
+        "title: Stage3 Patch\n",
+        "type: note\n",
+        "---\n",
+        "Escaped \\[[beta-only]] and double-escaped \\\\[[beta-only]].\n",
+        "\n",
+        "    [[beta-only]]\n",
+        "\t[[beta-only]]\n",
+        "\n",
+        "Paragraph before list:\n",
+        "\n",
+        "    - List item with [[beta-only]] should qualify\n",
+        "Unclosed [[outer [[beta-only]] and empty prefix [[:beta-only]].\n",
+    );
+
+    let res = qualify_bare_wikilinks(original, resolve_fixture);
+    assert!(res.changed);
+    // Double backslash \\[[beta-only]], indented list item [[beta-only]], and inner [[beta-only]] after unclosed [[ qualify (3).
+    assert_eq!(res.rewrites.len(), 3, "rewrites: {:?}", res.rewrites);
+    assert!(res
+        .content
+        .contains("Escaped \\[[beta-only]] and double-escaped \\\\[[beta:beta-only]].\n"));
+    assert!(res
+        .content
+        .contains("\n    [[beta-only]]\n\t[[beta-only]]\n"));
+    assert!(res
+        .content
+        .contains("    - List item with [[beta:beta-only]] should qualify\n"));
+    assert!(res
+        .content
+        .contains("Unclosed [[outer [[beta:beta-only]] and empty prefix [[:beta-only]].\n"));
+
+    let parsed = parse_entry(&res.content).unwrap();
+    assert!(!parsed
+        .wikilinks
+        .iter()
+        .any(|wl| wl.kb.as_deref() == Some("")));
+}

@@ -59,6 +59,39 @@ fn is_fence_delimiter_line(fence: &mut Option<FenceState>, line: &str) -> bool {
     }
 }
 
+fn is_list_item_prefix(trimmed: &str) -> bool {
+    if trimmed.starts_with("- ") || trimmed.starts_with("* ") || trimmed.starts_with("+ ") {
+        return true;
+    }
+    let digits = trimmed.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if (1..=9).contains(&digits) {
+        let rest = &trimmed.as_bytes()[digits..];
+        return rest.starts_with(b". ") || rest.starts_with(b") ");
+    }
+    false
+}
+
+fn is_indented_code_line(prev_blank: &mut bool, in_indented: &mut bool, line: &str) -> bool {
+    if line.trim().is_empty() {
+        *in_indented = false;
+        *prev_blank = true;
+        return false;
+    }
+    let starts_indented = line.starts_with('\t') || line.starts_with("    ");
+    let is_code = if starts_indented
+        && (*prev_blank || *in_indented)
+        && !is_list_item_prefix(line.trim_start())
+    {
+        *in_indented = true;
+        true
+    } else {
+        *in_indented = false;
+        false
+    };
+    *prev_blank = false;
+    is_code
+}
+
 pub(crate) fn scan_markdown_body(
     body_lines: &[RawLine<'_>],
     doc_byte_len: usize,
@@ -67,9 +100,16 @@ pub(crate) fn scan_markdown_body(
     let mut blocks = Vec::new();
     let mut wikilinks = Vec::new();
     let mut fence = None;
+    let mut prev_blank = true;
+    let mut in_indented = false;
 
     for line in body_lines {
         if is_fence_delimiter_line(&mut fence, line.text) || fence.is_some() {
+            prev_blank = false;
+            in_indented = false;
+            continue;
+        }
+        if is_indented_code_line(&mut prev_blank, &mut in_indented, line.text) {
             continue;
         }
         if let Some((level, title)) = parse_atx_heading(line.text) {
@@ -162,8 +202,15 @@ pub(crate) fn scan_body_wikilink_spans(raw: &str) -> Vec<WikilinkSpan> {
     let body_start_idx = find_body_start_line_idx(raw, &lines);
     let mut out = Vec::new();
     let mut fence = None;
+    let mut prev_blank = true;
+    let mut in_indented = false;
     for line in &lines[body_start_idx..] {
         if is_fence_delimiter_line(&mut fence, line.text) || fence.is_some() {
+            prev_blank = false;
+            in_indented = false;
+            continue;
+        }
+        if is_indented_code_line(&mut prev_blank, &mut in_indented, line.text) {
             continue;
         }
         out.extend(scan_line_wikilink_spans(line));
@@ -235,10 +282,19 @@ fn scan_line_wikilink_spans(line: &RawLine<'_>) -> Vec<WikilinkSpan> {
             continue;
         }
         if in_code.is_none() && text[i..].starts_with("[[") {
+            let backslashes = bytes[..i].iter().rev().take_while(|&&b| b == b'\\').count();
+            if backslashes % 2 == 1 {
+                i += 2;
+                continue;
+            }
             let after_open_offset = i + 2;
             let after_open = &text[after_open_offset..];
             if let Some(close) = after_open.find("]]") {
                 let inner = &after_open[..close];
+                if let Some(inner_open) = inner.find("[[") {
+                    i = after_open_offset + inner_open;
+                    continue;
+                }
                 if !inner.contains('`') {
                     if let Some(span) = parse_wikilink_span(
                         inner,
@@ -287,7 +343,12 @@ fn parse_wikilink_span(
     let target_byte_end = target_byte_start + raw_target.len();
 
     let (kb, raw_id) = if let Some((k, id_str)) = raw_target.split_once(':') {
-        (Some(k.trim().to_owned()), id_str.trim())
+        let kt = k.trim();
+        if kt.is_empty() {
+            (None, raw_target)
+        } else {
+            (Some(kt.to_owned()), id_str.trim())
+        }
     } else {
         (None, raw_target)
     };

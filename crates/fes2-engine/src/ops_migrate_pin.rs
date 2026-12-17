@@ -586,7 +586,7 @@ fn write_pinned_kbs(
                 .iter()
                 .map(|p| (p.name.as_str(), p.rel_dir.as_path()))
                 .collect();
-            write_library_toml_entries(out_root, &refs)?;
+            write_library_toml_entries(&req.source, out_root, &refs)?;
         }
     }
     Ok(())

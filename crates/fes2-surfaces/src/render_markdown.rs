@@ -77,23 +77,7 @@ pub(crate) fn render_markdown_outcome(
             c.committed_paths.len(),
             c.committed_paths.join(", ")
         ),
-        Outcome::Migrate(m) => {
-            let mut out = format!(
-                "## Migrate `{}`\n\n- Output: `{}`\n- Scanned: {}\n- Migrated: {}\n- Meta records: {}",
-                m.source,
-                m.output_dir.as_deref().unwrap_or("(in-place)"),
-                m.files_scanned,
-                m.entries_migrated,
-                m.meta_records_written
-            );
-            if m.qualify_cross_kb_links || m.links_qualified > 0 {
-                out.push_str(&format!(
-                    "\n- Links qualified: {} | Ambiguous skipped: {} | Missing skipped: {}",
-                    m.links_qualified, m.links_ambiguous_skipped, m.links_missing_skipped
-                ));
-            }
-            out
-        }
+        Outcome::Migrate(m) => render_migrate_markdown(m),
         Outcome::QueueBoard(_)
         | Outcome::QueueReady(_)
         | Outcome::QueueCheckReady(_)
@@ -106,6 +90,24 @@ pub(crate) fn render_markdown_outcome(
         | Outcome::Lease(_)
         | Outcome::QueuePulse(_) => render_queue_markdown(outcome),
     }
+}
+
+fn render_migrate_markdown(m: &fes2_model::MigrateOutcome) -> String {
+    let mut out = format!(
+        "## Migrate `{}`\n\n- Output: `{}`\n- Scanned: {}\n- Migrated: {}\n- Meta records: {}",
+        m.source,
+        m.output_dir.as_deref().unwrap_or("(in-place)"),
+        m.files_scanned,
+        m.entries_migrated,
+        m.meta_records_written
+    );
+    if m.qualify_cross_kb_links || m.links_qualified > 0 {
+        out.push_str(&format!(
+            "\n- Links qualified: {} | Ambiguous skipped: {} | Missing skipped: {}",
+            m.links_qualified, m.links_ambiguous_skipped, m.links_missing_skipped
+        ));
+    }
+    out
 }
 
 pub(crate) fn render_tags_markdown(q: &QueryOutcome) -> String {

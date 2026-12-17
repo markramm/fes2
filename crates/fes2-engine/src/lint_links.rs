@@ -33,7 +33,7 @@ pub(crate) fn classify_broken_link(
         [(target_kb, resolved_id)] => {
             let hint = if rel == "wikilink" {
                 format!(
-                    "qualify as [[{target_kb}:{resolved_id}]] or run `fes migrate --qualify-cross-kb-links`"
+                    "qualify as [[{target_kb}:{resolved_id}]] or run `fes migrate . --qualify-cross-kb-links --dry-run`"
                 )
             } else {
                 format!("qualify {rel} reference as '{target_kb}:{resolved_id}'")
@@ -82,17 +82,20 @@ fn is_bare_link(
     if let Some(val) = parsed.fields.get(rel) {
         return value_contains_bare_ref(val, dst_id);
     }
-    parsed
-        .fields
-        .values()
-        .any(|val| value_contains_bare_ref(val, dst_id))
+    parsed.fields.iter().any(|(key, val)| {
+        !matches!(
+            key.as_str(),
+            "id" | "title" | "type" | "summary" | "tags" | "aliases"
+        ) && value_contains_bare_ref(val, dst_id)
+    })
 }
 
 fn value_contains_bare_ref(val: &Value, dst_id: &str) -> bool {
+    let clean_dst = dst_id.strip_suffix(".md").unwrap_or(dst_id);
     match val {
         Value::String(s) => {
             let (opt_kb, bare_id) = split_entry_ref(s);
-            opt_kb.is_none() && bare_id.strip_suffix(".md").unwrap_or(bare_id) == dst_id
+            opt_kb.is_none() && bare_id.strip_suffix(".md").unwrap_or(bare_id) == clean_dst
         }
         Value::Array(arr) => arr.iter().any(|item| value_contains_bare_ref(item, dst_id)),
         Value::Object(obj) => obj.values().any(|v| value_contains_bare_ref(v, dst_id)),

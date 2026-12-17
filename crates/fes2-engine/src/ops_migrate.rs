@@ -507,7 +507,7 @@ fn write_migrated_kbs(
                 .iter()
                 .map(|p| (p.name.as_str(), p.rel_dir.as_path()))
                 .collect();
-            write_library_toml_entries(out_root, &refs)?;
+            write_library_toml_entries(&req.source, out_root, &refs)?;
         }
     }
     Ok(())
@@ -540,15 +540,33 @@ fn write_meta_file(
     atomic_write_bytes(&meta_path, buf.as_bytes())
 }
 
-pub(crate) fn write_library_toml_entries(
-    out_root: &Path,
-    kbs: &[(&str, &Path)],
-) -> Result<(), FesError> {
-    let lib_name = out_root
+fn resolve_migrated_library_name(source_root: &Path, out_root: &Path) -> String {
+    let source_toml = source_root.join(".fes2-library.toml");
+    if let Ok(raw) = std::fs::read_to_string(&source_toml) {
+        if let Ok(parsed) = toml::from_str::<toml::Value>(&raw) {
+            if let Some(name) = parsed
+                .get("library")
+                .and_then(toml::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                return name.to_owned();
+            }
+        }
+    }
+    out_root
         .file_name()
         .and_then(|s| s.to_str())
         .map(EntryId::slugify)
-        .unwrap_or_else(|| "migrated".to_owned());
+        .unwrap_or_else(|| "migrated".to_owned())
+}
+
+pub(crate) fn write_library_toml_entries(
+    source_root: &Path,
+    out_root: &Path,
+    kbs: &[(&str, &Path)],
+) -> Result<(), FesError> {
+    let lib_name = resolve_migrated_library_name(source_root, out_root);
     let mut out = format!("library = \"{}\"\n", lib_name.replace('"', ""));
     for (name, rel_dir) in kbs {
         let rel = if rel_dir.as_os_str().is_empty() {

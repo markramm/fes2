@@ -169,7 +169,7 @@ pub struct PatchArgs {
 
 #[derive(Debug, Args)]
 pub struct MigrateArgs {
-    /// Source v1 KB directory or `.fes2` legacy archive to migrate
+    /// Source v1 KB directory, v2 KB/library root (e.g. `.`), or `.fes2` legacy archive to migrate
     pub source: PathBuf,
     /// Output directory for migrated v2 KB (omit when using `--in-place`)
     #[arg(long = "out")]

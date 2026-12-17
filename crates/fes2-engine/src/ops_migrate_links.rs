@@ -1,17 +1,18 @@
-use crate::library::discover_library;
+use crate::library::{find_ancestor_file, load_from_library_toml};
+use crate::library_cache::load_user_config;
 use crate::ops_migrate::PreparedKb;
 use crate::ops_migrate_pin::{diff_label, PreparedPinKb};
-use crate::ops_migrate_types::collect_markdown_files;
+use crate::ops_migrate_types::{collect_markdown_files, load_kb_migrate_config};
 use fes2_model::{
-    EntryId, ErrorCode, FesError, MetaAnchorTarget, MetaKind, MigrateOutcome, MigrateRequest,
-    QualifiedLinkDetail,
+    EntryId, ErrorCode, FesError, MetaAnchorTarget, MetaKind, MetaRecord, MigrateOutcome,
+    MigrateRequest, QualifiedLinkDetail,
 };
 use fes2_patch::{
-    compute_target_hash, parse_entry_lenient, qualify_bare_wikilinks, render_unified_diff,
-    WikilinkResolution,
+    compute_target_hash, encode_meta_jsonl_line, parse_entry_lenient, parse_meta_jsonl,
+    qualify_bare_wikilinks, render_unified_diff, WikilinkResolution,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Default)]
 struct KbEntryIndex {
@@ -24,6 +25,11 @@ impl KbEntryIndex {
         let rel_str = rel_path.to_string_lossy().replace('\\', "/");
         self.ids.insert(entry_id.to_owned());
         self.rel_path_to_id.insert(rel_str, entry_id.to_owned());
+    }
+
+    fn contains_rel_path(&self, rel_path: &Path) -> bool {
+        let rel_str = rel_path.to_string_lossy().replace('\\', "/");
+        self.rel_path_to_id.contains_key(&rel_str)
     }
 
     fn resolve(&self, raw_id: &str) -> Option<String> {
@@ -58,9 +64,22 @@ impl KbEntryIndex {
 #[derive(Default)]
 pub(crate) struct LibraryEntryCatalog {
     kbs: BTreeMap<String, KbEntryIndex>,
+    loaded_dirs: BTreeSet<PathBuf>,
 }
 
 impl LibraryEntryCatalog {
+    fn canon_dir(dir: &Path) -> PathBuf {
+        std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
+    }
+
+    fn record_dir(&mut self, dir: &Path) {
+        self.loaded_dirs.insert(Self::canon_dir(dir));
+    }
+
+    fn has_dir(&self, dir: &Path) -> bool {
+        self.loaded_dirs.contains(&Self::canon_dir(dir))
+    }
+
     fn add_entry(&mut self, kb_name: &str, rel_path: &Path, entry_id: &str) {
         self.kbs
             .entry(kb_name.to_owned())
@@ -68,46 +87,101 @@ impl LibraryEntryCatalog {
             .insert(rel_path, entry_id);
     }
 
-    fn extend_from_active_library(&mut self, source_root: &Path) {
-        let Ok(lib_ctx) = discover_library(source_root, None) else {
+    fn populate_kb_entries_from_disk(
+        &mut self,
+        kb_name: &str,
+        root_dir: &Path,
+        ignore_globs: &[String],
+        outcome: &mut MigrateOutcome,
+    ) {
+        let mut md_files = Vec::new();
+        if let Err(err) = collect_markdown_files(root_dir, root_dir, ignore_globs, &mut md_files) {
+            outcome.warnings.push(format!(
+                "cross-KB link qualification failed scanning KB '{kb_name}': {}",
+                err.message
+            ));
             return;
-        };
-        for handle in lib_ctx.handles() {
-            if self.kbs.contains_key(handle.name()) {
-                continue;
-            }
-            let mut md_files = Vec::new();
-            if collect_markdown_files(
-                handle.root_dir(),
-                handle.root_dir(),
-                &handle.schema().ignore_globs,
-                &mut md_files,
-            )
-            .is_err()
+        }
+        for rel_path in md_files {
+            if self
+                .kbs
+                .get(kb_name)
+                .is_some_and(|idx| idx.contains_rel_path(&rel_path))
             {
                 continue;
             }
-            for rel_path in md_files {
-                let abs = handle.root_dir().join(&rel_path);
-                let Ok(raw) = std::fs::read_to_string(&abs) else {
-                    continue;
-                };
-                let stem = rel_path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("entry");
-                let fallback_id = EntryId::slugify(stem);
-                let Ok(parsed) = parse_entry_lenient(&raw, &fallback_id) else {
-                    continue;
-                };
-                let id_str = parsed
-                    .fields
-                    .get("id")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or(&fallback_id);
-                self.add_entry(handle.name(), &rel_path, id_str);
-            }
+            let abs = root_dir.join(&rel_path);
+            let Ok(raw) = std::fs::read_to_string(&abs) else {
+                continue;
+            };
+            let stem = rel_path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("entry");
+            let fallback_id = EntryId::slugify(stem);
+            let Ok(parsed) = parse_entry_lenient(&raw, &fallback_id) else {
+                continue;
+            };
+            let id_str = parsed
+                .fields
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&fallback_id);
+            self.add_entry(kb_name, &rel_path, id_str);
         }
+    }
+
+    fn extend_from_active_library(
+        &mut self,
+        source_root: &Path,
+        outcome: &mut MigrateOutcome,
+    ) -> Result<(), FesError> {
+        let canonical_cwd = Self::canon_dir(source_root);
+        let Some(lib_toml_path) = find_ancestor_file(&canonical_cwd, ".fes2-library.toml") else {
+            return Ok(());
+        };
+        let user_cfg = load_user_config()?;
+        let lib_ctx = match load_from_library_toml(&lib_toml_path, &user_cfg, None) {
+            Ok(ctx) => ctx,
+            Err(err) if err.code == ErrorCode::LibraryTrustViolation => return Err(err),
+            Err(err) if err.code == ErrorCode::SchemaMismatch => return Ok(()),
+            Err(err) => {
+                outcome.warnings.push(format!(
+                    "cross-KB link qualification skipped active library '{}': {}",
+                    lib_toml_path.display(),
+                    err.message
+                ));
+                return Ok(());
+            }
+        };
+
+        if !lib_ctx.unreadable_kbs().is_empty() {
+            let names: Vec<String> = lib_ctx
+                .unreadable_kbs()
+                .iter()
+                .map(|u| format!("{} ({})", u.kb, u.error_code.as_str()))
+                .collect();
+            outcome.warnings.push(format!(
+                "cross-KB link qualification excluded unreadable sibling KB(s): {}",
+                names.join(", ")
+            ));
+        }
+
+        for handle in lib_ctx.handles() {
+            if self.kbs.contains_key(handle.name()) || self.has_dir(handle.root_dir()) {
+                continue;
+            }
+            self.record_dir(handle.root_dir());
+            self.populate_kb_entries_from_disk(
+                handle.name(),
+                handle.root_dir(),
+                &handle.schema().ignore_globs,
+                outcome,
+            );
+        }
+        Ok(())
     }
 
     fn resolve_bare_target(&self, source_kb: &str, raw_target: &str) -> WikilinkResolution {
@@ -143,11 +217,20 @@ pub(crate) fn qualify_prepared_kbs(
 ) -> Result<(), FesError> {
     let mut catalog = LibraryEntryCatalog::default();
     for prep in prepared.iter() {
+        catalog.record_dir(&prep.source_dir);
         for (rel_path, entry) in &prep.entries {
             catalog.add_entry(&prep.name, rel_path, &entry.id);
         }
+        if req.max_entries.is_some() {
+            catalog.populate_kb_entries_from_disk(
+                &prep.name,
+                &prep.source_dir,
+                &prep.ignore_globs,
+                outcome,
+            );
+        }
     }
-    catalog.extend_from_active_library(&req.source);
+    catalog.extend_from_active_library(&req.source, outcome)?;
 
     for prep in prepared.iter_mut() {
         for (rel_path, entry) in &mut prep.entries {
@@ -170,7 +253,16 @@ pub(crate) fn qualify_prepared_kbs(
             );
             if rewritten.changed {
                 entry.cleaned_bytes = rewritten.content.into_bytes();
-                refresh_verification_hashes(entry)?;
+                if !entry.meta_records.is_empty() {
+                    refresh_meta_slice(&mut entry.meta_records, &entry.id, &entry.cleaned_bytes)?;
+                } else if let Some(updated) = load_and_refresh_existing_meta(
+                    &prep.source_dir,
+                    &entry.id,
+                    &entry.cleaned_bytes,
+                )? {
+                    outcome.meta_records_written += updated.len();
+                    entry.meta_records = updated;
+                }
             }
         }
     }
@@ -186,15 +278,26 @@ pub(crate) fn qualify_and_finalize_pin_kbs(
     let mut catalog = LibraryEntryCatalog::default();
     if req.qualify_cross_kb_links {
         for prep in prepared.iter() {
+            catalog.record_dir(&prep.source_dir);
             for entry in &prep.entries {
                 catalog.add_entry(&prep.name, &entry.rel_path, &entry.id);
             }
+            if req.max_entries.is_some() {
+                let cfg = load_kb_migrate_config(&prep.source_dir)?;
+                catalog.populate_kb_entries_from_disk(
+                    &prep.name,
+                    &prep.source_dir,
+                    &cfg.ignore_globs,
+                    outcome,
+                );
+            }
         }
-        catalog.extend_from_active_library(&req.source);
+        catalog.extend_from_active_library(&req.source, outcome)?;
     }
 
     for prep in prepared.iter_mut() {
         for entry in &mut prep.entries {
+            let mut meta_file_update: Option<(PathBuf, Vec<u8>)> = None;
             if req.qualify_cross_kb_links {
                 let text = std::str::from_utf8(&entry.current_bytes).map_err(|e| {
                     FesError::new(
@@ -215,6 +318,13 @@ pub(crate) fn qualify_and_finalize_pin_kbs(
                 );
                 if rewritten.changed {
                     entry.current_bytes = rewritten.content.into_bytes();
+                    if let Some(updated) = load_and_refresh_existing_meta(
+                        &prep.source_dir,
+                        &entry.id,
+                        &entry.current_bytes,
+                    )? {
+                        meta_file_update = encode_refreshed_meta(&entry.id, &updated, outcome)?;
+                    }
                 }
             }
 
@@ -231,9 +341,33 @@ pub(crate) fn qualify_and_finalize_pin_kbs(
                 prep.changed_files
                     .push((entry.rel_path.clone(), entry.current_bytes.clone()));
             }
+            if let Some(meta_pair) = meta_file_update {
+                prep.changed_files.push(meta_pair);
+            }
         }
     }
     Ok(())
+}
+
+fn encode_refreshed_meta(
+    entry_id: &str,
+    records: &[MetaRecord],
+    outcome: &mut MigrateOutcome,
+) -> Result<Option<(PathBuf, Vec<u8>)>, FesError> {
+    let Ok(eid) = EntryId::parse_lenient(entry_id) else {
+        return Ok(None);
+    };
+    let mut buf = String::new();
+    for rec in records {
+        buf.push_str(&encode_meta_jsonl_line(rec)?);
+    }
+    outcome.meta_records_written += records.len();
+    Ok(Some((
+        PathBuf::from(".kb")
+            .join("meta")
+            .join(eid.encoded_meta_filename()),
+        buf.into_bytes(),
+    )))
 }
 
 fn record_qualification_metrics(
@@ -259,28 +393,58 @@ fn record_qualification_metrics(
     }
 }
 
-fn refresh_verification_hashes(
-    entry: &mut crate::ops_migrate_transform::TransformedEntry,
-) -> Result<(), FesError> {
-    if !entry
-        .meta_records
-        .iter()
-        .any(|r| r.kind == MetaKind::Verification)
-    {
-        return Ok(());
+fn load_and_refresh_existing_meta(
+    source_dir: &Path,
+    entry_id: &str,
+    new_bytes: &[u8],
+) -> Result<Option<Vec<MetaRecord>>, FesError> {
+    let Ok(eid) = EntryId::parse_lenient(entry_id) else {
+        return Ok(None);
+    };
+    let meta_path = source_dir
+        .join(".kb")
+        .join("meta")
+        .join(eid.encoded_meta_filename());
+    if !meta_path.is_file() {
+        return Ok(None);
     }
-    let lossy = String::from_utf8_lossy(&entry.cleaned_bytes);
-    let parsed = parse_entry_lenient(&lossy, &entry.id)?;
-    for rec in entry
-        .meta_records
+    let raw = std::fs::read_to_string(&meta_path).map_err(|err| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed reading '{}': {err}", meta_path.display()),
+        )
+    })?;
+    let mut records = parse_meta_jsonl(&raw)?;
+    if refresh_meta_slice(&mut records, entry_id, new_bytes)? {
+        Ok(Some(records))
+    } else {
+        Ok(None)
+    }
+}
+
+fn refresh_meta_slice(
+    records: &mut [MetaRecord],
+    entry_id: &str,
+    new_bytes: &[u8],
+) -> Result<bool, FesError> {
+    if !records.iter().any(|r| r.kind == MetaKind::Verification) {
+        return Ok(false);
+    }
+    let lossy = String::from_utf8_lossy(new_bytes);
+    let parsed = parse_entry_lenient(&lossy, entry_id)?;
+    let mut changed = false;
+    for rec in records
         .iter_mut()
         .filter(|r| r.kind == MetaKind::Verification)
     {
         if let Ok(target) = MetaAnchorTarget::parse(&rec.target) {
             if let Ok(hash) = compute_target_hash(&parsed, &target, rec.quote.as_deref()) {
-                rec.value_hash = Some(hash);
+                if rec.value_hash.as_ref() != Some(&hash) {
+                    rec.value_hash = Some(hash);
+                    changed = true;
+                }
             }
         }
     }
-    Ok(())
+    Ok(changed)
 }
