@@ -3,6 +3,7 @@ use crate::daemon_auth::{
     extract_header_token, extract_session_cookies, is_json_content_type, DaemonAuthStore,
     SESSION_TTL_SECS,
 };
+use crate::daemon_http_assets::{handle_asset_get, handle_asset_post};
 use crate::daemon_http_cors::{check_loopback_guards, write_cors_preflight};
 use crate::daemon_http_discovery::{handle_api_discovery, handle_api_schema};
 use crate::daemon_http_rpc::{handle_mcp_http, handle_rpc, handle_rpc_batch};
@@ -102,6 +103,23 @@ fn dispatch_authenticated_route(
         ("POST", "/api/v2/rpc") => handle_rpc(stream, req, state, &principal, origin),
         ("POST", "/api/v2/rpc/batch") => handle_rpc_batch(stream, req, state, &principal, origin),
         ("GET", "/api/v2/events") => handle_sse(stream, req, state, principal, origin),
+        ("GET", p) if p == "/api/v2/assets" || p.starts_with("/api/v2/assets/") => {
+            handle_asset_get(stream, req, state, &principal, origin)
+        }
+        ("POST", p) if p == "/api/v2/assets" || p.starts_with("/api/v2/assets/") => {
+            handle_asset_post(stream, req, state, &principal, origin)
+        }
+        (_, p) if p == "/api/v2/assets" || p.starts_with("/api/v2/assets/") => {
+            write_method_not_allowed(
+                stream,
+                "GET, POST",
+                &format!(
+                    "{} {} is not allowed; use GET or POST /api/v2/assets/<kb>/<rel_path>",
+                    req.method, req.path
+                ),
+                origin,
+            )
+        }
         ("POST", "/mcp") => handle_mcp_http(stream, req, state, &principal, origin),
         _ => write_json_response(
             stream,

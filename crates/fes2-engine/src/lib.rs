@@ -73,7 +73,7 @@ pub use registry::{
     trust_library_file,
 };
 pub use registry_import_v1::import_v1_registry;
-pub use session_dispatch::{is_read_only_request, EngineReadSession};
+pub use session_dispatch::{is_read_only_request, AssetKbAccess, EngineReadSession};
 
 use fes2_index::{SqliteIndex, SqliteReadPool};
 use fes2_model::{FesError, Outcome, Principal, Request};

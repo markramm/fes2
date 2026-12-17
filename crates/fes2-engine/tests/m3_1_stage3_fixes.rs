@@ -20,6 +20,7 @@ fn all_init_templates_validate_protocols_and_schemas() {
         InitTemplate::Research,
         InitTemplate::Editorial,
         InitTemplate::Software,
+        InitTemplate::Vibecheck,
     ] {
         let yaml = render_init_kb_yaml("demo-kb", tmpl);
         let parsed = KbSchema::parse_yaml(&yaml).unwrap();

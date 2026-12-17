@@ -8,6 +8,7 @@ pub fn render_init_kb_yaml(kb_name: &str, template: InitTemplate) -> String {
         InitTemplate::Research => render_research_template(kb_name),
         InitTemplate::Editorial => render_editorial_template(kb_name),
         InitTemplate::Software => render_software_template(kb_name),
+        InitTemplate::Vibecheck => crate::templates_vibecheck::render_vibecheck_template(kb_name),
     }
 }
 
@@ -525,6 +526,7 @@ mod tests {
             InitTemplate::Research,
             InitTemplate::Editorial,
             InitTemplate::Software,
+            InitTemplate::Vibecheck,
         ] {
             let yaml = render_init_kb_yaml("demo-kb", tmpl);
             let parsed = KbSchema::parse_yaml(&yaml).unwrap();
@@ -548,6 +550,20 @@ mod tests {
                 assert!(parsed.orient_profiles["reviewer"].sections[0]
                     .meta_tail
                     .contains_key("challenge"));
+            }
+            if tmpl == InitTemplate::Vibecheck {
+                for ty in [
+                    "comp",
+                    "framework_note",
+                    "adr",
+                    "design",
+                    "milestone",
+                    "backlog_item",
+                ] {
+                    assert!(parsed.types.contains_key(ty), "missing type {ty}");
+                }
+                assert!(parsed.orient_profiles.contains_key("builder"));
+                assert!(parsed.orient_profiles.contains_key("architect"));
             }
         }
     }

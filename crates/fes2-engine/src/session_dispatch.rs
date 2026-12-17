@@ -6,7 +6,7 @@ use crate::{
     ops_queue_durable, ops_queue_inspect, ops_queue_workflows, ops_read, ops_schema, ops_write,
 };
 use fes2_index::{SemanticQueryContext, SqliteIndex, SqliteReadPool};
-use fes2_model::{split_entry_ref, ErrorCode, FesError, Outcome, Principal, Request};
+use fes2_model::{split_entry_ref, Capability, ErrorCode, FesError, Outcome, Principal, Request};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
@@ -77,6 +77,13 @@ pub struct EngineReadSession {
     reranker: Option<Arc<dyn fes2_index::Reranker>>,
 }
 
+/// Resolved KB filesystem root and read-only policy for authorized static asset access.
+#[derive(Debug, Clone)]
+pub struct AssetKbAccess {
+    pub root_dir: PathBuf,
+    pub read_only: bool,
+}
+
 impl EngineReadSession {
     pub(crate) fn from_parts(
         shared_ctx: Arc<RwLock<Arc<LibraryContext>>>,
@@ -124,6 +131,26 @@ impl EngineReadSession {
 
     pub fn pool_idle_count(&self) -> usize {
         self.read_pool.idle_count()
+    }
+
+    /// Resolves a KB's root directory and effective read-only state for `principal` under
+    /// `capability`, returning `None` when unauthorized or unknown so callers never leak KB
+    /// existence across unauthorized boundaries.
+    pub fn resolve_asset_kb(
+        &self,
+        principal: &Principal,
+        kb: &str,
+        capability: Capability,
+    ) -> Option<AssetKbAccess> {
+        if !self.authorizer.permits(principal, kb, capability) {
+            return None;
+        }
+        let ctx = self.ctx_snapshot();
+        let handle = ctx.resolve_kb(Some(kb)).ok()?;
+        Some(AssetKbAccess {
+            root_dir: handle.root_dir().to_path_buf(),
+            read_only: handle.is_read_only(),
+        })
     }
 
     pub fn execute(&self, request: Request) -> Result<Outcome, FesError> {
