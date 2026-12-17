@@ -1,0 +1,303 @@
+# `kb.yaml` v2 Schema Reference
+
+Cold-start reference for FeS2 declarative knowledge base schemas (`version: 2`). Every KB directory contains one `kb.yaml` at its root; run `fes schema` to inspect the resolved schema and `fes lint` to validate entries against it.
+
+---
+
+## 1. Top-Level Structure
+
+```yaml
+version: 2                      # Required. Must be 2.
+name: my-kb                     # Required. Safe KB identifier (no '/', '\', '..', or control chars).
+description: "Research KB."     # Optional human/agent summary shown by `fes orient` and `fes schema`.
+read_only: false                # Optional (default: false). Refuses all mutating writes with PERMISSION_DENIED.
+
+ignore_globs:                   # Optional. Relative glob patterns skipped by sync, query, and lint.
+  - "**/README*.md"
+  - "scratch/**"
+
+epistemic:                      # Optional truth-functional verification policy.
+  require_primary_tier: false   # Default: false. When true, positive verifications require source_tier 1A|1B|2 + --source.
+  allow_kb_self_citation: false # Default: false. When false, kb:<id> / <known-kb>:<id> sources cannot verify entries.
+
+context:                        # Optional directory-scoped guidance surfaced by `fes orient`.
+  /: "Root guidance for humans and agents."
+  claims/: "Atomic, falsifiable claims backed by primary sources."
+
+relations: { ... }              # Optional typed graph relation declarations (inverse, epistemic_role, topology).
+types: { ... }                  # Entry type definitions (fields, state_machine, protocols, paths).
+orient_profiles: { ... }        # Optional budgeted role profiles for `fes orient <profile> <id>`.
+```
+
+---
+
+## 2. Universal Base Fields
+
+Every Markdown entry across all types automatically supports six universal frontmatter fields. **Do not redeclare them** inside `types.<name>.fields` (`SCHEMA_MISMATCH`):
+
+| Field | Required | Type | Notes |
+| :--- | :---: | :--- | :--- |
+| `id` | Yes | string | Unique within the KB; may be auto-generated from `id_template` or slugified `title`. |
+| `title` | Yes | string | Human-readable entry title. |
+| `type` | Yes | string | Must match a key declared under `types:` on `fes create`. |
+| `summary` | No | string | Short one-line summary indexed by lexical/semantic search. |
+| `tags` | No | list of strings | Free-form facets queried via `fes tags` and `--tag`. |
+| `aliases` | No | list of strings | Alternate names indexed for lookup and search. |
+
+---
+
+## 3. Types & Field Definitions (`types:`)
+
+Each key under `types:` declares an entry type:
+
+```yaml
+types:
+  experiment:
+    description: "Structured benchmark or ablation run"
+    id_template: "exp-{seq}"           # Optional ID pattern using field placeholders or `{slug}`.
+    default_path: "experiments/{id}.md" # Optional relative path template for `fes create`.
+    enforce_path: true                 # Optional (default: false). When true, `fes lint` flags mismatched paths.
+    unique_while_open:                 # Optional deduplication guard across non-settled entries.
+      path: schedule.dedupe_key        # Dotted path to scalar field.
+      settled_states: [done, retired]  # Optional; defaults to `state_machine.settled`.
+    protocols: { ... }                 # Optional compiled protocol bindings (§6).
+    state_machine: { ... }             # Optional lifecycle & transition rules (§5).
+    fields:
+      seq:        { type: sequence, format: "{:04}" }
+      kind:       { type: select, options: [benchmark, ablation, survey], required: true }
+      status:     { type: select, options: [draft, running, done, retired], default: draft, required: true }
+      score:      { type: number }
+      published:  { type: boolean, default: false }
+      run_date:   { type: date, required: true }
+      updated_at: { type: timestamp }
+      owner:      { type: text }
+      parent:     { type: ref, target_types: [experiment], inverse: has_child }
+      depends_on: { type: ref_list, target_types: [experiment, "shared:dataset"], inverse: depended_on_by }
+      metrics:
+        type: list
+        items:
+          type: object
+          properties:
+            name:  { type: text, required: true }
+            value: { type: number, required: true }
+      schedule:
+        type: object
+        properties:
+          due_date:   { type: date }
+          dedupe_key: { type: text }
+```
+
+### Supported Field Types
+
+| `type` | Validated Shape | Extra Attributes |
+| :--- | :--- | :--- |
+| `text` | String | `required`, `default` |
+| `number` | Integer or float | `required`, `default` |
+| `boolean` | `true` / `false` | `required`, `default` |
+| `date` | ISO date string (`YYYY-MM-DD`, `YYYY-MM`, or `YYYY`) | `required`, `default` |
+| `timestamp` | RFC 3339 / ISO-8601 date-time string | `required`, `default` |
+| `select` | String matching one of `options` | `options` (required, non-empty), `required`, `default` |
+| `sequence` | Auto-incrementing integer/formatted counter | `format` (e.g. `"{:04}"`), `required` |
+| `list` | YAML array | `items` (`{ type, options, target_types, properties, items }`), `required`, `default` |
+| `object` | YAML mapping | `properties` (nested map of `FieldSpec`), `required`, `default` |
+| `ref` | Single entry ID or `<kb>:<id>` handle | `target_types` (local type or `"<kb>:<type>"`), `inverse` (must match `relations:`), `required` |
+| `ref_list` | List of entry IDs or `<kb>:<id>` handles | `target_types`, `inverse`, `required` |
+
+---
+
+## 4. Relations, Inverses & Topologies (`relations:`)
+
+Declare directed relations at the top level so graph traversal (`fes neighbors`), epistemic propagation, and `fes lint` topology checks know their inverse names, epistemic polarity, and structural invariants:
+
+```yaml
+relations:
+  supports:    { inverse: supported_by,   epistemic_role: supports }
+  contradicts: { inverse: contradicted_by, epistemic_role: contradicts }
+  depends_on:  { inverse: depended_on_by, epistemic_role: depends_on, topology: dag }
+  supersedes:  { inverse: superseded_by,  epistemic_role: supersedes }
+  subtask_of:  { inverse: has_subtask,    topology: tree, parent: dst }
+  related:     { inverse: related } # `inverse == relation_name` defaults to `topology: symmetric`
+```
+
+- **`inverse`** (required): Name emitted on incoming edges in `fes neighbors`. Any top-level `ref` / `ref_list` field declaring `inverse:` must match the top-level `relations:` entry for that field name.
+- **`epistemic_role`** (optional): `supports`, `contradicts`, `depends_on`, or `supersedes`. Standard names (`supports`/`corroborates`/`evidences`, `contradicts`/`refutes`/`challenges`, `depends_on`/`rests_on`/`premises`, `supersedes`) infer their role automatically when omitted.
+- **`topology`** (optional):
+  - `tree`: Strict rooted forest with zero cycles; **requires `parent: dst`** (child points to parent, out-degree `<= 1`, e.g. `subtask_of`) or **`parent: src`** (parent points to children, in-degree `<= 1`).
+  - `dag`: Directed acyclic graph (diamonds allowed, zero cycles).
+  - `network`: General directed graph (cycles allowed; default when `inverse != name`).
+  - `symmetric`: Undirected/symmetric relation (cycles allowed; default when `inverse == name`).
+
+---
+
+## 5. State Machines & Transitions (`state_machine:`)
+
+Attach a declarative lifecycle to any declared field (typically a `select` field named `status`):
+
+```yaml
+state_machine:
+  field: status
+  initial: proposed
+  settled: [done, wont_do, retired]
+  states: [proposed, accepted, in_progress, review, done, wont_do, retired]
+  transitions:
+    - { from: proposed,    to: [accepted] }
+    - { from: proposed,    to: [wont_do],             reason_required: true }
+    - { from: accepted,    to: [in_progress, review, done] }
+    - { from: in_progress, to: [review, done] }
+    - { from: review,      to: [done] }
+    - { from: review,      to: [in_progress, accepted], reason_required: true }
+  state_requirements:
+    review:
+      - path: verification_notes
+        message: "Add verification notes before entering review"
+      - path: checks
+        any_item_matches: { pass: fact_check, verdict: holds }
+```
+
+- **`transitions`**: When non-empty, `fes patch` and `fes queue transition` reject unlisted `(from -> to)` edges with `TRANSITION_DENIED` and enforce `--reason` when `reason_required: true`.
+- **`settled`**: Terminal states excluded from open-work queues, blocker checks, and `unique_while_open` collisions.
+- **`state_requirements`**: Per-state field assertions checked when creating or transitioning into a state (`path` supports dot-paths; `non_empty` defaults to `true`; `any_item_matches` matches a non-empty subset of properties on at least one object item in a list).
+
+---
+
+## 6. Protocols (`protocols:`)
+
+Protocols bind declared fields on a `TypeSpec` to compiled index projections, query operators, queue commands, and lint gates. Supported protocol names:
+
+### `claimable` (Pull-Kanban Queues, WAL Leases & Gates)
+
+```yaml
+protocols:
+  claimable:
+    state: status
+    dispatchable_states: [accepted]
+    effective_in_progress_state: in_progress
+    review_state: review
+    approved_state: done
+    assignee: assignee
+    priority: priority
+    rank: rank
+    blocked_by: blocked_by
+    parked_awaiting: parked_awaiting
+    retest_after: retest_after
+    board:
+      wip_policy: warn        # Optional WIP limit behavior (`warn` | `strict`)
+      lanes:
+        - { name: Backlog,     states: [proposed] }
+        - { name: Ready,       states: [accepted] }
+        - { name: In Progress, states: [in_progress], include_active_leases: true, wip_limit: 5 }
+        - { name: Review,      states: [review],      wip_limit: 3 }
+        - { name: Done,        states: [done] }
+      gates:
+        ready: [no_unresolved_blockers, "has_section:Acceptance Criteria"]
+        done:  ["has_meta:work_log", lint_clean]
+```
+
+- `board.lanes` defines columns returned by `fes queue board` (`include_active_leases: true` projects active WAL-leased items into that lane without mutating disk status).
+- `board.gates.ready` is checked by `fes queue ready`, `fes queue check-ready`, `fes queue claim`, `fes orient --claim`, and `fes lint` (`no_unresolved_blockers`, `has_section:<Heading>`).
+- `board.gates.done` declares completion gates (e.g., `has_meta:<kind>`, `lint_clean`).
+
+### `temporal` (Timeline & Date-Range Indexing)
+
+Bind a single point field (`point: date`) or an interval (`start: start_date`, optional `end: end_date` for open-ended ranges):
+
+```yaml
+protocols:
+  temporal:
+    point: date
+    # or interval:
+    # start: effective_from
+    # end: effective_until
+```
+
+### `locatable` (Geographic & Jurisdiction Indexing)
+
+Bind any subset of `lat`, `lon`, `place`, `address`, `country`, `region` (alias `state`), `subregion`, and `code` (alias `fips`), plus optional `slot`:
+
+```yaml
+protocols:
+  locatable:
+    country: country
+    region: state
+    address: street_address
+    lat: latitude
+    lon: longitude
+```
+
+### `quantifiable` & `financial` (Fixed-Point Numeric Projections & Aggregations)
+
+Bind a single figure or a list under `entries` / `figures` / `slots`. Supports `value` (or `amount`), `unit` (or `currency`), `kind` (or `kind_literal`), `summable` (defaults to `false` for `rate`/`ratio`/`percent`/`pct`/`per_diem`, otherwise `true`), `as_of`, `period` (or `fiscal_year`), `denominator`, and `slot`:
+
+```yaml
+protocols:
+  quantifiable:
+    value: amount_usd
+    unit: currency
+    kind: cost_type
+    period: fiscal_year
+    summable: true
+```
+
+### `identifiable`, `connective`, `synthesizing` & `verifiable`
+
+- **`identifiable`**: Normalizes external identifiers for exact search (`schemes: { doi: doi_id, cve: cve_id }` or `{ scheme: doi, field: doi_id }`).
+- **`connective`**: Projects hyperedge entries (`relation`, `from`/`to` or `src`/`dst` or `endpoints` list, optional `weight`, `epistemic_role`, `symmetric: true`) into the graph with `via` provenance.
+- **`synthesizing`**: Indexes hub-and-spoke syntheses (`spokes`, `sources`, `inputs`; defaults to `depends_on` and `supports`).
+- **`verifiable`**: Marks a type as participating in hash-anchored `.kb/meta/` verification workflows.
+
+---
+
+## 7. Role-Scoped Orientation Profiles (`orient_profiles:`)
+
+Profiles configure `fes orient <profile> <id>` to assemble a word-budgeted context packet with deterministic section ordering and meta tails:
+
+```yaml
+orient_profiles:
+  dev:
+    description: "Developer brief for one backlog item"
+    budget_words: 5000                # Required, >= 1.
+    meta_tail_cap_words: 400          # Optional (alias: meta_tail_words), >= 1.
+    priority_kinds: [challenge, review, work_log]
+    sections:
+      - name: item
+        source: entry                 # `entry` | `refs` | `siblings` | `hubs` | `file`
+        id: "{id}"                    # Required for `source: entry` (`{id}` expands to focal entry).
+        meta_tail: { challenge: 5, work_log: 3 }
+      - name: linked_specs
+        source: refs                  # Follows declared relations from the focal entry.
+        follow: [tracks, touches]     # Required for `source: refs`.
+        max: 6
+        cap_words: 800
+      - name: peers
+        source: siblings              # Sibling entries sharing a parent via `from`.
+        from: subtask_of              # Required for `source: siblings`.
+        keep: [title, status]
+        max: 10
+      - name: conventions
+        source: hubs                  # High-centrality hub entries.
+        max: 4
+      - name: architecture
+        source: file                  # Local Markdown file relative to KB root.
+        path: "design.md"             # Required for `source: file` (alias: `file`).
+        fallback_glob: "docs/*.md"    # Optional glob fallback if `path` is absent.
+        section: "Invariants"         # Optional heading filter (alias: `heading`).
+        cap_words: 600
+```
+
+Valid `meta_tail` and `priority_kinds` names: `verification`, `sweep`, `challenge`, `work_log`, `pass_log`, `review`, `absorption`, `comment`.
+
+---
+
+## 8. Path Exclusions (`ignore_globs:`)
+
+`ignore_globs` accepts relative glob patterns (`*`, `?`, `**`, `[abc]`) evaluated against KB-relative POSIX paths:
+
+```yaml
+ignore_globs:
+  - "**/README*.md"
+  - "**/*.draft.md"
+  - "exports/**"
+```
+
+- Ignored files and wholly ignored directory prefixes (such as `exports/**`) are skipped by `fes sync`, `fes query`, and `fes lint`.
+- Patterns must be non-empty, relative (no leading `/`), must not contain `..` traversal segments, and must have balanced `[...]` character classes (`SCHEMA_MISMATCH`).

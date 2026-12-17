@@ -1,6 +1,13 @@
 use clap::{Subcommand, ValueEnum};
 use fes2_model::{EpistemicState, InitTemplate, MetaKind};
 
+const VERIFY_HELP: &str = "\
+PROVENANCE & SOURCE-TIER RULES:
+  - Positive verifications (`--verdict verified`) require an external `--source` (or `--source-hash`).
+  - Internal KB handles (`kb:<id>` or `<known-kb>:<id>`) are rejected as self-citations unless `epistemic.allow_kb_self_citation: true`.
+  - Tiers `1A` (primary artifact), `1B` (official record), and `2` (corroborated secondary) can promote to `verified` (with external `--source`).
+  - Tier `3` (uncorroborated/preliminary) is recorded for auditability but cannot promote an entry to `verified`.";
+
 const SWEEP_PROVISO_HELP: &str = "\
 PROVISO JSON SCHEMA (--from-proviso <PATH|->):
   Required fields:
@@ -124,6 +131,7 @@ pub enum MetaSubcommand {
         kind: Option<CliMetaKind>,
     },
     /// Record a hash-anchored verification on `entry`, `field:<name>`, `^block-id`, `#heading`, or `quote`
+    #[command(after_help = VERIFY_HELP)]
     Verify {
         /// Entry ID or `<kb>:<id>` handle
         id: String,
@@ -135,10 +143,10 @@ pub enum MetaSubcommand {
         /// Exact quoted phrase from body when `--target quote` is used (whitespace-normalized)
         #[arg(long, allow_hyphen_values = true)]
         quote: Option<String>,
-        /// Citation, file path, URL, or primary-source identifier
+        /// External citation, file path, URL, or primary-source identifier (no `kb:*` self-citations)
         #[arg(long = "source")]
         source_ref: Option<String>,
-        /// Epistemic source tier per ADR-0008 (`1A`, `1B`, `2`, `3`)
+        /// Epistemic source tier (`1A`, `1B`, `2` promote with external `--source`; `3` cannot promote to `verified`)
         #[arg(long = "source-tier")]
         source_tier: Option<String>,
         /// BLAKE3/SHA-256 hash of preserved raw source artifact (`blake3:...` / `sha256:...`)
@@ -182,7 +190,7 @@ pub enum MetaSubcommand {
         /// Epistemic effect: `negative` (coverage only, default), `supports_absence` (marks `supported`), or `contradicts` (marks `contested`)
         #[arg(long, default_value = "negative")]
         verdict: String,
-        /// Import structured Proviso JSON outcome file (`-` for stdin; ADR-0008)
+        /// Import structured Proviso JSON outcome file (`-` for stdin)
         #[arg(long = "from-proviso")]
         from_proviso: Option<std::path::PathBuf>,
         /// Actor recording the sweep (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")

@@ -9,10 +9,11 @@ use crate::render_queue::{
 };
 use crate::render_schema::{render_lint_text, render_migrate_text, render_schema_text};
 use fes2_model::{
-    EntryProjection, EpistemicState, FesError, MetaOutcome, NeighborsOutcome, Outcome,
+    EntryProjection, EpistemicState, FesError, MetaKind, MetaOutcome, NeighborsOutcome, Outcome,
     QueryOutcome, VerificationStatus,
 };
 use serde_json::json;
+use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RenderView {
@@ -211,6 +212,17 @@ pub fn render_error(err: &FesError, format: OutputFormat) -> String {
         }
         OutputFormat::Text | OutputFormat::Ids | OutputFormat::Markdown => {
             let mut out = format!("error[{:?}]: {}", err.code, err.message);
+            for v in err.violations() {
+                out.push_str(&format!("\n  - {}: {}", v.field, v.message));
+                if let Some(exp) = v
+                    .expected
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    out.push_str(&format!(" (expected: {exp})"));
+                }
+            }
             if let Some(sug) = err.suggestion() {
                 out.push_str(&format!("\n  hint: {sug}"));
             }
@@ -499,22 +511,54 @@ fn render_meta_text(m: &MetaOutcome) -> String {
         epistemic_badge(m.epistemic.state),
         m.records.len()
     )];
+    let resolved_ids: HashSet<&str> = m
+        .records
+        .iter()
+        .filter(|w| w.record.resolved)
+        .filter_map(|w| w.record.supersedes.as_deref())
+        .collect();
     for item in &m.records {
+        let rec = &item.record;
+        let is_contradicting_sweep = rec.kind == MetaKind::Sweep
+            && rec.verdict.as_deref().is_some_and(|v| {
+                matches!(
+                    v.to_ascii_lowercase().as_str(),
+                    "contradicts" | "falsifies" | "refutes"
+                )
+            });
         let status_label = match &item.verification_status {
             Some(VerificationStatus::Fresh) => " [FRESH]".to_owned(),
             Some(VerificationStatus::Stale { .. }) => " [STALE]".to_owned(),
             Some(VerificationStatus::Superseded { superseded_by }) => {
                 format!(" [SUPERSEDED by {superseded_by}]")
             }
+            None if rec.kind == MetaKind::Challenge || is_contradicting_sweep => {
+                if rec.resolved
+                    || resolved_ids.contains(rec.id.as_str())
+                    || m.epistemic.open_challenges == 0
+                {
+                    " [RESOLVED]".to_owned()
+                } else {
+                    " [OPEN]".to_owned()
+                }
+            }
             None => String::new(),
         };
+        let verdict_label = rec
+            .verdict
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map_or_else(String::new, |v| format!(" verdict={v}"));
         lines.push(format!(
-            "  - {} {} ({}){}: {}",
-            item.record.kind.as_str(),
-            item.record.target,
-            item.record.author,
+            "  - {} {} {} ({}){}{}: {}",
+            rec.id,
+            rec.kind.as_str(),
+            rec.target,
+            rec.author,
+            verdict_label,
             status_label,
-            item.record.note
+            rec.note
         ));
     }
     lines.join("\n")

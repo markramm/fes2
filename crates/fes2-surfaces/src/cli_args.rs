@@ -11,6 +11,12 @@ use clap::{Parser, Subcommand};
 use fes2_model::{ErrorCode, FesError};
 use std::path::PathBuf;
 
+const BATCH_HELP: &str = "\
+EXAMPLE (NDJSON argv in -> NDJSON envelope out):
+  printf '[\"health\"]\\n[\"query\",\"rate\",\"--limit\",\"5\"]\\n' | fes batch
+  # -> {\"ok\":true,\"step\":0,\"result\":{...}}
+  # -> {\"ok\":false,\"step\":1,\"error\":{\"code\":\"INVALID_ARGUMENT\",...}}";
+
 const SERVE_HELP: &str = "\
 HTTP / SSE / MCP ENDPOINTS (loopback-only, Bearer token or HttpOnly session cookie):
   POST /auth/session            Exchange Bearer header or JSON body for ephemeral fes2_session cookie
@@ -48,23 +54,33 @@ MULTI-KB LIBRARY (.fes2-library.toml in workspace root):
 )]
 pub struct Cli {
     /// Working directory override
-    #[arg(short = 'C', long = "cwd", global = true)]
+    #[arg(
+        short = 'C',
+        long = "cwd",
+        global = true,
+        help_heading = "Global Options"
+    )]
     pub cwd: Option<PathBuf>,
 
     /// Output format (text, json, jsonl, ids, yaml, markdown; defaults to text on TTY, json when piped, or FES2_FORMAT)
-    #[arg(long = "format", global = true)]
+    #[arg(long = "format", global = true, help_heading = "Global Options")]
     pub format: Option<OutputFormat>,
 
     /// Shorthand for `--format json`
-    #[arg(short = 'j', long = "json", global = true)]
+    #[arg(
+        short = 'j',
+        long = "json",
+        global = true,
+        help_heading = "Global Options"
+    )]
     pub json: bool,
 
     /// Shorthand for `--format jsonl` (one JSON record per line for pipelines / code-mode)
-    #[arg(long = "jsonl", global = true)]
+    #[arg(long = "jsonl", global = true, help_heading = "Global Options")]
     pub jsonl: bool,
 
     /// Shorthand for `--format ids` (bare `kb:id` handles, one per line)
-    #[arg(long = "ids", global = true)]
+    #[arg(long = "ids", global = true, help_heading = "Global Options")]
     pub ids: bool,
 
     #[command(subcommand)]
@@ -357,6 +373,7 @@ pub enum Commands {
     Health,
 
     /// Execute newline-delimited JSON argv commands (`["patch", "kb:id", ...]`) from stdin in one session (Code Mode)
+    #[command(after_help = BATCH_HELP)]
     Batch,
 
     /// Run a persistent local daemon (loopback HTTP + SSE + Streamable HTTP /mcp + optional Unix socket)

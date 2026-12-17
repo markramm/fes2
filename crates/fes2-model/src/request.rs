@@ -82,10 +82,6 @@ fn default_true() -> bool {
     true
 }
 
-fn default_query_limit() -> usize {
-    25
-}
-
 fn default_entry_type() -> String {
     "note".to_owned()
 }
@@ -103,24 +99,17 @@ fn default_feedback_context() -> String {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct OrientRequest {
-    #[serde(default)]
     pub kb: Option<String>,
-    #[serde(default)]
     pub profile: Option<String>,
-    #[serde(default)]
     pub id: Option<String>,
-    #[serde(default)]
     pub budget_words: Option<usize>,
-    #[serde(default)]
     pub claim_worker: Option<String>,
-    #[serde(default)]
     pub claim_ttl_secs: Option<u64>,
-    #[serde(default, alias = "durable")]
+    #[serde(alias = "durable")]
     pub claim_durable: bool,
-    #[serde(default)]
     pub cold_copy: bool,
-    #[serde(default)]
     pub from_index: bool,
 }
 
@@ -145,42 +134,26 @@ impl SearchMode {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct QueryRequest {
-    #[serde(default)]
     pub kbs: Vec<String>,
-    #[serde(default)]
     pub text: Option<String>,
-    #[serde(default)]
     pub mode: SearchMode,
-    #[serde(default)]
     pub rerank: bool,
-    #[serde(default)]
     pub entry_type: Option<String>,
-    #[serde(default)]
     pub entry_types: Vec<String>,
-    #[serde(default)]
     pub tag: Option<String>,
-    #[serde(default)]
     pub tags: Vec<String>,
-    #[serde(default, alias = "where")]
+    #[serde(alias = "where")]
     pub where_clauses: Vec<WhereClause>,
-    #[serde(default)]
     pub epistemic_filter: Option<EpistemicState>,
-    #[serde(default)]
     pub group_by: Option<String>,
-    #[serde(default)]
     pub sort: Option<String>,
-    #[serde(default)]
     pub since: Option<String>,
-    #[serde(default)]
     pub until: Option<String>,
-    #[serde(default)]
     pub include_fields: bool,
-    #[serde(default)]
     pub fields: Vec<String>,
-    #[serde(default = "default_query_limit")]
     pub limit: usize,
-    #[serde(default)]
     pub offset: usize,
 }
 
@@ -203,7 +176,7 @@ impl Default for QueryRequest {
             until: None,
             include_fields: false,
             fields: Vec::new(),
-            limit: default_query_limit(),
+            limit: 25,
             offset: 0,
         }
     }
@@ -370,19 +343,14 @@ pub struct NeighborsRequest {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct LintRequest {
-    #[serde(default)]
     pub kb: Option<String>,
-    #[serde(default)]
     pub rules: Vec<String>,
-    #[serde(default)]
     pub min_severity: Option<String>,
-    #[serde(default)]
     pub limit: Option<usize>,
-    #[serde(default)]
     pub permissive: bool,
     /// Emphasize per-KB rollup summary (omitting per-finding lines in text/markdown views).
-    #[serde(default)]
     pub summary: bool,
 }
 
@@ -430,49 +398,172 @@ pub struct FeedbackRequest {
     pub worked_well: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "op", content = "params", rename_all = "snake_case")]
-pub enum Request {
-    Init(InitRequest),
-    Orient(OrientRequest),
-    Query(QueryRequest),
-    Get(GetRequest),
-    GetMany(Vec<GetRequest>),
-    Section(SectionRequest),
-    Create(CreateRequest),
-    Patch(PatchRequest),
-    Move(MoveRequest),
-    Delete(DeleteRequest),
-    MetaAppend(MetaAppendRequest),
-    MetaResolve(MetaResolveRequest),
-    MetaList(MetaListRequest),
-    Neighbors(NeighborsRequest),
-    Schema(SchemaRequest),
-    Lint(LintRequest),
-    Feedback(FeedbackRequest),
-    QueueBoard(QueueBoardRequest),
-    QueueReady(QueueReadyRequest),
-    QueueCheckReady(QueueCheckReadyRequest),
-    QueueReviewQueue(QueueReviewQueueRequest),
-    QueueOldest(QueueOldestRequest),
-    QueueRetestDue(QueueRetestDueRequest),
-    QueueAsks(QueueAsksRequest),
-    QueuePullNext(QueuePullNextRequest),
-    QueueClaim(QueueClaimRequest),
-    QueueHeartbeat(QueueHeartbeatRequest),
-    QueueRelease(QueueReleaseRequest),
-    QueueSubmit(QueueSubmitRequest),
-    QueueReview(QueueReviewRequest),
-    QueuePark(QueueParkRequest),
-    QueueAbsorb(QueueAbsorbRequest),
-    QueueTransition(QueueTransitionRequest),
-    QueuePulse(QueuePulseRequest),
-    Commit(CommitRequest),
-    Migrate(MigrateRequest),
-    Sync {
-        kb: Option<String>,
-        #[serde(default)]
-        embed: bool,
-    },
-    Health,
+macro_rules! define_request_enum {
+    (
+        local: [ $( $lvar:ident ( $lty:ty ) => $lname:literal ),* $(,)? ],
+        http:  [ $( $hvar:ident ( $hty:ty ) => $hname:literal ),* $(,)? ]
+    ) => {
+        #[derive(Debug, Clone, Serialize)]
+        #[serde(tag = "op", content = "params", rename_all = "snake_case")]
+        pub enum Request {
+            $( $lvar($lty), )*
+            $( $hvar($hty), )*
+            Sync {
+                kb: Option<String>,
+                embed: bool,
+            },
+            Health,
+        }
+
+        impl Request {
+            /// Complete list of every `Request` op wire name (including host-local ops).
+            pub const ALL_OP_NAMES: &'static [&'static str] = &[
+                $( $lname, )*
+                $( $hname, )*
+                "sync",
+                "health",
+            ];
+
+            /// Complete list of ops exposed over HTTP `POST /api/v2/rpc` (excludes host-local ops).
+            pub const HTTP_RPC_OP_NAMES: &'static [&'static str] = &[
+                $( $hname, )*
+                "sync",
+                "health",
+            ];
+
+            pub const fn all_op_names() -> &'static [&'static str] {
+                Self::ALL_OP_NAMES
+            }
+
+            pub const fn http_rpc_op_names() -> &'static [&'static str] {
+                Self::HTTP_RPC_OP_NAMES
+            }
+
+            pub const fn is_host_local_only(&self) -> bool {
+                match self {
+                    $( Self::$lvar(_) => true, )*
+                    $( Self::$hvar(_) => false, )*
+                    Self::Sync { .. } | Self::Health => false,
+                }
+            }
+
+            pub const fn op_name(&self) -> &'static str {
+                match self {
+                    $( Self::$lvar(_) => $lname, )*
+                    $( Self::$hvar(_) => $hname, )*
+                    Self::Sync { .. } => "sync",
+                    Self::Health => "health",
+                }
+            }
+        }
+
+        fn decode_request_op(
+            op: &str,
+            params: Option<serde_json::Value>,
+        ) -> Result<Request, String> {
+            match op {
+                $( $lname => parse_req_params::<$lty>(params).map(Request::$lvar), )*
+                $( $hname => parse_req_params::<$hty>(params).map(Request::$hvar), )*
+                "sync" => parse_req_params::<SyncParams>(params).map(|s| Request::Sync {
+                    kb: s.kb,
+                    embed: s.embed,
+                }),
+                "health" => decode_unit_op("health", params, Request::Health),
+                other => Err(format!("unknown op `{other}`")),
+            }
+        }
+    };
+}
+
+define_request_enum! {
+    local: [
+        Init(InitRequest) => "init",
+        Feedback(FeedbackRequest) => "feedback",
+        Migrate(MigrateRequest) => "migrate",
+    ],
+    http: [
+        Orient(OrientRequest) => "orient",
+        Query(QueryRequest) => "query",
+        Get(GetRequest) => "get",
+        GetMany(Vec<GetRequest>) => "get_many",
+        Section(SectionRequest) => "section",
+        Create(CreateRequest) => "create",
+        Patch(PatchRequest) => "patch",
+        Move(MoveRequest) => "move",
+        Delete(DeleteRequest) => "delete",
+        MetaAppend(MetaAppendRequest) => "meta_append",
+        MetaResolve(MetaResolveRequest) => "meta_resolve",
+        MetaList(MetaListRequest) => "meta_list",
+        Neighbors(NeighborsRequest) => "neighbors",
+        Schema(SchemaRequest) => "schema",
+        Lint(LintRequest) => "lint",
+        QueueBoard(QueueBoardRequest) => "queue_board",
+        QueueReady(QueueReadyRequest) => "queue_ready",
+        QueueCheckReady(QueueCheckReadyRequest) => "queue_check_ready",
+        QueueReviewQueue(QueueReviewQueueRequest) => "queue_review_queue",
+        QueueOldest(QueueOldestRequest) => "queue_oldest",
+        QueueRetestDue(QueueRetestDueRequest) => "queue_retest_due",
+        QueueAsks(QueueAsksRequest) => "queue_asks",
+        QueuePullNext(QueuePullNextRequest) => "queue_pull_next",
+        QueueClaim(QueueClaimRequest) => "queue_claim",
+        QueueHeartbeat(QueueHeartbeatRequest) => "queue_heartbeat",
+        QueueRelease(QueueReleaseRequest) => "queue_release",
+        QueueSubmit(QueueSubmitRequest) => "queue_submit",
+        QueueReview(QueueReviewRequest) => "queue_review",
+        QueuePark(QueueParkRequest) => "queue_park",
+        QueueAbsorb(QueueAbsorbRequest) => "queue_absorb",
+        QueueTransition(QueueTransitionRequest) => "queue_transition",
+        QueuePulse(QueuePulseRequest) => "queue_pulse",
+        Commit(CommitRequest) => "commit",
+    ]
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SyncParams {
+    kb: Option<String>,
+    embed: bool,
+}
+
+fn parse_req_params<T: serde::de::DeserializeOwned>(
+    params: Option<serde_json::Value>,
+) -> Result<T, String> {
+    let val = params.ok_or_else(|| "missing field `params`".to_owned())?;
+    serde_json::from_value(val).map_err(|e| e.to_string())
+}
+
+fn decode_unit_op(
+    op: &str,
+    params: Option<serde_json::Value>,
+    req: Request,
+) -> Result<Request, String> {
+    match params {
+        None => Ok(req),
+        Some(serde_json::Value::Object(map)) if map.is_empty() => Ok(req),
+        Some(_) => Err(format!(
+            "op '{op}' accepts no params (omit 'params' or pass empty object '{{}}')"
+        )),
+    }
+}
+
+impl<'de> Deserialize<'de> for Request {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let serde_json::Value::Object(mut obj) = serde_json::Value::deserialize(deserializer)?
+        else {
+            return Err(serde::de::Error::custom("expected JSON object for Request"));
+        };
+        let Some(serde_json::Value::String(op)) = obj.remove("op") else {
+            return Err(serde::de::Error::custom("missing or non-string field `op`"));
+        };
+        let params = obj.remove("params");
+        if let Some(extra) = obj.keys().next() {
+            return Err(serde::de::Error::custom(format!(
+                "unknown field `{extra}`, expected `op` or `params`"
+            )));
+        }
+        decode_request_op(&op, params).map_err(serde::de::Error::custom)
+    }
 }

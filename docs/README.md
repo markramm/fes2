@@ -9,6 +9,7 @@ Task-oriented map of FeS2 (`fes2` / `fes`) documentation across user guides, wir
 | Document | Audience | What It Covers |
 | :--- | :--- | :--- |
 | [`README.md`](../README.md) | New users & evaluators | Positioning, Pyrite lineage, 60-second quickstart, shipped capabilities vs. roadmap |
+| [`docs/kb-yaml-reference.md`](kb-yaml-reference.md) | KB authors & schema designers | Complete `kb.yaml` v2 reference: field types, `relations:` topologies, `state_machine`, `protocols`, `orient_profiles`, and `ignore_globs` |
 | [`docs/architecture.md`](architecture.md) | Engineers & integrators | 6-crate DAG, 3-tier storage, byte-preserving CAS patcher, epistemic lattice, `ReadScope`/authz seams, daemon/MCP/CLI surfaces |
 | [`kb/design.md`](../kb/design.md) | Architects & contributors | FeS2's twelve design principles, non-goals, shipped vs. planned ledger, architecture map |
 | [`kb/adrs/`](../kb/adrs/) | Contributors & reviewers | Governing Architecture Decision Records (`ADR-0001` through `ADR-0010`) |
