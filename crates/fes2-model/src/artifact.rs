@@ -119,7 +119,25 @@ pub struct ArtifactLayerRecord {
 impl ArtifactLayerRecord {
     /// Returns the content digest (`layer_hash` for derived layers, `source_hash` for raw blobs).
     pub fn content_hash(&self) -> &str {
-        self.layer_hash.as_deref().unwrap_or(&self.source_hash)
+        match self.record_kind {
+            ArtifactRecordKind::Raw => &self.source_hash,
+            ArtifactRecordKind::Layer => self.layer_hash.as_deref().unwrap_or(&self.source_hash),
+        }
+    }
+
+    /// Validates that `Raw` records omit `layer_hash` and `Layer` records provide `layer_hash`.
+    pub fn validate_record_kind_invariants(&self) -> Result<(), FesError> {
+        match self.record_kind {
+            ArtifactRecordKind::Layer if self.layer_hash.is_none() => Err(FesError::new(
+                ErrorCode::ValidationFailed,
+                "artifact layer record is missing required 'layer_hash'",
+            )),
+            ArtifactRecordKind::Raw if self.layer_hash.is_some() => Err(FesError::new(
+                ErrorCode::ValidationFailed,
+                "artifact raw record must not specify 'layer_hash'",
+            )),
+            ArtifactRecordKind::Layer | ArtifactRecordKind::Raw => Ok(()),
+        }
     }
 }
 
@@ -157,6 +175,16 @@ pub fn parse_artifact_manifest_jsonl(raw: &str) -> Result<Vec<ArtifactLayerRecor
                 ),
             )
         })?;
+        rec.validate_record_kind_invariants().map_err(|err| {
+            FesError::new(
+                err.code,
+                format!(
+                    "corrupt .kb/artifacts/manifest.jsonl at line {}: {}",
+                    idx + 1,
+                    err.message
+                ),
+            )
+        })?;
         out.push(rec);
     }
     Ok(out)
@@ -191,6 +219,10 @@ impl SupersededLayerIndex {
     pub fn superseded_layer_hashes(&self) -> Vec<String> {
         self.by_layer.keys().cloned().collect()
     }
+
+    pub fn by_source_and_layer(&self) -> &BTreeMap<(String, String), String> {
+        &self.by_source_and_layer
+    }
 }
 
 /// Computes superseded derived `layer_hash`es from an ordered slice of manifest records.
@@ -223,6 +255,7 @@ pub fn compute_superseded_layers(records: &[ArtifactLayerRecord]) -> SupersededL
             if let Some(prev) = active_by_source_kind.insert((src.clone(), kind), new_layer.clone())
             {
                 if prev != new_layer {
+                    direct.remove(&(src.clone(), new_layer.clone()));
                     direct.insert((src, prev), new_layer);
                 }
             }
@@ -236,17 +269,22 @@ pub fn compute_superseded_layers(records: &[ArtifactLayerRecord]) -> SupersededL
         let mut cur = first_next.clone();
         let mut seen = BTreeSet::new();
         seen.insert(old_layer.clone());
+        seen.insert(cur.clone());
         for _ in 0..max_hops {
-            if !seen.insert(cur.clone()) {
-                break;
-            }
             match direct.get(&(src.clone(), cur.clone())) {
-                Some(next) if next != &cur => cur = next.clone(),
+                Some(next) if next != &cur => {
+                    if !seen.insert(next.clone()) {
+                        break;
+                    }
+                    cur = next.clone();
+                }
                 Some(_) | None => break,
             }
         }
-        by_source_and_layer.insert((src.clone(), old_layer.clone()), cur.clone());
-        by_layer.insert(old_layer.clone(), cur);
+        if cur != *old_layer {
+            by_source_and_layer.insert((src.clone(), old_layer.clone()), cur.clone());
+            by_layer.insert(old_layer.clone(), cur);
+        }
     }
 
     SupersededLayerIndex {

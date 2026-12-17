@@ -97,6 +97,7 @@ pub struct LibraryContext {
     kbs: BTreeMap<String, KbHandle>,
     unreadable_kbs: Vec<UnreadableKb>,
     archives: BTreeMap<String, ConfiguredArchiveRoot>,
+    kb_archives: BTreeMap<String, BTreeMap<String, ConfiguredArchiveRoot>>,
 }
 
 impl LibraryContext {
@@ -112,6 +113,7 @@ impl LibraryContext {
             kbs,
             unreadable_kbs,
             archives: BTreeMap::new(),
+            kb_archives: BTreeMap::new(),
         }
     }
 
@@ -123,12 +125,27 @@ impl LibraryContext {
         self
     }
 
+    pub(crate) fn with_kb_archives(
+        mut self,
+        kb_archives: BTreeMap<String, BTreeMap<String, ConfiguredArchiveRoot>>,
+    ) -> Self {
+        self.kb_archives = kb_archives;
+        self
+    }
+
     pub fn archives(&self) -> &BTreeMap<String, ConfiguredArchiveRoot> {
         &self.archives
     }
 
     pub fn archive(&self, name: &str) -> Option<&ConfiguredArchiveRoot> {
         self.archives.get(name)
+    }
+
+    pub(crate) fn kb_archives(
+        &self,
+        kb_name: &str,
+    ) -> Option<&BTreeMap<String, ConfiguredArchiveRoot>> {
+        self.kb_archives.get(kb_name)
     }
 
     pub fn kb_names(&self) -> Vec<String> {

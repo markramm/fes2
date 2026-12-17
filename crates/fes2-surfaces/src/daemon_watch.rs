@@ -212,8 +212,8 @@ fn find_root_for_path<'a>(roots: &'a [WatchedKbRoot], path: &Path) -> Option<&'a
 }
 
 /// Returns `true` when `event_path` inside `kb_root` is a tracked KB source file
-/// (`.md`, `.kb/meta/*.jsonl`, or root `kb.yaml`), explicitly ignoring `.kb/cache*`,
-/// `.git/`, `.fes2-tmp-*`, and any path traversing or ending at a symlink.
+/// (`.md`, `.kb/meta/*.jsonl`, `.kb/artifacts/manifest.jsonl`, or root `kb.yaml`), explicitly
+/// ignoring `.kb/cache*`, `.git/`, `.fes2-tmp-*`, and any path traversing or ending at a symlink.
 pub fn is_relevant_kb_path(kb_root: &Path, event_path: &Path) -> bool {
     let Some(components) = extract_safe_rel_components(kb_root, event_path) else {
         return false;
@@ -230,6 +230,14 @@ pub fn is_relevant_kb_path(kb_root: &Path, event_path: &Path) -> bool {
         return Path::new(leaf)
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("jsonl"));
+    }
+
+    if components.len() == 3
+        && components[0] == ".kb"
+        && components[1] == "artifacts"
+        && components[2] == "manifest.jsonl"
+    {
+        return true;
     }
 
     if components
@@ -255,7 +263,9 @@ fn is_watchable_directory_event(kb_root: &Path, event_path: &Path) -> bool {
         return false;
     }
     if components[0] == ".kb" {
-        return components.get(1).is_some_and(|c| c == "meta");
+        return components
+            .get(1)
+            .is_some_and(|c| c == "meta" || (c == "artifacts" && components.len() == 2));
     }
     !components
         .iter()
@@ -336,7 +346,7 @@ fn sync_and_broadcast_kbs(state: &DaemonState, target_kbs: Option<&[String]>) {
 
 #[cfg(test)]
 mod tests {
-    use super::is_relevant_kb_path;
+    use super::{is_relevant_kb_path, is_watchable_directory_event};
     use tempfile::TempDir;
 
     #[test]
@@ -349,6 +359,26 @@ mod tests {
         assert!(is_relevant_kb_path(
             root,
             &root.join(".kb/meta/note-1.jsonl")
+        ));
+        assert!(is_relevant_kb_path(
+            root,
+            &root.join(".kb/artifacts/manifest.jsonl")
+        ));
+        assert!(is_watchable_directory_event(
+            root,
+            &root.join(".kb/artifacts")
+        ));
+        assert!(!is_watchable_directory_event(
+            root,
+            &root.join(".kb/artifacts/blobs")
+        ));
+        assert!(!is_relevant_kb_path(
+            root,
+            &root.join(".kb/artifacts/blobs/aa/deadbeef")
+        ));
+        assert!(!is_relevant_kb_path(
+            root,
+            &root.join(".kb/artifacts/.fes2-tmp-1")
         ));
 
         assert!(!is_relevant_kb_path(root, &root.join(".git/index")));

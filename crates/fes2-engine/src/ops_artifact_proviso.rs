@@ -7,7 +7,8 @@ use crate::library_archives::{
     ProvisoManifestArchive,
 };
 use crate::ops_artifact::{
-    clean_opt, compute_staleness_delta, resolve_archive_root_by_name, verify_archive_blob_must_pass,
+    clean_opt, compute_staleness_delta, resolve_archive_root_by_name, same_opt_sha256_ref,
+    same_sha256_ref, verify_archive_blob_must_pass,
 };
 use crate::ops_artifact_store::{append_artifact_manifest_records, read_artifact_manifest_records};
 use chrono::{DateTime, Utc};
@@ -39,6 +40,7 @@ pub fn exec_artifact_ingest_proviso(
 
     let root = select_proviso_archive_root(
         scoped,
+        handle.name(),
         req.archive_root.as_deref(),
         parsed.raw_sha256.as_deref(),
         parsed.capture_id.as_deref(),
@@ -76,8 +78,8 @@ pub fn exec_artifact_ingest_proviso(
     for rec in &new_records {
         let already = existing.iter().any(|e| {
             e.record_kind == rec.record_kind
-                && e.source_hash == rec.source_hash
-                && e.layer_hash == rec.layer_hash
+                && same_sha256_ref(&e.source_hash, &rec.source_hash)
+                && same_opt_sha256_ref(e.layer_hash.as_deref(), rec.layer_hash.as_deref())
                 && e.layer_kind == rec.layer_kind
                 && e.location == rec.location
         });
@@ -93,7 +95,7 @@ pub fn exec_artifact_ingest_proviso(
         index.sync_kb(&handle.as_disk_source())?;
     }
     let (superseded_layers, stale_entries) =
-        compute_staleness_delta(handle, index, &prev_sup, &combined)?;
+        compute_staleness_delta(scoped, handle, index, &prev_sup, &combined)?;
 
     Ok(ArtifactAttachOutcome {
         library: scoped.library_name().to_owned(),
@@ -234,14 +236,15 @@ fn parse_extra_layers(root: &Value) -> Result<Vec<ProvisoExtraLayer>, FesError> 
 
 fn select_proviso_archive_root<'a>(
     scoped: &'a ScopedLibrary<'_>,
+    kb_name: &str,
     explicit_name: Option<&str>,
     raw_sha256: Option<&str>,
     capture_id: Option<&str>,
 ) -> Result<&'a ConfiguredArchiveRoot, FesError> {
     if let Some(name) = clean_opt(explicit_name) {
-        return resolve_archive_root_by_name(scoped, &name);
+        return resolve_archive_root_by_name(scoped, kb_name, &name);
     }
-    let archives = scoped.archives();
+    let archives = scoped.archives_for_kb(kb_name);
     if archives.is_empty() {
         return Err(FesError::new(
             ErrorCode::ValidationFailed,
@@ -253,18 +256,17 @@ fn select_proviso_archive_root<'a>(
     }
     let mut ordered: Vec<&ConfiguredArchiveRoot> = archives
         .values()
-        .filter(|r| r.kind == ArchiveRootKind::ProvisoManifest)
+        .copied()
+        .filter(|r| r.kind == ArchiveRootKind::ProvisoManifest && r.unset_env_var.is_none())
         .collect();
     ordered.extend(
         archives
             .values()
-            .filter(|r| r.kind != ArchiveRootKind::ProvisoManifest),
+            .copied()
+            .filter(|r| r.kind != ArchiveRootKind::ProvisoManifest && r.unset_env_var.is_none()),
     );
 
     for root in &ordered {
-        if root.unset_env_var.is_some() {
-            continue;
-        }
         if root.kind == ArchiveRootKind::ProvisoManifest {
             if let Ok(arch) = ProvisoManifestArchive::open(&root.root_dir) {
                 let has_raw =
@@ -287,7 +289,7 @@ fn select_proviso_archive_root<'a>(
     ordered.into_iter().next().ok_or_else(|| {
         FesError::new(
             ErrorCode::NotFound,
-            "no configured external archive root available",
+            "no configured accessible external archive root available",
         )
     })
 }
@@ -497,11 +499,24 @@ fn build_archive_layer_record(
     verbatim_text_layer: Option<bool>,
     supersedes_layer_hash: Option<&str>,
 ) -> Result<ArtifactLayerRecord, FesError> {
+    if supersedes_layer_hash.is_some_and(|sup| same_sha256_ref(sup, hex)) {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("layer 'sha256:{hex}' cannot supersede itself"),
+        ));
+    }
     let v = verify_archive_blob_must_pass(lctx.root, hex)?;
+    let layer_hash = format!("sha256:{}", v.sha256);
+    if supersedes_layer_hash.is_some_and(|sup| same_sha256_ref(sup, &layer_hash)) {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("layer '{layer_hash}' cannot supersede itself"),
+        ));
+    }
     Ok(ArtifactLayerRecord {
         record_kind: ArtifactRecordKind::Layer,
         source_hash: lctx.source_hash.to_owned(),
-        layer_hash: Some(format!("sha256:{}", v.sha256)),
+        layer_hash: Some(layer_hash),
         layer_kind: Some(kind),
         processor: processor.map(str::to_owned),
         verbatim_text_layer,

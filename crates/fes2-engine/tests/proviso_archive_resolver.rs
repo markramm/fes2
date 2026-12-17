@@ -401,6 +401,7 @@ fn verify_cas_blob_maps_symlinks_non_regular_and_missing_to_unified_status() {
         kind: ArchiveRootKind::CasSha256,
         read_only: true,
         unset_env_var: None,
+        owner_kb: None,
     };
     let ver_sym = verify_configured_archive_blob(&cfg, &outside_sha).unwrap();
     assert!(

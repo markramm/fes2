@@ -216,45 +216,91 @@ pub(crate) fn collect_meta_files(root_dir: &Path) -> Result<Vec<DiskFileStat>, F
 
 pub(crate) fn collect_artifact_manifest_stat(
     root_dir: &Path,
-) -> Result<Option<DiskFileStat>, FesError> {
+) -> Result<(Option<DiskFileStat>, Option<String>), FesError> {
     let kb_dir = root_dir.join(".kb");
-    let art_dir = kb_dir.join("artifacts");
-    let manifest_path = art_dir.join("manifest.jsonl");
-    let is_real_dir = |p: &Path| {
-        std::fs::symlink_metadata(p).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir())
-    };
-    if !is_real_dir(&kb_dir) || !is_real_dir(&art_dir) {
-        return Ok(None);
+    match std::fs::symlink_metadata(&kb_dir) {
+        Ok(m) if m.file_type().is_symlink() => {
+            return Ok((None, Some("refusing symlinked .kb directory".to_owned())));
+        }
+        Ok(m) if m.is_dir() => {}
+        Ok(_) | Err(_) => return Ok((None, None)),
     }
-    let Ok(meta) = std::fs::symlink_metadata(&manifest_path) else {
-        return Ok(None);
+    let art_dir = kb_dir.join("artifacts");
+    match std::fs::symlink_metadata(&art_dir) {
+        Ok(m) if m.file_type().is_symlink() => {
+            return Ok((
+                None,
+                Some("refusing symlinked .kb/artifacts directory".to_owned()),
+            ));
+        }
+        Ok(m) if m.is_dir() => {}
+        Ok(_) | Err(_) => return Ok((None, None)),
+    }
+    let manifest_path = art_dir.join("manifest.jsonl");
+    let meta = match std::fs::symlink_metadata(&manifest_path) {
+        Ok(m) => m,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok((None, None)),
+        Err(err) => {
+            return Ok((
+                None,
+                Some(format!(
+                    "cannot inspect .kb/artifacts/manifest.jsonl: {err}"
+                )),
+            ));
+        }
     };
     if meta.file_type().is_symlink() || !meta.is_file() {
-        return Ok(None);
+        return Ok((
+            None,
+            Some("refusing symlinked or non-regular .kb/artifacts/manifest.jsonl".to_owned()),
+        ));
     }
     let (Ok(canon_root), Ok(canon_manifest)) = (
         std::fs::canonicalize(root_dir),
         std::fs::canonicalize(&manifest_path),
     ) else {
-        return Ok(None);
+        return Ok((
+            None,
+            Some(".kb/artifacts/manifest.jsonl failed canonical containment check".to_owned()),
+        ));
     };
     if !canon_manifest.starts_with(&canon_root) {
-        return Ok(None);
+        return Ok((
+            None,
+            Some(".kb/artifacts/manifest.jsonl resolves outside KB root".to_owned()),
+        ));
     }
-    Ok(Some(stat_for_path(root_dir, manifest_path, &meta)))
+    Ok((Some(stat_for_path(root_dir, manifest_path, &meta)), None))
 }
 
-pub(crate) fn load_artifact_superseded_layers(root_dir: &Path) -> SupersededLayerIndex {
-    let Ok(Some(stat)) = collect_artifact_manifest_stat(root_dir) else {
+pub(crate) fn load_artifact_superseded_layers(
+    kb: &str,
+    manifest_stat: Option<&DiskFileStat>,
+    warnings: &mut Vec<String>,
+) -> SupersededLayerIndex {
+    let Some(stat) = manifest_stat else {
         return SupersededLayerIndex::default();
     };
-    let Ok(raw) = read_file_nofollow_to_string(&stat.abs_path) else {
-        return SupersededLayerIndex::default();
+    let raw = match read_file_nofollow_to_string(&stat.abs_path) {
+        Ok(raw) => raw,
+        Err(err) => {
+            warnings.push(format!(
+                "{kb}:{}: unreadable artifact manifest: {err}",
+                stat.rel_path
+            ));
+            return SupersededLayerIndex::default();
+        }
     };
-    let Ok(records) = parse_artifact_manifest_jsonl(&raw) else {
-        return SupersededLayerIndex::default();
-    };
-    compute_superseded_layers(&records)
+    match parse_artifact_manifest_jsonl(&raw) {
+        Ok(records) => compute_superseded_layers(&records),
+        Err(err) => {
+            warnings.push(format!(
+                "{kb}:{}: corrupt artifact manifest: {}",
+                stat.rel_path, err.message
+            ));
+            SupersededLayerIndex::default()
+        }
+    }
 }
 
 fn stat_for_path(base: &Path, abs_path: PathBuf, meta: &std::fs::Metadata) -> DiskFileStat {
