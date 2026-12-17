@@ -17,6 +17,7 @@ mod daemon_auth;
 mod daemon_client;
 mod daemon_events;
 mod daemon_http;
+mod daemon_limits;
 #[cfg(unix)]
 mod daemon_unix;
 pub mod mcp;

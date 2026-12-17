@@ -84,7 +84,7 @@ fn walk_dir_md(
 
 pub(crate) fn collect_meta_files(root_dir: &Path) -> Result<Vec<DiskFileStat>, FesError> {
     let meta_dir = root_dir.join(".kb").join("meta");
-    if !meta_dir.exists() {
+    if !meta_dir.is_dir() {
         return Ok(Vec::new());
     }
     let mut out = Vec::new();

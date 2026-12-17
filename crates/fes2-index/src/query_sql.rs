@@ -5,7 +5,7 @@ use crate::query_sort::{CandidateRow, SortSpec};
 use crate::query_where::{CompiledWhere, WhereOp, WhereVal};
 use crate::schema_sql::SqliteIndex;
 use crate::sync_entry::sql_err;
-use fes2_model::{EpistemicState, FesError, QueryRequest};
+use fes2_model::{EpistemicState, ErrorCode, FesError, QueryRequest};
 use fes2_protocols::parse_temporal_bounds;
 use rusqlite::{params_from_iter, types::Value as SqlValue};
 use std::collections::HashMap;
@@ -23,7 +23,7 @@ impl SqlFilterPlan {
         req: &QueryRequest,
         compiled_where: &[CompiledWhere],
         protocol_plan: &ProtocolWherePlan,
-    ) -> Self {
+    ) -> Result<Self, FesError> {
         let select_epistemic = req.epistemic_filter.is_some()
             || matches!(
                 req.group_by.as_deref(),
@@ -38,7 +38,7 @@ impl SqlFilterPlan {
         plan.push_kb_filter(searched_kbs);
         plan.push_type_filter(req);
         plan.push_tag_filter(req);
-        plan.push_date_range_filter(req);
+        plan.push_date_range_filter(req)?;
         for clause in compiled_where {
             plan.push_compiled_where(clause);
         }
@@ -50,7 +50,7 @@ impl SqlFilterPlan {
             plan.args
                 .push(SqlValue::Text(expected_ep.as_str().to_owned()));
         }
-        plan
+        Ok(plan)
     }
 
     fn where_sql(&self) -> String {
@@ -136,7 +136,7 @@ impl SqlFilterPlan {
         }
     }
 
-    fn push_date_range_filter(&mut self, req: &QueryRequest) {
+    fn push_date_range_filter(&mut self, req: &QueryRequest) -> Result<(), FesError> {
         let since = req
             .since
             .as_deref()
@@ -148,82 +148,70 @@ impl SqlFilterPlan {
             .map(str::trim)
             .filter(|s| !s.is_empty());
         if since.is_none() && until.is_none() {
-            return;
+            return Ok(());
         }
-        let since_bounds = since.and_then(parse_temporal_bounds);
-        let until_bounds = until.and_then(parse_temporal_bounds);
+        let since_start = match since {
+            Some(s) => match parse_temporal_bounds(s) {
+                Some((start, _, _)) => Some(start),
+                None => {
+                    return Err(FesError::new(
+                        ErrorCode::InvalidArgument,
+                        format!(
+                            "invalid --since date '{s}'; expected YYYY, YYYY-MM, YYYY-MM-DD, or RFC3339 timestamp"
+                        ),
+                    ));
+                }
+            },
+            None => None,
+        };
+        let until_end_excl = match until {
+            Some(u) => match parse_temporal_bounds(u) {
+                Some((_, end_excl, _)) => Some(end_excl),
+                None => {
+                    return Err(FesError::new(
+                        ErrorCode::InvalidArgument,
+                        format!(
+                            "invalid --until date '{u}'; expected YYYY, YYYY-MM, YYYY-MM-DD, or RFC3339 timestamp"
+                        ),
+                    ));
+                }
+            },
+            None => None,
+        };
 
-        let mut branches = Vec::new();
+        if let (Some(s_start), Some(u_end_excl)) = (since_start, until_end_excl) {
+            if s_start >= u_end_excl {
+                self.where_parts.push("1 = 0".to_owned());
+                return Ok(());
+            }
+        }
 
         // Branch 1: parsed `date` bounds stored directly on idx_entry.
         let mut b1 = vec![
             "e.date_start_s IS NOT NULL".to_owned(),
             "e.date_end_excl_s IS NOT NULL".to_owned(),
         ];
-        if let Some(s) = since {
-            if let Some((s_start, _, _)) = since_bounds {
-                b1.push("e.date_end_excl_s > ?".to_owned());
-                self.args.push(SqlValue::Integer(s_start));
-            } else {
-                b1.push(
-                    "EXISTS (SELECT 1 FROM idx_field_scalar ds WHERE ds.kb = e.kb AND ds.id = e.id AND ds.field = 'date' AND TRIM(ds.val_text) != '' AND ds.val_text >= ?)"
-                        .to_owned(),
-                );
-                self.args.push(SqlValue::Text(s.to_owned()));
-            }
+        if let Some(s_start) = since_start {
+            b1.push("e.date_end_excl_s > ?".to_owned());
+            self.args.push(SqlValue::Integer(s_start));
         }
-        if let Some(u) = until {
-            if let Some((_, u_end_excl, _)) = until_bounds {
-                b1.push("e.date_start_s < ?".to_owned());
-                self.args.push(SqlValue::Integer(u_end_excl));
-            } else {
-                b1.push(
-                    "EXISTS (SELECT 1 FROM idx_field_scalar ds WHERE ds.kb = e.kb AND ds.id = e.id AND ds.field = 'date' AND TRIM(ds.val_text) != '' AND ds.val_text <= ?)"
-                        .to_owned(),
-                );
-                self.args.push(SqlValue::Text(u.to_owned()));
-            }
+        if let Some(u_end_excl) = until_end_excl {
+            b1.push("e.date_start_s < ?".to_owned());
+            self.args.push(SqlValue::Integer(u_end_excl));
         }
-        branches.push(format!("({})", b1.join(" AND ")));
 
-        // Branch 2: non-empty unparseable scalar `date` string fallback (excludes NULL/empty).
-        let mut b2_conds = vec![
-            "ds.kb = e.kb".to_owned(),
-            "ds.id = e.id".to_owned(),
-            "ds.field = 'date'".to_owned(),
-            "TRIM(ds.val_text) != ''".to_owned(),
-        ];
-        if let Some(s) = since {
-            b2_conds.push("ds.val_text >= ?".to_owned());
-            self.args.push(SqlValue::Text(s.to_owned()));
-        }
-        if let Some(u) = until {
-            b2_conds.push("ds.val_text <= ?".to_owned());
-            self.args.push(SqlValue::Text(u.to_owned()));
-        }
-        branches.push(format!(
-            "(e.date_start_s IS NULL AND EXISTS (SELECT 1 FROM idx_field_scalar ds WHERE {}))",
-            b2_conds.join(" AND ")
-        ));
-
-        // Branch 3: idx_temporal fallback when entry has no non-empty scalar `date`.
-        let temporal_ok = since.is_none_or(|_| since_bounds.is_some())
-            && until.is_none_or(|_| until_bounds.is_some());
-        if temporal_ok {
-            let since_s = since_bounds.map_or(i64::MIN, |(s, _, _)| s);
-            let until_excl_s = until_bounds.map_or(i64::MAX, |(_, e, _)| e);
-            branches.push(
-                "(e.date_start_s IS NULL \
+        // Branch 2: idx_temporal fallback when entry has no non-empty scalar `date`.
+        let since_s = since_start.unwrap_or(i64::MIN);
+        let until_excl_s = until_end_excl.unwrap_or(i64::MAX);
+        let b2 = "(e.date_start_s IS NULL \
                   AND NOT EXISTS (SELECT 1 FROM idx_field_scalar ds WHERE ds.kb = e.kb AND ds.id = e.id AND ds.field = 'date' AND TRIM(ds.val_text) != '') \
-                  AND EXISTS (SELECT 1 FROM idx_temporal t WHERE t.kb = e.kb AND t.id = e.id AND t.start_s < ? AND t.end_excl_s > ?))"
-                    .to_owned(),
-            );
-            self.args.push(SqlValue::Integer(until_excl_s));
-            self.args.push(SqlValue::Integer(since_s));
-        }
+                  AND EXISTS (SELECT 1 FROM idx_temporal t WHERE t.kb = e.kb AND t.id = e.id AND t.start_s < ? AND t.end_excl_s > ?))";
+        self.args.push(SqlValue::Integer(until_excl_s));
+        self.args.push(SqlValue::Integer(since_s));
 
         self.where_parts
-            .push(format!("({})", branches.join(" OR ")));
+            .push(format!("(({}) OR {b2})", b1.join(" AND ")));
+        Ok(())
     }
 
     fn push_compiled_where(&mut self, clause: &CompiledWhere) {

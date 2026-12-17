@@ -171,14 +171,7 @@ fn insert_entry_and_fts_rows(
         .and_then(serde_json::Value::as_str);
     let fields_json = serde_json::to_string(&parsed.fields).unwrap_or_else(|_| "{}".to_owned());
     let (v_cnt, s_cnt, sw_cnt, corr_sw_cnt, ch_cnt) = tally_meta_signals(parsed, meta_records);
-    let (date_start_s, date_end_excl_s) = parsed
-        .fields
-        .get("date")
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .and_then(fes2_protocols::parse_temporal_bounds)
-        .map_or((None, None), |(s, e, _)| (Some(s), Some(e)));
+    let (date_start_s, date_end_excl_s) = date_field_bounds(&parsed.fields);
 
     tx.execute(
         "INSERT INTO idx_entry (
@@ -221,6 +214,24 @@ fn insert_entry_and_fts_rows(
     )
     .map_err(sql_err)?;
     Ok(entry_rowid)
+}
+
+fn date_field_bounds(fields: &BTreeMap<String, serde_json::Value>) -> (Option<i64>, Option<i64>) {
+    let raw = match fields.get("date") {
+        Some(serde_json::Value::String(s)) => s.trim().to_owned(),
+        Some(serde_json::Value::Number(n)) => n.to_string(),
+        None
+        | Some(
+            serde_json::Value::Null
+            | serde_json::Value::Bool(_)
+            | serde_json::Value::Array(_)
+            | serde_json::Value::Object(_),
+        ) => return (None, None),
+    };
+    if raw.is_empty() {
+        return (None, None);
+    }
+    fes2_protocols::parse_temporal_bounds(&raw).map_or((None, None), |(s, e, _)| (Some(s), Some(e)))
 }
 
 fn tally_meta_signals(doc: &ParsedEntry, records: &[MetaRecord]) -> (i64, i64, i64, i64, i64) {

@@ -98,7 +98,7 @@ impl<B: SearchBackend> QueryPlanner<B> {
         let (plain_clauses, protocol_plan) =
             partition_where_clauses(&req.where_clauses, index, &searched_scope)?;
         let compiled_where = compile_where_clauses(&plain_clauses)?;
-        let sql_plan = SqlFilterPlan::build(&searched, req, &compiled_where, &protocol_plan);
+        let sql_plan = SqlFilterPlan::build(&searched, req, &compiled_where, &protocol_plan)?;
         let has_text = req.text.as_deref().is_some_and(|s| !s.trim().is_empty());
 
         if !has_text {

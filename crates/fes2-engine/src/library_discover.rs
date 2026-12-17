@@ -3,7 +3,7 @@ use crate::library::{
     UserConfigToml,
 };
 use crate::library_cache::{
-    compute_cache_db_path, env_non_empty, expand_tilde, io_kind_to_error_code, load_user_config,
+    compute_cache_db_path, env_non_empty, io_kind_to_error_code, load_user_config,
     resolve_config_kb_path, resolve_user_config_path,
 };
 use fes2_model::{EntryId, ErrorCode, FesError, RetentionPolicy, StorageKind, UnreadableKb};
@@ -61,7 +61,12 @@ pub fn discover_library_roots(cwd: &Path) -> Result<Vec<PathBuf>, FesError> {
             user_cfg,
         } => collect_toml_library_roots(&toml_path, &user_cfg)?,
         DiscoveryPlan::StandaloneKb { kb_dir } => {
-            vec![std::fs::canonicalize(&kb_dir).unwrap_or(kb_dir)]
+            let canon = std::fs::canonicalize(&kb_dir).unwrap_or(kb_dir);
+            if is_readable_kb_yaml(&canon) {
+                vec![canon]
+            } else {
+                Vec::new()
+            }
         }
     };
     roots.sort();
@@ -92,19 +97,7 @@ fn resolve_discovery_plan(cwd: &Path) -> Result<DiscoveryPlan, FesError> {
     if let Some(kb_yaml_path) = find_ancestor_file(&canonical_cwd, "kb.yaml") {
         let kb_dir = kb_yaml_path.parent().unwrap_or(&canonical_cwd);
         let canon_kb_dir = std::fs::canonicalize(kb_dir).unwrap_or_else(|_| kb_dir.to_path_buf());
-        if !is_kb_listed_in_ancestor_library_toml(&canon_kb_dir) {
-            if let Some((def_lib, kb_map)) = default_library_containing_kb(&user_cfg, &canon_kb_dir)
-            {
-                return Ok(DiscoveryPlan::NamedUserLibrary {
-                    lib_name: def_lib,
-                    kb_map,
-                    config_dir: user_cfg.config_dir,
-                });
-            }
-            return Ok(DiscoveryPlan::StandaloneKb {
-                kb_dir: canon_kb_dir,
-            });
-        }
+        return Ok(plan_for_kb_dir(canon_kb_dir, user_cfg));
     }
 
     if let Some(lib_toml_path) = find_ancestor_file(&canonical_cwd, ".fes2-library.toml") {
@@ -114,39 +107,33 @@ fn resolve_discovery_plan(cwd: &Path) -> Result<DiscoveryPlan, FesError> {
         });
     }
 
-    if let Some(kb_yaml_path) = find_ancestor_file(&canonical_cwd, "kb.yaml") {
-        let kb_dir = kb_yaml_path.parent().unwrap_or(&canonical_cwd);
-        return Ok(DiscoveryPlan::StandaloneKb {
-            kb_dir: kb_dir.to_path_buf(),
-        });
-    }
-
     if let Err(err) = std::fs::metadata(canonical_cwd.join("kb.yaml")) {
-        if err.kind() == ErrorKind::PermissionDenied
-            && !is_kb_listed_in_ancestor_library_toml(&canonical_cwd)
-        {
-            if let Some((def_lib, kb_map)) =
-                default_library_containing_kb(&user_cfg, &canonical_cwd)
-            {
-                return Ok(DiscoveryPlan::NamedUserLibrary {
-                    lib_name: def_lib,
-                    kb_map,
-                    config_dir: user_cfg.config_dir,
-                });
-            }
-            return Ok(DiscoveryPlan::StandaloneKb {
-                kb_dir: canonical_cwd,
-            });
+        if err.kind() == ErrorKind::PermissionDenied {
+            return Ok(plan_for_kb_dir(canonical_cwd, user_cfg));
         }
     }
 
     if let Some(def_lib) = user_cfg.default_library.clone() {
-        if let Some(kb_map) = user_cfg.libraries.get(&def_lib).cloned() {
-            return Ok(DiscoveryPlan::NamedUserLibrary {
-                lib_name: def_lib,
-                kb_map,
-                config_dir: user_cfg.config_dir,
-            });
+        let trimmed = def_lib.trim();
+        if !trimmed.is_empty() {
+            if let Some(kb_map) = user_cfg.libraries.get(trimmed).cloned() {
+                return Ok(DiscoveryPlan::NamedUserLibrary {
+                    lib_name: trimmed.to_owned(),
+                    kb_map,
+                    config_dir: user_cfg.config_dir,
+                });
+            }
+            let configured: Vec<String> = user_cfg.libraries.keys().cloned().collect();
+            return Err(FesError::new(
+                ErrorCode::KbNotFound,
+                format!(
+                    "configured default_library '{trimmed}' not found in user config [libraries]"
+                ),
+            )
+            .with_did_you_mean(configured)
+            .with_suggestion(
+                "Update `default_library` in config.toml, set FES2_LIBRARY, or run inside a KB or .fes2-library.toml directory.",
+            ));
         }
     }
 
@@ -160,6 +147,25 @@ fn resolve_discovery_plan(cwd: &Path) -> Result<DiscoveryPlan, FesError> {
     .with_suggestion(
         "Run 'fes2 init' for a standalone KB, cd into a KB folder, or add a .fes2-library.toml (e.g. `library = \"my-lib\"\\n[kbs]\\nnotes = \"notes\"`).",
     ))
+}
+
+fn plan_for_kb_dir(canon_kb_dir: PathBuf, user_cfg: UserConfigToml) -> DiscoveryPlan {
+    if let Some(lib_toml_path) = find_ancestor_library_toml_listing_kb(&canon_kb_dir) {
+        return DiscoveryPlan::LocalLibraryToml {
+            toml_path: lib_toml_path,
+            user_cfg,
+        };
+    }
+    if let Some((def_lib, kb_map)) = default_library_containing_kb(&user_cfg, &canon_kb_dir) {
+        return DiscoveryPlan::NamedUserLibrary {
+            lib_name: def_lib,
+            kb_map,
+            config_dir: user_cfg.config_dir,
+        };
+    }
+    DiscoveryPlan::StandaloneKb {
+        kb_dir: canon_kb_dir,
+    }
 }
 
 fn default_library_containing_kb(
@@ -227,9 +233,10 @@ fn load_standalone_kb(
     }
 }
 
-fn is_kb_listed_in_ancestor_library_toml(canon_kb_dir: &Path) -> bool {
-    if canon_kb_dir.join(".fes2-library.toml").is_file() {
-        return true;
+fn find_ancestor_library_toml_listing_kb(canon_kb_dir: &Path) -> Option<PathBuf> {
+    let local_toml = canon_kb_dir.join(".fes2-library.toml");
+    if local_toml.is_file() {
+        return Some(local_toml);
     }
     let mut cur = canon_kb_dir.parent();
     while let Some(dir) = cur {
@@ -244,14 +251,14 @@ fn is_kb_listed_in_ancestor_library_toml(canon_kb_dir: &Path) -> bool {
                         std::fs::canonicalize(&joined).ok().as_deref() == Some(canon_kb_dir)
                     });
                     if listed {
-                        return true;
+                        return Some(toml_path);
                     }
                 }
             }
         }
         cur = dir.parent();
     }
-    false
+    None
 }
 
 pub(crate) fn find_ancestor_file(start: &Path, filename: &str) -> Option<PathBuf> {
@@ -292,9 +299,10 @@ fn toml_parent_dir(toml_path: &Path) -> &Path {
 }
 
 fn is_library_toml_trusted(canonical_toml: &Path, user_cfg: &UserConfigToml) -> bool {
+    let cfg_dir = user_cfg.config_dir.as_deref();
     user_cfg.trusted_library_files.iter().any(|p| {
-        let expanded = expand_tilde(p);
-        let cand = std::fs::canonicalize(&expanded).unwrap_or(expanded);
+        let joined = resolve_config_kb_path(cfg_dir, p);
+        let cand = std::fs::canonicalize(&joined).unwrap_or(joined);
         cand == canonical_toml
     })
 }
@@ -407,7 +415,7 @@ fn collect_toml_library_roots(
         if !resolved.starts_with(&contain_root) && !is_trusted {
             return Err(trust_violation_error(&canonical_toml, &resolved, kb_name));
         }
-        if resolved.join("kb.yaml").is_file() {
+        if is_readable_kb_yaml(&resolved) {
             roots.push(resolved);
         }
     }
@@ -422,12 +430,17 @@ fn collect_user_library_roots(
     for loc_cfg in kb_map.values() {
         let joined = resolve_config_kb_path(config_dir, loc_cfg.as_path_str());
         if let Ok(resolved) = std::fs::canonicalize(&joined) {
-            if resolved.join("kb.yaml").is_file() {
+            if is_readable_kb_yaml(&resolved) {
                 roots.push(resolved);
             }
         }
     }
     roots
+}
+
+fn is_readable_kb_yaml(kb_dir: &Path) -> bool {
+    let path = kb_dir.join("kb.yaml");
+    path.is_file() && std::fs::File::open(&path).is_ok()
 }
 
 fn trust_violation_error(canonical_toml: &Path, resolved: &Path, kb_name: &str) -> FesError {

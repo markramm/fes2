@@ -1,23 +1,11 @@
 use fes2_model::{ErrorCode, FesError};
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 use std::path::Path;
 
 pub struct SqliteIndex {
     pub(crate) conn: Connection,
     write_tx_count: usize,
 }
-
-const LEASE_TABLE_DDL: &str = "
-CREATE TABLE IF NOT EXISTS idx_lease (
-    kb TEXT NOT NULL,
-    id TEXT NOT NULL,
-    worker_id TEXT NOT NULL,
-    run_id TEXT,
-    claimed_at TEXT NOT NULL,
-    heartbeat_at TEXT NOT NULL,
-    expires_at TEXT NOT NULL,
-    PRIMARY KEY (kb, id)
-);";
 
 const SCHEMA_DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS idx_kb_state (
@@ -297,22 +285,17 @@ impl SqliteIndex {
         Self::init_conn(conn)
     }
 
-    fn init_conn(conn: Connection) -> Result<Self, FesError> {
-        conn.execute_batch(
-            "PRAGMA busy_timeout = 10000;
-             PRAGMA synchronous = NORMAL;",
-        )
-        .map_err(|err| {
-            FesError::new(
-                ErrorCode::IndexError,
-                format!("failed to set SQLite connection pragmas: {err}"),
-            )
-        })?;
+    fn init_conn(mut conn: Connection) -> Result<Self, FesError> {
+        conn.execute_batch("PRAGMA busy_timeout = 10000; PRAGMA synchronous = NORMAL;")
+            .map_err(|err| {
+                FesError::new(
+                    ErrorCode::IndexError,
+                    format!("failed to set SQLite connection pragmas: {err}"),
+                )
+            })?;
         let has_rtree = has_rtree_conn(&conn);
         let expected_ver = if has_rtree { 301i64 } else { 300i64 };
-        let current_ver: i64 = conn
-            .query_row("PRAGMA user_version", [], |r| r.get(0))
-            .unwrap_or(0);
+        let current_ver = read_user_version(&conn)?;
         if current_ver == expected_ver {
             return Ok(Self {
                 conn,
@@ -320,44 +303,24 @@ impl SqliteIndex {
             });
         }
 
-        conn.execute_batch("PRAGMA journal_mode = WAL;")
+        enable_wal_mode(&conn)?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|err| {
                 FesError::new(
                     ErrorCode::IndexError,
-                    format!("failed to set SQLite WAL pragma: {err}"),
+                    format!("failed to begin SQLite schema init tx: {err}"),
                 )
             })?;
-        conn.execute_batch(SCHEMA_DDL).map_err(|err| {
+        if read_user_version(&tx)? != expected_ver {
+            apply_schema_and_upgrades(&tx, has_rtree, expected_ver)?;
+        }
+        tx.commit().map_err(|err| {
             FesError::new(
                 ErrorCode::IndexError,
-                format!("failed to initialize SQLite index schema: {err}"),
+                format!("failed to commit SQLite schema init tx: {err}"),
             )
         })?;
-        ensure_lease_schema_upgraded(&conn)?;
-        ensure_edge_schema_upgraded(&conn)?;
-        ensure_entry_mtime_upgraded(&conn)?;
-        ensure_entry_date_bounds_upgraded(&conn)?;
-        ensure_vec_chunk_schema_upgraded(&conn)?;
-        if has_rtree {
-            conn.execute_batch(
-                "CREATE VIRTUAL TABLE IF NOT EXISTS idx_location_rtree USING rtree(
-                    loc_rowid, min_lat, max_lat, min_lon, max_lon
-                );",
-            )
-            .map_err(|err| {
-                FesError::new(
-                    ErrorCode::IndexError,
-                    format!("failed to initialize idx_location_rtree: {err}"),
-                )
-            })?;
-        }
-        conn.execute_batch(&format!("PRAGMA user_version = {expected_ver};"))
-            .map_err(|err| {
-                FesError::new(
-                    ErrorCode::IndexError,
-                    format!("failed to stamp SQLite user_version: {err}"),
-                )
-            })?;
         Ok(Self {
             conn,
             write_tx_count: 0,
@@ -388,6 +351,89 @@ impl SqliteIndex {
     }
 }
 
+fn read_user_version(conn: &Connection) -> Result<i64, FesError> {
+    conn.query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(|err| {
+            FesError::new(
+                ErrorCode::IndexError,
+                format!("failed reading SQLite user_version: {err}"),
+            )
+        })
+}
+
+fn is_sqlite_busy(err: &rusqlite::Error) -> bool {
+    if let rusqlite::Error::SqliteFailure(ffi, _) = err {
+        return ffi.code == rusqlite::ErrorCode::DatabaseBusy
+            || ffi.code == rusqlite::ErrorCode::DatabaseLocked;
+    }
+    false
+}
+
+/// Switches a legacy/fresh rollback-journal DB to WAL mode, retrying SQLite's
+/// SHARED->EXCLUSIVE deadlock-avoidance `SQLITE_BUSY` when multiple processes
+/// open an uninitialized DB simultaneously.
+fn enable_wal_mode(conn: &Connection) -> Result<(), FesError> {
+    const MAX_ATTEMPTS: u64 = 50;
+    for attempt in 0..MAX_ATTEMPTS {
+        if let Ok(mode) = conn.query_row("PRAGMA journal_mode", [], |r| r.get::<_, String>(0)) {
+            if mode.eq_ignore_ascii_case("wal") || mode.eq_ignore_ascii_case("memory") {
+                return Ok(());
+            }
+        }
+        match conn.execute_batch("PRAGMA journal_mode = WAL;") {
+            Ok(()) => return Ok(()),
+            Err(err) if is_sqlite_busy(&err) && attempt + 1 < MAX_ATTEMPTS => {
+                let backoff_ms = 5 + ((attempt + 1) * 5).min(100);
+                std::thread::sleep(std::time::Duration::from_millis(backoff_ms));
+            }
+            Err(err) => {
+                return Err(FesError::new(
+                    ErrorCode::IndexError,
+                    format!("failed to set SQLite WAL pragma: {err}"),
+                ));
+            }
+        }
+    }
+    Err(FesError::new(
+        ErrorCode::IndexError,
+        "failed to set SQLite WAL pragma after busy retries",
+    ))
+}
+
+fn apply_schema_and_upgrades(
+    conn: &Connection,
+    has_rtree: bool,
+    expected_ver: i64,
+) -> Result<(), FesError> {
+    conn.execute_batch(SCHEMA_DDL).map_err(|err| {
+        FesError::new(
+            ErrorCode::IndexError,
+            format!("failed to initialize SQLite index schema: {err}"),
+        )
+    })?;
+    crate::schema_upgrade::apply_legacy_schema_upgrades(conn)?;
+    if has_rtree {
+        conn.execute_batch(
+            "CREATE VIRTUAL TABLE IF NOT EXISTS idx_location_rtree USING rtree(
+                loc_rowid, min_lat, max_lat, min_lon, max_lon
+            );",
+        )
+        .map_err(|err| {
+            FesError::new(
+                ErrorCode::IndexError,
+                format!("failed to initialize idx_location_rtree: {err}"),
+            )
+        })?;
+    }
+    conn.execute_batch(&format!("PRAGMA user_version = {expected_ver};"))
+        .map_err(|err| {
+            FesError::new(
+                ErrorCode::IndexError,
+                format!("failed to stamp SQLite user_version: {err}"),
+            )
+        })
+}
+
 fn has_rtree_conn(conn: &Connection) -> bool {
     conn.query_row(
         "SELECT sqlite_compileoption_used('ENABLE_RTREE')",
@@ -396,177 +442,4 @@ fn has_rtree_conn(conn: &Connection) -> bool {
     )
     .map(|v| v != 0)
     .unwrap_or(false)
-}
-
-fn ensure_lease_schema_upgraded(conn: &Connection) -> Result<(), FesError> {
-    let mut stmt = conn
-        .prepare("PRAGMA table_info(idx_lease)")
-        .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
-    let cols: Vec<String> = stmt
-        .query_map([], |row| row.get::<_, String>(1))
-        .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?
-        .filter_map(Result::ok)
-        .collect();
-    if !cols.iter().any(|c| c == "run_id") {
-        conn.execute_batch(&format!(
-            "DROP TABLE IF EXISTS idx_lease; {LEASE_TABLE_DDL}"
-        ))
-        .map_err(|err| {
-            FesError::new(
-                ErrorCode::IndexError,
-                format!("failed upgrading idx_lease table: {err}"),
-            )
-        })?;
-    }
-    Ok(())
-}
-
-fn ensure_edge_schema_upgraded(conn: &Connection) -> Result<(), FesError> {
-    let has_legacy: bool = conn
-        .query_row(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'idx_link'",
-            [],
-            |_| Ok(true),
-        )
-        .unwrap_or(false);
-    if has_legacy {
-        conn.execute_batch(
-            "DROP TABLE IF EXISTS idx_link;
-             DELETE FROM idx_kb_state;
-             DELETE FROM idx_file_stat;",
-        )
-        .map_err(|err| {
-            FesError::new(
-                ErrorCode::IndexError,
-                format!("failed upgrading legacy idx_link table to idx_edge: {err}"),
-            )
-        })?;
-    }
-    Ok(())
-}
-
-fn ensure_entry_mtime_upgraded(conn: &Connection) -> Result<(), FesError> {
-    let mut stmt = conn
-        .prepare("PRAGMA table_info(idx_entry)")
-        .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
-    let cols: Vec<String> = stmt
-        .query_map([], |row| row.get::<_, String>(1))
-        .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?
-        .filter_map(Result::ok)
-        .collect();
-    if !cols.iter().any(|c| c == "mtime_ns") {
-        conn.execute_batch(
-            "ALTER TABLE idx_entry ADD COLUMN mtime_ns INTEGER NOT NULL DEFAULT 0;
-             UPDATE idx_entry SET mtime_ns = COALESCE(
-                 (SELECT fs.mtime_ns FROM idx_file_stat fs
-                  WHERE fs.kb = idx_entry.kb AND fs.entry_id = idx_entry.id AND fs.kind = 'md'
-                  LIMIT 1),
-                 0
-             );",
-        )
-        .map_err(|err| {
-            FesError::new(
-                ErrorCode::IndexError,
-                format!("failed upgrading idx_entry.mtime_ns column: {err}"),
-            )
-        })?;
-    }
-    conn.execute_batch(
-        "CREATE INDEX IF NOT EXISTS idx_entry_mtime ON idx_entry (kb, mtime_ns DESC);",
-    )
-    .map_err(|err| {
-        FesError::new(
-            ErrorCode::IndexError,
-            format!("failed creating idx_entry_mtime index: {err}"),
-        )
-    })?;
-    Ok(())
-}
-
-fn ensure_entry_date_bounds_upgraded(conn: &Connection) -> Result<(), FesError> {
-    let mut stmt = conn
-        .prepare("PRAGMA table_info(idx_entry)")
-        .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
-    let cols: Vec<String> = stmt
-        .query_map([], |row| row.get::<_, String>(1))
-        .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?
-        .filter_map(Result::ok)
-        .collect();
-    if !cols.iter().any(|c| c == "date_start_s") {
-        conn.execute_batch("ALTER TABLE idx_entry ADD COLUMN date_start_s INTEGER;")
-            .map_err(|err| {
-                FesError::new(
-                    ErrorCode::IndexError,
-                    format!("failed upgrading idx_entry.date_start_s: {err}"),
-                )
-            })?;
-    }
-    if !cols.iter().any(|c| c == "date_end_excl_s") {
-        conn.execute_batch("ALTER TABLE idx_entry ADD COLUMN date_end_excl_s INTEGER;")
-            .map_err(|err| {
-                FesError::new(
-                    ErrorCode::IndexError,
-                    format!("failed upgrading idx_entry.date_end_excl_s: {err}"),
-                )
-            })?;
-    }
-    conn.execute_batch(
-        "CREATE INDEX IF NOT EXISTS idx_entry_date_range ON idx_entry (kb, date_start_s, date_end_excl_s);",
-    )
-    .map_err(|err| {
-        FesError::new(
-            ErrorCode::IndexError,
-            format!("failed creating idx_entry_date_range index: {err}"),
-        )
-    })?;
-    Ok(())
-}
-
-fn ensure_vec_chunk_schema_upgraded(conn: &Connection) -> Result<(), FesError> {
-    let mut stmt = conn
-        .prepare("PRAGMA table_info(idx_vec_chunk)")
-        .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
-    let cols: Vec<String> = stmt
-        .query_map([], |row| row.get::<_, String>(1))
-        .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?
-        .filter_map(Result::ok)
-        .collect();
-    let required = [
-        "kb",
-        "id",
-        "content_hash",
-        "chunk_idx",
-        "model_id",
-        "dim",
-        "char_start",
-        "char_end",
-        "vec_blob",
-    ];
-    let has_all = required.iter().all(|c| cols.iter().any(|col| col == c));
-    if !has_all {
-        conn.execute_batch(
-            "DROP TABLE IF EXISTS idx_vec_chunk;
-             CREATE TABLE idx_vec_chunk (
-                 kb TEXT NOT NULL,
-                 id TEXT NOT NULL,
-                 content_hash TEXT NOT NULL,
-                 chunk_idx INTEGER NOT NULL,
-                 model_id TEXT NOT NULL,
-                 dim INTEGER NOT NULL,
-                 char_start INTEGER NOT NULL,
-                 char_end INTEGER NOT NULL,
-                 vec_blob BLOB NOT NULL,
-                 PRIMARY KEY (kb, id, content_hash, chunk_idx)
-             );
-             CREATE INDEX IF NOT EXISTS idx_vec_chunk_kb_model
-                 ON idx_vec_chunk (kb, model_id, id, content_hash);",
-        )
-        .map_err(|err| {
-            FesError::new(
-                ErrorCode::IndexError,
-                format!("failed upgrading idx_vec_chunk table: {err}"),
-            )
-        })?;
-    }
-    Ok(())
 }

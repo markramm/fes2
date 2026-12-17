@@ -23,6 +23,7 @@ mod query_sql;
 mod query_where;
 pub mod read_ops;
 pub mod schema_sql;
+mod schema_upgrade;
 pub mod semantic_embed;
 pub mod sync;
 mod sync_entry;
