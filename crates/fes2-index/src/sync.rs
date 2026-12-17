@@ -1,8 +1,11 @@
-use crate::fs_scan::{collect_markdown_files, collect_meta_files, DiskFileStat};
+use crate::fs_scan::{
+    collect_artifact_manifest_stat, collect_markdown_files, collect_meta_files,
+    load_artifact_superseded_layers, DiskFileStat,
+};
 use crate::protocol_store::purge_kb_protocol_rows;
 use crate::schema_sql::SqliteIndex;
 use crate::sync_entry::{delete_entry_rows, dt_to_sortable_ns, index_single_md_file, sql_err};
-use fes2_model::{EntryId, ErrorCode, FesError, KbSchema};
+use fes2_model::{EntryId, ErrorCode, FesError, KbSchema, SupersededLayerIndex};
 use fes2_patch::{compute_blake3_hex, parse_meta_jsonl};
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 use std::collections::{BTreeMap, BTreeSet};
@@ -30,6 +33,7 @@ impl SqliteIndex {
         let has_rtree = self.has_rtree_support();
         let md_files = collect_markdown_files(src.root_dir, src.schema)?;
         let meta_files = collect_meta_files(src.root_dir)?;
+        let manifest_stat = collect_artifact_manifest_stat(src.root_dir)?;
         let pre_registered_kbs = self.known_library_kbs.clone();
 
         // Read-only pre-flight check: skip BEGIN IMMEDIATE entirely when disk matches index.
@@ -38,7 +42,7 @@ impl SqliteIndex {
         let ro_schema_hash = query_kb_schema_hash(&self.conn, src.kb_name);
         if ro_schema_hash.as_deref() == Some(ro_expected_hash.as_str()) {
             let ro_stats = load_stored_file_stats(&self.conn, src.kb_name)?;
-            if is_kb_unchanged(&md_files, &meta_files, &ro_stats) {
+            if is_kb_unchanged(&md_files, &meta_files, manifest_stat.as_ref(), &ro_stats) {
                 return Ok(KbSyncStats::default());
             }
         }
@@ -69,7 +73,14 @@ impl SqliteIndex {
         }
 
         let stored_stats = load_stored_file_stats(&tx, src.kb_name)?;
-        if !force_full && is_kb_unchanged(&md_files, &meta_files, &stored_stats) {
+        if !force_full
+            && is_kb_unchanged(
+                &md_files,
+                &meta_files,
+                manifest_stat.as_ref(),
+                &stored_stats,
+            )
+        {
             tx.commit().map_err(sql_err)?;
             return Ok(KbSyncStats::default());
         }
@@ -93,11 +104,21 @@ impl SqliteIndex {
             (&mut dirty_entry_ids, &mut stats.warnings),
         )?;
 
+        sync_artifact_manifest_stat(
+            &tx,
+            src.kb_name,
+            force_full,
+            manifest_stat.as_ref(),
+            &stored_stats,
+            &mut dirty_entry_ids,
+        )?;
+        let superseded_layers = load_artifact_superseded_layers(src.root_dir);
+
         sync_markdown_files(
             &tx,
             src,
             (has_rtree, force_full),
-            (&md_files, &stored_stats, &known_kbs),
+            (&md_files, &stored_stats, &known_kbs, &superseded_layers),
             (&mut dirty_entry_ids, &mut stats),
         )?;
 
@@ -127,10 +148,11 @@ fn sync_markdown_files(
     tx: &Transaction<'_>,
     src: &KbDiskSource<'_>,
     (has_rtree, force_full): (bool, bool),
-    (md_files, stored_stats, known_kbs): (
+    (md_files, stored_stats, known_kbs, superseded_layers): (
         &[DiskFileStat],
         &BTreeMap<String, StoredFileStat>,
         &[String],
+        &SupersededLayerIndex,
     ),
     (dirty_entry_ids, stats): (&mut BTreeSet<String>, &mut KbSyncStats),
 ) -> Result<(), FesError> {
@@ -170,7 +192,7 @@ fn sync_markdown_files(
             f,
             &mut deleted_ids,
             has_rtree,
-            (known_kbs, &mut stats.warnings),
+            (known_kbs, superseded_layers, &mut stats.warnings),
         )? {
             dirty_entry_ids.insert(indexed_id.clone());
             upsert_file_stat(tx, src.kb_name, f, "md", &indexed_id)?;
@@ -218,20 +240,70 @@ fn collect_known_kbs(
 fn is_kb_unchanged(
     md_files: &[DiskFileStat],
     meta_files: &[DiskFileStat],
+    manifest_stat: Option<&DiskFileStat>,
     stored: &BTreeMap<String, StoredFileStat>,
 ) -> bool {
-    if stored.len() != md_files.len() + meta_files.len() {
+    let expected_len = md_files.len() + meta_files.len() + usize::from(manifest_stat.is_some());
+    if stored.len() != expected_len {
         return false;
     }
-    md_files.iter().all(|f| {
-        stored
-            .get(&f.rel_path)
-            .is_some_and(|st| st.mtime_ns == f.mtime_ns && st.size == f.size)
-    }) && meta_files.iter().all(|mf| {
-        stored
-            .get(&mf.rel_path)
-            .is_some_and(|st| st.mtime_ns == mf.mtime_ns && st.size == mf.size)
-    })
+    let manifest_ok = match manifest_stat {
+        Some(ms) => stored
+            .get(&ms.rel_path)
+            .is_some_and(|st| st.mtime_ns == ms.mtime_ns && st.size == ms.size),
+        None => true,
+    };
+    manifest_ok
+        && md_files.iter().all(|f| {
+            stored
+                .get(&f.rel_path)
+                .is_some_and(|st| st.mtime_ns == f.mtime_ns && st.size == f.size)
+        })
+        && meta_files.iter().all(|mf| {
+            stored
+                .get(&mf.rel_path)
+                .is_some_and(|st| st.mtime_ns == mf.mtime_ns && st.size == mf.size)
+        })
+}
+
+fn sync_artifact_manifest_stat(
+    tx: &Transaction<'_>,
+    kb: &str,
+    force_full: bool,
+    manifest_stat: Option<&DiskFileStat>,
+    stored_stats: &BTreeMap<String, StoredFileStat>,
+    dirty_entry_ids: &mut BTreeSet<String>,
+) -> Result<(), FesError> {
+    const MANIFEST_REL: &str = ".kb/artifacts/manifest.jsonl";
+    let changed = match (manifest_stat, stored_stats.get(MANIFEST_REL)) {
+        (Some(ms), Some(st)) => force_full || st.mtime_ns != ms.mtime_ns || st.size != ms.size,
+        (Some(_), None) | (None, Some(_)) => true,
+        (None, None) => false,
+    };
+    if !changed {
+        return Ok(());
+    }
+    if let Some(ms) = manifest_stat {
+        upsert_file_stat(tx, kb, ms, "artifact_manifest", "")?;
+    } else {
+        tx.execute(
+            "DELETE FROM idx_file_stat WHERE kb = ?1 AND rel_path = ?2",
+            params![kb, MANIFEST_REL],
+        )
+        .map_err(sql_err)?;
+    }
+    if !force_full {
+        let mut stmt = tx
+            .prepare("SELECT DISTINCT id FROM idx_meta_record WHERE kb = ?1")
+            .map_err(sql_err)?;
+        let rows = stmt
+            .query_map(params![kb], |r| r.get::<_, String>(0))
+            .map_err(sql_err)?;
+        for row in rows {
+            dirty_entry_ids.insert(row.map_err(sql_err)?);
+        }
+    }
+    Ok(())
 }
 
 fn remove_deleted_files(
@@ -249,6 +321,9 @@ fn remove_deleted_files(
         current_rel_paths.insert(mf.rel_path.as_str());
     }
     for (old_rel, st) in stored_stats {
+        if st.kind == "artifact_manifest" {
+            continue;
+        }
         if !current_rel_paths.contains(old_rel.as_str()) {
             tx.execute(
                 "DELETE FROM idx_file_stat WHERE kb = ?1 AND rel_path = ?2",

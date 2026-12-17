@@ -316,6 +316,7 @@ fn lint_single_kb(
     lint_kb_index_hygiene(handle, index, checked_entries, findings)?;
     lint_kb_topology(handle, index, scope, findings)?;
     lint_kb_unique_while_open(handle, index, findings)?;
+    crate::ops_artifact_verify::lint_kb_artifacts(vctx.scoped, handle, index, findings)?;
     let rows = index.list_kb_entries_with_paths(handle.name())?;
 
     for (id, etype, rel_path) in rows {

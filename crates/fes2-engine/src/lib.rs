@@ -10,6 +10,10 @@ mod library_cache;
 mod library_discover;
 mod lint_links;
 mod lint_topology;
+mod ops_artifact;
+mod ops_artifact_proviso;
+mod ops_artifact_store;
+mod ops_artifact_verify;
 mod ops_commit;
 mod ops_commit_git;
 mod ops_commit_path;
@@ -226,6 +230,11 @@ impl Engine {
             | Request::QueueTransition(_)
             | Request::QueuePulse(_)
             | Request::Commit(_)
+            | Request::ArtifactAttach(_)
+            | Request::ArtifactAttachLayer(_)
+            | Request::ArtifactIngestProviso(_)
+            | Request::ArtifactVerify(_)
+            | Request::ArtifactSlice(_)
             | Request::Sync { .. }
             | Request::Health) => self.execute_in_library(principal, other),
         }

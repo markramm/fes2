@@ -10,8 +10,8 @@ use fes2_model::{
     NeighborsRequest, QueryOutcome, QueryRequest, SectionOutcome, SectionRequest,
 };
 use fes2_patch::{
-    compute_blake3_hex, compute_layer_hashes, compute_target_hash, evaluate_verification,
-    parse_entry_lenient, parse_meta_jsonl,
+    compute_blake3_hex, compute_layer_hashes, compute_target_hash,
+    evaluate_verification_with_superseded_layers, parse_entry_lenient, parse_meta_jsonl,
 };
 
 pub fn exec_health(
@@ -544,6 +544,7 @@ pub(crate) fn read_meta_with_status(
                 .or_insert_with(|| rec.id.clone());
         }
     }
+    let superseded_layers = crate::ops_artifact_store::load_kb_superseded_layers(handle);
     Ok(recs
         .into_iter()
         .map(|record| {
@@ -553,7 +554,11 @@ pub(crate) fn read_meta_with_status(
                         superseded_by: by.clone(),
                     })
                 } else {
-                    evaluate_verification(parsed, &record)
+                    evaluate_verification_with_superseded_layers(
+                        parsed,
+                        &record,
+                        Some(&superseded_layers),
+                    )
                 }
             } else {
                 None

@@ -2,10 +2,11 @@ use crate::fs_scan::DiskFileStat;
 use crate::protocol_store::{delete_entry_protocol_rows, insert_protocol_projections};
 use fes2_model::{
     split_entry_ref, EntryId, EpistemicPolicySpec, EpistemicRole, ErrorCode, FesError, FieldType,
-    KbSchema, MetaKind, MetaRecord, VerificationStatus,
+    KbSchema, MetaKind, MetaRecord, SupersededLayerIndex, VerificationStatus,
 };
 use fes2_patch::{
-    compute_blake3_hex, evaluate_verification, parse_entry_lenient, parse_meta_jsonl, ParsedEntry,
+    compute_blake3_hex, evaluate_verification_with_superseded_layers, parse_entry_lenient,
+    parse_meta_jsonl, ParsedEntry,
 };
 use fes2_protocols::{
     project_entry_protocols_with_context, ProtocolProjections, VerificationEvalContext,
@@ -71,7 +72,7 @@ pub(crate) fn index_single_md_file(
     f: &DiskFileStat,
     deleted_ids: &mut BTreeSet<String>,
     has_rtree: bool,
-    (known_kbs, warnings): (&[String], &mut Vec<String>),
+    (known_kbs, superseded_layers, warnings): (&[String], &SupersededLayerIndex, &mut Vec<String>),
 ) -> Result<Option<String>, FesError> {
     let raw = match std::fs::read_to_string(&f.abs_path) {
         Ok(raw) => raw,
@@ -136,6 +137,7 @@ pub(crate) fn index_single_md_file(
         VerificationEvalContext {
             policy: &src.schema.epistemic,
             known_kbs: Some(known_kbs),
+            superseded_layers: Some(superseded_layers),
         },
     );
     insert_entry_and_fts_rows(
@@ -150,6 +152,7 @@ pub(crate) fn index_single_md_file(
             meta_records: &meta_records,
             policy: &src.schema.epistemic,
             known_kbs,
+            superseded_layers,
             proj: &proj,
         },
     )?;
@@ -176,6 +179,7 @@ struct EntryInsertCtx<'a> {
     meta_records: &'a [MetaRecord],
     policy: &'a EpistemicPolicySpec,
     known_kbs: &'a [String],
+    superseded_layers: &'a SupersededLayerIndex,
     proj: &'a ProtocolProjections,
 }
 
@@ -205,8 +209,13 @@ fn insert_entry_and_fts_rows(
         .map(str::trim)
         .filter(|s| !s.is_empty());
     let fields_json = serde_json::to_string(&parsed.fields).unwrap_or_else(|_| "{}".to_owned());
-    let (v_cnt, s_cnt, sw_cnt, corr_sw_cnt, ch_cnt) =
-        tally_meta_signals(parsed, ctx.meta_records, ctx.policy, ctx.known_kbs);
+    let (v_cnt, s_cnt, sw_cnt, corr_sw_cnt, ch_cnt) = tally_meta_signals(
+        parsed,
+        ctx.meta_records,
+        ctx.policy,
+        ctx.known_kbs,
+        ctx.superseded_layers,
+    );
     let (date_start_s, date_end_excl_s) = date_field_bounds(&parsed.fields);
 
     tx.execute(
@@ -301,6 +310,7 @@ fn tally_meta_signals(
     records: &[MetaRecord],
     policy: &EpistemicPolicySpec,
     known_kbs: &[String],
+    superseded_layers: &SupersededLayerIndex,
 ) -> (i64, i64, i64, i64, i64) {
     let active_verifs =
         crate::epistemic::active_verification_indices_with_kbs(records, policy, Some(known_kbs));
@@ -328,7 +338,11 @@ fn tally_meta_signals(
                 if !active_verifs.contains(&idx) {
                     continue;
                 }
-                match evaluate_verification(doc, rec) {
+                match evaluate_verification_with_superseded_layers(
+                    doc,
+                    rec,
+                    Some(superseded_layers),
+                ) {
                     Some(VerificationStatus::Fresh) => verified += 1,
                     Some(VerificationStatus::Stale { .. }) => stale += 1,
                     Some(VerificationStatus::Superseded { .. }) | None => {}

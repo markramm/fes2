@@ -12,7 +12,7 @@ pub mod yaml_emit;
 
 pub use anchor::{
     collapse_ascii_whitespace, compute_blake3_hex, compute_target_hash, encode_meta_jsonl_line,
-    evaluate_verification, parse_meta_jsonl,
+    evaluate_verification, evaluate_verification_with_superseded_layers, parse_meta_jsonl,
 };
 pub use document::{
     compute_layer_hashes, parse_entry, parse_entry_lenient, BlockSpan, FrontmatterKeySpan,

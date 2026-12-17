@@ -1,5 +1,8 @@
 use crate::schema_sql::SqliteIndex;
-use fes2_model::{ErrorCode, FesError, KbSchema};
+use fes2_model::{
+    compute_superseded_layers, parse_artifact_manifest_jsonl, ErrorCode, FesError, KbSchema,
+    SupersededLayerIndex,
+};
 use std::fs::OpenOptions;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -208,6 +211,49 @@ pub(crate) fn collect_meta_files(root_dir: &Path) -> Result<Vec<DiskFileStat>, F
     }
     out.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
     Ok(out)
+}
+
+pub(crate) fn collect_artifact_manifest_stat(
+    root_dir: &Path,
+) -> Result<Option<DiskFileStat>, FesError> {
+    let kb_dir = root_dir.join(".kb");
+    let art_dir = kb_dir.join("artifacts");
+    let manifest_path = art_dir.join("manifest.jsonl");
+    let is_real_dir = |p: &Path| {
+        std::fs::symlink_metadata(p).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir())
+    };
+    if !is_real_dir(&kb_dir) || !is_real_dir(&art_dir) {
+        return Ok(None);
+    }
+    let Ok(meta) = std::fs::symlink_metadata(&manifest_path) else {
+        return Ok(None);
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Ok(None);
+    }
+    let (Ok(canon_root), Ok(canon_manifest)) = (
+        std::fs::canonicalize(root_dir),
+        std::fs::canonicalize(&manifest_path),
+    ) else {
+        return Ok(None);
+    };
+    if !canon_manifest.starts_with(&canon_root) {
+        return Ok(None);
+    }
+    Ok(Some(stat_for_path(root_dir, manifest_path, &meta)))
+}
+
+pub(crate) fn load_artifact_superseded_layers(root_dir: &Path) -> SupersededLayerIndex {
+    let Ok(Some(stat)) = collect_artifact_manifest_stat(root_dir) else {
+        return SupersededLayerIndex::default();
+    };
+    let Ok(raw) = read_file_nofollow_to_string(&stat.abs_path) else {
+        return SupersededLayerIndex::default();
+    };
+    let Ok(records) = parse_artifact_manifest_jsonl(&raw) else {
+        return SupersededLayerIndex::default();
+    };
+    compute_superseded_layers(&records)
 }
 
 fn stat_for_path(base: &Path, abs_path: PathBuf, meta: &std::fs::Metadata) -> DiskFileStat {

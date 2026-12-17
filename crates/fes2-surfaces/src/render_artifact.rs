@@ -1,0 +1,195 @@
+use fes2_model::{ArtifactAttachOutcome, ArtifactSliceOutcome, ArtifactVerifyOutcome};
+
+pub(crate) fn render_artifact_attach_text(a: &ArtifactAttachOutcome) -> String {
+    let mode = if a.zero_copy { "zero-copy" } else { "local" };
+    let layer_tag = a
+        .layer_hash
+        .as_deref()
+        .map(|h| format!(" layer={h}"))
+        .unwrap_or_default();
+    let mut lines = vec![format!(
+        "[{}] kb={} artifact {} ({mode}, records={}, created_blobs={}){layer_tag}",
+        a.library,
+        a.kb,
+        a.source_hash,
+        a.records.len(),
+        a.created_blobs
+    )];
+    for rec in &a.records {
+        let kind_str = rec
+            .layer_kind
+            .map_or(rec.record_kind.as_str(), |k| k.as_str());
+        let vtl_tag = rec
+            .verbatim_text_layer
+            .map(|v| format!(" verbatim_text_layer={v}"))
+            .unwrap_or_default();
+        lines.push(format!(
+            "  - {kind_str}: {} ({} bytes){vtl_tag}",
+            rec.content_hash(),
+            rec.size_bytes
+        ));
+    }
+    if !a.superseded_layers.is_empty() {
+        lines.push(format!(
+            "  ! superseded layer(s): {}",
+            a.superseded_layers.join(", ")
+        ));
+    }
+    if !a.stale_entries.is_empty() {
+        lines.push(format!(
+            "  ! flagged stale entries: {}",
+            a.stale_entries.join(", ")
+        ));
+    }
+    lines.join("\n")
+}
+
+pub(crate) fn render_artifact_verify_text(v: &ArtifactVerifyOutcome) -> String {
+    let mut lines = vec![format!(
+        "[{}] artifact verify kbs=[{}] checked={} verified={} errors={}",
+        v.library,
+        v.checked_kbs.join(", "),
+        v.checked_artifacts,
+        v.verified_count,
+        v.error_count
+    )];
+    for issue in &v.issues {
+        let entry_tag = issue
+            .entry_id
+            .as_deref()
+            .map(|id| format!(" ({id})"))
+            .unwrap_or_default();
+        lines.push(format!(
+            "  [ERROR] {}:{} [{}]{entry_tag}: {}",
+            issue.kb,
+            issue.path,
+            issue.kind.as_str(),
+            issue.message
+        ));
+    }
+    lines.join("\n")
+}
+
+pub(crate) fn render_artifact_slice_text(s: &ArtifactSliceOutcome) -> String {
+    let layer_tag = s
+        .layer_hash
+        .as_deref()
+        .map(|h| format!(" layer={h}"))
+        .unwrap_or_default();
+    let vtl_tag = s
+        .verbatim_text_layer
+        .map(|v| format!(" verbatim_text_layer={v}"))
+        .unwrap_or_default();
+    format!(
+        "[{}] kb={} {} ({}, L{}..L{}/{}, slice_sha256={}){layer_tag}{vtl_tag}\n{}",
+        s.library,
+        s.kb,
+        s.source_hash,
+        s.locator,
+        s.start_line,
+        s.end_line,
+        s.total_lines,
+        s.slice_sha256,
+        s.content
+    )
+}
+
+pub(crate) fn render_artifact_attach_markdown(a: &ArtifactAttachOutcome) -> String {
+    let mut lines = vec![
+        format!("## Artifact Attached (`{}` / `{}`)", a.library, a.kb),
+        String::new(),
+        format!(
+            "- `source_hash`: `{}` | zero_copy=`{}` | created_blobs={}",
+            a.source_hash, a.zero_copy, a.created_blobs
+        ),
+    ];
+    if let Some(lh) = &a.layer_hash {
+        lines.push(format!("- `layer_hash`: `{lh}`"));
+    }
+    if !a.superseded_layers.is_empty() {
+        lines.push(format!(
+            "- Superseded layers: `{}`",
+            a.superseded_layers.join("`, `")
+        ));
+    }
+    if !a.stale_entries.is_empty() {
+        lines.push(format!(
+            "- Flagged stale entries: `{}`",
+            a.stale_entries.join("`, `")
+        ));
+    }
+    lines.join("\n")
+}
+
+pub(crate) fn render_artifact_verify_markdown(v: &ArtifactVerifyOutcome) -> String {
+    let mut lines = vec![
+        format!(
+            "## Artifact Verify (`{}`): checked={}, verified={}, errors={}",
+            v.library, v.checked_artifacts, v.verified_count, v.error_count
+        ),
+        String::new(),
+    ];
+    if v.issues.is_empty() {
+        lines.push("_All artifacts verified._".to_owned());
+    } else {
+        lines.push("| KB | Kind | Path | Message |".to_owned());
+        lines.push("| --- | --- | --- | --- |".to_owned());
+        for issue in &v.issues {
+            lines.push(format!(
+                "| `{}` | `{}` | `{}` | {} |",
+                issue.kb,
+                issue.kind.as_str(),
+                issue.path,
+                issue.message.replace('|', "\\|")
+            ));
+        }
+    }
+    lines.join("\n")
+}
+
+pub(crate) fn render_artifact_slice_markdown(s: &ArtifactSliceOutcome) -> String {
+    format!(
+        "## Artifact Slice `{}` (`{}`)\n\n- Lines: {}..{} / {}\n- `slice_sha256`: `{}`\n\n```text\n{}\n```",
+        s.layer_hash.as_deref().unwrap_or(&s.source_hash),
+        s.locator,
+        s.start_line,
+        s.end_line,
+        s.total_lines,
+        s.slice_sha256,
+        s.content
+    )
+}
+
+pub(crate) fn summarize_artifact_attach_mcp(a: &ArtifactAttachOutcome) -> String {
+    format!(
+        "[{}] kb={} artifact {} zero_copy={} records={} superseded={} stale_entries={}",
+        a.library,
+        a.kb,
+        a.source_hash,
+        a.zero_copy,
+        a.records.len(),
+        a.superseded_layers.len(),
+        a.stale_entries.len()
+    )
+}
+
+pub(crate) fn summarize_artifact_verify_mcp(v: &ArtifactVerifyOutcome) -> String {
+    format!(
+        "[{}] artifact verify checked={} verified={} errors={}",
+        v.library, v.checked_artifacts, v.verified_count, v.error_count
+    )
+}
+
+pub(crate) fn summarize_artifact_slice_mcp(s: &ArtifactSliceOutcome) -> String {
+    format!(
+        "[{}] kb={} slice {} ({}, L{}..L{}/{}, {})",
+        s.library,
+        s.kb,
+        s.layer_hash.as_deref().unwrap_or(&s.source_hash),
+        s.locator,
+        s.start_line,
+        s.end_line,
+        s.total_lines,
+        s.slice_sha256
+    )
+}

@@ -1,4 +1,5 @@
 use crate::cli_args::Commands;
+use crate::cli_artifact_args::build_artifact_request;
 use crate::cli_meta_convert::build_meta_request;
 use crate::cli_query_convert::{
     build_create_request, build_link_request, build_migrate_request, build_patch_request,
@@ -21,6 +22,7 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
         Commands::Create(c) => build_create_request(c),
         Commands::Patch(p) => build_patch_request(p),
         Commands::Meta(m) => build_meta_request(m),
+        Commands::Artifact(a) => build_artifact_request(a, base_cwd),
         Commands::Queue(q) => q.into_request(),
         Commands::Migrate(m) => Ok(build_migrate_request(m, base_cwd)),
         Commands::Sync { kb, embed } => Ok(Request::Sync { kb, embed }),
@@ -137,6 +139,7 @@ fn into_core_request(cmd: Commands, base_cwd: &Path) -> Result<Request, FesError
         | Commands::Create(_)
         | Commands::Patch(_)
         | Commands::Meta(_)
+        | Commands::Artifact(_)
         | Commands::Queue(_)
         | Commands::Migrate(_)
         | Commands::Sync { .. }

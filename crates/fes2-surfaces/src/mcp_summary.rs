@@ -1,3 +1,6 @@
+use crate::render_artifact::{
+    summarize_artifact_attach_mcp, summarize_artifact_slice_mcp, summarize_artifact_verify_mcp,
+};
 use fes2_model::{
     EntryProjection, EpistemicState, LintOutcome, LintSeverity, MetaOutcome, MigrateOutcome,
     NeighborsOutcome, OrientOutcome, Outcome, QueryOutcome, SchemaOutcome, SyncOutcome,
@@ -58,6 +61,9 @@ pub(crate) fn summarize_outcome_for_mcp(outcome: &Outcome) -> String {
                 .unwrap_or(if c.dry_run { "dry-run" } else { "noop" }),
             c.committed_paths.len()
         ),
+        Outcome::ArtifactAttach(a) => summarize_artifact_attach_mcp(a),
+        Outcome::ArtifactVerify(v) => summarize_artifact_verify_mcp(v),
+        Outcome::ArtifactSlice(s) => summarize_artifact_slice_mcp(s),
         Outcome::Migrate(m) => summarize_migrate(m),
         Outcome::Sync(s) => summarize_sync(s),
         Outcome::Health(h) => format!(
@@ -211,6 +217,9 @@ fn summarize_queue_outcome(outcome: &Outcome) -> String {
         | Outcome::Lint(_)
         | Outcome::Feedback(_)
         | Outcome::Commit(_)
+        | Outcome::ArtifactAttach(_)
+        | Outcome::ArtifactVerify(_)
+        | Outcome::ArtifactSlice(_)
         | Outcome::Migrate(_)
         | Outcome::Sync(_)
         | Outcome::Health(_) => String::new(),

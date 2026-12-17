@@ -3,6 +3,7 @@
 //!
 //! Leaf crate of the FeS2 DAG: zero filesystem, SQLite, Git, or network I/O.
 
+pub mod artifact;
 pub mod authz;
 pub mod epistemic;
 pub mod error;
@@ -23,6 +24,14 @@ mod schema_validate_orient;
 pub mod templates;
 pub mod where_clause;
 
+pub use artifact::{
+    compute_superseded_layers, normalize_sha256_ref, parse_artifact_manifest_jsonl,
+    ArtifactAttachLayerRequest, ArtifactAttachOutcome, ArtifactAttachRequest,
+    ArtifactIngestProvisoRequest, ArtifactLayerKind, ArtifactLayerRecord, ArtifactRecordKind,
+    ArtifactSliceLocator, ArtifactSliceOutcome, ArtifactSliceRequest, ArtifactStorageLocation,
+    ArtifactVerifyIssue, ArtifactVerifyIssueKind, ArtifactVerifyOutcome, ArtifactVerifyRequest,
+    SupersededLayerIndex,
+};
 pub use authz::{Capability, ReadScope, RetentionPolicy, StorageKind};
 pub use epistemic::{CompromisedDep, EpistemicState, EpistemicSummary, MatchVerdict, SpanInfo};
 pub use error::{ErrorCode, ExitCategory, FesError, FieldViolation};

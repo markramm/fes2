@@ -1,3 +1,7 @@
+use crate::render_artifact::{
+    render_artifact_attach_markdown, render_artifact_slice_markdown,
+    render_artifact_verify_markdown,
+};
 use fes2_model::{
     EntryProjection, EpistemicState, LintOutcome, LintSeverity, MetaOutcome, NeighborsOutcome,
     OrientOutcome, Outcome, QueryOutcome, SchemaOutcome,
@@ -71,6 +75,9 @@ pub(crate) fn render_markdown_outcome(
             c.committed_paths.len(),
             c.committed_paths.join(", ")
         ),
+        Outcome::ArtifactAttach(a) => render_artifact_attach_markdown(a),
+        Outcome::ArtifactVerify(v) => render_artifact_verify_markdown(v),
+        Outcome::ArtifactSlice(s) => render_artifact_slice_markdown(s),
         Outcome::Migrate(m) => render_migrate_markdown(m),
         Outcome::QueueBoard(_)
         | Outcome::QueueReady(_)
@@ -525,6 +532,9 @@ fn render_queue_markdown(outcome: &Outcome) -> String {
         | Outcome::Lease(_)
         | Outcome::QueuePulse(_)
         | Outcome::Commit(_)
+        | Outcome::ArtifactAttach(_)
+        | Outcome::ArtifactVerify(_)
+        | Outcome::ArtifactSlice(_)
         | Outcome::Migrate(_)
         | Outcome::Sync(_)
         | Outcome::Health(_)) => {

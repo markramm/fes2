@@ -1,4 +1,7 @@
 use crate::cli_args::OutputFormat;
+use crate::render_artifact::{
+    render_artifact_attach_text, render_artifact_slice_text, render_artifact_verify_text,
+};
 use crate::render_markdown::render_markdown_outcome;
 use crate::render_orient::render_orient_text;
 use crate::render_queue::{
@@ -90,6 +93,7 @@ fn render_jsonl_outcome(outcome: &Outcome, tags_only: bool) -> String {
         Outcome::QueueRetestDue(r) => join_jsonl(&r.items),
         Outcome::QueueAsks(a) => join_jsonl(&a.items),
         Outcome::Lint(l) => join_jsonl(&l.findings),
+        Outcome::ArtifactVerify(v) => join_jsonl(&v.issues),
         other @ (Outcome::Init(_)
         | Outcome::Orient(_)
         | Outcome::Entry(_)
@@ -104,6 +108,8 @@ fn render_jsonl_outcome(outcome: &Outcome, tags_only: bool) -> String {
         | Outcome::Lease(_)
         | Outcome::QueuePulse(_)
         | Outcome::Commit(_)
+        | Outcome::ArtifactAttach(_)
+        | Outcome::ArtifactSlice(_)
         | Outcome::Migrate(_)
         | Outcome::Sync(_)
         | Outcome::Health(_)) => serde_json::to_string(other).unwrap_or_else(|_| "{}".to_owned()),
@@ -194,6 +200,9 @@ fn render_ids_outcome(outcome: &Outcome, tags_only: bool) -> String {
         | Outcome::QueueBoard(_)
         | Outcome::QueuePulse(_)
         | Outcome::Commit(_)
+        | Outcome::ArtifactAttach(_)
+        | Outcome::ArtifactVerify(_)
+        | Outcome::ArtifactSlice(_)
         | Outcome::Migrate(_)
         | Outcome::Sync(_)
         | Outcome::Health(_) => String::new(),
@@ -315,6 +324,9 @@ fn render_text_outcome(outcome: &Outcome, view: RenderView) -> String {
         Outcome::Lease(l) => render_lease_text(l),
         Outcome::QueuePulse(p) => render_queue_pulse_text(p),
         Outcome::Commit(c) => render_commit_text(c),
+        Outcome::ArtifactAttach(a) => render_artifact_attach_text(a),
+        Outcome::ArtifactVerify(v) => render_artifact_verify_text(v),
+        Outcome::ArtifactSlice(s) => render_artifact_slice_text(s),
         Outcome::Migrate(m) => render_migrate_text(m),
         Outcome::Sync(s) => render_sync_text(s),
         Outcome::Health(h) => {

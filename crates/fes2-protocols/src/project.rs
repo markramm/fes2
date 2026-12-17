@@ -5,7 +5,9 @@ use crate::project_helpers::{
     is_promoting_verification_with_kbs, normalize_address, parse_temporal_bounds,
     resolve_slot_or_literal, scale_to_micros, yaml_map_bool, yaml_map_str,
 };
-use fes2_model::{split_entry_ref, EpistemicPolicySpec, MetaKind, MetaRecord, TypeSpec};
+use fes2_model::{
+    split_entry_ref, EpistemicPolicySpec, MetaKind, MetaRecord, SupersededLayerIndex, TypeSpec,
+};
 use fes2_patch::{collapse_ascii_whitespace, ParsedEntry};
 use serde_yaml::{Mapping, Value as YamlValue};
 use std::collections::{BTreeMap, BTreeSet};
@@ -113,6 +115,7 @@ pub struct ProtocolProjections {
 pub struct VerificationEvalContext<'a> {
     pub policy: &'a EpistemicPolicySpec,
     pub known_kbs: Option<&'a [String]>,
+    pub superseded_layers: Option<&'a SupersededLayerIndex>,
 }
 
 /// Projects protocol bindings and verification records for one entry into canonical row structs (ADR-0007).
@@ -133,6 +136,7 @@ pub fn project_entry_protocols(
         VerificationEvalContext {
             policy: &default_policy,
             known_kbs: None,
+            superseded_layers: None,
         },
     )
 }
@@ -155,6 +159,7 @@ pub fn project_entry_protocols_with_policy(
         VerificationEvalContext {
             policy,
             known_kbs: None,
+            superseded_layers: None,
         },
     )
 }
@@ -539,7 +544,8 @@ fn project_verifications(
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
         };
-        let state = eval_verification_state(parsed, rec, &superseded_ids);
+        let state =
+            eval_verification_state(parsed, rec, &superseded_ids, eval_ctx.superseded_layers);
         out.push(VerificationRow {
             kb: kb.to_owned(),
             id: id.to_owned(),
