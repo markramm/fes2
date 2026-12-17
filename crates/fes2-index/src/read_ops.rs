@@ -122,6 +122,26 @@ impl SqliteIndex {
         None
     }
 
+    /// Resolves a bare link target across all readable KBs in `scope` excluding `source_kb`,
+    /// returning sorted `(kb, resolved_id)` pairs for every matching KB.
+    pub fn resolve_link_target_across_scope(
+        &self,
+        source_kb: &str,
+        raw_id: &str,
+        scope: &ReadScope,
+    ) -> Vec<(String, String)> {
+        let mut matches = Vec::new();
+        for kb in scope.kbs() {
+            if kb == source_kb {
+                continue;
+            }
+            if let Some(resolved_id) = self.resolve_link_target(&kb, raw_id) {
+                matches.push((kb, resolved_id));
+            }
+        }
+        matches
+    }
+
     pub fn scalar_field_value(&self, kb: &str, id: &str, field: &str) -> Option<String> {
         self.conn
             .query_row(

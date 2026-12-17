@@ -440,18 +440,18 @@ pub(crate) fn lint_kb_unique_while_open(
                     .copied()
                     .filter(|other| *other != eid.as_str())
                     .collect();
-                findings.push(LintFinding {
-                    kb: handle.name().to_owned(),
-                    id: Some(eid.clone()),
-                    path: rel_path.clone(),
-                    severity: LintSeverity::Error,
-                    rule: "duplicate_dedupe_key".to_owned(),
-                    message: format!(
+                findings.push(LintFinding::new(
+                    handle.name(),
+                    Some(eid.clone()),
+                    rel_path.clone(),
+                    LintSeverity::Error,
+                    "duplicate_dedupe_key",
+                    format!(
                         "open {type_name} shares {} = {key_canon} with: {}",
                         dedupe.path,
                         others.join(", ")
                     ),
-                });
+                ));
             }
         }
     }

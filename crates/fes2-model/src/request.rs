@@ -351,6 +351,9 @@ pub struct LintRequest {
     pub limit: Option<usize>,
     #[serde(default)]
     pub permissive: bool,
+    /// Emphasize per-KB rollup summary (omitting per-finding lines in text/markdown views).
+    #[serde(default)]
+    pub summary: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -378,6 +381,9 @@ pub struct MigrateRequest {
     /// Optional YAML/JSON mapping file of explicit legacy-to-canonical type overrides.
     #[serde(default)]
     pub type_map: Option<std::path::PathBuf>,
+    /// Rewrite unambiguous bare `[[slug]]` cross-KB wikilinks to `[[target-kb:slug]]`.
+    #[serde(default)]
+    pub qualify_cross_kb_links: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

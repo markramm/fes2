@@ -93,7 +93,7 @@ pub(crate) struct RawLine<'a> {
     pub(crate) line_no: usize,
 }
 
-fn split_lines_with_offsets(raw: &str) -> Vec<RawLine<'_>> {
+pub(crate) fn split_lines_with_offsets(raw: &str) -> Vec<RawLine<'_>> {
     let mut out = Vec::new();
     let mut offset = 0usize;
     let mut line_no = 1usize;

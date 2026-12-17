@@ -6,11 +6,17 @@ pub(crate) fn render_migrate_text(m: &MigrateOutcome) -> String {
     } else {
         "(dry-run)"
     });
-    let mode_tag = if m.pin_ids { ", pin_ids=true" } else { "" };
+    let mut mode_flags = String::new();
+    if m.pin_ids {
+        mode_flags.push_str(", pin_ids=true");
+    }
+    if m.qualify_cross_kb_links {
+        mode_flags.push_str(", qualify_cross_kb_links=true");
+    }
     let mut lines = vec![
         format!(
             "migrate {} -> {} (dry_run={}, in_place={}{})",
-            m.source, dest, m.dry_run, m.in_place, mode_tag
+            m.source, dest, m.dry_run, m.in_place, mode_flags
         ),
         format!(
             "  scanned={} migrated={} meta_records={} kbs=[{}]",
@@ -28,6 +34,24 @@ pub(crate) fn render_migrate_text(m: &MigrateOutcome) -> String {
     }
     if m.types_normalized > 0 {
         lines.push(format!("  types_normalized={}", m.types_normalized));
+    }
+    if m.qualify_cross_kb_links
+        || m.links_qualified > 0
+        || m.links_ambiguous_skipped > 0
+        || m.links_missing_skipped > 0
+    {
+        lines.push(format!(
+            "  links_qualified={} links_ambiguous_skipped={} links_missing_skipped={}",
+            m.links_qualified, m.links_ambiguous_skipped, m.links_missing_skipped
+        ));
+        if m.diffs.is_empty() {
+            for q in &m.qualified_links {
+                lines.push(format!(
+                    "  qualified: {}:{} (L{}) [[{}]] -> [[{}]]",
+                    q.kb, q.path, q.line, q.from, q.to
+                ));
+            }
+        }
     }
     if m.frontmatter_bytes_before > 0
         || m.frontmatter_bytes_after > 0
@@ -68,19 +92,59 @@ pub(crate) fn render_lint_text(l: &LintOutcome) -> String {
         "[{}] checked={} errors={} warnings={}{unrd}",
         l.library, l.checked_entries, l.error_count, l.warning_count
     )];
+    if l.summary || l.broken_links.total > 0 || l.truncated {
+        if l.broken_links.total > 0 || l.summary {
+            lines.push(format!(
+                "  broken_links: total={} (missing={}, unqualified_cross_kb={}, ambiguous_cross_kb={})",
+                l.broken_links.total,
+                l.broken_links.missing,
+                l.broken_links.unqualified_cross_kb,
+                l.broken_links.ambiguous_cross_kb
+            ));
+        }
+        for (kb_name, kb_sum) in &l.per_kb {
+            if l.summary || kb_sum.broken_links.total > 0 || l.truncated {
+                lines.push(format!(
+                    "  kb {kb_name}: checked={} errors={} warnings={} broken_links(total={}, missing={}, unqualified_cross_kb={}, ambiguous_cross_kb={})",
+                    kb_sum.checked_entries,
+                    kb_sum.error_count,
+                    kb_sum.warning_count,
+                    kb_sum.broken_links.total,
+                    kb_sum.broken_links.missing,
+                    kb_sum.broken_links.unqualified_cross_kb,
+                    kb_sum.broken_links.ambiguous_cross_kb
+                ));
+            }
+        }
+    }
+    if l.summary {
+        let total_findings = l.error_count + l.warning_count;
+        if total_findings > 0 {
+            lines.push(format!(
+                "  (summary mode: {total_findings} finding(s) omitted; re-run without --summary for per-entry details)"
+            ));
+        }
+        return lines.join("\n");
+    }
     for f in &l.findings {
         let sev = match f.severity {
             LintSeverity::Error => "ERROR",
             LintSeverity::Warning => "WARN",
         };
+        let cls_tag = f
+            .classification
+            .map_or_else(String::new, |c| format!(" [{}]", c.as_str()));
         lines.push(format!(
-            "  [{sev}] {}:{} ({}) [{}]: {}",
+            "  [{sev}] {}:{} ({}) [{}]{cls_tag}: {}",
             f.kb,
             f.path,
             f.id.as_deref().unwrap_or("-"),
             f.rule,
             f.message
         ));
+        if let Some(hint) = &f.hint {
+            lines.push(format!("    hint: {hint}"));
+        }
     }
     if l.truncated {
         lines.push("  ... (truncated; pass higher --limit or narrow --rule)".to_owned());

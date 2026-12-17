@@ -8,7 +8,7 @@ use crate::ops_migrate_types::{
 use crate::ops_migrate_yaml::{parse_yaml_frontmatter, split_frontmatter_bytes};
 use fes2_model::id::MAX_ENTRY_ID_LEN;
 use fes2_model::{EntryId, ErrorCode, FesError, KbSchema, MigrateOutcome, MigrateRequest};
-use fes2_patch::{format_yaml_top_level_field, render_unified_diff};
+use fes2_patch::format_yaml_top_level_field;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -19,12 +19,20 @@ struct PinCandidate {
     existing_id: Option<String>,
 }
 
-struct PreparedPinKb {
-    name: String,
-    rel_dir: PathBuf,
-    source_dir: PathBuf,
-    dest_dir: PathBuf,
-    changed_files: Vec<(PathBuf, Vec<u8>)>,
+pub(crate) struct PinnedEntry {
+    pub(crate) rel_path: PathBuf,
+    pub(crate) id: String,
+    pub(crate) raw: Vec<u8>,
+    pub(crate) current_bytes: Vec<u8>,
+}
+
+pub(crate) struct PreparedPinKb {
+    pub(crate) name: String,
+    pub(crate) rel_dir: PathBuf,
+    pub(crate) source_dir: PathBuf,
+    pub(crate) dest_dir: PathBuf,
+    pub(crate) entries: Vec<PinnedEntry>,
+    pub(crate) changed_files: Vec<(PathBuf, Vec<u8>)>,
 }
 
 pub(crate) fn exec_migrate_pin_ids(
@@ -42,15 +50,23 @@ pub(crate) fn exec_migrate_pin_ids(
         dry_run: req.dry_run,
         in_place: req.in_place,
         pin_ids: true,
+        qualify_cross_kb_links: req.qualify_cross_kb_links,
         ..MigrateOutcome::default()
     };
 
     let mut prepared = Vec::with_capacity(kbs.len());
     for kb in kbs {
-        let prep = prepare_pin_kb(req, kb, multi_kb, normalizer, &mut outcome)?;
+        let prep = prepare_pin_kb(req, kb, normalizer, &mut outcome)?;
         outcome.kbs_migrated.push(kb.name.clone());
         prepared.push(prep);
     }
+
+    crate::ops_migrate_links::qualify_and_finalize_pin_kbs(
+        req,
+        multi_kb,
+        &mut prepared,
+        &mut outcome,
+    )?;
 
     if !req.dry_run {
         write_pinned_kbs(req, multi_kb, &prepared)?;
@@ -62,7 +78,6 @@ pub(crate) fn exec_migrate_pin_ids(
 fn prepare_pin_kb(
     req: &MigrateRequest,
     kb: &DiscoveredKb,
-    multi_kb: bool,
     normalizer: &TypeNormalizer,
     outcome: &mut MigrateOutcome,
 ) -> Result<PreparedPinKb, FesError> {
@@ -83,13 +98,11 @@ fn prepare_pin_kb(
 
     let (mut used_ids_lower, candidates) = scan_pin_candidates(kb, md_files, outcome);
     let ctx = PinBuildCtx {
-        req,
         kb,
-        multi_kb,
         normalizer,
         kb_cfg: &kb_cfg,
     };
-    let changed_files = build_pinned_changes(&ctx, &mut used_ids_lower, candidates, outcome);
+    let entries = build_pinned_entries(&ctx, &mut used_ids_lower, candidates, outcome);
 
     let dest_dir = match &req.out {
         Some(out_root) => {
@@ -107,7 +120,8 @@ fn prepare_pin_kb(
         rel_dir: kb.rel_dir.clone(),
         source_dir: kb.source_dir.clone(),
         dest_dir,
-        changed_files,
+        entries,
+        changed_files: Vec::new(),
     })
 }
 
@@ -147,24 +161,24 @@ fn scan_pin_candidates(
 }
 
 struct PinBuildCtx<'a> {
-    req: &'a MigrateRequest,
     kb: &'a DiscoveredKb,
-    multi_kb: bool,
     normalizer: &'a TypeNormalizer,
     kb_cfg: &'a KbMigrateConfig,
 }
 
-fn build_pinned_changes(
+fn build_pinned_entries(
     ctx: &PinBuildCtx<'_>,
     used_ids_lower: &mut BTreeSet<String>,
     candidates: Vec<PinCandidate>,
     outcome: &mut MigrateOutcome,
-) -> Vec<(PathBuf, Vec<u8>)> {
-    let mut changed_files = Vec::new();
+) -> Vec<PinnedEntry> {
+    let mut entries = Vec::with_capacity(candidates.len());
     for cand in candidates {
         let mut current_bytes = cand.raw.clone();
         let mut pinned_this = false;
-        if cand.existing_id.is_none() {
+        let entry_id = if let Some(existing) = &cand.existing_id {
+            existing.clone()
+        } else {
             let assigned_id = allocate_unique_id(&cand.rel_path, used_ids_lower);
             match pin_id_in_markdown(&cand.rel_path, &current_bytes, &assigned_id) {
                 Ok(bytes) => {
@@ -172,13 +186,14 @@ fn build_pinned_changes(
                         pinned_this = true;
                         current_bytes = bytes;
                     }
+                    assigned_id
                 }
                 Err(e) => {
                     record_pin_skip(ctx.kb, &cand.rel_path, e.message, outcome);
                     continue;
                 }
             }
-        }
+        };
 
         let mut normalized_this = false;
         if ctx.normalizer.is_active() {
@@ -203,20 +218,14 @@ fn build_pinned_changes(
         if normalized_this {
             outcome.types_normalized += 1;
         }
-        if current_bytes != cand.raw {
-            outcome.entries_migrated += 1;
-            if ctx.req.dry_run {
-                let label = diff_label(&ctx.kb.name, &cand.rel_path, ctx.multi_kb);
-                let old_text = String::from_utf8_lossy(&cand.raw);
-                let new_text = String::from_utf8_lossy(&current_bytes);
-                outcome
-                    .diffs
-                    .push(render_unified_diff(&label, &old_text, &new_text));
-            }
-            changed_files.push((cand.rel_path, current_bytes));
-        }
+        entries.push(PinnedEntry {
+            rel_path: cand.rel_path,
+            id: entry_id,
+            raw: cand.raw,
+            current_bytes,
+        });
     }
-    changed_files
+    entries
 }
 
 fn maybe_normalize_pin_type(
@@ -577,7 +586,7 @@ fn write_pinned_kbs(
                 .iter()
                 .map(|p| (p.name.as_str(), p.rel_dir.as_path()))
                 .collect();
-            write_library_toml_entries(out_root, &refs)?;
+            write_library_toml_entries(&req.source, out_root, &refs)?;
         }
     }
     Ok(())

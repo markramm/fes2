@@ -379,7 +379,7 @@ fn lexically_clean_path(path: &Path) -> PathBuf {
     out
 }
 
-fn load_from_library_toml(
+pub(crate) fn load_from_library_toml(
     toml_path: &Path,
     user_cfg: &UserConfigToml,
     cache_dir_override: Option<&Path>,

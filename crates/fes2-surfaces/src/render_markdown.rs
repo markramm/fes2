@@ -77,14 +77,7 @@ pub(crate) fn render_markdown_outcome(
             c.committed_paths.len(),
             c.committed_paths.join(", ")
         ),
-        Outcome::Migrate(m) => format!(
-            "## Migrate `{}`\n\n- Output: `{}`\n- Scanned: {}\n- Migrated: {}\n- Meta records: {}",
-            m.source,
-            m.output_dir.as_deref().unwrap_or("(in-place)"),
-            m.files_scanned,
-            m.entries_migrated,
-            m.meta_records_written
-        ),
+        Outcome::Migrate(m) => render_migrate_markdown(m),
         Outcome::QueueBoard(_)
         | Outcome::QueueReady(_)
         | Outcome::QueueCheckReady(_)
@@ -97,6 +90,24 @@ pub(crate) fn render_markdown_outcome(
         | Outcome::Lease(_)
         | Outcome::QueuePulse(_) => render_queue_markdown(outcome),
     }
+}
+
+fn render_migrate_markdown(m: &fes2_model::MigrateOutcome) -> String {
+    let mut out = format!(
+        "## Migrate `{}`\n\n- Output: `{}`\n- Scanned: {}\n- Migrated: {}\n- Meta records: {}",
+        m.source,
+        m.output_dir.as_deref().unwrap_or("(in-place)"),
+        m.files_scanned,
+        m.entries_migrated,
+        m.meta_records_written
+    );
+    if m.qualify_cross_kb_links || m.links_qualified > 0 {
+        out.push_str(&format!(
+            "\n- Links qualified: {} | Ambiguous skipped: {} | Missing skipped: {}",
+            m.links_qualified, m.links_ambiguous_skipped, m.links_missing_skipped
+        ));
+    }
+    out
 }
 
 pub(crate) fn render_tags_markdown(q: &QueryOutcome) -> String {
@@ -351,18 +362,40 @@ fn render_lint_markdown(l: &LintOutcome) -> String {
         ),
         String::new(),
     ];
+    if (l.summary || l.broken_links.total > 0 || l.truncated) && !l.per_kb.is_empty() {
+        lines.push("| KB | Checked | Errors | Warnings | Broken Links | Missing | Unqualified Cross-KB | Ambiguous Cross-KB |".to_owned());
+        lines.push("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |".to_owned());
+        for (kb_name, kb_sum) in &l.per_kb {
+            lines.push(format!(
+                "| `{}` | {} | {} | {} | {} | {} | {} | {} |",
+                esc_cell(kb_name),
+                kb_sum.checked_entries,
+                kb_sum.error_count,
+                kb_sum.warning_count,
+                kb_sum.broken_links.total,
+                kb_sum.broken_links.missing,
+                kb_sum.broken_links.unqualified_cross_kb,
+                kb_sum.broken_links.ambiguous_cross_kb
+            ));
+        }
+        lines.push(String::new());
+    }
+    if l.summary {
+        return lines.join("\n");
+    }
     if l.findings.is_empty() {
         lines.push("_No lint findings._".to_owned());
     } else {
-        lines.push("| Severity | Entry | Path | Rule | Message |".to_owned());
-        lines.push("| --- | --- | --- | --- | --- |".to_owned());
+        lines.push("| Severity | Entry | Path | Rule | Classification | Message |".to_owned());
+        lines.push("| --- | --- | --- | --- | --- | --- |".to_owned());
         for f in &l.findings {
             let sev = match f.severity {
                 LintSeverity::Error => "ERROR",
                 LintSeverity::Warning => "WARN",
             };
+            let cls = f.classification.map_or("-", |c| c.as_str());
             lines.push(format!(
-                "| {sev} | `{}` | `{}` | `{}` | {} |",
+                "| {sev} | `{}` | `{}` | `{}` | `{cls}` | {} |",
                 f.id.as_deref().unwrap_or("-"),
                 esc_cell(&f.path),
                 f.rule,

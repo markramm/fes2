@@ -190,7 +190,8 @@ fn read_graph_tools() -> Vec<Value> {
                     "rules": { "type": "array", "items": { "type": "string" }, "description": "Optional list of specific lint rule IDs to run." },
                     "min_severity": { "type": "string", "enum": ["error", "warning"], "description": "Minimum finding severity ('error' or 'warning')." },
                     "limit": { "type": "integer", "minimum": 1, "description": "Maximum lint findings to return (must be >= 1)." },
-                    "permissive": { "type": "boolean", "description": "Treat schema warnings/soft violations permissively when supported." }
+                    "permissive": { "type": "boolean", "description": "Treat schema warnings/soft violations permissively when supported." },
+                    "summary": { "type": "boolean", "description": "Emphasize per-KB rollup summary including broken-link classification totals." }
                 },
                 "additionalProperties": false
             }),

@@ -191,7 +191,7 @@ fn handle_api_discovery(stream: &mut HttpStream) {
                 "queue_park": { "params": { "id": "required", "awaiting": "required", "retest_after": "optional", "expect_hash": "optional" } },
                 "queue_absorb": { "params": { "id": "required", "note": "required", "worker_id": "optional" } },
                 "queue_transition": { "params": { "id": "required", "to_status": "required", "reason": "optional", "release_lease": true } },
-                "lint": { "params": { "kb": "optional", "rules": [], "limit": "optional" } },
+                "lint": { "params": { "kb": "optional", "rules": [], "min_severity": "optional", "limit": "optional", "permissive": false, "summary": false } },
                 "commit": { "params": { "ids": "required[]", "message": "required", "dry_run": false } },
                 "health": { "params": {} }
             }

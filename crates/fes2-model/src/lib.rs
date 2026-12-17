@@ -10,6 +10,7 @@ pub mod glob;
 pub mod id;
 pub mod meta;
 pub mod outcome;
+mod outcome_lint;
 pub mod queue;
 pub mod queue_workflows;
 pub mod registry;
@@ -26,11 +27,12 @@ pub use error::{ErrorCode, ExitCategory, FesError, FieldViolation};
 pub use id::{split_entry_ref, EntryId};
 pub use meta::{MetaAnchorTarget, MetaKind, MetaRecord, VerificationStatus};
 pub use outcome::{
-    EntryHit, EntryProjection, FacetBucket, FeedbackOutcome, HealthOutcome, InitOutcome,
-    KbOrientSummary, KbTypeSummary, LeftOutItem, LintFinding, LintOutcome, LintSeverity,
-    MetaOutcome, MetaRecordWithStatus, MigrateOutcome, NeighborEdge, NeighborsOutcome,
-    OrientOutcome, Outcome, QuantityAggregation, QueryOutcome, SchemaKbDetail, SchemaOutcome,
-    SectionOutcome, SyncOutcome, UnreadableKb, WriteOutcome, KNOWN_LINT_RULES,
+    BrokenLinkBreakdown, BrokenLinkClassification, EntryHit, EntryProjection, FacetBucket,
+    FeedbackOutcome, HealthOutcome, InitOutcome, KbLintSummary, KbOrientSummary, KbTypeSummary,
+    LeftOutItem, LintFinding, LintOutcome, LintSeverity, MetaOutcome, MetaRecordWithStatus,
+    MigrateOutcome, NeighborEdge, NeighborsOutcome, OrientOutcome, Outcome, QualifiedLinkDetail,
+    QuantityAggregation, QueryOutcome, SchemaKbDetail, SchemaOutcome, SectionOutcome, SyncOutcome,
+    UnreadableKb, WriteOutcome, KNOWN_LINT_RULES,
 };
 pub use queue::{
     AuthMode, CommitOutcome, CommitRequest, LeaseOutcome, LeaseRecord, Principal, PulseEvent,
