@@ -402,7 +402,7 @@ fn cli_kb_import_v1_bare_relative_and_tilde_fes2_config() {
     )
     .unwrap();
 
-    // Bare relative FES2_CONFIG="bare-config.toml" resolves against process cwd and writes atomically
+    // Bare relative FES2_CONFIG="bare-config.toml" resolves against -C <cli_cwd> and writes atomically
     let bare_envs = [
         ("FES2_CONFIG", "bare-config.toml"),
         ("FES2_CACHE_DIR", cache.to_str().unwrap()),
@@ -423,9 +423,13 @@ fn cli_kb_import_v1_bare_relative_and_tilde_fes2_config() {
     );
     assert_eq!(bc, 0, "bare relative FES2_CONFIG stderr: {be}");
     let bare_parsed: Value = serde_json::from_str(&b_json).unwrap();
-    assert_eq!(bare_parsed["config_path"], "bare-config.toml");
+    assert_eq!(
+        Path::new(bare_parsed["config_path"].as_str().unwrap()),
+        cli_cwd.join("bare-config.toml")
+    );
     assert_eq!(bare_parsed["added_count"], 1);
-    assert!(proc_dir.join("bare-config.toml").is_file());
+    assert!(cli_cwd.join("bare-config.toml").is_file());
+    assert!(!proc_dir.join("bare-config.toml").exists());
 
     // Tilde-prefixed FES2_CONFIG="~/sub/tilde-config.toml" expands against HOME
     let tilde_envs = [

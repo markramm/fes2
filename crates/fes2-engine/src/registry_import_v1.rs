@@ -1,11 +1,13 @@
+use crate::fs_lock::ConfigWriteLock;
 use crate::library::expand_tilde;
 use crate::registry::resolve_target_library_for_write;
 use crate::registry_helpers::{
-    ensure_table_field, extract_kb_path_str, read_or_empty_config_table, require_config_path,
+    ensure_table_field, extract_kb_path_str, read_or_empty_config_table, require_config_path_in,
     resolve_input_path, validate_kb_name, write_config_table_atomic,
 };
-use fes2_model::{ErrorCode, FesError, ImportedKbEntry, KbImportV1Outcome};
+use fes2_model::{ErrorCode, FesError, ImportedKbEntry, KbImportV1Outcome, KbSchema};
 use serde::Deserialize;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Deserialize)]
@@ -62,7 +64,12 @@ pub fn import_v1_registry(
     let base_dir = canon_src.parent().unwrap_or(cwd);
     let prepared = prepare_v1_entries(base_dir, &canon_src, parsed.knowledge_bases, skip_missing)?;
 
-    let config_path = require_config_path()?;
+    let config_path = require_config_path_in(cwd)?;
+    let _lock = if dry_run {
+        None
+    } else {
+        Some(ConfigWriteLock::acquire(&config_path)?)
+    };
     let mut cfg_root = read_or_empty_config_table(&config_path)?;
     let target_lib = resolve_target_library_for_write(&cfg_root, library)?;
     let had_no_libraries = cfg_root
@@ -72,7 +79,7 @@ pub fn import_v1_registry(
     let has_default = cfg_root
         .get("default_library")
         .and_then(toml::Value::as_str)
-        .is_some();
+        .is_some_and(|s| !s.trim().is_empty());
 
     let libs_tbl = ensure_table_field(&mut cfg_root, "libraries", &config_path)?;
     let lib_tbl = ensure_table_field(libs_tbl, &target_lib, &config_path)?;
@@ -145,61 +152,117 @@ fn prepare_v1_entries(
     skip_missing: bool,
 ) -> Result<Vec<PreparedV1Entry>, FesError> {
     let mut prepared = Vec::with_capacity(raw_entries.len());
+    let mut seen_names = BTreeSet::new();
     for entry in raw_entries {
-        validate_kb_name(&entry.name)?;
-        let raw_path = entry.path.trim().to_owned();
-        if raw_path.is_empty() {
-            return Err(FesError::new(
-                ErrorCode::SchemaMismatch,
-                format!(
-                    "KB '{}' in '{}' has an empty path",
-                    entry.name,
-                    canon_src.display()
-                ),
-            ));
-        }
-        let description = clean_opt_str(entry.description);
-        let resolved_kb = resolve_input_path(base_dir, Path::new(&raw_path));
-        match std::fs::canonicalize(&resolved_kb) {
-            Ok(canon_dir) if canon_dir.is_dir() => prepared.push(PreparedV1Entry::Valid {
+        prepared.push(prepare_single_v1_entry(
+            base_dir,
+            canon_src,
+            entry,
+            skip_missing,
+            &mut seen_names,
+        )?);
+    }
+    Ok(prepared)
+}
+
+fn prepare_single_v1_entry(
+    base_dir: &Path,
+    canon_src: &Path,
+    entry: LegacyV1KbEntry,
+    skip_missing: bool,
+    seen_names: &mut BTreeSet<String>,
+) -> Result<PreparedV1Entry, FesError> {
+    validate_kb_name(&entry.name)?;
+    if !seen_names.insert(entry.name.clone()) {
+        return Err(FesError::new(
+            ErrorCode::DuplicateId,
+            format!(
+                "duplicate KB name '{}' in '{}'",
+                entry.name,
+                canon_src.display()
+            ),
+        ));
+    }
+    let raw_path = entry.path.trim().to_owned();
+    if raw_path.is_empty() {
+        return Err(FesError::new(
+            ErrorCode::SchemaMismatch,
+            format!(
+                "KB '{}' in '{}' has an empty path",
+                entry.name,
+                canon_src.display()
+            ),
+        ));
+    }
+    let description = clean_opt_str(entry.description);
+    let resolved_kb = resolve_input_path(base_dir, Path::new(&raw_path));
+    match std::fs::canonicalize(&resolved_kb) {
+        Ok(canon_dir) if canon_dir.is_dir() => {
+            let kb_yaml = canon_dir.join("kb.yaml");
+            if !kb_yaml.is_file() {
+                if skip_missing {
+                    return Ok(PreparedV1Entry::Missing {
+                        kb: entry.name,
+                        raw_path,
+                        resolved_path: canon_dir,
+                        read_only: entry.read_only,
+                        description,
+                        reason: "missing kb.yaml (unmigrated directory)".to_owned(),
+                    });
+                }
+                return Err(FesError::new(
+                    ErrorCode::KbNotFound,
+                    format!(
+                        "KB '{}' at '{}' is missing kb.yaml",
+                        entry.name,
+                        canon_dir.display()
+                    ),
+                )
+                .with_suggestion(
+                    "Run `fes migrate` on the directory first, or pass --skip-missing to skip unmigrated directories.",
+                ));
+            }
+            let raw_yaml = std::fs::read_to_string(&kb_yaml).map_err(|err| {
+                FesError::new(
+                    ErrorCode::IoError,
+                    format!("failed reading '{}': {err}", kb_yaml.display()),
+                )
+            })?;
+            KbSchema::parse_yaml(&raw_yaml)?;
+            Ok(PreparedV1Entry::Valid {
                 kb: entry.name,
                 raw_path,
                 canon_dir,
                 read_only: entry.read_only,
                 description,
-            }),
-            Ok(non_dir) => {
-                return Err(FesError::new(
-                    ErrorCode::InvalidArgument,
-                    format!(
-                        "KB '{}' path '{}' is not a directory",
-                        entry.name,
-                        non_dir.display()
-                    ),
-                ));
-            }
-            Err(err) if skip_missing => prepared.push(PreparedV1Entry::Missing {
-                kb: entry.name,
-                raw_path,
-                resolved_path: resolved_kb,
-                read_only: entry.read_only,
-                description,
-                reason: format!("missing directory: {err}"),
-            }),
-            Err(err) => {
-                return Err(FesError::new(
-                    ErrorCode::KbNotFound,
-                    format!(
-                        "KB '{}' path '{}' does not exist: {err}",
-                        entry.name,
-                        resolved_kb.display()
-                    ),
-                )
-                .with_suggestion("Pass --skip-missing to skip non-existent KB directories."));
-            }
+            })
         }
+        Ok(non_dir) => Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!(
+                "KB '{}' path '{}' is not a directory",
+                entry.name,
+                non_dir.display()
+            ),
+        )),
+        Err(err) if skip_missing => Ok(PreparedV1Entry::Missing {
+            kb: entry.name,
+            raw_path,
+            resolved_path: resolved_kb,
+            read_only: entry.read_only,
+            description,
+            reason: format!("missing directory: {err}"),
+        }),
+        Err(err) => Err(FesError::new(
+            ErrorCode::KbNotFound,
+            format!(
+                "KB '{}' path '{}' does not exist: {err}",
+                entry.name,
+                resolved_kb.display()
+            ),
+        )
+        .with_suggestion("Pass --skip-missing to skip non-existent KB directories.")),
     }
-    Ok(prepared)
 }
 
 fn apply_v1_entries(
@@ -251,7 +314,10 @@ fn apply_v1_entries(
                             action: "existing".to_owned(),
                             read_only,
                             description,
-                            reason: None,
+                            reason: (read_only == Some(true)).then(|| {
+                                "note: read_only=true is not enforced by fes2 config.toml"
+                                    .to_owned()
+                            }),
                         });
                     } else {
                         counts.conflict += 1;
@@ -276,7 +342,9 @@ fn apply_v1_entries(
                         action: "added".to_owned(),
                         read_only,
                         description,
-                        reason: None,
+                        reason: (read_only == Some(true)).then(|| {
+                            "note: read_only=true is not enforced by fes2 config.toml".to_owned()
+                        }),
                     });
                 }
             }

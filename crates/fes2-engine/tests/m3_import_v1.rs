@@ -322,9 +322,7 @@ fn import_v1_empty_list_and_duplicate_names_in_same_yaml() {
     assert!(empty_out.entries.is_empty());
     assert!(!fes_cfg.exists(), "empty import must not write config.toml");
 
-    // Duplicate KB names in the same config.yaml:
-    // - same name + same resolved dir -> added then existing
-    // - same name + different dir -> added then conflict (first entry kept)
+    // Duplicate KB names in the same config.yaml fail fast with DuplicateId and write nothing.
     let dir_a = tmp.path().join("dir-a");
     let dir_b = tmp.path().join("dir-b");
     init_v2_kb(&dir_a, &cache, "alpha");
@@ -334,39 +332,21 @@ fn import_v1_empty_list_and_duplicate_names_in_same_yaml() {
     std::fs::write(
         &dup_yaml,
         r#"knowledge_bases:
-  - name: dup-same
+  - name: dup-entry
     path: ./dir-a
-  - name: dup-same
-    path: ././dir-a
-  - name: dup-diff
-    path: ./dir-a
-  - name: dup-diff
+  - name: dup-entry
     path: ./dir-b
 "#,
     )
     .unwrap();
 
-    let out = import_v1_registry(tmp.path(), &dup_yaml, Some("work"), false, false).unwrap();
-    assert_eq!(out.added_count, 2);
-    assert_eq!(out.existing_count, 1);
-    assert_eq!(out.conflict_count, 1);
-    assert_eq!(out.skipped_count, 0);
-    assert_eq!(out.entries.len(), 4);
-    assert_eq!(out.entries[0].action, "added");
-    assert_eq!(out.entries[1].action, "existing");
-    assert_eq!(out.entries[2].action, "added");
-    assert_eq!(out.entries[3].action, "conflict");
-    assert!(out.entries[3]
-        .reason
-        .as_deref()
-        .unwrap_or("")
-        .contains("already registered"));
-
-    let listed = list_registered_kbs(Some("work")).unwrap();
-    let dup_diff = listed.kbs.iter().find(|k| k.kb == "dup-diff").unwrap();
-    assert_eq!(
-        Path::new(&dup_diff.resolved_path),
-        std::fs::canonicalize(&dir_a).unwrap()
+    let dup_err =
+        import_v1_registry(tmp.path(), &dup_yaml, Some("work"), false, false).unwrap_err();
+    assert_eq!(dup_err.code, ErrorCode::DuplicateId);
+    assert!(dup_err.message.contains("dup-entry"));
+    assert!(
+        !fes_cfg.exists(),
+        "duplicate import must not write config.toml"
     );
 }
 
@@ -387,21 +367,20 @@ fn import_v1_existing_dir_without_kb_yaml_and_combined_dry_run_skip_missing() {
     std::fs::create_dir_all(&raw_v1_dir).unwrap();
     std::fs::write(raw_v1_dir.join("note.md"), "# Legacy note\n").unwrap();
 
-    // Normal mode (skip_missing=false) accepts an existing directory without kb.yaml
+    // Normal mode (skip_missing=false) refuses an existing directory lacking kb.yaml
     let only_raw_yaml = tmp.path().join("only-raw.yaml");
     std::fs::write(
         &only_raw_yaml,
         "knowledge_bases:\n  - name: legacy-raw\n    path: ./legacy-no-kb-yaml\n",
     )
     .unwrap();
-    let normal_dry =
-        import_v1_registry(tmp.path(), &only_raw_yaml, Some("legacy"), true, false).unwrap();
-    assert_eq!(normal_dry.added_count, 1);
-    assert_eq!(normal_dry.skipped_count, 0);
-    assert_eq!(normal_dry.entries[0].action, "added");
+    let err_raw =
+        import_v1_registry(tmp.path(), &only_raw_yaml, Some("legacy"), false, false).unwrap_err();
+    assert_eq!(err_raw.code, ErrorCode::KbNotFound);
+    assert!(err_raw.message.contains("missing kb.yaml"));
     assert!(!fes_cfg.exists());
 
-    // Combined --dry-run + --skip-missing accepts existing dir without kb.yaml, skips missing path, writes nothing
+    // Combined --dry-run + --skip-missing registers only v2-ready, skips unmigrated & missing dirs, writes nothing
     let mixed_yaml = tmp.path().join("mixed.yaml");
     std::fs::write(
         &mixed_yaml,
@@ -418,21 +397,29 @@ fn import_v1_existing_dir_without_kb_yaml_and_combined_dry_run_skip_missing() {
     let dry_skip = import_v1_registry(tmp.path(), &mixed_yaml, Some("legacy"), true, true).unwrap();
     assert!(dry_skip.dry_run);
     assert!(dry_skip.skip_missing);
-    assert_eq!(dry_skip.added_count, 2);
-    assert_eq!(dry_skip.skipped_count, 1);
+    assert_eq!(dry_skip.added_count, 1);
+    assert_eq!(dry_skip.skipped_count, 2);
+    assert_eq!(dry_skip.entries[0].kb, "v2-ready");
+    assert_eq!(dry_skip.entries[0].action, "added");
     assert_eq!(dry_skip.entries[1].kb, "legacy-raw");
-    assert_eq!(dry_skip.entries[1].action, "added");
+    assert_eq!(dry_skip.entries[1].action, "skipped");
+    assert!(dry_skip.entries[1]
+        .reason
+        .as_deref()
+        .unwrap_or("")
+        .contains("missing kb.yaml"));
     assert_eq!(dry_skip.entries[2].kb, "missing-dir");
     assert_eq!(dry_skip.entries[2].action, "skipped");
     assert!(!fes_cfg.exists());
 
-    // Applying with skip_missing=true registers legacy-raw; list_registered_kbs marks exists=false without kb.yaml
+    // Applying with skip_missing=true registers only v2-ready and skips legacy-raw + missing-dir
     let applied = import_v1_registry(tmp.path(), &mixed_yaml, Some("legacy"), false, true).unwrap();
-    assert_eq!(applied.added_count, 2);
-    assert_eq!(applied.skipped_count, 1);
+    assert_eq!(applied.added_count, 1);
+    assert_eq!(applied.skipped_count, 2);
     let listed = list_registered_kbs(Some("legacy")).unwrap();
-    let raw_entry = listed.kbs.iter().find(|k| k.kb == "legacy-raw").unwrap();
-    assert!(!raw_entry.exists);
+    assert_eq!(listed.kbs.len(), 1);
+    assert_eq!(listed.kbs[0].kb, "v2-ready");
+    assert!(listed.kbs[0].exists);
 
     // A regular file path is rejected with InvalidArgument even when skip_missing=true
     let file_path = tmp.path().join("not-a-dir.txt");

@@ -1,7 +1,8 @@
+use crate::fs_lock::ConfigWriteLock;
 use crate::library::{expand_tilde, LocalLibraryToml};
 use crate::registry_helpers::{
     collect_kb_dirs_recursive, ensure_table_field, extract_kb_path_str, extract_string_array,
-    read_config_table, read_or_empty_config_table, require_config_path,
+    read_config_table, read_or_empty_config_table, require_config_path, require_config_path_in,
     resolve_and_validate_kb_dir, resolve_input_path, resolve_library_toml_target, upsert_kb_entry,
     validate_kb_name, write_config_table_atomic,
 };
@@ -94,7 +95,8 @@ pub fn add_registered_kb(
     validate_kb_name(name)?;
     let canon_kb = resolve_and_validate_kb_dir(cwd, path)?;
     let canon_str = canon_kb.to_string_lossy().into_owned();
-    let config_path = require_config_path()?;
+    let config_path = require_config_path_in(cwd)?;
+    let _lock = ConfigWriteLock::acquire(&config_path)?;
     let mut root = read_or_empty_config_table(&config_path)?;
     let target_lib = resolve_target_library_for_write(&root, library)?;
 
@@ -105,7 +107,7 @@ pub fn add_registered_kb(
     let has_default = root
         .get("default_library")
         .and_then(toml::Value::as_str)
-        .is_some();
+        .is_some_and(|s| !s.trim().is_empty());
 
     let libs_tbl = ensure_table_field(&mut root, "libraries", &config_path)?;
     let lib_tbl = ensure_table_field(libs_tbl, &target_lib, &config_path)?;
@@ -141,6 +143,7 @@ pub fn remove_registered_kb(
             format!("config file '{}' does not exist", config_path.display()),
         ));
     }
+    let _lock = ConfigWriteLock::acquire(&config_path)?;
     let mut root = read_config_table(&config_path)?;
     let target_lib = resolve_target_library_for_remove(&root, name, library)?;
     let libs_tbl = root
@@ -204,7 +207,8 @@ pub fn discover_and_register_kbs(
     let mut found_kbs = Vec::new();
     collect_kb_dirs_recursive(&canon_root, &mut found_kbs)?;
 
-    let config_path = require_config_path()?;
+    let config_path = require_config_path_in(cwd)?;
+    let _lock = ConfigWriteLock::acquire(&config_path)?;
     let mut cfg_root = read_or_empty_config_table(&config_path)?;
     let target_lib = resolve_target_library_for_write(&cfg_root, library)?;
     let had_no_libraries = cfg_root
@@ -214,7 +218,7 @@ pub fn discover_and_register_kbs(
     let has_default = cfg_root
         .get("default_library")
         .and_then(toml::Value::as_str)
-        .is_some();
+        .is_some_and(|s| !s.trim().is_empty());
 
     let libs_tbl = ensure_table_field(&mut cfg_root, "libraries", &config_path)?;
     let lib_tbl = ensure_table_field(libs_tbl, &target_lib, &config_path)?;
@@ -305,7 +309,8 @@ pub fn trust_library_file(
         )
     })?;
 
-    let config_path = require_config_path()?;
+    let config_path = require_config_path_in(cwd)?;
+    let _lock = ConfigWriteLock::acquire(&config_path)?;
     let mut root = read_or_empty_config_table(&config_path)?;
     let canonical_str = canonical_toml.to_string_lossy().into_owned();
 

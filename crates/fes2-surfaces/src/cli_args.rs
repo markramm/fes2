@@ -446,7 +446,7 @@ pub enum KbSubcommand {
         #[arg(long = "library")]
         library: Option<String>,
     },
-    /// Import a legacy v1 `config.yaml` multi-KB registry into user config atomically
+    /// Import a legacy v1 `config.yaml` (`knowledge_bases: [{ name, path, read_only, description }]`) into user config atomically
     ImportV1 {
         /// Path to legacy v1 `config.yaml`
         path: PathBuf,

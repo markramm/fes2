@@ -13,6 +13,11 @@ pub(crate) fn require_config_path() -> Result<PathBuf, FesError> {
     })
 }
 
+pub(crate) fn require_config_path_in(cwd: &Path) -> Result<PathBuf, FesError> {
+    let p = require_config_path()?;
+    Ok(if p.is_absolute() { p } else { cwd.join(p) })
+}
+
 pub(crate) fn read_or_empty_config_table(config_path: &Path) -> Result<toml::Table, FesError> {
     if !config_path.is_file() {
         return Ok(toml::Table::new());
