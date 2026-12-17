@@ -4,6 +4,7 @@
 
 pub mod anchor;
 pub mod document;
+mod frontmatter_scan;
 mod markdown_scan;
 pub mod patcher;
 pub mod yaml_emit;

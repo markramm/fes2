@@ -405,4 +405,10 @@ fn cli_patch_legacy_entry_allows_unset_and_rejects_new_violations_and_bad_transi
         .or_else(|_| serde_json::from_str(&tr_out))
         .unwrap();
     assert_eq!(tr_json["error"]["code"], "TRANSITION_DENIED");
+
+    // `fes patch --help` documents `--set` and does not reference non-existent `-s` short flag.
+    let (help_code, help_out, help_err) = run_fes(&kb_dir, &cache_dir, &["patch", "--help"]);
+    assert_eq!(help_code, 0, "stderr: {help_err}");
+    assert!(help_out.contains("--set k="), "help:\n{help_out}");
+    assert!(!help_out.contains(" -s "), "help:\n{help_out}");
 }

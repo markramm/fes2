@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 const YAML_11_AMBIGUOUS_LITERALS: &[&str] = &[
     "y", "n", "yes", "no", "true", "false", "on", "off", "null", "~", ".inf", "-.inf", "+.inf",
-    ".nan",
+    ".nan", "<<", "=", "---", "...",
 ];
 
 fn double_quote_yaml(s: &str) -> String {
@@ -15,7 +15,9 @@ fn double_quote_yaml(s: &str) -> String {
             '\n' => escaped.push_str("\\n"),
             '\r' => escaped.push_str("\\r"),
             '\t' => escaped.push_str("\\t"),
-            c if c.is_control() => escaped.push_str(&format!("\\u{:04x}", u32::from(c))),
+            c if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') => {
+                escaped.push_str(&format!("\\u{:04x}", u32::from(c)));
+            }
             _ => escaped.push(ch),
         }
     }
@@ -56,14 +58,11 @@ fn needs_double_quoting(s: &str) -> bool {
     if YAML_11_AMBIGUOUS_LITERALS.contains(&lower.as_str()) {
         return true;
     }
-    // Leading zero sequence numbers ("0005"), pure numbers ("42", "-3.14"), or ISO dates ("2026-12-16")
+    // Leading zero sequence numbers ("0005"), numeric forms ("42", "-3.14", "1_000", "+0x10"), or YAML 1.1 dates ("2026-1-5", "2026-12-16")
     if s.bytes()
         .next()
         .is_some_and(|b| b.is_ascii_digit() || b == b'+' || b == b'-' || b == b'.')
-        && (s.parse::<f64>().is_ok()
-            || s.starts_with('0')
-            || looks_like_iso_date(s)
-            || s.starts_with('-'))
+        && (looks_like_yaml_number(s) || looks_like_yaml_date(s) || s.starts_with('-'))
     {
         return true;
     }
@@ -71,7 +70,10 @@ fn needs_double_quoting(s: &str) -> bool {
         if ch.is_control()
             || matches!(
                 ch,
-                ':' | '#'
+                '\u{2028}'
+                    | '\u{2029}'
+                    | ':'
+                    | '#'
                     | '['
                     | ']'
                     | '{'
@@ -96,14 +98,44 @@ fn needs_double_quoting(s: &str) -> bool {
     false
 }
 
-fn looks_like_iso_date(s: &str) -> bool {
+fn looks_like_yaml_number(s: &str) -> bool {
+    if s.starts_with('0') || s.parse::<f64>().is_ok() {
+        return true;
+    }
+    let unsigned = s.strip_prefix(['+', '-']).unwrap_or(s);
+    if unsigned.starts_with('0') {
+        return true;
+    }
+    if unsigned.contains('_')
+        && unsigned
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_digit() || b == b'.')
+    {
+        let stripped = unsigned.replace('_', "");
+        if stripped.parse::<f64>().is_ok() {
+            return true;
+        }
+    }
+    false
+}
+
+fn looks_like_yaml_date(s: &str) -> bool {
     let bytes = s.as_bytes();
-    bytes.len() >= 10
-        && bytes[0..4].iter().all(u8::is_ascii_digit)
-        && bytes[4] == b'-'
-        && bytes[5..7].iter().all(u8::is_ascii_digit)
-        && bytes[7] == b'-'
-        && bytes[8..10].iter().all(u8::is_ascii_digit)
+    if bytes.len() < 8 || !bytes[0..4].iter().all(u8::is_ascii_digit) || bytes[4] != b'-' {
+        return false;
+    }
+    let rest = &bytes[5..];
+    let m_len = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+    if !(1..=2).contains(&m_len) || rest.get(m_len) != Some(&b'-') {
+        return false;
+    }
+    let after_m = &rest[(m_len + 1)..];
+    let d_len = after_m.iter().take_while(|b| b.is_ascii_digit()).count();
+    if !(1..=2).contains(&d_len) {
+        return false;
+    }
+    matches!(after_m.get(d_len), None | Some(b'T' | b't' | b' '))
 }
 
 /// Formats a `key: value` top-level frontmatter entry with newline.

@@ -1,5 +1,6 @@
-use crate::document::{parse_entry, split_top_level_key_colon, ParsedEntry};
-use crate::markdown_scan::scan_body_wikilink_spans;
+use crate::document::{parse_entry, split_lines_with_offsets, ParsedEntry};
+use crate::frontmatter_scan::{is_block_scalar_header, split_top_level_key_colon};
+use crate::markdown_scan::{is_closing_fence_line, scan_body_wikilink_spans};
 use crate::yaml_emit::{format_yaml_inline_value, format_yaml_top_level_field};
 use fes2_model::{EntryId, ErrorCode, FesError, PatchOp};
 use similar::TextDiff;
@@ -165,6 +166,55 @@ fn apply_append(
     apply_set(doc, field, &serde_json::Value::Array(items))
 }
 
+fn try_remove_from_block_list(
+    doc: &ParsedEntry,
+    field: &str,
+    value: &serde_json::Value,
+    expected_remaining: usize,
+) -> Option<String> {
+    let span = doc.key_spans.iter().find(|s| s.key == field)?;
+    let span_text = &doc.raw[span.key_line_start..span.value_end];
+    let indent = detect_block_list_indent(span_text)?;
+    let item_prefix = format!("{indent}- ");
+    let lines = split_lines_with_offsets(span_text);
+    let mut deletions: Vec<(usize, usize)> = Vec::new();
+    let mut surviving = 0usize;
+
+    for line in lines.iter().skip(1) {
+        let trimmed = line.text.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let item_rhs = line.text.strip_prefix(&item_prefix)?;
+        if is_block_scalar_header(item_rhs) {
+            return None;
+        }
+        let yaml_item: serde_yaml::Value = serde_yaml::from_str(item_rhs).ok()?;
+        let json_item = serde_json::to_value(yaml_item).ok()?;
+        if json_item == *value {
+            deletions.push((
+                span.key_line_start + line.byte_start,
+                span.key_line_start + line.byte_end,
+            ));
+        } else {
+            surviving += 1;
+        }
+    }
+
+    if deletions.is_empty() || surviving != expected_remaining {
+        return None;
+    }
+
+    let mut out = String::with_capacity(doc.raw.len());
+    let mut cursor = 0usize;
+    for (start, end) in deletions {
+        out.push_str(&doc.raw[cursor..start]);
+        cursor = end;
+    }
+    out.push_str(&doc.raw[cursor..]);
+    Some(out)
+}
+
 fn apply_remove(
     doc: &ParsedEntry,
     field: &str,
@@ -185,6 +235,8 @@ fn apply_remove(
     let filtered: Vec<serde_json::Value> = items.iter().filter(|&v| v != value).cloned().collect();
     if filtered.is_empty() {
         apply_unset(doc, field)
+    } else if let Some(surgical) = try_remove_from_block_list(doc, field, value, filtered.len()) {
+        Ok(surgical)
     } else {
         apply_set(doc, field, &serde_json::Value::Array(filtered))
     }
@@ -223,7 +275,7 @@ fn apply_replace_section(
         ));
     };
     let nl = doc.newline;
-    let clean = content.trim_matches(['\n', '\r']);
+    let clean = normalize_newlines(content.trim_matches(['\n', '\r']), nl);
     let replacement = if clean.is_empty() {
         nl.to_owned()
     } else {
@@ -243,7 +295,7 @@ fn apply_append_section(
 ) -> Result<String, FesError> {
     let target_slug = EntryId::slugify(heading_query);
     let nl = doc.newline;
-    let clean = content.trim_matches(['\n', '\r']);
+    let clean = normalize_newlines(content.trim_matches(['\n', '\r']), nl);
     if let Some(h) = doc
         .headings
         .iter()
@@ -287,19 +339,34 @@ fn ends_with_block_marker(text: &str, clean_id: &str) -> bool {
     })
 }
 
-fn original_uses_standalone_marker(raw_block: &str, clean_id: &str) -> bool {
+fn standalone_marker_prefix(raw_block: &str, clean_id: &str) -> Option<String> {
     let marker = format!("^{clean_id}");
     let mut lines = raw_block.lines();
-    let Some(first) = lines.next() else {
-        return false;
-    };
+    let first = lines.next()?;
     let mut last = first;
     let mut count = 1usize;
     for l in lines {
         last = l;
         count += 1;
     }
-    count > 1 && last.trim() == marker
+    if count <= 1 {
+        return None;
+    }
+    if last.trim() == marker {
+        return Some(String::new());
+    }
+    let before = last.trim_end().strip_suffix(&marker)?;
+    if !before.is_empty()
+        && before.contains('>')
+        && before.bytes().all(|b| matches!(b, b'>' | b' ' | b'\t'))
+    {
+        return Some(before.to_owned());
+    }
+    None
+}
+
+fn last_line_is_fence_delimiter(text: &str) -> bool {
+    text.lines().last().is_some_and(is_closing_fence_line)
 }
 
 fn apply_replace_block(
@@ -308,21 +375,26 @@ fn apply_replace_block(
     content: &str,
 ) -> Result<String, FesError> {
     let clean_id = block_id.trim_start_matches('^');
-    let Some(blk) = doc.blocks.iter().find(|b| b.id == clean_id) else {
-        return Err(FesError::new(
-            ErrorCode::NotFound,
-            format!("block '^{clean_id}' not found in entry"),
-        ));
-    };
+    let blk = doc.find_unique_block(clean_id)?;
     let nl = doc.newline;
     let clean_text = normalize_newlines(content.trim_end_matches(['\n', '\r']), nl);
     let raw_block = &doc.raw[blk.byte_start..blk.byte_end];
     let with_marker = if ends_with_block_marker(&clean_text, clean_id) {
         format!("{clean_text}{nl}")
-    } else if clean_text.is_empty() {
+    } else if clean_text.trim().is_empty() {
         format!("^{clean_id}{nl}")
-    } else if original_uses_standalone_marker(raw_block, clean_id) {
+    } else if last_line_is_fence_delimiter(&clean_text) {
         format!("{clean_text}{nl}^{clean_id}{nl}")
+    } else if let Some(prefix) = standalone_marker_prefix(raw_block, clean_id) {
+        let last_is_quote = clean_text
+            .lines()
+            .last()
+            .is_some_and(|l| l.trim_start().starts_with('>'));
+        if !prefix.is_empty() && last_is_quote {
+            format!("{clean_text}{nl}{prefix}^{clean_id}{nl}")
+        } else {
+            format!("{clean_text}{nl}^{clean_id}{nl}")
+        }
     } else {
         format!("{clean_text} ^{clean_id}{nl}")
     };

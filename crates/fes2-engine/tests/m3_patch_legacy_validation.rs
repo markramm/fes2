@@ -28,6 +28,8 @@ types:
       owner:
         type: text
         required: true
+      refs:
+        type: ref_list
       notes_meta:
         type: object
         properties:
@@ -320,5 +322,157 @@ fn patch_handles_legacy_undeclared_entry_type_and_state_requirement_invariants()
     )
     .unwrap_err();
     assert_eq!(break_req.code, ErrorCode::ValidationFailed);
+    Ok(())
+}
+
+#[test]
+fn patch_stage3_retyping_coercion_and_universal_field_validation() -> TestResult {
+    let (_tmp, kb_dir, engine) = init_engine()?;
+
+    // 1. Legacy undeclared type still coerces universal `tags` scalar and validates touched universal fields.
+    std::fs::write(
+        kb_dir.join("notes/s3-legacy-memo.md"),
+        "---\nid: s3-legacy-memo\ntitle: Legacy Memo\ntype: v1_memo\nlegacy_keep: true\n---\n\nBody.\n",
+    )?;
+    patch(
+        &engine,
+        "s3-legacy-memo",
+        vec![PatchOp::Set {
+            field: "tags".into(),
+            value: json!("solo-tag"),
+        }],
+    )?;
+    let raw_after = std::fs::read_to_string(kb_dir.join("notes/s3-legacy-memo.md"))?;
+    assert!(raw_after.contains("tags:\n  - solo-tag\n"));
+
+    let bad_summary = patch(
+        &engine,
+        "s3-legacy-memo",
+        vec![PatchOp::Set {
+            field: "summary".into(),
+            value: json!(12345),
+        }],
+    )
+    .unwrap_err();
+    assert_eq!(bad_summary.code, ErrorCode::ValidationFailed);
+
+    let bad_tags = patch(
+        &engine,
+        "s3-legacy-memo",
+        vec![PatchOp::Set {
+            field: "tags".into(),
+            value: json!([123]),
+        }],
+    )
+    .unwrap_err();
+    assert_eq!(bad_tags.code, ErrorCode::ValidationFailed);
+
+    // 2. Re-typing into a declared `ticket` enforces `owner: required` + coerces `refs` under target type
+    //    while keeping untouched pre-existing `legacy_keep` permissive.
+    let missing_owner = patch(
+        &engine,
+        "s3-legacy-memo",
+        vec![PatchOp::Set {
+            field: "type".into(),
+            value: json!("ticket"),
+        }],
+    )
+    .unwrap_err();
+    assert_eq!(missing_owner.code, ErrorCode::ValidationFailed);
+    assert_eq!(missing_owner.violations()[0].field, "owner");
+
+    patch(
+        &engine,
+        "s3-legacy-memo",
+        vec![
+            PatchOp::Set {
+                field: "type".into(),
+                value: json!("ticket"),
+            },
+            PatchOp::Set {
+                field: "owner".into(),
+                value: json!("alice"),
+            },
+            PatchOp::Set {
+                field: "refs".into(),
+                value: json!("other-note"),
+            },
+        ],
+    )?;
+    let retyped_raw = std::fs::read_to_string(kb_dir.join("notes/s3-legacy-memo.md"))?;
+    assert!(retyped_raw.contains("refs:\n  - other-note\n"));
+    assert!(retyped_raw.contains("legacy_keep: true\n"));
+    Ok(())
+}
+
+#[test]
+fn patch_stage3_unset_state_guard_legacy_state_escape_and_dup_block() -> TestResult {
+    let (_tmp, kb_dir, engine) = init_engine()?;
+
+    // 3. Unsetting or nulling a `state_machine` field while entry holds a state is rejected.
+    std::fs::write(
+        kb_dir.join("tickets/t-state-guard.md"),
+        "---\nid: t-state-guard\ntitle: Guarded\ntype: ticket\nowner: alice\nstatus: draft\n---\n\nBody.\n",
+    )?;
+    let unset_status = patch(
+        &engine,
+        "t-state-guard",
+        vec![PatchOp::Unset {
+            field: "status".into(),
+        }],
+    )
+    .unwrap_err();
+    assert_eq!(unset_status.code, ErrorCode::ValidationFailed);
+    assert_eq!(unset_status.violations()[0].field, "status");
+
+    let null_status = patch(
+        &engine,
+        "t-state-guard",
+        vec![PatchOp::Set {
+            field: "status".into(),
+            value: serde_json::Value::Null,
+        }],
+    )
+    .unwrap_err();
+    assert_eq!(null_status.code, ErrorCode::ValidationFailed);
+
+    // 4. Legacy unknown-state escape hatch: `status: backlog_v1` can transition to declared `draft`.
+    std::fs::write(
+        kb_dir.join("tickets/t-legacy-state.md"),
+        "---\nid: t-legacy-state\ntitle: Legacy State\ntype: ticket\nowner: alice\nstatus: backlog_v1\n---\n\nFirst. ^dup\n\nSecond. ^dup\n",
+    )?;
+    let bad_escape = patch(
+        &engine,
+        "t-legacy-state",
+        vec![PatchOp::Set {
+            field: "status".into(),
+            value: json!("still_bogus"),
+        }],
+    )
+    .unwrap_err();
+    assert_eq!(bad_escape.code, ErrorCode::ValidationFailed);
+
+    patch(
+        &engine,
+        "t-legacy-state",
+        vec![PatchOp::Set {
+            field: "status".into(),
+            value: json!("draft"),
+        }],
+    )?;
+    let fixed_raw = std::fs::read_to_string(kb_dir.join("tickets/t-legacy-state.md"))?;
+    assert!(fixed_raw.contains("status: draft\n"));
+
+    // 5. `section` on duplicate `^block-id` fails with colliding line numbers.
+    let dup_sec = engine
+        .execute(Request::Section(SectionRequest {
+            kb: None,
+            id: "t-legacy-state".into(),
+            heading: None,
+            block: Some("^dup".into()),
+        }))
+        .unwrap_err();
+    assert_eq!(dup_sec.code, ErrorCode::ValidationFailed);
+    assert!(dup_sec.message.contains("ambiguous duplicate block id"));
     Ok(())
 }

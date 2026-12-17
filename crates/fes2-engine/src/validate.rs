@@ -1,6 +1,6 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
-pub use crate::validate_state_rules::validate_patch_fields;
+pub use crate::validate_patch::{validate_patch_fields, PatchValidationInput};
 use crate::validate_state_rules::{validate_field_recursive, validate_state_requirements};
 use fes2_index::SqliteIndex;
 use fes2_model::{
@@ -328,6 +328,19 @@ pub fn validate_state_transition(
     };
     if from_s == to_s || sm.transitions.is_empty() {
         return Ok(());
+    }
+    if !sm.states.is_empty() && !sm.states.iter().any(|s| s == from_s) {
+        if sm.states.iter().any(|s| s == to_s) {
+            return Ok(());
+        }
+        return Err(FesError::new(
+            ErrorCode::TransitionDenied,
+            format!(
+                "transition '{}' -> '{}' on field '{}' targets undeclared state",
+                from_s, to_s, sm.field
+            ),
+        )
+        .with_suggestion(format!("Declared states: [{}]", sm.states.join(", "))));
     }
     let matching_rule = sm
         .transitions

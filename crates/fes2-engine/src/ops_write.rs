@@ -4,7 +4,7 @@ use crate::library::KbHandle;
 use crate::ops_read::{locate_entry, read_meta_with_status};
 use crate::validate::{
     coerce_fields_for_type, prepare_new_entry, validate_entry_fields, validate_patch_fields,
-    validate_state_transition,
+    validate_state_transition, PatchValidationInput,
 };
 use crate::validate_state_rules::check_unique_while_open;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
@@ -135,7 +135,8 @@ pub fn exec_patch(
         .get("type")
         .and_then(serde_json::Value::as_str)
         .unwrap_or("note");
-    let coerced_ops = coerce_patch_ops(handle, before_type, &req.ops);
+    let target_type = resolve_patch_target_type(before_type, &req.ops);
+    let coerced_ops = coerce_patch_ops(handle, target_type, &req.ops);
     let patched = apply_patch_ops(&current_raw, &coerced_ops)?;
     let entry_type = patched
         .parsed
@@ -144,7 +145,14 @@ pub fn exec_patch(
         .and_then(serde_json::Value::as_str)
         .unwrap_or("note");
 
-    validate_patch_fields(handle, entry_type, &patched.parsed.fields, &coerced_ops)?;
+    validate_patch_fields(&PatchValidationInput {
+        handle,
+        before_type,
+        entry_type,
+        before_fields: &before_parsed.fields,
+        after_fields: &patched.parsed.fields,
+        ops: &coerced_ops,
+    })?;
     enforce_patch_state_and_dedupe(
         &PatchStateCtx {
             scoped,
@@ -278,19 +286,43 @@ fn transitions_into_settled(
     before_val != Some(after_val) && sm.settled.iter().any(|s| s == after_val)
 }
 
+fn resolve_patch_target_type<'a>(before_type: &'a str, ops: &'a [PatchOp]) -> &'a str {
+    ops.iter()
+        .rev()
+        .find_map(|op| match op {
+            PatchOp::Set { field, value } if field == "type" => value.as_str(),
+            PatchOp::Set { .. }
+            | PatchOp::Append { .. }
+            | PatchOp::Remove { .. }
+            | PatchOp::Unset { .. }
+            | PatchOp::ReplaceSection { .. }
+            | PatchOp::AppendSection { .. }
+            | PatchOp::ReplaceBlock { .. } => None,
+        })
+        .unwrap_or(before_type)
+}
+
 fn coerce_patch_ops(handle: &KbHandle, entry_type: &str, ops: &[PatchOp]) -> Vec<PatchOp> {
-    let Some(tspec) = handle.schema().types.get(entry_type) else {
-        return ops.to_vec();
-    };
+    let tspec_opt = handle.schema().types.get(entry_type);
     ops.iter()
         .map(|op| match op {
             PatchOp::Set { field, value } => {
-                let mut tmp = std::collections::BTreeMap::new();
-                tmp.insert(field.clone(), value.clone());
-                let mut coerced = coerce_fields_for_type(tspec, &tmp);
+                let coerced_val = if let Some(tspec) = tspec_opt {
+                    let mut tmp = std::collections::BTreeMap::new();
+                    tmp.insert(field.clone(), value.clone());
+                    let mut coerced = coerce_fields_for_type(tspec, &tmp);
+                    coerced.remove(field).unwrap_or_else(|| value.clone())
+                } else if matches!(field.as_str(), "tags" | "aliases")
+                    && !value.is_array()
+                    && !value.is_null()
+                {
+                    serde_json::Value::Array(vec![value.clone()])
+                } else {
+                    value.clone()
+                };
                 PatchOp::Set {
                     field: field.clone(),
-                    value: coerced.remove(field).unwrap_or_else(|| value.clone()),
+                    value: coerced_val,
                 }
             }
             other @ (PatchOp::Append { .. }

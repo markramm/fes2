@@ -156,7 +156,7 @@ pub struct PatchArgs {
     /// Explanation required by guarded `state_machine` transitions
     #[arg(long)]
     pub reason: Option<String>,
-    /// Set frontmatter field `KEY=VALUE` (repeatable; pass JSON `-s k=["a"]` or `-s 'obj={"k":"v"}'` for arrays/objects)
+    /// Set frontmatter field `KEY=VALUE` (repeatable; pass JSON `--set k=["a"]` or `--set 'obj={"k":"v"}'` for arrays/objects)
     #[arg(long = "set")]
     pub sets: Vec<String>,
     /// Append item `KEY=ITEM` to a list or `ref_list` field (idempotent, repeatable; accepts JSON object `'obj_list={"k":"v"}'`)
