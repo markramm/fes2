@@ -1,5 +1,5 @@
 use crate::daemon_auth::{default_token_path, load_or_create_token, DaemonAuthStore};
-pub use crate::daemon_events::event_for_request;
+pub use crate::daemon_events::{event_for_request, DaemonEvent};
 use crate::daemon_http::handle_http_connection;
 #[cfg(unix)]
 use crate::daemon_limits::write_unix_retryable_overload;
@@ -10,7 +10,7 @@ use crate::daemon_unix::bind_unix_socket;
 use fes2_engine::{AllowAllAuthorizer, Authorizer, Engine, EngineSession};
 use fes2_model::{ErrorCode, FesError, Outcome, Principal, Request, RpcEnvelope};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener};
 #[cfg(unix)]
@@ -35,7 +35,15 @@ pub struct DaemonConfig {
 pub struct SseEvent {
     pub name: &'static str,
     pub kb: Option<String>,
+    pub required_kbs: Vec<String>,
     pub data_json: String,
+}
+
+impl SseEvent {
+    pub(crate) fn matches_kb_filter(&self, expected_kb: &str) -> bool {
+        self.kb.as_deref() == Some(expected_kb)
+            || self.required_kbs.iter().any(|k| k == expected_kb)
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -43,6 +51,8 @@ pub(crate) struct RpcWireRequest {
     pub cwd: PathBuf,
     #[serde(default)]
     pub principal: Option<Principal>,
+    #[serde(default)]
+    pub library_override: Option<String>,
     pub request: Request,
 }
 
@@ -50,6 +60,7 @@ pub(crate) struct DaemonState {
     pub session: Mutex<EngineSession>,
     pub authorizer: Arc<dyn Authorizer>,
     pub policy_auth: bool,
+    pub library_name: String,
     pub kb_roots: Vec<PathBuf>,
     pub cwd: PathBuf,
     pub http_addr: SocketAddr,
@@ -72,9 +83,8 @@ impl DaemonState {
         self.concurrency.try_subscribe(principal, kb_filter)
     }
 
-    pub(crate) fn broadcast(&self, name: &'static str, kb: Option<String>, payload: Value) {
-        self.concurrency
-            .broadcast(self.authorizer.as_ref(), name, kb, payload);
+    pub(crate) fn broadcast(&self, event: DaemonEvent) {
+        self.concurrency.broadcast(self.authorizer.as_ref(), event);
     }
 
     pub(crate) fn execute_and_broadcast(
@@ -91,8 +101,8 @@ impl DaemonState {
             session.sync_for_request(principal, &request)?;
             session.execute_as(principal, request)?
         };
-        if let Some((evt_name, evt_kb, payload)) = event_for_request(&req_snapshot, &outcome) {
-            self.broadcast(evt_name, evt_kb, payload);
+        if let Some(event) = event_for_request(&req_snapshot, &outcome) {
+            self.broadcast(event);
         }
         Ok(outcome)
     }
@@ -218,7 +228,10 @@ pub fn start_daemon(cfg: DaemonConfig) -> Result<DaemonHandle, FesError> {
     kb_roots.sort();
     kb_roots.dedup();
     let library_name = session.library_name().to_owned();
-    let token_file = cfg.token_file.unwrap_or_else(default_token_path);
+    let token_file = match cfg.token_file {
+        Some(path) => path,
+        None => default_token_path()?,
+    };
     let token = load_or_create_token(&token_file)?;
 
     let listener = TcpListener::bind(&cfg.bind).map_err(|e| {
@@ -252,6 +265,7 @@ pub fn start_daemon(cfg: DaemonConfig) -> Result<DaemonHandle, FesError> {
         session: Mutex::new(session),
         authorizer,
         policy_auth,
+        library_name: library_name.clone(),
         kb_roots,
         cwd: cfg.cwd,
         http_addr,
@@ -443,7 +457,14 @@ fn handle_unix_connection(stream: UnixStream, state: Arc<DaemonState>) {
                     "host filesystem operations ('init', 'migrate', 'feedback') are disabled over the daemon Unix socket; run locally via CLI",
                 ));
                 serde_json::to_string(&env).unwrap_or_else(|_| "{}".to_owned())
-            } else if !cwd_belongs_to_library(&wire.cwd, &state.kb_roots) {
+            } else if wire
+                .library_override
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .is_some_and(|req_lib| req_lib != state.library_name)
+                || !cwd_belongs_to_library(&wire.cwd, &state.kb_roots)
+            {
                 serde_json::to_string(&json!({ "library_mismatch": true }))
                     .unwrap_or_else(|_| "{\"library_mismatch\":true}".to_owned())
             } else {
@@ -493,19 +514,25 @@ fn sync_watch_loop(state: Arc<DaemonState>, interval_ms: u64) {
         if state.is_shutting_down() {
             break;
         }
-        let counts = {
+        let per_kb = {
             let Ok(mut sess) = state.session.lock() else {
                 continue;
             };
-            sess.sync_all().ok()
+            sess.sync_all_per_kb().ok()
         };
-        if let Some((indexed, removed)) = counts {
-            if indexed > 0 || removed > 0 {
-                state.broadcast(
-                    "fs.synced",
-                    None,
-                    json!({ "files_indexed": indexed, "files_removed": removed }),
-                );
+        if let Some(changes) = per_kb {
+            for delta in changes {
+                if delta.files_indexed > 0 || delta.files_removed > 0 {
+                    state.broadcast(DaemonEvent::for_kb(
+                        "fs.synced",
+                        delta.kb.clone(),
+                        json!({
+                            "kb": delta.kb,
+                            "files_indexed": delta.files_indexed,
+                            "files_removed": delta.files_removed,
+                        }),
+                    ));
+                }
             }
         }
     }

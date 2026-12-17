@@ -1,7 +1,8 @@
 use crate::daemon::SseEvent;
+use crate::daemon_events::DaemonEvent;
 use fes2_engine::Authorizer;
 use fes2_model::{Capability, ErrorCode, FesError, Principal, RpcEnvelope};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
@@ -125,33 +126,31 @@ impl DaemonConcurrency {
         Some((rx, permit))
     }
 
-    pub(crate) fn broadcast(
-        &self,
-        authorizer: &dyn Authorizer,
-        name: &'static str,
-        kb: Option<String>,
-        payload: Value,
-    ) {
-        let data_json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_owned());
+    pub(crate) fn broadcast(&self, authorizer: &dyn Authorizer, event: DaemonEvent) {
+        if event.required_kbs.is_empty() {
+            return;
+        }
+        let data_json = serde_json::to_string(&event.payload).unwrap_or_else(|_| "{}".to_owned());
         let evt = SseEvent {
-            name,
-            kb,
+            name: event.name,
+            kb: event.kb,
+            required_kbs: event.required_kbs,
             data_json,
         };
         if let Ok(mut guard) = self.subscribers.lock() {
             guard.retain(|sub| {
+                let allowed = evt
+                    .required_kbs
+                    .iter()
+                    .all(|k| authorizer.permits(&sub.principal, k, Capability::Read));
+                if !allowed {
+                    return true;
+                }
                 let kb_matches = sub
                     .kb_filter
                     .as_deref()
-                    .is_none_or(|f| evt.kb.as_deref() == Some(f));
+                    .is_none_or(|f| evt.matches_kb_filter(f));
                 if !kb_matches {
-                    return true;
-                }
-                let allowed = evt
-                    .kb
-                    .as_deref()
-                    .is_none_or(|k| authorizer.permits(&sub.principal, k, Capability::Read));
-                if !allowed {
                     return true;
                 }
                 sub.tx.send(evt.clone()).is_ok()
@@ -207,7 +206,7 @@ pub(crate) fn stream_sse_loop<W: Write>(
         match rx.recv_timeout(Duration::from_millis(200)) {
             Ok(evt) => {
                 if let Some(expected_kb) = kb_filter {
-                    if evt.kb.as_deref() != Some(expected_kb) {
+                    if !evt.matches_kb_filter(expected_kb) {
                         continue;
                     }
                 }
@@ -233,7 +232,18 @@ pub(crate) fn stream_sse_loop<W: Write>(
 #[cfg(test)]
 mod tests {
     use super::DaemonConcurrency;
-    use fes2_model::Principal;
+    use crate::daemon_events::DaemonEvent;
+    use fes2_engine::{AllowAllAuthorizer, Authorizer};
+    use fes2_model::{Capability, Principal};
+    use serde_json::json;
+
+    struct PublicOnlyAuth;
+
+    impl Authorizer for PublicOnlyAuth {
+        fn permits(&self, principal: &Principal, kb: &str, cap: Capability) -> bool {
+            principal.actor == "admin" || (kb == "public" && matches!(cap, Capability::Read))
+        }
+    }
 
     #[test]
     fn sse_permit_drop_removes_subscriber_without_broadcast() {
@@ -246,5 +256,37 @@ mod tests {
         drop(sub);
         assert_eq!(conc.active_sse_subscribers(), 0);
         assert_eq!(conc.registered_sse_subscribers(), 0);
+    }
+
+    #[test]
+    fn broadcast_fails_closed_on_empty_required_kbs_and_requires_all_kbs() {
+        let conc = DaemonConcurrency::new();
+        let Some((rx_reader, _p1)) = conc.try_subscribe(Principal::token("reader"), None) else {
+            return;
+        };
+        let Some((rx_admin, _p2)) = conc.try_subscribe(Principal::token("admin"), None) else {
+            return;
+        };
+
+        // Empty required_kbs must never be delivered even under AllowAllAuthorizer.
+        conc.broadcast(
+            &AllowAllAuthorizer,
+            DaemonEvent::for_kbs("commit.created", Vec::new(), json!({"secret": true})),
+        );
+        assert!(rx_reader.try_recv().is_err());
+        assert!(rx_admin.try_recv().is_err());
+
+        // Multi-KB event touching public + secret must be withheld from reader, delivered to admin.
+        conc.broadcast(
+            &PublicOnlyAuth,
+            DaemonEvent::for_kbs(
+                "commit.created",
+                vec!["public".into(), "secret".into()],
+                json!({"committed_kbs": ["public", "secret"]}),
+            ),
+        );
+        assert!(rx_reader.try_recv().is_err());
+        let admin_evt = rx_admin.try_recv();
+        assert!(admin_evt.is_ok());
     }
 }

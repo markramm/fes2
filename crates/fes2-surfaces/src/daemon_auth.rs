@@ -240,24 +240,38 @@ pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-pub(crate) fn default_token_path() -> PathBuf {
-    if let Some(dir) = std::env::var_os("FES2_STATE_DIR").filter(|s| !s.is_empty()) {
-        return PathBuf::from(dir).join("serve.token");
+pub(crate) fn default_token_path() -> Result<PathBuf, FesError> {
+    let non_empty_env =
+        |key: &str| std::env::var_os(key).filter(|s| !s.to_string_lossy().trim().is_empty());
+    if let Some(dir) = non_empty_env("FES2_STATE_DIR") {
+        return Ok(PathBuf::from(dir).join("serve.token"));
     }
-    if let Some(xdg) = std::env::var_os("XDG_STATE_HOME").filter(|s| !s.is_empty()) {
-        return PathBuf::from(xdg).join("fes2").join("serve.token");
+    if let Some(xdg) = non_empty_env("XDG_STATE_HOME") {
+        return Ok(PathBuf::from(xdg).join("fes2").join("serve.token"));
     }
-    if let Some(home) = std::env::var_os("HOME").filter(|s| !s.is_empty()) {
-        return PathBuf::from(home)
+    if let Some(home) = non_empty_env("HOME") {
+        return Ok(PathBuf::from(home)
             .join(".local")
             .join("state")
             .join("fes2")
-            .join("serve.token");
+            .join("serve.token"));
     }
-    std::env::temp_dir().join("fes2-serve.token")
+    Err(FesError::new(
+        ErrorCode::IoError,
+        "cannot determine daemon token file path: none of FES2_STATE_DIR, XDG_STATE_HOME, or HOME is set",
+    )
+    .with_suggestion(
+        "Set FES2_STATE_DIR (or XDG_STATE_HOME / HOME), or pass --token-file <path>.",
+    ))
 }
 
 pub(crate) fn load_or_create_token(path: &Path) -> Result<String, FesError> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    ensure_token_parent_dir(parent)?;
+
     let mut existed_empty = false;
     match std::fs::symlink_metadata(path) {
         Ok(meta) => {
@@ -291,7 +305,7 @@ pub(crate) fn load_or_create_token(path: &Path) -> Result<String, FesError> {
                     ));
                 }
                 #[cfg(unix)]
-                let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+                enforce_token_file_mode(path)?;
                 return Ok(trimmed);
             }
             existed_empty = true;
@@ -305,11 +319,6 @@ pub(crate) fn load_or_create_token(path: &Path) -> Result<String, FesError> {
         }
     }
 
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    ensure_token_parent_dir(parent)?;
     let token = generate_random_hex_token()?;
     if existed_empty {
         write_token_via_exclusive_temp(parent, path, &token)?;
@@ -319,9 +328,52 @@ pub(crate) fn load_or_create_token(path: &Path) -> Result<String, FesError> {
     Ok(token)
 }
 
+#[cfg(unix)]
+fn enforce_token_file_mode(path: &Path) -> Result<(), FesError> {
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(|e| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!(
+                "failed setting 0600 permissions on token file '{}': {e}",
+                path.display()
+            ),
+        )
+    })
+}
+
 fn ensure_token_parent_dir(parent: &Path) -> Result<(), FesError> {
-    if parent.exists() {
-        return Ok(());
+    match std::fs::symlink_metadata(parent) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(FesError::new(
+                    ErrorCode::IoError,
+                    format!(
+                        "refusing symlink token parent directory '{}'",
+                        parent.display()
+                    ),
+                ));
+            }
+            if !meta.is_dir() {
+                return Err(FesError::new(
+                    ErrorCode::IoError,
+                    format!(
+                        "token parent path '{}' is not a directory",
+                        parent.display()
+                    ),
+                ));
+            }
+            return Ok(());
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            return Err(FesError::new(
+                ErrorCode::IoError,
+                format!(
+                    "failed inspecting token parent directory '{}': {e}",
+                    parent.display()
+                ),
+            ));
+        }
     }
     #[cfg(unix)]
     let res = std::fs::DirBuilder::new()
@@ -335,7 +387,52 @@ fn ensure_token_parent_dir(parent: &Path) -> Result<(), FesError> {
             ErrorCode::IoError,
             format!("failed creating token directory: {e}"),
         )
-    })
+    })?;
+    let meta = std::fs::symlink_metadata(parent).map_err(|e| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!(
+                "failed verifying token parent directory '{}': {e}",
+                parent.display()
+            ),
+        )
+    })?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err(FesError::new(
+            ErrorCode::IoError,
+            format!(
+                "token parent path '{}' is not a real directory",
+                parent.display()
+            ),
+        ));
+    }
+    #[cfg(unix)]
+    {
+        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700)).map_err(|e| {
+            FesError::new(
+                ErrorCode::IoError,
+                format!(
+                    "failed setting 0700 permissions on token directory '{}': {e}",
+                    parent.display()
+                ),
+            )
+        })?;
+        let mode = std::fs::symlink_metadata(parent)
+            .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?
+            .permissions()
+            .mode()
+            & 0o777;
+        if mode != 0o700 {
+            return Err(FesError::new(
+                ErrorCode::IoError,
+                format!(
+                    "token directory '{}' does not have expected 0700 permissions",
+                    parent.display()
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn open_exclusive_token_file(path: &Path) -> Result<std::fs::File, FesError> {
@@ -361,8 +458,12 @@ fn write_token_exclusive(path: &Path, token: &str) -> Result<(), FesError> {
             format!("failed writing token file '{}': {e}", path.display()),
         ));
     }
+    drop(file);
     #[cfg(unix)]
-    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    if let Err(err) = enforce_token_file_mode(path) {
+        let _ = std::fs::remove_file(path);
+        return Err(err);
+    }
     Ok(())
 }
 
@@ -421,4 +522,31 @@ fn hex_encode(bytes: &[u8]) -> String {
         out.push(HEX[(b & 0x0f) as usize] as char);
     }
     out
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::{enforce_token_file_mode, ensure_token_parent_dir};
+    use fes2_model::ErrorCode;
+    use std::path::Path;
+
+    #[test]
+    fn enforce_token_file_mode_propagates_chmod_errors() {
+        let missing = Path::new("/nonexistent/fes2-cr2-token-dir/serve.token");
+        let err = enforce_token_file_mode(missing).err();
+        assert!(matches!(err, Some(e) if e.code == ErrorCode::IoError));
+    }
+
+    #[test]
+    fn ensure_token_parent_dir_rejects_regular_file() {
+        let Ok(tmp) = tempfile::TempDir::new() else {
+            return;
+        };
+        let file_path = tmp.path().join("not-a-dir");
+        if std::fs::write(&file_path, "x").is_err() {
+            return;
+        }
+        let err = ensure_token_parent_dir(&file_path).err();
+        assert!(matches!(err, Some(e) if e.code == ErrorCode::IoError));
+    }
 }

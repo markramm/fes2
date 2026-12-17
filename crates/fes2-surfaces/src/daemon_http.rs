@@ -339,8 +339,8 @@ fn handle_mcp_http(
         };
         handle_mcp_message(&mut session, &state.cwd, principal, raw)
     };
-    if let Some((evt_name, evt_kb, payload)) = dispatched.event {
-        state.broadcast(evt_name, evt_kb, payload);
+    if let Some(event) = dispatched.event {
+        state.broadcast(event);
     }
     match dispatched.response {
         Some(val) => write_json_response(stream, 200, "OK", &val, None),

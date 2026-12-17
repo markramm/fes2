@@ -123,7 +123,7 @@ Imperative v1 plugin hooks that compute dynamic defaults, run heuristics over pr
 
 - **FeS2-native equivalent:** Keep classification explicit at write time and enforce allowed values declaratively with `type: select` (`options: [...]`), `state_requirements` (conditional required fields per status), and `enforce_path: true` in `kb.yaml`. Removing hidden save-time mutations preserves FeS2's core guarantee that `patch` changes *only* what the caller requested.
 - **External adapter boundary:** Run a deterministic classifier script or agent skill **before** `fes create` or as an explicit CAS-guarded backfill over `fes patch`:
-  1. Read unclassified entries via `fes query --where "kind=" --jsonl` (or `--where type=note --jsonl`).
+  1. Read candidate entries via `fes query -t note --include-fields --jsonl` (or `--where status=proposed --include-fields --jsonl`) and filter records whose `fields.kind` is missing or empty.
   2. Compute the proposed classification in external code or an agent step.
   3. Preview and apply safely with whole-file `blake3` CAS (`--expect-hash`) so concurrent edits are never overwritten:
      ```bash

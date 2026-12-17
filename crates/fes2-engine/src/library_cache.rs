@@ -247,11 +247,19 @@ pub(crate) fn compute_cache_db_path(
     Ok(db_path)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KbSyncCounts {
+    pub kb: String,
+    pub files_indexed: usize,
+    pub files_removed: usize,
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SyncBatchResult {
     pub files_indexed: usize,
     pub files_removed: usize,
     pub warnings: Vec<String>,
+    pub per_kb: Vec<KbSyncCounts>,
 }
 
 pub(crate) fn sync_all_kbs(
@@ -283,6 +291,13 @@ pub(crate) fn sync_specific_kbs(
             Ok(st) => {
                 out.files_indexed += st.files_indexed;
                 out.files_removed += st.files_removed;
+                if st.files_indexed > 0 || st.files_removed > 0 {
+                    out.per_kb.push(KbSyncCounts {
+                        kb: name.clone(),
+                        files_indexed: st.files_indexed,
+                        files_removed: st.files_removed,
+                    });
+                }
                 out.warnings.extend(st.warnings);
             }
             Err(err) if is_unreadable_error(&err) => {

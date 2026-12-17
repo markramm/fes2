@@ -337,54 +337,52 @@ fn exec_batch_step(
     let sub_cli = Cli::try_parse_from(full_argv)
         .map_err(|ce| FesError::new(ErrorCode::InvalidArgument, ce.to_string()))?;
     let req = into_engine_request(sub_cli.command, cwd)?;
-    match session {
-        Some(sess) => sess.execute_as(&principal, req),
-        None => match req {
-            Request::Init(_) | Request::Feedback(_) | Request::Migrate(_) => {
-                engine.execute_as(&principal, req)
-            }
-            other @ (Request::Orient(_)
-            | Request::Query(_)
-            | Request::Get(_)
-            | Request::GetMany(_)
-            | Request::Section(_)
-            | Request::Create(_)
-            | Request::Patch(_)
-            | Request::Move(_)
-            | Request::Delete(_)
-            | Request::MetaAppend(_)
-            | Request::MetaResolve(_)
-            | Request::MetaList(_)
-            | Request::Neighbors(_)
-            | Request::Schema(_)
-            | Request::Lint(_)
-            | Request::QueueBoard(_)
-            | Request::QueueReady(_)
-            | Request::QueueCheckReady(_)
-            | Request::QueueReviewQueue(_)
-            | Request::QueueOldest(_)
-            | Request::QueueRetestDue(_)
-            | Request::QueueAsks(_)
-            | Request::QueuePullNext(_)
-            | Request::QueueClaim(_)
-            | Request::QueueHeartbeat(_)
-            | Request::QueueRelease(_)
-            | Request::QueueSubmit(_)
-            | Request::QueueReview(_)
-            | Request::QueuePark(_)
-            | Request::QueueAbsorb(_)
-            | Request::QueueTransition(_)
-            | Request::QueuePulse(_)
-            | Request::Commit(_)
-            | Request::Sync { .. }
-            | Request::Health) => {
-                let mut sess = engine.open_session()?;
-                sess.sync_for_request(&principal, &other)?;
-                let res = sess.execute_as(&principal, other);
-                *session = Some(sess);
-                res
-            }
-        },
+    match req {
+        Request::Init(_) | Request::Feedback(_) | Request::Migrate(_) => {
+            engine.execute_as(&principal, req)
+        }
+        other @ (Request::Orient(_)
+        | Request::Query(_)
+        | Request::Get(_)
+        | Request::GetMany(_)
+        | Request::Section(_)
+        | Request::Create(_)
+        | Request::Patch(_)
+        | Request::Move(_)
+        | Request::Delete(_)
+        | Request::MetaAppend(_)
+        | Request::MetaResolve(_)
+        | Request::MetaList(_)
+        | Request::Neighbors(_)
+        | Request::Schema(_)
+        | Request::Lint(_)
+        | Request::QueueBoard(_)
+        | Request::QueueReady(_)
+        | Request::QueueCheckReady(_)
+        | Request::QueueReviewQueue(_)
+        | Request::QueueOldest(_)
+        | Request::QueueRetestDue(_)
+        | Request::QueueAsks(_)
+        | Request::QueuePullNext(_)
+        | Request::QueueClaim(_)
+        | Request::QueueHeartbeat(_)
+        | Request::QueueRelease(_)
+        | Request::QueueSubmit(_)
+        | Request::QueueReview(_)
+        | Request::QueuePark(_)
+        | Request::QueueAbsorb(_)
+        | Request::QueueTransition(_)
+        | Request::QueuePulse(_)
+        | Request::Commit(_)
+        | Request::Sync { .. }
+        | Request::Health) => {
+            let sess = match session {
+                Some(existing) => existing,
+                None => session.insert(engine.open_session()?),
+            };
+            sess.sync_for_request(&principal, &other)?;
+            sess.execute_as(&principal, other)
+        }
     }
 }
 
