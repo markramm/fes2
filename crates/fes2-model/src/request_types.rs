@@ -79,6 +79,20 @@ pub struct InitRequest {
     pub template: InitTemplate,
 }
 
+/// Strategy for deriving pinned IDs when running `fes migrate --pin-ids`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum PinIdStrategy {
+    /// Filename stem (with KB-relative path fallback on collision).
+    #[default]
+    Stem,
+    /// ADR-0042 KB-relative path without `.md` extension (e.g. `notes/sub/item`).
+    Path,
+    /// Legacy Pyrite v1 title-slug algorithm (slugified `title` / H1 heading, fallback to stem).
+    #[serde(alias = "title_slug")]
+    TitleSlug,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 pub struct MigrateRequest {
     pub source: std::path::PathBuf,
@@ -98,6 +112,9 @@ pub struct MigrateRequest {
     /// Pre-flight ID pinning mode: insert missing `id:` lines while preserving existing IDs and bodies.
     #[serde(default)]
     pub pin_ids: bool,
+    /// ID derivation strategy for `--pin-ids` (`stem`, `path`, or `title-slug`).
+    #[serde(default)]
+    pub id_strategy: PinIdStrategy,
     /// Normalize legacy `type:` spelling drift into canonical kebab-case schema type names.
     #[serde(default)]
     pub normalize_types: bool,

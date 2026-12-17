@@ -89,7 +89,7 @@ pub(super) fn load_live_entry_under_lock<'a>(
         .and_then(Value::as_str)
         .unwrap_or("note")
         .to_owned();
-    let tspec = handle.schema().types.get(&entry_type).ok_or_else(|| {
+    let tspec = handle.schema().get_type_spec(&entry_type).ok_or_else(|| {
         FesError::new(
             ErrorCode::ProtocolNotBound,
             format!(

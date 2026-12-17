@@ -26,14 +26,14 @@ impl EntryId {
                 format!("entry id exceeds {MAX_ENTRY_ID_LEN} characters: '{raw}'"),
             ));
         }
-        if raw.ends_with('/')
-            || raw.contains("//")
-            || raw.contains("..")
-            || raw.split('/').any(|seg| seg == ".")
+        if raw.contains("..")
+            || raw
+                .split('/')
+                .any(|seg| seg.is_empty() || seg.starts_with('.'))
         {
             return Err(FesError::new(
                 ErrorCode::InvalidArgument,
-                format!("entry id '{raw}' contains forbidden path segments ('.', '..', '//', or trailing '/')"),
+                format!("entry id '{raw}' contains forbidden path segments (empty, leading '.', '..', or leading/trailing '/')"),
             ));
         }
         let mut chars = raw.chars();
@@ -80,10 +80,10 @@ impl EntryId {
                 format!("entry id exceeds {MAX_LENIENT_ENTRY_ID_LEN} characters: '{trimmed}'"),
             ));
         }
-        if trimmed.ends_with('/')
-            || trimmed.contains("//")
-            || trimmed.contains("..")
-            || trimmed.split('/').any(|seg| seg == ".")
+        if trimmed.contains("..")
+            || trimmed
+                .split('/')
+                .any(|seg| seg.is_empty() || seg.starts_with('.'))
         {
             return Self::parse(trimmed);
         }
@@ -175,11 +175,42 @@ impl EntryId {
                 format!("meta filename '{filename}' must end with .jsonl"),
             ));
         };
-        let decoded = stem
-            .replace("%2F", "/")
-            .replace("%2f", "/")
-            .replace("%25", "%");
+        let decoded = decode_direct_meta_stem(stem);
         Self::parse_lenient(&decoded)
+    }
+
+    /// Derives an ADR-0042 entry ID from a KB-relative Markdown path without `.md` extension
+    /// (e.g. `sub/my-note.md` -> `sub/my-note`, `foo.md` -> `foo`).
+    pub fn from_rel_path(rel_path: &str) -> String {
+        let normalized = rel_path.replace('\\', "/");
+        let without_ext = if normalized.len() >= 3
+            && normalized[normalized.len() - 3..].eq_ignore_ascii_case(".md")
+        {
+            &normalized[..normalized.len() - 3]
+        } else {
+            normalized.as_str()
+        };
+        let mut segments = Vec::new();
+        for raw_seg in without_ext.split('/') {
+            let trimmed = raw_seg.trim();
+            if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+                continue;
+            }
+            if Self::parse(trimmed).is_ok() {
+                segments.push(trimmed.to_owned());
+            } else {
+                segments.push(Self::slugify(trimmed));
+            }
+        }
+        if segments.is_empty() {
+            return "untitled".to_owned();
+        }
+        let joined = segments.join("/");
+        if joined.len() <= MAX_LENIENT_ENTRY_ID_LEN && Self::parse_lenient(&joined).is_ok() {
+            joined
+        } else {
+            Self::slugify(without_ext)
+        }
     }
 
     /// Converts an arbitrary title or string into a valid lowercase slug segment.
@@ -228,6 +259,9 @@ pub fn split_entry_ref(raw: &str) -> (Option<&str>, &str) {
     }
 }
 
+/// Percent-encodes `%` -> `%25`, `/` -> `%2F`, and ASCII uppercase `A-Z` -> `%41..%5A`
+/// so lowercase ASCII IDs keep exact direct names while `/` vs literal `%2f` and case-only
+/// ID differences (`Foo` vs `foo`) never collide on case-insensitive filesystems (APFS/NTFS).
 fn encode_direct_meta_stem(raw: &str) -> String {
     let mut encoded = String::with_capacity(raw.len() + 8);
     for ch in raw.chars() {
@@ -235,11 +269,47 @@ fn encode_direct_meta_stem(raw: &str) -> String {
             encoded.push_str("%25");
         } else if ch == '/' {
             encoded.push_str("%2F");
+        } else if ch.is_ascii_uppercase() {
+            encoded.push_str(&format!("%{:02X}", ch as u8));
         } else {
             encoded.push(ch);
         }
     }
     encoded
+}
+
+fn decode_direct_meta_stem(stem: &str) -> String {
+    let bytes = stem.as_bytes();
+    let mut out = String::with_capacity(stem.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2])) {
+                let decoded = (hi << 4) | lo;
+                if decoded.is_ascii() {
+                    out.push(char::from(decoded));
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        if let Some(ch) = stem[i..].chars().next() {
+            out.push(ch);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
 }
 
 /// Deterministic 128-bit FNV-1a hash (zero external dependencies) for bounded long-ID meta files.
@@ -323,5 +393,84 @@ mod tests {
 
         let too_long = "x".repeat(513);
         assert!(EntryId::parse_lenient(&too_long).is_err());
+    }
+
+    #[test]
+    fn enforces_path_segment_safety_and_case_and_percent_collision_freedom() {
+        for ok in [
+            "research/2026/topic-a",
+            "notes/sub/item",
+            "a/b.v1",
+            "2026/04/12_note",
+        ] {
+            assert!(EntryId::parse(ok).is_ok(), "expected valid id: {ok}");
+        }
+        for bad in [
+            "/leading",
+            "trailing/",
+            "a//b",
+            "a/../b",
+            "a/./b",
+            ".hidden",
+            "a/.hidden",
+            "a/.sub/item",
+            "a\\b",
+            "a\0b",
+            "a\nb",
+        ] {
+            assert!(
+                EntryId::parse(bad).is_err(),
+                "expected invalid strict id: {bad}"
+            );
+            assert!(
+                EntryId::parse_lenient(bad).is_err(),
+                "expected invalid lenient id: {bad}"
+            );
+        }
+
+        // Literal %2f encodes as %252f and never collides with '/' -> %2F
+        assert_eq!(super::encode_direct_meta_stem("a/b"), "a%2Fb");
+        assert_eq!(super::encode_direct_meta_stem("a%2fb"), "a%252fb");
+        assert_ne!(
+            super::encode_direct_meta_stem("a/b").to_ascii_lowercase(),
+            super::encode_direct_meta_stem("a%2fb").to_ascii_lowercase()
+        );
+
+        // Case-only IDs never collide on case-insensitive filesystems (APFS/NTFS)
+        let upper = EntryId::parse_lenient("Foo").unwrap();
+        let lower = EntryId::parse("foo").unwrap();
+        assert_eq!(lower.encoded_meta_filename(), "foo.jsonl");
+        assert_ne!(
+            upper.encoded_meta_filename().to_ascii_lowercase(),
+            lower.encoded_meta_filename().to_ascii_lowercase()
+        );
+        assert_eq!(
+            EntryId::from_encoded_meta_filename(&upper.encoded_meta_filename()).unwrap(),
+            upper
+        );
+        // Backwards-compatible decoding of legacy unencoded uppercase filenames
+        assert_eq!(
+            EntryId::from_encoded_meta_filename("Legacy%2FCase-42.jsonl").unwrap(),
+            EntryId::parse_lenient("Legacy/Case-42").unwrap()
+        );
+    }
+
+    #[test]
+    fn derives_path_based_ids_under_adr_0042() {
+        assert_eq!(EntryId::from_rel_path("foo.md"), "foo");
+        assert_eq!(EntryId::from_rel_path("sub/my-note.md"), "sub/my-note");
+        assert_eq!(
+            EntryId::from_rel_path("research/2026/topic-a.md"),
+            "research/2026/topic-a"
+        );
+        assert_eq!(
+            EntryId::from_rel_path("notes\\sub\\item.MD"),
+            "notes/sub/item"
+        );
+        assert_eq!(EntryId::from_rel_path("notes/My Note.md"), "notes/my-note");
+        assert_eq!(
+            EntryId::from_rel_path("sub/2026-04-12_hearing.md"),
+            "sub/2026-04-12_hearing"
+        );
     }
 }

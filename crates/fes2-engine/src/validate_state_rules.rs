@@ -472,7 +472,7 @@ pub(crate) fn check_unique_while_open(
     entry_id: &str,
     fields: &BTreeMap<String, serde_json::Value>,
 ) -> Result<(), FesError> {
-    let Some(tspec) = handle.schema().types.get(entry_type) else {
+    let Some(tspec) = handle.schema().get_type_spec(entry_type) else {
         return Ok(());
     };
     let Some(dedupe) = &tspec.unique_while_open else {
@@ -481,7 +481,16 @@ pub(crate) fn check_unique_while_open(
     let Some(candidate_key) = extract_open_dedupe_key(tspec, dedupe, fields) else {
         return Ok(());
     };
-    let rows = index.list_entries_fields_by_type(handle.name(), entry_type)?;
+    let spellings = handle.schema().type_and_aliases(entry_type);
+    let type_names: Vec<&str> = if spellings.is_empty() {
+        vec![entry_type]
+    } else {
+        spellings
+    };
+    let mut rows = Vec::new();
+    for ty in type_names {
+        rows.extend(index.list_entries_fields_by_type(handle.name(), ty)?);
+    }
     for (existing_id, _rel_path, fields_json) in rows {
         if existing_id == entry_id {
             continue;

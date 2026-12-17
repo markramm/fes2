@@ -18,6 +18,7 @@ fn make_migrate_req(source: &Path, out: Option<&Path>, pin_ids: bool, force: boo
         qualify_cross_kb_links: false,
         type_map: None,
         normalize_types: false,
+        ..MigrateRequest::default()
     })
 }
 

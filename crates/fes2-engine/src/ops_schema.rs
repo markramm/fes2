@@ -179,6 +179,7 @@ pub(crate) fn summarize_schema_types(handle: &KbHandle) -> BTreeMap<String, KbTy
                 tname.clone(),
                 KbTypeSummary {
                     description: tspec.description.clone(),
+                    aliases: tspec.aliases.clone(),
                     fields,
                     states,
                     state_machine: tspec.state_machine.clone(),
@@ -209,7 +210,11 @@ pub fn exec_schema(
         let mut types = summarize_schema_types(h);
         if let Some(target_type) = type_filter {
             all_declared_types.extend(types.keys().cloned());
-            types.retain(|k, _| k == target_type);
+            let resolved = h
+                .schema()
+                .resolve_type_name(target_type)
+                .unwrap_or(target_type);
+            types.retain(|k, _| k == resolved);
             if types.is_empty() {
                 continue;
             }

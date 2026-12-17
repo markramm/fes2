@@ -283,7 +283,7 @@ pub(crate) fn item_status_and_claim_ready(
 ) -> bool {
     let mut disk_state = DiskClaimState::Unclaimed;
     if let Ok(handle) = scoped.resolve_kb_for(Some(&item.kb), Capability::Read) {
-        if let Some(tspec) = handle.schema().types.get(&item.entry_type) {
+        if let Some(tspec) = handle.schema().get_type_spec(&item.entry_type) {
             let current_assignee =
                 index.scalar_field_value(&item.kb, &item.id, &slots.assignee_field);
             disk_state = inspect_disk_claim_state(&DiskClaimQuery {
@@ -392,7 +392,7 @@ pub(crate) fn maybe_release_durable_claim_after_manual_patch(
     let Some(summary) = index.get_entry_summary(kb, clean_id) else {
         return Ok(());
     };
-    let Some(tspec) = handle.schema().types.get(&summary.entry_type) else {
+    let Some(tspec) = handle.schema().get_type_spec(&summary.entry_type) else {
         return Ok(());
     };
     let Some(slots) = claimable_slots_for(tspec) else {

@@ -147,7 +147,7 @@ pub fn validate_patch_fields(input: &PatchValidationInput<'_>) -> Result<(), Fes
     validate_touched_universal_fields(input.after_fields, &touched_fields, &mut violations);
 
     let schema = input.handle.schema();
-    let Some(tspec) = schema.types.get(input.entry_type) else {
+    let Some(tspec) = schema.get_type_spec(input.entry_type) else {
         let allows_any_type =
             schema.is_schemaless || (schema.is_format1() && schema.types.is_empty());
         if touched_fields.contains("type") && !allows_any_type {
@@ -190,8 +190,13 @@ pub fn validate_patch_fields(input: &PatchValidationInput<'_>) -> Result<(), Fes
         }
     }
 
-    let retyped_into_declared =
-        touched_fields.contains("type") && input.before_type != input.entry_type;
+    let before_canon = schema
+        .resolve_type_name(input.before_type)
+        .unwrap_or(input.before_type);
+    let after_canon = schema
+        .resolve_type_name(input.entry_type)
+        .unwrap_or(input.entry_type);
+    let retyped_into_declared = touched_fields.contains("type") && before_canon != after_canon;
 
     for (fname, fspec) in &tspec.fields {
         if !retyped_into_declared && !touched_fields.contains(fname) {

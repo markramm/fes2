@@ -63,6 +63,41 @@ impl SqliteIndex {
             .ok()
     }
 
+    /// Returns all indexed KB-relative `.md` paths sharing `(kb, id)` in deterministic lexicographical order.
+    pub fn entry_rel_paths_for_id(&self, kb: &str, id: &str) -> Result<Vec<String>, FesError> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT rel_path FROM idx_file_stat
+                 WHERE kb = ?1 AND kind = 'md' AND entry_id = ?2
+                 ORDER BY rel_path ASC",
+            )
+            .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
+        let mut paths: Vec<String> = stmt
+            .query_map(params![kb, id], |r| r.get::<_, String>(0))
+            .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
+        if paths.is_empty() {
+            if let Some(p) = self.entry_rel_path(kb, id) {
+                paths.push(p);
+            }
+        }
+        Ok(paths)
+    }
+
+    /// Resolves an exact KB-relative `.md` path to its indexed `entry_id` (supports duplicate-ID disambiguation).
+    pub fn entry_id_by_rel_path(&self, kb: &str, rel_path: &str) -> Option<String> {
+        self.conn
+            .query_row(
+                "SELECT entry_id FROM idx_file_stat
+                 WHERE kb = ?1 AND kind = 'md' AND rel_path = ?2 AND entry_id != ''",
+                params![kb, rel_path],
+                |r| r.get(0),
+            )
+            .ok()
+    }
+
     pub fn entry_mtime_ns(&self, kb: &str, id: &str) -> Option<i64> {
         self.conn
             .query_row(

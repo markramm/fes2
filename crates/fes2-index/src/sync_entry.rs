@@ -4,10 +4,7 @@ use fes2_model::{
     split_entry_ref, EntryId, EpistemicPolicySpec, EpistemicRole, ErrorCode, FesError, FieldType,
     KbSchema, MetaKind, MetaRecord, SupersededLayerIndex, VerificationStatus,
 };
-use fes2_patch::{
-    compute_blake3_hex, evaluate_verification_with_superseded_layers, parse_entry_lenient,
-    ParsedEntry,
-};
+use fes2_patch::{evaluate_verification_with_superseded_layers, ParsedEntry};
 use fes2_protocols::{
     project_entry_protocols_with_context, ProtocolProjections, VerificationEvalContext,
 };
@@ -49,12 +46,6 @@ pub(crate) fn delete_entry_rows(
     Ok(())
 }
 
-pub(crate) fn fallback_id_from_rel_path(rel_path: &str) -> String {
-    let stem = rel_path.strip_suffix(".md").unwrap_or(rel_path);
-    let base = stem.rsplit('/').next().unwrap_or(stem);
-    EntryId::slugify(base)
-}
-
 pub(crate) fn dt_to_sortable_ns(dt: chrono::DateTime<chrono::Utc>) -> i64 {
     dt.timestamp_nanos_opt().unwrap_or_else(|| {
         if dt.timestamp() < 0 {
@@ -73,51 +64,11 @@ pub(crate) fn index_single_md_file(
     has_rtree: bool,
     (known_kbs, superseded_layers, warnings): (&[String], &SupersededLayerIndex, &mut Vec<String>),
 ) -> Result<Option<String>, FesError> {
-    let raw = match std::fs::read_to_string(&f.abs_path) {
-        Ok(raw) => raw,
-        Err(err) if err.kind() == std::io::ErrorKind::InvalidData => {
-            warnings.push(format!(
-                "{}:{}: skipped non-UTF-8 markdown file: {err}",
-                src.kb_name, f.rel_path
-            ));
-            return Ok(None);
-        }
-        Err(err) => {
-            return Err(crate::fs_scan::io_to_fes_error(
-                &err,
-                format!("failed reading '{}:{}': {err}", src.kb_name, f.rel_path),
-            ));
-        }
+    let Some((content_hash, parsed, eid)) =
+        crate::sync_links::read_and_parse_md_for_sync(src.kb_name, f, warnings)?
+    else {
+        return Ok(None);
     };
-    let fallback_id = fallback_id_from_rel_path(&f.rel_path);
-    let parsed = match parse_entry_lenient(&raw, &fallback_id) {
-        Ok(p) => p,
-        Err(err) => {
-            warnings.push(format!(
-                "{}:{}: skipped corrupt entry: {}",
-                src.kb_name, f.rel_path, err.message
-            ));
-            return Ok(None);
-        }
-    };
-    let id_str = parsed
-        .fields
-        .get("id")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or(&fallback_id);
-    let eid = match EntryId::parse_lenient(id_str)
-        .or_else(|_| EntryId::parse(&EntryId::slugify(id_str)))
-    {
-        Ok(id) => id,
-        Err(err) => {
-            warnings.push(format!(
-                "{}:{}: skipped entry with invalid id '{id_str}': {}",
-                src.kb_name, f.rel_path, err.message
-            ));
-            return Ok(None);
-        }
-    };
-    let content_hash = compute_blake3_hex(raw.as_bytes());
     let entry_type = parsed
         .fields
         .get("type")
@@ -131,13 +82,16 @@ pub(crate) fn index_single_md_file(
     if !src.schema.has_unsupported_meta_format() && eid.uses_hashed_meta_filename() {
         reconcile_hashed_meta_owner(tx, src.kb_name, &eid)?;
     }
+    if crate::sync_links::has_earlier_indexed_path(tx, src.kb_name, eid.as_str(), &f.rel_path) {
+        return Ok(Some(eid.as_str().to_owned()));
+    }
     if !deleted_ids.remove(eid.as_str()) {
         delete_entry_rows(tx, src.kb_name, eid.as_str(), has_rtree)?;
     }
     let proj = project_entry_protocols_with_context(
         src.kb_name,
         eid.as_str(),
-        src.schema.types.get(entry_type),
+        src.schema.get_type_spec(entry_type),
         &parsed,
         &meta_records,
         VerificationEvalContext {
@@ -393,7 +347,7 @@ fn index_facets_and_links(
     entry_type: &str,
     parsed: &ParsedEntry,
 ) -> Result<(), FesError> {
-    let type_spec = schema.types.get(entry_type);
+    let type_spec = schema.get_type_spec(entry_type);
     let mut seen_typed_edges: BTreeSet<(String, String, String)> = BTreeSet::new();
     for (field, val) in &parsed.fields {
         if matches!(field.as_str(), "id" | "title" | "summary") {

@@ -53,7 +53,7 @@ pub fn default_epistemic_role(relation_name: &str) -> Option<EpistemicRole> {
 struct RawFieldItemSpec {
     #[serde(rename = "type")]
     raw_type: String,
-    #[serde(default)]
+    #[serde(default, alias = "values")]
     options: Vec<String>,
     #[serde(default)]
     target_types: Vec<String>,
@@ -93,7 +93,7 @@ struct RawFieldSpec {
     raw_type: String,
     #[serde(default)]
     required: bool,
-    #[serde(default)]
+    #[serde(default, alias = "values")]
     options: Vec<String>,
     #[serde(default)]
     default: Option<serde_json::Value>,
@@ -249,13 +249,83 @@ impl KbSchema {
         self.version <= 1 || self.is_schemaless
     }
 
+    /// Resolves a canonical type name or declared type alias to its canonical type name.
+    pub fn resolve_type_name<'a>(&'a self, name: &str) -> Option<&'a str> {
+        self.resolve_type(name).map(|(canon, _)| canon)
+    }
+
+    /// Resolves a canonical type name or declared alias to `(canonical_name, &TypeSpec)`.
+    pub fn resolve_type<'a>(&'a self, name: &str) -> Option<(&'a str, &'a TypeSpec)> {
+        if let Some((canon, tspec)) = self.types.get_key_value(name) {
+            return Some((canon.as_str(), tspec));
+        }
+        self.types.iter().find_map(|(canon, tspec)| {
+            tspec
+                .aliases
+                .iter()
+                .any(|a| a == name)
+                .then_some((canon.as_str(), tspec))
+        })
+    }
+
+    /// Looks up a `TypeSpec` by either its canonical type name or any declared alias.
+    pub fn get_type_spec(&self, name: &str) -> Option<&TypeSpec> {
+        self.resolve_type(name).map(|(_, ts)| ts)
+    }
+
+    /// Returns the canonical type name and all declared aliases for `name` (whether `name` is
+    /// the canonical spelling or one of its aliases), or empty if unknown.
+    pub fn type_and_aliases<'a>(&'a self, name: &str) -> Vec<&'a str> {
+        let Some((canon, tspec)) = self.resolve_type(name) else {
+            return Vec::new();
+        };
+        let mut out = Vec::with_capacity(1 + tspec.aliases.len());
+        out.push(canon);
+        for alias in &tspec.aliases {
+            if !out.contains(&alias.as_str()) {
+                out.push(alias.as_str());
+            }
+        }
+        out
+    }
+
+    /// Validates that declared `aliases` on `types.*` are non-empty and never collide with
+    /// any canonical type name or another alias.
+    pub(crate) fn validate_type_aliases(&self) -> Result<(), FesError> {
+        let mut seen: BTreeMap<&str, &str> = BTreeMap::new();
+        for (type_name, tspec) in &self.types {
+            for raw_alias in &tspec.aliases {
+                let alias = raw_alias.trim();
+                if alias.is_empty() || alias != raw_alias {
+                    return Err(FesError::new(
+                        ErrorCode::SchemaMismatch,
+                        format!("type '{type_name}' declares invalid empty or whitespace-padded alias '{raw_alias}'"),
+                    ));
+                }
+                if self.types.contains_key(alias) {
+                    return Err(FesError::new(
+                        ErrorCode::SchemaMismatch,
+                        format!("type '{type_name}' alias '{alias}' collides with canonical type '{alias}'"),
+                    ));
+                }
+                if let Some(prev_type) = seen.insert(alias, type_name.as_str()) {
+                    return Err(FesError::new(
+                        ErrorCode::SchemaMismatch,
+                        format!("type '{type_name}' alias '{alias}' collides with alias already declared on type '{prev_type}'"),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Resolves whether undeclared frontmatter fields are strictly rejected for `entry_type`.
     ///
     /// Precedence: per-type `strict_fields` / `allow_undeclared_fields`, then KB-level
     /// `strict_fields` / `allow_undeclared_fields`, then format default (`false` for Format 1 /
     /// schema-less per ADR-0055 Decision 6.4; `true` for legacy FeS2 `version: 2`).
     pub fn is_strict_fields(&self, entry_type: Option<&str>) -> bool {
-        if let Some(tspec) = entry_type.and_then(|t| self.types.get(t)) {
+        if let Some(tspec) = entry_type.and_then(|t| self.get_type_spec(t)) {
             if let Some(strict) = tspec.strict_fields {
                 return strict;
             }
@@ -485,5 +555,33 @@ mod tests {
         let schema = KbSchema::parse_yaml(yaml).unwrap();
         assert_eq!(schema.version, 1);
         assert!(schema.types.is_empty());
+    }
+
+    #[test]
+    fn validates_and_resolves_type_aliases_and_v1_select_values() {
+        let yaml = "version: 2\nname: ops\ntypes:\n  conductor-tick:\n    aliases: [conductor_tick, tick]\n    fields:\n      stage: { type: select, values: [open, closed] }\n  note: { fields: {} }\n";
+        let schema = KbSchema::parse_yaml(yaml).unwrap();
+        for q in ["conductor-tick", "conductor_tick", "tick"] {
+            assert_eq!(schema.resolve_type_name(q), Some("conductor-tick"));
+        }
+        assert_eq!(schema.resolve_type_name("bogus"), None);
+        assert_eq!(
+            schema.type_and_aliases("conductor_tick"),
+            vec!["conductor-tick", "conductor_tick", "tick"]
+        );
+        assert_eq!(
+            schema.types["conductor-tick"].fields["stage"].options,
+            vec!["open", "closed"]
+        );
+        for bad in [
+            "version: 2\nname: bad\ntypes:\n  a:\n    aliases: [\"\"]\n",
+            "version: 2\nname: bad\ntypes:\n  a:\n    aliases: [b]\n  b: {}\n",
+            "version: 2\nname: bad\ntypes:\n  a:\n    aliases: [x]\n  b:\n    aliases: [x]\n",
+        ] {
+            assert_eq!(
+                KbSchema::parse_yaml(bad).unwrap_err().code,
+                ErrorCode::SchemaMismatch
+            );
+        }
     }
 }

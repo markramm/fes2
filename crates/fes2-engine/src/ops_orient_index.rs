@@ -171,6 +171,7 @@ pub(crate) fn summarize_kb_from_index(
                 tname.clone(),
                 KbTypeSummary {
                     description: None,
+                    aliases: Vec::new(),
                     fields: BTreeMap::new(),
                     states: Vec::new(),
                     state_machine: None,

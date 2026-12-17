@@ -104,6 +104,7 @@ fn migrate_max_entries_keeps_full_catalog_and_out_preserves_library_name() {
             normalize_types: false,
             type_map: None,
             qualify_cross_kb_links: true,
+            ..MigrateRequest::default()
         }))
         .unwrap()
     else {
@@ -187,6 +188,7 @@ fn migrate_qualify_cross_kb_refreshes_verified_v2_meta_hashes_for_default_and_pi
                 normalize_types: false,
                 type_map: None,
                 qualify_cross_kb_links: true,
+                ..MigrateRequest::default()
             }))
             .unwrap()
         else {
@@ -262,6 +264,7 @@ fn migrate_warns_on_unreadable_sibling_and_name_override_avoids_self_qualify() {
             normalize_types: false,
             type_map: None,
             qualify_cross_kb_links: true,
+            ..MigrateRequest::default()
         }))
         .unwrap()
     else {
@@ -289,6 +292,7 @@ fn migrate_warns_on_unreadable_sibling_and_name_override_avoids_self_qualify() {
             normalize_types: false,
             type_map: None,
             qualify_cross_kb_links: true,
+            ..MigrateRequest::default()
         }))
         .unwrap()
     else {

@@ -163,9 +163,9 @@ fn corpus_idless_hand_authored_supports_sync_query_patch_lint_and_pin_ids() -> T
     let (qc, q_val, qe) = run_fes(&kb_dir, &cache, &["query", "Nested YAML metadata"])?;
     assert_eq!(qc, 0, "query failed: {qe}");
     assert_eq!(q_val["total"], 1);
-    assert_eq!(q_val["hits"][0]["id"], "field-guide");
+    assert_eq!(q_val["hits"][0]["id"], "notes/field-guide");
 
-    let (gc, g_val, ge) = run_fes(&kb_dir, &cache, &["get", "field-guide"])?;
+    let (gc, g_val, ge) = run_fes(&kb_dir, &cache, &["get", "notes/field-guide"])?;
     assert_eq!(gc, 0, "get failed: {ge}");
     assert_eq!(g_val["fields"]["metadata"]["owner"], "ops-team");
     assert_eq!(g_val["fields"]["metadata"]["review"]["tier"], "standard");
@@ -177,7 +177,7 @@ fn corpus_idless_hand_authored_supports_sync_query_patch_lint_and_pin_ids() -> T
         &cache,
         &[
             "patch",
-            "field-guide",
+            "notes/field-guide",
             "--set",
             "category=field-ops",
             "--replace-block",

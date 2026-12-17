@@ -7,6 +7,7 @@ use std::fmt;
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ErrorCode {
     NotFound,
+    Ambiguous,
     DuplicateId,
     ValidationFailed,
     TransitionDenied,
@@ -50,6 +51,7 @@ impl ErrorCode {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::NotFound => "NOT_FOUND",
+            Self::Ambiguous => "AMBIGUOUS",
             Self::DuplicateId => "DUPLICATE_ID",
             Self::ValidationFailed => "VALIDATION_FAILED",
             Self::TransitionDenied => "TRANSITION_DENIED",
@@ -73,6 +75,7 @@ impl ErrorCode {
     pub fn exit_category(self) -> ExitCategory {
         match self {
             Self::NotFound
+            | Self::Ambiguous
             | Self::DuplicateId
             | Self::ValidationFailed
             | Self::TransitionDenied
@@ -111,6 +114,8 @@ pub struct FesErrorDetails {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub candidate_kbs: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub candidate_paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub violations: Vec<FieldViolation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_hash: Option<String>,
@@ -125,6 +130,7 @@ impl FesErrorDetails {
         self.suggestion.is_none()
             && self.did_you_mean.is_empty()
             && self.candidate_kbs.is_empty()
+            && self.candidate_paths.is_empty()
             && self.violations.is_empty()
             && self.current_hash.is_none()
             && self.current_body_hash.is_none()
@@ -176,6 +182,12 @@ impl FesError {
             .map_or(&[], |d| d.candidate_kbs.as_slice())
     }
 
+    pub fn candidate_paths(&self) -> &[String] {
+        self.details
+            .as_deref()
+            .map_or(&[], |d| d.candidate_paths.as_slice())
+    }
+
     pub fn violations(&self) -> &[FieldViolation] {
         self.details
             .as_deref()
@@ -220,6 +232,13 @@ impl FesError {
     pub fn with_candidate_kbs(mut self, kbs: Vec<String>) -> Self {
         if !kbs.is_empty() {
             self.details_mut().candidate_kbs = kbs;
+        }
+        self
+    }
+
+    pub fn with_candidate_paths(mut self, paths: Vec<String>) -> Self {
+        if !paths.is_empty() {
+            self.details_mut().candidate_paths = paths;
         }
         self
     }

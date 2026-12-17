@@ -128,6 +128,8 @@ pub struct QueryOutcome {
 pub struct KbTypeSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
     pub fields: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub states: Vec<String>,
@@ -263,6 +265,15 @@ pub struct SyncOutcome {
     pub warnings: Vec<String>,
 }
 
+/// Record of an id-less file whose pinned ID differs from its ADR-0042 path-derived ID.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PinIdChange {
+    pub kb: String,
+    pub path: String,
+    pub derived_id: String,
+    pub pinned_id: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MigrateOutcome {
     pub source: String,
@@ -311,6 +322,9 @@ pub struct MigrateOutcome {
     /// Deterministic unified diffs generated under `--pin-ids --dry-run`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub diffs: Vec<String>,
+    /// Files whose pinned ID differs from their ADR-0042 path-derived ID.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub id_changes: Vec<PinIdChange>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

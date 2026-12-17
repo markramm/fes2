@@ -352,7 +352,7 @@ fn lint_single_kb(
 
         lint_entry_schema_and_links(vctx, &id, &etype, &rel_path, &parsed, findings);
 
-        if let Some(tspec) = handle.schema().types.get(&etype) {
+        if let Some(tspec) = handle.schema().get_type_spec(&etype) {
             if tspec.enforce_path {
                 if let Some(def_path) = &tspec.default_path {
                     let expected_prefix = def_path.split('{').next().unwrap_or("");

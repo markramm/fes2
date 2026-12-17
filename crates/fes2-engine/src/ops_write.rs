@@ -36,10 +36,14 @@ pub fn exec_create(
     reconcile_pending_deletes_locked(handle)?;
     index.sync_kb(&handle.as_disk_source())?;
 
+    let canonical_type = handle
+        .schema()
+        .resolve_type_name(&req.entry_type)
+        .unwrap_or(&req.entry_type);
     let (eid, rel_path, prepared_fields) = prepare_new_entry(
         handle,
         index,
-        &req.entry_type,
+        canonical_type,
         req.id.as_deref(),
         &req.title,
         &req.fields,
@@ -48,15 +52,15 @@ pub fn exec_create(
     let md = create_entry_markdown(&NewEntrySpec {
         id: eid.as_str(),
         title: &req.title,
-        entry_type: &req.entry_type,
+        entry_type: canonical_type,
         summary: req.summary.as_deref(),
         tags: &req.tags,
         fields: &prepared_fields,
         body: &req.body,
     });
     let parsed = parse_entry(&md)?;
-    validate_entry_fields(handle, &req.entry_type, &parsed.fields)?;
-    check_unique_while_open(handle, index, &req.entry_type, eid.as_str(), &parsed.fields)?;
+    validate_entry_fields(handle, canonical_type, &parsed.fields)?;
+    check_unique_while_open(handle, index, canonical_type, eid.as_str(), &parsed.fields)?;
 
     if index.entry_exists(handle.name(), eid.as_str()) {
         return Err(FesError::new(
@@ -313,7 +317,7 @@ fn enforce_patch_state_and_dedupe(
     before_fields: &std::collections::BTreeMap<String, serde_json::Value>,
     after_fields: &std::collections::BTreeMap<String, serde_json::Value>,
 ) -> Result<(), FesError> {
-    if let Some(tspec) = ctx.handle.schema().types.get(ctx.entry_type) {
+    if let Some(tspec) = ctx.handle.schema().get_type_spec(ctx.entry_type) {
         if transitions_into_settled(tspec, before_fields, after_fields) {
             ctx.scoped
                 .require_capability(ctx.handle.name(), Capability::TransitionApprove)?;
@@ -366,7 +370,7 @@ fn resolve_patch_target_type<'a>(before_type: &'a str, ops: &'a [PatchOp]) -> &'
 }
 
 fn coerce_patch_ops(handle: &KbHandle, entry_type: &str, ops: &[PatchOp]) -> Vec<PatchOp> {
-    let tspec_opt = handle.schema().types.get(entry_type);
+    let tspec_opt = handle.schema().get_type_spec(entry_type);
     ops.iter()
         .map(|op| match op {
             PatchOp::Set { field, value } => {

@@ -202,15 +202,18 @@ pub enum Commands {
     /// Append a typed relation link between two entries (`<SRC> <REL> <DST>`)
     Link(LinkArgs),
 
-    /// Read one or more entries (`<ID>`, `<KB>:<ID>`, or `-` to read newline-delimited IDs from stdin)
+    /// Read one or more entries (`<ID>`, `<KB>:<ID>`, `<REL_PATH>.md`, or `-` to read newline-delimited IDs from stdin)
     #[command(visible_alias = "show")]
     Get {
-        /// Entry ID(s), `<kb>:<id>` handle(s), or `-` to read IDs from stdin
-        #[arg(value_name = "ID", required = true)]
+        /// Entry ID(s), `<kb>:<id>` handle(s), `<rel_path>.md`, or `-` to read IDs from stdin
+        #[arg(value_name = "ID", required_unless_present = "path")]
         targets: Vec<String>,
         /// Optional knowledge base name when IDs are unqualified
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
+        /// Exact KB-relative `.md` path to disambiguate duplicate entry IDs
+        #[arg(long = "path", value_name = "REL_PATH")]
+        path: Option<String>,
         /// Truncate Markdown body preview to N lines (marks `body_truncated: true`)
         #[arg(long = "max-lines")]
         max_lines: Option<usize>,

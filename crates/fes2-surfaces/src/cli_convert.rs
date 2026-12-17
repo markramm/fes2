@@ -112,10 +112,11 @@ fn into_core_request(cmd: Commands, base_cwd: &Path) -> Result<Request, FesError
         Commands::Get {
             targets,
             kb,
+            path,
             max_lines,
             no_fields,
             from_index,
-        } => build_get_request(targets, kb, max_lines, !no_fields, from_index),
+        } => build_get_request(targets, kb, path, max_lines, !no_fields, from_index),
         Commands::Section {
             id,
             selector,
@@ -313,12 +314,40 @@ fn build_feedback_request(
 fn build_get_request(
     raw_ids: Vec<String>,
     kb: Option<String>,
+    path_override: Option<String>,
     max_lines: Option<usize>,
     include_fields: bool,
     from_index: bool,
 ) -> Result<Request, FesError> {
     if let Some(lines) = max_lines {
         validate_max_body_lines(lines)?;
+    }
+    if let Some(raw_path) = path_override {
+        let clean_path = raw_path.trim();
+        if clean_path.is_empty() {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                "--path cannot be empty",
+            ));
+        }
+        if raw_ids.len() > 1 {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                "--path can only be combined with at most one entry ID",
+            ));
+        }
+        let target_kb = kb.or_else(|| {
+            raw_ids
+                .first()
+                .and_then(|t| fes2_model::split_entry_ref(t).0.map(str::to_owned))
+        });
+        return Ok(Request::Get(GetRequest {
+            kb: target_kb,
+            id: clean_path.to_owned(),
+            max_body_lines: max_lines,
+            include_fields,
+            from_index,
+        }));
     }
     let mut expanded = Vec::new();
     for item in raw_ids {

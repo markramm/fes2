@@ -15,6 +15,7 @@ use crate::queue_workflows::{
 };
 pub use crate::request_types::{
     CacheGcRequest, FeedbackRequest, InitRequest, InitTemplate, MigrateRequest, PatchOp,
+    PinIdStrategy,
 };
 use crate::where_clause::WhereClause;
 use schemars::JsonSchema;

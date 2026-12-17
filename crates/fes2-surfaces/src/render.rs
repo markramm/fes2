@@ -269,6 +269,12 @@ pub fn render_error(err: &FesError, format: OutputFormat) -> String {
                     err.candidate_kbs().join(", ")
                 ));
             }
+            if !err.candidate_paths().is_empty() {
+                out.push_str(&format!(
+                    "\n  candidate paths: {}",
+                    err.candidate_paths().join(", ")
+                ));
+            }
             out
         }
     }

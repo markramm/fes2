@@ -53,8 +53,9 @@ pub use outcome::{
     EntryProjection, FacetBucket, FeedbackOutcome, HealthOutcome, InitOutcome, KbLintSummary,
     KbOrientSummary, KbTypeSummary, LeftOutItem, LintFinding, LintOutcome, LintSeverity,
     MetaOutcome, MetaRecordWithStatus, MigrateOutcome, NeighborEdge, NeighborsOutcome,
-    OrientOutcome, Outcome, QualifiedLinkDetail, QuantityAggregation, QueryOutcome, SchemaKbDetail,
-    SchemaOutcome, SectionOutcome, SyncOutcome, UnreadableKb, WriteOutcome, KNOWN_LINT_RULES,
+    OrientOutcome, Outcome, PinIdChange, QualifiedLinkDetail, QuantityAggregation, QueryOutcome,
+    SchemaKbDetail, SchemaOutcome, SectionOutcome, SyncOutcome, UnreadableKb, WriteOutcome,
+    KNOWN_LINT_RULES,
 };
 pub use queue::{
     AuthMode, CommitOutcome, CommitRequest, LeaseOutcome, LeaseRecord, Principal, PulseEvent,
@@ -78,7 +79,7 @@ pub use request::{
     CacheGcRequest, CreateRequest, DeleteRequest, FeedbackRequest, GetRequest, InitRequest,
     InitTemplate, LintRequest, MetaAppendRequest, MetaListRequest, MetaResolveRequest,
     MigrateRequest, MoveRequest, NeighborsRequest, OrientRequest, PatchOp, PatchRequest,
-    QueryRequest, Request, SchemaRequest, SearchMode, SectionRequest,
+    PinIdStrategy, QueryRequest, Request, SchemaRequest, SearchMode, SectionRequest,
 };
 pub use schema::{
     is_default_settled_status, DedupeSpec, EpistemicPolicySpec, EpistemicRole, FieldItemSpec,

@@ -44,7 +44,7 @@ pub fn exec_queue_check_ready(
         })?;
     let fields: serde_json::Map<String, Value> =
         serde_json::from_str(&summary.fields_json).unwrap_or_default();
-    let tspec_opt = handle.schema().types.get(&summary.entry_type);
+    let tspec_opt = handle.schema().get_type_spec(&summary.entry_type);
     let slots_opt = tspec_opt.and_then(claimable_slots_for);
     let key = handle.lease_key(&clean_id);
     let active_lease = index.active_lease_for(&key)?;
@@ -116,7 +116,7 @@ fn disk_claim_for_check_ready(target: &CheckReadyTarget<'_>, status: &str) -> Di
     if !target.slots.write_through && target.active_lease.is_some() {
         return DiskClaimState::Unclaimed;
     }
-    let Some(tspec) = target.handle.schema().types.get(target.entry_type) else {
+    let Some(tspec) = target.handle.schema().get_type_spec(target.entry_type) else {
         return DiskClaimState::Unclaimed;
     };
     inspect_disk_claim_state(&DiskClaimQuery {
@@ -450,7 +450,7 @@ fn extract_ask_item(
     let summary = index.get_entry_summary(handle.name(), eid)?;
     let fields: serde_json::Map<String, Value> =
         serde_json::from_str(&summary.fields_json).unwrap_or_default();
-    let tspec = handle.schema().types.get(etype);
+    let tspec = handle.schema().get_type_spec(etype);
     let slots = tspec.and_then(claimable_slots_for);
     let state_field = slots
         .as_ref()

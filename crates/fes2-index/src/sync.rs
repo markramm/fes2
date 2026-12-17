@@ -461,7 +461,7 @@ fn sync_meta_files(
 fn resolve_hashed_meta_entry_id(tx: &Transaction<'_>, kb: &str, fname: &str) -> Option<String> {
     let mut stmt = tx
         .prepare_cached(
-            "SELECT id FROM idx_entry WHERE kb = ?1 AND (length(id) > 180 OR instr(id, '/') > 0)",
+            "SELECT id FROM idx_entry WHERE kb = ?1 AND (length(id) > 78 OR instr(id, '/') > 0)",
         )
         .ok()?;
     let found = stmt
