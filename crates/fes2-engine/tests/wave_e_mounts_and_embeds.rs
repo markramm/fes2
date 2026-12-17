@@ -83,6 +83,7 @@ fn build_denied_write_requests() -> Vec<(&'static str, Request)> {
                 }],
                 dry_run: false,
                 reason: None,
+                ..Default::default()
             }),
         ),
         (
