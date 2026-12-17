@@ -534,6 +534,20 @@ fn render_entry_text(e: &EntryProjection, hide_fields: bool) -> String {
     lines.join("\n")
 }
 
+pub(crate) fn format_neighbor_status(e: &fes2_model::NeighborEdge) -> String {
+    if let Some(state) = e.epistemic_state {
+        return epistemic_badge(state).to_owned();
+    }
+    if !e.resolved && !e.candidate_kbs.is_empty() {
+        return format!(
+            "missing in {}; exists in {}",
+            e.kb,
+            e.candidate_kbs.join(", ")
+        );
+    }
+    "missing".to_owned()
+}
+
 fn render_neighbors_text(n: &NeighborsOutcome) -> String {
     let mut lines = vec![format!(
         "[{}] {}:{} ({} edges)",
@@ -543,7 +557,7 @@ fn render_neighbors_text(n: &NeighborsOutcome) -> String {
         n.edges.len()
     )];
     for e in &n.edges {
-        let ep_str = e.epistemic_state.map_or("missing", epistemic_badge);
+        let ep_str = format_neighbor_status(e);
         let hop_tag = if e.hop > 1 {
             format!(" [hop={} via={}]", e.hop, e.via.as_deref().unwrap_or("-"))
         } else {

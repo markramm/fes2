@@ -377,6 +377,7 @@ fn pull_next_durable_checks_write_cap_and_board_places_no_in_progress_schema() {
             run_id: None,
             ttl_secs: 300,
             durable: true,
+            ..QueuePullNextRequest::default()
         }))
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::PermissionDenied);

@@ -440,13 +440,18 @@ fn summarize_neighbors(n: &NeighborsOutcome) -> String {
     )];
     let max_rows = if n.edges.len() > 5 { 4 } else { 5 };
     for e in n.edges.iter().take(max_rows) {
+        let status = match e.epistemic_state {
+            Some(state) => ep_label(state).to_owned(),
+            None if !e.resolved && !e.candidate_kbs.is_empty() => format!(
+                "missing in {}; exists in {}",
+                e.kb,
+                e.candidate_kbs.join(", ")
+            ),
+            None => "missing".to_owned(),
+        };
         lines.push(format!(
-            "  {} --{}--> {}:{} [{}]",
-            e.direction,
-            e.relation,
-            e.kb,
-            e.id,
-            e.epistemic_state.map_or("missing", ep_label)
+            "  {} --{}--> {}:{} [{status}]",
+            e.direction, e.relation, e.kb, e.id
         ));
     }
     if n.edges.len() > 5 {

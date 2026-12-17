@@ -123,6 +123,7 @@ pub fn pull_next(engine: &Engine, worker: &str) -> QueuePullNextOutcome {
         run_id: None,
         ttl_secs: 300,
         durable: false,
+        ..QueuePullNextRequest::default()
     };
     unwrap_outcome!(
         exec_ok(engine, Request::QueuePullNext(req)),

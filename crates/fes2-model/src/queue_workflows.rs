@@ -17,6 +17,10 @@ where
     Ok(Option::<u64>::deserialize(deserializer)?.unwrap_or_else(default_lease_ttl_secs))
 }
 
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct QueueCheckReadyRequest {
     #[serde(default)]
@@ -225,6 +229,24 @@ pub struct QueuePullNextRequest {
     pub ttl_secs: u64,
     #[serde(default)]
     pub durable: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude_prefixes: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub leaf_only: bool,
+}
+
+impl Default for QueuePullNextRequest {
+    fn default() -> Self {
+        Self {
+            kb: None,
+            worker_id: None,
+            run_id: None,
+            ttl_secs: default_lease_ttl_secs(),
+            durable: false,
+            exclude_prefixes: Vec::new(),
+            leaf_only: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

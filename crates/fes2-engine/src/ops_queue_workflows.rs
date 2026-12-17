@@ -2,8 +2,8 @@ use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::ops_queue::{collect_queue, sort_queue_items};
 use crate::ops_queue_durable::{
-    apply_durable_claim_on_disk, durable_release_patch_ops, latest_durable_claim_meta_holder,
-    record_durable_claim_released_meta, DurableClaimApply, DurableReleaseMeta,
+    apply_durable_claim_on_disk, durable_release_patch_ops, release_after_workflow,
+    release_review_leases, DurableClaimApply,
 };
 use crate::ops_queue_gates::{
     effective_worker, enforce_review_approve_gates, enforce_submit_gates,
@@ -11,7 +11,7 @@ use crate::ops_queue_gates::{
 };
 use crate::ops_queue_helpers::{
     append_queue_meta_record, append_transition_work_log, is_item_ready, next_queue_meta_id,
-    ClaimableSlots, TransitionLogParams,
+    rules::apply_queue_item_filters, ClaimableSlots, TransitionLogParams,
 };
 use crate::ops_read::{locate_entry, read_meta_with_status};
 use crate::ops_write::exec_patch;
@@ -27,17 +27,17 @@ use fes2_patch::parse_entry_lenient;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-pub fn exec_queue_pull_next(
+fn collect_pull_next_candidates(
     scoped: &ScopedLibrary<'_>,
-    index: &mut SqliteIndex,
+    index: &SqliteIndex,
     req: &QueuePullNextRequest,
-) -> Result<QueuePullNextOutcome, FesError> {
-    if let Some(kb) = req.kb.as_deref() {
-        let _ = scoped.resolve_kb_for(Some(kb), Capability::Claim)?;
-        if req.durable {
-            let _ = scoped.resolve_kb_for(Some(kb), Capability::Write)?;
-        }
-    }
+) -> Result<
+    (
+        crate::ops_queue_helpers::CollectedQueue,
+        Vec<fes2_model::QueueItem>,
+    ),
+    FesError,
+> {
     let collected = collect_queue(scoped, index, req.kb.as_deref())?;
     let mut candidates: Vec<_> = collected
         .items
@@ -49,7 +49,30 @@ pub fn exec_queue_pull_next(
         })
         .cloned()
         .collect();
+    let scope = scoped.read_scope();
+    apply_queue_item_filters(
+        &mut candidates,
+        index,
+        &scope,
+        &req.exclude_prefixes,
+        req.leaf_only,
+    )?;
     sort_queue_items(&mut candidates);
+    Ok((collected, candidates))
+}
+
+pub fn exec_queue_pull_next(
+    scoped: &ScopedLibrary<'_>,
+    index: &mut SqliteIndex,
+    req: &QueuePullNextRequest,
+) -> Result<QueuePullNextOutcome, FesError> {
+    if let Some(kb) = req.kb.as_deref() {
+        let _ = scoped.resolve_kb_for(Some(kb), Capability::Claim)?;
+        if req.durable {
+            let _ = scoped.resolve_kb_for(Some(kb), Capability::Write)?;
+        }
+    }
+    let (collected, candidates) = collect_pull_next_candidates(scoped, index, req)?;
 
     if candidates.is_empty() {
         return Ok(QueuePullNextOutcome {
@@ -185,7 +208,7 @@ pub fn exec_queue_submit(
             },
         )?;
     }
-    crate::ops_queue::release_after_workflow(
+    release_after_workflow(
         handle,
         index,
         &clean_id,
@@ -303,26 +326,6 @@ pub fn exec_queue_review(
     })
 }
 
-fn release_review_leases(
-    handle: &KbHandle,
-    index: &mut SqliteIndex,
-    clean_id: &str,
-    reviewer: &str,
-) -> Result<Option<fes2_model::LeaseRecord>, FesError> {
-    let key = handle.lease_key(clean_id);
-    let _ = index.release_lease(&key, None)?;
-    if let Some(prev_holder) = latest_durable_claim_meta_holder(handle, clean_id) {
-        let rel = DurableReleaseMeta {
-            clean_id,
-            caller: reviewer,
-            previous_holder: &prev_holder,
-            force: false,
-        };
-        record_durable_claim_released_meta(handle, index, &rel)?;
-    }
-    index.active_lease_for(&key)
-}
-
 pub fn exec_queue_park(
     scoped: &ScopedLibrary<'_>,
     index: &mut SqliteIndex,
@@ -408,7 +411,7 @@ pub fn exec_queue_park(
             ..PatchRequest::default()
         },
     )?;
-    crate::ops_queue::release_after_workflow(
+    release_after_workflow(
         handle,
         index,
         &clean_id,

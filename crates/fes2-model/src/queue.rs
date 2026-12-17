@@ -109,6 +109,10 @@ pub struct QueueReadyRequest {
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub where_clauses: Vec<WhereClause>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude_prefixes: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub leaf_only: bool,
 }
 
 impl Default for QueueReadyRequest {
@@ -120,6 +124,8 @@ impl Default for QueueReadyRequest {
             entry_types: Vec::new(),
             tags: Vec::new(),
             where_clauses: Vec::new(),
+            exclude_prefixes: Vec::new(),
+            leaf_only: false,
         }
     }
 }

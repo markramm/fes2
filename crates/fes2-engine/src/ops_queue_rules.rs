@@ -7,11 +7,12 @@ use crate::library::KbHandle;
 use crate::ops_queue_durable::{active_durable_claim_holder, DurableHolderQuery};
 use crate::ops_queue_helpers::{BoardLaneSpec, ClaimableSlots};
 use chrono::{DateTime, NaiveDate, Utc};
-use fes2_index::QueueEntryRow;
+use fes2_index::{QueueEntryRow, SqliteIndex};
 use fes2_model::{
-    is_default_settled_status, ErrorCode, FesError, LeaseRecord, QueueItem, TypeSpec,
+    is_default_settled_status, ErrorCode, FesError, LeaseRecord, QueueItem, ReadScope, TypeSpec,
 };
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 #[derive(Debug, Clone)]
 pub(crate) enum ExcludeScalar {
@@ -240,6 +241,25 @@ fn resolve_dotted_map_path<'a>(
     Some(cur)
 }
 
+fn collect_entry_assignees(
+    fields: &serde_json::Map<String, Value>,
+    assignee_field: &str,
+) -> Vec<String> {
+    let primary = field_assignees(fields, assignee_field);
+    if !primary.is_empty() {
+        return primary;
+    }
+    for fallback in ["assignee", "owner"] {
+        if fallback != assignee_field {
+            let found = field_assignees(fields, fallback);
+            if !found.is_empty() {
+                return found;
+            }
+        }
+    }
+    Vec::new()
+}
+
 pub(crate) fn claimable_exclusion_reasons(
     id: &str,
     fields: &serde_json::Map<String, Value>,
@@ -254,7 +274,7 @@ pub(crate) fn claimable_exclusion_reasons(
         }
     }
     if !slots.exclusions.exclude_assignees.is_empty() {
-        for assignee in field_assignees(fields, &slots.assignee_field) {
+        for assignee in collect_entry_assignees(fields, &slots.assignee_field) {
             if slots
                 .exclusions
                 .exclude_assignees
@@ -440,5 +460,50 @@ pub(crate) fn check_claim_retest_and_exclusions(
             "This entry is excluded by protocols.claimable rules in kb.yaml; inspect with `fes queue check-ready {kb}:{clean_id}`."
         )));
     }
+    Ok(())
+}
+
+/// Applies per-request `--exclude-prefix` and `--leaf-only` filters to ready/pull-next queue items.
+pub(crate) fn apply_queue_item_filters(
+    items: &mut Vec<QueueItem>,
+    index: &SqliteIndex,
+    scope: &ReadScope,
+    exclude_prefixes: &[String],
+    leaf_only: bool,
+) -> Result<(), FesError> {
+    let clean_prefixes: Vec<String> = exclude_prefixes
+        .iter()
+        .map(|p| p.trim().to_ascii_lowercase())
+        .filter(|p| !p.is_empty())
+        .collect();
+    if clean_prefixes.is_empty() && !leaf_only {
+        return Ok(());
+    }
+    let parent_targets: BTreeSet<(String, String)> = if leaf_only {
+        index.referenced_parent_targets_in_scope(scope)?
+    } else {
+        BTreeSet::new()
+    };
+    items.retain(|item| {
+        let lower_id = item.id.to_ascii_lowercase();
+        if clean_prefixes.iter().any(|p| lower_id.starts_with(p)) {
+            return false;
+        }
+        if leaf_only {
+            if lower_id.starts_with("epic-") {
+                return false;
+            }
+            if parent_targets.contains(&(item.kb.clone(), item.id.clone())) {
+                return false;
+            }
+            if let Some(kind) = index.scalar_field_value(&item.kb, &item.id, "kind") {
+                let k = kind.trim();
+                if k.eq_ignore_ascii_case("epic") || k.eq_ignore_ascii_case("milestone") {
+                    return false;
+                }
+            }
+        }
+        true
+    });
     Ok(())
 }

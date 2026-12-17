@@ -358,7 +358,7 @@ fn render_neighbors_markdown(n: &NeighborsOutcome) -> String {
         lines.push("| Direction | Relation | Target | Epistemic | Hop |".to_owned());
         lines.push("| --- | --- | --- | --- | ---: |".to_owned());
         for e in &n.edges {
-            let ep = e.epistemic_state.map_or("missing", ep_badge);
+            let ep = crate::render::format_neighbor_status(e);
             lines.push(format!(
                 "| {} | `{}` | `{}:{}` | {} | {} |",
                 e.direction, e.relation, e.kb, e.id, ep, e.hop

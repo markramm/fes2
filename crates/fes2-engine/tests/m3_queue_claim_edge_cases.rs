@@ -479,6 +479,7 @@ fn race_pull_next_durable(
                         run_id: Some(format!("run-{idx}")),
                         ttl_secs: 300,
                         durable: true,
+                        ..QueuePullNextRequest::default()
                     }))
                 })
             })
@@ -534,6 +535,7 @@ fn pull_next_durable_enforces_readonly_kb_and_concurrent_single_winner() {
                 run_id: None,
                 ttl_secs: 300,
                 durable: true,
+                ..QueuePullNextRequest::default()
             }))
             .unwrap_err()
             .code,

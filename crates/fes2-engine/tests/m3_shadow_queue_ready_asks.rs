@@ -142,6 +142,7 @@ fn pull_next_id(eng: &Engine, worker: &str) -> String {
             run_id: None,
             ttl_secs: 300,
             durable: false,
+            ..QueuePullNextRequest::default()
         }))
         .unwrap();
     let p = if let Outcome::QueuePullNext(p) = out {

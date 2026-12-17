@@ -499,3 +499,45 @@ pub(crate) fn record_durable_claim_released_meta(
     };
     append_queue_meta_record(handle, params.clean_id, &record, index)
 }
+
+pub(crate) fn release_after_workflow(
+    handle: &KbHandle,
+    index: &mut SqliteIndex,
+    clean_id: &str,
+    caller: &str,
+    durable_holder: Option<&str>,
+    force: bool,
+) -> Result<(), FesError> {
+    let key = handle.lease_key(clean_id);
+    let _ = index.release_lease(&key, (!force).then_some(caller))?;
+    if let Some(prev_holder) = durable_holder {
+        let meta = DurableReleaseMeta {
+            clean_id,
+            caller,
+            previous_holder: prev_holder,
+            force,
+        };
+        record_durable_claim_released_meta(handle, index, &meta)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn release_review_leases(
+    handle: &KbHandle,
+    index: &mut SqliteIndex,
+    clean_id: &str,
+    reviewer: &str,
+) -> Result<Option<fes2_model::LeaseRecord>, FesError> {
+    let key = handle.lease_key(clean_id);
+    let _ = index.release_lease(&key, None)?;
+    if let Some(prev_holder) = latest_durable_claim_meta_holder(handle, clean_id) {
+        let rel = DurableReleaseMeta {
+            clean_id,
+            caller: reviewer,
+            previous_holder: &prev_holder,
+            force: false,
+        };
+        record_durable_claim_released_meta(handle, index, &rel)?;
+    }
+    index.active_lease_for(&key)
+}

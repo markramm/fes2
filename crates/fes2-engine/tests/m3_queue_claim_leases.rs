@@ -196,6 +196,7 @@ fn durable_claim_persists_across_full_cache_deletion_and_enforces_ownership() {
             run_id: None,
             ttl_secs: 600,
             durable: true,
+            ..QueuePullNextRequest::default()
         }))
         .unwrap()
     else {

@@ -274,6 +274,8 @@ pub(crate) fn build_queue_act(obj: &Obj) -> Result<Request, FesError> {
             "retest_after",
             "force",
             "durable",
+            "exclude_prefixes",
+            "leaf_only",
         ],
     )?;
     let action = req_str(obj, "action")?;
@@ -294,6 +296,8 @@ pub(crate) fn build_queue_act(obj: &Obj) -> Result<Request, FesError> {
             run_id: opt_str(obj, "run_id")?,
             ttl_secs: ttl_opt.unwrap_or(1800),
             durable,
+            exclude_prefixes: opt_str_list(obj, "exclude_prefixes")?,
+            leaf_only: opt_bool(obj, "leaf_only")?.unwrap_or(false),
         }));
     }
     let id = req_str(obj, "id")?;

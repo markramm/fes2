@@ -275,6 +275,9 @@ pub struct TimelineArgs {
     /// Filter by frontmatter field or protocol predicate (repeatable)
     #[arg(short = 'w', long = "where")]
     pub where_clauses: Vec<String>,
+    /// Filter by computed truth-functional epistemic state (`compromised`, `stale`, `contested`, `verified`, etc.)
+    #[arg(long = "epistemic", value_enum)]
+    pub epistemic: Option<CliEpistemic>,
     /// Include entries at or after ISO date / RFC3339 timestamp
     #[arg(long = "since")]
     pub since: Option<String>,

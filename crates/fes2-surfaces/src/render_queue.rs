@@ -118,6 +118,12 @@ pub fn render_queue_asks_text(a: &QueueAsksOutcome) -> String {
             item.entry_ref, item.status, item.title
         ));
     }
+    if a.total > a.items.len() {
+        lines.push(format!(
+            "  ... (+{} more; pass --limit 0 for all)",
+            a.total - a.items.len()
+        ));
+    }
     lines.join("\n")
 }
 

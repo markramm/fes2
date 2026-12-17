@@ -30,6 +30,14 @@ pub(crate) fn queue_subcommand_to_request(sub: QueueSubcommand) -> Result<Reques
     }
 }
 
+fn clean_non_empty(items: Vec<String>) -> Vec<String> {
+    items
+        .into_iter()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
 fn queue_inspect_to_request(sub: QueueSubcommand) -> Result<Request, FesError> {
     match sub {
         QueueSubcommand::Board {
@@ -52,28 +60,22 @@ fn queue_inspect_to_request(sub: QueueSubcommand) -> Result<Request, FesError> {
             where_clauses,
             limit,
             include_future_retest,
+            exclude_prefixes,
+            leaf_only,
         } => {
             let mut parsed_where = Vec::with_capacity(where_clauses.len());
             for raw in &where_clauses {
                 parsed_where.push(WhereClause::parse_expr(raw)?);
             }
-            let clean_types = entry_types
-                .into_iter()
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty())
-                .collect();
-            let clean_tags = tags
-                .into_iter()
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty())
-                .collect();
             Ok(Request::QueueReady(QueueReadyRequest {
                 kb,
                 limit,
                 include_future_retest,
-                entry_types: clean_types,
-                tags: clean_tags,
+                entry_types: clean_non_empty(entry_types),
+                tags: clean_non_empty(tags),
                 where_clauses: parsed_where,
+                exclude_prefixes: clean_non_empty(exclude_prefixes),
+                leaf_only,
             }))
         }
         QueueSubcommand::CheckReady { id, kb } => {
@@ -140,12 +142,16 @@ fn queue_lease_to_request(sub: QueueSubcommand) -> Result<Request, FesError> {
             run_id,
             ttl_secs,
             durable,
+            exclude_prefixes,
+            leaf_only,
         } => Ok(Request::QueuePullNext(QueuePullNextRequest {
             kb,
             worker_id: Some(resolve_actor(worker)),
             run_id,
             ttl_secs,
             durable,
+            exclude_prefixes: clean_non_empty(exclude_prefixes),
+            leaf_only,
         })),
         QueueSubcommand::Claim {
             id,
@@ -368,6 +374,8 @@ mod tests {
             where_clauses: vec!["priority=high".to_owned()],
             limit: 15,
             include_future_retest: true,
+            exclude_prefixes: vec!["epic-".to_owned()],
+            leaf_only: true,
         });
         assert!(matches!(
             ready_fut,
@@ -377,6 +385,8 @@ mod tests {
                     && r.entry_types == vec!["task".to_owned()]
                     && r.tags == vec!["urgent".to_owned()]
                     && r.where_clauses.len() == 1
+                    && r.exclude_prefixes == vec!["epic-".to_owned()]
+                    && r.leaf_only
         ));
     }
 }
