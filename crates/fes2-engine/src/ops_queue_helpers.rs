@@ -6,13 +6,11 @@ use crate::validate_state_rules::resolve_dotted_path;
 use chrono::{DateTime, Utc};
 use fes2_index::SqliteIndex;
 use fes2_model::{
-    is_default_settled_status, split_entry_ref, Capability, EntryId, ErrorCode, FesError,
-    LeaseRecord, MetaKind, MetaRecord, QueueItem, TypeSpec,
+    is_default_settled_status, split_entry_ref, Capability, EntryId, FesError, LeaseRecord,
+    MetaKind, MetaRecord, QueueItem, TypeSpec,
 };
-use fes2_patch::{encode_meta_jsonl_line, parse_entry_lenient, parse_meta_jsonl};
+use fes2_patch::{parse_entry_lenient, parse_meta_jsonl};
 use std::collections::{BTreeMap, HashMap};
-use std::fs::OpenOptions;
-use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static QUEUE_META_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -539,19 +537,7 @@ pub(crate) fn append_queue_meta_record(
 ) -> Result<(), FesError> {
     let _guard = KbWriteLock::acquire(handle)?;
     let eid = EntryId::parse_lenient(clean_id)?;
-    let meta_dir = handle.root_dir().join(".kb").join("meta");
-    std::fs::create_dir_all(&meta_dir)
-        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
-    let meta_path = meta_dir.join(eid.encoded_meta_filename());
-    let line = encode_meta_jsonl_line(record)?;
-    let mut f = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&meta_path)
-        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
-    f.write_all(line.as_bytes())
-        .and_then(|()| f.sync_all())
-        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
+    crate::ops_meta::append_meta_record_line(handle, &eid, record)?;
     index.sync_kb(&handle.as_disk_source())?;
     Ok(())
 }
