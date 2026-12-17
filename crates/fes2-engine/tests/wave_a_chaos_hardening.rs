@@ -41,6 +41,7 @@ fn migrate_blocks_escaping_symlinks_across_pin_ids_and_full_migrate_and_nested_o
             max_entries: None,
             kb_name: Some("testkb".into()),
             pin_ids: true,
+            ..MigrateRequest::default()
         }))
         .unwrap_err();
     assert_eq!(pin_err.code, ErrorCode::ValidationFailed);
@@ -56,6 +57,7 @@ fn migrate_blocks_escaping_symlinks_across_pin_ids_and_full_migrate_and_nested_o
             max_entries: None,
             kb_name: Some("testkb".into()),
             pin_ids: false,
+            ..MigrateRequest::default()
         }))
         .unwrap_err();
     assert_eq!(full_err.code, ErrorCode::ValidationFailed);
@@ -71,6 +73,7 @@ fn migrate_blocks_escaping_symlinks_across_pin_ids_and_full_migrate_and_nested_o
             max_entries: None,
             kb_name: Some("testkb".into()),
             pin_ids: false,
+            ..MigrateRequest::default()
         }))
         .unwrap_err();
     assert_eq!(nested_err.code, ErrorCode::InvalidArgument);

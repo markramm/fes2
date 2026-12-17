@@ -192,6 +192,12 @@ pub struct MigrateArgs {
     /// Pin missing `id:` frontmatter fields cleanly without modifying existing IDs or bodies
     #[arg(long = "pin-ids")]
     pub pin_ids: bool,
+    /// Normalize legacy `type:` spelling drift (underscores, spaces, casing) into canonical kebab-case schema names
+    #[arg(long = "normalize-types")]
+    pub normalize_types: bool,
+    /// Path to a YAML or JSON mapping file of explicit legacy-to-canonical type overrides
+    #[arg(long = "type-map")]
+    pub type_map: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]

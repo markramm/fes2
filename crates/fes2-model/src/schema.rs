@@ -326,6 +326,8 @@ pub struct KbSchema {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ignore_globs: Vec<String>,
     #[serde(default)]
     pub epistemic: EpistemicPolicySpec,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -348,6 +350,16 @@ impl KbSchema {
         })?;
         schema.validate_self()?;
         Ok(schema)
+    }
+
+    /// Returns `true` when `rel_path` (relative to KB root) matches any configured `ignore_globs`.
+    pub fn is_ignored_path(&self, rel_path: &str) -> bool {
+        crate::glob::is_ignored_by_globs(&self.ignore_globs, rel_path)
+    }
+
+    /// Returns `true` when every descendant under directory `rel_dir` matches `ignore_globs`.
+    pub fn is_ignored_dir(&self, rel_dir: &str) -> bool {
+        crate::glob::is_dir_ignored_by_globs(&self.ignore_globs, rel_dir)
     }
 }
 
@@ -455,5 +467,46 @@ mod tests {
             "      note: { type: text, properties: { a: { type: text } } }\n",
         );
         assert!(KbSchema::parse_yaml(bad_props).is_err());
+    }
+
+    #[test]
+    fn parses_and_validates_ignore_globs_and_matches_paths() {
+        let valid = concat!(
+            "version: 2\n",
+            "name: filtered\n",
+            "ignore_globs:\n",
+            "  - \"**/README*.md\"\n",
+            "  - \"**/*.PROVENANCE.md\"\n",
+            "  - \"datasets/**\"\n",
+            "types:\n",
+            "  note:\n",
+            "    fields: {}\n",
+        );
+        let schema = KbSchema::parse_yaml(valid).unwrap();
+        assert_eq!(schema.ignore_globs.len(), 3);
+        assert!(schema.is_ignored_path("README-notes.md"));
+        assert!(schema.is_ignored_path("sub/README_1.md"));
+        assert!(schema.is_ignored_path("claims/c1.PROVENANCE.md"));
+        assert!(schema.is_ignored_path("datasets/raw/table.md"));
+        assert!(schema.is_ignored_dir("datasets"));
+        assert!(schema.is_ignored_dir("datasets/raw"));
+        assert!(!schema.is_ignored_path("notes/normal.md"));
+        assert!(!schema.is_ignored_dir("notes"));
+
+        for bad_glob in [
+            "\"\"",
+            "\"   \"",
+            "\"docs/[unclosed\"",
+            "\"../escape/*.md\"",
+            "\"/etc/*.md\"",
+        ] {
+            let bad_yaml = format!("version: 2\nname: bad\nignore_globs: [{bad_glob}]\ntypes:\n  note:\n    fields: {{}}\n");
+            let err = KbSchema::parse_yaml(&bad_yaml).unwrap_err();
+            assert_eq!(
+                err.code,
+                crate::ErrorCode::SchemaMismatch,
+                "glob={bad_glob}"
+            );
+        }
     }
 }

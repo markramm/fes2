@@ -1,11 +1,16 @@
-use crate::fs_lock::{atomic_write_bytes, atomic_write_str, ensure_gitignore_entry};
+use crate::fs_lock::{
+    atomic_write_bytes, atomic_write_str, copy_non_entry_files, ensure_gitignore_entry,
+};
+use crate::ops_migrate_pin::diff_label;
 use crate::ops_migrate_schema::build_v2_kb_yaml;
 use crate::ops_migrate_transform::{
-    coerce_mixed_scalars_for_schema, count_out_of_scope_links, transform_markdown_bytes,
-    TransformedEntry,
+    count_out_of_scope_links, transform_markdown_bytes, TransformedEntry,
+};
+use crate::ops_migrate_types::{
+    coerce_mixed_scalars_for_schema, collect_markdown_files, load_kb_migrate_config, TypeNormalizer,
 };
 use fes2_model::{EntryId, ErrorCode, FesError, MigrateOutcome, MigrateRequest};
-use fes2_patch::encode_meta_jsonl_line;
+use fes2_patch::{encode_meta_jsonl_line, render_unified_diff};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -20,13 +25,24 @@ pub(crate) struct DiscoveredKb {
 struct PreparedKb {
     name: String,
     rel_dir: PathBuf,
+    source_dir: PathBuf,
     dest_dir: PathBuf,
+    ignore_globs: Vec<String>,
     kb_yaml: String,
+    kb_yaml_unchanged: bool,
     entries: Vec<(PathBuf, TransformedEntry)>,
+}
+
+struct PrepareKbCtx<'a> {
+    req: &'a MigrateRequest,
+    kb: &'a DiscoveredKb,
+    multi_kb: bool,
+    normalizer: &'a TypeNormalizer,
 }
 
 pub fn exec_migrate(req: &MigrateRequest) -> Result<MigrateOutcome, FesError> {
     validate_migrate_request(req)?;
+    let normalizer = TypeNormalizer::from_request(req)?;
     let kbs = discover_source_kbs(req)?;
     if kbs.is_empty() {
         return Err(FesError::new(
@@ -36,7 +52,7 @@ pub fn exec_migrate(req: &MigrateRequest) -> Result<MigrateOutcome, FesError> {
     }
     let multi_kb = kbs.len() > 1 || req.source.join(".fes2-library.toml").is_file();
     if req.pin_ids {
-        return crate::ops_migrate_pin::exec_migrate_pin_ids(req, &kbs, multi_kb);
+        return crate::ops_migrate_pin::exec_migrate_pin_ids(req, &kbs, multi_kb, &normalizer);
     }
 
     let mut outcome = MigrateOutcome {
@@ -51,7 +67,13 @@ pub fn exec_migrate(req: &MigrateRequest) -> Result<MigrateOutcome, FesError> {
     let mut migrated_ids: BTreeSet<(String, String)> = BTreeSet::new();
 
     for kb in &kbs {
-        let prep = prepare_kb(req, kb, &mut outcome, &mut migrated_ids)?;
+        let ctx = PrepareKbCtx {
+            req,
+            kb,
+            multi_kb,
+            normalizer: &normalizer,
+        };
+        let prep = prepare_kb(&ctx, &mut outcome, &mut migrated_ids)?;
         outcome.kbs_migrated.push(kb.name.clone());
         prepared.push(prep);
     }
@@ -280,21 +302,89 @@ fn infer_single_kb_name(kb_dir: &Path, override_name: Option<&str>) -> String {
 }
 
 fn prepare_kb(
-    req: &MigrateRequest,
-    kb: &DiscoveredKb,
+    ctx: &PrepareKbCtx<'_>,
     outcome: &mut MigrateOutcome,
     migrated_ids: &mut BTreeSet<(String, String)>,
 ) -> Result<PreparedKb, FesError> {
+    let req = ctx.req;
+    let kb = ctx.kb;
+    let kb_cfg = load_kb_migrate_config(&kb.source_dir)?;
     let mut md_files = Vec::new();
-    collect_markdown_files(&kb.source_dir, &kb.source_dir, &mut md_files)?;
+    collect_markdown_files(
+        &kb.source_dir,
+        &kb.source_dir,
+        &kb_cfg.ignore_globs,
+        &mut md_files,
+    )?;
     md_files.sort();
     if let Some(limit) = req.max_entries.filter(|&n| n > 0) {
         md_files.truncate(limit);
     }
 
-    let mut entries = Vec::with_capacity(md_files.len());
-    let mut schema_inputs: Vec<(String, BTreeMap<String, Value>)> = Vec::new();
+    let scanned = scan_migrate_entries(ctx, &kb_cfg.schema_types, md_files, outcome, migrated_ids);
+    let mut entries = scanned.entries;
+    let schema_inputs = scanned.schema_inputs;
 
+    let (kb_yaml, kb_yaml_unchanged) = if kb_cfg.is_valid_v2 {
+        (kb_cfg.raw_yaml.unwrap_or_default(), true)
+    } else {
+        let synthesized = build_v2_kb_yaml(
+            &kb.name,
+            kb_cfg.raw_yaml.as_deref(),
+            &kb_cfg.ignore_globs,
+            &schema_inputs,
+        )?;
+        let fm_delta = coerce_mixed_scalars_for_schema(&mut entries, &synthesized.field_types)?;
+        if fm_delta >= 0 {
+            outcome.frontmatter_bytes_after += fm_delta as usize;
+        } else {
+            outcome.frontmatter_bytes_after = outcome
+                .frontmatter_bytes_after
+                .saturating_sub(fm_delta.unsigned_abs());
+        }
+        (synthesized.yaml, false)
+    };
+
+    record_migrate_entry_metrics(ctx, kb_cfg.is_valid_v2, &entries, outcome);
+
+    let dest_dir = match &req.out {
+        Some(out_root) => {
+            if kb.rel_dir.as_os_str().is_empty() {
+                out_root.clone()
+            } else {
+                out_root.join(&kb.rel_dir)
+            }
+        }
+        None => kb.source_dir.clone(),
+    };
+
+    Ok(PreparedKb {
+        name: kb.name.clone(),
+        rel_dir: kb.rel_dir.clone(),
+        source_dir: kb.source_dir.clone(),
+        dest_dir,
+        ignore_globs: kb_cfg.ignore_globs,
+        kb_yaml,
+        kb_yaml_unchanged,
+        entries,
+    })
+}
+
+struct ScannedKbEntries {
+    entries: Vec<(PathBuf, TransformedEntry)>,
+    schema_inputs: Vec<(String, BTreeMap<String, Value>)>,
+}
+
+fn scan_migrate_entries(
+    ctx: &PrepareKbCtx<'_>,
+    schema_types: &BTreeSet<String>,
+    md_files: Vec<PathBuf>,
+    outcome: &mut MigrateOutcome,
+    migrated_ids: &mut BTreeSet<(String, String)>,
+) -> ScannedKbEntries {
+    let kb = ctx.kb;
+    let mut entries = Vec::with_capacity(md_files.len());
+    let mut schema_inputs = Vec::new();
     for rel_path in md_files {
         outcome.files_scanned += 1;
         let full_path = kb.source_dir.join(&rel_path);
@@ -312,9 +402,8 @@ fn prepare_kb(
                 continue;
             }
         };
-        match transform_markdown_bytes(&kb.name, &rel_path, &raw) {
+        match transform_markdown_bytes(&kb.name, &rel_path, &raw, ctx.normalizer, schema_types) {
             Ok(tr) => {
-                outcome.entries_migrated += 1;
                 outcome.frontmatter_bytes_before += tr.fm_bytes_before;
                 outcome.frontmatter_bytes_after += tr.fm_bytes_after;
                 outcome.meta_records_written += tr.meta_records.len();
@@ -338,111 +427,36 @@ fn prepare_kb(
             }
         }
     }
-
-    let existing_kb_yaml = std::fs::read_to_string(kb.source_dir.join("kb.yaml")).ok();
-    let synthesized = build_v2_kb_yaml(&kb.name, existing_kb_yaml.as_deref(), &schema_inputs)?;
-    let fm_delta = coerce_mixed_scalars_for_schema(&mut entries, &synthesized.field_types)?;
-    if fm_delta >= 0 {
-        outcome.frontmatter_bytes_after += fm_delta as usize;
-    } else {
-        outcome.frontmatter_bytes_after = outcome
-            .frontmatter_bytes_after
-            .saturating_sub(fm_delta.unsigned_abs());
-    }
-    let kb_yaml = synthesized.yaml;
-    let dest_dir = match &req.out {
-        Some(out_root) => {
-            if kb.rel_dir.as_os_str().is_empty() {
-                out_root.clone()
-            } else {
-                out_root.join(&kb.rel_dir)
-            }
-        }
-        None => kb.source_dir.clone(),
-    };
-
-    Ok(PreparedKb {
-        name: kb.name.clone(),
-        rel_dir: kb.rel_dir.clone(),
-        dest_dir,
-        kb_yaml,
+    ScannedKbEntries {
         entries,
-    })
+        schema_inputs,
+    }
 }
 
-pub(crate) fn collect_markdown_files(
-    root: &Path,
-    cur: &Path,
-    out: &mut Vec<PathBuf>,
-) -> Result<(), FesError> {
-    let canon_root = std::fs::canonicalize(root).map_err(|e| {
-        FesError::new(
-            ErrorCode::IoError,
-            format!("failed resolving root '{}': {e}", root.display()),
-        )
-    })?;
-    collect_markdown_files_inner(root, &canon_root, cur, out)
-}
-
-fn collect_markdown_files_inner(
-    root: &Path,
-    canon_root: &Path,
-    cur: &Path,
-    out: &mut Vec<PathBuf>,
-) -> Result<(), FesError> {
-    let rd = std::fs::read_dir(cur).map_err(|e| {
-        FesError::new(
-            ErrorCode::IoError,
-            format!("failed reading directory '{}': {e}", cur.display()),
-        )
-    })?;
-    let mut children: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
-    children.sort();
-    for path in children {
-        let Some(fname) = path.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        if fname.starts_with('.') {
-            continue;
+fn record_migrate_entry_metrics(
+    ctx: &PrepareKbCtx<'_>,
+    is_valid_v2: bool,
+    entries: &[(PathBuf, TransformedEntry)],
+    outcome: &mut MigrateOutcome,
+) {
+    for (rel_path, entry) in entries {
+        let entry_changed = entry.cleaned_bytes != entry.raw_bytes;
+        if entry.type_normalized {
+            outcome.types_normalized += 1;
         }
-        let meta = std::fs::symlink_metadata(&path).map_err(|e| {
-            FesError::new(
-                ErrorCode::IoError,
-                format!("failed inspecting '{}': {e}", path.display()),
-            )
-        })?;
-        if meta.file_type().is_symlink() {
-            let escaped = std::fs::canonicalize(&path)
-                .map(|c| !c.starts_with(canon_root))
-                .unwrap_or(true);
-            if escaped {
-                return Err(FesError::new(
-                    ErrorCode::ValidationFailed,
-                    format!(
-                        "refusing symlink escaping migration source root: '{}'",
-                        path.display()
-                    ),
-                ));
-            }
-            continue;
-        }
-        if meta.file_type().is_dir() {
-            if fname.eq_ignore_ascii_case("_templates") {
-                continue;
-            }
-            collect_markdown_files_inner(root, canon_root, &path, out)?;
-        } else if meta.file_type().is_file()
-            && path
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("md"))
-            && !fname.eq_ignore_ascii_case("README.md")
+        if !is_valid_v2 || ctx.req.out.is_some() || entry_changed || !entry.meta_records.is_empty()
         {
-            if let Ok(rel) = path.strip_prefix(root) {
-                out.push(rel.to_path_buf());
-            }
+            outcome.entries_migrated += 1;
+        }
+        if ctx.req.dry_run && entry_changed {
+            let label = diff_label(&ctx.kb.name, rel_path, ctx.multi_kb);
+            let old_text = String::from_utf8_lossy(&entry.raw_bytes);
+            let new_text = String::from_utf8_lossy(&entry.cleaned_bytes);
+            outcome
+                .diffs
+                .push(render_unified_diff(&label, &old_text, &new_text));
         }
     }
-    Ok(())
 }
 
 fn write_migrated_kbs(
@@ -452,6 +466,16 @@ fn write_migrated_kbs(
     outcome: &mut MigrateOutcome,
 ) -> Result<(), FesError> {
     for prep in prepared {
+        if !req.in_place {
+            let canon_root =
+                std::fs::canonicalize(&prep.source_dir).unwrap_or_else(|_| prep.source_dir.clone());
+            copy_non_entry_files(
+                &canon_root,
+                &prep.source_dir,
+                &prep.dest_dir,
+                &prep.ignore_globs,
+            )?;
+        }
         std::fs::create_dir_all(prep.dest_dir.join(".kb").join("meta")).map_err(|e| {
             FesError::new(
                 ErrorCode::IoError,
@@ -460,12 +484,16 @@ fn write_migrated_kbs(
         })?;
         for (rel_path, entry) in &prep.entries {
             let dest_md = prep.dest_dir.join(rel_path);
-            atomic_write_bytes(&dest_md, &entry.cleaned_bytes)?;
+            if !req.in_place || entry.cleaned_bytes != entry.raw_bytes {
+                atomic_write_bytes(&dest_md, &entry.cleaned_bytes)?;
+            }
             if !entry.meta_records.is_empty() {
                 write_meta_file(prep, entry, outcome)?;
             }
         }
-        atomic_write_str(&prep.dest_dir.join("kb.yaml"), &prep.kb_yaml)?;
+        if !req.in_place || !prep.kb_yaml_unchanged {
+            atomic_write_str(&prep.dest_dir.join("kb.yaml"), &prep.kb_yaml)?;
+        }
         ensure_gitignore_entry(&prep.dest_dir, ".kb/.write.lock")?;
     }
 

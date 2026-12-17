@@ -14,6 +14,7 @@ mod ops_migrate_meta;
 mod ops_migrate_pin;
 mod ops_migrate_schema;
 mod ops_migrate_transform;
+mod ops_migrate_types;
 mod ops_migrate_yaml;
 mod ops_orient;
 mod ops_orient_budget;

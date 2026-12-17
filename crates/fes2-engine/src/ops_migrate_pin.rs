@@ -1,6 +1,10 @@
 use crate::fs_lock::{atomic_write_bytes, copy_kb_tree_safe, validate_out_not_nested_in_source};
-use crate::ops_migrate::{collect_markdown_files, write_library_toml_entries, DiscoveredKb};
+use crate::ops_migrate::{write_library_toml_entries, DiscoveredKb};
 use crate::ops_migrate_transform::value_as_trimmed_string;
+use crate::ops_migrate_types::{
+    collect_markdown_files, load_kb_migrate_config, patch_type_byte_preserving, KbMigrateConfig,
+    TypeNormalizer,
+};
 use crate::ops_migrate_yaml::{parse_yaml_frontmatter, split_frontmatter_bytes};
 use fes2_model::id::MAX_ENTRY_ID_LEN;
 use fes2_model::{EntryId, ErrorCode, FesError, KbSchema, MigrateOutcome, MigrateRequest};
@@ -27,6 +31,7 @@ pub(crate) fn exec_migrate_pin_ids(
     req: &MigrateRequest,
     kbs: &[DiscoveredKb],
     multi_kb: bool,
+    normalizer: &TypeNormalizer,
 ) -> Result<MigrateOutcome, FesError> {
     if let Some(out_root) = &req.out {
         validate_out_not_nested_in_source(&req.source, out_root)?;
@@ -42,7 +47,7 @@ pub(crate) fn exec_migrate_pin_ids(
 
     let mut prepared = Vec::with_capacity(kbs.len());
     for kb in kbs {
-        let prep = prepare_pin_kb(req, kb, multi_kb, &mut outcome)?;
+        let prep = prepare_pin_kb(req, kb, multi_kb, normalizer, &mut outcome)?;
         outcome.kbs_migrated.push(kb.name.clone());
         prepared.push(prep);
     }
@@ -58,20 +63,33 @@ fn prepare_pin_kb(
     req: &MigrateRequest,
     kb: &DiscoveredKb,
     multi_kb: bool,
+    normalizer: &TypeNormalizer,
     outcome: &mut MigrateOutcome,
 ) -> Result<PreparedPinKb, FesError> {
     check_kb_yaml_warning(kb, outcome);
+    let kb_cfg = load_kb_migrate_config(&kb.source_dir)?;
 
     let mut md_files = Vec::new();
-    collect_markdown_files(&kb.source_dir, &kb.source_dir, &mut md_files)?;
+    collect_markdown_files(
+        &kb.source_dir,
+        &kb.source_dir,
+        &kb_cfg.ignore_globs,
+        &mut md_files,
+    )?;
     md_files.sort();
     if let Some(limit) = req.max_entries.filter(|&n| n > 0) {
         md_files.truncate(limit);
     }
 
     let (mut used_ids_lower, candidates) = scan_pin_candidates(kb, md_files, outcome);
-    let changed_files =
-        build_pinned_changes(req, kb, multi_kb, &mut used_ids_lower, candidates, outcome);
+    let ctx = PinBuildCtx {
+        req,
+        kb,
+        multi_kb,
+        normalizer,
+        kb_cfg: &kb_cfg,
+    };
+    let changed_files = build_pinned_changes(&ctx, &mut used_ids_lower, candidates, outcome);
 
     let dest_dir = match &req.out {
         Some(out_root) => {
@@ -128,46 +146,116 @@ fn scan_pin_candidates(
     (used_ids_lower, candidates)
 }
 
-fn build_pinned_changes(
-    req: &MigrateRequest,
-    kb: &DiscoveredKb,
+struct PinBuildCtx<'a> {
+    req: &'a MigrateRequest,
+    kb: &'a DiscoveredKb,
     multi_kb: bool,
+    normalizer: &'a TypeNormalizer,
+    kb_cfg: &'a KbMigrateConfig,
+}
+
+fn build_pinned_changes(
+    ctx: &PinBuildCtx<'_>,
     used_ids_lower: &mut BTreeSet<String>,
     candidates: Vec<PinCandidate>,
     outcome: &mut MigrateOutcome,
 ) -> Vec<(PathBuf, Vec<u8>)> {
     let mut changed_files = Vec::new();
     for cand in candidates {
-        if cand.existing_id.is_some() {
-            continue;
-        }
-        let assigned_id = allocate_unique_id(&cand.rel_path, used_ids_lower);
-        let pinned_bytes = match pin_id_in_markdown(&cand.rel_path, &cand.raw, &assigned_id) {
-            Ok(bytes) => bytes,
-            Err(e) => {
-                record_pin_skip(kb, &cand.rel_path, e.message, outcome);
-                continue;
+        let mut current_bytes = cand.raw.clone();
+        let mut pinned_this = false;
+        if cand.existing_id.is_none() {
+            let assigned_id = allocate_unique_id(&cand.rel_path, used_ids_lower);
+            match pin_id_in_markdown(&cand.rel_path, &current_bytes, &assigned_id) {
+                Ok(bytes) => {
+                    if bytes != current_bytes {
+                        pinned_this = true;
+                        current_bytes = bytes;
+                    }
+                }
+                Err(e) => {
+                    record_pin_skip(ctx.kb, &cand.rel_path, e.message, outcome);
+                    continue;
+                }
             }
-        };
+        }
 
-        if pinned_bytes == cand.raw {
+        let mut normalized_this = false;
+        if ctx.normalizer.is_active() {
+            match maybe_normalize_pin_type(&cand.rel_path, &current_bytes, ctx) {
+                Ok(Some(patched)) => {
+                    current_bytes = patched;
+                    normalized_this = true;
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    record_pin_skip(ctx.kb, &cand.rel_path, e.message, outcome);
+                    continue;
+                }
+            }
+        }
+
+        if pinned_this {
+            outcome.ids_pinned += 1;
+        } else if cand.existing_id.is_none() {
             outcome.ids_preserved += 1;
-            continue;
         }
-
-        outcome.ids_pinned += 1;
-        outcome.entries_migrated += 1;
-        if req.dry_run {
-            let label = diff_label(&kb.name, &cand.rel_path, multi_kb);
-            let old_text = String::from_utf8_lossy(&cand.raw);
-            let new_text = String::from_utf8_lossy(&pinned_bytes);
-            outcome
-                .diffs
-                .push(render_unified_diff(&label, &old_text, &new_text));
+        if normalized_this {
+            outcome.types_normalized += 1;
         }
-        changed_files.push((cand.rel_path, pinned_bytes));
+        if current_bytes != cand.raw {
+            outcome.entries_migrated += 1;
+            if ctx.req.dry_run {
+                let label = diff_label(&ctx.kb.name, &cand.rel_path, ctx.multi_kb);
+                let old_text = String::from_utf8_lossy(&cand.raw);
+                let new_text = String::from_utf8_lossy(&current_bytes);
+                outcome
+                    .diffs
+                    .push(render_unified_diff(&label, &old_text, &new_text));
+            }
+            changed_files.push((cand.rel_path, current_bytes));
+        }
     }
     changed_files
+}
+
+fn maybe_normalize_pin_type(
+    rel_path: &Path,
+    raw: &[u8],
+    ctx: &PinBuildCtx<'_>,
+) -> Result<Option<Vec<u8>>, FesError> {
+    let (fm_inner, _, _, fm_bytes) = split_frontmatter_bytes(raw);
+    if fm_bytes == 0 {
+        return Ok(None);
+    }
+    let fm_str = std::str::from_utf8(fm_inner).map_err(|e| {
+        FesError::new(
+            ErrorCode::ValidationFailed,
+            format!("non-UTF-8 frontmatter in '{}': {e}", rel_path.display()),
+        )
+    })?;
+    let fm_map = parse_yaml_frontmatter(fm_str, rel_path)?;
+    let Some(raw_type) = fm_map
+        .get("type")
+        .and_then(value_as_trimmed_string)
+        .filter(|s| !s.is_empty())
+    else {
+        return Ok(None);
+    };
+    let target_type = ctx
+        .normalizer
+        .resolve(&raw_type, &ctx.kb_cfg.schema_types)?;
+    if target_type == raw_type {
+        return Ok(None);
+    }
+    let text = std::str::from_utf8(raw).map_err(|e| {
+        FesError::new(
+            ErrorCode::ValidationFailed,
+            format!("non-UTF-8 content in '{}': {e}", rel_path.display()),
+        )
+    })?;
+    let (patched, changed) = patch_type_byte_preserving(text, &target_type)?;
+    Ok(changed.then(|| patched.into_bytes()))
 }
 
 fn record_pin_skip(
@@ -301,7 +389,7 @@ fn append_numeric_suffix(base: &str, suffix: usize) -> String {
     }
 }
 
-fn diff_label(kb_name: &str, rel_path: &Path, multi_kb: bool) -> String {
+pub(crate) fn diff_label(kb_name: &str, rel_path: &Path, multi_kb: bool) -> String {
     let rel_str = rel_path.to_string_lossy().replace('\\', "/");
     if multi_kb {
         format!("{kb_name}/{rel_str}")

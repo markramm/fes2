@@ -1,10 +1,13 @@
-use fes2_model::{ErrorCode, FesError, FieldType, MetaAnchorTarget, MetaKind, MetaRecord};
-use fes2_patch::{compute_target_hash, parse_entry_lenient};
+use fes2_model::{ErrorCode, FesError, MetaRecord};
+use fes2_patch::parse_entry_lenient;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::ops_migrate_meta::{extract_meta_records, truncate_text};
+use crate::ops_migrate_types::{
+    apply_preserve_v2_type, can_preserve_v2_frontmatter, TypeNormalizer,
+};
 use crate::ops_migrate_yaml::{
     has_yaml_alias_or_anchor, json_to_yaml, parse_yaml_frontmatter, split_frontmatter_bytes,
 };
@@ -40,6 +43,7 @@ pub(crate) struct TransformedEntry {
     pub id: String,
     pub entry_type: String,
     pub clean_fields: BTreeMap<String, Value>,
+    pub raw_bytes: Vec<u8>,
     pub cleaned_bytes: Vec<u8>,
     pub fm_bytes_before: usize,
     pub fm_bytes_after: usize,
@@ -48,12 +52,15 @@ pub(crate) struct TransformedEntry {
     pub yaml_aliases_resolved: usize,
     pub relations_normalized: usize,
     pub link_targets: Vec<String>,
+    pub type_normalized: bool,
 }
 
 pub(crate) fn transform_markdown_bytes(
     kb: &str,
     rel_path: &Path,
     raw: &[u8],
+    normalizer: &TypeNormalizer,
+    schema_types: &BTreeSet<String>,
 ) -> Result<TransformedEntry, FesError> {
     let (fm_inner, sep, body_bytes, fm_bytes_before) = split_frontmatter_bytes(raw);
     let fm_str = std::str::from_utf8(fm_inner).map_err(|e| {
@@ -63,7 +70,7 @@ pub(crate) fn transform_markdown_bytes(
         )
     })?;
     let yaml_aliases_resolved = usize::from(has_yaml_alias_or_anchor(fm_str));
-    let fm_map = parse_yaml_frontmatter(fm_str, rel_path)?;
+    let mut fm_map = parse_yaml_frontmatter(fm_str, rel_path)?;
 
     let stem = rel_path
         .file_stem()
@@ -74,11 +81,34 @@ pub(crate) fn transform_markdown_bytes(
         .and_then(value_as_trimmed_string)
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| stem.to_owned());
-    let etype = fm_map
+    let raw_etype = fm_map
         .get("type")
         .and_then(value_as_trimmed_string)
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "note".to_owned());
+    let etype = normalizer.resolve(&raw_etype, schema_types)?;
+    let type_normalized = normalizer.is_active() && etype != raw_etype;
+
+    if can_preserve_v2_frontmatter(raw, &fm_map, &etype, STRIP_KEYS) {
+        let (cleaned_bytes, fm_bytes_after, changed_type) =
+            apply_preserve_v2_type(raw, &etype, type_normalized, &mut fm_map)?;
+        return Ok(TransformedEntry {
+            id: eid,
+            entry_type: etype,
+            clean_fields: fm_map,
+            raw_bytes: raw.to_vec(),
+            cleaned_bytes,
+            fm_bytes_before,
+            fm_bytes_after,
+            meta_records: Vec::new(),
+            tier3_downgrades: 0,
+            yaml_aliases_resolved: 0,
+            relations_normalized: 0,
+            link_targets: Vec::new(),
+            type_normalized: changed_type,
+        });
+    }
+
     let body_lossy = String::from_utf8_lossy(body_bytes);
     let title = fm_map
         .get("title")
@@ -112,6 +142,7 @@ pub(crate) fn transform_markdown_bytes(
         id: eid,
         entry_type: etype,
         clean_fields: clean_fm,
+        raw_bytes: raw.to_vec(),
         cleaned_bytes,
         fm_bytes_before,
         fm_bytes_after,
@@ -120,6 +151,7 @@ pub(crate) fn transform_markdown_bytes(
         yaml_aliases_resolved,
         relations_normalized,
         link_targets,
+        type_normalized,
     })
 }
 
@@ -343,7 +375,7 @@ fn extract_source_handle(raw: &str, kb: &str) -> Option<String> {
     None
 }
 
-fn serialize_entry_bytes(
+pub(crate) fn serialize_entry_bytes(
     clean_fm: &BTreeMap<String, Value>,
     sep: &[u8],
     body_bytes: &[u8],
@@ -504,78 +536,4 @@ pub(crate) fn count_out_of_scope_links(
             }
         })
         .count()
-}
-
-fn coerce_value_for_field_type(ftype: FieldType, val: &Value) -> Option<Value> {
-    match ftype {
-        FieldType::List => match val {
-            Value::String(s) => Some(Value::Array(vec![Value::String(s.clone())])),
-            Value::Number(n) => Some(Value::Array(vec![Value::String(n.to_string())])),
-            Value::Bool(b) => Some(Value::Array(vec![Value::String(b.to_string())])),
-            Value::Array(_) | Value::Object(_) | Value::Null => None,
-        },
-        FieldType::Text | FieldType::Date | FieldType::Timestamp | FieldType::Ref => match val {
-            Value::Number(n) => Some(Value::String(n.to_string())),
-            Value::Bool(b) => Some(Value::String(b.to_string())),
-            Value::Array(_) | Value::Object(_) => {
-                serde_json::to_string(val).ok().map(Value::String)
-            }
-            Value::String(_) | Value::Null => None,
-        },
-        FieldType::Select
-        | FieldType::Sequence
-        | FieldType::Number
-        | FieldType::Boolean
-        | FieldType::RefList
-        | FieldType::Object => None,
-    }
-}
-
-pub(crate) fn coerce_mixed_scalars_for_schema(
-    entries: &mut [(std::path::PathBuf, TransformedEntry)],
-    field_types: &BTreeMap<(String, String), FieldType>,
-) -> Result<isize, FesError> {
-    let mut fm_bytes_delta: isize = 0;
-    for (_, entry) in entries.iter_mut() {
-        let mut modified = false;
-        for (fname, val) in entry.clean_fields.iter_mut() {
-            let Some(&ftype) = field_types.get(&(entry.entry_type.clone(), fname.clone())) else {
-                continue;
-            };
-            if let Some(new_val) = coerce_value_for_field_type(ftype, val) {
-                *val = new_val;
-                modified = true;
-            }
-        }
-        if !modified {
-            continue;
-        }
-        let prev_after = entry.fm_bytes_after;
-        let (_, sep, body_bytes, _) = split_frontmatter_bytes(&entry.cleaned_bytes);
-        let (new_bytes, new_after) = serialize_entry_bytes(&entry.clean_fields, sep, body_bytes)?;
-        fm_bytes_delta += new_after as isize - prev_after as isize;
-        entry.cleaned_bytes = new_bytes;
-        entry.fm_bytes_after = new_after;
-
-        if entry
-            .meta_records
-            .iter()
-            .any(|r| r.kind == MetaKind::Verification)
-        {
-            let lossy = String::from_utf8_lossy(&entry.cleaned_bytes);
-            let parsed = parse_entry_lenient(&lossy, &entry.id)?;
-            for rec in entry
-                .meta_records
-                .iter_mut()
-                .filter(|r| r.kind == MetaKind::Verification)
-            {
-                if let Ok(target) = MetaAnchorTarget::parse(&rec.target) {
-                    if let Ok(hash) = compute_target_hash(&parsed, &target, rec.quote.as_deref()) {
-                        rec.value_hash = Some(hash);
-                    }
-                }
-            }
-        }
-    }
-    Ok(fm_bytes_delta)
 }

@@ -47,30 +47,39 @@ drafts   = "~/kb-shadow/drafts"
 
 ---
 
-## 3. Pre-Flight ID Pinning & Shadow Migration
+## 3. Pre-Flight ID Pinning, `ignore_globs`, Type Normalization & Shadow Migration
 
-Before migrating a legacy v1 KB—or before running v1 and v2 side by side—pin missing `id:` fields cleanly so entries never suffer ID churn if renamed or moved:
+If your KB directory contains auxiliary non-entry Markdown files (READMEs, provenance sidecars, dataset exports), declare top-level `ignore_globs` in `kb.yaml` (honored identically by `sync`, `lint`, `orient` `fallback_glob`, and `migrate`):
+
+```yaml
+ignore_globs:
+  - "**/README*.md"
+  - "**/*.PROVENANCE.md"
+  - "datasets/**"
+```
+
+Before migrating a legacy v1 KB—or before running v1 and v2 side by side—pin missing `id:` fields cleanly and optionally collapse legacy `type:` spelling drift (`--normalize-types` for separator/case drift into canonical kebab-case schema names, and `--type-map <file>` for explicit YAML/JSON legacy-to-canonical overrides):
 
 ```bash
 # 1. Preview deterministic unified diffs without writing any bytes
-fes migrate ~/kb/drafts --pin-ids --dry-run
+fes migrate ~/kb/drafts --pin-ids --normalize-types --type-map type-map.yaml --dry-run
 
-# 2. Materialize pinned copies into a safe shadow workspace first
-fes migrate ~/kb/drafts --pin-ids --out /tmp/shadow-pin-drafts
+# 2. Materialize pinned/normalized copies into a safe shadow workspace first
+fes migrate ~/kb/drafts --pin-ids --normalize-types --out /tmp/shadow-pin-drafts
 
-# 3. Full v1 -> v2 shadow migration (synthesizes kb.yaml v2, extracts frontmatter
-#    revision_log/fact_check_log/drafter_log/editorial_notes -> .kb/meta/*.jsonl)
-fes migrate ~/kb/research --out ~/kb-shadow/research
+# 3. Full v1 -> v2 shadow migration (synthesizes kb.yaml v2 preserving ignore_globs,
+#    extracts frontmatter revision_log/fact_check_log/drafter_log/editorial_notes -> .kb/meta/*.jsonl)
+fes migrate ~/kb/research --normalize-types --out ~/kb-shadow/research
 fes migrate /tmp/shadow-pin-drafts --out ~/kb-shadow/drafts
 ```
 
 Wait until you are satisfied with diff review on a clean Git checkout before running `--in-place`:
 
 ```bash
-fes migrate ~/kb/drafts --pin-ids --in-place
+fes migrate ~/kb/drafts --pin-ids --normalize-types --in-place
 ```
 
-Every untouched `.md` body and every existing `id:` is preserved verbatim; re-running `--pin-ids` is a clean idempotent no-op (`ids_pinned=0`).
+Every untouched `.md` body, BOM/CRLF line ending, YAML comment, custom key order, and existing `id:` is preserved verbatim; re-running `--pin-ids` and `--normalize-types` / `--type-map` is a clean idempotent no-op (`ids_pinned=0`, `types_normalized=0`).
 
 ---
 

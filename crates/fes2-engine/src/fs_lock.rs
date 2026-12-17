@@ -1,5 +1,6 @@
 use crate::library::KbHandle;
 use chrono::Utc;
+use fes2_model::glob::{is_dir_ignored_by_globs, is_ignored_by_globs};
 use fes2_model::{
     render_init_kb_yaml, EntryId, ErrorCode, FeedbackOutcome, FeedbackRequest, FesError,
     InitOutcome, InitRequest, KbSchema,
@@ -326,6 +327,113 @@ pub(crate) fn copy_kb_tree_safe(kb_root: &Path, src: &Path, dst: &Path) -> Resul
                     ),
                 )
             })?;
+        }
+    }
+    Ok(())
+}
+
+struct NonEntryCopyCtx<'a> {
+    kb_root: &'a Path,
+    src_root: &'a Path,
+    ignore_globs: &'a [String],
+}
+
+pub(crate) fn copy_non_entry_files(
+    kb_root: &Path,
+    src_root: &Path,
+    dst_root: &Path,
+    ignore_globs: &[String],
+) -> Result<(), FesError> {
+    let ctx = NonEntryCopyCtx {
+        kb_root,
+        src_root,
+        ignore_globs,
+    };
+    copy_non_entry_inner(&ctx, src_root, dst_root)
+}
+
+fn copy_non_entry_inner(
+    ctx: &NonEntryCopyCtx<'_>,
+    cur_src: &Path,
+    cur_dst: &Path,
+) -> Result<(), FesError> {
+    let rd = std::fs::read_dir(cur_src).map_err(|e| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed reading '{}': {e}", cur_src.display()),
+        )
+    })?;
+    let mut children: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+    children.sort();
+    for path in children {
+        let Some(fname) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if fname == ".git" || fname == ".kb" || fname == ".write.lock" {
+            continue;
+        }
+        let meta = std::fs::symlink_metadata(&path).map_err(|e| {
+            FesError::new(
+                ErrorCode::IoError,
+                format!("failed inspecting '{}': {e}", path.display()),
+            )
+        })?;
+        if meta.file_type().is_symlink() {
+            let escaped = std::fs::canonicalize(&path)
+                .map(|c| !c.starts_with(ctx.kb_root))
+                .unwrap_or(true);
+            if escaped {
+                return Err(FesError::new(
+                    ErrorCode::ValidationFailed,
+                    format!(
+                        "refusing symlink '{}' escaping KB root '{}'",
+                        path.display(),
+                        ctx.kb_root.display()
+                    ),
+                ));
+            }
+            continue;
+        }
+        let rel = path.strip_prefix(ctx.src_root).unwrap_or(&path);
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        let target = cur_dst.join(fname);
+        if meta.is_dir() {
+            if fname.eq_ignore_ascii_case("_templates")
+                || is_dir_ignored_by_globs(ctx.ignore_globs, &rel_str)
+            {
+                copy_kb_tree_safe(ctx.kb_root, &path, &target)?;
+            } else {
+                copy_non_entry_inner(ctx, &path, &target)?;
+            }
+        } else if meta.is_file() {
+            if rel == Path::new("kb.yaml") {
+                continue;
+            }
+            let is_md = path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("md"));
+            let copy_md = fname.eq_ignore_ascii_case("README.md")
+                || is_ignored_by_globs(ctx.ignore_globs, &rel_str);
+            if !is_md || copy_md {
+                if let Some(parent) = target.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| {
+                        FesError::new(
+                            ErrorCode::IoError,
+                            format!("failed creating '{}': {e}", parent.display()),
+                        )
+                    })?;
+                }
+                std::fs::copy(&path, &target).map_err(|e| {
+                    FesError::new(
+                        ErrorCode::IoError,
+                        format!(
+                            "failed copying '{}' to '{}': {e}",
+                            path.display(),
+                            target.display()
+                        ),
+                    )
+                })?;
+            }
         }
     }
     Ok(())

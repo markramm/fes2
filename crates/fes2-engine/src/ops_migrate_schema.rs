@@ -1,4 +1,5 @@
 use crate::ops_migrate_transform::{is_iso_date_str, RELATION_FIELDS};
+use crate::ops_migrate_types::normalize_type_kebab;
 use crate::ops_migrate_yaml::yaml_to_json_map;
 use fes2_model::{
     EpistemicPolicySpec, EpistemicRole, ErrorCode, FesError, FieldSpec, FieldType, KbSchema,
@@ -16,6 +17,7 @@ pub(crate) struct SynthesizedSchema {
 pub(crate) fn build_v2_kb_yaml(
     kb_name: &str,
     existing_kb_yaml: Option<&str>,
+    ignore_globs: &[String],
     entry_fields: &[(String, BTreeMap<String, Value>)],
 ) -> Result<SynthesizedSchema, FesError> {
     let v1_root = existing_kb_yaml.and_then(|raw| {
@@ -53,7 +55,13 @@ pub(crate) fn build_v2_kb_yaml(
     let mut types = BTreeMap::new();
     for (etype, observed) in by_type {
         let v1_type_obj = v1_types
-            .and_then(|t| t.get(&etype))
+            .and_then(|t| {
+                t.get(&etype).or_else(|| {
+                    t.iter()
+                        .find(|(k, _)| normalize_type_kebab(k).as_deref() == Some(etype.as_str()))
+                        .map(|(_, v)| v)
+                })
+            })
             .and_then(Value::as_object);
         let tspec = build_type_spec(kb_name, &etype, &observed, v1_type_obj);
         types.insert(etype, tspec);
@@ -70,6 +78,7 @@ pub(crate) fn build_v2_kb_yaml(
         version: 2,
         name: kb_name.to_owned(),
         description,
+        ignore_globs: ignore_globs.to_vec(),
         epistemic: EpistemicPolicySpec::default(),
         context: BTreeMap::new(),
         relations: default_relations(),
