@@ -302,9 +302,11 @@ fn queue_transition_records_work_log_when_reason_present() {
                 kb: None,
                 id: "t-log".into(),
                 to_status: to.into(),
+                worker_id: None,
                 reason: Some(reason.into()),
                 expect_hash: None,
                 release_lease: false,
+                force: false,
             }))
             .unwrap();
     }
@@ -378,9 +380,11 @@ fn queue_ready_withholds_items_with_unsettled_depends_on() {
             kb: None,
             id: "dep-item".into(),
             to_status: "done".into(),
+            worker_id: None,
             reason: None,
             expect_hash: None,
             release_lease: false,
+            force: false,
         }))
         .unwrap();
 
@@ -447,6 +451,7 @@ types:
             worker_id: "w1".into(),
             run_id: None,
             ttl_secs: 600,
+            durable: false,
         }))
         .unwrap();
 

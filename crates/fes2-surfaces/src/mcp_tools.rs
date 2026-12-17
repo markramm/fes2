@@ -65,6 +65,7 @@ fn build_orient(obj: &Obj) -> Result<Request, FesError> {
             "budget_words",
             "claim_worker",
             "claim_ttl_secs",
+            "claim_durable",
             "cold_copy",
             "from_index",
         ],
@@ -84,6 +85,7 @@ fn build_orient(obj: &Obj) -> Result<Request, FesError> {
         budget_words,
         claim_worker: opt_str(obj, "claim_worker")?,
         claim_ttl_secs,
+        claim_durable: opt_bool(obj, "claim_durable")?.unwrap_or(false),
         cold_copy: opt_bool(obj, "cold_copy")?.unwrap_or(false),
         from_index: opt_bool(obj, "from_index")?.unwrap_or(false),
     }))
@@ -560,11 +562,7 @@ fn parse_search_mode(raw: &str) -> Result<SearchMode, FesError> {
             ErrorCode::InvalidArgument,
             format!("unknown search mode '{raw}'"),
         )
-        .with_did_you_mean(
-            ["lexical", "semantic", "hybrid"]
-                .map(str::to_owned)
-                .to_vec(),
-        )),
+        .with_did_you_mean(vec!["lexical".into(), "semantic".into(), "hybrid".into()])),
     }
 }
 

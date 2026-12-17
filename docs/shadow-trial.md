@@ -43,7 +43,7 @@ drafts   = "~/kb-shadow/drafts"
   - `fes kb discover <root> [--library <lib>]` / `fes kb list`
   - `fes kb import-v1 <path/to/config.yaml> [--library <lib>] [--dry-run] [--skip-missing]` (imports a legacy v1 multi-KB `config.yaml` while preserving custom KB registry names, `~/` and `config.yaml`-relative paths, and unrelated libraries/settings; pass `--dry-run` to preview and `--skip-missing` to skip non-existent directories)
   - `fes library trust [path]` (records canonical `.fes2-library.toml` paths in `trusted_library_files`)
-- SQLite FTS5/protocol caches are stored outside your Git repos in `$FES2_CACHE_DIR`, `$XDG_CACHE_HOME/fes2/`, or `~/.cache/fes2/` (including on macOS; falling back to `<temp_dir>/fes2-cache/` if `~/.cache/fes2/` is not writable), never dirtying working trees. Run `fes health` to inspect the exact `cache_db_path`.
+- SQLite FTS5/protocol caches and the shared `<cache_dir>/leases.db` lease database are stored outside your Git repos in `$FES2_CACHE_DIR`, `$XDG_CACHE_HOME/fes2/`, or `~/.cache/fes2/` (including on macOS), failing closed with `IO_ERROR` (exit code `3`) if the resolved directory is unwritable so agents never split-brain across separate caches or dirty working trees. Run `fes health` to inspect the exact `cache_db_path`.
 
 ---
 

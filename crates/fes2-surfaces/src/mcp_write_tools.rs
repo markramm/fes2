@@ -254,6 +254,8 @@ pub(crate) fn build_queue_act(obj: &Obj) -> Result<Request, FesError> {
             "reviewer",
             "awaiting",
             "retest_after",
+            "force",
+            "durable",
         ],
     )?;
     let action = req_str(obj, "action")?;
@@ -265,12 +267,15 @@ pub(crate) fn build_queue_act(obj: &Obj) -> Result<Request, FesError> {
             "argument 'ttl_secs' must be >= 1",
         ));
     }
+    let durable = opt_bool(obj, "durable")?.unwrap_or(false);
+    let force = opt_bool(obj, "force")?.unwrap_or(false);
     if action == "pull_next" {
         return Ok(Request::QueuePullNext(QueuePullNextRequest {
             kb,
             worker_id: opt_str(obj, "worker_id")?,
             run_id: opt_str(obj, "run_id")?,
             ttl_secs: ttl_opt.unwrap_or(1800),
+            durable,
         }));
     }
     let id = req_str(obj, "id")?;
@@ -281,6 +286,7 @@ pub(crate) fn build_queue_act(obj: &Obj) -> Result<Request, FesError> {
             worker_id: req_str(obj, "worker_id")?,
             run_id: opt_str(obj, "run_id")?,
             ttl_secs: ttl_opt.unwrap_or(1800),
+            durable,
         })),
         "heartbeat" => Ok(Request::QueueHeartbeat(QueueHeartbeatRequest {
             kb,
@@ -292,9 +298,10 @@ pub(crate) fn build_queue_act(obj: &Obj) -> Result<Request, FesError> {
             kb,
             id,
             worker_id: opt_str(obj, "worker_id")?,
+            force,
         })),
         "submit" | "review" | "park" | "absorb" | "transition" => {
-            build_queue_workflow_act(&action, obj, kb, id)
+            build_queue_workflow_act(&action, obj, kb, id, force)
         }
         _ => Err(FesError::new(
             ErrorCode::InvalidArgument,
@@ -323,6 +330,7 @@ fn build_queue_workflow_act(
     obj: &Obj,
     kb: Option<String>,
     id: String,
+    force: bool,
 ) -> Result<Request, FesError> {
     match action {
         "submit" => {
@@ -336,15 +344,18 @@ fn build_queue_workflow_act(
                 worker_id: opt_str(obj, "worker_id")?,
                 note,
                 expect_hash: opt_str(obj, "expect_hash")?,
+                force,
             }))
         }
         "review" => build_queue_review_act(obj, kb, id),
         "park" => Ok(Request::QueuePark(QueueParkRequest {
             kb,
             id,
+            worker_id: opt_str(obj, "worker_id")?,
             awaiting: req_str(obj, "awaiting")?,
             retest_after: opt_str(obj, "retest_after")?,
             expect_hash: opt_str(obj, "expect_hash")?,
+            force,
         })),
         "absorb" => Ok(Request::QueueAbsorb(QueueAbsorbRequest {
             kb,
@@ -356,9 +367,11 @@ fn build_queue_workflow_act(
             kb,
             id,
             to_status: req_str(obj, "to_status")?,
+            worker_id: opt_str(obj, "worker_id")?,
             reason: opt_str(obj, "reason")?,
             expect_hash: opt_str(obj, "expect_hash")?,
             release_lease: opt_bool(obj, "release_lease")?.unwrap_or(true),
+            force,
         })),
     }
 }

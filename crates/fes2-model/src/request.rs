@@ -116,6 +116,8 @@ pub struct OrientRequest {
     pub claim_worker: Option<String>,
     #[serde(default)]
     pub claim_ttl_secs: Option<u64>,
+    #[serde(default, alias = "durable")]
+    pub claim_durable: bool,
     #[serde(default)]
     pub cold_copy: bool,
     #[serde(default)]

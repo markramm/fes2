@@ -334,6 +334,7 @@ fn noop_release_suppresses_sse_and_migrate_text_shows_summary() {
         kb: None,
         id: "rpc-task".into(),
         worker_id: None,
+        force: false,
     });
     let noop_out = Outcome::Lease(LeaseOutcome {
         library: "l".into(),

@@ -4,6 +4,14 @@ use std::collections::BTreeMap;
 
 pub const UNIVERSAL_REQUIRED_FIELDS: &[&str] = &["id", "title", "type"];
 pub const UNIVERSAL_OPTIONAL_FIELDS: &[&str] = &["summary", "tags", "aliases"];
+pub const DEFAULT_SETTLED_STATES: &[&str] = &["done", "wont_do", "retired"];
+
+/// Canonical check for whether a status matches the default settled states when no `state_machine` is declared.
+pub fn is_default_settled_status(status: &str) -> bool {
+    DEFAULT_SETTLED_STATES
+        .iter()
+        .any(|s| s.eq_ignore_ascii_case(status))
+}
 
 /// Truth-functional polarity of a directed relation between entries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -262,6 +270,35 @@ pub struct TypeSpec {
     pub unique_while_open: Option<DedupeSpec>,
     #[serde(default)]
     pub fields: BTreeMap<String, FieldSpec>,
+}
+
+impl TypeSpec {
+    /// Returns the declared `state_machine.settled` slice, or empty if no state machine is declared.
+    pub fn settled_states(&self) -> &[String] {
+        self.state_machine
+            .as_ref()
+            .map_or(&[], |sm| sm.settled.as_slice())
+    }
+
+    /// Canonical settled/terminal state list derived from `state_machine.settled` (falling back to
+    /// `DEFAULT_SETTLED_STATES` only when no `state_machine` is declared).
+    pub fn effective_settled_states(&self) -> Vec<String> {
+        match &self.state_machine {
+            Some(sm) => sm.settled.clone(),
+            None => DEFAULT_SETTLED_STATES
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
+        }
+    }
+
+    /// Canonical check for whether `status` is settled/terminal for this type.
+    pub fn is_status_settled(&self, status: &str) -> bool {
+        match &self.state_machine {
+            Some(sm) => sm.settled.iter().any(|s| s.eq_ignore_ascii_case(status)),
+            None => is_default_settled_status(status),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,5 +1,7 @@
 use crate::authz::ScopedLibrary;
+use crate::library::KbHandle;
 use crate::ops_queue::{collect_queue, sort_queue_items, target_handles};
+use crate::ops_queue_durable::{active_durable_claim_holder, DurableHolderQuery};
 use crate::ops_queue_helpers::{
     blocker_is_settled, claimable_slots_for, dep_is_settled_or_absent, extract_blocked_by,
     is_item_ready, missing_ready_section_gates, ClaimableSlots, CollectedQueue,
@@ -8,10 +10,11 @@ use crate::ops_read::locate_entry;
 use chrono::{DateTime, NaiveDate, Utc};
 use fes2_index::SqliteIndex;
 use fes2_model::{
-    split_entry_ref, Capability, ErrorCode, FesError, QueueAskItem, QueueAskSpec, QueueAsksOutcome,
-    QueueAsksRequest, QueueCheckReadyOutcome, QueueCheckReadyRequest, QueueItem, QueueOldestItem,
-    QueueOldestOutcome, QueueOldestRequest, QueueParkedItem, QueueRetestDueOutcome,
-    QueueRetestDueRequest, QueueReviewQueueOutcome, QueueReviewQueueRequest,
+    is_default_settled_status, split_entry_ref, Capability, ErrorCode, FesError, QueueAskItem,
+    QueueAskSpec, QueueAsksOutcome, QueueAsksRequest, QueueCheckReadyOutcome,
+    QueueCheckReadyRequest, QueueItem, QueueOldestItem, QueueOldestOutcome, QueueOldestRequest,
+    QueueParkedItem, QueueRetestDueOutcome, QueueRetestDueRequest, QueueReviewQueueOutcome,
+    QueueReviewQueueRequest,
 };
 use serde_json::Value;
 
@@ -32,12 +35,10 @@ pub fn exec_queue_check_ready(
         })?;
     let fields: serde_json::Map<String, Value> =
         serde_json::from_str(&summary.fields_json).unwrap_or_default();
-    let slots_opt = handle
-        .schema()
-        .types
-        .get(&summary.entry_type)
-        .and_then(claimable_slots_for);
-    let active_lease = index.active_lease_for(handle.name(), &clean_id)?;
+    let tspec_opt = handle.schema().types.get(&summary.entry_type);
+    let slots_opt = tspec_opt.and_then(claimable_slots_for);
+    let key = handle.lease_key(&clean_id);
+    let active_lease = index.active_lease_for(&key)?;
     let lease_ttl_remaining_secs = active_lease
         .as_ref()
         .map(|l| (l.expires_at - Utc::now()).num_seconds().max(0));
@@ -79,7 +80,7 @@ pub fn exec_queue_check_ready(
         index,
         &collected,
         &CheckReadyTarget {
-            kb: handle.name(),
+            handle,
             id: &clean_id,
             title: &summary.title,
             entry_type: &summary.entry_type,
@@ -92,7 +93,7 @@ pub fn exec_queue_check_ready(
 }
 
 struct CheckReadyTarget<'a> {
-    kb: &'a str,
+    handle: &'a KbHandle,
     id: &'a str,
     title: &'a str,
     entry_type: &'a str,
@@ -102,13 +103,28 @@ struct CheckReadyTarget<'a> {
     lease_ttl_remaining_secs: Option<i64>,
 }
 
+fn durable_holder_for_check_ready(target: &CheckReadyTarget<'_>, status: &str) -> Option<String> {
+    if target.active_lease.is_some() {
+        return None;
+    }
+    let tspec = target.handle.schema().types.get(target.entry_type)?;
+    active_durable_claim_holder(&DurableHolderQuery {
+        handle: target.handle,
+        tspec,
+        slots: target.slots,
+        clean_id: target.id,
+        disk_status: status,
+        current_assignee: scalar_str(target.fields, &target.slots.assignee_field),
+    })
+}
+
 fn diagnose_claimable_readiness(
     scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     collected: &CollectedQueue,
     target: &CheckReadyTarget<'_>,
 ) -> QueueCheckReadyOutcome {
-    let kb = target.kb;
+    let kb = target.handle.name();
     let id = target.id;
     let fields = target.fields;
     let slots = target.slots;
@@ -116,7 +132,8 @@ fn diagnose_claimable_readiness(
         .or_else(|| scalar_str(fields, "status"))
         .unwrap_or("open")
         .to_owned();
-    let effective_status = if target.active_lease.is_some() {
+    let durable_holder = durable_holder_for_check_ready(target, &status);
+    let effective_status = if target.active_lease.is_some() || durable_holder.is_some() {
         slots.effective_in_progress_state.clone()
     } else {
         status.clone()
@@ -142,6 +159,8 @@ fn diagnose_claimable_readiness(
             lease.worker_id,
             target.lease_ttl_remaining_secs.unwrap_or(0)
         ));
+    } else if let Some(holder) = &durable_holder {
+        reasons.push(format!("durable claim held by '{holder}'"));
     }
     if let Some(awaiting) = &parked_awaiting {
         reasons.push(format!("parked awaiting '{awaiting}'"));
@@ -394,28 +413,11 @@ fn extract_ask_item(
     let status = scalar_str(&fields, state_field)
         .unwrap_or("open")
         .to_owned();
-    let settled_list: Vec<String> = slots
-        .as_ref()
-        .map(|s| s.settled.clone())
-        .or_else(|| {
-            tspec
-                .and_then(|t| t.state_machine.as_ref())
-                .map(|sm| sm.settled.clone())
-        })
-        .unwrap_or_else(|| {
-            [
-                "done",
-                "wont_do",
-                "retired",
-                "rejected",
-                "deprecated",
-                "superseded",
-            ]
-            .into_iter()
-            .map(str::to_owned)
-            .collect()
-        });
-    if settled_list.iter().any(|s| s.eq_ignore_ascii_case(&status)) {
+    let is_settled = tspec.map_or_else(
+        || is_default_settled_status(&status),
+        |spec| spec.is_status_settled(&status),
+    );
+    if is_settled {
         return None;
     }
     let parked_field = slots

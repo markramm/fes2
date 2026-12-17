@@ -4,8 +4,8 @@ use crate::library::KbHandle;
 use chrono::{DateTime, Utc};
 use fes2_index::SqliteIndex;
 use fes2_model::{
-    split_entry_ref, Capability, EntryId, ErrorCode, FesError, LeaseRecord, MetaKind, MetaRecord,
-    QueueItem, TypeSpec,
+    is_default_settled_status, split_entry_ref, Capability, EntryId, ErrorCode, FesError,
+    LeaseRecord, MetaKind, MetaRecord, QueueItem, TypeSpec,
 };
 use fes2_patch::{encode_meta_jsonl_line, parse_entry_lenient};
 use std::collections::{BTreeMap, HashMap};
@@ -17,6 +17,7 @@ static QUEUE_META_SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) struct ClaimableSlots {
     pub state_field: String,
+    pub assignee_field: String,
     pub blocked_by_field: String,
     pub priority_field: String,
     pub rank_field: String,
@@ -41,12 +42,7 @@ pub(crate) struct CollectedQueue {
 }
 
 pub(crate) fn claimable_slots_for(tspec: &TypeSpec) -> Option<ClaimableSlots> {
-    let has_proto = tspec.protocols.contains_key("claimable");
-    let has_in_progress = tspec
-        .state_machine
-        .as_ref()
-        .is_some_and(|sm| sm.states.iter().any(|s| s == "in_progress"));
-    if !has_proto && !has_in_progress {
+    if !tspec.protocols.contains_key("claimable") {
         return None;
     }
     let proto_map = tspec
@@ -90,13 +86,11 @@ pub(crate) fn claimable_slots_for(tspec: &TypeSpec) -> Option<ClaimableSlots> {
         .state_machine
         .as_ref()
         .map_or("status", |sm| sm.field.as_str());
-    let settled = tspec
-        .state_machine
-        .as_ref()
-        .map_or_else(|| vec!["done".to_owned()], |sm| sm.settled.clone());
+    let settled = tspec.effective_settled_states();
 
     Some(ClaimableSlots {
         state_field: slot_str("state", default_state),
+        assignee_field: slot_str("assignee", "assignee"),
         blocked_by_field: slot_str("blocked_by", "blocked_by"),
         priority_field: slot_str("priority", "priority"),
         rank_field: slot_str("rank", "rank"),
@@ -145,8 +139,8 @@ pub(crate) fn blocker_is_settled(
             .settled_by_type
             .get(&(bkb.to_owned(), btype.clone()))
             .map_or_else(
-                || matches!(bstatus.as_str(), "done" | "wont_do" | "retired"),
-                |settled| settled.iter().any(|s| s == bstatus),
+                || is_default_settled_status(bstatus),
+                |settled| settled.iter().any(|s| s.eq_ignore_ascii_case(bstatus)),
             );
     }
     let Ok(blocker_kb) = scoped.resolve_kb_for(Some(bkb), Capability::Read) else {
@@ -170,13 +164,10 @@ pub(crate) fn blocker_is_settled(
         .and_then(serde_json::Value::as_str)
         .or_else(|| fields.get("status").and_then(serde_json::Value::as_str))
         .unwrap_or("open");
-    if let Some(sl) = slots {
-        return sl.settled.iter().any(|s| s == bstatus);
-    }
-    if let Some(machine) = sm {
-        return machine.settled.iter().any(|s| s == bstatus);
-    }
-    matches!(bstatus, "done" | "wont_do" | "retired")
+    tspec.map_or_else(
+        || is_default_settled_status(bstatus),
+        |spec| spec.is_status_settled(bstatus),
+    )
 }
 
 pub(crate) fn dep_is_settled_or_absent(
@@ -310,6 +301,26 @@ pub(crate) fn is_item_ready(
         return false;
     }
     if let Some(slots) = slots_opt {
+        if let Ok(handle) = scoped.resolve_kb_for(Some(&item.kb), Capability::Read) {
+            if let Some(tspec) = handle.schema().types.get(&item.entry_type) {
+                let current_assignee =
+                    index.scalar_field_value(&item.kb, &item.id, &slots.assignee_field);
+                if crate::ops_queue_durable::active_durable_claim_holder(
+                    &crate::ops_queue_durable::DurableHolderQuery {
+                        handle,
+                        tspec,
+                        slots,
+                        clean_id: &item.id,
+                        disk_status: &item.disk_status,
+                        current_assignee: current_assignee.as_deref(),
+                    },
+                )
+                .is_some()
+                {
+                    return false;
+                }
+            }
+        }
         if !missing_ready_section_gates(scoped, index, &item.kb, &item.id, &slots.ready_gates)
             .is_empty()
         {
@@ -373,7 +384,11 @@ pub(crate) fn board_lanes_for(tspec: &TypeSpec) -> Option<Vec<BoardLaneSpec>> {
 }
 
 fn resolve_board_lane(item: &QueueItem, specs: &[BoardLaneSpec]) -> Option<String> {
-    if item.lease.is_some() {
+    if item.lease.is_some()
+        || !item
+            .effective_status
+            .eq_ignore_ascii_case(&item.disk_status)
+    {
         if let Some(lane) = specs.iter().find(|l| l.include_active_leases) {
             return Some(lane.name.clone());
         }

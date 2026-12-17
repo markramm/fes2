@@ -1,9 +1,10 @@
 use crate::library_cache::{
-    compute_cache_db_path, env_non_empty, io_entry_read_error, io_kind_to_error_code,
-    is_unreadable_error, load_user_config,
+    canonical_kb_root_key, compute_cache_db_path, env_non_empty, io_entry_read_error,
+    io_kind_to_error_code, is_unreadable_error, lexically_clean_path, load_user_config,
+    trust_violation_error,
 };
 pub(crate) use crate::library_cache::{expand_tilde, resolve_user_config_path};
-use fes2_index::KbDiskSource;
+use fes2_index::{KbDiskSource, LeaseKey};
 use fes2_model::{
     EntryId, ErrorCode, FesError, KbSchema, RetentionPolicy, StorageKind, UnreadableKb,
 };
@@ -11,13 +12,14 @@ use fes2_protocols::validate_schema_protocols;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 /// Opaque compile-time capability token proving library scope, containment, and `kb.yaml` validity (ADR-0006 §1).
 #[derive(Debug, Clone)]
 pub struct KbHandle {
     name: String,
     root_dir: PathBuf,
+    root_key: String,
     schema: KbSchema,
     schema_raw: String,
     storage: StorageKind,
@@ -31,6 +33,18 @@ impl KbHandle {
 
     pub fn root_dir(&self) -> &Path {
         &self.root_dir
+    }
+
+    pub fn root_key(&self) -> &str {
+        &self.root_key
+    }
+
+    pub(crate) fn lease_key<'a>(&'a self, id: &'a str) -> LeaseKey<'a> {
+        LeaseKey {
+            kb_root_key: &self.root_key,
+            kb: &self.name,
+            id,
+        }
     }
 
     pub fn schema(&self) -> &KbSchema {
@@ -285,7 +299,7 @@ fn load_standalone_kb(
     ) {
         Ok(handle) => {
             let lib_name = format!("local-{}", handle.name());
-            let cache_db_path = compute_cache_db_path(&lib_name, kb_dir, cache_dir_override);
+            let cache_db_path = compute_cache_db_path(&lib_name, kb_dir, cache_dir_override)?;
             let mut kbs = BTreeMap::new();
             kbs.insert(handle.name().to_owned(), handle);
             Ok(LibraryContext {
@@ -303,7 +317,7 @@ fn load_standalone_kb(
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "default".to_owned());
             let lib_name = format!("local-{fallback_name}");
-            let cache_db_path = compute_cache_db_path(&lib_name, kb_dir, cache_dir_override);
+            let cache_db_path = compute_cache_db_path(&lib_name, kb_dir, cache_dir_override)?;
             Ok(LibraryContext {
                 library_name: lib_name,
                 cache_db_path,
@@ -359,24 +373,6 @@ pub(crate) fn find_ancestor_file(start: &Path, filename: &str) -> Option<PathBuf
         cur = dir.parent();
     }
     None
-}
-
-fn lexically_clean_path(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for comp in path.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
-                    out.pop();
-                } else {
-                    out.push(comp);
-                }
-            }
-            Component::Normal(_) | Component::RootDir | Component::Prefix(_) => out.push(comp),
-        }
-    }
-    out
 }
 
 pub(crate) fn load_from_library_toml(
@@ -457,33 +453,13 @@ pub(crate) fn load_from_library_toml(
         )?;
     }
 
-    let cache_db_path = compute_cache_db_path(&parsed.library, &contain_root, cache_dir_override);
+    let cache_db_path = compute_cache_db_path(&parsed.library, &contain_root, cache_dir_override)?;
     Ok(LibraryContext {
         library_name: parsed.library,
         cache_db_path,
         kbs,
         unreadable_kbs,
     })
-}
-
-fn trust_violation_error(canonical_toml: &Path, resolved: &Path, kb_name: &str) -> FesError {
-    let cfg_hint = resolve_user_config_path().map_or_else(
-        || "~/.config/fes2/config.toml".to_owned(),
-        |(p, _)| p.display().to_string(),
-    );
-    FesError::new(
-        ErrorCode::LibraryTrustViolation,
-        format!(
-            ".fes2-library.toml at '{}' references outside path '{}' for KB '{kb_name}'",
-            canonical_toml.display(),
-            resolved.display()
-        ),
-    )
-    .with_suggestion(format!(
-        "Run `fes library trust '{}'` (or add it to trusted_library_files in {cfg_hint} / set FES2_TRUSTED_LIBRARY_FILES), or run from inside '{}'.",
-        canonical_toml.display(),
-        resolved.display()
-    ))
 }
 
 fn load_named_user_library(
@@ -530,7 +506,7 @@ fn load_named_user_library(
             &mut unreadable_kbs,
         )?;
     }
-    let cache_db_path = compute_cache_db_path(lib_name, Path::new(lib_name), cache_dir_override);
+    let cache_db_path = compute_cache_db_path(lib_name, Path::new(lib_name), cache_dir_override)?;
     Ok(LibraryContext {
         library_name: lib_name.to_owned(),
         cache_db_path,
@@ -579,9 +555,11 @@ fn load_kb_handle(
     let schema = KbSchema::parse_yaml(&schema_raw)?;
     validate_schema_protocols(&schema)?;
     let name = override_name.unwrap_or(&schema.name).to_owned();
+    let root_key = canonical_kb_root_key(kb_dir);
     Ok(KbHandle {
         name,
         root_dir: kb_dir.to_path_buf(),
+        root_key,
         schema,
         schema_raw,
         storage,

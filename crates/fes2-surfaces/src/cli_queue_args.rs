@@ -23,6 +23,7 @@ pub enum QueueSubcommand {
     CheckReady {
         /// Entry ID or `<kb>:<id>` handle
         id: String,
+        /// Optional knowledge base name
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
     },
@@ -85,11 +86,15 @@ pub enum QueueSubcommand {
         /// Lease time-to-live in seconds
         #[arg(long = "ttl", default_value_t = 1800)]
         ttl_secs: u64,
+        /// Record the claim durably on disk (`status`/`assignee` + `.kb/meta/`) so it survives cache rebuilds
+        #[arg(long)]
+        durable: bool,
     },
-    /// Acquire or renew an ephemeral WAL TTL lease without dirtying `.md` files
+    /// Acquire or renew an ephemeral WAL TTL lease without dirtying `.md` files (use `--durable` for on-disk persistence)
     Claim {
         /// Entry ID or `<kb>:<id>` handle
         id: String,
+        /// Optional knowledge base name
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
         /// Worker identifier claiming the item (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
@@ -101,11 +106,15 @@ pub enum QueueSubcommand {
         /// Lease time-to-live in seconds
         #[arg(long = "ttl", default_value_t = 1800)]
         ttl_secs: u64,
+        /// Record the claim durably on disk (`status`/`assignee` + `.kb/meta/`) so it survives cache rebuilds
+        #[arg(long)]
+        durable: bool,
     },
     /// Refresh an active WAL lease TTL
     Heartbeat {
         /// Entry ID or `<kb>:<id>` handle
         id: String,
+        /// Optional knowledge base name
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
         /// Worker identifier holding the lease (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
@@ -115,23 +124,28 @@ pub enum QueueSubcommand {
         #[arg(long = "ttl", default_value_t = 1800)]
         ttl_secs: u64,
     },
-    /// Release an active WAL lease
+    /// Release an active WAL lease (and durable on-disk claim if present)
     Release {
         /// Entry ID or `<kb>:<id>` handle
         id: String,
+        /// Optional knowledge base name
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
-        /// Require matching worker ownership before releasing
+        /// Worker identifier releasing the lease (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
         #[arg(long)]
         worker: Option<String>,
+        /// Override lease ownership check and forcibly release another worker's lease
+        #[arg(long)]
+        force: bool,
     },
     /// Transition an item to `review` on disk, append a work_log, and release any active WAL lease
     Submit {
         /// Entry ID or `<kb>:<id>` handle
         id: String,
+        /// Optional knowledge base name
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
-        /// Worker identifier submitting the item (checked against active lease if provided)
+        /// Worker identifier submitting the item (checked against active lease)
         #[arg(long)]
         worker: Option<String>,
         /// Work summary note recorded in the transition work_log
@@ -143,11 +157,15 @@ pub enum QueueSubcommand {
         /// Whole-file `blake3:...` CAS guard hash
         #[arg(long = "expect-hash")]
         expect_hash: Option<String>,
+        /// Override active lease ownership check
+        #[arg(long)]
+        force: bool,
     },
     /// Record an independent review verdict (`--approve` or `--request-changes`) and transition status
     Review {
         /// Entry ID or `<kb>:<id>` handle
         id: String,
+        /// Optional knowledge base name
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
         /// Approve the item and transition to `approved_state` (e.g. `done`)
@@ -170,8 +188,12 @@ pub enum QueueSubcommand {
     Park {
         /// Entry ID or `<kb>:<id>` handle
         id: String,
+        /// Optional knowledge base name
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
+        /// Worker identifier parking the item (checked against active lease)
+        #[arg(long)]
+        worker: Option<String>,
         /// Who or what the item is awaiting
         #[arg(long)]
         awaiting: String,
@@ -181,11 +203,15 @@ pub enum QueueSubcommand {
         /// Whole-file `blake3:...` CAS guard hash
         #[arg(long = "expect-hash")]
         expect_hash: Option<String>,
+        /// Override active lease ownership check
+        #[arg(long)]
+        force: bool,
     },
     /// Record an absorption outcome in `.kb/meta/` without touching the entry `.md` file
     Absorb {
         /// Entry ID or `<kb>:<id>` handle
         id: String,
+        /// Optional knowledge base name
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
         /// Worker identifier recording the absorption (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
@@ -201,8 +227,12 @@ pub enum QueueSubcommand {
         id: String,
         /// Target status declared in `kb.yaml`
         to_status: String,
+        /// Optional knowledge base name
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
+        /// Worker identifier performing the transition (checked against active lease)
+        #[arg(long)]
+        worker: Option<String>,
         /// Explanation required by guarded state transitions
         #[arg(long)]
         reason: Option<String>,
@@ -212,6 +242,9 @@ pub enum QueueSubcommand {
         /// Keep active WAL lease instead of releasing it
         #[arg(long = "keep-lease")]
         keep_lease: bool,
+        /// Override active lease ownership check
+        #[arg(long)]
+        force: bool,
     },
     /// Aggregate active leases, proposed items, and recent `.kb/meta/` activity for coordinator catch-up
     Pulse {

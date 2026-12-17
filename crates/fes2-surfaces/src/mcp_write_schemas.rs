@@ -219,7 +219,7 @@ pub(crate) fn write_coord_tools() -> Vec<Value> {
                     },
                     "kb": { "type": "string", "description": "Optional knowledge base name filter or disambiguator." },
                     "id": { "type": "string", "description": "Claimable entry ID or 'kb:id' handle (required for all actions except 'pull_next')." },
-                    "worker_id": { "type": "string", "description": "Worker identifier (required for 'claim' and 'heartbeat'; optional for 'pull_next', 'release', 'submit', 'absorb')." },
+                    "worker_id": { "type": "string", "description": "Worker identifier (required for 'claim' and 'heartbeat'; optional for 'pull_next', 'release', 'transition', 'park', 'submit', 'absorb')." },
                     "run_id": { "type": "string", "description": "Optional worker run or session identifier recorded on 'claim' or 'pull_next'." },
                     "ttl_secs": { "type": "integer", "minimum": 1, "description": "Lease time-to-live in seconds (defaults to 1800)." },
                     "to_status": { "type": "string", "description": "Target status declared in kb.yaml state_machine (required for 'transition')." },
@@ -234,7 +234,9 @@ pub(crate) fn write_coord_tools() -> Vec<Value> {
                     "awaiting": { "type": "string", "description": "Who or what a parked item is awaiting (required for 'park')." },
                     "retest_after": { "type": "string", "description": "Optional YYYY-MM-DD retest date for 'park'." },
                     "expect_hash": { "type": "string", "description": "Whole-file 'blake3:...' CAS guard hash for 'transition', 'submit', 'review', or 'park'." },
-                    "release_lease": { "type": "boolean", "description": "Whether 'transition' releases the active WAL lease (defaults to true)." }
+                    "release_lease": { "type": "boolean", "description": "Whether 'transition' releases the active WAL lease (defaults to true)." },
+                    "force": { "type": "boolean", "description": "Override active lease ownership checks for 'release', 'transition', 'submit', or 'park' (defaults to false)." },
+                    "durable": { "type": "boolean", "description": "Persist 'claim' or 'pull_next' durably on disk (status/assignee + .kb/meta/) so claims survive cache rebuilds (defaults to false)." }
                 },
                 "additionalProperties": false
             }),

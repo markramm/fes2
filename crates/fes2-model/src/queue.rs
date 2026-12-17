@@ -105,6 +105,8 @@ pub struct QueueClaimRequest {
         deserialize_with = "deserialize_ttl_secs"
     )]
     pub ttl_secs: u64,
+    #[serde(default)]
+    pub durable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,6 +129,8 @@ pub struct QueueReleaseRequest {
     pub id: String,
     #[serde(default)]
     pub worker_id: Option<String>,
+    #[serde(default)]
+    pub force: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,11 +140,15 @@ pub struct QueueTransitionRequest {
     pub id: String,
     pub to_status: String,
     #[serde(default)]
+    pub worker_id: Option<String>,
+    #[serde(default)]
     pub reason: Option<String>,
     #[serde(default)]
     pub expect_hash: Option<String>,
     #[serde(default = "default_true")]
     pub release_lease: bool,
+    #[serde(default)]
+    pub force: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -326,6 +334,7 @@ mod tests {
             worker_id: "worker-a".to_owned(),
             run_id: Some("run-7".to_owned()),
             ttl_secs: 900,
+            durable: false,
         });
         let raw = serde_json::to_string(&req).unwrap();
         assert!(raw.contains("\"op\":\"queue_claim\""));
@@ -343,6 +352,7 @@ mod tests {
             budget_words: Some(800),
             claim_worker: Some("worker-a".to_owned()),
             claim_ttl_secs: Some(600),
+            claim_durable: false,
             cold_copy: false,
             from_index: false,
         });

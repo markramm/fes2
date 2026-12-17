@@ -14,6 +14,7 @@ use crate::ops_orient_sources::{
     collect_hub_field_names, extract_direct_field_refs, filter_meta_tail_with_caps,
     record_omitted_meta_left_out, resolve_entry_refs_from_template, resolve_sibling_refs,
 };
+use crate::ops_queue_gates::{claim_entry_with_gates, ClaimGateParams};
 use crate::ops_read::{
     load_entry_projection, load_entry_projection_from_index, locate_entry, locate_indexed_entry,
 };
@@ -30,6 +31,22 @@ pub fn exec_orient(
     index: &mut SqliteIndex,
     req: &OrientRequest,
 ) -> Result<OrientOutcome, FesError> {
+    if req.claim_durable && req.claim_worker.is_none() {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "orient --durable requires --claim <worker>",
+        ));
+    }
+    if req
+        .claim_worker
+        .as_deref()
+        .is_some_and(|w| w.trim().is_empty())
+    {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "orient --claim requires a non-empty worker identifier",
+        ));
+    }
     if let (Some(profile_name), Some(focal_id)) = (&req.profile, &req.id) {
         return exec_profile_orient(scoped, index, req, profile_name, focal_id);
     }
@@ -136,12 +153,30 @@ fn maybe_claim_orient_lease(
     id: &str,
     req: &OrientRequest,
 ) -> Result<Option<fes2_model::LeaseRecord>, FesError> {
-    let Some(worker) = &req.claim_worker else {
+    let Some(raw_worker) = req.claim_worker.as_deref() else {
         return Ok(None);
     };
-    scoped.require_capability(kb, Capability::Claim)?;
-    let lease = index.claim_lease(kb, id, worker, None, req.claim_ttl_secs.unwrap_or(1800))?;
-    Ok(Some(lease))
+    let worker = raw_worker.trim();
+    if worker.is_empty() {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "orient --claim requires a non-empty worker identifier",
+        ));
+    }
+    let handle = scoped.resolve_kb_for(Some(kb), Capability::Claim)?;
+    let claimed = claim_entry_with_gates(
+        scoped,
+        index,
+        &ClaimGateParams {
+            handle,
+            clean_id: id,
+            worker,
+            run_id: None,
+            ttl_secs: req.claim_ttl_secs.unwrap_or(1800),
+            durable: req.claim_durable,
+        },
+    )?;
+    Ok(Some(claimed.lease))
 }
 
 fn exec_profile_orient(

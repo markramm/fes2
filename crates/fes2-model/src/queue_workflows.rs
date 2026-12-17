@@ -191,6 +191,8 @@ pub struct QueuePullNextRequest {
         deserialize_with = "deserialize_ttl_secs"
     )]
     pub ttl_secs: u64,
+    #[serde(default)]
+    pub durable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -214,6 +216,8 @@ pub struct QueueSubmitRequest {
     pub note: Option<String>,
     #[serde(default)]
     pub expect_hash: Option<String>,
+    #[serde(default)]
+    pub force: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -264,11 +268,15 @@ pub struct QueueParkRequest {
     #[serde(default)]
     pub kb: Option<String>,
     pub id: String,
+    #[serde(default)]
+    pub worker_id: Option<String>,
     pub awaiting: String,
     #[serde(default)]
     pub retest_after: Option<String>,
     #[serde(default)]
     pub expect_hash: Option<String>,
+    #[serde(default)]
+    pub force: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

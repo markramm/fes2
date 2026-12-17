@@ -154,12 +154,13 @@ fn cli_queue_pull_submit_and_review_workflow() {
     assert_eq!(v_rq["total"], 1);
     assert_eq!(v_rq["items"][0]["id"], "t-work");
 
-    let (c_claim, _, _) = run_fes(
+    let (c_claim, v_claim, _) = run_fes(
         &kb_dir,
         &cache_dir,
         &["queue", "claim", "t-work", "--worker", "rev-lease"],
     );
-    assert_eq!(c_claim, 0);
+    assert_eq!(c_claim, 1);
+    assert_eq!(v_claim["error"]["code"], "TRANSITION_DENIED");
 
     let (c_no_reason, v_no_reason, _) = run_fes(
         &kb_dir,
@@ -177,7 +178,7 @@ fn cli_queue_pull_submit_and_review_workflow() {
     assert_eq!(v_no_reason["error"]["code"], "TRANSITION_DENIED");
     let (_, v_still, _) = run_fes(&kb_dir, &cache_dir, &["queue", "check-ready", "t-work"]);
     assert_eq!(v_still["status"], "review");
-    assert_eq!(v_still["active_lease"]["worker_id"], "rev-lease");
+    assert!(v_still["active_lease"].is_null());
 
     let (c_chg, v_chg, _) = run_fes(
         &kb_dir,

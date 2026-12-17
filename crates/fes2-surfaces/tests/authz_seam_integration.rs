@@ -160,6 +160,7 @@ fn scoped_authorizer_enforces_read_scope_and_verb_capabilities() {
                 budget_words: None,
                 claim_worker: None,
                 claim_ttl_secs: None,
+                claim_durable: false,
                 cold_copy: false,
                 from_index: false,
             }),

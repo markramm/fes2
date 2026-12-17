@@ -169,6 +169,9 @@ pub enum Commands {
         /// Lease TTL in seconds when `--claim` is passed
         #[arg(long = "ttl")]
         ttl: Option<u64>,
+        /// Record the `--claim` durably on disk (`status`/`assignee` + `.kb/meta/`) so it survives cache rebuilds
+        #[arg(long)]
+        durable: bool,
         /// Omit all frontmatter fields, meta_tail, and linked sections; emit prose body only
         #[arg(long = "cold-copy")]
         cold_copy: bool,

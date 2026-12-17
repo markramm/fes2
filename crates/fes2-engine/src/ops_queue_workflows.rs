@@ -1,9 +1,16 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::ops_queue::{collect_queue, sort_queue_items};
+use crate::ops_queue_durable::{
+    apply_durable_claim_on_disk, durable_release_patch_ops, latest_durable_claim_meta_holder,
+    record_durable_claim_released_meta, DurableClaimApply, DurableReleaseMeta,
+};
+use crate::ops_queue_gates::{
+    effective_worker, ensure_lease_owner_or_force, require_claimable_entry, LeaseOwnerCheck,
+};
 use crate::ops_queue_helpers::{
-    append_queue_meta_record, append_transition_work_log, claimable_slots_for, is_item_ready,
-    next_queue_meta_id, ClaimableSlots, TransitionLogParams,
+    append_queue_meta_record, append_transition_work_log, is_item_ready, next_queue_meta_id,
+    ClaimableSlots, TransitionLogParams,
 };
 use crate::ops_read::{locate_entry, read_meta_with_status};
 use crate::ops_write::exec_patch;
@@ -26,6 +33,9 @@ pub fn exec_queue_pull_next(
 ) -> Result<QueuePullNextOutcome, FesError> {
     if let Some(kb) = req.kb.as_deref() {
         let _ = scoped.resolve_kb_for(Some(kb), Capability::Claim)?;
+        if req.durable {
+            let _ = scoped.resolve_kb_for(Some(kb), Capability::Write)?;
+        }
     }
     let collected = collect_queue(scoped, index, req.kb.as_deref())?;
     let mut candidates: Vec<_> = collected
@@ -34,6 +44,7 @@ pub fn exec_queue_pull_next(
         .filter(|item| {
             is_item_ready(item, &collected, scoped, index)
                 && scoped.permits(&item.kb, Capability::Claim)
+                && (!req.durable || scoped.permits(&item.kb, Capability::Write))
         })
         .cloned()
         .collect();
@@ -48,23 +59,48 @@ pub fn exec_queue_pull_next(
         });
     }
 
-    let worker = req
-        .worker_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(&scoped.principal().actor);
+    let worker = effective_worker(req.worker_id.as_deref(), scoped);
     let mut last_lease_err: Option<FesError> = None;
 
     for mut cand in candidates {
-        match index.claim_lease_if_unleased(
-            &cand.kb,
-            &cand.id,
-            worker,
-            req.run_id.as_deref(),
-            req.ttl_secs,
-        ) {
+        let handle = scoped.resolve_kb_for(Some(&cand.kb), Capability::Claim)?;
+        let key = handle.lease_key(&cand.id);
+        match index.claim_lease_if_unleased(&key, worker, req.run_id.as_deref(), req.ttl_secs) {
             Ok(lease) => {
+                if req.durable {
+                    let info = require_claimable_entry(handle, index, &cand.id)?;
+                    match apply_durable_claim_on_disk(
+                        scoped,
+                        index,
+                        &DurableClaimApply {
+                            handle,
+                            clean_id: &cand.id,
+                            worker,
+                            run_id: req.run_id.as_deref(),
+                            expires_at: lease.expires_at,
+                            info: &info,
+                        },
+                    ) {
+                        Ok(new_status) => {
+                            cand.disk_status = new_status;
+                        }
+                        Err(err) if err.code == ErrorCode::Conflict => {
+                            let _ = index.release_lease(&key, Some(worker));
+                            last_lease_err = Some(FesError::new(
+                                ErrorCode::LeaseHeld,
+                                format!(
+                                    "entry '{}:{}' changed concurrently while acquiring durable claim: {}",
+                                    cand.kb, cand.id, err.message
+                                ),
+                            ));
+                            continue;
+                        }
+                        Err(err) => {
+                            let _ = index.release_lease(&key, Some(worker));
+                            return Err(err);
+                        }
+                    }
+                }
                 cand.effective_status = collected
                     .slots_by_type
                     .get(&(cand.kb.clone(), cand.entry_type.clone()))
@@ -102,28 +138,23 @@ pub fn exec_queue_submit(
 ) -> Result<LeaseOutcome, FesError> {
     let (handle, clean_id, _) =
         locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Write)?;
-    let explicit_worker = req
-        .worker_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    if let Some(worker) = explicit_worker {
-        if let Some(lease) = index.active_lease_for(handle.name(), &clean_id)? {
-            if lease.worker_id != worker {
-                return Err(FesError::new(
-                    ErrorCode::LeaseHeld,
-                    format!(
-                        "cannot submit '{}:{clean_id}': lease held by '{}', not '{worker}'",
-                        handle.name(),
-                        lease.worker_id
-                    ),
-                ));
-            }
-        }
-    }
+    let info = require_claimable_entry(handle, index, &clean_id)?;
+    let caller = effective_worker(req.worker_id.as_deref(), scoped);
+    let durable_holder = ensure_lease_owner_or_force(
+        &LeaseOwnerCheck {
+            handle,
+            clean_id: &clean_id,
+            caller,
+            force: req.force,
+            action_label: "submit",
+            info: &info,
+        },
+        index,
+    )?;
 
-    let (_, slots_opt, state_field, from_status) = read_entry_status(handle, index, &clean_id);
-    let review_state = slots_opt.map_or_else(|| "review".to_owned(), |sl| sl.review_state);
+    let state_field = info.slots.state_field.clone();
+    let from_status = info.disk_status.clone();
+    let review_state = info.slots.review_state.clone();
 
     let patch_req = PatchRequest {
         kb: Some(handle.name().to_owned()),
@@ -137,13 +168,12 @@ pub fn exec_queue_submit(
         dry_run: false,
     };
     let write_out = exec_patch(scoped, index, &patch_req)?;
-    let actor = explicit_worker.unwrap_or(&scoped.principal().actor);
     if write_out.changed || from_status != review_state {
         append_transition_work_log(
             handle,
             index,
             &TransitionLogParams {
-                actor,
+                actor: caller,
                 id: &clean_id,
                 from_status: &from_status,
                 to_status: &review_state,
@@ -151,8 +181,22 @@ pub fn exec_queue_submit(
             },
         )?;
     }
-    let _ = index.release_lease(handle.name(), &clean_id, explicit_worker)?;
-    let lease = index.active_lease_for(handle.name(), &clean_id)?;
+    let key = handle.lease_key(&clean_id);
+    let owner_check = (!req.force).then_some(caller);
+    let _ = index.release_lease(&key, owner_check)?;
+    if let Some(prev_holder) = durable_holder.as_deref() {
+        record_durable_claim_released_meta(
+            handle,
+            index,
+            &DurableReleaseMeta {
+                clean_id: &clean_id,
+                caller,
+                previous_holder: prev_holder,
+                force: req.force,
+            },
+        )?;
+    }
+    let lease = index.active_lease_for(&key)?;
     Ok(LeaseOutcome {
         library: scoped.library_name().to_owned(),
         kb: handle.name().to_owned(),
@@ -169,11 +213,10 @@ pub fn exec_queue_review(
 ) -> Result<QueueReviewOutcome, FesError> {
     let (handle, clean_id, _) =
         locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Write)?;
-    let (tspec_opt, slots_opt, state_field, from_status) =
-        read_entry_status(handle, index, &clean_id);
-    let expected_review = slots_opt
-        .as_ref()
-        .map_or("review", |sl| sl.review_state.as_str());
+    let info = require_claimable_entry(handle, index, &clean_id)?;
+    let state_field = info.slots.state_field.clone();
+    let from_status = info.disk_status.clone();
+    let expected_review = info.slots.review_state.as_str();
     if !from_status.eq_ignore_ascii_case(expected_review) {
         return Err(FesError::new(
             ErrorCode::TransitionDenied,
@@ -186,12 +229,9 @@ pub fn exec_queue_review(
         ));
     }
     let target_status = match req.verdict {
-        ReviewVerdict::Approved => slots_opt
-            .as_ref()
-            .map_or("done", |sl| sl.approved_state.as_str())
-            .to_owned(),
+        ReviewVerdict::Approved => info.slots.approved_state.clone(),
         ReviewVerdict::ChangesRequested => {
-            pick_changes_requested_target(tspec_opt, slots_opt.as_ref(), &from_status)
+            pick_changes_requested_target(Some(info.tspec), Some(&info.slots), &from_status)
         }
     };
 
@@ -208,12 +248,7 @@ pub fn exec_queue_review(
     };
     let write_out = exec_patch(scoped, index, &patch_req)?;
 
-    let reviewer = req
-        .reviewer
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(&scoped.principal().actor);
+    let reviewer = effective_worker(req.reviewer.as_deref(), scoped);
     let clean_reason = req
         .reason
         .as_deref()
@@ -246,8 +281,21 @@ pub fn exec_queue_review(
         )?;
     }
 
-    let _ = index.release_lease(handle.name(), &clean_id, None)?;
-    let lease = index.active_lease_for(handle.name(), &clean_id)?;
+    let key = handle.lease_key(&clean_id);
+    let _ = index.release_lease(&key, None)?;
+    if let Some(prev_holder) = latest_durable_claim_meta_holder(handle, &clean_id) {
+        record_durable_claim_released_meta(
+            handle,
+            index,
+            &DurableReleaseMeta {
+                clean_id: &clean_id,
+                caller: reviewer,
+                previous_holder: &prev_holder,
+                force: false,
+            },
+        )?;
+    }
+    let lease = index.active_lease_for(&key)?;
     Ok(QueueReviewOutcome {
         library: scoped.library_name().to_owned(),
         kb: handle.name().to_owned(),
@@ -292,15 +340,21 @@ pub fn exec_queue_park(
 
     let (handle, clean_id, _) =
         locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Write)?;
-    let (_, slots_opt, _, _) = read_entry_status(handle, index, &clean_id);
-    let parked_field = slots_opt.as_ref().map_or_else(
-        || "parked_awaiting".to_owned(),
-        |sl| sl.parked_awaiting_field.clone(),
-    );
-    let retest_field = slots_opt.as_ref().map_or_else(
-        || "retest_after".to_owned(),
-        |sl| sl.retest_after_field.clone(),
-    );
+    let info = require_claimable_entry(handle, index, &clean_id)?;
+    let caller = effective_worker(req.worker_id.as_deref(), scoped);
+    let durable_holder = ensure_lease_owner_or_force(
+        &LeaseOwnerCheck {
+            handle,
+            clean_id: &clean_id,
+            caller,
+            force: req.force,
+            action_label: "park",
+            info: &info,
+        },
+        index,
+    )?;
+    let parked_field = info.slots.parked_awaiting_field.clone();
+    let retest_field = info.slots.retest_after_field.clone();
 
     let mut ops = vec![PatchOp::Set {
         field: parked_field,
@@ -312,6 +366,20 @@ pub fn exec_queue_park(
             value: Value::String(date_str),
         });
     }
+    let mut patch_reason = None;
+    if let Some(prev_holder) = durable_holder.as_deref() {
+        let release_ops = durable_release_patch_ops(
+            info.tspec,
+            &info.slots,
+            &info.disk_status,
+            &info.fields,
+            prev_holder,
+        );
+        if !release_ops.is_empty() {
+            ops.extend(release_ops);
+            patch_reason = Some(format!("parked awaiting {awaiting}"));
+        }
+    }
 
     let write_out = exec_patch(
         scoped,
@@ -320,12 +388,26 @@ pub fn exec_queue_park(
             kb: Some(handle.name().to_owned()),
             id: clean_id.clone(),
             expect_hash: req.expect_hash.clone(),
-            reason: None,
+            reason: patch_reason,
             ops,
             dry_run: false,
         },
     )?;
-    let _ = index.release_lease(handle.name(), &clean_id, None)?;
+    let key = handle.lease_key(&clean_id);
+    let owner_check = (!req.force).then_some(caller);
+    let _ = index.release_lease(&key, owner_check)?;
+    if let Some(prev_holder) = durable_holder.as_deref() {
+        record_durable_claim_released_meta(
+            handle,
+            index,
+            &DurableReleaseMeta {
+                clean_id: &clean_id,
+                caller,
+                previous_holder: prev_holder,
+                force: req.force,
+            },
+        )?;
+    }
     Ok(write_out)
 }
 
@@ -385,37 +467,6 @@ pub fn exec_queue_absorb(
         records,
         epistemic,
     })
-}
-
-fn read_entry_status<'a>(
-    handle: &'a KbHandle,
-    index: &SqliteIndex,
-    clean_id: &str,
-) -> (Option<&'a TypeSpec>, Option<ClaimableSlots>, String, String) {
-    let summary_opt = index.get_entry_summary(handle.name(), clean_id);
-    let tspec_opt = summary_opt
-        .as_ref()
-        .and_then(|s| handle.schema().types.get(&s.entry_type));
-    let slots_opt = tspec_opt.and_then(claimable_slots_for);
-    let state_field = slots_opt
-        .as_ref()
-        .map(|sl| sl.state_field.clone())
-        .or_else(|| {
-            tspec_opt
-                .and_then(|t| t.state_machine.as_ref())
-                .map(|sm| sm.field.clone())
-        })
-        .unwrap_or_else(|| "status".to_owned());
-    let from_status = summary_opt
-        .as_ref()
-        .and_then(|s| serde_json::from_str::<serde_json::Map<String, Value>>(&s.fields_json).ok())
-        .and_then(|f| {
-            f.get(&state_field)
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        })
-        .unwrap_or_else(|| "unknown".to_owned());
-    (tspec_opt, slots_opt, state_field, from_status)
 }
 
 fn pick_changes_requested_target(

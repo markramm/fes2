@@ -6,6 +6,21 @@ use rusqlite::{params, OptionalExtension, Row, TransactionBehavior};
 
 const MAX_LEASE_TTL_SECS: u64 = 365 * 24 * 3600;
 
+/// Canonical lease identity keying active leases by canonical KB root hash + entry ID.
+#[derive(Debug, Clone, Copy)]
+pub struct LeaseKey<'a> {
+    pub kb_root_key: &'a str,
+    pub kb: &'a str,
+    pub id: &'a str,
+}
+
+/// Result of acquiring or idempotently renewing a WAL lease.
+#[derive(Debug, Clone)]
+pub struct ClaimLeaseOutcome {
+    pub lease: LeaseRecord,
+    pub renewed: bool,
+}
+
 fn compute_lease_expiry(now: DateTime<Utc>, ttl_secs: u64) -> Result<DateTime<Utc>, FesError> {
     let clamped = ttl_secs.max(1);
     if clamped > MAX_LEASE_TTL_SECS {
@@ -98,13 +113,12 @@ fn row_to_lease(row: &Row<'_>) -> rusqlite::Result<(LeaseRecord, bool)> {
 
 fn fetch_lease_in_tx(
     tx: &rusqlite::Transaction<'_>,
-    kb: &str,
-    id: &str,
+    key: &LeaseKey<'_>,
 ) -> Result<Option<(LeaseRecord, bool)>, FesError> {
     tx.query_row(
         "SELECT kb, id, worker_id, run_id, claimed_at, heartbeat_at, expires_at
-         FROM idx_lease WHERE kb = ?1 AND id = ?2",
-        params![kb, id],
+         FROM idx_lease WHERE kb_root_key = ?1 AND id = ?2",
+        params![key.kb_root_key, key.id],
         row_to_lease,
     )
     .optional()
@@ -112,8 +126,7 @@ fn fetch_lease_in_tx(
 }
 
 struct ClaimLeaseArgs<'a> {
-    kb: &'a str,
-    id: &'a str,
+    key: LeaseKey<'a>,
     worker_id: &'a str,
     run_id: Option<&'a str>,
     ttl_secs: u64,
@@ -121,18 +134,16 @@ struct ClaimLeaseArgs<'a> {
 }
 
 impl SqliteIndex {
-    /// Atomically acquires (or renews for the same worker) a WAL lease on `(kb, id)`.
+    /// Atomically acquires (or idempotently renews for the same worker) a WAL lease keyed by canonical KB root.
     pub fn claim_lease(
         &mut self,
-        kb: &str,
-        id: &str,
+        key: &LeaseKey<'_>,
         worker_id: &str,
         run_id: Option<&str>,
         ttl_secs: u64,
-    ) -> Result<LeaseRecord, FesError> {
+    ) -> Result<ClaimLeaseOutcome, FesError> {
         self.claim_lease_inner(ClaimLeaseArgs {
-            kb,
-            id,
+            key: *key,
             worker_id,
             run_id,
             ttl_secs,
@@ -140,29 +151,30 @@ impl SqliteIndex {
         })
     }
 
-    /// Atomically acquires a WAL lease on `(kb, id)` only if no non-expired lease exists (for `pull-next`).
+    /// Atomically acquires a WAL lease only if no non-expired lease exists (for `pull-next`).
     pub fn claim_lease_if_unleased(
         &mut self,
-        kb: &str,
-        id: &str,
+        key: &LeaseKey<'_>,
         worker_id: &str,
         run_id: Option<&str>,
         ttl_secs: u64,
     ) -> Result<LeaseRecord, FesError> {
         self.claim_lease_inner(ClaimLeaseArgs {
-            kb,
-            id,
+            key: *key,
             worker_id,
             run_id,
             ttl_secs,
             allow_same_worker_renewal: false,
         })
+        .map(|out| out.lease)
     }
 
-    fn claim_lease_inner(&mut self, args: ClaimLeaseArgs<'_>) -> Result<LeaseRecord, FesError> {
+    fn claim_lease_inner(
+        &mut self,
+        args: ClaimLeaseArgs<'_>,
+    ) -> Result<ClaimLeaseOutcome, FesError> {
         let ClaimLeaseArgs {
-            kb,
-            id,
+            key,
             worker_id,
             run_id,
             ttl_secs,
@@ -171,30 +183,40 @@ impl SqliteIndex {
         let now = Utc::now();
         let expires = compute_lease_expiry(now, ttl_secs)?;
         let tx = self
-            .conn
+            .lease_conn_mut()
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(sql_err)?;
 
-        let existing = fetch_lease_in_tx(&tx, kb, id)?;
-        let claimed_at = match existing {
+        let existing = fetch_lease_in_tx(&tx, &key)?;
+        let (claimed_at, effective_run_id, renewed) = match existing {
             Some((rec, false)) if !allow_same_worker_renewal || rec.worker_id != worker_id => {
                 return Err(FesError::new(
                     ErrorCode::LeaseHeld,
                     format!(
-                        "entry '{kb}:{id}' is currently leased by '{}' until {}",
+                        "entry '{}:{}' is currently leased by '{}' until {}",
+                        key.kb,
+                        key.id,
                         rec.worker_id,
                         fmt_ts(rec.expires_at)
                     ),
-                ));
+                )
+                .with_suggestion(format!(
+                    "Wait for lease expiry, or run `fes queue release {}:{} --force` to take over.",
+                    key.kb, key.id
+                )));
             }
-            Some((rec, false)) => rec.claimed_at,
+            Some((rec, false)) => (
+                rec.claimed_at,
+                run_id.map(str::to_owned).or(rec.run_id),
+                true,
+            ),
             Some((_, true)) | None => {
                 tx.execute(
-                    "DELETE FROM idx_lease WHERE kb = ?1 AND id = ?2",
-                    params![kb, id],
+                    "DELETE FROM idx_lease WHERE kb_root_key = ?1 AND id = ?2",
+                    params![key.kb_root_key, key.id],
                 )
                 .map_err(sql_err)?;
-                now
+                (now, run_id.map(str::to_owned), false)
             }
         };
 
@@ -202,72 +224,90 @@ impl SqliteIndex {
         let now_str = fmt_ts(now);
         let exp_str = fmt_ts(expires);
         tx.execute(
-            "INSERT OR REPLACE INTO idx_lease (kb, id, worker_id, run_id, claimed_at, heartbeat_at, expires_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![kb, id, worker_id, run_id, claimed_str, now_str, exp_str],
+            "INSERT OR REPLACE INTO idx_lease
+             (kb_root_key, kb, id, worker_id, run_id, claimed_at, heartbeat_at, expires_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                key.kb_root_key,
+                key.kb,
+                key.id,
+                worker_id,
+                effective_run_id.as_deref(),
+                claimed_str,
+                now_str,
+                exp_str
+            ],
         )
         .map_err(sql_err)?;
         tx.commit().map_err(sql_err)?;
 
-        Ok(LeaseRecord {
-            kb: kb.to_owned(),
-            id: id.to_owned(),
-            worker_id: worker_id.to_owned(),
-            run_id: run_id.map(str::to_owned),
-            claimed_at: parse_ts(&claimed_str)?,
-            heartbeat_at: now,
-            expires_at: expires,
+        Ok(ClaimLeaseOutcome {
+            lease: LeaseRecord {
+                kb: key.kb.to_owned(),
+                id: key.id.to_owned(),
+                worker_id: worker_id.to_owned(),
+                run_id: effective_run_id,
+                claimed_at: parse_ts(&claimed_str)?,
+                heartbeat_at: now,
+                expires_at: expires,
+            },
+            renewed,
         })
     }
 
     pub fn heartbeat_lease(
         &mut self,
-        kb: &str,
-        id: &str,
+        key: &LeaseKey<'_>,
         worker_id: &str,
         ttl_secs: u64,
     ) -> Result<LeaseRecord, FesError> {
         let now = Utc::now();
         let expires = compute_lease_expiry(now, ttl_secs)?;
         let tx = self
-            .conn
+            .lease_conn_mut()
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(sql_err)?;
 
-        let Some((mut rec, expired)) = fetch_lease_in_tx(&tx, kb, id)? else {
+        let Some((mut rec, expired)) = fetch_lease_in_tx(&tx, key)? else {
             return Err(FesError::new(
                 ErrorCode::NotFound,
-                format!("no active lease found for '{kb}:{id}'"),
+                format!("no active lease found for '{}:{}'", key.kb, key.id),
             ));
         };
         if expired {
             tx.execute(
-                "DELETE FROM idx_lease WHERE kb = ?1 AND id = ?2",
-                params![kb, id],
+                "DELETE FROM idx_lease WHERE kb_root_key = ?1 AND id = ?2",
+                params![key.kb_root_key, key.id],
             )
             .map_err(sql_err)?;
             tx.commit().map_err(sql_err)?;
             return Err(FesError::new(
                 ErrorCode::NotFound,
-                format!("lease for '{kb}:{id}' has already expired"),
+                format!("lease for '{}:{}' has already expired", key.kb, key.id),
             ));
         }
         if rec.worker_id != worker_id {
             return Err(FesError::new(
                 ErrorCode::LeaseHeld,
                 format!(
-                    "lease for '{kb}:{id}' is held by '{}', not '{worker_id}'",
-                    rec.worker_id
+                    "lease for '{}:{}' is held by '{}', not '{worker_id}'",
+                    key.kb, key.id, rec.worker_id
                 ),
-            ));
+            )
+            .with_suggestion(format!(
+                "Wait for '{}' to release, or run `fes queue release {}:{} --force`.",
+                rec.worker_id, key.kb, key.id
+            )));
         }
 
         tx.execute(
-            "UPDATE idx_lease SET heartbeat_at = ?3, expires_at = ?4 WHERE kb = ?1 AND id = ?2",
-            params![kb, id, fmt_ts(now), fmt_ts(expires)],
+            "UPDATE idx_lease SET heartbeat_at = ?3, expires_at = ?4
+             WHERE kb_root_key = ?1 AND id = ?2",
+            params![key.kb_root_key, key.id, fmt_ts(now), fmt_ts(expires)],
         )
         .map_err(sql_err)?;
         tx.commit().map_err(sql_err)?;
+        rec.kb = key.kb.to_owned();
         rec.heartbeat_at = now;
         rec.expires_at = expires;
         Ok(rec)
@@ -275,15 +315,14 @@ impl SqliteIndex {
 
     pub fn release_lease(
         &mut self,
-        kb: &str,
-        id: &str,
+        key: &LeaseKey<'_>,
         worker_id_opt: Option<&str>,
     ) -> Result<bool, FesError> {
         let tx = self
-            .conn
+            .lease_conn_mut()
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(sql_err)?;
-        let Some((rec, expired)) = fetch_lease_in_tx(&tx, kb, id)? else {
+        let Some((rec, expired)) = fetch_lease_in_tx(&tx, key)? else {
             return Ok(false);
         };
         if !expired {
@@ -292,63 +331,72 @@ impl SqliteIndex {
                     return Err(FesError::new(
                         ErrorCode::LeaseHeld,
                         format!(
-                            "cannot release lease on '{kb}:{id}': held by '{}', not '{expected}'",
-                            rec.worker_id
+                            "cannot release lease on '{}:{}': held by '{}', not '{expected}'",
+                            key.kb, key.id, rec.worker_id
                         ),
-                    ));
+                    )
+                    .with_suggestion("Pass --force to override another worker's active lease."));
                 }
             }
         }
         let changed = tx
             .execute(
-                "DELETE FROM idx_lease WHERE kb = ?1 AND id = ?2",
-                params![kb, id],
+                "DELETE FROM idx_lease WHERE kb_root_key = ?1 AND id = ?2",
+                params![key.kb_root_key, key.id],
             )
             .map_err(sql_err)?;
         tx.commit().map_err(sql_err)?;
         Ok(changed > 0)
     }
 
-    pub fn active_lease_for(&self, kb: &str, id: &str) -> Result<Option<LeaseRecord>, FesError> {
+    pub fn active_lease_for(&self, key: &LeaseKey<'_>) -> Result<Option<LeaseRecord>, FesError> {
         let row_opt = self
-            .conn
+            .lease_conn_ref()
             .query_row(
                 "SELECT kb, id, worker_id, run_id, claimed_at, heartbeat_at, expires_at
-                 FROM idx_lease WHERE kb = ?1 AND id = ?2",
-                params![kb, id],
+                 FROM idx_lease WHERE kb_root_key = ?1 AND id = ?2",
+                params![key.kb_root_key, key.id],
                 row_to_lease,
             )
             .optional()
             .map_err(sql_err)?;
-        Ok(row_opt.and_then(|(rec, expired)| (!expired).then_some(rec)))
+        Ok(row_opt.and_then(|(mut rec, expired)| {
+            if expired {
+                None
+            } else {
+                rec.kb = key.kb.to_owned();
+                Some(rec)
+            }
+        }))
     }
 
-    pub fn list_active_leases(&self, kb_opt: Option<&str>) -> Result<Vec<LeaseRecord>, FesError> {
-        let (sql, param_kb): (&str, Vec<String>) = match kb_opt {
-            Some(kb) => (
+    /// Lists all active leases matching the given `(kb_root_key, local_kb_name)` pairs,
+    /// rewriting `LeaseRecord.kb` to the caller's local KB alias.
+    pub fn list_active_leases_for_roots(
+        &self,
+        kb_roots: &[(&str, &str)],
+    ) -> Result<Vec<LeaseRecord>, FesError> {
+        let mut stmt = self
+            .lease_conn_ref()
+            .prepare(
                 "SELECT kb, id, worker_id, run_id, claimed_at, heartbeat_at, expires_at
-                 FROM idx_lease WHERE kb = ?1 ORDER BY kb, id",
-                vec![kb.to_owned()],
-            ),
-            None => (
-                "SELECT kb, id, worker_id, run_id, claimed_at, heartbeat_at, expires_at
-                 FROM idx_lease ORDER BY kb, id",
-                Vec::new(),
-            ),
-        };
-        let mut stmt = self.conn.prepare(sql).map_err(sql_err)?;
-        let rows = if let Some(kb) = param_kb.first() {
-            stmt.query_map(params![kb], row_to_lease).map_err(sql_err)?
-        } else {
-            stmt.query_map([], row_to_lease).map_err(sql_err)?
-        };
+                 FROM idx_lease WHERE kb_root_key = ?1 ORDER BY id",
+            )
+            .map_err(sql_err)?;
         let mut out = Vec::new();
-        for item in rows {
-            let (rec, expired) = item.map_err(sql_err)?;
-            if !expired {
-                out.push(rec);
+        for &(root_key, local_kb) in kb_roots {
+            let rows = stmt
+                .query_map(params![root_key], row_to_lease)
+                .map_err(sql_err)?;
+            for item in rows {
+                let (mut rec, expired) = item.map_err(sql_err)?;
+                if !expired {
+                    rec.kb = local_kb.to_owned();
+                    out.push(rec);
+                }
             }
         }
+        out.sort_by(|a, b| a.kb.cmp(&b.kb).then_with(|| a.id.cmp(&b.id)));
         Ok(out)
     }
 }

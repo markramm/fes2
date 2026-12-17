@@ -287,7 +287,7 @@ fn transitions_into_settled(
     let Some(after_val) = after.get(&sm.field).and_then(serde_json::Value::as_str) else {
         return false;
     };
-    before_val != Some(after_val) && sm.settled.iter().any(|s| s == after_val)
+    before_val != Some(after_val) && tspec.is_status_settled(after_val)
 }
 
 fn resolve_patch_target_type<'a>(before_type: &'a str, ops: &'a [PatchOp]) -> &'a str {

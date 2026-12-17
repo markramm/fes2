@@ -102,11 +102,13 @@ fn queue_lease_to_request(sub: QueueSubcommand) -> Result<Request, FesError> {
             worker,
             run_id,
             ttl_secs,
+            durable,
         } => Ok(Request::QueuePullNext(QueuePullNextRequest {
             kb,
             worker_id: Some(resolve_actor(worker)),
             run_id,
             ttl_secs,
+            durable,
         })),
         QueueSubcommand::Claim {
             id,
@@ -114,12 +116,14 @@ fn queue_lease_to_request(sub: QueueSubcommand) -> Result<Request, FesError> {
             worker,
             run_id,
             ttl_secs,
+            durable,
         } => Ok(Request::QueueClaim(QueueClaimRequest {
             kb,
             id,
             worker_id: resolve_actor(worker),
             run_id,
             ttl_secs,
+            durable,
         })),
         QueueSubcommand::Heartbeat {
             id,
@@ -132,27 +136,35 @@ fn queue_lease_to_request(sub: QueueSubcommand) -> Result<Request, FesError> {
             worker_id: resolve_actor(worker),
             ttl_secs,
         })),
-        QueueSubcommand::Release { id, kb, worker } => {
-            Ok(Request::QueueRelease(QueueReleaseRequest {
-                kb,
-                id,
-                worker_id: worker,
-            }))
-        }
+        QueueSubcommand::Release {
+            id,
+            kb,
+            worker,
+            force,
+        } => Ok(Request::QueueRelease(QueueReleaseRequest {
+            kb,
+            id,
+            worker_id: worker,
+            force,
+        })),
         QueueSubcommand::Transition {
             id,
             to_status,
             kb,
+            worker,
             reason,
             expect_hash,
             keep_lease,
+            force,
         } => Ok(Request::QueueTransition(QueueTransitionRequest {
             kb,
             id,
             to_status,
+            worker_id: worker,
             reason,
             expect_hash,
             release_lease: !keep_lease,
+            force,
         })),
         QueueSubcommand::Board { .. }
         | QueueSubcommand::Ready { .. }
@@ -181,12 +193,14 @@ fn queue_workflow_to_request(sub: QueueSubcommand) -> Result<Request, FesError> 
             note,
             reason,
             expect_hash,
+            force,
         } => Ok(Request::QueueSubmit(QueueSubmitRequest {
             kb,
             id,
             worker_id: worker,
             note: note.or(reason),
             expect_hash,
+            force,
         })),
         QueueSubcommand::Review {
             id,
@@ -225,15 +239,19 @@ fn queue_workflow_to_request(sub: QueueSubcommand) -> Result<Request, FesError> 
         QueueSubcommand::Park {
             id,
             kb,
+            worker,
             awaiting,
             retest_after,
             expect_hash,
+            force,
         } => Ok(Request::QueuePark(QueueParkRequest {
             kb,
             id,
+            worker_id: worker,
             awaiting,
             retest_after,
             expect_hash,
+            force,
         })),
         QueueSubcommand::Absorb {
             id,
