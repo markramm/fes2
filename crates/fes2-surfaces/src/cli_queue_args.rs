@@ -113,9 +113,9 @@ pub enum QueueSubcommand {
         /// Optional run or session identifier
         #[arg(long = "run-id")]
         run_id: Option<String>,
-        /// Lease time-to-live in seconds
-        #[arg(long = "ttl", default_value_t = 1800)]
-        ttl_secs: u64,
+        /// Lease time-to-live in seconds (defaults to kb.yaml `default_ttl_secs` or 1800)
+        #[arg(long = "ttl")]
+        ttl_secs: Option<u64>,
         /// Record the claim durably on disk (`status`/`assignee` + `.kb/meta/`) so it survives cache rebuilds
         #[arg(long)]
         durable: bool,
@@ -126,7 +126,7 @@ pub enum QueueSubcommand {
         #[arg(long = "leaf-only")]
         leaf_only: bool,
     },
-    /// Acquire or renew an ephemeral WAL TTL lease without dirtying `.md` files (use `--durable` for on-disk persistence)
+    /// Acquire or renew an ephemeral WAL TTL lease without dirtying `.md` files (use `--durable` or `write_through: true` for on-disk persistence)
     Claim {
         /// Entry ID or `<kb>:<id>` handle
         id: String,
@@ -139,9 +139,9 @@ pub enum QueueSubcommand {
         /// Optional run or session identifier
         #[arg(long = "run-id")]
         run_id: Option<String>,
-        /// Lease time-to-live in seconds
-        #[arg(long = "ttl", default_value_t = 1800)]
-        ttl_secs: u64,
+        /// Lease time-to-live in seconds (defaults to kb.yaml `default_ttl_secs` or 1800)
+        #[arg(long = "ttl")]
+        ttl_secs: Option<u64>,
         /// Record the claim durably on disk (`status`/`assignee` + `.kb/meta/`) so it survives cache rebuilds
         #[arg(long)]
         durable: bool,
@@ -156,9 +156,9 @@ pub enum QueueSubcommand {
         /// Worker identifier holding the lease (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
         #[arg(long)]
         worker: Option<String>,
-        /// Extended TTL in seconds
-        #[arg(long = "ttl", default_value_t = 1800)]
-        ttl_secs: u64,
+        /// Extended TTL in seconds (defaults to kb.yaml `default_ttl_secs` or 1800)
+        #[arg(long = "ttl")]
+        ttl_secs: Option<u64>,
     },
     /// Release an active WAL lease (and durable on-disk claim if present)
     Release {

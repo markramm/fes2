@@ -151,7 +151,7 @@ fn excessive_lease_ttl_returns_invalid_argument_without_panicking() {
             id: "item-ttl".into(),
             worker_id: "worker-a".into(),
             run_id: None,
-            ttl_secs: u64::MAX,
+            ttl_secs: Some(u64::MAX),
             durable: false,
         }))
         .unwrap_err();
@@ -162,7 +162,7 @@ fn excessive_lease_ttl_returns_invalid_argument_without_panicking() {
             kb: None,
             worker_id: Some("worker-a".into()),
             run_id: None,
-            ttl_secs: u64::MAX,
+            ttl_secs: Some(u64::MAX),
             durable: false,
             ..QueuePullNextRequest::default()
         }))

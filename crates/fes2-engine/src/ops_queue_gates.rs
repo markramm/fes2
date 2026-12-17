@@ -2,7 +2,8 @@ use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::ops_queue::collect_queue;
 use crate::ops_queue_durable::{
-    active_durable_claim_holder, apply_durable_claim_on_disk, DurableClaimApply, DurableHolderQuery,
+    active_durable_claim_holder, inspect_disk_claim_state, DiskClaimQuery, DiskClaimState,
+    DurableHolderQuery,
 };
 use crate::ops_queue_helpers::rules::check_claim_retest_and_exclusions;
 use crate::ops_queue_helpers::{
@@ -10,12 +11,14 @@ use crate::ops_queue_helpers::{
     missing_board_gates, ClaimableSlots,
 };
 use crate::ops_queue_inspect::latest_submitter_for_review;
+use crate::ops_queue_write_through::{claim_write_through_locked, WriteThroughClaimParams};
 use chrono::SecondsFormat;
 use fes2_index::{ClaimLeaseOutcome, SqliteIndex};
 use fes2_model::{split_entry_ref, Capability, ErrorCode, FesError, TypeSpec};
 use serde_json::Value;
 
 pub(crate) struct ClaimableEntryInfo<'a> {
+    pub entry_type: String,
     pub tspec: &'a TypeSpec,
     pub slots: ClaimableSlots,
     pub fields: serde_json::Map<String, Value>,
@@ -37,7 +40,7 @@ pub(crate) struct ClaimGateParams<'a> {
     pub clean_id: &'a str,
     pub worker: &'a str,
     pub run_id: Option<&'a str>,
-    pub ttl_secs: u64,
+    pub ttl_secs: Option<u64>,
     pub durable: bool,
 }
 
@@ -103,6 +106,7 @@ pub(crate) fn require_claimable_entry<'a>(
         .unwrap_or("open")
         .to_owned();
     Ok(ClaimableEntryInfo {
+        entry_type: summary.entry_type,
         tspec,
         slots,
         fields,
@@ -210,6 +214,20 @@ pub(crate) fn claim_entry_with_gates(
         scoped.require_capability(params.handle.name(), Capability::Write)?;
     }
     let info = require_claimable_entry(params.handle, index, params.clean_id)?;
+    if params.durable || info.slots.write_through {
+        return claim_write_through_locked(
+            scoped,
+            index,
+            &WriteThroughClaimParams {
+                handle: params.handle,
+                clean_id: params.clean_id,
+                worker: params.worker,
+                run_id: params.run_id,
+                ttl_secs: params.ttl_secs,
+                allow_same_worker_renewal: true,
+            },
+        );
+    }
     if info.tspec.is_status_settled(&info.disk_status) {
         return Err(FesError::new(
             ErrorCode::TransitionDenied,
@@ -229,44 +247,33 @@ pub(crate) fn claim_entry_with_gates(
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let durable_holder = active_durable_claim_holder(&DurableHolderQuery {
+    let disk_claim = inspect_disk_claim_state(&DiskClaimQuery {
         handle: params.handle,
         tspec: info.tspec,
         slots: &info.slots,
         clean_id: params.clean_id,
         disk_status: &info.disk_status,
         current_assignee,
+        enforce_frontmatter_holder: false,
     });
+    let ttl = info.slots.effective_ttl_secs(params.ttl_secs);
     if let Some(out) =
-        try_renew_existing_claim(scoped, index, params, &info, durable_holder.as_deref())?
+        try_renew_existing_claim(index, params, &info, disk_claim.active_holder(), ttl)?
     {
         return Ok(out);
     }
 
-    enforce_claim_readiness_gates(scoped, index, params.handle, params.clean_id, &info)?;
+    let reclaim_expired = matches!(disk_claim, DiskClaimState::Expired { .. });
+    enforce_claim_readiness_gates_with_reclaim(
+        scoped,
+        index,
+        params.handle,
+        params.clean_id,
+        &info,
+        reclaim_expired,
+    )?;
     let key = params.handle.lease_key(params.clean_id);
-    let out = index.claim_lease(&key, params.worker, params.run_id, params.ttl_secs)?;
-    if params.durable {
-        let durable_res = apply_durable_claim_on_disk(
-            scoped,
-            index,
-            &DurableClaimApply {
-                handle: params.handle,
-                clean_id: params.clean_id,
-                worker: params.worker,
-                run_id: params.run_id,
-                expires_at: out.lease.expires_at,
-                info: &info,
-            },
-        );
-        if let Err(err) = durable_res {
-            if !out.renewed {
-                let _ = index.release_lease(&key, Some(params.worker));
-            }
-            return Err(err);
-        }
-    }
-    Ok(out)
+    index.claim_lease(&key, params.worker, params.run_id, ttl)
 }
 
 fn check_not_parked(
@@ -326,11 +333,11 @@ pub(crate) fn ensure_renewable_claim_state(
 }
 
 fn try_renew_existing_claim(
-    scoped: &ScopedLibrary<'_>,
     index: &mut SqliteIndex,
     params: &ClaimGateParams<'_>,
     info: &ClaimableEntryInfo<'_>,
     durable_holder: Option<&str>,
+    ttl_secs: u64,
 ) -> Result<Option<ClaimLeaseOutcome>, FesError> {
     let kb = params.handle.name();
     let key = params.handle.lease_key(params.clean_id);
@@ -353,21 +360,7 @@ fn try_renew_existing_claim(
             )));
         }
         ensure_renewable_claim_state(kb, params.clean_id, info, "claim")?;
-        let renewed = index.claim_lease(&key, params.worker, params.run_id, params.ttl_secs)?;
-        if params.durable && durable_holder != Some(params.worker) {
-            let _ = apply_durable_claim_on_disk(
-                scoped,
-                index,
-                &DurableClaimApply {
-                    handle: params.handle,
-                    clean_id: params.clean_id,
-                    worker: params.worker,
-                    run_id: params.run_id,
-                    expires_at: renewed.lease.expires_at,
-                    info,
-                },
-            )?;
-        }
+        let renewed = index.claim_lease(&key, params.worker, params.run_id, ttl_secs)?;
         return Ok(Some(renewed));
     }
 
@@ -386,27 +379,29 @@ fn try_renew_existing_claim(
             )));
         }
         ensure_renewable_claim_state(kb, params.clean_id, info, "claim")?;
-        let mut out = index.claim_lease(&key, params.worker, params.run_id, params.ttl_secs)?;
+        let mut out = index.claim_lease(&key, params.worker, params.run_id, ttl_secs)?;
         out.renewed = true;
         return Ok(Some(out));
     }
     Ok(None)
 }
 
-fn enforce_claim_readiness_gates(
+pub(crate) fn enforce_claim_readiness_gates_with_reclaim(
     scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     handle: &KbHandle,
     clean_id: &str,
     info: &ClaimableEntryInfo<'_>,
+    reclaim_expired: bool,
 ) -> Result<(), FesError> {
     let kb = handle.name();
     let slots = &info.slots;
-    if !slots
-        .dispatchable_states
-        .iter()
-        .any(|s| s.eq_ignore_ascii_case(&info.disk_status))
-    {
+    let status_ok = slots.is_state_claimable(&info.disk_status)
+        || (reclaim_expired
+            && info
+                .disk_status
+                .eq_ignore_ascii_case(&slots.effective_in_progress_state));
+    if !status_ok {
         return Err(FesError::new(
             ErrorCode::TransitionDenied,
             format!(
@@ -421,7 +416,7 @@ fn enforce_claim_readiness_gates(
     }
 
     check_not_parked(kb, clean_id, info, "claim")?;
-    check_claim_retest_and_exclusions(kb, clean_id, &info.fields, slots)?;
+    check_claim_retest_and_exclusions(kb, clean_id, &info.entry_type, &info.fields, slots)?;
     check_blockers_and_gates(
         scoped,
         index,
@@ -431,7 +426,7 @@ fn enforce_claim_readiness_gates(
             info,
             action: "claim",
             gates: &slots.ready_gates,
-            always_check_depends_on: true,
+            always_check_depends_on: slots.exclusions.exclude_blocked,
         },
     )
 }
@@ -450,9 +445,16 @@ fn check_blockers_and_gates(
     index: &SqliteIndex,
     spec: &GateCheckSpec<'_>,
 ) -> Result<(), FesError> {
+    let enforce_blockers = spec.action != "claim"
+        || spec.info.slots.exclusions.exclude_blocked
+        || spec.gates.iter().any(|g| g == "no_unresolved_blockers");
     let check_deps =
         spec.always_check_depends_on || spec.gates.iter().any(|g| g == "no_unresolved_blockers");
-    let unresolved = collect_unresolved_blockers(scoped, index, spec.kb, spec.info, check_deps)?;
+    let unresolved = if enforce_blockers {
+        collect_unresolved_blockers(scoped, index, spec.kb, spec.info, check_deps)?
+    } else {
+        Vec::new()
+    };
     if !unresolved.is_empty() {
         return Err(FesError::new(
             ErrorCode::ValidationFailed,

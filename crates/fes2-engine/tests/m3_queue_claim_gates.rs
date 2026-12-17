@@ -50,7 +50,7 @@ fn claim_req(id: &str, worker: &str, run_id: Option<&str>, ttl_secs: u64) -> Req
         id: id.into(),
         worker_id: worker.into(),
         run_id: run_id.map(str::to_owned),
-        ttl_secs,
+        ttl_secs: Some(ttl_secs),
         durable: false,
     })
 }
@@ -62,7 +62,7 @@ fn assert_all_queue_ops_protocol_not_bound(eng: &Engine, target: &str) {
             kb: None,
             id: target.into(),
             worker_id: "w1".into(),
-            ttl_secs: 300,
+            ttl_secs: Some(300),
         }),
         Request::QueueRelease(QueueReleaseRequest {
             kb: None,

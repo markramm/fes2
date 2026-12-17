@@ -216,7 +216,7 @@ fn maybe_claim_orient_lease(
             clean_id: id,
             worker,
             run_id: None,
-            ttl_secs: req.claim_ttl_secs.unwrap_or(1800),
+            ttl_secs: req.claim_ttl_secs,
             durable: req.claim_durable,
         },
     )?;

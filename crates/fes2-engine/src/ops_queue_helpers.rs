@@ -36,6 +36,11 @@ pub(crate) struct ClaimableSlots {
     pub review_gates: Vec<String>,
     pub done_gates: Vec<String>,
     pub settled: Vec<String>,
+    pub write_through: bool,
+    pub release_state: Option<String>,
+    pub default_ttl_secs: Option<u64>,
+    pub claimable_states: Vec<String>,
+    pub allow_reclaim_in_progress: bool,
     pub exclusions: rules::ClaimableExclusions,
     pub ask_slots: rules::ClaimableAskSlots,
 }
@@ -103,6 +108,10 @@ pub(crate) fn claimable_slots_for(tspec: &TypeSpec) -> Option<ClaimableSlots> {
         .as_ref()
         .map_or("status", |sm| sm.field.as_str());
     let settled = tspec.effective_settled_states();
+    let policy = rules::parse_claimable_policy_config(proto_map);
+    let effective_in_progress_state = policy
+        .claimed_state
+        .unwrap_or_else(|| slot_str("effective_in_progress_state", "in_progress"));
 
     Some(ClaimableSlots {
         state_field: slot_str("state", default_state),
@@ -113,13 +122,18 @@ pub(crate) fn claimable_slots_for(tspec: &TypeSpec) -> Option<ClaimableSlots> {
         parked_awaiting_field: slot_str("parked_awaiting", "parked_awaiting"),
         retest_after_field: slot_str("retest_after", "retest_after"),
         dispatchable_states,
-        effective_in_progress_state: slot_str("effective_in_progress_state", "in_progress"),
+        effective_in_progress_state,
         review_state: slot_str("review_state", "review"),
         approved_state: slot_str("approved_state", "done"),
         ready_gates,
         review_gates,
         done_gates,
         settled,
+        write_through: policy.write_through,
+        release_state: policy.release_state,
+        default_ttl_secs: policy.default_ttl_secs,
+        claimable_states: policy.claimable_states,
+        allow_reclaim_in_progress: policy.allow_reclaim_in_progress,
         exclusions: rules::parse_claimable_exclusions(proto_map),
         ask_slots: rules::parse_claimable_ask_slots(proto_map),
     })
@@ -349,48 +363,22 @@ pub(crate) fn is_item_ready(
     let slots_opt = collected
         .slots_by_type
         .get(&(item.kb.clone(), item.entry_type.clone()));
-    let dispatchable_match = match slots_opt {
-        Some(slots) => slots
-            .dispatchable_states
-            .iter()
-            .any(|s| s.eq_ignore_ascii_case(&item.disk_status)),
+    let exclude_blocked = slots_opt.is_none_or(|s| s.exclusions.exclude_blocked);
+    if exclude_blocked && has_unresolved_blocker(item, collected, scoped, index) {
+        return false;
+    }
+    match slots_opt {
+        Some(slots) => {
+            if !crate::ops_queue_durable::item_status_and_claim_ready(scoped, index, item, slots) {
+                return false;
+            }
+            missing_board_gates(scoped, index, &item.kb, &item.id, &slots.ready_gates).is_empty()
+        }
         None => matches!(
             item.disk_status.to_ascii_lowercase().as_str(),
             "accepted" | "open" | "ready"
         ),
-    };
-    if !dispatchable_match {
-        return false;
     }
-    if has_unresolved_blocker(item, collected, scoped, index) {
-        return false;
-    }
-    if let Some(slots) = slots_opt {
-        if let Ok(handle) = scoped.resolve_kb_for(Some(&item.kb), Capability::Read) {
-            if let Some(tspec) = handle.schema().types.get(&item.entry_type) {
-                let current_assignee =
-                    index.scalar_field_value(&item.kb, &item.id, &slots.assignee_field);
-                if crate::ops_queue_durable::active_durable_claim_holder(
-                    &crate::ops_queue_durable::DurableHolderQuery {
-                        handle,
-                        tspec,
-                        slots,
-                        clean_id: &item.id,
-                        disk_status: &item.disk_status,
-                        current_assignee: current_assignee.as_deref(),
-                    },
-                )
-                .is_some()
-                {
-                    return false;
-                }
-            }
-        }
-        if !missing_board_gates(scoped, index, &item.kb, &item.id, &slots.ready_gates).is_empty() {
-            return false;
-        }
-    }
-    true
 }
 
 #[derive(Debug, Clone)]

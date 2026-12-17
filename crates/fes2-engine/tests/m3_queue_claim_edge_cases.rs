@@ -126,7 +126,7 @@ fn claim_req(
         id: id.into(),
         worker_id: worker.into(),
         run_id: run_id.map(str::to_owned),
-        ttl_secs,
+        ttl_secs: Some(ttl_secs),
         durable,
     })
 }
@@ -271,7 +271,7 @@ fn assert_rival_refused_all_verbs(eng: &Engine, kb_dir: &Path, id: &str, check_h
             kb: None,
             id: id.into(),
             worker_id: "w2".into(),
-            ttl_secs: 600,
+            ttl_secs: Some(600),
         }));
     }
     for req in reqs {
@@ -336,7 +336,7 @@ fn non_holder_refusal_and_force_override_across_all_verbs_wal_and_durable() {
             kb: None,
             id: "w-rel".into(),
             worker_id: "w1".into(),
-            ttl_secs: 900,
+            ttl_secs: Some(900),
         }),
     );
     assert_eq!(hb.action, "heartbeat");
@@ -477,7 +477,7 @@ fn race_pull_next_durable(
                         kb: None,
                         worker_id: Some(format!("dw-{idx}")),
                         run_id: Some(format!("run-{idx}")),
-                        ttl_secs: 300,
+                        ttl_secs: Some(300),
                         durable: true,
                         ..QueuePullNextRequest::default()
                     }))
@@ -533,7 +533,7 @@ fn pull_next_durable_enforces_readonly_kb_and_concurrent_single_winner() {
                 kb: Some("ro".into()),
                 worker_id: Some("w1".into()),
                 run_id: None,
-                ttl_secs: 300,
+                ttl_secs: Some(300),
                 durable: true,
                 ..QueuePullNextRequest::default()
             }))

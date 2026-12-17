@@ -154,7 +154,7 @@ fn parse_flat_ask_fallback(
             sl.exclusions
                 .exclude_assignees
                 .iter()
-                .any(|ex| ex.eq_ignore_ascii_case(actor))
+                .any(|ex| super::wildcard_matches_ci(ex, actor))
         })
     });
     let filter_matches_for = input

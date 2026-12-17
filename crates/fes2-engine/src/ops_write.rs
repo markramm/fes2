@@ -124,6 +124,12 @@ pub fn exec_create(
     })
 }
 
+pub(crate) struct LockedPatchTarget<'a> {
+    pub handle: &'a KbHandle,
+    pub clean_id: &'a str,
+    pub rel_path: &'a str,
+}
+
 pub fn exec_patch(
     scoped: &ScopedLibrary<'_>,
     index: &mut SqliteIndex,
@@ -131,15 +137,38 @@ pub fn exec_patch(
 ) -> Result<WriteOutcome, FesError> {
     let (handle, clean_id, rel_path) =
         locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Write)?;
-    let _guard = KbWriteLock::acquire(handle)?;
+    let guard = KbWriteLock::acquire(handle)?;
+    exec_patch_locked(
+        scoped,
+        index,
+        &LockedPatchTarget {
+            handle,
+            clean_id: &clean_id,
+            rel_path: &rel_path,
+        },
+        req,
+        &guard,
+    )
+}
+
+pub(crate) fn exec_patch_locked(
+    scoped: &ScopedLibrary<'_>,
+    index: &mut SqliteIndex,
+    target: &LockedPatchTarget<'_>,
+    req: &PatchRequest,
+    _guard: &KbWriteLock,
+) -> Result<WriteOutcome, FesError> {
+    let handle = target.handle;
+    let clean_id = target.clean_id;
+    let rel_path = target.rel_path;
     reconcile_pending_deletes_locked(handle)?;
 
-    let abs_path = resolve_contained_md_path(handle, &rel_path, "patch")?;
-    let current_raw = handle.read_entry_raw(&rel_path)?;
+    let abs_path = resolve_contained_md_path(handle, rel_path, "patch")?;
+    let current_raw = handle.read_entry_raw(rel_path)?;
     let before_hashes = compute_entry_hashes(&current_raw);
-    verify_patch_cas(&clean_id, &before_hashes, req)?;
+    verify_patch_cas(clean_id, &before_hashes, req)?;
 
-    let before_parsed = parse_entry_lenient(&current_raw, &clean_id)?;
+    let before_parsed = parse_entry_lenient(&current_raw, clean_id)?;
     let before_type = before_parsed
         .fields
         .get("type")
@@ -168,7 +197,7 @@ pub fn exec_patch(
             scoped,
             handle,
             entry_type,
-            clean_id: &clean_id,
+            clean_id,
             reason: req.reason.as_deref(),
         },
         index,
@@ -180,8 +209,8 @@ pub fn exec_patch(
         &PatchFinalizeCtx {
             scoped,
             handle,
-            clean_id: &clean_id,
-            rel_path: &rel_path,
+            clean_id,
+            rel_path,
             abs_path: &abs_path,
             current_raw: &current_raw,
             before_hashes: &before_hashes,

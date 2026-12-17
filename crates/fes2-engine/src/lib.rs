@@ -51,6 +51,7 @@ mod ops_queue_gates;
 mod ops_queue_helpers;
 mod ops_queue_inspect;
 mod ops_queue_workflows;
+mod ops_queue_write_through;
 mod ops_read;
 mod ops_schema;
 mod ops_sync;

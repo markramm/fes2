@@ -318,7 +318,7 @@ fn queue_board_dedup_blockers_orient_newlines_and_schema_details() -> TestResult
         id: "t-1".into(),
         worker_id: "w-1".into(),
         run_id: None,
-        ttl_secs: 600,
+        ttl_secs: Some(600),
         durable: false,
     }))?;
 

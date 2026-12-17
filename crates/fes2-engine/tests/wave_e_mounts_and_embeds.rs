@@ -148,7 +148,7 @@ fn build_denied_meta_and_queue_requests(challenge_id: String) -> Vec<(&'static s
                 id: "t-1".into(),
                 worker_id: "consumer".into(),
                 run_id: None,
-                ttl_secs: 600,
+                ttl_secs: Some(600),
                 durable: false,
             }),
         ),

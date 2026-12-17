@@ -1,18 +1,19 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::ops_queue_durable::{
-    active_durable_claim_holder, active_durable_claim_run_id, latest_durable_claim_meta_holder,
-    record_durable_claim_released_meta, release_durable_claim_on_disk, DurableClaimRelease,
-    DurableHolderQuery, DurableReleaseMeta,
+    latest_durable_claim_meta_holder, record_durable_claim_released_meta, DurableReleaseMeta,
 };
 use crate::ops_queue_gates::{
-    claim_entry_with_gates, effective_worker, ensure_lease_owner_or_force,
-    ensure_renewable_claim_state, require_claimable_entry, validate_keep_lease_transition,
-    ClaimGateParams, LeaseOwnerCheck,
+    claim_entry_with_gates, effective_worker, ensure_lease_owner_or_force, require_claimable_entry,
+    validate_keep_lease_transition, ClaimGateParams, LeaseOwnerCheck,
 };
 use crate::ops_queue_helpers::{
     append_transition_work_log, claimable_slots_for, has_unresolved_blocker, is_item_ready,
     project_board_lanes, rules::build_queue_item_from_row, CollectedQueue, TransitionLogParams,
+};
+use crate::ops_queue_write_through::{
+    heartbeat_claim_with_durable_refresh, release_disk_claim_locked, HeartbeatClaimParams,
+    WriteThroughReleaseParams,
 };
 use crate::ops_read::locate_entry;
 use crate::ops_write::exec_patch;
@@ -353,47 +354,17 @@ pub fn exec_queue_heartbeat(
         .with_suggestion("Settled items cannot be leased or heartbeated."));
     }
     let worker = effective_worker(Some(&req.worker_id), scoped);
-    let key = handle.lease_key(&clean_id);
-    let lease = if index.active_lease_for(&key)?.is_some() {
-        index.heartbeat_lease(&key, worker, req.ttl_secs)?
-    } else {
-        let current_assignee = info
-            .fields
-            .get(&info.slots.assignee_field)
-            .and_then(serde_json::Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        match active_durable_claim_holder(&DurableHolderQuery {
+    let lease = heartbeat_claim_with_durable_refresh(
+        scoped,
+        index,
+        &HeartbeatClaimParams {
             handle,
-            tspec: info.tspec,
-            slots: &info.slots,
             clean_id: &clean_id,
-            disk_status: &info.disk_status,
-            current_assignee,
-        }) {
-            Some(holder) if holder != worker => {
-                return Err(FesError::new(
-                    ErrorCode::LeaseHeld,
-                    format!(
-                        "cannot heartbeat '{}:{clean_id}': durable claim held by '{holder}', not '{worker}'",
-                        handle.name()
-                    ),
-                )
-                .with_suggestion(format!(
-                    "Wait for '{holder}' to release, or run `fes queue release {}:{clean_id} --force`.",
-                    handle.name()
-                )));
-            }
-            Some(_) => {
-                ensure_renewable_claim_state(handle.name(), &clean_id, &info, "heartbeat")?;
-                let run_id = active_durable_claim_run_id(handle, &clean_id);
-                index
-                    .claim_lease(&key, worker, run_id.as_deref(), req.ttl_secs)?
-                    .lease
-            }
-            None => index.heartbeat_lease(&key, worker, req.ttl_secs)?,
-        }
-    };
+            worker,
+            ttl_secs: req.ttl_secs,
+            info: &info,
+        },
+    )?;
     Ok(LeaseOutcome {
         library: scoped.library_name().to_owned(),
         kb: handle.name().to_owned(),
@@ -412,7 +383,7 @@ pub fn exec_queue_release(
         locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Claim)?;
     let info = require_claimable_entry(handle, index, &clean_id)?;
     let caller = effective_worker(req.worker_id.as_deref(), scoped);
-    let durable_holder = ensure_lease_owner_or_force(
+    let _ = ensure_lease_owner_or_force(
         &LeaseOwnerCheck {
             handle,
             clean_id: &clean_id,
@@ -423,24 +394,16 @@ pub fn exec_queue_release(
         },
         index,
     )?;
-    let removed_durable = if let Some(prev_holder) = durable_holder.as_deref() {
-        scoped.require_capability(handle.name(), Capability::Write)?;
-        release_durable_claim_on_disk(
-            scoped,
-            index,
-            &DurableClaimRelease {
-                handle,
-                clean_id: &clean_id,
-                caller,
-                previous_holder: prev_holder,
-                force: req.force,
-                info: &info,
-            },
-        )?;
-        true
-    } else {
-        false
-    };
+    let removed_durable = release_disk_claim_locked(
+        scoped,
+        index,
+        &WriteThroughReleaseParams {
+            handle,
+            clean_id: &clean_id,
+            caller,
+            force: req.force,
+        },
+    )?;
     let owner_check = (!req.force).then_some(caller);
     let key = handle.lease_key(&clean_id);
     let removed_wal = index.release_lease(&key, owner_check)?;

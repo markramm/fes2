@@ -1,11 +1,11 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::ops_queue::{collect_queue, sort_queue_items, target_handles};
-use crate::ops_queue_durable::{active_durable_claim_holder, DurableHolderQuery};
+use crate::ops_queue_durable::{inspect_disk_claim_state, DiskClaimQuery, DiskClaimState};
 use crate::ops_queue_gates::ClaimableEntryInfo;
 use crate::ops_queue_helpers::rules::{
-    claimable_exclusion_reasons, future_retest_reason, parse_ask_or_fallback, parse_naive_date,
-    AskExtractInput,
+    claimable_exclusion_reasons, future_retest_reason, is_excluded_for_retest_due,
+    parse_ask_or_fallback, parse_naive_date, AskExtractInput,
 };
 use crate::ops_queue_helpers::{
     blocker_is_settled, claimable_slots_for, dep_is_settled_or_absent, extract_blocked_by,
@@ -109,19 +109,56 @@ struct CheckReadyTarget<'a> {
     lease_ttl_remaining_secs: Option<i64>,
 }
 
-fn durable_holder_for_check_ready(target: &CheckReadyTarget<'_>, status: &str) -> Option<String> {
+fn disk_claim_for_check_ready(target: &CheckReadyTarget<'_>, status: &str) -> DiskClaimState {
     if target.active_lease.is_some() {
-        return None;
+        return DiskClaimState::Unclaimed;
     }
-    let tspec = target.handle.schema().types.get(target.entry_type)?;
-    active_durable_claim_holder(&DurableHolderQuery {
+    let Some(tspec) = target.handle.schema().types.get(target.entry_type) else {
+        return DiskClaimState::Unclaimed;
+    };
+    inspect_disk_claim_state(&DiskClaimQuery {
         handle: target.handle,
         tspec,
         slots: target.slots,
         clean_id: target.id,
         disk_status: status,
         current_assignee: scalar_str(target.fields, &target.slots.assignee_field),
+        enforce_frontmatter_holder: false,
     })
+}
+
+fn collect_check_ready_blockers(
+    scoped: &ScopedLibrary<'_>,
+    index: &SqliteIndex,
+    collected: &CollectedQueue,
+    target: &CheckReadyTarget<'_>,
+    reasons: &mut Vec<String>,
+) -> (Vec<String>, Vec<String>) {
+    let kb = target.handle.name();
+    let slots = target.slots;
+    let mut unresolved_blocked_by = Vec::new();
+    for raw in extract_blocked_by(target.fields, &slots.blocked_by_field) {
+        let (kb_opt, bid) = split_entry_ref(&raw);
+        let bkb = kb_opt.unwrap_or(kb);
+        if !blocker_is_settled(scoped, index, collected, bkb, bid) {
+            if slots.exclusions.exclude_blocked {
+                reasons.push(format!("unresolved blocked_by '{raw}'"));
+            }
+            unresolved_blocked_by.push(raw);
+        }
+    }
+    let mut unresolved_depends_on = Vec::new();
+    for raw in extract_blocked_by(target.fields, "depends_on") {
+        let (kb_opt, did) = split_entry_ref(&raw);
+        let dkb = kb_opt.unwrap_or(kb);
+        if !dep_is_settled_or_absent(scoped, index, collected, dkb, did) {
+            if slots.exclusions.exclude_blocked {
+                reasons.push(format!("unresolved depends_on '{raw}'"));
+            }
+            unresolved_depends_on.push(raw);
+        }
+    }
+    (unresolved_blocked_by, unresolved_depends_on)
 }
 
 fn diagnose_claimable_readiness(
@@ -138,7 +175,8 @@ fn diagnose_claimable_readiness(
         .or_else(|| scalar_str(fields, "status"))
         .unwrap_or("open")
         .to_owned();
-    let durable_holder = durable_holder_for_check_ready(target, &status);
+    let disk_claim = disk_claim_for_check_ready(target, &status);
+    let durable_holder = disk_claim.active_holder().map(str::to_owned);
     let effective_status = if target.active_lease.is_some() || durable_holder.is_some() {
         slots.effective_in_progress_state.clone()
     } else {
@@ -149,11 +187,11 @@ fn diagnose_claimable_readiness(
     let mut reasons = Vec::new();
     let mut missing_gates = Vec::new();
 
-    if !slots
-        .dispatchable_states
-        .iter()
-        .any(|s| s.eq_ignore_ascii_case(&status))
-    {
+    let reclaim_expired = matches!(disk_claim, DiskClaimState::Expired { .. })
+        && (slots.write_through || slots.allows_in_progress_reclaim());
+    let status_ok = slots.is_state_claimable(&status)
+        || (reclaim_expired && status.eq_ignore_ascii_case(&slots.effective_in_progress_state));
+    if !status_ok {
         reasons.push(format!(
             "status is '{status}', expected one of [{}]",
             slots.dispatchable_states.join(", ")
@@ -174,27 +212,15 @@ fn diagnose_claimable_readiness(
     if let Some(reason) = future_retest_reason(retest_after.as_deref(), Utc::now().date_naive()) {
         reasons.push(reason);
     }
-    reasons.extend(claimable_exclusion_reasons(id, fields, slots));
+    reasons.extend(claimable_exclusion_reasons(
+        id,
+        target.entry_type,
+        fields,
+        slots,
+    ));
 
-    let mut unresolved_blocked_by = Vec::new();
-    for raw in extract_blocked_by(fields, &slots.blocked_by_field) {
-        let (kb_opt, bid) = split_entry_ref(&raw);
-        let bkb = kb_opt.unwrap_or(kb);
-        if !blocker_is_settled(scoped, index, collected, bkb, bid) {
-            reasons.push(format!("unresolved blocked_by '{raw}'"));
-            unresolved_blocked_by.push(raw);
-        }
-    }
-
-    let mut unresolved_depends_on = Vec::new();
-    for raw in extract_blocked_by(fields, "depends_on") {
-        let (kb_opt, did) = split_entry_ref(&raw);
-        let dkb = kb_opt.unwrap_or(kb);
-        if !dep_is_settled_or_absent(scoped, index, collected, dkb, did) {
-            reasons.push(format!("unresolved depends_on '{raw}'"));
-            unresolved_depends_on.push(raw);
-        }
-    }
+    let (unresolved_blocked_by, unresolved_depends_on) =
+        collect_check_ready_blockers(scoped, index, collected, target, &mut reasons);
 
     if slots
         .ready_gates
@@ -340,6 +366,9 @@ pub fn exec_queue_retest_due(
                 serde_json::from_str::<serde_json::Map<String, Value>>(&s.fields_json).ok()
             })
             .unwrap_or_default();
+        if is_excluded_for_retest_due(item, &fields, slots, req.undated) {
+            continue;
+        }
         let parked_awaiting = scalar_str(&fields, &slots.parked_awaiting_field).map(str::to_owned);
         let retest_after = scalar_str(&fields, &slots.retest_after_field).map(str::to_owned);
         let retest_date = retest_after.as_deref().and_then(parse_naive_date);

@@ -77,7 +77,7 @@ pub fn claim(
         id: id.into(),
         worker_id: worker.into(),
         run_id: None,
-        ttl_secs: 300,
+        ttl_secs: Some(300),
         durable: false,
     };
     Ok(unwrap_outcome!(
@@ -121,7 +121,7 @@ pub fn pull_next(engine: &Engine, worker: &str) -> QueuePullNextOutcome {
         kb: None,
         worker_id: Some(worker.into()),
         run_id: None,
-        ttl_secs: 300,
+        ttl_secs: Some(300),
         durable: false,
         ..QueuePullNextRequest::default()
     };

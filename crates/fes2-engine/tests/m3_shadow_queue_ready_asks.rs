@@ -140,7 +140,7 @@ fn pull_next_id(eng: &Engine, worker: &str) -> String {
             kb: None,
             worker_id: Some(worker.to_owned()),
             run_id: None,
-            ttl_secs: 300,
+            ttl_secs: Some(300),
             durable: false,
             ..QueuePullNextRequest::default()
         }))
@@ -455,7 +455,7 @@ fn seed_flat_asks_fixture(eng: &Engine) {
         id: "agent-claimed".into(),
         worker_id: "bot-worker".into(),
         run_id: None,
-        ttl_secs: 300,
+        ttl_secs: Some(300),
         durable: true,
     }))
     .unwrap();

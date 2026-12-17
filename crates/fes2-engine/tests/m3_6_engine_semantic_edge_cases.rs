@@ -540,7 +540,7 @@ fn run_non_semantic_queue_and_query_ops(eng: &Engine) {
         id: "a-1".into(),
         worker_id: "w-1".into(),
         run_id: None,
-        ttl_secs: 60,
+        ttl_secs: Some(60),
         durable: false,
     }))
     .unwrap_err();

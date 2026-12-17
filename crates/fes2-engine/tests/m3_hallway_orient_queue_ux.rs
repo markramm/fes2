@@ -507,7 +507,7 @@ fn claim_req(id: &str, worker: &str, durable: bool) -> Request {
         id: id.into(),
         worker_id: worker.into(),
         run_id: None,
-        ttl_secs: 300,
+        ttl_secs: Some(300),
         durable,
     })
 }

@@ -15,6 +15,7 @@ pub const MAX_NEIGHBOR_DEPTH: usize = 10;
 pub const MIN_BUDGET_WORDS: usize = 1;
 pub const MAX_BUDGET_WORDS: usize = 100_000;
 pub const MIN_LEASE_TTL_SECS: u64 = 1;
+pub const DEFAULT_LEASE_TTL_SECS: u64 = 1800;
 pub const MAX_LEASE_TTL_SECS: u64 = 30 * 24 * 3600;
 pub const MIN_MAX_BODY_LINES: usize = 1;
 pub const MAX_MAX_BODY_LINES: usize = 100_000;

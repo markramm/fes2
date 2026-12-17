@@ -152,7 +152,7 @@ fn pull_next_handles_empty_queue_and_concurrent_single_winner_race() {
                         kb: None,
                         worker_id: Some(format!("worker-{idx}")),
                         run_id: None,
-                        ttl_secs: 300,
+                        ttl_secs: Some(300),
                         durable: false,
                         ..QueuePullNextRequest::default()
                     }))
@@ -203,7 +203,7 @@ fn submit_review_and_transition_record_structured_work_log_and_enforce_reason() 
                 kb: None,
                 worker_id: Some("dev-1".into()),
                 run_id: None,
-                ttl_secs: 300,
+                ttl_secs: Some(300),
                 durable: false,
                 ..QueuePullNextRequest::default()
             }),

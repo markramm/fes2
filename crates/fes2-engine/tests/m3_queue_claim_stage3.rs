@@ -108,7 +108,7 @@ fn claim_req(id: &str, worker: &str, durable: bool) -> Request {
         id: id.into(),
         worker_id: worker.into(),
         run_id: None,
-        ttl_secs: 300,
+        ttl_secs: Some(300),
         durable,
     })
 }
@@ -376,7 +376,7 @@ fn pull_next_durable_checks_write_cap_and_board_places_no_in_progress_schema() {
             kb: Some("proj".into()),
             worker_id: Some("w1".into()),
             run_id: None,
-            ttl_secs: 300,
+            ttl_secs: Some(300),
             durable: true,
             ..QueuePullNextRequest::default()
         }))
@@ -457,7 +457,7 @@ fn heartbeat_post_cache_wipe_restores_durable_lease_and_guards_settled() {
             kb: None,
             id: "t-done".into(),
             worker_id: "w1".into(),
-            ttl_secs: 300,
+            ttl_secs: Some(300),
         }))
         .unwrap_err();
     assert_eq!(settled_err.code, ErrorCode::TransitionDenied);
@@ -467,7 +467,7 @@ fn heartbeat_post_cache_wipe_restores_durable_lease_and_guards_settled() {
         id: "t-hb".into(),
         worker_id: "w1".into(),
         run_id: Some("run-hb".into()),
-        ttl_secs: 300,
+        ttl_secs: Some(300),
         durable: true,
     }))
     .unwrap();
@@ -482,7 +482,7 @@ fn heartbeat_post_cache_wipe_restores_durable_lease_and_guards_settled() {
             kb: None,
             id: "t-hb".into(),
             worker_id: "w2".into(),
-            ttl_secs: 300,
+            ttl_secs: Some(300),
         }))
         .unwrap_err();
     assert_eq!(rival_err.code, ErrorCode::LeaseHeld);
@@ -494,7 +494,7 @@ fn heartbeat_post_cache_wipe_restores_durable_lease_and_guards_settled() {
             kb: None,
             id: "t-hb".into(),
             worker_id: "w1".into(),
-            ttl_secs: 600,
+            ttl_secs: Some(600),
         }))
         .unwrap()
     else {
@@ -550,7 +550,7 @@ fn queue_claim_syncs_cross_kb_blocker_before_evaluating_gate() {
             id: "a-1".into(),
             worker_id: "w1".into(),
             run_id: None,
-            ttl_secs: 300,
+            ttl_secs: Some(300),
             durable: false,
         }))
         .unwrap_err();
@@ -567,7 +567,7 @@ fn queue_claim_syncs_cross_kb_blocker_before_evaluating_gate() {
             id: "a-1".into(),
             worker_id: "w1".into(),
             run_id: None,
-            ttl_secs: 300,
+            ttl_secs: Some(300),
             durable: false,
         }))
         .unwrap();
