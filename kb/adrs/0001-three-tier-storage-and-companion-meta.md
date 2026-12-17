@@ -94,3 +94,9 @@ Built-in `kind`s: `verification`, `sweep`, `comment`, `pass_log`, `work_log`, `r
 - Opening any draft, timeline event, or research ticket in VS Code, Zed, or Obsidian shows clean ~15-line frontmatter + prose.
 - Prose and field verification staleness is mathematically exact and resilient to Markdown line wrapping.
 - Deleting `<library>.db` loses only in-flight worker lease timers, never entries, pass logs, reviews, comments, or verification stamps.
+
+## Implementation Status
+
+- **Shipped (`M1`, `M2a`, Wave D):** Three-tier `.md` + `.kb/meta/<encoded-id>.jsonl` + SQLite WAL index and leases (`idx_lease`), per-KB `.write.lock` + `blake3` CAS patcher with full multi-line `^block-id` spans, YAML comment/indent preservation, safe YAML 1.1/1.2 scalar/key quoting, patch-scoped legacy validation (`[[m3-patcher-block-spans-yaml-comments-and-legacy-validation]]`), and walk containment (`ignore_globs` + `OUTSIDE_KB_ROOT`).
+- **Evolved in code:** Default `fes delete` now retains `.kb/meta/<encoded-id>.jsonl` with a `work_log` deletion tombstone (`verdict: "deleted"`, exempted from `orphan_meta` lint) instead of deleting the ledger; pass `--purge-meta` to remove the companion ledger (`[[m3-commit-move-delete-and-index-lock-retry]]`).
+- **Still planned:** Replacing `fes2 serve`'s periodic polling loop with a debounced OS `notify` watcher lease (`[[m3-daemon-notify-watcher-and-concurrent-wal-readers]]`), eliminating `BEGIN IMMEDIATE` locks on unchanged read syncs (`[[m3-large-corpus-read-lock-and-sql-query-pushdown]]`), and fail-closed cache DB / canonical KB-root lease keying (`[[m3-queue-claim-validation-lease-ownership-and-cache-split-brain]]`).

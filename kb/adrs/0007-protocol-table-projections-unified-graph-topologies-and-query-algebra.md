@@ -80,6 +80,11 @@ In real investigative workflows (FollowTheMoney / FTM networks, corporate subsid
   - Startup check verifies `sqlite_compileoption_used('ENABLE_RTREE')` when `locatable` spatial queries run; `idx_location_rtree` row cleanup stays paired with `idx_location` inside `delete_entry_rows` and `purge_kb_derived_rows`.
   - All `network` recursive/path queries enforce explicit max-depth and result caps.
 
+## Implementation Status
+
+- **Shipped (`[[m2b-1-protocol-table-projections]]`, `[[m2b-2-dotted-query-algebra-and-aggregations]]`, `[[m2b-3-unified-idx-edge-topologies-and-graph-queries]]`):** All derived protocol tables (`idx_temporal`, `idx_location` + `idx_location_rtree` with startup `ENABLE_RTREE` check and antimeridian/Haversine `locatable.within`, `idx_quantity` aliasing `financial`, `idx_identifier`, `idx_alias`, `idx_hub_spoke`, `idx_verification`), consolidated `idx_edge` + `idx_relation_meta` (`tree`/`dag`/`network`/`symmetric` topology `lint`), structured `WhereClause` dotted query algebra with same-row correlation, `(unit, kind)`-partitioned summable `aggregations`, and bounded BFS / Tarjan SCC `graph.*` predicates with `ReadScope` enforcement.
+- **Still planned (follow-up polish):** Fixed-scale decimal parsing for `value_micros` & verification verdict alignment (`[[m2b-decimal-micros-and-verif-verdict-alignment]]`), mixed quantity scope & batched aggregations (`[[m2b-mixed-quantity-scope-and-batched-aggs]]`), protocol slot lint & schema visibility (`[[m2b-protocol-slot-lint-and-schema-visibility]]`), and `graph.paths` / connective endpoint extensions (`[[m2b-graph-paths-connective-endpoints-and-schema]]`).
+
 ## References
 
 - [[adr-0002]] — Declarative `kb.yaml` v2 schemas and extensible Protocols

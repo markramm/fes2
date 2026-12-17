@@ -90,3 +90,8 @@ Enforced across the workspace from commit 1 (`[workspace.lints]` + `clippy.toml`
 
 - Architectural drift, oversized files, and swallowed errors fail compilation or pre-push in under 5 seconds.
 - A non-Rust architect can audit every architectural change by reading crate `lib.rs` diffs and KB ADRs without wading through implementation noise.
+
+## Implementation Status
+
+- **Shipped (`M1`–`M3`):** 6-crate Cargo DAG (`fes2-model` -> `fes2-surfaces`), `[workspace.lints]` (`unsafe_code = "forbid"`, `unwrap_used`/`expect_used`/`panic`/`todo`/`unimplemented`/`too_many_lines`/`too_many_arguments`/`wildcard_enum_match_arm = "deny"`), `clippy.toml` size thresholds, `scripts/check-code-health` (600-line `.rs` cap + crate DAG + forbidden external dep check), `scripts/verify-red`, zero internal mocking, real `TempDir` + SQLite WAL integration suites, and `proptest` patcher / rebuild-equivalence oracles.
+- **Still planned:** `scripts/test-changed`, `scripts/check-api-surface` (`#![warn(missing_docs)]` diff check), `cargo-mutants --in-diff` CI gate, and `cargo nextest` large/release profiles plus macOS CI rehearsal (`[[m4-protected-pins-macos-ci-release-rehearsal-and-heavy-lock]]`, `[[m4-executable-docs-runner-and-user-kb-compat-corpus]]`).
