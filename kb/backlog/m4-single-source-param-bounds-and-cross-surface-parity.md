@@ -8,7 +8,7 @@ kind: refactor
 milestone: M4
 priority: high
 rank: 7
-status: accepted
+status: done
 subtask_of: m4-api-ui-readiness-and-public-launch
 touches:
   - fes2-model
