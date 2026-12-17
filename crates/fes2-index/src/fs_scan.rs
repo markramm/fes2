@@ -1,7 +1,84 @@
 use crate::schema_sql::SqliteIndex;
 use fes2_model::{ErrorCode, FesError, KbSchema};
+use std::fs::OpenOptions;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
+
+pub(crate) fn is_fes2_temp_file(name: &str) -> bool {
+    name.starts_with(".fes2-tmp-")
+}
+
+#[cfg(unix)]
+fn unix_o_nofollow_flag() -> Option<i32> {
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly"
+    ))]
+    {
+        Some(0x0100)
+    }
+    #[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
+    {
+        Some(0x10000)
+    }
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_arch = "x86_64",
+            target_arch = "x86",
+            target_arch = "riscv64",
+            target_arch = "s390x",
+            target_arch = "loongarch64"
+        )
+    ))]
+    {
+        Some(0x20000)
+    }
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly",
+        all(
+            target_os = "linux",
+            any(
+                target_arch = "aarch64",
+                target_arch = "arm",
+                target_arch = "x86_64",
+                target_arch = "x86",
+                target_arch = "riscv64",
+                target_arch = "s390x",
+                target_arch = "loongarch64"
+            )
+        )
+    )))]
+    {
+        None
+    }
+}
+
+pub(crate) fn read_file_nofollow_to_string(path: &Path) -> std::io::Result<String> {
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        if let Some(flag) = unix_o_nofollow_flag() {
+            opts.custom_flags(flag);
+        }
+    }
+    let mut file = opts.open(path)?;
+    let mut buf = String::new();
+    file.read_to_string(&mut buf)?;
+    Ok(buf)
+}
 
 pub(crate) struct DiskFileStat {
     pub(crate) rel_path: String,
@@ -50,7 +127,7 @@ fn walk_dir_md(
         let Some(name_str) = name.to_str() else {
             continue;
         };
-        if name_str.starts_with('.') {
+        if is_fes2_temp_file(name_str) || name_str.starts_with('.') {
             continue;
         }
         let rel_str = path
@@ -95,6 +172,15 @@ pub(crate) fn collect_meta_files(root_dir: &Path) -> Result<Vec<DiskFileStat>, F
     if !meta_is_real_dir {
         return Ok(Vec::new());
     }
+    let Ok(canon_root) = std::fs::canonicalize(root_dir) else {
+        return Ok(Vec::new());
+    };
+    let Ok(canon_meta) = std::fs::canonicalize(&meta_dir) else {
+        return Ok(Vec::new());
+    };
+    if !canon_meta.starts_with(&canon_root) {
+        return Ok(Vec::new());
+    }
     let mut out = Vec::new();
     let entries = std::fs::read_dir(&meta_dir).map_err(|err| {
         io_to_fes_error(
@@ -108,12 +194,15 @@ pub(crate) fn collect_meta_files(root_dir: &Path) -> Result<Vec<DiskFileStat>, F
         let Some(name_str) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
         };
-        if !name_str.ends_with(".jsonl") {
+        if is_fes2_temp_file(&name_str) || !name_str.ends_with(".jsonl") {
             continue;
         }
         let meta = std::fs::symlink_metadata(&path)
             .map_err(|err| io_to_fes_error(&err, err.to_string()))?;
-        if !meta.file_type().is_symlink() && meta.is_file() {
+        if !meta.file_type().is_symlink()
+            && meta.is_file()
+            && std::fs::canonicalize(&path).is_ok_and(|c| c.starts_with(&canon_root))
+        {
             out.push(stat_for_path(root_dir, path, &meta));
         }
     }

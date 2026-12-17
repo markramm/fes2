@@ -1,8 +1,9 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
-use crate::library_cache::is_unreadable_error;
+use crate::library_cache::{io_entry_read_error, is_unreadable_error};
 use crate::lint_links::classify_broken_link;
 use crate::lint_topology::lint_kb_topology;
+use crate::ops_write_paths::{read_meta_rel_path_safe, validate_kb_meta_tree_no_symlinks};
 use crate::validate::{validate_entry_fields_for_lint, LintValidationContext};
 use crate::validate_state_rules::lint_kb_unique_while_open;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
@@ -190,22 +191,41 @@ fn aggregate_broken_links(per_kb: &BTreeMap<String, KbLintSummary>) -> BrokenLin
     total
 }
 
+enum LintReadResult {
+    Ok(String),
+    InvalidUtf8(String),
+}
+
+fn read_entry_for_lint(handle: &KbHandle, rel_path: &str) -> Result<LintReadResult, FesError> {
+    let abs = handle.root_dir().join(rel_path);
+    match std::fs::read_to_string(&abs) {
+        Ok(raw) => Ok(LintReadResult::Ok(raw)),
+        Err(err) if err.kind() == std::io::ErrorKind::InvalidData => Ok(
+            LintReadResult::InvalidUtf8(format!("file '{rel_path}' is not valid UTF-8: {err}")),
+        ),
+        Err(err) => Err(io_entry_read_error(&abs, &err)),
+    }
+}
+
 fn lint_kb_index_hygiene(
     handle: &KbHandle,
     index: &SqliteIndex,
     checked_entries: &mut usize,
     findings: &mut Vec<LintFinding>,
 ) -> Result<(), FesError> {
+    validate_kb_meta_tree_no_symlinks(handle)?;
+
     for corrupt_rel in index.list_corrupt_files(handle.name())? {
         if handle.schema().is_ignored_path(&corrupt_rel) {
             continue;
         }
         *checked_entries += 1;
-        let msg = match handle.read_entry_raw(&corrupt_rel) {
-            Ok(raw) => match parse_entry(&raw) {
+        let msg = match read_entry_for_lint(handle, &corrupt_rel) {
+            Ok(LintReadResult::Ok(raw)) => match parse_entry(&raw) {
                 Ok(_) => "entry failed lenient frontmatter/ID validation during sync".to_owned(),
                 Err(err) => err.message,
             },
+            Ok(LintReadResult::InvalidUtf8(msg)) => msg,
             Err(err) => err.message,
         };
         findings.push(LintFinding::new(
@@ -235,13 +255,14 @@ fn lint_kb_index_hygiene(
     }
 
     for (meta_rel, entry_id) in index.list_corrupt_meta_files(handle.name())? {
-        let full_path = handle.root_dir().join(&meta_rel);
-        let msg = match std::fs::read_to_string(&full_path) {
-            Ok(raw) => match parse_meta_jsonl(&raw) {
+        let msg = match read_meta_rel_path_safe(handle, &meta_rel) {
+            Ok(Some(raw)) => match parse_meta_jsonl(&raw) {
                 Ok(_) => format!("corrupt meta ledger '{meta_rel}'"),
                 Err(err) => format!("{meta_rel}: {}", err.message),
             },
-            Err(err) => format!("failed reading '{meta_rel}': {err}"),
+            Ok(None) => format!("corrupt meta ledger '{meta_rel}'"),
+            Err(err) if err.code == ErrorCode::OutsideKbRoot => return Err(err),
+            Err(err) => err.message,
         };
         findings.push(LintFinding::new(
             handle.name(),
@@ -254,7 +275,7 @@ fn lint_kb_index_hygiene(
     }
 
     for (meta_rel, entry_id) in index.list_orphan_meta_files(handle.name())? {
-        if is_tombstoned_meta_file(handle, &meta_rel) {
+        if is_tombstoned_meta_file(handle, &meta_rel)? {
             continue;
         }
         findings.push(LintFinding::new(
@@ -269,17 +290,19 @@ fn lint_kb_index_hygiene(
     Ok(())
 }
 
-fn is_tombstoned_meta_file(handle: &KbHandle, meta_rel: &str) -> bool {
-    let full_path = handle.root_dir().join(meta_rel);
-    let Ok(raw) = std::fs::read_to_string(&full_path) else {
-        return false;
+fn is_tombstoned_meta_file(handle: &KbHandle, meta_rel: &str) -> Result<bool, FesError> {
+    let raw = match read_meta_rel_path_safe(handle, meta_rel) {
+        Ok(Some(raw)) => raw,
+        Ok(None) => return Ok(false),
+        Err(err) if err.code == ErrorCode::OutsideKbRoot => return Err(err),
+        Err(_) => return Ok(false),
     };
     let Ok(records) = parse_meta_jsonl(&raw) else {
-        return false;
+        return Ok(false);
     };
-    records
+    Ok(records
         .last()
-        .is_some_and(crate::ops_meta::is_delete_tombstone)
+        .is_some_and(crate::ops_meta::is_delete_tombstone))
 }
 
 fn lint_single_kb(
@@ -300,7 +323,20 @@ fn lint_single_kb(
             continue;
         }
         *checked_entries += 1;
-        let raw = handle.read_entry_raw(&rel_path)?;
+        let raw = match read_entry_for_lint(handle, &rel_path)? {
+            LintReadResult::Ok(raw) => raw,
+            LintReadResult::InvalidUtf8(msg) => {
+                findings.push(LintFinding::new(
+                    handle.name(),
+                    Some(id),
+                    rel_path,
+                    LintSeverity::Error,
+                    "frontmatter_syntax",
+                    msg,
+                ));
+                continue;
+            }
+        };
         let parsed = match parse_entry_lenient(&raw, &id) {
             Ok(p) => p,
             Err(err) => {

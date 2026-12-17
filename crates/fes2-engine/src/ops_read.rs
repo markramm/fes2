@@ -510,6 +510,34 @@ pub(crate) fn read_meta_with_status(
             }
         }
     }
+    let mut latest_promoting_by_anchor: std::collections::HashMap<
+        (String, Option<String>),
+        String,
+    > = std::collections::HashMap::new();
+    for rec in &recs {
+        if rec.resolved
+            || !fes2_index::epistemic::is_promoting_verification_with_kbs(
+                rec,
+                policy,
+                Some(known_kbs),
+            )
+            || superseded_by.contains_key(&rec.id)
+        {
+            continue;
+        }
+        let anchor_key = if rec.target == "quote" {
+            fes2_index::epistemic::normalize_anchor_quote(rec.quote.as_deref())
+                .or_else(|| rec.value_hash.clone())
+        } else {
+            fes2_index::epistemic::normalize_anchor_quote(rec.quote.as_deref())
+        };
+        let key = (rec.target.clone(), anchor_key);
+        if let Some(prev_id) = latest_promoting_by_anchor.insert(key, rec.id.clone()) {
+            superseded_by
+                .entry(prev_id)
+                .or_insert_with(|| rec.id.clone());
+        }
+    }
     Ok(recs
         .into_iter()
         .map(|record| {

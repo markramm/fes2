@@ -70,17 +70,7 @@ impl KbHandle {
     }
 
     pub fn read_meta_raw(&self, eid: &EntryId) -> Result<Option<String>, FesError> {
-        let meta_path = self
-            .root_dir
-            .join(".kb")
-            .join("meta")
-            .join(eid.encoded_meta_filename());
-        if !meta_path.exists() {
-            return Ok(None);
-        }
-        std::fs::read_to_string(&meta_path)
-            .map(Some)
-            .map_err(|err| io_entry_read_error(&meta_path, &err))
+        crate::ops_write_paths::read_meta_file_safe(self, eid)
     }
 
     pub(crate) fn as_disk_source(&self) -> KbDiskSource<'_> {

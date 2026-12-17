@@ -10,9 +10,8 @@ use fes2_model::{
     MetaOutcome, MetaRecord, MetaResolveRequest,
 };
 use fes2_patch::{
-    compute_target_hash, encode_meta_jsonl_line, parse_entry_lenient, parse_meta_jsonl,
+    compute_target_hash, encode_meta_jsonl_line, parse_entry_lenient, parse_meta_jsonl, ParsedEntry,
 };
-use std::fs::OpenOptions;
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -35,16 +34,8 @@ pub(crate) fn append_meta_record_line(
     eid: &EntryId,
     record: &MetaRecord,
 ) -> Result<(), FesError> {
-    let meta_dir = handle.root_dir().join(".kb").join("meta");
-    std::fs::create_dir_all(&meta_dir)
-        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
-    let meta_path = meta_dir.join(eid.encoded_meta_filename());
     let line = encode_meta_jsonl_line(record)?;
-    let mut f = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&meta_path)
-        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
+    let mut f = crate::ops_write_paths::open_meta_file_for_append_safe(handle, eid)?;
     f.write_all(line.as_bytes())
         .and_then(|()| f.sync_all())
         .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
@@ -64,31 +55,32 @@ pub fn exec_meta_append(
         Capability::MetaAppend,
     )?;
     let _guard = KbWriteLock::acquire(handle)?;
-    validate_meta_append_policy(scoped, handle, req)?;
+    let verdict = validate_meta_append_policy(scoped, handle, req)?;
     let raw = handle.read_entry_raw(&rel_path)?;
     let parsed = parse_entry_lenient(&raw, &clean_id)?;
     let eid = EntryId::parse_lenient(&clean_id)?;
 
     let parsed_target = MetaAnchorTarget::parse(&req.target)?;
-    let value_hash = if req.kind == MetaKind::Verification {
-        Some(compute_target_hash(
-            &parsed,
-            &parsed_target,
-            req.quote.as_deref(),
-        )?)
-    } else if parsed_target != MetaAnchorTarget::Entry {
-        compute_target_hash(&parsed, &parsed_target, req.quote.as_deref()).ok()
-    } else {
-        None
-    };
+    let value_hash =
+        resolve_anchor_value_hash(&parsed, &parsed_target, req.kind, req.quote.as_deref())?;
 
     let actor = if req.author.trim().is_empty() {
         scoped.principal().actor.clone()
     } else {
         req.author.clone()
     };
+    let known_kbs = scoped.all_library_kb_names();
     let target_compact = parsed_target.to_compact_string();
-    let supersedes = find_superseded_verification_id(handle, &eid, req, &target_compact)?;
+    let supersedes = find_superseded_verification_id(
+        handle,
+        &eid,
+        req,
+        &SupersedeLookup {
+            target_compact: &target_compact,
+            value_hash: value_hash.as_deref(),
+            known_kbs: &known_kbs,
+        },
+    )?;
     let (now, rec_id) = next_meta_record_id();
     let record = MetaRecord {
         id: rec_id,
@@ -100,7 +92,7 @@ pub fn exec_meta_append(
         value_hash,
         source_ref: req.source_ref.clone(),
         scope: req.scope.clone(),
-        verdict: req.verdict.clone(),
+        verdict,
         resolved: req.resolved,
         supersedes,
         data: req.data.clone(),
@@ -109,7 +101,6 @@ pub fn exec_meta_append(
     append_meta_record_line(handle, &eid, &record)?;
 
     index.sync_kb(&handle.as_disk_source())?;
-    let known_kbs = scoped.all_library_kb_names();
     let all_records = read_meta_with_status(handle, &eid, &parsed, &known_kbs)?;
     let scope = scoped.read_scope();
     let epistemic = compute_epistemic_summary(index, handle.name(), &clean_id, &scope)?;
@@ -226,14 +217,51 @@ pub fn exec_meta_resolve(
     })
 }
 
+fn resolve_anchor_value_hash(
+    parsed: &ParsedEntry,
+    parsed_target: &MetaAnchorTarget,
+    kind: MetaKind,
+    quote: Option<&str>,
+) -> Result<Option<String>, FesError> {
+    match kind {
+        MetaKind::Verification => compute_target_hash(parsed, parsed_target, quote).map(Some),
+        MetaKind::Challenge => {
+            if *parsed_target == MetaAnchorTarget::Entry {
+                Ok(None)
+            } else {
+                compute_target_hash(parsed, parsed_target, quote).map(Some)
+            }
+        }
+        MetaKind::Sweep
+        | MetaKind::WorkLog
+        | MetaKind::PassLog
+        | MetaKind::Review
+        | MetaKind::Absorption
+        | MetaKind::Comment => {
+            if *parsed_target != MetaAnchorTarget::Entry {
+                Ok(compute_target_hash(parsed, parsed_target, quote).ok())
+            } else {
+                Ok(None)
+            }
+        }
+    }
+}
+
 fn validate_meta_append_policy(
     scoped: &ScopedLibrary<'_>,
     handle: &KbHandle,
     req: &MetaAppendRequest,
-) -> Result<(), FesError> {
+) -> Result<Option<String>, FesError> {
     let source_tier = parse_source_tier(req.data.get("source_tier"))?;
-    if req.kind != MetaKind::Verification {
-        return Ok(());
+    match req.kind {
+        MetaKind::Sweep => return validate_sweep_verdict(req.verdict.as_deref()),
+        MetaKind::Verification => {}
+        MetaKind::Challenge
+        | MetaKind::WorkLog
+        | MetaKind::PassLog
+        | MetaKind::Review
+        | MetaKind::Absorption
+        | MetaKind::Comment => return Ok(req.verdict.clone()),
     }
     let verdict_lower = validate_verification_verdict(req.verdict.as_deref())?;
     let known_kbs = scoped.all_library_kb_names();
@@ -293,7 +321,34 @@ fn validate_meta_append_policy(
             ));
         }
     }
-    Ok(())
+    Ok(req.verdict.clone())
+}
+
+fn validate_sweep_verdict(raw: Option<&str>) -> Result<Option<String>, FesError> {
+    let Some(raw_str) = raw else {
+        return Ok(None);
+    };
+    let lower = raw_str.trim().to_ascii_lowercase();
+    if !matches!(
+        lower.as_str(),
+        "negative" | "supports_absence" | "contradicts" | "corroborates"
+    ) {
+        return Err(FesError::new(
+            ErrorCode::ValidationFailed,
+            format!("invalid sweep verdict '{}'", raw_str.trim()),
+        )
+        .with_did_you_mean(
+            [
+                "negative",
+                "supports_absence",
+                "contradicts",
+                "corroborates",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        ));
+    }
+    Ok(Some(lower))
 }
 
 fn parse_source_tier(val: Option<&serde_json::Value>) -> Result<Option<String>, FesError> {
@@ -348,11 +403,17 @@ fn validate_verification_verdict(raw: Option<&str>) -> Result<Option<String>, Fe
     Ok(lower)
 }
 
+struct SupersedeLookup<'a> {
+    target_compact: &'a str,
+    value_hash: Option<&'a str>,
+    known_kbs: &'a [String],
+}
+
 fn find_superseded_verification_id(
     handle: &KbHandle,
     eid: &EntryId,
     req: &MetaAppendRequest,
-    target_compact: &str,
+    lookup: &SupersedeLookup<'_>,
 ) -> Result<Option<String>, FesError> {
     if req.kind != MetaKind::Verification {
         return Ok(None);
@@ -389,13 +450,13 @@ fn find_superseded_verification_id(
         }
         return Ok(Some(explicit_raw.to_owned()));
     }
-    let is_challenge_verdict = req.verdict.as_deref().is_some_and(|v| {
-        matches!(
-            v.trim().to_ascii_lowercase().as_str(),
-            "wrong" | "overstated"
-        )
-    });
-    if is_challenge_verdict {
+    let is_positive = req
+        .verdict
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_none_or(|v| v.eq_ignore_ascii_case("verified"));
+    if !is_positive {
         return Ok(None);
     }
     let Some(raw) = handle.read_meta_raw(eid)? else {
@@ -403,17 +464,29 @@ fn find_superseded_verification_id(
     };
     let records = parse_meta_jsonl(&raw)?;
     let req_quote = normalize_anchor_quote(req.quote.as_deref());
+    let policy = &handle.schema().epistemic;
     let prev = records.iter().rev().find(|r| {
-        if r.kind != MetaKind::Verification || r.target != target_compact {
+        if r.kind != MetaKind::Verification
+            || r.resolved
+            || r.target != lookup.target_compact
+            || !fes2_index::epistemic::is_promoting_verification_with_kbs(
+                r,
+                policy,
+                Some(lookup.known_kbs),
+            )
+        {
             return false;
         }
-        let prev_is_challenge = r.verdict.as_deref().is_some_and(|v| {
-            matches!(
-                v.trim().to_ascii_lowercase().as_str(),
-                "wrong" | "overstated"
-            )
-        });
-        !prev_is_challenge && normalize_anchor_quote(r.quote.as_deref()) == req_quote
+        if lookup.target_compact == "quote" {
+            let hash_matches = lookup
+                .value_hash
+                .is_some_and(|vh| r.value_hash.as_deref() == Some(vh));
+            let quote_matches =
+                req_quote.is_some() && normalize_anchor_quote(r.quote.as_deref()) == req_quote;
+            hash_matches || quote_matches
+        } else {
+            normalize_anchor_quote(r.quote.as_deref()) == req_quote
+        }
     });
     Ok(prev.map(|r| r.id.clone()))
 }

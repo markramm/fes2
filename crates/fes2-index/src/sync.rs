@@ -311,7 +311,7 @@ fn sync_meta_files(
             params![kb, eid.as_str()],
         )
         .map_err(sql_err)?;
-        let kind = match std::fs::read_to_string(&mf.abs_path) {
+        let kind = match crate::fs_scan::read_file_nofollow_to_string(&mf.abs_path) {
             Ok(raw) => match parse_meta_jsonl(&raw) {
                 Ok(records) => {
                     insert_meta_records(tx, kb, eid.as_str(), &records)?;

@@ -73,12 +73,22 @@ pub(crate) fn index_single_md_file(
     has_rtree: bool,
     (known_kbs, warnings): (&[String], &mut Vec<String>),
 ) -> Result<Option<String>, FesError> {
-    let raw = std::fs::read_to_string(&f.abs_path).map_err(|err| {
-        crate::fs_scan::io_to_fes_error(
-            &err,
-            format!("failed reading '{}:{}': {err}", src.kb_name, f.rel_path),
-        )
-    })?;
+    let raw = match std::fs::read_to_string(&f.abs_path) {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == std::io::ErrorKind::InvalidData => {
+            warnings.push(format!(
+                "{}:{}: skipped non-UTF-8 markdown file: {err}",
+                src.kb_name, f.rel_path
+            ));
+            return Ok(None);
+        }
+        Err(err) => {
+            return Err(crate::fs_scan::io_to_fes_error(
+                &err,
+                format!("failed reading '{}:{}': {err}", src.kb_name, f.rel_path),
+            ));
+        }
+    };
     let fallback_id = fallback_id_from_rel_path(&f.rel_path);
     let parsed = match parse_entry_lenient(&raw, &fallback_id) {
         Ok(p) => p,
@@ -521,7 +531,16 @@ fn read_entry_meta_records(root_dir: &Path, eid: &EntryId) -> Result<Vec<MetaRec
     {
         return Ok(Vec::new());
     }
-    let raw = std::fs::read_to_string(&meta_path).map_err(|err| {
+    let (Ok(canon_root), Ok(canon_meta)) = (
+        std::fs::canonicalize(root_dir),
+        std::fs::canonicalize(&meta_path),
+    ) else {
+        return Ok(Vec::new());
+    };
+    if !canon_meta.starts_with(&canon_root) {
+        return Ok(Vec::new());
+    }
+    let raw = crate::fs_scan::read_file_nofollow_to_string(&meta_path).map_err(|err| {
         FesError::new(
             ErrorCode::IoError,
             format!("failed reading meta file '{}': {err}", meta_path.display()),
