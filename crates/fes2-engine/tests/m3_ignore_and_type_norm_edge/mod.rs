@@ -108,7 +108,13 @@ fn character_classes_readme_and_datasets_honored_across_sync_lint_orient_and_mig
     write_char_class_fixture(&kb_dir);
 
     let eng = Engine::new(&kb_dir).with_cache_dir(&cache_dir);
-    let Outcome::Sync(sync) = eng.execute(Request::Sync { kb: None }).unwrap() else {
+    let Outcome::Sync(sync) = eng
+        .execute(Request::Sync {
+            kb: None,
+            embed: false,
+        })
+        .unwrap()
+    else {
         panic!("expected Sync");
     };
     assert_eq!(sync.files_indexed, 5);

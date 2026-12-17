@@ -312,6 +312,14 @@ pub struct SyncOutcome {
     pub kbs_synced: Vec<String>,
     pub files_indexed: usize,
     pub files_removed: usize,
+    #[serde(default)]
+    pub entries_embedded: usize,
+    #[serde(default)]
+    pub chunks_embedded: usize,
+    #[serde(default)]
+    pub chunks_skipped: usize,
+    #[serde(default)]
+    pub chunks_pruned: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

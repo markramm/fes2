@@ -28,6 +28,7 @@ mod ops_queue_inspect;
 mod ops_queue_workflows;
 mod ops_read;
 mod ops_schema;
+mod ops_sync;
 mod ops_write;
 pub mod registry;
 mod registry_helpers;
@@ -43,9 +44,10 @@ pub use registry::{
 };
 pub use registry_import_v1::import_v1_registry;
 
-use fes2_index::SqliteIndex;
-use fes2_model::{split_entry_ref, FesError, Outcome, Principal, Request, SyncOutcome};
+use fes2_index::{SemanticQueryContext, SqliteIndex};
+use fes2_model::{split_entry_ref, FesError, Outcome, Principal, Request};
 use library_cache::{sync_all_kbs, sync_specific_kbs};
+use ops_sync::{exec_sync, SyncDispatchMeta};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -54,6 +56,10 @@ pub struct Engine {
     cwd: PathBuf,
     cache_dir_override: Option<PathBuf>,
     authorizer: Arc<dyn Authorizer>,
+    #[cfg(feature = "semantic")]
+    embedder: Option<Arc<dyn fes2_index::Embedder>>,
+    #[cfg(feature = "semantic")]
+    reranker: Option<Arc<dyn fes2_index::Reranker>>,
 }
 
 /// Persistent in-process session keeping `LibraryContext`, `SqliteIndex`, and `Authorizer` warm across calls.
@@ -61,6 +67,10 @@ pub struct EngineSession {
     ctx: LibraryContext,
     index: SqliteIndex,
     authorizer: Arc<dyn Authorizer>,
+    #[cfg(feature = "semantic")]
+    embedder: Option<Arc<dyn fes2_index::Embedder>>,
+    #[cfg(feature = "semantic")]
+    reranker: Option<Arc<dyn fes2_index::Reranker>>,
 }
 
 impl Engine {
@@ -69,6 +79,10 @@ impl Engine {
             cwd: cwd.into(),
             cache_dir_override: None,
             authorizer: Arc::new(AllowAllAuthorizer),
+            #[cfg(feature = "semantic")]
+            embedder: None,
+            #[cfg(feature = "semantic")]
+            reranker: None,
         }
     }
 
@@ -79,6 +93,18 @@ impl Engine {
 
     pub fn with_authorizer(mut self, authorizer: Arc<dyn Authorizer>) -> Self {
         self.authorizer = authorizer;
+        self
+    }
+
+    #[cfg(feature = "semantic")]
+    pub fn with_embedder(mut self, embedder: Arc<dyn fes2_index::Embedder>) -> Self {
+        self.embedder = Some(embedder);
+        self
+    }
+
+    #[cfg(feature = "semantic")]
+    pub fn with_reranker(mut self, reranker: Arc<dyn fes2_index::Reranker>) -> Self {
+        self.reranker = Some(reranker);
         self
     }
 
@@ -95,6 +121,10 @@ impl Engine {
             ctx,
             index,
             authorizer: Arc::clone(&self.authorizer),
+            #[cfg(feature = "semantic")]
+            embedder: self.embedder.clone(),
+            #[cfg(feature = "semantic")]
+            reranker: self.reranker.clone(),
         })
     }
 
@@ -168,13 +198,23 @@ impl Engine {
             sync_all_kbs(&mut ctx, &mut index)?
         };
         let scoped = ScopedLibrary::new(&ctx, principal, self.authorizer.as_ref());
+        let sem = build_semantic_ctx(
+            #[cfg(feature = "semantic")]
+            self.embedder.as_deref(),
+            #[cfg(feature = "semantic")]
+            self.reranker.as_deref(),
+        );
         dispatch_with_index(
             &ctx,
             &scoped,
             &mut index,
             request,
-            files_indexed,
-            files_removed,
+            &SyncDispatchMeta {
+                files_indexed,
+                files_removed,
+                already_synced: true,
+                semantic: &sem,
+            },
         )
     }
 }
@@ -260,10 +300,44 @@ impl EngineSession {
             | Request::Sync { .. }
             | Request::Health) => {
                 let scoped = ScopedLibrary::new(&self.ctx, principal, self.authorizer.as_ref());
-                dispatch_with_index(&self.ctx, &scoped, &mut self.index, other, 0, 0)
+                let sem = build_semantic_ctx(
+                    #[cfg(feature = "semantic")]
+                    self.embedder.as_deref(),
+                    #[cfg(feature = "semantic")]
+                    self.reranker.as_deref(),
+                );
+                dispatch_with_index(
+                    &self.ctx,
+                    &scoped,
+                    &mut self.index,
+                    other,
+                    &SyncDispatchMeta {
+                        files_indexed: 0,
+                        files_removed: 0,
+                        already_synced: false,
+                        semantic: &sem,
+                    },
+                )
             }
         }
     }
+}
+
+#[cfg(feature = "semantic")]
+fn build_semantic_ctx<'a>(
+    embedder: Option<&'a dyn fes2_index::Embedder>,
+    reranker: Option<&'a dyn fes2_index::Reranker>,
+) -> SemanticQueryContext<'a> {
+    SemanticQueryContext {
+        embedder,
+        reranker,
+        tau_cos: fes2_index::DEFAULT_TAU_COS,
+    }
+}
+
+#[cfg(not(feature = "semantic"))]
+fn build_semantic_ctx<'a>() -> SemanticQueryContext<'a> {
+    SemanticQueryContext::default()
 }
 
 fn scope_from_kb_or_id(kb: &Option<String>, raw_id: &str) -> Option<String> {
@@ -274,7 +348,7 @@ fn scope_from_kb_or_id(kb: &Option<String>, raw_id: &str) -> Option<String> {
 fn extract_scoped_kbs(req: &Request) -> Option<Vec<String>> {
     let single = |kb: &Option<String>, id: &str| scope_from_kb_or_id(kb, id).map(|k| vec![k]);
     match req {
-        Request::Sync { kb } => kb.as_ref().map(|k| vec![k.clone()]),
+        Request::Sync { kb, .. } => kb.as_ref().map(|k| vec![k.clone()]),
         Request::Query(q) if !q.kbs.is_empty() => Some(q.kbs.clone()),
         Request::Get(g) => single(&g.kb, &g.id),
         Request::GetMany(reqs) if !reqs.is_empty() => {
@@ -339,38 +413,16 @@ fn dispatch_with_index(
     scoped: &ScopedLibrary<'_>,
     index: &mut SqliteIndex,
     request: Request,
-    files_indexed: usize,
-    files_removed: usize,
+    meta: &SyncDispatchMeta<'_>,
 ) -> Result<Outcome, FesError> {
     match request {
-        Request::Sync { kb } => {
-            if let Some(name) = &kb {
-                scoped.resolve_kb_for(Some(name), fes2_model::Capability::Read)?;
-            }
-            let (idx_n, rem_n) = if files_indexed > 0 || files_removed > 0 {
-                (files_indexed, files_removed)
-            } else {
-                let mut cloned_ctx = ctx.clone();
-                if let Some(name) = &kb {
-                    sync_specific_kbs(&mut cloned_ctx, index, std::slice::from_ref(name))?
-                } else {
-                    sync_all_kbs(&mut cloned_ctx, index)?
-                }
-            };
-            Ok(Outcome::Sync(SyncOutcome {
-                library: scoped.library_name().to_owned(),
-                kbs_synced: kb.map_or_else(|| scoped.read_scope().kbs(), |k| vec![k]),
-                files_indexed: idx_n,
-                files_removed: rem_n,
-            }))
-        }
+        Request::Sync { kb, embed } => exec_sync(ctx, scoped, index, kb, embed, meta),
         Request::Health => ops_read::exec_health(scoped, index).map(Outcome::Health),
         Request::Orient(req) => {
             ops_orient::exec_orient(scoped, index, &req).map(|o| Outcome::Orient(Box::new(o)))
         }
-        Request::Query(req) => {
-            ops_read::exec_query(scoped, index, &req).map(|q| Outcome::Query(Box::new(q)))
-        }
+        Request::Query(req) => ops_read::exec_query(scoped, index, &req, meta.semantic)
+            .map(|q| Outcome::Query(Box::new(q))),
         Request::Get(req) => {
             ops_read::exec_get(scoped, index, &req).map(|e| Outcome::Entry(Box::new(e)))
         }

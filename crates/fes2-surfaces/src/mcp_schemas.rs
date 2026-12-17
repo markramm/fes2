@@ -53,12 +53,14 @@ fn read_query_tools() -> Vec<Value> {
         ),
         tool_def(
             "kb_query",
-            "Search and filter KB entries with FTS5 ranking, structured where clauses, epistemic filters, sorting, and facets.",
+            "Search and filter KB entries with FTS5 lexical, semantic vector, or hybrid RRF ranking, optional reranking, structured where clauses, epistemic filters, sorting, and facets.",
             json!({
                 "type": "object",
                 "properties": {
                     "kbs": { "type": "array", "items": { "type": "string" }, "description": "Restrict search to specific knowledge base names." },
-                    "text": { "type": "string", "description": "Lexical FTS5 search query (omit for pure structured/epistemic filtering)." },
+                    "text": { "type": "string", "description": "Search query text (omit for pure structured/epistemic filtering)." },
+                    "mode": { "type": "string", "enum": ["lexical", "semantic", "hybrid"], "description": "Retrieval mode: 'lexical' (FTS5 BM25, default), 'semantic' (vector cosine), or 'hybrid' (RRF fusion of lexical and semantic)." },
+                    "rerank": { "type": "boolean", "description": "Rescore top candidates with the cross-encoder reranker (defaults to false)." },
                     "entry_type": { "type": "string", "description": "Filter by a single entry type declared in kb.yaml." },
                     "entry_types": { "type": "array", "items": { "type": "string" }, "description": "Filter by multiple entry types declared in kb.yaml (OR-matched)." },
                     "tag": { "type": "string", "description": "Filter by a single tag." },

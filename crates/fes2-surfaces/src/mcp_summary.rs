@@ -66,13 +66,33 @@ pub(crate) fn summarize_outcome_for_mcp(outcome: &Outcome) -> String {
             m.entries_migrated,
             m.meta_records_written
         ),
-        Outcome::Sync(s) => format!(
-            "[{}] synced [{}]: indexed={}, removed={}",
-            s.library,
-            s.kbs_synced.join(", "),
-            s.files_indexed,
-            s.files_removed
-        ),
+        Outcome::Sync(s) => {
+            if s.entries_embedded > 0
+                || s.chunks_embedded > 0
+                || s.chunks_skipped > 0
+                || s.chunks_pruned > 0
+            {
+                format!(
+                    "[{}] synced [{}]: indexed={}, removed={}, embedded={} entries/{} chunks (skipped={}, pruned={})",
+                    s.library,
+                    s.kbs_synced.join(", "),
+                    s.files_indexed,
+                    s.files_removed,
+                    s.entries_embedded,
+                    s.chunks_embedded,
+                    s.chunks_skipped,
+                    s.chunks_pruned
+                )
+            } else {
+                format!(
+                    "[{}] synced [{}]: indexed={}, removed={}",
+                    s.library,
+                    s.kbs_synced.join(", "),
+                    s.files_indexed,
+                    s.files_removed
+                )
+            }
+        }
         Outcome::Health(h) => format!(
             "[{}] KBs=[{}] entries={} cache={}",
             h.library,

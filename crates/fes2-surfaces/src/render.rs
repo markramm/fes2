@@ -304,13 +304,7 @@ fn render_text_outcome(outcome: &Outcome, view: RenderView) -> String {
         Outcome::QueuePulse(p) => render_queue_pulse_text(p),
         Outcome::Commit(c) => render_commit_text(c),
         Outcome::Migrate(m) => render_migrate_text(m),
-        Outcome::Sync(s) => format!(
-            "[{}] synced [{}]: indexed={}, removed={}",
-            s.library,
-            s.kbs_synced.join(", "),
-            s.files_indexed,
-            s.files_removed
-        ),
+        Outcome::Sync(s) => render_sync_text(s),
         Outcome::Health(h) => {
             let unrd = if h.unreadable_kbs.is_empty() {
                 String::new()
@@ -326,6 +320,34 @@ fn render_text_outcome(outcome: &Outcome, view: RenderView) -> String {
                 h.cache_db_path
             )
         }
+    }
+}
+
+fn render_sync_text(s: &fes2_model::SyncOutcome) -> String {
+    if s.entries_embedded > 0
+        || s.chunks_embedded > 0
+        || s.chunks_skipped > 0
+        || s.chunks_pruned > 0
+    {
+        format!(
+            "[{}] synced [{}]: indexed={}, removed={}, embedded={} entries/{} chunks (skipped={}, pruned={})",
+            s.library,
+            s.kbs_synced.join(", "),
+            s.files_indexed,
+            s.files_removed,
+            s.entries_embedded,
+            s.chunks_embedded,
+            s.chunks_skipped,
+            s.chunks_pruned
+        )
+    } else {
+        format!(
+            "[{}] synced [{}]: indexed={}, removed={}",
+            s.library,
+            s.kbs_synced.join(", "),
+            s.files_indexed,
+            s.files_removed
+        )
     }
 }
 
@@ -366,8 +388,13 @@ fn render_query_text(q: &QueryOutcome) -> String {
         let names: Vec<&str> = q.unreadable_kbs.iter().map(|u| u.kb.as_str()).collect();
         format!(" unreadable=[{}]", names.join(", "))
     };
+    let not_searched_tag = if q.not_searched.is_empty() {
+        String::new()
+    } else {
+        format!(" not_searched=[{}]", q.not_searched.join(", "))
+    };
     let mut lines = vec![format!(
-        "[{}] match={:?} total={} searched=[{}]{unrd}",
+        "[{}] match={:?} total={} searched=[{}]{not_searched_tag}{unrd}",
         q.library,
         q.match_verdict,
         q.total,

@@ -54,7 +54,7 @@ pub use request::{
     CreateRequest, DeleteRequest, FeedbackRequest, GetRequest, InitRequest, InitTemplate,
     LintRequest, MetaAppendRequest, MetaListRequest, MetaResolveRequest, MigrateRequest,
     MoveRequest, NeighborsRequest, OrientRequest, PatchOp, PatchRequest, QueryRequest, Request,
-    SchemaRequest, SectionRequest,
+    SchemaRequest, SearchMode, SectionRequest,
 };
 pub use schema::{
     DedupeSpec, EpistemicPolicySpec, EpistemicRole, FieldItemSpec, FieldSpec, FieldType, KbSchema,

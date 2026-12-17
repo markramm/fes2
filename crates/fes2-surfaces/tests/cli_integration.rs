@@ -390,7 +390,13 @@ fn session_sync_indexes_out_of_band_files_and_batch_emits_distinct_meta_ids() {
         "---\nid: oob-note\ntitle: Out Of Band Note\ntype: note\n---\n\nAdded during open session.\n",
     )
     .unwrap();
-    let Outcome::Sync(sync_out) = sess.execute(Request::Sync { kb: None }).unwrap() else {
+    let Outcome::Sync(sync_out) = sess
+        .execute(Request::Sync {
+            kb: None,
+            embed: false,
+        })
+        .unwrap()
+    else {
         panic!("expected Sync");
     };
     assert_eq!(sync_out.files_indexed, 1);

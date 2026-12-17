@@ -12,15 +12,20 @@ pub mod query;
 mod query_facets;
 pub mod query_graph;
 mod query_graph_algo;
+mod query_hydrate;
 mod query_protocol;
 mod query_protocol_agg;
 mod query_protocol_sql;
+pub mod query_semantic;
 mod query_sort;
 mod query_where;
 pub mod read_ops;
 pub mod schema_sql;
+pub mod semantic_embed;
 pub mod sync;
 mod sync_entry;
+pub mod vec_chunker;
+pub mod vec_store;
 
 pub use epistemic::compute_epistemic_summary;
 pub use fs_scan::canonical_index_dump;
@@ -33,6 +38,24 @@ pub use query::{
 pub use query_graph::{
     find_edge_cycles, find_relation_cycles, list_relation_edges_in_scope, ScopedEdge,
 };
+pub use query_semantic::SemanticQueryContext;
 pub use read_ops::IndexedEntrySummary;
 pub use schema_sql::SqliteIndex;
+#[cfg(feature = "semantic")]
+pub use semantic_embed::{
+    default_embedder, default_reranker, FastEmbedEmbedder, FastEmbedReranker,
+};
+pub use semantic_embed::{
+    is_production_embedder_initialized, is_production_reranker_initialized, Embedder, HashEmbedder,
+    HashReranker, RerankScore, Reranker, DEFAULT_EMBED_DIM, DEFAULT_EMBED_MODEL_ID,
+    DEFAULT_RERANK_MODEL_ID, DEFAULT_TAU_COS, STRONG_COS_THRESHOLD,
+};
 pub use sync::{KbDiskSource, KbSyncStats};
+pub use vec_chunker::{
+    chunk_entry_passages, dot_product, dot_product_le_bytes, extract_passage_snippet,
+    f32_slice_to_le_bytes, l2_normalize, PassageChunk, DEFAULT_CHUNK_MAX_CHARS,
+    DEFAULT_CHUNK_OVERLAP_CHARS,
+};
+pub use vec_store::{
+    find_unembedded_kbs, search_cosine_chunks, sync_kb_embeddings, SemanticEntryHit, VecSyncStats,
+};

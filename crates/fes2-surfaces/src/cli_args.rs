@@ -339,6 +339,9 @@ pub enum Commands {
         /// Optional knowledge base name
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
+        /// Incrementally compute and cache passage embeddings for semantic/hybrid search
+        #[arg(long = "embed")]
+        embed: bool,
     },
 
     /// Inspect active library scope and derived SQLite cache health

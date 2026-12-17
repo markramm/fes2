@@ -4,7 +4,7 @@ use crate::cli_query_args::{
 use crate::cli_timeline_parse::{parse_timeline_bound, parse_timeline_range};
 use fes2_model::{
     CreateRequest, ErrorCode, FesError, MigrateRequest, PatchOp, PatchRequest, QueryRequest,
-    Request, WhereClause,
+    Request, SearchMode, WhereClause,
 };
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -47,6 +47,8 @@ pub(crate) fn build_query_request(q: QueryArgs) -> Result<Request, FesError> {
     Ok(Request::Query(QueryRequest {
         kbs: q.kbs,
         text: q.text,
+        mode: q.mode.into(),
+        rerank: q.rerank,
         entry_type,
         entry_types,
         tag,
@@ -74,6 +76,8 @@ pub(crate) fn build_tags_request(t: TagsArgs) -> Result<Request, FesError> {
     Ok(Request::Query(QueryRequest {
         kbs: t.kbs,
         text: None,
+        mode: SearchMode::Lexical,
+        rerank: false,
         entry_type,
         entry_types,
         tag: None,
@@ -147,6 +151,8 @@ pub(crate) fn build_timeline_request(t: TimelineArgs) -> Result<Request, FesErro
     Ok(Request::Query(QueryRequest {
         kbs: t.kbs,
         text: None,
+        mode: SearchMode::Lexical,
+        rerank: false,
         entry_type,
         entry_types,
         tag,
