@@ -40,6 +40,9 @@ pub const KNOWN_LINT_RULES: &[&str] = &[
     "stale_verification",
     "compromised_premise",
     "artifact_integrity",
+    "unsupported_meta_format",
+    "unknown_field_type",
+    "unknown_schema_key",
 ];
 
 fn default_hop() -> usize {

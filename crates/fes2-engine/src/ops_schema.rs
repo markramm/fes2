@@ -1,10 +1,25 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
+use fes2_index::SqliteIndex;
 use fes2_model::{
-    Capability, ErrorCode, FesError, FieldItemSpec, FieldSpec, FieldType, KbTypeSummary,
-    SchemaKbDetail, SchemaOutcome, SchemaRequest, TypeSpec,
+    Capability, ErrorCode, FesError, FieldItemSpec, FieldSpec, FieldType, HealthOutcome,
+    KbTypeSummary, SchemaKbDetail, SchemaOutcome, SchemaRequest, TypeSpec,
 };
 use std::collections::{BTreeMap, BTreeSet};
+
+pub fn exec_health(
+    scoped: &ScopedLibrary<'_>,
+    index: &SqliteIndex,
+) -> Result<HealthOutcome, FesError> {
+    let scope = scoped.read_scope();
+    Ok(HealthOutcome {
+        library: scoped.library_name().to_owned(),
+        cache_db_path: scoped.cache_db_path().to_string_lossy().into_owned(),
+        total_entries: index.total_entries_in_scope(&scope),
+        kbs: scope.kbs(),
+        unreadable_kbs: scoped.unreadable_kbs(),
+    })
+}
 
 pub(crate) fn summarize_schema_relations(handle: &KbHandle) -> BTreeMap<String, String> {
     handle
@@ -60,6 +75,8 @@ fn summarize_field_spec(fspec: &FieldSpec) -> String {
     } else if matches!(fspec.field_type, FieldType::List) {
         if let Some(item) = &fspec.items {
             format!("List[{}]{req}", summarize_item_spec(item))
+        } else if !fspec.options.is_empty() {
+            format!("List[{}]{req}", fspec.options.join("|"))
         } else {
             format!("List{req}")
         }

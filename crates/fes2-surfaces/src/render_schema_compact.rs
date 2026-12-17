@@ -72,7 +72,7 @@ fn split_top_level_commas(inner: &str) -> Vec<&str> {
     parts
 }
 
-fn compact_select_inner(inner: &str) -> Option<String> {
+fn compact_options_inner(prefix: &str, inner: &str) -> Option<String> {
     let options: Vec<&str> = inner.split('|').collect();
     if options.len() <= COMPACT_SELECT_MAX_OPTIONS
         && inner.chars().count() <= COMPACT_INLINE_MAX_CHARS
@@ -90,7 +90,7 @@ fn compact_select_inner(inner: &str) -> Option<String> {
         ""
     };
     Some(format!(
-        "select[{} values: {}{suffix}]",
+        "{prefix}[{} values: {}{suffix}]",
         options.len(),
         preview.join(", ")
     ))
@@ -138,7 +138,7 @@ pub(crate) fn compact_field_desc(desc: &str) -> (String, bool) {
             let open_idx = i + "select".len();
             if let Some(close_idx) = find_matching_delim(desc, open_idx, b'[', b']') {
                 let inner = &desc[(open_idx + 1)..close_idx];
-                if let Some(short) = compact_select_inner(inner) {
+                if let Some(short) = compact_options_inner("select", inner) {
                     out.push_str(&short);
                     collapsed = true;
                 } else {
@@ -146,6 +146,22 @@ pub(crate) fn compact_field_desc(desc: &str) -> (String, bool) {
                 }
                 i = close_idx + 1;
                 continue;
+            }
+        }
+        if rest.starts_with("List[") {
+            let open_idx = i + "List".len();
+            if let Some(close_idx) = find_matching_delim(desc, open_idx, b'[', b']') {
+                let inner = &desc[(open_idx + 1)..close_idx];
+                if !inner.contains('[') && !inner.contains('{') && inner.contains('|') {
+                    if let Some(short) = compact_options_inner("List", inner) {
+                        out.push_str(&short);
+                        collapsed = true;
+                    } else {
+                        out.push_str(&desc[i..=close_idx]);
+                    }
+                    i = close_idx + 1;
+                    continue;
+                }
             }
         }
         if rest.starts_with("Object{") {
@@ -174,4 +190,28 @@ pub(crate) fn compact_field_desc(desc: &str) -> (String, bool) {
         }
     }
     (out, collapsed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compact_field_desc;
+
+    #[test]
+    fn compacts_list_with_more_than_eight_options() {
+        let desc = "List[a|b|c|d|e|f|g|h|i]";
+        let (out, collapsed) = compact_field_desc(desc);
+        assert!(collapsed);
+        assert_eq!(out, "List[9 values: a, b, c, ...]");
+
+        let short_desc = "List[a|b|c]";
+        let (short_out, short_col) = compact_field_desc(short_desc);
+        assert!(!short_col);
+        assert_eq!(short_out, short_desc);
+
+        // Nested List[Object{...}] is not misclassified as an option list.
+        let nested = "List[Object{a: string, b: string}]";
+        let (nested_out, nested_col) = compact_field_desc(nested);
+        assert!(!nested_col);
+        assert_eq!(nested_out, nested);
+    }
 }

@@ -105,9 +105,13 @@ pub(crate) fn build_v2_kb_yaml(
 
     let schema = KbSchema {
         version: 2,
+        schema_version: None,
+        meta_format_version: None,
         name: kb_name.to_owned(),
         description,
         read_only,
+        strict_fields: None,
+        allow_undeclared_fields: None,
         ignore_globs: ignore_globs.to_vec(),
         epistemic: EpistemicPolicySpec::default(),
         context: BTreeMap::new(),
@@ -115,6 +119,9 @@ pub(crate) fn build_v2_kb_yaml(
         types,
         orient_profiles: default_orient_profiles(),
         archives: BTreeMap::new(),
+        extra: BTreeMap::new(),
+        is_schemaless: false,
+        unknown_field_types: Vec::new(),
     };
 
     let yaml = serde_yaml::to_string(&schema).map_err(|e| {
@@ -240,10 +247,13 @@ fn build_type_spec(
         id_template: None,
         default_path,
         enforce_path: false,
+        strict_fields: None,
+        allow_undeclared_fields: None,
         protocols,
         state_machine,
         unique_while_open: None,
         fields,
+        extra: BTreeMap::new(),
     }
 }
 
@@ -517,6 +527,8 @@ fn plain_field_spec(field_type: FieldType) -> FieldSpec {
         properties: BTreeMap::new(),
         target_types: Vec::new(),
         inverse: None,
+        extra: BTreeMap::new(),
+        unknown_type_name: None,
     }
 }
 

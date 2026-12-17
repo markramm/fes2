@@ -497,6 +497,9 @@ pub fn exec_delete(
         locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Admin)?;
     let _guard = KbWriteLock::acquire(handle)?;
     reconcile_pending_deletes_locked(handle)?;
+    if req.purge_meta {
+        crate::ops_meta::require_supported_meta_format_for_write(handle)?;
+    }
     let raw = handle.read_entry_raw(&rel_path)?;
     let hashes = compute_entry_hashes(&raw);
     verify_delete_cas(&clean_id, &hashes, req.expect_hash.as_deref(), req.force)?;
@@ -520,27 +523,28 @@ pub fn exec_delete(
             epistemic_state: ep_state,
         });
     }
-    let tombstone = (!req.purge_meta).then(|| {
-        let (now, rec_id) = crate::ops_meta::next_meta_record_id();
-        let mut data = std::collections::BTreeMap::new();
-        data.insert("event".to_owned(), serde_json::json!("deleted"));
-        data.insert("tombstone".to_owned(), serde_json::json!(true));
-        data.insert("deleted_path".to_owned(), serde_json::json!(&rel_path));
-        data.insert(
-            "deleted_hash".to_owned(),
-            serde_json::json!(&hashes.content_hash),
-        );
-        let mut rec = fes2_model::MetaRecord::simple(
-            rec_id,
-            now,
-            scoped.principal().actor.clone(),
-            fes2_model::MetaKind::WorkLog,
-            format!("Deleted entry '{clean_id}' (was '{rel_path}')"),
-        );
-        rec.verdict = Some("deleted".to_owned());
-        rec.data = data;
-        rec
-    });
+    let tombstone =
+        (!req.purge_meta && !handle.schema().has_unsupported_meta_format()).then(|| {
+            let (now, rec_id) = crate::ops_meta::next_meta_record_id();
+            let mut data = std::collections::BTreeMap::new();
+            data.insert("event".to_owned(), serde_json::json!("deleted"));
+            data.insert("tombstone".to_owned(), serde_json::json!(true));
+            data.insert("deleted_path".to_owned(), serde_json::json!(&rel_path));
+            data.insert(
+                "deleted_hash".to_owned(),
+                serde_json::json!(&hashes.content_hash),
+            );
+            let mut rec = fes2_model::MetaRecord::simple(
+                rec_id,
+                now,
+                scoped.principal().actor.clone(),
+                fes2_model::MetaKind::WorkLog,
+                format!("Deleted entry '{clean_id}' (was '{rel_path}')"),
+            );
+            rec.verdict = Some("deleted".to_owned());
+            rec.data = data;
+            rec
+        });
     execute_durable_delete(handle, &clean_id, &rel_path, req.purge_meta, tombstone)?;
     index.sync_kb(&handle.as_disk_source())?;
     Ok(WriteOutcome {

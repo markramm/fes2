@@ -167,13 +167,29 @@ pub(crate) fn resolve_and_validate_kb_dir(cwd: &Path, path: &Path) -> Result<Pat
         )
     })?;
     let schema_path = canon.join("kb.yaml");
-    let raw = std::fs::read_to_string(&schema_path).map_err(|err| {
-        FesError::new(
-            ErrorCode::KbNotFound,
-            format!("missing or unreadable '{}': {err}", schema_path.display()),
-        )
-    })?;
-    let _ = KbSchema::parse_yaml(&raw)?;
+    match std::fs::read_to_string(&schema_path) {
+        Ok(raw) => {
+            let _ = KbSchema::parse_yaml(&raw)?;
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            if !crate::library_schemaless::dir_contains_kb_markdown_files(&canon) {
+                return Err(FesError::new(
+                    ErrorCode::KbNotFound,
+                    format!(
+                        "missing '{}' and no Markdown files found in '{}'",
+                        schema_path.display(),
+                        canon.display()
+                    ),
+                ));
+            }
+        }
+        Err(err) => {
+            return Err(FesError::new(
+                ErrorCode::KbNotFound,
+                format!("missing or unreadable '{}': {err}", schema_path.display()),
+            ));
+        }
+    }
     Ok(canon)
 }
 
@@ -226,8 +242,13 @@ fn walk_kb_dirs(
     if kb_yaml.is_file() {
         if let Ok(raw) = std::fs::read_to_string(&kb_yaml) {
             if let Ok(schema) = KbSchema::parse_yaml(&raw) {
-                if validate_kb_name(&schema.name).is_ok() {
-                    out.push((schema.name, canon.clone()));
+                let kb_name = if schema.name.is_empty() && schema.is_format1() {
+                    crate::library_schemaless::derive_kb_name_from_dir(&canon)
+                } else {
+                    schema.name
+                };
+                if validate_kb_name(&kb_name).is_ok() {
+                    out.push((kb_name, canon.clone()));
                 }
             }
         }

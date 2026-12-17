@@ -83,13 +83,52 @@ fn is_bare_link(
         });
     }
     if let Some(val) = parsed.fields.get(rel) {
-        return value_contains_bare_ref(val, dst_id);
+        if value_contains_bare_ref(val, dst_id) {
+            return true;
+        }
+    }
+    if let Some(links_arr) = parsed.fields.get("links").and_then(Value::as_array) {
+        if links_array_contains_bare_ref(links_arr, rel, dst_id) {
+            return true;
+        }
     }
     parsed.fields.iter().any(|(key, val)| {
         !matches!(
             key.as_str(),
-            "id" | "title" | "type" | "summary" | "tags" | "aliases"
+            "id" | "title" | "type" | "summary" | "tags" | "aliases" | "links"
         ) && value_contains_bare_ref(val, dst_id)
+    })
+}
+
+fn links_array_contains_bare_ref(items: &[Value], rel: &str, dst_id: &str) -> bool {
+    let clean_dst = dst_id.strip_suffix(".md").unwrap_or(dst_id);
+    items.iter().any(|item| {
+        let Some(obj) = item.as_object() else {
+            return false;
+        };
+        let has_explicit_kb = obj
+            .get("kb")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty());
+        if has_explicit_kb {
+            return false;
+        }
+        let item_rel = obj
+            .get("relation")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("related");
+        if item_rel != rel {
+            return false;
+        }
+        obj.get("target")
+            .and_then(Value::as_str)
+            .is_some_and(|raw| {
+                let (opt_kb, bare_id) = split_entry_ref(raw.trim());
+                opt_kb.is_none()
+                    && bare_id.strip_suffix(".md").unwrap_or(bare_id).trim() == clean_dst
+            })
     })
 }
 

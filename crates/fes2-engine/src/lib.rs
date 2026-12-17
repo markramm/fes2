@@ -9,7 +9,9 @@ pub mod library_archives;
 mod library_archives_parse;
 mod library_cache;
 mod library_discover;
+mod library_schemaless;
 mod lint_links;
+mod lint_schema;
 mod lint_topology;
 mod ops_artifact;
 mod ops_artifact_proviso;
@@ -68,7 +70,10 @@ mod validate_state_rules;
 
 pub use authz::{AllowAllAuthorizer, Authorizer, ScopedLibrary};
 pub use fs_lock::ensure_kb_gitignore_entries;
-pub use library::{discover_library, discover_library_roots, KbHandle, LibraryContext};
+pub use library::{
+    discover_library, discover_library_roots, discover_library_with_explicit_cwd, KbHandle,
+    LibraryContext,
+};
 pub use library_archives::{
     resolve_configured_archive_hash, verify_configured_archive_blob, BlobVerification,
     BlobVerifyStatus, ConfiguredArchiveRoot, ManifestRowError, ProvisoCaptureTriple,
@@ -92,6 +97,7 @@ use std::sync::{Arc, RwLock};
 
 pub struct Engine {
     cwd: PathBuf,
+    explicit_cwd: bool,
     cache_dir_override: Option<PathBuf>,
     authorizer: Arc<dyn Authorizer>,
     #[cfg(feature = "semantic")]
@@ -116,6 +122,7 @@ impl Engine {
     pub fn new(cwd: impl Into<PathBuf>) -> Self {
         Self {
             cwd: cwd.into(),
+            explicit_cwd: false,
             cache_dir_override: None,
             authorizer: Arc::new(AllowAllAuthorizer),
             #[cfg(feature = "semantic")]
@@ -123,6 +130,11 @@ impl Engine {
             #[cfg(feature = "semantic")]
             reranker: None,
         }
+    }
+
+    pub fn with_explicit_cwd(mut self, explicit: bool) -> Self {
+        self.explicit_cwd = explicit;
+        self
     }
 
     pub fn with_cache_dir(mut self, dir: impl Into<PathBuf>) -> Self {
@@ -153,7 +165,11 @@ impl Engine {
 
     /// Opens a warm write/sync session and performs one initial synchronization across the library.
     pub fn open_session(&self) -> Result<EngineSession, FesError> {
-        let mut ctx = discover_library(&self.cwd, self.cache_dir_override.as_deref())?;
+        let mut ctx = discover_library_with_explicit_cwd(
+            &self.cwd,
+            self.cache_dir_override.as_deref(),
+            self.explicit_cwd,
+        )?;
         let mut index = SqliteIndex::open(&ctx.cache_db_path)?;
         sync_all_kbs(&mut ctx, &mut index)?;
         let shared_ctx = Arc::new(RwLock::new(Arc::new(ctx.clone())));
@@ -171,7 +187,11 @@ impl Engine {
 
     /// Opens a concurrent (`Send + Sync`) read-only session backed by [`SqliteReadPool`].
     pub fn open_read_session(&self) -> Result<EngineReadSession, FesError> {
-        let ctx = discover_library(&self.cwd, self.cache_dir_override.as_deref())?;
+        let ctx = discover_library_with_explicit_cwd(
+            &self.cwd,
+            self.cache_dir_override.as_deref(),
+            self.explicit_cwd,
+        )?;
         let pool = Arc::new(SqliteReadPool::open(&ctx.cache_db_path)?);
         let shared_ctx = Arc::new(RwLock::new(Arc::new(ctx)));
         Ok(EngineReadSession::from_parts(
@@ -261,7 +281,12 @@ impl Engine {
     }
 
     fn authorize_host_op(&self, principal: &Principal, op: &str) -> Result<(), FesError> {
-        let maybe_ctx = discover_library(&self.cwd, self.cache_dir_override.as_deref()).ok();
+        let maybe_ctx = discover_library_with_explicit_cwd(
+            &self.cwd,
+            self.cache_dir_override.as_deref(),
+            self.explicit_cwd,
+        )
+        .ok();
         match maybe_ctx.as_ref() {
             Some(ctx) => {
                 ScopedLibrary::new(ctx, principal, self.authorizer.as_ref()).require_host_admin(op)
@@ -275,7 +300,11 @@ impl Engine {
         principal: &Principal,
         request: Request,
     ) -> Result<Outcome, FesError> {
-        let mut ctx = discover_library(&self.cwd, self.cache_dir_override.as_deref())?;
+        let mut ctx = discover_library_with_explicit_cwd(
+            &self.cwd,
+            self.cache_dir_override.as_deref(),
+            self.explicit_cwd,
+        )?;
         let mut index = SqliteIndex::open(&ctx.cache_db_path)?;
         let allowed_kbs: Vec<String> = {
             let scoped = ScopedLibrary::new(&ctx, principal, self.authorizer.as_ref());

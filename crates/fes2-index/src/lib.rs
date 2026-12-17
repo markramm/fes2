@@ -30,6 +30,7 @@ mod schema_upgrade;
 pub mod semantic_embed;
 pub mod sync;
 mod sync_entry;
+mod sync_links;
 pub mod vec_chunker;
 pub mod vec_store;
 

@@ -1,5 +1,6 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
+use crate::validate_patch::{expand_path_template, expand_template};
 pub use crate::validate_patch::{validate_patch_fields, PatchValidationInput};
 use crate::validate_state_rules::{
     expected_type_hint, validate_field_recursive, validate_state_requirements,
@@ -37,6 +38,18 @@ pub fn validate_entry_fields_for_lint(
     validate_entry_fields_inner(ctx.handle, Some(ctx), entry_type, fields, ctx.permissive)
 }
 
+pub(crate) fn is_format1_links_field(
+    schema: &fes2_model::KbSchema,
+    key: &str,
+    val: &serde_json::Value,
+) -> bool {
+    schema.is_format1() && key == "links" && val.is_array()
+}
+
+fn allows_implicit_empty_type(schema: &fes2_model::KbSchema) -> bool {
+    schema.is_schemaless || (schema.is_format1() && schema.types.is_empty())
+}
+
 fn validate_entry_fields_inner(
     handle: &KbHandle,
     lint_ctx: Option<&LintValidationContext<'_>>,
@@ -44,16 +57,21 @@ fn validate_entry_fields_inner(
     fields: &BTreeMap<String, serde_json::Value>,
     permissive: bool,
 ) -> Result<(), FesError> {
-    let Some(tspec) = handle.schema().types.get(entry_type) else {
-        let valid_types: Vec<String> = handle.schema().types.keys().cloned().collect();
-        return Err(FesError::new(
-            ErrorCode::ValidationFailed,
-            format!(
-                "unknown entry type '{entry_type}' in KB '{}'",
-                handle.name()
-            ),
-        )
-        .with_did_you_mean(valid_types));
+    let implicit_empty = TypeSpec::default();
+    let tspec = match handle.schema().types.get(entry_type) {
+        Some(ts) => ts,
+        None if allows_implicit_empty_type(handle.schema()) => &implicit_empty,
+        None => {
+            let valid_types: Vec<String> = handle.schema().types.keys().cloned().collect();
+            return Err(FesError::new(
+                ErrorCode::ValidationFailed,
+                format!(
+                    "unknown entry type '{entry_type}' in KB '{}'",
+                    handle.name()
+                ),
+            )
+            .with_did_you_mean(valid_types));
+        }
     };
 
     let mut violations = Vec::new();
@@ -72,11 +90,15 @@ fn validate_entry_fields_inner(
         }
     }
 
-    if !permissive {
-        for key in fields.keys() {
+    let strict = !permissive && handle.schema().is_strict_fields(Some(entry_type));
+    if strict {
+        for (key, val) in fields {
             let is_universal = UNIVERSAL_REQUIRED_FIELDS.contains(&key.as_str())
                 || UNIVERSAL_OPTIONAL_FIELDS.contains(&key.as_str());
-            if !is_universal && !tspec.fields.contains_key(key) {
+            if !is_universal
+                && !tspec.fields.contains_key(key)
+                && !is_format1_links_field(handle.schema(), key, val)
+            {
                 violations.push(FieldViolation {
                     field: key.clone(),
                     message: format!("undeclared field on type '{entry_type}'"),
@@ -289,7 +311,13 @@ fn check_ref_values_against_targets(
             .scoped
             .resolve_kb_for(Some(target_kb), Capability::Read)
             .ok()
-            .is_none_or(|h| h.schema().types.contains_key(&actual_type) || actual_type == "note");
+            .is_none_or(|h| {
+                let s = h.schema();
+                s.is_schemaless
+                    || (s.is_format1() && s.types.is_empty())
+                    || s.types.contains_key(&actual_type)
+                    || actual_type == "note"
+            });
         let type_allowed = target_declared_ok
             && target_types.iter().any(|allowed| {
                 if let Some((allowed_kb, allowed_ty)) = allowed.split_once(':') {
@@ -390,12 +418,17 @@ pub fn prepare_new_entry(
     title: &str,
     input_fields: &BTreeMap<String, serde_json::Value>,
 ) -> Result<(EntryId, String, BTreeMap<String, serde_json::Value>), FesError> {
-    let Some(tspec) = handle.schema().types.get(entry_type) else {
-        return Err(FesError::new(
-            ErrorCode::ValidationFailed,
-            format!("unknown entry type '{entry_type}'"),
-        )
-        .with_did_you_mean(handle.schema().types.keys().cloned().collect()));
+    let implicit_empty = TypeSpec::default();
+    let tspec = match handle.schema().types.get(entry_type) {
+        Some(ts) => ts,
+        None if allows_implicit_empty_type(handle.schema()) => &implicit_empty,
+        None => {
+            return Err(FesError::new(
+                ErrorCode::ValidationFailed,
+                format!("unknown entry type '{entry_type}'"),
+            )
+            .with_did_you_mean(handle.schema().types.keys().cloned().collect()));
+        }
     };
 
     let mut fields = coerce_fields_for_type(tspec, input_fields);
@@ -503,87 +536,4 @@ fn resolve_field_default(fspec: &FieldSpec, def: &serde_json::Value) -> serde_js
         return serde_json::Value::String(chrono::Utc::now().format("%Y-%m-%d").to_string());
     }
     def.clone()
-}
-
-fn expand_template(tmpl: &str, slug: &str, fields: &BTreeMap<String, serde_json::Value>) -> String {
-    let mut out = String::with_capacity(tmpl.len());
-    let mut rest = tmpl;
-    while let Some(open) = rest.find('{') {
-        out.push_str(&rest[..open]);
-        let after_open = &rest[open + 1..];
-        let Some(close) = after_open.find('}') else {
-            out.push_str(&rest[open..]);
-            return out;
-        };
-        let key = &after_open[..close];
-        if key == "slug" {
-            out.push_str(slug);
-        } else if let Some(s) = fields.get(key).and_then(serde_json::Value::as_str) {
-            out.push_str(s);
-        } else {
-            out.push('{');
-            out.push_str(key);
-            out.push('}');
-        }
-        rest = &after_open[close + 1..];
-    }
-    out.push_str(rest);
-    out
-}
-
-fn expand_path_template(
-    tmpl: &str,
-    slug: &str,
-    entry_id: &str,
-    fields: &BTreeMap<String, serde_json::Value>,
-) -> Result<String, FesError> {
-    let mut out = String::with_capacity(tmpl.len());
-    let mut rest = tmpl;
-    while let Some(open) = rest.find('{') {
-        out.push_str(&rest[..open]);
-        let after_open = &rest[open + 1..];
-        let Some(close) = after_open.find('}') else {
-            out.push_str(&rest[open..]);
-            return Ok(out);
-        };
-        let key = &after_open[..close];
-        if key == "slug" {
-            out.push_str(slug);
-        } else if key == "id" {
-            out.push_str(entry_id);
-        } else if let Some(s) = fields.get(key).and_then(serde_json::Value::as_str) {
-            validate_path_template_value(key, s)?;
-            out.push_str(s);
-        } else {
-            out.push('{');
-            out.push_str(key);
-            out.push('}');
-        }
-        rest = &after_open[close + 1..];
-    }
-    out.push_str(rest);
-    Ok(out)
-}
-
-fn validate_path_template_value(field: &str, val: &str) -> Result<(), FesError> {
-    let trimmed = val.trim();
-    let has_drive = trimmed.len() >= 2
-        && trimmed.as_bytes()[0].is_ascii_alphabetic()
-        && trimmed.as_bytes()[1] == b':';
-    if trimmed.is_empty()
-        || trimmed == "."
-        || val.contains("..")
-        || val.contains('/')
-        || val.contains('\\')
-        || val.contains('\0')
-        || has_drive
-    {
-        return Err(FesError::new(
-            ErrorCode::InvalidArgument,
-            format!(
-                "field '{field}' value '{val}' contains forbidden path traversal or separator characters for default_path"
-            ),
-        ));
-    }
-    Ok(())
 }

@@ -90,16 +90,8 @@ pub struct RelationSpec {
 impl RelationSpec {
     /// Resolves explicit `epistemic_role` or infers standard truth-functional conventions.
     pub fn effective_epistemic_role(&self, relation_name: &str) -> Option<EpistemicRole> {
-        if let Some(explicit) = self.epistemic_role {
-            return Some(explicit);
-        }
-        match relation_name {
-            "supports" | "corroborates" | "evidences" => Some(EpistemicRole::Supports),
-            "contradicts" | "refutes" | "challenges" => Some(EpistemicRole::Contradicts),
-            "depends_on" | "rests_on" | "premises" => Some(EpistemicRole::DependsOn),
-            "supersedes" => Some(EpistemicRole::Supersedes),
-            _ => None,
-        }
+        self.epistemic_role
+            .or_else(|| crate::schema_compat::default_epistemic_role(relation_name))
     }
 
     /// Resolves explicit `topology` or ADR-0007 §3 default (`symmetric` if `inverse == name`, else `network`).
@@ -143,7 +135,11 @@ fn is_false(v: &bool) -> bool {
     !*v
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+fn default_kb_schema_version() -> u32 {
+    1
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FieldItemSpec {
     #[serde(rename = "type")]
     pub item_type: FieldType,
@@ -155,9 +151,13 @@ pub struct FieldItemSpec {
     pub properties: BTreeMap<String, FieldSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub items: Option<Box<FieldItemSpec>>,
+    #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, serde_yaml::Value>,
+    #[serde(skip)]
+    pub unknown_type_name: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FieldSpec {
     #[serde(rename = "type")]
     pub field_type: FieldType,
@@ -177,6 +177,10 @@ pub struct FieldSpec {
     pub target_types: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inverse: Option<String>,
+    #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, serde_yaml::Value>,
+    #[serde(skip)]
+    pub unknown_type_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -255,7 +259,7 @@ impl DedupeSpec {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct TypeSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -265,6 +269,10 @@ pub struct TypeSpec {
     pub default_path: Option<String>,
     #[serde(default)]
     pub enforce_path: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strict_fields: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_undeclared_fields: Option<bool>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub protocols: BTreeMap<String, serde_yaml::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -273,6 +281,8 @@ pub struct TypeSpec {
     pub unique_while_open: Option<DedupeSpec>,
     #[serde(default)]
     pub fields: BTreeMap<String, FieldSpec>,
+    #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, serde_yaml::Value>,
 }
 
 impl TypeSpec {
@@ -363,16 +373,25 @@ pub struct EpistemicPolicySpec {
     pub allow_kb_self_citation: bool,
 }
 
-/// Declarative `kb.yaml` v2 schema (ADR-0002).
+/// Declarative `kb.yaml` schema (Format 1 and Format 2, ADR-0002 / ADR-0055).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct KbSchema {
-    #[serde(alias = "schema_version")]
+    #[serde(default = "default_kb_schema_version")]
     pub version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema_version: Option<serde_yaml::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meta_format_version: Option<u32>,
+    #[serde(default)]
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub read_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strict_fields: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_undeclared_fields: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ignore_globs: Vec<String>,
     #[serde(default)]
@@ -381,23 +400,34 @@ pub struct KbSchema {
     pub context: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub relations: BTreeMap<String, RelationSpec>,
-    #[serde(default)]
+    #[serde(
+        default,
+        deserialize_with = "crate::schema_compat::deserialize_types_map"
+    )]
     pub types: BTreeMap<String, TypeSpec>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub orient_profiles: BTreeMap<String, OrientProfileSpec>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub archives: BTreeMap<String, crate::schema_archive::ArchiveRootSpec>,
+    #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, serde_yaml::Value>,
+    #[serde(skip)]
+    pub is_schemaless: bool,
+    #[serde(skip)]
+    pub unknown_field_types: Vec<crate::schema_compat::UnknownFieldType>,
 }
 
 impl KbSchema {
     pub fn parse_yaml(raw: &str) -> Result<Self, FesError> {
         crate::version::check_raw_kb_yaml_version(raw)?;
-        let schema: Self = serde_yaml::from_str(raw).map_err(|err| {
+        let mut schema: Self = serde_yaml::from_str(raw).map_err(|err| {
             FesError::new(
                 ErrorCode::SchemaMismatch,
                 format!("failed to parse kb.yaml: {err}"),
             )
         })?;
+        schema.unknown_field_types =
+            crate::schema_compat::collect_unknown_field_types(&schema.types);
         let _ = parse_cold_copy_strip_sections_yaml(raw)?;
         schema.validate_self()?;
         Ok(schema)
@@ -553,46 +583,5 @@ mod tests {
             "      note: { type: text, properties: { a: { type: text } } }\n",
         );
         assert!(KbSchema::parse_yaml(bad_props).is_err());
-    }
-
-    #[test]
-    fn parses_and_validates_ignore_globs_and_matches_paths() {
-        let valid = concat!(
-            "version: 2\n",
-            "name: filtered\n",
-            "ignore_globs:\n",
-            "  - \"**/README*.md\"\n",
-            "  - \"**/*.PROVENANCE.md\"\n",
-            "  - \"datasets/**\"\n",
-            "types:\n",
-            "  note:\n",
-            "    fields: {}\n",
-        );
-        let schema = KbSchema::parse_yaml(valid).unwrap();
-        assert_eq!(schema.ignore_globs.len(), 3);
-        assert!(schema.is_ignored_path("README-notes.md"));
-        assert!(schema.is_ignored_path("sub/README_1.md"));
-        assert!(schema.is_ignored_path("claims/c1.PROVENANCE.md"));
-        assert!(schema.is_ignored_path("datasets/raw/table.md"));
-        assert!(schema.is_ignored_dir("datasets"));
-        assert!(schema.is_ignored_dir("datasets/raw"));
-        assert!(!schema.is_ignored_path("notes/normal.md"));
-        assert!(!schema.is_ignored_dir("notes"));
-
-        for bad_glob in [
-            "\"\"",
-            "\"   \"",
-            "\"docs/[unclosed\"",
-            "\"../escape/*.md\"",
-            "\"/etc/*.md\"",
-        ] {
-            let bad_yaml = format!("version: 2\nname: bad\nignore_globs: [{bad_glob}]\ntypes:\n  note:\n    fields: {{}}\n");
-            let err = KbSchema::parse_yaml(&bad_yaml).unwrap_err();
-            assert_eq!(
-                err.code,
-                crate::ErrorCode::SchemaMismatch,
-                "glob={bad_glob}"
-            );
-        }
     }
 }

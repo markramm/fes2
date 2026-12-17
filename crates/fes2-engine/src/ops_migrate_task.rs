@@ -86,6 +86,8 @@ pub(crate) fn insert_task_fields(
             properties: BTreeMap::new(),
             target_types: Vec::new(),
             inverse: None,
+            extra: BTreeMap::new(),
+            unknown_type_name: None,
         },
     );
     fields.insert(
@@ -103,6 +105,8 @@ pub(crate) fn insert_task_fields(
             properties: BTreeMap::new(),
             target_types: Vec::new(),
             inverse: None,
+            extra: BTreeMap::new(),
+            unknown_type_name: None,
         },
     );
     fields.insert(
@@ -117,6 +121,8 @@ pub(crate) fn insert_task_fields(
             properties: BTreeMap::new(),
             target_types: Vec::new(),
             inverse: None,
+            extra: BTreeMap::new(),
+            unknown_type_name: None,
         },
     );
     fields.insert("assignee".to_owned(), simple_field(FieldType::Text));
@@ -132,6 +138,8 @@ pub(crate) fn insert_task_fields(
             properties: BTreeMap::new(),
             target_types: Vec::new(),
             inverse: Some(blocked_by_inverse.to_owned()),
+            extra: BTreeMap::new(),
+            unknown_type_name: None,
         },
     );
     fields.insert("parked_awaiting".to_owned(), simple_field(FieldType::Text));
@@ -149,6 +157,8 @@ fn simple_field(field_type: FieldType) -> FieldSpec {
         properties: BTreeMap::new(),
         target_types: Vec::new(),
         inverse: None,
+        extra: BTreeMap::new(),
+        unknown_type_name: None,
     }
 }
 

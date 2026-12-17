@@ -64,6 +64,9 @@ pub(crate) fn validate_field_recursive(
     permissive: bool,
     violations: &mut Vec<FieldViolation>,
 ) {
+    if fspec.unknown_type_name.is_some() {
+        return;
+    }
     match fspec.field_type {
         FieldType::Object => {
             let Some(map) = val.as_object() else {
@@ -100,6 +103,25 @@ pub(crate) fn validate_field_recursive(
                         permissive,
                         violations,
                     );
+                }
+            } else if !fspec.options.is_empty() {
+                for (idx, item_val) in arr.iter().enumerate() {
+                    let item_path = format!("{path}[{idx}]");
+                    match item_val.as_str() {
+                        Some(s) if fspec.options.iter().any(|opt| opt == s) => {}
+                        Some(s) => violations.push(FieldViolation {
+                            field: item_path,
+                            message: format!("invalid multi-select option '{s}'"),
+                            expected: Some(fspec.options.join(" | ")),
+                            actual: Some(s.to_owned()),
+                        }),
+                        None => violations.push(FieldViolation {
+                            field: item_path,
+                            message: "multi-select item must be a string".to_owned(),
+                            expected: Some(fspec.options.join(" | ")),
+                            actual: Some(item_val.to_string()),
+                        }),
+                    }
                 }
             }
         }
@@ -170,6 +192,8 @@ fn item_spec_as_field_spec(item: &FieldItemSpec) -> FieldSpec {
         properties: item.properties.clone(),
         target_types: item.target_types.clone(),
         inverse: None,
+        extra: BTreeMap::new(),
+        unknown_type_name: None,
     }
 }
 
@@ -178,6 +202,9 @@ fn check_scalar_or_ref_value(
     fspec: &FieldSpec,
     val: &serde_json::Value,
 ) -> Option<FieldViolation> {
+    if fspec.unknown_type_name.is_some() {
+        return None;
+    }
     match fspec.field_type {
         FieldType::Select => {
             let Some(s) = val.as_str() else {

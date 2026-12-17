@@ -36,6 +36,8 @@ pub struct EntryProjection {
     pub meta_tail_omitted: BTreeMap<String, usize>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub from_index: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

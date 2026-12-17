@@ -380,7 +380,7 @@ fn summarize_entry(e: &EntryProjection) -> String {
     let trunc = if e.body_truncated { " [truncated]" } else { "" };
     let idx_tag = if e.from_index { " [from_index]" } else { "" };
     let preview = first_line_preview(&e.body, 100);
-    format!(
+    let mut out = format!(
         "[{}] {} ({}, type={}) [{}]{trunc}{idx_tag}\ntitle: {} | hash: {}\n{}",
         e.library,
         e.entry_ref,
@@ -390,7 +390,11 @@ fn summarize_entry(e: &EntryProjection) -> String {
         e.title,
         e.content_hash,
         preview
-    )
+    );
+    for warn in &e.warnings {
+        out.push_str(&format!("\nwarning: {warn}"));
+    }
+    out
 }
 
 fn summarize_entries(list: &[EntryProjection]) -> String {

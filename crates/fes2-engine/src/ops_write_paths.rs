@@ -388,6 +388,9 @@ pub(crate) fn read_meta_file_safe(
     handle: &KbHandle,
     eid: &EntryId,
 ) -> Result<Option<String>, FesError> {
+    if handle.schema().has_unsupported_meta_format() {
+        return Ok(None);
+    }
     read_meta_filename_safe(handle, &eid.encoded_meta_filename())
 }
 
@@ -430,6 +433,7 @@ pub(crate) fn open_meta_file_for_append_safe(
     handle: &KbHandle,
     eid: &EntryId,
 ) -> Result<File, FesError> {
+    crate::ops_meta::require_supported_meta_format_for_write(handle)?;
     let Some((meta_dir, meta_path)) =
         resolve_contained_meta_file(handle, &eid.encoded_meta_filename(), true)?
     else {
@@ -524,6 +528,9 @@ pub(crate) fn archive_stale_meta_ledger(
     handle: &KbHandle,
     eid: &EntryId,
 ) -> Result<Option<(PathBuf, PathBuf)>, FesError> {
+    if handle.schema().has_unsupported_meta_format() {
+        return Ok(None);
+    }
     let Some((_, meta_dir)) = validate_contained_meta_dir(handle, false)? else {
         return Ok(None);
     };

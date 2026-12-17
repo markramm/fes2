@@ -123,9 +123,12 @@ pub(crate) fn index_single_md_file(
         .get("type")
         .and_then(serde_json::Value::as_str)
         .unwrap_or("note");
-    let meta_records =
-        crate::fs_scan::read_entry_meta_records(src.root_dir, &eid).unwrap_or_default();
-    if eid.uses_hashed_meta_filename() {
+    let meta_records = if src.schema.has_unsupported_meta_format() {
+        Vec::new()
+    } else {
+        crate::fs_scan::read_entry_meta_records(src.root_dir, &eid).unwrap_or_default()
+    };
+    if !src.schema.has_unsupported_meta_format() && eid.uses_hashed_meta_filename() {
         reconcile_hashed_meta_owner(tx, src.kb_name, &eid)?;
     }
     if !deleted_ids.remove(eid.as_str()) {
@@ -391,6 +394,7 @@ fn index_facets_and_links(
     parsed: &ParsedEntry,
 ) -> Result<(), FesError> {
     let type_spec = schema.types.get(entry_type);
+    let mut seen_typed_edges: BTreeSet<(String, String, String)> = BTreeSet::new();
     for (field, val) in &parsed.fields {
         if matches!(field.as_str(), "id" | "title" | "summary") {
             continue;
@@ -441,11 +445,10 @@ fn index_facets_and_links(
                 .get(field)
                 .and_then(|rel| rel.effective_epistemic_role(field))
                 .map(epistemic_role_str);
-            let mut seen_targets: BTreeSet<(String, String)> = BTreeSet::new();
             for target_raw in extract_ref_strings(val) {
                 let (dst_kb_opt, dst_id) = split_entry_ref(&target_raw);
                 let dst_kb = dst_kb_opt.unwrap_or(kb_name);
-                if !seen_targets.insert((dst_kb.to_owned(), dst_id.to_owned())) {
+                if !seen_typed_edges.insert((field.clone(), dst_kb.to_owned(), dst_id.to_owned())) {
                     continue;
                 }
                 tx.execute(
@@ -460,6 +463,24 @@ fn index_facets_and_links(
         }
     }
 
+    crate::sync_links::index_format1_links(
+        tx,
+        kb_name,
+        schema,
+        entry_id,
+        parsed,
+        &mut seen_typed_edges,
+    )?;
+
+    index_wikilinks_and_spans(tx, kb_name, entry_id, parsed)
+}
+
+fn index_wikilinks_and_spans(
+    tx: &Transaction<'_>,
+    kb_name: &str,
+    entry_id: &str,
+    parsed: &ParsedEntry,
+) -> Result<(), FesError> {
     let mut seen_wikilinks: BTreeSet<(String, String)> = BTreeSet::new();
     for wl in &parsed.wikilinks {
         let dst_kb = wl.kb.as_deref().unwrap_or(kb_name);
@@ -494,7 +515,7 @@ fn index_facets_and_links(
     Ok(())
 }
 
-fn epistemic_role_str(role: EpistemicRole) -> &'static str {
+pub(crate) fn epistemic_role_str(role: EpistemicRole) -> &'static str {
     match role {
         EpistemicRole::Supports => "supports",
         EpistemicRole::Contradicts => "contradicts",
