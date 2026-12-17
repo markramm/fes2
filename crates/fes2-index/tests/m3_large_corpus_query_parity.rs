@@ -378,12 +378,14 @@ fn seed_epistemic_parity_meta(kb_dir: &Path) -> TestResult {
     v_fresh.target = "block:^a1".into();
     v_fresh.value_hash = Some(compute_blake3_hex(b"Verified quote paragraph."));
     v_fresh.verdict = Some("verified".into());
+    v_fresh.source_ref = Some("https://example.org/fresh".into());
     write_meta_records(kb_dir, "ep-verified-anchor", &[v_fresh])?;
 
     let mut v_stale = make_meta("m-vs", 5, MetaKind::Verification, "Outdated hash")?;
     v_stale.target = "block:^a2".into();
     v_stale.value_hash = Some(compute_blake3_hex(b"Original unedited text."));
     v_stale.verdict = Some("verified".into());
+    v_stale.source_ref = Some("https://example.org/stale".into());
     write_meta_records(kb_dir, "ep-stale-anchor", &[v_stale])?;
 
     let ch = make_meta("m-ch", 6, MetaKind::Challenge, "Disputed claim")?;
@@ -503,12 +505,14 @@ fn sql_epistemic_cte_matches_rust_summary_across_all_states_and_tombstones() -> 
     let tmp = TempDir::new()?;
     let (idx, total_cases) = seed_epistemic_parity_kb(&tmp.path().join("ep"))?;
 
+    let scope = ReadScope::from_kbs(["ep"]);
+
     // 1. Verify Rust compute_epistemic_summary matches list_entries_with_epistemic_by_types (SQL CTE)
-    let sql_rows = list_entries_with_epistemic_by_types(&idx, "ep", &["claim".into()])?;
+    let sql_rows = list_entries_with_epistemic_by_types(&idx, "ep", &["claim".into()], &scope)?;
     assert_eq!(sql_rows.len(), total_cases);
     let mut expected_counts: BTreeMap<String, usize> = BTreeMap::new();
     for row in &sql_rows {
-        let rust_state = compute_epistemic_summary(&idx, "ep", &row.id)?.state;
+        let rust_state = compute_epistemic_summary(&idx, "ep", &row.id, &scope)?.state;
         assert_eq!(
             row.epistemic_state, rust_state,
             "SQL CTE vs Rust parity mismatch for {}",
@@ -520,13 +524,12 @@ fn sql_epistemic_cte_matches_rust_summary_across_all_states_and_tombstones() -> 
     }
 
     // 2. Verify summarize_kb_counts matches expected counts (and excludes tombstoned deleted entry).
-    let counts = summarize_kb_counts(&idx, "ep")?;
+    let counts = summarize_kb_counts(&idx, "ep", &scope)?;
     assert_eq!(counts.total_entries, total_cases);
     assert_eq!(counts.epistemic_counts, expected_counts);
 
     // 3. Verify QueryPlanner epistemic_filter pushdown and group_by="epistemic" facets match parity.
     let planner = QueryPlanner::default();
-    let scope = ReadScope::from_kbs(["ep"]);
     for state in [
         EpistemicState::Unverified,
         EpistemicState::Supported,

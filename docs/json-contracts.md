@@ -114,6 +114,13 @@ On failure, `ok` is `false`, `kind`/`result` are omitted, and `error` holds the 
 - `match_verdict`: `"strong" | "weak" | "none" | "filtered"`.
   - When `text` is absent/blank, returns `"filtered"` if `total > 0` else `"none"`.
   - In `"semantic"` or `"hybrid"` modes, any unembedded/stale authorized KB in `searched` caps `match_verdict` at `"weak"` and appends `"semantic_vectors:<kb> (<n> unembedded)"` to `not_searched`.
+- **Lexical FTS5 syntax & indexed columns (`idx_fts`):**
+  - Supports exact contiguous phrases (`"municipal conduit bond"` — never relaxes a single exact phrase to unordered `OR`), prefix wildcards (`surveill*`, `"municipal cond"*`), Unicode phrases/prefixes, boolean operators (`AND`, `OR`, `NOT`), and parenthesized grouping.
+  - Hostile punctuation (unbalanced quotes, stray `*`, bare boolean operators, and `col:term` column-filter injection) is quoted/normalized so SQLite FTS5 never fails with syntax or missing-column errors.
+  - Indexes 8 columns: `kb` (unindexed), `id`, `title`, `summary`, `tags_text`, `body_text`, `aliases_text` (from frontmatter `aliases`), and `identifiers_text` (from `identifiable` protocol schemes). Legacy 6-column caches auto-upgrade transparently on open and repopulate on sync.
+- **Vector dimension mismatch guard (`SCHEMA_MISMATCH`):**
+  - In `"semantic"` or `"hybrid"` modes, if any current `idx_vec_chunk` row in `searched` has `dim` or `vec_blob` byte length disagreeing with the active embedding model's dimension, `query` fails fast with `SCHEMA_MISMATCH` (CLI exit `1`) and a suggestion to run `fes sync --embed`.
+  - `sync --embed` prunes chunks whose `model_id`, `dim`, or `LENGTH(vec_blob)` does not match the active model before re-embedding.
 - `match_basis`: includes `"fts5_bm25"` (`lexical`/`hybrid`), `"semantic_cosine"` (`semantic`/`hybrid`), `"rrf_fusion"` (`hybrid`), `"cross_encoder_rerank"` (`rerank: true`), `"structured_facets"`, `"protocol_projections"`, and `"graph_traversal"` as applicable.
 - `unreadable_kbs`: `[{ "kb": "...", "path": "...", "error_code": "PERMISSION_DENIED", "reason": "..." }]` (omitted when empty; strictly filtered by `ReadScope`).
 
@@ -213,3 +220,37 @@ MCP preserves the static 15-tool surface (`ADR-0003`):
 - **Opt-In Durable Claims (`durable` / `--durable`, `claim_durable`):**
   - Passing `durable: true` on `queue claim` / `queue pull-next` (or `claim_durable: true` / `--durable` alongside `--claim` / `claim_worker` on `orient`) atomically writes the claim to disk via CAS patch (`status` -> `effective_in_progress_state` and `assignee` -> `worker_id` when declared) plus a structured `.kb/meta/` `work_log` record (`data.durable_claim`). Passing `--durable` on `orient` without `--claim` (or blank `--claim ""` / `claim_worker: "   "`) fails with `INVALID_ARGUMENT` (exit code `2`).
   - Durable claims survive full cache deletion/rebuild, project `effective_status = effective_in_progress_state` on `queue board` / `queue check-ready`, and prevent rival claims (`LEASE_HELD`) or `queue ready` double-dispatch until released, transitioned, submitted, reviewed, or parked (`queue park` also reverts durable `status`/`assignee` so unparking returns the item to a claimable state).
+
+---
+
+## 9. Epistemic Summary, Policy & `ReadScope` Redaction (`ADR-0008`, `ADR-0010`)
+
+Entries returned by `get`, `orient`, `meta list`/`verify`/`resolve`, and epistemic summaries computed for `query`, `neighbors`, `lint`, and `queue` carry a truth-functional `EpistemicSummary`:
+
+```json
+{
+  "state": "compromised",
+  "verified_anchors": 0,
+  "stale_anchors": 0,
+  "negative_sweeps": 0,
+  "open_challenges": 0,
+  "compromised_premises": [
+    {
+      "kb": "<restricted>",
+      "id": "<restricted>",
+      "state": "refuted",
+      "reason": "restricted premise is compromised"
+    }
+  ]
+}
+```
+
+- Empty `supported_by`, `contradicted_by`, and `compromised_premises` lists are omitted from JSON.
+- **`ReadScope` redaction (`<restricted>`):**
+  - Incoming `supports` and `contradicts` edges from out-of-scope KBs (or routed `via` an out-of-scope connective entry) are excluded from `supported_by`, `contradicted_by`, and `state`.
+  - Transitive `depends_on` traversal preserves truth-functional `compromised` taint across out-of-scope KBs without leaking restricted KB names, entry IDs, or failure reasons: restricted compromised premises are deduplicated per failure `EpistemicState` and emitted with `kb: "<restricted>"`, `id: "<restricted>"`, and `reason: "restricted premise is compromised"`. Missing out-of-scope `depends_on` targets are not surfaced as broken-link probes.
+- **Policy & edge enforcement (`kb.yaml` `epistemic:`):**
+  - Frontmatter `status: supported` never self-promotes an entry; `supported` requires at least one active incoming `supports` edge or corroborating sweep.
+  - Sources (or connective `via` nodes) whose `status` is `refuted`, `retracted`, or `rejected` deactivate their outgoing `supports`/`contradicts`/`depends_on` edges.
+  - A `verification` record promotes an entry to `verified` only when it has a positive verdict (`verified` or omitted), non-empty provenance (`source_ref` or `source_hash`), a non-Tier-3 `source_tier` (`1A`, `1B`, or `2`), and does not cite an internal KB handle (`kb:<id>` or `<known-kb>:<id>`) unless `epistemic.allow_kb_self_citation: true`.
+  - When `epistemic.require_primary_tier: true`, `meta verify`/`meta_append` requires an explicit `source_tier` (`1A`, `1B`, or `2`) with a non-empty `--source` and rejects untiered or sourceless verifications with `VALIDATION_FAILED`, and the index/protocol evaluator likewise refuses to promote them.

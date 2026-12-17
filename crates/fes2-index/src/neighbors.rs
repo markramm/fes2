@@ -86,7 +86,9 @@ impl<'a> BfsState<'a> {
                 .and_then(|tid| self.index.entry_title(&dst_kb, tid));
             let epistemic_state = resolved_id
                 .as_deref()
-                .and_then(|tid| compute_epistemic_summary(self.index, &dst_kb, tid).ok())
+                .and_then(|tid| {
+                    compute_epistemic_summary(self.index, &dst_kb, tid, self.query.scope).ok()
+                })
                 .map(|s| s.state);
 
             let hop = depth + 1;
@@ -149,7 +151,9 @@ impl<'a> BfsState<'a> {
             let title = self.index.entry_title(&src_kb, &src_id);
             let resolved = title.is_some();
             let epistemic_state = resolved
-                .then(|| compute_epistemic_summary(self.index, &src_kb, &src_id).ok())
+                .then(|| {
+                    compute_epistemic_summary(self.index, &src_kb, &src_id, self.query.scope).ok()
+                })
                 .flatten()
                 .map(|s| s.state);
 

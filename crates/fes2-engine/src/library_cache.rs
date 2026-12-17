@@ -247,6 +247,12 @@ pub(crate) fn sync_specific_kbs(
     index: &mut SqliteIndex,
     kb_names: &[String],
 ) -> Result<SyncBatchResult, FesError> {
+    let all_kbs: Vec<String> = ctx
+        .kb_names()
+        .into_iter()
+        .chain(ctx.unreadable_kbs().iter().map(|u| u.kb.clone()))
+        .collect();
+    index.set_known_library_kbs(all_kbs);
     let mut out = SyncBatchResult::default();
     let mut demoted: Vec<(String, FesError)> = Vec::new();
     for name in kb_names {

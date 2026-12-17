@@ -69,6 +69,17 @@ impl<'a> ScopedLibrary<'a> {
         )
     }
 
+    /// Returns every KB name registered in the library (readable and unreadable, regardless of
+    /// principal read scope) for internal policy checks such as cross-KB self-citation rejection.
+    pub fn all_library_kb_names(&self) -> Vec<String> {
+        let mut names: std::collections::BTreeSet<String> =
+            self.ctx.kb_names().into_iter().collect();
+        for unreadable in self.ctx.unreadable_kbs() {
+            names.insert(unreadable.kb.clone());
+        }
+        names.into_iter().collect()
+    }
+
     pub fn authorized_handles(&self, cap: Capability) -> Vec<&'a KbHandle> {
         self.ctx
             .handles()

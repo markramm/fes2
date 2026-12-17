@@ -1,24 +1,28 @@
-use crate::epistemic::{parse_epistemic_state_str, EPISTEMIC_CTE_SQL, EPISTEMIC_STATE_CASE_SQL};
+use crate::epistemic_sql::{
+    build_epistemic_cte_for_scope, parse_epistemic_state_str, EPISTEMIC_STATE_CASE_SQL,
+};
 use crate::query::LexicalCandidate;
 use crate::query_protocol::ProtocolWherePlan;
 use crate::query_sort::{CandidateRow, SortSpec};
 use crate::query_where::{CompiledWhere, WhereOp, WhereVal};
 use crate::schema_sql::SqliteIndex;
 use crate::sync_entry::sql_err;
-use fes2_model::{EpistemicState, ErrorCode, FesError, QueryRequest};
+use fes2_model::{EpistemicState, ErrorCode, FesError, QueryRequest, ReadScope};
 use fes2_protocols::parse_temporal_bounds;
 use rusqlite::{params_from_iter, types::Value as SqlValue};
 use std::collections::HashMap;
 
 pub(crate) struct SqlFilterPlan {
-    pub needs_epistemic_cte: bool,
     pub select_epistemic: bool,
+    cte_sql: String,
+    cte_args: Vec<SqlValue>,
     where_parts: Vec<String>,
     args: Vec<SqlValue>,
 }
 
 impl SqlFilterPlan {
     pub(crate) fn build(
+        scope: &ReadScope,
         searched_kbs: &[String],
         req: &QueryRequest,
         compiled_where: &[CompiledWhere],
@@ -29,9 +33,15 @@ impl SqlFilterPlan {
                 req.group_by.as_deref(),
                 Some("epistemic" | "epistemic_state")
             );
+        let (cte_sql, cte_args) = if select_epistemic {
+            build_epistemic_cte_for_scope(scope)
+        } else {
+            (String::new(), Vec::new())
+        };
         let mut plan = Self {
-            needs_epistemic_cte: select_epistemic,
             select_epistemic,
+            cte_sql,
+            cte_args,
             where_parts: Vec::new(),
             args: Vec::new(),
         };
@@ -44,7 +54,6 @@ impl SqlFilterPlan {
         }
         plan.push_protocol_groups(protocol_plan);
         if let Some(expected_ep) = req.epistemic_filter {
-            plan.needs_epistemic_cte = true;
             plan.where_parts
                 .push(format!("({EPISTEMIC_STATE_CASE_SQL}) = ?"));
             plan.args
@@ -61,12 +70,15 @@ impl SqlFilterPlan {
         }
     }
 
-    fn cte_prefix(&self) -> &'static str {
-        if self.needs_epistemic_cte {
-            EPISTEMIC_CTE_SQL
-        } else {
-            ""
-        }
+    fn cte_prefix(&self) -> &str {
+        &self.cte_sql
+    }
+
+    fn combined_args(&self) -> Vec<SqlValue> {
+        let mut out = Vec::with_capacity(self.cte_args.len() + self.args.len());
+        out.extend(self.cte_args.iter().cloned());
+        out.extend(self.args.iter().cloned());
+        out
     }
 
     fn push_kb_filter(&mut self, searched_kbs: &[String]) {
@@ -467,11 +479,9 @@ pub(crate) fn run_filtered_non_text_paged(
 
     let count_sql = format!("{cte} SELECT COUNT(*) FROM idx_entry e WHERE {where_sql}");
     let total_i64: i64 = conn
-        .query_row(
-            &count_sql,
-            params_from_iter(plan.args.iter().cloned()),
-            |r| r.get(0),
-        )
+        .query_row(&count_sql, params_from_iter(plan.combined_args()), |r| {
+            r.get(0)
+        })
         .map_err(sql_err)?;
     let total = usize::try_from(total_i64).unwrap_or(0);
     if total == 0 || offset >= total {
@@ -482,7 +492,7 @@ pub(crate) fn run_filtered_non_text_paged(
     let page_sql = format!(
         "{cte} SELECT {cols} FROM idx_entry e {join_sql} WHERE {where_sql} ORDER BY {order_sql} LIMIT ? OFFSET ?"
     );
-    let mut page_args = plan.args.clone();
+    let mut page_args = plan.combined_args();
     page_args.push(SqlValue::Integer(
         i64::try_from(limit.max(1)).unwrap_or(i64::MAX),
     ));
@@ -511,10 +521,7 @@ pub(crate) fn run_filtered_non_text_all(
     );
     let mut stmt = conn.prepare(&sql).map_err(sql_err)?;
     let rows = stmt
-        .query_map(
-            params_from_iter(plan.args.iter().cloned()),
-            map_candidate_row,
-        )
+        .query_map(params_from_iter(plan.combined_args()), map_candidate_row)
         .map_err(sql_err)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(sql_err)?;
@@ -542,7 +549,8 @@ pub(crate) fn run_filtered_lexical_batch(
         let sql = format!(
             "{cte} SELECT {cols} FROM idx_entry e WHERE e.entry_rowid IN ({ph}) AND {where_sql}"
         );
-        let mut args = Vec::with_capacity(chunk.len() + plan.args.len());
+        let mut args = Vec::with_capacity(plan.cte_args.len() + chunk.len() + plan.args.len());
+        args.extend(plan.cte_args.iter().cloned());
         for lc in chunk {
             args.push(SqlValue::Integer(lc.entry_rowid));
         }

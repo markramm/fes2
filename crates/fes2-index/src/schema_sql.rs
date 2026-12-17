@@ -3,12 +3,14 @@ use crate::schema_upgrade::{
 };
 use fes2_model::{ErrorCode, FesError};
 use rusqlite::{Connection, TransactionBehavior};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 pub struct SqliteIndex {
     pub(crate) conn: Connection,
     pub(crate) lease_conn: Option<Connection>,
     write_tx_count: usize,
+    pub(crate) known_library_kbs: BTreeSet<String>,
 }
 const SCHEMA_DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS idx_kb_state (
@@ -61,6 +63,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS idx_fts USING fts5(
     summary,
     tags_text,
     body_text,
+    aliases_text,
+    identifiers_text,
     tokenize = 'porter unicode61'
 );
 
@@ -315,6 +319,7 @@ impl SqliteIndex {
                 conn,
                 lease_conn,
                 write_tx_count: 0,
+                known_library_kbs: BTreeSet::new(),
             });
         }
 
@@ -340,7 +345,19 @@ impl SqliteIndex {
             conn,
             lease_conn,
             write_tx_count: 0,
+            known_library_kbs: BTreeSet::new(),
         })
+    }
+
+    /// Registers all KB names belonging to the active library (including out-of-scope or
+    /// unreadable KBs) so index-time verification projection blocks cross-KB self-citations
+    /// consistently with write-time policy without false-positiving on external citation schemes.
+    pub fn set_known_library_kbs<I, S>(&mut self, kbs: I)
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.known_library_kbs = kbs.into_iter().map(Into::into).collect();
     }
 
     pub fn has_rtree_support(&self) -> bool {

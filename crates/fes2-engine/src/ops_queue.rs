@@ -149,7 +149,8 @@ pub(crate) fn collect_queue(
         if relevant_types.is_empty() {
             continue;
         }
-        for row in list_entries_with_epistemic_by_types(index, h.name(), &relevant_types)? {
+        let scope = scoped.read_scope();
+        for row in list_entries_with_epistemic_by_types(index, h.name(), &relevant_types, &scope)? {
             let key = (h.name().to_owned(), row.entry_type.clone());
             if let Some(slots) = slots_by_type.get(&key) {
                 let eid = row.id.clone();

@@ -15,12 +15,45 @@ CREATE TABLE IF NOT EXISTS idx_lease (
     PRIMARY KEY (kb_root_key, id)
 );";
 
+pub(crate) const FTS_TABLE_DDL: &str = "
+CREATE VIRTUAL TABLE IF NOT EXISTS idx_fts USING fts5(
+    kb UNINDEXED,
+    id,
+    title,
+    summary,
+    tags_text,
+    body_text,
+    aliases_text,
+    identifiers_text,
+    tokenize = 'porter unicode61'
+);";
+
 pub(crate) fn apply_legacy_schema_upgrades(conn: &Connection) -> Result<(), FesError> {
     ensure_lease_schema_upgraded(conn)?;
     ensure_edge_schema_upgraded(conn)?;
     ensure_entry_mtime_upgraded(conn)?;
     ensure_entry_date_bounds_upgraded(conn)?;
+    ensure_fts_schema_upgraded(conn)?;
     ensure_vec_chunk_schema_upgraded(conn)?;
+    Ok(())
+}
+
+fn ensure_fts_schema_upgraded(conn: &Connection) -> Result<(), FesError> {
+    let cols = table_column_names(conn, "idx_fts")?;
+    if !cols.iter().any(|c| c == "aliases_text") || !cols.iter().any(|c| c == "identifiers_text") {
+        conn.execute_batch(&format!(
+            "DROP TABLE IF EXISTS idx_fts;
+             {FTS_TABLE_DDL}
+             DELETE FROM idx_kb_state;
+             DELETE FROM idx_file_stat;"
+        ))
+        .map_err(|err| {
+            FesError::new(
+                ErrorCode::IndexError,
+                format!("failed upgrading idx_fts table: {err}"),
+            )
+        })?;
+    }
     Ok(())
 }
 

@@ -120,13 +120,15 @@ pub(crate) fn load_entry_projection(
         .and_then(serde_json::Value::as_str)
         .unwrap_or("note")
         .to_owned();
-    let epistemic = compute_epistemic_summary(index, handle.name(), id)?;
+    let scope = scoped.read_scope();
+    let epistemic = compute_epistemic_summary(index, handle.name(), id, &scope)?;
 
     let full_body = parsed.body_str();
     let (body, body_truncated) = truncate_body_lines(full_body, max_body_lines);
 
     let eid = EntryId::parse_lenient(id)?;
-    let meta_records = read_meta_with_status(handle, &eid, &parsed)?;
+    let known_kbs = scoped.all_library_kb_names();
+    let meta_records = read_meta_with_status(handle, &eid, &parsed, &known_kbs)?;
 
     Ok(EntryProjection {
         library: scoped.library_name().to_owned(),
@@ -178,7 +180,8 @@ pub(crate) fn load_entry_projection_from_index(
     };
     let fields: std::collections::BTreeMap<String, serde_json::Value> =
         serde_json::from_str(&rec.fields_json).unwrap_or_default();
-    let epistemic = compute_epistemic_summary(index, kb, id)?;
+    let scope = crate::ops_orient_index::build_orient_read_scope(scoped, true);
+    let epistemic = compute_epistemic_summary(index, kb, id, &scope)?;
     let (body, body_truncated) = truncate_body_lines(&rec.body_text, max_body_lines);
     Ok(EntryProjection {
         library: scoped.library_name().to_owned(),
@@ -282,11 +285,13 @@ pub fn exec_meta_list(
     let raw = handle.read_entry_raw(&rel_path)?;
     let parsed = parse_entry_lenient(&raw, &clean_id)?;
     let eid = EntryId::parse_lenient(&clean_id)?;
-    let mut records = read_meta_with_status(handle, &eid, &parsed)?;
+    let known_kbs = scoped.all_library_kb_names();
+    let mut records = read_meta_with_status(handle, &eid, &parsed, &known_kbs)?;
     if let Some(filter_kind) = req.kind {
         records.retain(|r| r.record.kind == filter_kind);
     }
-    let epistemic = compute_epistemic_summary(index, handle.name(), &clean_id)?;
+    let scope = scoped.read_scope();
+    let epistemic = compute_epistemic_summary(index, handle.name(), &clean_id, &scope)?;
     Ok(MetaOutcome {
         library: scoped.library_name().to_owned(),
         kb: handle.name().to_owned(),
@@ -478,6 +483,7 @@ pub(crate) fn read_meta_with_status(
     handle: &KbHandle,
     eid: &EntryId,
     parsed: &fes2_patch::ParsedEntry,
+    known_kbs: &[String],
 ) -> Result<Vec<MetaRecordWithStatus>, FesError> {
     let Some(raw) = handle.read_meta_raw(eid)? else {
         return Ok(Vec::new());
@@ -490,8 +496,15 @@ pub(crate) fn read_meta_with_status(
     })?;
     let mut superseded_by: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
+    let policy = &handle.schema().epistemic;
     for rec in &recs {
-        if rec.resolved || fes2_index::epistemic::is_promoting_verification(rec) {
+        if rec.resolved
+            || fes2_index::epistemic::is_promoting_verification_with_kbs(
+                rec,
+                policy,
+                Some(known_kbs),
+            )
+        {
             if let Some(old_id) = &rec.supersedes {
                 superseded_by.insert(old_id.clone(), rec.id.clone());
             }

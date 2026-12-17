@@ -87,7 +87,8 @@ pub fn exec_create(
     ensure_contained_parent_dir(handle, &abs_path, "create")?;
     atomic_write_str(&abs_path, &md)?;
     index.sync_kb(&handle.as_disk_source())?;
-    let ep = compute_epistemic_summary(index, handle.name(), eid.as_str())?;
+    let scope = scoped.read_scope();
+    let ep = compute_epistemic_summary(index, handle.name(), eid.as_str(), &scope)?;
 
     Ok(WriteOutcome {
         library: scoped.library_name().to_owned(),
@@ -206,7 +207,13 @@ fn finalize_patch_outcome(
         let diff = patched
             .changed
             .then(|| render_unified_diff(ctx.rel_path, ctx.current_raw, &patched.content));
-        let sim_ep = simulate_dry_run_epistemic(ctx.handle, index, ctx.clean_id, &patched.parsed)?;
+        let sim_ep = simulate_dry_run_epistemic(
+            ctx.scoped,
+            ctx.handle,
+            index,
+            ctx.clean_id,
+            &patched.parsed,
+        )?;
         return Ok(WriteOutcome {
             library: ctx.scoped.library_name().to_owned(),
             entry_ref,
@@ -225,7 +232,8 @@ fn finalize_patch_outcome(
         atomic_write_str(ctx.abs_path, &patched.content)?;
         index.sync_kb(&ctx.handle.as_disk_source())?;
     }
-    let ep = compute_epistemic_summary(index, ctx.handle.name(), ctx.clean_id)?;
+    let scope = ctx.scoped.read_scope();
+    let ep = compute_epistemic_summary(index, ctx.handle.name(), ctx.clean_id, &scope)?;
 
     Ok(WriteOutcome {
         library: ctx.scoped.library_name().to_owned(),
@@ -340,12 +348,14 @@ fn coerce_patch_ops(handle: &KbHandle, entry_type: &str, ops: &[PatchOp]) -> Vec
 }
 
 fn simulate_dry_run_epistemic(
+    scoped: &ScopedLibrary<'_>,
     handle: &KbHandle,
     index: &SqliteIndex,
     clean_id: &str,
     patched_doc: &fes2_patch::ParsedEntry,
 ) -> Result<EpistemicState, FesError> {
-    let current = compute_epistemic_summary(index, handle.name(), clean_id)?;
+    let scope = scoped.read_scope();
+    let current = compute_epistemic_summary(index, handle.name(), clean_id, &scope)?;
     if patched_doc
         .fields
         .get("status")
@@ -363,9 +373,15 @@ fn simulate_dry_run_epistemic(
         return Ok(EpistemicState::Contested);
     }
     let eid = EntryId::parse_lenient(clean_id)?;
-    let meta = read_meta_with_status(handle, &eid, patched_doc)?;
+    let policy = &handle.schema().epistemic;
+    let known_kbs = scoped.all_library_kb_names();
+    let meta = read_meta_with_status(handle, &eid, patched_doc, &known_kbs)?;
     if meta.iter().any(|m| {
-        matches!(
+        fes2_index::epistemic::is_promoting_verification_with_kbs(
+            &m.record,
+            policy,
+            Some(&known_kbs),
+        ) && matches!(
             m.verification_status,
             Some(VerificationStatus::Stale { .. })
         )
@@ -397,7 +413,8 @@ pub fn exec_move(
         .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
     let content_hash = compute_blake3_hex(source_raw.as_bytes());
     index.sync_kb(&handle.as_disk_source())?;
-    let ep = compute_epistemic_summary(index, handle.name(), &clean_id)?;
+    let scope = scoped.read_scope();
+    let ep = compute_epistemic_summary(index, handle.name(), &clean_id, &scope)?;
 
     Ok(WriteOutcome {
         library: scoped.library_name().to_owned(),
@@ -435,7 +452,8 @@ pub fn exec_delete(
         }
     }
     if req.dry_run {
-        let ep_state = compute_epistemic_summary(index, handle.name(), &clean_id)
+        let scope = scoped.read_scope();
+        let ep_state = compute_epistemic_summary(index, handle.name(), &clean_id, &scope)
             .map_or(EpistemicState::Unverified, |ep| ep.state);
         return Ok(WriteOutcome {
             library: scoped.library_name().to_owned(),

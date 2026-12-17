@@ -98,14 +98,15 @@ impl<B: SearchBackend> QueryPlanner<B> {
         let (plain_clauses, protocol_plan) =
             partition_where_clauses(&req.where_clauses, index, &searched_scope)?;
         let compiled_where = compile_where_clauses(&plain_clauses)?;
-        let sql_plan = SqlFilterPlan::build(&searched, req, &compiled_where, &protocol_plan)?;
+        let sql_plan =
+            SqlFilterPlan::build(scope, &searched, req, &compiled_where, &protocol_plan)?;
         let has_text = req.text.as_deref().is_some_and(|s| !s.trim().is_empty());
 
         if !has_text {
             if let Some(outcome) = try_execute_fast_paged_query(
                 index,
                 library_name,
-                (&searched, &not_searched),
+                (&searched, &not_searched, scope),
                 req,
                 &sort_spec,
                 (&plain_clauses, &protocol_plan, &sql_plan),
@@ -168,7 +169,7 @@ impl<B: SearchBackend> QueryPlanner<B> {
             has_exact_lex_hit,
         });
         let match_basis = build_match_basis(req, &plain_clauses, &protocol_plan, reranked);
-        let paged_hits = materialize_paged_hits(index, filtered, req, &fetch_meta.sem_hits)?;
+        let paged_hits = materialize_paged_hits(index, scope, filtered, req, &fetch_meta.sem_hits)?;
         let facets = finalize_facets(req.group_by.as_deref(), facet_counts);
 
         Ok(QueryOutcome {
@@ -191,7 +192,7 @@ impl<B: SearchBackend> QueryPlanner<B> {
 fn try_execute_fast_paged_query(
     index: &SqliteIndex,
     library_name: &str,
-    (searched, not_searched): (&[String], &[String]),
+    (searched, not_searched, scope): (&[String], &[String], &ReadScope),
     req: &QueryRequest,
     sort_spec: &crate::query_sort::SortSpec,
     (plain_clauses, protocol_plan, sql_plan): (
@@ -221,7 +222,7 @@ fn try_execute_fast_paged_query(
         has_exact_lex_hit: false,
     });
     let match_basis = build_match_basis(req, plain_clauses, protocol_plan, false);
-    let hits = materialize_hits_slice(index, paged_rows, req, &HashMap::new())?;
+    let hits = materialize_hits_slice(index, scope, paged_rows, req, &HashMap::new())?;
     Ok(Some(QueryOutcome {
         library: library_name.to_owned(),
         match_verdict,

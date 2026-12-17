@@ -64,7 +64,7 @@ pub fn exec_meta_append(
         Capability::MetaAppend,
     )?;
     let _guard = KbWriteLock::acquire(handle)?;
-    validate_meta_append_policy(handle, req)?;
+    validate_meta_append_policy(scoped, handle, req)?;
     let raw = handle.read_entry_raw(&rel_path)?;
     let parsed = parse_entry_lenient(&raw, &clean_id)?;
     let eid = EntryId::parse_lenient(&clean_id)?;
@@ -109,8 +109,10 @@ pub fn exec_meta_append(
     append_meta_record_line(handle, &eid, &record)?;
 
     index.sync_kb(&handle.as_disk_source())?;
-    let all_records = read_meta_with_status(handle, &eid, &parsed)?;
-    let epistemic = compute_epistemic_summary(index, handle.name(), &clean_id)?;
+    let known_kbs = scoped.all_library_kb_names();
+    let all_records = read_meta_with_status(handle, &eid, &parsed, &known_kbs)?;
+    let scope = scoped.read_scope();
+    let epistemic = compute_epistemic_summary(index, handle.name(), &clean_id, &scope)?;
 
     Ok(MetaOutcome {
         library: scoped.library_name().to_owned(),
@@ -137,7 +139,8 @@ pub fn exec_meta_resolve(
     let raw = handle.read_entry_raw(&rel_path)?;
     let parsed = parse_entry_lenient(&raw, &clean_id)?;
     let eid = EntryId::parse_lenient(&clean_id)?;
-    let existing = read_meta_with_status(handle, &eid, &parsed)?;
+    let known_kbs = scoped.all_library_kb_names();
+    let existing = read_meta_with_status(handle, &eid, &parsed, &known_kbs)?;
 
     let target_rec = existing
         .iter()
@@ -210,8 +213,9 @@ pub fn exec_meta_resolve(
     append_meta_record_line(handle, &eid, &resolution)?;
 
     index.sync_kb(&handle.as_disk_source())?;
-    let all_records = read_meta_with_status(handle, &eid, &parsed)?;
-    let epistemic = compute_epistemic_summary(index, handle.name(), &clean_id)?;
+    let all_records = read_meta_with_status(handle, &eid, &parsed, &known_kbs)?;
+    let scope = scoped.read_scope();
+    let epistemic = compute_epistemic_summary(index, handle.name(), &clean_id, &scope)?;
 
     Ok(MetaOutcome {
         library: scoped.library_name().to_owned(),
@@ -222,46 +226,71 @@ pub fn exec_meta_resolve(
     })
 }
 
-fn validate_meta_append_policy(handle: &KbHandle, req: &MetaAppendRequest) -> Result<(), FesError> {
+fn validate_meta_append_policy(
+    scoped: &ScopedLibrary<'_>,
+    handle: &KbHandle,
+    req: &MetaAppendRequest,
+) -> Result<(), FesError> {
     let source_tier = parse_source_tier(req.data.get("source_tier"))?;
     if req.kind != MetaKind::Verification {
         return Ok(());
     }
     let verdict_lower = validate_verification_verdict(req.verdict.as_deref())?;
+    let known_kbs = scoped.all_library_kb_names();
     if req
         .source_ref
         .as_deref()
-        .is_some_and(|s| s.trim().to_ascii_lowercase().starts_with("kb:"))
+        .is_some_and(|s| fes2_index::epistemic::is_kb_self_citation_ref_with_kbs(s, &known_kbs))
         && !handle.schema().epistemic.allow_kb_self_citation
     {
         return Err(FesError::new(
             ErrorCode::ValidationFailed,
-            "bare 'kb:' self-citations cannot verify an entry under ADR-0008",
+            "KB self-citations ('kb:' or '<kb>:<id>') cannot verify an entry under ADR-0008",
         )
         .with_suggestion(
             "Cite an external primary or secondary source (--source <ref>), or set epistemic.allow_kb_self_citation: true in kb.yaml.",
         ));
     }
     let is_positive = verdict_lower.as_deref().is_none_or(|v| v == "verified");
+    let has_source_ref = req
+        .source_ref
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty());
+    let has_source_hash = req
+        .data
+        .get("source_hash")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty());
     if is_positive {
+        if !has_source_ref && !has_source_hash {
+            return Err(FesError::new(
+                ErrorCode::ValidationFailed,
+                "positive verification requires a non-empty --source <ref> (or --source-hash) under ADR-0008",
+            )
+            .with_suggestion(
+                "Pass a non-empty --source <external-ref> (with --source-tier 1A, 1B, or 2 for non-commentary tiers per ADR-0008), or use --verdict unconfirmed/wrong for non-promoting notes.",
+            ));
+        }
         if source_tier.as_deref() == Some("3") {
             return Err(FesError::new(
                 ErrorCode::ValidationFailed,
                 "Tier 3 commentary alone cannot promote an entry to verified (ADR-0008)",
             )
             .with_suggestion(
-                "Verify against a Tier 1A, 1B, or 2 source, or log Tier 3 commentary with 'fes meta log --kind review'.",
+                "Verify against a Tier 1A, 1B, or 2 (non-commentary) source with a non-empty --source, or log Tier 3 commentary with 'fes meta log --kind review'.",
             ));
         }
         if handle.schema().epistemic.require_primary_tier && source_tier.is_none() {
             return Err(FesError::new(
                 ErrorCode::ValidationFailed,
                 format!(
-                    "KB '{}' requires --source-tier (1A, 1B, or 2) on verification (ADR-0008)",
+                    "KB '{}' requires --source-tier 1A, 1B, or 2 (non-commentary tiers per ADR-0008) with a non-empty --source on positive verification",
                     handle.name()
                 ),
             )
-            .with_suggestion("Pass --source-tier 1A|1B|2 with --source <primary-ref>."));
+            .with_suggestion(
+                "Pass --source-tier 1A|1B|2 (non-commentary tiers per ADR-0008) with a non-empty --source <ref>.",
+            ));
         }
     }
     Ok(())

@@ -28,9 +28,13 @@ impl SqliteIndex {
     /// when nothing changed on disk.
     pub fn sync_kb(&mut self, src: &KbDiskSource<'_>) -> Result<KbSyncStats, FesError> {
         let has_rtree = self.has_rtree_support();
-        let schema_hash = format!("v3-meta1:{}", compute_blake3_hex(src.schema_raw.as_bytes()));
+        let schema_hash = format!(
+            "v3-fts3-meta1:{}",
+            compute_blake3_hex(src.schema_raw.as_bytes())
+        );
         let md_files = collect_markdown_files(src.root_dir, src.schema)?;
         let meta_files = collect_meta_files(src.root_dir)?;
+        let pre_registered_kbs = self.known_library_kbs.clone();
 
         // Read-only pre-flight check: skip BEGIN IMMEDIATE entirely when disk matches index.
         let ro_schema_hash = query_kb_schema_hash(&self.conn, src.kb_name);
@@ -52,6 +56,7 @@ impl SqliteIndex {
                 )
             })?;
 
+        let known_kbs = collect_known_kbs(&tx, &pre_registered_kbs, src.kb_name)?;
         let prev_schema_hash = query_kb_schema_hash(&tx, src.kb_name);
         let force_full = prev_schema_hash.as_deref() != Some(schema_hash.as_str());
         if force_full {
@@ -114,7 +119,7 @@ impl SqliteIndex {
                 f,
                 already_deleted_id,
                 has_rtree,
-                &mut stats.warnings,
+                (&known_kbs, &mut stats.warnings),
             )? {
                 upsert_file_stat(&tx, src.kb_name, f, "md", &indexed_id)?;
                 stats.files_indexed += 1;
@@ -135,6 +140,23 @@ fn query_kb_schema_hash(conn: &Connection, kb_name: &str) -> Option<String> {
         |r| r.get(0),
     )
     .ok()
+}
+
+fn collect_known_kbs(
+    tx: &Transaction<'_>,
+    pre_registered: &BTreeSet<String>,
+    current_kb: &str,
+) -> Result<Vec<String>, FesError> {
+    let mut kbs: BTreeSet<String> = pre_registered.clone();
+    kbs.insert(current_kb.to_owned());
+    let mut stmt = tx.prepare("SELECT kb FROM idx_kb_state").map_err(sql_err)?;
+    let rows = stmt
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(sql_err)?;
+    for row in rows {
+        kbs.insert(row.map_err(sql_err)?);
+    }
+    Ok(kbs.into_iter().collect())
 }
 
 fn is_kb_unchanged(
@@ -184,15 +206,13 @@ fn remove_deleted_files(
                     dirty_entry_ids.insert(st.entry_id.clone());
                 }
                 stats.files_removed += 1;
-            } else {
-                if !st.entry_id.is_empty() {
-                    tx.execute(
-                        "DELETE FROM idx_meta_record WHERE kb = ?1 AND id = ?2",
-                        params![kb, st.entry_id],
-                    )
-                    .map_err(sql_err)?;
-                    dirty_entry_ids.insert(st.entry_id.clone());
-                }
+            } else if !st.entry_id.is_empty() {
+                tx.execute(
+                    "DELETE FROM idx_meta_record WHERE kb = ?1 AND id = ?2",
+                    params![kb, st.entry_id],
+                )
+                .map_err(sql_err)?;
+                dirty_entry_ids.insert(st.entry_id.clone());
             }
         }
     }

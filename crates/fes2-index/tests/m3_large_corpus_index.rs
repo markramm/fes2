@@ -339,6 +339,33 @@ fn write_challenge_meta(kb_dir: &Path, id: &str) -> TestResult {
     Ok(())
 }
 
+fn write_corroboration_meta(kb_dir: &Path, id: &str) -> TestResult {
+    let meta_dir = kb_dir.join(".kb").join("meta");
+    std::fs::create_dir_all(&meta_dir)?;
+    let sweep = MetaRecord {
+        id: "m-sw-1".into(),
+        ts: chrono::DateTime::parse_from_rfc3339("2026-04-02T00:00:00Z")?
+            .with_timezone(&chrono::Utc),
+        author: "tester".into(),
+        kind: MetaKind::Sweep,
+        target: "entry".into(),
+        quote: None,
+        value_hash: None,
+        source_ref: None,
+        scope: None,
+        verdict: Some("corroborates".into()),
+        resolved: false,
+        supersedes: None,
+        data: BTreeMap::new(),
+        note: "Corroborating sweep".into(),
+    };
+    std::fs::write(
+        meta_dir.join(format!("{id}.jsonl")),
+        encode_meta_jsonl_line(&sweep)?,
+    )?;
+    Ok(())
+}
+
 fn seed_epistemic_large_kb(kb_dir: &Path) -> Result<SqliteIndex, Box<dyn Error>> {
     std::fs::create_dir_all(kb_dir)?;
     let kb_yaml = render_init_kb_yaml("large", InitTemplate::Research);
@@ -400,6 +427,7 @@ fn seed_epistemic_large_kb(kb_dir: &Path) -> Result<SqliteIndex, Box<dyn Error>>
         )?;
     }
     write_challenge_meta(kb_dir, "e-contested")?;
+    write_corroboration_meta(kb_dir, "e-supported")?;
 
     for i in 0..1000usize {
         let mut f = BTreeMap::new();
@@ -437,8 +465,9 @@ fn epistemic_cte_pushdown_matches_per_entry_evaluation_and_scales_on_large_corpu
     let tmp = TempDir::new()?;
     let idx = seed_epistemic_large_kb(&tmp.path().join("large"))?;
 
+    let scope = ReadScope::from_kbs(["large"]);
     let t0 = Instant::now();
-    let counts = summarize_kb_counts(&idx, "large")?;
+    let counts = summarize_kb_counts(&idx, "large", &scope)?;
     let elapsed_ms = t0.elapsed().as_millis();
     assert_eq!(counts.total_entries, 1007);
     assert_eq!(counts.epistemic_counts.get("refuted").copied(), Some(1));
@@ -464,14 +493,13 @@ fn epistemic_cte_pushdown_matches_per_entry_evaluation_and_scales_on_large_corpu
         ("e-contested", EpistemicState::Contested),
     ] {
         assert_eq!(
-            compute_epistemic_summary(&idx, "large", id)?.state,
+            compute_epistemic_summary(&idx, "large", id, &scope)?.state,
             expected,
             "mismatch for {id}"
         );
     }
 
     let planner = QueryPlanner::default();
-    let scope = ReadScope::from_kbs(["large"]);
     let comp_out = planner.execute_query(
         &idx,
         "lib",

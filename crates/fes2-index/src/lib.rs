@@ -1,6 +1,7 @@
 //! SQLite WAL derived index, FTS5/facets, `SearchBackend` seam, and truth-functional epistemic propagation.
 
 pub mod epistemic;
+mod epistemic_sql;
 mod fs_scan;
 mod fts_backend;
 mod index_fallback;
@@ -30,9 +31,9 @@ mod sync_entry;
 pub mod vec_chunker;
 pub mod vec_store;
 
-pub use epistemic::{
-    compute_epistemic_summary, list_entries_with_epistemic_by_types, summarize_kb_counts,
-    KbIndexCounts, QueueEntryRow,
+pub use epistemic::compute_epistemic_summary;
+pub use epistemic_sql::{
+    list_entries_with_epistemic_by_types, summarize_kb_counts, KbIndexCounts, QueueEntryRow,
 };
 pub use fs_scan::canonical_index_dump;
 pub use index_fallback::IndexedEntryRecord;
@@ -64,5 +65,6 @@ pub use vec_chunker::{
     DEFAULT_CHUNK_OVERLAP_CHARS,
 };
 pub use vec_store::{
-    find_unembedded_kbs, search_cosine_chunks, sync_kb_embeddings, SemanticEntryHit, VecSyncStats,
+    find_unembedded_kbs, search_cosine_chunks, sync_kb_embeddings, verify_stored_vector_dimensions,
+    SemanticEntryHit, VecSyncStats,
 };

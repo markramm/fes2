@@ -5,7 +5,7 @@ use crate::query_semantic::load_semantic_snippet;
 use crate::query_sort::CandidateRow;
 use crate::schema_sql::SqliteIndex;
 use crate::vec_store::SemanticEntryHit;
-use fes2_model::{EntryHit, EpistemicState, FesError, QueryRequest, SearchMode};
+use fes2_model::{EntryHit, EpistemicState, FesError, QueryRequest, ReadScope, SearchMode};
 use rusqlite::params;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -52,6 +52,7 @@ pub(crate) fn build_match_basis(
 
 pub(crate) fn materialize_paged_hits(
     index: &SqliteIndex,
+    scope: &ReadScope,
     filtered: Vec<(CandidateRow, Option<EpistemicState>)>,
     req: &QueryRequest,
     sem_hits: &HashMap<i64, SemanticEntryHit>,
@@ -61,11 +62,12 @@ pub(crate) fn materialize_paged_hits(
         .skip(req.offset)
         .take(req.limit.max(1))
         .collect();
-    materialize_hits_slice(index, page, req, sem_hits)
+    materialize_hits_slice(index, scope, page, req, sem_hits)
 }
 
 pub(crate) fn materialize_hits_slice(
     index: &SqliteIndex,
+    scope: &ReadScope,
     page: Vec<(CandidateRow, Option<EpistemicState>)>,
     req: &QueryRequest,
     sem_hits: &HashMap<i64, SemanticEntryHit>,
@@ -76,7 +78,7 @@ pub(crate) fn materialize_hits_slice(
     for (cand, ep_opt) in page {
         let ep_state = match ep_opt {
             Some(s) => s,
-            None => compute_epistemic_summary(index, &cand.kb, &cand.id)?.state,
+            None => compute_epistemic_summary(index, &cand.kb, &cand.id, scope)?.state,
         };
         let (fields, snippet) = load_paged_fields_and_snippet(
             index,

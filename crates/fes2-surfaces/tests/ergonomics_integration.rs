@@ -189,6 +189,8 @@ fn actor_anchor_shorthands_challenge_and_meta_resolve() {
         "anchor-resolve-target",
         "--target",
         "^b1",
+        "--source",
+        "primary-audit.log",
         "--note",
         "Block ok",
     ];
@@ -210,6 +212,8 @@ fn actor_anchor_shorthands_challenge_and_meta_resolve() {
         "anchor-resolve-target",
         "--target",
         "#Evidence",
+        "--source",
+        "primary-audit.log",
         "--note",
         "Heading ok",
     ];
@@ -284,7 +288,15 @@ fn delete_dry_run_previews_diff_without_removing_files() {
     run_fes_json(
         &kb_dir,
         &cache_dir,
-        &["meta", "verify", "delete-preview", "--note", "Checked"],
+        &[
+            "meta",
+            "verify",
+            "delete-preview",
+            "--source",
+            "audit.log",
+            "--note",
+            "Checked",
+        ],
         &[],
         None,
     )

@@ -105,9 +105,10 @@ fn truth_functional_epistemic_propagation_tracks_staleness() -> TestResult {
         schema: &schema,
         schema_raw: &kb_yaml,
     };
+    let scope = ReadScope::from_kbs(["lab"]);
     idx.sync_kb(&src)?;
     assert_eq!(
-        compute_epistemic_summary(&idx, "lab", "claim-dose")?.state,
+        compute_epistemic_summary(&idx, "lab", "claim-dose", &scope)?.state,
         EpistemicState::Verified
     );
 
@@ -122,14 +123,13 @@ fn truth_functional_epistemic_propagation_tracks_staleness() -> TestResult {
     idx.sync_kb(&src)?;
 
     assert_eq!(
-        compute_epistemic_summary(&idx, "lab", "claim-dose")?.state,
+        compute_epistemic_summary(&idx, "lab", "claim-dose", &scope)?.state,
         EpistemicState::Stale
     );
-    let compromised_syn = compute_epistemic_summary(&idx, "lab", "syn-lead-selection")?;
+    let compromised_syn = compute_epistemic_summary(&idx, "lab", "syn-lead-selection", &scope)?;
     assert_eq!(compromised_syn.state, EpistemicState::Compromised);
     assert_eq!(compromised_syn.compromised_premises[0].id, "claim-dose");
 
-    let scope = ReadScope::from_kbs(["lab"]);
     let q_out = QueryPlanner::default().execute_query(
         &idx,
         "test-lib",
@@ -193,7 +193,7 @@ fn incoming_contradicts_edge_marks_claim_contested_and_downstream_compromised() 
         schema_raw: &kb_yaml,
     })?;
 
-    let ep = compute_epistemic_summary(&idx, "lab", "claim-dose")?;
+    let ep = compute_epistemic_summary(&idx, "lab", "claim-dose", &ReadScope::from_kbs(["lab"]))?;
     assert_eq!(ep.state, EpistemicState::Contested);
     assert_eq!(ep.contradicted_by, vec!["note-spr"]);
     Ok(())

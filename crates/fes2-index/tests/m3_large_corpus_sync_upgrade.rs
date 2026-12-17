@@ -297,8 +297,9 @@ fn meta_only_incremental_sync_updates_idx_meta_record_and_epistemic_filters() ->
         query_epistemic_ids(&idx, "meta_sync", EpistemicState::Contested)?,
         vec!["claim-a"]
     );
+    let meta_scope = ReadScope::from_kbs(["meta_sync"]);
     assert_eq!(
-        compute_epistemic_summary(&idx, "meta_sync", "claim-a")?.state,
+        compute_epistemic_summary(&idx, "meta_sync", "claim-a", &meta_scope)?.state,
         EpistemicState::Contested
     );
     assert_eq!(
@@ -316,7 +317,7 @@ fn meta_only_incremental_sync_updates_idx_meta_record_and_epistemic_filters() ->
 
     assert!(query_epistemic_ids(&idx, "meta_sync", EpistemicState::Contested)?.is_empty());
     assert_eq!(
-        compute_epistemic_summary(&idx, "meta_sync", "claim-a")?.state,
+        compute_epistemic_summary(&idx, "meta_sync", "claim-a", &meta_scope)?.state,
         EpistemicState::Unverified
     );
     assert_eq!(
@@ -345,7 +346,7 @@ fn meta_only_incremental_sync_updates_idx_meta_record_and_epistemic_filters() ->
         .is_empty());
     assert!(query_epistemic_ids(&idx, "meta_sync", EpistemicState::Supported)?.is_empty());
     assert_eq!(
-        compute_epistemic_summary(&idx, "meta_sync", "claim-a")?.state,
+        compute_epistemic_summary(&idx, "meta_sync", "claim-a", &meta_scope)?.state,
         EpistemicState::Unverified
     );
 
@@ -449,10 +450,10 @@ fn repeated_reads_on_synced_kb_keep_write_tx_count_at_zero() -> TestResult {
         )?;
         assert_eq!(search_out.total, 20);
 
-        let counts = summarize_kb_counts(&reader, "ro")?;
+        let counts = summarize_kb_counts(&reader, "ro", &scope)?;
         assert_eq!(counts.total_entries, 40);
 
-        let qrows = list_entries_with_epistemic_by_types(&reader, "ro", &["note".into()])?;
+        let qrows = list_entries_with_epistemic_by_types(&reader, "ro", &["note".into()], &scope)?;
         assert_eq!(qrows.len(), 40);
 
         let pulse = reader.query_recent_meta_records(&["ro".into()], None, 5)?;

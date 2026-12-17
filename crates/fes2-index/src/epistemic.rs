@@ -1,176 +1,14 @@
 use crate::schema_sql::SqliteIndex;
-use crate::sync_entry::sql_err;
 use fes2_model::{
-    CompromisedDep, EpistemicState, EpistemicSummary, ErrorCode, FesError, MetaRecord,
+    CompromisedDep, EpistemicPolicySpec, EpistemicState, EpistemicSummary, ErrorCode, FesError,
+    MetaRecord, ReadScope,
 };
 use fes2_patch::collapse_ascii_whitespace;
-use rusqlite::{params, params_from_iter, types::Value as SqlValue};
+use rusqlite::params;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-/// Recursive CTE identifying every `(kb, id)` with a compromised transitive `depends_on` premise.
-pub(crate) const EPISTEMIC_CTE_SQL: &str = "WITH RECURSIVE
-dep_targets(kb, id) AS (
-    SELECT DISTINCT dst_kb, dst_id FROM idx_edge WHERE epistemic_role = 'depends_on'
-),
-bad_dep(kb, id) AS (
-    SELECT t.kb, t.id FROM dep_targets t
-    LEFT JOIN idx_entry e ON e.kb = t.kb AND e.id = t.id
-    WHERE e.entry_rowid IS NULL
-       OR LOWER(COALESCE(e.direct_status, '')) IN ('refuted', 'retracted', 'rejected')
-       OR e.open_challenges > 0
-       OR e.stale_anchors > 0
-       OR EXISTS (
-           SELECT 1 FROM idx_edge ed
-           WHERE ed.epistemic_role = 'contradicts' AND ed.dst_kb = t.kb AND ed.dst_id = t.id
-       )
-),
-compromised(kb, id) AS (
-    SELECT ed.src_kb, ed.src_id
-    FROM idx_edge ed
-    JOIN bad_dep b ON b.kb = ed.dst_kb AND b.id = ed.dst_id
-    WHERE ed.epistemic_role = 'depends_on'
-    UNION
-    SELECT ed.src_kb, ed.src_id
-    FROM idx_edge ed
-    JOIN compromised c ON c.kb = ed.dst_kb AND c.id = ed.dst_id
-    WHERE ed.epistemic_role = 'depends_on'
-)";
-
-/// SQL expression evaluating truth-functional `EpistemicState` for alias `e` (`idx_entry`).
-pub(crate) const EPISTEMIC_STATE_CASE_SQL: &str = "CASE
-    WHEN LOWER(COALESCE(e.direct_status, '')) IN ('refuted', 'retracted', 'rejected') THEN 'refuted'
-    WHEN e.open_challenges > 0 OR EXISTS (
-        SELECT 1 FROM idx_edge ed
-        WHERE ed.epistemic_role = 'contradicts' AND ed.dst_kb = e.kb AND ed.dst_id = e.id
-    ) THEN 'contested'
-    WHEN e.stale_anchors > 0 THEN 'stale'
-    WHEN EXISTS (
-        SELECT 1 FROM compromised c WHERE c.kb = e.kb AND c.id = e.id
-    ) THEN 'compromised'
-    WHEN e.verified_anchors > 0 THEN 'verified'
-    WHEN e.corroborating_sweeps > 0
-        OR LOWER(COALESCE(e.direct_status, '')) = 'supported'
-        OR EXISTS (
-            SELECT 1 FROM idx_edge ed
-            WHERE ed.epistemic_role = 'supports' AND ed.dst_kb = e.kb AND ed.dst_id = e.id
-        ) THEN 'supported'
-    ELSE 'unverified'
-END";
-
-pub(crate) fn parse_epistemic_state_str(raw: &str) -> EpistemicState {
-    match raw {
-        "refuted" => EpistemicState::Refuted,
-        "contested" => EpistemicState::Contested,
-        "stale" => EpistemicState::Stale,
-        "compromised" => EpistemicState::Compromised,
-        "verified" => EpistemicState::Verified,
-        "supported" => EpistemicState::Supported,
-        _ => EpistemicState::Unverified,
-    }
-}
-
-/// Aggregated entry counts by `entry_type` and truth-functional `EpistemicState` for one KB.
-#[derive(Debug, Clone, Default)]
-pub struct KbIndexCounts {
-    pub total_entries: usize,
-    pub type_counts: BTreeMap<String, usize>,
-    pub epistemic_counts: BTreeMap<String, usize>,
-}
-
-/// Pre-projected queue candidate row returned in a single SQL query with computed epistemic state.
-#[derive(Debug, Clone)]
-pub struct QueueEntryRow {
-    pub id: String,
-    pub title: String,
-    pub entry_type: String,
-    pub fields_json: String,
-    pub epistemic_state: EpistemicState,
-}
-
-/// Computes `total_entries`, `type_counts`, and `epistemic_counts` for `kb` in two aggregated SQL queries.
-pub fn summarize_kb_counts(index: &SqliteIndex, kb: &str) -> Result<KbIndexCounts, FesError> {
-    let conn = index.connection();
-    let mut out = KbIndexCounts::default();
-
-    let mut type_stmt = conn
-        .prepare("SELECT entry_type, COUNT(*) FROM idx_entry WHERE kb = ?1 GROUP BY entry_type")
-        .map_err(sql_err)?;
-    let type_rows = type_stmt
-        .query_map(params![kb], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-        })
-        .map_err(sql_err)?;
-    for row in type_rows {
-        let (etype, cnt_i) = row.map_err(sql_err)?;
-        let cnt = usize::try_from(cnt_i).unwrap_or(0);
-        out.total_entries += cnt;
-        out.type_counts.insert(etype, cnt);
-    }
-
-    if out.total_entries == 0 {
-        return Ok(out);
-    }
-
-    let ep_sql = format!(
-        "{EPISTEMIC_CTE_SQL}
-         SELECT ({EPISTEMIC_STATE_CASE_SQL}) AS ep_state, COUNT(*)
-         FROM idx_entry e
-         WHERE e.kb = ?1
-         GROUP BY ep_state"
-    );
-    let mut ep_stmt = conn.prepare(&ep_sql).map_err(sql_err)?;
-    let ep_rows = ep_stmt
-        .query_map(params![kb], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-        })
-        .map_err(sql_err)?;
-    for row in ep_rows {
-        let (state_key, cnt_i) = row.map_err(sql_err)?;
-        let cnt = usize::try_from(cnt_i).unwrap_or(0);
-        if cnt > 0 {
-            out.epistemic_counts.insert(state_key, cnt);
-        }
-    }
-    Ok(out)
-}
-
-/// Loads queue-relevant entries for `kb` restricted to `entry_types` with SQL-computed epistemic state.
-pub fn list_entries_with_epistemic_by_types(
-    index: &SqliteIndex,
-    kb: &str,
-    entry_types: &[String],
-) -> Result<Vec<QueueEntryRow>, FesError> {
-    if entry_types.is_empty() {
-        return Ok(Vec::new());
-    }
-    let placeholders = vec!["?"; entry_types.len()].join(", ");
-    let sql = format!(
-        "{EPISTEMIC_CTE_SQL}
-         SELECT e.id, e.title, e.entry_type, e.fields_json, ({EPISTEMIC_STATE_CASE_SQL}) AS ep_state
-         FROM idx_entry e
-         WHERE e.kb = ? AND e.entry_type IN ({placeholders})
-         ORDER BY e.id ASC"
-    );
-    let mut args = Vec::with_capacity(entry_types.len() + 1);
-    args.push(SqlValue::Text(kb.to_owned()));
-    for et in entry_types {
-        args.push(SqlValue::Text(et.clone()));
-    }
-    let mut stmt = index.connection().prepare(&sql).map_err(sql_err)?;
-    let rows = stmt
-        .query_map(params_from_iter(args), |r| {
-            let ep_raw: String = r.get(4)?;
-            Ok(QueueEntryRow {
-                id: r.get(0)?,
-                title: r.get(1)?,
-                entry_type: r.get(2)?,
-                fields_json: r.get(3)?,
-                epistemic_state: parse_epistemic_state_str(&ep_raw),
-            })
-        })
-        .map_err(sql_err)?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(sql_err)
-}
+pub const REDACTED_KB: &str = "<restricted>";
+pub const REDACTED_ID: &str = "<restricted>";
 
 pub fn normalize_anchor_quote(quote: Option<&str>) -> Option<String> {
     quote
@@ -178,18 +16,33 @@ pub fn normalize_anchor_quote(quote: Option<&str>) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-pub use fes2_protocols::is_promoting_verification;
+pub use fes2_protocols::{
+    is_kb_self_citation_ref, is_kb_self_citation_ref_with_kbs, is_promoting_verification,
+    is_promoting_verification_with_kbs,
+};
 
 /// Returns the indices of active (latest, non-superseded) promoting `Verification` records per `(target, quote)`.
-pub fn active_verification_indices(records: &[MetaRecord]) -> BTreeSet<usize> {
+pub fn active_verification_indices(
+    records: &[MetaRecord],
+    policy: &EpistemicPolicySpec,
+) -> BTreeSet<usize> {
+    active_verification_indices_with_kbs(records, policy, None)
+}
+
+/// Library-aware variant of `active_verification_indices`.
+pub fn active_verification_indices_with_kbs(
+    records: &[MetaRecord],
+    policy: &EpistemicPolicySpec,
+    known_kbs: Option<&[String]>,
+) -> BTreeSet<usize> {
     let superseded_ids: BTreeSet<&str> = records
         .iter()
-        .filter(|r| r.resolved || is_promoting_verification(r))
+        .filter(|r| r.resolved || is_promoting_verification_with_kbs(r, policy, known_kbs))
         .filter_map(|r| r.supersedes.as_deref())
         .collect();
     let mut latest_by_anchor: BTreeMap<(String, Option<String>), usize> = BTreeMap::new();
     for (idx, rec) in records.iter().enumerate() {
-        if !is_promoting_verification(rec)
+        if !is_promoting_verification_with_kbs(rec, policy, known_kbs)
             || rec.resolved
             || superseded_ids.contains(rec.id.as_str())
         {
@@ -202,6 +55,15 @@ pub fn active_verification_indices(records: &[MetaRecord]) -> BTreeSet<usize> {
         latest_by_anchor.insert(key, idx);
     }
     latest_by_anchor.into_values().collect()
+}
+
+fn is_refuted_status(status: Option<&str>) -> bool {
+    status.is_some_and(|s| {
+        matches!(
+            s.trim().to_ascii_lowercase().as_str(),
+            "refuted" | "retracted" | "rejected"
+        )
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -218,12 +80,7 @@ struct DirectNodeSignals {
 
 impl DirectNodeSignals {
     fn is_explicitly_refuted(&self) -> bool {
-        self.direct_status.as_deref().is_some_and(|s| {
-            matches!(
-                s.to_ascii_lowercase().as_str(),
-                "refuted" | "retracted" | "rejected"
-            )
-        })
+        is_refuted_status(self.direct_status.as_deref())
     }
 
     fn local_failure_state(&self) -> Option<(EpistemicState, String)> {
@@ -254,14 +111,16 @@ impl DirectNodeSignals {
     }
 }
 
-/// Computes truth-functional `EpistemicSummary` for `(kb, id)`, propagating premise failures across `depends_on`.
+/// Computes truth-functional `EpistemicSummary` for `(kb, id)` within `scope`, propagating premise
+/// failures across `depends_on` while redacting out-of-scope `<kb>:<id>` references (ADR-0008, ADR-0010 §3.6).
 pub fn compute_epistemic_summary(
     index: &SqliteIndex,
     kb: &str,
     id: &str,
+    scope: &ReadScope,
 ) -> Result<EpistemicSummary, FesError> {
-    let root = load_direct_signals(index, kb, id)?;
-    let compromised_premises = find_compromised_premises(index, kb, id)?;
+    let root = load_direct_signals(index, kb, id, Some(scope))?;
+    let compromised_premises = find_compromised_premises(index, kb, id, scope)?;
 
     let state = if root.is_explicitly_refuted() {
         EpistemicState::Refuted
@@ -273,13 +132,7 @@ pub fn compute_epistemic_summary(
         EpistemicState::Compromised
     } else if root.verified_anchors > 0 {
         EpistemicState::Verified
-    } else if !root.supported_by.is_empty()
-        || root.corroborating_sweeps > 0
-        || root
-            .direct_status
-            .as_deref()
-            .is_some_and(|s| s.eq_ignore_ascii_case("supported"))
-    {
+    } else if !root.supported_by.is_empty() || root.corroborating_sweeps > 0 {
         EpistemicState::Supported
     } else {
         EpistemicState::Unverified
@@ -301,6 +154,7 @@ fn load_direct_signals(
     index: &SqliteIndex,
     kb: &str,
     id: &str,
+    scope: Option<&ReadScope>,
 ) -> Result<DirectNodeSignals, FesError> {
     let conn = index.connection();
     let row_opt = conn
@@ -329,8 +183,13 @@ fn load_direct_signals(
 
     let mut stmt = conn
         .prepare(
-            "SELECT src_kb, src_id, epistemic_role FROM idx_edge
-             WHERE dst_kb = ?1 AND dst_id = ?2 AND epistemic_role IN ('supports', 'contradicts')",
+            "SELECT e.src_kb, e.src_id, e.via_kb, e.epistemic_role, src.direct_status, via.direct_status
+             FROM idx_edge e
+             LEFT JOIN idx_entry src
+               ON src.kb = e.src_kb AND src.id = e.src_id
+             LEFT JOIN idx_entry via
+               ON e.via_kb IS NOT NULL AND via.kb = e.via_kb AND via.id = e.via_id
+             WHERE e.dst_kb = ?1 AND e.dst_id = ?2 AND e.epistemic_role IN ('supports', 'contradicts')",
         )
         .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
     let rows = stmt
@@ -338,14 +197,25 @@ fn load_direct_signals(
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
             ))
         })
         .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
 
     for item in rows {
-        let (src_kb, src_id, role) =
+        let (src_kb, src_id, via_kb, role, src_status, via_status) =
             item.map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
+        if is_refuted_status(src_status.as_deref()) || is_refuted_status(via_status.as_deref()) {
+            continue;
+        }
+        if let Some(sc) = scope {
+            if !sc.contains(&src_kb) || via_kb.as_deref().is_some_and(|v| !sc.contains(v)) {
+                continue;
+            }
+        }
         let label = if src_kb == kb {
             src_id
         } else {
@@ -374,20 +244,32 @@ fn find_compromised_premises(
     index: &SqliteIndex,
     root_kb: &str,
     root_id: &str,
+    scope: &ReadScope,
 ) -> Result<Vec<CompromisedDep>, FesError> {
     let conn = index.connection();
-    let mut visited = BTreeSet::new();
-    visited.insert((root_kb.to_owned(), root_id.to_owned()));
-    let mut queue = VecDeque::new();
+    let mut visited_visible: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut visited_restricted: BTreeSet<(String, String)> = BTreeSet::new();
+    visited_visible.insert((root_kb.to_owned(), root_id.to_owned()));
+    let mut queue: VecDeque<(String, String, bool)> = VecDeque::new();
 
-    for dep in outgoing_dependencies(conn, root_kb, root_id)? {
-        if visited.insert(dep.clone()) {
-            queue.push_back(dep);
+    for (dep_kb, dep_id, via_kb) in outgoing_dependencies(conn, root_kb, root_id)? {
+        let is_restricted =
+            !scope.contains(&dep_kb) || via_kb.as_deref().is_some_and(|v| !scope.contains(v));
+        let key = (dep_kb.clone(), dep_id.clone());
+        let inserted = if is_restricted {
+            !visited_visible.contains(&key) && visited_restricted.insert(key)
+        } else {
+            visited_visible.insert(key)
+        };
+        if inserted {
+            queue.push_back((dep_kb, dep_id, is_restricted));
         }
     }
 
-    let mut compromised = Vec::new();
-    while let Some((dep_kb, dep_id)) = queue.pop_front() {
+    let mut visible_compromised = Vec::new();
+    let mut visible_compromised_keys: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut restricted_failures: Vec<((String, String), EpistemicState)> = Vec::new();
+    while let Some((dep_kb, dep_id, is_restricted)) = queue.pop_front() {
         let exists: bool = conn
             .query_row(
                 "SELECT 1 FROM idx_entry WHERE kb = ?1 AND id = ?2",
@@ -396,53 +278,113 @@ fn find_compromised_premises(
             )
             .unwrap_or(false);
         if !exists {
-            compromised.push(CompromisedDep {
-                kb: dep_kb,
-                id: dep_id,
-                state: EpistemicState::Unverified,
-                reason: "missing premise entry (broken depends_on link)".to_owned(),
-            });
+            if !is_restricted {
+                visible_compromised_keys.insert((dep_kb.clone(), dep_id.clone()));
+                visible_compromised.push(CompromisedDep {
+                    kb: dep_kb,
+                    id: dep_id,
+                    state: EpistemicState::Unverified,
+                    reason: "missing premise entry (broken depends_on link)".to_owned(),
+                });
+            }
             continue;
         }
-        let signals = load_direct_signals(index, &dep_kb, &dep_id)?;
+        let signals = if is_restricted {
+            load_direct_signals(index, &dep_kb, &dep_id, None)?
+        } else {
+            load_direct_signals(index, &dep_kb, &dep_id, Some(scope))?
+        };
         if let Some((fail_state, reason)) = signals.local_failure_state() {
-            compromised.push(CompromisedDep {
-                kb: dep_kb.clone(),
-                id: dep_id.clone(),
-                state: fail_state,
-                reason,
-            });
+            if is_restricted {
+                restricted_failures.push(((dep_kb.clone(), dep_id.clone()), fail_state));
+            } else {
+                visible_compromised_keys.insert((dep_kb.clone(), dep_id.clone()));
+                visible_compromised.push(CompromisedDep {
+                    kb: dep_kb.clone(),
+                    id: dep_id.clone(),
+                    state: fail_state,
+                    reason,
+                });
+            }
         }
-        for next_dep in outgoing_dependencies(conn, &dep_kb, &dep_id)? {
-            if visited.insert(next_dep.clone()) {
-                queue.push_back(next_dep);
+        for (next_kb, next_id, next_via) in outgoing_dependencies(conn, &dep_kb, &dep_id)? {
+            let next_restricted = is_restricted
+                || !scope.contains(&next_kb)
+                || next_via.as_deref().is_some_and(|v| !scope.contains(v));
+            let key = (next_kb.clone(), next_id.clone());
+            let should_enqueue = if next_restricted {
+                !visited_visible.contains(&key) && visited_restricted.insert(key)
+            } else {
+                visited_visible.insert(key)
+            };
+            if should_enqueue {
+                queue.push_back((next_kb, next_id, next_restricted));
             }
         }
     }
-    Ok(compromised)
+    append_redacted_compromised_premises(
+        &mut visible_compromised,
+        &visible_compromised_keys,
+        restricted_failures,
+    );
+    Ok(visible_compromised)
+}
+
+fn append_redacted_compromised_premises(
+    visible: &mut Vec<CompromisedDep>,
+    visible_keys: &BTreeSet<(String, String)>,
+    restricted_failures: Vec<((String, String), EpistemicState)>,
+) {
+    let mut seen_redacted_states: BTreeSet<EpistemicState> = BTreeSet::new();
+    for (key, fail_state) in restricted_failures {
+        if visible_keys.contains(&key) {
+            continue;
+        }
+        if seen_redacted_states.insert(fail_state) {
+            visible.push(CompromisedDep {
+                kb: REDACTED_KB.to_owned(),
+                id: REDACTED_ID.to_owned(),
+                state: fail_state,
+                reason: "restricted premise is compromised".to_owned(),
+            });
+        }
+    }
 }
 
 fn outgoing_dependencies(
     conn: &rusqlite::Connection,
     kb: &str,
     id: &str,
-) -> Result<Vec<(String, String)>, FesError> {
+) -> Result<Vec<(String, String, Option<String>)>, FesError> {
     let mut stmt = conn
         .prepare(
-            "SELECT dst_kb, dst_id FROM idx_edge
-             WHERE src_kb = ?1 AND src_id = ?2 AND epistemic_role = 'depends_on'
-             ORDER BY dst_kb, dst_id",
+            "SELECT e.dst_kb, e.dst_id, e.via_kb, via.direct_status
+             FROM idx_edge e
+             LEFT JOIN idx_entry via
+               ON e.via_kb IS NOT NULL AND via.kb = e.via_kb AND via.id = e.via_id
+             WHERE e.src_kb = ?1 AND e.src_id = ?2 AND e.epistemic_role = 'depends_on'
+             ORDER BY e.dst_kb, e.dst_id",
         )
         .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
     let rows = stmt
         .query_map(params![kb, id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+            ))
         })
         .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
 
     let mut out = Vec::new();
     for r in rows {
-        out.push(r.map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?);
+        let (dst_kb, dst_id, via_kb, via_status) =
+            r.map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
+        if is_refuted_status(via_status.as_deref()) {
+            continue;
+        }
+        out.push((dst_kb, dst_id, via_kb));
     }
     Ok(out)
 }

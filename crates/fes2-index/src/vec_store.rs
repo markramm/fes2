@@ -51,10 +51,11 @@ pub fn sync_kb_embeddings(
     embedder: &dyn Embedder,
 ) -> Result<VecSyncStats, FesError> {
     let model_id = embedder.model_id();
+    let expected_dim = embedder.dim();
     let mut stats = VecSyncStats::default();
 
     for kb in kb_names {
-        stats.chunks_pruned += prune_stale_chunks(index, kb, model_id)?;
+        stats.chunks_pruned += prune_stale_chunks(index, kb, model_id, expected_dim)?;
         let (pending, skipped) = collect_pending_entries(index, kb, model_id)?;
         stats.chunks_skipped += skipped;
         if pending.is_empty() {
@@ -92,14 +93,23 @@ pub fn sync_kb_embeddings(
     Ok(stats)
 }
 
-fn prune_stale_chunks(index: &SqliteIndex, kb: &str, model_id: &str) -> Result<usize, FesError> {
+fn prune_stale_chunks(
+    index: &SqliteIndex,
+    kb: &str,
+    model_id: &str,
+    expected_dim: usize,
+) -> Result<usize, FesError> {
     let conn = index.connection();
+    let expected_dim_i64 = i64::try_from(expected_dim).unwrap_or(0);
+    let expected_blob_bytes = expected_dim_i64.saturating_mul(4);
     let deleted = conn
         .execute(
             "DELETE FROM idx_vec_chunk
              WHERE kb = ?1
                AND (
                  model_id != ?2
+                 OR dim != ?3
+                 OR LENGTH(vec_blob) != ?4
                  OR NOT EXISTS (
                    SELECT 1 FROM idx_entry e
                    WHERE e.kb = idx_vec_chunk.kb
@@ -107,7 +117,7 @@ fn prune_stale_chunks(index: &SqliteIndex, kb: &str, model_id: &str) -> Result<u
                      AND e.content_hash = idx_vec_chunk.content_hash
                  )
                )",
-            params![kb, model_id],
+            params![kb, model_id, expected_dim_i64, expected_blob_bytes],
         )
         .map_err(sql_err)?;
     Ok(deleted)
@@ -291,6 +301,64 @@ pub fn has_any_embedded_chunks(
     Ok(exists != 0)
 }
 
+/// Fails fast with an actionable `SchemaMismatch` error if any current chunk in `searched_kbs`
+/// has stored `idx_vec_chunk.dim` or `LENGTH(vec_blob)` disagreeing with `expected_dim`.
+pub fn verify_stored_vector_dimensions(
+    index: &SqliteIndex,
+    searched_kbs: &[String],
+    model_id: &str,
+    expected_dim: usize,
+) -> Result<(), FesError> {
+    if searched_kbs.is_empty() || expected_dim == 0 {
+        return Ok(());
+    }
+    let expected_i64 = i64::try_from(expected_dim).unwrap_or(0);
+    let expected_bytes = expected_i64.saturating_mul(4);
+    let mut placeholders = Vec::with_capacity(searched_kbs.len());
+    for i in 0..searched_kbs.len() {
+        placeholders.push(format!("?{}", i + 3));
+    }
+    let sql = format!(
+        "SELECT v.kb, v.model_id, v.dim, LENGTH(v.vec_blob)
+         FROM idx_vec_chunk v
+         JOIN idx_entry e
+           ON e.kb = v.kb AND e.id = v.id AND e.content_hash = v.content_hash
+         WHERE (v.dim != ?1 OR LENGTH(v.vec_blob) != ?2)
+           AND e.kb IN ({})
+         ORDER BY v.kb ASC, v.id ASC
+         LIMIT 1",
+        placeholders.join(", ")
+    );
+    let mut param_values: Vec<rusqlite::types::Value> = Vec::with_capacity(2 + searched_kbs.len());
+    param_values.push(rusqlite::types::Value::from(expected_i64));
+    param_values.push(rusqlite::types::Value::from(expected_bytes));
+    for kb in searched_kbs {
+        param_values.push(rusqlite::types::Value::from(kb.clone()));
+    }
+    let conn = index.connection();
+    let mut stmt = conn.prepare(&sql).map_err(sql_err)?;
+    let mismatch: Option<(String, String, i64, i64)> = match stmt
+        .query_row(rusqlite::params_from_iter(param_values), |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        }) {
+        Ok(row) => Some(row),
+        Err(rusqlite::Error::QueryReturnedNoRows) => None,
+        Err(err) => return Err(sql_err(err)),
+    };
+    if let Some((kb, stored_model, stored_dim, stored_bytes)) = mismatch {
+        return Err(FesError::new(
+            ErrorCode::SchemaMismatch,
+            format!(
+                "vector dimension mismatch in KB '{kb}': stored idx_vec_chunk.dim={stored_dim} ({stored_bytes} bytes, model '{stored_model}') != active model '{model_id}' expected dim={expected_dim} ({expected_bytes} bytes)"
+            ),
+        )
+        .with_suggestion(
+            "Rebuild cached embeddings with `fes sync --embed` to regenerate vectors for the active model.",
+        ));
+    }
+    Ok(())
+}
+
 /// Performs pure-Rust exact cosine dot-product scan over L2-normalized vectors in `idx_vec_chunk`,
 /// strictly scoped to `searched_kbs` and current `idx_entry.content_hash` + `model_id`.
 pub fn search_cosine_chunks(
@@ -302,12 +370,13 @@ pub fn search_cosine_chunks(
     if searched_kbs.is_empty() || query_vec.is_empty() {
         return Ok(Vec::new());
     }
+    verify_stored_vector_dimensions(index, searched_kbs, model_id, query_vec.len())?;
     let mut placeholders = Vec::with_capacity(searched_kbs.len());
     for i in 0..searched_kbs.len() {
         placeholders.push(format!("?{}", i + 2));
     }
     let sql = format!(
-        "SELECT e.entry_rowid, v.char_start, v.char_end, v.vec_blob
+        "SELECT e.entry_rowid, v.char_start, v.char_end, v.vec_blob, v.dim, e.kb
          FROM idx_vec_chunk v
          JOIN idx_entry e
            ON e.kb = v.kb AND e.id = v.id AND e.content_hash = v.content_hash
@@ -329,15 +398,28 @@ pub fn search_cosine_chunks(
                 r.get::<_, i64>(1)?,
                 r.get::<_, i64>(2)?,
                 r.get::<_, Vec<u8>>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, String>(5)?,
             ))
         })
         .map_err(sql_err)?;
 
     let mut best_by_entry: HashMap<i64, SemanticEntryHit> = HashMap::new();
     for row in rows {
-        let (entry_rowid, c_start, c_end, blob) = row.map_err(sql_err)?;
+        let (entry_rowid, c_start, c_end, blob, stored_dim, kb) = row.map_err(sql_err)?;
         let Some(cos_sim) = dot_product_le_bytes(query_vec, &blob) else {
-            continue;
+            return Err(FesError::new(
+                ErrorCode::SchemaMismatch,
+                format!(
+                    "vector blob length mismatch in KB '{kb}': stored dim={stored_dim} ({} bytes) != expected dim={} ({} bytes) for model '{model_id}'",
+                    blob.len(),
+                    query_vec.len(),
+                    query_vec.len() * 4
+                ),
+            )
+            .with_suggestion(
+                "Rebuild cached embeddings with `fes sync --embed` to regenerate vectors for the active model.",
+            ));
         };
         let char_start = usize::try_from(c_start).unwrap_or(0);
         let char_end = usize::try_from(c_end).unwrap_or(0);
@@ -365,4 +447,133 @@ pub fn search_cosine_chunks(
             .then_with(|| a.entry_rowid.cmp(&b.entry_rowid))
     });
     Ok(ranked)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{search_cosine_chunks, sync_kb_embeddings, verify_stored_vector_dimensions};
+    use crate::schema_sql::SqliteIndex;
+    use crate::semantic_embed::Embedder;
+    use crate::sync::KbDiskSource;
+    use crate::vec_chunker::f32_slice_to_le_bytes;
+    use fes2_model::{render_init_kb_yaml, ErrorCode, FesError, InitTemplate, KbSchema};
+    use fes2_patch::{create_entry_markdown, NewEntrySpec};
+    use rusqlite::params;
+    use std::collections::BTreeMap;
+    use tempfile::TempDir;
+
+    struct ConstDimEmbedder {
+        model_id: &'static str,
+        dim: usize,
+    }
+
+    impl Embedder for ConstDimEmbedder {
+        fn model_id(&self) -> &str {
+            self.model_id
+        }
+
+        fn dim(&self) -> usize {
+            self.dim
+        }
+
+        fn embed_passages(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, FesError> {
+            Ok(texts.iter().map(|_| vec![1.0_f32; self.dim]).collect())
+        }
+
+        fn embed_query(&self, _text: &str) -> Result<Vec<f32>, FesError> {
+            Ok(vec![1.0_f32; self.dim])
+        }
+    }
+
+    #[test]
+    fn vector_dimension_mismatch_fails_fast_with_rebuild_suggestion_and_heals_on_sync(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let tmp = TempDir::new()?;
+        let root = tmp.path();
+        let kb_yaml = render_init_kb_yaml("vecs", InitTemplate::Notes);
+        std::fs::write(root.join("kb.yaml"), &kb_yaml)?;
+        let schema = KbSchema::parse_yaml(&kb_yaml)?;
+        std::fs::write(
+            root.join("doc-1.md"),
+            create_entry_markdown(&NewEntrySpec {
+                id: "doc-1",
+                title: "Vector Test",
+                entry_type: "note",
+                summary: None,
+                tags: &[],
+                fields: &BTreeMap::new(),
+                body: "Body for vector dimension mismatch test.",
+            }),
+        )?;
+
+        let mut idx = SqliteIndex::open_in_memory()?;
+        idx.sync_kb(&KbDiskSource {
+            kb_name: "vecs",
+            root_dir: root,
+            schema: &schema,
+            schema_raw: &kb_yaml,
+        })?;
+
+        let emb4 = ConstDimEmbedder {
+            model_id: "test-model",
+            dim: 4,
+        };
+        let st1 = sync_kb_embeddings(&mut idx, &["vecs".to_owned()], &emb4)?;
+        assert_eq!(st1.entries_embedded, 1);
+
+        // Querying with an 8-dim vector fails fast with SchemaMismatch + `fes sync --embed` hint.
+        let Err(err_verify) =
+            verify_stored_vector_dimensions(&idx, &["vecs".to_owned()], "test-model", 8)
+        else {
+            return Err("expected SchemaMismatch from verify_stored_vector_dimensions".into());
+        };
+        assert_eq!(err_verify.code, ErrorCode::SchemaMismatch);
+        assert!(err_verify
+            .suggestion()
+            .is_some_and(|s| s.contains("fes sync --embed")));
+
+        let Err(err_scan) =
+            search_cosine_chunks(&idx, &["vecs".to_owned()], "test-model", &[0.5_f32; 8])
+        else {
+            return Err("expected SchemaMismatch from search_cosine_chunks".into());
+        };
+        assert_eq!(err_scan.code, ErrorCode::SchemaMismatch);
+        assert!(err_scan
+            .suggestion()
+            .is_some_and(|s| s.contains("fes sync --embed")));
+
+        // Corrupting vec_blob byte length while leaving dim=8 fails fast in BOTH
+        // verify_stored_vector_dimensions and search_cosine_chunks instead of silently skipping.
+        idx.connection().execute(
+            "UPDATE idx_vec_chunk SET dim = 8, vec_blob = ?1 WHERE kb = 'vecs'",
+            params![f32_slice_to_le_bytes(&[1.0_f32; 4])],
+        )?;
+        let Err(err_verify_blob) =
+            verify_stored_vector_dimensions(&idx, &["vecs".to_owned()], "test-model", 8)
+        else {
+            return Err(
+                "expected SchemaMismatch from verify_stored_vector_dimensions on truncated blob"
+                    .into(),
+            );
+        };
+        assert_eq!(err_verify_blob.code, ErrorCode::SchemaMismatch);
+        let Err(err_blob) =
+            search_cosine_chunks(&idx, &["vecs".to_owned()], "test-model", &[0.5_f32; 8])
+        else {
+            return Err("expected SchemaMismatch on corrupt blob length".into());
+        };
+        assert_eq!(err_blob.code, ErrorCode::SchemaMismatch);
+
+        // Running sync_kb_embeddings with the 8-dim model prunes mismatched dim rows and heals.
+        let emb8 = ConstDimEmbedder {
+            model_id: "test-model",
+            dim: 8,
+        };
+        let st2 = sync_kb_embeddings(&mut idx, &["vecs".to_owned()], &emb8)?;
+        assert_eq!(st2.entries_embedded, 1);
+        assert!(st2.chunks_pruned >= 1);
+        let hits = search_cosine_chunks(&idx, &["vecs".to_owned()], "test-model", &[0.5_f32; 8])?;
+        assert_eq!(hits.len(), 1);
+        Ok(())
+    }
 }
