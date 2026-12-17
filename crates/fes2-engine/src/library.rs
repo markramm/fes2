@@ -138,12 +138,12 @@ impl LibraryContext {
         if disk_raw == existing.schema_raw() {
             return false;
         }
-        let Ok(updated) = load_kb_handle(
-            Some(existing.name()),
-            existing.root_dir(),
-            existing.storage(),
-            existing.retention(),
-        ) else {
+        let mount = KbMountOptions {
+            storage: existing.storage(),
+            retention: existing.retention(),
+            mount_read_only: existing.mount_read_only,
+        };
+        let Ok(updated) = load_kb_handle(Some(existing.name()), existing.root_dir(), mount) else {
             return false;
         };
         self.kbs.insert(kb_name.to_owned(), updated);
