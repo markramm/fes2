@@ -13,6 +13,13 @@ pub(crate) fn render_orient_text(o: &OrientOutcome) -> String {
         return String::new();
     }
     let mut lines = vec![format!("library: {}", o.library)];
+    if o.from_index {
+        lines.push("source: index (cached)".to_owned());
+    }
+    if !o.unreadable_kbs.is_empty() {
+        let names: Vec<&str> = o.unreadable_kbs.iter().map(|u| u.kb.as_str()).collect();
+        lines.push(format!("unreadable_kbs: {}", names.join(", ")));
+    }
     if let Some(prof) = &o.profile {
         lines.push(format!("profile: {prof}"));
     }

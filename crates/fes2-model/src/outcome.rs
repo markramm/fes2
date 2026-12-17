@@ -60,6 +60,8 @@ pub struct EntryProjection {
     pub meta_tail: Vec<MetaRecordWithStatus>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub meta_tail_omitted: BTreeMap<String, usize>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub from_index: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +113,14 @@ pub struct QuantityAggregation {
     pub max: f64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnreadableKb {
+    pub kb: String,
+    pub path: String,
+    pub error_code: ErrorCode,
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QueryOutcome {
     pub library: String,
@@ -128,6 +138,8 @@ pub struct QueryOutcome {
     pub facets: BTreeMap<String, Vec<FacetBucket>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub aggregations: BTreeMap<String, QuantityAggregation>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unreadable_kbs: Vec<UnreadableKb>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -170,6 +182,8 @@ pub struct OrientOutcome {
     pub profile: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub cold_copy: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub from_index: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kbs: Vec<KbOrientSummary>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -182,6 +196,8 @@ pub struct OrientOutcome {
     pub sections: BTreeMap<String, Vec<EntryHit>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<LeftOutItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unreadable_kbs: Vec<UnreadableKb>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -257,6 +273,8 @@ pub struct LintOutcome {
     #[serde(default, skip_serializing_if = "is_false")]
     pub truncated: bool,
     pub findings: Vec<LintFinding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unreadable_kbs: Vec<UnreadableKb>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -338,6 +356,8 @@ pub struct HealthOutcome {
     pub cache_db_path: String,
     pub total_entries: usize,
     pub kbs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unreadable_kbs: Vec<UnreadableKb>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -398,6 +418,38 @@ pub enum Outcome {
 }
 
 impl Outcome {
+    pub fn unreadable_kbs(&self) -> &[UnreadableKb] {
+        match self {
+            Self::Orient(o) => &o.unreadable_kbs,
+            Self::Query(q) => &q.unreadable_kbs,
+            Self::Lint(l) => &l.unreadable_kbs,
+            Self::Health(h) => &h.unreadable_kbs,
+            Self::Init(_)
+            | Self::Entry(_)
+            | Self::Entries(_)
+            | Self::Section(_)
+            | Self::Write(_)
+            | Self::Meta(_)
+            | Self::Neighbors(_)
+            | Self::Schema(_)
+            | Self::Feedback(_)
+            | Self::QueueBoard(_)
+            | Self::QueueReady(_)
+            | Self::QueueCheckReady(_)
+            | Self::QueueReviewQueue(_)
+            | Self::QueueOldest(_)
+            | Self::QueueRetestDue(_)
+            | Self::QueueAsks(_)
+            | Self::QueuePullNext(_)
+            | Self::QueueReview(_)
+            | Self::Lease(_)
+            | Self::QueuePulse(_)
+            | Self::Commit(_)
+            | Self::Migrate(_)
+            | Self::Sync(_) => &[],
+        }
+    }
+
     pub fn kind_name(&self) -> &'static str {
         match self {
             Self::Init(_) => "init",

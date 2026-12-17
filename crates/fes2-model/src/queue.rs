@@ -344,6 +344,7 @@ mod tests {
             claim_worker: Some("worker-a".to_owned()),
             claim_ttl_secs: Some(600),
             cold_copy: false,
+            from_index: false,
         });
         let orient_json = serde_json::to_string(&orient_req).unwrap();
         let orient_back: Request = serde_json::from_str(&orient_json).unwrap();
@@ -366,6 +367,7 @@ mod tests {
             cache_db_path: "/tmp/c.db".to_owned(),
             total_entries: 3,
             kbs: vec!["proj".to_owned()],
+            unreadable_kbs: Vec::new(),
         }));
         let val = serde_json::to_value(&env).unwrap();
         assert_eq!(val["ok"], true);

@@ -1,5 +1,6 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
+use crate::library_cache::is_unreadable_error;
 use crate::lint_topology::lint_kb_topology;
 use crate::validate::{validate_entry_fields_for_lint, LintValidationContext};
 use crate::validate_state_rules::lint_kb_unique_while_open;
@@ -83,6 +84,11 @@ pub fn exec_lint(
 
     let mut findings = Vec::new();
     let mut checked_entries = 0usize;
+    let mut unreadable_kbs = if req.kb.is_none() {
+        scoped.unreadable_kbs()
+    } else {
+        Vec::new()
+    };
     for handle in handles {
         let vctx = LintValidationContext {
             scoped,
@@ -91,8 +97,25 @@ pub fn exec_lint(
             scope: &scope,
             permissive: req.permissive,
         };
-        lint_single_kb(&vctx, &mut checked_entries, &mut findings)?;
+        let mut kb_checked = 0usize;
+        let mut kb_findings = Vec::new();
+        match lint_single_kb(&vctx, &mut kb_checked, &mut kb_findings) {
+            Ok(()) => {
+                checked_entries += kb_checked;
+                findings.extend(kb_findings);
+            }
+            Err(err) if req.kb.is_none() && is_unreadable_error(&err) => {
+                unreadable_kbs.push(fes2_model::UnreadableKb {
+                    kb: handle.name().to_owned(),
+                    path: handle.root_dir().to_string_lossy().into_owned(),
+                    error_code: err.code,
+                    reason: err.message,
+                });
+            }
+            Err(err) => return Err(err),
+        }
     }
+    unreadable_kbs.sort_by(|a, b| a.kb.cmp(&b.kb));
 
     if !rule_filter.is_empty() {
         findings.retain(|f| rule_filter.contains(&f.rule.to_ascii_lowercase()));
@@ -122,6 +145,7 @@ pub fn exec_lint(
         warning_count,
         truncated,
         findings,
+        unreadable_kbs,
     })
 }
 

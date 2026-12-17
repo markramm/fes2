@@ -1,9 +1,10 @@
-use crate::library::KbHandle;
 use crate::ops_orient_sources::{
     filter_meta_tail_with_caps, meta_record_words, record_omitted_meta_left_out,
     select_meta_within_words,
 };
-use fes2_model::{EntryHit, EntryProjection, LeftOutItem, OrientProfileSpec, OrientSectionSpec};
+use fes2_model::{
+    EntryHit, EntryProjection, KbSchema, LeftOutItem, OrientProfileSpec, OrientSectionSpec,
+};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -181,21 +182,19 @@ fn estimate_json_words(val: &Value) -> usize {
     }
 }
 
-fn is_essential_focal_field(handle: &KbHandle, entry_type: &str, field: &str) -> bool {
+fn is_essential_focal_field(schema: Option<&KbSchema>, entry_type: &str, field: &str) -> bool {
     if matches!(field, "id" | "title" | "type" | "status" | "priority") {
         return true;
     }
-    handle
-        .schema()
-        .types
-        .get(entry_type)
+    schema
+        .and_then(|s| s.types.get(entry_type))
         .and_then(|t| t.state_machine.as_ref())
         .is_some_and(|sm| sm.field == field)
 }
 
 pub(crate) fn enforce_focal_budget(
     focal: &mut EntryProjection,
-    handle: &KbHandle,
+    schema: Option<&KbSchema>,
     section_name: &str,
     budget: usize,
     priority_kinds: &[String],
@@ -211,7 +210,7 @@ pub(crate) fn enforce_focal_budget(
     let mut non_essential: Vec<(String, usize)> = focal
         .fields
         .iter()
-        .filter(|(k, _)| !is_essential_focal_field(handle, &focal.entry_type, k))
+        .filter(|(k, _)| !is_essential_focal_field(schema, &focal.entry_type, k))
         .map(|(k, v)| (k.clone(), estimate_json_words(v)))
         .collect();
     non_essential.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));

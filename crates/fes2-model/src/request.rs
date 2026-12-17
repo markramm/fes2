@@ -118,6 +118,8 @@ pub struct OrientRequest {
     pub claim_ttl_secs: Option<u64>,
     #[serde(default)]
     pub cold_copy: bool,
+    #[serde(default)]
+    pub from_index: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -188,6 +190,8 @@ pub struct GetRequest {
     pub max_body_lines: Option<usize>,
     #[serde(default = "default_true")]
     pub include_fields: bool,
+    #[serde(default)]
+    pub from_index: bool,
 }
 
 impl Default for GetRequest {
@@ -197,6 +201,7 @@ impl Default for GetRequest {
             id: String::new(),
             max_body_lines: None,
             include_fields: true,
+            from_index: false,
         }
     }
 }

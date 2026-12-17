@@ -199,11 +199,16 @@ fn render_query_markdown(q: &QueryOutcome) -> String {
 }
 
 fn render_entry_markdown(e: &EntryProjection, hide_fields: bool) -> String {
+    let index_tag = if e.from_index {
+        " | Source: `index`"
+    } else {
+        ""
+    };
     let mut lines = vec![
         format!("# {} (`{}`)", e.title, e.entry_ref),
         String::new(),
         format!(
-            "- KB: `{}` | Type: `{}` | Epistemic: `{}` | Path: `{}`",
+            "- KB: `{}` | Type: `{}` | Epistemic: `{}` | Path: `{}`{index_tag}",
             e.kb,
             e.entry_type,
             ep_badge(e.epistemic.state),
@@ -239,6 +244,9 @@ fn render_orient_markdown(o: &OrientOutcome) -> String {
         return String::new();
     }
     let mut lines = vec![format!("# Library: `{}`", o.library)];
+    if o.from_index {
+        lines.push("- Source: `index`".to_owned());
+    }
     if let Some(prof) = &o.profile {
         lines.push(format!("- Profile: `{prof}`"));
     }

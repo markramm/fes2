@@ -311,13 +311,21 @@ fn render_text_outcome(outcome: &Outcome, view: RenderView) -> String {
             s.files_indexed,
             s.files_removed
         ),
-        Outcome::Health(h) => format!(
-            "[{}] KBs=[{}] entries={} cache={}",
-            h.library,
-            h.kbs.join(", "),
-            h.total_entries,
-            h.cache_db_path
-        ),
+        Outcome::Health(h) => {
+            let unrd = if h.unreadable_kbs.is_empty() {
+                String::new()
+            } else {
+                let names: Vec<&str> = h.unreadable_kbs.iter().map(|u| u.kb.as_str()).collect();
+                format!(" unreadable=[{}]", names.join(", "))
+            };
+            format!(
+                "[{}] KBs=[{}] entries={} cache={}{unrd}",
+                h.library,
+                h.kbs.join(", "),
+                h.total_entries,
+                h.cache_db_path
+            )
+        }
     }
 }
 
@@ -346,8 +354,14 @@ fn render_tags_text(q: &QueryOutcome) -> String {
 }
 
 fn render_query_text(q: &QueryOutcome) -> String {
+    let unrd = if q.unreadable_kbs.is_empty() {
+        String::new()
+    } else {
+        let names: Vec<&str> = q.unreadable_kbs.iter().map(|u| u.kb.as_str()).collect();
+        format!(" unreadable=[{}]", names.join(", "))
+    };
     let mut lines = vec![format!(
-        "[{}] match={:?} total={} searched=[{}]",
+        "[{}] match={:?} total={} searched=[{}]{unrd}",
         q.library,
         q.match_verdict,
         q.total,
@@ -389,9 +403,10 @@ fn render_query_text(q: &QueryOutcome) -> String {
 }
 
 fn render_entry_text(e: &EntryProjection, hide_fields: bool) -> String {
+    let index_tag = if e.from_index { " [from_index]" } else { "" };
     let mut lines = vec![
         format!(
-            "[{}] {} ({}, type={}) [{}]",
+            "[{}] {} ({}, type={}) [{}]{index_tag}",
             e.library,
             e.entry_ref,
             e.path,

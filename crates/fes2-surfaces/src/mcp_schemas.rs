@@ -43,7 +43,8 @@ fn read_query_tools() -> Vec<Value> {
                     "budget_words": { "type": "integer", "minimum": 1, "description": "Override word budget cap from the orient profile." },
                     "claim_worker": { "type": "string", "description": "Atomically acquire a WAL TTL lease on the focal entry for this worker ID (mutates WAL lease state)." },
                     "claim_ttl_secs": { "type": "integer", "minimum": 1, "description": "Lease TTL in seconds when 'claim_worker' is passed (defaults to 1800)." },
-                    "cold_copy": { "type": "boolean", "description": "Strip all frontmatter fields, meta_tail, and linked sections; emit prose body only for blind review." }
+                    "cold_copy": { "type": "boolean", "description": "Strip all frontmatter fields, meta_tail, and linked sections; emit prose body only for blind review." },
+                    "from_index": { "type": "boolean", "description": "Allow reading indexed KB summaries, focal metadata, and body from SQLite cache when source KB folders are unreadable." }
                 },
                 "additionalProperties": false
             }),
@@ -110,7 +111,8 @@ fn read_query_tools() -> Vec<Value> {
                     "id": { "type": "string", "description": "Single entry ID or 'kb:id' handle (mutually exclusive with 'ids')." },
                     "ids": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Non-empty batch of entry IDs or 'kb:id' handles." },
                     "max_body_lines": { "type": "integer", "minimum": 1, "description": "Truncate Markdown body to N lines (sets body_truncated=true)." },
-                    "include_fields": { "type": "boolean", "description": "Include frontmatter 'fields' map in projection (defaults to true; set false for body-only)." }
+                    "include_fields": { "type": "boolean", "description": "Include frontmatter 'fields' map in projection (defaults to true; set false for body-only)." },
+                    "from_index": { "type": "boolean", "description": "Read indexed entry metadata, body, and epistemic status from SQLite cache when the source KB folder is unreadable." }
                 },
                 "additionalProperties": false
             }),

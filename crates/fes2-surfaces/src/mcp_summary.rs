@@ -213,8 +213,9 @@ fn summarize_orient(o: &OrientOutcome) -> String {
         .as_deref()
         .map(|p| format!(" profile={p}"))
         .unwrap_or_default();
+    let idx_tag = if o.from_index { " [from_index]" } else { "" };
     lines.push(format!(
-        "[{}] orient:{prof} kbs={} sections={}",
+        "[{}] orient:{prof} kbs={} sections={}{idx_tag}",
         o.library,
         o.kbs.len(),
         o.sections.len()
@@ -304,9 +305,10 @@ fn summarize_query(q: &QueryOutcome) -> String {
 
 fn summarize_entry(e: &EntryProjection) -> String {
     let trunc = if e.body_truncated { " [truncated]" } else { "" };
+    let idx_tag = if e.from_index { " [from_index]" } else { "" };
     let preview = first_line_preview(&e.body, 100);
     format!(
-        "[{}] {} ({}, type={}) [{}]{trunc}\ntitle: {} | hash: {}\n{}",
+        "[{}] {} ({}, type={}) [{}]{trunc}{idx_tag}\ntitle: {} | hash: {}\n{}",
         e.library,
         e.entry_ref,
         e.path,

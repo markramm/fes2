@@ -23,6 +23,7 @@ pub fn exec_health(
         cache_db_path: scoped.cache_db_path().to_string_lossy().into_owned(),
         total_entries: index.total_entries_in_scope(&scope),
         kbs: scope.kbs(),
+        unreadable_kbs: scoped.unreadable_kbs(),
     })
 }
 
@@ -35,7 +36,16 @@ pub fn exec_query(
         scoped.resolve_kb_for(Some(kb), Capability::Read)?;
     }
     let scope = scoped.read_scope();
-    QueryPlanner::default().execute_query(index, scoped.library_name(), &scope, req)
+    let mut outcome =
+        QueryPlanner::default().execute_query(index, scoped.library_name(), &scope, req)?;
+    let unreadable = scoped.unreadable_kbs();
+    for u in &unreadable {
+        if !outcome.not_searched.contains(&u.kb) {
+            outcome.not_searched.push(u.kb.clone());
+        }
+    }
+    outcome.unreadable_kbs = unreadable;
+    Ok(outcome)
 }
 
 pub fn exec_get(
@@ -43,6 +53,17 @@ pub fn exec_get(
     index: &SqliteIndex,
     req: &GetRequest,
 ) -> Result<EntryProjection, FesError> {
+    if req.from_index {
+        let (kb_name, clean_id) =
+            locate_indexed_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Read)?;
+        return load_entry_projection_from_index(
+            scoped,
+            index,
+            &kb_name,
+            &clean_id,
+            req.max_body_lines,
+        );
+    }
     let (handle, clean_id, rel_path) =
         locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Read)?;
     load_entry_projection(
@@ -93,16 +114,7 @@ pub(crate) fn load_entry_projection(
     let epistemic = compute_epistemic_summary(index, handle.name(), id)?;
 
     let full_body = parsed.body_str();
-    let (body, body_truncated) = if let Some(max_l) = max_body_lines {
-        let all_lines: Vec<&str> = full_body.lines().collect();
-        if all_lines.len() > max_l {
-            (all_lines[..max_l].join("\n"), true)
-        } else {
-            (full_body.to_owned(), false)
-        }
-    } else {
-        (full_body.to_owned(), false)
-    };
+    let (body, body_truncated) = truncate_body_lines(full_body, max_body_lines);
 
     let eid = EntryId::parse_lenient(id)?;
     let meta_records = read_meta_with_status(handle, &eid, &parsed)?;
@@ -125,6 +137,59 @@ pub(crate) fn load_entry_projection(
         body_truncated,
         meta_tail: meta_records,
         meta_tail_omitted: std::collections::BTreeMap::new(),
+        from_index: false,
+    })
+}
+
+fn truncate_body_lines(full_body: &str, max_body_lines: Option<usize>) -> (String, bool) {
+    if let Some(max_l) = max_body_lines {
+        let all_lines: Vec<&str> = full_body.lines().collect();
+        if all_lines.len() > max_l {
+            (all_lines[..max_l].join("\n"), true)
+        } else {
+            (full_body.to_owned(), false)
+        }
+    } else {
+        (full_body.to_owned(), false)
+    }
+}
+
+pub(crate) fn load_entry_projection_from_index(
+    scoped: &ScopedLibrary<'_>,
+    index: &SqliteIndex,
+    kb: &str,
+    id: &str,
+    max_body_lines: Option<usize>,
+) -> Result<EntryProjection, FesError> {
+    let Some(rec) = index.get_indexed_entry(kb, id)? else {
+        return Err(FesError::new(
+            ErrorCode::NotFound,
+            format!("entry '{id}' not found in SQLite index for KB '{kb}'"),
+        ));
+    };
+    let fields: std::collections::BTreeMap<String, serde_json::Value> =
+        serde_json::from_str(&rec.fields_json).unwrap_or_default();
+    let epistemic = compute_epistemic_summary(index, kb, id)?;
+    let (body, body_truncated) = truncate_body_lines(&rec.body_text, max_body_lines);
+    Ok(EntryProjection {
+        library: scoped.library_name().to_owned(),
+        entry_ref: format!("{kb}:{id}"),
+        kb: kb.to_owned(),
+        id: rec.id,
+        title: rec.title,
+        entry_type: rec.entry_type,
+        path: rec.rel_path,
+        content_hash: rec.content_hash,
+        frontmatter_lines: rec.frontmatter_lines,
+        body_lines: rec.body_lines,
+        fields,
+        epistemic,
+        spans: rec.spans,
+        body,
+        body_truncated,
+        meta_tail: Vec::new(),
+        meta_tail_omitted: std::collections::BTreeMap::new(),
+        from_index: true,
     })
 }
 
@@ -287,13 +352,24 @@ pub(crate) fn locate_entry<'a>(
             }
         }
         match matches.len() {
-            0 => Err(FesError::new(
-                ErrorCode::NotFound,
-                format!(
-                    "entry '{id}' not found in library '{}'",
-                    scoped.library_name()
-                ),
-            )),
+            0 => {
+                let mut err = FesError::new(
+                    ErrorCode::NotFound,
+                    format!(
+                        "entry '{id}' not found in library '{}'",
+                        scoped.library_name()
+                    ),
+                );
+                let unreadable = scoped.unreadable_kbs();
+                if !unreadable.is_empty() {
+                    let names: Vec<&str> = unreadable.iter().map(|u| u.kb.as_str()).collect();
+                    err = err.with_suggestion(format!(
+                        "Unreadable KB(s) skipped ({}). Pass --from-index to read cached index entries.",
+                        names.join(", ")
+                    ));
+                }
+                Err(err)
+            }
             1 => {
                 let (h, path) = matches.remove(0);
                 scoped.require_capability(h.name(), cap)?;
@@ -311,6 +387,67 @@ pub(crate) fn locate_entry<'a>(
                 .with_candidate_kbs(cands))
             }
         }
+    }
+}
+
+pub(crate) fn locate_indexed_entry(
+    scoped: &ScopedLibrary<'_>,
+    index: &SqliteIndex,
+    kb_opt: Option<&str>,
+    raw_id: &str,
+    cap: Capability,
+) -> Result<(String, String), FesError> {
+    let (prefix_kb, id) = fes2_model::split_entry_ref(raw_id);
+    let effective_kb = prefix_kb.or(kb_opt);
+    if let Some(kb) = effective_kb {
+        let is_readable = scoped.resolve_kb_for(Some(kb), Capability::Read).is_ok();
+        let is_unreadable = scoped.find_unreadable(kb).is_some();
+        if !is_readable && !is_unreadable {
+            scoped.resolve_kb_for(Some(kb), Capability::Read)?;
+        }
+        scoped.require_capability(kb, cap)?;
+        if !index.entry_exists(kb, id) {
+            return Err(FesError::new(
+                ErrorCode::NotFound,
+                format!("entry '{id}' not found in SQLite index for KB '{kb}'"),
+            ));
+        }
+        return Ok((kb.to_owned(), id.to_owned()));
+    }
+
+    let mut permitted_kbs: std::collections::BTreeSet<String> = scoped
+        .authorized_handles(Capability::Read)
+        .into_iter()
+        .map(|h| h.name().to_owned())
+        .collect();
+    for u in scoped.unreadable_kbs() {
+        permitted_kbs.insert(u.kb);
+    }
+    let matches: Vec<String> = permitted_kbs
+        .into_iter()
+        .filter(|kb| index.entry_exists(kb, id))
+        .collect();
+    match matches.len() {
+        0 => Err(FesError::new(
+            ErrorCode::NotFound,
+            format!(
+                "entry '{id}' not found in SQLite index for library '{}'",
+                scoped.library_name()
+            ),
+        )),
+        1 => {
+            let kb = matches[0].clone();
+            scoped.require_capability(&kb, cap)?;
+            Ok((kb, id.to_owned()))
+        }
+        _ => Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!(
+                "entry '{id}' exists in multiple KBs ({}); disambiguate with -k <kb> or '<kb>:{id}'",
+                matches.join(", ")
+            ),
+        )
+        .with_candidate_kbs(matches)),
     }
 }
 

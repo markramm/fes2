@@ -116,6 +116,7 @@ fn park_normalizes_unpadded_retest_after_date_and_review_requires_review_state()
             id: "item-park".into(),
             include_fields: true,
             max_body_lines: None,
+            from_index: false,
         }))
         .unwrap()
     else {

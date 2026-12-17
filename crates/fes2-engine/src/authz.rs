@@ -1,5 +1,5 @@
 use crate::library::{KbHandle, LibraryContext};
-use fes2_model::{Capability, ErrorCode, FesError, Principal, ReadScope};
+use fes2_model::{Capability, ErrorCode, FesError, Principal, ReadScope, UnreadableKb};
 use std::path::Path;
 
 /// Authorization seam deciding whether `principal` holds `capability` on collection `kb` (ADR-0010 §3).
@@ -68,6 +68,22 @@ impl<'a> ScopedLibrary<'a> {
             .collect()
     }
 
+    pub fn unreadable_kbs(&self) -> Vec<UnreadableKb> {
+        self.ctx
+            .unreadable_kbs()
+            .iter()
+            .filter(|u| self.auth.permits(self.principal, &u.kb, Capability::Read))
+            .cloned()
+            .collect()
+    }
+
+    pub fn find_unreadable(&self, kb: &str) -> Option<&'a UnreadableKb> {
+        if !self.auth.permits(self.principal, kb, Capability::Read) {
+            return None;
+        }
+        self.ctx.find_unreadable(kb)
+    }
+
     pub fn require_capability(&self, kb: &str, cap: Capability) -> Result<(), FesError> {
         if self.auth.permits(self.principal, kb, cap) {
             return Ok(());
@@ -89,6 +105,19 @@ impl<'a> ScopedLibrary<'a> {
     ) -> Result<&'a KbHandle, FesError> {
         if let Some(name) = requested {
             let Ok(handle) = self.ctx.resolve_kb(Some(name)) else {
+                if let Some(u) = self.ctx.find_unreadable(name) {
+                    self.require_capability(name, cap)?;
+                    return Err(FesError::new(
+                        u.error_code,
+                        format!(
+                            "knowledge base '{name}' at '{}' is unreadable: {}",
+                            u.path, u.reason
+                        ),
+                    )
+                    .with_suggestion(
+                        "Check directory permissions/sandbox access, or pass --from-index on `get` / `orient` to read cached index data.",
+                    ));
+                }
                 return Err(FesError::new(
                     ErrorCode::KbNotFound,
                     format!(
@@ -105,10 +134,24 @@ impl<'a> ScopedLibrary<'a> {
         let candidates = self.authorized_handles(cap);
         match candidates.len() {
             1 => Ok(candidates[0]),
-            0 if self.ctx.kb_names().is_empty() => Err(FesError::new(
-                ErrorCode::KbNotFound,
-                "no knowledge bases registered",
-            )),
+            0 if self.ctx.kb_names().is_empty() => {
+                if let Some(first) = self.unreadable_kbs().first() {
+                    return Err(FesError::new(
+                        first.error_code,
+                        format!(
+                            "knowledge base '{}' in library '{}' is unreadable: {}",
+                            first.kb, self.ctx.library_name, first.reason
+                        ),
+                    )
+                    .with_suggestion(
+                        "Check directory permissions/sandbox access, or pass --from-index on `get` / `orient` to read cached index data.",
+                    ));
+                }
+                Err(FesError::new(
+                    ErrorCode::KbNotFound,
+                    "no knowledge bases registered",
+                ))
+            }
             0 => Err(FesError::new(
                 ErrorCode::PermissionDenied,
                 format!(

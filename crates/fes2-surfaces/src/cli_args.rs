@@ -172,6 +172,9 @@ pub enum Commands {
         /// Omit all frontmatter fields, meta_tail, and linked sections; emit prose body only
         #[arg(long = "cold-copy")]
         cold_copy: bool,
+        /// Allow reading indexed KB summaries, focal metadata, and body from SQLite cache when source KB folders are unreadable
+        #[arg(long = "from-index")]
+        from_index: bool,
     },
 
     /// Inspect effective KB schemas: types, fields, enums, state machines, relations, and orient profiles
@@ -209,6 +212,9 @@ pub enum Commands {
         /// Omit frontmatter `fields` from output
         #[arg(long = "no-fields", visible_alias = "body-only")]
         no_fields: bool,
+        /// Read indexed entry metadata, body, and epistemic status from SQLite cache when the source KB folder is unreadable
+        #[arg(long = "from-index")]
+        from_index: bool,
     },
 
     /// Read a specific heading subtree or `^block-id` span with its verification `value_hash`

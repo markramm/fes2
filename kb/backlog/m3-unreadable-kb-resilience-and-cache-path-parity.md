@@ -4,7 +4,7 @@ title: "M3.x: Graceful per-KB degradation for unreadable folders, index-only rea
 type: backlog_item
 summary: "Degrade gracefully per-KB when a library contains unreadable or sandbox-blocked folders, support explicit --from-index read fallback, and align macOS cache-path docs with actual runtime paths."
 kind: feature
-status: accepted
+status: in_progress
 milestone: M3
 priority: medium
 effort: S
