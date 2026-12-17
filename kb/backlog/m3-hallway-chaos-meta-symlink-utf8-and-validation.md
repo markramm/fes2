@@ -6,7 +6,7 @@ summary: "Close critical .kb/meta/<id>.jsonl outside-root symlink escape, preven
 kind: bug
 priority: high
 rank: 19
-status: accepted
+status: done
 tags:
   - m3
   - security
