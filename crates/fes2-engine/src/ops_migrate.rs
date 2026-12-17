@@ -2,8 +2,10 @@ use crate::fs_lock::{
     atomic_write_bytes, atomic_write_str, copy_non_entry_files, ensure_gitignore_entry,
 };
 use crate::ops_migrate_io::{
-    check_git_worktree_state, copy_existing_meta_files, copy_skipped_entries_to_out,
-    infer_single_kb_name, write_meta_file_merged, GitWorktreeState,
+    check_ancestors_contained, check_git_worktree_state, copy_existing_meta_files,
+    copy_skipped_entries_to_out, infer_single_kb_name, resolve_contained_dest_dir,
+    resolve_contained_source_dir, write_library_toml_entries, write_meta_file_merged,
+    GitWorktreeState,
 };
 use crate::ops_migrate_pin::diff_label;
 use crate::ops_migrate_schema::{build_v2_kb_yaml, SchemaEntryInput};
@@ -13,7 +15,7 @@ use crate::ops_migrate_transform::{
 use crate::ops_migrate_types::{
     coerce_mixed_scalars_for_schema, collect_markdown_files, load_kb_migrate_config, TypeNormalizer,
 };
-use fes2_model::{EntryId, ErrorCode, FesError, MigrateOutcome, MigrateRequest};
+use fes2_model::{ErrorCode, FesError, MigrateOutcome, MigrateRequest};
 use fes2_patch::render_unified_diff;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -208,6 +210,12 @@ fn discover_source_kbs(req: &MigrateRequest) -> Result<Vec<DiscoveredKb>, FesErr
             format!("failed listing '{}': {e}", req.source.display()),
         )
     })?;
+    let canon_source = std::fs::canonicalize(&req.source).map_err(|e| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed resolving '{}': {e}", req.source.display()),
+        )
+    })?;
     let mut child_dirs = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
@@ -215,6 +223,12 @@ fn discover_source_kbs(req: &MigrateRequest) -> Result<Vec<DiscoveredKb>, FesErr
             let fname = entry.file_name();
             let name = fname.to_string_lossy();
             if !name.starts_with('.') && path.join("kb.yaml").is_file() {
+                check_ancestors_contained(
+                    &req.source,
+                    &canon_source,
+                    &path,
+                    &format!("discovered KB directory '{name}'"),
+                )?;
                 child_dirs.push(path);
             }
         }
@@ -267,11 +281,10 @@ fn discover_from_library_toml(
     if let Some(kbs_tbl) = val.get("kbs").and_then(toml::Value::as_table) {
         for (kb_key, entry) in kbs_tbl {
             let rel = entry
-                .get("path")
-                .and_then(toml::Value::as_str)
+                .as_str()
+                .or_else(|| entry.get("path").and_then(toml::Value::as_str))
                 .unwrap_or(kb_key.as_str());
-            let rel_dir = PathBuf::from(rel);
-            let source_dir = source_root.join(&rel_dir);
+            let (rel_dir, source_dir) = resolve_contained_source_dir(source_root, rel, kb_key)?;
             if source_dir.is_dir() {
                 let name = if kbs_tbl.len() == 1 {
                     override_name.unwrap_or(kb_key).to_owned()
@@ -354,13 +367,7 @@ fn prepare_kb(
     };
 
     let dest_dir = match &req.out {
-        Some(out_root) => {
-            if kb.rel_dir.as_os_str().is_empty() {
-                out_root.clone()
-            } else {
-                out_root.join(&kb.rel_dir)
-            }
-        }
+        Some(out_root) => resolve_contained_dest_dir(out_root, &kb.rel_dir, &kb.name)?,
         None => kb.source_dir.clone(),
     };
 
@@ -535,43 +542,4 @@ fn write_migrated_kbs(
         }
     }
     Ok(())
-}
-
-fn resolve_migrated_library_name(source_root: &Path, out_root: &Path) -> String {
-    let source_toml = source_root.join(".fes2-library.toml");
-    if let Ok(raw) = std::fs::read_to_string(&source_toml) {
-        if let Ok(parsed) = toml::from_str::<toml::Value>(&raw) {
-            if let Some(name) = parsed
-                .get("library")
-                .and_then(toml::Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                return name.to_owned();
-            }
-        }
-    }
-    out_root
-        .file_name()
-        .and_then(|s| s.to_str())
-        .map(EntryId::slugify)
-        .unwrap_or_else(|| "migrated".to_owned())
-}
-
-pub(crate) fn write_library_toml_entries(
-    source_root: &Path,
-    out_root: &Path,
-    kbs: &[(&str, &Path)],
-) -> Result<(), FesError> {
-    let lib_name = resolve_migrated_library_name(source_root, out_root);
-    let mut out = format!("library = \"{}\"\n", lib_name.replace('"', ""));
-    for (name, rel_dir) in kbs {
-        let rel = if rel_dir.as_os_str().is_empty() {
-            *name
-        } else {
-            rel_dir.to_str().unwrap_or(*name)
-        };
-        out.push_str(&format!("\n[kbs.{name}]\npath = \"{rel}\"\n"));
-    }
-    atomic_write_str(&out_root.join(".fes2-library.toml"), &out)
 }

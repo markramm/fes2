@@ -16,12 +16,7 @@ impl KbSchema {
             )
             .with_suggestion("Run 'fes2 migrate' or set 'version: 2' in kb.yaml."));
         }
-        if self.name.trim().is_empty() {
-            return Err(FesError::new(
-                ErrorCode::SchemaMismatch,
-                "kb.yaml 'name' must not be empty",
-            ));
-        }
+        crate::validate_safe_name("kb.yaml 'name'", &self.name)?;
         crate::glob::validate_ignore_globs(&self.ignore_globs)?;
         for (rel_name, rel) in &self.relations {
             if rel.topology == Some(RelationTopology::Tree) && rel.parent.is_none() {

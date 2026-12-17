@@ -3,7 +3,8 @@ use crate::fs_lock::{atomic_write_str, KbWriteLock};
 use crate::library::KbHandle;
 use crate::ops_read::{locate_entry, read_meta_with_status};
 use crate::ops_write_paths::{
-    ensure_contained_parent_dir, resolve_contained_md_path, validate_move_destination,
+    archive_stale_meta_ledger, ensure_contained_parent_dir, resolve_contained_md_path,
+    validate_move_destination,
 };
 use crate::validate::{
     coerce_fields_for_type, prepare_new_entry, validate_entry_fields, validate_patch_fields,
@@ -85,7 +86,13 @@ pub fn exec_create(
     }
 
     ensure_contained_parent_dir(handle, &abs_path, "create")?;
-    atomic_write_str(&abs_path, &md)?;
+    let archived_meta = archive_stale_meta_ledger(handle, &eid)?;
+    if let Err(err) = atomic_write_str(&abs_path, &md) {
+        if let Some((orig_meta, archived_path)) = archived_meta {
+            let _ = std::fs::rename(archived_path, orig_meta);
+        }
+        return Err(err);
+    }
     index.sync_kb(&handle.as_disk_source())?;
     let scope = scoped.read_scope();
     let ep = compute_epistemic_summary(index, handle.name(), eid.as_str(), &scope)?;

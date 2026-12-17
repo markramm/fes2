@@ -1,18 +1,22 @@
 use crate::authz::ScopedLibrary;
+use crate::fs_lock::{atomic_write_bytes, KbWriteLock};
 use crate::library::KbHandle;
 use crate::ops_queue_gates::ClaimableEntryInfo;
 use crate::ops_queue_helpers::{
     append_queue_meta_record, claimable_slots_for, next_queue_meta_id, ClaimableSlots,
 };
 use crate::ops_write::exec_patch;
+use crate::ops_write_paths::resolve_contained_md_path;
 use chrono::{DateTime, SecondsFormat, Utc};
 use fes2_index::SqliteIndex;
 use fes2_model::{
-    Capability, EntryId, FesError, FieldType, MetaKind, MetaRecord, PatchOp, PatchRequest, TypeSpec,
+    Capability, EntryId, ErrorCode, FesError, FieldType, MetaKind, MetaRecord, PatchOp,
+    PatchRequest, TypeSpec,
 };
-use fes2_patch::parse_meta_jsonl;
+use fes2_patch::{compute_blake3_hex, parse_meta_jsonl};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 pub(crate) struct DurableClaimApply<'a> {
     pub handle: &'a KbHandle,
@@ -183,8 +187,32 @@ pub(crate) fn apply_durable_claim_on_disk(
             value: Value::String(params.worker.to_owned()),
         });
     }
+    let mut rollback_target: Option<(PathBuf, Vec<u8>)> = None;
+    let mut patched_hash: Option<String> = None;
     if !ops.is_empty() {
-        exec_patch(
+        let rel_path = index
+            .entry_rel_path(params.handle.name(), params.clean_id)
+            .ok_or_else(|| {
+                FesError::new(
+                    ErrorCode::NotFound,
+                    format!(
+                        "entry '{}:{}' not found in index",
+                        params.handle.name(),
+                        params.clean_id
+                    ),
+                )
+            })?;
+        let abs_path = resolve_contained_md_path(params.handle, &rel_path, "durable claim")?;
+        let orig_bytes = std::fs::read(&abs_path).map_err(|e| {
+            FesError::new(
+                ErrorCode::IoError,
+                format!(
+                    "failed reading '{}' before durable claim: {e}",
+                    abs_path.display()
+                ),
+            )
+        })?;
+        let write_out = exec_patch(
             scoped,
             index,
             &PatchRequest {
@@ -196,8 +224,31 @@ pub(crate) fn apply_durable_claim_on_disk(
                 dry_run: false,
             },
         )?;
+        if write_out.changed && compute_blake3_hex(&orig_bytes) == params.info.content_hash {
+            rollback_target = Some((abs_path, orig_bytes));
+            patched_hash = Some(write_out.content_hash);
+        }
     }
 
+    let record = build_durable_claim_meta_record(params);
+    if let Err(err) = append_queue_meta_record(params.handle, params.clean_id, &record, index) {
+        if let (Some((abs_path, orig_bytes)), Some(expected_patched)) =
+            (rollback_target, patched_hash)
+        {
+            rollback_durable_claim_md(
+                params.handle,
+                index,
+                &abs_path,
+                &orig_bytes,
+                &expected_patched,
+            );
+        }
+        return Err(err);
+    }
+    Ok(resulting_status)
+}
+
+fn build_durable_claim_meta_record(params: &DurableClaimApply<'_>) -> MetaRecord {
     let mut claim_obj = serde_json::Map::new();
     claim_obj.insert("action".to_owned(), json!("claimed"));
     claim_obj.insert("worker_id".to_owned(), json!(params.worker));
@@ -213,7 +264,7 @@ pub(crate) fn apply_durable_claim_on_disk(
     let mut data = BTreeMap::new();
     data.insert("durable_claim".to_owned(), Value::Object(claim_obj));
     let (now, rec_id) = next_queue_meta_id();
-    let record = MetaRecord {
+    MetaRecord {
         id: rec_id,
         ts: now,
         author: params.worker.to_owned(),
@@ -228,9 +279,24 @@ pub(crate) fn apply_durable_claim_on_disk(
         supersedes: None,
         data,
         note: format!("durable claim acquired by {}", params.worker),
-    };
-    append_queue_meta_record(params.handle, params.clean_id, &record, index)?;
-    Ok(resulting_status)
+    }
+}
+
+fn rollback_durable_claim_md(
+    handle: &KbHandle,
+    index: &mut SqliteIndex,
+    abs_path: &std::path::Path,
+    orig_bytes: &[u8],
+    expected_patched: &str,
+) {
+    if let Ok(_guard) = KbWriteLock::acquire(handle) {
+        let matches_patched = std::fs::read(abs_path)
+            .ok()
+            .is_some_and(|cur| compute_blake3_hex(&cur) == expected_patched);
+        if matches_patched && atomic_write_bytes(abs_path, orig_bytes).is_ok() {
+            let _ = index.sync_kb(&handle.as_disk_source());
+        }
+    }
 }
 
 pub(crate) fn durable_release_patch_ops(

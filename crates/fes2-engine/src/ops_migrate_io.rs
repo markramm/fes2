@@ -1,10 +1,10 @@
-use crate::fs_lock::atomic_write_bytes;
+use crate::fs_lock::{atomic_write_bytes, atomic_write_str};
 use crate::ops_migrate::PreparedKb;
 use crate::ops_migrate_transform::TransformedEntry;
 use fes2_model::{EntryId, ErrorCode, FesError, MetaRecord, MigrateOutcome};
 use fes2_patch::{encode_meta_jsonl_line, parse_meta_jsonl};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 pub(crate) enum GitWorktreeState {
@@ -120,12 +120,26 @@ fn merge_meta_file_paths(src_path: &Path, dst_path: &Path) -> Result<(), FesErro
             format!("failed reading '{}': {e}", dst_path.display()),
         )
     })?;
-    let Ok(src_recs) = parse_meta_jsonl(&src_raw) else {
-        return Ok(());
-    };
-    let Ok(mut dst_recs) = parse_meta_jsonl(&dst_raw) else {
-        return Ok(());
-    };
+    let src_recs = parse_meta_jsonl(&src_raw).map_err(|err| {
+        FesError::new(
+            err.code,
+            format!(
+                "failed parsing source meta ledger '{}': {}",
+                src_path.display(),
+                err.message
+            ),
+        )
+    })?;
+    let mut dst_recs = parse_meta_jsonl(&dst_raw).map_err(|err| {
+        FesError::new(
+            err.code,
+            format!(
+                "failed parsing destination meta ledger '{}': {}",
+                dst_path.display(),
+                err.message
+            ),
+        )
+    })?;
     let (added, updated) = merge_meta_records(&mut dst_recs, &src_recs);
     if added == 0 && !updated {
         return Ok(());
@@ -346,4 +360,180 @@ pub(crate) fn infer_single_kb_name(kb_dir: &Path, override_name: Option<&str>) -
         .and_then(|s| s.to_str())
         .map(EntryId::slugify)
         .unwrap_or_else(|| "kb".to_owned())
+}
+
+pub(crate) fn validate_contained_rel_dir(raw: &str, label: &str) -> Result<PathBuf, FesError> {
+    let has_drive =
+        raw.len() >= 2 && raw.as_bytes()[0].is_ascii_alphabetic() && raw.as_bytes()[1] == b':';
+    if raw.contains('\0')
+        || raw.contains('\\')
+        || raw.chars().any(char::is_control)
+        || raw == "~"
+        || raw.starts_with("~/")
+        || has_drive
+        || raw.starts_with('/')
+        || Path::new(raw).is_absolute()
+    {
+        return Err(FesError::new(
+            ErrorCode::OutsideKbRoot,
+            format!("{label} must be a relative path contained within the root"),
+        ));
+    }
+    let mut clean = PathBuf::new();
+    for comp in Path::new(raw).components() {
+        match comp {
+            Component::CurDir => {}
+            Component::Normal(seg) => clean.push(seg),
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(FesError::new(
+                    ErrorCode::OutsideKbRoot,
+                    format!("{label} escapes root via forbidden path component"),
+                ));
+            }
+        }
+    }
+    Ok(clean)
+}
+
+pub(crate) fn check_ancestors_contained(
+    root: &Path,
+    canon_root: &Path,
+    target: &Path,
+    label: &str,
+) -> Result<(), FesError> {
+    let mut cur = Some(target);
+    while let Some(path) = cur {
+        if std::fs::symlink_metadata(path).is_ok() {
+            let canon = std::fs::canonicalize(path).map_err(|e| {
+                FesError::new(
+                    ErrorCode::OutsideKbRoot,
+                    format!(
+                        "{label} resolves to broken or escaping symlink '{}': {e}",
+                        path.display()
+                    ),
+                )
+            })?;
+            if !canon.starts_with(canon_root) {
+                return Err(FesError::new(
+                    ErrorCode::OutsideKbRoot,
+                    format!(
+                        "{label} escapes root '{}' via '{}'",
+                        canon_root.display(),
+                        path.display()
+                    ),
+                ));
+            }
+            break;
+        }
+        if path == root {
+            break;
+        }
+        cur = path.parent();
+    }
+    Ok(())
+}
+
+pub(crate) fn resolve_contained_source_dir(
+    source_root: &Path,
+    raw_rel: &str,
+    kb_key: &str,
+) -> Result<(PathBuf, PathBuf), FesError> {
+    let label = format!("KB '{kb_key}' path '{raw_rel}' in .fes2-library.toml");
+    let clean_rel = validate_contained_rel_dir(raw_rel, &label)?;
+    let canon_root = std::fs::canonicalize(source_root).map_err(|e| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!(
+                "failed resolving source root '{}': {e}",
+                source_root.display()
+            ),
+        )
+    })?;
+    let source_dir = if clean_rel.as_os_str().is_empty() {
+        source_root.to_path_buf()
+    } else {
+        source_root.join(&clean_rel)
+    };
+    check_ancestors_contained(source_root, &canon_root, &source_dir, &label)?;
+    Ok((clean_rel, source_dir))
+}
+
+pub(crate) fn resolve_contained_dest_dir(
+    out_root: &Path,
+    rel_dir: &Path,
+    kb_name: &str,
+) -> Result<PathBuf, FesError> {
+    let label = format!("migration destination for KB '{kb_name}'");
+    let rel_str = rel_dir.to_str().ok_or_else(|| {
+        FesError::new(
+            ErrorCode::OutsideKbRoot,
+            format!("{label} contains non-UTF-8 path"),
+        )
+    })?;
+    let clean_rel = validate_contained_rel_dir(rel_str, &label)?;
+    let dest_dir = if clean_rel.as_os_str().is_empty() {
+        out_root.to_path_buf()
+    } else {
+        out_root.join(&clean_rel)
+    };
+    if std::fs::symlink_metadata(out_root).is_ok() {
+        let canon_out = std::fs::canonicalize(out_root).map_err(|e| {
+            FesError::new(
+                ErrorCode::OutsideKbRoot,
+                format!("failed resolving output root '{}': {e}", out_root.display()),
+            )
+        })?;
+        check_ancestors_contained(out_root, &canon_out, &dest_dir, &label)?;
+    }
+    Ok(dest_dir)
+}
+
+fn resolve_migrated_library_name(source_root: &Path, out_root: &Path) -> String {
+    let source_toml = source_root.join(".fes2-library.toml");
+    if let Ok(raw) = std::fs::read_to_string(&source_toml) {
+        if let Ok(parsed) = toml::from_str::<toml::Value>(&raw) {
+            if let Some(name) = parsed
+                .get("library")
+                .and_then(toml::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                return name.to_owned();
+            }
+        }
+    }
+    out_root
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(EntryId::slugify)
+        .unwrap_or_else(|| "migrated".to_owned())
+}
+
+pub(crate) fn write_library_toml_entries(
+    source_root: &Path,
+    out_root: &Path,
+    kbs: &[(&str, &Path)],
+) -> Result<(), FesError> {
+    let lib_name = resolve_migrated_library_name(source_root, out_root);
+    let mut root = toml::map::Map::new();
+    root.insert("library".to_owned(), toml::Value::String(lib_name));
+    let mut kbs_tbl = toml::map::Map::new();
+    for (name, rel_dir) in kbs {
+        let rel = if rel_dir.as_os_str().is_empty() {
+            (*name).to_owned()
+        } else {
+            rel_dir.to_string_lossy().replace('\\', "/")
+        };
+        let mut entry = toml::map::Map::new();
+        entry.insert("path".to_owned(), toml::Value::String(rel));
+        kbs_tbl.insert((*name).to_owned(), toml::Value::Table(entry));
+    }
+    root.insert("kbs".to_owned(), toml::Value::Table(kbs_tbl));
+    let out = toml::to_string_pretty(&toml::Value::Table(root)).map_err(|e| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed serializing .fes2-library.toml: {e}"),
+        )
+    })?;
+    atomic_write_str(&out_root.join(".fes2-library.toml"), &out)
 }

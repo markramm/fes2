@@ -1,5 +1,6 @@
 use crate::fs_lock::{atomic_write_bytes, copy_kb_tree_safe, validate_out_not_nested_in_source};
-use crate::ops_migrate::{write_library_toml_entries, DiscoveredKb};
+use crate::ops_migrate::DiscoveredKb;
+use crate::ops_migrate_io::{resolve_contained_dest_dir, write_library_toml_entries};
 use crate::ops_migrate_transform::{extract_first_h1, value_as_trimmed_string};
 use crate::ops_migrate_types::{
     collect_markdown_files, load_kb_migrate_config, patch_type_byte_preserving, KbMigrateConfig,
@@ -115,13 +116,7 @@ fn prepare_pin_kb(
     let entries = build_pinned_entries(&ctx, &mut used_ids_lower, candidates, outcome);
 
     let dest_dir = match &req.out {
-        Some(out_root) => {
-            if kb.rel_dir.as_os_str().is_empty() {
-                out_root.clone()
-            } else {
-                out_root.join(&kb.rel_dir)
-            }
-        }
+        Some(out_root) => resolve_contained_dest_dir(out_root, &kb.rel_dir, &kb.name)?,
         None => kb.source_dir.clone(),
     };
 

@@ -64,5 +64,6 @@ pub use schema::{
     RelationTopology, StateMachineSpec, StateRequirementSpec, TransitionRule, TreeParent, TypeSpec,
     DEFAULT_SETTLED_STATES, UNIVERSAL_OPTIONAL_FIELDS, UNIVERSAL_REQUIRED_FIELDS,
 };
+pub use schema_validate_orient::validate_safe_name;
 pub use templates::render_init_kb_yaml;
 pub use where_clause::{WhereClause, WhereOperator};

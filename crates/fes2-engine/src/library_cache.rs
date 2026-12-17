@@ -210,6 +210,23 @@ fn resolve_cache_dir(override_dir: Option<&Path>) -> Result<PathBuf, FesError> {
     ))
 }
 
+fn sanitize_cache_name_segment(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+            out.push(ch);
+        } else {
+            out.push('_');
+        }
+    }
+    let trimmed = out.trim_matches('_');
+    if trimmed.is_empty() {
+        "library".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
 pub(crate) fn compute_cache_db_path(
     library_name: &str,
     anchor_path: &Path,
@@ -222,9 +239,12 @@ pub(crate) fn compute_cache_db_path(
         .chars()
         .take(8)
         .collect::<String>();
-    let db_filename = format!("{library_name}-{short_hash}.db");
+    let safe_name = sanitize_cache_name_segment(library_name);
+    let db_filename = format!("{safe_name}-{short_hash}.db");
     let cache_dir = resolve_cache_dir(override_dir)?;
-    Ok(cache_dir.join(db_filename))
+    let db_path = cache_dir.join(&db_filename);
+    debug_assert_eq!(db_path.parent(), Some(cache_dir.as_path()));
+    Ok(db_path)
 }
 
 #[derive(Debug, Clone, Default)]
@@ -278,4 +298,40 @@ pub(crate) fn sync_specific_kbs(
         index.checkpoint_wal();
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compute_cache_db_path;
+    use std::path::Path;
+    use tempfile::TempDir;
+
+    #[test]
+    fn compute_cache_db_path_sanitizes_traversal_and_keeps_leases_in_cache_dir() {
+        let tmp = TempDir::new().unwrap();
+        let cache_dir = tmp.path().join("cache");
+        for malicious in [
+            "../../pwn/x",
+            "foo/../../../pwn",
+            "..\\..\\pwn\\y",
+            "..",
+            ".",
+            "a/b/c",
+            "bad\0name",
+        ] {
+            let db_path =
+                compute_cache_db_path(malicious, Path::new("/tmp/anchor"), Some(&cache_dir))
+                    .unwrap();
+            assert_eq!(
+                db_path.parent(),
+                Some(cache_dir.as_path()),
+                "cache DB escaped cache_dir for '{malicious}': {}",
+                db_path.display()
+            );
+            let leases_path = db_path.parent().unwrap().join("leases.db");
+            assert_eq!(leases_path, cache_dir.join("leases.db"));
+            let fname = db_path.file_name().unwrap().to_str().unwrap();
+            assert!(!fname.contains('/') && !fname.contains('\\') && !fname.contains(".."));
+        }
+    }
 }
