@@ -4,11 +4,11 @@ title: "M3.x: Evaluate v1 CLI/MCP compatibility shim, plugin-hook escape hatches
 type: backlog_item
 summary: "Record native FeS2 CLI/MCP cutover (no v1 compatibility shim), document extension boundaries for imperative v1 plugin hooks not expressible in kb.yaml v2, and reconcile ADR/design docs with implemented crates/ behavior."
 kind: feature
-status: proposed
+status: accepted
 milestone: M3
 priority: medium
 effort: S
-rank: 0
+rank: 23
 subtask_of: m3-migration-and-production-cutover
 tracks:
   - adr-0002

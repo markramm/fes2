@@ -4,11 +4,11 @@ title: "M3.x: Fix create path traversal, RPC Authorizer bypass on Migrate/Init/F
 type: backlog_item
 summary: "Close path traversal in exec_create template expansion, enforce Authorizer/ScopedLibrary checks on Migrate/Init/Feedback over HTTP RPC, harden daemon session cookies and Unix socket auth against cross-port localhost CSRF and spoofing, and use O_EXCL temp files in atomic_write_bytes."
 kind: bug
-status: proposed
+status: accepted
 milestone: M3
 priority: critical
 effort: M
-rank: 0
+rank: 16
 subtask_of: m3-migration-and-production-cutover
 tracks:
   - adr-0001

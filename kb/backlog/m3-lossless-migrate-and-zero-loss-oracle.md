@@ -4,11 +4,11 @@ title: "M3.x: Lossless fes migrate — stop dropping sources, fields, statuses, 
 type: backlog_item
 summary: "Eliminate silent data loss in fes migrate (sources truncation, stripped unextracted fields, retest_after stripping, reset task statuses, truncated claims/updates, clobbered .kb/meta ledgers, collapsed relation names, and full YAML re-serialization) and gate M3 on a zero-loss round-trip oracle."
 kind: bug
-status: proposed
+status: accepted
 milestone: M3
 priority: critical
 effort: L
-rank: 0
+rank: 17
 subtask_of: m3-migration-and-production-cutover
 tracks:
   - adr-0001
