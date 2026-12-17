@@ -7,7 +7,7 @@ blocked_by:
   - m2b-protocols-query-algebra-and-rest-sse
 effort: M
 kind: epic
-milestone: M3
+milestone: M5
 priority: medium
 rank: 14
 status: planned

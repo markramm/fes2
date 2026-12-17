@@ -6,7 +6,7 @@ effort: M
 kind: docs
 milestone: M3
 priority: high
-rank: 0
+rank: 1
 status: accepted
 subtask_of: m3-migration-and-production-cutover
 tracks:

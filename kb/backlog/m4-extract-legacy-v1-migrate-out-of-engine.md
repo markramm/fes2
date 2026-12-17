@@ -6,7 +6,7 @@ effort: M
 kind: refactor
 milestone: M4
 priority: medium
-rank: 0
+rank: 11
 status: proposed
 subtask_of: m4-api-ui-readiness-and-public-launch
 ---

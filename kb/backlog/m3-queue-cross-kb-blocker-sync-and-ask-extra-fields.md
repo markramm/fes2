@@ -17,7 +17,7 @@ tags:
 
 ## Goal
 
-Ensure single-KB queue commands (`-k <kb>` on `ready`, `check-ready`, `pull-next`, `oldest`, `board`) also sync referenced cross-KB blocker/dependency KBs so cross-KB blocker status is never stale, preserve extra `ask` object fields (such as `question` or `context`) in `queue asks --format json`, and render a `[parked]` badge in `queue board`.
+Ensure remaining single-KB queue commands (`-k <kb>` on `ready`, `check-ready`, `pull-next`, `board`; `retest-due` and `oldest` already sync cross-KB blockers) also sync referenced cross-KB blocker/dependency KBs so cross-KB blocker status is never stale, preserve extra `ask` object fields (such as `question` or `context`) in `queue asks --format json`, and render a `[parked]` badge in `queue board`.
 
 ## Acceptance Criteria
 

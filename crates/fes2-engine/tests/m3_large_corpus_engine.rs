@@ -169,6 +169,7 @@ fn seed_orient_and_pulse_kb(kb_dir: &Path, cache_dir: &Path) -> TestResult {
 
 #[test]
 fn orient_and_queue_pulse_use_indexed_sql_without_rereading_meta_files_from_disk() -> TestResult {
+    let _env = EnvGuard::set(None, None);
     let tmp = TempDir::new()?;
     let kb_dir = tmp.path().join("sw");
     let cache_dir = tmp.path().join("cache");
@@ -346,6 +347,7 @@ fn seed_readonly_engine_kb(kb_dir: &Path, cache_dir: &Path) -> TestResult {
 
 #[test]
 fn engine_repeated_reads_acquire_zero_write_locks_on_already_synced_kb() -> TestResult {
+    let _env = EnvGuard::set(None, None);
     let tmp = TempDir::new()?;
     let kb_dir = tmp.path().join("sw_ro");
     let cache_dir = tmp.path().join("cache");

@@ -9,8 +9,8 @@ effort: S
 kind: feature
 milestone: M2
 priority: medium
-rank: 5
-status: accepted
+rank: 40
+status: proposed
 subtask_of: m2b-protocols-query-algebra-and-rest-sse
 touches:
   - fes2-model

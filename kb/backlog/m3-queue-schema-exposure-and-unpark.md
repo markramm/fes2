@@ -18,7 +18,7 @@ tags:
 
 ## Goal
 
-Expose `protocols.claimable` configuration in `fes schema` and `fes orient`, add a dedicated `fes queue unpark` verb (avoiding manual `fes patch --unset` across slot names), and guard `fes queue claim` against settled, parked, or non-claimable entries unless `--force` is given.
+Expose `protocols.claimable` configuration in `fes schema` and `fes orient`, and add a dedicated `fes queue unpark` verb (avoiding manual `fes patch --unset` across slot names). *(Note: `fes queue claim` guards against settled/excluded/non-claimable entries shipped in Wave 2B.)*
 
 ## Acceptance Criteria
 
