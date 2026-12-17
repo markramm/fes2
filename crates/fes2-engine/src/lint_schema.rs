@@ -66,7 +66,7 @@ pub(crate) fn lint_entry_schema_and_links(
     let handle = vctx.handle;
     let schema = handle.schema();
 
-    if let Some(tspec) = schema.types.get(etype) {
+    if let Some(tspec) = schema.get_type_spec(etype) {
         if let Err(err) = validate_entry_fields_for_lint(vctx, etype, &parsed.fields) {
             findings.push(LintFinding::new(
                 handle.name(),

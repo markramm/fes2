@@ -114,11 +114,7 @@ impl LibraryEntryCatalog {
             let Ok(raw) = std::fs::read_to_string(&abs) else {
                 continue;
             };
-            let stem = rel_path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("entry");
-            let fallback_id = EntryId::slugify(stem);
+            let fallback_id = EntryId::from_rel_path(&rel_path.to_string_lossy());
             let Ok(parsed) = parse_entry_lenient(&raw, &fallback_id) else {
                 continue;
             };

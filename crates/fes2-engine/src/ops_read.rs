@@ -1,5 +1,7 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
+use crate::ops_read_locate::resolve_and_validate_query_types;
+pub(crate) use crate::ops_read_locate::{locate_entry, locate_indexed_entry};
 pub use crate::ops_schema::exec_health;
 use fes2_index::{
     compute_epistemic_summary, traverse_neighbors, NeighborsQuery, QueryPlanner,
@@ -34,14 +36,21 @@ pub fn exec_query(
         scoped.resolve_kb_for(Some(kb), Capability::Read)?;
     }
     let scope = scoped.read_scope();
+    let expanded_types = resolve_and_validate_query_types(scoped, index, req)?;
     let suppress_hits = req.facets_only || (req.limit == 0 && has_group_by);
     let effective_req;
-    let query_req = if suppress_hits {
+    let query_req = if suppress_hits || expanded_types.is_some() {
         let mut cloned = req.clone();
-        cloned.facets_only = true;
-        cloned.limit = 1;
-        cloned.include_fields = false;
-        cloned.fields.clear();
+        if let Some(types) = expanded_types {
+            cloned.entry_type = None;
+            cloned.entry_types = types;
+        }
+        if suppress_hits {
+            cloned.facets_only = true;
+            cloned.limit = 1;
+            cloned.include_fields = false;
+            cloned.fields.clear();
+        }
         effective_req = cloned;
         &effective_req
     } else {
@@ -367,152 +376,6 @@ pub fn exec_neighbors(
         id: clean_id,
         edges,
     })
-}
-
-/// Resolves `id` or `"kb:id"` inside the caller's authorized scope, requiring `Capability::Read` and `cap`.
-pub(crate) fn locate_entry<'a>(
-    scoped: &ScopedLibrary<'a>,
-    index: &SqliteIndex,
-    kb_opt: Option<&str>,
-    raw_id: &str,
-    cap: Capability,
-) -> Result<(&'a KbHandle, String, String), FesError> {
-    let (prefix_kb, id) = fes2_model::split_entry_ref(raw_id);
-    let effective_kb = prefix_kb.or(kb_opt);
-    if let Some(kb) = effective_kb {
-        let handle = scoped.resolve_kb_for(Some(kb), Capability::Read)?;
-        scoped.require_capability(handle.name(), cap)?;
-        let Some(path) = index.entry_rel_path(handle.name(), id) else {
-            return Err(FesError::new(
-                ErrorCode::NotFound,
-                format!("entry '{id}' not found in KB '{}'", handle.name()),
-            ));
-        };
-        Ok((handle, id.to_owned(), path))
-    } else {
-        let mut matches = Vec::new();
-        for h in scoped.authorized_handles(Capability::Read) {
-            if let Some(path) = index.entry_rel_path(h.name(), id) {
-                matches.push((h, path));
-            }
-        }
-        match matches.len() {
-            0 => {
-                let mut err = FesError::new(
-                    ErrorCode::NotFound,
-                    format!(
-                        "entry '{id}' not found in library '{}'",
-                        scoped.library_name()
-                    ),
-                );
-                let unreadable = scoped.unreadable_kbs();
-                if !unreadable.is_empty() {
-                    let names: Vec<&str> = unreadable.iter().map(|u| u.kb.as_str()).collect();
-                    err = err.with_suggestion(format!(
-                        "Unreadable KB(s) skipped ({}). Pass --from-index to read cached index entries.",
-                        names.join(", ")
-                    ));
-                }
-                Err(err)
-            }
-            1 => {
-                let (h, path) = matches.remove(0);
-                scoped.require_capability(h.name(), cap)?;
-                Ok((h, id.to_owned(), path))
-            }
-            _ => {
-                let cands: Vec<String> = matches.iter().map(|(h, _)| h.name().to_owned()).collect();
-                Err(FesError::new(
-                    ErrorCode::InvalidArgument,
-                    format!(
-                        "entry '{id}' exists in multiple KBs ({}); disambiguate with -k <kb> or '<kb>:{id}'",
-                        cands.join(", ")
-                    ),
-                )
-                .with_candidate_kbs(cands))
-            }
-        }
-    }
-}
-
-pub(crate) fn locate_indexed_entry(
-    scoped: &ScopedLibrary<'_>,
-    index: &SqliteIndex,
-    kb_opt: Option<&str>,
-    raw_id: &str,
-    cap: Capability,
-) -> Result<(String, String), FesError> {
-    let (prefix_kb, id) = fes2_model::split_entry_ref(raw_id);
-    let effective_kb = prefix_kb.or(kb_opt);
-    if let Some(kb) = effective_kb {
-        let is_readable = scoped.resolve_kb_for(Some(kb), Capability::Read).is_ok();
-        let is_unreadable = scoped.find_unreadable(kb).is_some();
-        if !is_readable && !is_unreadable {
-            if let Err(err) = scoped.resolve_kb_for(Some(kb), Capability::Read) {
-                if err.code == ErrorCode::KbNotFound {
-                    let mut candidates: std::collections::BTreeSet<String> =
-                        scoped.read_scope().kbs().into_iter().collect();
-                    for u in scoped.unreadable_kbs() {
-                        if index.has_indexed_kb(&u.kb) {
-                            candidates.insert(u.kb);
-                        }
-                    }
-                    return Err(FesError::new(
-                        ErrorCode::KbNotFound,
-                        format!(
-                            "knowledge base '{kb}' not found in library '{}'",
-                            scoped.library_name()
-                        ),
-                    )
-                    .with_candidate_kbs(candidates.into_iter().collect()));
-                }
-                return Err(err);
-            }
-        }
-        scoped.require_capability(kb, cap)?;
-        if !index.entry_exists(kb, id) {
-            return Err(FesError::new(
-                ErrorCode::NotFound,
-                format!("entry '{id}' not found in SQLite index for KB '{kb}'"),
-            ));
-        }
-        return Ok((kb.to_owned(), id.to_owned()));
-    }
-
-    let mut permitted_kbs: std::collections::BTreeSet<String> = scoped
-        .authorized_handles(Capability::Read)
-        .into_iter()
-        .map(|h| h.name().to_owned())
-        .collect();
-    for u in scoped.unreadable_kbs() {
-        permitted_kbs.insert(u.kb);
-    }
-    let matches: Vec<String> = permitted_kbs
-        .into_iter()
-        .filter(|kb| index.entry_exists(kb, id))
-        .collect();
-    match matches.len() {
-        0 => Err(FesError::new(
-            ErrorCode::NotFound,
-            format!(
-                "entry '{id}' not found in SQLite index for library '{}'",
-                scoped.library_name()
-            ),
-        )),
-        1 => {
-            let kb = matches[0].clone();
-            scoped.require_capability(&kb, cap)?;
-            Ok((kb, id.to_owned()))
-        }
-        _ => Err(FesError::new(
-            ErrorCode::InvalidArgument,
-            format!(
-                "entry '{id}' exists in multiple KBs ({}); disambiguate with -k <kb> or '<kb>:{id}'",
-                matches.join(", ")
-            ),
-        )
-        .with_candidate_kbs(matches)),
-    }
 }
 
 pub(crate) use crate::ops_read_meta::read_meta_with_status;

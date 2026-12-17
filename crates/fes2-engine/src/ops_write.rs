@@ -1,7 +1,9 @@
 use crate::authz::ScopedLibrary;
 use crate::fs_lock::{atomic_write_str, sync_dir, KbWriteLock};
 use crate::library::KbHandle;
-use crate::ops_delete_journal::{execute_durable_delete, reconcile_pending_deletes_locked};
+use crate::ops_delete_journal::{
+    execute_durable_delete, reconcile_pending_deletes_locked, unlink_duplicate_entry_only,
+};
 use crate::ops_read::locate_entry;
 use crate::ops_write_cas::{
     compute_changed_layers, compute_entry_hashes, verify_delete_cas, verify_move_cas,
@@ -15,8 +17,8 @@ use crate::ops_write_paths::{
     validate_move_destination,
 };
 use crate::validate::{
-    coerce_fields_for_type, prepare_new_entry, validate_entry_fields, validate_patch_fields,
-    validate_state_transition, PatchValidationInput,
+    coerce_fields_for_type, ensure_unique_entry_id, prepare_new_entry, validate_entry_fields,
+    validate_patch_fields, validate_state_transition, PatchValidationInput,
 };
 use crate::validate_state_rules::check_unique_while_open;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
@@ -39,10 +41,14 @@ pub fn exec_create(
     reconcile_pending_deletes_locked(handle)?;
     index.sync_kb(&handle.as_disk_source())?;
 
+    let canonical_type = handle
+        .schema()
+        .resolve_type_name(&req.entry_type)
+        .unwrap_or(&req.entry_type);
     let (eid, rel_path, prepared_fields) = prepare_new_entry(
         handle,
         index,
-        &req.entry_type,
+        canonical_type,
         req.id.as_deref(),
         &req.title,
         &req.fields,
@@ -51,22 +57,17 @@ pub fn exec_create(
     let md = create_entry_markdown(&NewEntrySpec {
         id: eid.as_str(),
         title: &req.title,
-        entry_type: &req.entry_type,
+        entry_type: canonical_type,
         summary: req.summary.as_deref(),
         tags: &req.tags,
         fields: &prepared_fields,
         body: &req.body,
     });
     let parsed = parse_entry(&md)?;
-    validate_entry_fields(handle, &req.entry_type, &parsed.fields)?;
-    check_unique_while_open(handle, index, &req.entry_type, eid.as_str(), &parsed.fields)?;
+    validate_entry_fields(handle, canonical_type, &parsed.fields)?;
+    check_unique_while_open(handle, index, canonical_type, eid.as_str(), &parsed.fields)?;
 
-    if index.entry_exists(handle.name(), eid.as_str()) {
-        return Err(FesError::new(
-            ErrorCode::DuplicateId,
-            format!("entry '{}' already exists in KB '{}'", eid, handle.name()),
-        ));
-    }
+    ensure_unique_entry_id(handle, index, eid.as_str())?;
 
     let abs_path = resolve_contained_md_path(handle, &rel_path, "create")?;
     if std::fs::symlink_metadata(&abs_path).is_ok() {
@@ -333,7 +334,7 @@ fn enforce_patch_state_and_dedupe(
     before_fields: &std::collections::BTreeMap<String, serde_json::Value>,
     after_fields: &std::collections::BTreeMap<String, serde_json::Value>,
 ) -> Result<(), FesError> {
-    if let Some(tspec) = ctx.handle.schema().types.get(ctx.entry_type) {
+    if let Some(tspec) = ctx.handle.schema().get_type_spec(ctx.entry_type) {
         if transitions_into_settled(tspec, before_fields, after_fields) {
             ctx.scoped
                 .require_capability(ctx.handle.name(), Capability::TransitionApprove)?;
@@ -386,7 +387,7 @@ fn resolve_patch_target_type<'a>(before_type: &'a str, ops: &'a [PatchOp]) -> &'
 }
 
 fn coerce_patch_ops(handle: &KbHandle, entry_type: &str, ops: &[PatchOp]) -> Vec<PatchOp> {
-    let tspec_opt = handle.schema().types.get(entry_type);
+    let tspec_opt = handle.schema().get_type_spec(entry_type);
     ops.iter()
         .map(|op| match op {
             PatchOp::Set { field, value } => {
@@ -531,29 +532,24 @@ pub fn exec_delete(
             warnings: Vec::new(),
         });
     }
-    let tombstone =
-        (!req.purge_meta && !handle.schema().has_unsupported_meta_format()).then(|| {
-            let (now, rec_id) = crate::ops_meta::next_meta_record_id();
-            let mut data = std::collections::BTreeMap::new();
-            data.insert("event".to_owned(), serde_json::json!("deleted"));
-            data.insert("tombstone".to_owned(), serde_json::json!(true));
-            data.insert("deleted_path".to_owned(), serde_json::json!(&rel_path));
-            data.insert(
-                "deleted_hash".to_owned(),
-                serde_json::json!(&hashes.content_hash),
-            );
-            let mut rec = fes2_model::MetaRecord::simple(
-                rec_id,
-                now,
-                scoped.principal().actor.clone(),
-                fes2_model::MetaKind::WorkLog,
-                format!("Deleted entry '{clean_id}' (was '{rel_path}')"),
-            );
-            rec.verdict = Some("deleted".to_owned());
-            rec.data = data;
-            rec
-        });
-    execute_durable_delete(handle, &clean_id, &rel_path, req.purge_meta, tombstone)?;
+    let has_surviving_duplicate = index
+        .entry_rel_paths_for_id(handle.name(), &clean_id)?
+        .iter()
+        .any(|p| p != &rel_path);
+    if has_surviving_duplicate {
+        unlink_duplicate_entry_only(handle, &rel_path)?;
+    } else {
+        let tombstone =
+            (!req.purge_meta && !handle.schema().has_unsupported_meta_format()).then(|| {
+                build_delete_tombstone(
+                    &scoped.principal().actor,
+                    &clean_id,
+                    &rel_path,
+                    &hashes.content_hash,
+                )
+            });
+        execute_durable_delete(handle, &clean_id, &rel_path, req.purge_meta, tombstone)?;
+    }
     index.sync_kb(&handle.as_disk_source())?;
     Ok(WriteOutcome {
         library: scoped.library_name().to_owned(),

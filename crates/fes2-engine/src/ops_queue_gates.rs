@@ -7,10 +7,11 @@ use crate::ops_queue_durable::{
 };
 use crate::ops_queue_helpers::rules::check_claim_retest_and_exclusions;
 use crate::ops_queue_helpers::{
-    blocker_is_settled, claimable_slots_for, dep_is_settled_or_absent, extract_blocked_by,
-    missing_board_gates, ClaimableSlots,
+    blocker_is_settled, dep_is_settled_or_absent, extract_blocked_by, missing_board_gates,
+    ClaimableSlots,
 };
 use crate::ops_queue_inspect::latest_submitter_for_review;
+pub(crate) use crate::ops_queue_write_through::require_claimable_entry;
 use crate::ops_queue_write_through::{claim_write_through_locked, WriteThroughClaimParams};
 use chrono::SecondsFormat;
 use fes2_index::{ClaimLeaseOutcome, SqliteIndex};
@@ -38,6 +39,7 @@ pub(crate) struct LeaseOwnerCheck<'a> {
 pub(crate) struct ClaimGateParams<'a> {
     pub handle: &'a KbHandle,
     pub clean_id: &'a str,
+    pub rel_path: Option<&'a str>,
     pub worker: &'a str,
     pub run_id: Option<&'a str>,
     pub ttl_secs: Option<u64>,
@@ -52,67 +54,6 @@ pub(crate) fn effective_worker<'a>(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or(&scoped.principal().actor)
-}
-
-pub(crate) fn require_claimable_entry<'a>(
-    handle: &'a KbHandle,
-    index: &SqliteIndex,
-    clean_id: &str,
-) -> Result<ClaimableEntryInfo<'a>, FesError> {
-    let summary = index
-        .get_entry_summary(handle.name(), clean_id)
-        .ok_or_else(|| {
-            FesError::new(
-                ErrorCode::NotFound,
-                format!("entry '{}:{clean_id}' not found in index", handle.name()),
-            )
-        })?;
-    let tspec = handle
-        .schema()
-        .types
-        .get(&summary.entry_type)
-        .ok_or_else(|| {
-            FesError::new(
-                ErrorCode::ProtocolNotBound,
-                format!(
-                    "entry '{}:{clean_id}' has type '{}' which does not bind the 'claimable' protocol",
-                    handle.name(),
-                    summary.entry_type
-                ),
-            )
-            .with_suggestion(
-                "Declare `protocols.claimable` on this type in kb.yaml, or target a claimable entry.",
-            )
-        })?;
-    let Some(slots) = claimable_slots_for(tspec) else {
-        return Err(FesError::new(
-            ErrorCode::ProtocolNotBound,
-            format!(
-                "entry '{}:{clean_id}' (type '{}') does not bind the 'claimable' protocol",
-                handle.name(),
-                summary.entry_type
-            ),
-        )
-        .with_suggestion(
-            "Only types binding `protocols.claimable` in kb.yaml support queue leases and queue workflow mutations.",
-        ));
-    };
-    let fields: serde_json::Map<String, Value> =
-        serde_json::from_str(&summary.fields_json).unwrap_or_default();
-    let disk_status = fields
-        .get(&slots.state_field)
-        .and_then(Value::as_str)
-        .or_else(|| fields.get("status").and_then(Value::as_str))
-        .unwrap_or("open")
-        .to_owned();
-    Ok(ClaimableEntryInfo {
-        entry_type: summary.entry_type,
-        tspec,
-        slots,
-        fields,
-        disk_status,
-        content_hash: summary.content_hash,
-    })
 }
 
 fn lease_held_err(msg: String, suggestion: impl Into<String>) -> FesError {
@@ -215,7 +156,7 @@ pub(crate) fn claim_entry_with_gates(
     if params.durable {
         scoped.require_capability(params.handle.name(), Capability::Write)?;
     }
-    let info = require_claimable_entry(params.handle, index, params.clean_id)?;
+    let info = require_claimable_entry(params.handle, index, params.clean_id, params.rel_path)?;
     if params.durable || info.slots.write_through {
         return claim_write_through_locked(
             scoped,
@@ -223,6 +164,7 @@ pub(crate) fn claim_entry_with_gates(
             &WriteThroughClaimParams {
                 handle: params.handle,
                 clean_id: params.clean_id,
+                rel_path: params.rel_path,
                 worker: params.worker,
                 run_id: params.run_id,
                 ttl_secs: params.ttl_secs,

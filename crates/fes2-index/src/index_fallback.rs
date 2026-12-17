@@ -169,4 +169,44 @@ impl SqliteIndex {
             spans,
         }))
     }
+
+    /// Returns `true` when at least one indexed entry in `kbs` carries `entry_type` on disk.
+    pub fn has_entries_with_type(
+        &self,
+        kbs: &[String],
+        entry_type: &str,
+    ) -> Result<bool, FesError> {
+        for kb in kbs {
+            let exists = self
+                .conn
+                .query_row(
+                    "SELECT 1 FROM idx_entry WHERE kb = ?1 AND entry_type = ?2 LIMIT 1",
+                    params![kb, entry_type],
+                    |_| Ok(true),
+                )
+                .unwrap_or(false);
+            if exists {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Lists distinct `entry_type` values present on disk across `kbs` (sorted).
+    pub fn distinct_entry_types(&self, kbs: &[String]) -> Result<Vec<String>, FesError> {
+        let mut types = std::collections::BTreeSet::new();
+        let mut stmt = self
+            .conn
+            .prepare("SELECT DISTINCT entry_type FROM idx_entry WHERE kb = ?1")
+            .map_err(sql_err)?;
+        for kb in kbs {
+            let rows = stmt
+                .query_map(params![kb], |r| r.get::<_, String>(0))
+                .map_err(sql_err)?;
+            for row in rows {
+                types.insert(row.map_err(sql_err)?);
+            }
+        }
+        Ok(types.into_iter().collect())
+    }
 }

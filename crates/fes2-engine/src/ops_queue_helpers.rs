@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static QUEUE_META_SEQ: AtomicU64 = AtomicU64::new(0);
 
+#[derive(Clone)]
 pub(crate) struct ClaimableSlots {
     pub state_field: String,
     pub assignee_field: String,
@@ -179,7 +180,7 @@ pub(crate) fn blocker_is_settled(
     };
     let fields: serde_json::Map<String, serde_json::Value> =
         serde_json::from_str(&summary.fields_json).unwrap_or_default();
-    let tspec = blocker_kb.schema().types.get(&summary.entry_type);
+    let tspec = blocker_kb.schema().get_type_spec(&summary.entry_type);
     let slots = tspec.and_then(claimable_slots_for);
     let sm = tspec.and_then(|t| t.state_machine.as_ref());
     let state_field = slots
@@ -217,7 +218,7 @@ pub(crate) fn dep_is_settled_or_absent(
     let Some(summary) = index.get_entry_summary(dep_kb.name(), did) else {
         return true;
     };
-    let tspec = dep_kb.schema().types.get(&summary.entry_type);
+    let tspec = dep_kb.schema().get_type_spec(&summary.entry_type);
     let has_state_machine =
         tspec.is_some_and(|t| claimable_slots_for(t).is_some() || t.state_machine.is_some());
     if !has_state_machine {

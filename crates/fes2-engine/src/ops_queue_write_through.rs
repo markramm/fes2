@@ -33,6 +33,7 @@ use std::path::Path;
 pub(crate) struct WriteThroughClaimParams<'a> {
     pub handle: &'a KbHandle,
     pub clean_id: &'a str,
+    pub rel_path: Option<&'a str>,
     pub worker: &'a str,
     pub run_id: Option<&'a str>,
     pub ttl_secs: Option<u64>,
@@ -61,7 +62,77 @@ pub(super) fn compute_planned_expiry(ttl_secs: u64) -> Result<DateTime<Utc>, Fes
     })
 }
 
-pub(super) fn load_live_entry_under_lock<'a>(
+pub(crate) fn require_claimable_entry<'a>(
+    handle: &'a KbHandle,
+    index: &SqliteIndex,
+    clean_id: &str,
+    rel_path: Option<&str>,
+) -> Result<ClaimableEntryInfo<'a>, FesError> {
+    let summary = match (index.get_entry_summary(handle.name(), clean_id), rel_path) {
+        (Some(s), Some(target)) if s.rel_path != target => {
+            let abs = resolve_contained_md_path(handle, target, "queue")?;
+            return Ok(load_live_entry_under_lock(handle, clean_id, target, &abs)?.1);
+        }
+        (Some(s), _) => s,
+        (None, Some(target)) => {
+            let abs = resolve_contained_md_path(handle, target, "queue")?;
+            return Ok(load_live_entry_under_lock(handle, clean_id, target, &abs)?.1);
+        }
+        (None, None) => {
+            return Err(FesError::new(
+                ErrorCode::NotFound,
+                format!("entry '{}:{clean_id}' not found in index", handle.name()),
+            ));
+        }
+    };
+    let tspec = handle
+        .schema()
+        .get_type_spec(&summary.entry_type)
+        .ok_or_else(|| {
+            FesError::new(
+                ErrorCode::ProtocolNotBound,
+                format!(
+                    "entry '{}:{clean_id}' has type '{}' which does not bind the 'claimable' protocol",
+                    handle.name(),
+                    summary.entry_type
+                ),
+            )
+            .with_suggestion(
+                "Declare `protocols.claimable` on this type in kb.yaml, or target a claimable entry.",
+            )
+        })?;
+    let Some(slots) = claimable_slots_for(tspec) else {
+        return Err(FesError::new(
+            ErrorCode::ProtocolNotBound,
+            format!(
+                "entry '{}:{clean_id}' (type '{}') does not bind the 'claimable' protocol",
+                handle.name(),
+                summary.entry_type
+            ),
+        )
+        .with_suggestion(
+            "Only types binding `protocols.claimable` in kb.yaml support queue leases and queue workflow mutations.",
+        ));
+    };
+    let fields: serde_json::Map<String, Value> =
+        serde_json::from_str(&summary.fields_json).unwrap_or_default();
+    let disk_status = fields
+        .get(&slots.state_field)
+        .and_then(Value::as_str)
+        .or_else(|| fields.get("status").and_then(Value::as_str))
+        .unwrap_or("open")
+        .to_owned();
+    Ok(ClaimableEntryInfo {
+        entry_type: summary.entry_type,
+        tspec,
+        slots,
+        fields,
+        disk_status,
+        content_hash: summary.content_hash,
+    })
+}
+
+pub(crate) fn load_live_entry_under_lock<'a>(
     handle: &'a KbHandle,
     clean_id: &str,
     rel_path: &str,
@@ -89,7 +160,7 @@ pub(super) fn load_live_entry_under_lock<'a>(
         .and_then(Value::as_str)
         .unwrap_or("note")
         .to_owned();
-    let tspec = handle.schema().types.get(&entry_type).ok_or_else(|| {
+    let tspec = handle.schema().get_type_spec(&entry_type).ok_or_else(|| {
         FesError::new(
             ErrorCode::ProtocolNotBound,
             format!(
@@ -352,12 +423,15 @@ pub(crate) fn claim_write_through_locked(
 ) -> Result<ClaimLeaseOutcome, FesError> {
     scoped.require_capability(params.handle.name(), Capability::Write)?;
     let kb = params.handle.name();
-    let rel_path = index.entry_rel_path(kb, params.clean_id).ok_or_else(|| {
-        FesError::new(
-            ErrorCode::NotFound,
-            format!("entry '{kb}:{}' not found in index", params.clean_id),
-        )
-    })?;
+    let rel_path = match params.rel_path {
+        Some(p) => p.to_owned(),
+        None => index.entry_rel_path(kb, params.clean_id).ok_or_else(|| {
+            FesError::new(
+                ErrorCode::NotFound,
+                format!("entry '{kb}:{}' not found in index", params.clean_id),
+            )
+        })?,
+    };
     let abs_path = resolve_contained_md_path(params.handle, &rel_path, "write-through claim")?;
     let guard = KbWriteLock::acquire(params.handle)?;
     reconcile_pending_deletes_locked(params.handle)?;

@@ -298,9 +298,7 @@ fn read_git_blob_text(repo_root: &Path, spec: &str) -> Option<String> {
 }
 
 fn fallback_id_from_rel_path(rel_path: &str) -> String {
-    let stem = rel_path.strip_suffix(".md").unwrap_or(rel_path);
-    let base = stem.rsplit('/').next().unwrap_or(stem);
-    EntryId::slugify(base)
+    EntryId::from_rel_path(rel_path)
 }
 
 pub(crate) fn find_deleted_md_paths_for_id(

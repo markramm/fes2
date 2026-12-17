@@ -112,17 +112,21 @@ fn into_core_request(cmd: Commands, base_cwd: &Path) -> Result<Request, FesError
         Commands::Get {
             targets,
             kb,
+            path,
             max_lines,
             no_fields,
             with_meta_fields,
             from_index,
         } => build_get_request(
             targets,
-            kb,
-            max_lines,
-            !no_fields,
-            with_meta_fields,
-            from_index,
+            GetCliOptions {
+                kb,
+                path_override: path,
+                max_lines,
+                include_fields: !no_fields,
+                with_meta_fields,
+                from_index,
+            },
         ),
         Commands::Section {
             id,
@@ -318,16 +322,49 @@ fn build_feedback_request(
     })
 }
 
-fn build_get_request(
-    raw_ids: Vec<String>,
+struct GetCliOptions {
     kb: Option<String>,
+    path_override: Option<String>,
     max_lines: Option<usize>,
     include_fields: bool,
     with_meta_fields: bool,
     from_index: bool,
-) -> Result<Request, FesError> {
+}
+
+fn build_get_request(raw_ids: Vec<String>, opts: GetCliOptions) -> Result<Request, FesError> {
+    let GetCliOptions {
+        kb,
+        path_override,
+        max_lines,
+        include_fields,
+        with_meta_fields,
+        from_index,
+    } = opts;
     if let Some(lines) = max_lines {
         validate_max_body_lines(lines)?;
+    }
+    if let Some(raw_path) = path_override {
+        let clean_path = raw_path.trim();
+        if clean_path.is_empty() {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                "--path cannot be empty",
+            ));
+        }
+        if !raw_ids.is_empty() {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                "cannot combine positional entry IDs with --path; pass either positional IDs or --path (with optional -k <kb>)",
+            ));
+        }
+        return Ok(Request::Get(GetRequest {
+            kb,
+            id: clean_path.to_owned(),
+            max_body_lines: max_lines,
+            include_fields,
+            with_meta_fields,
+            from_index,
+        }));
     }
     let mut expanded = Vec::new();
     for item in raw_ids {

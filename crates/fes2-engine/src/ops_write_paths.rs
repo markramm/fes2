@@ -503,7 +503,7 @@ pub(crate) fn validate_move_destination(
             .get("type")
             .and_then(serde_json::Value::as_str)
             .unwrap_or("note");
-        if let Some(tspec) = handle.schema().types.get(entry_type) {
+        if let Some(tspec) = handle.schema().get_type_spec(entry_type) {
             if tspec.enforce_path {
                 if let Some(def_path) = &tspec.default_path {
                     let expected_prefix = def_path.split('{').next().unwrap_or("");

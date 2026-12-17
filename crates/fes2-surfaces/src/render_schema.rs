@@ -33,6 +33,12 @@ pub(crate) fn render_migrate_text(m: &MigrateOutcome) -> String {
             m.ids_pinned, m.ids_preserved
         ));
     }
+    for ch in &m.id_changes {
+        lines.push(format!(
+            "  id_change: {}:{} ({} -> {})",
+            ch.kb, ch.path, ch.derived_id, ch.pinned_id
+        ));
+    }
     if m.types_normalized > 0 {
         lines.push(format!("  types_normalized={}", m.types_normalized));
     }
@@ -277,6 +283,9 @@ fn render_type_summary(
         priority_fields.extend(optional_fields);
         lines.push(format!("    - {tname}: {}", priority_fields.join(", ")));
     }
+    if !tsum.aliases.is_empty() {
+        lines.push(format!("      aliases: [{}]", tsum.aliases.join(", ")));
+    }
     if !tsum.states.is_empty() {
         lines.push(format!("      states: [{}]", tsum.states.join(", ")));
     }
@@ -403,6 +412,7 @@ mod tests {
         );
         let pitch_tsum = KbTypeSummary {
             description: Some("Pitch packet".into()),
+            aliases: Vec::new(),
             fields: BTreeMap::from([
                 ("status".to_owned(), "select[draft|ready|done]".to_owned()),
                 (
@@ -431,6 +441,7 @@ mod tests {
         };
         let note_tsum = KbTypeSummary {
             description: None,
+            aliases: Vec::new(),
             fields: BTreeMap::from([("extra_meta".to_owned(), "Object".to_owned())]),
             states: Vec::new(),
             state_machine: None,

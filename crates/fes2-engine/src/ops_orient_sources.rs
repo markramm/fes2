@@ -164,7 +164,7 @@ pub(crate) fn collect_hub_field_names(
     for def_f in DEFAULT_HUB_FIELDS {
         fields.push((*def_f).to_owned());
     }
-    if let Some(tspec) = handle.schema().types.get(focal_type) {
+    if let Some(tspec) = handle.schema().get_type_spec(focal_type) {
         for (fname, fspec) in &tspec.fields {
             let targets_hub = fspec.target_types.iter().any(|t| {
                 let tail = t.rsplit(':').next().unwrap_or(t.as_str());

@@ -1,14 +1,17 @@
 use crate::fs_lock::{atomic_write_bytes, copy_kb_tree_safe, validate_out_not_nested_in_source};
 use crate::ops_migrate::DiscoveredKb;
 use crate::ops_migrate_io::{resolve_contained_dest_dir, write_library_toml_entries};
+use crate::ops_migrate_pin_id::allocate_pin_id;
 use crate::ops_migrate_transform::{extract_first_h1, value_as_trimmed_string};
 use crate::ops_migrate_types::{
     collect_markdown_files, load_kb_migrate_config, patch_type_byte_preserving, KbMigrateConfig,
     TypeNormalizer,
 };
 use crate::ops_migrate_yaml::{parse_yaml_frontmatter, split_frontmatter_bytes};
-use fes2_model::id::MAX_ENTRY_ID_LEN;
-use fes2_model::{EntryId, ErrorCode, FesError, KbSchema, MigrateOutcome, MigrateRequest};
+use fes2_model::{
+    EntryId, ErrorCode, FesError, KbSchema, MigrateOutcome, MigrateRequest, PinIdChange,
+    PinIdStrategy,
+};
 use fes2_patch::format_yaml_top_level_field;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -93,10 +96,16 @@ fn prepare_pin_kb(
         &mut md_files,
     )?;
     md_files.sort();
+    let mut used_ids_lower = BTreeSet::new();
     if let Some(limit) = req.max_entries.filter(|&n| n > 0) {
         if md_files.len() > limit {
             let excluded = md_files.split_off(limit);
             for rel in excluded {
+                if let Ok(raw) = std::fs::read(kb.source_dir.join(&rel)) {
+                    if let Ok(Some(eid)) = inspect_existing_id(&rel, &raw) {
+                        used_ids_lower.insert(eid.to_ascii_lowercase());
+                    }
+                }
                 record_pin_skip(
                     kb,
                     &rel,
@@ -107,11 +116,12 @@ fn prepare_pin_kb(
         }
     }
 
-    let (mut used_ids_lower, candidates) = scan_pin_candidates(kb, md_files, outcome);
+    let candidates = scan_pin_candidates(kb, md_files, &mut used_ids_lower, outcome);
     let ctx = PinBuildCtx {
         kb,
         normalizer,
         kb_cfg: &kb_cfg,
+        id_strategy: req.id_strategy,
     };
     let entries = build_pinned_entries(&ctx, &mut used_ids_lower, candidates, outcome);
 
@@ -133,9 +143,9 @@ fn prepare_pin_kb(
 fn scan_pin_candidates(
     kb: &DiscoveredKb,
     md_files: Vec<PathBuf>,
+    used_ids_lower: &mut BTreeSet<String>,
     outcome: &mut MigrateOutcome,
-) -> (BTreeSet<String>, Vec<PinCandidate>) {
-    let mut used_ids_lower = BTreeSet::new();
+) -> Vec<PinCandidate> {
     let mut candidates = Vec::new();
     for rel_path in md_files {
         outcome.files_scanned += 1;
@@ -162,13 +172,14 @@ fn scan_pin_candidates(
             Err(e) => record_pin_skip(kb, &rel_path, e.message, outcome),
         }
     }
-    (used_ids_lower, candidates)
+    candidates
 }
 
 struct PinBuildCtx<'a> {
     kb: &'a DiscoveredKb,
     normalizer: &'a TypeNormalizer,
     kb_cfg: &'a KbMigrateConfig,
+    id_strategy: PinIdStrategy,
 }
 
 fn build_pinned_entries(
@@ -184,12 +195,27 @@ fn build_pinned_entries(
         let entry_id = if let Some(existing) = &cand.existing_id {
             existing.clone()
         } else {
-            let assigned_id = allocate_unique_id(&cand.rel_path, used_ids_lower);
+            let assigned_id = allocate_pin_id(
+                &cand.rel_path,
+                &current_bytes,
+                ctx.id_strategy,
+                used_ids_lower,
+            );
             match pin_id_in_markdown(&cand.rel_path, &current_bytes, &assigned_id) {
                 Ok(bytes) => {
                     if bytes != current_bytes {
                         pinned_this = true;
                         current_bytes = bytes;
+                        let rel_str = cand.rel_path.to_string_lossy().replace('\\', "/");
+                        let derived_id = EntryId::from_rel_path(&rel_str);
+                        if assigned_id != derived_id {
+                            outcome.id_changes.push(PinIdChange {
+                                kb: ctx.kb.name.clone(),
+                                path: rel_str,
+                                derived_id,
+                                pinned_id: assigned_id.clone(),
+                            });
+                        }
                     }
                     assigned_id
                 }
@@ -338,77 +364,6 @@ fn inspect_existing_id(rel_path: &Path, raw: &[u8]) -> Result<Option<String>, Fe
         .get("id")
         .and_then(value_as_trimmed_string)
         .filter(|s| !s.is_empty()))
-}
-
-fn allocate_unique_id(rel_path: &Path, used_ids_lower: &mut BTreeSet<String>) -> String {
-    let stem = rel_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("entry");
-    let stem_candidate = normalize_candidate_id(stem);
-    if !used_ids_lower.contains(&stem_candidate.to_ascii_lowercase()) {
-        used_ids_lower.insert(stem_candidate.to_ascii_lowercase());
-        return stem_candidate;
-    }
-
-    let rel_candidate = rel_path_candidate_id(rel_path, stem);
-    if !used_ids_lower.contains(&rel_candidate.to_ascii_lowercase()) {
-        used_ids_lower.insert(rel_candidate.to_ascii_lowercase());
-        return rel_candidate;
-    }
-
-    let mut suffix = 2usize;
-    loop {
-        let numbered = append_numeric_suffix(&rel_candidate, suffix);
-        let lower = numbered.to_ascii_lowercase();
-        if !used_ids_lower.contains(&lower) {
-            used_ids_lower.insert(lower);
-            return numbered;
-        }
-        suffix += 1;
-    }
-}
-
-fn normalize_candidate_id(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.len() <= MAX_ENTRY_ID_LEN && EntryId::parse_lenient(trimmed).is_ok() {
-        trimmed.to_owned()
-    } else {
-        EntryId::slugify(raw)
-    }
-}
-
-fn rel_path_candidate_id(rel_path: &Path, fallback_stem: &str) -> String {
-    let without_ext = rel_path.with_extension("");
-    let segments: Vec<String> = without_ext
-        .components()
-        .filter_map(|c| c.as_os_str().to_str())
-        .filter(|s| !s.is_empty())
-        .map(normalize_candidate_id)
-        .collect();
-    if segments.is_empty() {
-        return normalize_candidate_id(fallback_stem);
-    }
-    let joined = segments.join("/");
-    if joined.len() <= MAX_ENTRY_ID_LEN && EntryId::parse_lenient(&joined).is_ok() {
-        joined
-    } else {
-        EntryId::slugify(&without_ext.to_string_lossy())
-    }
-}
-
-fn append_numeric_suffix(base: &str, suffix: usize) -> String {
-    let tag = format!("-{suffix}");
-    let max_base_len = MAX_ENTRY_ID_LEN.saturating_sub(tag.len());
-    let mut prefix: String = base.chars().take(max_base_len).collect();
-    while prefix.ends_with('/') {
-        prefix.pop();
-    }
-    if prefix.is_empty() {
-        format!("entry{tag}")
-    } else {
-        format!("{prefix}{tag}")
-    }
 }
 
 pub(crate) fn diff_label(kb_name: &str, rel_path: &Path, multi_kb: bool) -> String {

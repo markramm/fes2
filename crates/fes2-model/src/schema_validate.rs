@@ -13,6 +13,7 @@ impl KbSchema {
         self.validate_strictness_flags()?;
         self.validate_unknown_field_types()?;
         crate::meta_decl::validate_meta_fields_config("kb.yaml", self.meta_fields.as_ref())?;
+        self.validate_type_aliases()?;
         crate::glob::validate_ignore_globs(&self.ignore_globs)?;
         for (rel_name, rel) in &self.relations {
             if rel.topology == Some(RelationTopology::Tree) && rel.parent.is_none() {
@@ -234,7 +235,7 @@ impl KbSchema {
             let is_cross_kb = target_t
                 .split_once(':')
                 .is_some_and(|(kb, ty)| !kb.is_empty() && !ty.is_empty());
-            if !is_cross_kb && !self.types.contains_key(target_t) {
+            if !is_cross_kb && self.resolve_type_name(target_t).is_none() {
                 return Err(FesError::new(
                     ErrorCode::SchemaMismatch,
                     format!(

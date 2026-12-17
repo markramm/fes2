@@ -326,6 +326,7 @@ fn build_type_spec(
 
     TypeSpec {
         description,
+        aliases: Vec::new(),
         id_template: None,
         default_path,
         enforce_path: false,

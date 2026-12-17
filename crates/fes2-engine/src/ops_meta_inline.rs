@@ -137,18 +137,15 @@ pub fn exec_meta_inline(
         for rel_pb in md_files {
             let rel_str = rel_pb.to_string_lossy().replace('\\', "/");
             let raw = handle.read_entry_raw(&rel_str)?;
-            let stem = rel_pb
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("entry");
-            let parsed = parse_entry_lenient(&raw, stem)?;
+            let fallback_id = fes2_model::EntryId::from_rel_path(&rel_str);
+            let parsed = parse_entry_lenient(&raw, &fallback_id)?;
             let eid_str = parsed
                 .fields
                 .get("id")
                 .and_then(serde_json::Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .unwrap_or(stem)
+                .unwrap_or(&fallback_id)
                 .to_owned();
             inline_single_entry(handle, &eid_str, &rel_str, req.dry_run, &mut outcome)?;
         }
@@ -326,18 +323,16 @@ fn inline_one_migrate_entry(
             format!("failed reading '{}': {e}", full.display()),
         )
     })?;
-    let stem = rel_pb
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("entry");
-    let parsed = parse_entry_lenient(&raw, stem)?;
+    let rel_str = rel_pb.to_string_lossy().replace('\\', "/");
+    let fallback_id = fes2_model::EntryId::from_rel_path(&rel_str);
+    let parsed = parse_entry_lenient(&raw, &fallback_id)?;
     let eid_str = parsed
         .fields
         .get("id")
         .and_then(serde_json::Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or(stem)
+        .unwrap_or(&fallback_id)
         .to_owned();
     let entry_type = parsed
         .fields

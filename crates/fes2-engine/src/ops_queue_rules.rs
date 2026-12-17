@@ -212,7 +212,7 @@ fn reconcile_row_lease_with_disk(
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let tspec_opt = handle.schema().types.get(&row.entry_type);
+    let tspec_opt = handle.schema().get_type_spec(&row.entry_type);
     if slots.write_through {
         if let Some(tspec) = tspec_opt {
             let disk_state = inspect_disk_claim_state(&DiskClaimQuery {

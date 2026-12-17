@@ -474,7 +474,7 @@ pub(crate) fn check_unique_while_open(
     entry_id: &str,
     fields: &BTreeMap<String, serde_json::Value>,
 ) -> Result<(), FesError> {
-    let Some(tspec) = handle.schema().types.get(entry_type) else {
+    let Some(tspec) = handle.schema().get_type_spec(entry_type) else {
         return Ok(());
     };
     let Some(dedupe) = &tspec.unique_while_open else {
@@ -483,7 +483,16 @@ pub(crate) fn check_unique_while_open(
     let Some(candidate_key) = extract_open_dedupe_key(tspec, dedupe, fields) else {
         return Ok(());
     };
-    let rows = index.list_entries_fields_by_type(handle.name(), entry_type)?;
+    let spellings = handle.schema().type_and_aliases(entry_type);
+    let type_names: Vec<&str> = if spellings.is_empty() {
+        vec![entry_type]
+    } else {
+        spellings
+    };
+    let mut rows = Vec::new();
+    for ty in type_names {
+        rows.extend(index.list_entries_fields_by_type(handle.name(), ty)?);
+    }
     for (existing_id, _rel_path, fields_json) in rows {
         if existing_id == entry_id {
             continue;
@@ -529,19 +538,21 @@ pub(crate) fn lint_kb_unique_while_open(
             continue;
         };
         let mut by_key: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
-        for (eid, rel_path, fields_json) in
-            index.list_entries_fields_by_type(handle.name(), type_name)?
-        {
-            let Ok(fields) =
-                serde_json::from_str::<BTreeMap<String, serde_json::Value>>(&fields_json)
-            else {
-                continue;
-            };
-            let Some(key_val) = extract_open_dedupe_key(tspec, dedupe, &fields) else {
-                continue;
-            };
-            if let Ok(canon) = serde_json::to_string(key_val) {
-                by_key.entry(canon).or_default().push((eid, rel_path));
+        for spelling in handle.schema().type_and_aliases(type_name) {
+            for (eid, rel_path, fields_json) in
+                index.list_entries_fields_by_type(handle.name(), spelling)?
+            {
+                let Ok(fields) =
+                    serde_json::from_str::<BTreeMap<String, serde_json::Value>>(&fields_json)
+                else {
+                    continue;
+                };
+                let Some(key_val) = extract_open_dedupe_key(tspec, dedupe, &fields) else {
+                    continue;
+                };
+                if let Ok(canon) = serde_json::to_string(key_val) {
+                    by_key.entry(canon).or_default().push((eid, rel_path));
+                }
             }
         }
         for (key_canon, entries) in by_key {

@@ -243,7 +243,7 @@ fn schemaless_kb_opens_in_place_git_clean_and_supports_full_ops() -> TestResult 
             "title: Alpha Schemaless\n",
             "custom_tag: experimental\n",
             "links:\n",
-            "  - target: beta\n",
+            "  - target: sub/beta\n",
             "    relation: supports\n",
             "---\n\n# Alpha Schemaless\n\nSchemaless body text.\n",
         ),
@@ -263,11 +263,15 @@ fn schemaless_kb_opens_in_place_git_clean_and_supports_full_ops() -> TestResult 
     assert_eq!(q_val["total"], 1);
     assert_eq!(q_val["hits"][0]["id"], "alpha");
 
-    let (gc, g_val, ge) = run_fes(&cache, &kb_dir, &["get", "beta"])?;
-    assert_eq!(gc, 0, "get beta failed: {ge}");
+    let (gc, g_val, ge) = run_fes(&cache, &kb_dir, &["get", "sub/beta"])?;
+    assert_eq!(gc, 0, "get sub/beta failed: {ge}");
     assert_eq!(g_val["entry_type"], "note");
 
-    let (nc, n_val, ne) = run_fes(&cache, &kb_dir, &["neighbors", "beta", "--direction", "in"])?;
+    let (nc, n_val, ne) = run_fes(
+        &cache,
+        &kb_dir,
+        &["neighbors", "sub/beta", "--direction", "in"],
+    )?;
     assert_eq!(nc, 0, "neighbors failed: {ne}");
     assert!(
         n_val["edges"]

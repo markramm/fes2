@@ -50,6 +50,36 @@ fn allows_implicit_empty_type(schema: &fes2_model::KbSchema) -> bool {
     schema.is_schemaless || (schema.is_format1() && schema.types.is_empty())
 }
 
+/// Returns all declared canonical type names and their declared aliases for suggestions.
+pub(crate) fn valid_type_names(schema: &fes2_model::KbSchema) -> Vec<String> {
+    let mut out = Vec::new();
+    for (tname, tspec) in &schema.types {
+        out.push(tname.clone());
+        out.extend(tspec.aliases.iter().cloned());
+    }
+    out
+}
+
+/// Ensures `id` does not collide with any existing entry in `handle` (exact or case-only).
+pub(crate) fn ensure_unique_entry_id(
+    handle: &KbHandle,
+    index: &SqliteIndex,
+    id: &str,
+) -> Result<(), FesError> {
+    if let Some(existing) = index.entry_exists_case_insensitive(handle.name(), id) {
+        let msg = if existing == id {
+            format!("entry '{id}' already exists in KB '{}'", handle.name())
+        } else {
+            format!(
+                "entry '{id}' collides case-insensitively with existing entry '{existing}' in KB '{}'",
+                handle.name()
+            )
+        };
+        return Err(FesError::new(ErrorCode::DuplicateId, msg));
+    }
+    Ok(())
+}
+
 fn validate_entry_fields_inner(
     handle: &KbHandle,
     lint_ctx: Option<&LintValidationContext<'_>>,
@@ -58,11 +88,10 @@ fn validate_entry_fields_inner(
     permissive: bool,
 ) -> Result<(), FesError> {
     let implicit_empty = TypeSpec::default();
-    let tspec = match handle.schema().types.get(entry_type) {
+    let tspec = match handle.schema().get_type_spec(entry_type) {
         Some(ts) => ts,
         None if allows_implicit_empty_type(handle.schema()) => &implicit_empty,
         None => {
-            let valid_types: Vec<String> = handle.schema().types.keys().cloned().collect();
             return Err(FesError::new(
                 ErrorCode::ValidationFailed,
                 format!(
@@ -70,7 +99,7 @@ fn validate_entry_fields_inner(
                     handle.name()
                 ),
             )
-            .with_did_you_mean(valid_types));
+            .with_did_you_mean(valid_type_names(handle.schema())));
         }
     };
 
@@ -309,24 +338,33 @@ fn check_ref_values_against_targets(
         let Some(actual_type) = ctx.index.entry_type(target_kb, &resolved_id) else {
             continue;
         };
-        let target_declared_ok = ctx
+        let target_handle = ctx
             .scoped
             .resolve_kb_for(Some(target_kb), Capability::Read)
-            .ok()
-            .is_none_or(|h| {
-                let s = h.schema();
-                s.is_schemaless
-                    || (s.is_format1() && s.types.is_empty())
-                    || s.types.contains_key(&actual_type)
-                    || actual_type == "note"
-            });
+            .ok();
+        let target_declared_ok = target_handle.is_none_or(|h| {
+            let s = h.schema();
+            s.is_schemaless
+                || (s.is_format1() && s.types.is_empty())
+                || s.resolve_type_name(&actual_type).is_some()
+                || actual_type == "note"
+        });
+        let actual_canon = target_handle
+            .and_then(|h| h.schema().resolve_type_name(&actual_type))
+            .unwrap_or(actual_type.as_str());
         let type_allowed = target_declared_ok
             && target_types.iter().any(|allowed| {
-                if let Some((allowed_kb, allowed_ty)) = allowed.split_once(':') {
-                    allowed_kb == target_kb && allowed_ty == actual_type
-                } else {
-                    allowed == &actual_type
+                let (allowed_kb, allowed_ty) = match allowed.split_once(':') {
+                    Some((k, t)) => (Some(k), t),
+                    None => (None, allowed.as_str()),
+                };
+                if allowed_kb.is_some_and(|k| k != target_kb) {
+                    return false;
                 }
+                let allowed_canon = target_handle
+                    .and_then(|h| h.schema().resolve_type_name(allowed_ty))
+                    .unwrap_or(allowed_ty);
+                allowed_ty == actual_type || allowed_canon == actual_canon
             });
         if !type_allowed {
             violations.push(FieldViolation {
@@ -421,7 +459,7 @@ pub fn prepare_new_entry(
     input_fields: &BTreeMap<String, serde_json::Value>,
 ) -> Result<(EntryId, String, BTreeMap<String, serde_json::Value>), FesError> {
     let implicit_empty = TypeSpec::default();
-    let tspec = match handle.schema().types.get(entry_type) {
+    let tspec = match handle.schema().get_type_spec(entry_type) {
         Some(ts) => ts,
         None if allows_implicit_empty_type(handle.schema()) => &implicit_empty,
         None => {
@@ -429,7 +467,7 @@ pub fn prepare_new_entry(
                 ErrorCode::ValidationFailed,
                 format!("unknown entry type '{entry_type}'"),
             )
-            .with_did_you_mean(handle.schema().types.keys().cloned().collect()));
+            .with_did_you_mean(valid_type_names(handle.schema())));
         }
     };
 
@@ -439,8 +477,7 @@ pub fn prepare_new_entry(
             if let Some(def) = &fspec.default {
                 fields.insert(fname.clone(), resolve_field_default(fspec, def));
             } else if matches!(fspec.field_type, FieldType::Sequence) {
-                let next_seq =
-                    allocate_next_sequence(index, handle.name(), entry_type, fname, fspec)?;
+                let next_seq = allocate_next_sequence(index, handle, entry_type, fname, fspec)?;
                 fields.insert(fname.clone(), serde_json::Value::String(next_seq));
             }
         }
@@ -456,12 +493,7 @@ pub fn prepare_new_entry(
     };
     let eid = EntryId::parse(&resolved_id_str)?;
 
-    if index.entry_exists(handle.name(), eid.as_str()) {
-        return Err(FesError::new(
-            ErrorCode::DuplicateId,
-            format!("entry '{}' already exists in KB '{}'", eid, handle.name()),
-        ));
-    }
+    ensure_unique_entry_id(handle, index, eid.as_str())?;
 
     let path_tmpl = tspec.default_path.as_deref().unwrap_or("{id}.md");
     let mut rel_path = expand_path_template(path_tmpl, &slug, eid.as_str(), &fields)?;
@@ -514,12 +546,17 @@ pub fn coerce_fields_for_type(
 
 fn allocate_next_sequence(
     index: &SqliteIndex,
-    kb: &str,
+    handle: &KbHandle,
     entry_type: &str,
     field_name: &str,
     fspec: &FieldSpec,
 ) -> Result<String, FesError> {
-    let max_num = index.max_sequence_value(kb, entry_type, field_name)?;
+    let mut max_num = index.max_sequence_value(handle.name(), entry_type, field_name)?;
+    for sp in handle.schema().type_and_aliases(entry_type) {
+        if sp != entry_type {
+            max_num = max_num.max(index.max_sequence_value(handle.name(), sp, field_name)?);
+        }
+    }
     let next = max_num + 1;
     let width = fspec
         .format

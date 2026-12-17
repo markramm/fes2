@@ -275,15 +275,11 @@ fn extract_declared_for_file(
         )
     })?;
     let mut fm_map = parse_yaml_frontmatter_jcs(fm_str, rel_path)?;
-    let stem = rel_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("entry");
     let eid = fm_map
         .get("id")
         .and_then(value_as_trimmed_string)
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| stem.to_owned());
+        .unwrap_or_else(|| fes2_model::EntryId::from_rel_path(&rel_path.to_string_lossy()));
     let raw_etype = fm_map
         .get("type")
         .and_then(value_as_trimmed_string)

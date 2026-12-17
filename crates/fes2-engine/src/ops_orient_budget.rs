@@ -195,7 +195,7 @@ fn is_never_evict_field(
         return true;
     }
     schema
-        .and_then(|s| s.types.get(entry_type))
+        .and_then(|s| s.get_type_spec(entry_type))
         .and_then(|t| t.state_machine.as_ref())
         .is_some_and(|sm| sm.field == field)
 }

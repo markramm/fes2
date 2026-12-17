@@ -396,13 +396,7 @@ fn build_file_hit(
             format!("failed reading file '{rel_path}': {e}"),
         )
     })?;
-    let stem = rel_path
-        .strip_suffix(".md")
-        .unwrap_or(rel_path)
-        .rsplit('/')
-        .next()
-        .unwrap_or(rel_path);
-    let fallback_id = EntryId::slugify(stem);
+    let fallback_id = EntryId::from_rel_path(rel_path);
     let parsed = parse_entry_lenient(&raw, &fallback_id)?;
 
     let (title, snippet) = if let Some(raw_h) = heading_sel {

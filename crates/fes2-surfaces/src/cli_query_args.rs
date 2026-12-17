@@ -1,6 +1,6 @@
 use crate::cli_meta_args::CliEpistemic;
 use clap::{Args, ValueEnum};
-use fes2_model::SearchMode;
+use fes2_model::{PinIdStrategy, SearchMode};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, Default, ValueEnum)]
@@ -17,6 +17,24 @@ impl From<CliSearchMode> for SearchMode {
             CliSearchMode::Lexical => Self::Lexical,
             CliSearchMode::Semantic => Self::Semantic,
             CliSearchMode::Hybrid => Self::Hybrid,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, ValueEnum)]
+pub enum CliPinIdStrategy {
+    #[default]
+    Stem,
+    Path,
+    TitleSlug,
+}
+
+impl From<CliPinIdStrategy> for PinIdStrategy {
+    fn from(s: CliPinIdStrategy) -> Self {
+        match s {
+            CliPinIdStrategy::Stem => Self::Stem,
+            CliPinIdStrategy::Path => Self::Path,
+            CliPinIdStrategy::TitleSlug => Self::TitleSlug,
         }
     }
 }
@@ -247,6 +265,9 @@ pub struct MigrateArgs {
     /// Pin missing `id:` frontmatter fields cleanly without modifying existing IDs or bodies
     #[arg(long = "pin-ids")]
     pub pin_ids: bool,
+    /// ID derivation strategy for `--pin-ids` (`stem`, `path`, or `title-slug`)
+    #[arg(long = "id-strategy", value_enum, default_value_t = CliPinIdStrategy::Stem)]
+    pub id_strategy: CliPinIdStrategy,
     /// Normalize legacy `type:` spelling drift (underscores, spaces, casing) into canonical kebab-case schema names
     #[arg(long = "normalize-types")]
     pub normalize_types: bool,
