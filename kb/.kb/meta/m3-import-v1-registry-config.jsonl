@@ -1,3 +1,4 @@
 {"id":"m-1797464345961-0","ts":"2026-12-16T23:39:05.961795Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"data":{"transition":{"from":"planned","to":"accepted"}},"note":"planned -> accepted"}
 {"id":"m-1797464985209-0","ts":"2026-12-16T23:49:45.209920Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"data":{"transition":{"from":"accepted","to":"in_progress"}},"note":"accepted -> in_progress"}
 {"id":"m-1797465414381-0","ts":"2026-12-16T23:56:54.381498Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"data":{"transition":{"from":"in_progress","to":"review"}},"note":"in_progress -> review"}
+{"id":"m-1797465956991-0","ts":"2026-12-17T00:05:56.991413Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"data":{"transition":{"from":"review","to":"done"}},"note":"review -> done"}
