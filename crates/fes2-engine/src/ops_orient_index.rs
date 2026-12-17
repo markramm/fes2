@@ -3,7 +3,7 @@ use crate::library::KbHandle;
 use crate::ops_orient_budget::{enforce_focal_budget, push_budgeted_hit};
 use crate::ops_read::{locate_entry, locate_indexed_entry};
 use crate::ops_schema::{summarize_schema_relations, summarize_schema_types};
-use fes2_index::{compute_epistemic_summary, SqliteIndex};
+use fes2_index::{compute_epistemic_summary, summarize_kb_counts, SqliteIndex};
 use fes2_model::{
     Capability, EntryHit, EntryProjection, ErrorCode, FesError, KbOrientSummary, KbSchema,
     KbTypeSummary, LeaseRecord, OrientOutcome, OrientRequest, ReadScope, UnreadableKb,
@@ -134,24 +134,16 @@ pub(crate) fn summarize_handle_for_orient(
     h: &KbHandle,
     total_epistemic_counts: &mut BTreeMap<String, usize>,
 ) -> Result<KbOrientSummary, FesError> {
-    let mut type_counts = BTreeMap::new();
-    let mut epistemic_counts = BTreeMap::new();
-    let rows = index.list_kb_entries_with_paths(h.name())?;
-
-    for (eid, etype, _) in &rows {
-        *type_counts.entry(etype.clone()).or_insert(0) += 1;
-        if let Ok(ep) = compute_epistemic_summary(index, h.name(), eid) {
-            let state_key = ep.state.as_str().to_owned();
-            *epistemic_counts.entry(state_key.clone()).or_insert(0) += 1;
-            *total_epistemic_counts.entry(state_key).or_insert(0) += 1;
-        }
+    let counts = summarize_kb_counts(index, h.name())?;
+    for (state_key, cnt) in &counts.epistemic_counts {
+        *total_epistemic_counts.entry(state_key.clone()).or_insert(0) += cnt;
     }
     Ok(KbOrientSummary {
         kb: h.name().to_owned(),
         description: h.schema().description.clone(),
-        total_entries: rows.len(),
-        type_counts,
-        epistemic_counts,
+        total_entries: counts.total_entries,
+        type_counts: counts.type_counts,
+        epistemic_counts: counts.epistemic_counts,
         relations: summarize_schema_relations(h),
         types: summarize_schema_types(h),
         context: h.schema().context.clone(),
@@ -164,18 +156,12 @@ pub(crate) fn summarize_kb_from_index(
     kb: &str,
     total_epistemic_counts: &mut BTreeMap<String, usize>,
 ) -> Result<KbOrientSummary, FesError> {
-    let mut type_counts = BTreeMap::new();
-    let mut epistemic_counts = BTreeMap::new();
-    let rows = index.list_kb_entries_with_paths(kb)?;
-    for (eid, etype, _) in &rows {
-        *type_counts.entry(etype.clone()).or_insert(0) += 1;
-        if let Ok(ep) = compute_epistemic_summary(index, kb, eid) {
-            let state_key = ep.state.as_str().to_owned();
-            *epistemic_counts.entry(state_key.clone()).or_insert(0) += 1;
-            *total_epistemic_counts.entry(state_key).or_insert(0) += 1;
-        }
+    let counts = summarize_kb_counts(index, kb)?;
+    for (state_key, cnt) in &counts.epistemic_counts {
+        *total_epistemic_counts.entry(state_key.clone()).or_insert(0) += cnt;
     }
-    let types = type_counts
+    let types = counts
+        .type_counts
         .keys()
         .map(|tname| {
             (
@@ -194,9 +180,9 @@ pub(crate) fn summarize_kb_from_index(
     Ok(KbOrientSummary {
         kb: kb.to_owned(),
         description: None,
-        total_entries: rows.len(),
-        type_counts,
-        epistemic_counts,
+        total_entries: counts.total_entries,
+        type_counts: counts.type_counts,
+        epistemic_counts: counts.epistemic_counts,
         relations,
         types,
         context: BTreeMap::new(),

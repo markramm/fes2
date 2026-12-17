@@ -32,6 +32,19 @@ pub(crate) fn expand_tilde(raw: &str) -> PathBuf {
     PathBuf::from(trimmed)
 }
 
+/// Resolves a KB path written in `.fes2-library.toml` or `config.toml`:
+/// expands `~`, preserves absolute paths, and anchors relative paths to `base_dir` (never `$PWD`).
+pub(crate) fn resolve_config_kb_path(base_dir: Option<&Path>, raw: &str) -> PathBuf {
+    let expanded = expand_tilde(raw);
+    if expanded.is_absolute() {
+        return expanded;
+    }
+    match base_dir {
+        Some(dir) if !dir.as_os_str().is_empty() => dir.join(expanded),
+        _ => expanded,
+    }
+}
+
 pub(crate) fn resolve_user_config_path() -> Option<(PathBuf, bool)> {
     if let Some(raw) = env_non_empty("FES2_CONFIG") {
         return Some((expand_tilde(&raw), true));
@@ -60,12 +73,20 @@ pub(crate) fn load_user_config() -> Result<UserConfigToml, FesError> {
                         format!("failed reading '{}': {err}", path.display()),
                     )
                 })?;
-                toml::from_str::<UserConfigToml>(&raw).map_err(|err| {
+                let mut parsed = toml::from_str::<UserConfigToml>(&raw).map_err(|err| {
                     FesError::new(
                         ErrorCode::SchemaMismatch,
                         format!("invalid config '{}': {err}", path.display()),
                     )
-                })?
+                })?;
+                let parent_dir = path
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or_else(|| Path::new("."));
+                parsed.config_dir = Some(
+                    std::fs::canonicalize(parent_dir).unwrap_or_else(|_| parent_dir.to_path_buf()),
+                );
+                parsed
             }
         }
         None => UserConfigToml::default(),
@@ -149,21 +170,27 @@ pub(crate) fn compute_cache_db_path(
     std::env::temp_dir().join("fes2-cache").join(db_filename)
 }
 
-pub fn sync_all_kbs(
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SyncBatchResult {
+    pub files_indexed: usize,
+    pub files_removed: usize,
+    pub warnings: Vec<String>,
+}
+
+pub(crate) fn sync_all_kbs(
     ctx: &mut LibraryContext,
     index: &mut SqliteIndex,
-) -> Result<(usize, usize), FesError> {
+) -> Result<SyncBatchResult, FesError> {
     let kb_names = ctx.kb_names();
     sync_specific_kbs(ctx, index, &kb_names)
 }
 
-pub fn sync_specific_kbs(
+pub(crate) fn sync_specific_kbs(
     ctx: &mut LibraryContext,
     index: &mut SqliteIndex,
     kb_names: &[String],
-) -> Result<(usize, usize), FesError> {
-    let mut indexed = 0usize;
-    let mut removed = 0usize;
+) -> Result<SyncBatchResult, FesError> {
+    let mut out = SyncBatchResult::default();
     let mut demoted: Vec<(String, FesError)> = Vec::new();
     for name in kb_names {
         let Ok(handle) = ctx.resolve_kb(Some(name)) else {
@@ -171,8 +198,9 @@ pub fn sync_specific_kbs(
         };
         match index.sync_kb(&handle.as_disk_source()) {
             Ok(st) => {
-                indexed += st.files_indexed;
-                removed += st.files_removed;
+                out.files_indexed += st.files_indexed;
+                out.files_removed += st.files_removed;
+                out.warnings.extend(st.warnings);
             }
             Err(err) if is_unreadable_error(&err) => {
                 demoted.push((name.clone(), err));
@@ -183,8 +211,8 @@ pub fn sync_specific_kbs(
     for (name, err) in demoted {
         ctx.mark_kb_unreadable(&name, &err);
     }
-    if indexed + removed >= 250 {
+    if out.files_indexed + out.files_removed >= 250 {
         index.checkpoint_wal();
     }
-    Ok((indexed, removed))
+    Ok(out)
 }

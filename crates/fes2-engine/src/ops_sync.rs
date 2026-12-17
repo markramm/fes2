@@ -11,6 +11,7 @@ use fes2_model::{Outcome, SyncOutcome};
 pub(crate) struct SyncDispatchMeta<'a> {
     pub files_indexed: usize,
     pub files_removed: usize,
+    pub warnings: Vec<String>,
     pub already_synced: bool,
     pub semantic: &'a SemanticQueryContext<'a>,
 }
@@ -26,16 +27,26 @@ pub(crate) fn exec_sync(
     if let Some(name) = &kb {
         scoped.resolve_kb_for(Some(name), fes2_model::Capability::Read)?;
     }
-    let ((idx_n, rem_n), kbs_synced) = if meta.already_synced {
+    let (idx_n, rem_n, warnings, kbs_synced) = if meta.already_synced {
         let synced = kb.map_or_else(|| scoped.read_scope().kbs(), |k| vec![k]);
-        ((meta.files_indexed, meta.files_removed), synced)
+        (
+            meta.files_indexed,
+            meta.files_removed,
+            meta.warnings.clone(),
+            synced,
+        )
     } else {
         let mut cloned_ctx = ctx.clone();
         let target_kbs = kb
             .as_ref()
             .map_or_else(|| scoped.read_scope().kbs(), |name| vec![name.clone()]);
-        let counts = sync_specific_kbs(&mut cloned_ctx, index, &target_kbs)?;
-        (counts, target_kbs)
+        let res = sync_specific_kbs(&mut cloned_ctx, index, &target_kbs)?;
+        (
+            res.files_indexed,
+            res.files_removed,
+            res.warnings,
+            target_kbs,
+        )
     };
     let vec_stats = if embed {
         run_sync_embeddings(index, &kbs_synced, meta.semantic)?
@@ -51,6 +62,7 @@ pub(crate) fn exec_sync(
         chunks_embedded: vec_stats.chunks_embedded,
         chunks_skipped: vec_stats.chunks_skipped,
         chunks_pruned: vec_stats.chunks_pruned,
+        warnings,
     }))
 }
 

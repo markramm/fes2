@@ -6,14 +6,13 @@ use crate::ops_queue_helpers::{
 };
 use crate::ops_read::locate_entry;
 use crate::ops_write::exec_patch;
-use fes2_index::{compute_epistemic_summary, SqliteIndex};
+use fes2_index::{list_entries_with_epistemic_by_types, QueueEntryRow, SqliteIndex};
 use fes2_model::{
-    Capability, EntryId, EpistemicState, FesError, LeaseOutcome, LeaseRecord, PatchOp,
-    PatchRequest, PulseEvent, QueueBoardOutcome, QueueBoardRequest, QueueClaimRequest,
-    QueueHeartbeatRequest, QueueItem, QueuePulseOutcome, QueuePulseRequest, QueueReadyOutcome,
-    QueueReadyRequest, QueueReleaseRequest, QueueTransitionRequest,
+    Capability, FesError, LeaseOutcome, LeaseRecord, PatchOp, PatchRequest, QueueBoardOutcome,
+    QueueBoardRequest, QueueClaimRequest, QueueHeartbeatRequest, QueueItem, QueuePulseOutcome,
+    QueuePulseRequest, QueueReadyOutcome, QueueReadyRequest, QueueReleaseRequest,
+    QueueTransitionRequest,
 };
-use fes2_patch::parse_meta_jsonl;
 use std::collections::HashMap;
 
 pub(crate) fn target_handles<'a>(
@@ -27,16 +26,14 @@ pub(crate) fn target_handles<'a>(
     }
 }
 
-pub(crate) fn build_queue_item(
-    index: &SqliteIndex,
+fn build_queue_item_from_row(
     kb_name: &str,
-    eid: &str,
+    row: QueueEntryRow,
     slots: &ClaimableSlots,
     lease: Option<LeaseRecord>,
-) -> Option<(QueueItem, Vec<String>, Option<String>)> {
-    let summary = index.get_entry_summary(kb_name, eid)?;
+) -> (QueueItem, Vec<String>, Option<String>) {
     let fields: serde_json::Map<String, serde_json::Value> =
-        serde_json::from_str(&summary.fields_json).unwrap_or_default();
+        serde_json::from_str(&row.fields_json).unwrap_or_default();
     let disk_status = fields
         .get(&slots.state_field)
         .and_then(serde_json::Value::as_str)
@@ -63,16 +60,14 @@ pub(crate) fn build_queue_item(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
-    let epistemic_state = compute_epistemic_summary(index, kb_name, eid)
-        .map_or(EpistemicState::Unverified, |ep| ep.state);
 
-    Some((
+    (
         QueueItem {
-            entry_ref: format!("{kb_name}:{eid}"),
+            entry_ref: format!("{kb_name}:{}", row.id),
             kb: kb_name.to_owned(),
-            id: eid.to_owned(),
-            title: summary.title,
-            entry_type: summary.entry_type,
+            id: row.id,
+            title: row.title,
+            entry_type: row.entry_type,
             disk_status,
             effective_status,
             priority,
@@ -81,11 +76,11 @@ pub(crate) fn build_queue_item(
             depends_on: depends_on.clone(),
             blocked: false,
             lease,
-            epistemic_state,
+            epistemic_state: row.epistemic_state,
         },
         depends_on,
         parked_awaiting,
-    ))
+    )
 }
 
 pub(crate) fn collect_queue(
@@ -110,40 +105,52 @@ pub(crate) fn collect_queue(
     let mut items = Vec::new();
 
     for h in handles {
+        let mut relevant_types = Vec::new();
         for (tname, tspec) in &h.schema().types {
             if let Some(slots) = claimable_slots_for(tspec) {
                 settled_by_type.insert((h.name().to_owned(), tname.clone()), slots.settled.clone());
                 slots_by_type.insert((h.name().to_owned(), tname.clone()), slots);
+                relevant_types.push(tname.clone());
             } else if let Some(sm) = &tspec.state_machine {
                 settled_by_type.insert((h.name().to_owned(), tname.clone()), sm.settled.clone());
+                relevant_types.push(tname.clone());
             }
         }
-        for (eid, etype, _) in index.list_kb_entries_with_paths(h.name())? {
-            if let Some(slots) = slots_by_type.get(&(h.name().to_owned(), etype.clone())) {
+        if relevant_types.is_empty() {
+            continue;
+        }
+        for row in list_entries_with_epistemic_by_types(index, h.name(), &relevant_types)? {
+            let key = (h.name().to_owned(), row.entry_type.clone());
+            if let Some(slots) = slots_by_type.get(&key) {
+                let eid = row.id.clone();
+                let etype = row.entry_type.clone();
                 let lease = lease_map.get(&(h.name().to_owned(), eid.clone())).cloned();
-                if let Some((item, deps, parked_opt)) =
-                    build_queue_item(index, h.name(), &eid, slots, lease)
-                {
-                    status_by_ref.insert(
-                        (h.name().to_owned(), eid.clone()),
-                        (etype, item.disk_status.clone()),
-                    );
-                    if !deps.is_empty() {
-                        depends_on_by_ref.insert((h.name().to_owned(), eid.clone()), deps);
-                    }
-                    if let Some(parked) = parked_opt {
-                        parked_by_ref.insert((h.name().to_owned(), eid), parked);
-                    }
-                    items.push(item);
+                let (item, deps, parked_opt) =
+                    build_queue_item_from_row(h.name(), row, slots, lease);
+                status_by_ref.insert(
+                    (h.name().to_owned(), eid.clone()),
+                    (etype, item.disk_status.clone()),
+                );
+                if !deps.is_empty() {
+                    depends_on_by_ref.insert((h.name().to_owned(), eid.clone()), deps);
                 }
+                if let Some(parked) = parked_opt {
+                    parked_by_ref.insert((h.name().to_owned(), eid), parked);
+                }
+                items.push(item);
             } else if let Some(sm) = h
                 .schema()
                 .types
-                .get(&etype)
+                .get(&row.entry_type)
                 .and_then(|t| t.state_machine.as_ref())
             {
-                if let Some(status) = index.scalar_field_value(h.name(), &eid, &sm.field) {
-                    status_by_ref.insert((h.name().to_owned(), eid), (etype, status));
+                let fields: serde_json::Map<String, serde_json::Value> =
+                    serde_json::from_str(&row.fields_json).unwrap_or_default();
+                if let Some(status) = fields.get(&sm.field).and_then(serde_json::Value::as_str) {
+                    status_by_ref.insert(
+                        (h.name().to_owned(), row.id),
+                        (row.entry_type, status.to_owned()),
+                    );
                 }
             }
         }
@@ -393,36 +400,11 @@ pub fn exec_queue_pulse(
         .collect();
     sort_queue_items(&mut proposed);
 
-    let mut recent_meta = Vec::new();
-    for h in target_handles(scoped, req.kb.as_deref())? {
-        for (eid, _, _) in index.list_kb_entries_with_paths(h.name())? {
-            let Ok(eid_parsed) = EntryId::parse_lenient(&eid) else {
-                continue;
-            };
-            let Ok(Some(meta_raw)) = h.read_meta_raw(&eid_parsed) else {
-                continue;
-            };
-            if let Ok(recs) = parse_meta_jsonl(&meta_raw) {
-                for record in recs {
-                    if let Some(since) = req.since {
-                        if record.ts < since {
-                            continue;
-                        }
-                    }
-                    recent_meta.push(PulseEvent {
-                        kb: h.name().to_owned(),
-                        id: eid.clone(),
-                        entry_ref: format!("{}:{eid}", h.name()),
-                        record,
-                    });
-                }
-            }
-        }
-    }
-    recent_meta.sort_by_key(|a| std::cmp::Reverse(a.record.ts));
-    if req.limit > 0 && recent_meta.len() > req.limit {
-        recent_meta.truncate(req.limit);
-    }
+    let kb_names: Vec<String> = target_handles(scoped, req.kb.as_deref())?
+        .into_iter()
+        .map(|h| h.name().to_owned())
+        .collect();
+    let recent_meta = index.query_recent_meta_records(&kb_names, req.since, req.limit)?;
 
     Ok(QueuePulseOutcome {
         library: scoped.library_name().to_owned(),

@@ -1,8 +1,7 @@
 use crate::query::{LexicalCandidate, LexicalSearchResult, SearchBackend};
 use crate::schema_sql::SqliteIndex;
 use fes2_model::{ErrorCode, FesError};
-use rusqlite::params;
-use std::collections::BTreeSet;
+use rusqlite::{params_from_iter, types::Value as SqlValue};
 
 /// Milestone 1 bundled SQLite `FTS5` BM25 lexical retrieval leg.
 #[derive(Debug, Default, Clone, Copy)]
@@ -15,12 +14,14 @@ impl SearchBackend for FtsSearchBackend {
         searched_kbs: &[String],
         query_text: &str,
     ) -> Result<LexicalSearchResult, FesError> {
-        let searched_set: BTreeSet<&str> = searched_kbs.iter().map(String::as_str).collect();
+        if searched_kbs.is_empty() {
+            return Ok(LexicalSearchResult::default());
+        }
         let parsed = parse_query_tokens(query_text);
         let Some(plan) = build_primary_fts_plan(&parsed) else {
             return Ok(LexicalSearchResult::default());
         };
-        let rows = run_fts_sql(index, &plan.expr, searched_kbs, &searched_set, false)?;
+        let rows = run_fts_sql(index, &plan.expr, searched_kbs, false)?;
         if !rows.is_empty() || !plan.can_relax_to_or {
             return Ok(LexicalSearchResult {
                 candidates: rows,
@@ -28,7 +29,7 @@ impl SearchBackend for FtsSearchBackend {
             });
         }
         if let Some(or_expr) = build_relaxed_or_expr(&parsed) {
-            let relaxed_rows = run_fts_sql(index, &or_expr, searched_kbs, &searched_set, true)?;
+            let relaxed_rows = run_fts_sql(index, &or_expr, searched_kbs, true)?;
             return Ok(LexicalSearchResult {
                 candidates: relaxed_rows,
                 relaxed_or: true,
@@ -267,53 +268,44 @@ fn run_fts_sql(
     index: &SqliteIndex,
     fts_expr: &str,
     searched_kbs: &[String],
-    searched_set: &BTreeSet<&str>,
     is_relaxed_or: bool,
 ) -> Result<Vec<LexicalCandidate>, FesError> {
+    if searched_kbs.is_empty() {
+        return Ok(Vec::new());
+    }
     let conn = index.connection();
-    let single_kb = (searched_kbs.len() == 1).then(|| searched_kbs[0].as_str());
-    let sql = if single_kb.is_some() {
-        "SELECT e.entry_rowid, e.kb, (-bm25(idx_fts, 5.0, 4.0, 2.0, 3.0, 1.0)) AS rank_score
-         FROM idx_fts
-         JOIN idx_entry e ON e.entry_rowid = idx_fts.rowid
-         WHERE idx_fts MATCH ?1 AND e.kb = ?2
-         ORDER BY rank_score DESC, e.kb ASC, e.id ASC"
+    let kb_clause = if searched_kbs.len() == 1 {
+        "e.kb = ?".to_owned()
     } else {
-        "SELECT e.entry_rowid, e.kb, (-bm25(idx_fts, 5.0, 4.0, 2.0, 3.0, 1.0)) AS rank_score
+        let ph = vec!["?"; searched_kbs.len()].join(", ");
+        format!("e.kb IN ({ph})")
+    };
+    let sql = format!(
+        "SELECT e.entry_rowid, (-bm25(idx_fts, 5.0, 4.0, 2.0, 3.0, 1.0)) AS rank_score
          FROM idx_fts
          JOIN idx_entry e ON e.entry_rowid = idx_fts.rowid
-         WHERE idx_fts MATCH ?1
+         WHERE idx_fts MATCH ? AND {kb_clause}
          ORDER BY rank_score DESC, e.kb ASC, e.id ASC"
-    };
+    );
+    let mut args = Vec::with_capacity(searched_kbs.len() + 1);
+    args.push(SqlValue::Text(fts_expr.to_owned()));
+    for kb in searched_kbs {
+        args.push(SqlValue::Text(kb.clone()));
+    }
     let mut stmt = conn
-        .prepare(sql)
+        .prepare(&sql)
         .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
 
-    let row_mapper = |r: &rusqlite::Row<'_>| {
-        Ok((
-            r.get::<_, i64>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, f64>(2)?,
-        ))
-    };
-
-    let raw_rows: Vec<_> = if let Some(kb_only) = single_kb {
-        stmt.query_map(params![fts_expr, kb_only], row_mapper)
-            .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?
-    } else {
-        stmt.query_map(params![fts_expr], row_mapper)
-            .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?
-    };
+    let raw_rows: Vec<(i64, f64)> = stmt
+        .query_map(params_from_iter(args), |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?))
+        })
+        .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
 
     let mut out = Vec::with_capacity(raw_rows.len());
-    for (entry_rowid, kb, raw_score) in raw_rows {
-        if single_kb.is_none() && !searched_set.contains(kb.as_str()) {
-            continue;
-        }
+    for (entry_rowid, raw_score) in raw_rows {
         let score = if is_relaxed_or {
             raw_score * 0.35
         } else {

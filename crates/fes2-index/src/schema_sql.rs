@@ -4,6 +4,7 @@ use std::path::Path;
 
 pub struct SqliteIndex {
     pub(crate) conn: Connection,
+    write_tx_count: usize,
 }
 
 const LEASE_TABLE_DDL: &str = "
@@ -50,6 +51,8 @@ CREATE TABLE IF NOT EXISTS idx_entry (
     body_end INTEGER NOT NULL,
     fields_json TEXT NOT NULL,
     mtime_ns INTEGER NOT NULL DEFAULT 0,
+    date_start_s INTEGER,
+    date_end_excl_s INTEGER,
     direct_status TEXT,
     verified_anchors INTEGER NOT NULL,
     stale_anchors INTEGER NOT NULL,
@@ -58,6 +61,7 @@ CREATE TABLE IF NOT EXISTS idx_entry (
     open_challenges INTEGER NOT NULL,
     UNIQUE (kb, id)
 );
+CREATE INDEX IF NOT EXISTS idx_entry_kb_type ON idx_entry (kb, entry_type);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS idx_fts USING fts5(
     kb UNINDEXED,
@@ -79,6 +83,7 @@ CREATE TABLE IF NOT EXISTS idx_field_scalar (
 );
 CREATE INDEX IF NOT EXISTS idx_field_scalar_lookup ON idx_field_scalar (kb, field, val_text);
 CREATE INDEX IF NOT EXISTS idx_field_scalar_field_val ON idx_field_scalar (field, val_text, kb);
+CREATE INDEX IF NOT EXISTS idx_field_scalar_field_val_id ON idx_field_scalar (field, val_text, kb, id);
 
 CREATE TABLE IF NOT EXISTS idx_field_list (
     kb TEXT NOT NULL,
@@ -89,6 +94,7 @@ CREATE TABLE IF NOT EXISTS idx_field_list (
 CREATE INDEX IF NOT EXISTS idx_field_list_entry ON idx_field_list (kb, id);
 CREATE INDEX IF NOT EXISTS idx_field_list_lookup ON idx_field_list (kb, field, item_text);
 CREATE INDEX IF NOT EXISTS idx_field_list_field_item ON idx_field_list (field, item_text, kb);
+CREATE INDEX IF NOT EXISTS idx_field_list_field_item_id ON idx_field_list (field, item_text, kb, id);
 
 CREATE TABLE IF NOT EXISTS idx_edge (
     src_kb TEXT NOT NULL,
@@ -108,6 +114,7 @@ CREATE INDEX IF NOT EXISTS idx_edge_src ON idx_edge (src_kb, src_id, relation);
 CREATE INDEX IF NOT EXISTS idx_edge_dst ON idx_edge (dst_kb, dst_id, relation);
 CREATE INDEX IF NOT EXISTS idx_edge_rel ON idx_edge (relation, src_kb, dst_kb);
 CREATE INDEX IF NOT EXISTS idx_edge_via ON idx_edge (via_kb, via_id);
+CREATE INDEX IF NOT EXISTS idx_edge_epistemic ON idx_edge (epistemic_role, dst_kb, dst_id, src_kb, src_id);
 
 CREATE TABLE IF NOT EXISTS idx_relation_meta (
     kb TEXT NOT NULL,
@@ -233,6 +240,19 @@ CREATE TABLE IF NOT EXISTS idx_verification (
 CREATE INDEX IF NOT EXISTS idx_verification_kb_id ON idx_verification (kb, id);
 CREATE INDEX IF NOT EXISTS idx_verification_state ON idx_verification (state, source_tier, kb);
 
+CREATE TABLE IF NOT EXISTS idx_meta_record (
+    kb TEXT NOT NULL,
+    id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    record_id TEXT NOT NULL,
+    ts_ns INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    record_json TEXT NOT NULL,
+    PRIMARY KEY (kb, id, seq)
+);
+CREATE INDEX IF NOT EXISTS idx_meta_record_ts ON idx_meta_record (ts_ns DESC, kb, id);
+CREATE INDEX IF NOT EXISTS idx_meta_record_kb_ts ON idx_meta_record (kb, ts_ns DESC, id);
+
 CREATE TABLE IF NOT EXISTS idx_vec_chunk (
     kb TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -280,15 +300,33 @@ impl SqliteIndex {
     fn init_conn(conn: Connection) -> Result<Self, FesError> {
         conn.execute_batch(
             "PRAGMA busy_timeout = 10000;
-             PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;",
         )
         .map_err(|err| {
             FesError::new(
                 ErrorCode::IndexError,
-                format!("failed to set SQLite WAL pragmas: {err}"),
+                format!("failed to set SQLite connection pragmas: {err}"),
             )
         })?;
+        let has_rtree = has_rtree_conn(&conn);
+        let expected_ver = if has_rtree { 301i64 } else { 300i64 };
+        let current_ver: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap_or(0);
+        if current_ver == expected_ver {
+            return Ok(Self {
+                conn,
+                write_tx_count: 0,
+            });
+        }
+
+        conn.execute_batch("PRAGMA journal_mode = WAL;")
+            .map_err(|err| {
+                FesError::new(
+                    ErrorCode::IndexError,
+                    format!("failed to set SQLite WAL pragma: {err}"),
+                )
+            })?;
         conn.execute_batch(SCHEMA_DDL).map_err(|err| {
             FesError::new(
                 ErrorCode::IndexError,
@@ -298,8 +336,9 @@ impl SqliteIndex {
         ensure_lease_schema_upgraded(&conn)?;
         ensure_edge_schema_upgraded(&conn)?;
         ensure_entry_mtime_upgraded(&conn)?;
+        ensure_entry_date_bounds_upgraded(&conn)?;
         ensure_vec_chunk_schema_upgraded(&conn)?;
-        if has_rtree_conn(&conn) {
+        if has_rtree {
             conn.execute_batch(
                 "CREATE VIRTUAL TABLE IF NOT EXISTS idx_location_rtree USING rtree(
                     loc_rowid, min_lat, max_lat, min_lon, max_lon
@@ -312,7 +351,17 @@ impl SqliteIndex {
                 )
             })?;
         }
-        Ok(Self { conn })
+        conn.execute_batch(&format!("PRAGMA user_version = {expected_ver};"))
+            .map_err(|err| {
+                FesError::new(
+                    ErrorCode::IndexError,
+                    format!("failed to stamp SQLite user_version: {err}"),
+                )
+            })?;
+        Ok(Self {
+            conn,
+            write_tx_count: 0,
+        })
     }
 
     pub fn has_rtree_support(&self) -> bool {
@@ -321,6 +370,15 @@ impl SqliteIndex {
 
     pub fn connection(&self) -> &Connection {
         &self.conn
+    }
+
+    /// Number of `BEGIN IMMEDIATE` write transactions opened by `sync_kb` on this handle.
+    pub fn write_tx_count(&self) -> usize {
+        self.write_tx_count
+    }
+
+    pub(crate) fn record_write_tx(&mut self) {
+        self.write_tx_count += 1;
     }
 
     /// Checkpoints and truncates `.db-wal` after large bulk syncs so disk footprint stays compact
@@ -420,6 +478,45 @@ fn ensure_entry_mtime_upgraded(conn: &Connection) -> Result<(), FesError> {
         FesError::new(
             ErrorCode::IndexError,
             format!("failed creating idx_entry_mtime index: {err}"),
+        )
+    })?;
+    Ok(())
+}
+
+fn ensure_entry_date_bounds_upgraded(conn: &Connection) -> Result<(), FesError> {
+    let mut stmt = conn
+        .prepare("PRAGMA table_info(idx_entry)")
+        .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
+    let cols: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?
+        .filter_map(Result::ok)
+        .collect();
+    if !cols.iter().any(|c| c == "date_start_s") {
+        conn.execute_batch("ALTER TABLE idx_entry ADD COLUMN date_start_s INTEGER;")
+            .map_err(|err| {
+                FesError::new(
+                    ErrorCode::IndexError,
+                    format!("failed upgrading idx_entry.date_start_s: {err}"),
+                )
+            })?;
+    }
+    if !cols.iter().any(|c| c == "date_end_excl_s") {
+        conn.execute_batch("ALTER TABLE idx_entry ADD COLUMN date_end_excl_s INTEGER;")
+            .map_err(|err| {
+                FesError::new(
+                    ErrorCode::IndexError,
+                    format!("failed upgrading idx_entry.date_end_excl_s: {err}"),
+                )
+            })?;
+    }
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_entry_date_range ON idx_entry (kb, date_start_s, date_end_excl_s);",
+    )
+    .map_err(|err| {
+        FesError::new(
+            ErrorCode::IndexError,
+            format!("failed creating idx_entry_date_range index: {err}"),
         )
     })?;
     Ok(())

@@ -363,7 +363,10 @@ fn handle_sse(
         .get("kb")
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty());
-    let rx = state.subscribe(principal, kb_filter.clone());
+    let Some((rx, _sse_permit)) = state.try_subscribe(principal, kb_filter.clone()) else {
+        crate::daemon::write_http_503(stream, "daemon SSE subscriber limit reached; retry later");
+        return;
+    };
     let headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n: connected\n\n";
     if stream.write_all(headers.as_bytes()).is_err() || stream.flush().is_err() {
         return;
