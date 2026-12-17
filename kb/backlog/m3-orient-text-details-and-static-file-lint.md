@@ -6,8 +6,8 @@ summary: "Capture deferred m3-3 Stage 2 UX and lint polish: itemized text-mode l
 effort: S
 kind: feature
 milestone: M3
-priority: low
-rank: 33
+priority: high
+rank: 19
 status: proposed
 touches:
   - fes2-engine
@@ -31,8 +31,9 @@ Polish remaining non-blocking UX, diagnostics, and discoverability feedback iden
 ## Scope
 
 - **Text-Mode `orient` Readability (`fes2-surfaces`):**
+  - **Shadow-trial blocker confirmed:** `fes orient <profile> <id> --format text` currently omits `focal.fields` (`keep` frontmatter fields) completely and omits `title`/`subtitle` under `--cold-copy`, blocking retirement of external `orient` wrappers. Render requested `keep` frontmatter fields on focal and linked section entries cleanly in `--format text`.
+  - Keep no-arg `fes orient --format text` compact by capping/summarizing per-type field lists by default (observed ~108 KB output across a 4-KB library) and deferring full field catalogs to `fes schema` or `--verbose`.
   - Itemize `left_out` entries (naming dropped sections/items and reasons) in `--format text` instead of only printing a total count.
-  - Display requested `keep` frontmatter fields on focal and linked section entries in `--format text`.
 - **Diagnostics & Static Lint (`fes2-engine`, `fes2-model`):**
   - Record a `left_out` diagnostic entry when `source: file` points to an existing file whose `#heading` selector finds no matching heading.
   - Add an opt-in or static `fes lint` warning flagging static `..` / absolute paths in `orient_profiles` `source: file` definitions before `orient` runtime fails with `OUTSIDE_KB_ROOT`.
