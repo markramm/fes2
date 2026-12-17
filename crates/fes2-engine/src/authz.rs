@@ -51,16 +51,73 @@ impl<'a> ScopedLibrary<'a> {
 
     pub fn archives(
         &self,
-    ) -> &'a std::collections::BTreeMap<String, crate::library_archives::ConfiguredArchiveRoot>
+    ) -> std::collections::BTreeMap<String, &'a crate::library_archives::ConfiguredArchiveRoot>
     {
-        self.ctx.archives()
+        self.ctx
+            .archives()
+            .iter()
+            .filter(|(_, root)| {
+                root.owner_kb
+                    .as_deref()
+                    .is_none_or(|owner| self.permits(owner, Capability::Read))
+            })
+            .map(|(k, v)| (k.clone(), v))
+            .collect()
     }
 
     pub fn archive(
         &self,
         name: &str,
     ) -> Option<&'a crate::library_archives::ConfiguredArchiveRoot> {
-        self.ctx.archive(name)
+        self.ctx.archive(name).filter(|root| {
+            root.owner_kb
+                .as_deref()
+                .is_none_or(|owner| self.permits(owner, Capability::Read))
+        })
+    }
+
+    /// Returns archive roots accessible to `kb_name`: library-level roots plus `kb_name`'s own
+    /// `kb.yaml` roots (never another KB's `kb.yaml` roots, and requiring `Read` on `kb_name`).
+    pub fn archives_for_kb(
+        &self,
+        kb_name: &str,
+    ) -> std::collections::BTreeMap<String, &'a crate::library_archives::ConfiguredArchiveRoot>
+    {
+        let mut out = std::collections::BTreeMap::new();
+        if !self.permits(kb_name, Capability::Read) {
+            return out;
+        }
+        for (name, root) in self.ctx.archives() {
+            if root.owner_kb.is_none() {
+                out.insert(name.clone(), root);
+            }
+        }
+        if let Some(owned) = self.ctx.kb_archives(kb_name) {
+            for (name, root) in owned {
+                if root.owner_kb.as_deref() == Some(kb_name) {
+                    out.entry(name.clone()).or_insert(root);
+                }
+            }
+        }
+        out
+    }
+
+    /// Resolves a named archive root accessible to `kb_name` (library-level or owned by `kb_name`).
+    pub fn archive_for_kb(
+        &self,
+        kb_name: &str,
+        name: &str,
+    ) -> Option<&'a crate::library_archives::ConfiguredArchiveRoot> {
+        if !self.permits(kb_name, Capability::Read) {
+            return None;
+        }
+        if let Some(root) = self.ctx.archive(name).filter(|r| r.owner_kb.is_none()) {
+            return Some(root);
+        }
+        self.ctx
+            .kb_archives(kb_name)
+            .and_then(|owned| owned.get(name))
+            .filter(|r| r.owner_kb.as_deref() == Some(kb_name))
     }
 
     pub fn permits(&self, kb: &str, cap: Capability) -> bool {

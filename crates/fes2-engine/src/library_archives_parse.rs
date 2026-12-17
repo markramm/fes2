@@ -409,6 +409,7 @@ pub(crate) fn resolve_archive_roots_for_toml(
                 kind: spec.kind,
                 read_only: spec.read_only,
                 unset_env_var: unset_var,
+                owner_kb: None,
             },
         );
     }
@@ -417,6 +418,7 @@ pub(crate) fn resolve_archive_roots_for_toml(
 
 /// Resolves `archives:` declared inside a `kb.yaml` (requiring containment unless `allow_external`).
 pub(crate) fn resolve_archive_roots_for_kb(
+    kb_name: &str,
     archives: &BTreeMap<String, ArchiveRootSpec>,
     kb_dir: &Path,
     allow_external: bool,
@@ -446,6 +448,7 @@ pub(crate) fn resolve_archive_roots_for_kb(
                 kind: spec.kind,
                 read_only: spec.read_only,
                 unset_env_var: unset_var,
+                owner_kb: Some(kb_name.to_owned()),
             },
         );
     }
@@ -453,26 +456,29 @@ pub(crate) fn resolve_archive_roots_for_kb(
 }
 
 /// Merges `kb.yaml` archive roots from loaded KBs into a library archive map without clobbering
-/// explicit library-level `[archives]` declarations.
+/// explicit library-level `[archives]` declarations, returning per-KB owned archive maps.
 pub(crate) fn merge_kb_archive_roots(
     kbs: &BTreeMap<String, crate::library::KbHandle>,
     target: &mut BTreeMap<String, ConfiguredArchiveRoot>,
     allow_external: bool,
-) -> Result<(), FesError> {
+) -> Result<BTreeMap<String, BTreeMap<String, ConfiguredArchiveRoot>>, FesError> {
+    let mut per_kb = BTreeMap::new();
     for handle in kbs.values() {
         if handle.schema().archives.is_empty() {
             continue;
         }
         let kb_archives = resolve_archive_roots_for_kb(
+            handle.name(),
             &handle.schema().archives,
             handle.root_dir(),
             allow_external,
         )?;
-        for (name, root) in kb_archives {
-            target.entry(name).or_insert(root);
+        for (name, root) in &kb_archives {
+            target.entry(name.clone()).or_insert_with(|| root.clone());
         }
+        per_kb.insert(handle.name().to_owned(), kb_archives);
     }
-    Ok(())
+    Ok(per_kb)
 }
 
 fn path_escapes_root(resolved: &Path, contain_root: &Path, uses_env_or_tilde: bool) -> bool {

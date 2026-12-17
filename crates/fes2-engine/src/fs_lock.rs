@@ -200,7 +200,7 @@ fn open_exclusive_tmp(tmp_path: &Path) -> std::io::Result<File> {
         .open(tmp_path)
 }
 
-fn create_unique_tmp_file(tmp_dir: &Path) -> Result<(PathBuf, File), FesError> {
+pub(crate) fn create_unique_tmp_file(tmp_dir: &Path) -> Result<(PathBuf, File), FesError> {
     for _ in 0..TMP_CREATE_RETRIES {
         let suffix = generate_tmp_suffix();
         let tmp_path = tmp_dir.join(format!(".fes2-tmp-{suffix}"));

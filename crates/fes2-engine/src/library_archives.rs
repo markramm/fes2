@@ -27,6 +27,7 @@ pub struct ConfiguredArchiveRoot {
     pub kind: ArchiveRootKind,
     pub read_only: bool,
     pub unset_env_var: Option<String>,
+    pub owner_kb: Option<String>,
 }
 
 /// Resolved safe regular file backing a manifest hash.

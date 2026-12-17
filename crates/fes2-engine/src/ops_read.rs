@@ -572,7 +572,7 @@ pub(crate) fn read_meta_with_status(
                 .or_insert_with(|| rec.id.clone());
         }
     }
-    let superseded_layers = crate::ops_artifact_store::load_kb_superseded_layers(handle);
+    let superseded_layers = crate::ops_artifact_store::load_kb_superseded_layers(handle)?;
     Ok(recs
         .into_iter()
         .map(|record| {

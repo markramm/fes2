@@ -135,11 +135,31 @@ fn verify_manifest_record(
     rec: &ArtifactLayerRecord,
     issues: &mut Vec<ArtifactVerifyIssue>,
 ) -> bool {
+    if let Err(err) = rec.validate_record_kind_invariants() {
+        issues.push(ArtifactVerifyIssue {
+            kb: handle.name().to_owned(),
+            entry_id: None,
+            expected_hash: rec.content_hash().to_owned(),
+            actual_hash: None,
+            kind: ArtifactVerifyIssueKind::CorruptManifest,
+            path: ARTIFACTS_MANIFEST_REL.to_owned(),
+            message: err.message,
+        });
+        return false;
+    }
     let expected = rec.content_hash().to_owned();
     match &rec.location {
         ArtifactStorageLocation::LocalBlob { rel_path } => {
             let v = verify_local_blob(handle, rel_path, &expected);
-            record_blob_status(handle.name(), None, &expected, rel_path, v.status, issues)
+            let ok = record_blob_status(handle.name(), None, &expected, rel_path, v.status, issues);
+            ok && check_manifest_size(
+                handle.name(),
+                &expected,
+                rel_path,
+                rec.size_bytes,
+                v.actual_size,
+                issues,
+            )
         }
         ArtifactStorageLocation::ArchiveRef {
             archive_root,
@@ -150,7 +170,7 @@ fn verify_manifest_record(
                 Some(name) => format!("archive:{archive_root}/{name}"),
                 None => format!("archive:{archive_root}/{expected}"),
             };
-            let Some(root) = scoped.archive(archive_root) else {
+            let Some(root) = scoped.archive_for_kb(handle.name(), archive_root) else {
                 issues.push(ArtifactVerifyIssue {
                     kb: handle.name().to_owned(),
                     entry_id: None,
@@ -163,14 +183,24 @@ fn verify_manifest_record(
                 return false;
             };
             match verify_configured_archive_blob(root, &expected) {
-                Ok(v) => record_blob_status(
-                    handle.name(),
-                    None,
-                    &expected,
-                    &display_path,
-                    v.status,
-                    issues,
-                ),
+                Ok(v) => {
+                    let ok = record_blob_status(
+                        handle.name(),
+                        None,
+                        &expected,
+                        &display_path,
+                        v.status,
+                        issues,
+                    );
+                    ok && check_manifest_size(
+                        handle.name(),
+                        &expected,
+                        &display_path,
+                        rec.size_bytes,
+                        v.actual_size,
+                        issues,
+                    )
+                }
                 Err(err) => {
                     let kind = if err.code == ErrorCode::OutsideKbRoot {
                         ArtifactVerifyIssueKind::UnsafePath
@@ -195,6 +225,33 @@ fn verify_manifest_record(
     }
 }
 
+fn check_manifest_size(
+    kb: &str,
+    expected_hash: &str,
+    path: &str,
+    recorded_size: u64,
+    actual_size: Option<u64>,
+    issues: &mut Vec<ArtifactVerifyIssue>,
+) -> bool {
+    if let Some(actual) = actual_size {
+        if actual != recorded_size {
+            issues.push(ArtifactVerifyIssue {
+                kb: kb.to_owned(),
+                entry_id: None,
+                expected_hash: expected_hash.to_owned(),
+                actual_hash: None,
+                kind: ArtifactVerifyIssueKind::CorruptManifest,
+                path: path.to_owned(),
+                message: format!(
+                    "manifest size_bytes mismatch for '{expected_hash}' at '{path}': recorded {recorded_size} bytes, actual {actual} bytes"
+                ),
+            });
+            return false;
+        }
+    }
+    true
+}
+
 fn verify_meta_referenced_hashes(
     scoped: &ScopedLibrary<'_>,
     handle: &KbHandle,
@@ -208,13 +265,43 @@ fn verify_meta_referenced_hashes(
         let Ok(eid) = fes2_model::EntryId::parse_lenient(&id) else {
             continue;
         };
-        let Ok(Some(raw)) = handle.read_meta_raw(&eid) else {
-            continue;
-        };
-        let Ok(records) = parse_meta_jsonl(&raw) else {
-            continue;
-        };
         let meta_rel = format!(".kb/meta/{}", eid.encoded_meta_filename());
+        let raw = match handle.read_meta_raw(&eid) {
+            Ok(Some(raw)) => raw,
+            Ok(None) => continue,
+            Err(err) => {
+                let kind = if err.code == ErrorCode::OutsideKbRoot {
+                    ArtifactVerifyIssueKind::UnsafePath
+                } else {
+                    ArtifactVerifyIssueKind::CorruptManifest
+                };
+                issues.push(ArtifactVerifyIssue {
+                    kb: handle.name().to_owned(),
+                    entry_id: Some(id),
+                    expected_hash: String::new(),
+                    actual_hash: None,
+                    kind,
+                    path: meta_rel,
+                    message: err.message,
+                });
+                continue;
+            }
+        };
+        let records = match parse_meta_jsonl(&raw) {
+            Ok(recs) => recs,
+            Err(err) => {
+                issues.push(ArtifactVerifyIssue {
+                    kb: handle.name().to_owned(),
+                    entry_id: Some(id),
+                    expected_hash: String::new(),
+                    actual_hash: None,
+                    kind: ArtifactVerifyIssueKind::CorruptManifest,
+                    path: meta_rel,
+                    message: err.message,
+                });
+                continue;
+            }
+        };
         for rec in records {
             for field in ["source_hash", "layer_hash"] {
                 let Some(raw_val) = rec.data.get(field).and_then(serde_json::Value::as_str) else {
@@ -264,28 +351,55 @@ fn verify_unregistered_meta_hash(
         BlobVerifyStatus::MissingFile | BlobVerifyStatus::NotInManifest => {}
     }
 
-    for root in scoped.archives().values() {
+    let mut had_archive_err = false;
+    let mut verified_in_archive = false;
+    for root in scoped.archives_for_kb(handle.name()).into_values() {
         if root.unset_env_var.is_some() {
             continue;
         }
-        let Ok(v) = verify_configured_archive_blob(root, hex) else {
-            continue;
-        };
-        match v.status {
-            BlobVerifyStatus::Verified => return true,
-            BlobVerifyStatus::HashMismatch { .. } | BlobVerifyStatus::UnsafePath { .. } => {
-                let p = format!("archive:{}/{hex}", root.name);
-                return record_blob_status(
-                    handle.name(),
-                    Some(entry_id.to_owned()),
-                    &expected,
-                    &p,
-                    v.status,
-                    issues,
-                );
+        let p = format!("archive:{}/{hex}", root.name);
+        match verify_configured_archive_blob(root, hex) {
+            Ok(v) => match v.status {
+                BlobVerifyStatus::Verified => {
+                    verified_in_archive = true;
+                    break;
+                }
+                BlobVerifyStatus::HashMismatch { .. } | BlobVerifyStatus::UnsafePath { .. } => {
+                    return record_blob_status(
+                        handle.name(),
+                        Some(entry_id.to_owned()),
+                        &expected,
+                        &p,
+                        v.status,
+                        issues,
+                    );
+                }
+                BlobVerifyStatus::MissingFile | BlobVerifyStatus::NotInManifest => {}
+            },
+            Err(err) => {
+                had_archive_err = true;
+                let kind = if err.code == ErrorCode::OutsideKbRoot {
+                    ArtifactVerifyIssueKind::UnsafePath
+                } else {
+                    ArtifactVerifyIssueKind::ArchiveError
+                };
+                issues.push(ArtifactVerifyIssue {
+                    kb: handle.name().to_owned(),
+                    entry_id: Some(entry_id.to_owned()),
+                    expected_hash: expected.clone(),
+                    actual_hash: None,
+                    kind,
+                    path: p,
+                    message: err.message,
+                });
             }
-            BlobVerifyStatus::MissingFile | BlobVerifyStatus::NotInManifest => {}
         }
+    }
+    if verified_in_archive {
+        return !had_archive_err;
+    }
+    if had_archive_err {
+        return false;
     }
 
     issues.push(ArtifactVerifyIssue {

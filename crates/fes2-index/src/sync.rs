@@ -33,7 +33,7 @@ impl SqliteIndex {
         let has_rtree = self.has_rtree_support();
         let md_files = collect_markdown_files(src.root_dir, src.schema)?;
         let meta_files = collect_meta_files(src.root_dir)?;
-        let manifest_stat = collect_artifact_manifest_stat(src.root_dir)?;
+        let (manifest_stat, manifest_warning) = collect_artifact_manifest_stat(src.root_dir)?;
         let pre_registered_kbs = self.known_library_kbs.clone();
 
         // Read-only pre-flight check: skip BEGIN IMMEDIATE entirely when disk matches index.
@@ -43,7 +43,7 @@ impl SqliteIndex {
         if ro_schema_hash.as_deref() == Some(ro_expected_hash.as_str()) {
             let ro_stats = load_stored_file_stats(&self.conn, src.kb_name)?;
             if is_kb_unchanged(&md_files, &meta_files, manifest_stat.as_ref(), &ro_stats) {
-                return Ok(KbSyncStats::default());
+                return Ok(stats_with_manifest_warning(src.kb_name, manifest_warning));
             }
         }
 
@@ -82,10 +82,10 @@ impl SqliteIndex {
             )
         {
             tx.commit().map_err(sql_err)?;
-            return Ok(KbSyncStats::default());
+            return Ok(stats_with_manifest_warning(src.kb_name, manifest_warning));
         }
 
-        let mut stats = KbSyncStats::default();
+        let mut stats = stats_with_manifest_warning(src.kb_name, manifest_warning);
         let mut dirty_entry_ids = BTreeSet::new();
         remove_deleted_files(
             &tx,
@@ -112,7 +112,11 @@ impl SqliteIndex {
             &stored_stats,
             &mut dirty_entry_ids,
         )?;
-        let superseded_layers = load_artifact_superseded_layers(src.root_dir);
+        let superseded_layers = load_artifact_superseded_layers(
+            src.kb_name,
+            manifest_stat.as_ref(),
+            &mut stats.warnings,
+        );
 
         sync_markdown_files(
             &tx,
@@ -125,6 +129,16 @@ impl SqliteIndex {
         tx.commit().map_err(sql_err)?;
         Ok(stats)
     }
+}
+
+fn stats_with_manifest_warning(kb: &str, warn: Option<String>) -> KbSyncStats {
+    let mut stats = KbSyncStats::default();
+    if let Some(msg) = warn {
+        stats
+            .warnings
+            .push(format!("{kb}:.kb/artifacts/manifest.jsonl: {msg}"));
+    }
+    stats
 }
 
 fn compute_schema_hash(schema_raw: &str, known_kbs: &[String]) -> String {

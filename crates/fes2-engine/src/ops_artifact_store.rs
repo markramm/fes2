@@ -14,13 +14,10 @@ use fes2_model::{
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(crate) const ARTIFACTS_MANIFEST_REL: &str = ".kb/artifacts/manifest.jsonl";
 
-static TMP_BLOB_SEQ: AtomicU64 = AtomicU64::new(0);
-
-fn map_artifact_io_err(path: &Path, err: &std::io::Error) -> FesError {
+pub(crate) fn map_artifact_io_err(path: &Path, err: &std::io::Error) -> FesError {
     if is_symlink_loop_io_error(err) {
         return FesError::new(
             ErrorCode::OutsideKbRoot,
@@ -45,21 +42,8 @@ fn ensure_real_dir(
     dir: &Path,
     create_if_missing: bool,
 ) -> Result<bool, FesError> {
-    match std::fs::symlink_metadata(dir) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() {
-                return Err(FesError::new(
-                    ErrorCode::OutsideKbRoot,
-                    format!("refusing symlinked artifact directory '{}'", dir.display()),
-                ));
-            }
-            if !meta.is_dir() {
-                return Err(FesError::new(
-                    ErrorCode::IoError,
-                    format!("expected directory at '{}'", dir.display()),
-                ));
-            }
-        }
+    let meta = match std::fs::symlink_metadata(dir) {
+        Ok(meta) => meta,
         Err(err) if err.kind() == ErrorKind::NotFound => {
             if !create_if_missing {
                 return Ok(false);
@@ -69,21 +53,21 @@ fn ensure_real_dir(
                     return Err(map_artifact_io_err(dir, &cerr));
                 }
             }
-            let meta = std::fs::symlink_metadata(dir).map_err(|e| map_artifact_io_err(dir, &e))?;
-            if meta.file_type().is_symlink() {
-                return Err(FesError::new(
-                    ErrorCode::OutsideKbRoot,
-                    format!("refusing symlinked artifact directory '{}'", dir.display()),
-                ));
-            }
-            if !meta.is_dir() {
-                return Err(FesError::new(
-                    ErrorCode::IoError,
-                    format!("expected directory at '{}'", dir.display()),
-                ));
-            }
+            std::fs::symlink_metadata(dir).map_err(|e| map_artifact_io_err(dir, &e))?
         }
         Err(err) => return Err(map_artifact_io_err(dir, &err)),
+    };
+    if meta.file_type().is_symlink() {
+        return Err(FesError::new(
+            ErrorCode::OutsideKbRoot,
+            format!("refusing symlinked artifact directory '{}'", dir.display()),
+        ));
+    }
+    if !meta.is_dir() {
+        return Err(FesError::new(
+            ErrorCode::IoError,
+            format!("expected directory at '{}'", dir.display()),
+        ));
     }
     let canon = std::fs::canonicalize(dir).map_err(|_| {
         FesError::new(
@@ -171,10 +155,13 @@ pub(crate) fn read_artifact_manifest_records(
     parse_artifact_manifest_jsonl(&raw)
 }
 
-pub(crate) fn load_kb_superseded_layers(handle: &KbHandle) -> SupersededLayerIndex {
+pub(crate) fn load_kb_superseded_layers(
+    handle: &KbHandle,
+) -> Result<SupersededLayerIndex, FesError> {
     match read_artifact_manifest_records(handle) {
-        Ok(records) => compute_superseded_layers(&records),
-        Err(_) => SupersededLayerIndex::default(),
+        Ok(records) => Ok(compute_superseded_layers(&records)),
+        Err(err) if err.code == ErrorCode::OutsideKbRoot => Err(err),
+        Err(_) => Ok(SupersededLayerIndex::default()),
     }
 }
 
@@ -193,24 +180,26 @@ pub(crate) fn append_artifact_manifest_records(
     };
     cleanup_stale_tmp_files_in_dir(&art_dir);
     let manifest_path = art_dir.join("manifest.jsonl");
-    let _ = validate_contained_regular_file(&canon_root, &manifest_path)?;
+    let existed = validate_contained_regular_file(&canon_root, &manifest_path)?;
 
-    let mut opts = OpenOptions::new();
-    opts.create(true).append(true);
-    apply_nofollow(&mut opts);
-    let mut file = opts
-        .open(&manifest_path)
-        .map_err(|e| map_artifact_io_err(&manifest_path, &e))?;
+    let mut batch = String::new();
     for rec in records {
-        let mut line = serde_json::to_string(rec)
+        let line = serde_json::to_string(rec)
             .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
-        line.push('\n');
-        file.write_all(line.as_bytes())
-            .map_err(|e| map_artifact_io_err(&manifest_path, &e))?;
+        batch.push_str(&line);
+        batch.push('\n');
     }
-    file.sync_all()
-        .map_err(|e| map_artifact_io_err(&manifest_path, &e))?;
-    Ok(())
+    let updated = if existed {
+        let mut existing = read_contained_text_file_nofollow(&manifest_path)?;
+        if !existing.is_empty() && !existing.ends_with('\n') {
+            existing.push('\n');
+        }
+        existing.push_str(&batch);
+        existing
+    } else {
+        batch
+    };
+    crate::fs_lock::atomic_write_str(&manifest_path, &updated)
 }
 
 pub(crate) struct StoredLocalBlob {
@@ -243,29 +232,34 @@ pub(crate) fn store_local_blob_from_file(
     {
         return Ok(existing);
     }
-    let tmp_path = temp_blob_path(&shard_dir);
     let mut reader = File::open(src_path).map_err(|e| map_artifact_io_err(src_path, &e))?;
-    let mut writer = File::create(&tmp_path).map_err(|e| map_artifact_io_err(&tmp_path, &e))?;
+    let (tmp_path, mut writer) = crate::fs_lock::create_unique_tmp_file(&shard_dir)?;
     let mut hasher = crate::sha256::Sha256Hasher::new();
     let mut buf = [0u8; 16 * 1024];
     let mut copied = 0u64;
-    loop {
-        let n = reader
-            .read(&mut buf)
-            .map_err(|e| map_artifact_io_err(src_path, &e))?;
-        if n == 0 {
-            break;
+    let copy_res = (|| -> Result<(), FesError> {
+        loop {
+            let n = reader
+                .read(&mut buf)
+                .map_err(|e| map_artifact_io_err(src_path, &e))?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+            writer
+                .write_all(&buf[..n])
+                .map_err(|e| map_artifact_io_err(&tmp_path, &e))?;
+            copied = copied.saturating_add(n as u64);
         }
-        hasher.update(&buf[..n]);
         writer
-            .write_all(&buf[..n])
-            .map_err(|e| map_artifact_io_err(&tmp_path, &e))?;
-        copied = copied.saturating_add(n as u64);
-    }
-    writer
-        .sync_all()
-        .map_err(|e| map_artifact_io_err(&tmp_path, &e))?;
+            .sync_all()
+            .map_err(|e| map_artifact_io_err(&tmp_path, &e))
+    })();
     drop(writer);
+    if let Err(err) = copy_res {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err);
+    }
     let copied_hex = hasher.finalize_hex();
     if copied_hex != hex {
         let _ = std::fs::remove_file(&tmp_path);
@@ -298,13 +292,16 @@ pub(crate) fn store_local_blob_from_bytes(
     {
         return Ok(existing);
     }
-    let tmp_path = temp_blob_path(&shard_dir);
-    let mut writer = File::create(&tmp_path).map_err(|e| map_artifact_io_err(&tmp_path, &e))?;
-    writer
+    let (tmp_path, mut writer) = crate::fs_lock::create_unique_tmp_file(&shard_dir)?;
+    let write_res = writer
         .write_all(bytes)
         .and_then(|()| writer.sync_all())
-        .map_err(|e| map_artifact_io_err(&tmp_path, &e))?;
+        .map_err(|e| map_artifact_io_err(&tmp_path, &e));
     drop(writer);
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err);
+    }
     finalize_atomic_blob(&tmp_path, &target_path)?;
     Ok(StoredLocalBlob {
         sha256_ref: format!("sha256:{hex}"),
@@ -333,11 +330,6 @@ fn prepare_blob_target(
     let target_path = shard_dir.join(hex);
     let rel_path = format!(".kb/artifacts/blobs/{shard}/{hex}");
     Ok((shard_dir, target_path, rel_path))
-}
-
-fn temp_blob_path(shard_dir: &Path) -> PathBuf {
-    let seq = TMP_BLOB_SEQ.fetch_add(1, Ordering::Relaxed);
-    shard_dir.join(format!(".fes2-tmp-{}-{seq}", std::process::id()))
 }
 
 fn check_existing_immutable_blob(
@@ -400,8 +392,13 @@ pub(crate) fn resolve_contained_local_artifact_path(
         && rel_path.as_bytes()[0].is_ascii_alphabetic()
         && rel_path.as_bytes()[1] == b':';
     let path = Path::new(rel_path);
-    if !rel_path.starts_with(".kb/artifacts/")
-        || rel_path.contains('\0')
+    let Some(sub_rel) = rel_path.strip_prefix(".kb/artifacts/") else {
+        return Err(FesError::new(
+            ErrorCode::OutsideKbRoot,
+            format!("artifact local path '{rel_path}' escapes '.kb/artifacts/'"),
+        ));
+    };
+    if rel_path.contains('\0')
         || rel_path.contains('\\')
         || has_drive
         || path.is_absolute()
@@ -415,25 +412,82 @@ pub(crate) fn resolve_contained_local_artifact_path(
             format!("artifact local path '{rel_path}' escapes '.kb/artifacts/'"),
         ));
     }
-    let Some((canon_root, _)) = validate_contained_artifacts_dir(handle, false)? else {
+    if rel_path == ARTIFACTS_MANIFEST_REL {
+        return Err(FesError::new(
+            ErrorCode::OutsideKbRoot,
+            format!("refusing artifact manifest '{rel_path}' as local blob path"),
+        ));
+    }
+    let Some((_, art_dir)) = validate_contained_artifacts_dir(handle, false)? else {
         return Err(FesError::new(
             ErrorCode::NotFound,
             format!("local artifact blob '{rel_path}' not found"),
         ));
     };
-    let abs = handle.root_dir().join(path);
-    if !validate_contained_regular_file(&canon_root, &abs)? {
-        return Err(FesError::new(
-            ErrorCode::NotFound,
-            format!("local artifact blob '{rel_path}' not found"),
-        ));
-    }
-    std::fs::canonicalize(&abs).map_err(|_| {
+    let canon_art_dir = std::fs::canonicalize(&art_dir).map_err(|_| {
         FesError::new(
             ErrorCode::OutsideKbRoot,
-            format!("local artifact blob '{rel_path}' escapes KB root"),
+            format!("artifact directory '{}' escapes KB root", art_dir.display()),
         )
-    })
+    })?;
+    let segments: Vec<&str> = sub_rel.split('/').collect();
+    let mut cur = art_dir;
+    for (idx, seg) in segments.iter().enumerate() {
+        cur.push(seg);
+        let meta = match std::fs::symlink_metadata(&cur) {
+            Ok(m) => m,
+            Err(err) if err.kind() == ErrorKind::NotFound => {
+                return Err(FesError::new(
+                    ErrorCode::NotFound,
+                    format!("local artifact blob '{rel_path}' not found"),
+                ));
+            }
+            Err(err) => return Err(map_artifact_io_err(&cur, &err)),
+        };
+        if meta.file_type().is_symlink() {
+            return Err(FesError::new(
+                ErrorCode::OutsideKbRoot,
+                format!("refusing symlinked artifact path '{}'", cur.display()),
+            ));
+        }
+        let is_last = idx + 1 == segments.len();
+        if (!is_last && !meta.is_dir()) || (is_last && !meta.is_file()) {
+            return Err(FesError::new(
+                ErrorCode::OutsideKbRoot,
+                format!("artifact path '{}' is not a valid blob path", cur.display()),
+            ));
+        }
+    }
+    let canon = std::fs::canonicalize(&cur).map_err(|_| {
+        FesError::new(
+            ErrorCode::OutsideKbRoot,
+            format!("local artifact blob '{rel_path}' escapes '.kb/artifacts/'"),
+        )
+    })?;
+    if !canon.starts_with(&canon_art_dir) || canon == canon_art_dir.join("manifest.jsonl") {
+        return Err(FesError::new(
+            ErrorCode::OutsideKbRoot,
+            format!("local artifact blob '{rel_path}' resolves outside '.kb/artifacts/'"),
+        ));
+    }
+    Ok(canon)
+}
+
+fn local_blob_result(
+    sha256: String,
+    rel_path: &str,
+    path: Option<PathBuf>,
+    actual_size: Option<u64>,
+    status: BlobVerifyStatus,
+) -> BlobVerification {
+    BlobVerification {
+        sha256,
+        stored_name: Some(rel_path.to_owned()),
+        path,
+        expected_size: None,
+        actual_size,
+        status,
+    }
 }
 
 pub(crate) fn verify_local_blob(
@@ -444,41 +498,28 @@ pub(crate) fn verify_local_blob(
     let expected_hex = match normalize_sha256_hex(expected_sha256) {
         Ok(h) => h,
         Err(err) => {
-            return BlobVerification {
-                sha256: expected_sha256.to_owned(),
-                stored_name: Some(rel_path.to_owned()),
-                path: None,
-                expected_size: None,
-                actual_size: None,
-                status: BlobVerifyStatus::UnsafePath {
+            return local_blob_result(
+                expected_sha256.to_owned(),
+                rel_path,
+                None,
+                None,
+                BlobVerifyStatus::UnsafePath {
                     reason: err.message,
                 },
-            };
+            );
         }
     };
     let safe_path = match resolve_contained_local_artifact_path(handle, rel_path) {
         Ok(p) => p,
-        Err(err) if err.code == ErrorCode::NotFound => {
-            return BlobVerification {
-                sha256: expected_hex,
-                stored_name: Some(rel_path.to_owned()),
-                path: None,
-                expected_size: None,
-                actual_size: None,
-                status: BlobVerifyStatus::MissingFile,
-            };
-        }
         Err(err) => {
-            return BlobVerification {
-                sha256: expected_hex,
-                stored_name: Some(rel_path.to_owned()),
-                path: None,
-                expected_size: None,
-                actual_size: None,
-                status: BlobVerifyStatus::UnsafePath {
+            let status = if err.code == ErrorCode::NotFound {
+                BlobVerifyStatus::MissingFile
+            } else {
+                BlobVerifyStatus::UnsafePath {
                     reason: err.message,
-                },
+                }
             };
+            return local_blob_result(expected_hex, rel_path, None, None, status);
         }
     };
     let mut opts = OpenOptions::new();
@@ -487,26 +528,23 @@ pub(crate) fn verify_local_blob(
     let file = match opts.open(&safe_path) {
         Ok(f) => f,
         Err(err) if err.kind() == ErrorKind::NotFound => {
-            return BlobVerification {
-                sha256: expected_hex,
-                stored_name: Some(rel_path.to_owned()),
-                path: None,
-                expected_size: None,
-                actual_size: None,
-                status: BlobVerifyStatus::MissingFile,
-            };
+            return local_blob_result(
+                expected_hex,
+                rel_path,
+                None,
+                None,
+                BlobVerifyStatus::MissingFile,
+            );
         }
         Err(err) => {
-            return BlobVerification {
-                sha256: expected_hex,
-                stored_name: Some(rel_path.to_owned()),
-                path: Some(safe_path.clone()),
-                expected_size: None,
-                actual_size: None,
-                status: BlobVerifyStatus::UnsafePath {
-                    reason: map_artifact_io_err(&safe_path, &err).message,
-                },
-            };
+            let reason = map_artifact_io_err(&safe_path, &err).message;
+            return local_blob_result(
+                expected_hex,
+                rel_path,
+                Some(safe_path),
+                None,
+                BlobVerifyStatus::UnsafePath { reason },
+            );
         }
     };
     match sha256_reader_hex(file) {
@@ -519,25 +557,23 @@ pub(crate) fn verify_local_blob(
                     actual: actual_hex,
                 }
             };
-            BlobVerification {
-                sha256: expected_hex,
-                stored_name: Some(rel_path.to_owned()),
-                path: Some(safe_path),
-                expected_size: None,
-                actual_size: Some(actual_size),
+            local_blob_result(
+                expected_hex,
+                rel_path,
+                Some(safe_path),
+                Some(actual_size),
                 status,
-            }
+            )
         }
-        Err(err) => BlobVerification {
-            sha256: expected_hex,
-            stored_name: Some(rel_path.to_owned()),
-            path: Some(safe_path),
-            expected_size: None,
-            actual_size: None,
-            status: BlobVerifyStatus::UnsafePath {
+        Err(err) => local_blob_result(
+            expected_hex,
+            rel_path,
+            Some(safe_path),
+            None,
+            BlobVerifyStatus::UnsafePath {
                 reason: format!("failed hashing local blob '{rel_path}': {err}"),
             },
-        },
+        ),
     }
 }
 
