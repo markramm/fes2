@@ -101,6 +101,11 @@ Proviso and FeS2 stay **decoupled by contract** (one JSON + SHA-256 evidence han
   - Strict default tier rules (`1A`/`1B`/`2`) require explicit `--source-tier` metadata on production verifications (personal KBs can relax via `epistemic.require_primary_tier: false`).
   - Configuring `$PROVISO_ARCHIVE` paths follows `ADR-0003` library trust rules so shared clones never silently read arbitrary host directories.
 
+## Implementation Status
+
+- **Shipped (`M1`, `M2a`, `M2b-1`):** Canonical 7-state `EpistemicState` lattice (`refuted > contested > stale > compromised > verified > supported > unverified`), transitive `depends_on` compromise attribution, `status_epistemic_mismatch` / `stale_verification` / `compromised_premise` `lint` rules, double-ended `.kb/meta/` fields (`source_tier`, `source_ref`, `source_hash`, `layer_hash`, `source_locator`, `source_excerpt`, `as_of`, `supersedes`), adversarial `challenge` / `resolve`, `idx_verification` projection, and `fes meta sweep --from-proviso` rejecting incomplete outcomes (`AccessBlocker`, `RateLimited`, `AwaitingHuman`, `Held`) and requiring `coverage.is_clean == true` for `VerifiedAbsence`.
+- **Still planned:** Epistemic soundness & `ReadScope` fixes (`epistemic.require_primary_tier` enforcement, blocking evidence-free `status: supported` self-promotion, deactivating `Refuted`-source edges, redacting restricted premises in `compute_epistemic_summary`; `[[m3-fts5-phrase-alias-indexing-and-epistemic-enforcement]]`), plus content-addressed artifact commands (`fes artifact attach|attach-layer|ingest|verify`) and Proviso manifest/verify alignment (`[[m2b-4-layered-artifacts-and-proviso-ingest]]`, `[[proviso-manifest-archive-resolver-for-m2b4]]`, `[[proviso-sweep-schema-alignment-and-fallback]]`, `[[proviso-verify-from-proviso-and-tier-guard]]`).
+
 ## References
 
 - [[adr-0001]] — Three-tier storage and `.kb/meta/` companion JSONL ledger

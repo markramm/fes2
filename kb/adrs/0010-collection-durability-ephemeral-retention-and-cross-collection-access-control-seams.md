@@ -76,6 +76,11 @@ Collection grants scope capabilities by FeS2's verb algebra rather than coarse r
 - **M2b (`[[m2b-protocols-query-algebra-and-rest-sse]]`):** Introduces zero-cost compile-time seams (`ReadScope`, `Authorizer` defaulting to `AllowAll`, `SseEvent.kb`, durable->ephemeral `lint` check) alongside `idx_location_rtree`, `idx_quantity`, `idx_temporal`, `idx_edge`, and remote `FES2_URL`.
 - **Authz & Retention Epic (`[[authz-collection-acls-scoped-tokens-and-retention]]`):** Implements declarative collection ACL policy config, verb-scoped token management, security leak-oracle conformance tests, ephemeral TTL GC, and optional multi-index trust-domain partitioning.
 
+## Implementation Status
+
+- **Shipped (`M2a`, `M2b-1..3`, Wave D):** `Authorizer` trait (defaulting to `AllowAllAuthorizer`), `ScopedLibrary`, verb-scoped `Capability` enum (`read`, `claim`, `meta:append`, `write`, `transition:approve`, `admin`), mandatory `ReadScope` pushed into `idx_fts`, `idx_field_*`, `idx_location` + `idx_location_rtree`, `idx_quantity`, `idx_temporal`, `idx_verification`, and multi-hop `idx_edge` traversals (`src_kb`, `dst_kb`, `via_kb`), `SseEvent.kb` principal filtering, server-bound `Principal` derivation on HTTP & Unix policy-auth paths, `AuthMode::Local` gating for host-level operations (`init`, `migrate`, `feedback`), and `kb.yaml` `read_only: true` enforcement (`[[m3-security-path-containment-rpc-authz-and-csrf]]`).
+- **Still planned:** `ReadScope` redaction inside `compute_epistemic_summary` (`[[m3-fts5-phrase-alias-indexing-and-epistemic-enforcement]]`), durable->ephemeral `depends_on` `lint` check (`[[m2b-6-remote-daemon-client-and-retention-lint]]`), and declarative collection ACL policy config (`PolicyAuthorizer`), verb-scoped token management, leak-oracle conformance suite, ephemeral `ttl` GC, and multi-index trust-domain partitioning (`[[authz-collection-acls-scoped-tokens-and-retention]]`).
+
 ## References
 
 - [[adr-0001]] — Three-tier storage and companion `.kb/meta/`

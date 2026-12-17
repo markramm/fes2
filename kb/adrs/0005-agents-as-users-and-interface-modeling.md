@@ -69,3 +69,8 @@ Every milestone requires a **Zero-Coaching Hallway Agent Test** before closing:
 
 - Public surfaces are shaped around measured human and agent workflows rather than internal database tables.
 - Silent agent workarounds surface early as tracked usability bugs before calcification in downstream skills.
+
+## Implementation Status
+
+- **Shipped (`M1`–`M3`):** Separation of domain/storage crates from persona-tuned `fes2-engine` + `fes2-surfaces` projections, role-profiled `orient` (`dev`, `reviewer`, `research-worker`, `editorial-reviser`, `editorial-fact-checker`, `--claim`, `--cold-copy`), conductor/worker `queue` verbs, epistemic `query` disclosures, `fes2 feedback` CLI + `kb_feedback` MCP tool, and completed zero-coaching hallway usability runs recorded under `feedback/`.
+- **Still planned:** `fes2 lsp` IDE ergonomics (`[[m4-editor-lsp-and-polish]]`), CLI help/discoverability overhaul (`[[m4-cli-help-and-discoverability-overhaul]]`), and executable docs/tutorial verification (`[[m4-executable-docs-runner-and-user-kb-compat-corpus]]`).
