@@ -6,6 +6,9 @@ pub struct DaemonEvent {
     pub name: &'static str,
     pub kb: Option<String>,
     pub required_kbs: Vec<String>,
+    pub id: Option<String>,
+    pub actor: Option<String>,
+    pub changed_layers: Vec<String>,
     pub payload: Value,
 }
 
@@ -15,6 +18,9 @@ impl DaemonEvent {
             name,
             kb: Some(kb.clone()),
             required_kbs: vec![kb],
+            id: None,
+            actor: None,
+            changed_layers: Vec::new(),
             payload,
         }
     }
@@ -29,8 +35,26 @@ impl DaemonEvent {
             name,
             kb,
             required_kbs: kbs,
+            id: None,
+            actor: None,
+            changed_layers: Vec::new(),
             payload,
         }
+    }
+
+    pub fn with_id(mut self, id: Option<String>) -> Self {
+        self.id = id;
+        self
+    }
+
+    pub fn with_actor(mut self, actor: impl Into<String>) -> Self {
+        self.actor = Some(actor.into());
+        self
+    }
+
+    pub fn with_changed_layers(mut self, layers: Vec<String>) -> Self {
+        self.changed_layers = layers;
+        self
     }
 }
 
@@ -69,14 +93,89 @@ fn outcome_kb(outcome: &Outcome) -> Option<String> {
     }
 }
 
+fn outcome_entry_id(outcome: &Outcome) -> Option<String> {
+    match outcome {
+        Outcome::Write(w) => Some(w.id.clone()),
+        Outcome::Meta(m) => Some(m.id.clone()),
+        Outcome::Lease(l) => Some(l.id.clone()),
+        Outcome::QueueReview(r) => Some(r.id.clone()),
+        Outcome::QueuePullNext(p) => p.lease.as_ref().map(|l| l.id.clone()),
+        Outcome::Orient(o) => o.focal_entry.as_ref().map(|f| f.id.clone()),
+        Outcome::Init(_)
+        | Outcome::Query(_)
+        | Outcome::Entry(_)
+        | Outcome::Entries(_)
+        | Outcome::Section(_)
+        | Outcome::Neighbors(_)
+        | Outcome::Schema(_)
+        | Outcome::Lint(_)
+        | Outcome::Feedback(_)
+        | Outcome::QueueBoard(_)
+        | Outcome::QueueReady(_)
+        | Outcome::QueueCheckReady(_)
+        | Outcome::QueueReviewQueue(_)
+        | Outcome::QueueOldest(_)
+        | Outcome::QueueRetestDue(_)
+        | Outcome::QueueAsks(_)
+        | Outcome::QueuePulse(_)
+        | Outcome::Commit(_)
+        | Outcome::ArtifactAttach(_)
+        | Outcome::ArtifactVerify(_)
+        | Outcome::ArtifactSlice(_)
+        | Outcome::Migrate(_)
+        | Outcome::Sync(_)
+        | Outcome::Health(_) => None,
+    }
+}
+
+fn outcome_changed_layers(outcome: &Outcome) -> Vec<String> {
+    match outcome {
+        Outcome::Write(w) => w.changed_layers.clone(),
+        Outcome::Init(_)
+        | Outcome::Orient(_)
+        | Outcome::Query(_)
+        | Outcome::Entry(_)
+        | Outcome::Entries(_)
+        | Outcome::Section(_)
+        | Outcome::Meta(_)
+        | Outcome::Neighbors(_)
+        | Outcome::Schema(_)
+        | Outcome::Lint(_)
+        | Outcome::Feedback(_)
+        | Outcome::QueueBoard(_)
+        | Outcome::QueueReady(_)
+        | Outcome::QueueCheckReady(_)
+        | Outcome::QueueReviewQueue(_)
+        | Outcome::QueueOldest(_)
+        | Outcome::QueueRetestDue(_)
+        | Outcome::QueueAsks(_)
+        | Outcome::QueuePullNext(_)
+        | Outcome::QueueReview(_)
+        | Outcome::Lease(_)
+        | Outcome::QueuePulse(_)
+        | Outcome::Commit(_)
+        | Outcome::ArtifactAttach(_)
+        | Outcome::ArtifactVerify(_)
+        | Outcome::ArtifactSlice(_)
+        | Outcome::Migrate(_)
+        | Outcome::Sync(_)
+        | Outcome::Health(_) => Vec::new(),
+    }
+}
+
 pub fn event_for_request(req: &Request, outcome: &Outcome) -> Option<DaemonEvent> {
     let payload = || serde_json::to_value(outcome).unwrap_or(Value::Null);
-    let single =
-        |name: &'static str| outcome_kb(outcome).map(|kb| DaemonEvent::for_kb(name, kb, payload()));
+    let single = |name: &'static str| {
+        outcome_kb(outcome).map(|kb| {
+            DaemonEvent::for_kb(name, kb, payload())
+                .with_id(outcome_entry_id(outcome))
+                .with_changed_layers(outcome_changed_layers(outcome))
+        })
+    };
     match req {
         Request::Create(c) if !c.dry_run => single("entry.created"),
         Request::Patch(p) if !p.dry_run => single("entry.patched"),
-        Request::Move(_) => single("entry.moved"),
+        Request::Move(m) if !m.dry_run => single("entry.moved"),
         Request::Delete(d) if !d.dry_run => single("entry.deleted"),
         Request::MetaAppend(_) => single("meta.appended"),
         Request::MetaResolve(_) => single("meta.resolved"),
@@ -125,6 +224,7 @@ pub fn event_for_request(req: &Request, outcome: &Outcome) -> Option<DaemonEvent
         | Request::Section(_)
         | Request::Create(_)
         | Request::Patch(_)
+        | Request::Move(_)
         | Request::Delete(_)
         | Request::MetaList(_)
         | Request::Neighbors(_)

@@ -1,11 +1,14 @@
 use crate::error::{ErrorCode, FesError};
 use chrono::{DateTime, Utc};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 /// Kind of record persisted in `.kb/artifacts/manifest.jsonl` (ADR-0008 §4, ADR-0009 §3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ArtifactRecordKind {
     Raw,
@@ -22,7 +25,9 @@ impl ArtifactRecordKind {
 }
 
 /// Kind of immutable derived artifact layer keyed by `(source_hash, layer_hash)` (ADR-0009 §3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ArtifactLayerKind {
     ExtractedText,
@@ -74,7 +79,7 @@ impl ArtifactLayerKind {
 }
 
 /// Storage backing for an artifact record: local `.kb/artifacts/` blob or zero-copy external archive reference.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum ArtifactStorageLocation {
     LocalBlob {
@@ -90,7 +95,7 @@ pub enum ArtifactStorageLocation {
 }
 
 /// One append-only JSONL record in `.kb/artifacts/manifest.jsonl`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ArtifactLayerRecord {
     pub record_kind: ArtifactRecordKind,
     pub source_hash: String,
@@ -337,7 +342,7 @@ fn parse_positive_line_num(raw: &str, full: &str) -> Result<usize, FesError> {
     Ok(n)
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct ArtifactAttachRequest {
     pub kb: Option<String>,
@@ -350,7 +355,7 @@ pub struct ArtifactAttachRequest {
     pub data: BTreeMap<String, serde_json::Value>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ArtifactAttachLayerRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -378,7 +383,7 @@ pub struct ArtifactAttachLayerRequest {
     pub data: BTreeMap<String, serde_json::Value>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ArtifactIngestProvisoRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -391,13 +396,13 @@ pub struct ArtifactIngestProvisoRequest {
     pub supersedes_layer_hash: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct ArtifactVerifyRequest {
     pub kb: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ArtifactSliceRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -407,7 +412,7 @@ pub struct ArtifactSliceRequest {
     pub locator: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ArtifactAttachOutcome {
     pub library: String,
     pub kb: String,
@@ -423,7 +428,7 @@ pub struct ArtifactAttachOutcome {
     pub stale_entries: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ArtifactVerifyIssueKind {
     MissingFile,
@@ -449,7 +454,7 @@ impl ArtifactVerifyIssueKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ArtifactVerifyIssue {
     pub kb: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -462,7 +467,7 @@ pub struct ArtifactVerifyIssue {
     pub message: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ArtifactVerifyOutcome {
     pub library: String,
     pub checked_kbs: Vec<String>,
@@ -472,7 +477,7 @@ pub struct ArtifactVerifyOutcome {
     pub issues: Vec<ArtifactVerifyIssue>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ArtifactSliceOutcome {
     pub library: String,
     pub kb: String,

@@ -7,6 +7,7 @@ pub use crate::cli_query_args::{
     TagsArgs, TimelineArgs,
 };
 pub use crate::cli_queue_args::QueueSubcommand;
+pub use crate::cli_serve_args::ServeArgs;
 pub use crate::setup_skill::{SkillSubcommand, SkillTarget};
 use clap::{Parser, Subcommand};
 use fes2_model::{ErrorCode, FesError};
@@ -17,15 +18,6 @@ EXAMPLE (NDJSON argv in -> NDJSON envelope out):
   printf '[\"health\"]\\n[\"query\",\"rate\",\"--limit\",\"5\"]\\n' | fes batch
   # -> {\"ok\":true,\"step\":0,\"result\":{...}}
   # -> {\"ok\":false,\"step\":1,\"error\":{\"code\":\"INVALID_ARGUMENT\",...}}";
-
-const SERVE_HELP: &str = "\
-HTTP / SSE / MCP ENDPOINTS (loopback-only, Bearer token or HttpOnly session cookie):
-  POST /auth/session            Exchange Bearer header or JSON body for ephemeral fes2_session cookie
-  GET  /api/v2                  Route discovery JSON (routes, sse_kb_filter, mcp_endpoint)
-  GET  /api/v2/health           Library and SQLite cache health envelope
-  POST /api/v2/rpc              Execute JSON Request envelope against EngineSession
-  GET  /api/v2/events?kb=<name> Stream SSE events (optional ?kb=<name> filters to one KB)
-  POST /mcp                     Streamable HTTP MCP JSON-RPC 2.0 endpoint";
 
 const EXAMPLES: &str = "\
 EXAMPLES:
@@ -388,18 +380,7 @@ pub enum Commands {
     Batch,
 
     /// Run a persistent local daemon (loopback HTTP + SSE + Streamable HTTP /mcp + optional Unix socket)
-    #[command(after_long_help = SERVE_HELP)]
-    Serve {
-        /// Loopback TCP address (`127.0.0.1:8787` or `127.0.0.1:0`)
-        #[arg(long, default_value = "127.0.0.1:8787")]
-        bind: String,
-        /// Optional Unix domain socket path for local CLI fast-path RPC (clients connect via `FES2_DAEMON_SOCKET`)
-        #[arg(long)]
-        socket: Option<PathBuf>,
-        /// Bearer token file path (defaults to `$XDG_STATE_HOME/fes2/serve.token` with `0600` permissions)
-        #[arg(long = "token-file")]
-        token_file: Option<PathBuf>,
-    },
+    Serve(ServeArgs),
 
     /// Run static 15-tool MCP JSON-RPC 2.0 server over stdio
     Mcp,

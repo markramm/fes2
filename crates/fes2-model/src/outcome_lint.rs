@@ -1,4 +1,5 @@
 use crate::outcome::UnreadableKb;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -6,14 +7,14 @@ fn is_false(v: &bool) -> bool {
     !*v
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LintSeverity {
     Error,
     Warning,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BrokenLinkClassification {
     Missing,
@@ -31,7 +32,7 @@ impl BrokenLinkClassification {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct BrokenLinkBreakdown {
     pub total: usize,
     pub missing: usize,
@@ -50,7 +51,7 @@ impl BrokenLinkBreakdown {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct KbLintSummary {
     pub checked_entries: usize,
     pub error_count: usize,
@@ -59,7 +60,7 @@ pub struct KbLintSummary {
     pub broken_links: BrokenLinkBreakdown,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct LintFinding {
     pub kb: String,
     pub id: Option<String>,
@@ -101,7 +102,7 @@ impl LintFinding {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct LintOutcome {
     pub library: String,
     pub checked_entries: usize,
@@ -120,7 +121,7 @@ pub struct LintOutcome {
     pub unreadable_kbs: Vec<UnreadableKb>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct QualifiedLinkDetail {
     pub kb: String,
     pub path: String,

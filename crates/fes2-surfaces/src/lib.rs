@@ -12,13 +12,20 @@ mod cli_query_convert;
 mod cli_queue_actions;
 pub mod cli_queue_args;
 mod cli_registry;
+pub mod cli_serve_args;
 mod cli_timeline_parse;
 pub mod daemon;
 mod daemon_auth;
 mod daemon_client;
 mod daemon_events;
 mod daemon_http;
+pub mod daemon_http_cors;
+mod daemon_http_discovery;
+mod daemon_http_rpc;
+mod daemon_http_sse;
+mod daemon_http_wire;
 mod daemon_limits;
+mod daemon_replay;
 #[cfg(unix)]
 mod daemon_unix;
 pub mod daemon_watch;
@@ -253,19 +260,16 @@ fn dispatch_transport_command(cmd: &Commands, cwd: &Path, format: OutputFormat) 
         Commands::Library { action } => {
             Some(cli_registry::run_library_command(action, cwd, format))
         }
-        Commands::Serve {
-            bind,
-            socket,
-            token_file,
-        } => Some(daemon::run_serve_with_compact(
+        Commands::Serve(serve) => Some(daemon::run_serve_with_origins(
             daemon::DaemonConfig {
                 cwd: cwd.to_path_buf(),
-                bind: bind.clone(),
-                socket: socket.clone(),
-                token_file: token_file.clone(),
+                bind: serve.bind.clone(),
+                socket: serve.socket.clone(),
+                token_file: serve.token_file.clone(),
                 sync_interval_ms: daemon_watch::DEFAULT_FALLBACK_SYNC_INTERVAL_MS,
                 authorizer: None,
             },
+            &serve.allow_origin,
             matches!(format, OutputFormat::Jsonl),
         )),
         Commands::Init { .. }

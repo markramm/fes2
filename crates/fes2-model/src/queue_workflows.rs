@@ -1,4 +1,5 @@
 use crate::queue::{LeaseRecord, QueueItem};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 fn default_queue_limit() -> usize {
@@ -16,14 +17,14 @@ where
     Ok(Option::<u64>::deserialize(deserializer)?.unwrap_or_else(default_lease_ttl_secs))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct QueueCheckReadyRequest {
     #[serde(default)]
     pub kb: Option<String>,
     pub id: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct QueueCheckReadyOutcome {
     pub library: String,
     pub entry_ref: String,
@@ -52,7 +53,7 @@ pub struct QueueCheckReadyOutcome {
     pub reasons: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct QueueReviewQueueRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -60,14 +61,14 @@ pub struct QueueReviewQueueRequest {
     pub limit: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct QueueReviewQueueOutcome {
     pub library: String,
     pub total: usize,
     pub items: Vec<QueueItem>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct QueueOldestRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -75,7 +76,7 @@ pub struct QueueOldestRequest {
     pub limit: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct QueueOldestItem {
     #[serde(flatten)]
     pub item: QueueItem,
@@ -84,14 +85,14 @@ pub struct QueueOldestItem {
     pub mtime_ns: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct QueueOldestOutcome {
     pub library: String,
     pub total_ready: usize,
     pub items: Vec<QueueOldestItem>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct QueueRetestDueRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -141,14 +142,14 @@ impl<'de> Deserialize<'de> for QueueParkedItem {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct QueueRetestDueOutcome {
     pub library: String,
     pub total: usize,
     pub items: Vec<QueueParkedItem>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct QueueAsksRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -160,7 +161,7 @@ pub struct QueueAsksRequest {
     pub limit: usize,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct QueueAskSpec {
     #[serde(
         default,
@@ -181,7 +182,7 @@ pub struct QueueAskSpec {
     pub dedupe: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct QueueAskItem {
     pub entry_ref: String,
     pub kb: String,
@@ -201,14 +202,14 @@ pub struct QueueAskItem {
     pub from_fallback: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct QueueAsksOutcome {
     pub library: String,
     pub total: usize,
     pub items: Vec<QueueAskItem>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct QueuePullNextRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -225,7 +226,7 @@ pub struct QueuePullNextRequest {
     pub durable: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct QueuePullNextOutcome {
     pub library: String,
     pub claimed: bool,
@@ -235,7 +236,7 @@ pub struct QueuePullNextOutcome {
     pub lease: Option<LeaseRecord>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct QueueSubmitRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -250,7 +251,7 @@ pub struct QueueSubmitRequest {
     pub force: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewVerdict {
     Approved,
@@ -266,7 +267,7 @@ impl ReviewVerdict {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct QueueReviewRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -282,7 +283,7 @@ pub struct QueueReviewRequest {
     pub force: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct QueueReviewOutcome {
     pub library: String,
     pub kb: String,
@@ -295,7 +296,7 @@ pub struct QueueReviewOutcome {
     pub lease: Option<LeaseRecord>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct QueueParkRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -311,7 +312,7 @@ pub struct QueueParkRequest {
     pub force: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct QueueAbsorbRequest {
     #[serde(default)]
     pub kb: Option<String>,

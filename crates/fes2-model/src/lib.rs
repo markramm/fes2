@@ -9,6 +9,7 @@ pub mod epistemic;
 pub mod error;
 pub mod glob;
 pub mod id;
+pub mod json_schema;
 pub mod meta;
 pub mod outcome;
 mod outcome_lint;

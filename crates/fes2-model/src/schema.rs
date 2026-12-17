@@ -1,4 +1,5 @@
 use crate::error::{ErrorCode, FesError};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -178,7 +179,7 @@ pub struct FieldSpec {
     pub inverse: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct TransitionRule {
     pub from: String,
     pub to: Vec<String>,
@@ -201,7 +202,7 @@ where
     Ok(map)
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StateRequirementSpec {
     pub path: String,
@@ -217,7 +218,7 @@ pub struct StateRequirementSpec {
     pub any_item_matches: BTreeMap<String, serde_json::Value>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StateMachineSpec {
     pub field: String,
     pub initial: String,
@@ -230,7 +231,7 @@ pub struct StateMachineSpec {
     pub state_requirements: BTreeMap<String, Vec<StateRequirementSpec>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DedupeSpec {
     pub path: String,
@@ -303,7 +304,7 @@ impl TypeSpec {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct OrientSectionSpec {
     pub name: String,
     pub source: String,
@@ -337,7 +338,7 @@ pub struct OrientSectionSpec {
     pub priority_kinds: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct OrientProfileSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,

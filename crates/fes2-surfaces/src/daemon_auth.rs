@@ -120,6 +120,19 @@ impl DaemonAuthStore {
         }
         matched
     }
+
+    pub(crate) fn revoke_session(&self, sid: &str) -> bool {
+        let Ok(mut guard) = self.sessions.lock() else {
+            return false;
+        };
+        let mut key_to_remove: Option<String> = None;
+        for stored_sid in guard.keys() {
+            if constant_time_eq(sid.as_bytes(), stored_sid.as_bytes()) && key_to_remove.is_none() {
+                key_to_remove = Some(stored_sid.clone());
+            }
+        }
+        key_to_remove.is_some_and(|k| guard.remove(&k).is_some())
+    }
 }
 
 pub(crate) fn parse_http_headers(
@@ -179,6 +192,24 @@ pub(crate) fn extract_header_token(headers: &BTreeMap<String, String>) -> Option
         .get("x-fes2-token")
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
+}
+
+pub(crate) fn extract_session_cookies(headers: &BTreeMap<String, String>) -> Vec<&str> {
+    let Some(cookie_hdr) = headers.get("cookie") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for part in cookie_hdr.split(';') {
+        if let Some((k, v)) = part.trim().split_once('=') {
+            if k.trim() == "fes2_session" {
+                let sid = v.trim();
+                if !sid.is_empty() {
+                    out.push(sid);
+                }
+            }
+        }
+    }
+    out
 }
 
 pub(crate) fn is_loopback_authority(raw: &str) -> bool {

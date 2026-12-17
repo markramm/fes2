@@ -507,32 +507,6 @@ fn parse_mcp_where_clauses(obj: &Obj) -> Result<Vec<WhereClause>, FesError> {
     }
 }
 
-pub(crate) fn parse_meta_kind(raw: &str) -> Result<MetaKind, FesError> {
-    match raw.trim().to_ascii_lowercase().replace('-', "_").as_str() {
-        "verification" => Ok(MetaKind::Verification),
-        "sweep" => Ok(MetaKind::Sweep),
-        "challenge" => Ok(MetaKind::Challenge),
-        "work_log" => Ok(MetaKind::WorkLog),
-        "pass_log" => Ok(MetaKind::PassLog),
-        "review" => Ok(MetaKind::Review),
-        "absorption" => Ok(MetaKind::Absorption),
-        "comment" => Ok(MetaKind::Comment),
-        _ => Err(invalid_enum_err(
-            "meta kind",
-            raw,
-            &[
-                "verification",
-                "sweep",
-                "challenge",
-                "work_log",
-                "pass_log",
-                "review",
-                "absorption",
-                "comment",
-            ],
-        )),
-    }
-}
 fn parse_search_mode(raw: &str) -> Result<SearchMode, FesError> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "lexical" => Ok(SearchMode::Lexical),

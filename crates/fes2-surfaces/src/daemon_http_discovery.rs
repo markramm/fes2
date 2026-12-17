@@ -1,0 +1,101 @@
+//! HTTP API v2 route discovery (`GET /api/v2`) and JSON Schema endpoint (`GET /api/v2/schema.json`).
+
+use crate::daemon_http_wire::{write_json_response, write_raw_response, HttpStream};
+use fes2_model::Request;
+use serde_json::{json, Value};
+
+pub(crate) fn handle_api_discovery(stream: &mut HttpStream, validated_origin: Option<&str>) {
+    write_json_response(
+        stream,
+        200,
+        "OK",
+        &json!({
+            "ok": true,
+            "api_version": "v2",
+            "routes": [
+                { "method": "POST", "path": "/auth/session", "auth": "bearer_or_json_body" },
+                { "method": "POST", "path": "/auth/logout", "auth": "bearer_or_cookie" },
+                { "method": "GET", "path": "/api/v2", "auth": "bearer_or_cookie" },
+                { "method": "GET", "path": "/api/v2/whoami", "auth": "bearer_or_cookie" },
+                { "method": "GET", "path": "/api/v2/health", "auth": "bearer_or_cookie" },
+                { "method": "GET", "path": "/api/v2/schema.json", "auth": "bearer_or_cookie" },
+                { "method": "POST", "path": "/api/v2/rpc", "auth": "bearer_or_cookie" },
+                { "method": "POST", "path": "/api/v2/rpc/batch", "auth": "bearer_or_cookie", "max_batch_size": 64 },
+                { "method": "GET", "path": "/api/v2/events", "auth": "bearer_or_cookie", "query": ["kb", "since_seq"], "headers": ["Last-Event-ID"] },
+                { "method": "POST", "path": "/mcp", "auth": "bearer_or_cookie" }
+            ],
+            "sse_kb_filter": "?kb=<name>",
+            "sse_replay_header": "Last-Event-ID",
+            "schema_endpoint": "/api/v2/schema.json",
+            "mcp_endpoint": "/mcp",
+            "rpc_ops": build_rpc_ops_discovery()
+        }),
+        None,
+        validated_origin,
+    );
+}
+
+pub(crate) fn handle_api_schema(stream: &mut HttpStream, validated_origin: Option<&str>) {
+    let body = fes2_model::json_schema::api_v2_json_schema_str();
+    write_raw_response(
+        stream,
+        200,
+        "OK",
+        "application/schema+json",
+        body.as_bytes(),
+        validated_origin,
+    );
+}
+
+pub(crate) fn build_rpc_ops_discovery() -> Value {
+    const HINTS_JSON: &str = r#"{
+        "orient": { "params": { "kb": "optional", "profile": "optional", "id": "optional", "budget_words": "optional", "claim_worker": "optional", "claim_durable": false, "cold_copy": false, "from_index": false } },
+        "query": { "params": { "text": "optional", "mode": "lexical|semantic|hybrid", "rerank": false, "entry_type": "optional", "where_clauses": "optional (WhereClause {target, op, value} | expr)", "sort": "optional", "group_by": "optional", "limit": 25 } },
+        "get": { "params": { "id": "required", "kb": "optional", "max_body_lines": "optional", "include_fields": true, "from_index": false } },
+        "get_many": { "params": [{ "id": "required", "kb": "optional", "max_body_lines": "optional", "include_fields": true, "from_index": false }] },
+        "section": { "params": { "id": "required", "kb": "optional", "heading": "optional", "block": "optional" } },
+        "create": { "params": { "title": "required", "entry_type": "note", "kb": "optional", "tags": [], "fields": {}, "body": "", "dry_run": false } },
+        "patch": { "params": { "id": "required", "ops": "required[]", "expect_hash": "optional", "reason": "optional", "dry_run": false } },
+        "move": { "params": { "id": "required", "new_rel_path": "required", "kb": "optional" } },
+        "delete": { "params": { "id": "required", "kb": "optional", "expect_hash": "optional", "dry_run": false, "purge_meta": false } },
+        "meta_append": { "params": { "id": "required", "kind": "required", "note": "required", "target": "entry", "supersedes": "optional" } },
+        "meta_resolve": { "params": { "id": "required", "challenge_id": "required", "note": "required", "kb": "optional", "author": "optional" } },
+        "meta_list": { "params": { "id": "required", "kind": "optional", "kb": "optional" } },
+        "neighbors": { "params": { "id": "required", "kb": "optional", "depth": "optional", "direction": "out|in|both", "relations": [], "limit": "optional" } },
+        "schema": { "params": { "kb": "optional" } },
+        "lint": { "params": { "kb": "optional", "rules": [], "min_severity": "optional", "limit": "optional", "permissive": false, "summary": false } },
+        "queue_board": { "params": { "kb": "optional" } },
+        "queue_ready": { "params": { "kb": "optional", "limit": 25 } },
+        "queue_check_ready": { "params": { "id": "required", "kb": "optional" } },
+        "queue_review_queue": { "params": { "kb": "optional", "limit": 25 } },
+        "queue_oldest": { "params": { "kb": "optional", "limit": 25 } },
+        "queue_retest_due": { "params": { "kb": "optional", "undated": false, "limit": 25 } },
+        "queue_asks": { "params": { "kb": "optional", "for": "optional", "kind": "optional", "limit": 25 } },
+        "queue_pull_next": { "params": { "kb": "optional", "worker_id": "optional", "run_id": "optional", "ttl_secs": 1800, "durable": false } },
+        "queue_claim": { "params": { "id": "required", "worker_id": "required", "ttl_secs": 1800, "durable": false } },
+        "queue_heartbeat": { "params": { "id": "required", "worker_id": "required", "ttl_secs": 1800 } },
+        "queue_release": { "params": { "id": "required", "worker_id": "optional", "force": false } },
+        "queue_submit": { "params": { "id": "required", "worker_id": "optional", "note": "optional", "expect_hash": "optional", "force": false } },
+        "queue_review": { "params": { "id": "required", "verdict": "approved|changes_requested", "reviewer": "optional", "reason": "optional", "expect_hash": "optional" } },
+        "queue_park": { "params": { "id": "required", "worker_id": "optional", "awaiting": "required", "retest_after": "optional", "expect_hash": "optional", "force": false } },
+        "queue_absorb": { "params": { "id": "required", "note": "required", "worker_id": "optional" } },
+        "queue_transition": { "params": { "id": "required", "to_status": "required", "worker_id": "optional", "reason": "optional", "release_lease": true, "force": false } },
+        "queue_pulse": { "params": { "kb": "optional", "since": "optional", "limit": 25 } },
+        "commit": { "params": { "ids": "required[]", "message": "required", "dry_run": false } },
+        "artifact_attach": { "params": { "kb": "optional", "archive_root": "optional", "source_hash": "optional", "source_ref": "optional" } },
+        "artifact_attach_layer": { "params": { "kb": "optional", "source_hash": "required", "layer_kind": "required", "content": "optional", "archive_root": "optional", "layer_hash": "optional", "supersedes_layer_hash": "optional" } },
+        "artifact_ingest_proviso": { "params": { "kb": "optional", "payload": "required", "archive_root": "optional", "supersedes_layer_hash": "optional" } },
+        "artifact_verify": { "params": { "kb": "optional" } },
+        "artifact_slice": { "params": { "kb": "optional", "hash": "required", "layer_hash": "optional", "locator": "required (line:N|lines:N-M)" } },
+        "sync": { "params": { "kb": "optional", "embed": false } },
+        "health": { "params": {} }
+    }"#;
+    let mut hints: serde_json::Map<String, Value> =
+        serde_json::from_str(HINTS_JSON).unwrap_or_default();
+    let mut out = serde_json::Map::new();
+    for &op in Request::http_rpc_op_names() {
+        let desc = hints.remove(op).unwrap_or_else(|| json!({ "params": {} }));
+        out.insert(op.to_owned(), desc);
+    }
+    Value::Object(out)
+}

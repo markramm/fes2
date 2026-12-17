@@ -1,10 +1,14 @@
 use crate::daemon_auth::{default_token_path, load_or_create_token, DaemonAuthStore};
 pub use crate::daemon_events::{event_for_request, DaemonEvent};
 use crate::daemon_http::handle_http_connection;
+use crate::daemon_http_cors::{validate_allowed_origins, validate_loopback_origin};
 #[cfg(unix)]
 use crate::daemon_limits::write_unix_retryable_overload;
-use crate::daemon_limits::{write_http_503, ConnectionPermit, DaemonConcurrency, SsePermit};
-pub use crate::daemon_limits::{DEFAULT_MAX_CONCURRENT_CONNECTIONS, DEFAULT_MAX_SSE_SUBSCRIBERS};
+use crate::daemon_limits::{write_http_503, ConnectionPermit, DaemonConcurrency, SseSubscription};
+pub use crate::daemon_limits::{
+    DEFAULT_MAX_CONCURRENT_CONNECTIONS, DEFAULT_MAX_SSE_SUBSCRIBERS, DEFAULT_SSE_KEEPALIVE_MS,
+};
+pub use crate::daemon_replay::DEFAULT_SSE_REPLAY_CAPACITY;
 #[cfg(unix)]
 use crate::daemon_unix::bind_unix_socket;
 use crate::daemon_watch::{arm_kb_watcher, run_watch_loop};
@@ -20,7 +24,6 @@ use std::net::{SocketAddr, TcpListener};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -34,8 +37,9 @@ pub struct DaemonConfig {
     pub authorizer: Option<Arc<dyn Authorizer>>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SseEvent {
+    pub seq: u64,
     pub name: &'static str,
     pub kb: Option<String>,
     pub required_kbs: Vec<String>,
@@ -79,12 +83,18 @@ impl DaemonState {
         self.concurrency.try_acquire_connection()
     }
 
-    pub(crate) fn try_subscribe(
+    pub(crate) fn try_subscribe_with_replay(
         &self,
         principal: Principal,
         kb_filter: Option<String>,
-    ) -> Option<(mpsc::Receiver<SseEvent>, SsePermit)> {
-        self.concurrency.try_subscribe(principal, kb_filter)
+        since_seq: Option<u64>,
+    ) -> Option<SseSubscription> {
+        self.concurrency.try_subscribe_with_replay(
+            self.authorizer.as_ref(),
+            principal,
+            kb_filter,
+            since_seq,
+        )
     }
 
     pub(crate) fn broadcast(&self, event: DaemonEvent) {
@@ -109,7 +119,7 @@ impl DaemonState {
             session.execute_as(principal, request)?
         };
         if let Some(event) = event_for_request(&req_snapshot, &outcome) {
-            self.broadcast(event);
+            self.broadcast(event.with_actor(principal.actor.clone()));
         }
         Ok(outcome)
     }
@@ -147,9 +157,22 @@ impl DaemonHandle {
     }
 
     pub fn allow_origin(&self, origin: impl Into<String>) {
-        if let Ok(mut guard) = self.state.allowed_origins.lock() {
-            guard.push(origin.into());
+        let raw = origin.into();
+        if let Ok(validated) = validate_loopback_origin(&raw) {
+            if let Ok(mut guard) = self.state.allowed_origins.lock() {
+                if !guard.contains(&validated) {
+                    guard.push(validated);
+                }
+            }
         }
+    }
+
+    pub fn set_sse_keepalive_interval(&self, interval: Duration) {
+        self.state.concurrency.set_sse_keepalive_interval(interval);
+    }
+
+    pub fn set_sse_replay_capacity(&self, capacity: usize) {
+        self.state.concurrency.set_sse_replay_capacity(capacity);
     }
 
     pub fn token_file(&self) -> &Path {
@@ -241,6 +264,14 @@ impl DaemonHandle {
 }
 
 pub fn start_daemon(cfg: DaemonConfig) -> Result<DaemonHandle, FesError> {
+    start_daemon_with_origins(cfg, &[])
+}
+
+pub fn start_daemon_with_origins(
+    cfg: DaemonConfig,
+    raw_allowed_origins: &[String],
+) -> Result<DaemonHandle, FesError> {
+    let validated_origins = validate_allowed_origins(raw_allowed_origins)?;
     let policy_auth = cfg.authorizer.is_some();
     let authorizer: Arc<dyn Authorizer> = cfg
         .authorizer
@@ -297,7 +328,7 @@ pub fn start_daemon(cfg: DaemonConfig) -> Result<DaemonHandle, FesError> {
         kb_roots,
         cwd: cfg.cwd,
         http_addr,
-        allowed_origins: Mutex::new(Vec::new()),
+        allowed_origins: Mutex::new(validated_origins),
         auth: DaemonAuthStore::new(token.clone()),
         concurrency: DaemonConcurrency::new(),
         shutdown: AtomicBool::new(false),
@@ -333,11 +364,19 @@ pub fn start_daemon(cfg: DaemonConfig) -> Result<DaemonHandle, FesError> {
 }
 
 pub fn run_serve(cfg: DaemonConfig) -> i32 {
-    run_serve_with_compact(cfg, false)
+    run_serve_with_origins(cfg, &[], false)
 }
 
 pub fn run_serve_with_compact(cfg: DaemonConfig, compact_json: bool) -> i32 {
-    let handle = match start_daemon(cfg) {
+    run_serve_with_origins(cfg, &[], compact_json)
+}
+
+pub fn run_serve_with_origins(
+    cfg: DaemonConfig,
+    allow_origins: &[String],
+    compact_json: bool,
+) -> i32 {
+    let handle = match start_daemon_with_origins(cfg, allow_origins) {
         Ok(h) => h,
         Err(err) => {
             eprintln!("{err}");
@@ -535,57 +574,4 @@ fn cwd_belongs_to_library(cwd: &Path, kb_roots: &[PathBuf]) -> bool {
         return false;
     };
     !discovered.is_empty() && discovered == kb_roots
-}
-
-pub(crate) fn build_rpc_ops_discovery() -> serde_json::Value {
-    const HINTS_JSON: &str = r#"{
-        "orient": { "params": { "kb": "optional", "profile": "optional", "id": "optional", "budget_words": "optional", "claim_worker": "optional", "claim_durable": false, "cold_copy": false, "from_index": false } },
-        "query": { "params": { "text": "optional", "mode": "lexical|semantic|hybrid", "rerank": false, "entry_type": "optional", "where_clauses": "optional (WhereClause {target, op, value} | expr)", "sort": "optional", "group_by": "optional", "limit": 25 } },
-        "get": { "params": { "id": "required", "kb": "optional", "max_body_lines": "optional", "include_fields": true, "from_index": false } },
-        "get_many": { "params": [{ "id": "required", "kb": "optional", "max_body_lines": "optional", "include_fields": true, "from_index": false }] },
-        "section": { "params": { "id": "required", "kb": "optional", "heading": "optional", "block": "optional" } },
-        "create": { "params": { "title": "required", "entry_type": "note", "kb": "optional", "tags": [], "fields": {}, "body": "", "dry_run": false } },
-        "patch": { "params": { "id": "required", "ops": "required[]", "expect_hash": "optional", "reason": "optional", "dry_run": false } },
-        "move": { "params": { "id": "required", "new_rel_path": "required", "kb": "optional" } },
-        "delete": { "params": { "id": "required", "kb": "optional", "expect_hash": "optional", "dry_run": false, "purge_meta": false } },
-        "meta_append": { "params": { "id": "required", "kind": "required", "note": "required", "target": "entry", "supersedes": "optional" } },
-        "meta_resolve": { "params": { "id": "required", "challenge_id": "required", "note": "required", "kb": "optional", "author": "optional" } },
-        "meta_list": { "params": { "id": "required", "kind": "optional", "kb": "optional" } },
-        "neighbors": { "params": { "id": "required", "kb": "optional", "depth": "optional", "direction": "out|in|both", "relations": [], "limit": "optional" } },
-        "schema": { "params": { "kb": "optional" } },
-        "lint": { "params": { "kb": "optional", "rules": [], "min_severity": "optional", "limit": "optional", "permissive": false, "summary": false } },
-        "queue_board": { "params": { "kb": "optional" } },
-        "queue_ready": { "params": { "kb": "optional", "limit": 25 } },
-        "queue_check_ready": { "params": { "id": "required", "kb": "optional" } },
-        "queue_review_queue": { "params": { "kb": "optional", "limit": 25 } },
-        "queue_oldest": { "params": { "kb": "optional", "limit": 25 } },
-        "queue_retest_due": { "params": { "kb": "optional", "undated": false, "limit": 25 } },
-        "queue_asks": { "params": { "kb": "optional", "for": "optional", "kind": "optional", "limit": 25 } },
-        "queue_pull_next": { "params": { "kb": "optional", "worker_id": "optional", "run_id": "optional", "ttl_secs": 1800, "durable": false } },
-        "queue_claim": { "params": { "id": "required", "worker_id": "required", "ttl_secs": 1800, "durable": false } },
-        "queue_heartbeat": { "params": { "id": "required", "worker_id": "required", "ttl_secs": 1800 } },
-        "queue_release": { "params": { "id": "required", "worker_id": "optional", "force": false } },
-        "queue_submit": { "params": { "id": "required", "worker_id": "optional", "note": "optional", "expect_hash": "optional", "force": false } },
-        "queue_review": { "params": { "id": "required", "verdict": "approved|changes_requested", "reviewer": "optional", "reason": "optional", "expect_hash": "optional" } },
-        "queue_park": { "params": { "id": "required", "worker_id": "optional", "awaiting": "required", "retest_after": "optional", "expect_hash": "optional", "force": false } },
-        "queue_absorb": { "params": { "id": "required", "note": "required", "worker_id": "optional" } },
-        "queue_transition": { "params": { "id": "required", "to_status": "required", "worker_id": "optional", "reason": "optional", "release_lease": true, "force": false } },
-        "queue_pulse": { "params": { "kb": "optional", "since": "optional", "limit": 25 } },
-        "commit": { "params": { "ids": "required[]", "message": "required", "dry_run": false } },
-        "artifact_attach": { "params": { "kb": "optional", "archive_root": "optional", "source_hash": "optional", "source_ref": "optional" } },
-        "artifact_attach_layer": { "params": { "kb": "optional", "source_hash": "required", "layer_kind": "required", "content": "optional", "archive_root": "optional", "layer_hash": "optional", "supersedes_layer_hash": "optional" } },
-        "artifact_ingest_proviso": { "params": { "kb": "optional", "payload": "required", "archive_root": "optional", "supersedes_layer_hash": "optional" } },
-        "artifact_verify": { "params": { "kb": "optional" } },
-        "artifact_slice": { "params": { "kb": "optional", "hash": "required", "layer_hash": "optional", "locator": "required (line:N|lines:N-M)" } },
-        "sync": { "params": { "kb": "optional", "embed": false } },
-        "health": { "params": {} }
-    }"#;
-    let mut hints: serde_json::Map<String, serde_json::Value> =
-        serde_json::from_str(HINTS_JSON).unwrap_or_default();
-    let mut out = serde_json::Map::new();
-    for &op in Request::http_rpc_op_names() {
-        let desc = hints.remove(op).unwrap_or_else(|| json!({ "params": {} }));
-        out.insert(op.to_owned(), desc);
-    }
-    serde_json::Value::Object(out)
 }
