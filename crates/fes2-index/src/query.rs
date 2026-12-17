@@ -1,22 +1,24 @@
 use crate::epistemic::compute_epistemic_summary;
-use crate::fts_backend::fix_snippet_brackets;
 pub use crate::fts_backend::FtsSearchBackend;
 use crate::query_facets::{
     extract_facet_values, finalize_facets, load_custom_facet_map, parse_sort_spec,
     passes_structural_filters, rescue_tag_and_id_matches, sort_filtered_candidates, CandidateRow,
 };
+use crate::query_hydrate::{
+    build_match_basis, hydrate_lexical_candidates, materialize_paged_hits, run_all_entries_sql,
+};
 use crate::query_protocol::{
     entry_matches_protocol_plan, partition_where_clauses, ProtocolWherePlan,
 };
 use crate::query_protocol_agg::compute_quantity_aggregations;
+use crate::query_semantic::{
+    apply_optional_rerank, classify_query_verdict, ensure_semantic_feature_available,
+    fetch_candidates_for_text, SemanticFetchOutput, SemanticQueryContext, VerdictSignals,
+};
 use crate::query_where::{compile_where_clauses, CompiledWhere};
 use crate::schema_sql::SqliteIndex;
-use fes2_model::{
-    EntryHit, EpistemicState, ErrorCode, FesError, MatchVerdict, QueryOutcome, QueryRequest,
-    ReadScope,
-};
-use rusqlite::params;
-use std::collections::{BTreeMap, BTreeSet};
+use fes2_model::{EpistemicState, FesError, MatchVerdict, QueryOutcome, QueryRequest, ReadScope};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Ranked lexical candidate emitted by a `SearchBackend` leg (ADR-0004 §1).
 #[derive(Debug, Clone)]
@@ -67,8 +69,26 @@ impl<B: SearchBackend> QueryPlanner<B> {
         scope: &ReadScope,
         req: &QueryRequest,
     ) -> Result<QueryOutcome, FesError> {
+        self.execute_query_with_semantic(
+            index,
+            library_name,
+            scope,
+            req,
+            &SemanticQueryContext::default(),
+        )
+    }
+
+    pub fn execute_query_with_semantic(
+        &self,
+        index: &SqliteIndex,
+        library_name: &str,
+        scope: &ReadScope,
+        req: &QueryRequest,
+        semantic_ctx: &SemanticQueryContext<'_>,
+    ) -> Result<QueryOutcome, FesError> {
+        ensure_semantic_feature_available(req)?;
         let sort_spec = parse_sort_spec(req.sort.as_deref())?;
-        let (searched, not_searched) = partition_scope_kbs(scope, &req.kbs);
+        let (searched, mut not_searched) = partition_scope_kbs(scope, &req.kbs);
         if searched.is_empty() {
             return Ok(empty_query_outcome(library_name, searched, not_searched));
         }
@@ -78,8 +98,10 @@ impl<B: SearchBackend> QueryPlanner<B> {
             partition_where_clauses(&req.where_clauses, index, &searched_scope)?;
         let compiled_where = compile_where_clauses(&plain_clauses)?;
 
-        let (candidates, used_relaxed_or) =
-            fetch_candidates(&self.backend, index, &searched, req.text.as_deref())?;
+        let (candidates, fetch_meta) =
+            fetch_candidates(&self.backend, index, &searched, req, semantic_ctx)?;
+        not_searched.extend(fetch_meta.unembedded_notes.iter().cloned());
+
         let (mut filtered, facet_counts) = filter_and_tally_facets(
             index,
             &searched,
@@ -90,7 +112,21 @@ impl<B: SearchBackend> QueryPlanner<B> {
         )?;
 
         let total = filtered.len();
-        sort_filtered_candidates(index, &searched, &protocol_plan, sort_spec, &mut filtered)?;
+        sort_filtered_candidates(
+            index,
+            &searched,
+            &protocol_plan,
+            sort_spec.clone(),
+            &mut filtered,
+        )?;
+        let reranked = apply_optional_rerank(
+            index,
+            req,
+            &sort_spec,
+            &fetch_meta.sem_hits,
+            &mut filtered,
+            semantic_ctx,
+        )?;
         let aggregations = compute_quantity_aggregations(index, &filtered, &protocol_plan)?;
         let (tag_matches, identifier_matches) = if let Some(qtext) = req.text.as_deref() {
             rescue_tag_and_id_matches(index, &searched, qtext)?
@@ -98,9 +134,24 @@ impl<B: SearchBackend> QueryPlanner<B> {
             (Vec::new(), Vec::new())
         };
 
-        let match_verdict = classify_match_verdict(req.text.as_deref(), total, used_relaxed_or);
-        let match_basis = build_match_basis(req, &plain_clauses, &protocol_plan);
-        let paged_hits = materialize_paged_hits(index, filtered, req)?;
+        let top_cos = filtered
+            .iter()
+            .filter_map(|(c, _)| fetch_meta.sem_hits.get(&c.entry_rowid).map(|h| h.cos_sim))
+            .max_by(f64::total_cmp);
+        let has_exact_lex_hit = filtered
+            .iter()
+            .any(|(c, _)| fetch_meta.exact_lex_rowids.contains(&c.entry_rowid));
+        let match_verdict = classify_query_verdict(&VerdictSignals {
+            mode: req.mode,
+            has_text: req.text.as_deref().is_some_and(|s| !s.trim().is_empty()),
+            total,
+            used_relaxed_or: fetch_meta.used_relaxed_or,
+            has_unembedded: fetch_meta.has_unembedded,
+            top_cos,
+            has_exact_lex_hit,
+        });
+        let match_basis = build_match_basis(req, &plain_clauses, &protocol_plan, reranked);
+        let paged_hits = materialize_paged_hits(index, filtered, req, &fetch_meta.sem_hits)?;
         let facets = finalize_facets(req.group_by.as_deref(), facet_counts);
 
         Ok(QueryOutcome {
@@ -228,258 +279,26 @@ fn fetch_candidates<B: SearchBackend>(
     backend: &B,
     index: &SqliteIndex,
     searched_kbs: &[String],
-    query_text: Option<&str>,
-) -> Result<(Vec<CandidateRow>, bool), FesError> {
+    req: &QueryRequest,
+    semantic_ctx: &SemanticQueryContext<'_>,
+) -> Result<(Vec<CandidateRow>, SemanticFetchOutput), FesError> {
     let searched_set: BTreeSet<&str> = searched_kbs.iter().map(String::as_str).collect();
-    if let Some(qraw) = query_text.filter(|s| !s.trim().is_empty()) {
-        let lex = backend.search_lexical(index, searched_kbs, qraw)?;
-        let rows = hydrate_lexical_candidates(index, lex.candidates, &searched_set)?;
-        Ok((rows, lex.relaxed_or))
+    if let Some(qraw) = req.text.as_deref().filter(|s| !s.trim().is_empty()) {
+        let out = fetch_candidates_for_text(backend, index, searched_kbs, req, qraw, semantic_ctx)?;
+        let rows = hydrate_lexical_candidates(index, out.candidates.clone(), &searched_set)?;
+        Ok((rows, out))
     } else {
         Ok((
             run_all_entries_sql(index, searched_kbs, &searched_set)?,
-            false,
+            SemanticFetchOutput {
+                candidates: Vec::new(),
+                used_relaxed_or: false,
+                sem_hits: HashMap::new(),
+                has_unembedded: false,
+                unembedded_notes: Vec::new(),
+                exact_lex_rowids: BTreeSet::new(),
+            },
         ))
-    }
-}
-
-fn hydrate_lexical_candidates(
-    index: &SqliteIndex,
-    candidates: Vec<LexicalCandidate>,
-    searched_set: &BTreeSet<&str>,
-) -> Result<Vec<CandidateRow>, FesError> {
-    let conn = index.connection();
-    let mut stmt = conn
-        .prepare_cached(
-            "SELECT kb, id, title, entry_type, rel_path, content_hash, summary, mtime_ns
-             FROM idx_entry WHERE entry_rowid = ?1",
-        )
-        .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
-    let mut out = Vec::with_capacity(candidates.len());
-    for lc in candidates {
-        let Ok((kb, id, title, entry_type, rel_path, content_hash, summary, mtime_ns)) = stmt
-            .query_row(params![lc.entry_rowid], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, String>(4)?,
-                    r.get::<_, String>(5)?,
-                    r.get::<_, Option<String>>(6)?,
-                    r.get::<_, i64>(7)?,
-                ))
-            })
-        else {
-            continue;
-        };
-        if !searched_set.contains(kb.as_str()) {
-            continue;
-        }
-        out.push(CandidateRow {
-            entry_rowid: lc.entry_rowid,
-            kb,
-            id,
-            title,
-            entry_type,
-            rel_path,
-            content_hash,
-            summary,
-            mtime_ns,
-            score: Some(lc.score),
-            fts_expr: Some(lc.fts_expr),
-        });
-    }
-    Ok(out)
-}
-
-fn build_match_basis(
-    req: &QueryRequest,
-    plain_clauses: &[fes2_model::WhereClause],
-    protocol_plan: &ProtocolWherePlan,
-) -> Vec<String> {
-    let mut match_basis = Vec::new();
-    if req.text.is_some() {
-        match_basis.push("fts5_bm25".to_owned());
-    }
-    if req.entry_type.is_some()
-        || !req.entry_types.is_empty()
-        || req.tag.is_some()
-        || !req.tags.is_empty()
-        || req.since.is_some()
-        || req.until.is_some()
-        || !plain_clauses.is_empty()
-        || req.epistemic_filter.is_some()
-    {
-        match_basis.push("structured_facets".to_owned());
-    }
-    if protocol_plan.has_protocol_groups() {
-        match_basis.push("protocol_projections".to_owned());
-    }
-    if protocol_plan.has_graph_predicates() {
-        match_basis.push("graph_traversal".to_owned());
-    }
-    match_basis
-}
-
-fn materialize_paged_hits(
-    index: &SqliteIndex,
-    filtered: Vec<(CandidateRow, Option<EpistemicState>)>,
-    req: &QueryRequest,
-) -> Result<Vec<EntryHit>, FesError> {
-    let want_fields = req.include_fields || !req.fields.is_empty();
-    let requested_keys: BTreeSet<&str> = req.fields.iter().map(|s| s.trim()).collect();
-    let mut paged_hits = Vec::new();
-    for (cand, ep_opt) in filtered.into_iter().skip(req.offset).take(req.limit.max(1)) {
-        let ep_state = match ep_opt {
-            Some(s) => s,
-            None => compute_epistemic_summary(index, &cand.kb, &cand.id)?.state,
-        };
-        let (fields, snippet) = load_paged_fields_and_snippet(
-            index,
-            cand.entry_rowid,
-            cand.fts_expr.as_deref(),
-            want_fields,
-            &requested_keys,
-        )?;
-        let entry_ref = format!("{}:{}", cand.kb, cand.id);
-        paged_hits.push(EntryHit {
-            entry_ref,
-            kb: cand.kb,
-            id: cand.id,
-            title: cand.title,
-            entry_type: cand.entry_type,
-            path: cand.rel_path,
-            content_hash: cand.content_hash,
-            summary: cand.summary,
-            epistemic_state: ep_state,
-            score: cand.score,
-            snippet,
-            fields,
-        });
-    }
-    Ok(paged_hits)
-}
-
-fn load_paged_fields_and_snippet(
-    index: &SqliteIndex,
-    entry_rowid: i64,
-    fts_expr: Option<&str>,
-    want_fields: bool,
-    requested_keys: &BTreeSet<&str>,
-) -> Result<(BTreeMap<String, serde_json::Value>, Option<String>), FesError> {
-    let conn = index.connection();
-    let fields = if want_fields {
-        let fields_json: String = conn
-            .query_row(
-                "SELECT fields_json FROM idx_entry WHERE entry_rowid = ?1",
-                params![entry_rowid],
-                |r| r.get(0),
-            )
-            .unwrap_or_else(|_| "{}".to_owned());
-        let mut parsed: BTreeMap<String, serde_json::Value> =
-            serde_json::from_str(&fields_json).unwrap_or_default();
-        if !requested_keys.is_empty() {
-            parsed.retain(|k, _| requested_keys.contains(k.as_str()));
-        }
-        parsed
-    } else {
-        BTreeMap::new()
-    };
-
-    let snippet = if let Some(expr) = fts_expr {
-        conn.query_row(
-            "SELECT snippet(idx_fts, 5, '[', ']', ' ... ', 18) FROM idx_fts WHERE idx_fts MATCH ?1 AND rowid = ?2",
-            params![expr, entry_rowid],
-            |r| r.get::<_, String>(0),
-        )
-        .ok()
-        .map(|s| fix_snippet_brackets(&s))
-    } else {
-        None
-    };
-    Ok((fields, snippet))
-}
-
-fn run_all_entries_sql(
-    index: &SqliteIndex,
-    searched_kbs: &[String],
-    searched_set: &BTreeSet<&str>,
-) -> Result<Vec<CandidateRow>, FesError> {
-    let conn = index.connection();
-    let single_kb = (searched_kbs.len() == 1).then(|| searched_kbs[0].as_str());
-    let sql = if single_kb.is_some() {
-        "SELECT entry_rowid, kb, id, title, entry_type, rel_path, content_hash, summary, mtime_ns
-         FROM idx_entry WHERE kb = ?1 ORDER BY kb ASC, id ASC"
-    } else {
-        "SELECT entry_rowid, kb, id, title, entry_type, rel_path, content_hash, summary, mtime_ns
-         FROM idx_entry ORDER BY kb ASC, id ASC"
-    };
-    let mut stmt = conn
-        .prepare(sql)
-        .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
-    let row_mapper = |r: &rusqlite::Row<'_>| {
-        Ok((
-            r.get::<_, i64>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, String>(3)?,
-            r.get::<_, String>(4)?,
-            r.get::<_, String>(5)?,
-            r.get::<_, String>(6)?,
-            r.get::<_, Option<String>>(7)?,
-            r.get::<_, i64>(8)?,
-        ))
-    };
-    let raw_rows: Vec<_> = if let Some(kb_only) = single_kb {
-        stmt.query_map(params![kb_only], row_mapper)
-            .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?
-    } else {
-        stmt.query_map([], row_mapper)
-            .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?
-    };
-
-    let mut out = Vec::with_capacity(raw_rows.len());
-    for (entry_rowid, kb, id, title, etype, rel_path, content_hash, summary, mtime_ns) in raw_rows {
-        if single_kb.is_none() && !searched_set.contains(kb.as_str()) {
-            continue;
-        }
-        out.push(CandidateRow {
-            entry_rowid,
-            kb,
-            id,
-            title,
-            entry_type: etype,
-            rel_path,
-            content_hash,
-            summary,
-            mtime_ns,
-            score: None,
-            fts_expr: None,
-        });
-    }
-    Ok(out)
-}
-
-fn classify_match_verdict(
-    qtext: Option<&str>,
-    total: usize,
-    used_relaxed_or: bool,
-) -> MatchVerdict {
-    if total == 0 {
-        return MatchVerdict::None;
-    }
-    if qtext.filter(|s| !s.trim().is_empty()).is_none() {
-        return MatchVerdict::Filtered;
-    }
-    if used_relaxed_or {
-        MatchVerdict::Weak
-    } else {
-        MatchVerdict::Strong
     }
 }
 

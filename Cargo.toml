@@ -25,13 +25,15 @@ categories = ["command-line-utilities", "text-processing", "database"]
 [workspace.dependencies]
 fes2-model = { path = "crates/fes2-model" }
 fes2-patch = { path = "crates/fes2-patch" }
-fes2-index = { path = "crates/fes2-index" }
+fes2-index = { path = "crates/fes2-index", default-features = false }
 fes2-protocols = { path = "crates/fes2-protocols" }
-fes2-engine = { path = "crates/fes2-engine" }
+fes2-engine = { path = "crates/fes2-engine", default-features = false }
 
 blake3 = "1.5"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4.5", features = ["derive"] }
+fastembed = { version = "8.0", default-features = false, features = ["onnx", "ort-download-binaries-native-tls", "hf-hub-native-tls", "onig"] }
+hf-hub = "0.5"
 proptest = "1.5"
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1.0", features = ["derive"] }
@@ -56,3 +58,6 @@ dbg_macro = "deny"
 too_many_lines = "deny"
 too_many_arguments = "deny"
 wildcard_enum_match_arm = "deny"
+
+[profile.dev.package."*"]
+debug = false

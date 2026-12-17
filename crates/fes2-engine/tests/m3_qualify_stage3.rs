@@ -195,7 +195,12 @@ fn migrate_qualify_cross_kb_refreshes_verified_v2_meta_hashes_for_default_and_pi
         assert_eq!(m.links_qualified, 1);
 
         let migrated_eng = Engine::new(&out_dir).with_cache_dir(&cache_dir);
-        migrated_eng.execute(Request::Sync { kb: None }).unwrap();
+        migrated_eng
+            .execute(Request::Sync {
+                kb: None,
+                embed: false,
+            })
+            .unwrap();
         let Outcome::Lint(l) = migrated_eng
             .execute(Request::Lint(LintRequest::default()))
             .unwrap()
@@ -340,7 +345,11 @@ fn lint_classifies_md_suffixed_frontmatter_ref_and_ignores_title_collisions() {
     }))
     .unwrap();
 
-    eng.execute(Request::Sync { kb: None }).unwrap();
+    eng.execute(Request::Sync {
+        kb: None,
+        embed: false,
+    })
+    .unwrap();
     let Outcome::Lint(l) = eng
         .execute(Request::Lint(LintRequest {
             rules: vec!["broken_link".into()],

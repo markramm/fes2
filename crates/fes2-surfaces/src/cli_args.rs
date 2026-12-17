@@ -342,6 +342,9 @@ pub enum Commands {
         /// Optional knowledge base name
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
+        /// Incrementally compute and cache passage embeddings (`AllMiniLML6V2Q`, cached in `$FES2_MODEL_CACHE_DIR` or `~/.cache/fes2/models`) for semantic/hybrid search
+        #[arg(long = "embed")]
+        embed: bool,
     },
 
     /// Inspect active library scope and derived SQLite cache health

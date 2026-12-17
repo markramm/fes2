@@ -86,7 +86,10 @@ fn quote_anchor_supersedes_clears_stale_and_meta_list_shows_all_statuses() -> Te
         kb_dir.join(&before_entry.path),
         "---\nid: c-quote\ntitle: Quote claim\ntype: claim\nstatus: hypothesis\n---\n\nRevenue reached $12M in Q1 2025.\n",
     )?;
-    engine.execute(Request::Sync { kb: None })?;
+    engine.execute(Request::Sync {
+        kb: None,
+        embed: false,
+    })?;
 
     let Outcome::Entry(stale_entry) = engine.execute(Request::Get(fes2_model::GetRequest {
         id: "c-quote".into(),

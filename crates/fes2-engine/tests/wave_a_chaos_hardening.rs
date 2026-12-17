@@ -211,7 +211,10 @@ types:
     .unwrap();
     Engine::new(&kb_dir)
         .with_cache_dir(&cache_dir)
-        .execute(Request::Sync { kb: None })
+        .execute(Request::Sync {
+            kb: None,
+            embed: false,
+        })
         .unwrap();
 
     let barrier = Arc::new(Barrier::new(6));

@@ -6,7 +6,8 @@ use fes2_model::{
     EpistemicState, ErrorCode, FesError, GetRequest, LintRequest, MetaKind, MetaListRequest,
     NeighborsRequest, OrientRequest, QueryRequest, QueueAsksRequest, QueueBoardRequest,
     QueueCheckReadyRequest, QueueOldestRequest, QueuePulseRequest, QueueReadyRequest,
-    QueueRetestDueRequest, QueueReviewQueueRequest, Request, SectionRequest, WhereClause,
+    QueueRetestDueRequest, QueueReviewQueueRequest, Request, SearchMode, SectionRequest,
+    WhereClause,
 };
 use serde_json::{Map, Value};
 use std::path::Path;
@@ -94,6 +95,8 @@ fn build_query(obj: &Obj) -> Result<Request, FesError> {
         &[
             "kbs",
             "text",
+            "mode",
+            "rerank",
             "entry_type",
             "entry_types",
             "tag",
@@ -110,6 +113,11 @@ fn build_query(obj: &Obj) -> Result<Request, FesError> {
             "offset",
         ],
     )?;
+    let mode = match opt_str(obj, "mode")? {
+        Some(raw) => parse_search_mode(&raw)?,
+        None => SearchMode::Lexical,
+    };
+    let rerank = opt_bool(obj, "rerank")?.unwrap_or(false);
     let where_clauses = parse_mcp_where_clauses(obj)?;
     let epistemic_filter = match opt_str(obj, "epistemic")? {
         Some(raw) => Some(parse_epistemic(&raw)?),
@@ -138,6 +146,8 @@ fn build_query(obj: &Obj) -> Result<Request, FesError> {
     Ok(Request::Query(QueryRequest {
         kbs: opt_str_list(obj, "kbs")?,
         text: opt_str(obj, "text")?,
+        mode,
+        rerank,
         entry_type,
         entry_types,
         tag,
@@ -537,6 +547,23 @@ pub(crate) fn parse_meta_kind(raw: &str) -> Result<MetaKind, FesError> {
             ]
             .map(str::to_owned)
             .to_vec(),
+        )),
+    }
+}
+
+fn parse_search_mode(raw: &str) -> Result<SearchMode, FesError> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "lexical" => Ok(SearchMode::Lexical),
+        "semantic" => Ok(SearchMode::Semantic),
+        "hybrid" => Ok(SearchMode::Hybrid),
+        _ => Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("unknown search mode '{raw}'"),
+        )
+        .with_did_you_mean(
+            ["lexical", "semantic", "hybrid"]
+                .map(str::to_owned)
+                .to_vec(),
         )),
     }
 }

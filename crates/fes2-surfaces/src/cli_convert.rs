@@ -23,7 +23,7 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
         Commands::Meta(m) => build_meta_request(m),
         Commands::Queue(q) => q.into_request(),
         Commands::Migrate(m) => Ok(build_migrate_request(m, base_cwd)),
-        Commands::Sync { kb } => Ok(Request::Sync { kb }),
+        Commands::Sync { kb, embed } => Ok(Request::Sync { kb, embed }),
         Commands::Health => Ok(Request::Health),
         Commands::Schema { kb } => Ok(Request::Schema(SchemaRequest { kb })),
         Commands::Move { id, new_path, kb } => Ok(Request::Move(MoveRequest {

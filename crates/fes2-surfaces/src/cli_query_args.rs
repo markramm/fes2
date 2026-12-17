@@ -1,6 +1,25 @@
 use crate::cli_meta_args::CliEpistemic;
 use clap::{Args, ValueEnum};
+use fes2_model::SearchMode;
 use std::path::PathBuf;
+
+#[derive(Debug, Clone, Copy, Default, ValueEnum)]
+pub enum CliSearchMode {
+    #[default]
+    Lexical,
+    Semantic,
+    Hybrid,
+}
+
+impl From<CliSearchMode> for SearchMode {
+    fn from(mode: CliSearchMode) -> Self {
+        match mode {
+            CliSearchMode::Lexical => Self::Lexical,
+            CliSearchMode::Semantic => Self::Semantic,
+            CliSearchMode::Hybrid => Self::Hybrid,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum CliLintSeverity {
@@ -36,8 +55,14 @@ impl CliNeighborDirection {
 
 #[derive(Debug, Args)]
 pub struct QueryArgs {
-    /// Lexical FTS5 search terms (omit for pure structured/epistemic filtering)
+    /// Search terms (omit for pure structured/epistemic filtering)
     pub text: Option<String>,
+    /// Retrieval mode (`lexical` [default], `semantic` [exact cosine over cached passage embeddings, tau=0.38], or `hybrid` [FTS5 + cosine RRF]; run `fes sync --embed` first)
+    #[arg(long = "mode", value_enum, default_value_t = CliSearchMode::Lexical)]
+    pub mode: CliSearchMode,
+    /// Rescore top candidates (up to 64) with the cross-encoder reranker (replaces hit scores with raw cross-encoder logits)
+    #[arg(long = "rerank")]
+    pub rerank: bool,
     /// Restrict search to specific KB(s)
     #[arg(short = 'k', long = "kb")]
     pub kbs: Vec<String>,

@@ -232,6 +232,20 @@ CREATE TABLE IF NOT EXISTS idx_verification (
 );
 CREATE INDEX IF NOT EXISTS idx_verification_kb_id ON idx_verification (kb, id);
 CREATE INDEX IF NOT EXISTS idx_verification_state ON idx_verification (state, source_tier, kb);
+
+CREATE TABLE IF NOT EXISTS idx_vec_chunk (
+    kb TEXT NOT NULL,
+    id TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    chunk_idx INTEGER NOT NULL,
+    model_id TEXT NOT NULL,
+    dim INTEGER NOT NULL,
+    char_start INTEGER NOT NULL,
+    char_end INTEGER NOT NULL,
+    vec_blob BLOB NOT NULL,
+    PRIMARY KEY (kb, id, content_hash, chunk_idx)
+);
+CREATE INDEX IF NOT EXISTS idx_vec_chunk_kb_model ON idx_vec_chunk (kb, model_id, id, content_hash);
 "#;
 
 impl SqliteIndex {
@@ -284,6 +298,7 @@ impl SqliteIndex {
         ensure_lease_schema_upgraded(&conn)?;
         ensure_edge_schema_upgraded(&conn)?;
         ensure_entry_mtime_upgraded(&conn)?;
+        ensure_vec_chunk_schema_upgraded(&conn)?;
         if has_rtree_conn(&conn) {
             conn.execute_batch(
                 "CREATE VIRTUAL TABLE IF NOT EXISTS idx_location_rtree USING rtree(
@@ -407,5 +422,54 @@ fn ensure_entry_mtime_upgraded(conn: &Connection) -> Result<(), FesError> {
             format!("failed creating idx_entry_mtime index: {err}"),
         )
     })?;
+    Ok(())
+}
+
+fn ensure_vec_chunk_schema_upgraded(conn: &Connection) -> Result<(), FesError> {
+    let mut stmt = conn
+        .prepare("PRAGMA table_info(idx_vec_chunk)")
+        .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
+    let cols: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?
+        .filter_map(Result::ok)
+        .collect();
+    let required = [
+        "kb",
+        "id",
+        "content_hash",
+        "chunk_idx",
+        "model_id",
+        "dim",
+        "char_start",
+        "char_end",
+        "vec_blob",
+    ];
+    let has_all = required.iter().all(|c| cols.iter().any(|col| col == c));
+    if !has_all {
+        conn.execute_batch(
+            "DROP TABLE IF EXISTS idx_vec_chunk;
+             CREATE TABLE idx_vec_chunk (
+                 kb TEXT NOT NULL,
+                 id TEXT NOT NULL,
+                 content_hash TEXT NOT NULL,
+                 chunk_idx INTEGER NOT NULL,
+                 model_id TEXT NOT NULL,
+                 dim INTEGER NOT NULL,
+                 char_start INTEGER NOT NULL,
+                 char_end INTEGER NOT NULL,
+                 vec_blob BLOB NOT NULL,
+                 PRIMARY KEY (kb, id, content_hash, chunk_idx)
+             );
+             CREATE INDEX IF NOT EXISTS idx_vec_chunk_kb_model
+                 ON idx_vec_chunk (kb, model_id, id, content_hash);",
+        )
+        .map_err(|err| {
+            FesError::new(
+                ErrorCode::IndexError,
+                format!("failed upgrading idx_vec_chunk table: {err}"),
+            )
+        })?;
+    }
     Ok(())
 }

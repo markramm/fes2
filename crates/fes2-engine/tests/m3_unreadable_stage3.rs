@@ -108,7 +108,11 @@ fn seed_multi_kb(root: &Path, cache_dir: &Path) -> Engine {
         note: "verified".into(),
     }))
     .unwrap();
-    eng.execute(Request::Sync { kb: None }).unwrap();
+    eng.execute(Request::Sync {
+        kb: None,
+        embed: false,
+    })
+    .unwrap();
     eng
 }
 
@@ -291,7 +295,11 @@ fn standalone_chmod_000_root_dir_recovers_via_from_index() {
         dry_run: false,
     }))
     .unwrap();
-    eng.execute(Request::Sync { kb: None }).unwrap();
+    eng.execute(Request::Sync {
+        kb: None,
+        embed: false,
+    })
+    .unwrap();
 
     let mut guard = ChmodRestoreGuard::new();
     guard.lock_dir(&kb_dir);

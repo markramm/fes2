@@ -171,6 +171,8 @@ fn clean_cli_flags(raw: &str) -> String {
         "Pass --source-tier 1A|1B|2 with --source <primary-ref>.",
         "Pass data.source_tier ('1A'|'1B'|'2') with 'source_ref'.",
     )
+    .replace("--mode lexical", "'mode': 'lexical'")
+    .replace("--rerank", "'rerank'")
 }
 
 pub fn run_mcp_stdio(cwd: &Path, actor: &str) -> i32 {

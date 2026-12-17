@@ -13,6 +13,10 @@ description = "Library containment, per-KB advisory locking, CAS write orchestra
 [lints]
 workspace = true
 
+[features]
+default = ["semantic"]
+semantic = ["fes2-index/semantic"]
+
 [dependencies]
 blake3.workspace = true
 chrono.workspace = true

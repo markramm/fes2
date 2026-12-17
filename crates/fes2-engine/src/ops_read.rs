@@ -1,7 +1,8 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use fes2_index::{
-    compute_epistemic_summary, traverse_neighbors, NeighborsQuery, QueryPlanner, SqliteIndex,
+    compute_epistemic_summary, traverse_neighbors, NeighborsQuery, QueryPlanner,
+    SemanticQueryContext, SqliteIndex,
 };
 use fes2_model::{
     Capability, EntryId, EntryProjection, ErrorCode, FesError, GetRequest, HealthOutcome, KbSchema,
@@ -31,13 +32,19 @@ pub fn exec_query(
     scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     req: &QueryRequest,
+    semantic_ctx: &SemanticQueryContext<'_>,
 ) -> Result<QueryOutcome, FesError> {
     for kb in &req.kbs {
         scoped.resolve_kb_for(Some(kb), Capability::Read)?;
     }
     let scope = scoped.read_scope();
-    let mut outcome =
-        QueryPlanner::default().execute_query(index, scoped.library_name(), &scope, req)?;
+    let mut outcome = QueryPlanner::default().execute_query_with_semantic(
+        index,
+        scoped.library_name(),
+        &scope,
+        req,
+        semantic_ctx,
+    )?;
     if req.kbs.is_empty() {
         let unreadable = scoped.unreadable_kbs();
         for u in &unreadable {

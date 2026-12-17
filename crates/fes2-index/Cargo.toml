@@ -13,12 +13,18 @@ description = "Derived SQLite WAL FTS5, facet, span, and truth-functional episte
 [lints]
 workspace = true
 
+[features]
+default = ["semantic"]
+semantic = ["dep:fastembed", "dep:hf-hub"]
+
 [dependencies]
 blake3.workspace = true
 chrono.workspace = true
+fastembed = { workspace = true, optional = true }
 fes2-model.workspace = true
 fes2-patch.workspace = true
 fes2-protocols.workspace = true
+hf-hub = { workspace = true, optional = true }
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true

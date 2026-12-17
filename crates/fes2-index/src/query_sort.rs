@@ -5,6 +5,7 @@ use crate::schema_sql::SqliteIndex;
 use fes2_model::{ErrorCode, FesError};
 use std::cmp::Ordering;
 
+#[derive(Clone)]
 pub(crate) struct CandidateRow {
     pub entry_rowid: i64,
     pub kb: String,

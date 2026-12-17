@@ -94,7 +94,11 @@ fn ignore_globs_honored_consistently_across_sync_lint_and_orient() {
 
     let eng = Engine::new(&kb_dir).with_cache_dir(&cache_dir);
 
-    let Outcome::Sync(sync) = eng.execute(Request::Sync { kb: None }).unwrap() else {
+    let req = Request::Sync {
+        kb: None,
+        embed: false,
+    };
+    let Outcome::Sync(sync) = eng.execute(req).unwrap() else {
         panic!("expected Sync");
     };
     assert_eq!(sync.files_indexed, 2, "only valid-note and guide-doc");

@@ -1,6 +1,6 @@
 use fes2_model::{
-    EntryProjection, EpistemicState, LintOutcome, LintSeverity, MetaOutcome, NeighborsOutcome,
-    OrientOutcome, Outcome, QueryOutcome, SchemaOutcome,
+    EntryProjection, EpistemicState, LintOutcome, LintSeverity, MetaOutcome, MigrateOutcome,
+    NeighborsOutcome, OrientOutcome, Outcome, QueryOutcome, SchemaOutcome, SyncOutcome,
 };
 
 pub(crate) fn summarize_outcome_for_mcp(outcome: &Outcome) -> String {
@@ -58,37 +58,8 @@ pub(crate) fn summarize_outcome_for_mcp(outcome: &Outcome) -> String {
                 .unwrap_or(if c.dry_run { "dry-run" } else { "noop" }),
             c.committed_paths.len()
         ),
-        Outcome::Migrate(m) => {
-            if m.qualify_cross_kb_links {
-                format!(
-                    "migrate {} -> {} (dry_run={}, entries={}, meta={}, links_qualified={}, ambiguous={}, missing={})",
-                    m.source,
-                    m.output_dir.as_deref().unwrap_or("(in-place)"),
-                    m.dry_run,
-                    m.entries_migrated,
-                    m.meta_records_written,
-                    m.links_qualified,
-                    m.links_ambiguous_skipped,
-                    m.links_missing_skipped
-                )
-            } else {
-                format!(
-                    "migrate {} -> {} (dry_run={}, entries={}, meta={})",
-                    m.source,
-                    m.output_dir.as_deref().unwrap_or("(in-place)"),
-                    m.dry_run,
-                    m.entries_migrated,
-                    m.meta_records_written
-                )
-            }
-        }
-        Outcome::Sync(s) => format!(
-            "[{}] synced [{}]: indexed={}, removed={}",
-            s.library,
-            s.kbs_synced.join(", "),
-            s.files_indexed,
-            s.files_removed
-        ),
+        Outcome::Migrate(m) => summarize_migrate(m),
+        Outcome::Sync(s) => summarize_sync(s),
         Outcome::Health(h) => format!(
             "[{}] KBs=[{}] entries={} cache={}",
             h.library,
@@ -96,6 +67,59 @@ pub(crate) fn summarize_outcome_for_mcp(outcome: &Outcome) -> String {
             h.total_entries,
             h.cache_db_path
         ),
+    }
+}
+
+fn summarize_migrate(m: &MigrateOutcome) -> String {
+    if m.qualify_cross_kb_links {
+        format!(
+            "migrate {} -> {} (dry_run={}, entries={}, meta={}, links_qualified={}, ambiguous={}, missing={})",
+            m.source,
+            m.output_dir.as_deref().unwrap_or("(in-place)"),
+            m.dry_run,
+            m.entries_migrated,
+            m.meta_records_written,
+            m.links_qualified,
+            m.links_ambiguous_skipped,
+            m.links_missing_skipped
+        )
+    } else {
+        format!(
+            "migrate {} -> {} (dry_run={}, entries={}, meta={})",
+            m.source,
+            m.output_dir.as_deref().unwrap_or("(in-place)"),
+            m.dry_run,
+            m.entries_migrated,
+            m.meta_records_written
+        )
+    }
+}
+
+fn summarize_sync(s: &SyncOutcome) -> String {
+    if s.entries_embedded > 0
+        || s.chunks_embedded > 0
+        || s.chunks_skipped > 0
+        || s.chunks_pruned > 0
+    {
+        format!(
+            "[{}] synced [{}]: indexed={}, removed={}, embedded={} entries/{} chunks (skipped={}, pruned={})",
+            s.library,
+            s.kbs_synced.join(", "),
+            s.files_indexed,
+            s.files_removed,
+            s.entries_embedded,
+            s.chunks_embedded,
+            s.chunks_skipped,
+            s.chunks_pruned
+        )
+    } else {
+        format!(
+            "[{}] synced [{}]: indexed={}, removed={}",
+            s.library,
+            s.kbs_synced.join(", "),
+            s.files_indexed,
+            s.files_removed
+        )
     }
 }
 

@@ -63,7 +63,10 @@ fn lint_broken_link_strict_read_scope_isolation_hides_secret_kb() {
     // Populate shared index first via unrestricted sync
     Engine::new(&root)
         .with_cache_dir(&cache)
-        .execute(Request::Sync { kb: None })
+        .execute(Request::Sync {
+            kb: None,
+            embed: false,
+        })
         .unwrap();
 
     let restricted = Engine::new(&root)

@@ -122,12 +122,36 @@ pub struct OrientRequest {
     pub from_index: bool,
 }
 
+/// Retrieval mode for `QueryRequest` (ADR-0004).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchMode {
+    #[default]
+    Lexical,
+    Semantic,
+    Hybrid,
+}
+
+impl SearchMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Lexical => "lexical",
+            Self::Semantic => "semantic",
+            Self::Hybrid => "hybrid",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QueryRequest {
     #[serde(default)]
     pub kbs: Vec<String>,
     #[serde(default)]
     pub text: Option<String>,
+    #[serde(default)]
+    pub mode: SearchMode,
+    #[serde(default)]
+    pub rerank: bool,
     #[serde(default)]
     pub entry_type: Option<String>,
     #[serde(default)]
@@ -163,6 +187,8 @@ impl Default for QueryRequest {
         Self {
             kbs: Vec::new(),
             text: None,
+            mode: SearchMode::Lexical,
+            rerank: false,
             entry_type: None,
             entry_types: Vec::new(),
             tag: None,
@@ -439,6 +465,10 @@ pub enum Request {
     QueuePulse(QueuePulseRequest),
     Commit(CommitRequest),
     Migrate(MigrateRequest),
-    Sync { kb: Option<String> },
+    Sync {
+        kb: Option<String>,
+        #[serde(default)]
+        embed: bool,
+    },
     Health,
 }

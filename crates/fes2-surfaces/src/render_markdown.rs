@@ -55,13 +55,7 @@ pub(crate) fn render_markdown_outcome(
             out
         }
         Outcome::Feedback(f) => format!("- Feedback recorded: `{}` (`{}`)", f.path, f.slug),
-        Outcome::Sync(s) => format!(
-            "- Synced `{}` ([{}]): indexed={}, removed={}",
-            s.library,
-            s.kbs_synced.join(", "),
-            s.files_indexed,
-            s.files_removed
-        ),
+        Outcome::Sync(s) => render_sync_markdown(s),
         Outcome::Health(h) => format!(
             "## Library Health: `{}`\n\n- KBs: `{}`\n- Entries: {}\n- Cache: `{}`",
             h.library,
@@ -110,6 +104,34 @@ fn render_migrate_markdown(m: &fes2_model::MigrateOutcome) -> String {
     out
 }
 
+fn render_sync_markdown(s: &fes2_model::SyncOutcome) -> String {
+    if s.entries_embedded > 0
+        || s.chunks_embedded > 0
+        || s.chunks_skipped > 0
+        || s.chunks_pruned > 0
+    {
+        format!(
+            "- Synced `{}` ([{}]): indexed={}, removed={}, embedded={} entries ({} chunks, skipped={}, pruned={})",
+            s.library,
+            s.kbs_synced.join(", "),
+            s.files_indexed,
+            s.files_removed,
+            s.entries_embedded,
+            s.chunks_embedded,
+            s.chunks_skipped,
+            s.chunks_pruned
+        )
+    } else {
+        format!(
+            "- Synced `{}` ([{}]): indexed={}, removed={}",
+            s.library,
+            s.kbs_synced.join(", "),
+            s.files_indexed,
+            s.files_removed
+        )
+    }
+}
+
 pub(crate) fn render_tags_markdown(q: &QueryOutcome) -> String {
     let mut lines = vec![
         format!("## Tags (`{}`)", q.library),
@@ -141,11 +163,16 @@ pub(crate) fn render_tags_markdown(q: &QueryOutcome) -> String {
 }
 
 fn render_query_markdown(q: &QueryOutcome) -> String {
+    let not_searched_tag = if q.not_searched.is_empty() {
+        String::new()
+    } else {
+        format!(" | Not searched: {}", q.not_searched.join(", "))
+    };
     let mut lines = vec![
         format!("## Query Results (`{}`)", q.library),
         String::new(),
         format!(
-            "- Match: `{:?}` | Total: {} | Searched: {}",
+            "- Match: `{:?}` | Total: {} | Searched: {}{not_searched_tag}",
             q.match_verdict,
             q.total,
             q.searched.join(", ")
