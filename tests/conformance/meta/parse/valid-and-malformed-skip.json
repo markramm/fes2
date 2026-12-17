@@ -1,0 +1,12 @@
+{
+  "format_version": 1,
+  "id": "parse-valid-and-malformed-skip",
+  "description": "Tolerant JSONL parser returns valid records while skipping blank lines and malformed lines with line numbers.",
+  "input": {
+    "jsonl": "\n{\"id\":\"m-1\",\"ts\":\"2026-04-12T10:00:00Z\",\"author\":\"agent:a\",\"kind\":\"comment\",\"target\":\"entry\",\"note\":\"first\"}\n   \n{not valid json\n{\"missing_required\":true}\n{\"id\":\"m-2\",\"ts\":\"2026-04-12T11:00:00Z\",\"author\":\"agent:b\",\"kind\":\"pass_log\",\"target\":\"entry\",\"verdict\":\"holds\",\"data\":{\"source_key\":\"revision_log\",\"pass_index\":0,\"summary\":\"clean\"},\"note\":\"second\"}\n"
+  },
+  "expected": {
+    "active_ids": ["m-1", "m-2"],
+    "skipped_line_numbers": [4, 5]
+  }
+}

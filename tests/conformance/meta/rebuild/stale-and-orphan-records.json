@@ -1,0 +1,58 @@
+{
+  "format_version": 1,
+  "id": "rebuild-stale-and-orphan-records",
+  "description": "A value_hash mismatch marks the record stale and omits its sub-keys; a record targeting a removed item is excluded from rebuilt fields and reported once as orphaned.",
+  "input": {
+    "frontmatter": {
+      "claims": [
+        {
+          "id": "c1",
+          "assertion": "Obligated $14M in Q3 2026."
+        }
+      ]
+    },
+    "declared_meta_fields": ["claims[].outcome"],
+    "records": [
+      {
+        "id": "m-claim-stale",
+        "ts": "2026-04-05T00:01:00Z",
+        "author": "agent:checker",
+        "kind": "verification",
+        "target": "field:claims",
+        "value_hash": "sha256:067b2231c2064bda59a8697a293bb1ce1e4ca402c278f1020a542fc321b51957",
+        "data": {
+          "source_key": "claims",
+          "item_id": "c1",
+          "outcome": "supported"
+        },
+        "note": "stale claim check"
+      },
+      {
+        "id": "m-claim-orphan",
+        "ts": "2026-04-05T00:02:00Z",
+        "author": "agent:checker",
+        "kind": "verification",
+        "target": "field:claims",
+        "value_hash": "sha256:084c59dc96c9e8d9d1dd3dd43581387a0274f11b402abddc12c8ddcc72b92092",
+        "data": {
+          "source_key": "claims",
+          "item_id": "c-deleted",
+          "outcome": "refuted"
+        },
+        "note": "orphaned claim check"
+      }
+    ]
+  },
+  "expected": {
+    "fields": {
+      "claims": [
+        {
+          "id": "c1",
+          "assertion": "Obligated $14M in Q3 2026."
+        }
+      ]
+    },
+    "stale_record_ids": ["m-claim-stale"],
+    "orphaned_record_ids": ["m-claim-orphan"]
+  }
+}

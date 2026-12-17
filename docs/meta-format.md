@@ -1,0 +1,250 @@
+# FeS2 Companion Meta-Ledger Format Specification (`meta_format_version: 1`)
+
+This document is the standalone, language-neutral wire specification for companion meta ledgers stored at `<kb>/.kb/meta/<encoded-id>.jsonl`, their declaration in `kb.yaml`, canonical RFC 8785 (JCS) `sha256:` hashing, deterministic field rebuild, inverse `inline` export, and bounded-read writeback safety.
+
+An independent reader (Python, TypeScript, Go, Rust, etc.) can implement filename encoding, parsing, hashing, and field rebuilding using only this specification and the plain-JSON conformance vectors under `tests/conformance/meta/`, without reading FeS2 source code.
+
+---
+
+## 1. `kb.yaml` Declaration & Format Versioning (No `version:` Bump)
+
+Moving declared metadata out of Markdown frontmatter into `.kb/meta/` **does not bump `kb.yaml` `version:`**. A Format-1 KB stays at `version: 1` (or omits `version:`); a Format-2 KB stays at `version: 2`.
+
+Meta support is signaled strictly through two keys in `kb.yaml`:
+
+```yaml
+version: 1
+meta_format_version: 1
+name: editorial
+types:
+  draft:
+    meta_fields:
+      - revision_log
+      - editorial_notes
+      - sources[].verified
+      - sources[].archive_url
+      - claims[].outcome
+      - claims[].checked
+      - provenance.agent_confidence
+    fields:
+      status: { type: select, options: [draft, review, published] }
+```
+
+- **`meta_format_version: <u32>`**: Integer format version of `.kb/meta/*.jsonl`. Current version is `1`.
+  - **Graceful degradation for unknown versions:** If `meta_format_version` is `0` or greater than the maximum version understood by the reader (e.g. `meta_format_version: 99`), the reader **MUST** still read all Markdown entry content normally, skip reading `.kb/meta/` records, refuse mutating `.kb/meta/` writes with `SCHEMA_MISMATCH`, and emit a clear diagnostic warning.
+- **L0 durability invariant:** Deleting `<kb>/.kb/` completely must **never** make Markdown entries unreadable. Content reads without `--with-meta-fields` return identical entry content whether `.kb/` exists or not.
+- **`meta_fields: [...]`**: Declared per type under `types.<type>.meta_fields` (and optionally at KB top level `meta_fields: [...]`, merged with per-type declarations).
+  - Supported path syntaxes:
+    - `<field>` — whole non-never-meta frontmatter field (e.g. `revision_log`, `status_change_log`).
+    - `<field>.<subkey>[.<nested>...]` — dotted sub-key on a non-never-meta object field (e.g. `provenance.agent_confidence`).
+    - `<field>[].<subkey>` — split sub-key on items of a list field (e.g. `sources[].verified`, `claims[].outcome`).
+
+### 1.1 Canonical Key Folding, Never-Meta List, and Closed Split-Lists
+
+Before checking whether a declaration is legal, parsers **MUST** fold each declaration string:
+1. Trim leading/trailing ASCII whitespace.
+2. Repeatedly strip leading `metadata.` prefixes case-insensitively (e.g. `Metadata.Sources[].Verified` -> `sources[].verified`).
+3. ASCII-lowercase field and sub-key segments.
+4. Fold `_schema-version` to `_schema_version`.
+
+#### Never-Meta Whole Fields (MUST REFUSE with `SCHEMA_MISMATCH`)
+
+The following 16 canonical fields hold authoritative entry content or identity and **MUST NEVER** be declared whole (nor with dotted non-list syntax):
+
+`id`, `type`, `title`, `body`, `links`, `tags`, `date`, `status`, `summary`, `sources`, `claims`, `corrections`, `aliases`, `assignee`, `lifecycle`, `_schema_version`.
+
+#### Closed Split-Lists on Never-Meta Fields (MUST REFUSE any other sub-key with `SCHEMA_MISMATCH`)
+
+Only the following sub-keys may be declared using `<field>[].<subkey>` on never-meta fields:
+
+| Never-meta field | Permitted closed split-list sub-keys | Must stay in frontmatter (examples) |
+| :--- | :--- | :--- |
+| `sources[]` | `verified`, `verified_by`, `archive_url`, `confidence` | `url`, `title`, `publisher`, `date`, `id` |
+| `claims[]` | `outcome`, `checked`, `read`, `found_by`, `verified_by` | `id`, `assertion`, `value`, `type`, `span` |
+| All other 14 never-meta fields (`id`, `type`, `title`, `body`, `links`, `tags`, `date`, `status`, `summary`, `corrections`, `aliases`, `assignee`, `lifecycle`, `_schema_version`) | **NONE** | Everything (e.g. `links[].note`, `tags[]` are refused) |
+
+Non-never-meta fields (e.g. `status_change_log`, `revision_log`, `fact_check_log`, `manuscript_review`, `publish_audit`, `editorial_notes`, `provenance.agent_confidence`, `custom_checks[].score`) may be declared whole, by dotted sub-key, or by list-item sub-key.
+
+---
+
+## 2. Companion Filename Encoding (`<kb>/.kb/meta/<encoded>.jsonl`)
+
+Every entry ID `raw` (UTF-8 string) maps deterministically to a single flat filename directly under `<kb>/.kb/meta/`:
+
+### 2.1 Direct Encoding (`len(utf8(raw)) <= 180` AND `len(utf8(direct)) + 6 <= 240`)
+
+1. Scan `raw` by Unicode scalar value:
+   - `'%'` -> `"%25"`
+   - `'/'` -> `"%2F"`
+   - Any other Unicode scalar value -> emitted verbatim as UTF-8.
+2. Let `direct` be the resulting string.
+3. If `raw.as_bytes().len() <= 180` **and** `direct.as_bytes().len() + 6 <= 240` (where `6 == ".jsonl".len()`), the filename is:
+   ```text
+   <direct>.jsonl
+   ```
+   Examples:
+   - `"note-1"` -> `"note-1.jsonl"`
+   - `"events/2026-04-12"` -> `"events%2F2026-04-12.jsonl"`
+   - `"a%b"` -> `"a%25b.jsonl"`
+   - `"foo%2fbar"` (literal `%2f` in ID) -> `"foo%252fbar.jsonl"`
+   - `"café/note"` -> `"café%2Fnote.jsonl"`
+
+**Decoding a direct filename:** Strip `.jsonl`, then perform a **single left-to-right pass** replacing `%25` -> `%` and `%2F`/`%2f` -> `/` (so `%252f` decodes back to literal `%2f`, never `/`).
+
+### 2.2 Bounded Hashed Encoding (`len(utf8(raw)) > 180` OR `len(utf8(direct)) + 6 > 240`)
+
+When either UTF-8 byte bound is exceeded (e.g. a 181-byte ID, or an ID with many `/` characters whose encoded filename exceeds 240 bytes):
+
+1. Build `prefix` by iterating over the first `96` Unicode scalar values (`raw.chars().take(96)`):
+   - `'/'` -> push `'-'`
+   - ASCII alphanumeric (`[A-Za-z0-9]`) or `'.'`, `'_'`, `'-'` -> push character verbatim
+   - All other characters (including non-ASCII and `'%'`) -> skip
+2. Trim any trailing `'-'` or `'.'` characters from `prefix`.
+3. If `prefix` is empty, set `prefix = "entry"`.
+4. Compute **128-bit FNV-1a** over the exact UTF-8 bytes of `raw`:
+   - `OFFSET_BASIS = 0x6c62272e07bb014262b821756295c58d`
+   - `PRIME        = 0x0000000001000000000000000000013b`
+   - For each byte `b` in `utf8(raw)`:
+     `hash = ((hash ^ b) * PRIME) mod 2^128`
+5. Format as lowercase 32-digit zero-padded hex:
+   ```text
+   <prefix>--h<digest:032x>.jsonl
+   ```
+   (Maximum length: `96 + 3 + 32 + 6 = 137 <= 180` bytes.)
+
+### 2.3 Case-Insensitive Filesystem Collisions
+
+On case-insensitive filesystems (APFS, NTFS), two distinct IDs `a != b` whose encoded filenames satisfy `encode(a).eq_ignore_ascii_case(encode(b))` (for example `"Foo"` -> `"Foo.jsonl"` and `"foo"` -> `"foo.jsonl"`) collide to the same file on disk. Writers **MUST** enforce case-insensitive entry ID uniqueness (`DUPLICATE_ID`) and lint **MUST** flag case-only ID collisions.
+
+---
+
+## 3. JSONL Record Envelope, Tolerant Parsing & Delete Boundary
+
+Each non-empty line in `.kb/meta/<encoded>.jsonl` is a compact UTF-8 JSON object with the following fields (pinned to `fes2_model::MetaRecord`):
+
+| Field | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | `string` | Yes | Record identifier (deterministic `m-mig-<16hex>` for migrated records, `m-<ms>-<seq>` for appended records). |
+| `ts` | `string` (RFC 3339 UTC) | Yes | Timestamp of the record. |
+| `author` | `string` | Yes | Actor or tool identifier (e.g. `"fes-migrate"`, `"agent:reviewer"`, `"human:alice"`). |
+| `kind` | `string` | Yes | One of `"verification"`, `"sweep"`, `"challenge"`, `"work_log"`, `"pass_log"`, `"review"`, `"absorption"`, `"comment"`. |
+| `target` | `string` | Yes | Compact target string: `"entry"`, `"field:<name>"`, `"block:^<id>"`, `"heading:<slug>"`, or `"quote"`. |
+| `quote` | `string` | No | Exact body quote when `target == "quote"`. |
+| `value_hash` | `string` | No | Content hash anchoring the checked value (`sha256:<64-hex>` over RFC 8785 JCS for field/item records; `blake3:<64-hex>` for body/block/heading/quote anchors). |
+| `anchored_excerpt` | `string` | No | Optional bounded (<= 8 KiB) prior text snapshot for stale diffs. |
+| `anchored_excerpt_truncated` | `bool` | No | Omitted when `false`; `true` if `anchored_excerpt` was truncated. |
+| `source_ref` | `string` | No | External citation or **`sources[]` item key** (`url`, or `title` when item has no `url`). |
+| `scope` | `string` | No | Search/sweep scope for `sweep` records. |
+| `verdict` | `string` | No | Record verdict (e.g. `"verified"`, `"unconfirmed"`, `"holds"`, `"deleted"`). |
+| `resolved` | `bool` | No | Defaults to `false`; `true` on challenge resolution records. |
+| `supersedes` | `string` | No | Record `id` superseded by this record. |
+| `data` | `object` | No | Structured payload map (omitted when empty). |
+| `note` | `string` | Yes | Human/agent summary line. |
+
+### 3.1 Tolerant Parsing
+
+Readers parsing `.kb/meta/<encoded>.jsonl` for rebuild or display:
+- Skip blank/whitespace-only lines silently.
+- Skip malformed JSON lines (recording line number and parse error as a diagnostic warning rather than failing entry reads). Strict `lint` (`corrupt_meta`) reports every malformed line as an error.
+
+### 3.2 Delete Boundary (`verdict: "deleted"`)
+
+When an entry is deleted (without `--purge-meta`), `.kb/meta/<encoded>.jsonl` is retained on disk with an appended `work_log` record whose `verdict` is `"deleted"` (and `data.tombstone: true`).
+
+**Mandatory read rule:** Find the **last** record in the file where `kind == "work_log"` and (`verdict` equals `"deleted"` case-insensitively, or `data.tombstone == true`). Only records **strictly after** that index are active. Any entry re-created with the same ID **MUST NEVER** read records from before or including the latest `"deleted"` boundary.
+
+---
+
+## 4. RFC 8785 (JCS) `sha256:` `value_hash` & YAML 1.2 Core Schema Mapping
+
+Field and list-item meta records anchor their checked value with:
+
+```text
+value_hash = "sha256:" + lowercase_hex(SHA-256(utf8(JCS(normalized_value))))
+```
+
+### 4.1 YAML 1.2 Core Schema -> JSON Mapping
+
+1. Parse frontmatter under the YAML 1.2 core schema.
+2. **Dates and timestamps stay JSON strings** (e.g. `2026-04-12` -> `"2026-04-12"`).
+3. **Non-finite floats (`NaN`, `.inf`, `-.inf`) MUST be rejected** — never emit `Infinity`, `-Infinity`, or `NaN`.
+4. Numbers serialize per RFC 8785 §3.2.2.3 (ECMAScript `Number::toString`: `-0.0` -> `0`, `1.0` -> `1`, `118.50` -> `118.5`, fixed decimal for `[1e-6, 1e21)`, exponential `e+`/`e-` otherwise).
+5. Strings serialize per RFC 8785 §3.2.2.2 (`\"`, `\\`, `\b`, `\f`, `\n`, `\r`, `\t`, `< 0x20` as `\u00xx`, all other Unicode scalar values emitted literally without escaping `/`).
+6. Object keys are sorted lexicographically by **UTF-16 code units** (RFC 8785 §3.2.3), with zero insignificant whitespace (`{"a":1,"b":2}`).
+
+### 4.2 Closed Split-Key Exclusion Before Hashing
+
+Before canonicalizing a list item for `value_hash`:
+- For **`sources[]`** items (JSON objects): strip all closed split-list keys (`verified`, `verified_by`, `archive_url`, `confidence`) before calling JCS + SHA-256.
+- For **`claims[]`** items (JSON objects): strip all closed split-list keys (`outcome`, `checked`, `read`, `found_by`, `verified_by`) before calling JCS + SHA-256.
+- For dotted object splits (e.g. `provenance.agent_confidence`): strip the declared sub-keys for that parent object before calling JCS + SHA-256 (if all keys were stripped, hash `{}`).
+
+Because the entire closed split-list is excluded, editing `kb.yaml`'s `meta_fields` to add or remove a split sub-key **never turns existing meta records stale**.
+
+---
+
+## 5. Record Keys, Public vs. Internal `data` Keys, and Rebuild Rules
+
+### 5.1 Public vs. Internal `data` Keys
+
+- **Public envelope keys in `data`:**
+  - `source_key`: top-level frontmatter field name (e.g. `"revision_log"`, `"sources"`, `"claims"`) or dotted object path (`"provenance.agent_confidence"`).
+  - `pass_index` / `source_index`: 0-based integer ordering index for list elements.
+  - `item_id`: explicit item `id:` for `claims[]` and any non-source list item (replaces legacy `v1_claim_id`).
+  - `subkey`: sub-key path for dotted object splits.
+  - `raw_text`: original string scalar payload for string-valued whole fields/items.
+  - `value`: original scalar payload (`bool`/`number`) or dotted sub-key value.
+  - `items`: nested array element payload.
+- **Record key rules for list items:**
+  - `sources[]`: keyed by top-level `source_ref` = item's trimmed `url`, or trimmed `title` when no `url` is present.
+  - `claims[]` and any other list: keyed by `data.item_id` = item's trimmed `id`.
+  - An item with no key (`url`/`title` for sources, `id` for claims/other lists) cannot receive meta records until a key is added explicitly.
+- **Internal keys (MUST be ignored by `rebuild_meta_fields`):**
+  - Any record where `data.source_key == "v1_snapshot"` or `data.source_key` begins with `"_"`.
+  - Delete boundary records (`kind == "work_log"` and `verdict == "deleted"`).
+  - Superseded records (any record whose `id` is referenced by a later active record's `supersedes`).
+
+### 5.2 Deterministic `rebuild_meta_fields(frontmatter, records, declared)`
+
+1. Slice `records` to only records strictly after the latest `"deleted"` boundary.
+2. Filter out internal records and superseded records.
+3. **Whole declared fields (`<field>`):**
+   - Select active records with `data.source_key == field` (or `target == "field:<field>"` when `source_key` absent).
+   - If the field also exists in `frontmatter` and the record carries a `value_hash` that differs from `jcs_sha256(frontmatter[field])`, report it as **stale** and exclude it.
+   - Strip envelope keys (`source_key`, `pass_index`, `source_index`, `item_id`, `v1_claim_id`, `claim_index`, `item_index`) from `data` (restoring `v1_*` backup keys if present).
+   - Reconstruct item value:
+     - Single key `raw_text` (string) with `verdict == null` -> JSON string.
+     - Single key `value` with `verdict == null` -> JSON scalar.
+     - Single key `items` (array) with `verdict == null` -> JSON array.
+     - Otherwise -> JSON object; if top-level `verdict` is non-null and `verdict` is not already in the object (and neither `decision` nor `outcome` already equals `verdict`), restore `"verdict": rec.verdict`.
+   - If any matching record has `pass_index` or `source_index`, sort by `(index, line_order)` (latest wins on duplicate index) and emit a JSON array; otherwise emit the latest record's reconstructed value (mapping or scalar).
+4. **Split list-item sub-keys (`<field>[].<subkey>`):**
+   - Look up `frontmatter[field]`. If missing or not an array, every matching record is reported once as **orphaned** and excluded.
+   - Clone the frontmatter array as the rebuilt view.
+   - For each active record matching `field`:
+     - Extract item key (`source_ref` for `sources`, `data.item_id` for `claims`/others). If missing, not found in current frontmatter list, or ambiguous (duplicate key without distinct `id:`), report once as **orphaned** and exclude.
+     - Compute `expected = compute_item_value_hash(field, current_item)`.
+     - If `record.value_hash != expected`, report as **stale** and exclude (NEVER apply stale sub-keys as current!).
+     - If fresh, merge each declared `subkey` present (and non-null) in `record.data` into the corresponding rebuilt item.
+   - **Unknown != `false`:** If a declared split sub-key has no fresh meta record (and is absent in frontmatter), **omit the key completely**. Never fabricate `false` or `"unverified"`.
+5. **Dotted object sub-keys (`<field>.<subkey>`):**
+   - Compute `expected` over `frontmatter[field]` with declared sub-keys stripped (or `{}` if absent).
+   - Check `record.value_hash == expected` (report stale and exclude on mismatch), then merge fresh sub-key values into a cloned view of `frontmatter[field]`.
+
+---
+
+## 6. Move-Only-Declared Conversion, Inverse (`inline`), and Bounded Writeback
+
+- **Move-only-declared (`fes migrate`):**
+  - Moves **only** fields/sub-keys declared in `kb.yaml` `meta_fields:`.
+  - A KB with no `meta_fields:` moves zero frontmatter fields, keeps `version:` unchanged (`1` stays `1`), and leaves untouched entry bytes identical.
+  - Preserves numeric `priority` (e.g. `1..=10`) as `type: number` and declares every observed field on every type (reporting fields seen on `< 3` entries as `rare_fields`).
+- **Inverse (`fes meta inline` / `fes migrate --inline`):**
+  - Runs `rebuild_meta_fields` and byte-preservingly patches rebuilt declared fields/sub-keys back into entry frontmatter.
+  - Extract followed by `inline` round-trips every entry (split `sources[]`/`claims[]`, list/mapping/string pass logs, dotted object sub-keys, and entries with no declared fields) to an equal parsed YAML/JSON value.
+- **Safe bounded-read writeback (`fes patch` whole-field `Set`):**
+  - When replacing a list field that has declared split sub-keys or active item meta records:
+    - **Same key, same JCS `sha256:` hash:** preserve existing in-file split sub-keys omitted from the incoming payload.
+    - **Same key, different JCS `sha256:` hash:** strip old in-file check keys from the file, write them to `.kb/meta/` anchored to the old hash (making them stale), and report a warning in `WriteOutcome.warnings`.
+    - **Missing existing item with meta, or ambiguous same-key duplicate without explicit `id:`:** refuse with **`META_ITEM_UNMATCHED`** instructing the caller to use item-level `PatchOp::Remove` (`--remove <field>=<source_ref|item_id>`) or add explicit `id:`.
+  - Item-level `PatchOp::Remove` matches object list items by explicit `id:` or `source_ref` (not only whole-object equality).

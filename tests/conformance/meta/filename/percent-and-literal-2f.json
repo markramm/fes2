@@ -1,0 +1,19 @@
+{
+  "format_version": 1,
+  "id": "filename-percent-and-literal-2f",
+  "description": "Literal '%' becomes '%25' and literal '%2f' becomes '%252f', decoding unambiguously back to original ID.",
+  "input": {
+    "cases": [
+      { "entry_id": "rate-100%" },
+      { "entry_id": "foo%2fbar" },
+      { "entry_id": "dir/foo%2Fbar%25baz" }
+    ]
+  },
+  "expected": {
+    "cases": [
+      { "filename": "rate-100%25.jsonl", "hashed": false, "roundtrip_id": "rate-100%" },
+      { "filename": "foo%252fbar.jsonl", "hashed": false, "roundtrip_id": "foo%2fbar" },
+      { "filename": "dir%2Ffoo%252Fbar%2525baz.jsonl", "hashed": false, "roundtrip_id": "dir/foo%2Fbar%25baz" }
+    ]
+  }
+}

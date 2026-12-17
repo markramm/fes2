@@ -1,0 +1,32 @@
+{
+  "format_version": 1,
+  "id": "convert-bounded-writeback",
+  "description": "Whole-field Set preserves split sub-keys when JCS value_hash is unchanged, marks old check keys stale on hash change, refuses unmatched or duplicate-key items with META_ITEM_UNMATCHED, and allows explicit item-level remove by record key.",
+  "input": {
+    "meta_fields": ["sources[].verified", "sources[].archive_url", "claims[].outcome"],
+    "initial_entry": "---\nid: case-1\ntype: report\ntitle: Bounded Read Case\nsources:\n  - url: https://example.gov/a\n    title: Filing A\n    verified: true\n    archive_url: https://archive.example/a\n  - url: https://example.gov/b\n    title: Filing B\n    verified: true\nclaims:\n  - id: c1\n    assertion: Original claim text.\n    outcome: supported\n---\nBody.\n",
+    "unchanged_sources_set": [
+      { "url": "https://example.gov/a", "title": "Filing A" },
+      { "url": "https://example.gov/b", "title": "Filing B" }
+    ],
+    "changed_claims_set": [
+      { "id": "c1", "assertion": "Revised claim text." }
+    ],
+    "missing_item_sources_set": [
+      { "url": "https://example.gov/a", "title": "Filing A" }
+    ],
+    "duplicate_key_sources_set": [
+      { "url": "https://example.gov/a", "title": "Filing A copy 1" },
+      { "url": "https://example.gov/a", "title": "Filing A copy 2" },
+      { "url": "https://example.gov/b", "title": "Filing B" }
+    ],
+    "escape_hatch_remove_key": "https://example.gov/b"
+  },
+  "expected": {
+    "unchanged_preserves_verified": true,
+    "changed_claim_emits_stale_warning": true,
+    "missing_item_error_code": "META_ITEM_UNMATCHED",
+    "duplicate_key_error_code": "META_ITEM_UNMATCHED",
+    "escape_hatch_remaining_source_count": 1
+  }
+}

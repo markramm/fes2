@@ -1,0 +1,13 @@
+{
+  "format_version": 1,
+  "id": "parse-delete-boundary",
+  "description": "A work_log record with verdict='deleted' establishes a hard delete boundary; re-created entries never read prior records.",
+  "input": {
+    "jsonl": "{\"id\":\"m-old-1\",\"ts\":\"2026-01-01T00:00:00Z\",\"author\":\"agent:old\",\"kind\":\"challenge\",\"target\":\"entry\",\"note\":\"Old challenge\"}\n{\"id\":\"m-del\",\"ts\":\"2026-02-01T00:00:00Z\",\"author\":\"human:alice\",\"kind\":\"work_log\",\"target\":\"entry\",\"verdict\":\"deleted\",\"data\":{\"event\":\"deleted\",\"tombstone\":true},\"note\":\"Deleted entry\"}\n{\"id\":\"m-new-1\",\"ts\":\"2026-03-01T00:00:00Z\",\"author\":\"agent:new\",\"kind\":\"comment\",\"target\":\"entry\",\"note\":\"Fresh after recreate\"}\n"
+  },
+  "expected": {
+    "all_ids": ["m-old-1", "m-del", "m-new-1"],
+    "active_ids": ["m-new-1"],
+    "skipped_line_numbers": []
+  }
+}

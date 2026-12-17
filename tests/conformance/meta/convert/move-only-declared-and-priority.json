@@ -1,0 +1,29 @@
+{
+  "format_version": 1,
+  "id": "convert-move-only-declared-and-priority",
+  "description": "Without meta_fields declared, migrate moves zero frontmatter fields, keeps version: 1, preserves entry bytes identically, declares every observed field (preserving numeric priority as number), and reports rare_fields (< 3 entries); with meta_fields declared, moves only declared keys/sub-keys.",
+  "input": {
+    "entry_without_declared_meta": "---\nid: task-1\ntype: task\ntitle: Review Q3 filing\npriority: 10\nrevision_log:\n  - date: '2026-04-01'\n    summary: Drafted\nsources:\n  - url: https://example.gov/filing/1\n    title: Primary Filing\n    verified: true\n---\nBody text unchanged.\n",
+    "declared_meta_fields": [
+      "revision_log",
+      "sources[].verified",
+      "claims[].outcome",
+      "provenance.agent_confidence"
+    ],
+    "entry_with_declared_meta": "---\nid: dossier-1\ntype: dossier\ntitle: Q3 Dossier\npriority: 8\nrevision_log:\n  - date: '2026-04-01'\n    summary: Initial\nsources:\n  - url: https://example.gov/filing/1\n    title: Primary Filing\n    publisher: Agency\n    verified: true\nclaims:\n  - id: c1\n    assertion: Obligated $13M in Q3 2026.\n    outcome: supported\nprovenance:\n  model: editor-v1\n  agent_confidence: 0.92\n---\nDossier body.\n"
+  },
+  "expected": {
+    "without_declared_moved_count": 0,
+    "without_declared_bytes_identical": true,
+    "schema_version": 1,
+    "priority_field_type": "number",
+    "with_declared_removed_whole_keys": ["revision_log"],
+    "with_declared_kept_frontmatter_keys": ["id", "type", "title", "priority", "sources", "claims", "provenance"],
+    "with_declared_moved_fields": {
+      "revision_log": 1,
+      "sources[].verified": 1,
+      "claims[].outcome": 1,
+      "provenance.agent_confidence": 1
+    }
+  }
+}

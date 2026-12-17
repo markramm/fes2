@@ -1,0 +1,15 @@
+{
+  "format_version": 1,
+  "id": "parse-l0-without-dot-kb",
+  "description": "Deleting .kb/ entirely leaves L0 Markdown entry reads returning identical title, fields, and body.",
+  "input": {
+    "kb_yaml": "version: 1\nmeta_format_version: 1\nname: l0-kb\ntypes:\n  note:\n    meta_fields:\n      - revision_log\n    fields:\n      status: { type: text }\n",
+    "entry_md": "---\nid: n-l0\ntitle: Durable Entry\ntype: note\nstatus: open\n---\n\nAuthoritative L0 prose.\n",
+    "meta_jsonl": "{\"id\":\"m-1\",\"ts\":\"2026-04-12T00:00:00Z\",\"author\":\"agent:a\",\"kind\":\"pass_log\",\"target\":\"entry\",\"data\":{\"source_key\":\"revision_log\",\"pass_index\":0,\"summary\":\"pass 1\"},\"note\":\"pass\"}\n"
+  },
+  "expected": {
+    "entry_title": "Durable Entry",
+    "body_trimmed": "Authoritative L0 prose.",
+    "fields_equal_before_and_after_deleting_dot_kb": true
+  }
+}

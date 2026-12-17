@@ -38,7 +38,7 @@ In Pyrite v1, storing *everything* inside each entry's YAML frontmatter—or spl
 
 - **Universal base fields:** Every entry supports `id`, `title`, and `type` (required on `create`), plus optional `summary` (`text`), `tags` (`list<text>`), and `aliases` (`list<text>`).
 - **ID grammar:** Valid pinned `id`s match lowercase ASCII `^[a-z0-9][a-z0-9._/-]{0,199}$` with no `..` segments, no leading/trailing `/`, and no consecutive `//`. IDs are compared case-insensitively on case-insensitive filesystems (APFS/NTFS) to prevent file collisions (`DUPLICATE_ID` `lint` error and `load_problems` deterministic path-sorted tie-breaker when two branch-merged files claim the same `id`).
-- **Companion file path encoding:** `.kb/meta/<encoded-id>.jsonl` percent-encodes `/` as `%2F` so path-derived IDs (e.g., `notes/sub/foo` on unpinned hand-authored files) map cleanly to one flat directory `<kb>/.kb/meta/` without nested folder ambiguity or traversal. Deleting an entry removes its `.kb/meta/<encoded-id>.jsonl` file (Git history retains prior versions); `fes2 lint` flags orphaned `.kb/meta/*.jsonl` files with no matching entry.
+- **Companion file path encoding:** `.kb/meta/<encoded-id>.jsonl` percent-encodes `%` as `%25` and `/` as `%2F` so path-derived IDs (e.g., `notes/sub/foo`) map cleanly to one flat directory `<kb>/.kb/meta/` without nested folder ambiguity or traversal; IDs exceeding 180 UTF-8 bytes (or 240 encoded filename bytes) map deterministically to `<prefix>--h<32-hex fnv1a_128>.jsonl`. Deleting an entry retains `.kb/meta/<encoded-id>.jsonl` with a `work_log` tombstone (`verdict: "deleted"`), and any re-created entry with the same ID never reads records from before the latest `"deleted"` boundary; `fes2 lint` flags non-tombstoned orphaned `.kb/meta/*.jsonl` files with no matching entry. See [docs/meta-format.md](../../docs/meta-format.md) for the complete wire specification.
 - **Walk predicate:** One shared function governs every walk, write placement, and reconciler: `*.md` (case-folded) beneath the KB root, excluding dot-prefixed segments (`.git/`, `.kb/`), `_templates/` (case-folded), and `README.md` (case-folded). Symlinks escaping the KB root are refused (`OUTSIDE_KB_ROOT`).
 
 ### 3. Byte-preserving patch contract, locking, and safe YAML 1.1/1.2 quoting
@@ -52,36 +52,41 @@ In Pyrite v1, storing *everything* inside each entry's YAML frontmatter—or spl
 
 ### 4. Uniform `.kb/meta/<encoded-id>.jsonl` envelope & well-defined staleness anchoring
 
-Each line in `.kb/meta/<encoded-id>.jsonl` is a compact UTF-8 JSON object:
+The normative, language-neutral specification for `.kb/meta/<encoded-id>.jsonl` (`meta_format_version: 1`) lives in [docs/meta-format.md](../../docs/meta-format.md) and is enforced by shared JSON conformance vectors under `tests/conformance/meta/`.
+
+Each line in `.kb/meta/<encoded-id>.jsonl` is a compact UTF-8 JSON object matching `fes2_model::MetaRecord` (`author` + compact string `target`):
 
 ```json
 {
-  "id": "m_01J...",
+  "id": "m-1765890600000-0",
   "ts": "2026-12-16T13:10:00Z",
-  "actor": "agent:claude-opus-4-6",
+  "author": "agent:claude-opus-4-6",
   "kind": "verification",
-  "target": { "kind": "field", "name": "per_diem_rate" },
-  "value_hash": "blake3:9f2c...",
-  "supersedes": null,
+  "target": "field:per_diem_rate",
+  "value_hash": "sha256:9f2c...",
+  "source_ref": "https://example.gov/schedule",
+  "verdict": "verified",
+  "resolved": false,
   "data": {
-    "level": "record",
+    "source_key": "per_diem_rate",
+    "source_tier": "1B",
     "proviso_record": "rec_88a1",
-    "sha256": "e3b0c442...",
-    "quote": "$118.50 per detainee day"
-  }
+    "excerpt": "$118.50 per detainee day"
+  },
+  "note": "Verified per-diem rate against primary schedule"
 }
 ```
 
-Four deterministic `target` shapes determine `value_hash` and automatic `stale` detection at index/read time:
+Compact string `target` shapes determine `value_hash` and automatic `stale` detection at index/read time:
 
-1. **`null` (entry-level record):** Used by `work_log`, `pass_log`, `review`, `sweep`, and `absorption`. Never becomes content-stale automatically (may expire by `retest_after` or supersession).
-2. **`{ "kind": "field", "name": "<field>" }`:** `value_hash` is `blake3(rfc8785_jcs(parsed_field_value))` (using the schema-typed normalized value, so `118.5` and `118.50` on a `number` field hash identically). Flipping or deleting the field marks the record `stale`.
-3. **`{ "kind": "block", "id": "<block_id>" }` or `{ "kind": "heading", "slug": "<slug>" }`:**
+1. **`"entry"` (entry-level record):** Used by `work_log`, `pass_log`, `review`, `sweep`, `absorption`, `comment`, and whole-entry verifications. Entry-level logs without `value_hash` never become content-stale automatically (may expire by `retest_after` or supersession).
+2. **`"field:<name>"`:** For declared split sub-keys (`sources[].verified`, `claims[].outcome`, `provenance.agent_confidence`, etc.), `value_hash` is `sha256:<hex>` over RFC 8785 (JCS) canonical JSON of the checked value excluding the closed split-list keys (YAML 1.2 core schema, dates as strings, non-finite floats rejected). For legacy field verifications, `blake3:<hex>` is also evaluated. Flipping or deleting the anchored value marks the record `stale`.
+3. **`"block:^<block_id>"` or `"heading:<slug>"`:**
    - For `block`, `BlockSpan` captures the full enclosing Markdown block (`start_line..=end_line`): multi-line paragraph, blockquote, table, single list item (with wrapped continuations) for trailing `^block-id`, or whole list / immediately preceding fenced code block for standalone `^block-id` (ignoring inline math such as `x ^2` or `10 ^6` and any markers inside backtick/tilde code fences, including 4-backtick/tilde nested fences). `value_hash` strips the trailing/standalone `^block-id` marker and computes `blake3(collapse_ascii_ws(block_text))`, so pure line-wrap reflows and LF/CRLF differences keep the hash stable while middle-line edits flip verifications to `stale`. `--replace-block` replaces the full span, normalizes payload line endings to the file's LF/CRLF convention, and preserves trailing vs. standalone `^block-id` placement.
    - For `heading`, `value_hash` is `blake3(collapse_ascii_ws(heading_subtree))` down to the next sibling/ancestor heading of `<=` level. Editing text inside that section marks the record `stale`, while pure line-wrap reflow does not.
-4. **`{ "kind": "quote", "text": "<exact_claim_text>" }`:** `value_hash` is `blake3(collapse_ascii_ws(text))`. At index/read time, the record is `fresh` iff `collapse_ascii_ws(entry_body).contains(collapse_ascii_ws(text))`; changing `$118.50` to `$142.00` anywhere in the quoted claim immediately flips it to `stale` without fragile character offsets.
+4. **`"quote"` (with `quote: "<exact_claim_text>"`):** `value_hash` is `blake3(collapse_ascii_ws(text))`. At index/read time, the record is `fresh` iff `collapse_ascii_ws(entry_body).contains(collapse_ascii_ws(text))`; changing `$118.50` to `$142.00` anywhere in the quoted claim immediately flips it to `stale` without fragile character offsets.
 
-Built-in `kind`s: `verification`, `sweep`, `comment`, `pass_log`, `work_log`, `review`, and `absorption` (custom `kind`s may be declared in `kb.yaml`).
+Built-in `kind`s: `verification`, `sweep`, `challenge`, `work_log`, `pass_log`, `review`, `absorption`, and `comment`. See [docs/meta-format.md](../../docs/meta-format.md) for `kb.yaml` `meta_format_version` / `meta_fields`, never-meta & closed split-lists, `data.source_key` / `data.source_index` / `data.item_id` / `source_ref`, rebuild rules, `inline` round-trip, and bounded-read writeback safety.
 
 ### 5. Synchronized derived index (no directory-`mtime` blind spots)
 

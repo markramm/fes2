@@ -1,0 +1,111 @@
+{
+  "format_version": 1,
+  "id": "rebuild-split-sources-and-claims",
+  "description": "Rebuilds split sub-keys on sources[] (by source_ref url or title fallback), claims[] (by data.item_id), and dotted object sub-keys when JCS sha256 value_hash matches; omits absent split sub-keys rather than fabricating false.",
+  "input": {
+    "frontmatter": {
+      "sources": [
+        {
+          "url": "https://example.gov/filing/1",
+          "title": "Primary Filing",
+          "publisher": "Agency"
+        },
+        {
+          "title": "Archival Ledger 1998",
+          "publisher": "County Clerk"
+        }
+      ],
+      "claims": [
+        {
+          "id": "c1",
+          "assertion": "Obligated $13M in Q3 2026."
+        }
+      ],
+      "provenance": {
+        "model": "editor-v1"
+      }
+    },
+    "declared_meta_fields": [
+      "sources[].verified",
+      "sources[].archive_url",
+      "claims[].outcome",
+      "claims[].checked",
+      "provenance.agent_confidence"
+    ],
+    "records": [
+      {
+        "id": "m-src-1",
+        "ts": "2026-04-05T00:00:00Z",
+        "author": "agent:checker",
+        "kind": "verification",
+        "target": "field:sources",
+        "source_ref": "https://example.gov/filing/1",
+        "value_hash": "sha256:d2db08d6a225336ae41a2c20c7b841e7463d01d0292a0eee57980bb545677d4a",
+        "data": {
+          "source_key": "sources",
+          "verified": true,
+          "archive_url": "https://archive.example/1"
+        },
+        "note": "verified filing"
+      },
+      {
+        "id": "m-claim-1",
+        "ts": "2026-04-05T00:01:00Z",
+        "author": "agent:checker",
+        "kind": "verification",
+        "target": "field:claims",
+        "value_hash": "sha256:067b2231c2064bda59a8697a293bb1ce1e4ca402c278f1020a542fc321b51957",
+        "verdict": "supported",
+        "data": {
+          "source_key": "claims",
+          "item_id": "c1",
+          "outcome": "supported"
+        },
+        "note": "verified claim"
+      },
+      {
+        "id": "m-prov-1",
+        "ts": "2026-04-05T00:02:00Z",
+        "author": "agent:checker",
+        "kind": "verification",
+        "target": "field:provenance.agent_confidence",
+        "value_hash": "sha256:dab3316641e66a8a2e823f25b7a286f1bf2113f9506da65f5e44b73ecce0a6d1",
+        "data": {
+          "source_key": "provenance.agent_confidence",
+          "value": 0.92
+        },
+        "note": "confidence score"
+      }
+    ]
+  },
+  "expected": {
+    "fields": {
+      "sources": [
+        {
+          "url": "https://example.gov/filing/1",
+          "title": "Primary Filing",
+          "publisher": "Agency",
+          "verified": true,
+          "archive_url": "https://archive.example/1"
+        },
+        {
+          "title": "Archival Ledger 1998",
+          "publisher": "County Clerk"
+        }
+      ],
+      "claims": [
+        {
+          "id": "c1",
+          "assertion": "Obligated $13M in Q3 2026.",
+          "outcome": "supported"
+        }
+      ],
+      "provenance": {
+        "model": "editor-v1",
+        "agent_confidence": 0.92
+      }
+    },
+    "stale_record_ids": [],
+    "orphaned_record_ids": []
+  }
+}

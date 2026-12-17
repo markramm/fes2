@@ -1,0 +1,56 @@
+{
+  "format_version": 1,
+  "id": "convert-declarations-and-refusals",
+  "description": "Validates kb.yaml meta_fields declarations staying on version: 1, refusing never-meta whole fields (including metadata. prefixes and case/whitespace folding) and any sub-key outside the closed split-lists with SCHEMA_MISMATCH.",
+  "input": {
+    "valid_declarations": [
+      "status_change_log",
+      "revision_log",
+      "sources[].verified",
+      "sources[].verified_by",
+      "sources[].archive_url",
+      "sources[].confidence",
+      "claims[].outcome",
+      "claims[].checked",
+      "claims[].read",
+      "claims[].found_by",
+      "claims[].verified_by",
+      "provenance.agent_confidence"
+    ],
+    "invalid_declarations": [
+      "id",
+      "type",
+      "title",
+      "body",
+      "links",
+      "tags",
+      "date",
+      "status",
+      "summary",
+      "sources",
+      "claims",
+      "corrections",
+      "aliases",
+      "assignee",
+      "lifecycle",
+      "_schema_version",
+      "metadata.sources",
+      "  METADATA.Title ",
+      "sources[].url",
+      "sources[].title",
+      "sources[].publisher",
+      "claims[].assertion",
+      "claims[].id",
+      "links[].note",
+      "tags[]",
+      "tags[].label",
+      "corrections[].note",
+      "aliases[].source",
+      "status.sub"
+    ]
+  },
+  "expected": {
+    "error_code": "SCHEMA_MISMATCH",
+    "schema_version_unchanged": 1
+  }
+}
