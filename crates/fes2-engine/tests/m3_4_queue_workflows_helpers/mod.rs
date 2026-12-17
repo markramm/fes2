@@ -157,6 +157,7 @@ pub fn review_item(
         reviewer: Some("rev-1".into()),
         reason: reason.map(str::to_owned),
         expect_hash: None,
+        force: false,
     };
     Ok(unwrap_outcome!(
         engine.execute(Request::QueueReview(req))?,

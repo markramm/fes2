@@ -2,20 +2,22 @@ use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::ops_queue::{collect_queue, sort_queue_items, target_handles};
 use crate::ops_queue_durable::{active_durable_claim_holder, DurableHolderQuery};
+use crate::ops_queue_gates::ClaimableEntryInfo;
 use crate::ops_queue_helpers::{
     blocker_is_settled, claimable_slots_for, dep_is_settled_or_absent, extract_blocked_by,
-    is_item_ready, missing_ready_section_gates, ClaimableSlots, CollectedQueue,
+    is_item_ready, missing_board_gates, ClaimableSlots, CollectedQueue,
 };
 use crate::ops_read::locate_entry;
 use chrono::{DateTime, NaiveDate, Utc};
 use fes2_index::SqliteIndex;
 use fes2_model::{
-    is_default_settled_status, split_entry_ref, Capability, ErrorCode, FesError, QueueAskItem,
-    QueueAskSpec, QueueAsksOutcome, QueueAsksRequest, QueueCheckReadyOutcome,
+    is_default_settled_status, split_entry_ref, Capability, EntryId, ErrorCode, FesError, MetaKind,
+    QueueAskItem, QueueAskSpec, QueueAsksOutcome, QueueAsksRequest, QueueCheckReadyOutcome,
     QueueCheckReadyRequest, QueueItem, QueueOldestItem, QueueOldestOutcome, QueueOldestRequest,
     QueueParkedItem, QueueRetestDueOutcome, QueueRetestDueRequest, QueueReviewQueueOutcome,
     QueueReviewQueueRequest,
 };
+use fes2_patch::parse_meta_jsonl;
 use serde_json::Value;
 
 pub fn exec_queue_check_ready(
@@ -194,7 +196,7 @@ fn diagnose_claimable_readiness(
     {
         missing_gates.push("no_unresolved_blockers".to_owned());
     }
-    for gate in missing_ready_section_gates(scoped, index, kb, id, &slots.ready_gates) {
+    for gate in missing_board_gates(scoped, index, kb, id, &slots.ready_gates) {
         reasons.push(format!("missing ready gate '{gate}'"));
         missing_gates.push(gate);
     }
@@ -546,4 +548,34 @@ fn parse_timestamp_or_date_ns(raw: &str) -> Option<i128> {
         return Some(i128::from(dt.timestamp_nanos_opt().unwrap_or(0)));
     }
     None
+}
+
+pub(crate) fn latest_submitter_for_review(
+    handle: &KbHandle,
+    clean_id: &str,
+    info: &ClaimableEntryInfo<'_>,
+) -> Option<String> {
+    let from_meta = EntryId::parse_lenient(clean_id)
+        .ok()
+        .and_then(|eid| handle.read_meta_raw(&eid).ok().flatten())
+        .and_then(|raw| parse_meta_jsonl(&raw).ok())
+        .and_then(|records| {
+            records.into_iter().rev().find_map(|rec| {
+                if rec.kind != MetaKind::WorkLog {
+                    return None;
+                }
+                let to_state = rec
+                    .data
+                    .get("transition")
+                    .and_then(Value::as_object)
+                    .and_then(|t| t.get("to"))
+                    .and_then(Value::as_str)?;
+                if !to_state.eq_ignore_ascii_case(&info.slots.review_state) {
+                    return None;
+                }
+                let author = rec.author.trim();
+                (!author.is_empty()).then(|| author.to_owned())
+            })
+        });
+    from_meta.or_else(|| scalar_str(&info.fields, &info.slots.assignee_field).map(str::to_owned))
 }

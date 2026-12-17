@@ -1,10 +1,11 @@
 use crate::epistemic::EpistemicState;
-use crate::error::FesError;
+use crate::error::{ErrorCode, FesError};
 use crate::meta::MetaRecord;
 use crate::outcome::Outcome;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
+use serde::ser::{SerializeMap, SerializeStruct};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 /// Authentication channel asserting the caller's identity (ADR-0009 §1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,14 +152,61 @@ pub struct QueueTransitionRequest {
     pub force: bool,
 }
 
+fn is_strict_iso_date(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    bytes.len() == 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
+}
+
+fn parse_since_str(raw: &str) -> Result<DateTime<Utc>, String> {
+    let trimmed = raw.trim();
+    if let Ok(dt) = DateTime::parse_from_rfc3339(trimmed) {
+        return Ok(dt.with_timezone(&Utc));
+    }
+    if is_strict_iso_date(trimmed) {
+        if let Ok(date) = NaiveDate::parse_from_str(trimmed, "%Y-%m-%d") {
+            if let Some(naive_dt) = date.and_hms_opt(0, 0, 0) {
+                return Ok(naive_dt.and_utc());
+            }
+        }
+    }
+    Err(format!(
+        "invalid --since timestamp '{raw}'; expected YYYY-MM-DD or RFC3339 timestamp (e.g. 2026-12-17 or 2026-12-17T00:00:00Z)"
+    ))
+}
+
+fn deserialize_optional_since<'de, D>(deserializer: D) -> Result<Option<DateTime<Utc>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let opt = Option::<String>::deserialize(deserializer)?;
+    match opt {
+        None => Ok(None),
+        Some(raw) => parse_since_str(&raw)
+            .map(Some)
+            .map_err(serde::de::Error::custom),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueuePulseRequest {
     #[serde(default)]
     pub kb: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_optional_since")]
     pub since: Option<DateTime<Utc>>,
     #[serde(default = "default_queue_limit")]
     pub limit: usize,
+}
+
+impl QueuePulseRequest {
+    pub fn parse_since(raw: &str) -> Result<DateTime<Utc>, FesError> {
+        parse_since_str(raw).map_err(|msg| FesError::new(ErrorCode::InvalidArgument, msg))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -190,18 +238,82 @@ pub struct QueueItem {
     pub depends_on: Vec<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub blocked: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub parked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parked_awaiting: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retest_after: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lease: Option<LeaseRecord>,
     pub epistemic_state: EpistemicState,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct QueueBoardOutcome {
     pub library: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lane_order: Vec<String>,
     pub lanes: BTreeMap<String, Vec<QueueItem>>,
     pub active_leases: Vec<LeaseRecord>,
     pub ready_count: usize,
     pub proposed_count: usize,
+}
+
+impl QueueBoardOutcome {
+    /// Returns board lanes in declared `lane_order`, followed by any remaining lanes in sorted order.
+    pub fn ordered_lanes(&self) -> Vec<(&str, &[QueueItem])> {
+        let mut out = Vec::with_capacity(self.lanes.len());
+        let mut seen = HashSet::with_capacity(self.lanes.len());
+        for name in &self.lane_order {
+            if let Some(items) = self.lanes.get(name) {
+                if seen.insert(name.as_str()) {
+                    out.push((name.as_str(), items.as_slice()));
+                }
+            }
+        }
+        for (name, items) in &self.lanes {
+            if seen.insert(name.as_str()) {
+                out.push((name.as_str(), items.as_slice()));
+            }
+        }
+        out
+    }
+}
+
+struct OrderedLanesMap<'a>(&'a QueueBoardOutcome);
+
+impl Serialize for OrderedLanesMap<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let ordered = self.0.ordered_lanes();
+        let mut map = serializer.serialize_map(Some(ordered.len()))?;
+        for (lane, items) in ordered {
+            map.serialize_entry(lane, items)?;
+        }
+        map.end()
+    }
+}
+
+impl Serialize for QueueBoardOutcome {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let field_count = if self.lane_order.is_empty() { 5 } else { 6 };
+        let mut state = serializer.serialize_struct("QueueBoardOutcome", field_count)?;
+        state.serialize_field("library", &self.library)?;
+        if !self.lane_order.is_empty() {
+            state.serialize_field("lane_order", &self.lane_order)?;
+        }
+        state.serialize_field("lanes", &OrderedLanesMap(self))?;
+        state.serialize_field("active_leases", &self.active_leases)?;
+        state.serialize_field("ready_count", &self.ready_count)?;
+        state.serialize_field("proposed_count", &self.proposed_count)?;
+        state.end()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

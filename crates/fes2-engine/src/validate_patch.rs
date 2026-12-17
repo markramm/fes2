@@ -1,6 +1,8 @@
 use crate::library::KbHandle;
 use crate::validate::build_validation_error;
-use crate::validate_state_rules::{validate_field_recursive, validate_state_requirements_scoped};
+use crate::validate_state_rules::{
+    expected_type_hint, validate_field_recursive, validate_state_requirements_scoped,
+};
 use fes2_model::{
     ErrorCode, FesError, FieldViolation, PatchOp, TypeSpec, UNIVERSAL_OPTIONAL_FIELDS,
     UNIVERSAL_REQUIRED_FIELDS,
@@ -192,7 +194,7 @@ pub fn validate_patch_fields(input: &PatchValidationInput<'_>) -> Result<(), Fes
                     violations.push(FieldViolation {
                         field: fname.clone(),
                         message: "missing required field".to_owned(),
-                        expected: Some(format!("{:?}", fspec.field_type)),
+                        expected: Some(expected_type_hint(fspec)),
                         actual: None,
                     });
                 }

@@ -1,7 +1,85 @@
 use crate::error::{ErrorCode, FesError};
 use crate::glob::has_unclosed_glob_bracket;
-use crate::schema::{OrientProfileSpec, OrientSectionSpec};
+use crate::schema::{OrientProfileSpec, OrientSectionSpec, TypeSpec};
 use std::collections::BTreeSet;
+
+const ALLOWED_BOARD_GATE_KEYS: &[&str] = &["ready", "review", "done"];
+
+pub(crate) fn validate_claimable_board_gates(
+    type_name: &str,
+    tspec: &TypeSpec,
+) -> Result<(), FesError> {
+    let Some(claimable) = tspec
+        .protocols
+        .get("claimable")
+        .and_then(serde_yaml::Value::as_mapping)
+    else {
+        return Ok(());
+    };
+    let Some(board) = claimable
+        .get(serde_yaml::Value::String("board".to_owned()))
+        .and_then(serde_yaml::Value::as_mapping)
+    else {
+        return Ok(());
+    };
+    let Some(gates_val) = board.get(serde_yaml::Value::String("gates".to_owned())) else {
+        return Ok(());
+    };
+    let Some(gates_map) = gates_val.as_mapping() else {
+        return Err(FesError::new(
+            ErrorCode::SchemaMismatch,
+            format!(
+                "type '{type_name}' protocols.claimable.board.gates must be a mapping (allowed keys: {})",
+                ALLOWED_BOARD_GATE_KEYS.join(", ")
+            ),
+        ));
+    };
+    for (k, v) in gates_map {
+        let key_str = k.as_str().ok_or_else(|| {
+            FesError::new(
+                ErrorCode::SchemaMismatch,
+                format!(
+                    "type '{type_name}' protocols.claimable.board.gates keys must be strings (allowed keys: {})",
+                    ALLOWED_BOARD_GATE_KEYS.join(", ")
+                ),
+            )
+        })?;
+        if !ALLOWED_BOARD_GATE_KEYS.contains(&key_str) {
+            return Err(FesError::new(
+                ErrorCode::SchemaMismatch,
+                format!(
+                    "type '{type_name}' protocols.claimable.board.gates contains unknown key '{key_str}'; allowed keys: {}",
+                    ALLOWED_BOARD_GATE_KEYS.join(", ")
+                ),
+            )
+            .with_did_you_mean(
+                ALLOWED_BOARD_GATE_KEYS
+                    .iter()
+                    .map(|s| (*s).to_owned())
+                    .collect(),
+            ));
+        }
+        let Some(seq) = v.as_sequence() else {
+            return Err(FesError::new(
+                ErrorCode::SchemaMismatch,
+                format!(
+                    "type '{type_name}' protocols.claimable.board.gates.{key_str} must be a list of gate predicates"
+                ),
+            ));
+        };
+        for item in seq {
+            if item.as_str().is_none_or(|s| s.trim().is_empty()) {
+                return Err(FesError::new(
+                    ErrorCode::SchemaMismatch,
+                    format!(
+                        "type '{type_name}' protocols.claimable.board.gates.{key_str} entries must be non-empty strings"
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
 
 pub fn validate_safe_name(label: &str, name: &str) -> Result<(), FesError> {
     let trimmed = name.trim();

@@ -1,13 +1,15 @@
 use crate::authz::ScopedLibrary;
 use crate::fs_lock::KbWriteLock;
 use crate::library::KbHandle;
+use crate::validate::validate_entry_fields;
+use crate::validate_state_rules::resolve_dotted_path;
 use chrono::{DateTime, Utc};
 use fes2_index::SqliteIndex;
 use fes2_model::{
     is_default_settled_status, split_entry_ref, Capability, EntryId, ErrorCode, FesError,
     LeaseRecord, MetaKind, MetaRecord, QueueItem, TypeSpec,
 };
-use fes2_patch::{encode_meta_jsonl_line, parse_entry_lenient};
+use fes2_patch::{encode_meta_jsonl_line, parse_entry_lenient, parse_meta_jsonl};
 use std::collections::{BTreeMap, HashMap};
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -28,6 +30,8 @@ pub(crate) struct ClaimableSlots {
     pub review_state: String,
     pub approved_state: String,
     pub ready_gates: Vec<String>,
+    pub review_gates: Vec<String>,
+    pub done_gates: Vec<String>,
     pub settled: Vec<String>,
 }
 
@@ -68,20 +72,26 @@ pub(crate) fn claimable_slots_for(tspec: &TypeSpec) -> Option<ClaimableSlots> {
         })
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| vec!["accepted".to_owned(), "open".to_owned(), "ready".to_owned()]);
-    let ready_gates = proto_map
+    let gates_map = proto_map
         .and_then(|m| m.get(serde_yaml::Value::String("board".to_owned())))
         .and_then(serde_yaml::Value::as_mapping)
         .and_then(|b| b.get(serde_yaml::Value::String("gates".to_owned())))
-        .and_then(serde_yaml::Value::as_mapping)
-        .and_then(|g| g.get(serde_yaml::Value::String("ready".to_owned())))
-        .and_then(serde_yaml::Value::as_sequence)
-        .map(|seq| {
-            seq.iter()
-                .filter_map(serde_yaml::Value::as_str)
-                .map(str::to_owned)
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+        .and_then(serde_yaml::Value::as_mapping);
+    let extract_gates = |key: &str| -> Vec<String> {
+        gates_map
+            .and_then(|g| g.get(serde_yaml::Value::String(key.to_owned())))
+            .and_then(serde_yaml::Value::as_sequence)
+            .map(|seq| {
+                seq.iter()
+                    .filter_map(serde_yaml::Value::as_str)
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    let ready_gates = extract_gates("ready");
+    let review_gates = extract_gates("review");
+    let done_gates = extract_gates("done");
     let default_state = tspec
         .state_machine
         .as_ref()
@@ -101,6 +111,8 @@ pub(crate) fn claimable_slots_for(tspec: &TypeSpec) -> Option<ClaimableSlots> {
         review_state: slot_str("review_state", "review"),
         approved_state: slot_str("approved_state", "done"),
         ready_gates,
+        review_gates,
+        done_gates,
         settled,
     })
 }
@@ -226,18 +238,34 @@ pub(crate) fn has_unresolved_blocker(
     false
 }
 
-pub(crate) fn missing_ready_section_gates(
+fn field_is_non_empty(val: &serde_json::Value) -> bool {
+    match val {
+        serde_json::Value::Null => false,
+        serde_json::Value::Bool(_) | serde_json::Value::Number(_) => true,
+        serde_json::Value::String(s) => !s.trim().is_empty(),
+        serde_json::Value::Array(arr) => !arr.is_empty(),
+        serde_json::Value::Object(map) => !map.is_empty(),
+    }
+}
+
+pub(crate) fn missing_board_gates(
     scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     kb: &str,
     id: &str,
-    ready_gates: &[String],
+    gates: &[String],
 ) -> Vec<String> {
-    let section_gates: Vec<&str> = ready_gates
+    let checkable: Vec<&str> = gates
         .iter()
-        .filter_map(|g| g.strip_prefix("has_section:"))
+        .map(String::as_str)
+        .filter(|g| {
+            g.starts_with("has_section:")
+                || g.starts_with("has_field:")
+                || g.starts_with("has_meta:")
+                || *g == "lint_clean"
+        })
         .collect();
-    if section_gates.is_empty() {
+    if checkable.is_empty() {
         return Vec::new();
     }
     let Ok(handle) = scoped.resolve_kb_for(Some(kb), Capability::Read) else {
@@ -252,15 +280,50 @@ pub(crate) fn missing_ready_section_gates(
     let Ok(parsed) = parse_entry_lenient(&raw, id) else {
         return Vec::new();
     };
+    let meta_records: Option<Vec<MetaRecord>> = checkable
+        .iter()
+        .any(|g| g.starts_with("has_meta:"))
+        .then(|| {
+            EntryId::parse_lenient(id)
+                .ok()
+                .and_then(|eid| handle.read_meta_raw(&eid).ok().flatten())
+                .and_then(|m| parse_meta_jsonl(&m).ok())
+                .unwrap_or_default()
+        });
     let mut missing = Vec::new();
-    for req_heading in section_gates {
-        let slug = EntryId::slugify(req_heading);
-        let has_heading = parsed
-            .headings
-            .iter()
-            .any(|h| h.slug == slug || h.title.eq_ignore_ascii_case(req_heading));
-        if !has_heading {
-            missing.push(format!("has_section:{req_heading}"));
+    for gate in checkable {
+        if let Some(req_heading) = gate.strip_prefix("has_section:") {
+            let slug = EntryId::slugify(req_heading);
+            let has_heading = parsed
+                .headings
+                .iter()
+                .any(|h| h.slug == slug || h.title.eq_ignore_ascii_case(req_heading));
+            if !has_heading {
+                missing.push(gate.to_owned());
+            }
+        } else if let Some(req_field) = gate.strip_prefix("has_field:") {
+            let ok = resolve_dotted_path(&parsed.fields, req_field).is_some_and(field_is_non_empty);
+            if !ok {
+                missing.push(gate.to_owned());
+            }
+        } else if let Some(req_kind) = gate.strip_prefix("has_meta:") {
+            let norm = req_kind.trim().to_ascii_lowercase().replace('-', "_");
+            let ok = meta_records.as_deref().is_some_and(|recs| {
+                recs.iter()
+                    .any(|r| r.kind.as_str().eq_ignore_ascii_case(&norm))
+            });
+            if !ok {
+                missing.push(gate.to_owned());
+            }
+        } else if gate == "lint_clean" {
+            let etype = parsed
+                .fields
+                .get("type")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("note");
+            if validate_entry_fields(handle, etype, &parsed.fields).is_err() {
+                missing.push(gate.to_owned());
+            }
         }
     }
     missing
@@ -321,9 +384,7 @@ pub(crate) fn is_item_ready(
                 }
             }
         }
-        if !missing_ready_section_gates(scoped, index, &item.kb, &item.id, &slots.ready_gates)
-            .is_empty()
-        {
+        if !missing_board_gates(scoped, index, &item.kb, &item.id, &slots.ready_gates).is_empty() {
             return false;
         }
     }
@@ -414,8 +475,9 @@ pub(crate) fn project_board_lanes(
     scoped: &ScopedLibrary<'_>,
     handles: &[&KbHandle],
     items: Vec<QueueItem>,
-) -> BTreeMap<String, Vec<QueueItem>> {
+) -> (Vec<String>, BTreeMap<String, Vec<QueueItem>>) {
     let mut specs_by_type: HashMap<(String, String), Vec<BoardLaneSpec>> = HashMap::new();
+    let mut lane_order: Vec<String> = Vec::new();
     let mut lanes: BTreeMap<String, Vec<QueueItem>> = BTreeMap::new();
     let _ = scoped;
 
@@ -423,7 +485,10 @@ pub(crate) fn project_board_lanes(
         for (tname, tspec) in &h.schema().types {
             if let Some(board_specs) = board_lanes_for(tspec) {
                 for spec in &board_specs {
-                    lanes.entry(spec.name.clone()).or_default();
+                    if !lanes.contains_key(&spec.name) {
+                        lane_order.push(spec.name.clone());
+                        lanes.insert(spec.name.clone(), Vec::new());
+                    }
                 }
                 specs_by_type.insert((h.name().to_owned(), tname.clone()), board_specs);
             }
@@ -443,7 +508,13 @@ pub(crate) fn project_board_lanes(
             .push(item);
     }
 
-    lanes
+    for lane_name in lanes.keys() {
+        if !lane_order.contains(lane_name) {
+            lane_order.push(lane_name.clone());
+        }
+    }
+
+    (lane_order, lanes)
 }
 
 pub(crate) struct TransitionLogParams<'a> {

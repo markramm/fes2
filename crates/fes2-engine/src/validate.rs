@@ -1,7 +1,9 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 pub use crate::validate_patch::{validate_patch_fields, PatchValidationInput};
-use crate::validate_state_rules::{validate_field_recursive, validate_state_requirements};
+use crate::validate_state_rules::{
+    expected_type_hint, validate_field_recursive, validate_state_requirements,
+};
 use fes2_index::SqliteIndex;
 use fes2_model::{
     split_entry_ref, Capability, EntryId, ErrorCode, FesError, FieldItemSpec, FieldSpec, FieldType,
@@ -92,7 +94,7 @@ fn validate_entry_fields_inner(
                     violations.push(FieldViolation {
                         field: fname.clone(),
                         message: "missing required field".to_owned(),
-                        expected: Some(format!("{:?}", fspec.field_type)),
+                        expected: Some(expected_type_hint(fspec)),
                         actual: None,
                     });
                 }
@@ -122,7 +124,10 @@ pub(crate) fn build_validation_error(
 ) -> FesError {
     let summary = violations
         .iter()
-        .map(|v| format!("{}: {}", v.field, v.message))
+        .map(|v| match &v.expected {
+            Some(exp) if !exp.is_empty() => format!("{}: {} (expected: {exp})", v.field, v.message),
+            _ => format!("{}: {}", v.field, v.message),
+        })
         .collect::<Vec<_>>()
         .join("; ");
     let mut err = FesError::new(

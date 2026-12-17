@@ -347,7 +347,7 @@ fn build_queue_workflow_act(
                 force,
             }))
         }
-        "review" => build_queue_review_act(obj, kb, id),
+        "review" => build_queue_review_act(obj, kb, id, force),
         "park" => Ok(Request::QueuePark(QueueParkRequest {
             kb,
             id,
@@ -376,7 +376,12 @@ fn build_queue_workflow_act(
     }
 }
 
-fn build_queue_review_act(obj: &Obj, kb: Option<String>, id: String) -> Result<Request, FesError> {
+fn build_queue_review_act(
+    obj: &Obj,
+    kb: Option<String>,
+    id: String,
+    force: bool,
+) -> Result<Request, FesError> {
     let verdict_raw = req_str(obj, "verdict")?;
     let verdict = match verdict_raw.trim().to_ascii_lowercase().as_str() {
         "approved" => ReviewVerdict::Approved,
@@ -408,6 +413,7 @@ fn build_queue_review_act(obj: &Obj, kb: Option<String>, id: String) -> Result<R
         reviewer,
         reason,
         expect_hash: opt_str(obj, "expect_hash")?,
+        force,
     }))
 }
 

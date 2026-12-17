@@ -134,6 +134,7 @@ fn park_normalizes_unpadded_retest_after_date_and_review_requires_review_state()
             reviewer: Some("rev-1".into()),
             reason: None,
             expect_hash: None,
+            force: false,
         }))
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::TransitionDenied);

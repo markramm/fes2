@@ -142,6 +142,21 @@ pub fn render_queue_review_text(r: &QueueReviewOutcome) -> String {
     )
 }
 
+fn format_parked_tag(item: &fes2_model::QueueItem) -> String {
+    if !item.parked && item.parked_awaiting.is_none() {
+        return String::new();
+    }
+    match (
+        item.parked_awaiting.as_deref(),
+        item.retest_after.as_deref(),
+    ) {
+        (Some(aw), Some(ret)) => format!(" [parked] (awaiting={aw}, retest={ret})"),
+        (Some(aw), None) => format!(" [parked] (awaiting={aw})"),
+        (None, Some(ret)) => format!(" [parked] (retest={ret})"),
+        (None, None) => " [parked]".to_owned(),
+    }
+}
+
 pub fn render_queue_board_text(b: &QueueBoardOutcome) -> String {
     let mut lines = vec![format!(
         "[{}] queue board: ready={} proposed={} active_leases={}",
@@ -150,7 +165,7 @@ pub fn render_queue_board_text(b: &QueueBoardOutcome) -> String {
         b.proposed_count,
         b.active_leases.len()
     )];
-    for (lane, items) in &b.lanes {
+    for (lane, items) in b.ordered_lanes() {
         lines.push(format!("  [{lane}] ({})", items.len()));
         for item in items {
             let prio = item.priority.as_deref().unwrap_or("-");
@@ -160,8 +175,9 @@ pub fn render_queue_board_text(b: &QueueBoardOutcome) -> String {
                 .map(|l| format!(" [leased:{}]", l.worker_id))
                 .unwrap_or_default();
             let blocked_tag = if item.blocked { " [blocked]" } else { "" };
+            let parked_tag = format_parked_tag(item);
             lines.push(format!(
-                "    - {} (prio={prio}, disk={}){lease_tag}{blocked_tag} — {}",
+                "    - {} (prio={prio}, disk={}){lease_tag}{blocked_tag}{parked_tag} — {}",
                 item.entry_ref, item.disk_status, item.title
             ));
         }
@@ -233,4 +249,64 @@ pub fn render_commit_text(c: &CommitOutcome) -> String {
         c.committed_paths.len(),
         c.committed_paths.join(", ")
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::render_queue_board_text;
+    use fes2_model::{EpistemicState, QueueBoardOutcome, QueueItem};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn board_text_renders_declared_lane_order_and_parked_badge() {
+        let parked_item = QueueItem {
+            entry_ref: "sw:t-1".to_owned(),
+            kb: "sw".to_owned(),
+            id: "t-1".to_owned(),
+            title: "Waiting on key".to_owned(),
+            entry_type: "backlog_item".to_owned(),
+            disk_status: "accepted".to_owned(),
+            effective_status: "accepted".to_owned(),
+            priority: Some("high".to_owned()),
+            rank: Some(1.0),
+            blocked_by: Vec::new(),
+            depends_on: Vec::new(),
+            blocked: false,
+            parked: true,
+            parked_awaiting: Some("ops".to_owned()),
+            retest_after: Some("2026-12-20".to_owned()),
+            lease: None,
+            epistemic_state: EpistemicState::Unverified,
+        };
+        let mut lanes = BTreeMap::new();
+        lanes.insert("Proposed".to_owned(), Vec::new());
+        lanes.insert("Ready".to_owned(), vec![parked_item]);
+        lanes.insert("In Progress".to_owned(), Vec::new());
+        lanes.insert("Review".to_owned(), Vec::new());
+        lanes.insert("Done".to_owned(), Vec::new());
+        let board = QueueBoardOutcome {
+            library: "sw".to_owned(),
+            lane_order: vec![
+                "Proposed".to_owned(),
+                "Ready".to_owned(),
+                "In Progress".to_owned(),
+                "Review".to_owned(),
+                "Done".to_owned(),
+            ],
+            lanes,
+            active_leases: Vec::new(),
+            ready_count: 0,
+            proposed_count: 0,
+        };
+        let rendered = render_queue_board_text(&board);
+        let p_prop = rendered.find("[Proposed]").unwrap_or(usize::MAX);
+        let p_ready = rendered.find("[Ready]").unwrap_or(usize::MAX);
+        let p_prog = rendered.find("[In Progress]").unwrap_or(usize::MAX);
+        let p_rev = rendered.find("[Review]").unwrap_or(usize::MAX);
+        let p_done = rendered.find("[Done]").unwrap_or(usize::MAX);
+        assert!(p_prop < p_ready && p_ready < p_prog && p_prog < p_rev && p_rev < p_done);
+        assert!(rendered.contains("[parked]"), "{rendered}");
+        assert!(rendered.contains("awaiting=ops"), "{rendered}");
+        assert!(rendered.contains("retest=2026-12-20"), "{rendered}");
+    }
 }

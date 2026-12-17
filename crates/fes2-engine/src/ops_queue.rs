@@ -86,12 +86,17 @@ fn build_queue_item_from_row(
         .and_then(serde_json::Value::as_f64);
     let blocked_by = extract_blocked_by(&fields, &slots.blocked_by_field);
     let depends_on = extract_blocked_by(&fields, "depends_on");
-    let parked_awaiting = fields
-        .get(&slots.parked_awaiting_field)
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
+    let opt_str = |k: &str| {
+        fields
+            .get(k)
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    let parked_awaiting = opt_str(&slots.parked_awaiting_field);
+    let retest_after = opt_str(&slots.retest_after_field);
+    let parked = parked_awaiting.is_some();
 
     (
         QueueItem {
@@ -107,6 +112,9 @@ fn build_queue_item_from_row(
             blocked_by,
             depends_on: depends_on.clone(),
             blocked: false,
+            parked,
+            parked_awaiting: parked_awaiting.clone(),
+            retest_after,
             lease,
             epistemic_state: row.epistemic_state,
         },
@@ -250,13 +258,14 @@ pub fn exec_queue_board(
         .filter(|i| i.disk_status.eq_ignore_ascii_case("proposed"))
         .count();
 
-    let mut lanes = project_board_lanes(scoped, &handles, collected.items);
+    let (lane_order, mut lanes) = project_board_lanes(scoped, &handles, collected.items);
     for items in lanes.values_mut() {
         sort_queue_items(items);
     }
 
     Ok(QueueBoardOutcome {
         library: scoped.library_name().to_owned(),
+        lane_order,
         lanes,
         active_leases: collected.active_leases,
         ready_count,
@@ -308,16 +317,16 @@ pub fn exec_queue_claim(
             durable: req.durable,
         },
     )?;
+    let action = if claimed.renewed {
+        "renewed"
+    } else {
+        "claimed"
+    };
     Ok(LeaseOutcome {
         library: scoped.library_name().to_owned(),
         kb: handle.name().to_owned(),
         id: clean_id,
-        action: if claimed.renewed {
-            "renewed"
-        } else {
-            "claimed"
-        }
-        .to_owned(),
+        action: action.to_owned(),
         lease: Some(claimed.lease),
     })
 }
@@ -433,16 +442,16 @@ pub fn exec_queue_release(
     let owner_check = (!req.force).then_some(caller);
     let key = handle.lease_key(&clean_id);
     let removed_wal = index.release_lease(&key, owner_check)?;
+    let action = if removed_wal || removed_durable {
+        "released"
+    } else {
+        "noop"
+    };
     Ok(LeaseOutcome {
         library: scoped.library_name().to_owned(),
         kb: handle.name().to_owned(),
         id: clean_id,
-        action: if removed_wal || removed_durable {
-            "released"
-        } else {
-            "noop"
-        }
-        .to_owned(),
+        action: action.to_owned(),
         lease: None,
     })
 }
@@ -484,19 +493,21 @@ pub fn exec_queue_transition(
     }
     let state_field = info.slots.state_field.clone();
     let from_status = info.disk_status.clone();
-
-    let patch_req = PatchRequest {
-        kb: Some(handle.name().to_owned()),
-        id: clean_id.clone(),
-        expect_hash: req.expect_hash.clone(),
-        reason: req.reason.clone(),
-        ops: vec![PatchOp::Set {
-            field: state_field,
-            value: serde_json::Value::String(req.to_status.clone()),
-        }],
-        dry_run: false,
-    };
-    let write_out = exec_patch(scoped, index, &patch_req)?;
+    let write_out = exec_patch(
+        scoped,
+        index,
+        &PatchRequest {
+            kb: Some(handle.name().to_owned()),
+            id: clean_id.clone(),
+            expect_hash: req.expect_hash.clone(),
+            reason: req.reason.clone(),
+            ops: vec![PatchOp::Set {
+                field: state_field,
+                value: serde_json::Value::String(req.to_status.clone()),
+            }],
+            dry_run: false,
+        },
+    )?;
     if write_out.changed || from_status != req.to_status {
         append_transition_work_log(
             handle,
@@ -511,8 +522,7 @@ pub fn exec_queue_transition(
         )?;
     }
     if req.release_lease {
-        let owner_check = (!req.force).then_some(caller);
-        let _ = index.release_lease(&key, owner_check)?;
+        let _ = index.release_lease(&key, (!req.force).then_some(caller))?;
     }
     if req.release_lease || (left_in_progress && !has_wal_lease) {
         let stale_holder = durable_holder.or_else(|| {
@@ -521,16 +531,13 @@ pub fn exec_queue_transition(
                 .flatten()
         });
         if let Some(prev_holder) = stale_holder.as_deref() {
-            record_durable_claim_released_meta(
-                handle,
-                index,
-                &DurableReleaseMeta {
-                    clean_id: &clean_id,
-                    caller,
-                    previous_holder: prev_holder,
-                    force: req.force,
-                },
-            )?;
+            let meta = DurableReleaseMeta {
+                clean_id: &clean_id,
+                caller,
+                previous_holder: prev_holder,
+                force: req.force,
+            };
+            record_durable_claim_released_meta(handle, index, &meta)?;
         }
     }
     let lease = index.active_lease_for(&key)?;
@@ -568,4 +575,26 @@ pub fn exec_queue_pulse(
         proposed,
         recent_meta,
     })
+}
+
+pub(crate) fn release_after_workflow(
+    handle: &KbHandle,
+    index: &mut SqliteIndex,
+    clean_id: &str,
+    caller: &str,
+    durable_holder: Option<&str>,
+    force: bool,
+) -> Result<(), FesError> {
+    let key = handle.lease_key(clean_id);
+    let _ = index.release_lease(&key, (!force).then_some(caller))?;
+    if let Some(prev_holder) = durable_holder {
+        let meta = DurableReleaseMeta {
+            clean_id,
+            caller,
+            previous_holder: prev_holder,
+            force,
+        };
+        record_durable_claim_released_meta(handle, index, &meta)?;
+    }
+    Ok(())
 }
