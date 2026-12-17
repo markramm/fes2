@@ -154,7 +154,7 @@ On failure, `ok` is `false`, `kind`/`result` are omitted, and `error` holds the 
 MCP preserves the static 15-tool surface (`ADR-0003`):
 
 - `kb_query` accepts `mode` (`"lexical" | "semantic" | "hybrid"`) and `rerank` (`boolean`).
-- `kb_orient` accepts optional `claim_durable` (`boolean`, default `false`; requires `claim: true`) to persist claims on disk.
+- `kb_orient` accepts optional `claim_durable` (`boolean`, default `false`; requires `claim_worker`) to persist claims on disk.
 - `kb_delete` accepts optional `purge_meta` (`boolean`, default `false`) to delete `.kb/meta/<encoded-id>.jsonl` instead of retaining the append-only ledger with a deletion tombstone.
 - `queue_act` accepts optional `durable` (`boolean`, default `false`, for `claim` / `pull_next`) and `force` (`boolean`, default `false`, for `release` / `transition` / `park` / `submit`).
 - `tools/call` responses return `{ "content": [{ "type": "text", "text": "..." }], "structuredContent": <Outcome>, "isError": false }` on success, or `{ "content": [{ "type": "text", "text": "<FesError JSON>" }], "isError": true }` on refusal.
@@ -197,15 +197,15 @@ MCP preserves the static 15-tool surface (`ADR-0003`):
 
 ## 8. Queue Claim Gates, Lease Ownership, Durable Claims & Fail-Closed Cache (`queue_*`, `orient --claim`)
 
-- **Protocol Binding & Claim Gates (`PROTOCOL_NOT_BOUND`, `TRANSITION_DENIED`):**
+- **Protocol Binding & Claim Gates (`PROTOCOL_NOT_BOUND`, `TRANSITION_DENIED`, `VALIDATION_FAILED`):**
   - `queue claim`, `queue release`, `queue heartbeat`, `queue transition`, `queue submit`, `queue review`, `queue park`, and `orient --claim` require the target entry's `TypeSpec` to bind `protocols.claimable`; otherwise they fail closed with `PROTOCOL_NOT_BOUND` (exit code `1`).
-  - Both `queue claim` and `orient --claim` enforce `claimable` readiness gates before leasing: settled states (`TypeSpec::effective_settled_states`, derived from `state_machine.settled` or default `done`/`closed`/`cancelled`/`resolved`/`completed`), non-dispatchable states (outside `dispatchable_states`), `parked_awaiting`, unresolved `blocked_by` / `depends_on`, and `board.gates.ready` (such as `has_section:<Heading>`) are refused with `TRANSITION_DENIED` (exit code `1`).
-- **Owner-Checked Lease Release & Idempotent Same-Holder Re-Claim (`LEASE_HELD`):**
-  - `queue release`, `queue transition`, `queue park`, and `queue submit` verify that the caller's `worker_id` (falling back to the authenticated principal actor) matches any active WAL or durable lease holder; non-holders are refused with `LEASE_HELD` (exit code `4`) unless `force: true` (`--force`) is explicitly passed.
+  - Both `queue claim` and `orient --claim` enforce `claimable` readiness gates before leasing: settled states (`TypeSpec::effective_settled_states`, derived from `state_machine.settled` or default `done`/`closed`/`cancelled`/`resolved`/`completed`) and non-dispatchable states (outside `dispatchable_states`) are refused with `TRANSITION_DENIED` (exit code `1`); `parked_awaiting`, unresolved `blocked_by` / `depends_on`, and unsatisfied `board.gates.ready` (such as `has_section:<Heading>`) are refused with `VALIDATION_FAILED` (exit code `1`).
+- **Owner-Checked Lease Mutations & Idempotent Same-Holder Re-Claim (`LEASE_HELD`):**
+  - `queue release`, `queue transition`, `queue park`, and `queue submit` verify that the caller's `--worker` / `worker_id` (falling back to the authenticated principal actor) matches any active WAL or durable lease holder; non-holders are refused with `LEASE_HELD` (exit code `4`) unless `force: true` (`--force`) is explicitly passed. `queue heartbeat` similarly requires `--worker` / `worker_id` to match the active WAL lease holder (`LEASE_HELD`, exit code `4`, with no `--force` override).
   - Re-claiming an entry already leased by the same `worker_id` is idempotent: it extends the active lease TTL while preserving `claimed_at` and `run_id`, returning `action: "renewed"` (whereas a different worker racing the claim receives `LEASE_HELD`, exit code `4`).
 - **Canonical KB-Root Shared Lease Store & Fail-Closed Cache Dir (`IO_ERROR`):**
   - Cache directory resolution (`override_dir` > `$FES2_CACHE_DIR` > `$XDG_CACHE_HOME/fes2` > `$HOME/.cache/fes2`) verifies directory creation and writability and **fails closed** with `IO_ERROR` (exit code `3`, naming `FES2_CACHE_DIR` in its suggestion) instead of silently falling back to `/tmp/fes2-cache`.
   - Active leases are stored in `<cache_dir>/leases.db` keyed by `(kb_root_key, id)` where `kb_root_key = blake3(canonical_kb_root)`, so distinct libraries or aliases referencing the same canonical KB directory share lease contention and cannot double-lease the same task.
 - **Opt-In Durable Claims (`durable` / `--durable`, `claim_durable`):**
-  - Passing `durable: true` on `queue claim` / `queue pull-next` (or `claim_durable: true` / `--durable` alongside `--claim` on `orient`) atomically writes the claim to disk via CAS patch (`status` -> `effective_in_progress_state` and `assignee` -> `worker_id` when declared) plus a structured `.kb/meta/` `work_log` record (`data.durable_claim`). Passing `--durable` on `orient` without `--claim` fails with `INVALID_ARGUMENT`.
+  - Passing `durable: true` on `queue claim` / `queue pull-next` (or `claim_durable: true` / `--durable` alongside `--claim` / `claim_worker` on `orient`) atomically writes the claim to disk via CAS patch (`status` -> `effective_in_progress_state` and `assignee` -> `worker_id` when declared) plus a structured `.kb/meta/` `work_log` record (`data.durable_claim`). Passing `--durable` on `orient` without `--claim` (or `claim_durable: true` on `kb_orient` without `claim_worker`) fails with `INVALID_ARGUMENT` (exit code `2`).
   - Durable claims survive full cache deletion/rebuild and prevent rival claims (`LEASE_HELD`) or `queue ready` double-dispatch until released, transitioned, submitted, or parked.

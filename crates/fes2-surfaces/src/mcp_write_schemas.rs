@@ -219,7 +219,7 @@ pub(crate) fn write_coord_tools() -> Vec<Value> {
                     },
                     "kb": { "type": "string", "description": "Optional knowledge base name filter or disambiguator." },
                     "id": { "type": "string", "description": "Claimable entry ID or 'kb:id' handle (required for all actions except 'pull_next')." },
-                    "worker_id": { "type": "string", "description": "Worker identifier (required for 'claim' and 'heartbeat'; optional for 'pull_next', 'release', 'submit', 'absorb')." },
+                    "worker_id": { "type": "string", "description": "Worker identifier (required for 'claim' and 'heartbeat'; optional for 'pull_next', 'release', 'transition', 'park', 'submit', 'absorb')." },
                     "run_id": { "type": "string", "description": "Optional worker run or session identifier recorded on 'claim' or 'pull_next'." },
                     "ttl_secs": { "type": "integer", "minimum": 1, "description": "Lease time-to-live in seconds (defaults to 1800)." },
                     "to_status": { "type": "string", "description": "Target status declared in kb.yaml state_machine (required for 'transition')." },
