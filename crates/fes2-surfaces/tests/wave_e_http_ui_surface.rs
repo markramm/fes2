@@ -99,6 +99,7 @@ fn seed_two_kbs(root: &Path) -> TestResult {
 fn daemon_cfg(root: &Path, authorizer: Option<Arc<dyn Authorizer>>) -> DaemonConfig {
     DaemonConfig {
         cwd: root.to_path_buf(),
+        cache_dir: Some(root.join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: None,
         token_file: Some(root.join("serve.token")),
@@ -121,10 +122,13 @@ fn post_rpc(daemon: &DaemonHandle, tok: &str, req: &Request) -> Result<Value, Bo
     Ok(serde_json::from_str(&resp)?)
 }
 
-fn create_note(daemon: &DaemonHandle, tok: &str, kb: &str, id: &str) -> TestResult {
-    let res = post_rpc(daemon, tok, &mk_create(kb, id, &format!("Title {id}")))?;
+fn create_note(d: &DaemonHandle, tok: &str, kb: &str, id: &str) -> Result<String, Box<dyn Error>> {
+    let res = post_rpc(d, tok, &mk_create(kb, id, &format!("Title {id}")))?;
     assert_eq!(res["ok"], true);
-    Ok(())
+    Ok(res["result"]["content_hash"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned())
 }
 
 fn open_sse_raw(
@@ -208,6 +212,7 @@ fn loopback_cors_preflight_cli_validation_and_error_headers() -> TestResult {
         "http://localhost:5173/path",
     ] {
         let out = Command::new(env!("CARGO_BIN_EXE_fes"))
+            .env("FES2_CACHE_DIR", tmp.path().join("cache"))
             .args([
                 "-C",
                 cwd,
@@ -436,14 +441,16 @@ fn sse_enriched_envelope_keepalive_ping_and_last_event_id_replay() -> TestResult
     assert!(pings >= 1, "expected ': ping' keepalive");
     drop((pr, _ps));
 
-    create_note(&daemon, &admin, "public", "r-1")?;
-    create_note(&daemon, &admin, "secret", "s-hidden")?;
-    create_note(&daemon, &admin, "public", "r-2")?;
+    let _ = create_note(&daemon, &admin, "public", "r-1")?;
+    let _ = create_note(&daemon, &admin, "secret", "s-hidden")?;
+    let r2_hash = create_note(&daemon, &admin, "public", "r-2")?;
     let dry_mv = Request::Move(MoveRequest {
         kb: Some("public".into()),
         id: "r-2".into(),
         new_rel_path: "notes/r-2-moved.md".into(),
+        expect_hash: Some(r2_hash),
         dry_run: true,
+        force: false,
     });
     assert_eq!(post_rpc(&daemon, &admin, &dry_mv)?["ok"], true);
     let patch = Request::Patch(PatchRequest {
@@ -576,20 +583,14 @@ fn discovery_routes_and_schema_json_validation() -> TestResult {
     let live_get = get("p-seed");
     assert!(schema_ops.contains(serde_json::to_value(&live_get)?["op"].as_str().expect("op")));
     let ok_env = post_rpc(&daemon, &tok, &live_get)?;
-    assert!(ok_env
-        .as_object()
-        .expect("env")
-        .keys()
-        .all(|k| env_props.get(k).is_some()));
-    let q_res = post_rpc(&daemon, &tok, &Request::Query(QueryRequest::default()))?;
-    assert_eq!(q_res["ok"], true);
+    let env_obj = ok_env.as_object().expect("env");
+    assert!(env_obj.keys().all(|k| env_props.get(k).is_some()));
+    let q_ok = post_rpc(&daemon, &tok, &Request::Query(QueryRequest::default()))?;
+    assert_eq!(q_ok["ok"], true);
     let err_env = post_rpc(&daemon, &tok, &get("missing"))?;
     assert_eq!(err_env["ok"], false);
     for key in err_env["error"].as_object().expect("err").keys() {
-        assert!(
-            err_props.get(key).is_some(),
-            "FesError schema missing '{key}'"
-        );
+        assert!(err_props.get(key).is_some(), "missing '{key}'");
     }
     daemon.shutdown();
     Ok(())

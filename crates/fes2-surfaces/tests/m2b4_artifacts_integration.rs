@@ -15,7 +15,8 @@ fn run_fes(
     stdin_payload: Option<&str>,
 ) -> Result<(i32, Value, String), String> {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fes2"));
-    cmd.arg("-C")
+    cmd.env("FES2_CACHE_DIR", cwd.parent().unwrap_or(cwd).join("cache"))
+        .arg("-C")
         .arg(cwd)
         .arg("--format")
         .arg("json")
@@ -45,6 +46,7 @@ fn run_fes(
 
 fn run_fes_text(cwd: &Path, args: &[&str]) -> Result<(i32, String, String), String> {
     let out = Command::new(env!("CARGO_BIN_EXE_fes2"))
+        .env("FES2_CACHE_DIR", cwd.parent().unwrap_or(cwd).join("cache"))
         .arg("-C")
         .arg(cwd)
         .arg("--format")
@@ -347,6 +349,7 @@ fn daemon_rpc_artifact_ops_and_mcp_15_tool_invariant() -> TestResult {
 
     let daemon = start_daemon(DaemonConfig {
         cwd: kb_dir,
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".to_owned(),
         socket: None,
         token_file: Some(tmp.path().join("serve.token")),

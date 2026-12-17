@@ -460,7 +460,9 @@ fn software_template_standards_move_delete_and_lint_enforcement() {
             kb: None,
             id: "conv-err".into(),
             new_rel_path: "notes/conv-err.md".into(),
+            expect_hash: None,
             dry_run: false,
+            force: true,
         }))
         .unwrap_err();
     assert_eq!(mv_err.code, ErrorCode::SchemaMismatch);
@@ -487,6 +489,7 @@ fn software_template_standards_move_delete_and_lint_enforcement() {
             expect_hash: None,
             dry_run: false,
             purge_meta: false,
+            force: true,
         }))
         .unwrap();
     assert!(matches!(del, Outcome::Write(w) if w.changed));

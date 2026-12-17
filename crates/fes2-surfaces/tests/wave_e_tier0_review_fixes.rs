@@ -164,7 +164,15 @@ fn cli_link_forwards_expect_frontmatter_and_body_hashes() {
     let (c_body, v_body, e_body) = run_fes_with_stdin(
         &kb_dir,
         &cache_dir,
-        &["--json", "patch", "src-1", "--replace-body", "-"],
+        &[
+            "--json",
+            "patch",
+            "src-1",
+            "--expect-body-hash",
+            &body_hash_1,
+            "--replace-body",
+            "-",
+        ],
         Some("\nUpdated body concurrently.\n"),
     );
     assert_eq!(c_body, 0, "body patch failed: {e_body}");

@@ -89,6 +89,7 @@ fn outcome_kb(outcome: &Outcome) -> Option<String> {
         | Outcome::ArtifactVerify(_)
         | Outcome::ArtifactSlice(_)
         | Outcome::Migrate(_)
+        | Outcome::CacheGc(_)
         | Outcome::Sync(_)
         | Outcome::Health(_) => None,
     }
@@ -125,6 +126,7 @@ fn outcome_entry_id(outcome: &Outcome) -> Option<String> {
         | Outcome::ArtifactVerify(_)
         | Outcome::ArtifactSlice(_)
         | Outcome::Migrate(_)
+        | Outcome::CacheGc(_)
         | Outcome::Sync(_)
         | Outcome::Health(_) => None,
     }
@@ -161,6 +163,7 @@ fn outcome_changed_layers(outcome: &Outcome) -> Vec<String> {
         | Outcome::ArtifactVerify(_)
         | Outcome::ArtifactSlice(_)
         | Outcome::Migrate(_)
+        | Outcome::CacheGc(_)
         | Outcome::Sync(_)
         | Outcome::Health(_) => Vec::new(),
     }
@@ -205,9 +208,28 @@ fn sanitized_event_payload(outcome: &Outcome) -> Value {
         | Outcome::ArtifactVerify(_)
         | Outcome::ArtifactSlice(_)
         | Outcome::Migrate(_)
+        | Outcome::CacheGc(_)
         | Outcome::Sync(_)
         | Outcome::Health(_) => serde_json::to_value(outcome).unwrap_or(Value::Null),
     }
+}
+
+fn orient_claim_event(outcome: &Outcome) -> Option<DaemonEvent> {
+    let Outcome::Orient(oo) = outcome else {
+        return None;
+    };
+    let lease = oo.lease.as_ref()?;
+    let lease_payload = serde_json::json!({
+        "library": oo.library,
+        "kb": lease.kb,
+        "id": lease.id,
+        "action": "claim",
+        "lease": lease,
+    });
+    Some(
+        DaemonEvent::for_kb("lease.changed", lease.kb.clone(), lease_payload)
+            .with_id(Some(lease.id.clone())),
+    )
 }
 
 pub fn event_for_request(req: &Request, outcome: &Outcome) -> Option<DaemonEvent> {
@@ -250,24 +272,7 @@ pub fn event_for_request(req: &Request, outcome: &Outcome) -> Option<DaemonEvent
                 single("lease.changed")
             }
         }
-        Request::Orient(o) if o.claim_worker.is_some() => {
-            if let Outcome::Orient(oo) = outcome {
-                if let Some(lease) = &oo.lease {
-                    let lease_payload = serde_json::json!({
-                        "library": oo.library,
-                        "kb": lease.kb,
-                        "id": lease.id,
-                        "action": "claim",
-                        "lease": lease,
-                    });
-                    return Some(
-                        DaemonEvent::for_kb("lease.changed", lease.kb.clone(), lease_payload)
-                            .with_id(Some(lease.id.clone())),
-                    );
-                }
-            }
-            None
-        }
+        Request::Orient(o) if o.claim_worker.is_some() => orient_claim_event(outcome),
         Request::Commit(c) if !c.dry_run => {
             if let Outcome::Commit(co) = outcome {
                 if co.commit_sha.is_some() {
@@ -308,6 +313,7 @@ pub fn event_for_request(req: &Request, outcome: &Outcome) -> Option<DaemonEvent
         | Request::ArtifactVerify(_)
         | Request::ArtifactSlice(_)
         | Request::Migrate(_)
+        | Request::CacheGc(_)
         | Request::Sync { .. }
         | Request::Health => None,
     }

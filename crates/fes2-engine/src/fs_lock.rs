@@ -1,3 +1,6 @@
+pub(crate) use crate::fs_atomic::{
+    atomic_write_bytes, atomic_write_str, create_unique_tmp_file, sync_dir,
+};
 use crate::library::KbHandle;
 use chrono::Utc;
 use fes2_model::glob::{is_dir_ignored_by_globs, is_ignored_by_globs};
@@ -6,12 +9,7 @@ use fes2_model::{
     InitOutcome, InitRequest, KbSchema,
 };
 use std::fs::{File, OpenOptions};
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static TMP_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
-const TMP_CREATE_RETRIES: usize = 16;
 
 pub(crate) struct KbWriteLock {
     file: File,
@@ -45,6 +43,10 @@ impl KbWriteLock {
                 format!("failed acquiring KB write lock: {e}"),
             )
         })?;
+        let kb_tmp_dir = kb_meta_dir.join(".tmp");
+        if kb_tmp_dir.is_dir() {
+            crate::ops_write_paths::cleanup_stale_tmp_files_in_dir(&kb_tmp_dir);
+        }
         Ok(Self { file })
     }
 }
@@ -106,124 +108,6 @@ impl Drop for ConfigWriteLock {
     }
 }
 
-pub(crate) fn atomic_write_str(dest: &Path, content: &str) -> Result<(), FesError> {
-    atomic_write_bytes(dest, content.as_bytes())
-}
-
-pub(crate) fn atomic_write_bytes(dest: &Path, content: &[u8]) -> Result<(), FesError> {
-    let Some(parent) = dest.parent() else {
-        return Err(FesError::new(
-            ErrorCode::IoError,
-            "invalid file destination",
-        ));
-    };
-    let tmp_dir = if parent.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        std::fs::create_dir_all(parent).map_err(|e| {
-            FesError::new(
-                ErrorCode::IoError,
-                format!("failed creating directory '{}': {e}", parent.display()),
-            )
-        })?;
-        parent
-    };
-    #[cfg(unix)]
-    let existing_perms = std::fs::symlink_metadata(dest)
-        .ok()
-        .filter(|m| m.is_file())
-        .map(|m| m.permissions());
-    let (tmp_path, mut tmp_file) = create_unique_tmp_file(tmp_dir)?;
-    let write_res = tmp_file
-        .write_all(content)
-        .and_then(|()| tmp_file.sync_all());
-    drop(tmp_file);
-    if let Err(e) = write_res {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(FesError::new(
-            ErrorCode::IoError,
-            format!("failed writing temp file: {e}"),
-        ));
-    }
-    #[cfg(unix)]
-    if let Some(perms) = existing_perms {
-        if let Err(e) = std::fs::set_permissions(&tmp_path, perms) {
-            let _ = std::fs::remove_file(&tmp_path);
-            return Err(FesError::new(
-                ErrorCode::IoError,
-                format!("failed preserving permissions on '{}': {e}", dest.display()),
-            ));
-        }
-    }
-    std::fs::rename(&tmp_path, dest).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp_path);
-        FesError::new(
-            ErrorCode::IoError,
-            format!("failed renaming temp file into '{}': {e}", dest.display()),
-        )
-    })
-}
-
-fn generate_tmp_suffix() -> String {
-    let mut bytes = [0u8; 16];
-    let got_urandom = File::open("/dev/urandom")
-        .and_then(|mut f| {
-            use std::io::Read;
-            f.read_exact(&mut bytes)
-        })
-        .is_ok();
-    if !got_urandom {
-        let mut hasher = blake3::Hasher::new();
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0u128, |d| d.as_nanos());
-        hasher.update(&nanos.to_le_bytes());
-        hasher.update(&std::process::id().to_le_bytes());
-        let seq = TMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
-        hasher.update(&seq.to_le_bytes());
-        let hash = hasher.finalize();
-        bytes.copy_from_slice(&hash.as_bytes()[..16]);
-    }
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(32);
-    for b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    out
-}
-
-fn open_exclusive_tmp(tmp_path: &Path) -> std::io::Result<File> {
-    OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(tmp_path)
-}
-
-pub(crate) fn create_unique_tmp_file(tmp_dir: &Path) -> Result<(PathBuf, File), FesError> {
-    for _ in 0..TMP_CREATE_RETRIES {
-        let suffix = generate_tmp_suffix();
-        let tmp_path = tmp_dir.join(format!(".fes2-tmp-{suffix}"));
-        match open_exclusive_tmp(&tmp_path) {
-            Ok(file) => return Ok((tmp_path, file)),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => {
-                return Err(FesError::new(
-                    ErrorCode::IoError,
-                    format!("failed creating temp file '{}': {e}", tmp_path.display()),
-                ));
-            }
-        }
-    }
-    Err(FesError::new(
-        ErrorCode::IoError,
-        format!(
-            "failed creating unique temp file in '{}' after {TMP_CREATE_RETRIES} attempts",
-            tmp_dir.display()
-        ),
-    ))
-}
-
 pub fn exec_init(req: &InitRequest) -> Result<InitOutcome, FesError> {
     std::fs::create_dir_all(&req.dir).map_err(|e| {
         FesError::new(
@@ -251,7 +135,15 @@ pub fn exec_init(req: &InitRequest) -> Result<InitOutcome, FesError> {
     atomic_write_str(&kb_yaml_path, &yaml)?;
     std::fs::create_dir_all(req.dir.join(".kb").join("meta"))
         .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
-    ensure_gitignore_entry(&req.dir, ".kb/.write.lock")?;
+    for entry in [
+        ".kb/.write.lock",
+        ".kb/.tmp/",
+        ".kb/.pending-delete/",
+        ".fes2-tmp-*",
+        ".fes2-asset-tmp-*",
+    ] {
+        ensure_gitignore_entry(&req.dir, entry)?;
+    }
     Ok(InitOutcome {
         library: format!("local-{inferred_name}"),
         kb: inferred_name,
@@ -354,7 +246,7 @@ pub(crate) fn copy_kb_tree_safe(kb_root: &Path, src: &Path, dst: &Path) -> Resul
         let Some(fname) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        if fname == ".git" || fname == ".write.lock" {
+        if matches!(fname, ".git" | ".write.lock" | ".tmp" | ".pending-delete") {
             continue;
         }
         let meta = std::fs::symlink_metadata(&path).map_err(|e| {
@@ -509,75 +401,4 @@ fn copy_non_entry_inner(
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{atomic_write_bytes, create_unique_tmp_file, open_exclusive_tmp};
-    use fes2_model::ErrorCode;
-    use tempfile::TempDir;
-
-    #[test]
-    fn atomic_write_uses_unpredictable_o_excl_temp_files() {
-        let tmp = TempDir::new().unwrap();
-        let (p1, f1) = create_unique_tmp_file(tmp.path()).unwrap();
-        let (p2, f2) = create_unique_tmp_file(tmp.path()).unwrap();
-        drop((f1, f2));
-        assert_ne!(p1, p2);
-        let name1 = p1.file_name().unwrap().to_str().unwrap();
-        assert!(name1.starts_with(".fes2-tmp-"));
-        assert_eq!(name1.len(), ".fes2-tmp-".len() + 32);
-        let _ = std::fs::remove_file(&p1);
-        let _ = std::fs::remove_file(&p2);
-
-        #[cfg(unix)]
-        {
-            let victim = tmp.path().join("victim.txt");
-            std::fs::write(&victim, "untouched").unwrap();
-            let predictable = tmp
-                .path()
-                .join(format!(".fes2-tmp-{}-0", std::process::id()));
-            std::os::unix::fs::symlink(&victim, &predictable).unwrap();
-
-            let dest = tmp.path().join("target.md");
-            atomic_write_bytes(&dest, b"safe payload").unwrap();
-            assert_eq!(std::fs::read_to_string(&dest).unwrap(), "safe payload");
-            assert_eq!(std::fs::read_to_string(&victim).unwrap(), "untouched");
-        }
-    }
-
-    #[test]
-    fn atomic_write_cleans_temp_files_on_error_and_refuses_planted_symlinks() {
-        let tmp = TempDir::new().unwrap();
-        let dir_dest = tmp.path().join("dest-is-dir");
-        std::fs::create_dir_all(&dir_dest).unwrap();
-
-        let err = atomic_write_bytes(&dir_dest, b"must-clean-up").unwrap_err();
-        assert_eq!(err.code, ErrorCode::IoError);
-
-        let leftovers: Vec<_> = std::fs::read_dir(tmp.path())
-            .unwrap()
-            .flatten()
-            .filter(|e| e.file_name().to_string_lossy().starts_with(".fes2-tmp-"))
-            .collect();
-        assert!(leftovers.is_empty(), "leftover temp files: {leftovers:?}");
-
-        #[cfg(unix)]
-        {
-            let victim = tmp.path().join("victim-direct.txt");
-            std::fs::write(&victim, "original").unwrap();
-            let planted_existing = tmp.path().join(".fes2-tmp-planted-existing");
-            std::os::unix::fs::symlink(&victim, &planted_existing).unwrap();
-            let err_exist = open_exclusive_tmp(&planted_existing).unwrap_err();
-            assert_eq!(err_exist.kind(), std::io::ErrorKind::AlreadyExists);
-            assert_eq!(std::fs::read_to_string(&victim).unwrap(), "original");
-
-            let missing_victim = tmp.path().join("victim-dangling.txt");
-            let planted_dangling = tmp.path().join(".fes2-tmp-planted-dangling");
-            std::os::unix::fs::symlink(&missing_victim, &planted_dangling).unwrap();
-            let err_dangle = open_exclusive_tmp(&planted_dangling).unwrap_err();
-            assert_eq!(err_dangle.kind(), std::io::ErrorKind::AlreadyExists);
-            assert!(!missing_victim.exists());
-        }
-    }
 }

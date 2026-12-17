@@ -81,6 +81,7 @@ pub fn validate_request_params(request: &Request) -> Result<(), FesError> {
         | Request::ArtifactVerify(_)
         | Request::ArtifactSlice(_)
         | Request::Sync { .. }
+        | Request::CacheGc(_)
         | Request::Health => Ok(()),
     }
 }
@@ -216,6 +217,7 @@ fn validate_queue_request_params(request: &Request) -> Result<(), FesError> {
         | Request::ArtifactVerify(_)
         | Request::ArtifactSlice(_)
         | Request::Sync { .. }
+        | Request::CacheGc(_)
         | Request::Health => Ok(()),
     }
 }

@@ -107,6 +107,7 @@ fn http_api_v2_discovery_version_metadata_and_header() -> TestResult {
 
     let daemon = start_daemon(DaemonConfig {
         cwd: kb_dir,
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: None,
         token_file: Some(tmp.path().join("serve.token")),

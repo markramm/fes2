@@ -13,6 +13,7 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn run_fes(cwd: &Path, args: &[&str]) -> Result<(i32, String, String), String> {
     let out = Command::new(env!("CARGO_BIN_EXE_fes"))
+        .env("FES2_CACHE_DIR", cwd.parent().unwrap_or(cwd).join("cache"))
         .arg("-C")
         .arg(cwd)
         .args(args)
@@ -267,6 +268,7 @@ fn daemon_rpc_defaults_discovery_and_noop_sse_suppression() -> TestResult {
 
     let daemon = start_daemon(DaemonConfig {
         cwd: kb_dir.clone(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: None,
         token_file: Some(tmp.path().join("serve.token")),

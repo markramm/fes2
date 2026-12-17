@@ -235,6 +235,7 @@ pub(crate) fn build_link_request(l: LinkArgs) -> Result<Request, FesError> {
             value: serde_json::Value::String(target),
         }],
         dry_run: l.dry_run,
+        force: false,
     }))
 }
 
@@ -315,6 +316,7 @@ pub(crate) fn build_patch_request(p: PatchArgs) -> Result<Request, FesError> {
         reason: p.reason,
         ops,
         dry_run: p.dry_run,
+        force: p.force,
     }))
 }
 

@@ -11,7 +11,7 @@ fn run_fes(
     stdin_data: Option<&str>,
 ) -> std::io::Result<Output> {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fes"));
-    cmd.env("XDG_CACHE_HOME", cache_dir)
+    cmd.env("FES2_CACHE_DIR", cache_dir)
         .env_remove("FES2_FORMAT")
         .env_remove("FES2_ACTOR")
         .env_remove("FES2_AUTHOR")
@@ -309,7 +309,7 @@ fn delete_dry_run_previews_diff_without_removing_files() {
     let del_dry = run_fes_json(
         &kb_dir,
         &cache_dir,
-        &["delete", "delete-preview", "--dry-run"],
+        &["delete", "delete-preview", "--force", "--dry-run"],
         &[],
         None,
     )
@@ -318,10 +318,11 @@ fn delete_dry_run_previews_diff_without_removing_files() {
     assert!(del_dry["diff"].as_str().unwrap().contains("-title:"));
     assert!(md_path.is_file() && meta_path.is_file());
 
+    let hash = del_dry["content_hash"].as_str().unwrap().to_owned();
     run_fes_json(
         &kb_dir,
         &cache_dir,
-        &["delete", "delete-preview"],
+        &["delete", "delete-preview", "--expect-hash", &hash],
         &[],
         None,
     )

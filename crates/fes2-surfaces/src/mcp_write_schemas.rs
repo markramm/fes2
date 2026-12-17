@@ -38,7 +38,7 @@ pub(crate) fn write_entry_tools() -> Vec<Value> {
                 "properties": {
                     "kb": { "type": "string", "description": "Optional knowledge base name when 'id' is unqualified." },
                     "id": { "type": "string", "description": "Entry ID or 'kb:id' handle to patch." },
-                    "expect_hash": { "type": "string", "description": "Whole-file 'blake3:...' CAS guard hash; refuses write with CONFLICT if changed." },
+                    "expect_hash": { "type": "string", "description": "Whole-file 'blake3:...' CAS guard hash (required for replace_body/replace_section unless expect_body_hash is given); refuses write with CONFLICT if changed." },
                     "expect_body_hash": { "type": "string", "description": "Body-only 'blake3:...' CAS guard hash; refuses write with CONFLICT if body changed while allowing concurrent frontmatter edits." },
                     "expect_frontmatter_hash": { "type": "string", "description": "Frontmatter-only 'blake3:...' CAS guard hash; refuses write with CONFLICT if frontmatter changed while allowing concurrent body edits." },
                     "reason": { "type": "string", "description": "Explanation required by guarded state_machine transitions." },
@@ -57,14 +57,15 @@ pub(crate) fn write_entry_tools() -> Vec<Value> {
         ),
         tool_def(
             "kb_move",
-            "Move an entry to a new relative .md path inside its KB.",
+            "Move an entry to a new relative .md path inside its KB (requires expect_hash CAS from kb_get or kb_orient).",
             json!({
                 "type": "object",
-                "required": ["id", "new_rel_path"],
+                "required": ["id", "new_rel_path", "expect_hash"],
                 "properties": {
                     "kb": { "type": "string", "description": "Optional knowledge base name when 'id' is unqualified." },
                     "id": { "type": "string", "description": "Entry ID or 'kb:id' handle to move." },
                     "new_rel_path": { "type": "string", "description": "Destination relative '.md' path inside the KB root." },
+                    "expect_hash": { "type": "string", "description": "Required whole-file 'blake3:...' CAS guard hash obtained from kb_get or kb_orient." },
                     "dry_run": { "type": "boolean", "description": "Preview destination and checks without mutating disk." }
                 },
                 "additionalProperties": false
@@ -74,14 +75,14 @@ pub(crate) fn write_entry_tools() -> Vec<Value> {
         ),
         tool_def(
             "kb_delete",
-            "Delete an entry (retains companion .kb/meta/ ledger with a tombstone record by default; set purge_meta=true to delete the ledger; supports expect_hash CAS and dry_run).",
+            "Delete an entry (requires expect_hash CAS from kb_get or kb_orient; retains companion .kb/meta/ ledger with a tombstone record by default; set purge_meta=true to delete the ledger).",
             json!({
                 "type": "object",
-                "required": ["id"],
+                "required": ["id", "expect_hash"],
                 "properties": {
                     "kb": { "type": "string", "description": "Optional knowledge base name when 'id' is unqualified." },
                     "id": { "type": "string", "description": "Entry ID or 'kb:id' handle to delete." },
-                    "expect_hash": { "type": "string", "description": "Whole-file 'blake3:...' CAS guard hash." },
+                    "expect_hash": { "type": "string", "description": "Required whole-file 'blake3:...' CAS guard hash obtained from kb_get or kb_orient." },
                     "dry_run": { "type": "boolean", "description": "Preview deletion diff without removing files from disk." },
                     "purge_meta": { "type": "boolean", "description": "Permanently remove the companion .kb/meta/ ledger instead of retaining history (defaults to false)." }
                 },

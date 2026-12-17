@@ -57,11 +57,41 @@ jobs:
       - name: Clippy (--no-default-features)
         run: cargo clippy --workspace --all-targets --no-default-features -- -D warnings
       - name: Test workspace (--no-default-features)
-        run: cargo test --workspace --no-default-features
+        env:
+          FES2_DENY_DEFAULT_CACHE: "1"
+        shell: bash
+        run: |
+          set -euo pipefail
+          PY=python3
+          command -v python3 >/dev/null 2>&1 || PY=python
+          before=$($PY -c 'import pathlib; p = pathlib.Path.home() / ".cache" / "fes2"; print(sorted(str(x.relative_to(p)) for x in p.rglob("*")) if p.exists() else [])')
+          cargo test --workspace --no-default-features
+          after=$($PY -c 'import pathlib; p = pathlib.Path.home() / ".cache" / "fes2"; print(sorted(str(x.relative_to(p)) for x in p.rglob("*")) if p.exists() else [])')
+          if [ "$before" != "$after" ]; then
+            echo "ERROR: cargo test modified ~/.cache/fes2!" >&2
+            echo "before=$before" >&2
+            echo "after=$after" >&2
+            exit 1
+          fi
       - name: Clippy (default features)
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test workspace (default features)
-        run: cargo test --workspace
+        env:
+          FES2_DENY_DEFAULT_CACHE: "1"
+        shell: bash
+        run: |
+          set -euo pipefail
+          PY=python3
+          command -v python3 >/dev/null 2>&1 || PY=python
+          before=$($PY -c 'import pathlib; p = pathlib.Path.home() / ".cache" / "fes2"; print(sorted(str(x.relative_to(p)) for x in p.rglob("*")) if p.exists() else [])')
+          cargo test --workspace
+          after=$($PY -c 'import pathlib; p = pathlib.Path.home() / ".cache" / "fes2"; print(sorted(str(x.relative_to(p)) for x in p.rglob("*")) if p.exists() else [])')
+          if [ "$before" != "$after" ]; then
+            echo "ERROR: cargo test modified ~/.cache/fes2!" >&2
+            echo "before=$before" >&2
+            echo "after=$after" >&2
+            exit 1
+          fi
       - name: Lint dogfooded project KB via built fes binary
         run: cargo run --locked -p fes2-surfaces --bin fes -- -C kb lint --format text
       - name: Run executable documentation tests

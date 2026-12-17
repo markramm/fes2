@@ -7,7 +7,9 @@ pub use crate::outcome_lint::{
     BrokenLinkBreakdown, BrokenLinkClassification, KbLintSummary, LintFinding, LintOutcome,
     LintSeverity, QualifiedLinkDetail,
 };
-pub use crate::outcome_write::{EntryProjection, MetaRecordWithStatus, WriteOutcome};
+pub use crate::outcome_write::{
+    CacheGcEntry, CacheGcOutcome, EntryProjection, MetaRecordWithStatus, WriteOutcome,
+};
 use crate::queue::{
     CommitOutcome, LeaseRecord, QueueBoardOutcome, QueuePulseOutcome, QueueReadyOutcome,
 };
@@ -379,6 +381,7 @@ pub enum Outcome {
     ArtifactVerify(ArtifactVerifyOutcome),
     ArtifactSlice(ArtifactSliceOutcome),
     Migrate(MigrateOutcome),
+    CacheGc(CacheGcOutcome),
     Sync(SyncOutcome),
     Health(HealthOutcome),
 }
@@ -416,6 +419,7 @@ impl Outcome {
             | Self::ArtifactVerify(_)
             | Self::ArtifactSlice(_)
             | Self::Migrate(_)
+            | Self::CacheGc(_)
             | Self::Sync(_) => &[],
         }
     }
@@ -451,6 +455,7 @@ impl Outcome {
             Self::ArtifactVerify(_) => "artifact_verify",
             Self::ArtifactSlice(_) => "artifact_slice",
             Self::Migrate(_) => "migrate",
+            Self::CacheGc(_) => "cache_gc",
             Self::Sync(_) => "sync",
             Self::Health(_) => "health",
         }
@@ -499,6 +504,7 @@ impl Outcome {
             "artifact_verify" => dec(kind, value, Self::ArtifactVerify),
             "artifact_slice" => dec(kind, value, Self::ArtifactSlice),
             "migrate" => dec(kind, value, Self::Migrate),
+            "cache_gc" => dec(kind, value, Self::CacheGc),
             "sync" => dec(kind, value, Self::Sync),
             "health" => dec(kind, value, Self::Health),
             _ => Err(FesError::new(

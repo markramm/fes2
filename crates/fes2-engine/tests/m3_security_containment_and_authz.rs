@@ -402,7 +402,9 @@ fn create_and_move_reject_escaping_caller_ids_and_paths() {
                 kb: None,
                 id: bad_move_id.into(),
                 new_rel_path: "components/renamed.md".into(),
+                expect_hash: None,
                 dry_run: false,
+                force: true,
             }))
             .unwrap_err();
         assert_eq!(err.code, ErrorCode::NotFound, "move bad_id={bad_move_id}");
@@ -422,7 +424,9 @@ fn create_and_move_reject_escaping_caller_ids_and_paths() {
                 kb: None,
                 id: "orig".into(),
                 new_rel_path: bad_dest.into(),
+                expect_hash: None,
                 dry_run: false,
+                force: true,
             }))
             .unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidArgument, "move dest={bad_dest}");
@@ -512,7 +516,9 @@ fn create_and_move_block_nested_symlink_dir_and_dangling_md_on_dry_run_and_write
                 kb: None,
                 id: "movable".into(),
                 new_rel_path: bad_dest.into(),
+                expect_hash: None,
                 dry_run: false,
+                force: true,
             }))
             .unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidArgument, "bad_dest={bad_dest}");

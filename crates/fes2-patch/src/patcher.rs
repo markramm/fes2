@@ -6,6 +6,7 @@ use crate::markdown_scan::{
 use crate::yaml_emit::{format_yaml_inline_value, format_yaml_top_level_field};
 use fes2_model::{EntryId, ErrorCode, FesError, PatchOp};
 use similar::TextDiff;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone)]
 pub struct PatchedDocument {
@@ -45,11 +46,74 @@ pub fn apply_patch_ops(raw: &str, ops: &[PatchOp]) -> Result<PatchedDocument, Fe
     }
 
     let reparsed = parse_entry(&current)?;
+    verify_untouched_frontmatter_keys(&initial.fields, &reparsed.fields, ops)?;
     Ok(PatchedDocument {
         content: current,
         changed: true,
         parsed: reparsed,
     })
+}
+
+/// Post-patch semantic oracle: asserts that every frontmatter key NOT targeted by `ops`
+/// exists with the exact same parsed semantic value before and after patching, and that no
+/// unexpected keys appeared.
+pub fn verify_untouched_frontmatter_keys(
+    before: &BTreeMap<String, serde_json::Value>,
+    after: &BTreeMap<String, serde_json::Value>,
+    ops: &[PatchOp],
+) -> Result<(), FesError> {
+    let mut touched = BTreeSet::new();
+    for op in ops {
+        match op {
+            PatchOp::Set { field, .. }
+            | PatchOp::Append { field, .. }
+            | PatchOp::Remove { field, .. }
+            | PatchOp::Unset { field } => {
+                touched.insert(field.as_str());
+            }
+            PatchOp::ReplaceSection { .. }
+            | PatchOp::AppendSection { .. }
+            | PatchOp::ReplaceBlock { .. }
+            | PatchOp::ReplaceBody { .. } => {}
+        }
+    }
+
+    for (key, before_val) in before {
+        if touched.contains(key.as_str()) {
+            continue;
+        }
+        match after.get(key) {
+            None => {
+                return Err(FesError::new(
+                    ErrorCode::ValidationFailed,
+                    format!(
+                        "post-patch semantic invariant violated: untouched frontmatter key '{key}' disappeared"
+                    ),
+                ));
+            }
+            Some(after_val) if after_val != before_val => {
+                return Err(FesError::new(
+                    ErrorCode::ValidationFailed,
+                    format!(
+                        "post-patch semantic invariant violated: untouched frontmatter key '{key}' changed value"
+                    ),
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+
+    for key in after.keys() {
+        if !touched.contains(key.as_str()) && !before.contains_key(key) {
+            return Err(FesError::new(
+                ErrorCode::ValidationFailed,
+                format!(
+                    "post-patch semantic invariant violated: unexpected frontmatter key '{key}' appeared"
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn apply_single_op(raw: &str, op: &PatchOp) -> Result<String, FesError> {

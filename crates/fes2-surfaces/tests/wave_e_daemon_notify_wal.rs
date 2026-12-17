@@ -246,6 +246,7 @@ fn concurrent_daemon_reads_bypass_write_session_lock_and_preserve_authz() -> Tes
 
     let daemon = start_daemon(DaemonConfig {
         cwd: tmp.path().to_path_buf(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: None,
         token_file: Some(tmp.path().join("serve.token")),
@@ -360,6 +361,7 @@ fn notify_watcher_detects_external_md_edit_without_polling_and_shuts_down_cleanl
     // Set fallback sweep to 60s so blind polling cannot possibly fire during this test.
     let daemon = start_daemon(DaemonConfig {
         cwd: tmp.path().to_path_buf(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: None,
         token_file: Some(tmp.path().join("serve.token")),

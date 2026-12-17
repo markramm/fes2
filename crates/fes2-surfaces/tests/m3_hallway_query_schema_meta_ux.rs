@@ -423,6 +423,14 @@ fn cli_meta_log_concise_text_and_full_json() -> TestResult {
     Ok(())
 }
 
+fn assert_text_dry_run(kb_dir: &Path, cache: &Path, args: &[&str]) -> TestResult {
+    let (code, out, err) = run_fes(kb_dir, cache, args)?;
+    assert_eq!(code, 0, "args={args:?} stderr={err}");
+    let hdr = out.lines().next().unwrap_or("");
+    assert!(hdr.contains("(dry-run)"), "args={args:?} hdr={hdr}");
+    Ok(())
+}
+
 #[test]
 fn cli_dry_run_headers_and_mcp_move_dry_run() -> TestResult {
     let tmp = TempDir::new()?;
@@ -434,7 +442,7 @@ fn cli_dry_run_headers_and_mcp_move_dry_run() -> TestResult {
         0
     );
 
-    let (c1, create_dry, e1) = run_fes(
+    assert_text_dry_run(
         &kb_dir,
         &cache,
         &[
@@ -450,12 +458,6 @@ fn cli_dry_run_headers_and_mcp_move_dry_run() -> TestResult {
             "--dry-run",
         ],
     )?;
-    assert_eq!(c1, 0, "stderr: {e1}");
-    assert!(create_dry
-        .lines()
-        .next()
-        .unwrap_or("")
-        .contains("(dry-run)"));
     assert!(!kb_dir.join("notes/d-1.md").exists());
 
     assert_eq!(
@@ -484,14 +486,21 @@ fn cli_dry_run_headers_and_mcp_move_dry_run() -> TestResult {
             "move",
             "d-1",
             "archive/d-1.md",
+            "--force",
             "--dry-run",
         ][..],
-        &["--format", "text", "delete", "d-1", "--dry-run"][..],
+        &["--format", "text", "delete", "d-1", "--force", "--dry-run"][..],
+        &[
+            "--format",
+            "markdown",
+            "move",
+            "d-1",
+            "archive/d-1.md",
+            "--force",
+            "--dry-run",
+        ][..],
     ] {
-        let (code, out, err) = run_fes(&kb_dir, &cache, args)?;
-        assert_eq!(code, 0, "args={args:?} stderr={err}");
-        let hdr = out.lines().next().unwrap_or("");
-        assert!(hdr.contains("(dry-run)"), "args={args:?} hdr={hdr}");
+        assert_text_dry_run(&kb_dir, &cache, args)?;
     }
     assert!(kb_dir.join("notes/d-1.md").is_file());
     assert!(!kb_dir.join("archive/d-1.md").exists());
@@ -499,13 +508,24 @@ fn cli_dry_run_headers_and_mcp_move_dry_run() -> TestResult {
     let mut sess = fes2_engine::Engine::new(&kb_dir)
         .with_cache_dir(&cache)
         .open_session()?;
+    let (cg, got_raw, eg) = run_fes(&kb_dir, &cache, &["--json", "get", "d-1"])?;
+    assert_eq!(cg, 0, "get d-1 stderr={eg}");
+    let d1_hash = serde_json::from_str::<Value>(&got_raw)?["content_hash"]
+        .as_str()
+        .ok_or("d-1 content_hash")?
+        .to_owned();
     let mcp_req = json!({
         "jsonrpc": "2.0",
         "id": 2,
         "method": "tools/call",
         "params": {
             "name": "kb_move",
-            "arguments": { "id": "d-1", "new_rel_path": "archive/d-1.md", "dry_run": true }
+            "arguments": {
+                "id": "d-1",
+                "new_rel_path": "archive/d-1.md",
+                "expect_hash": d1_hash,
+                "dry_run": true
+            }
         }
     })
     .to_string();
@@ -516,19 +536,6 @@ fn cli_dry_run_headers_and_mcp_move_dry_run() -> TestResult {
     assert_eq!(resp["result"]["structuredContent"]["dry_run"], true);
     assert!(kb_dir.join("notes/d-1.md").is_file());
     assert!(!kb_dir.join("archive/d-1.md").exists());
-
-    // Low #1: Markdown write header includes (dry-run)
-    let md_args = [
-        "--format",
-        "markdown",
-        "move",
-        "d-1",
-        "archive/d-1.md",
-        "--dry-run",
-    ];
-    let (cmd, md_dry, emd) = run_fes(&kb_dir, &cache, &md_args)?;
-    assert_eq!(cmd, 0, "stderr: {emd}");
-    assert!(md_dry.lines().next().unwrap_or("").contains("(dry-run)"));
     Ok(())
 }
 

@@ -16,6 +16,7 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 fn run_fes(cwd: &Path, fmt: &str, args: &[&str]) -> TestResult<(i32, String, String)> {
     let cwd_str = cwd.to_str().ok_or("non-utf8 cwd")?;
     let out = Command::new(env!("CARGO_BIN_EXE_fes2"))
+        .env("FES2_CACHE_DIR", cwd.parent().unwrap_or(cwd).join("cache"))
         .args(["-C", cwd_str, "--format", fmt])
         .args(args)
         .stdout(Stdio::piped())
@@ -83,6 +84,7 @@ fn start_test_daemon(
 ) -> TestResult<DaemonHandle> {
     Ok(start_daemon(DaemonConfig {
         cwd: cwd.to_path_buf(),
+        cache_dir: Some(token_file.parent().unwrap_or(cwd).join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: None,
         token_file: Some(token_file.to_path_buf()),
@@ -170,6 +172,7 @@ fn seed_stale_claim(kb: &Path) -> TestResult {
             "summary=Revised summary value",
             "--replace-body",
             body_file.to_str().ok_or("body path")?,
+            "--force",
         ],
     )?;
     assert_eq!(cp, 0, "patch failed: {ep}");

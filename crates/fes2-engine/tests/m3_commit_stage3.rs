@@ -116,6 +116,7 @@ fn literal_pathspec_filenames_with_brackets_never_sweep_sibling_files() {
             expect_hash: None,
             dry_run: false,
             purge_meta: true,
+            force: true,
         }))
         .unwrap();
     let Outcome::Commit(deleted) = engine
@@ -168,6 +169,7 @@ fn commit_works_when_git_status_show_untracked_files_is_no() {
             expect_hash: None,
             dry_run: false,
             purge_meta: false,
+            force: true,
         }))
         .unwrap();
     let Outcome::Commit(c2) = engine
@@ -347,6 +349,7 @@ fn commit_rejects_multi_hop_dangling_symlink_and_purge_meta_removes_dangling_sym
             expect_hash: None,
             dry_run: false,
             purge_meta: true,
+            force: true,
         }))
         .unwrap();
     assert!(dangling_meta.symlink_metadata().is_err());
@@ -462,6 +465,7 @@ fn commit_sha_handles_core_abbrev_4_bracket_branch_and_dry_run_parity() {
             expect_hash: None,
             dry_run: false,
             purge_meta: true,
+            force: true,
         }))
         .unwrap();
     let Outcome::Commit(ad_dry) = engine

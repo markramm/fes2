@@ -80,6 +80,10 @@ pub(crate) fn render_markdown_outcome(outcome: &Outcome, view: RenderView) -> St
         Outcome::ArtifactVerify(v) => render_artifact_verify_markdown(v),
         Outcome::ArtifactSlice(s) => render_artifact_slice_markdown(s),
         Outcome::Migrate(m) => render_migrate_markdown(m),
+        Outcome::CacheGc(c) => format!(
+            "## Cache GC (`{}`)\n\n- Dry run: `{}`\n- Scanned DBs: {}\n- Kept DBs: {}\n- Removed DBs: {} ({} files)\n- Reclaimed bytes: {}",
+            c.cache_dir, c.dry_run, c.scanned_dbs, c.kept_dbs, c.removed_dbs, c.removed_files, c.reclaimed_bytes
+        ),
         Outcome::QueueBoard(_)
         | Outcome::QueueReady(_)
         | Outcome::QueueCheckReady(_)
@@ -520,6 +524,7 @@ fn render_queue_markdown(outcome: &Outcome) -> String {
         | Outcome::ArtifactVerify(_)
         | Outcome::ArtifactSlice(_)
         | Outcome::Migrate(_)
+        | Outcome::CacheGc(_)
         | Outcome::Sync(_)
         | Outcome::Health(_)) => {
             crate::render::render_outcome(other, crate::cli_args::OutputFormat::Text)

@@ -66,6 +66,7 @@ fn daemon_bounds_concurrent_connections_and_sse_subscribers_with_503() -> TestRe
 
     let daemon = start_daemon(DaemonConfig {
         cwd: kb_dir,
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: None,
         token_file: Some(tmp.path().join("token")),
@@ -256,6 +257,7 @@ fn daemon_503_backpressure_recovers_permits_and_serves_concurrent_canonical_enve
     let sock_path = tmp.path().join("daemon.sock");
     let daemon = start_daemon(DaemonConfig {
         cwd: kb_dir,
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: Some(sock_path.clone()),
         token_file: Some(tmp.path().join("token")),

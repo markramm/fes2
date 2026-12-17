@@ -13,7 +13,9 @@ use crate::render_queue::{
     render_queue_pulse_text, render_queue_ready_text, render_queue_retest_due_text,
     render_queue_review_queue_text, render_queue_review_text,
 };
-use crate::render_schema::{render_lint_text, render_migrate_text, render_schema_text};
+use crate::render_schema::{
+    render_cache_gc_text, render_lint_text, render_migrate_text, render_schema_text,
+};
 use fes2_model::{
     EntryProjection, EpistemicState, FesError, NeighborsOutcome, Outcome, QueryOutcome,
 };
@@ -131,6 +133,7 @@ fn render_jsonl_outcome(outcome: &Outcome, tags_only: bool) -> String {
         | Outcome::ArtifactAttach(_)
         | Outcome::ArtifactSlice(_)
         | Outcome::Migrate(_)
+        | Outcome::CacheGc(_)
         | Outcome::Sync(_)
         | Outcome::Health(_)) => serde_json::to_string(other).unwrap_or_else(|_| "{}".to_owned()),
     }
@@ -225,6 +228,7 @@ fn render_ids_outcome(outcome: &Outcome, tags_only: bool) -> String {
         | Outcome::ArtifactVerify(_)
         | Outcome::ArtifactSlice(_)
         | Outcome::Migrate(_)
+        | Outcome::CacheGc(_)
         | Outcome::Sync(_)
         | Outcome::Health(_) => String::new(),
     }
@@ -351,6 +355,7 @@ fn render_text_outcome(outcome: &Outcome, view: RenderView) -> String {
         Outcome::ArtifactVerify(v) => render_artifact_verify_text(v),
         Outcome::ArtifactSlice(s) => render_artifact_slice_text(s),
         Outcome::Migrate(m) => render_migrate_text(m),
+        Outcome::CacheGc(c) => render_cache_gc_text(c),
         Outcome::Sync(s) => render_sync_text(s),
         Outcome::Health(h) => {
             let unrd = if h.unreadable_kbs.is_empty() {

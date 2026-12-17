@@ -248,6 +248,7 @@ fn should_hide_entry_fields(request: &Request) -> bool {
         | Request::ArtifactVerify(_)
         | Request::ArtifactSlice(_)
         | Request::Migrate(_)
+        | Request::CacheGc(_)
         | Request::Sync { .. }
         | Request::Health => false,
     }
@@ -300,6 +301,7 @@ fn dispatch_transport_command(
         Commands::Serve(serve) => Some(daemon::run_serve_with_origins(
             daemon::DaemonConfig {
                 cwd: cwd.to_path_buf(),
+                cache_dir: None,
                 bind: serve.bind.clone(),
                 socket: serve.socket.clone(),
                 token_file: serve.token_file.clone(),
@@ -331,6 +333,7 @@ fn dispatch_transport_command(
         | Commands::Migrate(_)
         | Commands::Sync { .. }
         | Commands::Health
+        | Commands::Cache { .. }
         | Commands::Feedback { .. } => None,
     }
 }
@@ -429,7 +432,7 @@ fn exec_batch_step(
         .map_err(|ce| FesError::new(ErrorCode::InvalidArgument, ce.to_string()))?;
     let req = into_engine_request(sub_cli.command, cwd)?;
     match req {
-        Request::Init(_) | Request::Feedback(_) | Request::Migrate(_) => {
+        Request::Init(_) | Request::Feedback(_) | Request::Migrate(_) | Request::CacheGc(_) => {
             engine.execute_as(&principal, req)
         }
         other @ (Request::Orient(_)

@@ -262,9 +262,28 @@ fn sample_every_request_json() -> &'static [&'static str] {
         r#"{"op":"artifact_verify","params":{}}"#,
         r#"{"op":"artifact_slice","params":{"hash":"0000000000000000000000000000000000000000000000000000000000000000","locator":"line:1"}}"#,
         r#"{"op":"migrate","params":{"source":"."}}"#,
+        r#"{"op":"cache_gc","params":{"dry_run":true}}"#,
         r#"{"op":"sync","params":{}}"#,
         r#"{"op":"health","params":{}}"#,
     ]
+}
+
+#[cfg(unix)]
+fn assert_duplicate_auth_headers_rejected(
+    daemon: &fes2_surfaces::daemon::DaemonHandle,
+    addr: std::net::SocketAddr,
+    tok: &str,
+) -> TestResult {
+    for dup_req in [
+        format!("GET /api/v2/health HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer bad\r\nAuthorization: Bearer {tok}\r\nConnection: close\r\n\r\n"),
+        format!("GET /api/v2/health HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {tok}\r\nauthorization: Bearer bad\r\nConnection: close\r\n\r\n"),
+        format!("GET /api/v2/health HTTP/1.1\r\nHost: {addr}\r\nX-Fes2-Token: bad\r\nX-Fes2-Token: {tok}\r\nConnection: close\r\n\r\n"),
+    ] {
+        let (st, body) = raw_http(daemon, &dup_req)?;
+        assert_eq!(st, 400, "expected 400 for duplicate auth header, body={body}");
+        assert!(body.contains("duplicate"), "body={body}");
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -298,6 +317,7 @@ fn http_rpc_unit_params_discovery_completeness_and_duplicate_auth_headers() -> T
 
     let daemon = start_daemon(DaemonConfig {
         cwd: kb_dir,
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: None,
         token_file: Some(tmp.path().join("serve.token")),
@@ -333,7 +353,7 @@ fn http_rpc_unit_params_discovery_completeness_and_duplicate_auth_headers() -> T
             "missing params for {op}"
         );
     }
-    for local_op in ["init", "migrate", "feedback"] {
+    for local_op in ["init", "migrate", "feedback", "cache_gc"] {
         assert!(!rpc_ops.contains_key(local_op));
     }
 
@@ -365,16 +385,7 @@ fn http_rpc_unit_params_discovery_completeness_and_duplicate_auth_headers() -> T
         assert_eq!(env["error"]["code"], "INVALID_ARGUMENT");
     }
 
-    for dup_req in [
-        format!("GET /api/v2/health HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer bad\r\nAuthorization: Bearer {tok}\r\nConnection: close\r\n\r\n"),
-        format!("GET /api/v2/health HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {tok}\r\nauthorization: Bearer bad\r\nConnection: close\r\n\r\n"),
-        format!("GET /api/v2/health HTTP/1.1\r\nHost: {addr}\r\nX-Fes2-Token: bad\r\nX-Fes2-Token: {tok}\r\nConnection: close\r\n\r\n"),
-    ] {
-        let (st, body) = raw_http(&daemon, &dup_req)?;
-        assert_eq!(st, 400, "expected 400 for duplicate auth header, body={body}");
-        assert!(body.contains("duplicate"), "body={body}");
-    }
-
+    assert_duplicate_auth_headers_rejected(&daemon, addr, &tok)?;
     daemon.shutdown();
     Ok(())
 }

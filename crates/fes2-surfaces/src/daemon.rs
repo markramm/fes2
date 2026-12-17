@@ -30,6 +30,7 @@ use std::time::Duration;
 
 pub struct DaemonConfig {
     pub cwd: PathBuf,
+    pub cache_dir: Option<PathBuf>,
     pub bind: String,
     pub socket: Option<PathBuf>,
     pub token_file: Option<PathBuf>,
@@ -276,9 +277,11 @@ pub fn start_daemon_with_origins(
     let authorizer: Arc<dyn Authorizer> = cfg
         .authorizer
         .unwrap_or_else(|| Arc::new(AllowAllAuthorizer));
-    let session = Engine::new(&cfg.cwd)
-        .with_authorizer(Arc::clone(&authorizer))
-        .open_session()?;
+    let mut engine = Engine::new(&cfg.cwd).with_authorizer(Arc::clone(&authorizer));
+    if let Some(cache_dir) = &cfg.cache_dir {
+        engine = engine.with_cache_dir(cache_dir);
+    }
+    let session = engine.open_session()?;
     let read_session = session.open_read_session()?;
     let kb_root_map = session.kb_root_map();
     let mut kb_roots = session.kb_roots();

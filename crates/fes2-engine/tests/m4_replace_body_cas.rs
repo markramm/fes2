@@ -329,6 +329,7 @@ fn cas_conflicts_return_structured_layer_hashes() {
             expect_hash: Some("blake3:wrong".into()),
             dry_run: false,
             purge_meta: false,
+            force: false,
         }))
         .unwrap_err();
     assert_eq!(del_err.code, ErrorCode::Conflict);

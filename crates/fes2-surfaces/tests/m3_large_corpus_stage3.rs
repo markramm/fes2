@@ -73,6 +73,7 @@ fn daemon_clamps_sse_below_connections_cleans_up_subscribers_and_marks_unix_over
     let sock_path = tmp.path().join("daemon.sock");
     let daemon = start_daemon(DaemonConfig {
         cwd: kb_dir.clone(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: Some(sock_path.clone()),
         token_file: Some(tmp.path().join("token")),

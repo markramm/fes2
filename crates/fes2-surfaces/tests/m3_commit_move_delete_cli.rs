@@ -6,7 +6,7 @@ use tempfile::TempDir;
 
 fn run_fes(kb_dir: &Path, cache_dir: &Path, args: &[&str]) -> Result<Output, String> {
     Command::new(env!("CARGO_BIN_EXE_fes"))
-        .env("XDG_CACHE_HOME", cache_dir)
+        .env("FES2_CACHE_DIR", cache_dir)
         .env_remove("FES2_FORMAT")
         .env_remove("FES2_ACTOR")
         .env_remove("FES2_AUTHOR")
@@ -97,7 +97,7 @@ fn cli_delete_move_and_commit_across_separate_processes() {
     run_git(&repo, &["add", "staged.txt"]).unwrap();
 
     // 1. Default `fes delete` keeps `.kb/meta/` with tombstone + `fes commit` succeeds
-    run_fes_json(&kb_dir, &cache_dir, &["delete", "n-del-keep"]).unwrap();
+    run_fes_json(&kb_dir, &cache_dir, &["delete", "n-del-keep", "--force"]).unwrap();
     assert!(!kb_dir.join("notes/n-del-keep.md").exists());
     assert!(kb_dir.join(".kb/meta/n-del-keep.jsonl").exists());
     let c1 = run_fes_json(
@@ -112,7 +112,7 @@ fn cli_delete_move_and_commit_across_separate_processes() {
     run_fes_json(
         &kb_dir,
         &cache_dir,
-        &["delete", "n-del-purge", "--purge-meta"],
+        &["delete", "n-del-purge", "--purge-meta", "--force"],
     )
     .unwrap();
     assert!(!kb_dir.join("notes/n-del-purge.md").exists());
@@ -129,7 +129,7 @@ fn cli_delete_move_and_commit_across_separate_processes() {
     run_fes_json(
         &kb_dir,
         &cache_dir,
-        &["move", "n-move", "archive/n-move.md"],
+        &["move", "n-move", "archive/n-move.md", "--force"],
     )
     .unwrap();
     let c3 = run_fes_json(
@@ -156,8 +156,39 @@ fn cli_delete_move_and_commit_across_separate_processes() {
 fn mcp_preserves_15_tools_and_supports_kb_delete_purge_meta() {
     let (_tmp, _repo, kb_dir, cache_dir) = setup_git_kb().unwrap();
 
+    let keep_created = run_fes_json(
+        &kb_dir,
+        &cache_dir,
+        &[
+            "create",
+            "--id",
+            "mcp-keep",
+            "--title",
+            "Keep Meta",
+            "--body",
+            "Body.",
+        ],
+    )
+    .unwrap();
+    let keep_hash = keep_created["content_hash"].as_str().unwrap().to_owned();
+    let purge_created = run_fes_json(
+        &kb_dir,
+        &cache_dir,
+        &[
+            "create",
+            "--id",
+            "mcp-purge",
+            "--title",
+            "Purge Meta",
+            "--body",
+            "Body.",
+        ],
+    )
+    .unwrap();
+    let purge_hash = purge_created["content_hash"].as_str().unwrap().to_owned();
+
     let mut child = Command::new(env!("CARGO_BIN_EXE_fes"))
-        .env("XDG_CACHE_HOME", &cache_dir)
+        .env("FES2_CACHE_DIR", &cache_dir)
         .arg("-C")
         .arg(&kb_dir)
         .arg("mcp")
@@ -171,11 +202,9 @@ fn mcp_preserves_15_tools_and_supports_kb_delete_purge_meta() {
         let mut sin = child.stdin.take().unwrap();
         let reqs = [
             json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
-            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kb_create","arguments":{"id":"mcp-keep","title":"Keep Meta","body":"Body."}}}),
-            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"kb_create","arguments":{"id":"mcp-purge","title":"Purge Meta","body":"Body."}}}),
-            json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"kb_meta_append","arguments":{"id":"mcp-purge","kind":"work_log","note":"Will purge"}}}),
-            json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"kb_delete","arguments":{"id":"mcp-keep"}}}),
-            json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"kb_delete","arguments":{"id":"mcp-purge","purge_meta":true}}}),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kb_meta_append","arguments":{"id":"mcp-purge","kind":"work_log","note":"Will purge"}}}),
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"kb_delete","arguments":{"id":"mcp-keep","expect_hash":keep_hash}}}),
+            json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"kb_delete","arguments":{"id":"mcp-purge","expect_hash":purge_hash,"purge_meta":true}}}),
         ];
         for r in reqs {
             writeln!(sin, "{r}").unwrap();
@@ -187,7 +216,7 @@ fn mcp_preserves_15_tools_and_supports_kb_delete_purge_meta() {
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    assert_eq!(lines.len(), 6);
+    assert_eq!(lines.len(), 4);
 
     let tools = lines[0]["result"]["tools"].as_array().unwrap();
     assert_eq!(tools.len(), 15, "ADR-0003 requires strictly 15 MCP tools");
@@ -196,8 +225,8 @@ fn mcp_preserves_15_tools_and_supports_kb_delete_purge_meta() {
         .get("purge_meta")
         .is_some());
 
-    assert_eq!(lines[4]["result"]["isError"], false);
-    assert_eq!(lines[5]["result"]["isError"], false);
+    assert_eq!(lines[2]["result"]["isError"], false);
+    assert_eq!(lines[3]["result"]["isError"], false);
     assert!(!kb_dir.join("notes/mcp-keep.md").exists());
     assert!(kb_dir.join(".kb/meta/mcp-keep.jsonl").exists());
     assert!(!kb_dir.join("notes/mcp-purge.md").exists());

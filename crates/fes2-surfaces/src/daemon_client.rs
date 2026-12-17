@@ -31,7 +31,7 @@ pub fn try_execute_via_daemon(
     }
     if matches!(
         request,
-        Request::Init(_) | Request::Feedback(_) | Request::Migrate(_)
+        Request::Init(_) | Request::Feedback(_) | Request::Migrate(_) | Request::CacheGc(_)
     ) {
         return None;
     }

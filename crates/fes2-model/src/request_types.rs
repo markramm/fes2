@@ -122,3 +122,9 @@ pub struct FeedbackRequest {
     #[serde(default)]
     pub worked_well: Option<String>,
 }
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct CacheGcRequest {
+    #[serde(default)]
+    pub dry_run: bool,
+}

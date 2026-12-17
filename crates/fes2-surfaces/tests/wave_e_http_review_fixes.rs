@@ -205,6 +205,7 @@ fn sse_redacts_cross_kb_orient_claim_and_meta_epistemic_refs() -> TestResult {
     seed_two_kbs_with_cross_kb_link(tmp.path())?;
     let daemon = start_daemon(DaemonConfig {
         cwd: tmp.path().to_path_buf(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: None,
         token_file: Some(tmp.path().join("serve.token")),
@@ -307,6 +308,7 @@ fn explicit_invalid_bearer_header_does_not_fall_back_to_session_cookie() -> Test
     seed_two_kbs_with_cross_kb_link(tmp.path())?;
     let daemon = start_daemon(DaemonConfig {
         cwd: tmp.path().to_path_buf(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: None,
         token_file: Some(tmp.path().join("serve.token")),

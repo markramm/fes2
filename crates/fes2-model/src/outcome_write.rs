@@ -67,3 +67,24 @@ pub struct WriteOutcome {
     pub diff: Option<String>,
     pub epistemic_state: EpistemicState,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CacheGcEntry {
+    pub path: String,
+    pub bytes: u64,
+    pub missing_roots: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub companion_files: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CacheGcOutcome {
+    pub cache_dir: String,
+    pub dry_run: bool,
+    pub scanned_dbs: usize,
+    pub kept_dbs: usize,
+    pub removed_dbs: usize,
+    pub removed_files: usize,
+    pub reclaimed_bytes: u64,
+    pub removed: Vec<CacheGcEntry>,
+}

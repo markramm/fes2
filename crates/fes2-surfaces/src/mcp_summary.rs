@@ -73,6 +73,10 @@ pub(crate) fn summarize_outcome_for_mcp(outcome: &Outcome) -> String {
         Outcome::ArtifactVerify(v) => summarize_artifact_verify_mcp(v),
         Outcome::ArtifactSlice(s) => summarize_artifact_slice_mcp(s),
         Outcome::Migrate(m) => summarize_migrate(m),
+        Outcome::CacheGc(c) => format!(
+            "cache gc {} (dry_run={}, scanned={}, kept={}, removed_dbs={}, reclaimed_bytes={})",
+            c.cache_dir, c.dry_run, c.scanned_dbs, c.kept_dbs, c.removed_dbs, c.reclaimed_bytes
+        ),
         Outcome::Sync(s) => summarize_sync(s),
         Outcome::Health(h) => format!(
             "[{}] KBs=[{}] entries={} cache={}",
@@ -230,6 +234,7 @@ fn summarize_queue_outcome(outcome: &Outcome) -> String {
         | Outcome::ArtifactVerify(_)
         | Outcome::ArtifactSlice(_)
         | Outcome::Migrate(_)
+        | Outcome::CacheGc(_)
         | Outcome::Sync(_)
         | Outcome::Health(_) => String::new(),
     }

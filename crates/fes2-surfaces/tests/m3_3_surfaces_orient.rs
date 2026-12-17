@@ -354,6 +354,7 @@ fn http_request(daemon: &fes2_surfaces::daemon::DaemonHandle, raw_req: &str) -> 
 fn assert_http_rpc_cold_copy(tmp_path: &Path, kb_dir: &Path) {
     let daemon = start_daemon(DaemonConfig {
         cwd: kb_dir.to_path_buf(),
+        cache_dir: Some(tmp_path.join("cache")),
         bind: "127.0.0.1:0".to_owned(),
         socket: None,
         token_file: Some(tmp_path.join("state/serve.token")),

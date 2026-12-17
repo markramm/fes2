@@ -351,3 +351,13 @@ pub enum LibrarySubcommand {
         path: Option<PathBuf>,
     },
 }
+
+#[derive(Debug, Subcommand)]
+pub enum CacheSubcommand {
+    /// Remove orphaned per-KB SQLite cache databases whose source KB roots no longer exist on disk
+    Gc {
+        /// Preview orphaned cache databases and reclaimable bytes without deleting files
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+    },
+}

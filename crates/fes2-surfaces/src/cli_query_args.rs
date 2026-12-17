@@ -214,6 +214,9 @@ pub struct PatchArgs {
     /// Preview unified diff and simulated post-patch `epistemic_state` without writing bytes
     #[arg(long = "dry-run")]
     pub dry_run: bool,
+    /// Bypass required `--expect-hash` (or `--expect-body-hash`) CAS guard for destructive `--replace-body` / `--replace-section` patches on the CLI
+    #[arg(long)]
+    pub force: bool,
 }
 
 #[derive(Debug, Args)]

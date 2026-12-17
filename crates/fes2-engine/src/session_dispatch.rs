@@ -2,9 +2,9 @@ use crate::authz::{Authorizer, ScopedLibrary};
 use crate::library::LibraryContext;
 use crate::ops_sync::{exec_sync, SyncDispatchMeta};
 use crate::{
-    fs_lock, ops_artifact, ops_commit, ops_lint, ops_meta, ops_meta_proviso, ops_migrate,
-    ops_orient, ops_queue, ops_queue_durable, ops_queue_inspect, ops_queue_workflows, ops_read,
-    ops_schema, ops_write,
+    fs_lock, ops_artifact, ops_cache, ops_commit, ops_lint, ops_meta, ops_meta_proviso,
+    ops_migrate, ops_orient, ops_queue, ops_queue_durable, ops_queue_inspect, ops_queue_workflows,
+    ops_read, ops_schema, ops_write,
 };
 use fes2_index::{SemanticQueryContext, SqliteIndex, SqliteReadPool};
 use fes2_model::{split_entry_ref, Capability, ErrorCode, FesError, Outcome, Principal, Request};
@@ -60,7 +60,8 @@ pub fn is_read_only_request(request: &Request) -> bool {
         | Request::Sync { .. }
         | Request::Init(_)
         | Request::Feedback(_)
-        | Request::Migrate(_) => false,
+        | Request::Migrate(_)
+        | Request::CacheGc(_) => false,
     }
 }
 
@@ -270,6 +271,7 @@ pub(crate) fn extract_scoped_kbs(req: &Request) -> Option<Vec<String>> {
         | Request::Init(_)
         | Request::Feedback(_)
         | Request::Migrate(_)
+        | Request::CacheGc(_)
         | Request::Health => None,
     }
 }
@@ -359,7 +361,8 @@ pub(crate) fn dispatch_read_only(
         | Request::Sync { .. }
         | Request::Init(_)
         | Request::Feedback(_)
-        | Request::Migrate(_) => Err(FesError::new(
+        | Request::Migrate(_)
+        | Request::CacheGc(_) => Err(FesError::new(
             ErrorCode::InvalidArgument,
             "unexpected writable request in dispatch_read_only",
         )),
@@ -465,6 +468,10 @@ pub(crate) fn dispatch_with_index(
             scoped.require_host_admin("migrate")?;
             ops_migrate::exec_migrate(&req).map(Outcome::Migrate)
         }
+        Request::CacheGc(req) => {
+            scoped.require_host_admin("cache_gc")?;
+            ops_cache::exec_cache_gc(ctx.cache_db_path.parent(), &req).map(Outcome::CacheGc)
+        }
     }
 }
 
@@ -555,6 +562,7 @@ fn dispatch_queue_request(
         | Request::ArtifactVerify(_)
         | Request::ArtifactSlice(_)
         | Request::Migrate(_)
+        | Request::CacheGc(_)
         | Request::Sync { .. }
         | Request::Health => Err(FesError::new(
             ErrorCode::InvalidArgument,

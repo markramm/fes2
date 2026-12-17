@@ -77,15 +77,39 @@ pub(crate) fn build_patch(obj: &Obj) -> Result<Request, FesError> {
             "kb_patch 'ops' must not be empty",
         ));
     }
+    let expect_hash = opt_str(obj, "expect_hash")?;
+    let expect_body_hash = opt_str(obj, "expect_body_hash")?;
+    let expect_frontmatter_hash = opt_str(obj, "expect_frontmatter_hash")?;
+    let has_destructive_body = ops.iter().any(|op| {
+        matches!(
+            op,
+            PatchOp::ReplaceBody { .. } | PatchOp::ReplaceSection { .. }
+        )
+    });
+    if has_destructive_body
+        && expect_hash.as_deref().is_none_or(|s| s.trim().is_empty())
+        && expect_body_hash
+            .as_deref()
+            .is_none_or(|s| s.trim().is_empty())
+    {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "kb_patch with 'replace_body' or 'replace_section' requires 'expect_hash' (or 'expect_body_hash')",
+        )
+        .with_suggestion(
+            "Call kb_get or kb_orient first to obtain content_hash (or body_hash) and pass it as expect_hash.",
+        ));
+    }
     Ok(Request::Patch(PatchRequest {
         kb: opt_str(obj, "kb")?,
         id: req_str(obj, "id")?,
-        expect_hash: opt_str(obj, "expect_hash")?,
-        expect_body_hash: opt_str(obj, "expect_body_hash")?,
-        expect_frontmatter_hash: opt_str(obj, "expect_frontmatter_hash")?,
+        expect_hash,
+        expect_body_hash,
+        expect_frontmatter_hash,
         reason: opt_str(obj, "reason")?,
         ops,
         dry_run: opt_bool(obj, "dry_run")?.unwrap_or(false),
+        force: false,
     }))
 }
 
@@ -180,23 +204,46 @@ fn parse_patch_op(val: &Value) -> Result<PatchOp, FesError> {
 }
 
 pub(crate) fn build_move(obj: &Obj) -> Result<Request, FesError> {
-    reject_unknown(obj, &["kb", "id", "new_rel_path", "dry_run"])?;
+    reject_unknown(obj, &["kb", "id", "new_rel_path", "expect_hash", "dry_run"])?;
+    let expect_hash = opt_str(obj, "expect_hash")?;
+    if expect_hash.as_deref().is_none_or(|s| s.trim().is_empty()) {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "kb_move requires 'expect_hash' CAS precondition",
+        )
+        .with_suggestion(
+            "Call kb_get or kb_orient first to obtain content_hash and pass it as expect_hash.",
+        ));
+    }
     Ok(Request::Move(MoveRequest {
         kb: opt_str(obj, "kb")?,
         id: req_str(obj, "id")?,
         new_rel_path: req_str(obj, "new_rel_path")?,
+        expect_hash,
         dry_run: opt_bool(obj, "dry_run")?.unwrap_or(false),
+        force: false,
     }))
 }
 
 pub(crate) fn build_delete(obj: &Obj) -> Result<Request, FesError> {
     reject_unknown(obj, &["kb", "id", "expect_hash", "dry_run", "purge_meta"])?;
+    let expect_hash = opt_str(obj, "expect_hash")?;
+    if expect_hash.as_deref().is_none_or(|s| s.trim().is_empty()) {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "kb_delete requires 'expect_hash' CAS precondition",
+        )
+        .with_suggestion(
+            "Call kb_get or kb_orient first to obtain content_hash and pass it as expect_hash.",
+        ));
+    }
     Ok(Request::Delete(DeleteRequest {
         kb: opt_str(obj, "kb")?,
         id: req_str(obj, "id")?,
-        expect_hash: opt_str(obj, "expect_hash")?,
+        expect_hash,
         dry_run: opt_bool(obj, "dry_run")?.unwrap_or(false),
         purge_meta: opt_bool(obj, "purge_meta")?.unwrap_or(false),
+        force: false,
     }))
 }
 

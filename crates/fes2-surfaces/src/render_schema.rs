@@ -322,6 +322,24 @@ fn render_type_summary(
     any_collapsed
 }
 
+pub(crate) fn render_cache_gc_text(c: &fes2_model::CacheGcOutcome) -> String {
+    let mode = if c.dry_run { " (dry-run)" } else { "" };
+    let verb = if c.dry_run { "would remove" } else { "removed" };
+    let mut lines = vec![format!(
+        "cache gc{mode}: {} — scanned={} kept={} {verb}={} ({} files, {} bytes)",
+        c.cache_dir, c.scanned_dbs, c.kept_dbs, c.removed_dbs, c.removed_files, c.reclaimed_bytes
+    )];
+    for item in &c.removed {
+        lines.push(format!(
+            "  - {} ({} bytes; missing roots: {})",
+            item.path,
+            item.bytes,
+            item.missing_roots.join(", ")
+        ));
+    }
+    lines.join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::render_schema_text;

@@ -4,7 +4,7 @@ use tempfile::TempDir;
 
 fn run_fes(kb_dir: &Path, cache_dir: &Path, args: &[&str]) -> std::io::Result<Output> {
     Command::new(env!("CARGO_BIN_EXE_fes"))
-        .env("XDG_CACHE_HOME", cache_dir)
+        .env("FES2_CACHE_DIR", cache_dir)
         .env_remove("FES2_FORMAT")
         .env_remove("FES2_ACTOR")
         .env_remove("FES2_AUTHOR")

@@ -92,7 +92,9 @@ fn build_denied_write_requests() -> Vec<(&'static str, Request)> {
                 kb: Some("ref".into()),
                 id: "t-1".into(),
                 new_rel_path: "tickets/t-1-moved.md".into(),
+                expect_hash: None,
                 dry_run: false,
+                force: true,
             }),
         ),
         (
@@ -103,6 +105,7 @@ fn build_denied_write_requests() -> Vec<(&'static str, Request)> {
                 expect_hash: None,
                 dry_run: false,
                 purge_meta: false,
+                force: true,
             }),
         ),
     ]

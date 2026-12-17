@@ -74,6 +74,7 @@ fn http_header_hardening_case_insensitive_bearer_duplicate_headers_and_ux_messag
     seed_public_kb(tmp.path()).unwrap();
     let daemon = start_daemon(DaemonConfig {
         cwd: tmp.path().to_path_buf(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: None,
         token_file: Some(tmp.path().join("serve.token")),
@@ -168,6 +169,7 @@ fn per_actor_session_cap_evicts_own_oldest_without_evicting_other_actors() {
     seed_public_kb(tmp.path()).unwrap();
     let daemon = start_daemon(DaemonConfig {
         cwd: tmp.path().to_path_buf(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: None,
         token_file: Some(tmp.path().join("serve.token")),
@@ -240,6 +242,7 @@ fn unix_socket_rejects_host_ops_and_symlink_token_or_parent_dir() {
     std::os::unix::fs::symlink(&victim, &sym_token).unwrap();
     let err_tok = start_daemon(DaemonConfig {
         cwd: tmp.path().to_path_buf(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: None,
         token_file: Some(sym_token),
@@ -258,6 +261,7 @@ fn unix_socket_rejects_host_ops_and_symlink_token_or_parent_dir() {
     std::os::unix::fs::symlink(&real_dir, &sym_dir).unwrap();
     let err_dir = start_daemon(DaemonConfig {
         cwd: tmp.path().to_path_buf(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: Some(sym_dir.join("fes2.sock")),
         token_file: Some(tmp.path().join("ok.token")),
@@ -272,6 +276,7 @@ fn unix_socket_rejects_host_ops_and_symlink_token_or_parent_dir() {
     let sock_path = tmp.path().join("fes2.sock");
     let daemon = start_daemon(DaemonConfig {
         cwd: tmp.path().to_path_buf(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: Some(sock_path.clone()),
         token_file: Some(tmp.path().join("ok.token")),

@@ -353,6 +353,7 @@ fn http_rpc_supports_replace_body_disjoint_cas_and_structured_conflict_hashes() 
 
     let cfg = DaemonConfig {
         cwd: kb_dir,
+        cache_dir: Some(cache_dir.clone()),
         bind: "127.0.0.1:0".into(),
         socket: None,
         token_file: Some(tmp.path().join("serve.token")),

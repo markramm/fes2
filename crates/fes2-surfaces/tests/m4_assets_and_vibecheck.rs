@@ -158,6 +158,7 @@ fn seed_asset_library(root: &Path) -> TestResult {
 fn start_assets_daemon(root: &Path, origin: &str) -> Result<DaemonHandle, Box<dyn Error>> {
     let cfg = DaemonConfig {
         cwd: root.to_path_buf(),
+        cache_dir: Some(root.join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: None,
         token_file: Some(root.join("serve.token")),

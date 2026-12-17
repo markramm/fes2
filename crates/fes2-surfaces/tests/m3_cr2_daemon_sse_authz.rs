@@ -272,6 +272,7 @@ fn commit_created_sse_authz_and_scoped_fs_synced_block_secret_leaks() -> TestRes
 
     let daemon = start_daemon(DaemonConfig {
         cwd: tmp.path().to_path_buf(),
+        cache_dir: Some(cache.clone()),
         bind: "127.0.0.1:0".into(),
         socket: None,
         token_file: Some(tmp.path().join("serve.token")),

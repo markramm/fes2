@@ -2,6 +2,7 @@ use crate::library::{LibraryContext, UserConfigToml};
 use fes2_index::SqliteIndex;
 use fes2_model::{ErrorCode, FesError};
 use fes2_patch::compute_blake3_hex;
+use std::cell::RefCell;
 use std::fs::OpenOptions;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -9,6 +10,29 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 static CACHE_PROBE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    static SCOPED_CACHE_DIR_OVERRIDE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn with_scoped_cache_dir_override<T>(
+    override_dir: Option<&Path>,
+    f: impl FnOnce() -> T,
+) -> T {
+    struct ResetGuard(Option<PathBuf>);
+    impl Drop for ResetGuard {
+        fn drop(&mut self) {
+            SCOPED_CACHE_DIR_OVERRIDE.with(|cell| {
+                *cell.borrow_mut() = self.0.take();
+            });
+        }
+    }
+    let prev = SCOPED_CACHE_DIR_OVERRIDE.with(|cell| {
+        std::mem::replace(&mut *cell.borrow_mut(), override_dir.map(Path::to_path_buf))
+    });
+    let _guard = ResetGuard(prev);
+    f()
+}
 
 pub(crate) fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME")
@@ -220,26 +244,48 @@ fn ensure_writable_cache_dir(dir: &Path, source: &str) -> Result<PathBuf, FesErr
     )))
 }
 
-fn resolve_cache_dir(override_dir: Option<&Path>) -> Result<PathBuf, FesError> {
+pub(crate) fn env_is_truthy(key: &str) -> bool {
+    env_non_empty(key)
+        .is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+}
+
+pub(crate) fn resolve_cache_dir_path(
+    override_dir: Option<&Path>,
+) -> Result<(PathBuf, &'static str), FesError> {
     if let Some(dir) = override_dir {
-        return ensure_writable_cache_dir(dir, "cache_dir_override");
+        return Ok((dir.to_path_buf(), "cache_dir_override"));
+    }
+    if let Some(scoped) = SCOPED_CACHE_DIR_OVERRIDE.with(|cell| cell.borrow().clone()) {
+        return Ok((scoped, "cache_dir_override"));
     }
     if let Some(env_dir) = env_non_empty("FES2_CACHE_DIR") {
         let path = expand_tilde(&env_dir);
-        return ensure_writable_cache_dir(&path, "FES2_CACHE_DIR");
+        return Ok((path, "FES2_CACHE_DIR"));
+    }
+    if cfg!(test) || env_is_truthy("FES2_DENY_DEFAULT_CACHE") {
+        return Err(cache_dir_error(
+            "refusing default FeS2 cache directory (~/.cache/fes2 or $XDG_CACHE_HOME/fes2) \
+             while default-cache guard (FES2_DENY_DEFAULT_CACHE / test mode) is active"
+                .to_owned(),
+        ));
     }
     if let Some(xdg) = env_non_empty("XDG_CACHE_HOME") {
         let candidate = expand_tilde(&xdg).join("fes2");
-        return ensure_writable_cache_dir(&candidate, "XDG_CACHE_HOME");
+        return Ok((candidate, "XDG_CACHE_HOME"));
     }
     if let Some(home) = home_dir() {
         let candidate = home.join(".cache").join("fes2");
-        return ensure_writable_cache_dir(&candidate, "HOME");
+        return Ok((candidate, "HOME"));
     }
     Err(cache_dir_error(
         "cannot determine FeS2 cache directory: none of FES2_CACHE_DIR, XDG_CACHE_HOME, or HOME is set"
             .to_owned(),
     ))
+}
+
+fn resolve_cache_dir(override_dir: Option<&Path>) -> Result<PathBuf, FesError> {
+    let (dir, source) = resolve_cache_dir_path(override_dir)?;
+    ensure_writable_cache_dir(&dir, source)
 }
 
 fn sanitize_cache_name_segment(raw: &str) -> String {
@@ -319,6 +365,13 @@ pub(crate) fn sync_specific_kbs(
         let Ok(handle) = ctx.resolve_kb(Some(name)) else {
             continue;
         };
+        if let Err(err) = crate::ops_delete_journal::reconcile_pending_deletes_unlocked(handle) {
+            if is_unreadable_error(&err) {
+                demoted.push((name.clone(), err));
+                continue;
+            }
+            return Err(err);
+        }
         match index.sync_kb(&handle.as_disk_source()) {
             Ok(st) => {
                 out.files_indexed += st.files_indexed;

@@ -112,9 +112,11 @@ pub(crate) fn write_contained_asset(
     check_existing_asset_target(&target_path, allow_overwrite)?;
 
     let rand_suffix = unique_asset_tmp_suffix();
-    // Distinct dotfile prefix avoids racing with KbWriteLock `.fes2-tmp-*` cleanup
-    // while still being ignored by fs_scan dotfile rules.
-    let tmp_path = parent_dir.join(format!(".fes2-asset-tmp-{rand_suffix}"));
+    // Place asset temp files in `<kb_root>/.kb/.tmp/` (with self-ignoring `.gitignore`)
+    // so crashed uploads never leave untracked files in `git status`, while staying on the
+    // same filesystem for atomic link/rename.
+    let tmp_dir = resolve_asset_tmp_dir(&canon_root, &parent_dir);
+    let tmp_path = tmp_dir.join(format!(".fes2-asset-tmp-{rand_suffix}"));
     write_temp_asset_file(&tmp_path, body)?;
 
     // Re-verify parent containment immediately before link/rename.
@@ -129,7 +131,7 @@ pub(crate) fn write_contained_asset(
         let link_res = std::fs::hard_link(&tmp_path, &target_path);
         let _ = std::fs::remove_file(&tmp_path);
         return match link_res {
-            Ok(()) => Ok(()),
+            Ok(()) => sync_asset_dir(&parent_dir),
             Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(AssetError::Conflict(
                 "asset already exists and overwrite=false".to_owned(),
             )),
@@ -146,7 +148,53 @@ pub(crate) fn write_contained_asset(
     std::fs::rename(&tmp_path, &target_path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp_path);
         AssetError::Internal(format!("failed committing uploaded asset: {e}"))
-    })
+    })?;
+    sync_asset_dir(&parent_dir)
+}
+
+fn resolve_asset_tmp_dir(canon_root: &Path, fallback: &Path) -> PathBuf {
+    let kb_dir = canon_root.join(".kb");
+    if let Ok(meta) = std::fs::symlink_metadata(&kb_dir) {
+        if is_symlink_or_reparse(&meta) || !meta.is_dir() {
+            return fallback.to_path_buf();
+        }
+    } else if std::fs::create_dir(&kb_dir).is_err() {
+        return fallback.to_path_buf();
+    }
+    let tmp_dir = kb_dir.join(".tmp");
+    if let Ok(meta) = std::fs::symlink_metadata(&tmp_dir) {
+        if is_symlink_or_reparse(&meta) || !meta.is_dir() {
+            return fallback.to_path_buf();
+        }
+    } else if std::fs::create_dir(&tmp_dir).is_err() {
+        return fallback.to_path_buf();
+    }
+    let ignore_path = tmp_dir.join(".gitignore");
+    if std::fs::symlink_metadata(&ignore_path).is_err() {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        apply_nofollow_write(&mut opts);
+        if let Ok(mut f) = opts.open(&ignore_path) {
+            let _ = f.write_all(b"*\n").and_then(|()| f.sync_all());
+        }
+    }
+    tmp_dir
+}
+
+fn sync_asset_dir(dir: &Path) -> Result<(), AssetError> {
+    #[cfg(unix)]
+    if let Ok(file) = std::fs::File::open(dir) {
+        if let Err(err) = file.sync_all() {
+            if !matches!(err.kind(), ErrorKind::InvalidInput | ErrorKind::Unsupported) {
+                return Err(AssetError::Internal(format!(
+                    "failed syncing asset directory: {err}"
+                )));
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+    Ok(())
 }
 
 fn unique_asset_tmp_suffix() -> String {

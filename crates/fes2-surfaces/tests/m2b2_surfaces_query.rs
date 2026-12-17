@@ -8,6 +8,7 @@ use tempfile::TempDir;
 
 fn run_fes(cwd: &Path, args: &[&str]) -> Result<(i32, Value, String), String> {
     let out = Command::new(env!("CARGO_BIN_EXE_fes"))
+        .env("FES2_CACHE_DIR", cwd.parent().unwrap_or(cwd).join("cache"))
         .arg("-C")
         .arg(cwd)
         .args(args)
@@ -154,6 +155,7 @@ fn cli_mcp_and_http_rpc_share_where_clause_correlation_and_aggregations() -> Res
     // 2. Start daemon for HTTP /api/v2/rpc parity (structured object + string + legacy tuple)
     let daemon = start_daemon(DaemonConfig {
         cwd: kb_dir.clone(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".to_owned(),
         socket: None,
         token_file: Some(tmp.path().join("serve.token")),
@@ -204,6 +206,10 @@ fn cli_mcp_and_http_rpc_share_where_clause_correlation_and_aggregations() -> Res
 
 fn verify_mcp_parity(kb_dir: &Path) -> Result<(), String> {
     let mut mcp = Command::new(env!("CARGO_BIN_EXE_fes"))
+        .env(
+            "FES2_CACHE_DIR",
+            kb_dir.parent().unwrap_or(kb_dir).join("cache"),
+        )
         .arg("-C")
         .arg(kb_dir)
         .arg("mcp")
@@ -253,6 +259,7 @@ fn verify_mcp_parity(kb_dir: &Path) -> Result<(), String> {
 
 fn run_fes_text(cwd: &Path, args: &[&str]) -> Result<(i32, String, String), String> {
     let out = Command::new(env!("CARGO_BIN_EXE_fes"))
+        .env("FES2_CACHE_DIR", cwd.parent().unwrap_or(cwd).join("cache"))
         .arg("-C")
         .arg(cwd)
         .args(args)
@@ -416,6 +423,7 @@ fn cli_text_agg_rendering_group_by_and_protocol_edge_filters() -> Result<(), Str
     // 4. HTTP `/api/v2/rpc` `"where"` alias matches `"where_clauses"` identically
     let daemon = start_daemon(DaemonConfig {
         cwd: kb_dir.clone(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".to_owned(),
         socket: None,
         token_file: Some(tmp.path().join("edge-serve.token")),
