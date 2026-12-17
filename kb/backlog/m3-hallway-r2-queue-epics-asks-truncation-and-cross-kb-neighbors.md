@@ -3,7 +3,7 @@ id: m3-hallway-r2-queue-epics-asks-truncation-and-cross-kb-neighbors
 title: "Hallway R2: queue ready leaf/epic exclusions, queue asks truncation hint, timeline --epistemic, and cross-KB neighbor hints"
 type: backlog_item
 kind: feature
-status: accepted
+status: done
 milestone: M3
 priority: medium
 rank: 22
