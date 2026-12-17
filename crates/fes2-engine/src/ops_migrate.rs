@@ -1,8 +1,12 @@
 use crate::fs_lock::{
     atomic_write_bytes, atomic_write_str, copy_non_entry_files, ensure_gitignore_entry,
 };
+use crate::ops_migrate_io::{
+    check_git_worktree_state, copy_existing_meta_files, copy_skipped_entries_to_out,
+    write_meta_file_merged, GitWorktreeState,
+};
 use crate::ops_migrate_pin::diff_label;
-use crate::ops_migrate_schema::build_v2_kb_yaml;
+use crate::ops_migrate_schema::{build_v2_kb_yaml, SchemaEntryInput};
 use crate::ops_migrate_transform::{
     count_out_of_scope_links, transform_markdown_bytes, TransformedEntry,
 };
@@ -10,11 +14,9 @@ use crate::ops_migrate_types::{
     coerce_mixed_scalars_for_schema, collect_markdown_files, load_kb_migrate_config, TypeNormalizer,
 };
 use fes2_model::{EntryId, ErrorCode, FesError, MigrateOutcome, MigrateRequest};
-use fes2_patch::{encode_meta_jsonl_line, render_unified_diff};
-use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use fes2_patch::render_unified_diff;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 pub(crate) struct DiscoveredKb {
     pub(crate) name: String,
@@ -32,6 +34,7 @@ pub(crate) struct PreparedKb {
     pub(crate) kb_yaml_unchanged: bool,
     pub(crate) is_valid_v2: bool,
     pub(crate) entries: Vec<(PathBuf, TransformedEntry)>,
+    pub(crate) skipped_paths: Vec<PathBuf>,
 }
 
 struct PrepareKbCtx<'a> {
@@ -126,17 +129,34 @@ fn validate_migrate_request(req: &MigrateRequest) -> Result<(), FesError> {
         )
         .with_suggestion("Pass --dry-run to preview or --out <dir> for a non-destructive copy."));
     }
-    if req.in_place && !req.dry_run && !req.force && is_git_dirty(&req.source) {
-        return Err(FesError::new(
-            ErrorCode::Conflict,
-            format!(
-                "refusing --in-place migration on dirty git working tree '{}'",
-                req.source.display()
-            ),
-        )
-        .with_suggestion(
-            "Commit/stash changes first, or use --dry-run, --out <dir>, or --force.",
-        ));
+    if req.in_place && !req.dry_run && !req.force {
+        match check_git_worktree_state(&req.source) {
+            GitWorktreeState::Clean => {}
+            GitWorktreeState::Dirty => {
+                return Err(FesError::new(
+                    ErrorCode::Conflict,
+                    format!(
+                        "refusing --in-place migration on dirty git working tree '{}'",
+                        req.source.display()
+                    ),
+                )
+                .with_suggestion(
+                    "Commit/stash changes first, or use --dry-run, --out <dir>, or --force.",
+                ));
+            }
+            GitWorktreeState::NotAGitRepo(reason) => {
+                return Err(FesError::new(
+                    ErrorCode::Conflict,
+                    format!(
+                        "refusing --in-place migration on non-git directory '{}' ({reason}); --in-place requires a clean git worktree or --force",
+                        req.source.display()
+                    ),
+                )
+                .with_suggestion(
+                    "Initialize a git repo and commit a clean baseline, use --out <dir> for a non-destructive copy, or pass --force to override.",
+                ));
+            }
+        }
     }
     if let Some(out_dir) = &req.out {
         crate::fs_lock::validate_out_not_nested_in_source(&req.source, out_dir)?;
@@ -152,18 +172,6 @@ fn validate_migrate_request(req: &MigrateRequest) -> Result<(), FesError> {
         }
     }
     Ok(())
-}
-
-fn is_git_dirty(dir: &Path) -> bool {
-    let Ok(out) = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["status", "--porcelain"])
-        .output()
-    else {
-        return false;
-    };
-    out.status.success() && !String::from_utf8_lossy(&out.stdout).trim().is_empty()
 }
 
 fn dir_is_non_empty(dir: &Path) -> Result<bool, FesError> {
@@ -323,12 +331,25 @@ fn prepare_kb(
     )?;
     md_files.sort();
     if let Some(limit) = req.max_entries.filter(|&n| n > 0) {
-        md_files.truncate(limit);
+        if md_files.len() > limit {
+            let excluded = md_files.split_off(limit);
+            for rel in excluded {
+                outcome
+                    .skipped
+                    .push(format!("{}:{}", kb.name, rel.display()));
+                outcome.warnings.push(format!(
+                    "skipped '{}:{}': excluded by --max-entries={limit}",
+                    kb.name,
+                    rel.display()
+                ));
+            }
+        }
     }
 
     let scanned = scan_migrate_entries(ctx, &kb_cfg.schema_types, md_files, outcome, migrated_ids);
     let mut entries = scanned.entries;
     let schema_inputs = scanned.schema_inputs;
+    let skipped_paths = scanned.skipped_paths;
 
     let (kb_yaml, kb_yaml_unchanged) = if kb_cfg.is_valid_v2 {
         (kb_cfg.raw_yaml.unwrap_or_default(), true)
@@ -371,12 +392,14 @@ fn prepare_kb(
         kb_yaml_unchanged,
         is_valid_v2: kb_cfg.is_valid_v2,
         entries,
+        skipped_paths,
     })
 }
 
 struct ScannedKbEntries {
     entries: Vec<(PathBuf, TransformedEntry)>,
-    schema_inputs: Vec<(String, BTreeMap<String, Value>)>,
+    schema_inputs: Vec<SchemaEntryInput>,
+    skipped_paths: Vec<PathBuf>,
 }
 
 fn scan_migrate_entries(
@@ -389,6 +412,7 @@ fn scan_migrate_entries(
     let kb = ctx.kb;
     let mut entries = Vec::with_capacity(md_files.len());
     let mut schema_inputs = Vec::new();
+    let mut skipped_paths = Vec::new();
     for rel_path in md_files {
         outcome.files_scanned += 1;
         let full_path = kb.source_dir.join(&rel_path);
@@ -415,7 +439,11 @@ fn scan_migrate_entries(
                 outcome.yaml_aliases_resolved += tr.yaml_aliases_resolved;
                 outcome.relations_normalized += tr.relations_normalized;
                 migrated_ids.insert((kb.name.clone(), tr.id.clone()));
-                schema_inputs.push((tr.entry_type.clone(), tr.clean_fields.clone()));
+                schema_inputs.push(SchemaEntryInput {
+                    entry_type: tr.entry_type.clone(),
+                    fields: tr.clean_fields.clone(),
+                    emitted_relations: tr.emitted_relations.clone(),
+                });
                 entries.push((rel_path, tr));
             }
             Err(e) => {
@@ -428,12 +456,14 @@ fn scan_migrate_entries(
                     rel_path.display(),
                     e.message
                 ));
+                skipped_paths.push(rel_path);
             }
         }
     }
     ScannedKbEntries {
         entries,
         schema_inputs,
+        skipped_paths,
     }
 }
 
@@ -469,6 +499,7 @@ fn write_migrated_kbs(
     prepared: &[PreparedKb],
     outcome: &mut MigrateOutcome,
 ) -> Result<(), FesError> {
+    let mut written_meta_total = 0usize;
     for prep in prepared {
         if !req.in_place {
             let canon_root =
@@ -479,6 +510,8 @@ fn write_migrated_kbs(
                 &prep.dest_dir,
                 &prep.ignore_globs,
             )?;
+            copy_existing_meta_files(&prep.source_dir, &prep.dest_dir)?;
+            copy_skipped_entries_to_out(&prep.source_dir, &prep.dest_dir, &prep.skipped_paths)?;
         }
         std::fs::create_dir_all(prep.dest_dir.join(".kb").join("meta")).map_err(|e| {
             FesError::new(
@@ -492,7 +525,7 @@ fn write_migrated_kbs(
                 atomic_write_bytes(&dest_md, &entry.cleaned_bytes)?;
             }
             if !entry.meta_records.is_empty() {
-                write_meta_file(prep, entry, outcome)?;
+                written_meta_total += write_meta_file_merged(prep, entry, outcome)?;
             }
         }
         if !req.in_place || !prep.kb_yaml_unchanged {
@@ -500,6 +533,7 @@ fn write_migrated_kbs(
         }
         ensure_gitignore_entry(&prep.dest_dir, ".kb/.write.lock")?;
     }
+    outcome.meta_records_written = written_meta_total;
 
     if multi_kb {
         if let Some(out_root) = &req.out {
@@ -511,33 +545,6 @@ fn write_migrated_kbs(
         }
     }
     Ok(())
-}
-
-fn write_meta_file(
-    prep: &PreparedKb,
-    entry: &TransformedEntry,
-    outcome: &mut MigrateOutcome,
-) -> Result<(), FesError> {
-    let eid = match EntryId::parse_lenient(&entry.id) {
-        Ok(valid) => valid,
-        Err(e) => {
-            outcome.warnings.push(format!(
-                "skipped meta ledger for '{}:{}': {}",
-                prep.name, entry.id, e.message
-            ));
-            return Ok(());
-        }
-    };
-    let meta_path = prep
-        .dest_dir
-        .join(".kb")
-        .join("meta")
-        .join(eid.encoded_meta_filename());
-    let mut buf = String::new();
-    for rec in &entry.meta_records {
-        buf.push_str(&encode_meta_jsonl_line(rec)?);
-    }
-    atomic_write_bytes(&meta_path, buf.as_bytes())
 }
 
 fn resolve_migrated_library_name(source_root: &Path, out_root: &Path) -> String {

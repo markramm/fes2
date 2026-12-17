@@ -310,6 +310,7 @@ fn bom_crlf_commented_quoted_frontmatter_preserved_under_normalize_types_and_typ
         .execute(Request::Migrate(MigrateRequest {
             source: out_both,
             in_place: true,
+            force: true,
             normalize_types: true,
             type_map: Some(map_path),
             ..MigrateRequest::default()

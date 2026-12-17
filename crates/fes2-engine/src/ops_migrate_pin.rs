@@ -1,6 +1,6 @@
 use crate::fs_lock::{atomic_write_bytes, copy_kb_tree_safe, validate_out_not_nested_in_source};
 use crate::ops_migrate::{write_library_toml_entries, DiscoveredKb};
-use crate::ops_migrate_transform::value_as_trimmed_string;
+use crate::ops_migrate_transform::{extract_first_h1, value_as_trimmed_string};
 use crate::ops_migrate_types::{
     collect_markdown_files, load_kb_migrate_config, patch_type_byte_preserving, KbMigrateConfig,
     TypeNormalizer,
@@ -93,7 +93,17 @@ fn prepare_pin_kb(
     )?;
     md_files.sort();
     if let Some(limit) = req.max_entries.filter(|&n| n > 0) {
-        md_files.truncate(limit);
+        if md_files.len() > limit {
+            let excluded = md_files.split_off(limit);
+            for rel in excluded {
+                record_pin_skip(
+                    kb,
+                    &rel,
+                    format!("excluded by --max-entries={limit}"),
+                    outcome,
+                );
+            }
+        }
     }
 
     let (mut used_ids_lower, candidates) = scan_pin_candidates(kb, md_files, outcome);
@@ -428,7 +438,7 @@ fn pin_id_in_markdown(rel_path: &Path, raw: &[u8], assigned_id: &str) -> Result<
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("entry");
-        let title = extract_h1_title(after_bom).unwrap_or_else(|| stem.to_owned());
+        let title = extract_first_h1(after_bom).unwrap_or_else(|| stem.to_owned());
         let id_line =
             format_yaml_top_level_field("id", &Value::String(assigned_id.to_owned()), nl, None);
         let title_line = format_yaml_top_level_field("title", &Value::String(title), nl, None);
@@ -550,18 +560,6 @@ fn find_top_level_id_line(raw: &[u8], fm_start: usize, fm_bytes_before: usize) -
         pos = line_end_with_nl;
     }
     IdLineMatch::Absent
-}
-
-fn extract_h1_title(body: &str) -> Option<String> {
-    for line in body.lines() {
-        if let Some(rest) = line.trim().strip_prefix("# ") {
-            let title = rest.trim();
-            if !title.is_empty() {
-                return Some(title.to_owned());
-            }
-        }
-    }
-    None
 }
 
 fn write_pinned_kbs(

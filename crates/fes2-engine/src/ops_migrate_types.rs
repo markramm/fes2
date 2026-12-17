@@ -299,12 +299,7 @@ pub(crate) fn can_preserve_v2_frontmatter(
         let valid_status = fm_map
             .get("status")
             .and_then(Value::as_str)
-            .is_some_and(|s| {
-                matches!(
-                    s,
-                    "open" | "in_progress" | "review" | "done" | "cancelled" | "blocked"
-                )
-            });
+            .is_some_and(|s| !s.trim().is_empty());
         let valid_prio = fm_map
             .get("priority")
             .and_then(Value::as_str)
@@ -318,7 +313,7 @@ pub(crate) fn can_preserve_v2_frontmatter(
 
 fn coerce_value_for_field_type(ftype: FieldType, val: &Value) -> Option<Value> {
     match ftype {
-        FieldType::List => match val {
+        FieldType::List | FieldType::RefList => match val {
             Value::String(s) => Some(Value::Array(vec![Value::String(s.clone())])),
             Value::Number(n) => Some(Value::Array(vec![Value::String(n.to_string())])),
             Value::Bool(b) => Some(Value::Array(vec![Value::String(b.to_string())])),
@@ -336,7 +331,6 @@ fn coerce_value_for_field_type(ftype: FieldType, val: &Value) -> Option<Value> {
         | FieldType::Sequence
         | FieldType::Number
         | FieldType::Boolean
-        | FieldType::RefList
         | FieldType::Object => None,
     }
 }
@@ -479,7 +473,7 @@ fn collect_markdown_files_inner(
             && path
                 .extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("md"))
-            && !fname.eq_ignore_ascii_case("README.md")
+            && !(cur == root && fname.eq_ignore_ascii_case("README.md"))
             && !is_ignored_by_globs(ignore_globs, &rel_str)
         {
             if let Ok(rel) = path.strip_prefix(root) {

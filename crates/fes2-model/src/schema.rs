@@ -128,6 +128,10 @@ fn is_true(v: &bool) -> bool {
     *v
 }
 
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FieldItemSpec {
     #[serde(rename = "type")]
@@ -326,6 +330,8 @@ pub struct KbSchema {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub read_only: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ignore_globs: Vec<String>,
     #[serde(default)]

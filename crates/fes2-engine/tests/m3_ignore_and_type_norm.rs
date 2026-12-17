@@ -391,6 +391,7 @@ fn migrate_pin_ids_normalize_types_and_type_map_is_byte_preserving_and_idempoten
         .execute(Request::Migrate(MigrateRequest {
             source: out.clone(),
             in_place: true,
+            force: true,
             pin_ids: true,
             normalize_types: true,
             type_map: Some(map_path),
@@ -507,6 +508,7 @@ fn full_migrate_normalize_types_and_type_map_consolidates_schema_preserves_bytes
         .execute(Request::Migrate(MigrateRequest {
             source: out,
             in_place: true,
+            force: true,
             normalize_types: true,
             type_map: Some(map_path),
             ..MigrateRequest::default()
@@ -575,7 +577,6 @@ types:
     assert!(std::fs::read_to_string(kb_dir.join("items/r1.md"))
         .unwrap()
         .contains("type: research-note\n"));
-
     let missing_map_err = Engine::new(&kb_dir)
         .execute(Request::Migrate(MigrateRequest {
             source: kb_dir.clone(),
@@ -585,7 +586,6 @@ types:
         }))
         .unwrap_err();
     assert_eq!(missing_map_err.code, ErrorCode::NotFound);
-
     let bad_map = tmp.path().join("bad-map.yaml");
     std::fs::write(&bad_map, "foo: \"\"\n").unwrap();
     let bad_map_err = Engine::new(&kb_dir)
