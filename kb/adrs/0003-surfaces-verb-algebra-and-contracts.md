@@ -27,7 +27,7 @@ tags:
 
 ## Context
 
-Mark's production stack connects to KBs through three live paths:
+Production stacks connect to KBs through three live paths:
 1. **Skill scripts & terminal commands** calling the CLI repeatedly in tight loops.
 2. **Custom domain UIs & CLI agent queue watchers** querying REST and watching live SSE events.
 3. **Interactive coding/research agents** calling MCP tools or bundled skills, and humans editing `.md` files in VS Code / Obsidian / Neovim.

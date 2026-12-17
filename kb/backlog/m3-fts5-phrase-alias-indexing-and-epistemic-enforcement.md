@@ -34,9 +34,10 @@ Restore accurate lexical search behavior (`"exact phrase"`, `prefix*`, `aliases`
 
 ## Scope
 
-- **FTS5 phrase & alias parity (`crates/fes2-index/src/fts_backend.rs`, `schema_sql.rs`, `sync_entry.rs`):**
+- **FTS5 phrase, alias & vector-dimension parity (`crates/fes2-index/src/fts_backend.rs`, `schema_sql.rs`, `sync_entry.rs`, `vec_store.rs`):**
   - Update `parse_query_tokens` to preserve quoted `"exact phrase"` queries and `prefix*` terms rather than stripping `"` and relaxing phrases into unordered `OR` queries.
   - Index `aliases` and `identifiable` values into `idx_fts` per `[[adr-0004]]` §2.
+  - Fail fast with an actionable rebuild error whenever the configured embedding model's vector dimension differs from the stored `idx_vec_chunk.dim` metadata.
 - **Epistemic soundness & `ReadScope` enforcement (`fes2-index/src/epistemic.rs`, `fes2-protocols/src/project_helpers.rs`, `sync_entry.rs`):**
   - Filter `supported_by`, `contradicted_by`, and `compromised_premises` in `compute_epistemic_summary` against `ReadScope` so restricted `<kb>:<id>` entry IDs never leak across visibility boundaries (`[[adr-0010]]` §3.6).
   - Stop frontmatter `status: supported` from self-promoting `EpistemicState` to `Supported` with zero backing verifications.

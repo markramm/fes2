@@ -39,8 +39,9 @@ Prevent double-claimed tasks, invalid claims on settled or non-claimable entries
 - **Claim gate enforcement (`fes2-model`, `fes2-engine`):**
   - Add/return `ErrorCode::ProtocolNotBound` when `queue` / `orient --claim` targets an entry whose type does not bind `claimable`.
   - Enforce `dispatchable_states` and unresolved `blocked_by`/`parked_awaiting` gates in both `fes queue claim` and `fes orient --claim` (`ops_queue.rs`, `ops_orient.rs`) so `done` or `blocked` tasks cannot be leased.
-- **Owner-checked lease release (`ops_queue.rs`, `ops_queue_workflows.rs`):**
+- **Owner-checked lease release & idempotent same-holder re-claim (`ops_queue.rs`, `ops_queue_workflows.rs`):**
   - Stop passing `None` to `release_lease` in `queue release`, `queue transition`, and `queue park`; verify `worker_id` matches the active lease holder unless an explicit `--force` override is given.
+  - Distinguish a retried `claim` by the *current* lease holder (idempotent refresh or distinct response) from a race lost to a rival worker (`LEASE_HELD`), and derive terminal/settled statuses from one canonical `state_machine` declaration in `kb.yaml` across `ready`, `blocked_by`, parent completion, and `lint`.
 - **Fail-closed cache/lease DB & canonical lease scoping (`crates/fes2-engine/src/library.rs`):**
   - Remove silent fallback to `/tmp/fes2-cache` when `$XDG_CACHE_HOME/fes2` is unwritable (fail closed with a clear actionable error so sandboxed and unsandboxed agents never split-brain into separate lease databases).
   - Key active leases by canonical KB root rather than per-library/per-cwd cache hash so two libraries sharing the same KB cannot double-lease the same task.

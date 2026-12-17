@@ -36,14 +36,16 @@ Eliminate multi-KB / 40k+ entry scaling bottlenecks so read operations never tak
 
 - **Zero-lock unchanged reads (`crates/fes2-index/src/sync.rs`):**
   - Perform a read-only filesystem stat / index snapshot check in `SqliteIndex::sync_kb` and only open `TransactionBehavior::Immediate` (`BEGIN IMMEDIATE`) when files were actually added, modified, or removed.
-- **SQL pushdown in `QueryPlanner` (`fes2-index/src/query.rs`, `query_facets.rs`):**
+- **SQL pushdown & query correctness in `QueryPlanner` (`fes2-index/src/query.rs`, `query_facets.rs`):**
   - Push `kbs` (`kb IN (...)`), `--tag` (`idx_field_list_field_item`), `--since`/`--until` (`idx_temporal_range`), `--where`, and `--epistemic` filters directly into SQL rather than loading all `idx_entry` rows into Rust and issuing per-row SQLite queries.
+  - Escape SQL `LIKE` wildcards (`%`, `_`, `\`) in folder/prefix/tag filters, ensure `--until` explicitly excludes undated (`NULL`/empty) rows, sort before `LIMIT`, and attach the KB-relative file path to every sync/index warning so warnings are actionable on large corpora.
 - **Eliminate N+1 loops & bound daemon concurrency (`ops_orient.rs`, `ops_queue.rs`, `daemon.rs`):**
   - Compute unscoped `exec_orient` epistemic summaries via pre-aggregated SQL queries instead of per-entry evaluation loops across tens of thousands of entries.
   - Back `exec_queue_pulse` with indexed `.kb/meta/` summary tables rather than re-reading and parsing every `.kb/meta/*.jsonl` file from disk on every call.
   - Cache/avoid re-parsing every `kb.yaml` in `cwd_belongs_to_library`, and replace unbounded `thread::spawn` per HTTP/Unix connection with bounded worker/SSE limits.
-- **Prevent silent `$PWD` library hijacking (`crates/fes2-engine/src/library.rs`):**
+- **Prevent silent `$PWD` library hijacking & anchor relative config paths (`crates/fes2-engine/src/library.rs`):**
   - Ensure configured default/pinned libraries are not silently overridden into a 1-KB `local-<name>` scope simply because `$PWD` or an ancestor directory contains a `kb.yaml`.
+  - Resolve relative KB paths inside `.fes2-library.toml` relative to the config file's own directory rather than `$PWD`, so running commands from a subdirectory stays consistent.
 
 ## Acceptance Criteria
 
