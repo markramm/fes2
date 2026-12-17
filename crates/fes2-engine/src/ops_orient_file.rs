@@ -3,25 +3,37 @@ use crate::ops_orient_sources::interpolate_scalar_placeholders;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::glob::{dir_could_match_glob, glob_matches, is_relative_kb_pattern};
 use fes2_model::{
-    EntryHit, EntryId, EpistemicState, ErrorCode, FesError, KbSchema, OrientSectionSpec, ReadScope,
+    EntryHit, EntryId, EpistemicState, ErrorCode, FesError, KbSchema, LeftOutItem, LintFinding,
+    LintSeverity, OrientSectionSpec, ReadScope,
 };
 use fes2_patch::{compute_blake3_hex, parse_entry_lenient};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
+pub(crate) struct FileSectionCtx<'a> {
+    pub handle: &'a KbHandle,
+    pub index: &'a SqliteIndex,
+    pub scope: &'a ReadScope,
+    pub focal_id: &'a str,
+    pub raw_fields: &'a BTreeMap<String, Value>,
+}
+
+enum FileHitOutcome {
+    Hit(Box<EntryHit>),
+    MissingHeading(String),
+}
+
 pub(crate) fn load_file_section_hits(
-    handle: &KbHandle,
-    index: &SqliteIndex,
-    scope: &ReadScope,
-    focal_id: &str,
-    raw_fields: &BTreeMap<String, Value>,
+    ctx: &FileSectionCtx<'_>,
     sec: &OrientSectionSpec,
+    left_out: &mut Vec<LeftOutItem>,
 ) -> Result<Vec<EntryHit>, FesError> {
     let Some(raw_path_tpl) = sec.path.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(Vec::new());
     };
-    let Some(resolved_path) = interpolate_scalar_placeholders(focal_id, raw_fields, raw_path_tpl)
+    let Some(resolved_path) =
+        interpolate_scalar_placeholders(ctx.focal_id, ctx.raw_fields, raw_path_tpl)
     else {
         return Ok(Vec::new());
     };
@@ -40,40 +52,140 @@ pub(crate) fn load_file_section_hits(
         .or(path_heading)
         .or_else(|| glob_split.and_then(|(_, h)| h));
 
-    let canon_root = std::fs::canonicalize(handle.root_dir()).map_err(|e| {
+    let canon_root = std::fs::canonicalize(ctx.handle.root_dir()).map_err(|e| {
         FesError::new(
             ErrorCode::IoError,
             format!("failed canonicalizing KB root: {e}"),
         )
     })?;
 
-    let primary_abs = validate_contained_rel_path(handle.root_dir(), &canon_root, rel_raw)?;
+    let primary_abs = validate_contained_rel_path(ctx.handle.root_dir(), &canon_root, rel_raw)?;
     if let Some((glob_raw, _)) = glob_split {
         validate_relative_pattern_syntax(glob_raw)?;
     }
 
     let rel_norm = rel_raw.replace('\\', "/");
-    let candidates = if primary_abs.is_file() && !handle.schema().is_ignored_path(&rel_norm) {
+    let candidates = if primary_abs.is_file() && !ctx.handle.schema().is_ignored_path(&rel_norm) {
         vec![(rel_norm, primary_abs)]
     } else if let Some((glob_raw, _)) = glob_split {
-        collect_glob_matches(handle.root_dir(), &canon_root, handle.schema(), glob_raw)?
+        collect_glob_matches(
+            ctx.handle.root_dir(),
+            &canon_root,
+            ctx.handle.schema(),
+            glob_raw,
+        )?
     } else {
         Vec::new()
     };
 
     let mut hits = Vec::new();
     for (rel_path, abs_path) in candidates {
-        if let Some(hit) = build_file_hit(
-            (handle, index, scope),
+        match build_file_hit(
+            (ctx.handle, ctx.index, ctx.scope),
             &rel_path,
             &abs_path,
             heading_sel,
             &sec.keep,
         )? {
-            hits.push(hit);
+            FileHitOutcome::Hit(hit) => hits.push(*hit),
+            FileHitOutcome::MissingHeading(missing_h) => {
+                left_out.push(LeftOutItem {
+                    section: sec.name.clone(),
+                    id: format!("{}:{rel_path}#{missing_h}", ctx.handle.name()),
+                    reason: format!("heading '{missing_h}' not found in file '{rel_path}'"),
+                });
+            }
         }
     }
     Ok(hits)
+}
+
+pub(crate) fn lint_orient_profile_file_paths(handle: &KbHandle, findings: &mut Vec<LintFinding>) {
+    let canon_root = std::fs::canonicalize(handle.root_dir()).ok();
+    for (prof_name, prof) in &handle.schema().orient_profiles {
+        for sec in &prof.sections {
+            if sec.source != "file" {
+                continue;
+            }
+            if let Some(raw_path) = sec.path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                lint_static_file_expr(
+                    handle,
+                    canon_root.as_deref(),
+                    (prof_name, &sec.name, "path"),
+                    raw_path,
+                    true,
+                    findings,
+                );
+            }
+            if let Some(raw_glob) = sec
+                .fallback_glob
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                lint_static_file_expr(
+                    handle,
+                    canon_root.as_deref(),
+                    (prof_name, &sec.name, "fallback_glob"),
+                    raw_glob,
+                    false,
+                    findings,
+                );
+            }
+        }
+    }
+}
+
+fn lint_static_file_expr(
+    handle: &KbHandle,
+    canon_root: Option<&Path>,
+    (prof_name, sec_name, field_label): (&str, &str, &str),
+    raw_expr: &str,
+    check_symlink: bool,
+    findings: &mut Vec<LintFinding>,
+) {
+    let (rel_raw, _) = split_path_and_heading(raw_expr);
+    if !is_relative_kb_pattern(rel_raw) {
+        let mut finding = LintFinding::new(
+            handle.name(),
+            None,
+            "kb.yaml",
+            LintSeverity::Warning,
+            "outside_kb_root",
+            format!(
+                "orient_profile '{prof_name}' section '{sec_name}' {field_label} '{raw_expr}' escapes KB root"
+            ),
+        );
+        finding.hint = Some(
+            "Use a relative path inside the KB root without '..' or a leading '/'.".to_owned(),
+        );
+        findings.push(finding);
+        return;
+    }
+    if check_symlink && !rel_raw.contains('{') {
+        if let Some(croot) = canon_root {
+            if let Err(err) = validate_contained_rel_path(handle.root_dir(), croot, rel_raw) {
+                if err.code == ErrorCode::OutsideKbRoot {
+                    let mut finding = LintFinding::new(
+                        handle.name(),
+                        None,
+                        "kb.yaml",
+                        LintSeverity::Warning,
+                        "outside_kb_root",
+                        format!(
+                            "orient_profile '{prof_name}' section '{sec_name}' {field_label} '{raw_expr}': {}",
+                            err.message
+                        ),
+                    );
+                    finding.hint = Some(
+                        "Point source: file entries to files contained inside the KB root."
+                            .to_owned(),
+                    );
+                    findings.push(finding);
+                }
+            }
+        }
+    }
 }
 
 fn split_path_and_heading(raw: &str) -> (&str, Option<&str>) {
@@ -268,7 +380,7 @@ fn build_file_hit(
     abs_path: &Path,
     heading_sel: Option<&str>,
     keep: &[String],
-) -> Result<Option<EntryHit>, FesError> {
+) -> Result<FileHitOutcome, FesError> {
     let raw = std::fs::read_to_string(abs_path).map_err(|e| {
         FesError::new(
             ErrorCode::IoError,
@@ -288,14 +400,15 @@ fn build_file_hit(
         let h_query = raw_h
             .strip_prefix("heading:")
             .or_else(|| raw_h.strip_prefix('#'))
-            .unwrap_or(raw_h);
+            .unwrap_or(raw_h)
+            .trim();
         let slug = EntryId::slugify(h_query);
         let Some(h) = parsed
             .headings
             .iter()
             .find(|h| h.slug == slug || h.title.eq_ignore_ascii_case(h_query))
         else {
-            return Ok(None);
+            return Ok(FileHitOutcome::MissingHeading(h_query.to_owned()));
         };
         let sub = parsed.raw[h.heading_byte_start..h.subtree_byte_end]
             .trim_end()
@@ -355,7 +468,7 @@ fn build_file_hit(
         fields = parsed.fields;
     }
 
-    Ok(Some(EntryHit {
+    Ok(FileHitOutcome::Hit(Box::new(EntryHit {
         entry_ref,
         kb: handle.name().to_owned(),
         id: entry_id,
@@ -368,5 +481,5 @@ fn build_file_hit(
         score: None,
         snippet: Some(snippet),
         fields,
-    }))
+    })))
 }

@@ -4,7 +4,7 @@ use crate::ops_orient_budget::{
     apply_focal_section_filters, apply_section_caps_and_budget, effective_priority_kinds,
     enforce_focal_budget, SectionBudgetTracker,
 };
-use crate::ops_orient_file::load_file_section_hits;
+use crate::ops_orient_file::{load_file_section_hits, FileSectionCtx};
 use crate::ops_orient_index::{
     build_orient_read_scope, finish_single_arg_orient, load_hit_for_orient,
     resolve_profile_orient_entry, scoped_orient_unreadable, single_arg_fallback_error,
@@ -181,7 +181,16 @@ fn exec_library_summary_orient(
 }
 
 pub(crate) fn strip_for_cold_copy(focal: &mut EntryProjection) {
+    let subtitle = focal
+        .fields
+        .get("subtitle")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| Value::String(s.to_owned()));
     focal.fields.clear();
+    if let Some(sub) = subtitle {
+        focal.fields.insert("subtitle".to_owned(), sub);
+    }
     focal.meta_tail.clear();
     focal.meta_tail_omitted.clear();
     focal.epistemic = EpistemicSummary {
@@ -363,7 +372,14 @@ fn evaluate_profile_section(
     tracker: &mut SectionBudgetTracker<'_>,
 ) -> Result<Vec<EntryHit>, FesError> {
     let raw_hits = if sec.source == "file" {
-        load_file_section_hits(focal.handle, index, scope, focal.id, focal.raw_fields, sec)?
+        let file_ctx = FileSectionCtx {
+            handle: focal.handle,
+            index,
+            scope,
+            focal_id: focal.id,
+            raw_fields: focal.raw_fields,
+        };
+        load_file_section_hits(&file_ctx, sec, tracker.left_out)?
     } else {
         let target_refs = resolve_section_targets(scoped, index, scope, focal, sec)?;
         let mut loaded = Vec::new();

@@ -3,6 +3,7 @@ use crate::library::KbHandle;
 use crate::library_cache::{io_entry_read_error, is_unreadable_error};
 use crate::lint_links::{classify_broken_link, lint_asset_embeds};
 use crate::lint_topology::lint_kb_topology;
+use crate::ops_orient_file::lint_orient_profile_file_paths;
 use crate::ops_write_paths::{read_meta_rel_path_safe, validate_kb_meta_tree_no_symlinks};
 use crate::validate::{validate_entry_fields_for_lint, LintValidationContext};
 use crate::validate_state_rules::lint_kb_unique_while_open;
@@ -316,6 +317,7 @@ fn lint_single_kb(
     lint_kb_index_hygiene(handle, index, checked_entries, findings)?;
     lint_kb_topology(handle, index, scope, findings)?;
     lint_kb_unique_while_open(handle, index, findings)?;
+    lint_orient_profile_file_paths(handle, findings);
     let rows = index.list_kb_entries_with_paths(handle.name())?;
 
     for (id, etype, rel_path) in rows {
