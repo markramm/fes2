@@ -54,7 +54,17 @@ pub(crate) fn resolve_user_config_path() -> Option<(PathBuf, bool)> {
     if let Some(raw) = env_non_empty("FES2_CONFIG") {
         return Some((expand_tilde(&raw), true));
     }
+    if let Some(xdg) = env_non_empty("XDG_CONFIG_HOME") {
+        return Some((expand_tilde(&xdg).join("fes2").join("config.toml"), false));
+    }
     home_dir().map(|h| (h.join(".config").join("fes2").join("config.toml"), false))
+}
+
+pub(crate) fn active_config_path_hint() -> String {
+    resolve_user_config_path().map_or_else(
+        || "~/.config/fes2/config.toml".to_owned(),
+        |(p, _)| p.display().to_string(),
+    )
 }
 
 pub(crate) fn load_user_config() -> Result<UserConfigToml, FesError> {
@@ -68,7 +78,11 @@ pub(crate) fn load_user_config() -> Result<UserConfigToml, FesError> {
                             "config file '{}' (from FES2_CONFIG) does not exist",
                             path.display()
                         ),
-                    ));
+                    )
+                    .with_suggestion(format!(
+                        "Create '{}' (e.g. via `fes kb add <name> <path>`) or unset FES2_CONFIG.",
+                        path.display()
+                    )));
                 }
                 UserConfigToml::default()
             } else {

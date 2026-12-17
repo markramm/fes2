@@ -71,7 +71,10 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
         | Commands::McpSetup { .. }
         | Commands::Skill { .. }
         | Commands::Kb { .. }
-        | Commands::Library { .. } => Err(FesError::new(
+        | Commands::Library { .. }
+        | Commands::Version
+        | Commands::Guide { .. }
+        | Commands::Completions { .. } => Err(FesError::new(
             ErrorCode::InvalidArgument,
             "transport subcommands cannot be invoked inside 'fes batch'",
         )),
@@ -162,7 +165,10 @@ fn into_core_request(cmd: Commands, base_cwd: &Path) -> Result<Request, FesError
         | Commands::McpSetup { .. }
         | Commands::Skill { .. }
         | Commands::Kb { .. }
-        | Commands::Library { .. } => Err(FesError::new(
+        | Commands::Library { .. }
+        | Commands::Version
+        | Commands::Guide { .. }
+        | Commands::Completions { .. } => Err(FesError::new(
             ErrorCode::InvalidArgument,
             "unexpected command dispatched to into_core_request",
         )),

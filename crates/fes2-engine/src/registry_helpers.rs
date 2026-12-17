@@ -8,7 +8,10 @@ pub(crate) fn require_config_path() -> Result<PathBuf, FesError> {
     resolve_user_config_path().map(|(p, _)| p).ok_or_else(|| {
         FesError::new(
             ErrorCode::IoError,
-            "cannot resolve config path: set FES2_CONFIG or HOME",
+            "cannot resolve config path: set FES2_CONFIG, XDG_CONFIG_HOME, or HOME",
+        )
+        .with_suggestion(
+            "Set FES2_CONFIG=/path/to/config.toml or ensure XDG_CONFIG_HOME / HOME is set.",
         )
     })
 }

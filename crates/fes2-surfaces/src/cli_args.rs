@@ -1,6 +1,8 @@
 pub use crate::cli_artifact_args::{ArtifactSubcommand, CliArtifactLayerKind};
+pub use crate::cli_completions::CompletionShell;
 pub use crate::cli_meta_args::{
-    CliEpistemic, CliMetaKind, CliTemplate, MetaSubcommand, OutputFormat,
+    CliEpistemic, CliMetaKind, CliTemplate, KbSubcommand, LibrarySubcommand, MetaSubcommand,
+    OutputFormat,
 };
 pub use crate::cli_query_args::{
     CliLintSeverity, CliNeighborDirection, CreateArgs, LinkArgs, MigrateArgs, PatchArgs, QueryArgs,
@@ -13,37 +15,12 @@ use clap::{Parser, Subcommand};
 use fes2_model::{ErrorCode, FesError};
 use std::path::PathBuf;
 
-const BATCH_HELP: &str = "\
-EXAMPLE (NDJSON argv in -> NDJSON envelope out):
-  printf '[\"health\"]\\n[\"query\",\"rate\",\"--limit\",\"5\"]\\n' | fes batch
-  # -> {\"ok\":true,\"step\":0,\"result\":{...}}
-  # -> {\"ok\":false,\"step\":1,\"error\":{\"code\":\"INVALID_ARGUMENT\",...}}";
-
-const EXAMPLES: &str = "\
-EXAMPLES:
-  fes init ./my-kb --template research
-  fes orient                                      # KB schema overview (text on TTY, JSON when piped)
-  fes schema                                      # Inspect declared types, fields, relations, states
-  fes queue ready                                 # Dispatchable unleased/unblocked work items
-  fes orient dev m1-task --claim worker-a         # Atomically acquire WAL lease + load budgeted context
-  fes create -t claim --title \"Rate held\" --body-file note.md
-  fes query \"rate\" --where status=open --group-by type
-  fes patch claim-1 --expect-hash blake3:... --replace-section Summary --content-file - < summary.md
-  fes meta verify claim-1 --target ^b1 --source \"filing-p12\" --note \"Confirmed figure\"
-  fes meta resolve claim-1 --challenge m-123-0 --note \"Updated source resolves discrepancy\"
-  fes commit claim-1 -m \"Verify primary rate figure\"
-
-MULTI-KB LIBRARY (.fes2-library.toml in workspace root):
-  library = \"my-workspace\"
-  [kbs]
-  notes = \"notes\"            # or { path = \"kb/notes\" }";
-
 #[derive(Debug, Parser)]
 #[command(
     name = "fes2",
-    version,
+    version = crate::cli_version::CLI_VERSION_BANNER,
     about = "FeS2 (fes2 / fes) — Composable, truth-functional knowledge engine over Markdown in Git.",
-    after_help = EXAMPLES
+    after_long_help = crate::cli_help_topics::ROOT_AFTER_LONG_HELP
 )]
 pub struct Cli {
     /// Working directory override
@@ -87,11 +64,8 @@ impl Cli {
         self.resolve_format_with_env(stdout_is_tty, env_raw.as_deref())
     }
 
-    pub fn resolve_format_with_env(
-        &self,
-        stdout_is_tty: bool,
-        env_format: Option<&str>,
-    ) -> Result<OutputFormat, FesError> {
+    /// Returns explicit CLI format flag when passed (refusing conflicting flags).
+    pub fn explicit_format_flag(&self) -> Result<Option<OutputFormat>, FesError> {
         let mut chosen: Option<OutputFormat> = None;
         let mut flag_count = 0usize;
         if let Some(f) = self.format {
@@ -114,7 +88,15 @@ impl Cli {
                 "conflicting output format flags: specify at most one of --format, --json, --jsonl, or --ids",
             ));
         }
-        if let Some(fmt) = chosen {
+        Ok(chosen)
+    }
+
+    pub fn resolve_format_with_env(
+        &self,
+        stdout_is_tty: bool,
+        env_format: Option<&str>,
+    ) -> Result<OutputFormat, FesError> {
+        if let Some(fmt) = self.explicit_format_flag()? {
             return Ok(fmt);
         }
         if let Some(raw) = env_format.map(str::trim).filter(|s| !s.is_empty()) {
@@ -148,6 +130,7 @@ fn parse_format_env(raw: &str) -> Result<OutputFormat, FesError> {
 #[derive(Debug, Subcommand)]
 pub enum Commands {
     /// Initialize a knowledge base with a progressive v2 kb.yaml schema
+    #[command(after_long_help = crate::cli_help_topics::EXAMPLES_INIT)]
     Init {
         /// Target directory to initialize (defaults to current directory)
         #[arg(default_value = ".")]
@@ -161,6 +144,7 @@ pub enum Commands {
     },
 
     /// Show KB schema, types, relations, and epistemic counts; or orient to `<ID>` or `<PROFILE> <ID>`
+    #[command(after_long_help = crate::cli_help_topics::EXAMPLES_ORIENT)]
     Orient {
         /// Optional entry ID (or `kb:id`) for a default item brief, or role profile name when `<ID>` is also given
         profile_or_id: Option<String>,
@@ -200,7 +184,7 @@ pub enum Commands {
     },
 
     /// Search and filter entries with epistemic verdicts, `content_hash`, and facet counts
-    #[command(visible_alias = "search")]
+    #[command(visible_alias = "search", after_long_help = crate::cli_help_topics::EXAMPLES_QUERY)]
     Query(QueryArgs),
 
     /// List faceted tag counts across knowledge bases
@@ -272,6 +256,7 @@ pub enum Commands {
     },
 
     /// Create a new Markdown entry validated against kb.yaml
+    #[command(after_long_help = crate::cli_help_topics::EXAMPLES_CREATE)]
     Create(CreateArgs),
 
     /// Surgically patch frontmatter fields, headings, or `^blocks` without reformatting untouched bytes
@@ -318,7 +303,7 @@ pub enum Commands {
     Artifact(ArtifactSubcommand),
 
     /// Multi-agent queue inspection, ephemeral WAL TTL leases, status transitions, and pulse
-    #[command(subcommand)]
+    #[command(subcommand, after_long_help = crate::cli_help_topics::EXAMPLES_QUEUE)]
     Queue(QueueSubcommand),
 
     /// Commit specific entry `.md` and `.kb/meta/` files without touching unrelated staged changes
@@ -360,6 +345,7 @@ pub enum Commands {
     },
 
     /// Migrate a v1 knowledge base or legacy `.fes2` archive to v2 `kb.yaml`
+    #[command(after_long_help = crate::cli_help_topics::EXAMPLES_MIGRATE)]
     Migrate(MigrateArgs),
 
     /// Force an incremental or full synchronization of the SQLite WAL index
@@ -376,7 +362,7 @@ pub enum Commands {
     Health,
 
     /// Execute newline-delimited JSON argv commands (`["patch", "kb:id", ...]`) from stdin in one session (Code Mode)
-    #[command(after_help = BATCH_HELP)]
+    #[command(after_long_help = crate::cli_help_topics::EXAMPLES_BATCH)]
     Batch,
 
     /// Run a persistent local daemon (loopback HTTP + SSE + Streamable HTTP /mcp + optional Unix socket)
@@ -386,6 +372,7 @@ pub enum Commands {
     Mcp,
 
     /// Print or write `.mcp.json` configuration snippet for MCP clients
+    #[command(after_long_help = crate::cli_help_topics::EXAMPLES_MCP_SETUP)]
     McpSetup {
         /// Write or merge `.mcp.json` in the target project root
         #[arg(long)]
@@ -426,75 +413,36 @@ pub enum Commands {
         dir: Option<PathBuf>,
     },
 
-    /// Manage operator KB registry (`~/.config/fes2/config.toml` or `$FES2_CONFIG`)
+    /// Manage operator KB registry (`~/.config/fes2/config.toml`, `$XDG_CONFIG_HOME/fes2/config.toml`, or `$FES2_CONFIG`)
+    #[command(after_long_help = crate::cli_help_topics::EXAMPLES_KB)]
     Kb {
         #[command(subcommand)]
         action: KbSubcommand,
     },
 
     /// Manage library trust and `.fes2-library.toml` authorization
+    #[command(after_long_help = crate::cli_help_topics::EXAMPLES_LIBRARY)]
     Library {
         #[command(subcommand)]
         action: LibrarySubcommand,
     },
-}
 
-#[derive(Debug, Subcommand)]
-pub enum KbSubcommand {
-    /// List configured knowledge bases from user config
-    List {
-        /// Optional library name filter
-        #[arg(long = "library")]
-        library: Option<String>,
-    },
-    /// Register a knowledge base path in user config atomically
-    Add {
-        /// Knowledge base name
-        name: String,
-        /// Path to the knowledge base directory containing `kb.yaml`
-        path: PathBuf,
-        /// Target library name in config (defaults to `default_library`, single library, or `default`)
-        #[arg(long = "library")]
-        library: Option<String>,
-    },
-    /// Remove a knowledge base entry from user config atomically
-    Remove {
-        /// Knowledge base name to remove
-        name: String,
-        /// Target library name in config (optional when unambiguous)
-        #[arg(long = "library")]
-        library: Option<String>,
-    },
-    /// Recursively discover `kb.yaml` directories under `<ROOT>` and register them atomically
-    Discover {
-        /// Root directory to scan for `kb.yaml` files
-        root: PathBuf,
-        /// Target library name in config (defaults to `default_library`, single library, or `default`)
-        #[arg(long = "library")]
-        library: Option<String>,
-    },
-    /// Import a legacy v1 `config.yaml` (`knowledge_bases: [{ name, path, read_only, description }]`) into user config atomically
-    ImportV1 {
-        /// Path to legacy v1 `config.yaml`
-        path: PathBuf,
-        /// Target library name in config (defaults to `default_library`, single library, or `default`)
-        #[arg(long = "library")]
-        library: Option<String>,
-        /// Preview imported entries without writing user config
-        #[arg(long = "dry-run")]
-        dry_run: bool,
-        /// Skip entries whose target directory does not exist instead of failing
-        #[arg(long = "skip-missing")]
-        skip_missing: bool,
-    },
-}
+    /// Print structured binary, API, MCP, kb.yaml, and SQLite index schema version metadata
+    Version,
 
-#[derive(Debug, Subcommand)]
-pub enum LibrarySubcommand {
-    /// Add a canonical `.fes2-library.toml` path to `trusted_library_files` in user config
-    Trust {
-        /// Path to `.fes2-library.toml` or its containing directory (defaults to nearest ancestor from cwd)
-        path: Option<PathBuf>,
+    /// Read built-in topic reference guides (`schema`, `query-syntax`, `epistemics`, `queues`, `libraries-and-trust`)
+    #[command(after_long_help = crate::cli_help_topics::EXAMPLES_GUIDE)]
+    Guide {
+        /// Topic slug (`schema`, `query-syntax`, `epistemics`, `queues`, `libraries-and-trust`, or `topics`)
+        topic: Option<String>,
+    },
+
+    /// Generate shell completion scripts for `bash`, `zsh`, or `fish`
+    #[command(after_long_help = crate::cli_help_topics::EXAMPLES_COMPLETIONS)]
+    Completions {
+        /// Target shell (`bash`, `zsh`, or `fish`)
+        #[arg(value_enum)]
+        shell: CompletionShell,
     },
 }
 

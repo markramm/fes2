@@ -387,6 +387,7 @@ pub(crate) fn resolve_archive_roots_for_toml(
         let (resolved, unset_var, uses_env_or_tilde) =
             expand_archive_path(contain_root, &spec.path);
         if !is_trusted && path_escapes_root(&resolved, contain_root, uses_env_or_tilde) {
+            let cfg_hint = crate::library_cache::active_config_path_hint();
             return Err(FesError::new(
                 ErrorCode::LibraryTrustViolation,
                 format!(
@@ -397,7 +398,7 @@ pub(crate) fn resolve_archive_roots_for_toml(
                 ),
             )
             .with_suggestion(format!(
-                "Run `fes library trust '{}'` before using external archive roots.",
+                "Run `fes library trust '{}'` (updates trusted_library_files in {cfg_hint}) before using external archive roots.",
                 canonical_toml.display()
             )));
         }

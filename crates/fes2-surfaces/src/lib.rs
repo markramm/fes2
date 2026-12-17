@@ -4,7 +4,10 @@
 
 pub mod cli_args;
 pub mod cli_artifact_args;
+pub mod cli_completions;
 pub mod cli_convert;
+pub mod cli_help_guides;
+mod cli_help_topics;
 pub mod cli_meta_args;
 mod cli_meta_convert;
 pub mod cli_query_args;
@@ -14,6 +17,7 @@ pub mod cli_queue_args;
 mod cli_registry;
 pub mod cli_serve_args;
 mod cli_timeline_parse;
+pub mod cli_version;
 pub mod daemon;
 mod daemon_auth;
 mod daemon_client;
@@ -66,7 +70,12 @@ where
     I: IntoIterator<Item = T>,
     T: Into<std::ffi::OsString> + Clone,
 {
-    let cli = match Cli::try_parse_from(args) {
+    let raw_args: Vec<std::ffi::OsString> = args.into_iter().map(Into::into).collect();
+    if let Some(guide) = cli_help_guides::try_intercept_help_topic(&raw_args) {
+        let _ = write_stdout_line(guide);
+        return 0;
+    }
+    let cli = match Cli::try_parse_from(&raw_args) {
         Ok(parsed) => parsed,
         Err(clap_err) => {
             let code = if clap_err.use_stderr() { 2 } else { 0 };
@@ -75,6 +84,13 @@ where
         }
     };
 
+    let explicit_format = match cli.explicit_format_flag() {
+        Ok(f) => f,
+        Err(err) => {
+            emit_error(&err, OutputFormat::Text);
+            return err.code.exit_category().exit_code();
+        }
+    };
     let format = match cli.resolve_format(std::io::stdout().is_terminal()) {
         Ok(f) => f,
         Err(err) => {
@@ -93,7 +109,7 @@ where
         },
     };
 
-    if let Some(code) = dispatch_transport_command(&cli.command, &cwd, format) {
+    if let Some(code) = dispatch_transport_command(&cli.command, &cwd, format, explicit_format) {
         return code;
     }
 
@@ -124,47 +140,47 @@ where
         Engine::new(&cwd).execute_as(&principal, request)
     };
     match exec_result {
-        Ok(outcome) => {
-            let unreadable = outcome.unreadable_kbs();
-            if !unreadable.is_empty()
-                && matches!(format, OutputFormat::Text | OutputFormat::Markdown)
-            {
-                let summary = format_unreadable_kbs_warning(unreadable);
-                let _ = writeln!(std::io::stderr().lock(), "{summary}");
-            }
-            let rendered = render_outcome_with_view(
-                &outcome,
-                format,
-                RenderView {
-                    hide_entry_fields,
-                    tags_only,
-                    meta_latest_only,
-                    meta_compact,
-                    meta_limit,
-                },
-            );
-            if (!rendered.is_empty() || !matches!(format, OutputFormat::Ids | OutputFormat::Jsonl))
-                && !write_stdout_line(&rendered)
-            {
-                return 0;
-            }
-            if let Outcome::Lint(lint) = &outcome {
-                if lint.error_count > 0 {
-                    return 1;
-                }
-            }
-            if let Outcome::ArtifactVerify(verify) = &outcome {
-                if verify.error_count > 0 {
-                    return 1;
-                }
-            }
-            0
-        }
+        Ok(outcome) => render_and_exit_outcome(
+            outcome,
+            format,
+            RenderView {
+                hide_entry_fields,
+                tags_only,
+                meta_latest_only,
+                meta_compact,
+                meta_limit,
+            },
+        ),
         Err(err) => {
             emit_error(&err, format);
             err.code.exit_category().exit_code()
         }
     }
+}
+
+fn render_and_exit_outcome(outcome: Outcome, format: OutputFormat, view: RenderView) -> i32 {
+    let unreadable = outcome.unreadable_kbs();
+    if !unreadable.is_empty() && matches!(format, OutputFormat::Text | OutputFormat::Markdown) {
+        let summary = format_unreadable_kbs_warning(unreadable);
+        let _ = writeln!(std::io::stderr().lock(), "{summary}");
+    }
+    let rendered = render_outcome_with_view(&outcome, format, view);
+    if (!rendered.is_empty() || !matches!(format, OutputFormat::Ids | OutputFormat::Jsonl))
+        && !write_stdout_line(&rendered)
+    {
+        return 0;
+    }
+    if let Outcome::Lint(lint) = &outcome {
+        if lint.error_count > 0 {
+            return 1;
+        }
+    }
+    if let Outcome::ArtifactVerify(verify) = &outcome {
+        if verify.error_count > 0 {
+            return 1;
+        }
+    }
+    0
 }
 
 fn format_unreadable_kbs_warning(unreadable: &[fes2_model::UnreadableKb]) -> String {
@@ -229,10 +245,21 @@ fn should_hide_entry_fields(request: &Request) -> bool {
     }
 }
 
-fn dispatch_transport_command(cmd: &Commands, cwd: &Path, format: OutputFormat) -> Option<i32> {
+fn dispatch_transport_command(
+    cmd: &Commands,
+    cwd: &Path,
+    format: OutputFormat,
+    explicit_format: Option<OutputFormat>,
+) -> Option<i32> {
     match cmd {
         Commands::Batch => Some(run_batch_stdin(cwd)),
         Commands::Mcp => Some(mcp::run_mcp_stdio(cwd, &cli_convert::resolve_actor(None))),
+        Commands::Version => Some(cli_version::run_version_command(format)),
+        Commands::Guide { topic } => Some(cli_help_guides::run_guide_command(
+            topic.as_deref(),
+            explicit_format,
+        )),
+        Commands::Completions { shell } => Some(cli_completions::run_completions_command(*shell)),
         Commands::McpSetup {
             project,
             command,

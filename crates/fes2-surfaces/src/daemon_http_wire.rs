@@ -2,7 +2,7 @@
 
 use crate::daemon_auth::parse_http_headers;
 use crate::daemon_http_cors::append_cors_headers;
-use fes2_model::RpcEnvelope;
+use fes2_model::{RpcEnvelope, HTTP_API_VERSION, HTTP_API_VERSION_HEADER};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::{BufRead, Read, Write};
@@ -246,7 +246,7 @@ pub(crate) fn write_method_not_allowed(
 ) {
     let body = serde_json::to_vec(&json!({ "error": msg })).unwrap_or_else(|_| b"{}".to_vec());
     let mut hdr = format!(
-        "HTTP/1.1 405 Method Not Allowed\r\nAllow: {allow}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nCache-Control: no-store\r\n",
+        "HTTP/1.1 405 Method Not Allowed\r\nAllow: {allow}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nCache-Control: no-store\r\n{HTTP_API_VERSION_HEADER}: {HTTP_API_VERSION}\r\n",
         body.len()
     );
     append_cors_headers(&mut hdr, origin);
@@ -271,7 +271,7 @@ pub(crate) fn write_json_response(
 ) {
     let body = serde_json::to_vec(body_val).unwrap_or_else(|_| b"{}".to_vec());
     let mut hdr = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nCache-Control: no-store\r\n",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nCache-Control: no-store\r\n{HTTP_API_VERSION_HEADER}: {HTTP_API_VERSION}\r\n",
         body.len()
     );
     if let Some(cookie) = set_cookie {
@@ -293,7 +293,7 @@ pub(crate) fn write_raw_response(
     validated_origin: Option<&str>,
 ) {
     let mut hdr = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\n",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\n{HTTP_API_VERSION_HEADER}: {HTTP_API_VERSION}\r\n",
         body.len()
     );
     append_cors_headers(&mut hdr, validated_origin);

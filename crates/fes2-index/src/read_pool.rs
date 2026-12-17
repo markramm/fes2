@@ -45,6 +45,7 @@ impl SqliteIndex {
     /// with `PRAGMA busy_timeout = 5000` and `PRAGMA query_only = ON`.
     pub fn open_read_only(db_path: &Path) -> Result<Self, FesError> {
         let conn = open_read_only_conn(db_path, "index")?;
+        crate::schema_upgrade::check_readable_index_schema_version(&conn)?;
         let lease_conn = try_open_read_only_lease_conn(db_path)?;
         Ok(Self::from_read_only_conns(conn, lease_conn))
     }

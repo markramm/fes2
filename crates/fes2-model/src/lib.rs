@@ -24,6 +24,7 @@ mod schema_validate;
 mod schema_validate_orient;
 pub mod templates;
 mod templates_vibecheck;
+pub mod version;
 pub mod where_clause;
 
 pub use artifact::{
@@ -83,4 +84,10 @@ pub use schema::{
 pub use schema_archive::{validate_archive_roots, ArchiveRootKind, ArchiveRootSpec};
 pub use schema_validate_orient::validate_safe_name;
 pub use templates::render_init_kb_yaml;
+pub use version::{
+    DEPRECATION_HEADERS, HTTP_API_VERSION, HTTP_API_VERSION_HEADER, INDEX_SCHEMA_VERSION,
+    INDEX_SCHEMA_VERSION_BASE, KB_SCHEMA_VERSION_MAX, KB_SCHEMA_VERSION_MIN, LEASE_SCHEMA_VERSION,
+    MCP_PROTOCOL_VERSION, MCP_STATIC_TOOL_COUNT, MCP_TOOL_CONTRACT_VERSION,
+    SUPPORTED_HTTP_API_VERSIONS,
+};
 pub use where_clause::{WhereClause, WhereOperator};

@@ -1,8 +1,9 @@
 use crate::schema_upgrade::{
     apply_legacy_schema_upgrades, ensure_lease_schema_upgraded, ensure_location_rtree_upgraded,
-    LEASE_TABLE_DDL,
+    expected_index_schema_version, future_index_schema_error, future_lease_schema_error,
+    has_rtree_conn, read_user_version, LEASE_TABLE_DDL,
 };
-use fes2_model::{ErrorCode, FesError};
+use fes2_model::{ErrorCode, FesError, LEASE_SCHEMA_VERSION};
 use rusqlite::{Connection, TransactionBehavior};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -314,8 +315,11 @@ impl SqliteIndex {
                 )
             })?;
         let has_rtree = has_rtree_conn(&conn);
-        let expected_ver = if has_rtree { 301i64 } else { 300i64 };
+        let expected_ver = expected_index_schema_version(has_rtree);
         let current_ver = read_user_version(&conn)?;
+        if current_ver > expected_ver {
+            return Err(future_index_schema_error(current_ver, expected_ver));
+        }
         if current_ver == expected_ver {
             return Ok(Self {
                 conn,
@@ -335,7 +339,11 @@ impl SqliteIndex {
                     format!("failed to begin SQLite schema init tx: {err}"),
                 )
             })?;
-        if read_user_version(&tx)? != expected_ver {
+        let tx_ver = read_user_version(&tx)?;
+        if tx_ver > expected_ver {
+            return Err(future_index_schema_error(tx_ver, expected_ver));
+        }
+        if tx_ver != expected_ver {
             apply_schema_and_upgrades(&tx, has_rtree, expected_ver)?;
         }
         tx.commit().map_err(|err| {
@@ -424,16 +432,6 @@ impl SqliteIndex {
     }
 }
 
-fn read_user_version(conn: &Connection) -> Result<i64, FesError> {
-    conn.query_row("PRAGMA user_version", [], |r| r.get(0))
-        .map_err(|err| {
-            FesError::new(
-                ErrorCode::IndexError,
-                format!("failed reading SQLite user_version: {err}"),
-            )
-        })
-}
-
 fn is_sqlite_busy(err: &rusqlite::Error) -> bool {
     if let rusqlite::Error::SqliteFailure(ffi, _) = err {
         return ffi.code == rusqlite::ErrorCode::DatabaseBusy
@@ -474,7 +472,6 @@ fn enable_wal_mode(conn: &Connection) -> Result<(), FesError> {
 }
 
 fn open_shared_lease_conn(lease_db_path: &Path) -> Result<Connection, FesError> {
-    const LEASE_SCHEMA_VER: i64 = 1;
     let mut conn = Connection::open(lease_db_path).map_err(|err| {
         FesError::new(
             ErrorCode::IndexError,
@@ -494,7 +491,11 @@ fn open_shared_lease_conn(lease_db_path: &Path) -> Result<Connection, FesError> 
                 format!("failed to set SQLite pragmas on lease DB: {err}"),
             )
         })?;
-    if read_user_version(&conn)? == LEASE_SCHEMA_VER {
+    let lease_ver = read_user_version(&conn)?;
+    if lease_ver > LEASE_SCHEMA_VERSION {
+        return Err(future_lease_schema_error(lease_ver, LEASE_SCHEMA_VERSION));
+    }
+    if lease_ver == LEASE_SCHEMA_VERSION {
         return Ok(conn);
     }
     enable_wal_mode(&conn)?;
@@ -506,7 +507,11 @@ fn open_shared_lease_conn(lease_db_path: &Path) -> Result<Connection, FesError> 
                 format!("failed to begin lease schema init tx: {err}"),
             )
         })?;
-    if read_user_version(&tx)? != LEASE_SCHEMA_VER {
+    let tx_ver = read_user_version(&tx)?;
+    if tx_ver > LEASE_SCHEMA_VERSION {
+        return Err(future_lease_schema_error(tx_ver, LEASE_SCHEMA_VERSION));
+    }
+    if tx_ver != LEASE_SCHEMA_VERSION {
         tx.execute_batch(LEASE_TABLE_DDL).map_err(|err| {
             FesError::new(
                 ErrorCode::IndexError,
@@ -514,7 +519,7 @@ fn open_shared_lease_conn(lease_db_path: &Path) -> Result<Connection, FesError> 
             )
         })?;
         ensure_lease_schema_upgraded(&tx)?;
-        tx.execute_batch(&format!("PRAGMA user_version = {LEASE_SCHEMA_VER};"))
+        tx.execute_batch(&format!("PRAGMA user_version = {LEASE_SCHEMA_VERSION};"))
             .map_err(|err| {
                 FesError::new(
                     ErrorCode::IndexError,
@@ -553,14 +558,4 @@ fn apply_schema_and_upgrades(
                 format!("failed to stamp SQLite user_version: {err}"),
             )
         })
-}
-
-fn has_rtree_conn(conn: &Connection) -> bool {
-    conn.query_row(
-        "SELECT sqlite_compileoption_used('ENABLE_RTREE')",
-        [],
-        |r| r.get::<_, i64>(0),
-    )
-    .map(|v| v != 0)
-    .unwrap_or(false)
 }

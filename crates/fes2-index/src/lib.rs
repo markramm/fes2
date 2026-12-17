@@ -36,6 +36,7 @@ pub use epistemic::compute_epistemic_summary;
 pub use epistemic_sql::{
     list_entries_with_epistemic_by_types, summarize_kb_counts, KbIndexCounts, QueueEntryRow,
 };
+pub use fes2_model::{INDEX_SCHEMA_VERSION, INDEX_SCHEMA_VERSION_BASE, LEASE_SCHEMA_VERSION};
 pub use fs_scan::canonical_index_dump;
 pub use index_fallback::IndexedEntryRecord;
 pub use lease::{ClaimLeaseOutcome, LeaseKey};
