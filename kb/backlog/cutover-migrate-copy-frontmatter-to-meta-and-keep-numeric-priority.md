@@ -1,6 +1,6 @@
 ---
 id: cutover-migrate-copy-frontmatter-to-meta-and-keep-numeric-priority
-title: "Migration: copy (not move) frontmatter fields to meta, and keep numeric priority"
+title: "Migration: keep the move to meta, give readers a stable meta-field API, and keep numeric priority"
 type: backlog_item
 effort: M
 kind: feature
@@ -11,31 +11,37 @@ status: accepted
 subtask_of: m3-migration-and-production-cutover
 ---
 
-# Migration: copy (not move) frontmatter fields to meta, and keep numeric priority
+# Migration: keep the move to meta, give readers a stable meta-field API, and keep numeric priority
 
 ## Why
 
-The Dec 17 shadow trial compared all 24,646 real/shadow file pairs across five production v1 KBs. `fes migrate` *moves* structured frontmatter into `.kb/meta/*.jsonl`. Nothing is lost, but every downstream reader still looks in frontmatter, and the failure is silent:
+The Dec 17 shadow trial compared all 24,646 real/shadow file pairs across five production v1 KBs. `fes migrate` moves structured frontmatter (sources, claims, verification, pass logs) into `.kb/meta/*.jsonl`. **That move is intended**: frontmatter carrying hundreds of lines of logs above the body is one of the main usability problems FeS2 fixes, and it is a problem in Pyrite too. The defect is not the move. It is that downstream readers still look in frontmatter, and they fail silently:
 
-- Timeline KB: `sources` removed from 7,742 entries, `claims` 2,270, `verification` 1,996, `related_events` 780, `updates` 263. Static site builders and templates reading `ev.get("sources")` from frontmatter break.
+- Timeline KB: `sources` moved from 7,742 entries, `claims` 2,270, `verification` 1,996, `related_events` 780, `updates` 263. Static-site templates reading `sources` from frontmatter render nothing.
 - Research KB: `last_verified` 1,609, `claims` 1,411, `sources` 1,300, `links` 681.
-- Reports KB: `sources` 2,181, `related_events` 2,173, `claims` 1,447, `fact_check` 1,117 (validation scripts reading `fm.get("sources")`/`fm.get("claims")` break).
-- Editorial/drafts KB: `editorial_notes` 277, `revision_log` 233, `fact_check_log` 220, `publish_audit` 201, `proof_documents` 181, `manuscript_review` 124. A state-bucketing script on the shadow returned `idle_backlog` 4 vs 9 on the real KB, with no error.
+- Reports KB: `sources` 2,181, `related_events` 2,173, `claims` 1,447, `fact_check` 1,117.
+- Editorial KB: `editorial_notes` 277, `revision_log` 233, `fact_check_log` 220, `publish_audit` 201, `proof_documents` 181, `manuscript_review` 124. A state-bucketing script returned `idle_backlog` 4 instead of 9, with no error. A downstream bridge now rebuilds these fields from meta and reproduces the v1 buckets exactly. It does this by reverse-engineering the record shape (`data.source_key`, `data.pass_index`, `raw_text`, a lifted `verdict`), which is fragile without a contract.
 
-Migration also rewrites numeric `priority` (1-10) into a select label (`7 -> high`, 1,257 times in the research KB) with the number moved to `rank`. Afterwards `fes create -t task -f priority=5` fails `VALIDATION_FAILED invalid select option '5'`, and downstream scripts that write 1-10 or filter `priority >= 7` break.
+Migration also rewrites numeric `priority` (1-10) into a select label (`7 -> high`, 1,257 times in the research KB) with the number in `rank`. Afterwards `fes create -t task -f priority=5` fails `VALIDATION_FAILED invalid select option '5'`, and scripts that write 1-10 or filter `priority >= 7` break.
+
+Revised Dec 17 (original scope was a copy-not-move default): the move stays. Readers adapt, and this ticket gives them a stable way to.
 
 ## Scope
 
-- Add a copy mode to `fes migrate` (default for v1 cutover, or a `--keep-frontmatter <fields>` / `--copy-meta` flag): write the meta ledger records **and** leave the original frontmatter fields byte-identical. Report per-field counts of what was copied vs moved.
-- Keep `priority` numeric when the source KB uses numbers: preserve the original value and type, or support a numeric `priority` field in the synthesized `kb.yaml` (with `rank` optional), so `-f priority=5` validates.
-- Document the trade-off and the later, opt-in step that moves fields once readers use `fes meta`.
+- **Keep the move as the default.** No copy mode by default. An opt-in `--keep-frontmatter <fields>` is acceptable as a per-field escape hatch for a reader that cannot be ported before cutover. It must report what it kept.
+- **A stable reader API for moved fields**, so downstream code stops reverse-engineering records:
+  - `fes get <id> --with-meta-fields` (and the same on RPC/MCP) returns the v1-shaped value of every moved field, rebuilt from meta, under a clearly marked key. Order follows `pass_index`, scalars and mappings round-trip, and a lifted `verdict` is restored.
+  - The same rebuild is available in bulk (`fes query --with-meta-fields`) for state scripts that scan a whole KB.
+  - Record shape and rebuild rules are defined in the meta-format spec ([[meta-format-spec-and-conformance-vectors]]), not only in code.
+- **Keep `priority` numeric** when the source KB uses numbers: preserve the value and type, or synthesize a numeric `priority` field (with `rank` optional), so `-f priority=5` validates and `priority >= 7` filters work.
+- **Migration report:** per KB and field, how many values moved to meta, so each downstream reader can be checked off.
 
 ## Acceptance criteria
 
-- Re-running the shadow trial's field-diff over the five KBs shows zero removed non-empty frontmatter fields in copy mode, and `.kb/meta` still holds the records.
-- Frontmatter-reading state-bucketing scripts give identical buckets on real vs shadow given the same task list.
+- `fes get --with-meta-fields` on a migrated editorial entry returns `revision_log`, `fact_check_log`, `manuscript_review` and `publish_audit` equal (as parsed YAML) to the v1 frontmatter values, for every entry in the shadow trial's 20-entry sample.
+- The bulk form lets a state-bucketing script give identical results on real vs migrated KBs without reading `.kb/meta` files directly.
 - `fes create -t task -f priority=5` succeeds on a migrated numeric-priority KB, and `fes query` can filter `priority >= 7`.
-- Red-first test on a fixture with `sources`, `claims` and a pass-log list.
+- Red-first test on a fixture with `sources`, `claims`, a list pass log, a mapping pass log and a string pass log.
 
 ## Scope addition: declare every field in use
 
