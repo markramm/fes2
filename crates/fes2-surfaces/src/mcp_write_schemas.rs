@@ -67,7 +67,7 @@ pub(crate) fn write_entry_tools() -> Vec<Value> {
         ),
         tool_def(
             "kb_delete",
-            "Delete an entry and its companion .kb/meta/ ledger (supports expect_hash CAS and dry_run).",
+            "Delete an entry (retains companion .kb/meta/ ledger with a tombstone record by default; set purge_meta=true to delete the ledger; supports expect_hash CAS and dry_run).",
             json!({
                 "type": "object",
                 "required": ["id"],
@@ -75,7 +75,8 @@ pub(crate) fn write_entry_tools() -> Vec<Value> {
                     "kb": { "type": "string", "description": "Optional knowledge base name when 'id' is unqualified." },
                     "id": { "type": "string", "description": "Entry ID or 'kb:id' handle to delete." },
                     "expect_hash": { "type": "string", "description": "Whole-file 'blake3:...' CAS guard hash." },
-                    "dry_run": { "type": "boolean", "description": "Preview deletion diff without removing files from disk." }
+                    "dry_run": { "type": "boolean", "description": "Preview deletion diff without removing files from disk." },
+                    "purge_meta": { "type": "boolean", "description": "Permanently remove the companion .kb/meta/ ledger instead of retaining history (defaults to false)." }
                 },
                 "additionalProperties": false
             }),

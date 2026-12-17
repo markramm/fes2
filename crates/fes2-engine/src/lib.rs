@@ -8,6 +8,8 @@ mod library_cache;
 mod lint_links;
 mod lint_topology;
 mod ops_commit;
+mod ops_commit_git;
+mod ops_commit_path;
 mod ops_lint;
 mod ops_meta;
 mod ops_migrate;

@@ -314,5 +314,7 @@ fn delete_dry_run_previews_diff_without_removing_files() {
         None,
     )
     .unwrap();
-    assert!(!md_path.exists() && !meta_path.exists());
+    assert!(!md_path.exists() && meta_path.is_file());
+    let meta_after = std::fs::read_to_string(&meta_path).unwrap();
+    assert!(meta_after.contains("\"tombstone\":true"));
 }

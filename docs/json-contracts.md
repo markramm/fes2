@@ -43,6 +43,15 @@ Requests use tagged `{"op": "<snake_case>", "params": { ... }}` JSON:
 - **Sync (`op: "sync"`):**
   - `kb`: optional string (omit to sync all authorized KBs)
   - `embed`: `boolean` (default `false`; incrementally populates `idx_vec_chunk`)
+- **Delete (`op: "delete"`):**
+  - `kb`: optional string; `id`: entry ID or `<kb>:<id>` handle; `expect_hash`: optional `blake3:...` CAS guard; `dry_run`: `boolean` (default `false`); `purge_meta`: `boolean` (default `false`).
+  - By default (`purge_meta: false`), deletes only the `.md` file, retains `.kb/meta/<encoded-id>.jsonl`, and appends a `work_log` deletion tombstone record (`verdict: "deleted"`, `data: { "event": "deleted", "tombstone": true, "deleted_path": "<rel>", "deleted_hash": "blake3:..." }`). `lint` skips `orphan_meta` warnings for ledgers ending in a valid deletion tombstone.
+  - Setting `purge_meta: true` (CLI `--purge-meta`) removes `.kb/meta/<encoded-id>.jsonl` (including dangling symlinks) as well.
+- **Commit (`op: "commit"`):**
+  - `kb`: optional string; `ids`: non-empty list of entry IDs or `<kb>:<id>` handles; `message`: non-empty commit message; `dry_run`: `boolean` (default `false`).
+  - Resolves live `.md` paths, prior moved/deleted `HEAD`/index `.md` paths matching each entry ID, and companion `.kb/meta/<encoded-id>.jsonl` files strictly literally (`GIT_LITERAL_PATHSPECS=1`), preserving unrelated staged files via path-scoped `git commit --only`.
+  - Retries transient `.git/index.lock` and concurrent `HEAD` ref CAS contention with bounded jittered exponential backoff (returning retryable `CONFLICT` on timeout), serializes unborn-repo initial commits, and treats concurrent same-entry commits that become clean against `HEAD` as idempotent no-ops (`commit_sha: null`, `committed_paths: []`).
+  - Fails closed with non-retryable `CONFLICT` on mid-merge/rebase/cherry-pick/revert/bisect or unmerged index states, and with `OUTSIDE_KB_ROOT` on symlink escapes (including multi-hop dangling symlinks).
 
 Responses wrap `Outcome` in `RpcEnvelope`:
 
@@ -145,6 +154,7 @@ On failure, `ok` is `false`, `kind`/`result` are omitted, and `error` holds the 
 MCP preserves the static 15-tool surface (`ADR-0003`):
 
 - `kb_query` accepts `mode` (`"lexical" | "semantic" | "hybrid"`) and `rerank` (`boolean`).
+- `kb_delete` accepts optional `purge_meta` (`boolean`, default `false`) to delete `.kb/meta/<encoded-id>.jsonl` instead of retaining the append-only ledger with a deletion tombstone.
 - `tools/call` responses return `{ "content": [{ "type": "text", "text": "..." }], "structuredContent": <Outcome>, "isError": false }` on success, or `{ "content": [{ "type": "text", "text": "<FesError JSON>" }], "isError": true }` on refusal.
 - Builds compiled with `--no-default-features` refuse `"semantic"`, `"hybrid"`, `rerank: true`, and `sync { embed: true }` with `INVALID_ARGUMENT` across CLI, HTTP `/api/v2/rpc`, and MCP.
 

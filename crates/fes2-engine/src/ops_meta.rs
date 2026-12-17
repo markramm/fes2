@@ -18,14 +18,19 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static META_REC_SEQ: AtomicU64 = AtomicU64::new(0);
 
-fn next_meta_record_id() -> (chrono::DateTime<Utc>, String) {
+pub(crate) fn next_meta_record_id() -> (chrono::DateTime<Utc>, String) {
     let now = Utc::now();
     let seq = META_REC_SEQ.fetch_add(1, Ordering::Relaxed);
     let rec_id = format!("m-{}-{seq}", now.timestamp_millis());
     (now, rec_id)
 }
 
-fn append_meta_record_line(
+pub(crate) fn is_delete_tombstone(record: &MetaRecord) -> bool {
+    record.kind == MetaKind::WorkLog
+        && record.data.get("tombstone") == Some(&serde_json::Value::Bool(true))
+}
+
+pub(crate) fn append_meta_record_line(
     handle: &KbHandle,
     eid: &EntryId,
     record: &MetaRecord,

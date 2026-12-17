@@ -273,7 +273,7 @@ pub enum Commands {
         kb: Option<String>,
     },
 
-    /// Delete an entry and its companion `.kb/meta/` ledger
+    /// Delete an entry (preserving its `.kb/meta/` ledger with a tombstone unless `--purge-meta` is passed)
     Delete {
         /// Entry ID or `<kb>:<id>` handle
         id: String,
@@ -286,6 +286,9 @@ pub enum Commands {
         /// Preview unified diff without deleting files from disk
         #[arg(long = "dry-run")]
         dry_run: bool,
+        /// Permanently remove the companion `.kb/meta/` ledger instead of retaining history
+        #[arg(long = "purge-meta")]
+        purge_meta: bool,
     },
 
     /// Inspect or append hash-anchored verifications, negative sweeps, challenges, and logs
