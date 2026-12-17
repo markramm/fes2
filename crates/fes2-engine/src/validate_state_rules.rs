@@ -1,10 +1,60 @@
 use crate::library::KbHandle;
+use chrono::{DateTime, NaiveDate};
 use fes2_index::SqliteIndex;
 use fes2_model::{
     DedupeSpec, ErrorCode, FesError, FieldItemSpec, FieldSpec, FieldType, FieldViolation,
     LintFinding, LintSeverity, TypeSpec,
 };
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Formats an actionable `expected` hint for a missing required field (emitting enum options for `select`).
+pub(crate) fn expected_type_hint(fspec: &FieldSpec) -> String {
+    match fspec.field_type {
+        FieldType::Select if !fspec.options.is_empty() => fspec.options.join(" | "),
+        FieldType::Date => "YYYY-MM-DD (or RFC3339 timestamp)".to_owned(),
+        FieldType::Timestamp => "RFC3339 timestamp".to_owned(),
+        FieldType::Text => "string".to_owned(),
+        FieldType::Number => "number".to_owned(),
+        FieldType::Boolean => "boolean".to_owned(),
+        FieldType::Select => "select".to_owned(),
+        FieldType::Sequence => "sequence string".to_owned(),
+        FieldType::List => "list".to_owned(),
+        FieldType::Object => "object".to_owned(),
+        FieldType::Ref => {
+            if fspec.target_types.is_empty() {
+                "entry reference".to_owned()
+            } else {
+                format!("entry reference ({})", fspec.target_types.join(" | "))
+            }
+        }
+        FieldType::RefList => {
+            if fspec.target_types.is_empty() {
+                "list of entry references".to_owned()
+            } else {
+                format!(
+                    "list of entry references ({})",
+                    fspec.target_types.join(" | ")
+                )
+            }
+        }
+    }
+}
+
+fn is_valid_iso_date_or_rfc3339(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if DateTime::parse_from_rfc3339(trimmed).is_ok() {
+        return true;
+    }
+    let bytes = trimmed.as_bytes();
+    let strict_ymd = bytes.len() == 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit());
+    strict_ymd && NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").is_ok()
+}
 
 /// Validates a value recursively against `FieldSpec` (scalar types, `select`, `object.properties`, `list.items`).
 pub(crate) fn validate_field_recursive(
@@ -97,7 +147,7 @@ fn validate_object_properties(
                     violations.push(FieldViolation {
                         field: sub_path,
                         message: "missing required field".to_owned(),
-                        expected: Some(format!("{:?}", prop_spec.field_type)),
+                        expected: Some(expected_type_hint(prop_spec)),
                         actual: None,
                     });
                 }
@@ -187,7 +237,26 @@ fn check_scalar_or_ref_value(
             }
             None
         }
-        FieldType::Text | FieldType::Date | FieldType::Timestamp | FieldType::Ref => {
+        FieldType::Date => {
+            let Some(s) = val.as_str() else {
+                return Some(FieldViolation {
+                    field: fname.to_owned(),
+                    message: "expected ISO-8601 date string".to_owned(),
+                    expected: Some("YYYY-MM-DD (or RFC3339 timestamp)".to_owned()),
+                    actual: Some(val.to_string()),
+                });
+            };
+            if !is_valid_iso_date_or_rfc3339(s) {
+                return Some(FieldViolation {
+                    field: fname.to_owned(),
+                    message: format!("invalid date '{s}'"),
+                    expected: Some("YYYY-MM-DD (or RFC3339 timestamp)".to_owned()),
+                    actual: Some(s.to_owned()),
+                });
+            }
+            None
+        }
+        FieldType::Text | FieldType::Timestamp | FieldType::Ref => {
             (!val.is_string()).then(|| FieldViolation {
                 field: fname.to_owned(),
                 message: "expected string".to_owned(),

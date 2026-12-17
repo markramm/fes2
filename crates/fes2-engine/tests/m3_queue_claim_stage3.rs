@@ -240,6 +240,7 @@ fn durable_claim_does_not_resurrect_after_review_or_manual_patch() {
         reviewer: Some("rev1".into()),
         reason: Some("fix edge".into()),
         expect_hash: None,
+        force: false,
     }))
     .unwrap();
     assert_eq!(get_field(&eng, "t-rev", "status"), Some(json!("accepted")));

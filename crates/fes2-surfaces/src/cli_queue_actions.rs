@@ -67,18 +67,15 @@ fn queue_inspect_to_request(sub: QueueSubcommand) -> Result<Request, FesError> {
             limit,
         })),
         QueueSubcommand::Pulse { kb, since, limit } => {
-            let parsed: QueuePulseRequest = serde_json::from_value(serde_json::json!({
-                "kb": kb,
-                "since": since,
-                "limit": limit,
+            let since_dt = match since {
+                Some(raw) => Some(QueuePulseRequest::parse_since(&raw)?),
+                None => None,
+            };
+            Ok(Request::QueuePulse(QueuePulseRequest {
+                kb,
+                since: since_dt,
+                limit,
             }))
-            .map_err(|e| {
-                FesError::new(
-                    ErrorCode::InvalidArgument,
-                    format!("invalid --since RFC3339 timestamp: {e}"),
-                )
-            })?;
-            Ok(Request::QueuePulse(parsed))
         }
         QueueSubcommand::PullNext { .. }
         | QueueSubcommand::Claim { .. }
@@ -210,6 +207,7 @@ fn queue_workflow_to_request(sub: QueueSubcommand) -> Result<Request, FesError> 
             reviewer,
             reason,
             expect_hash,
+            force,
         } => {
             let verdict = match (approve, request_changes) {
                 (true, false) => ReviewVerdict::Approved,
@@ -234,6 +232,7 @@ fn queue_workflow_to_request(sub: QueueSubcommand) -> Result<Request, FesError> 
                 reviewer: Some(resolve_actor(reviewer)),
                 reason,
                 expect_hash,
+                force,
             }))
         }
         QueueSubcommand::Park {
@@ -280,5 +279,46 @@ fn queue_workflow_to_request(sub: QueueSubcommand) -> Result<Request, FesError> 
             ErrorCode::InvalidArgument,
             "unexpected non-workflow subcommand",
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::queue_subcommand_to_request;
+    use crate::cli_queue_args::QueueSubcommand;
+    use fes2_model::{ErrorCode, Request, ReviewVerdict};
+
+    #[test]
+    fn cli_queue_pulse_since_date_and_review_force_translate_cleanly() {
+        let req = queue_subcommand_to_request(QueueSubcommand::Pulse {
+            kb: None,
+            since: Some("2026-12-17".to_owned()),
+            limit: 10,
+        });
+        assert!(matches!(req, Ok(Request::QueuePulse(p)) if p.since.is_some()));
+
+        let bad = queue_subcommand_to_request(QueueSubcommand::Pulse {
+            kb: None,
+            since: Some("not-a-date".to_owned()),
+            limit: 10,
+        });
+        assert!(
+            matches!(bad, Err(e) if e.code == ErrorCode::InvalidArgument && e.message.contains("2026-12-17"))
+        );
+
+        let rev = queue_subcommand_to_request(QueueSubcommand::Review {
+            id: "t-1".to_owned(),
+            kb: None,
+            approve: true,
+            request_changes: false,
+            reviewer: Some("dev-1".to_owned()),
+            reason: None,
+            expect_hash: None,
+            force: true,
+        });
+        assert!(matches!(
+            rev,
+            Ok(Request::QueueReview(r)) if r.verdict == ReviewVerdict::Approved && r.force
+        ));
     }
 }

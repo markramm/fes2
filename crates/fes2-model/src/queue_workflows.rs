@@ -101,14 +101,44 @@ pub struct QueueRetestDueRequest {
     pub limit: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct QueueParkedItem {
-    #[serde(flatten)]
     pub item: QueueItem,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parked_awaiting: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retest_after: Option<String>,
+}
+
+impl Serialize for QueueParkedItem {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let mut merged = self.item.clone();
+        if self.parked_awaiting.is_some() {
+            merged.parked_awaiting = self.parked_awaiting.clone();
+            merged.parked = true;
+        }
+        if self.retest_after.is_some() {
+            merged.retest_after = self.retest_after.clone();
+        }
+        merged.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for QueueParkedItem {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let item = QueueItem::deserialize(deserializer)?;
+        let parked_awaiting = item.parked_awaiting.clone();
+        let retest_after = item.retest_after.clone();
+        Ok(Self {
+            item,
+            parked_awaiting,
+            retest_after,
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -248,6 +278,8 @@ pub struct QueueReviewRequest {
     pub reason: Option<String>,
     #[serde(default)]
     pub expect_hash: Option<String>,
+    #[serde(default)]
+    pub force: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

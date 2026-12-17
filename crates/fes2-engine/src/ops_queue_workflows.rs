@@ -6,7 +6,8 @@ use crate::ops_queue_durable::{
     record_durable_claim_released_meta, DurableClaimApply, DurableReleaseMeta,
 };
 use crate::ops_queue_gates::{
-    effective_worker, ensure_lease_owner_or_force, require_claimable_entry, LeaseOwnerCheck,
+    effective_worker, enforce_review_approve_gates, enforce_submit_gates,
+    ensure_lease_owner_or_force, require_claimable_entry, LeaseOwnerCheck, ReviewApproveGateCheck,
 };
 use crate::ops_queue_helpers::{
     append_queue_meta_record, append_transition_work_log, is_item_ready, next_queue_meta_id,
@@ -151,23 +152,26 @@ pub fn exec_queue_submit(
         },
         index,
     )?;
+    enforce_submit_gates(scoped, index, handle, &clean_id, &info)?;
 
-    let state_field = info.slots.state_field.clone();
     let from_status = info.disk_status.clone();
     let review_state = info.slots.review_state.clone();
 
-    let patch_req = PatchRequest {
-        kb: Some(handle.name().to_owned()),
-        id: clean_id.clone(),
-        expect_hash: req.expect_hash.clone(),
-        reason: req.note.clone(),
-        ops: vec![PatchOp::Set {
-            field: state_field,
-            value: Value::String(review_state.clone()),
-        }],
-        dry_run: false,
-    };
-    let write_out = exec_patch(scoped, index, &patch_req)?;
+    let write_out = exec_patch(
+        scoped,
+        index,
+        &PatchRequest {
+            kb: Some(handle.name().to_owned()),
+            id: clean_id.clone(),
+            expect_hash: req.expect_hash.clone(),
+            reason: req.note.clone(),
+            ops: vec![PatchOp::Set {
+                field: info.slots.state_field.clone(),
+                value: Value::String(review_state.clone()),
+            }],
+            dry_run: false,
+        },
+    )?;
     if write_out.changed || from_status != review_state {
         append_transition_work_log(
             handle,
@@ -181,22 +185,15 @@ pub fn exec_queue_submit(
             },
         )?;
     }
-    let key = handle.lease_key(&clean_id);
-    let owner_check = (!req.force).then_some(caller);
-    let _ = index.release_lease(&key, owner_check)?;
-    if let Some(prev_holder) = durable_holder.as_deref() {
-        record_durable_claim_released_meta(
-            handle,
-            index,
-            &DurableReleaseMeta {
-                clean_id: &clean_id,
-                caller,
-                previous_holder: prev_holder,
-                force: req.force,
-            },
-        )?;
-    }
-    let lease = index.active_lease_for(&key)?;
+    crate::ops_queue::release_after_workflow(
+        handle,
+        index,
+        &clean_id,
+        caller,
+        durable_holder.as_deref(),
+        req.force,
+    )?;
+    let lease = index.active_lease_for(&handle.lease_key(&clean_id))?;
     Ok(LeaseOutcome {
         library: scoped.library_name().to_owned(),
         kb: handle.name().to_owned(),
@@ -228,27 +225,39 @@ pub fn exec_queue_review(
             "Submit the entry with 'fes queue submit' before recording a review verdict.",
         ));
     }
+    let reviewer = effective_worker(req.reviewer.as_deref(), scoped);
     let target_status = match req.verdict {
-        ReviewVerdict::Approved => info.slots.approved_state.clone(),
+        ReviewVerdict::Approved => {
+            let check = ReviewApproveGateCheck {
+                handle,
+                clean_id: &clean_id,
+                info: &info,
+                reviewer,
+                force: req.force,
+            };
+            enforce_review_approve_gates(scoped, index, &check)?;
+            info.slots.approved_state.clone()
+        }
         ReviewVerdict::ChangesRequested => {
             pick_changes_requested_target(Some(info.tspec), Some(&info.slots), &from_status)
         }
     };
 
-    let patch_req = PatchRequest {
-        kb: Some(handle.name().to_owned()),
-        id: clean_id.clone(),
-        expect_hash: req.expect_hash.clone(),
-        reason: req.reason.clone(),
-        ops: vec![PatchOp::Set {
-            field: state_field,
-            value: Value::String(target_status.clone()),
-        }],
-        dry_run: false,
-    };
-    let write_out = exec_patch(scoped, index, &patch_req)?;
-
-    let reviewer = effective_worker(req.reviewer.as_deref(), scoped);
+    let write_out = exec_patch(
+        scoped,
+        index,
+        &PatchRequest {
+            kb: Some(handle.name().to_owned()),
+            id: clean_id.clone(),
+            expect_hash: req.expect_hash.clone(),
+            reason: req.reason.clone(),
+            ops: vec![PatchOp::Set {
+                field: state_field,
+                value: Value::String(target_status.clone()),
+            }],
+            dry_run: false,
+        },
+    )?;
     let clean_reason = req
         .reason
         .as_deref()
@@ -281,21 +290,7 @@ pub fn exec_queue_review(
         )?;
     }
 
-    let key = handle.lease_key(&clean_id);
-    let _ = index.release_lease(&key, None)?;
-    if let Some(prev_holder) = latest_durable_claim_meta_holder(handle, &clean_id) {
-        record_durable_claim_released_meta(
-            handle,
-            index,
-            &DurableReleaseMeta {
-                clean_id: &clean_id,
-                caller: reviewer,
-                previous_holder: &prev_holder,
-                force: false,
-            },
-        )?;
-    }
-    let lease = index.active_lease_for(&key)?;
+    let lease = release_review_leases(handle, index, &clean_id, reviewer)?;
     Ok(QueueReviewOutcome {
         library: scoped.library_name().to_owned(),
         kb: handle.name().to_owned(),
@@ -306,6 +301,26 @@ pub fn exec_queue_review(
         review_id,
         lease,
     })
+}
+
+fn release_review_leases(
+    handle: &KbHandle,
+    index: &mut SqliteIndex,
+    clean_id: &str,
+    reviewer: &str,
+) -> Result<Option<fes2_model::LeaseRecord>, FesError> {
+    let key = handle.lease_key(clean_id);
+    let _ = index.release_lease(&key, None)?;
+    if let Some(prev_holder) = latest_durable_claim_meta_holder(handle, clean_id) {
+        let rel = DurableReleaseMeta {
+            clean_id,
+            caller: reviewer,
+            previous_holder: &prev_holder,
+            force: false,
+        };
+        record_durable_claim_released_meta(handle, index, &rel)?;
+    }
+    index.active_lease_for(&key)
 }
 
 pub fn exec_queue_park(
@@ -393,21 +408,14 @@ pub fn exec_queue_park(
             dry_run: false,
         },
     )?;
-    let key = handle.lease_key(&clean_id);
-    let owner_check = (!req.force).then_some(caller);
-    let _ = index.release_lease(&key, owner_check)?;
-    if let Some(prev_holder) = durable_holder.as_deref() {
-        record_durable_claim_released_meta(
-            handle,
-            index,
-            &DurableReleaseMeta {
-                clean_id: &clean_id,
-                caller,
-                previous_holder: prev_holder,
-                force: req.force,
-            },
-        )?;
-    }
+    crate::ops_queue::release_after_workflow(
+        handle,
+        index,
+        &clean_id,
+        caller,
+        durable_holder.as_deref(),
+        req.force,
+    )?;
     Ok(write_out)
 }
 
@@ -430,12 +438,7 @@ pub fn exec_queue_absorb(
         &req.id,
         Capability::MetaAppend,
     )?;
-    let actor = req
-        .worker_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(&scoped.principal().actor);
+    let actor = effective_worker(req.worker_id.as_deref(), scoped);
     let (now, rec_id) = next_queue_meta_id();
     let record = MetaRecord {
         id: rec_id,
@@ -526,10 +529,7 @@ fn record_review_meta(
     if params.from_status != params.to_status {
         data.insert(
             "transition".to_owned(),
-            serde_json::json!({
-                "from": params.from_status,
-                "to": params.to_status,
-            }),
+            serde_json::json!({ "from": params.from_status, "to": params.to_status }),
         );
     }
     let record = MetaRecord {

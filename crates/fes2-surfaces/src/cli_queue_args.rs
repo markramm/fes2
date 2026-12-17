@@ -183,6 +183,9 @@ pub enum QueueSubcommand {
         /// Whole-file `blake3:...` CAS guard hash
         #[arg(long = "expect-hash")]
         expect_hash: Option<String>,
+        /// Override reviewer independence check (allow self-approval)
+        #[arg(long)]
+        force: bool,
     },
     /// Park an item with `parked_awaiting` and optional `retest_after` date
     Park {
@@ -251,7 +254,7 @@ pub enum QueueSubcommand {
         /// Optional knowledge base name filter
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
-        /// Only include `.kb/meta/` records at or after this RFC3339 timestamp
+        /// Only include `.kb/meta/` records at or after this date (`YYYY-MM-DD`) or RFC3339 timestamp
         #[arg(long)]
         since: Option<String>,
         /// Maximum recent `.kb/meta/` events to return

@@ -87,6 +87,7 @@ impl KbSchema {
         if let Some(dedupe) = &tspec.unique_while_open {
             validate_dedupe_spec(type_name, tspec, dedupe)?;
         }
+        crate::schema_validate_orient::validate_claimable_board_gates(type_name, tspec)?;
         Ok(())
     }
 

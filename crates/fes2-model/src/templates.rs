@@ -335,7 +335,7 @@ orient_profiles:
         source: entry
         id: "{id}"
         cap_words: 1500
-        meta_tail: { work_log: 3, review: 3, verification: 5 }
+        meta_tail: { work_log: 3, review: 3, verification: 5, challenge: 5 }
       - name: dependencies
         source: refs
         follow: [blocked_by, blocks, depends_on]
@@ -364,7 +364,7 @@ orient_profiles:
         source: entry
         id: "{id}"
         cap_words: 1500
-        meta_tail: { work_log: 5, review: 5, verification: 8 }
+        meta_tail: { work_log: 5, review: 5, verification: 8, challenge: 5 }
       - name: governing_adrs
         source: refs
         follow: [tracks, "touches -> implements"]
@@ -542,6 +542,12 @@ mod tests {
                         .and_then(|v| v.as_str()),
                     Some("today")
                 );
+                assert!(parsed.orient_profiles["dev"].sections[0]
+                    .meta_tail
+                    .contains_key("challenge"));
+                assert!(parsed.orient_profiles["reviewer"].sections[0]
+                    .meta_tail
+                    .contains_key("challenge"));
             }
         }
     }

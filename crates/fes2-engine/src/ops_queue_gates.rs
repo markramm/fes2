@@ -6,8 +6,9 @@ use crate::ops_queue_durable::{
 };
 use crate::ops_queue_helpers::{
     blocker_is_settled, claimable_slots_for, dep_is_settled_or_absent, extract_blocked_by,
-    missing_ready_section_gates, ClaimableSlots,
+    missing_board_gates, ClaimableSlots,
 };
+use crate::ops_queue_inspect::latest_submitter_for_review;
 use chrono::SecondsFormat;
 use fes2_index::{ClaimLeaseOutcome, SqliteIndex};
 use fes2_model::{split_entry_ref, Capability, ErrorCode, FesError, TypeSpec};
@@ -267,6 +268,31 @@ pub(crate) fn claim_entry_with_gates(
     Ok(out)
 }
 
+fn check_not_parked(
+    kb: &str,
+    clean_id: &str,
+    info: &ClaimableEntryInfo<'_>,
+    action: &str,
+) -> Result<(), FesError> {
+    let parked = info
+        .fields
+        .get(&info.slots.parked_awaiting_field)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(awaiting) = parked {
+        return Err(FesError::new(
+            ErrorCode::ValidationFailed,
+            format!("cannot {action} '{kb}:{clean_id}': parked awaiting '{awaiting}'"),
+        )
+        .with_suggestion(format!(
+            "Clear '{}' before claiming, or inspect with `fes queue check-ready {kb}:{clean_id}`.",
+            info.slots.parked_awaiting_field
+        )));
+    }
+    Ok(())
+}
+
 pub(crate) fn ensure_renewable_claim_state(
     kb: &str,
     clean_id: &str,
@@ -295,23 +321,7 @@ pub(crate) fn ensure_renewable_claim_state(
             "Run `fes queue check-ready {kb}:{clean_id}` to inspect readiness gates."
         )));
     }
-    let parked = info
-        .fields
-        .get(&slots.parked_awaiting_field)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    if let Some(awaiting) = parked {
-        return Err(FesError::new(
-            ErrorCode::ValidationFailed,
-            format!("cannot {action} '{kb}:{clean_id}': parked awaiting '{awaiting}'"),
-        )
-        .with_suggestion(format!(
-            "Clear '{}' before claiming, or inspect with `fes queue check-ready {kb}:{clean_id}`.",
-            slots.parked_awaiting_field
-        )));
-    }
-    Ok(())
+    check_not_parked(kb, clean_id, info, action)
 }
 
 fn try_renew_existing_claim(
@@ -409,69 +419,178 @@ fn enforce_claim_readiness_gates(
         )));
     }
 
-    let parked = info
-        .fields
-        .get(&slots.parked_awaiting_field)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    if let Some(awaiting) = parked {
-        return Err(FesError::new(
-            ErrorCode::ValidationFailed,
-            format!("cannot claim '{kb}:{clean_id}': parked awaiting '{awaiting}'"),
-        )
-        .with_suggestion(format!(
-            "Clear '{}' before claiming, or inspect with `fes queue check-ready {kb}:{clean_id}`.",
-            slots.parked_awaiting_field
-        )));
-    }
+    check_not_parked(kb, clean_id, info, "claim")?;
+    check_blockers_and_gates(
+        scoped,
+        index,
+        &GateCheckSpec {
+            kb,
+            clean_id,
+            info,
+            action: "claim",
+            gates: &slots.ready_gates,
+            always_check_depends_on: true,
+        },
+    )
+}
 
-    let blocked_by_refs = extract_blocked_by(&info.fields, &slots.blocked_by_field);
-    let depends_on_refs = extract_blocked_by(&info.fields, "depends_on");
-    if !blocked_by_refs.is_empty() || !depends_on_refs.is_empty() {
-        let collected = collect_queue(scoped, index, None)?;
-        let mut unresolved = Vec::new();
-        for raw in blocked_by_refs {
-            let (kb_opt, bid) = split_entry_ref(&raw);
-            let bkb = kb_opt.unwrap_or(kb);
-            if !blocker_is_settled(scoped, index, &collected, bkb, bid) {
-                unresolved.push(format!("blocked_by '{raw}'"));
-            }
-        }
-        for raw in depends_on_refs {
-            let (kb_opt, did) = split_entry_ref(&raw);
-            let dkb = kb_opt.unwrap_or(kb);
-            if !dep_is_settled_or_absent(scoped, index, &collected, dkb, did) {
-                unresolved.push(format!("depends_on '{raw}'"));
-            }
-        }
-        if !unresolved.is_empty() {
-            return Err(FesError::new(
-                ErrorCode::ValidationFailed,
-                format!(
-                    "cannot claim '{kb}:{clean_id}': unresolved blocker(s): {}",
-                    unresolved.join(", ")
-                ),
-            )
-            .with_suggestion(format!(
-                "Settle blocking entries first or run `fes queue check-ready {kb}:{clean_id}`."
-            )));
-        }
-    }
+struct GateCheckSpec<'a> {
+    kb: &'a str,
+    clean_id: &'a str,
+    info: &'a ClaimableEntryInfo<'a>,
+    action: &'a str,
+    gates: &'a [String],
+    always_check_depends_on: bool,
+}
 
-    let missing_gates =
-        missing_ready_section_gates(scoped, index, kb, clean_id, &slots.ready_gates);
-    if !missing_gates.is_empty() {
+fn check_blockers_and_gates(
+    scoped: &ScopedLibrary<'_>,
+    index: &SqliteIndex,
+    spec: &GateCheckSpec<'_>,
+) -> Result<(), FesError> {
+    let check_deps =
+        spec.always_check_depends_on || spec.gates.iter().any(|g| g == "no_unresolved_blockers");
+    let unresolved = collect_unresolved_blockers(scoped, index, spec.kb, spec.info, check_deps)?;
+    if !unresolved.is_empty() {
         return Err(FesError::new(
             ErrorCode::ValidationFailed,
             format!(
-                "cannot claim '{kb}:{clean_id}': missing ready gate(s): {}",
-                missing_gates.join(", ")
+                "cannot {} '{}:{}': unresolved blocker(s): {}",
+                spec.action,
+                spec.kb,
+                spec.clean_id,
+                unresolved.join(", ")
             ),
         )
         .with_suggestion(format!(
-            "Satisfy ready gates and re-check with `fes queue check-ready {kb}:{clean_id}`."
+            "Settle blocking entries first or inspect with `fes queue check-ready {}:{}`.",
+            spec.kb, spec.clean_id
+        )));
+    }
+    let missing = missing_board_gates(scoped, index, spec.kb, spec.clean_id, spec.gates);
+    if !missing.is_empty() {
+        return Err(FesError::new(
+            ErrorCode::ValidationFailed,
+            format!(
+                "cannot {} '{}:{}': unsatisfied gate(s): {}",
+                spec.action,
+                spec.kb,
+                spec.clean_id,
+                missing.join(", ")
+            ),
+        )
+        .with_suggestion(format!(
+            "Satisfy configured board gates before running `fes queue {}`.",
+            spec.action
         )));
     }
     Ok(())
+}
+
+fn collect_unresolved_blockers(
+    scoped: &ScopedLibrary<'_>,
+    index: &SqliteIndex,
+    kb: &str,
+    info: &ClaimableEntryInfo<'_>,
+    include_depends_on: bool,
+) -> Result<Vec<String>, FesError> {
+    let blocked_by_refs = extract_blocked_by(&info.fields, &info.slots.blocked_by_field);
+    let depends_on_refs = if include_depends_on {
+        extract_blocked_by(&info.fields, "depends_on")
+    } else {
+        Vec::new()
+    };
+    if blocked_by_refs.is_empty() && depends_on_refs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let collected = collect_queue(scoped, index, None)?;
+    let mut unresolved = Vec::new();
+    for raw in blocked_by_refs {
+        let (kb_opt, bid) = split_entry_ref(&raw);
+        let bkb = kb_opt.unwrap_or(kb);
+        if !blocker_is_settled(scoped, index, &collected, bkb, bid) {
+            unresolved.push(format!("blocked_by '{raw}'"));
+        }
+    }
+    for raw in depends_on_refs {
+        let (kb_opt, did) = split_entry_ref(&raw);
+        let dkb = kb_opt.unwrap_or(kb);
+        if !dep_is_settled_or_absent(scoped, index, &collected, dkb, did) {
+            unresolved.push(format!("depends_on '{raw}'"));
+        }
+    }
+    Ok(unresolved)
+}
+
+pub(crate) fn enforce_submit_gates(
+    scoped: &ScopedLibrary<'_>,
+    index: &SqliteIndex,
+    handle: &KbHandle,
+    clean_id: &str,
+    info: &ClaimableEntryInfo<'_>,
+) -> Result<(), FesError> {
+    let mut gates = info.slots.ready_gates.clone();
+    for g in &info.slots.review_gates {
+        if !gates.contains(g) {
+            gates.push(g.clone());
+        }
+    }
+    check_blockers_and_gates(
+        scoped,
+        index,
+        &GateCheckSpec {
+            kb: handle.name(),
+            clean_id,
+            info,
+            action: "submit",
+            gates: &gates,
+            always_check_depends_on: false,
+        },
+    )
+}
+
+pub(crate) struct ReviewApproveGateCheck<'a> {
+    pub handle: &'a KbHandle,
+    pub clean_id: &'a str,
+    pub info: &'a ClaimableEntryInfo<'a>,
+    pub reviewer: &'a str,
+    pub force: bool,
+}
+
+pub(crate) fn enforce_review_approve_gates(
+    scoped: &ScopedLibrary<'_>,
+    index: &SqliteIndex,
+    check: &ReviewApproveGateCheck<'_>,
+) -> Result<(), FesError> {
+    let kb = check.handle.name();
+    if !check.force {
+        if let Some(submitter) =
+            latest_submitter_for_review(check.handle, check.clean_id, check.info)
+        {
+            if submitter.eq_ignore_ascii_case(check.reviewer.trim()) {
+                return Err(FesError::new(
+                    ErrorCode::TransitionDenied,
+                    format!(
+                        "cannot self-approve '{kb}:{}': reviewer '{}' matches submitter '{submitter}'",
+                        check.clean_id, check.reviewer
+                    ),
+                )
+                .with_suggestion(
+                    "Have an independent reviewer run `fes queue review --approve --reviewer <other>`, or pass `--force` to override.",
+                ));
+            }
+        }
+    }
+    check_blockers_and_gates(
+        scoped,
+        index,
+        &GateCheckSpec {
+            kb,
+            clean_id: check.clean_id,
+            info: check.info,
+            action: "approve",
+            gates: &check.info.slots.done_gates,
+            always_check_depends_on: false,
+        },
+    )
 }

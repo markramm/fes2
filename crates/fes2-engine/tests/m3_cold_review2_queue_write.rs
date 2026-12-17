@@ -312,6 +312,7 @@ types:
                 reviewer: Some("rev-1".into()),
                 reason: Some("Needs fixes".into()),
                 expect_hash: None,
+                force: false,
             }))
             .unwrap()
         else {
