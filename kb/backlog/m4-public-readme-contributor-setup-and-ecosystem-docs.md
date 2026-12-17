@@ -45,3 +45,10 @@ Make the repository approachable, well-documented, and ready for external users 
 
 - A new contributor can clone the repository, build and run health/test checks, understand Pyrite's lineage, understand how Proviso and collection authorization fit together, and file a compliant PR using only `README.md`, `CONTRIBUTING.md`, and `docs/`.
 - All cross-references, CLI flags, and file paths in public docs pass verification against the current binary and `fes lint`.
+
+## Positioning & Narrative Notes
+
+- **Lineage & relationship to Pyrite:** FeS2 (iron pyrite — Pyrite distilled to its elemental core) is a clean-sheet rethink from first principles inspired by Pyrite. Pyrite continues as a living project and absorbs key learnings back; FeS2 explores a headless single-binary architecture built around lessons from running multi-agent KBs in practice.
+- **Lead with the four proven core bets:** (1) plain Markdown + YAML in Git with a strict byte-preserving CAS patcher and disposable SQLite index, (2) declarative compiled protocols in `kb.yaml` replacing bespoke plugin sprawl, (3) fast agent-native ergonomics (`<5ms` non-semantic CLI, lazy local hybrid semantic search, static 15-tool MCP surface, role-profiled `orient`, WAL task leases, path-scoped commits), and (4) headless engine architecture supporting external UIs, static sites, and IDE tooling.
+- **Self-hosted software development proof point:** Highlight that FeS2 already coordinates its own multi-agent development inside `kb/` (ADRs, backlog, component docs, conventions, queue coordination, and `fes lint` gates) — and that inspecting Pyrite's own self-hosted design/history KB is what made this clean-sheet rethink possible.
+- **Honest framing for experimental features:** Present `.kb/meta/*.jsonl` sidecar journals and the hash-anchored epistemic ledger explicitly as an early architectural hypothesis entering real-world daily-use validation rather than claiming them as battle-tested yet.
