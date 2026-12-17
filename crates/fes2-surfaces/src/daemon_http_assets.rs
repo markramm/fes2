@@ -302,9 +302,11 @@ fn write_asset_response(
     origin: Option<&str>,
 ) {
     let mut head = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\n{}: {}\r\n",
         hdrs.content_type,
-        body.len()
+        body.len(),
+        fes2_model::HTTP_API_VERSION_HEADER,
+        fes2_model::HTTP_API_VERSION,
     );
     if let Some(csp) = hdrs.csp {
         head.push_str(&format!("Content-Security-Policy: {csp}\r\n"));

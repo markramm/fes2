@@ -22,7 +22,7 @@ FeS2 Built-In Topic Guides
 Run `fes help <topic>` or `fes guide <topic>` to read a reference page:
 
   schema                kb.yaml v2 fields, protocols, relations, orient_profiles, state_machine
-  query-syntax          --where predicates, operators, --sort, --group-by, --path, --mode
+  query-syntax          --where predicates, operators, --sort, --group-by, --has-meta, --mode
   epistemics            verify, sweep, challenge, resolve, source tiers (1A/1B/2/3), staleness
   queues                board, ready, pull-next, claim, heartbeat, submit, review, park, absorb, release
   libraries-and-trust   .fes2-library.toml, read_only mounts, $PROVISO_ARCHIVE, fes library trust
@@ -34,6 +34,7 @@ TOPIC: schema — Declarative kb.yaml v2 Schema Reference
 =======================================================
 
 Every knowledge base is anchored by a `kb.yaml` (`version: 2`) at its root.
+(For CLI flags on the `fes schema` subcommand itself — `-k`, `-t`, `--verbose` — run `fes schema --help`.)
 
 1. TOP-LEVEL KEYS
   version: 2                      # Active schema version (supported range: 1..=2; use `fes migrate` for v1)
@@ -48,14 +49,15 @@ Every knowledge base is anchored by a `kb.yaml` (`version: 2`) at its root.
   archives: { ... }               # External artifact/Proviso archive roots
 
 2. FIELD TYPES (universal base fields: required id, title, type; optional summary, tags, aliases)
-  text, select (options: [...]), number, bool, date, ref, ref_list, list, object (properties: {...})
+  text, select (options: [...]), number, boolean, date, timestamp, sequence, ref, ref_list, list, object (properties: {...})
   Common attributes: required, default, options, target_types, inverse, items, properties.
 
-3. PROTOCOLS (attached to a type via `protocols: [...]`)
-  temporal      Indexes date/range intervals for `fes timeline` and date range queries
-  locatable     Indexes coordinates/places (`loc.near(lat,lon,km)`) with SQLite R-Tree
-  quantifiable  Indexes numeric quantities + units for dotted queries and aggregation
+3. PROTOCOLS (attached to a type via YAML mapping `protocols: { ... }`)
+  temporal      Indexes date/range intervals (`temporal.overlaps=2025`, `fes timeline`)
+  locatable     Indexes coordinates/places (`locatable.within=35.6,139.7,50km`) with SQLite R-Tree
+  quantifiable  Indexes numeric quantities + units (`quantifiable.value>=1000`, aggregations)
   identifiable  Indexes external identifiers/aliases for FTS5 lookup
+  claimable     Binds WAL queue leases and `fes queue ready` / `pull-next` dispatch
 
 4. RELATIONS & TOPOLOGIES
   relations:
@@ -83,8 +85,8 @@ Every knowledge base is anchored by a `kb.yaml` (`version: 2`) at its root.
       description: \"Focused implementation brief\"
       budget_words: 3500
       sections:
-        - { name: focal, source: focal_entry, meta_tail: { work_log: 3 } }
-        - { name: deps, source: linked, follow: [tracks, depends_on], max: 5, cap_words: 400 }
+        - { name: design, source: entry, id: design-overview, cap_words: 400 }
+        - { name: deps, source: refs, follow: [tracks, depends_on], max: 5, cap_words: 400 }
   Run `fes schema` to inspect your active KB schema or `fes orient <profile> <id>` to render one.";
 
 const GUIDE_QUERY_SYNTAX: &str = "\
@@ -102,20 +104,20 @@ USAGE:
 2. PREDICATE FILTERS (`--where`, `-w`, repeatable = logical AND)
   Equality / inequality:  --where status=open          --where status!=done
   Numeric / date compare: --where rank<=5              --where score>0.8
-  Substring match:        --where title~\"audit\"
   Set membership:         --where \"priority IN high,critical\"
-  Presence checks:        --where \"assignee EXISTS\"    --where \"retest_after MISSING\"
-  Dotted nested/protocol: --where \"amount.usd>=1000\"   --where \"schedule.due_date<2026-07-01\"
+  Protocol predicates:    --where \"quantifiable.value>=1000\" --where \"temporal.overlaps=2025\"
+                          --where \"locatable.within=35.6,139.7,50km\"
+  Graph predicates:       --where \"graph.descendants_of(subtask_of)=kb:epic-1\"
 
-3. TYPE, TAG, PATH, AND EPISTEMIC FILTERS
+3. TYPE, TAG, META, AND EPISTEMIC FILTERS
   -t, --type <TYPE>        Filter by declared entry type (repeatable)
   --tag <TAG>              Filter by tag (repeatable)
-  --path <GLOB>            Filter by KB-relative path glob (e.g. --path \"adrs/**\", --path \"notes/*.md\")
+  --has-meta[=<KIND>]      Filter to entries with `.kb/meta/` records (or `--meta-kind <KIND>`)
   --epistemic <STATE>      Filter by epistemic state (unverified, verified, stale, contested, compromised)
   -k, --kb <KB>            Scope query to a single KB in a multi-KB library
 
 4. SORTING, GROUPING, AND OUTPUT FORMATS
-  --sort <FIELD>           Sort by relevance, mtime, date, title, id, or scalar field (`-` for descending)
+  --sort <KEY>             Sort by score, date, mtime, updated, importance, title, id, or protocol column (`-` or `:desc` for descending)
   --group-by <FIELD>       Return facet bucket counts (e.g. --group-by status, --group-by type)
   --limit <N>              Cap returned hits (default 25)
   --format text|json|jsonl|ids|yaml|markdown   (shorthands: -j/--json, --jsonl, --ids)
@@ -146,8 +148,8 @@ keeping Markdown prose clean while anchoring every check to a cryptographic `val
 
 3. CORE EPISTEMIC COMMANDS
   fes meta verify <id> --target ^b1 --source \"filing-p12\" --source-tier 1A --note \"Confirmed figure\"
-  fes meta sweep <id> --verdict negative --source \"registry-search\" --note \"No matching filing found\"
-  fes meta sweep <id> --from-proviso capture.json --source-tier 1A
+  fes meta sweep <id> --scope \"sec-edgar-2026\" --verdict negative --note \"No matching filing found\"
+  fes meta sweep <id> --from-proviso capture.json --note \"Verified absence from Proviso\"
   fes meta challenge <id> --target ^b1 --source \"filing-p14\" --note \"Table 2 reports different total\"
   fes meta resolve <id> --challenge m-... --note \"Corrected figure and re-verified against Table 2\"
   fes meta list <id>                    # Inspect ledger records and current anchor status
@@ -188,7 +190,8 @@ paired with declarative `kb.yaml` `state_machine` rules.
 
 3. SUBMITTING, REVIEWING, PARKING, AND ABSORBING
   fes queue submit <id> --worker worker-a --note \"PR ready; tests green\"
-  fes queue review <id> --verdict approved|changes_requested --reviewer rev-a --reason \"...\"
+  fes queue review <id> --approve --reviewer rev-a --reason \"...\"
+  fes queue review <id> --request-changes --reviewer rev-a --reason \"...\"
   fes queue park <id> --awaiting <who/what> --retest-after 2026-06-15
   fes queue absorb <id> --note \"Absorbed into sibling item\"
   fes queue transition <id> --to <state> --reason \"...\"";

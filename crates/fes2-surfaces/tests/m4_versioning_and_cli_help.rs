@@ -288,7 +288,7 @@ fn help_topic_guides_and_root_help_discoverability() -> TestResult {
         ),
         (
             "query-syntax",
-            &["--where", "--sort", "--group-by", "--path", "--mode"],
+            &["--where", "--sort", "--group-by", "--has-meta", "--mode"],
         ),
         (
             "epistemics",

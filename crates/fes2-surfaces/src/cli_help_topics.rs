@@ -18,7 +18,7 @@ EXAMPLES:
 
 TOPIC GUIDES (run `fes help <topic>` or `fes guide <topic>`):
   schema                kb.yaml v2 fields, protocols, relations, orient_profiles, state_machine
-  query-syntax          --where predicates, operators, --sort, --group-by, --path, --mode
+  query-syntax          --where predicates, operators, --sort, --group-by, --has-meta, --mode
   epistemics            verify, sweep, challenge, resolve, source tiers (1A/1B/2/3), staleness
   queues                board, ready, pull-next, claim, heartbeat, submit, review, park, absorb, release
   libraries-and-trust   .fes2-library.toml, read_only mounts, $PROVISO_ARCHIVE, fes library trust
@@ -52,11 +52,11 @@ EXAMPLES:
 pub(crate) const EXAMPLES_QUERY: &str = "\
 EXAMPLES:
   fes query \"budget\" --type claim --where status=open
-  fes query --where \"priority IN high,critical\" --where \"rank<=5\" --sort rank
-  fes query --path \"adrs/**\" --group-by status --limit 50
+  fes query --where \"priority IN high,critical\" --where \"rank<=5\" --sort -date
+  fes query --type adr --group-by status --limit 50
   fes query \"supply chain\" --mode hybrid --rerank
   fes query --epistemic stale --format ids | fes get -
-  fes help query-syntax                           # Full predicate, dotted-path, and sort syntax";
+  fes help query-syntax                           # Full predicate, protocol, and sort syntax";
 
 pub(crate) const EXAMPLES_ORIENT: &str = "\
 EXAMPLES:
@@ -75,7 +75,7 @@ EXAMPLES:
   fes queue claim task-42 --worker worker-a --ttl 1800
   fes queue heartbeat task-42 --worker worker-a
   fes queue submit task-42 --worker worker-a --note \"Implemented and tested\"
-  fes queue review task-42 --verdict approved --reviewer reviewer-a
+  fes queue review task-42 --approve --reviewer reviewer-a
   fes queue park task-42 --awaiting external-review --retest-after 2026-06-01
   fes queue release task-42 --worker worker-a
   fes help queues                                 # Full queue lifecycle & lease semantics";

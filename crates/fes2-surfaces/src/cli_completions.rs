@@ -150,7 +150,10 @@ fn render_zsh(root: &Command) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "#compdef fes2 fes");
     let _ = writeln!(out, "_fes2() {{");
-    let _ = writeln!(out, "  local -a subcommands");
+    let _ = writeln!(
+        out,
+        "  local context state state_descr line\n  typeset -A opt_args\n  local -a subcommands"
+    );
     let _ = writeln!(out, "  subcommands=(");
     for sc in visible_subcommands(root) {
         let about = sc.get_about().map(ToString::to_string).unwrap_or_default();
@@ -254,8 +257,18 @@ fn render_fish(root: &Command) -> String {
                     "complete -c {bin} -n '__fish_seen_subcommand_from {name}' -f -a '{cname}' -d '{}'",
                     escape_fish(cdesc.lines().next().unwrap_or(""))
                 );
+                for carg in child.get_arguments() {
+                    if carg.is_hide_set() {
+                        continue;
+                    }
+                    emit_fish_flag(&mut out, bin, Some(cname), carg);
+                }
             }
         }
+        let _ = writeln!(
+            out,
+            "complete -c {bin} -n '__fish_use_subcommand' -f -a 'help' -d 'Show command help or a built-in topic guide'"
+        );
         for topic in std::iter::once("topics").chain(HELP_TOPIC_NAMES.iter().copied()) {
             let _ = writeln!(
                 out,

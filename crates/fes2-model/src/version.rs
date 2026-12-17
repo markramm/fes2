@@ -54,14 +54,10 @@ pub fn check_raw_kb_yaml_version(raw: &str) -> Result<(), FesError> {
         return Ok(());
     };
     if let Some(ver) = probe.schema_version {
-        if ver > KB_SCHEMA_VERSION_MAX {
-            return Err(future_kb_schema_version_error(ver));
-        }
+        validate_kb_schema_version(ver)?;
     }
     if let Some(ver) = probe.version {
-        if ver > KB_SCHEMA_VERSION_MAX {
-            return Err(future_kb_schema_version_error(ver));
-        }
+        validate_kb_schema_version(ver)?;
     }
     Ok(())
 }

@@ -34,7 +34,9 @@ fn try_open_read_only_lease_conn(db_path: &Path) -> Result<Option<Connection>, F
     };
     let lease_path = parent.join("leases.db");
     if lease_path.is_file() {
-        Ok(Some(open_read_only_conn(&lease_path, "lease DB")?))
+        let conn = open_read_only_conn(&lease_path, "lease DB")?;
+        crate::schema_upgrade::check_readable_lease_schema_version(&conn)?;
+        Ok(Some(conn))
     } else {
         Ok(None)
     }

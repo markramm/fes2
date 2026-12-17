@@ -70,6 +70,24 @@ pub(crate) fn active_config_path_hint() -> String {
 pub(crate) fn load_user_config() -> Result<UserConfigToml, FesError> {
     let mut cfg = match resolve_user_config_path() {
         Some((path, is_explicit_env)) => {
+            if path.is_dir() {
+                return Err(FesError::new(
+                    ErrorCode::IoError,
+                    format!(
+                        "config path '{}'{} is a directory, expected a TOML file",
+                        path.display(),
+                        if is_explicit_env {
+                            " (from FES2_CONFIG)"
+                        } else {
+                            ""
+                        }
+                    ),
+                )
+                .with_suggestion(format!(
+                    "Point FES2_CONFIG to a TOML file path (e.g. '{}/config.toml').",
+                    path.display()
+                )));
+            }
             if !path.is_file() {
                 if is_explicit_env {
                     return Err(FesError::new(

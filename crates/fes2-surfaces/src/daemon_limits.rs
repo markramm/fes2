@@ -228,8 +228,10 @@ pub(crate) fn write_http_503_with_origin<W: Write>(
 ) {
     let body = serde_json::to_vec(&json!({ "error": msg })).unwrap_or_else(|_| b"{}".to_vec());
     let mut hdr = format!(
-        "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: {}\r\nRetry-After: 1\r\nCache-Control: no-store\r\n",
-        body.len()
+        "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: {}\r\nRetry-After: 1\r\nCache-Control: no-store\r\n{}: {}\r\n",
+        body.len(),
+        fes2_model::HTTP_API_VERSION_HEADER,
+        fes2_model::HTTP_API_VERSION,
     );
     append_cors_headers(&mut hdr, validated_origin);
     hdr.push_str("Connection: close\r\n\r\n");

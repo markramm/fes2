@@ -47,8 +47,10 @@ pub(crate) fn handle_sse(
         return;
     };
 
-    let mut hdr = String::from(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n",
+    let mut hdr = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n{}: {}\r\n",
+        fes2_model::HTTP_API_VERSION_HEADER,
+        fes2_model::HTTP_API_VERSION,
     );
     append_cors_headers(&mut hdr, validated_origin);
     hdr.push_str("Connection: close\r\n\r\n: connected\n\n");

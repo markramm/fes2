@@ -36,6 +36,26 @@ pub(crate) fn check_readable_index_schema_version(conn: &Connection) -> Result<(
     if current > expected {
         return Err(future_index_schema_error(current, expected));
     }
+    if current < expected {
+        return Err(FesError::new(
+            ErrorCode::SchemaMismatch,
+            format!(
+                "SQLite index cache is at schema version v{current}; expected v{expected} (uninitialized or outdated)"
+            ),
+        )
+        .with_suggestion("Run 'fes sync' to initialize or upgrade the SQLite index cache."));
+    }
+    Ok(())
+}
+
+pub(crate) fn check_readable_lease_schema_version(conn: &Connection) -> Result<(), FesError> {
+    let current = read_user_version(conn)?;
+    if current > fes2_model::LEASE_SCHEMA_VERSION {
+        return Err(future_lease_schema_error(
+            current,
+            fes2_model::LEASE_SCHEMA_VERSION,
+        ));
+    }
     Ok(())
 }
 
