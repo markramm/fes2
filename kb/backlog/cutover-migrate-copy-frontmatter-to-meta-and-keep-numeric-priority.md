@@ -7,7 +7,7 @@ kind: feature
 milestone: M3
 priority: critical
 rank: 0
-status: proposed
+status: accepted
 subtask_of: m3-migration-and-production-cutover
 ---
 
@@ -17,12 +17,12 @@ subtask_of: m3-migration-and-production-cutover
 
 The Dec 17 shadow trial compared all 24,646 real/shadow file pairs across five production v1 KBs. `fes migrate` *moves* structured frontmatter into `.kb/meta/*.jsonl`. Nothing is lost, but every downstream reader still looks in frontmatter, and the failure is silent:
 
-- cascade-timeline: `sources` removed from 7,742 entries, `claims` 2,270, `verification` 1,996, `related_events` 780, `updates` 263. The public Hugo site (`event/single.html`, `taxonomy.html`, `schema.html`, `generate_content.py` `ev.get("sources")`) breaks.
-- cascade-research: `last_verified` 1,609, `claims` 1,411, `sources` 1,300, `links` 681.
-- daily-capture-reports: `sources` 2,181, `related_events` 2,173, `claims` 1,447, `fact_check` 1,117 (`check_sourcing.py` reads `fm.get("sources")`/`fm.get("claims")`).
-- drafts: `editorial_notes` 277, `revision_log` 233, `fact_check_log` 220, `publish_audit` 201, `proof_documents` 181, `manuscript_review` 124. `drafts_state.py` on the shadow returned `idle_backlog` 4 vs 9 on the real KB, with no error.
+- Timeline KB: `sources` removed from 7,742 entries, `claims` 2,270, `verification` 1,996, `related_events` 780, `updates` 263. Static site builders and templates reading `ev.get("sources")` from frontmatter break.
+- Research KB: `last_verified` 1,609, `claims` 1,411, `sources` 1,300, `links` 681.
+- Reports KB: `sources` 2,181, `related_events` 2,173, `claims` 1,447, `fact_check` 1,117 (validation scripts reading `fm.get("sources")`/`fm.get("claims")` break).
+- Editorial/drafts KB: `editorial_notes` 277, `revision_log` 233, `fact_check_log` 220, `publish_audit` 201, `proof_documents` 181, `manuscript_review` 124. A state-bucketing script on the shadow returned `idle_backlog` 4 vs 9 on the real KB, with no error.
 
-Migration also rewrites numeric `priority` (1-10) into a select label (`7 -> high`, 1,257 times in cascade-research) with the number moved to `rank`. Afterwards `fes create -t task -f priority=5` fails `VALIDATION_FAILED invalid select option '5'`, and the newsroom scripts that write or filter on the number break (`instantiate.py` writes 1-10, `backlog.py` filters `>= 7`, `pipeline_signals.py`).
+Migration also rewrites numeric `priority` (1-10) into a select label (`7 -> high`, 1,257 times in the research KB) with the number moved to `rank`. Afterwards `fes create -t task -f priority=5` fails `VALIDATION_FAILED invalid select option '5'`, and downstream scripts that write 1-10 or filter `priority >= 7` break.
 
 ## Scope
 
@@ -33,6 +33,6 @@ Migration also rewrites numeric `priority` (1-10) into a select label (`7 -> hig
 ## Acceptance criteria
 
 - Re-running the shadow trial's field-diff over the five KBs shows zero removed non-empty frontmatter fields in copy mode, and `.kb/meta` still holds the records.
-- `drafts_state.py --json` gives identical buckets on real vs shadow given the same task list.
-- `fes create -t task -f priority=5` succeeds on a migrated cascade-research, and `fes query` can filter `priority >= 7`.
+- Frontmatter-reading state-bucketing scripts give identical buckets on real vs shadow given the same task list.
+- `fes create -t task -f priority=5` succeeds on a migrated numeric-priority KB, and `fes query` can filter `priority >= 7`.
 - Red-first test on a fixture with `sources`, `claims` and a pass-log list.
