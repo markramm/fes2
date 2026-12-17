@@ -31,8 +31,8 @@ Every independent reader re-derives this. Any change to it breaks them silently.
 
 ## Scope
 
-- **Written spec** (`docs/meta-format.md`, linked from ADR-0001 §4), with a `record_format_version` (confirm naming vs `meta_format_version`):
-  - **Declaration & version marker in `kb.yaml`:** `version: 2`, `record_format_version: <n>` beside it, and per-type list of fields kept in the record file (never `id`, `type`, `title`, `tags`, `aliases`, or `links`). A reader learns from `kb.yaml` alone where every field lives and refuses an unknown `record_format_version` before opening any record file.
+- **Written spec** (`docs/meta-format.md`, linked from ADR-0001 §4), with `meta_format_version`:
+  - **Declaration & version marker in `kb.yaml`:** `version: 2`, `meta_format_version: <n>` beside it, and per-type `meta_fields: [...]` listing the fields kept in `.kb/meta/*.jsonl` (never `id`, `type`, `title`, `tags`, `aliases`, or `links`). A reader learns from `kb.yaml` alone where every field lives and refuses an unknown `meta_format_version` before opening any meta file.
   - **Filename encoding:** both the direct `%2F`/`%25` percent-encoded form and the hashed `<prefix>--h<32-hex fnv1a_128>.jsonl` form for ids over 180 bytes (`fes2-model/src/id.rs` `encoded_meta_filename`), including exact UTF-8 byte bounds, case-only differences on case-insensitive filesystems, and stating that `/` is disallowed in new Format-2 ids (encoded only for legacy ids).
   - **Record envelope (pinned to code):** resolve the ADR-0001 (`actor` + object `target`) vs code (`author` + string `target`) discrepancy once and pin the canonical envelope, required keys, record kinds, and which fields are public/stable vs internal.
   - **v1 migration mapping & rebuild rules:** `source_key`, `pass_index`, `raw_text`, lifted `verdict`, `v1_snapshot` comments, and deterministic rebuild rules turning records back into v1-shaped field values (list / mapping / string).
@@ -43,12 +43,12 @@ Every independent reader re-derives this. Any change to it breaks them silently.
   - `rebuild/`: records -> expected rebuilt v1 fields (list, mapping, string, `pass_index` ordering, lifted `verdict`, ignoring internal snapshots);
   - `convert/`: v1 frontmatter + `kb.yaml` declarations -> expected records, untouched-keys byte identity, id-less / id-differs-from-filename / `_`-and-`-` type stability, and numeric `priority`;
   - `inline/`: move-then-inline round-trip vectors (list log, mapping log, string log, `sources`, `claims`, and an entry with nothing declared).
-- **fes2 runs all vectors in CI.** A change to encoding, envelope, or rebuild rules either updates the vectors with a `record_format_version` bump or fails CI.
+- **fes2 runs all vectors in CI.** A change to encoding, envelope, or rebuild rules either updates the vectors with a `meta_format_version` bump or fails CI.
 
 ## Acceptance criteria
 
 - `docs/meta-format.md` exists and ADR-0001 §4 links to it; both the hashed-filename rule and the canonical envelope (`author` / `target`) are pinned.
-- `kb.yaml` carries `record_format_version` and per-type declared record fields; unknown versions are refused loudly before reading records.
+- `kb.yaml` carries `meta_format_version` and per-type `meta_fields`; unknown versions are refused loudly before reading meta files.
 - fes2's CI tests pass every vector across `filename/`, `parse/`, `rebuild/`, `convert/`, and `inline/`.
 - An external reader can pass `filename/` and `rebuild/` using only `docs/meta-format.md` and the JSON vectors, without reading fes2 source.
 - A deliberate encoding or rebuild change without a version bump fails CI.
