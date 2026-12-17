@@ -93,13 +93,17 @@ impl JsonSchema for WhereClause {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WhereClauseObjWire {
+    target: String,
+    op: WhereOperator,
+    value: String,
+}
+
+#[derive(Deserialize)]
 #[serde(untagged)]
 enum WhereClauseWire {
-    Obj {
-        target: String,
-        op: WhereOperator,
-        value: String,
-    },
+    Obj(WhereClauseObjWire),
     Pair(String, String),
     Expr(String),
 }
@@ -110,7 +114,7 @@ impl<'de> Deserialize<'de> for WhereClause {
         D: Deserializer<'de>,
     {
         match WhereClauseWire::deserialize(deserializer)? {
-            WhereClauseWire::Obj { target, op, value } => {
+            WhereClauseWire::Obj(WhereClauseObjWire { target, op, value }) => {
                 Self::from_validated_parts(&target, op, &value).map_err(serde::de::Error::custom)
             }
             WhereClauseWire::Pair(k, v) => {

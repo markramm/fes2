@@ -90,91 +90,93 @@ pub(crate) fn build_patch(obj: &Obj) -> Result<Request, FesError> {
 }
 
 fn parse_patch_op(val: &Value) -> Result<PatchOp, FesError> {
-    if let Some(op_name) = val.get("op").and_then(Value::as_str) {
-        let obj = val
-            .as_object()
-            .ok_or_else(|| FesError::new(ErrorCode::InvalidArgument, "patch op must be object"))?;
-        return match op_name {
-            "set" => {
-                reject_unknown(obj, &["op", "field", "value"])?;
-                Ok(PatchOp::Set {
-                    field: req_str(obj, "field")?,
-                    value: obj.get("value").cloned().unwrap_or(Value::Null),
-                })
-            }
-            "append" => {
-                reject_unknown(obj, &["op", "field", "value"])?;
-                Ok(PatchOp::Append {
-                    field: req_str(obj, "field")?,
-                    value: obj.get("value").cloned().unwrap_or(Value::Null),
-                })
-            }
-            "remove" => {
-                reject_unknown(obj, &["op", "field", "value"])?;
-                Ok(PatchOp::Remove {
-                    field: req_str(obj, "field")?,
-                    value: obj.get("value").cloned().unwrap_or(Value::Null),
-                })
-            }
-            "unset" => {
-                reject_unknown(obj, &["op", "field"])?;
-                Ok(PatchOp::Unset {
-                    field: req_str(obj, "field")?,
-                })
-            }
-            "replace_section" => {
-                reject_unknown(obj, &["op", "heading", "content"])?;
-                Ok(PatchOp::ReplaceSection {
-                    heading: req_str(obj, "heading")?,
-                    content: req_str(obj, "content")?,
-                })
-            }
-            "append_section" => {
-                reject_unknown(obj, &["op", "heading", "content"])?;
-                Ok(PatchOp::AppendSection {
-                    heading: req_str(obj, "heading")?,
-                    content: req_str(obj, "content")?,
-                })
-            }
-            "replace_block" => {
-                reject_unknown(obj, &["op", "block_id", "content"])?;
-                Ok(PatchOp::ReplaceBlock {
-                    block_id: req_str(obj, "block_id")?,
-                    content: req_str(obj, "content")?,
-                })
-            }
-            "replace_body" => {
-                reject_unknown(obj, &["op", "content"])?;
-                Ok(PatchOp::ReplaceBody {
-                    content: req_str(obj, "content")?,
-                })
-            }
-            _ => Err(FesError::new(
-                ErrorCode::InvalidArgument,
-                format!("unknown patch op '{op_name}'"),
-            )
-            .with_did_you_mean(
-                [
-                    "set",
-                    "append",
-                    "remove",
-                    "unset",
-                    "replace_section",
-                    "append_section",
-                    "replace_block",
-                    "replace_body",
-                ]
-                .map(str::to_owned)
-                .to_vec(),
-            )),
-        };
-    }
-    serde_json::from_value::<PatchOp>(val.clone()).map_err(|e| {
+    let obj = val
+        .as_object()
+        .ok_or_else(|| FesError::new(ErrorCode::InvalidArgument, "patch op must be object"))?;
+    let op_name = obj.get("op").and_then(Value::as_str).ok_or_else(|| {
         FesError::new(
             ErrorCode::InvalidArgument,
-            format!("invalid patch operation: {e}"),
+            "patch op object requires string field 'op'",
         )
-    })
+    })?;
+    let req_val = |o: &Obj| -> Result<Value, FesError> {
+        o.get("value").cloned().ok_or_else(|| {
+            FesError::new(
+                ErrorCode::InvalidArgument,
+                format!("patch op '{op_name}' requires field 'value'"),
+            )
+        })
+    };
+    match op_name {
+        "set" => {
+            reject_unknown(obj, &["op", "field", "value"])?;
+            Ok(PatchOp::Set {
+                field: req_str(obj, "field")?,
+                value: req_val(obj)?,
+            })
+        }
+        "append" => {
+            reject_unknown(obj, &["op", "field", "value"])?;
+            Ok(PatchOp::Append {
+                field: req_str(obj, "field")?,
+                value: req_val(obj)?,
+            })
+        }
+        "remove" => {
+            reject_unknown(obj, &["op", "field", "value"])?;
+            Ok(PatchOp::Remove {
+                field: req_str(obj, "field")?,
+                value: req_val(obj)?,
+            })
+        }
+        "unset" => {
+            reject_unknown(obj, &["op", "field"])?;
+            Ok(PatchOp::Unset {
+                field: req_str(obj, "field")?,
+            })
+        }
+        "replace_section" => {
+            reject_unknown(obj, &["op", "heading", "content"])?;
+            Ok(PatchOp::ReplaceSection {
+                heading: req_str(obj, "heading")?,
+                content: req_str(obj, "content")?,
+            })
+        }
+        "append_section" => {
+            reject_unknown(obj, &["op", "heading", "content"])?;
+            Ok(PatchOp::AppendSection {
+                heading: req_str(obj, "heading")?,
+                content: req_str(obj, "content")?,
+            })
+        }
+        "replace_block" => {
+            reject_unknown(obj, &["op", "block_id", "content"])?;
+            Ok(PatchOp::ReplaceBlock {
+                block_id: req_str(obj, "block_id")?,
+                content: req_str(obj, "content")?,
+            })
+        }
+        "replace_body" => {
+            reject_unknown(obj, &["op", "content"])?;
+            Ok(PatchOp::ReplaceBody {
+                content: req_str(obj, "content")?,
+            })
+        }
+        _ => Err(fes2_model::param_bounds::invalid_enum_error(
+            "patch op",
+            op_name,
+            &[
+                "set",
+                "append",
+                "remove",
+                "unset",
+                "replace_section",
+                "append_section",
+                "replace_block",
+                "replace_body",
+            ],
+        )),
+    }
 }
 
 pub(crate) fn build_move(obj: &Obj) -> Result<Request, FesError> {

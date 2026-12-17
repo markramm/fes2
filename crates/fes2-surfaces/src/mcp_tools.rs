@@ -138,17 +138,59 @@ fn validate_mcp_prop_value(key: &str, val: &Value, prop_schema: &Value) -> Resul
                 format!("argument '{key}' must be a string"),
             ));
         }
-        "array" if !val.is_array() => {
-            return Err(FesError::new(
-                ErrorCode::InvalidArgument,
-                format!("argument '{key}' must be an array"),
-            ));
+        "array" => {
+            let Some(items) = val.as_array() else {
+                return Err(FesError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("argument '{key}' must be an array"),
+                ));
+            };
+            if let Some(min_items) = prop_schema.get("minItems").and_then(Value::as_u64) {
+                if (items.len() as u64) < min_items {
+                    return Err(FesError::new(
+                        ErrorCode::InvalidArgument,
+                        format!("argument '{key}' must contain at least {min_items} item(s)"),
+                    ));
+                }
+            }
+            if let Some(item_schema) = prop_schema.get("items") {
+                for (idx, item) in items.iter().enumerate() {
+                    validate_mcp_prop_value(&format!("{key}[{idx}]"), item, item_schema)?;
+                }
+            }
         }
-        "object" if !val.is_object() => {
-            return Err(FesError::new(
-                ErrorCode::InvalidArgument,
-                format!("argument '{key}' must be a JSON object"),
-            ));
+        "object" => {
+            let Some(map) = val.as_object() else {
+                return Err(FesError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("argument '{key}' must be a JSON object"),
+                ));
+            };
+            if let Some(sub_props) = prop_schema.get("properties").and_then(Value::as_object) {
+                if prop_schema
+                    .get("additionalProperties")
+                    .and_then(Value::as_bool)
+                    == Some(false)
+                {
+                    let allowed: Vec<&str> = sub_props.keys().map(String::as_str).collect();
+                    for sub_key in map.keys() {
+                        if !sub_props.contains_key(sub_key) {
+                            return Err(unknown_argument_error(sub_key, &allowed));
+                        }
+                    }
+                }
+                for (sub_key, sub_val) in map {
+                    if let Some(sub_schema) = sub_props.get(sub_key) {
+                        if !sub_val.is_null() {
+                            validate_mcp_prop_value(
+                                &format!("{key}.{sub_key}"),
+                                sub_val,
+                                sub_schema,
+                            )?;
+                        }
+                    }
+                }
+            }
         }
         _ => {}
     }
@@ -374,7 +416,7 @@ fn build_queue_inspect(obj: &Obj) -> Result<Request, FesError> {
         }));
     }
     let limit_opt = opt_usize(obj, "limit")?
-        .map(|l| validate_queue_limit(l, false))
+        .map(|l| validate_queue_limit(l, true))
         .transpose()?;
     match action.as_str() {
         "ready" => {

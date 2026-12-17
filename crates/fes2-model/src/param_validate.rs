@@ -119,20 +119,10 @@ fn validate_lint_request(req: &LintRequest) -> Result<(), FesError> {
 }
 
 fn validate_meta_proviso_dates(req: &MetaIngestProvisoRequest) -> Result<(), FesError> {
-    if let Some(as_of) = req
-        .as_of
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(as_of) = req.as_of.as_deref() {
         validate_iso_date_or_rfc3339(as_of, "as_of")?;
     }
-    if let Some(retest) = req
-        .retest_after
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(retest) = req.retest_after.as_deref() {
         validate_strict_iso_date(retest, "retest_after")?;
     }
     Ok(())

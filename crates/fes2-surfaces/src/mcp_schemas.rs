@@ -250,7 +250,7 @@ fn queue_inspect_tool() -> Value {
                 },
                 "kb": { "type": "string", "description": "Optional knowledge base name filter." },
                 "id": { "type": "string", "description": "Entry ID or 'kb:id' handle (required for 'check_ready')." },
-                "limit": { "type": "integer", "minimum": 0, "maximum": MAX_QUERY_LIMIT, "description": "Maximum items/events to return (for 'board': per-lane cap, 0 = unlimited; other actions require >= 1)." },
+                "limit": { "type": "integer", "minimum": 0, "maximum": MAX_QUERY_LIMIT, "description": "Maximum items/events to return (0 = unlimited across queue_inspect actions)." },
                 "lane": { "type": "string", "description": "For 'board': filter to a single lane name (case-insensitive)." },
                 "summary": { "type": "boolean", "description": "For 'board': return lane counts only without individual item rows." },
                 "include_settled": { "type": "boolean", "description": "For 'board': include settled lanes/items (excluded by default)." },

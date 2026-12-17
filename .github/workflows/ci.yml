@@ -67,5 +67,5 @@ jobs:
       - name: Run executable documentation tests
         if: runner.os != 'Windows'
         run: |
-          cargo build --locked --no-default-features -p fes2-surfaces --bin fes --bin fes2
+          cargo build --locked -p fes2-surfaces --bin fes --bin fes2
           python3 scripts/run-doc-tests.py --fes-bin target/debug/fes

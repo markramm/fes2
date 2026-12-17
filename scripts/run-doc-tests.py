@@ -10,6 +10,7 @@ import os
 import pathlib
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -91,8 +92,17 @@ def extract_doc_blocks(path: pathlib.Path) -> list[DocBlock]:
             blocks.append(parse_directive(path, dir_line, raw_dir, "\n".join(code_lines) + "\n"))
             i += 1
             continue
-        pending_directive = None
+        if pending_directive is not None:
+            dir_line, raw_dir = pending_directive
+            raise ValueError(
+                f"{path}:{dir_line}: orphaned doc-test directive '{raw_dir}' not followed by a bash/sh fenced block"
+            )
         i += 1
+    if pending_directive is not None:
+        dir_line, raw_dir = pending_directive
+        raise ValueError(
+            f"{path}:{dir_line}: orphaned doc-test directive '{raw_dir}' at EOF"
+        )
     return blocks
 
 
@@ -106,7 +116,10 @@ def prepare_bin_dir(fes_bin: pathlib.Path, target_dir: pathlib.Path) -> pathlib.
         link = bin_dir / (alias + resolved_fes.suffix)
         if link.exists() or link.is_symlink():
             link.unlink()
-        link.symlink_to(src)
+        try:
+            link.symlink_to(src)
+        except OSError:
+            shutil.copy2(src, link)
     return bin_dir
 
 
@@ -122,16 +135,28 @@ def make_isolated_env(ws_root: pathlib.Path, bin_dir: pathlib.Path) -> dict[str,
     env.update(
         {
             "HOME": str(home),
+            "USERPROFILE": str(home),
             "XDG_CONFIG_HOME": str(xdg_cfg),
             "XDG_STATE_HOME": str(xdg_state),
             "XDG_CACHE_HOME": str(xdg_cache),
             "FES2_CACHE_DIR": str(fes_cache),
-            "FES2_CONFIG": str(xdg_cfg / "fes2" / "config.toml"),
             "PATH": f"{bin_dir}{os.pathsep}{env.get('PATH', '')}",
             "NO_COLOR": "1",
         }
     )
-    for var in ("FES2_LIBRARY", "FES2_FORMAT", "FES2_DAEMON_SOCKET", "FES2_URL", "FES2_TOKEN"):
+    for var in (
+        "FES2_CONFIG",
+        "FES2_LIBRARY",
+        "FES2_FORMAT",
+        "FES2_DAEMON_SOCKET",
+        "FES2_URL",
+        "FES2_TOKEN",
+        "FES2_TRUSTED_LIBRARY_FILES",
+        "FES2_ACTOR",
+        "FES2_AUTHOR",
+        "FES2_MODEL_CACHE_DIR",
+        "FES2_NO_DAEMON",
+    ):
         env.pop(var, None)
     return env
 
@@ -267,10 +292,11 @@ def default_doc_files() -> list[pathlib.Path]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    default_bin = ROOT / "target" / "debug" / ("fes.exe" if os.name == "nt" else "fes")
     parser.add_argument(
         "--fes-bin",
         type=pathlib.Path,
-        default=ROOT / "target" / "debug" / "fes",
+        default=default_bin,
         help="Path to the built `fes` (or `fes2`) executable.",
     )
     parser.add_argument("--verbose", action="store_true", help="Print each executed block.")
