@@ -7,7 +7,7 @@ kind: bug
 milestone: M3
 priority: high
 rank: 18
-status: accepted
+status: done
 ---
 
 # Cold Review #2 — Cache Path Validation, Migrate Containment & Write/Queue Safety
