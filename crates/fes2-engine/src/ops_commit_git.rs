@@ -1,9 +1,11 @@
 use crate::library::KbHandle;
+use crate::ops_commit_path::ensure_path_within_kb;
 use fes2_model::{EntryId, ErrorCode, FesError};
 use fes2_patch::parse_entry_lenient;
 use std::collections::hash_map::DefaultHasher;
+use std::fs::{File, OpenOptions};
 use std::hash::{Hash, Hasher};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -19,6 +21,45 @@ pub(crate) struct KbGitScope<'a> {
     pub has_head: bool,
 }
 
+pub(crate) struct UnbornCommitLock {
+    file: File,
+}
+
+impl UnbornCommitLock {
+    pub(crate) fn acquire(repo_root: &Path) -> Result<Self, FesError> {
+        let git_dir = PathBuf::from(run_git_ro(repo_root, &["rev-parse", "--absolute-git-dir"])?);
+        let lock_path = git_dir.join(".fes2-unborn-commit.lock");
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&lock_path)
+            .map_err(|e| {
+                FesError::new(
+                    ErrorCode::IoError,
+                    format!(
+                        "failed opening unborn commit lock '{}': {e}",
+                        lock_path.display()
+                    ),
+                )
+            })?;
+        file.lock().map_err(|e| {
+            FesError::new(
+                ErrorCode::IoError,
+                format!("failed acquiring unborn commit lock: {e}"),
+            )
+        })?;
+        Ok(Self { file })
+    }
+}
+
+impl Drop for UnbornCommitLock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
+}
+
 pub(crate) fn path_to_posix(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
@@ -27,15 +68,31 @@ pub(crate) fn join_repo_rel(kb_prefix: &Path, rel_in_kb: &str) -> String {
     path_to_posix(&kb_prefix.join(rel_in_kb))
 }
 
+fn git_cmd(repo_root: &Path, read_only: bool) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
+        .arg(repo_root)
+        .env("GIT_LITERAL_PATHSPECS", "1")
+        .env_remove("LC_ALL")
+        .env("LC_MESSAGES", "C")
+        .env("LANGUAGE", "C");
+    if read_only {
+        cmd.env("GIT_OPTIONAL_LOCKS", "0");
+    }
+    cmd
+}
+
 pub(crate) fn is_git_lock_contention(detail: &str) -> bool {
     let lower = detail.to_ascii_lowercase();
-    lower.contains("index.lock")
+    let lock_file_contended = (lower.contains("index.lock") || lower.contains(".lock"))
+        && (lower.contains("file exists") || lower.contains("another git process"));
+    let ref_cas_contended = lower.contains("cannot lock ref")
+        && (lower.contains("file exists")
+            || lower.contains("another git process")
+            || lower.contains("but expected"));
+    lock_file_contended
+        || ref_cas_contended
         || lower.contains("another git process seems to be running")
-        || (lower.contains("unable to create") && lower.contains(".lock"))
-        || (lower.contains("cannot lock ref")
-            && (lower.contains("file exists")
-                || lower.contains("unable to create")
-                || lower.contains("but expected")))
 }
 
 fn pseudo_jitter_ms(attempt: u32) -> u64 {
@@ -59,12 +116,7 @@ pub(crate) fn run_git_raw(
     let mut attempt = 0u32;
 
     loop {
-        let mut cmd = Command::new("git");
-        cmd.arg("-C").arg(repo_root);
-        if read_only {
-            cmd.env("GIT_OPTIONAL_LOCKS", "0");
-        }
-        let out = cmd
+        let out = git_cmd(repo_root, read_only)
             .args(args)
             .output()
             .map_err(|e| FesError::new(ErrorCode::IoError, format!("failed running git: {e}")))?;
@@ -138,10 +190,7 @@ pub(crate) fn git_repo_root(dir: &Path) -> Result<PathBuf, FesError> {
 }
 
 pub(crate) fn git_has_head(repo_root: &Path) -> bool {
-    Command::new("git")
-        .arg("-C")
-        .arg(repo_root)
-        .env("GIT_OPTIONAL_LOCKS", "0")
+    git_cmd(repo_root, true)
         .args(["rev-parse", "--verify", "HEAD"])
         .output()
         .is_ok_and(|o| o.status.success())
@@ -149,13 +198,14 @@ pub(crate) fn git_has_head(repo_root: &Path) -> bool {
 
 pub(crate) fn ensure_repo_not_in_progress(repo_root: &Path) -> Result<(), FesError> {
     let git_dir = PathBuf::from(run_git_ro(repo_root, &["rev-parse", "--absolute-git-dir"])?);
-    const MARKERS: [(&str, &str); 6] = [
+    const MARKERS: [(&str, &str); 7] = [
         ("MERGE_HEAD", "merge"),
         ("REBASE_HEAD", "rebase"),
         ("rebase-merge", "rebase"),
         ("rebase-apply", "rebase"),
         ("CHERRY_PICK_HEAD", "cherry-pick"),
         ("REVERT_HEAD", "revert"),
+        ("BISECT_LOG", "bisect"),
     ];
     for (marker, label) in MARKERS {
         if git_dir.join(marker).exists() {
@@ -172,122 +222,29 @@ pub(crate) fn ensure_repo_not_in_progress(repo_root: &Path) -> Result<(), FesErr
             )));
         }
     }
-    Ok(())
-}
 
-fn lexically_clean(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for comp in path.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
-                    out.pop();
-                } else {
-                    out.push(comp);
-                }
-            }
-            Component::Normal(_) | Component::RootDir | Component::Prefix(_) => out.push(comp),
-        }
-    }
-    out
-}
-
-pub(crate) fn ensure_path_within_kb(
-    kb_canon: &Path,
-    kb_root: &Path,
-    rel_in_kb: &str,
-) -> Result<(), FesError> {
-    let rel = Path::new(rel_in_kb);
-    let all_normal =
-        !rel_in_kb.is_empty() && rel.components().all(|c| matches!(c, Component::Normal(_)));
-    if !all_normal {
+    let unmerged = run_git_raw(
+        repo_root,
+        &["ls-files", "-u", "-z"],
+        true,
+        DEFAULT_LOCK_RETRY_BUDGET,
+    )?;
+    if !unmerged.is_empty() {
         return Err(FesError::new(
-            ErrorCode::OutsideKbRoot,
-            format!("commit target '{rel_in_kb}' is not a relative path inside the KB root"),
-        ));
-    }
-
-    let abs = kb_root.join(rel);
-    if let Ok(meta) = std::fs::symlink_metadata(&abs) {
-        if meta.file_type().is_symlink() {
-            match std::fs::canonicalize(&abs) {
-                Ok(canon) if canon.starts_with(kb_canon) => return Ok(()),
-                Ok(canon) => {
-                    return Err(FesError::new(
-                        ErrorCode::OutsideKbRoot,
-                        format!(
-                            "commit target '{rel_in_kb}' resolves via symlink outside KB root ('{}')",
-                            canon.display()
-                        ),
-                    ));
-                }
-                Err(_) => {
-                    let target = std::fs::read_link(&abs).map_err(|e| {
-                        FesError::new(ErrorCode::IoError, format!("failed reading symlink: {e}"))
-                    })?;
-                    let resolved = if target.is_absolute() {
-                        lexically_clean(&target)
-                    } else {
-                        let parent_canon = abs
-                            .parent()
-                            .and_then(|p| std::fs::canonicalize(p).ok())
-                            .unwrap_or_else(|| kb_canon.to_path_buf());
-                        lexically_clean(&parent_canon.join(target))
-                    };
-                    if !resolved.starts_with(kb_canon) {
-                        return Err(FesError::new(
-                            ErrorCode::OutsideKbRoot,
-                            format!(
-                                "commit target '{rel_in_kb}' is a symlink escaping KB root ('{}')",
-                                resolved.display()
-                            ),
-                        ));
-                    }
-                    return Ok(());
-                }
-            }
-        }
-        let canon = std::fs::canonicalize(&abs)
-            .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
-        if !canon.starts_with(kb_canon) {
-            return Err(FesError::new(
-                ErrorCode::OutsideKbRoot,
-                format!(
-                    "commit target '{rel_in_kb}' resolves outside KB root ('{}')",
-                    canon.display()
-                ),
-            ));
-        }
-        return Ok(());
-    }
-
-    let mut cur = abs.parent();
-    while let Some(anc) = cur {
-        if anc.exists() {
-            let canon_anc = std::fs::canonicalize(anc)
-                .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
-            if !canon_anc.starts_with(kb_canon) {
-                return Err(FesError::new(
-                    ErrorCode::OutsideKbRoot,
-                    format!(
-                        "commit target '{rel_in_kb}' parent resolves via symlink outside KB root ('{}')",
-                        canon_anc.display()
-                    ),
-                ));
-            }
-            break;
-        }
-        cur = anc.parent();
+            ErrorCode::Conflict,
+            format!(
+                "refusing to commit while Git repository '{}' has unmerged index entries",
+                repo_root.display()
+            ),
+        )
+        .with_retryable(false)
+        .with_suggestion("Resolve all unmerged conflicts before running 'fes commit'."));
     }
     Ok(())
 }
 
 pub(crate) fn is_tracked_in_git_or_head(repo_root: &Path, rel_posix: &str, has_head: bool) -> bool {
-    let in_index = Command::new("git")
-        .arg("-C")
-        .arg(repo_root)
-        .env("GIT_OPTIONAL_LOCKS", "0")
+    let in_index = git_cmd(repo_root, true)
         .args(["ls-files", "--error-unmatch", "--", rel_posix])
         .output()
         .is_ok_and(|o| o.status.success());
@@ -296,10 +253,7 @@ pub(crate) fn is_tracked_in_git_or_head(repo_root: &Path, rel_posix: &str, has_h
     }
     if has_head {
         let spec = format!("HEAD:{rel_posix}");
-        return Command::new("git")
-            .arg("-C")
-            .arg(repo_root)
-            .env("GIT_OPTIONAL_LOCKS", "0")
+        return git_cmd(repo_root, true)
             .args(["cat-file", "-e", &spec])
             .output()
             .is_ok_and(|o| o.status.success());
@@ -333,10 +287,7 @@ pub(crate) fn parse_nul_paths(raw: &[u8]) -> Vec<String> {
 }
 
 fn read_git_blob_text(repo_root: &Path, spec: &str) -> Option<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(repo_root)
-        .env("GIT_OPTIONAL_LOCKS", "0")
+    let out = git_cmd(repo_root, true)
         .args(["show", spec])
         .output()
         .ok()?;
@@ -369,6 +320,7 @@ pub(crate) fn find_deleted_md_paths_for_id(
             "--porcelain=v1",
             "-z",
             "--no-renames",
+            "--untracked-files=no",
             "--",
             pathspec,
         ],
@@ -414,10 +366,11 @@ pub(crate) fn find_deleted_md_paths_for_id(
             .get("id")
             .and_then(serde_json::Value::as_str)
             .unwrap_or(&fallback_id);
-        let matches_id = id_str == target_id
-            || EntryId::parse_lenient(id_str).is_ok_and(|eid| eid.as_str() == target_id);
-        if matches_id {
-            ensure_path_within_kb(scope.kb_canon, scope.handle.root_dir(), rel_in_kb)?;
+        let parsed_matches = EntryId::parse_lenient(id_str)
+            .or_else(|_| EntryId::parse(&EntryId::slugify(id_str)))
+            .is_ok_and(|eid| eid.as_str() == target_id);
+        if id_str == target_id || parsed_matches {
+            ensure_path_within_kb(scope.kb_canon, rel_in_kb)?;
             if x == 'D' || y == 'D' {
                 matched.push(repo_rel);
             }
@@ -450,7 +403,7 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
-    fn detects_lock_contention_stderr_patterns() {
+    fn detects_lock_contention_and_ignores_permanent_lock_errors() {
         assert!(is_git_lock_contention(
             "fatal: Unable to create '/repo/.git/index.lock': File exists."
         ));
@@ -462,6 +415,15 @@ mod tests {
         ));
         assert!(is_git_lock_contention(
             "fatal: cannot lock ref 'HEAD': is at d3fbff1b8767783296286a63be717ca9807b5c83 but expected e9157da154c14ab0867ff1fec55b2f0e5c4e3ab1"
+        ));
+        assert!(!is_git_lock_contention(
+            "fatal: Unable to create '/repo/.git/index.lock': Permission denied"
+        ));
+        assert!(!is_git_lock_contention(
+            "fatal: Unable to create '/repo/.git/index.lock': No space left on device"
+        ));
+        assert!(!is_git_lock_contention(
+            "fatal: Unable to create '/repo/.git/index.lock': Read-only file system"
         ));
         assert!(!is_git_lock_contention(
             "error: pathspec 'foo.md' did not match any file(s) known to git"

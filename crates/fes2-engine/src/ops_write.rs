@@ -502,7 +502,7 @@ pub fn exec_delete(
         .join("meta")
         .join(eid.encoded_meta_filename());
     if req.purge_meta {
-        if meta_path.exists() {
+        if meta_path.symlink_metadata().is_ok() {
             std::fs::remove_file(&meta_path)
                 .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
         }
