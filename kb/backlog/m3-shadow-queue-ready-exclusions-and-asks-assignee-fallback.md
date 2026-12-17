@@ -3,7 +3,7 @@ id: m3-shadow-queue-ready-exclusions-and-asks-assignee-fallback
 title: "Shadow blocker: queue ready future-retest/container exclusions and queue asks flat-field fallback"
 type: backlog_item
 kind: feature
-status: proposed
+status: accepted
 milestone: M3
 priority: high
 rank: 18

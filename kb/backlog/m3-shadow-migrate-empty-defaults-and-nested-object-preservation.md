@@ -3,7 +3,7 @@ id: m3-shadow-migrate-empty-defaults-and-nested-object-preservation
 title: "Shadow blocker: stop migrate from injecting empty defaults ('', ['']) and JSON-stringifying nested YAML objects"
 type: backlog_item
 kind: bug
-status: proposed
+status: accepted
 milestone: M3
 priority: high
 rank: 17

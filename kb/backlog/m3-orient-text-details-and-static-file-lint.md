@@ -8,7 +8,7 @@ kind: feature
 milestone: M3
 priority: high
 rank: 19
-status: proposed
+status: accepted
 touches:
   - fes2-engine
   - fes2-surfaces
