@@ -70,7 +70,7 @@ The single application chokepoint (`depends_on: [fes2-model, fes2-patch, fes2-in
 
 ## Hybrid Semantic Search & Decoupled Embedding Sync (`lib.rs`, `ops_read.rs`, `ops_sync.rs`, M3.6)
 
-- **Decoupled `sync --embed` & Feature Gating:** Normal writes (`create`, `patch`, `move`, `delete`) and `sync` (`embed: false`) never load ML weights or block on embedding. `Request::Sync { kb, embed: true }` invokes `fes2_index::sync_kb_embeddings` across authorized `ReadScope` KBs, reporting `entries_embedded`, `chunks_embedded`, `chunks_skipped`, and `chunks_pruned`.
+- **Decoupled `sync --embed` & Feature Gating:** Normal writes (`create`, `patch`, `move`, `delete`) and `sync` (`embed: false`) never load ML weights or block on embedding. `Request::Sync { kb, embed: true }` invokes `fes2_index::sync_kb_embeddings` across authorized `ReadScope` KBs, reporting `entries_embedded`, `chunks_embedded`, `chunks_skipped`, `chunks_pruned`, and path-qualified `warnings` (`<kb>:<rel_path>`).
 - **Engine/Session Injection & `--no-default-features`:** `Engine::with_embedder` / `Engine::with_reranker` (behind `#[cfg(feature = "semantic")]`) allow deterministic test injection while production defaults lazily initialize `OnceLock` ONNX models only on semantic/hybrid/rerank calls; builds without `semantic` refuse `semantic`/`hybrid`/`rerank`/`embed` with `ErrorCode::InvalidArgument` and a rebuild suggestion.
 
 ## Lifecycle-Safe Path-Scoped Commit & Meta Tombstones (`ops_commit.rs`, `ops_commit_git.rs`, `ops_commit_path.rs`, `ops_write.rs`, `ops_write_paths.rs`, `ops_lint.rs`)

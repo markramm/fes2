@@ -1,8 +1,9 @@
 use chrono::{TimeZone, Utc};
 use fes2_engine::{discover_library, discover_library_roots, Engine};
+use fes2_index::SqliteIndex;
 use fes2_model::{
-    InitRequest, InitTemplate, MetaKind, MetaRecord, OrientRequest, Outcome, QueuePulseRequest,
-    Request,
+    InitRequest, InitTemplate, MetaKind, MetaRecord, OrientRequest, Outcome, QueryRequest,
+    QueueBoardRequest, QueuePulseRequest, QueueReadyRequest, Request,
 };
 use fes2_patch::{create_entry_markdown, encode_meta_jsonl_line, NewEntrySpec};
 use serde_json::json;
@@ -297,5 +298,153 @@ fn local_library_toml_anchors_relative_paths_to_toml_dir_and_roots_skip_kb_yaml_
     let mut expected = vec![std::fs::canonicalize(&kb_a)?, std::fs::canonicalize(&kb_b)?];
     expected.sort();
     assert_eq!(roots, expected);
+    Ok(())
+}
+
+fn seed_readonly_engine_kb(kb_dir: &Path, cache_dir: &Path) -> TestResult {
+    init_kb(kb_dir, cache_dir, "sw_ro", InitTemplate::Software)?;
+    let empty = BTreeMap::new();
+    for i in 0..20usize {
+        let tag = if i % 2 == 0 {
+            vec!["alpha".to_owned()]
+        } else {
+            vec!["beta".to_owned()]
+        };
+        let content = create_entry_markdown(&NewEntrySpec {
+            id: &format!("note-{i:02}"),
+            title: &format!("Note {i:02}"),
+            entry_type: "note",
+            summary: None,
+            tags: &tag,
+            fields: &empty,
+            body: "Quartz crystalline lattice observation.",
+        });
+        std::fs::write(kb_dir.join(format!("note-{i:02}.md")), content)?;
+    }
+    let mut task_fields = BTreeMap::new();
+    task_fields.insert("kind".into(), json!("task"));
+    task_fields.insert("status".into(), json!("accepted"));
+    task_fields.insert("priority".into(), json!("high"));
+    std::fs::write(
+        kb_dir.join("task-01.md"),
+        create_entry_markdown(&NewEntrySpec {
+            id: "task-01",
+            title: "Task 01",
+            entry_type: "backlog_item",
+            summary: None,
+            tags: &["alpha".to_owned()],
+            fields: &task_fields,
+            body: "Actionable backlog task.",
+        }),
+    )?;
+    Ok(())
+}
+
+#[test]
+fn engine_repeated_reads_acquire_zero_write_locks_on_already_synced_kb() -> TestResult {
+    let tmp = TempDir::new()?;
+    let kb_dir = tmp.path().join("sw_ro");
+    let cache_dir = tmp.path().join("cache");
+    seed_readonly_engine_kb(&kb_dir, &cache_dir)?;
+
+    let engine = Engine::new(&kb_dir).with_cache_dir(&cache_dir);
+    // Initial sync populates the cache DB on disk.
+    let Outcome::Sync(sync_out) = engine.execute(Request::Sync {
+        kb: None,
+        embed: false,
+    })?
+    else {
+        return Err("expected SyncOutcome".into());
+    };
+    assert_eq!(sync_out.files_indexed, 21);
+
+    // Hold an exclusive BEGIN IMMEDIATE writer lock on the SQLite cache DB.
+    // If any read operation attempts a write transaction, it would stall or fail on lock.
+    let ctx = discover_library(&kb_dir, Some(&cache_dir))?;
+    let holder = SqliteIndex::open(&ctx.cache_db_path)?;
+    holder.connection().execute_batch(
+        "BEGIN IMMEDIATE;
+         INSERT OR REPLACE INTO idx_lease (kb, id, worker_id, run_id, claimed_at, heartbeat_at, expires_at)
+         VALUES ('sw_ro', 'task-01', 'holder', NULL, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2099-01-01T00:00:00Z');",
+    )?;
+
+    let t0 = Instant::now();
+    // 1. List (non-text query)
+    let Outcome::Query(list_q) = engine.execute(Request::Query(QueryRequest {
+        limit: 10,
+        ..QueryRequest::default()
+    }))?
+    else {
+        return Err("expected QueryOutcome for list".into());
+    };
+    assert_eq!(list_q.total, 21);
+
+    // 2. Facets
+    let Outcome::Query(facet_q) = engine.execute(Request::Query(QueryRequest {
+        group_by: Some("tags".into()),
+        limit: 10,
+        ..QueryRequest::default()
+    }))?
+    else {
+        return Err("expected QueryOutcome for facets".into());
+    };
+    assert_eq!(facet_q.facets.get("tags").map(Vec::len), Some(2));
+
+    // 3. Search (lexical FTS5)
+    let Outcome::Query(search_q) = engine.execute(Request::Query(QueryRequest {
+        text: Some("quartz lattice".into()),
+        limit: 10,
+        ..QueryRequest::default()
+    }))?
+    else {
+        return Err("expected QueryOutcome for search".into());
+    };
+    assert_eq!(search_q.total, 20);
+
+    // 4. Orient
+    let Outcome::Orient(orient_out) = engine.execute(Request::Orient(OrientRequest::default()))?
+    else {
+        return Err("expected OrientOutcome".into());
+    };
+    assert_eq!(orient_out.kbs[0].total_entries, 21);
+
+    // 5. Queue board, ready, and pulse
+    let Outcome::QueueBoard(board) =
+        engine.execute(Request::QueueBoard(QueueBoardRequest { kb: None }))?
+    else {
+        return Err("expected QueueBoardOutcome".into());
+    };
+    assert_eq!(board.ready_count, 1);
+
+    let Outcome::QueueReady(ready) = engine.execute(Request::QueueReady(QueueReadyRequest {
+        kb: None,
+        limit: 10,
+    }))?
+    else {
+        return Err("expected QueueReadyOutcome".into());
+    };
+    assert_eq!(ready.total_ready, 1);
+
+    let Outcome::QueuePulse(pulse) = engine.execute(Request::QueuePulse(QueuePulseRequest {
+        kb: None,
+        since: None,
+        limit: 10,
+    }))?
+    else {
+        return Err("expected QueuePulseOutcome".into());
+    };
+    assert!(pulse.proposed.is_empty());
+
+    // 6. Health
+    let Outcome::Health(health) = engine.execute(Request::Health)? else {
+        return Err("expected HealthOutcome".into());
+    };
+    assert_eq!(health.kbs.len(), 1);
+    assert!(
+        t0.elapsed().as_millis() < 2000,
+        "reads under active writer lock should complete without blocking"
+    );
+
+    holder.connection().execute_batch("ROLLBACK;")?;
     Ok(())
 }
