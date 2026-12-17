@@ -7,7 +7,7 @@ kind: bug
 milestone: M3
 priority: high
 rank: 16
-status: accepted
+status: done
 ---
 
 # Cold Review #2 — Index Sync, Symlink Safety & Epistemic SQL Parity

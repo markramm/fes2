@@ -1,0 +1,1 @@
+{"id":"m-1797484097413-0","ts":"2026-12-17T05:08:17.413334Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"note":"Merged a6403f4: 2-pass sync ID-swap/dup cleanup, known_library_kbs digest invalidation, symlink_metadata guards, Rust/SQL epistemic ReadScope parity & TRIM, RTREE 300->301 backfill, blank date NULL parity."}
