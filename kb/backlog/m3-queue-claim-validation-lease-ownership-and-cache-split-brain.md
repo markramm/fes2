@@ -4,7 +4,7 @@ title: "M3.x: Enforce claimable/state gates on claim, owner-checked lease releas
 type: backlog_item
 summary: "Validate claimable protocol binding, dispatchable_states, and ready gates before issuing leases, require matching worker ownership on lease release, fail closed instead of falling back to /tmp/fes2-cache (plus canonical KB-root lease keying), and support optional durable claims."
 kind: bug
-status: accepted
+status: done
 milestone: M3
 priority: high
 effort: M
