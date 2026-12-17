@@ -124,6 +124,9 @@ pub(crate) fn index_single_md_file(
         .and_then(serde_json::Value::as_str)
         .unwrap_or("note");
     let meta_records = read_entry_meta_records(src.root_dir, &eid).unwrap_or_default();
+    if eid.uses_hashed_meta_filename() {
+        reconcile_hashed_meta_owner(tx, src.kb_name, &eid)?;
+    }
     if !deleted_ids.remove(eid.as_str()) {
         delete_entry_rows(tx, src.kb_name, eid.as_str(), has_rtree)?;
     }
@@ -547,4 +550,38 @@ fn read_entry_meta_records(root_dir: &Path, eid: &EntryId) -> Result<Vec<MetaRec
         )
     })?;
     parse_meta_jsonl(&raw)
+}
+
+fn reconcile_hashed_meta_owner(
+    tx: &Transaction<'_>,
+    kb: &str,
+    eid: &EntryId,
+) -> Result<(), FesError> {
+    let meta_rel = format!(".kb/meta/{}", eid.encoded_meta_filename());
+    let prev_id: Option<String> = tx
+        .query_row(
+            "SELECT entry_id FROM idx_file_stat
+             WHERE kb = ?1 AND rel_path = ?2 AND kind IN ('meta', 'corrupt_meta')",
+            params![kb, &meta_rel],
+            |r| r.get(0),
+        )
+        .ok();
+    if let Some(old_id) = prev_id.filter(|old| old != eid.as_str()) {
+        tx.execute(
+            "UPDATE idx_file_stat SET entry_id = ?1 WHERE kb = ?2 AND rel_path = ?3",
+            params![eid.as_str(), kb, &meta_rel],
+        )
+        .map_err(sql_err)?;
+        tx.execute(
+            "DELETE FROM idx_meta_record WHERE kb = ?1 AND id = ?2",
+            params![kb, eid.as_str()],
+        )
+        .map_err(sql_err)?;
+        tx.execute(
+            "UPDATE idx_meta_record SET id = ?1 WHERE kb = ?2 AND id = ?3",
+            params![eid.as_str(), kb, &old_id],
+        )
+        .map_err(sql_err)?;
+    }
+    Ok(())
 }

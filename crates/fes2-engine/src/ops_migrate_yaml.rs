@@ -189,3 +189,80 @@ pub(crate) fn json_to_yaml(val: &Value) -> serde_yaml::Value {
         }
     }
 }
+
+const UNIVERSAL_FIELDS: &[&str] = &["id", "title", "type", "summary", "tags", "aliases"];
+
+pub(crate) fn serialize_entry_bytes(
+    clean_fm: &BTreeMap<String, Value>,
+    sep: &[u8],
+    body_bytes: &[u8],
+) -> Result<(Vec<u8>, usize), FesError> {
+    let mut mapping = serde_yaml::Mapping::new();
+    for key in UNIVERSAL_FIELDS {
+        if let Some(val) = clean_fm.get(*key) {
+            mapping.insert(
+                serde_yaml::Value::String((*key).to_owned()),
+                json_to_yaml(val),
+            );
+        }
+    }
+    for (k, v) in clean_fm {
+        if !UNIVERSAL_FIELDS.contains(&k.as_str()) {
+            mapping.insert(serde_yaml::Value::String(k.clone()), json_to_yaml(v));
+        }
+    }
+    let raw_yaml = serde_yaml::to_string(&serde_yaml::Value::Mapping(mapping)).map_err(|e| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!("YAML serialization failed: {e}"),
+        )
+    })?;
+    let trimmed_yaml = raw_yaml
+        .strip_prefix("---\n")
+        .unwrap_or(&raw_yaml)
+        .trim_end_matches(['\r', '\n']);
+
+    let mut out = Vec::with_capacity(trimmed_yaml.len() + body_bytes.len() + 16);
+    out.extend_from_slice(b"---\n");
+    out.extend_from_slice(trimmed_yaml.as_bytes());
+    out.extend_from_slice(b"\n---");
+    out.extend_from_slice(sep);
+    let fm_len = out.len();
+    out.extend_from_slice(body_bytes);
+    Ok((out, fm_len))
+}
+
+/// Cleans unset/empty optional v1 placeholder values (`null`, `""`, `[""]`, and nested empty
+/// sub-fields) without disturbing real values or explicit empty containers (`[]`, `{}`).
+pub(crate) fn clean_v1_optional_value(val: &Value) -> Option<Value> {
+    match val {
+        Value::Null => None,
+        Value::String(s) => (!s.trim().is_empty()).then(|| Value::String(s.clone())),
+        Value::Bool(_) | Value::Number(_) => Some(val.clone()),
+        Value::Array(arr) => {
+            if arr.is_empty() {
+                return Some(Value::Array(Vec::new()));
+            }
+            let cleaned: Vec<Value> = arr.iter().filter_map(clean_v1_optional_value).collect();
+            (!cleaned.is_empty()).then_some(Value::Array(cleaned))
+        }
+        Value::Object(map) => {
+            if map.is_empty() {
+                return Some(Value::Object(serde_json::Map::new()));
+            }
+            let mut cleaned = serde_json::Map::new();
+            for (k, v) in map {
+                if let Some(cv) = clean_v1_optional_value(v) {
+                    cleaned.insert(k.clone(), cv);
+                }
+            }
+            (!cleaned.is_empty()).then_some(Value::Object(cleaned))
+        }
+    }
+}
+
+/// Returns true when a v1 value contains empty placeholder strings or nested empty entries
+/// that `clean_v1_optional_value` would omit or strip.
+pub(crate) fn has_v1_empty_placeholder(val: &Value) -> bool {
+    clean_v1_optional_value(val).as_ref() != Some(val)
+}

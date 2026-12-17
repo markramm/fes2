@@ -194,16 +194,15 @@ pub(crate) fn write_meta_file_merged(
     entry: &TransformedEntry,
     outcome: &mut MigrateOutcome,
 ) -> Result<usize, FesError> {
-    let eid = match EntryId::parse_lenient(&entry.id) {
-        Ok(valid) => valid,
-        Err(e) => {
-            outcome.warnings.push(format!(
-                "skipped meta ledger for '{}:{}': {}",
+    let eid = EntryId::parse_lenient(&entry.id).map_err(|e| {
+        FesError::new(
+            e.code,
+            format!(
+                "refusing to write stripped entry without meta ledger for '{}:{}': {}",
                 prep.name, entry.id, e.message
-            ));
-            return Ok(0);
-        }
-    };
+            ),
+        )
+    })?;
     let filename = eid.encoded_meta_filename();
     let dest_meta_path = prep.dest_dir.join(".kb").join("meta").join(&filename);
     let src_meta_path = prep.source_dir.join(".kb").join("meta").join(&filename);
