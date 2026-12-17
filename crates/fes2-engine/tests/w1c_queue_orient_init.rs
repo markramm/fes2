@@ -365,6 +365,7 @@ fn queue_ready_withholds_items_with_unsettled_depends_on() {
         .execute(Request::QueueReady(QueueReadyRequest {
             kb: None,
             limit: 0,
+            include_future_retest: false,
         }))
         .unwrap()
     else {
@@ -392,6 +393,7 @@ fn queue_ready_withholds_items_with_unsettled_depends_on() {
         .execute(Request::QueueReady(QueueReadyRequest {
             kb: None,
             limit: 0,
+            include_future_retest: false,
         }))
         .unwrap()
     else {

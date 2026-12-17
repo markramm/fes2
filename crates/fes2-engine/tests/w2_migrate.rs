@@ -139,6 +139,7 @@ fn migrate_dry_run_and_out_preserve_bodies_shrink_fm_and_pass_sync_lint_queue() 
         .execute(Request::QueueReady(QueueReadyRequest {
             kb: Some("alpha-kb".into()),
             limit: 10,
+            include_future_retest: false,
         }))
         .unwrap()
     else {

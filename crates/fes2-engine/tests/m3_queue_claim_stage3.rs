@@ -117,6 +117,7 @@ fn ready_ids(eng: &Engine) -> Vec<String> {
         .execute(Request::QueueReady(QueueReadyRequest {
             kb: None,
             limit: 20,
+            include_future_retest: false,
         }))
         .unwrap()
     {
@@ -207,9 +208,14 @@ fn durable_park_unpark_allows_reclaim_without_stranding() {
         &eng,
         "t-park",
         None,
-        vec![PatchOp::Unset {
-            field: "parked_awaiting".into(),
-        }],
+        vec![
+            PatchOp::Unset {
+                field: "parked_awaiting".into(),
+            },
+            PatchOp::Unset {
+                field: "retest_after".into(),
+            },
+        ],
     );
     assert_eq!(ready_ids(&eng), vec!["t-park"]);
     let claimed = eng.execute(claim_req("t-park", "w2", false)).unwrap();

@@ -222,7 +222,8 @@ fn queue_inspect_tool() -> Value {
                 "limit": { "type": "integer", "minimum": 1, "description": "Maximum items/events to return (must be >= 1)." },
                 "since": { "type": "string", "description": "RFC3339 timestamp filter for 'pulse' recent_meta events." },
                 "undated": { "type": "boolean", "description": "For 'retest_due': return items parked with 'parked_awaiting' and no 'retest_after' date." },
-                "for": { "type": "string", "description": "For 'asks': filter by 'ask.for' (or 'parked_awaiting') actor name." },
+                "include_future_retest": { "type": "boolean", "description": "For 'ready': include open items whose 'retest_after' date is strictly in the future." },
+                "for": { "type": "string", "description": "For 'asks': filter by 'ask.for' (or 'parked_awaiting' / 'assignee') actor name." },
                 "kind": { "type": "string", "description": "For 'asks': filter by 'ask.kind'." }
             },
             "additionalProperties": false

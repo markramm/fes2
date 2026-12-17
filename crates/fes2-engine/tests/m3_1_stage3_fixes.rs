@@ -161,6 +161,7 @@ fn editorial_draft_queue_ready_ignores_unworkflowed_depends_on() {
         .execute(Request::QueueReady(QueueReadyRequest {
             kb: None,
             limit: 10,
+            include_future_retest: false,
         }))
         .unwrap()
     else {

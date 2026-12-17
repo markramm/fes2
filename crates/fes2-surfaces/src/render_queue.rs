@@ -34,6 +34,8 @@ pub fn render_queue_check_ready_text(c: &QueueCheckReadyOutcome) -> String {
     if let Some(aw) = &c.parked_awaiting {
         let ret = c.retest_after.as_deref().unwrap_or("undated");
         lines.push(format!("  parked: awaiting='{aw}' retest_after={ret}"));
+    } else if let Some(ret) = &c.retest_after {
+        lines.push(format!("  retest_after: {ret}"));
     }
     for r in &c.reasons {
         lines.push(format!("  reason: {r}"));

@@ -533,6 +533,7 @@ fn run_non_semantic_queue_and_query_ops(eng: &Engine) {
     eng.execute(Request::QueueReady(QueueReadyRequest {
         kb: None,
         limit: 10,
+        include_future_retest: false,
     }))
     .unwrap();
     eng.execute(Request::QueueClaim(QueueClaimRequest {

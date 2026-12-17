@@ -91,6 +91,18 @@ pub struct QueueReadyRequest {
     pub kb: Option<String>,
     #[serde(default = "default_queue_limit")]
     pub limit: usize,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub include_future_retest: bool,
+}
+
+impl Default for QueueReadyRequest {
+    fn default() -> Self {
+        Self {
+            kb: None,
+            limit: default_queue_limit(),
+            include_future_retest: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

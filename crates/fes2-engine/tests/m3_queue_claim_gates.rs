@@ -448,6 +448,7 @@ fn ready_item_ids(eng: &Engine) -> Vec<String> {
         .execute(Request::QueueReady(QueueReadyRequest {
             kb: None,
             limit: 10,
+            include_future_retest: false,
         }))
         .unwrap()
     {

@@ -1,3 +1,8 @@
+pub(crate) use rules::extract_blocked_by;
+
+#[path = "ops_queue_rules.rs"]
+pub(crate) mod rules;
+
 use crate::authz::ScopedLibrary;
 use crate::fs_lock::KbWriteLock;
 use crate::library::KbHandle;
@@ -31,6 +36,8 @@ pub(crate) struct ClaimableSlots {
     pub review_gates: Vec<String>,
     pub done_gates: Vec<String>,
     pub settled: Vec<String>,
+    pub exclusions: rules::ClaimableExclusions,
+    pub ask_slots: rules::ClaimableAskSlots,
 }
 
 pub(crate) struct CollectedQueue {
@@ -40,6 +47,7 @@ pub(crate) struct CollectedQueue {
     pub status_by_ref: HashMap<(String, String), (String, String)>,
     pub depends_on_by_ref: HashMap<(String, String), Vec<String>>,
     pub parked_by_ref: HashMap<(String, String), String>,
+    pub excluded_by_ref: HashMap<(String, String), Vec<String>>,
     pub active_leases: Vec<LeaseRecord>,
 }
 
@@ -112,26 +120,9 @@ pub(crate) fn claimable_slots_for(tspec: &TypeSpec) -> Option<ClaimableSlots> {
         review_gates,
         done_gates,
         settled,
+        exclusions: rules::parse_claimable_exclusions(proto_map),
+        ask_slots: rules::parse_claimable_ask_slots(proto_map),
     })
-}
-
-pub(crate) fn extract_blocked_by(
-    fields: &serde_json::Map<String, serde_json::Value>,
-    field: &str,
-) -> Vec<String> {
-    match fields.get(field) {
-        Some(serde_json::Value::Array(arr)) => arr
-            .iter()
-            .filter_map(serde_yaml_or_json_str)
-            .map(str::to_owned)
-            .collect(),
-        Some(serde_json::Value::String(s)) if !s.trim().is_empty() => vec![s.clone()],
-        _ => Vec::new(),
-    }
-}
-
-fn serde_yaml_or_json_str(v: &serde_json::Value) -> Option<&str> {
-    v.as_str()
 }
 
 pub(crate) fn blocker_is_settled(
@@ -332,12 +323,25 @@ pub(crate) fn is_item_ready(
     collected: &CollectedQueue,
     scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
+    include_future_retest: bool,
 ) -> bool {
     if item.lease.is_some() {
         return false;
     }
     if collected
         .parked_by_ref
+        .contains_key(&(item.kb.clone(), item.id.clone()))
+    {
+        return false;
+    }
+    if !include_future_retest
+        && rules::future_retest_reason(item.retest_after.as_deref(), Utc::now().date_naive())
+            .is_some()
+    {
+        return false;
+    }
+    if collected
+        .excluded_by_ref
         .contains_key(&(item.kb.clone(), item.id.clone()))
     {
         return false;

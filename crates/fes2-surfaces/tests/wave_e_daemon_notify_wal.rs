@@ -456,6 +456,7 @@ fn engine_read_session_rejects_mutations_and_claiming_orient() -> TestResult {
     let ok_ready = read_sess.execute(Request::QueueReady(QueueReadyRequest {
         kb: Some("public".into()),
         limit: 10,
+        include_future_retest: false,
     }))?;
     assert!(matches!(ok_ready, fes2_model::Outcome::QueueReady(_)));
 

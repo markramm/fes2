@@ -339,6 +339,7 @@ fn queue_board_dedup_blockers_orient_newlines_and_schema_details() -> TestResult
     let Outcome::QueueReady(ready) = engine.execute(Request::QueueReady(QueueReadyRequest {
         kb: None,
         limit: 10,
+        include_future_retest: false,
     }))?
     else {
         return Err("expected QueueReady".into());

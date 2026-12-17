@@ -11,12 +11,12 @@ use crate::ops_queue_gates::{
     ClaimGateParams, LeaseOwnerCheck,
 };
 use crate::ops_queue_helpers::{
-    append_transition_work_log, claimable_slots_for, extract_blocked_by, has_unresolved_blocker,
-    is_item_ready, project_board_lanes, ClaimableSlots, CollectedQueue, TransitionLogParams,
+    append_transition_work_log, claimable_slots_for, has_unresolved_blocker, is_item_ready,
+    project_board_lanes, rules::build_queue_item_from_row, CollectedQueue, TransitionLogParams,
 };
 use crate::ops_read::locate_entry;
 use crate::ops_write::exec_patch;
-use fes2_index::{list_entries_with_epistemic_by_types, QueueEntryRow, SqliteIndex};
+use fes2_index::{list_entries_with_epistemic_by_types, SqliteIndex};
 use fes2_model::{
     Capability, ErrorCode, FesError, LeaseOutcome, LeaseRecord, PatchOp, PatchRequest,
     QueueBoardOutcome, QueueBoardRequest, QueueClaimRequest, QueueHeartbeatRequest, QueueItem,
@@ -34,93 +34,6 @@ pub(crate) fn target_handles<'a>(
     } else {
         Ok(scoped.authorized_handles(Capability::Read))
     }
-}
-
-fn build_queue_item_from_row(
-    handle: &KbHandle,
-    row: QueueEntryRow,
-    slots: &ClaimableSlots,
-    lease: Option<LeaseRecord>,
-) -> (QueueItem, Vec<String>, Option<String>) {
-    let kb_name = handle.name();
-    let fields: serde_json::Map<String, serde_json::Value> =
-        serde_json::from_str(&row.fields_json).unwrap_or_default();
-    let disk_status = fields
-        .get(&slots.state_field)
-        .and_then(serde_json::Value::as_str)
-        .or_else(|| fields.get("status").and_then(serde_json::Value::as_str))
-        .unwrap_or("open")
-        .to_owned();
-    let durable_claimed = lease.is_none()
-        && handle
-            .schema()
-            .types
-            .get(&row.entry_type)
-            .is_some_and(|tspec| {
-                let current_assignee = fields
-                    .get(&slots.assignee_field)
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty());
-                active_durable_claim_holder(&DurableHolderQuery {
-                    handle,
-                    tspec,
-                    slots,
-                    clean_id: &row.id,
-                    disk_status: &disk_status,
-                    current_assignee,
-                })
-                .is_some()
-            });
-    let effective_status = if lease.is_some() || durable_claimed {
-        slots.effective_in_progress_state.clone()
-    } else {
-        disk_status.clone()
-    };
-    let priority = fields
-        .get(&slots.priority_field)
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned);
-    let rank = fields
-        .get(&slots.rank_field)
-        .and_then(serde_json::Value::as_f64);
-    let blocked_by = extract_blocked_by(&fields, &slots.blocked_by_field);
-    let depends_on = extract_blocked_by(&fields, "depends_on");
-    let opt_str = |k: &str| {
-        fields
-            .get(k)
-            .and_then(serde_json::Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-    };
-    let parked_awaiting = opt_str(&slots.parked_awaiting_field);
-    let retest_after = opt_str(&slots.retest_after_field);
-    let parked = parked_awaiting.is_some();
-
-    (
-        QueueItem {
-            entry_ref: format!("{kb_name}:{}", row.id),
-            kb: kb_name.to_owned(),
-            id: row.id,
-            title: row.title,
-            entry_type: row.entry_type,
-            disk_status,
-            effective_status,
-            priority,
-            rank,
-            blocked_by,
-            depends_on: depends_on.clone(),
-            blocked: false,
-            parked,
-            parked_awaiting: parked_awaiting.clone(),
-            retest_after,
-            lease,
-            epistemic_state: row.epistemic_state,
-        },
-        depends_on,
-        parked_awaiting,
-    )
 }
 
 pub(crate) fn collect_queue(
@@ -141,6 +54,7 @@ pub(crate) fn collect_queue(
     let mut status_by_ref = HashMap::new();
     let mut depends_on_by_ref = HashMap::new();
     let mut parked_by_ref = HashMap::new();
+    let mut excluded_by_ref = HashMap::new();
     let mut items = Vec::new();
 
     for h in handles {
@@ -165,18 +79,21 @@ pub(crate) fn collect_queue(
                 let eid = row.id.clone();
                 let etype = row.entry_type.clone();
                 let lease = lease_map.get(&(h.name().to_owned(), eid.clone())).cloned();
-                let (item, deps, parked_opt) = build_queue_item_from_row(h, row, slots, lease);
+                let built = build_queue_item_from_row(h, row, slots, lease);
                 status_by_ref.insert(
                     (h.name().to_owned(), eid.clone()),
-                    (etype, item.disk_status.clone()),
+                    (etype, built.item.disk_status.clone()),
                 );
-                if !deps.is_empty() {
-                    depends_on_by_ref.insert((h.name().to_owned(), eid.clone()), deps);
+                if !built.depends_on.is_empty() {
+                    depends_on_by_ref.insert((h.name().to_owned(), eid.clone()), built.depends_on);
                 }
-                if let Some(parked) = parked_opt {
-                    parked_by_ref.insert((h.name().to_owned(), eid), parked);
+                if let Some(parked) = built.parked_awaiting {
+                    parked_by_ref.insert((h.name().to_owned(), eid.clone()), parked);
                 }
-                items.push(item);
+                if !built.exclusion_reasons.is_empty() {
+                    excluded_by_ref.insert((h.name().to_owned(), eid), built.exclusion_reasons);
+                }
+                items.push(built.item);
             } else if let Some(sm) = h
                 .schema()
                 .types
@@ -202,6 +119,7 @@ pub(crate) fn collect_queue(
         status_by_ref,
         depends_on_by_ref,
         parked_by_ref,
+        excluded_by_ref,
         active_leases,
     };
     let blocked_flags: Vec<bool> = collected
@@ -250,7 +168,7 @@ pub fn exec_queue_board(
     let ready_count = collected
         .items
         .iter()
-        .filter(|i| is_item_ready(i, &collected, scoped, index))
+        .filter(|i| is_item_ready(i, &collected, scoped, index, false))
         .count();
     let proposed_count = collected
         .items
@@ -282,7 +200,7 @@ pub fn exec_queue_ready(
     let mut ready: Vec<QueueItem> = collected
         .items
         .iter()
-        .filter(|i| is_item_ready(i, &collected, scoped, index))
+        .filter(|i| is_item_ready(i, &collected, scoped, index, req.include_future_retest))
         .cloned()
         .collect();
     sort_queue_items(&mut ready);
