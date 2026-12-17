@@ -4,6 +4,8 @@
 mod authz;
 mod fs_lock;
 mod library;
+pub mod library_archives;
+mod library_archives_parse;
 mod library_cache;
 mod library_discover;
 mod lint_links;
@@ -48,12 +50,18 @@ pub mod registry;
 mod registry_helpers;
 pub mod registry_import_v1;
 mod session_dispatch;
+pub mod sha256;
 mod validate;
 mod validate_patch;
 mod validate_state_rules;
 
 pub use authz::{AllowAllAuthorizer, Authorizer, ScopedLibrary};
 pub use library::{discover_library, discover_library_roots, KbHandle, LibraryContext};
+pub use library_archives::{
+    resolve_configured_archive_hash, verify_configured_archive_blob, BlobVerification,
+    BlobVerifyStatus, ConfiguredArchiveRoot, ManifestRowError, ProvisoCaptureTriple,
+    ProvisoLayerKind, ProvisoManifestArchive, ProvisoManifestEntry, ResolvedArchiveBlob,
+};
 pub use library_cache::KbSyncCounts;
 pub use registry::{
     add_registered_kb, discover_and_register_kbs, list_registered_kbs, remove_registered_kb,

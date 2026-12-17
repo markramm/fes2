@@ -86,7 +86,7 @@ Verifications carry an explicit `source_tier` aligned with investigative editori
 
 Proviso and FeS2 stay **decoupled by contract** (one JSON + SHA-256 evidence handshake, zero Python runtime or scraper dependencies inside FeS2):
 
-- **Content-addressed artifact roots (outside Git):** `.fes2-library.toml` and `kb.yaml` may declare external read-only archive roots (e.g., `$PROVISO_ARCHIVE`) plus an optional gitignored local `.kb/artifacts/` store, addressed uniformly by `sha256:<hex>` (matching Proviso's archive layout so zero re-hashing or file duplication is needed). Planned Milestone 2b verbs:
+- **Content-addressed & Proviso manifest archive roots (outside Git):** `.fes2-library.toml` (`[archives]`) and `kb.yaml` (`archives:`) may declare external read-only archive roots with explicit `kind: cas_sha256` (content-addressed `<root>/<sha256>`) or `kind: proviso_manifest` (`$PROVISO_ARCHIVE` flat human-named files indexed read-only via `MANIFEST-proviso.txt` with legacy `MANIFEST-evidence-search.txt` fallback and `#cap=<capture_id>` capture-triple rows) plus an optional gitignored local `.kb/artifacts/` store, avoiding blob duplication into Git. Planned Milestone 2b verbs:
   - `fes2 artifact attach <file> [--source-ref <url>]` — computes `sha256`, writes immutably (never-overwrite), and returns `sha256:<hex>`.
   - `fes2 artifact verify` — checks every `source_hash` referenced across `.kb/meta/` exists in a configured root and still matches its SHA-256 bytes (integrated into `fes2 lint`).
 - **Typed Proviso ingest contract (`fes2 meta sweep --from-proviso -` / `meta verify`):**

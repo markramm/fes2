@@ -1,6 +1,8 @@
 use crate::cli_args::MetaSubcommand;
 use crate::cli_convert::resolve_actor;
+use crate::cli_meta_args::MetaVerifyArgs;
 use crate::proviso::parse_proviso_sweep;
+use crate::proviso_verify::{parse_proviso_verify, VerifyProvisoInputs};
 use fes2_model::{
     ErrorCode, FesError, MetaAppendRequest, MetaKind, MetaListRequest, MetaResolveRequest, Request,
 };
@@ -38,7 +40,7 @@ pub(crate) fn build_meta_request(m: MetaSubcommand) -> Result<Request, FesError>
             id,
             kind: kind.map(Into::into),
         })),
-        verify @ MetaSubcommand::Verify { .. } => Ok(build_verify_meta(verify)),
+        MetaSubcommand::Verify(verify) => build_verify_meta(*verify),
         sweep @ MetaSubcommand::Sweep { .. } => build_sweep_meta(sweep),
         MetaSubcommand::Challenge {
             id,
@@ -84,8 +86,8 @@ pub(crate) fn build_meta_request(m: MetaSubcommand) -> Result<Request, FesError>
     }
 }
 
-fn build_verify_meta(m: MetaSubcommand) -> Request {
-    let MetaSubcommand::Verify {
+fn build_verify_meta(args: MetaVerifyArgs) -> Result<Request, FesError> {
+    let MetaVerifyArgs {
         id,
         kb,
         target,
@@ -97,22 +99,57 @@ fn build_verify_meta(m: MetaSubcommand) -> Request {
         locator,
         excerpt,
         as_of,
+        from_proviso,
         verdict,
         supersedes,
         author,
         note,
-    } = m
-    else {
-        return Request::Health;
-    };
-    let mut req = base_meta_append(kb, id, author, MetaKind::Verification, note);
+    } = args;
+    let clean_supersedes = supersedes
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    if let Some(proviso_path) = from_proviso {
+        let parsed = parse_proviso_verify(
+            &proviso_path,
+            VerifyProvisoInputs {
+                verdict: verdict.clone(),
+                source_ref,
+                source_tier,
+                source_hash,
+                layer_hash,
+                locator,
+                excerpt,
+                as_of,
+                note,
+            },
+        )?;
+        let mut req = base_meta_append(kb, id, author, MetaKind::Verification, parsed.note);
+        req.target = target;
+        req.quote = quote;
+        req.source_ref = parsed.source_ref;
+        req.verdict = Some(verdict);
+        req.supersedes = clean_supersedes;
+        req.data = parsed.data;
+        insert_opt_str(&mut req.data, "source_tier", parsed.source_tier);
+        insert_opt_str(&mut req.data, "source_hash", parsed.source_hash);
+        insert_opt_str(&mut req.data, "layer_hash", parsed.layer_hash);
+        insert_opt_str(&mut req.data, "source_locator", parsed.locator);
+        insert_opt_str(&mut req.data, "source_excerpt", parsed.excerpt);
+        insert_opt_str(&mut req.data, "as_of", Some(parsed.as_of));
+        return Ok(Request::MetaAppend(req));
+    }
+    let note_val = note.ok_or_else(|| {
+        FesError::new(
+            ErrorCode::InvalidArgument,
+            "verify requires --note <text> (or --from-proviso <path|->)",
+        )
+    })?;
+    let mut req = base_meta_append(kb, id, author, MetaKind::Verification, note_val);
     req.target = target;
     req.quote = quote;
     req.source_ref = source_ref;
     req.verdict = Some(verdict);
-    req.supersedes = supersedes
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty());
+    req.supersedes = clean_supersedes;
     if let Some(tier) = source_tier {
         req.data
             .insert("source_tier".to_owned(), Value::String(tier));
@@ -122,7 +159,7 @@ fn build_verify_meta(m: MetaSubcommand) -> Request {
     insert_opt_str(&mut req.data, "source_locator", locator);
     insert_opt_str(&mut req.data, "source_excerpt", excerpt);
     insert_opt_str(&mut req.data, "as_of", as_of);
-    Request::MetaAppend(req)
+    Ok(Request::MetaAppend(req))
 }
 
 fn build_sweep_meta(m: MetaSubcommand) -> Result<Request, FesError> {

@@ -1,3 +1,4 @@
+use crate::library_archives::ConfiguredArchiveRoot;
 use crate::library_cache::{
     canonical_kb_root_key, io_entry_read_error, io_kind_to_error_code, is_unreadable_error,
 };
@@ -8,7 +9,8 @@ pub use crate::library_discover::{discover_library, discover_library_roots};
 pub(crate) use crate::library_discover::{find_ancestor_file, load_from_library_toml};
 use fes2_index::{KbDiskSource, LeaseKey};
 use fes2_model::{
-    EntryId, ErrorCode, FesError, KbSchema, RetentionPolicy, StorageKind, UnreadableKb,
+    ArchiveRootSpec, EntryId, ErrorCode, FesError, KbSchema, RetentionPolicy, StorageKind,
+    UnreadableKb,
 };
 use fes2_protocols::validate_schema_protocols;
 use serde::Deserialize;
@@ -94,6 +96,7 @@ pub struct LibraryContext {
     pub cache_db_path: PathBuf,
     kbs: BTreeMap<String, KbHandle>,
     unreadable_kbs: Vec<UnreadableKb>,
+    archives: BTreeMap<String, ConfiguredArchiveRoot>,
 }
 
 impl LibraryContext {
@@ -108,7 +111,24 @@ impl LibraryContext {
             cache_db_path,
             kbs,
             unreadable_kbs,
+            archives: BTreeMap::new(),
         }
+    }
+
+    pub(crate) fn with_archives(
+        mut self,
+        archives: BTreeMap<String, ConfiguredArchiveRoot>,
+    ) -> Self {
+        self.archives = archives;
+        self
+    }
+
+    pub fn archives(&self) -> &BTreeMap<String, ConfiguredArchiveRoot> {
+        &self.archives
+    }
+
+    pub fn archive(&self, name: &str) -> Option<&ConfiguredArchiveRoot> {
+        self.archives.get(name)
     }
 
     pub fn kb_names(&self) -> Vec<String> {
@@ -271,6 +291,8 @@ pub(crate) struct LocalLibraryToml {
     pub(crate) library: String,
     #[serde(default)]
     pub(crate) kbs: BTreeMap<String, KbPathConfig>,
+    #[serde(default)]
+    pub(crate) archives: BTreeMap<String, ArchiveRootSpec>,
 }
 
 #[derive(Debug, Default, Deserialize)]

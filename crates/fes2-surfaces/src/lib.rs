@@ -28,6 +28,8 @@ pub mod mcp_tools;
 mod mcp_write_schemas;
 mod mcp_write_tools;
 mod proviso;
+mod proviso_common;
+mod proviso_verify;
 pub mod render;
 mod render_markdown;
 mod render_orient;

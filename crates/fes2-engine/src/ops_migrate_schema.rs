@@ -107,6 +107,7 @@ pub(crate) fn build_v2_kb_yaml(
         relations,
         types,
         orient_profiles: default_orient_profiles(),
+        archives: BTreeMap::new(),
     };
 
     let yaml = serde_yaml::to_string(&schema).map_err(|e| {
