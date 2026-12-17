@@ -16,6 +16,7 @@ pub(crate) struct SynthesizedSchema {
 pub(crate) fn build_v2_kb_yaml(
     kb_name: &str,
     existing_kb_yaml: Option<&str>,
+    ignore_globs: &[String],
     entry_fields: &[(String, BTreeMap<String, Value>)],
 ) -> Result<SynthesizedSchema, FesError> {
     let v1_root = existing_kb_yaml.and_then(|raw| {
@@ -70,6 +71,7 @@ pub(crate) fn build_v2_kb_yaml(
         version: 2,
         name: kb_name.to_owned(),
         description,
+        ignore_globs: ignore_globs.to_vec(),
         epistemic: EpistemicPolicySpec::default(),
         context: BTreeMap::new(),
         relations: default_relations(),

@@ -4,7 +4,7 @@ title: "M3.x: Support kb.yaml ignore_globs and --normalize-types in fes migrate"
 type: backlog_item
 summary: "Add declarative ignore_globs in kb.yaml v2 for non-entry Markdown files and an opt-in --normalize-types / --type-map option in fes migrate to collapse legacy type spelling drift cleanly."
 kind: feature
-status: accepted
+status: in_progress
 milestone: M3
 priority: high
 effort: M

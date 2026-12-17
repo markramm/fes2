@@ -132,6 +132,9 @@ fn lint_kb_index_hygiene(
     findings: &mut Vec<LintFinding>,
 ) -> Result<(), FesError> {
     for corrupt_rel in index.list_corrupt_files(handle.name())? {
+        if handle.schema().is_ignored_path(&corrupt_rel) {
+            continue;
+        }
         *checked_entries += 1;
         let msg = match handle.read_entry_raw(&corrupt_rel) {
             Ok(raw) => match parse_entry(&raw) {
@@ -212,6 +215,9 @@ fn lint_single_kb(
     let rows = index.list_kb_entries_with_paths(handle.name())?;
 
     for (id, etype, rel_path) in rows {
+        if handle.schema().is_ignored_path(&rel_path) {
+            continue;
+        }
         *checked_entries += 1;
         let raw = handle.read_entry_raw(&rel_path)?;
         let parsed = match parse_entry_lenient(&raw, &id) {

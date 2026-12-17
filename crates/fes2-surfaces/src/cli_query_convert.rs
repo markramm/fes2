@@ -270,6 +270,8 @@ pub(crate) fn build_migrate_request(m: MigrateArgs, base_cwd: &Path) -> Request 
         max_entries: m.max_entries,
         kb_name: m.name,
         pin_ids: m.pin_ids,
+        normalize_types: m.normalize_types,
+        type_map: m.type_map.map(resolve),
     })
 }
 

@@ -1,7 +1,10 @@
 use crate::library::KbHandle;
 use crate::ops_orient_sources::interpolate_scalar_placeholders;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
-use fes2_model::{EntryHit, EntryId, EpistemicState, ErrorCode, FesError, OrientSectionSpec};
+use fes2_model::glob::{dir_could_match_glob, glob_matches, is_relative_kb_pattern};
+use fes2_model::{
+    EntryHit, EntryId, EpistemicState, ErrorCode, FesError, KbSchema, OrientSectionSpec,
+};
 use fes2_patch::{compute_blake3_hex, parse_entry_lenient};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -51,7 +54,7 @@ pub(crate) fn load_file_section_hits(
     let candidates = if primary_abs.is_file() {
         vec![(rel_raw.replace('\\', "/"), primary_abs)]
     } else if let Some((glob_raw, _)) = glob_split {
-        collect_glob_matches(handle.root_dir(), &canon_root, glob_raw)?
+        collect_glob_matches(handle.root_dir(), &canon_root, handle.schema(), glob_raw)?
     } else {
         Vec::new()
     };
@@ -84,17 +87,7 @@ fn validate_relative_pattern_syntax(raw: &str) -> Result<(), FesError> {
             "file path must not be empty",
         ));
     }
-    let norm = raw.replace('\\', "/");
-    let p = Path::new(&norm);
-    if p.is_absolute()
-        || norm.split('/').any(|seg| seg == "..")
-        || p.components().any(|c| {
-            matches!(
-                c,
-                Component::ParentDir | Component::RootDir | Component::Prefix(_)
-            )
-        })
-    {
+    if !is_relative_kb_pattern(raw) {
         return Err(FesError::new(
             ErrorCode::OutsideKbRoot,
             format!("path '{raw}' escapes KB root"),
@@ -152,6 +145,7 @@ fn validate_contained_rel_path(
 struct WalkCtx<'a> {
     root_dir: &'a Path,
     canon_root: &'a Path,
+    schema: &'a KbSchema,
     pattern: &'a str,
     include_kb_dir: bool,
 }
@@ -159,12 +153,14 @@ struct WalkCtx<'a> {
 fn collect_glob_matches(
     root_dir: &Path,
     canon_root: &Path,
+    schema: &KbSchema,
     glob_raw: &str,
 ) -> Result<Vec<(String, PathBuf)>, FesError> {
     let norm_pat = glob_raw.replace('\\', "/");
     let ctx = WalkCtx {
         root_dir,
         canon_root,
+        schema,
         pattern: &norm_pat,
         include_kb_dir: norm_pat.starts_with(".kb/"),
     };
@@ -222,8 +218,10 @@ fn walk_kb_files(
             )
         })?;
         if meta.file_type().is_symlink() {
-            let file_matches = glob_matches(ctx.pattern, &rel_str);
-            let dir_matches = dir_could_match_glob(ctx.pattern, &rel_str);
+            let file_matches =
+                glob_matches(ctx.pattern, &rel_str) && !ctx.schema.is_ignored_path(&rel_str);
+            let dir_matches =
+                dir_could_match_glob(ctx.pattern, &rel_str) && !ctx.schema.is_ignored_dir(&rel_str);
             if !file_matches && !dir_matches {
                 continue;
             }
@@ -245,71 +243,17 @@ fn walk_kb_files(
                 out.push((rel_str, path));
             }
         } else if meta.is_dir() {
-            if dir_could_match_glob(ctx.pattern, &rel_str) {
+            if dir_could_match_glob(ctx.pattern, &rel_str) && !ctx.schema.is_ignored_dir(&rel_str) {
                 walk_kb_files(ctx, &path, visited, out)?;
             }
-        } else if meta.is_file() && glob_matches(ctx.pattern, &rel_str) {
+        } else if meta.is_file()
+            && glob_matches(ctx.pattern, &rel_str)
+            && !ctx.schema.is_ignored_path(&rel_str)
+        {
             out.push((rel_str, path));
         }
     }
     Ok(())
-}
-
-fn dir_could_match_glob(pattern: &str, dir_rel: &str) -> bool {
-    let pat_segs: Vec<&str> = pattern.split('/').collect();
-    let dir_segs: Vec<&str> = dir_rel.split('/').filter(|s| !s.is_empty()).collect();
-    glob_dir_prefix_matches(&pat_segs, &dir_segs)
-}
-
-fn glob_dir_prefix_matches(pat: &[&str], dir_cand: &[&str]) -> bool {
-    match (pat.first(), dir_cand.first()) {
-        (_, None) => !pat.is_empty(),
-        (Some(&"**"), Some(_)) => true,
-        (Some(p), Some(c)) => {
-            segment_matches(p, c) && glob_dir_prefix_matches(&pat[1..], &dir_cand[1..])
-        }
-        (None, Some(_)) => false,
-    }
-}
-
-pub(crate) fn glob_matches(pattern: &str, candidate: &str) -> bool {
-    let pat_segs: Vec<&str> = pattern.split('/').collect();
-    let cand_segs: Vec<&str> = candidate.split('/').collect();
-    glob_segs_match(&pat_segs, &cand_segs)
-}
-
-fn glob_segs_match(pat: &[&str], cand: &[&str]) -> bool {
-    match (pat.first(), cand.first()) {
-        (None, None) => true,
-        (Some(&"**"), _) => {
-            glob_segs_match(&pat[1..], cand)
-                || (!cand.is_empty() && glob_segs_match(pat, &cand[1..]))
-        }
-        (Some(p), Some(c)) => segment_matches(p, c) && glob_segs_match(&pat[1..], &cand[1..]),
-        (Some(_), None) | (None, Some(_)) => false,
-    }
-}
-
-fn segment_matches(pat: &str, text: &str) -> bool {
-    let p: Vec<char> = pat.chars().collect();
-    let t: Vec<char> = text.chars().collect();
-    let mut dp = vec![vec![false; t.len() + 1]; p.len() + 1];
-    dp[0][0] = true;
-    for i in 1..=p.len() {
-        if p[i - 1] == '*' {
-            dp[i][0] = dp[i - 1][0];
-        }
-    }
-    for i in 1..=p.len() {
-        for j in 1..=t.len() {
-            dp[i][j] = match p[i - 1] {
-                '*' => dp[i - 1][j] || dp[i][j - 1],
-                '?' => dp[i - 1][j - 1],
-                ch => dp[i - 1][j - 1] && ch == t[j - 1],
-            };
-        }
-    }
-    dp[p.len()][t.len()]
 }
 
 fn build_file_hit(

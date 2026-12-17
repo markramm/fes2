@@ -367,6 +367,12 @@ pub struct MigrateRequest {
     /// Pre-flight ID pinning mode: insert missing `id:` lines while preserving existing IDs and bodies.
     #[serde(default)]
     pub pin_ids: bool,
+    /// Normalize legacy `type:` spelling drift into canonical kebab-case schema type names.
+    #[serde(default)]
+    pub normalize_types: bool,
+    /// Optional YAML/JSON mapping file of explicit legacy-to-canonical type overrides.
+    #[serde(default)]
+    pub type_map: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -26,6 +26,9 @@ pub(crate) fn render_migrate_text(m: &MigrateOutcome) -> String {
             m.ids_pinned, m.ids_preserved
         ));
     }
+    if m.types_normalized > 0 {
+        lines.push(format!("  types_normalized={}", m.types_normalized));
+    }
     if m.frontmatter_bytes_before > 0
         || m.frontmatter_bytes_after > 0
         || m.tier3_downgrades > 0

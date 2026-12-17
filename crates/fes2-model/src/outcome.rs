@@ -312,6 +312,9 @@ pub struct MigrateOutcome {
     /// Number of files whose pre-existing `id:` was preserved untouched.
     #[serde(default)]
     pub ids_preserved: usize,
+    /// Number of entries whose `type:` frontmatter field was rewritten via `--normalize-types` or `--type-map`.
+    #[serde(default)]
+    pub types_normalized: usize,
     #[serde(default)]
     pub kbs_migrated: Vec<String>,
     pub files_scanned: usize,

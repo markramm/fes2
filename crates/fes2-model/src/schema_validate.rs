@@ -22,6 +22,7 @@ impl KbSchema {
                 "kb.yaml 'name' must not be empty",
             ));
         }
+        crate::glob::validate_ignore_globs(&self.ignore_globs)?;
         for (rel_name, rel) in &self.relations {
             if rel.topology == Some(RelationTopology::Tree) && rel.parent.is_none() {
                 return Err(FesError::new(

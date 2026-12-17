@@ -1,5 +1,5 @@
 use crate::schema_sql::SqliteIndex;
-use fes2_model::{ErrorCode, FesError};
+use fes2_model::{ErrorCode, FesError, KbSchema};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -10,14 +10,22 @@ pub(crate) struct DiskFileStat {
     pub(crate) size: i64,
 }
 
-pub(crate) fn collect_markdown_files(root_dir: &Path) -> Result<Vec<DiskFileStat>, FesError> {
+pub(crate) fn collect_markdown_files(
+    root_dir: &Path,
+    schema: &KbSchema,
+) -> Result<Vec<DiskFileStat>, FesError> {
     let mut out = Vec::new();
-    walk_dir_md(root_dir, root_dir, &mut out)?;
+    walk_dir_md(root_dir, root_dir, schema, &mut out)?;
     out.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
     Ok(out)
 }
 
-fn walk_dir_md(base: &Path, current: &Path, out: &mut Vec<DiskFileStat>) -> Result<(), FesError> {
+fn walk_dir_md(
+    base: &Path,
+    current: &Path,
+    schema: &KbSchema,
+    out: &mut Vec<DiskFileStat>,
+) -> Result<(), FesError> {
     let entries = std::fs::read_dir(current).map_err(|err| {
         FesError::new(
             ErrorCode::IoError,
@@ -34,16 +42,27 @@ fn walk_dir_md(base: &Path, current: &Path, out: &mut Vec<DiskFileStat>) -> Resu
         if name_str.starts_with('.') {
             continue;
         }
+        let rel_str = path
+            .strip_prefix(base)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
         let meta = entry
             .metadata()
             .map_err(|err| FesError::new(ErrorCode::IoError, err.to_string()))?;
         if meta.is_dir() {
-            if name_str == "_templates" {
+            if name_str == "_templates" || schema.is_ignored_dir(&rel_str) {
                 continue;
             }
-            walk_dir_md(base, &path, out)?;
-        } else if meta.is_file() && name_str.ends_with(".md") {
-            if current == base && name_str.eq_ignore_ascii_case("readme.md") {
+            walk_dir_md(base, &path, schema, out)?;
+        } else if meta.is_file()
+            && Path::new(name_str)
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+        {
+            if (current == base && name_str.eq_ignore_ascii_case("readme.md"))
+                || schema.is_ignored_path(&rel_str)
+            {
                 continue;
             }
             out.push(stat_for_path(base, path, &meta));

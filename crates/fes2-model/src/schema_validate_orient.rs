@@ -1,4 +1,5 @@
 use crate::error::{ErrorCode, FesError};
+use crate::glob::has_unclosed_glob_bracket;
 use crate::schema::{OrientProfileSpec, OrientSectionSpec};
 use std::collections::BTreeSet;
 
@@ -136,18 +137,6 @@ fn validate_meta_kind_name(ctx: &str, raw: &str) -> Result<(), FesError> {
             format!("{ctx} references unknown meta kind '{raw}'"),
         )),
     }
-}
-
-fn has_unclosed_glob_bracket(glob: &str) -> bool {
-    let mut in_bracket = false;
-    for ch in glob.chars() {
-        match ch {
-            '[' if !in_bracket => in_bracket = true,
-            ']' if in_bracket => in_bracket = false,
-            _ => {}
-        }
-    }
-    in_bracket
 }
 
 #[cfg(test)]
