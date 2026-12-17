@@ -25,7 +25,7 @@ impl SqliteIndex {
     /// Incrementally synchronizes SQLite derived tables against disk `.md` and `.kb/meta/*.jsonl` files.
     pub fn sync_kb(&mut self, src: &KbDiskSource<'_>) -> Result<KbSyncStats, FesError> {
         let has_rtree = self.has_rtree_support();
-        let schema_hash = format!("v2-edge1:{}", compute_blake3_hex(src.schema_raw.as_bytes()));
+        let schema_hash = format!("v2-fts2:{}", compute_blake3_hex(src.schema_raw.as_bytes()));
         let md_files = collect_markdown_files(src.root_dir, src.schema)?;
         let meta_files = collect_meta_files(src.root_dir)?;
 

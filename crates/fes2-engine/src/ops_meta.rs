@@ -64,7 +64,7 @@ pub fn exec_meta_append(
         Capability::MetaAppend,
     )?;
     let _guard = KbWriteLock::acquire(handle)?;
-    validate_meta_append_policy(handle, req)?;
+    validate_meta_append_policy(scoped, handle, req)?;
     let raw = handle.read_entry_raw(&rel_path)?;
     let parsed = parse_entry_lenient(&raw, &clean_id)?;
     let eid = EntryId::parse_lenient(&clean_id)?;
@@ -110,7 +110,8 @@ pub fn exec_meta_append(
 
     index.sync_kb(&handle.as_disk_source())?;
     let all_records = read_meta_with_status(handle, &eid, &parsed)?;
-    let epistemic = compute_epistemic_summary(index, handle.name(), &clean_id)?;
+    let scope = scoped.read_scope();
+    let epistemic = compute_epistemic_summary(index, handle.name(), &clean_id, &scope)?;
 
     Ok(MetaOutcome {
         library: scoped.library_name().to_owned(),
@@ -211,7 +212,8 @@ pub fn exec_meta_resolve(
 
     index.sync_kb(&handle.as_disk_source())?;
     let all_records = read_meta_with_status(handle, &eid, &parsed)?;
-    let epistemic = compute_epistemic_summary(index, handle.name(), &clean_id)?;
+    let scope = scoped.read_scope();
+    let epistemic = compute_epistemic_summary(index, handle.name(), &clean_id, &scope)?;
 
     Ok(MetaOutcome {
         library: scoped.library_name().to_owned(),
@@ -222,7 +224,28 @@ pub fn exec_meta_resolve(
     })
 }
 
-fn validate_meta_append_policy(handle: &KbHandle, req: &MetaAppendRequest) -> Result<(), FesError> {
+fn is_library_kb_self_citation(raw: &str, scoped: &ScopedLibrary<'_>, handle: &KbHandle) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains("://") {
+        return false;
+    }
+    let (Some(prefix), rest) = fes2_model::split_entry_ref(trimmed) else {
+        return false;
+    };
+    if rest.is_empty() {
+        return false;
+    }
+    if prefix.eq_ignore_ascii_case("kb") || prefix == handle.name() {
+        return true;
+    }
+    scoped.read_scope().contains(prefix)
+}
+
+fn validate_meta_append_policy(
+    scoped: &ScopedLibrary<'_>,
+    handle: &KbHandle,
+    req: &MetaAppendRequest,
+) -> Result<(), FesError> {
     let source_tier = parse_source_tier(req.data.get("source_tier"))?;
     if req.kind != MetaKind::Verification {
         return Ok(());
@@ -231,12 +254,12 @@ fn validate_meta_append_policy(handle: &KbHandle, req: &MetaAppendRequest) -> Re
     if req
         .source_ref
         .as_deref()
-        .is_some_and(|s| s.trim().to_ascii_lowercase().starts_with("kb:"))
+        .is_some_and(|s| is_library_kb_self_citation(s, scoped, handle))
         && !handle.schema().epistemic.allow_kb_self_citation
     {
         return Err(FesError::new(
             ErrorCode::ValidationFailed,
-            "bare 'kb:' self-citations cannot verify an entry under ADR-0008",
+            "KB self-citations ('kb:' or '<kb>:<id>') cannot verify an entry under ADR-0008",
         )
         .with_suggestion(
             "Cite an external primary or secondary source (--source <ref>), or set epistemic.allow_kb_self_citation: true in kb.yaml.",

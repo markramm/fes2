@@ -3,7 +3,7 @@ use crate::ops_orient_sources::interpolate_scalar_placeholders;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::glob::{dir_could_match_glob, glob_matches, is_relative_kb_pattern};
 use fes2_model::{
-    EntryHit, EntryId, EpistemicState, ErrorCode, FesError, KbSchema, OrientSectionSpec,
+    EntryHit, EntryId, EpistemicState, ErrorCode, FesError, KbSchema, OrientSectionSpec, ReadScope,
 };
 use fes2_patch::{compute_blake3_hex, parse_entry_lenient};
 use serde_json::Value;
@@ -13,6 +13,7 @@ use std::path::{Component, Path, PathBuf};
 pub(crate) fn load_file_section_hits(
     handle: &KbHandle,
     index: &SqliteIndex,
+    scope: &ReadScope,
     focal_id: &str,
     raw_fields: &BTreeMap<String, Value>,
     sec: &OrientSectionSpec,
@@ -62,9 +63,13 @@ pub(crate) fn load_file_section_hits(
 
     let mut hits = Vec::new();
     for (rel_path, abs_path) in candidates {
-        if let Some(hit) =
-            build_file_hit(handle, index, &rel_path, &abs_path, heading_sel, &sec.keep)?
-        {
+        if let Some(hit) = build_file_hit(
+            (handle, index, scope),
+            &rel_path,
+            &abs_path,
+            heading_sel,
+            &sec.keep,
+        )? {
             hits.push(hit);
         }
     }
@@ -258,8 +263,7 @@ fn walk_kb_files(
 }
 
 fn build_file_hit(
-    handle: &KbHandle,
-    index: &SqliteIndex,
+    (handle, index, scope): (&KbHandle, &SqliteIndex, &ReadScope),
     rel_path: &str,
     abs_path: &Path,
     heading_sel: Option<&str>,
@@ -330,7 +334,7 @@ fn build_file_hit(
         "file".to_owned()
     };
     let epistemic_state = if is_indexed {
-        compute_epistemic_summary(index, handle.name(), &entry_id)
+        compute_epistemic_summary(index, handle.name(), &entry_id, scope)
             .map_or(EpistemicState::Unverified, |ep| ep.state)
     } else {
         EpistemicState::Unverified

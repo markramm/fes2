@@ -1,12 +1,13 @@
 use crate::fs_scan::DiskFileStat;
 use crate::protocol_store::{delete_entry_protocol_rows, insert_protocol_projections};
 use fes2_model::{
-    split_entry_ref, EntryId, EpistemicRole, ErrorCode, FesError, FieldType, KbSchema, MetaKind,
-    MetaRecord, VerificationStatus,
+    split_entry_ref, EntryId, EpistemicPolicySpec, EpistemicRole, ErrorCode, FesError, FieldType,
+    KbSchema, MetaKind, MetaRecord, VerificationStatus,
 };
 use fes2_patch::{
     compute_blake3_hex, evaluate_verification, parse_entry_lenient, parse_meta_jsonl, ParsedEntry,
 };
+use fes2_protocols::{project_entry_protocols_with_policy, ProtocolProjections};
 use rusqlite::{params, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -86,13 +87,27 @@ pub(crate) fn index_single_md_file(
     if already_deleted_id != Some(eid.as_str()) {
         delete_entry_rows(tx, src.kb_name, eid.as_str(), has_rtree)?;
     }
-    insert_entry_and_fts_rows(
-        tx,
+    let proj = project_entry_protocols_with_policy(
         src.kb_name,
         eid.as_str(),
-        (&f.rel_path, &content_hash, f.mtime_ns),
+        src.schema.types.get(entry_type),
         &parsed,
         &meta_records,
+        &src.schema.epistemic,
+    );
+    insert_entry_and_fts_rows(
+        tx,
+        &EntryInsertCtx {
+            kb_name: src.kb_name,
+            eid: eid.as_str(),
+            rel_path: &f.rel_path,
+            content_hash: &content_hash,
+            mtime_ns: f.mtime_ns,
+            parsed: &parsed,
+            meta_records: &meta_records,
+            policy: &src.schema.epistemic,
+            proj: &proj,
+        },
     )?;
 
     index_facets_and_links(
@@ -103,31 +118,32 @@ pub(crate) fn index_single_md_file(
         entry_type,
         &parsed,
     )?;
-    let proj = fes2_protocols::project_entry_protocols(
-        src.kb_name,
-        eid.as_str(),
-        src.schema.types.get(entry_type),
-        &parsed,
-        &meta_records,
-    );
     insert_protocol_projections(tx, &proj, has_rtree)?;
     Ok(Some(eid.as_str().to_owned()))
 }
 
+struct EntryInsertCtx<'a> {
+    kb_name: &'a str,
+    eid: &'a str,
+    rel_path: &'a str,
+    content_hash: &'a str,
+    mtime_ns: i64,
+    parsed: &'a ParsedEntry,
+    meta_records: &'a [MetaRecord],
+    policy: &'a EpistemicPolicySpec,
+    proj: &'a ProtocolProjections,
+}
+
 fn insert_entry_and_fts_rows(
     tx: &Transaction<'_>,
-    kb_name: &str,
-    eid: &str,
-    path_hash_mtime: (&str, &str, i64),
-    parsed: &ParsedEntry,
-    meta_records: &[MetaRecord],
+    ctx: &EntryInsertCtx<'_>,
 ) -> Result<i64, FesError> {
-    let (rel_path, content_hash, mtime_ns) = path_hash_mtime;
+    let parsed = ctx.parsed;
     let title = parsed
         .fields
         .get("title")
         .and_then(serde_json::Value::as_str)
-        .unwrap_or(eid);
+        .unwrap_or(ctx.eid);
     let entry_type = parsed
         .fields
         .get("type")
@@ -142,7 +158,8 @@ fn insert_entry_and_fts_rows(
         .get("status")
         .and_then(serde_json::Value::as_str);
     let fields_json = serde_json::to_string(&parsed.fields).unwrap_or_else(|_| "{}".to_owned());
-    let (v_cnt, s_cnt, sw_cnt, corr_sw_cnt, ch_cnt) = tally_meta_signals(parsed, meta_records);
+    let (v_cnt, s_cnt, sw_cnt, corr_sw_cnt, ch_cnt) =
+        tally_meta_signals(parsed, ctx.meta_records, ctx.policy);
 
     tx.execute(
         "INSERT INTO idx_entry (
@@ -151,19 +168,19 @@ fn insert_entry_and_fts_rows(
             direct_status, verified_anchors, stale_anchors, negative_sweeps, corroborating_sweeps, open_challenges
          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
         params![
-            kb_name,
-            eid,
+            ctx.kb_name,
+            ctx.eid,
             title,
             entry_type,
-            rel_path,
+            ctx.rel_path,
             summary,
-            content_hash,
+            ctx.content_hash,
             i64::try_from(parsed.frontmatter_lines.0).unwrap_or(1),
             i64::try_from(parsed.frontmatter_lines.1).unwrap_or(1),
             i64::try_from(parsed.body_lines.0).unwrap_or(1),
             i64::try_from(parsed.body_lines.1).unwrap_or(1),
             fields_json,
-            mtime_ns,
+            ctx.mtime_ns,
             direct_status,
             v_cnt,
             s_cnt,
@@ -176,16 +193,46 @@ fn insert_entry_and_fts_rows(
     let entry_rowid = tx.last_insert_rowid();
 
     let tags_text = extract_list_strings(&parsed.fields, "tags").join(" ");
+    let aliases_text = ctx
+        .proj
+        .aliases
+        .iter()
+        .map(|a| a.alias.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let identifiers_text = ctx
+        .proj
+        .identifiers
+        .iter()
+        .map(|i| i.value.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
     tx.execute(
-        "INSERT INTO idx_fts (rowid, kb, id, title, summary, tags_text, body_text) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![entry_rowid, kb_name, eid, title, summary.unwrap_or(""), tags_text, parsed.body_str()],
+        "INSERT INTO idx_fts (
+            rowid, kb, id, title, summary, tags_text, body_text, aliases_text, identifiers_text
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            entry_rowid,
+            ctx.kb_name,
+            ctx.eid,
+            title,
+            summary.unwrap_or(""),
+            tags_text,
+            parsed.body_str(),
+            aliases_text,
+            identifiers_text,
+        ],
     )
     .map_err(sql_err)?;
     Ok(entry_rowid)
 }
 
-fn tally_meta_signals(doc: &ParsedEntry, records: &[MetaRecord]) -> (i64, i64, i64, i64, i64) {
-    let active_verifs = crate::epistemic::active_verification_indices(records);
+fn tally_meta_signals(
+    doc: &ParsedEntry,
+    records: &[MetaRecord],
+    policy: &EpistemicPolicySpec,
+) -> (i64, i64, i64, i64, i64) {
+    let active_verifs = crate::epistemic::active_verification_indices(records, policy);
     let resolved_superseded_ids: BTreeSet<&str> = records
         .iter()
         .filter(|r| r.resolved)

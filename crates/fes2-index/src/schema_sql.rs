@@ -6,6 +6,19 @@ pub struct SqliteIndex {
     pub(crate) conn: Connection,
 }
 
+const FTS_TABLE_DDL: &str = "
+CREATE VIRTUAL TABLE IF NOT EXISTS idx_fts USING fts5(
+    kb UNINDEXED,
+    id,
+    title,
+    summary,
+    tags_text,
+    body_text,
+    aliases_text,
+    identifiers_text,
+    tokenize = 'porter unicode61'
+);";
+
 const LEASE_TABLE_DDL: &str = "
 CREATE TABLE IF NOT EXISTS idx_lease (
     kb TEXT NOT NULL,
@@ -66,6 +79,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS idx_fts USING fts5(
     summary,
     tags_text,
     body_text,
+    aliases_text,
+    identifiers_text,
     tokenize = 'porter unicode61'
 );
 
@@ -297,6 +312,7 @@ impl SqliteIndex {
         })?;
         ensure_lease_schema_upgraded(&conn)?;
         ensure_edge_schema_upgraded(&conn)?;
+        ensure_fts_schema_upgraded(&conn)?;
         ensure_entry_mtime_upgraded(&conn)?;
         ensure_vec_chunk_schema_upgraded(&conn)?;
         if has_rtree_conn(&conn) {
@@ -381,6 +397,32 @@ fn ensure_edge_schema_upgraded(conn: &Connection) -> Result<(), FesError> {
             FesError::new(
                 ErrorCode::IndexError,
                 format!("failed upgrading legacy idx_link table to idx_edge: {err}"),
+            )
+        })?;
+    }
+    Ok(())
+}
+
+fn ensure_fts_schema_upgraded(conn: &Connection) -> Result<(), FesError> {
+    let mut stmt = conn
+        .prepare("PRAGMA table_info(idx_fts)")
+        .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
+    let cols: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?
+        .filter_map(Result::ok)
+        .collect();
+    if !cols.iter().any(|c| c == "aliases_text") || !cols.iter().any(|c| c == "identifiers_text") {
+        conn.execute_batch(&format!(
+            "DROP TABLE IF EXISTS idx_fts;
+             {FTS_TABLE_DDL}
+             DELETE FROM idx_kb_state;
+             DELETE FROM idx_file_stat;"
+        ))
+        .map_err(|err| {
+            FesError::new(
+                ErrorCode::IndexError,
+                format!("failed upgrading idx_fts table: {err}"),
             )
         })?;
     }

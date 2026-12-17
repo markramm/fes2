@@ -55,10 +55,12 @@ pub fn exec_orient(
     let mut kbs = Vec::new();
     let mut total_epistemic_counts = BTreeMap::new();
     let mut used_index = false;
+    let orient_scope = build_orient_read_scope(scoped, req.from_index);
     if let Some(kb_name) = &req.kb {
         match scoped.resolve_kb_for(Some(kb_name), Capability::Read) {
             Ok(h) => kbs.push(summarize_handle_for_orient(
                 index,
+                &orient_scope,
                 h,
                 &mut total_epistemic_counts,
             )?),
@@ -70,6 +72,7 @@ pub fn exec_orient(
                 used_index = true;
                 kbs.push(summarize_kb_from_index(
                     index,
+                    &orient_scope,
                     kb_name,
                     &mut total_epistemic_counts,
                 )?);
@@ -80,6 +83,7 @@ pub fn exec_orient(
         for h in scoped.authorized_handles(Capability::Read) {
             kbs.push(summarize_handle_for_orient(
                 index,
+                &orient_scope,
                 h,
                 &mut total_epistemic_counts,
             )?);
@@ -90,6 +94,7 @@ pub fn exec_orient(
                     used_index = true;
                     kbs.push(summarize_kb_from_index(
                         index,
+                        &orient_scope,
                         &u.kb,
                         &mut total_epistemic_counts,
                     )?);
@@ -271,7 +276,7 @@ fn evaluate_profile_section(
     tracker: &mut SectionBudgetTracker<'_>,
 ) -> Result<Vec<EntryHit>, FesError> {
     let raw_hits = if sec.source == "file" {
-        load_file_section_hits(focal.handle, index, focal.id, focal.raw_fields, sec)?
+        load_file_section_hits(focal.handle, index, scope, focal.id, focal.raw_fields, sec)?
     } else {
         let target_refs = resolve_section_targets(scoped, index, scope, focal, sec)?;
         let mut loaded = Vec::new();
@@ -279,7 +284,7 @@ fn evaluate_profile_section(
             if !scope.contains(&tkb) {
                 continue;
             }
-            if let Some(hit) = load_hit_for_orient(index, &tkb, &tid) {
+            if let Some(hit) = load_hit_for_orient(index, scope, &tkb, &tid) {
                 loaded.push(hit);
             }
         }

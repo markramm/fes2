@@ -389,7 +389,7 @@ fn check_links_and_epistemic(
         }
     }
 
-    let ep = compute_epistemic_summary(index, handle.name(), id)?;
+    let ep = compute_epistemic_summary(index, handle.name(), id, scope)?;
     if direct_status.is_some_and(|s| s.eq_ignore_ascii_case("verified"))
         && ep.state != EpistemicState::Verified
     {

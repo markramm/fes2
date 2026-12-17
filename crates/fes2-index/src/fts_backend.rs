@@ -60,7 +60,7 @@ enum QueryTok {
     LParen,
     RParen,
     Op(BoolOp),
-    Term(String),
+    Term { text: String, is_prefix: bool },
 }
 
 struct PrimaryFtsPlan {
@@ -68,30 +68,92 @@ struct PrimaryFtsPlan {
     can_relax_to_or: bool,
 }
 
+fn format_fts_term(text: &str, is_prefix: bool) -> String {
+    let escaped = text.replace('"', "\"\"");
+    if is_prefix {
+        format!("\"{escaped}\"*")
+    } else {
+        format!("\"{escaped}\"")
+    }
+}
+
+fn consume_quoted_phrase(after_open: &str) -> Option<(String, &str)> {
+    let mut out = String::new();
+    let mut chars = after_open.char_indices().peekable();
+    while let Some((idx, ch)) = chars.next() {
+        if ch == '\\' {
+            if let Some(&(_, '"')) = chars.peek() {
+                let _ = chars.next();
+                out.push('"');
+                continue;
+            }
+        }
+        if ch == '"' {
+            let next_start = idx + ch.len_utf8();
+            return Some((out, &after_open[next_start..]));
+        }
+        out.push(ch);
+    }
+    None
+}
+
 fn parse_query_tokens(raw: &str) -> Vec<QueryTok> {
     let mut toks = Vec::new();
-    for word in raw.split_whitespace() {
-        let clean = word.replace('"', "");
-        if clean.is_empty() {
+    let mut rest = raw;
+    while !rest.is_empty() {
+        rest = rest.trim_start();
+        if rest.is_empty() {
+            break;
+        }
+        if rest.starts_with('(') {
+            let after_parens = rest.trim_start_matches('(');
+            if after_parens.starts_with('"') {
+                for _ in 0..(rest.len() - after_parens.len()) {
+                    toks.push(QueryTok::LParen);
+                }
+                rest = after_parens;
+                continue;
+            }
+        }
+        if let Some(after_open) = rest.strip_prefix('"') {
+            if let Some((phrase, after_close)) = consume_quoted_phrase(after_open) {
+                let mut tail = after_close;
+                let mut is_prefix = false;
+                if let Some(after_star) = tail.strip_prefix('*') {
+                    is_prefix = true;
+                    tail = after_star.trim_start_matches('*');
+                }
+                let trimmed = phrase.trim();
+                if trimmed.chars().any(char::is_alphanumeric) {
+                    toks.push(QueryTok::Term {
+                        text: trimmed.to_owned(),
+                        is_prefix,
+                    });
+                }
+                while let Some(after_rp) = tail.strip_prefix(')') {
+                    toks.push(QueryTok::RParen);
+                    tail = after_rp;
+                }
+                rest = tail;
+                continue;
+            }
+            rest = after_open;
             continue;
         }
-        match clean.as_str() {
-            "AND" => toks.push(QueryTok::Op(BoolOp::And)),
-            "OR" => toks.push(QueryTok::Op(BoolOp::Or)),
-            "NOT" => toks.push(QueryTok::Op(BoolOp::Not)),
-            _ => push_term_with_outer_parens(&clean, &mut toks),
-        }
+        let end = rest
+            .find(|c: char| c.is_whitespace() || c == '"')
+            .unwrap_or(rest.len());
+        let word = &rest[..end];
+        rest = &rest[end..];
+        push_term_with_outer_parens(word, &mut toks);
     }
     normalize_unbalanced_parens(toks)
 }
 
-fn push_term_with_outer_parens(clean: &str, toks: &mut Vec<QueryTok>) {
-    let mut s = clean;
+fn push_term_with_outer_parens(raw_word: &str, toks: &mut Vec<QueryTok>) {
+    let mut s = raw_word;
     let mut leading = 0usize;
     while let Some(rest) = s.strip_prefix('(') {
-        if rest.is_empty() {
-            break;
-        }
         leading += 1;
         s = rest;
     }
@@ -100,9 +162,6 @@ fn push_term_with_outer_parens(clean: &str, toks: &mut Vec<QueryTok>) {
         let Some(rest) = s.strip_suffix(')') else {
             break;
         };
-        if rest.is_empty() {
-            break;
-        }
         trailing += 1;
         s = rest;
     }
@@ -113,8 +172,20 @@ fn push_term_with_outer_parens(clean: &str, toks: &mut Vec<QueryTok>) {
         "AND" => toks.push(QueryTok::Op(BoolOp::And)),
         "OR" => toks.push(QueryTok::Op(BoolOp::Or)),
         "NOT" => toks.push(QueryTok::Op(BoolOp::Not)),
-        _ if !s.is_empty() => toks.push(QueryTok::Term(s.to_owned())),
-        _ => {}
+        "" => {}
+        _ => {
+            let (base, is_prefix) = if s.ends_with('*') {
+                (s.trim_end_matches('*'), true)
+            } else {
+                (s, false)
+            };
+            if base.chars().any(char::is_alphanumeric) {
+                toks.push(QueryTok::Term {
+                    text: base.to_owned(),
+                    is_prefix,
+                });
+            }
+        }
     }
     for _ in 0..trailing {
         toks.push(QueryTok::RParen);
@@ -146,7 +217,7 @@ fn normalize_unbalanced_parens(toks: Vec<QueryTok>) -> Vec<QueryTok> {
                     break;
                 }
             }
-            QueryTok::Op(_) | QueryTok::Term(_) => {}
+            QueryTok::Op(_) | QueryTok::Term { .. } => {}
         }
     }
     if valid && depth == 0 {
@@ -162,13 +233,18 @@ fn build_primary_fts_plan(toks: &[QueryTok]) -> Option<PrimaryFtsPlan> {
     for tok in toks {
         match tok {
             QueryTok::Op(op) => {
-                let can_precede =
-                    matches!(cleaned.last(), Some(QueryTok::Term(_) | QueryTok::RParen));
+                let can_precede = matches!(
+                    cleaned.last(),
+                    Some(QueryTok::Term { .. } | QueryTok::RParen)
+                );
                 if can_precede {
                     cleaned.push(QueryTok::Op(*op));
                 } else if matches!(cleaned.last(), Some(QueryTok::Op(_))) {
                     cleaned.pop();
-                    if matches!(cleaned.last(), Some(QueryTok::Term(_) | QueryTok::RParen)) {
+                    if matches!(
+                        cleaned.last(),
+                        Some(QueryTok::Term { .. } | QueryTok::RParen)
+                    ) {
                         cleaned.push(QueryTok::Op(*op));
                     }
                 }
@@ -183,13 +259,13 @@ fn build_primary_fts_plan(toks: &[QueryTok]) -> Option<PrimaryFtsPlan> {
                     cleaned.push(QueryTok::RParen);
                 }
             }
-            QueryTok::LParen | QueryTok::Term(_) => cleaned.push(tok.clone()),
+            QueryTok::LParen | QueryTok::Term { .. } => cleaned.push(tok.clone()),
         }
     }
     while matches!(cleaned.last(), Some(QueryTok::Op(_))) {
         cleaned.pop();
     }
-    if !cleaned.iter().any(|t| matches!(t, QueryTok::Term(_))) {
+    if !cleaned.iter().any(|t| matches!(t, QueryTok::Term { .. })) {
         return None;
     }
 
@@ -200,15 +276,20 @@ fn build_primary_fts_plan(toks: &[QueryTok]) -> Option<PrimaryFtsPlan> {
         let needs_space = matches!(
             (prev, tok),
             (
-                Some(QueryTok::Term(_) | QueryTok::RParen | QueryTok::Op(_)),
-                QueryTok::Term(_) | QueryTok::LParen | QueryTok::Op(_)
+                Some(QueryTok::Term { .. } | QueryTok::RParen | QueryTok::Op(_)),
+                QueryTok::Term { .. } | QueryTok::LParen | QueryTok::Op(_)
             )
         );
         if needs_space {
             out.push(' ');
         }
         match tok {
-            QueryTok::LParen => out.push('('),
+            QueryTok::LParen => {
+                if matches!(prev, Some(QueryTok::Term { .. } | QueryTok::RParen)) {
+                    has_conjunction = true;
+                }
+                out.push('(');
+            }
             QueryTok::RParen => out.push(')'),
             QueryTok::Op(op) => {
                 if matches!(op, BoolOp::And) {
@@ -216,13 +297,11 @@ fn build_primary_fts_plan(toks: &[QueryTok]) -> Option<PrimaryFtsPlan> {
                 }
                 out.push_str(op.as_fts());
             }
-            QueryTok::Term(t) => {
-                if matches!(prev, Some(QueryTok::Term(_) | QueryTok::RParen)) {
+            QueryTok::Term { text, is_prefix } => {
+                if matches!(prev, Some(QueryTok::Term { .. } | QueryTok::RParen)) {
                     has_conjunction = true;
                 }
-                out.push('"');
-                out.push_str(t);
-                out.push('"');
+                out.push_str(&format_fts_term(text, *is_prefix));
             }
         }
     }
@@ -240,13 +319,13 @@ fn build_relaxed_or_expr(toks: &[QueryTok]) -> Option<String> {
         match tok {
             QueryTok::Op(BoolOp::Not) => after_not = true,
             QueryTok::Op(BoolOp::And | BoolOp::Or) => after_not = false,
-            QueryTok::Term(t) => {
-                let quoted = format!("\"{t}\"");
+            QueryTok::Term { text, is_prefix } => {
+                let formatted = format_fts_term(text, *is_prefix);
                 if after_not {
-                    negated.push(quoted);
+                    negated.push(formatted);
                     after_not = false;
                 } else {
-                    positive.push(quoted);
+                    positive.push(formatted);
                 }
             }
             QueryTok::LParen | QueryTok::RParen => {}
@@ -273,13 +352,13 @@ fn run_fts_sql(
     let conn = index.connection();
     let single_kb = (searched_kbs.len() == 1).then(|| searched_kbs[0].as_str());
     let sql = if single_kb.is_some() {
-        "SELECT e.entry_rowid, e.kb, (-bm25(idx_fts, 5.0, 4.0, 2.0, 3.0, 1.0)) AS rank_score
+        "SELECT e.entry_rowid, e.kb, (-bm25(idx_fts, 0.0, 5.0, 4.0, 2.0, 3.0, 1.0, 4.0, 5.0)) AS rank_score
          FROM idx_fts
          JOIN idx_entry e ON e.entry_rowid = idx_fts.rowid
          WHERE idx_fts MATCH ?1 AND e.kb = ?2
          ORDER BY rank_score DESC, e.kb ASC, e.id ASC"
     } else {
-        "SELECT e.entry_rowid, e.kb, (-bm25(idx_fts, 5.0, 4.0, 2.0, 3.0, 1.0)) AS rank_score
+        "SELECT e.entry_rowid, e.kb, (-bm25(idx_fts, 0.0, 5.0, 4.0, 2.0, 3.0, 1.0, 4.0, 5.0)) AS rank_score
          FROM idx_fts
          JOIN idx_entry e ON e.entry_rowid = idx_fts.rowid
          WHERE idx_fts MATCH ?1

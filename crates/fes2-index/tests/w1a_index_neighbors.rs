@@ -86,7 +86,7 @@ fn index_supersedes_stale_verification_when_newer_verification_is_fresh() -> Tes
         schema_raw: &kb_yaml,
     })?;
 
-    let ep = compute_epistemic_summary(&idx, "lab", "c1")?;
+    let ep = compute_epistemic_summary(&idx, "lab", "c1", &ReadScope::from_kbs(["lab"]))?;
     assert_eq!(ep.state, EpistemicState::Verified);
     assert_eq!(ep.stale_anchors, 0);
     assert_eq!(ep.verified_anchors, 1);

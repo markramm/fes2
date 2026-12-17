@@ -29,6 +29,7 @@ pub(crate) fn target_handles<'a>(
 
 pub(crate) fn build_queue_item(
     index: &SqliteIndex,
+    scope: &fes2_model::ReadScope,
     kb_name: &str,
     eid: &str,
     slots: &ClaimableSlots,
@@ -63,7 +64,7 @@ pub(crate) fn build_queue_item(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
-    let epistemic_state = compute_epistemic_summary(index, kb_name, eid)
+    let epistemic_state = compute_epistemic_summary(index, kb_name, eid, scope)
         .map_or(EpistemicState::Unverified, |ep| ep.state);
 
     Some((
@@ -122,7 +123,7 @@ pub(crate) fn collect_queue(
             if let Some(slots) = slots_by_type.get(&(h.name().to_owned(), etype.clone())) {
                 let lease = lease_map.get(&(h.name().to_owned(), eid.clone())).cloned();
                 if let Some((item, deps, parked_opt)) =
-                    build_queue_item(index, h.name(), &eid, slots, lease)
+                    build_queue_item(index, &scope, h.name(), &eid, slots, lease)
                 {
                     status_by_ref.insert(
                         (h.name().to_owned(), eid.clone()),

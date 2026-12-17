@@ -189,6 +189,8 @@ fn actor_anchor_shorthands_challenge_and_meta_resolve() {
         "anchor-resolve-target",
         "--target",
         "^b1",
+        "--source",
+        "primary-audit.log",
         "--note",
         "Block ok",
     ];
@@ -210,6 +212,8 @@ fn actor_anchor_shorthands_challenge_and_meta_resolve() {
         "anchor-resolve-target",
         "--target",
         "#Evidence",
+        "--source",
+        "primary-audit.log",
         "--note",
         "Heading ok",
     ];

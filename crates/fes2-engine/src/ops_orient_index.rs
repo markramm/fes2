@@ -131,6 +131,7 @@ pub(crate) fn build_orient_read_scope(
 
 pub(crate) fn summarize_handle_for_orient(
     index: &SqliteIndex,
+    scope: &ReadScope,
     h: &KbHandle,
     total_epistemic_counts: &mut BTreeMap<String, usize>,
 ) -> Result<KbOrientSummary, FesError> {
@@ -140,7 +141,7 @@ pub(crate) fn summarize_handle_for_orient(
 
     for (eid, etype, _) in &rows {
         *type_counts.entry(etype.clone()).or_insert(0) += 1;
-        if let Ok(ep) = compute_epistemic_summary(index, h.name(), eid) {
+        if let Ok(ep) = compute_epistemic_summary(index, h.name(), eid, scope) {
             let state_key = ep.state.as_str().to_owned();
             *epistemic_counts.entry(state_key.clone()).or_insert(0) += 1;
             *total_epistemic_counts.entry(state_key).or_insert(0) += 1;
@@ -161,6 +162,7 @@ pub(crate) fn summarize_handle_for_orient(
 
 pub(crate) fn summarize_kb_from_index(
     index: &SqliteIndex,
+    scope: &ReadScope,
     kb: &str,
     total_epistemic_counts: &mut BTreeMap<String, usize>,
 ) -> Result<KbOrientSummary, FesError> {
@@ -169,7 +171,7 @@ pub(crate) fn summarize_kb_from_index(
     let rows = index.list_kb_entries_with_paths(kb)?;
     for (eid, etype, _) in &rows {
         *type_counts.entry(etype.clone()).or_insert(0) += 1;
-        if let Ok(ep) = compute_epistemic_summary(index, kb, eid) {
+        if let Ok(ep) = compute_epistemic_summary(index, kb, eid, scope) {
             let state_key = ep.state.as_str().to_owned();
             *epistemic_counts.entry(state_key.clone()).or_insert(0) += 1;
             *total_epistemic_counts.entry(state_key).or_insert(0) += 1;
@@ -229,7 +231,7 @@ pub(crate) fn finish_single_arg_orient(
         for (_, dst_kb, dst_id) in
             index.outgoing_links_in_scope(input.kb_name, input.clean_id, input.scope)?
         {
-            if let Some(hit) = load_hit_for_orient(index, &dst_kb, &dst_id) {
+            if let Some(hit) = load_hit_for_orient(index, input.scope, &dst_kb, &dst_id) {
                 push_budgeted_hit(
                     &mut sections,
                     &mut left_out,
@@ -243,7 +245,7 @@ pub(crate) fn finish_single_arg_orient(
         for (_, src_kb, src_id) in
             index.incoming_links_in_scope(input.kb_name, input.clean_id, input.scope)?
         {
-            if let Some(hit) = load_hit_for_orient(index, &src_kb, &src_id) {
+            if let Some(hit) = load_hit_for_orient(index, input.scope, &src_kb, &src_id) {
                 push_budgeted_hit(
                     &mut sections,
                     &mut left_out,
@@ -270,9 +272,14 @@ pub(crate) fn finish_single_arg_orient(
     })
 }
 
-pub(crate) fn load_hit_for_orient(index: &SqliteIndex, kb: &str, id: &str) -> Option<EntryHit> {
+pub(crate) fn load_hit_for_orient(
+    index: &SqliteIndex,
+    scope: &ReadScope,
+    kb: &str,
+    id: &str,
+) -> Option<EntryHit> {
     let summary_row = index.get_entry_summary(kb, id)?;
-    let ep = compute_epistemic_summary(index, kb, id).ok()?;
+    let ep = compute_epistemic_summary(index, kb, id, scope).ok()?;
     let fields = serde_json::from_str(&summary_row.fields_json).unwrap_or_default();
     Some(EntryHit {
         entry_ref: format!("{kb}:{id}"),

@@ -1,5 +1,7 @@
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
-use fes2_model::{MetaKind, MetaRecord, VerificationStatus};
+use fes2_model::{
+    split_entry_ref, EntryId, EpistemicPolicySpec, MetaKind, MetaRecord, VerificationStatus,
+};
 use fes2_patch::collapse_ascii_whitespace;
 use serde_json::Value as JsonValue;
 use serde_yaml::Value as YamlValue;
@@ -166,28 +168,86 @@ pub(crate) fn scale_to_micros(val: f64) -> i64 {
     scaled as i64
 }
 
-/// Returns `true` if a `MetaRecord` is a promoting verification record (non-negative verdict, non-self-cite, non-tier-3).
-pub fn is_promoting_verification(rec: &MetaRecord) -> bool {
+const EXTERNAL_REF_SCHEMES: &[&str] = &[
+    "arxiv", "blake3", "cve", "data", "doi", "file", "ftp", "ftps", "geo", "git", "gs", "http",
+    "https", "ipfs", "isbn", "issn", "mailto", "md5", "orcid", "pmc", "pmid", "proviso", "rfc",
+    "ror", "s3", "sha256", "tel", "urn", "wikidata",
+];
+
+fn is_valid_kb_prefix(prefix: &str) -> bool {
+    let mut chars = prefix.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !first.is_ascii_alphanumeric() {
+        return false;
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+}
+
+/// Returns `true` when `raw` looks like an internal KB handle (`kb:<id>` or `<kb>:<id>`)
+/// rather than an external URL, file path, or standard external URI/identifier scheme.
+pub fn is_kb_self_citation_ref(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains("://") {
+        return false;
+    }
+    let (Some(prefix), rest) = split_entry_ref(trimmed) else {
+        return false;
+    };
+    if rest.is_empty() {
+        return false;
+    }
+    let prefix_lower = prefix.to_ascii_lowercase();
+    if prefix_lower == "kb" {
+        return true;
+    }
+    if EXTERNAL_REF_SCHEMES.contains(&prefix_lower.as_str()) {
+        return false;
+    }
+    if prefix.len() == 1 && (rest.starts_with('/') || rest.starts_with('\\')) {
+        return false;
+    }
+    is_valid_kb_prefix(prefix) && EntryId::parse_lenient(rest).is_ok()
+}
+
+/// Returns `true` if a `MetaRecord` is a promoting verification record under `policy`
+/// (positive verdict, valid non-empty provenance, non-KB self-cite unless allowed, and tier policy).
+pub fn is_promoting_verification(rec: &MetaRecord, policy: &EpistemicPolicySpec) -> bool {
     if rec.kind != MetaKind::Verification {
         return false;
     }
-    let verdict_lower = rec.verdict.as_deref().map(str::to_ascii_lowercase);
-    if matches!(
-        verdict_lower.as_deref(),
-        Some("wrong" | "overstated" | "understated" | "unconfirmed")
-    ) {
+    let verdict_lower = rec
+        .verdict
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase);
+    if !verdict_lower.as_deref().is_none_or(|v| v == "verified") {
         return false;
     }
-    let is_kb_self_cite = rec
-        .source_ref
-        .as_deref()
-        .is_some_and(|s| s.trim().to_ascii_lowercase().starts_with("kb:"));
-    let is_tier3 = rec
+    let source_tier = rec
         .data
         .get("source_tier")
         .and_then(JsonValue::as_str)
-        .is_some_and(|t| t.trim().eq_ignore_ascii_case("3"));
-    !is_kb_self_cite && !is_tier3
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let source_ref = rec
+        .source_ref
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    if source_tier.is_none() && source_ref.is_none() {
+        return false;
+    }
+    if !policy.allow_kb_self_citation && source_ref.is_some_and(is_kb_self_citation_ref) {
+        return false;
+    }
+    match source_tier {
+        Some(tier) => matches!(tier.to_ascii_uppercase().as_str(), "1A" | "1B" | "2"),
+        None => !policy.require_primary_tier,
+    }
 }
 
 pub(crate) fn eval_verification_state(

@@ -164,7 +164,7 @@ fn financial_alias_and_universal_aliases_verifications_without_opt_in() -> TestR
     assert_eq!(unverif[0].record_id, "v-unverif");
 
     // Non-promoting `wrong` verdict marks entry Contested in truth-functional epistemic engine
-    let summary = compute_epistemic_summary(&idx, "kb1", "n-plain")?;
+    let summary = compute_epistemic_summary(&idx, "kb1", "n-plain", &scope)?;
     assert_eq!(summary.state, EpistemicState::Contested);
     Ok(())
 }

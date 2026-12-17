@@ -104,7 +104,7 @@ impl<B: SearchBackend> QueryPlanner<B> {
 
         let (mut filtered, facet_counts) = filter_and_tally_facets(
             index,
-            &searched,
+            (&searched, scope),
             req,
             &compiled_where,
             &protocol_plan,
@@ -151,7 +151,7 @@ impl<B: SearchBackend> QueryPlanner<B> {
             has_exact_lex_hit,
         });
         let match_basis = build_match_basis(req, &plain_clauses, &protocol_plan, reranked);
-        let paged_hits = materialize_paged_hits(index, filtered, req, &fetch_meta.sem_hits)?;
+        let paged_hits = materialize_paged_hits(index, scope, filtered, req, &fetch_meta.sem_hits)?;
         let facets = finalize_facets(req.group_by.as_deref(), facet_counts);
 
         Ok(QueryOutcome {
@@ -219,7 +219,7 @@ type FilteredAndFacets = (
 
 fn filter_and_tally_facets(
     index: &SqliteIndex,
-    searched: &[String],
+    (searched, scope): (&[String], &ReadScope),
     req: &QueryRequest,
     compiled_where: &[CompiledWhere],
     protocol_plan: &ProtocolWherePlan,
@@ -252,7 +252,7 @@ fn filter_and_tally_facets(
             continue;
         }
         let ep_opt = if needs_all_epistemic {
-            let ep = compute_epistemic_summary(index, &cand.kb, &cand.id)?.state;
+            let ep = compute_epistemic_summary(index, &cand.kb, &cand.id, scope)?.state;
             if let Some(expected_ep) = req.epistemic_filter {
                 if ep != expected_ep {
                     continue;

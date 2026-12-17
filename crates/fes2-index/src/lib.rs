@@ -57,5 +57,6 @@ pub use vec_chunker::{
     DEFAULT_CHUNK_OVERLAP_CHARS,
 };
 pub use vec_store::{
-    find_unembedded_kbs, search_cosine_chunks, sync_kb_embeddings, SemanticEntryHit, VecSyncStats,
+    find_unembedded_kbs, search_cosine_chunks, sync_kb_embeddings, verify_stored_vector_dimensions,
+    SemanticEntryHit, VecSyncStats,
 };

@@ -13,7 +13,10 @@ use crate::vec_chunker::{
 };
 use crate::vec_store::SemanticEntryHit;
 #[cfg(feature = "semantic")]
-use crate::vec_store::{find_unembedded_kbs, has_any_embedded_chunks, search_cosine_chunks};
+use crate::vec_store::{
+    find_unembedded_kbs, has_any_embedded_chunks, search_cosine_chunks,
+    verify_stored_vector_dimensions,
+};
 #[cfg(not(feature = "semantic"))]
 use fes2_model::ErrorCode;
 use fes2_model::{EpistemicState, FesError, MatchVerdict, QueryRequest, SearchMode};
@@ -116,6 +119,7 @@ fn fetch_semantic_only(
             owned_emb.as_ref()
         }
     };
+    verify_stored_vector_dimensions(index, searched_kbs, embedder.model_id(), embedder.dim())?;
     let unembedded = find_unembedded_kbs(index, searched_kbs, embedder.model_id())?;
     let has_unembedded = !unembedded.is_empty();
     let unembedded_notes = format_unembedded_notes(&unembedded);
@@ -169,6 +173,7 @@ fn fetch_hybrid<B: SearchBackend>(
             owned_emb.as_ref()
         }
     };
+    verify_stored_vector_dimensions(index, searched_kbs, embedder.model_id(), embedder.dim())?;
     let unembedded = find_unembedded_kbs(index, searched_kbs, embedder.model_id())?;
     let has_unembedded = !unembedded.is_empty();
     let unembedded_notes = format_unembedded_notes(&unembedded);
