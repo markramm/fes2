@@ -4,7 +4,7 @@ title: "M3.x: Replace daemon 250ms sync polling with OS notify watcher and concu
 type: backlog_item
 summary: "Replace sync_watch_loop's 250ms full sync_all polling under a single session mutex with debounced OS notify file watching and concurrent read-only SQLite WAL readers alongside serialized writes."
 kind: feature
-status: accepted
+status: done
 milestone: M3
 priority: high
 effort: M

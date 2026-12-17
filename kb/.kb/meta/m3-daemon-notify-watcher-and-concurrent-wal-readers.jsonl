@@ -1,0 +1,1 @@
+{"id":"m-1797489977305-0","ts":"2026-12-17T06:46:17.305307Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"note":"Merged 41e709b: SqliteReadPool concurrent WAL readers in fes2-index, EngineReadSession split in session_dispatch.rs with Principal/Authorizer preservation, and OS notify debounced watcher (daemon_watch.rs) replacing 250ms polling."}
