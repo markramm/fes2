@@ -16,6 +16,7 @@ use crate::queue_workflows::{
 };
 use crate::request::InitTemplate;
 use crate::schema::{DedupeSpec, OrientProfileSpec, StateMachineSpec};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -46,7 +47,7 @@ fn is_false(v: &bool) -> bool {
     !*v
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct EntryHit {
     pub entry_ref: String,
     pub kb: String,
@@ -66,14 +67,14 @@ pub struct EntryHit {
     pub fields: BTreeMap<String, serde_json::Value>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct FacetBucket {
     pub value: String,
     pub count: usize,
 }
 
 /// Fixed-point quantity aggregation bucket partitioned by `(unit, kind)` over summable hits (ADR-0007 §4).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct QuantityAggregation {
     pub unit: String,
     pub kind: String,
@@ -88,7 +89,7 @@ pub struct QuantityAggregation {
     pub max: f64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct UnreadableKb {
     pub kb: String,
     pub path: String,
@@ -96,7 +97,7 @@ pub struct UnreadableKb {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct QueryOutcome {
     pub library: String,
     pub match_verdict: MatchVerdict,
@@ -117,7 +118,7 @@ pub struct QueryOutcome {
     pub unreadable_kbs: Vec<UnreadableKb>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct KbTypeSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -130,7 +131,7 @@ pub struct KbTypeSummary {
     pub unique_while_open: Option<DedupeSpec>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct KbOrientSummary {
     pub kb: String,
     pub description: Option<String>,
@@ -143,14 +144,14 @@ pub struct KbOrientSummary {
     pub orient_profiles: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct LeftOutItem {
     pub section: String,
     pub id: String,
     pub reason: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct OrientOutcome {
     pub library: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -175,7 +176,7 @@ pub struct OrientOutcome {
     pub unreadable_kbs: Vec<UnreadableKb>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct InitOutcome {
     pub library: String,
     pub kb: String,
@@ -184,7 +185,7 @@ pub struct InitOutcome {
     pub types: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct NeighborEdge {
     pub direction: String,
     pub relation: String,
@@ -199,7 +200,7 @@ pub struct NeighborEdge {
     pub via: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct NeighborsOutcome {
     pub library: String,
     pub kb: String,
@@ -207,7 +208,7 @@ pub struct NeighborsOutcome {
     pub edges: Vec<NeighborEdge>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SectionOutcome {
     pub library: String,
     pub entry_ref: String,
@@ -221,7 +222,7 @@ pub struct SectionOutcome {
     pub content: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MetaOutcome {
     pub library: String,
     pub kb: String,
@@ -230,13 +231,13 @@ pub struct MetaOutcome {
     pub epistemic: EpistemicSummary,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct FeedbackOutcome {
     pub path: String,
     pub slug: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SyncOutcome {
     pub library: String,
     pub kbs_synced: Vec<String>,
@@ -254,7 +255,7 @@ pub struct SyncOutcome {
     pub warnings: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MigrateOutcome {
     pub source: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -308,7 +309,7 @@ pub struct MigrateOutcome {
     pub skipped: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct HealthOutcome {
     pub library: String,
     pub cache_db_path: String,
@@ -318,7 +319,7 @@ pub struct HealthOutcome {
     pub unreadable_kbs: Vec<UnreadableKb>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SchemaKbDetail {
     pub kb: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -337,13 +338,13 @@ pub struct SchemaKbDetail {
     pub orient_profile_details: BTreeMap<String, OrientProfileSpec>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SchemaOutcome {
     pub library: String,
     pub kbs: Vec<SchemaKbDetail>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 #[serde(untagged)]
 pub enum Outcome {
     Init(InitOutcome),

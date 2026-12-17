@@ -1,10 +1,11 @@
 use crate::error::{ErrorCode, FesError};
+use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
 const WHERE_EXPRS_HINT: &str = "expected TARGET=VAL, >=, <=, !=, >, <, TARGET IN a,b, TARGET WITHIN lat,lon,radius, or TARGET OVERLAPS range";
 
 /// Comparison or protocol operator in a structured [`WhereClause`] (ADR-0007 §4).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum WhereOperator {
     #[serde(alias = "=")]
@@ -25,7 +26,7 @@ pub enum WhereOperator {
 }
 
 /// Structured query filter predicate over frontmatter or projected protocol tables (ADR-0007 §4).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct WhereClause {
     pub target: String,
     pub op: WhereOperator,

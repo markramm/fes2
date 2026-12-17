@@ -1,7 +1,10 @@
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Computed truth-functional epistemic health of an entry across anchors and graph premises.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum EpistemicState {
     /// Explicitly marked refuted/retracted/rejected in frontmatter status.
@@ -40,7 +43,7 @@ impl std::fmt::Display for EpistemicState {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CompromisedDep {
     pub kb: String,
     pub id: String,
@@ -48,7 +51,7 @@ pub struct CompromisedDep {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct EpistemicSummary {
     pub state: EpistemicState,
     pub verified_anchors: usize,
@@ -63,7 +66,7 @@ pub struct EpistemicSummary {
     pub compromised_premises: Vec<CompromisedDep>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MatchVerdict {
     Strong,
@@ -72,7 +75,7 @@ pub enum MatchVerdict {
     Filtered,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SpanInfo {
     pub kind: String,
     pub selector: String,

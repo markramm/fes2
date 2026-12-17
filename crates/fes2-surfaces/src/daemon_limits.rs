@@ -1,23 +1,30 @@
 use crate::daemon::SseEvent;
 use crate::daemon_events::DaemonEvent;
+use crate::daemon_http_cors::append_cors_headers;
+use crate::daemon_replay::{ReplayPlan, SseReplayBuffer, DEFAULT_SSE_REPLAY_CAPACITY};
 use fes2_engine::Authorizer;
 use fes2_model::{Capability, ErrorCode, FesError, Principal, RpcEnvelope};
 use serde_json::json;
 use std::io::Write;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub const DEFAULT_MAX_CONCURRENT_CONNECTIONS: usize = 64;
 pub const DEFAULT_MAX_SSE_SUBSCRIBERS: usize = 32;
-const SSE_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
+pub const DEFAULT_SSE_KEEPALIVE_MS: u64 = 15_000;
 
 pub(crate) struct SseSubscriber {
     pub(crate) id: u64,
     pub(crate) principal: Principal,
     pub(crate) kb_filter: Option<String>,
     pub(crate) tx: mpsc::Sender<SseEvent>,
+}
+
+pub(crate) struct SseHub {
+    pub(crate) replay: SseReplayBuffer,
+    pub(crate) subscribers: Vec<SseSubscriber>,
 }
 
 pub(crate) struct ConnectionPermit {
@@ -33,36 +40,47 @@ impl Drop for ConnectionPermit {
 pub(crate) struct SsePermit {
     sub_id: u64,
     counter: Arc<AtomicUsize>,
-    subscribers: Arc<Mutex<Vec<SseSubscriber>>>,
+    hub: Arc<Mutex<SseHub>>,
 }
 
 impl Drop for SsePermit {
     fn drop(&mut self) {
         self.counter.fetch_sub(1, Ordering::AcqRel);
-        if let Ok(mut guard) = self.subscribers.lock() {
-            guard.retain(|s| s.id != self.sub_id);
+        if let Ok(mut guard) = self.hub.lock() {
+            guard.subscribers.retain(|s| s.id != self.sub_id);
         }
     }
 }
 
+pub(crate) struct SseSubscription {
+    pub(crate) replay: ReplayPlan,
+    pub(crate) rx: mpsc::Receiver<SseEvent>,
+    pub(crate) _permit: SsePermit,
+}
+
 pub(crate) struct DaemonConcurrency {
-    subscribers: Arc<Mutex<Vec<SseSubscriber>>>,
+    hub: Arc<Mutex<SseHub>>,
     next_sub_id: AtomicU64,
     active_connections: Arc<AtomicUsize>,
     max_connections: AtomicUsize,
     active_sse: Arc<AtomicUsize>,
     max_sse_subscribers: AtomicUsize,
+    sse_keepalive_ms: AtomicU64,
 }
 
 impl DaemonConcurrency {
     pub(crate) fn new() -> Self {
         Self {
-            subscribers: Arc::new(Mutex::new(Vec::new())),
+            hub: Arc::new(Mutex::new(SseHub {
+                replay: SseReplayBuffer::new(DEFAULT_SSE_REPLAY_CAPACITY),
+                subscribers: Vec::new(),
+            })),
             next_sub_id: AtomicU64::new(1),
             active_connections: Arc::new(AtomicUsize::new(0)),
             max_connections: AtomicUsize::new(DEFAULT_MAX_CONCURRENT_CONNECTIONS),
             active_sse: Arc::new(AtomicUsize::new(0)),
             max_sse_subscribers: AtomicUsize::new(DEFAULT_MAX_SSE_SUBSCRIBERS),
+            sse_keepalive_ms: AtomicU64::new(DEFAULT_SSE_KEEPALIVE_MS),
         }
     }
 
@@ -78,6 +96,21 @@ impl DaemonConcurrency {
             .store(clamped_sse, Ordering::Release);
     }
 
+    pub(crate) fn set_sse_keepalive_interval(&self, dur: Duration) {
+        let ms = u64::try_from(dur.as_millis()).unwrap_or(u64::MAX).max(10);
+        self.sse_keepalive_ms.store(ms, Ordering::Release);
+    }
+
+    pub(crate) fn sse_keepalive_interval(&self) -> Duration {
+        Duration::from_millis(self.sse_keepalive_ms.load(Ordering::Acquire))
+    }
+
+    pub(crate) fn set_sse_replay_capacity(&self, capacity: usize) {
+        if let Ok(mut guard) = self.hub.lock() {
+            guard.replay.set_capacity(capacity);
+        }
+    }
+
     pub(crate) fn active_connections(&self) -> usize {
         self.active_connections.load(Ordering::Acquire)
     }
@@ -87,7 +120,7 @@ impl DaemonConcurrency {
     }
 
     pub(crate) fn registered_sse_subscribers(&self) -> usize {
-        self.subscribers.lock().map_or(0, |g| g.len())
+        self.hub.lock().map_or(0, |g| g.subscribers.len())
     }
 
     pub(crate) fn try_acquire_connection(&self) -> Option<ConnectionPermit> {
@@ -100,11 +133,13 @@ impl DaemonConcurrency {
         }
     }
 
-    pub(crate) fn try_subscribe(
+    pub(crate) fn try_subscribe_with_replay(
         &self,
+        authorizer: &dyn Authorizer,
         principal: Principal,
         kb_filter: Option<String>,
-    ) -> Option<(mpsc::Receiver<SseEvent>, SsePermit)> {
+        since_seq: Option<u64>,
+    ) -> Option<SseSubscription> {
         if !try_increment_bounded(&self.active_sse, &self.max_sse_subscribers) {
             return None;
         }
@@ -112,33 +147,42 @@ impl DaemonConcurrency {
         let permit = SsePermit {
             sub_id,
             counter: Arc::clone(&self.active_sse),
-            subscribers: Arc::clone(&self.subscribers),
+            hub: Arc::clone(&self.hub),
         };
         let (tx, rx) = mpsc::channel();
-        if let Ok(mut guard) = self.subscribers.lock() {
-            guard.push(SseSubscriber {
+        let replay = if let Ok(mut guard) = self.hub.lock() {
+            let plan = match since_seq {
+                Some(seq) => {
+                    guard
+                        .replay
+                        .plan_replay(seq, authorizer, &principal, kb_filter.as_deref())
+                }
+                None => ReplayPlan::UpToDate,
+            };
+            guard.subscribers.push(SseSubscriber {
                 id: sub_id,
                 principal,
                 kb_filter,
                 tx,
             });
-        }
-        Some((rx, permit))
+            plan
+        } else {
+            ReplayPlan::UpToDate
+        };
+        Some(SseSubscription {
+            replay,
+            rx,
+            _permit: permit,
+        })
     }
 
     pub(crate) fn broadcast(&self, authorizer: &dyn Authorizer, event: DaemonEvent) {
         if event.required_kbs.is_empty() {
             return;
         }
-        let data_json = serde_json::to_string(&event.payload).unwrap_or_else(|_| "{}".to_owned());
-        let evt = SseEvent {
-            name: event.name,
-            kb: event.kb,
-            required_kbs: event.required_kbs,
-            data_json,
-        };
-        if let Ok(mut guard) = self.subscribers.lock() {
-            guard.retain(|sub| {
+        if let Ok(mut guard) = self.hub.lock() {
+            let evt = guard.replay.record(event);
+            guard.subscribers.retain(|sub| {
                 let allowed = evt
                     .required_kbs
                     .iter()
@@ -174,11 +218,21 @@ fn try_increment_bounded(counter: &AtomicUsize, limit: &AtomicUsize) -> bool {
 }
 
 pub(crate) fn write_http_503<W: Write>(stream: &mut W, msg: &str) {
+    write_http_503_with_origin(stream, msg, None);
+}
+
+pub(crate) fn write_http_503_with_origin<W: Write>(
+    stream: &mut W,
+    msg: &str,
+    validated_origin: Option<&str>,
+) {
     let body = serde_json::to_vec(&json!({ "error": msg })).unwrap_or_else(|_| b"{}".to_vec());
-    let hdr = format!(
-        "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: {}\r\nRetry-After: 1\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+    let mut hdr = format!(
+        "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: {}\r\nRetry-After: 1\r\nCache-Control: no-store\r\n",
         body.len()
     );
+    append_cors_headers(&mut hdr, validated_origin);
+    hdr.push_str("Connection: close\r\n\r\n");
     let _ = stream.write_all(hdr.as_bytes());
     let _ = stream.write_all(&body);
     let _ = stream.flush();
@@ -193,40 +247,6 @@ pub(crate) fn write_unix_retryable_overload<W: Write>(stream: &mut W, msg: &str)
         serde_json::to_string(&env).unwrap_or_else(|_| "{}".to_owned())
     );
     let _ = stream.flush();
-}
-
-pub(crate) fn stream_sse_loop<W: Write>(
-    stream: &mut W,
-    rx: &mpsc::Receiver<SseEvent>,
-    kb_filter: Option<&str>,
-    shutdown: &AtomicBool,
-) {
-    let mut last_write = Instant::now();
-    while !shutdown.load(Ordering::Relaxed) {
-        match rx.recv_timeout(Duration::from_millis(200)) {
-            Ok(evt) => {
-                if let Some(expected_kb) = kb_filter {
-                    if !evt.matches_kb_filter(expected_kb) {
-                        continue;
-                    }
-                }
-                let frame = format!("event: {}\ndata: {}\n\n", evt.name, evt.data_json);
-                if stream.write_all(frame.as_bytes()).is_err() || stream.flush().is_err() {
-                    break;
-                }
-                last_write = Instant::now();
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                if last_write.elapsed() >= SSE_KEEPALIVE_INTERVAL {
-                    if stream.write_all(b": keepalive\n\n").is_err() || stream.flush().is_err() {
-                        break;
-                    }
-                    last_write = Instant::now();
-                }
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -249,7 +269,8 @@ mod tests {
     fn sse_permit_drop_removes_subscriber_without_broadcast() {
         let conc = DaemonConcurrency::new();
         conc.set_limits(3, 5);
-        let sub = conc.try_subscribe(Principal::local("t"), None);
+        let sub =
+            conc.try_subscribe_with_replay(&AllowAllAuthorizer, Principal::local("t"), None, None);
         assert!(sub.is_some());
         assert_eq!(conc.active_sse_subscribers(), 1);
         assert_eq!(conc.registered_sse_subscribers(), 1);
@@ -261,22 +282,24 @@ mod tests {
     #[test]
     fn broadcast_fails_closed_on_empty_required_kbs_and_requires_all_kbs() {
         let conc = DaemonConcurrency::new();
-        let Some((rx_reader, _p1)) = conc.try_subscribe(Principal::token("reader"), None) else {
+        let Some(sub_reader) =
+            conc.try_subscribe_with_replay(&PublicOnlyAuth, Principal::token("reader"), None, None)
+        else {
             return;
         };
-        let Some((rx_admin, _p2)) = conc.try_subscribe(Principal::token("admin"), None) else {
+        let Some(sub_admin) =
+            conc.try_subscribe_with_replay(&PublicOnlyAuth, Principal::token("admin"), None, None)
+        else {
             return;
         };
 
-        // Empty required_kbs must never be delivered even under AllowAllAuthorizer.
         conc.broadcast(
             &AllowAllAuthorizer,
             DaemonEvent::for_kbs("commit.created", Vec::new(), json!({"secret": true})),
         );
-        assert!(rx_reader.try_recv().is_err());
-        assert!(rx_admin.try_recv().is_err());
+        assert!(sub_reader.rx.try_recv().is_err());
+        assert!(sub_admin.rx.try_recv().is_err());
 
-        // Multi-KB event touching public + secret must be withheld from reader, delivered to admin.
         conc.broadcast(
             &PublicOnlyAuth,
             DaemonEvent::for_kbs(
@@ -285,8 +308,8 @@ mod tests {
                 json!({"committed_kbs": ["public", "secret"]}),
             ),
         );
-        assert!(rx_reader.try_recv().is_err());
-        let admin_evt = rx_admin.try_recv();
+        assert!(sub_reader.rx.try_recv().is_err());
+        let admin_evt = sub_admin.rx.try_recv();
         assert!(admin_evt.is_ok());
     }
 }

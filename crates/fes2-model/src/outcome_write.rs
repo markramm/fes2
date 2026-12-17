@@ -1,5 +1,6 @@
 use crate::epistemic::{EpistemicState, EpistemicSummary, SpanInfo};
 use crate::meta::{MetaRecord, VerificationStatus};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -7,7 +8,7 @@ fn is_false(v: &bool) -> bool {
     !*v
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct EntryProjection {
     pub library: String,
     pub entry_ref: String,
@@ -37,14 +38,14 @@ pub struct EntryProjection {
     pub from_index: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MetaRecordWithStatus {
     pub record: MetaRecord,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verification_status: Option<VerificationStatus>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct WriteOutcome {
     pub library: String,
     pub entry_ref: String,

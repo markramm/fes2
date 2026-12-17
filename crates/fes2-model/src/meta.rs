@@ -1,11 +1,14 @@
 use crate::error::{ErrorCode, FesError};
 use crate::id::EntryId;
 use chrono::{DateTime, Utc};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Append-only record types stored in `.kb/meta/<encoded-id>.jsonl` (ADR-0001 §4).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum MetaKind {
     /// Hash-anchored verification of a field, block, heading, or quote against a source.
@@ -42,7 +45,7 @@ impl MetaKind {
 }
 
 /// Content anchor target inside an `.md` entry (ADR-0001 §4).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", content = "selector", rename_all = "snake_case")]
 pub enum MetaAnchorTarget {
     Entry,
@@ -118,7 +121,7 @@ impl MetaAnchorTarget {
 }
 
 /// One line in `.kb/meta/<encoded-id>.jsonl`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MetaRecord {
     pub id: String,
     pub ts: DateTime<Utc>,
@@ -145,7 +148,7 @@ pub struct MetaRecord {
     pub note: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum VerificationStatus {
     Fresh,

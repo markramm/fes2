@@ -4,12 +4,13 @@ use crate::meta::MetaRecord;
 use crate::outcome::Outcome;
 use crate::where_clause::WhereClause;
 use chrono::{DateTime, NaiveDate, Utc};
+use schemars::JsonSchema;
 use serde::ser::{SerializeMap, SerializeStruct};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
 /// Authentication channel asserting the caller's identity (ADR-0009 §1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AuthMode {
     Local,
@@ -18,7 +19,7 @@ pub enum AuthMode {
 }
 
 /// Authenticated or local caller context passed into `Engine::execute_as`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Principal {
     pub actor: String,
     pub auth_mode: AuthMode,
@@ -45,7 +46,7 @@ impl Principal {
 }
 
 /// Ephemeral worker claim lease stored strictly in SQLite WAL (ADR-0001 §1, ADR-0002 §2).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct LeaseRecord {
     pub kb: String,
     pub id: String,
@@ -80,7 +81,7 @@ fn is_false(v: &bool) -> bool {
     !*v
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct QueueBoardRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -94,7 +95,7 @@ pub struct QueueBoardRequest {
     pub include_settled: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct QueueReadyRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -123,7 +124,7 @@ impl Default for QueueReadyRequest {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct QueueClaimRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -140,7 +141,7 @@ pub struct QueueClaimRequest {
     pub durable: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct QueueHeartbeatRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -153,7 +154,7 @@ pub struct QueueHeartbeatRequest {
     pub ttl_secs: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct QueueReleaseRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -164,7 +165,7 @@ pub struct QueueReleaseRequest {
     pub force: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct QueueTransitionRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -223,7 +224,7 @@ where
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct QueuePulseRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -239,7 +240,7 @@ impl QueuePulseRequest {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CommitRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -249,7 +250,7 @@ pub struct CommitRequest {
     pub dry_run: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct QueueItem {
     pub entry_ref: String,
     pub kb: String,
@@ -279,7 +280,7 @@ pub struct QueueItem {
     pub epistemic_state: EpistemicState,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct QueueBoardOutcome {
     pub library: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -365,14 +366,14 @@ impl Serialize for QueueBoardOutcome {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct QueueReadyOutcome {
     pub library: String,
     pub total_ready: usize,
     pub items: Vec<QueueItem>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct LeaseOutcome {
     pub library: String,
     pub kb: String,
@@ -382,7 +383,7 @@ pub struct LeaseOutcome {
     pub lease: Option<LeaseRecord>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PulseEvent {
     pub kb: String,
     pub id: String,
@@ -390,7 +391,7 @@ pub struct PulseEvent {
     pub record: MetaRecord,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct QueuePulseOutcome {
     pub library: String,
     pub active_leases: Vec<LeaseRecord>,
@@ -398,7 +399,7 @@ pub struct QueuePulseOutcome {
     pub recent_meta: Vec<PulseEvent>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CommitOutcome {
     pub library: String,
     pub repo_root: String,
@@ -411,7 +412,7 @@ pub struct CommitOutcome {
 }
 
 /// Tagged RPC / daemon response envelope wrapping `Outcome` or `FesError` (ADR-0009 §1).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct RpcEnvelope {
     pub ok: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]

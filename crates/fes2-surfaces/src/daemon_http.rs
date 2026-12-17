@@ -1,89 +1,27 @@
 use crate::daemon::DaemonState;
 use crate::daemon_auth::{
-    extract_header_token, is_allowed_origin, is_json_content_type, is_loopback_authority,
-    parse_http_headers, DaemonAuthStore, SESSION_TTL_SECS,
+    extract_header_token, extract_session_cookies, is_json_content_type, DaemonAuthStore,
+    SESSION_TTL_SECS,
 };
-use crate::mcp::handle_mcp_message_with;
-use fes2_model::{ErrorCode, FesError, Principal, Request, RpcEnvelope};
+use crate::daemon_http_cors::{check_loopback_guards, write_cors_preflight};
+use crate::daemon_http_discovery::{handle_api_discovery, handle_api_schema};
+use crate::daemon_http_rpc::{handle_mcp_http, handle_rpc, handle_rpc_batch};
+use crate::daemon_http_sse::handle_sse;
+use crate::daemon_http_wire::{
+    read_http_head, write_bearer_unauthorized, write_json_response, write_method_not_allowed,
+    write_rpc_envelope, write_unauthorized, write_unsupported_media_type, HttpRequest, HttpStream,
+    MAX_BODY_BYTES,
+};
+use fes2_model::{Principal, Request, RpcEnvelope};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::io::{BufReader, Read};
+use std::net::TcpStream;
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::time::Duration;
 
-const MAX_HEADER_BYTES: usize = 16 * 1024;
-const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
-
-struct HttpRequest {
-    method: String,
-    path: String,
-    query: BTreeMap<String, String>,
-    headers: BTreeMap<String, String>,
-    body: Vec<u8>,
-}
-
-enum HttpStream {
-    Tcp(TcpStream),
-    #[cfg(unix)]
-    Unix(UnixStream),
-}
-
-impl HttpStream {
-    fn set_read_timeout(&self, dur: Option<Duration>) {
-        match self {
-            Self::Tcp(s) => {
-                let _ = s.set_read_timeout(dur);
-            }
-            #[cfg(unix)]
-            Self::Unix(s) => {
-                let _ = s.set_read_timeout(dur);
-            }
-        }
-    }
-
-    fn set_write_timeout(&self, dur: Option<Duration>) {
-        match self {
-            Self::Tcp(s) => {
-                let _ = s.set_write_timeout(dur);
-            }
-            #[cfg(unix)]
-            Self::Unix(s) => {
-                let _ = s.set_write_timeout(dur);
-            }
-        }
-    }
-}
-
-impl Read for HttpStream {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        match self {
-            Self::Tcp(s) => s.read(buf),
-            #[cfg(unix)]
-            Self::Unix(s) => s.read(buf),
-        }
-    }
-}
-
-impl Write for HttpStream {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        match self {
-            Self::Tcp(s) => s.write(buf),
-            #[cfg(unix)]
-            Self::Unix(s) => s.write(buf),
-        }
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        match self {
-            Self::Tcp(s) => s.flush(),
-            #[cfg(unix)]
-            Self::Unix(s) => s.flush(),
-        }
-    }
-}
+const LOGOUT_COOKIE_HEADER: &str = "fes2_session=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/";
 
 pub(crate) fn handle_http_connection(stream: TcpStream, state: Arc<DaemonState>) {
     handle_http_io(HttpStream::Tcp(stream), state);
@@ -98,96 +36,222 @@ fn handle_http_io(mut stream: HttpStream, state: Arc<DaemonState>) {
     stream.set_read_timeout(Some(Duration::from_secs(10)));
     stream.set_write_timeout(Some(Duration::from_secs(10)));
 
-    let req = match read_http_request(&mut stream) {
-        Ok(r) => r,
-        Err((status, reason, msg)) => {
-            write_json_response(&mut stream, status, reason, &json!({ "error": msg }), None);
-            return;
-        }
-    };
-
     let allowed_origins = state
         .allowed_origins
         .lock()
         .map(|g| g.clone())
         .unwrap_or_default();
-    if let Err(msg) = check_loopback_guards(&req.headers, state.http_addr, &allowed_origins) {
-        write_json_response(
-            &mut stream,
-            403,
-            "Forbidden",
-            &json!({ "error": msg }),
-            None,
-        );
-        return;
-    }
+
+    let (req, validated_origin) =
+        match read_guarded_http_request(&mut stream, state.http_addr, &allowed_origins) {
+            GuardOutcome::Ready(req, origin) => (req, origin),
+            GuardOutcome::Handled => return,
+        };
+    let origin = validated_origin.as_deref();
 
     if req.path == "/auth/session" {
         if req.method == "POST" {
-            handle_auth_session(&mut stream, &req, &state);
+            handle_auth_session(&mut stream, &req, &state, origin);
         } else {
             let msg = format!(
                 "{} /auth/session is not allowed; use POST /auth/session with Authorization header or JSON body",
                 req.method
             );
-            write_method_not_allowed(&mut stream, "POST", &msg);
+            write_method_not_allowed(&mut stream, "POST", &msg, origin);
         }
         return;
     }
 
     // Authenticate before route matching / 404 fallback so unauthenticated callers cannot probe route topology.
     let Some(principal) = authenticate_request(&req, &state.auth) else {
-        write_unauthorized(&mut stream);
+        write_unauthorized(&mut stream, origin);
         return;
     };
 
+    dispatch_authenticated_route(&mut stream, &req, &state, principal, origin);
+}
+
+fn dispatch_authenticated_route(
+    stream: &mut HttpStream,
+    req: &HttpRequest,
+    state: &DaemonState,
+    principal: Principal,
+    origin: Option<&str>,
+) {
     match (req.method.as_str(), req.path.as_str()) {
-        ("GET", "/api/v2") => handle_api_discovery(&mut stream),
+        ("POST", "/auth/logout") => handle_auth_logout(stream, req, state, origin),
+        (_, "/auth/logout") => write_method_not_allowed(
+            stream,
+            "POST",
+            &format!(
+                "{} /auth/logout is not allowed; use POST /auth/logout",
+                req.method
+            ),
+            origin,
+        ),
+        ("GET", "/api/v2") => handle_api_discovery(stream, origin),
+        ("GET", "/api/v2/whoami") => handle_whoami(stream, state, &principal, origin),
         ("GET", "/api/v2/health") => {
             let env = match state.execute_and_broadcast(&principal, Request::Health) {
                 Ok(out) => RpcEnvelope::success(out),
                 Err(err) => RpcEnvelope::failure(err),
             };
-            write_rpc_envelope(&mut stream, &env);
+            write_rpc_envelope(stream, &env, origin);
         }
-        ("POST", "/api/v2/rpc") => handle_rpc(&mut stream, &req, &state, &principal),
-        ("GET", "/api/v2/events") => handle_sse(&mut stream, &req, &state, principal),
-        ("POST", "/mcp") => handle_mcp_http(&mut stream, &req, &state, &principal),
+        ("GET", "/api/v2/schema.json") => handle_api_schema(stream, origin),
+        ("POST", "/api/v2/rpc") => handle_rpc(stream, req, state, &principal, origin),
+        ("POST", "/api/v2/rpc/batch") => handle_rpc_batch(stream, req, state, &principal, origin),
+        ("GET", "/api/v2/events") => handle_sse(stream, req, state, principal, origin),
+        ("POST", "/mcp") => handle_mcp_http(stream, req, state, &principal, origin),
         _ => write_json_response(
-            &mut stream,
+            stream,
             404,
             "Not Found",
             &json!({ "error": format!("unknown route {} {}", req.method, req.path) }),
             None,
+            origin,
         ),
     }
 }
 
-fn handle_api_discovery(stream: &mut HttpStream) {
+enum GuardOutcome {
+    Ready(HttpRequest, Option<String>),
+    Handled,
+}
+
+fn read_guarded_http_request(
+    stream: &mut HttpStream,
+    bound_addr: std::net::SocketAddr,
+    allowed_origins: &[String],
+) -> GuardOutcome {
+    let mut reader = BufReader::new(stream);
+    let head = match read_http_head(&mut reader) {
+        Ok(h) => h,
+        Err((status, reason, msg)) => {
+            let raw_stream = reader.into_inner();
+            write_json_response(
+                raw_stream,
+                status,
+                reason,
+                &json!({ "error": msg }),
+                None,
+                None,
+            );
+            return GuardOutcome::Handled;
+        }
+    };
+
+    let validated_origin = match check_loopback_guards(&head.headers, bound_addr, allowed_origins) {
+        Ok(origin) => origin,
+        Err(msg) => {
+            let raw_stream = reader.into_inner();
+            write_json_response(
+                raw_stream,
+                403,
+                "Forbidden",
+                &json!({ "error": msg }),
+                None,
+                None,
+            );
+            return GuardOutcome::Handled;
+        }
+    };
+
+    if head.method == "OPTIONS" {
+        let raw_stream = reader.into_inner();
+        write_cors_preflight(raw_stream, validated_origin.as_deref());
+        return GuardOutcome::Handled;
+    }
+
+    if head.content_len > MAX_BODY_BYTES {
+        let raw_stream = reader.into_inner();
+        write_json_response(
+            raw_stream,
+            413,
+            "Payload Too Large",
+            &json!({ "error": "HTTP body exceeds 4 MiB limit" }),
+            None,
+            validated_origin.as_deref(),
+        );
+        return GuardOutcome::Handled;
+    }
+
+    let mut body = vec![0u8; head.content_len];
+    if head.content_len > 0 {
+        if let Err(err) = reader.read_exact(&mut body) {
+            let raw_stream = reader.into_inner();
+            write_json_response(
+                raw_stream,
+                400,
+                "Bad Request",
+                &json!({ "error": format!("incomplete HTTP body: {err}") }),
+                None,
+                validated_origin.as_deref(),
+            );
+            return GuardOutcome::Handled;
+        }
+    }
+
+    GuardOutcome::Ready(
+        HttpRequest {
+            method: head.method,
+            path: head.path,
+            query: head.query,
+            headers: head.headers,
+            body,
+        },
+        validated_origin,
+    )
+}
+
+fn handle_whoami(
+    stream: &mut HttpStream,
+    state: &DaemonState,
+    principal: &Principal,
+    origin: Option<&str>,
+) {
     write_json_response(
         stream,
         200,
         "OK",
         &json!({
             "ok": true,
-            "api_version": "v2",
-            "routes": [
-                { "method": "POST", "path": "/auth/session", "auth": "bearer_or_json_body" },
-                { "method": "GET", "path": "/api/v2", "auth": "bearer_or_cookie" },
-                { "method": "GET", "path": "/api/v2/health", "auth": "bearer_or_cookie" },
-                { "method": "POST", "path": "/api/v2/rpc", "auth": "bearer_or_cookie" },
-                { "method": "GET", "path": "/api/v2/events", "auth": "bearer_or_cookie", "query": ["kb"] },
-                { "method": "POST", "path": "/mcp", "auth": "bearer_or_cookie" }
-            ],
-            "sse_kb_filter": "?kb=<name>",
-            "mcp_endpoint": "/mcp",
-            "rpc_ops": crate::daemon::build_rpc_ops_discovery()
+            "principal": {
+                "subject": principal.actor,
+                "auth_mode": principal.auth_mode,
+            },
+            "library": state.library_name,
         }),
         None,
+        origin,
     );
 }
 
-fn handle_auth_session(stream: &mut HttpStream, req: &HttpRequest, state: &DaemonState) {
+fn handle_auth_logout(
+    stream: &mut HttpStream,
+    req: &HttpRequest,
+    state: &DaemonState,
+    origin: Option<&str>,
+) {
+    for sid in extract_session_cookies(&req.headers) {
+        let _ = state.auth.revoke_session(sid);
+    }
+    write_json_response(
+        stream,
+        200,
+        "OK",
+        &json!({ "ok": true, "logged_out": true }),
+        Some(LOGOUT_COOKIE_HEADER),
+        origin,
+    );
+}
+
+fn handle_auth_session(
+    stream: &mut HttpStream,
+    req: &HttpRequest,
+    state: &DaemonState,
+    origin: Option<&str>,
+) {
     if req.query.contains_key("token") {
         write_json_response(
             stream,
@@ -195,12 +259,13 @@ fn handle_auth_session(stream: &mut HttpStream, req: &HttpRequest, state: &Daemo
             "Bad Request",
             &json!({ "error": "token query parameter is forbidden; use Authorization: Bearer header or JSON body" }),
             None,
+            origin,
         );
         return;
     }
     let body_token = if extract_header_token(&req.headers).is_none() && !req.body.is_empty() {
         if !is_json_content_type(&req.headers) {
-            write_unsupported_media_type(stream);
+            write_unsupported_media_type(stream, origin);
             return;
         }
         serde_json::from_slice::<Value>(&req.body)
@@ -211,11 +276,11 @@ fn handle_auth_session(stream: &mut HttpStream, req: &HttpRequest, state: &Daemo
     };
     let supplied = extract_header_token(&req.headers).or(body_token.as_deref());
     let Some(tok) = supplied else {
-        write_bearer_unauthorized(stream);
+        write_bearer_unauthorized(stream, origin);
         return;
     };
     let Some(principal) = state.auth.verify_bearer(tok) else {
-        write_bearer_unauthorized(stream);
+        write_bearer_unauthorized(stream, origin);
         return;
     };
     let session_id = match state.auth.mint_session(principal) {
@@ -227,6 +292,7 @@ fn handle_auth_session(stream: &mut HttpStream, req: &HttpRequest, state: &Daemo
                 "Internal Server Error",
                 &json!({ "error": format!("failed minting ephemeral session: {}", err.message) }),
                 None,
+                origin,
             );
             return;
         }
@@ -240,248 +306,8 @@ fn handle_auth_session(stream: &mut HttpStream, req: &HttpRequest, state: &Daemo
         "OK",
         &json!({ "ok": true, "expires_in_secs": SESSION_TTL_SECS }),
         Some(&cookie),
+        origin,
     );
-}
-
-fn handle_rpc(
-    stream: &mut HttpStream,
-    req: &HttpRequest,
-    state: &DaemonState,
-    principal: &Principal,
-) {
-    if !is_json_content_type(&req.headers) {
-        write_unsupported_media_type(stream);
-        return;
-    }
-    let parsed: Request = match serde_json::from_slice(&req.body) {
-        Ok(r) => r,
-        Err(err) => {
-            let env = RpcEnvelope::failure(FesError::new(
-                ErrorCode::InvalidArgument,
-                format!("invalid Request JSON: {err}"),
-            ));
-            write_json_response(
-                stream,
-                400,
-                "Bad Request",
-                &serde_json::to_value(env).unwrap_or(Value::Null),
-                None,
-            );
-            return;
-        }
-    };
-    let env = match state.execute_and_broadcast(principal, parsed) {
-        Ok(out) => RpcEnvelope::success(out),
-        Err(err) => RpcEnvelope::failure(err),
-    };
-    write_rpc_envelope(stream, &env);
-}
-
-fn handle_mcp_http(
-    stream: &mut HttpStream,
-    req: &HttpRequest,
-    state: &DaemonState,
-    principal: &Principal,
-) {
-    if !is_json_content_type(&req.headers) {
-        write_unsupported_media_type(stream);
-        return;
-    }
-    let Ok(raw) = std::str::from_utf8(&req.body) else {
-        write_json_response(
-            stream,
-            400,
-            "Bad Request",
-            &json!({ "error": "MCP request body must be UTF-8 JSON" }),
-            None,
-        );
-        return;
-    };
-    let dispatched = handle_mcp_message_with(&state.cwd, raw, |req| {
-        state.execute_and_broadcast(principal, req)
-    });
-    match dispatched.response {
-        Some(val) => write_json_response(stream, 200, "OK", &val, None),
-        None => {
-            let hdr = "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-            let _ = stream.write_all(hdr.as_bytes());
-            let _ = stream.flush();
-        }
-    }
-}
-
-fn handle_sse(
-    stream: &mut HttpStream,
-    req: &HttpRequest,
-    state: &DaemonState,
-    principal: Principal,
-) {
-    let kb_filter = req
-        .query
-        .get("kb")
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty());
-    let Some((rx, _sse_permit)) = state.try_subscribe(principal, kb_filter.clone()) else {
-        crate::daemon_limits::write_http_503(
-            stream,
-            "daemon SSE subscriber limit reached; retry later",
-        );
-        return;
-    };
-    let headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n: connected\n\n";
-    if stream.write_all(headers.as_bytes()).is_err() || stream.flush().is_err() {
-        return;
-    }
-    stream.set_write_timeout(Some(Duration::from_secs(2)));
-    crate::daemon_limits::stream_sse_loop(stream, &rx, kb_filter.as_deref(), &state.shutdown);
-}
-
-fn read_http_request(stream: &mut HttpStream) -> Result<HttpRequest, (u16, &'static str, String)> {
-    let mut reader = BufReader::new(stream);
-    let mut lines = Vec::new();
-    let mut header_bytes = 0usize;
-    loop {
-        let mut line = String::new();
-        let remaining = (MAX_HEADER_BYTES + 1).saturating_sub(header_bytes) as u64;
-        let n = reader
-            .by_ref()
-            .take(remaining)
-            .read_line(&mut line)
-            .map_err(|e| (400, "Bad Request", format!("HTTP read error: {e}")))?;
-        if n == 0 {
-            return Err((
-                400,
-                "Bad Request",
-                "unexpected EOF in HTTP headers".to_owned(),
-            ));
-        }
-        header_bytes += n;
-        if header_bytes > MAX_HEADER_BYTES {
-            return Err((
-                431,
-                "Request Header Fields Too Large",
-                "HTTP headers exceed 16 KiB limit".to_owned(),
-            ));
-        }
-        let trimmed = line.trim_end_matches(['\r', '\n']);
-        if trimmed.is_empty() {
-            break;
-        }
-        lines.push(trimmed.to_owned());
-    }
-    let request_line = lines
-        .first()
-        .ok_or_else(|| (400, "Bad Request", "missing HTTP request line".to_owned()))?;
-    let mut parts = request_line.split_whitespace();
-    let method = parts
-        .next()
-        .ok_or_else(|| (400, "Bad Request", "missing HTTP method".to_owned()))?
-        .to_ascii_uppercase();
-    let raw_target = parts
-        .next()
-        .ok_or_else(|| (400, "Bad Request", "missing HTTP target".to_owned()))?;
-    let (path, query) = split_query(raw_target);
-
-    reject_duplicate_auth_headers(&lines[1..])?;
-    let headers = parse_http_headers(&lines[1..])?;
-    let content_len = match headers.get("content-length") {
-        None => 0usize,
-        Some(raw) => raw.parse::<usize>().map_err(|_| {
-            (
-                400,
-                "Bad Request",
-                format!("invalid Content-Length '{raw}'"),
-            )
-        })?,
-    };
-    if content_len > MAX_BODY_BYTES {
-        return Err((
-            413,
-            "Payload Too Large",
-            "HTTP body exceeds 4 MiB limit".to_owned(),
-        ));
-    }
-    let mut body = vec![0u8; content_len];
-    if content_len > 0 {
-        reader
-            .read_exact(&mut body)
-            .map_err(|e| (400, "Bad Request", format!("incomplete HTTP body: {e}")))?;
-    }
-    Ok(HttpRequest {
-        method,
-        path,
-        query,
-        headers,
-        body,
-    })
-}
-
-fn reject_duplicate_auth_headers(lines: &[String]) -> Result<(), (u16, &'static str, String)> {
-    let mut seen_auth = false;
-    let mut seen_token = false;
-    for hline in lines {
-        let Some((raw_k, _)) = hline.split_once(':') else {
-            continue;
-        };
-        match raw_k.trim().to_ascii_lowercase().as_str() {
-            "authorization" => {
-                if seen_auth {
-                    return Err((
-                        400,
-                        "Bad Request",
-                        "duplicate 'authorization' header rejected".to_owned(),
-                    ));
-                }
-                seen_auth = true;
-            }
-            "x-fes2-token" => {
-                if seen_token {
-                    return Err((
-                        400,
-                        "Bad Request",
-                        "duplicate 'x-fes2-token' header rejected".to_owned(),
-                    ));
-                }
-                seen_token = true;
-            }
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
-fn split_query(raw_target: &str) -> (String, BTreeMap<String, String>) {
-    let mut query = BTreeMap::new();
-    let Some((path, qs)) = raw_target.split_once('?') else {
-        return (raw_target.to_owned(), query);
-    };
-    for pair in qs.split('&') {
-        if let Some((k, v)) = pair.split_once('=') {
-            query.insert(k.to_owned(), v.to_owned());
-        }
-    }
-    (path.to_owned(), query)
-}
-
-fn check_loopback_guards(
-    headers: &BTreeMap<String, String>,
-    bound_addr: SocketAddr,
-    allowed_origins: &[String],
-) -> Result<(), String> {
-    let Some(host) = headers.get("host") else {
-        return Err("missing Host header (DNS-rebinding protection)".to_owned());
-    };
-    if !is_loopback_authority(host) {
-        return Err(format!("non-loopback Host '{host}' rejected"));
-    }
-    if let Some(origin) = headers.get("origin") {
-        if !is_allowed_origin(origin, bound_addr, allowed_origins) {
-            return Err(format!(
-                "unpermitted Origin '{origin}' rejected (expected 'http://{bound_addr}')"
-            ));
-        }
-    }
-    Ok(())
 }
 
 fn authenticate_request(req: &HttpRequest, auth: &DaemonAuthStore) -> Option<Principal> {
@@ -490,83 +316,10 @@ fn authenticate_request(req: &HttpRequest, auth: &DaemonAuthStore) -> Option<Pri
             return Some(principal);
         }
     }
-    if let Some(cookie_hdr) = req.headers.get("cookie") {
-        for part in cookie_hdr.split(';') {
-            if let Some((k, v)) = part.trim().split_once('=') {
-                if k.trim() == "fes2_session" {
-                    if let Some(principal) = auth.verify_session(v.trim()) {
-                        return Some(principal);
-                    }
-                }
-            }
+    for sid in extract_session_cookies(&req.headers) {
+        if let Some(principal) = auth.verify_session(sid) {
+            return Some(principal);
         }
     }
     None
-}
-
-fn write_bearer_unauthorized(stream: &mut HttpStream) {
-    write_json_response(
-        stream,
-        401,
-        "Unauthorized",
-        &json!({ "error": "missing or invalid bearer token" }),
-        None,
-    );
-}
-
-fn write_unauthorized(stream: &mut HttpStream) {
-    write_json_response(
-        stream,
-        401,
-        "Unauthorized",
-        &json!({ "error": "missing or invalid bearer token / session cookie" }),
-        None,
-    );
-}
-
-fn write_unsupported_media_type(stream: &mut HttpStream) {
-    write_json_response(
-        stream,
-        415,
-        "Unsupported Media Type",
-        &json!({ "error": "Content-Type must be application/json" }),
-        None,
-    );
-}
-
-fn write_method_not_allowed(stream: &mut HttpStream, allow: &str, msg: &str) {
-    let body = serde_json::to_vec(&json!({ "error": msg })).unwrap_or_else(|_| b"{}".to_vec());
-    let hdr = format!(
-        "HTTP/1.1 405 Method Not Allowed\r\nAllow: {allow}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    let _ = stream.write_all(hdr.as_bytes());
-    let _ = stream.write_all(&body);
-    let _ = stream.flush();
-}
-
-fn write_rpc_envelope(stream: &mut HttpStream, env: &RpcEnvelope) {
-    let val = serde_json::to_value(env).unwrap_or(Value::Null);
-    write_json_response(stream, 200, "OK", &val, None);
-}
-
-fn write_json_response(
-    stream: &mut HttpStream,
-    status: u16,
-    reason: &str,
-    body_val: &Value,
-    set_cookie: Option<&str>,
-) {
-    let body = serde_json::to_vec(body_val).unwrap_or_else(|_| b"{}".to_vec());
-    let mut hdr = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n",
-        body.len()
-    );
-    if let Some(cookie) = set_cookie {
-        hdr.push_str(&format!("Set-Cookie: {cookie}\r\n"));
-    }
-    hdr.push_str("\r\n");
-    let _ = stream.write_all(hdr.as_bytes());
-    let _ = stream.write_all(&body);
-    let _ = stream.flush();
 }

@@ -14,11 +14,12 @@ use crate::queue_workflows::{
     QueueReviewRequest, QueueSubmitRequest,
 };
 use crate::where_clause::WhereClause;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Starter `kb.yaml` templates supporting progressive formalization across team archetypes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum InitTemplate {
     /// Zero-ceremony progressive formalization (notes, claims/hypotheses, syntheses).
@@ -33,7 +34,7 @@ pub enum InitTemplate {
     Empty,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub enum PatchOp {
     Set {
         field: String,
@@ -67,7 +68,7 @@ pub enum PatchOp {
     },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct InitRequest {
     #[serde(default = "default_cwd")]
     pub dir: std::path::PathBuf,
@@ -105,7 +106,7 @@ fn default_feedback_context() -> String {
     "rpc".to_owned()
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct OrientRequest {
     pub kb: Option<String>,
@@ -121,7 +122,7 @@ pub struct OrientRequest {
 }
 
 /// Retrieval mode for `QueryRequest` (ADR-0004).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SearchMode {
     #[default]
@@ -140,7 +141,7 @@ impl SearchMode {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct QueryRequest {
     pub kbs: Vec<String>,
@@ -191,7 +192,7 @@ impl Default for QueryRequest {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct GetRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -216,7 +217,7 @@ impl Default for GetRequest {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct SectionRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -227,7 +228,7 @@ pub struct SectionRequest {
     pub block: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct CreateRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -248,7 +249,7 @@ pub struct CreateRequest {
     pub dry_run: bool,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 pub struct PatchRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -266,7 +267,7 @@ pub struct PatchRequest {
     pub dry_run: bool,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 pub struct MoveRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -276,7 +277,7 @@ pub struct MoveRequest {
     pub dry_run: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct DeleteRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -289,7 +290,7 @@ pub struct DeleteRequest {
     pub purge_meta: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct MetaAppendRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -316,7 +317,7 @@ pub struct MetaAppendRequest {
     pub note: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct MetaResolveRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -327,7 +328,7 @@ pub struct MetaResolveRequest {
     pub note: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct MetaListRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -336,7 +337,7 @@ pub struct MetaListRequest {
     pub kind: Option<MetaKind>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 pub struct SchemaRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -344,7 +345,7 @@ pub struct SchemaRequest {
     pub entry_type: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 pub struct NeighborsRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -359,7 +360,7 @@ pub struct NeighborsRequest {
     pub limit: Option<usize>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct LintRequest {
     pub kb: Option<String>,
@@ -371,7 +372,7 @@ pub struct LintRequest {
     pub summary: bool,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 pub struct MigrateRequest {
     pub source: std::path::PathBuf,
     #[serde(default)]
@@ -401,7 +402,7 @@ pub struct MigrateRequest {
     pub qualify_cross_kb_links: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct FeedbackRequest {
     #[serde(default = "default_cwd")]
     pub dir: std::path::PathBuf,
@@ -420,7 +421,7 @@ macro_rules! define_request_enum {
         local: [ $( $lvar:ident ( $lty:ty ) => $lname:literal ),* $(,)? ],
         http:  [ $( $hvar:ident ( $hty:ty ) => $hname:literal ),* $(,)? ]
     ) => {
-        #[derive(Debug, Clone, Serialize)]
+        #[derive(Debug, Clone, Serialize, JsonSchema)]
         #[serde(tag = "op", content = "params", rename_all = "snake_case")]
         pub enum Request {
             $( $lvar($lty), )*
