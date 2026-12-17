@@ -24,7 +24,7 @@ The Dec 17 shadow trial found that v1 (Pyrite) and v2 (fes) disagree on identity
 
 ## Scope
 
-- `fes migrate --pin-ids` must reproduce Pyrite's id for files without `id:` (title slug, same algorithm) or pin the v1 id explicitly, so existing links keep resolving. Report every file whose id would change, and disallow `/` in newly created ids (only encoding legacy path ids).
+- **Ids may contain `/` (ADR-0042 decision 5) & id-less path-derived identity:** Allow `/` in entry ids (including newly created ids; `.kb/meta/` encodes `/` as `%2F`, and handle literal `%2f` / case-only filename collisions safely on case-insensitive filesystems). Id-less files take their **path-derived id** under ADR-0042 (KB-relative path without `.md`, not filename stem alone and not title slug); `fes migrate --pin-ids` pins ids explicitly and can optionally reproduce legacy title-slug ids when migrating pre-ADR-0042 KBs while reporting every file whose id would change.
 - Type aliases in `kb.yaml` v2 (`aliases: [conductor_tick]`) so the old spelling resolves on query and create; `--normalize-types` stays strictly opt-in and never part of a default conversion. An unknown `-t` on `query` must error, never return empty with exit 0.
 - `import-v1` accepts Pyrite's `string` (and other Format-1) field types.
 - Ambiguous ids (Option A): `fes get <dup-id>` and write ops (`patch`/`delete`/`move`) return `AMBIGUOUS` (non-zero) listing all candidate paths (with path disambiguation), while indexing (`sync`/`query`) keeps deterministic lexicographically-first path and `lint` reports every duplicate loudly.

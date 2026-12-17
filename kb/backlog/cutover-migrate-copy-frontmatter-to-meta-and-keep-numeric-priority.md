@@ -28,11 +28,18 @@ Revised Dec 17 (original scope was a copy-not-move default): the move stays. Rea
 
 ## Scope
 
-- **Move only declared fields (Format 2 opt-in by `kb.yaml` declaration — inverted default):**
-  - Moving fields out of frontmatter into `.kb/meta/*.jsonl` is driven strictly by the per-type `meta_fields: [...]` list declared in `kb.yaml` (never `id`, `type`, `title`, `tags`, `aliases`, or `links`). There is no "move everything with `--keep-frontmatter` as an escape hatch" default: a KB with no declaration opens as Format 1 in place (and a conversion with nothing declared moves nothing, leaving frontmatter byte-identical). `fes migrate` can propose a declaration from the corpus (e.g. log/history fields) and reports per KB and per field what moved.
-  - Provide the **inverse (`inline` / export) command** that writes declared record fields back into entry frontmatter so "move, then inline" round-trips every entry to an equal parsed YAML value (both rollback and static-site export).
+- **Move only declared fields/sub-keys (inverted default, staying on `version: 1`):**
+  - Moving fields/sub-keys out of frontmatter into `.kb/meta/*.jsonl` is driven strictly by per-type `meta_fields: [...]` in `kb.yaml` (with `meta_format_version`, WITHOUT bumping `version:` to `2`). A KB with no declaration opens in place as Format 1 and nothing moves. Drop "move everything with `--keep-frontmatter` as an escape hatch".
+  - **Never-meta list & closed split-lists (enforced after canonical key folding):** Never allow declaring `id`, `type`, `title`, body, `links`, `tags`, `date`, `status`, `summary`, `sources`, `claims`, `corrections`, `aliases`, `assignee`, `lifecycle`, or `_schema_version` as whole meta fields. Only closed sub-key splits are permitted on never-meta fields (refuse any other sub-key):
+    - `sources[]`: `verified`, `verified_by`, `archive_url`, `confidence` (`url`, `title`, `publisher` stay in frontmatter)
+    - `claims[]`: `outcome`, `checked`, `read`, `found_by`, `verified_by` (assertion stays in frontmatter)
+    - all other never-meta fields: none.
+  - Non-never-meta fields (e.g. `status_change_log`, `revision_log`, `fact_check_log`, `provenance.agent_confidence`) may be declared whole or by sub-key.
+  - **List-item keys & `sha256:` JCS `value_hash`:** Key `sources[]` records by `source_ref` (URL, or title when no URL) and `claims[]`/other list items by `data.item_id` (item's own `id:`, replacing `data.v1_claim_id`); keep `data.source_key` and `data.source_index`. Compute `value_hash` as `sha256:<hex>` over RFC 8785 (JCS) canonical JSON of the checked value excluding the closed split-list keys (YAML 1.2 core schema, dates as strings, no `Infinity`). Mismatched hashes read as stale (reported, never shown as current); absent split values read as unknown (never `false`/`"unverified"`). Orphaned records are kept, excluded from rebuild, reported once, and reattached only explicitly.
+  - **Safe bounded-read writeback & item-level `remove`:** Whole-field updates match items by `source_ref`/`item_id`: unchanged hash keeps split sub-keys; changed hash moves old check keys out into a stale meta record (reported); unmatched item with existing meta (or same-key ambiguity) fails with `META_ITEM_UNMATCHED` pointing to item-level `remove` (which matches by `source_ref`/`item_id`, not whole-item equality) or explicit `id:`.
+  - Provide the **inverse (`inline` / export) command** that writes declared meta fields/sub-keys back into entry frontmatter so "move, then inline" round-trips every entry to an equal parsed YAML value.
 - **A stable reader API for moved fields**, so downstream code stops reverse-engineering records:
-  - `fes get <id> --with-meta-fields` (and the same on RPC/MCP) returns the v1-shaped value of every moved/declared field, rebuilt from meta, under a clearly marked key (never mixed into the file's own `fields`). Order follows `pass_index`, scalars and mappings round-trip, and a lifted `verdict` is restored.
+  - `fes get <id> --with-meta-fields` (and the same on RPC/MCP) returns the rebuilt value of every declared meta field/sub-key under a clearly marked key (never mixed into the file's own `fields`). Order follows `pass_index`/`source_index`, scalars and mappings round-trip, and a lifted `verdict` is restored.
   - The same rebuild is available in bulk (`fes query --with-meta-fields`) for state scripts that scan a whole KB.
   - Record shape and rebuild rules are defined in the meta-format spec ([[meta-format-spec-and-conformance-vectors]]), not only in code.
 - **Keep `priority` numeric** when the source KB uses numbers: preserve the value and type, or synthesize a numeric `priority` field (with `rank` optional), so `-f priority=5` validates and `priority >= 7` filters work.
@@ -40,10 +47,11 @@ Revised Dec 17 (original scope was a copy-not-move default): the move stays. Rea
 
 ## Acceptance criteria
 
-- A conversion with no fields declared in `kb.yaml` moves zero frontmatter fields and leaves untouched entry bytes identical; a conversion with declared fields moves only those fields and reports per-KB / per-field counts.
-- Running convert then the inverse (`inline`) command round-trips a fixture containing `sources`, `claims`, a list pass log, a mapping pass log, a string pass log, and an entry with no declared fields to equal parsed YAML values.
-- `fes get --with-meta-fields` on a migrated editorial entry returns `revision_log`, `fact_check_log`, `manuscript_review` and `publish_audit` equal (as parsed YAML) to the v1 frontmatter values, under a clearly marked key.
-- The bulk form (`fes query --with-meta-fields`) lets a state-bucketing script give identical results on real vs migrated KBs without reading `.kb/meta` files directly.
+- A conversion with no `meta_fields` declared in `kb.yaml` moves zero frontmatter fields, leaves `version:` at `1` (or unchanged), and keeps untouched entry bytes identical; declaring whole `sources` or `claims` (or an out-of-list sub-key like `sources[].url` or `links[].note`) is refused loudly.
+- Splitting `sources[].verified` / `claims[].outcome` keeps citations/assertions in frontmatter and moves only the declared sub-keys to `.kb/meta/*.jsonl` keyed by `source_ref` / `data.item_id` with RFC 8785 JCS `sha256:` `value_hash`.
+- Reading a bounded entry, editing one item, and writing the whole field back preserves unchanged items' split meta sub-keys, stales changed items' check keys with a report, and refuses unmatched items with `META_ITEM_UNMATCHED` (with item-level `remove` by `source_ref`/`item_id` succeeding).
+- Running convert then the inverse (`inline`) command round-trips a fixture containing split `sources`/`claims`, a list pass log, a mapping pass log, a string pass log, and an entry with no declared fields to equal parsed YAML values.
+- `fes get --with-meta-fields` and `fes query --with-meta-fields` return rebuilt declared fields equal (as parsed YAML) to the original values under a clearly marked key, without fabricating `false` for absent split values.
 - `fes create -t task -f priority=5` succeeds on a migrated numeric-priority KB, and `fes query` can filter `priority >= 7` (including `10 >= 7`).
 
 ## Scope addition: declare every field in use

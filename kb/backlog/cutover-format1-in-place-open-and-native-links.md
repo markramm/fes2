@@ -25,9 +25,10 @@ Under the shared KB file format contract (Format 1 = canonical Markdown files wi
 ## Scope
 
 - **Open Format-1 and schema-less KBs in place:**
-  - Open KBs with `version: 1`, absent `version:`, or no `kb.yaml` at all, leaving `git status` completely clean on register/sync/list/search/get.
+  - Open KBs with `version: 1`, absent `version:`, legacy FeS2 `version: 2`, or no `kb.yaml` at all, leaving `git status` completely clean on register/sync/list/search/get.
   - Stop treating `schema_version` as an alias of `version`. Preserve unknown `kb.yaml` keys if FeS2 ever updates `kb.yaml`.
-  - Continue refusing `version > 2` (or unsupported future format versions) clearly without modifying files.
+  - Keep `version: 1` (or leave `version:` alone) even when a KB uses `meta_fields` + `meta_format_version` — moving meta out of frontmatter is NOT a `version:` bump.
+  - Continue refusing unsupported future `version:` (> 2) clearly without modifying files, whereas an unknown `meta_format_version` degrades gracefully (reads entry content normally, skips `.kb/meta/`, and reports a diagnostic warning).
 - **Native `links:` graph indexing:**
   - Index Format-1 `links: [{target, relation, kb?, note?}]` entries directly into `idx_edge` alongside top-level relation fields and body wikilinks, without requiring migration or rewriting frontmatter.
   - Surface them in `neighbors`, `backlinks`, `graph`, and `lint` (including cross-KB `kb:` qualifiers).
@@ -42,4 +43,5 @@ Under the shared KB file format contract (Format 1 = canonical Markdown files wi
 - Opening a synthetic Format-1 KB (no `version:` key, Format-1 field types, `links:` list of objects) and a schema-less KB (no `kb.yaml`) succeeds on `sync`, `query`, `get`, `neighbors`, and `lint`, leaving `git status --porcelain` empty.
 - `links: [{target: other-id, relation: supports}]` appears in `fes neighbors` and `fes backlinks` without running `fes migrate`.
 - `kb.yaml` with `schema_version: 2` and no `version:` is treated as Format 1 (not Format 2).
+- A KB with an unknown `meta_format_version` (e.g. `99`) still reads entry content normally, skips `.kb/meta/`, and emits a clear warning (and deleting `.kb/` never prevents reading entries).
 - `fes create` / `fes patch` with an undeclared field succeeds on a Format-1 KB by default (and emits a `fes lint` warning), while a KB/type opting into strict mode refuses it.
