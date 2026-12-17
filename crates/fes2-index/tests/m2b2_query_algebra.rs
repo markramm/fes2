@@ -190,6 +190,8 @@ fn append_verif(root: &Path, eid: &str, value_hash: String) -> TestResult {
         target: "entry".into(),
         quote: None,
         value_hash: Some(value_hash),
+        anchored_excerpt: None,
+        anchored_excerpt_truncated: false,
         source_ref: Some("usaspending".into()),
         scope: None,
         verdict: Some("verified".into()),

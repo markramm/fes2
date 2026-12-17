@@ -98,6 +98,8 @@ fn seed_financial_alias_kb(root: &Path, yaml: &str) -> TestResult {
         target: "entry".into(),
         quote: None,
         value_hash: h,
+        anchored_excerpt: None,
+        anchored_excerpt_truncated: false,
         source_ref: Some("registry".into()),
         scope: None,
         verdict: Some(verdict.into()),

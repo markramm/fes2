@@ -64,6 +64,8 @@ pub(crate) fn build_rpc_ops_discovery() -> Value {
         "meta_append": { "params": { "id": "required", "kind": "required", "note": "required", "target": "entry", "supersedes": "optional" } },
         "meta_resolve": { "params": { "id": "required", "challenge_id": "required", "note": "required", "kb": "optional", "author": "optional" } },
         "meta_list": { "params": { "id": "required", "kind": "optional", "kb": "optional" } },
+        "meta_stale_diff": { "params": { "id": "required", "kb": "optional", "record_id": "optional" } },
+        "meta_ingest_proviso": { "params": { "id": "required", "mode": "verify|sweep", "payload": "required", "kb": "optional", "target": "optional", "source_tier": "optional", "note": "optional" } },
         "neighbors": { "params": { "id": "required", "kb": "optional", "depth": "optional", "direction": "out|in|both", "relations": [], "limit": "optional" } },
         "schema": { "params": { "kb": "optional" } },
         "lint": { "params": { "kb": "optional", "rules": [], "min_severity": "optional", "limit": "optional", "permissive": false, "summary": false } },

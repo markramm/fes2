@@ -9,10 +9,12 @@ use fes2_index::epistemic::{
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
     Capability, EntryId, ErrorCode, FesError, MetaAnchorTarget, MetaAppendRequest, MetaKind,
-    MetaOutcome, MetaRecord, MetaResolveRequest,
+    MetaOutcome, MetaRecord, MetaResolveRequest, MetaStaleDiffOutcome, MetaStaleDiffRequest,
+    StaleDiffRecord,
 };
 use fes2_patch::{
-    compute_target_hash, encode_meta_jsonl_line, parse_entry_lenient, parse_meta_jsonl, ParsedEntry,
+    compute_target_hash, encode_meta_jsonl_line, extract_target_excerpt, parse_entry_lenient,
+    parse_meta_jsonl, ParsedEntry,
 };
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -65,6 +67,13 @@ pub fn exec_meta_append(
     let parsed_target = MetaAnchorTarget::parse(&req.target)?;
     let value_hash =
         resolve_anchor_value_hash(&parsed, &parsed_target, req.kind, req.quote.as_deref())?;
+    let (anchored_excerpt, anchored_excerpt_truncated) = if req.kind == MetaKind::Verification {
+        let (excerpt, truncated) =
+            extract_target_excerpt(&parsed, &parsed_target, req.quote.as_deref())?;
+        (Some(excerpt), truncated)
+    } else {
+        (None, false)
+    };
 
     let actor = if req.author.trim().is_empty() {
         scoped.principal().actor.clone()
@@ -92,6 +101,8 @@ pub fn exec_meta_append(
         target: target_compact,
         quote: req.quote.clone(),
         value_hash,
+        anchored_excerpt,
+        anchored_excerpt_truncated,
         source_ref: req.source_ref.clone(),
         scope: req.scope.clone(),
         verdict,
@@ -195,6 +206,8 @@ pub fn exec_meta_resolve(
         target: target_rec.target.clone(),
         quote: None,
         value_hash: None,
+        anchored_excerpt: None,
+        anchored_excerpt_truncated: false,
         source_ref: None,
         scope: None,
         verdict: Some("resolved".to_owned()),
@@ -215,6 +228,62 @@ pub fn exec_meta_resolve(
         kb: handle.name().to_owned(),
         id: clean_id,
         records: all_records,
+        epistemic,
+    })
+}
+
+/// Computes structured prior-vs-current anchor diffs for stale verification records on an entry.
+pub fn exec_meta_stale_diff(
+    scoped: &ScopedLibrary<'_>,
+    index: &SqliteIndex,
+    req: &MetaStaleDiffRequest,
+) -> Result<MetaStaleDiffOutcome, FesError> {
+    let (handle, clean_id, rel_path) =
+        locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Read)?;
+    let raw = handle.read_entry_raw(&rel_path)?;
+    let parsed = parse_entry_lenient(&raw, &clean_id)?;
+    let eid = EntryId::parse_lenient(&clean_id)?;
+    let known_kbs = scoped.all_library_kb_names();
+    let all_records = read_meta_with_status(handle, &eid, &parsed, &known_kbs)?;
+
+    let filter_id = req
+        .record_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(rid) = filter_id {
+        if !all_records.iter().any(|item| item.record.id == rid) {
+            return Err(FesError::new(
+                ErrorCode::NotFound,
+                format!("meta record '{rid}' not found on '{clean_id}'"),
+            ));
+        }
+    }
+
+    let diffs: Vec<StaleDiffRecord> = all_records
+        .into_iter()
+        .filter(|item| filter_id.is_none_or(|rid| item.record.id == rid))
+        .filter_map(|item| {
+            let diff = item.stale_diff?;
+            Some(StaleDiffRecord {
+                record_id: item.record.id,
+                author: item.record.author,
+                ts: item.record.ts,
+                target: item.record.target,
+                source_ref: item.record.source_ref,
+                note: item.record.note,
+                diff,
+            })
+        })
+        .collect();
+    let scope = scoped.read_scope();
+    let epistemic = compute_epistemic_summary(index, handle.name(), &clean_id, &scope)?;
+    Ok(MetaStaleDiffOutcome {
+        library: scoped.library_name().to_owned(),
+        kb: handle.name().to_owned(),
+        id: clean_id,
+        stale_count: diffs.len(),
+        diffs,
         epistemic,
     })
 }

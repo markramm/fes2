@@ -38,7 +38,10 @@ pub use authz::{Capability, ReadScope, RetentionPolicy, StorageKind};
 pub use epistemic::{CompromisedDep, EpistemicState, EpistemicSummary, MatchVerdict, SpanInfo};
 pub use error::{ErrorCode, ExitCategory, FesError, FieldViolation};
 pub use id::{split_entry_ref, EntryId};
-pub use meta::{MetaAnchorTarget, MetaKind, MetaRecord, VerificationStatus};
+pub use meta::{
+    MetaAnchorTarget, MetaIngestProvisoRequest, MetaKind, MetaRecord, MetaStaleDiffOutcome,
+    MetaStaleDiffRequest, ProvisoIngestMode, StaleAnchorDiff, StaleDiffRecord, VerificationStatus,
+};
 pub use outcome::{
     BrokenLinkBreakdown, BrokenLinkClassification, EntryHit, EntryProjection, FacetBucket,
     FeedbackOutcome, HealthOutcome, InitOutcome, KbLintSummary, KbOrientSummary, KbTypeSummary,

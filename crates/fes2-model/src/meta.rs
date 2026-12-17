@@ -1,9 +1,14 @@
+use crate::epistemic::EpistemicSummary;
 use crate::error::{ErrorCode, FesError};
 use crate::id::EntryId;
 use chrono::{DateTime, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+fn is_false(v: &bool) -> bool {
+    !*v
+}
 
 /// Append-only record types stored in `.kb/meta/<encoded-id>.jsonl` (ADR-0001 §4).
 #[derive(
@@ -134,6 +139,10 @@ pub struct MetaRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchored_excerpt: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub anchored_excerpt_truncated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_ref: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
@@ -146,6 +155,134 @@ pub struct MetaRecord {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub data: BTreeMap<String, serde_json::Value>,
     pub note: String,
+}
+
+impl MetaRecord {
+    /// Builds a simple entry-level meta record with optional fields defaulted to `None`/`false`.
+    pub fn simple(
+        id: String,
+        ts: DateTime<Utc>,
+        author: String,
+        kind: MetaKind,
+        note: String,
+    ) -> Self {
+        Self {
+            id,
+            ts,
+            author,
+            kind,
+            target: "entry".to_owned(),
+            quote: None,
+            value_hash: None,
+            anchored_excerpt: None,
+            anchored_excerpt_truncated: false,
+            source_ref: None,
+            scope: None,
+            verdict: None,
+            resolved: false,
+            supersedes: None,
+            data: BTreeMap::new(),
+            note,
+        }
+    }
+}
+
+/// Structured prior-vs-current diff for a stale hash-anchored verification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct StaleAnchorDiff {
+    pub target: String,
+    pub prior_hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prior_excerpt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_excerpt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unified_diff: Option<String>,
+    pub reason: String,
+}
+
+/// One stale verification record paired with its structured [`StaleAnchorDiff`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct StaleDiffRecord {
+    pub record_id: String,
+    pub author: String,
+    pub ts: DateTime<Utc>,
+    pub target: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_ref: Option<String>,
+    pub note: String,
+    pub diff: StaleAnchorDiff,
+}
+
+/// Outcome returned by `meta_stale_diff` / `fes meta stale-diff`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MetaStaleDiffOutcome {
+    pub library: String,
+    pub kb: String,
+    pub id: String,
+    pub stale_count: usize,
+    pub diffs: Vec<StaleDiffRecord>,
+    pub epistemic: EpistemicSummary,
+}
+
+/// Request for `meta_stale_diff` / `fes meta stale-diff`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct MetaStaleDiffRequest {
+    #[serde(default)]
+    pub kb: Option<String>,
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record_id: Option<String>,
+}
+
+/// Mode for ingesting a structured Proviso JSON payload into `.kb/meta/`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProvisoIngestMode {
+    Verify,
+    Sweep,
+}
+
+/// Request for `meta_ingest_proviso` (shared by CLI `--from-proviso` and HTTP `POST /api/v2/rpc`).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct MetaIngestProvisoRequest {
+    #[serde(default)]
+    pub kb: Option<String>,
+    pub id: String,
+    pub mode: ProvisoIngestMode,
+    pub payload: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_tier: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locator: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub excerpt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub as_of: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supersedes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retest_after: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -204,5 +341,16 @@ mod tests {
         .unwrap();
         assert_eq!(stale["state"], "stale");
         assert_eq!(stale["recorded_hash"], "blake3:a");
+    }
+
+    #[test]
+    fn meta_record_excerpt_fields_are_backwards_compatible_and_compact() {
+        let legacy_json = r#"{"id":"m-1","ts":"2026-01-01T00:00:00Z","author":"a","kind":"verification","target":"entry","value_hash":"blake3:abc","note":"ok"}"#;
+        let rec: super::MetaRecord = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(rec.anchored_excerpt, None);
+        assert!(!rec.anchored_excerpt_truncated);
+        let serialized = serde_json::to_value(&rec).unwrap();
+        assert!(serialized.get("anchored_excerpt").is_none());
+        assert!(serialized.get("anchored_excerpt_truncated").is_none());
     }
 }

@@ -10,7 +10,7 @@ use fes2_model::{
     NeighborsRequest, QueryOutcome, QueryRequest, SectionOutcome, SectionRequest,
 };
 use fes2_patch::{
-    compute_blake3_hex, compute_layer_hashes, compute_target_hash,
+    compute_blake3_hex, compute_layer_hashes, compute_stale_anchor_diff, compute_target_hash,
     evaluate_verification_with_superseded_layers, parse_entry_lenient, parse_meta_jsonl,
 };
 
@@ -586,9 +586,13 @@ pub(crate) fn read_meta_with_status(
             } else {
                 None
             };
+            let stale_diff = verification_status
+                .as_ref()
+                .and_then(|st| compute_stale_anchor_diff(parsed, &record, st));
             MetaRecordWithStatus {
                 record,
                 verification_status,
+                stale_diff,
             }
         })
         .collect())

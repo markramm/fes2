@@ -35,6 +35,8 @@ fn make_verif(
         target: "entry".into(),
         quote: None,
         value_hash: Some("blake3:abc".into()),
+        anchored_excerpt: None,
+        anchored_excerpt_truncated: false,
         source_ref: source_ref.map(str::to_owned),
         scope: None,
         verdict: Some("verified".into()),

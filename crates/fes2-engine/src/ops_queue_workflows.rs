@@ -440,22 +440,13 @@ pub fn exec_queue_absorb(
     )?;
     let actor = effective_worker(req.worker_id.as_deref(), scoped);
     let (now, rec_id) = next_queue_meta_id();
-    let record = MetaRecord {
-        id: rec_id,
-        ts: now,
-        author: actor.to_owned(),
-        kind: MetaKind::Absorption,
-        target: "entry".to_owned(),
-        quote: None,
-        value_hash: None,
-        source_ref: None,
-        scope: None,
-        verdict: None,
-        resolved: false,
-        supersedes: None,
-        data: BTreeMap::new(),
-        note: note.to_owned(),
-    };
+    let record = MetaRecord::simple(
+        rec_id,
+        now,
+        actor.to_owned(),
+        MetaKind::Absorption,
+        note.to_owned(),
+    );
     append_queue_meta_record(handle, &clean_id, &record, index)?;
 
     let raw = handle.read_entry_raw(&rel_path)?;
@@ -532,25 +523,18 @@ fn record_review_meta(
             serde_json::json!({ "from": params.from_status, "to": params.to_status }),
         );
     }
-    let record = MetaRecord {
-        id: rec_id.clone(),
-        ts: now,
-        author: params.reviewer.to_owned(),
-        kind: MetaKind::Review,
-        target: "entry".to_owned(),
-        quote: None,
-        value_hash: None,
-        source_ref: None,
-        scope: None,
-        verdict: Some(params.verdict.as_str().to_owned()),
-        resolved: false,
-        supersedes: None,
-        data,
-        note: params
+    let mut record = MetaRecord::simple(
+        rec_id.clone(),
+        now,
+        params.reviewer.to_owned(),
+        MetaKind::Review,
+        params
             .reason
             .map(str::to_owned)
             .unwrap_or_else(|| params.verdict.as_str().to_owned()),
-    };
+    );
+    record.verdict = Some(params.verdict.as_str().to_owned());
+    record.data = data;
     append_queue_meta_record(handle, params.id, &record, index)?;
     Ok(rec_id)
 }

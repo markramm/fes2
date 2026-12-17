@@ -526,22 +526,15 @@ pub fn exec_delete(
             "deleted_hash".to_owned(),
             serde_json::json!(&hashes.content_hash),
         );
-        let tombstone = fes2_model::MetaRecord {
-            id: rec_id,
-            ts: now,
-            author: scoped.principal().actor.clone(),
-            kind: fes2_model::MetaKind::WorkLog,
-            target: "entry".to_owned(),
-            quote: None,
-            value_hash: None,
-            source_ref: None,
-            scope: None,
-            verdict: Some("deleted".to_owned()),
-            resolved: false,
-            supersedes: None,
-            data,
-            note: format!("Deleted entry '{clean_id}' (was '{rel_path}')"),
-        };
+        let mut tombstone = fes2_model::MetaRecord::simple(
+            rec_id,
+            now,
+            scoped.principal().actor.clone(),
+            fes2_model::MetaKind::WorkLog,
+            format!("Deleted entry '{clean_id}' (was '{rel_path}')"),
+        );
+        tombstone.verdict = Some("deleted".to_owned());
+        tombstone.data = data;
         crate::ops_meta::append_meta_record_line(handle, &eid, &tombstone)?;
     }
     index.sync_kb(&handle.as_disk_source())?;

@@ -264,22 +264,15 @@ fn build_durable_claim_meta_record(params: &DurableClaimApply<'_>) -> MetaRecord
     let mut data = BTreeMap::new();
     data.insert("durable_claim".to_owned(), Value::Object(claim_obj));
     let (now, rec_id) = next_queue_meta_id();
-    MetaRecord {
-        id: rec_id,
-        ts: now,
-        author: params.worker.to_owned(),
-        kind: MetaKind::WorkLog,
-        target: "entry".to_owned(),
-        quote: None,
-        value_hash: None,
-        source_ref: None,
-        scope: None,
-        verdict: None,
-        resolved: false,
-        supersedes: None,
-        data,
-        note: format!("durable claim acquired by {}", params.worker),
-    }
+    let mut record = MetaRecord::simple(
+        rec_id,
+        now,
+        params.worker.to_owned(),
+        MetaKind::WorkLog,
+        format!("durable claim acquired by {}", params.worker),
+    );
+    record.data = data;
+    record
 }
 
 fn rollback_durable_claim_md(
@@ -481,21 +474,13 @@ pub(crate) fn record_durable_claim_released_meta(
         }),
     );
     let (now, rec_id) = next_queue_meta_id();
-    let record = MetaRecord {
-        id: rec_id,
-        ts: now,
-        author: params.caller.to_owned(),
-        kind: MetaKind::WorkLog,
-        target: "entry".to_owned(),
-        quote: None,
-        value_hash: None,
-        source_ref: None,
-        scope: None,
-        verdict: None,
-        resolved: false,
-        supersedes: None,
-        data,
-        note: format!("durable claim released by {}", params.caller),
-    };
+    let mut record = MetaRecord::simple(
+        rec_id,
+        now,
+        params.caller.to_owned(),
+        MetaKind::WorkLog,
+        format!("durable claim released by {}", params.caller),
+    );
+    record.data = data;
     append_queue_meta_record(handle, params.clean_id, &record, index)
 }

@@ -2,6 +2,7 @@ use crate::artifact::{ArtifactAttachOutcome, ArtifactSliceOutcome, ArtifactVerif
 use crate::authz::{RetentionPolicy, StorageKind};
 use crate::epistemic::{EpistemicState, EpistemicSummary, MatchVerdict};
 use crate::error::{ErrorCode, FesError};
+use crate::meta::MetaStaleDiffOutcome;
 pub use crate::outcome_lint::{
     BrokenLinkBreakdown, BrokenLinkClassification, KbLintSummary, LintFinding, LintOutcome,
     LintSeverity, QualifiedLinkDetail,
@@ -355,6 +356,7 @@ pub enum Outcome {
     Section(SectionOutcome),
     Write(WriteOutcome),
     Meta(MetaOutcome),
+    MetaStaleDiff(MetaStaleDiffOutcome),
     Neighbors(NeighborsOutcome),
     Schema(SchemaOutcome),
     Lint(LintOutcome),
@@ -392,6 +394,7 @@ impl Outcome {
             | Self::Section(_)
             | Self::Write(_)
             | Self::Meta(_)
+            | Self::MetaStaleDiff(_)
             | Self::Neighbors(_)
             | Self::Schema(_)
             | Self::Feedback(_)
@@ -425,6 +428,7 @@ impl Outcome {
             Self::Section(_) => "section",
             Self::Write(_) => "write",
             Self::Meta(_) => "meta",
+            Self::MetaStaleDiff(_) => "meta_stale_diff",
             Self::Neighbors(_) => "neighbors",
             Self::Schema(_) => "schema",
             Self::Lint(_) => "lint",
@@ -472,6 +476,7 @@ impl Outcome {
             "section" => dec(kind, value, Self::Section),
             "write" => dec(kind, value, Self::Write),
             "meta" => dec(kind, value, Self::Meta),
+            "meta_stale_diff" => dec(kind, value, Self::MetaStaleDiff),
             "neighbors" => dec(kind, value, Self::Neighbors),
             "schema" => dec(kind, value, Self::Schema),
             "lint" => dec(kind, value, Self::Lint),

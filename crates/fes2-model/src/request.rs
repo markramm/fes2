@@ -3,7 +3,7 @@ use crate::artifact::{
     ArtifactSliceRequest, ArtifactVerifyRequest,
 };
 use crate::epistemic::EpistemicState;
-use crate::meta::MetaKind;
+use crate::meta::{MetaIngestProvisoRequest, MetaKind, MetaStaleDiffRequest};
 use crate::queue::{
     CommitRequest, QueueBoardRequest, QueueClaimRequest, QueueHeartbeatRequest, QueuePulseRequest,
     QueueReadyRequest, QueueReleaseRequest, QueueTransitionRequest,
@@ -516,6 +516,8 @@ define_request_enum! {
         MetaAppend(MetaAppendRequest) => "meta_append",
         MetaResolve(MetaResolveRequest) => "meta_resolve",
         MetaList(MetaListRequest) => "meta_list",
+        MetaStaleDiff(MetaStaleDiffRequest) => "meta_stale_diff",
+        MetaIngestProviso(MetaIngestProvisoRequest) => "meta_ingest_proviso",
         Neighbors(NeighborsRequest) => "neighbors",
         Schema(SchemaRequest) => "schema",
         Lint(LintRequest) => "lint",
