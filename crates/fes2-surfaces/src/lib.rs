@@ -278,7 +278,10 @@ fn run_batch_stdin(cwd: &Path) -> i32 {
             Ok(l) => l,
             Err(e) => {
                 let err = FesError::new(ErrorCode::IoError, format!("batch stdin error: {e}"));
-                let _ = write_stdout_line(&render_error(&err, OutputFormat::Jsonl));
+                let line_json =
+                    serde_json::to_string(&json!({ "ok": false, "step": idx, "error": err }))
+                        .unwrap_or_else(|_| "{\"ok\":false}".to_owned());
+                let _ = write_stdout_line(&line_json);
                 return 3;
             }
         };
@@ -291,10 +294,20 @@ fn run_batch_stdin(cwd: &Path) -> i32 {
             Err(e) => {
                 let err = FesError::new(
                     ErrorCode::InvalidArgument,
-                    format!("batch line {}: expected JSON string array (e.g. [\"query\", \"term\"]): {e}", idx + 1),
+                    format!(
+                        "batch line {}: expected JSON string array (e.g. [\"query\", \"term\"]): {e}",
+                        idx + 1
+                    ),
                 );
-                let _ = write_stdout_line(&render_error(&err, OutputFormat::Jsonl));
-                exit_code = 2;
+                let line_json =
+                    serde_json::to_string(&json!({ "ok": false, "step": idx, "error": err }))
+                        .unwrap_or_else(|_| "{\"ok\":false}".to_owned());
+                if !write_stdout_line(&line_json) {
+                    return 2;
+                }
+                if exit_code == 0 {
+                    exit_code = 2;
+                }
                 continue;
             }
         };

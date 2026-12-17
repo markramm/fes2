@@ -537,3 +537,51 @@ fn sync_watch_loop(state: Arc<DaemonState>, interval_ms: u64) {
         }
     }
 }
+
+pub(crate) fn build_rpc_ops_discovery() -> serde_json::Value {
+    const HINTS_JSON: &str = r#"{
+        "orient": { "params": { "kb": "optional", "profile": "optional", "id": "optional", "budget_words": "optional", "claim_worker": "optional", "claim_durable": false, "cold_copy": false, "from_index": false } },
+        "query": { "params": { "text": "optional", "mode": "lexical|semantic|hybrid", "rerank": false, "entry_type": "optional", "where_clauses": "optional (WhereClause {target, op, value} | expr)", "sort": "optional", "group_by": "optional", "limit": 25 } },
+        "get": { "params": { "id": "required", "kb": "optional", "max_body_lines": "optional", "include_fields": true, "from_index": false } },
+        "get_many": { "params": [{ "id": "required", "kb": "optional", "max_body_lines": "optional", "include_fields": true, "from_index": false }] },
+        "section": { "params": { "id": "required", "kb": "optional", "heading": "optional", "block": "optional" } },
+        "create": { "params": { "title": "required", "entry_type": "note", "kb": "optional", "tags": [], "fields": {}, "body": "", "dry_run": false } },
+        "patch": { "params": { "id": "required", "ops": "required[]", "expect_hash": "optional", "reason": "optional", "dry_run": false } },
+        "move": { "params": { "id": "required", "new_rel_path": "required", "kb": "optional" } },
+        "delete": { "params": { "id": "required", "kb": "optional", "expect_hash": "optional", "dry_run": false, "purge_meta": false } },
+        "meta_append": { "params": { "id": "required", "kind": "required", "note": "required", "target": "entry", "supersedes": "optional" } },
+        "meta_resolve": { "params": { "id": "required", "challenge_id": "required", "note": "required", "kb": "optional", "author": "optional" } },
+        "meta_list": { "params": { "id": "required", "kind": "optional", "kb": "optional" } },
+        "neighbors": { "params": { "id": "required", "kb": "optional", "depth": "optional", "direction": "out|in|both", "relations": [], "limit": "optional" } },
+        "schema": { "params": { "kb": "optional" } },
+        "lint": { "params": { "kb": "optional", "rules": [], "min_severity": "optional", "limit": "optional", "permissive": false, "summary": false } },
+        "queue_board": { "params": { "kb": "optional" } },
+        "queue_ready": { "params": { "kb": "optional", "limit": 25 } },
+        "queue_check_ready": { "params": { "id": "required", "kb": "optional" } },
+        "queue_review_queue": { "params": { "kb": "optional", "limit": 25 } },
+        "queue_oldest": { "params": { "kb": "optional", "limit": 25 } },
+        "queue_retest_due": { "params": { "kb": "optional", "undated": false, "limit": 25 } },
+        "queue_asks": { "params": { "kb": "optional", "for": "optional", "kind": "optional", "limit": 25 } },
+        "queue_pull_next": { "params": { "kb": "optional", "worker_id": "optional", "run_id": "optional", "ttl_secs": 1800, "durable": false } },
+        "queue_claim": { "params": { "id": "required", "worker_id": "required", "ttl_secs": 1800, "durable": false } },
+        "queue_heartbeat": { "params": { "id": "required", "worker_id": "required", "ttl_secs": 1800 } },
+        "queue_release": { "params": { "id": "required", "worker_id": "optional", "force": false } },
+        "queue_submit": { "params": { "id": "required", "worker_id": "optional", "note": "optional", "expect_hash": "optional", "force": false } },
+        "queue_review": { "params": { "id": "required", "verdict": "approved|changes_requested", "reviewer": "optional", "reason": "optional", "expect_hash": "optional" } },
+        "queue_park": { "params": { "id": "required", "worker_id": "optional", "awaiting": "required", "retest_after": "optional", "expect_hash": "optional", "force": false } },
+        "queue_absorb": { "params": { "id": "required", "note": "required", "worker_id": "optional" } },
+        "queue_transition": { "params": { "id": "required", "to_status": "required", "worker_id": "optional", "reason": "optional", "release_lease": true, "force": false } },
+        "queue_pulse": { "params": { "kb": "optional", "since": "optional", "limit": 25 } },
+        "commit": { "params": { "ids": "required[]", "message": "required", "dry_run": false } },
+        "sync": { "params": { "kb": "optional", "embed": false } },
+        "health": { "params": {} }
+    }"#;
+    let mut hints: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(HINTS_JSON).unwrap_or_default();
+    let mut out = serde_json::Map::new();
+    for &op in Request::http_rpc_op_names() {
+        let desc = hints.remove(op).unwrap_or_else(|| json!({ "params": {} }));
+        out.insert(op.to_owned(), desc);
+    }
+    serde_json::Value::Object(out)
+}

@@ -181,36 +181,7 @@ fn handle_api_discovery(stream: &mut HttpStream) {
             ],
             "sse_kb_filter": "?kb=<name>",
             "mcp_endpoint": "/mcp",
-            "rpc_ops": {
-                "orient": { "params": { "kb": "optional", "profile": "optional", "id": "optional", "budget_words": "optional", "claim_worker": "optional", "claim_durable": false, "cold_copy": false, "from_index": false } },
-                "schema": { "params": { "kb": "optional" } },
-                "query": { "params": { "text": "optional", "mode": "lexical|semantic|hybrid", "rerank": false, "entry_type": "optional", "where_clauses": "optional (WhereClause {target, op, value} | expr)", "sort": "optional", "group_by": "optional", "limit": 25 } },
-                "sync": { "params": { "kb": "optional", "embed": false } },
-                "get": { "params": { "id": "required", "kb": "optional", "include_fields": true, "from_index": false } },
-                "create": { "params": { "title": "required", "entry_type": "note", "kb": "optional", "tags": [], "fields": {}, "body": "" } },
-                "patch": { "params": { "id": "required", "ops": "required[]", "expect_hash": "optional", "reason": "optional", "dry_run": false } },
-                "meta_append": { "params": { "id": "required", "kind": "required", "note": "required", "target": "entry", "supersedes": "optional" } },
-                "meta_list": { "params": { "id": "required", "kind": "optional" } },
-                "queue_board": { "params": { "kb": "optional" } },
-                "queue_ready": { "params": { "kb": "optional", "limit": 25 } },
-                "queue_check_ready": { "params": { "id": "required", "kb": "optional" } },
-                "queue_review_queue": { "params": { "kb": "optional", "limit": 25 } },
-                "queue_oldest": { "params": { "kb": "optional", "limit": 25 } },
-                "queue_retest_due": { "params": { "kb": "optional", "undated": false, "limit": 25 } },
-                "queue_asks": { "params": { "kb": "optional", "for": "optional", "kind": "optional", "limit": 25 } },
-                "queue_pull_next": { "params": { "kb": "optional", "worker_id": "optional", "run_id": "optional", "ttl_secs": 1800, "durable": false } },
-                "queue_claim": { "params": { "id": "required", "worker_id": "required", "ttl_secs": 1800, "durable": false } },
-                "queue_heartbeat": { "params": { "id": "required", "worker_id": "required", "ttl_secs": 1800 } },
-                "queue_release": { "params": { "id": "required", "worker_id": "optional", "force": false } },
-                "queue_submit": { "params": { "id": "required", "worker_id": "optional", "note": "optional", "expect_hash": "optional", "force": false } },
-                "queue_review": { "params": { "id": "required", "verdict": "approved|changes_requested", "reviewer": "optional", "reason": "optional", "expect_hash": "optional" } },
-                "queue_park": { "params": { "id": "required", "worker_id": "optional", "awaiting": "required", "retest_after": "optional", "expect_hash": "optional", "force": false } },
-                "queue_absorb": { "params": { "id": "required", "note": "required", "worker_id": "optional" } },
-                "queue_transition": { "params": { "id": "required", "to_status": "required", "worker_id": "optional", "reason": "optional", "release_lease": true, "force": false } },
-                "lint": { "params": { "kb": "optional", "rules": [], "min_severity": "optional", "limit": "optional", "permissive": false, "summary": false } },
-                "commit": { "params": { "ids": "required[]", "message": "required", "dry_run": false } },
-                "health": { "params": {} }
-            }
+            "rpc_ops": crate::daemon::build_rpc_ops_discovery()
         }),
         None,
     );
@@ -424,6 +395,7 @@ fn read_http_request(stream: &mut HttpStream) -> Result<HttpRequest, (u16, &'sta
         .ok_or_else(|| (400, "Bad Request", "missing HTTP target".to_owned()))?;
     let (path, query) = split_query(raw_target);
 
+    reject_duplicate_auth_headers(&lines[1..])?;
     let headers = parse_http_headers(&lines[1..])?;
     let content_len = match headers.get("content-length") {
         None => 0usize,
@@ -455,6 +427,40 @@ fn read_http_request(stream: &mut HttpStream) -> Result<HttpRequest, (u16, &'sta
         headers,
         body,
     })
+}
+
+fn reject_duplicate_auth_headers(lines: &[String]) -> Result<(), (u16, &'static str, String)> {
+    let mut seen_auth = false;
+    let mut seen_token = false;
+    for hline in lines {
+        let Some((raw_k, _)) = hline.split_once(':') else {
+            continue;
+        };
+        match raw_k.trim().to_ascii_lowercase().as_str() {
+            "authorization" => {
+                if seen_auth {
+                    return Err((
+                        400,
+                        "Bad Request",
+                        "duplicate 'authorization' header rejected".to_owned(),
+                    ));
+                }
+                seen_auth = true;
+            }
+            "x-fes2-token" => {
+                if seen_token {
+                    return Err((
+                        400,
+                        "Bad Request",
+                        "duplicate 'x-fes2-token' header rejected".to_owned(),
+                    ));
+                }
+                seen_token = true;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 fn split_query(raw_target: &str) -> (String, BTreeMap<String, String>) {
