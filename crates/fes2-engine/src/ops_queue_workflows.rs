@@ -2,8 +2,8 @@ use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::ops_queue::{collect_queue, sort_queue_items};
 use crate::ops_queue_durable::{
-    apply_durable_claim_on_disk, durable_release_patch_ops, release_after_workflow,
-    release_review_leases, DurableClaimApply,
+    can_unset_assignee, durable_release_patch_ops, latest_durable_claim_meta_holder,
+    release_after_workflow, release_review_leases,
 };
 use crate::ops_queue_gates::{
     effective_worker, enforce_review_approve_gates, enforce_submit_gates,
@@ -13,6 +13,7 @@ use crate::ops_queue_helpers::{
     append_queue_meta_record, append_transition_work_log, is_item_ready, next_queue_meta_id,
     rules::apply_queue_item_filters, ClaimableSlots, TransitionLogParams,
 };
+use crate::ops_queue_write_through::{claim_write_through_locked, WriteThroughClaimParams};
 use crate::ops_read::{locate_entry, read_meta_with_status};
 use crate::ops_write::exec_patch;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
@@ -42,9 +43,14 @@ fn collect_pull_next_candidates(
         .items
         .iter()
         .filter(|item| {
+            let needs_write = req.durable
+                || collected
+                    .slots_by_type
+                    .get(&(item.kb.clone(), item.entry_type.clone()))
+                    .is_some_and(|sl| sl.write_through);
             is_item_ready(item, &collected, scoped, index, false)
                 && scoped.permits(&item.kb, Capability::Claim)
-                && (!req.durable || scoped.permits(&item.kb, Capability::Write))
+                && (!needs_write || scoped.permits(&item.kb, Capability::Write))
         })
         .cloned()
         .collect();
@@ -66,8 +72,14 @@ pub fn exec_queue_pull_next(
     req: &QueuePullNextRequest,
 ) -> Result<QueuePullNextOutcome, FesError> {
     if let Some(kb) = req.kb.as_deref() {
-        let _ = scoped.resolve_kb_for(Some(kb), Capability::Claim)?;
-        if req.durable {
+        let handle = scoped.resolve_kb_for(Some(kb), Capability::Claim)?;
+        let any_wt = handle
+            .schema()
+            .types
+            .values()
+            .filter_map(crate::ops_queue_helpers::claimable_slots_for)
+            .any(|sl| sl.write_through);
+        if req.durable || any_wt {
             let _ = scoped.resolve_kb_for(Some(kb), Capability::Write)?;
         }
     }
@@ -87,50 +99,49 @@ pub fn exec_queue_pull_next(
 
     for mut cand in candidates {
         let handle = scoped.resolve_kb_for(Some(&cand.kb), Capability::Claim)?;
-        let key = handle.lease_key(&cand.id);
-        match index.claim_lease_if_unleased(&key, worker, req.run_id.as_deref(), req.ttl_secs) {
+        let slots_opt = collected
+            .slots_by_type
+            .get(&(cand.kb.clone(), cand.entry_type.clone()));
+        let use_write_through = req.durable || slots_opt.is_some_and(|sl| sl.write_through);
+        let claim_res = if use_write_through {
+            claim_write_through_locked(
+                scoped,
+                index,
+                &WriteThroughClaimParams {
+                    handle,
+                    clean_id: &cand.id,
+                    worker,
+                    run_id: req.run_id.as_deref(),
+                    ttl_secs: req.ttl_secs,
+                    allow_same_worker_renewal: false,
+                },
+            )
+            .map(|out| out.lease)
+        } else {
+            let key = handle.lease_key(&cand.id);
+            let ttl = slots_opt.map_or(
+                req.ttl_secs
+                    .unwrap_or(fes2_model::param_bounds::DEFAULT_LEASE_TTL_SECS),
+                |sl| sl.effective_ttl_secs(req.ttl_secs),
+            );
+            index.claim_lease_if_unleased(&key, worker, req.run_id.as_deref(), ttl)
+        };
+        match claim_res {
             Ok(lease) => {
-                if req.durable {
-                    let info = require_claimable_entry(handle, index, &cand.id)?;
-                    match apply_durable_claim_on_disk(
-                        scoped,
-                        index,
-                        &DurableClaimApply {
-                            handle,
-                            clean_id: &cand.id,
-                            worker,
-                            run_id: req.run_id.as_deref(),
-                            expires_at: lease.expires_at,
-                            info: &info,
-                        },
+                let claimed_state = slots_opt.map_or_else(
+                    || "in_progress".to_owned(),
+                    |sl| sl.effective_in_progress_state.clone(),
+                );
+                if use_write_through {
+                    if let Some(status) = index.scalar_field_value(
+                        &cand.kb,
+                        &cand.id,
+                        slots_opt.map_or("status", |sl| sl.state_field.as_str()),
                     ) {
-                        Ok(new_status) => {
-                            cand.disk_status = new_status;
-                        }
-                        Err(err) if err.code == ErrorCode::Conflict => {
-                            let _ = index.release_lease(&key, Some(worker));
-                            last_lease_err = Some(FesError::new(
-                                ErrorCode::LeaseHeld,
-                                format!(
-                                    "entry '{}:{}' changed concurrently while acquiring durable claim: {}",
-                                    cand.kb, cand.id, err.message
-                                ),
-                            ));
-                            continue;
-                        }
-                        Err(err) => {
-                            let _ = index.release_lease(&key, Some(worker));
-                            return Err(err);
-                        }
+                        cand.disk_status = status;
                     }
                 }
-                cand.effective_status = collected
-                    .slots_by_type
-                    .get(&(cand.kb.clone(), cand.entry_type.clone()))
-                    .map_or_else(
-                        || "in_progress".to_owned(),
-                        |sl| sl.effective_in_progress_state.clone(),
-                    );
+                cand.effective_status = claimed_state;
                 cand.lease = Some(lease.clone());
                 return Ok(QueuePullNextOutcome {
                     library: scoped.library_name().to_owned(),
@@ -139,7 +150,7 @@ pub fn exec_queue_pull_next(
                     lease: Some(lease),
                 });
             }
-            Err(err) if err.code == ErrorCode::LeaseHeld => {
+            Err(err) if matches!(err.code, ErrorCode::LeaseHeld | ErrorCode::Conflict) => {
                 last_lease_err = Some(err);
             }
             Err(err) => return Err(err),
@@ -207,12 +218,14 @@ pub fn exec_queue_submit(
             },
         )?;
     }
+    let release_holder =
+        durable_holder.or_else(|| latest_durable_claim_meta_holder(handle, &clean_id));
     release_after_workflow(
         handle,
         index,
         &clean_id,
         caller,
-        durable_holder.as_deref(),
+        release_holder.as_deref(),
         req.force,
     )?;
     let lease = index.active_lease_for(&handle.lease_key(&clean_id))?;
@@ -265,6 +278,18 @@ pub fn exec_queue_review(
         }
     };
 
+    let mut ops = vec![PatchOp::Set {
+        field: state_field,
+        value: Value::String(target_status.clone()),
+    }];
+    if req.verdict == ReviewVerdict::ChangesRequested
+        && target_status.eq_ignore_ascii_case(&info.slots.effective_in_progress_state)
+        && can_unset_assignee(info.tspec, &info.slots, &info.fields)
+    {
+        ops.push(PatchOp::Unset {
+            field: info.slots.assignee_field.clone(),
+        });
+    }
     let write_out = exec_patch(
         scoped,
         index,
@@ -273,10 +298,7 @@ pub fn exec_queue_review(
             id: clean_id.clone(),
             expect_hash: req.expect_hash.clone(),
             reason: req.reason.clone(),
-            ops: vec![PatchOp::Set {
-                field: state_field,
-                value: Value::String(target_status.clone()),
-            }],
+            ops,
             ..PatchRequest::default()
         },
     )?;
@@ -378,8 +400,10 @@ pub fn exec_queue_park(
             value: Value::String(date_str),
         });
     }
+    let release_holder =
+        durable_holder.or_else(|| latest_durable_claim_meta_holder(handle, &clean_id));
     let mut patch_reason = None;
-    if let Some(prev_holder) = durable_holder.as_deref() {
+    if let Some(prev_holder) = release_holder.as_deref() {
         let release_ops = durable_release_patch_ops(
             info.tspec,
             &info.slots,
@@ -410,7 +434,7 @@ pub fn exec_queue_park(
         index,
         &clean_id,
         caller,
-        durable_holder.as_deref(),
+        release_holder.as_deref(),
         req.force,
     )?;
     Ok(write_out)
@@ -544,25 +568,7 @@ mod tests {
 
     #[test]
     fn pick_changes_requested_target_matches_from_and_to_case_insensitively() {
-        let yaml = r#"version: 2
-name: ci_review
-types:
-  task:
-    protocols:
-      claimable:
-        state: status
-        dispatchable_states: [Accepted]
-        effective_in_progress_state: In_Progress
-        review_state: Review
-    state_machine:
-      field: status
-      initial: Accepted
-      states: [Accepted, In_Progress, Review, Done]
-      transitions:
-        - { from: Review, to: [In_Progress, Done] }
-    fields:
-      status: { type: select, options: [Accepted, In_Progress, Review, Done] }
-"#;
+        let yaml = "version: 2\nname: ci_review\ntypes:\n  task:\n    protocols: { claimable: { state: status, dispatchable_states: [Accepted], effective_in_progress_state: In_Progress, review_state: Review } }\n    state_machine: { field: status, initial: Accepted, states: [Accepted, In_Progress, Review, Done], transitions: [{ from: Review, to: [In_Progress, Done] }] }\n    fields: { status: { type: select, options: [Accepted, In_Progress, Review, Done] } }\n";
         let schema = KbSchema::parse_yaml(yaml).unwrap();
         let tspec = &schema.types["task"];
         let slots = claimable_slots_for(tspec).unwrap();

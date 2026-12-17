@@ -1,67 +1,116 @@
 #[path = "ops_queue_asks_rules.rs"]
 mod asks_rules;
+#[path = "ops_queue_exclusions.rs"]
+mod exclusions;
 
 pub(crate) use asks_rules::{parse_ask_or_fallback, AskExtractInput};
+pub(crate) use exclusions::{
+    claimable_exclusion_reasons, is_excluded_for_retest_due, parse_claimable_exclusions,
+    wildcard_matches_ci, yaml_non_empty_strings, ClaimableExclusions,
+};
 
 use crate::library::KbHandle;
-use crate::ops_queue_durable::{active_durable_claim_holder, DurableHolderQuery};
+use crate::ops_queue_durable::{
+    active_durable_claim_holder, inspect_disk_claim_state, latest_durable_claim_released_after,
+    DiskClaimQuery, DiskClaimState, DurableHolderQuery,
+};
 use crate::ops_queue_helpers::{BoardLaneSpec, ClaimableSlots};
 use chrono::{DateTime, NaiveDate, Utc};
 use fes2_index::{QueueEntryRow, SqliteIndex};
 use fes2_model::{
-    is_default_settled_status, ErrorCode, FesError, LeaseRecord, QueueItem, ReadScope, TypeSpec,
+    is_default_settled_status, ErrorCode, FesError, FieldType, LeaseRecord, QueueItem, ReadScope,
+    TypeSpec,
 };
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-#[derive(Debug, Clone)]
-pub(crate) enum ExcludeScalar {
-    Str(String),
-    Bool(bool),
-    Num(f64, String),
-}
-
-impl ExcludeScalar {
-    fn display(&self) -> String {
-        match self {
-            Self::Str(s) => s.clone(),
-            Self::Bool(b) => b.to_string(),
-            Self::Num(_, raw) => raw.clone(),
-        }
-    }
-
-    fn matches_json_scalar(&self, val: &Value) -> bool {
-        match (self, val) {
-            (Self::Str(r), Value::String(s)) => s.trim().eq_ignore_ascii_case(r.trim()),
-            (Self::Str(r), Value::Bool(b)) => {
-                r.trim()
-                    .eq_ignore_ascii_case(if *b { "true" } else { "false" })
-            }
-            (Self::Str(r), Value::Number(n)) => n.to_string() == r.trim(),
-            (Self::Bool(rb), Value::Bool(b)) => b == rb,
-            (Self::Bool(rb), Value::String(s)) => {
-                s.trim()
-                    .eq_ignore_ascii_case(if *rb { "true" } else { "false" })
-            }
-            (Self::Num(rn, raw), Value::Number(n)) => {
-                n.as_f64().is_some_and(|v| (v - rn).abs() < f64::EPSILON) || n.to_string() == *raw
-            }
-            (Self::Num(_, raw), Value::String(s)) => s.trim() == raw,
-            (
-                Self::Str(_) | Self::Bool(_) | Self::Num(_, _),
-                Value::Null | Value::Array(_) | Value::Object(_),
-            )
-            | (Self::Bool(_), Value::Number(_))
-            | (Self::Num(_, _), Value::Bool(_)) => false,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Default)]
-pub(crate) struct ClaimableExclusions {
-    pub exclude_id_prefixes: Vec<String>,
-    pub exclude_assignees: Vec<String>,
-    pub exclude_fields: Vec<(String, Vec<ExcludeScalar>)>,
+pub(crate) struct ClaimablePolicyConfig {
+    pub write_through: bool,
+    pub claimed_state: Option<String>,
+    pub release_state: Option<String>,
+    pub default_ttl_secs: Option<u64>,
+    pub claimable_states: Vec<String>,
+    pub allow_reclaim_in_progress: bool,
+}
+
+pub(crate) fn canonicalize_state_name(tspec: &TypeSpec, state_field: &str, raw: &str) -> String {
+    if let Some(sm) = &tspec.state_machine {
+        if let Some(found) = sm.states.iter().find(|s| s.eq_ignore_ascii_case(raw)) {
+            return found.clone();
+        }
+    }
+    if let Some(fspec) = tspec.fields.get(state_field) {
+        if fspec.field_type == FieldType::Select {
+            if let Some(found) = fspec.options.iter().find(|o| o.eq_ignore_ascii_case(raw)) {
+                return found.clone();
+            }
+        }
+    }
+    raw.to_owned()
+}
+
+pub(crate) fn parse_claimable_policy_config(
+    proto_map: Option<&serde_yaml::Mapping>,
+) -> ClaimablePolicyConfig {
+    let Some(map) = proto_map else {
+        return ClaimablePolicyConfig::default();
+    };
+    let opt_str = |key: &str| -> Option<String> {
+        map.get(serde_yaml::Value::String(key.to_owned()))
+            .and_then(serde_yaml::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    let opt_bool = |key: &str| -> bool {
+        map.get(serde_yaml::Value::String(key.to_owned()))
+            .and_then(serde_yaml::Value::as_bool)
+            .unwrap_or(false)
+    };
+    let default_ttl_secs = map
+        .get(serde_yaml::Value::String("default_ttl_secs".to_owned()))
+        .and_then(serde_yaml::Value::as_u64);
+    let claimable_states: Vec<String> = yaml_non_empty_strings(map, "claimable_states")
+        .into_iter()
+        .map(|s| s.to_ascii_lowercase())
+        .collect();
+    ClaimablePolicyConfig {
+        write_through: opt_bool("write_through"),
+        claimed_state: opt_str("claimed_state"),
+        release_state: opt_str("release_state"),
+        default_ttl_secs,
+        claimable_states,
+        allow_reclaim_in_progress: opt_bool("allow_reclaim_in_progress"),
+    }
+}
+
+impl ClaimableSlots {
+    pub(crate) fn allows_in_progress_reclaim(&self) -> bool {
+        self.allow_reclaim_in_progress
+            || self
+                .claimable_states
+                .iter()
+                .any(|s| s.eq_ignore_ascii_case(&self.effective_in_progress_state))
+    }
+
+    pub(crate) fn is_state_claimable(&self, status: &str) -> bool {
+        self.dispatchable_states
+            .iter()
+            .any(|s| s.eq_ignore_ascii_case(status))
+            || self
+                .claimable_states
+                .iter()
+                .any(|s| s.eq_ignore_ascii_case(status))
+            || (self.allow_reclaim_in_progress
+                && status.eq_ignore_ascii_case(&self.effective_in_progress_state))
+    }
+
+    pub(crate) fn effective_ttl_secs(&self, explicit: Option<u64>) -> u64 {
+        explicit
+            .or(self.default_ttl_secs)
+            .unwrap_or(fes2_model::param_bounds::DEFAULT_LEASE_TTL_SECS)
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -76,78 +125,6 @@ impl ClaimableAskSlots {
         self.ask_for_field.is_some()
             || self.ask_kind_field.is_some()
             || self.park_until_field.is_some()
-    }
-}
-
-fn yaml_non_empty_strings(map: &serde_yaml::Mapping, key: &str) -> Vec<String> {
-    map.get(serde_yaml::Value::String(key.to_owned()))
-        .and_then(serde_yaml::Value::as_sequence)
-        .map(|seq| {
-            seq.iter()
-                .filter_map(serde_yaml::Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn yaml_to_exclude_scalar(v: &serde_yaml::Value) -> Option<ExcludeScalar> {
-    match v {
-        serde_yaml::Value::String(s) => {
-            let trimmed = s.trim();
-            (!trimmed.is_empty()).then(|| ExcludeScalar::Str(trimmed.to_owned()))
-        }
-        serde_yaml::Value::Bool(b) => Some(ExcludeScalar::Bool(*b)),
-        serde_yaml::Value::Number(n) => {
-            let raw = n.to_string();
-            n.as_f64().map(|f| ExcludeScalar::Num(f, raw))
-        }
-        serde_yaml::Value::Null
-        | serde_yaml::Value::Sequence(_)
-        | serde_yaml::Value::Mapping(_)
-        | serde_yaml::Value::Tagged(_) => None,
-    }
-}
-
-pub(crate) fn parse_claimable_exclusions(
-    proto_map: Option<&serde_yaml::Mapping>,
-) -> ClaimableExclusions {
-    let Some(map) = proto_map else {
-        return ClaimableExclusions::default();
-    };
-    let exclude_id_prefixes = yaml_non_empty_strings(map, "exclude_id_prefixes");
-    let exclude_assignees = yaml_non_empty_strings(map, "exclude_assignees");
-    let mut exclude_fields = Vec::new();
-    if let Some(ef_map) = map
-        .get(serde_yaml::Value::String("exclude_fields".to_owned()))
-        .and_then(serde_yaml::Value::as_mapping)
-    {
-        for (k, v) in ef_map {
-            let Some(field) = k.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
-                continue;
-            };
-            let vals: Vec<ExcludeScalar> = match v {
-                serde_yaml::Value::Sequence(seq) => {
-                    seq.iter().filter_map(yaml_to_exclude_scalar).collect()
-                }
-                serde_yaml::Value::String(_)
-                | serde_yaml::Value::Bool(_)
-                | serde_yaml::Value::Number(_) => yaml_to_exclude_scalar(v).into_iter().collect(),
-                serde_yaml::Value::Null
-                | serde_yaml::Value::Mapping(_)
-                | serde_yaml::Value::Tagged(_) => Vec::new(),
-            };
-            if !vals.is_empty() {
-                exclude_fields.push((field.to_owned(), vals));
-            }
-        }
-    }
-    ClaimableExclusions {
-        exclude_id_prefixes,
-        exclude_assignees,
-        exclude_fields,
     }
 }
 
@@ -197,117 +174,6 @@ pub(crate) fn future_retest_reason(retest_after: Option<&str>, today: NaiveDate)
     (date > today).then(|| format!("retest_after in future: {raw}"))
 }
 
-fn value_matches_exclude(val: &Value, expected: &ExcludeScalar) -> bool {
-    match val {
-        Value::Array(arr) => arr.iter().any(|el| expected.matches_json_scalar(el)),
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Object(_) => {
-            expected.matches_json_scalar(val)
-        }
-    }
-}
-
-fn field_assignees(fields: &serde_json::Map<String, Value>, assignee_field: &str) -> Vec<String> {
-    match fields.get(assignee_field) {
-        Some(Value::String(s)) => {
-            let trimmed = s.trim();
-            if trimmed.is_empty() {
-                Vec::new()
-            } else {
-                vec![trimmed.to_owned()]
-            }
-        }
-        Some(Value::Array(arr)) => arr
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .collect(),
-        None | Some(Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_)) => {
-            Vec::new()
-        }
-    }
-}
-
-fn resolve_dotted_map_path<'a>(
-    fields: &'a serde_json::Map<String, Value>,
-    path: &str,
-) -> Option<&'a Value> {
-    let mut parts = path.split('.');
-    let mut cur = fields.get(parts.next()?)?;
-    for part in parts {
-        cur = cur.as_object()?.get(part)?;
-    }
-    Some(cur)
-}
-
-fn collect_entry_assignees(
-    fields: &serde_json::Map<String, Value>,
-    assignee_field: &str,
-) -> Vec<String> {
-    let primary = field_assignees(fields, assignee_field);
-    if !primary.is_empty() {
-        return primary;
-    }
-    for fallback in ["assignee", "owner"] {
-        if fallback != assignee_field {
-            let found = field_assignees(fields, fallback);
-            if !found.is_empty() {
-                return found;
-            }
-        }
-    }
-    Vec::new()
-}
-
-pub(crate) fn claimable_exclusion_reasons(
-    id: &str,
-    fields: &serde_json::Map<String, Value>,
-    slots: &ClaimableSlots,
-) -> Vec<String> {
-    let mut reasons = Vec::new();
-    let lower_id = id.to_ascii_lowercase();
-    for prefix in &slots.exclusions.exclude_id_prefixes {
-        if lower_id.starts_with(&prefix.to_ascii_lowercase()) {
-            reasons.push(format!("excluded by claimable rule: id prefix '{prefix}'"));
-            break;
-        }
-    }
-    if !slots.exclusions.exclude_assignees.is_empty() {
-        for assignee in collect_entry_assignees(fields, &slots.assignee_field) {
-            if slots
-                .exclusions
-                .exclude_assignees
-                .iter()
-                .any(|ex| ex.eq_ignore_ascii_case(&assignee))
-            {
-                reasons.push(format!("excluded by claimable rule: assignee '{assignee}'"));
-                break;
-            }
-        }
-    }
-    for (field, disallowed) in &slots.exclusions.exclude_fields {
-        let val_opt = fields.get(field).or_else(|| {
-            field
-                .contains('.')
-                .then(|| resolve_dotted_map_path(fields, field))
-                .flatten()
-        });
-        if let Some(val) = val_opt {
-            if let Some(hit) = disallowed
-                .iter()
-                .find(|exp| value_matches_exclude(val, exp))
-            {
-                reasons.push(format!(
-                    "excluded by claimable rule: field '{field}'={}",
-                    hit.display()
-                ));
-            }
-        }
-    }
-    reasons
-}
-
 pub(crate) fn extract_blocked_by(
     fields: &serde_json::Map<String, Value>,
     field: &str,
@@ -333,6 +199,64 @@ pub(crate) struct BuiltQueueRow {
     pub exclusion_reasons: Vec<String>,
 }
 
+fn reconcile_row_lease_with_disk(
+    handle: &KbHandle,
+    row: &QueueEntryRow,
+    disk_status: &str,
+    fields: &serde_json::Map<String, Value>,
+    slots: &ClaimableSlots,
+    lease: Option<LeaseRecord>,
+) -> (Option<LeaseRecord>, String) {
+    let current_assignee = fields
+        .get(&slots.assignee_field)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let tspec_opt = handle.schema().types.get(&row.entry_type);
+    if slots.write_through {
+        if let Some(tspec) = tspec_opt {
+            let disk_state = inspect_disk_claim_state(&DiskClaimQuery {
+                handle,
+                tspec,
+                slots,
+                clean_id: &row.id,
+                disk_status,
+                current_assignee,
+                enforce_frontmatter_holder: true,
+            });
+            return match disk_state {
+                DiskClaimState::Active { holder, .. } => {
+                    let matching = lease.filter(|l| l.worker_id == holder);
+                    (matching, slots.effective_in_progress_state.clone())
+                }
+                DiskClaimState::Expired { .. } | DiskClaimState::Unclaimed => {
+                    (None, disk_status.to_owned())
+                }
+            };
+        }
+    }
+    let lease =
+        lease.filter(|l| !latest_durable_claim_released_after(handle, &row.id, l.claimed_at));
+    let durable_claimed = lease.is_none()
+        && tspec_opt.is_some_and(|tspec| {
+            active_durable_claim_holder(&DurableHolderQuery {
+                handle,
+                tspec,
+                slots,
+                clean_id: &row.id,
+                disk_status,
+                current_assignee,
+            })
+            .is_some()
+        });
+    let effective_status = if lease.is_some() || durable_claimed {
+        slots.effective_in_progress_state.clone()
+    } else {
+        disk_status.to_owned()
+    };
+    (lease, effective_status)
+}
+
 pub(crate) fn build_queue_item_from_row(
     handle: &KbHandle,
     row: QueueEntryRow,
@@ -348,32 +272,8 @@ pub(crate) fn build_queue_item_from_row(
         .or_else(|| fields.get("status").and_then(Value::as_str))
         .unwrap_or("open")
         .to_owned();
-    let durable_claimed = lease.is_none()
-        && handle
-            .schema()
-            .types
-            .get(&row.entry_type)
-            .is_some_and(|tspec| {
-                let current_assignee = fields
-                    .get(&slots.assignee_field)
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty());
-                active_durable_claim_holder(&DurableHolderQuery {
-                    handle,
-                    tspec,
-                    slots,
-                    clean_id: &row.id,
-                    disk_status: &disk_status,
-                    current_assignee,
-                })
-                .is_some()
-            });
-    let effective_status = if lease.is_some() || durable_claimed {
-        slots.effective_in_progress_state.clone()
-    } else {
-        disk_status.clone()
-    };
+    let (lease, effective_status) =
+        reconcile_row_lease_with_disk(handle, &row, &disk_status, &fields, slots, lease);
     let priority = fields
         .get(&slots.priority_field)
         .and_then(Value::as_str)
@@ -392,7 +292,7 @@ pub(crate) fn build_queue_item_from_row(
     let parked_awaiting = opt_str(&slots.parked_awaiting_field);
     let retest_after = opt_str(&slots.retest_after_field);
     let parked = parked_awaiting.is_some();
-    let exclusion_reasons = claimable_exclusion_reasons(&row.id, &fields, slots);
+    let exclusion_reasons = claimable_exclusion_reasons(&row.id, &row.entry_type, &fields, slots);
 
     BuiltQueueRow {
         item: QueueItem {
@@ -432,6 +332,7 @@ pub(crate) fn is_settled_board_lane(tspec: &TypeSpec, spec: &BoardLaneSpec) -> b
 pub(crate) fn check_claim_retest_and_exclusions(
     kb: &str,
     clean_id: &str,
+    entry_type: &str,
     fields: &serde_json::Map<String, Value>,
     slots: &ClaimableSlots,
 ) -> Result<(), FesError> {
@@ -450,7 +351,7 @@ pub(crate) fn check_claim_retest_and_exclusions(
             slots.retest_after_field
         )));
     }
-    let exclusions = claimable_exclusion_reasons(clean_id, fields, slots);
+    let exclusions = claimable_exclusion_reasons(clean_id, entry_type, fields, slots);
     if !exclusions.is_empty() {
         return Err(FesError::new(
             ErrorCode::ValidationFailed,

@@ -63,17 +63,6 @@ fn default_queue_limit() -> usize {
     25
 }
 
-fn default_lease_ttl_secs() -> u64 {
-    1800
-}
-
-fn deserialize_ttl_secs<'de, D>(deserializer: D) -> Result<u64, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Ok(Option::<u64>::deserialize(deserializer)?.unwrap_or_else(default_lease_ttl_secs))
-}
-
 fn default_true() -> bool {
     true
 }
@@ -139,12 +128,9 @@ pub struct QueueClaimRequest {
     pub worker_id: String,
     #[serde(default)]
     pub run_id: Option<String>,
-    #[serde(
-        default = "default_lease_ttl_secs",
-        deserialize_with = "deserialize_ttl_secs"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "crate::json_schema::nullable_u64_schema")]
-    pub ttl_secs: u64,
+    pub ttl_secs: Option<u64>,
     #[serde(default)]
     pub durable: bool,
 }
@@ -155,12 +141,9 @@ pub struct QueueHeartbeatRequest {
     pub kb: Option<String>,
     pub id: String,
     pub worker_id: String,
-    #[serde(
-        default = "default_lease_ttl_secs",
-        deserialize_with = "deserialize_ttl_secs"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "crate::json_schema::nullable_u64_schema")]
-    pub ttl_secs: u64,
+    pub ttl_secs: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -479,7 +462,7 @@ mod tests {
             id: "task-1".to_owned(),
             worker_id: "worker-a".to_owned(),
             run_id: Some("run-7".to_owned()),
-            ttl_secs: 900,
+            ttl_secs: Some(900),
             durable: false,
         });
         let raw = serde_json::to_string(&req).unwrap();
@@ -489,7 +472,7 @@ mod tests {
             panic!("expected QueueClaim variant");
         };
         assert_eq!(c.worker_id, "worker-a");
-        assert_eq!(c.ttl_secs, 900);
+        assert_eq!(c.ttl_secs, Some(900));
 
         let orient_req = Request::Orient(OrientRequest {
             kb: None,

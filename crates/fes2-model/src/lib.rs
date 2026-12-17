@@ -25,6 +25,7 @@ pub mod schema;
 pub mod schema_archive;
 pub mod schema_compat;
 mod schema_validate;
+mod schema_validate_claimable;
 mod schema_validate_orient;
 pub mod templates;
 mod templates_vibecheck;

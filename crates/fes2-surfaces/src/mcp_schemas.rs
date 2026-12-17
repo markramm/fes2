@@ -50,7 +50,7 @@ fn read_query_tools() -> Vec<Value> {
                     "id": { "type": "string", "description": "Focal entry ID or 'kb:id' handle to orient around." },
                     "budget_words": { "type": "integer", "minimum": MIN_BUDGET_WORDS, "maximum": MAX_BUDGET_WORDS, "description": "Override word budget cap from the orient profile." },
                     "claim_worker": { "type": "string", "description": "Atomically acquire a WAL TTL lease on the focal entry for this worker ID (mutates WAL lease state)." },
-                    "claim_ttl_secs": { "type": "integer", "minimum": MIN_LEASE_TTL_SECS, "maximum": MAX_LEASE_TTL_SECS, "description": "Lease TTL in seconds when 'claim_worker' is passed (defaults to 1800)." },
+                    "claim_ttl_secs": { "type": "integer", "minimum": MIN_LEASE_TTL_SECS, "maximum": MAX_LEASE_TTL_SECS, "description": "Lease TTL in seconds when 'claim_worker' is passed (defaults to kb.yaml default_ttl_secs or 1800)." },
                     "claim_durable": { "type": "boolean", "description": "Persist the 'claim_worker' claim durably on disk (status/assignee + .kb/meta/) so it survives cache rebuilds." },
                     "cold_copy": { "type": "boolean", "description": "Blind-review prose mode: strips frontmatter (except subtitle), meta_tail, linked sections, HTML comments, and default internal headings (Work Log, Revision Log, Fact-Check Log, Open Items); defaults to uncapped prose unless budget_words is set, and redacts internal identifiers." },
                     "strip_sections": { "type": "array", "items": { "type": "string" }, "description": "Additional Markdown heading titles to strip under cold_copy (e.g. ['Sources'])." },

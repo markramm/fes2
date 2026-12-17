@@ -162,15 +162,21 @@ fn validate_queue_request_params(request: &Request) -> Result<(), FesError> {
             Ok(())
         }
         Request::QueuePullNext(req) => {
-            validate_lease_ttl_secs(req.ttl_secs)?;
+            if let Some(ttl) = req.ttl_secs {
+                validate_lease_ttl_secs(ttl)?;
+            }
             Ok(())
         }
         Request::QueueClaim(req) => {
-            validate_lease_ttl_secs(req.ttl_secs)?;
+            if let Some(ttl) = req.ttl_secs {
+                validate_lease_ttl_secs(ttl)?;
+            }
             Ok(())
         }
         Request::QueueHeartbeat(req) => {
-            validate_lease_ttl_secs(req.ttl_secs)?;
+            if let Some(ttl) = req.ttl_secs {
+                validate_lease_ttl_secs(ttl)?;
+            }
             Ok(())
         }
         Request::QueuePark(req) => {

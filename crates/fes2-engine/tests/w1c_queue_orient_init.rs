@@ -450,7 +450,7 @@ types:
             id: "w-leased".into(),
             worker_id: "w1".into(),
             run_id: None,
-            ttl_secs: 600,
+            ttl_secs: Some(600),
             durable: false,
         }))
         .unwrap();

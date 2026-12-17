@@ -6,17 +6,6 @@ fn default_queue_limit() -> usize {
     25
 }
 
-fn default_lease_ttl_secs() -> u64 {
-    1800
-}
-
-fn deserialize_ttl_secs<'de, D>(deserializer: D) -> Result<u64, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Ok(Option::<u64>::deserialize(deserializer)?.unwrap_or_else(default_lease_ttl_secs))
-}
-
 fn is_false(v: &bool) -> bool {
     !*v
 }
@@ -213,7 +202,7 @@ pub struct QueueAsksOutcome {
     pub items: Vec<QueueAskItem>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct QueuePullNextRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -221,32 +210,15 @@ pub struct QueuePullNextRequest {
     pub worker_id: Option<String>,
     #[serde(default)]
     pub run_id: Option<String>,
-    #[serde(
-        default = "default_lease_ttl_secs",
-        deserialize_with = "deserialize_ttl_secs"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "crate::json_schema::nullable_u64_schema")]
-    pub ttl_secs: u64,
+    pub ttl_secs: Option<u64>,
     #[serde(default)]
     pub durable: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exclude_prefixes: Vec<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub leaf_only: bool,
-}
-
-impl Default for QueuePullNextRequest {
-    fn default() -> Self {
-        Self {
-            kb: None,
-            worker_id: None,
-            run_id: None,
-            ttl_secs: default_lease_ttl_secs(),
-            durable: false,
-            exclude_prefixes: Vec::new(),
-            leaf_only: false,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

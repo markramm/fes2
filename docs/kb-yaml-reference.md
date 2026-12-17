@@ -164,14 +164,19 @@ state_machine:
 
 Protocols bind declared fields on a `TypeSpec` to compiled index projections, query operators, queue commands, and lint gates. Supported protocol names:
 
-### `claimable` (Pull-Kanban Queues, WAL Leases & Gates)
+### `claimable` (Pull-Kanban Queues, WAL & Write-Through Leases, Dispatch Rules & Gates)
 
 ```yaml
 protocols:
   claimable:
     state: status
     dispatchable_states: [accepted]
-    effective_in_progress_state: in_progress
+    claimed_state: in_progress         # Alias/override for effective_in_progress_state (default: in_progress)
+    release_state: accepted            # State restored on release/park (defaults to first allowed dispatchable state)
+    write_through: false               # Default: false (ephemeral WAL lease). When true, claims persist to disk under KbWriteLock CAS
+    default_ttl_secs: 3600             # Optional per-KB default lease TTL when --ttl / ttl_secs is omitted (default: 1800)
+    claimable_states: [accepted]       # Optional additional claimable states (e.g. [open, in_progress] for v1 reclaim)
+    allow_reclaim_in_progress: false   # When true, allows claiming in_progress entries with empty assignee or expired lease
     review_state: review
     approved_state: done
     assignee: assignee
@@ -180,6 +185,13 @@ protocols:
     blocked_by: blocked_by
     parked_awaiting: parked_awaiting
     retest_after: retest_after
+    exclude_id_prefixes: ["epic-"]     # Exclude entries whose ID starts with any prefix (case-insensitive)
+    exclude_types: ["epic"]            # Exclude entries matching type: or kind: (case-insensitive)
+    exclude_assignees: ["alice", "conductor:*", "*-conductor:*"] # Exact or */? wildcard assignee patterns
+    exclude_if_present: ["parked_awaiting", "human_step"]        # Exclude when field is non-null, non-empty, and not false
+    exclude_blocked: true              # Default: true; exclude unresolved blocked_by / depends_on on ready & retest-due
+    exclude_fields:                    # Optional scalar/list value exclusions (supports dotted paths)
+      human_only: true
     board:
       wip_policy: warn        # Optional WIP limit behavior (`warn` | `strict`)
       lanes:
@@ -193,6 +205,8 @@ protocols:
         done:  ["has_meta:work_log", lint_clean]
 ```
 
+- **Ephemeral vs. write-through claims:** Ephemeral WAL leases (`write_through: false`) are stored only in `<cache_dir>/leases.db` and are **single-host / single-`FES2_CACHE_DIR` only**. Enable `write_through: true` (or pass `--durable`) for dual-running with v1 tools or multi-sandbox workers with distinct `FES2_CACHE_DIR` directories: claims serialize through `.kb/.write.lock`, CAS-patch `status` and `assignee` directly into the entry's frontmatter, and record TTL expiry in `.kb/meta/`.
+- **Declarative dispatch rules:** `exclude_id_prefixes`, `exclude_types`, `exclude_assignees` (supporting `*`/`?` globs), `exclude_if_present` (treating `false`, `null`, `""`, and `[]` as absent), `exclude_fields`, and `exclude_blocked` are evaluated consistently across `queue ready`, `queue pull-next`, `queue retest-due`, `queue check-ready`, `queue claim`, and `orient --claim`.
 - `board.lanes` defines columns returned by `fes queue board` (`include_active_leases: true` projects active WAL-leased items into that lane without mutating disk status).
 - `board.gates.ready` is checked by `fes queue ready`, `fes queue check-ready`, `fes queue claim`, `fes orient --claim`, and `fes lint` (`no_unresolved_blockers`, `has_section:<Heading>`).
 - `board.gates.done` declares completion gates (e.g., `has_meta:<kind>`, `lint_clean`).

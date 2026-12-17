@@ -81,7 +81,7 @@ fn durable_claim_rolls_back_md_patch_when_meta_append_fails() {
             id: "t-rb".into(),
             worker_id: "w1".into(),
             run_id: Some("run-1".into()),
-            ttl_secs: 300,
+            ttl_secs: Some(300),
             durable: true,
         }))
         .unwrap_err();
@@ -98,7 +98,7 @@ fn durable_claim_rolls_back_md_patch_when_meta_append_fails() {
             kb: None,
             worker_id: Some("w2".into()),
             run_id: None,
-            ttl_secs: 300,
+            ttl_secs: Some(300),
             durable: true,
             ..QueuePullNextRequest::default()
         }))
@@ -147,7 +147,7 @@ fn heartbeat_rejects_parked_item_after_cache_wipe() {
         id: "t-park".into(),
         worker_id: "w1".into(),
         run_id: Some("r1".into()),
-        ttl_secs: 300,
+        ttl_secs: Some(300),
         durable: true,
     }))
     .unwrap();
@@ -172,7 +172,7 @@ fn heartbeat_rejects_parked_item_after_cache_wipe() {
             kb: None,
             id: "t-park".into(),
             worker_id: "w1".into(),
-            ttl_secs: 300,
+            ttl_secs: Some(300),
         }))
         .unwrap_err();
     assert_eq!(hb_err.code, ErrorCode::ValidationFailed);
@@ -205,7 +205,7 @@ fn keep_lease_transition_stays_consistent_for_wal_and_durable_claims() {
         id: "t-eph".into(),
         worker_id: "w1".into(),
         run_id: None,
-        ttl_secs: 300,
+        ttl_secs: Some(300),
         durable: false,
     }))
     .unwrap();
@@ -229,7 +229,7 @@ fn keep_lease_transition_stays_consistent_for_wal_and_durable_claims() {
         id: "t-dur".into(),
         worker_id: "w1".into(),
         run_id: None,
-        ttl_secs: 300,
+        ttl_secs: Some(300),
         durable: true,
     }))
     .unwrap();

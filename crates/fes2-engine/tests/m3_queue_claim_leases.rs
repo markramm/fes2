@@ -66,7 +66,7 @@ fn canonical_kb_root_lease_contention_shared_across_two_distinct_libraries() {
             id: "shared-task".into(),
             worker_id: "worker-a".into(),
             run_id: None,
-            ttl_secs: 600,
+            ttl_secs: Some(600),
             durable: false,
         }))
         .unwrap();
@@ -98,7 +98,7 @@ fn canonical_kb_root_lease_contention_shared_across_two_distinct_libraries() {
             id: "shared-task".into(),
             worker_id: "worker-b".into(),
             run_id: None,
-            ttl_secs: 600,
+            ttl_secs: Some(600),
             durable: false,
         }),
         Request::Orient(OrientRequest {
@@ -167,7 +167,7 @@ fn durable_claim_persists_across_full_cache_deletion_and_enforces_ownership() {
             id: "dur-1".into(),
             worker_id: "w-dur".into(),
             run_id: Some("run-d1".into()),
-            ttl_secs: 600,
+            ttl_secs: Some(600),
             durable: true,
         }))
         .unwrap()
@@ -194,7 +194,7 @@ fn durable_claim_persists_across_full_cache_deletion_and_enforces_ownership() {
             kb: None,
             worker_id: Some("w-pull".into()),
             run_id: None,
-            ttl_secs: 600,
+            ttl_secs: Some(600),
             durable: true,
             ..QueuePullNextRequest::default()
         }))
@@ -290,7 +290,7 @@ fn assert_durable_survives_cache_wipe(kb_dir: &Path, cache_dir: &Path, eng: Engi
                 id: "dur-1".into(),
                 worker_id: "rival".into(),
                 run_id: None,
-                ttl_secs: 300,
+                ttl_secs: Some(300),
                 durable: false,
             }))
             .unwrap_err()
@@ -316,7 +316,7 @@ fn assert_durable_survives_cache_wipe(kb_dir: &Path, cache_dir: &Path, eng: Engi
             id: "dur-1".into(),
             worker_id: "w-dur".into(),
             run_id: None,
-            ttl_secs: 600,
+            ttl_secs: Some(600),
             durable: true,
         }))
         .unwrap()
@@ -444,7 +444,7 @@ fn symlinked_kb_root_shares_leases_db_and_renders_local_aliases() {
             id: "sym-task".into(),
             worker_id: "w-primary".into(),
             run_id: Some("run-sym".into()),
-            ttl_secs: 600,
+            ttl_secs: Some(600),
             durable: false,
         }))
         .unwrap();
@@ -481,7 +481,7 @@ fn symlinked_kb_root_shares_leases_db_and_renders_local_aliases() {
                 id: "sym-task".into(),
                 worker_id: "w-rival".into(),
                 run_id: None,
-                ttl_secs: 600,
+                ttl_secs: Some(600),
                 durable: false,
             }))
             .unwrap_err()
