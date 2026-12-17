@@ -459,32 +459,5 @@ pub(crate) fn build_feedback(obj: &Obj, cwd: &Path) -> Result<Request, FesError>
 }
 
 pub(crate) fn parse_meta_kind(raw: &str) -> Result<MetaKind, FesError> {
-    match raw.trim().to_ascii_lowercase().replace('-', "_").as_str() {
-        "verification" => Ok(MetaKind::Verification),
-        "sweep" => Ok(MetaKind::Sweep),
-        "challenge" => Ok(MetaKind::Challenge),
-        "work_log" => Ok(MetaKind::WorkLog),
-        "pass_log" => Ok(MetaKind::PassLog),
-        "review" => Ok(MetaKind::Review),
-        "absorption" => Ok(MetaKind::Absorption),
-        "comment" => Ok(MetaKind::Comment),
-        _ => Err(FesError::new(
-            ErrorCode::InvalidArgument,
-            format!("unknown meta kind '{raw}'"),
-        )
-        .with_did_you_mean(
-            [
-                "verification",
-                "sweep",
-                "challenge",
-                "work_log",
-                "pass_log",
-                "review",
-                "absorption",
-                "comment",
-            ]
-            .map(str::to_owned)
-            .to_vec(),
-        )),
-    }
+    MetaKind::parse(raw)
 }

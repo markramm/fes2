@@ -71,6 +71,7 @@ fn exec_orient_inner(
     mut index: OrientIndex<'_>,
     req: &OrientRequest,
 ) -> Result<OrientOutcome, FesError> {
+    cold::validate_cold_copy_args(req)?;
     if req.claim_durable && req.claim_worker.is_none() {
         return Err(FesError::new(
             ErrorCode::InvalidArgument,
@@ -234,7 +235,11 @@ fn prepare_profile_focal(
     let budget = req.budget_words.unwrap_or(prof.budget_words);
     let priority_kinds = effective_priority_kinds(prof, focal_sec_opt);
     if req.cold_copy {
-        cold::strip_for_cold_copy(focal, Some(handle));
+        cold::strip_for_cold_copy(focal, Some(handle), &req.strip_sections);
+        if req.budget_words.is_none() {
+            left_out.clear();
+            return focal.body.split_whitespace().count();
+        }
     } else if let Some(focal_sec) = focal_sec_opt {
         apply_focal_section_filters(focal, prof, focal_sec, left_out);
     } else if prof.meta_tail_cap_words.is_some() || !prof.priority_kinds.is_empty() {

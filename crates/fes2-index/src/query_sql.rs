@@ -4,10 +4,12 @@ use crate::epistemic_sql::{
 use crate::query::LexicalCandidate;
 use crate::query_protocol::ProtocolWherePlan;
 use crate::query_sort::{CandidateRow, SortSpec};
-use crate::query_where::{CompiledWhere, WhereOp, WhereVal};
+use crate::query_where::{
+    build_builtin_op_sql, build_list_op_sql, build_scalar_op_sql, builtin_entry_col, CompiledWhere,
+};
 use crate::schema_sql::SqliteIndex;
 use crate::sync_entry::sql_err;
-use fes2_model::{EpistemicState, ErrorCode, FesError, QueryRequest, ReadScope};
+use fes2_model::{EpistemicState, ErrorCode, FesError, MetaKind, QueryRequest, ReadScope};
 use fes2_protocols::parse_temporal_bounds;
 use rusqlite::{params_from_iter, types::Value as SqlValue};
 use std::collections::HashMap;
@@ -48,6 +50,7 @@ impl SqlFilterPlan {
         plan.push_kb_filter(searched_kbs);
         plan.push_type_filter(req);
         plan.push_tag_filter(req);
+        plan.push_meta_filter(req)?;
         plan.push_date_range_filter(req)?;
         for clause in compiled_where {
             plan.push_compiled_where(clause);
@@ -146,6 +149,46 @@ impl SqlFilterPlan {
         for tag in wanted {
             self.args.push(SqlValue::Text(tag.to_owned()));
         }
+    }
+
+    fn push_meta_filter(&mut self, req: &QueryRequest) -> Result<(), FesError> {
+        if !req.meta_kinds.is_empty() {
+            let mut canonical = Vec::with_capacity(req.meta_kinds.len());
+            for raw in &req.meta_kinds {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    return Err(FesError::new(
+                        ErrorCode::InvalidArgument,
+                        "meta kind filter cannot be empty",
+                    ));
+                }
+                let kind_str = MetaKind::parse(trimmed)?.as_str();
+                if !canonical.contains(&kind_str) {
+                    canonical.push(kind_str);
+                }
+            }
+            if canonical.len() == 1 {
+                self.where_parts.push(
+                    "EXISTS (SELECT 1 FROM idx_meta_record m WHERE m.kb = e.kb AND m.id = e.id AND m.kind = ?)"
+                        .to_owned(),
+                );
+                self.args.push(SqlValue::Text(canonical[0].to_owned()));
+            } else {
+                let ph = vec!["?"; canonical.len()].join(", ");
+                self.where_parts.push(format!(
+                    "EXISTS (SELECT 1 FROM idx_meta_record m WHERE m.kb = e.kb AND m.id = e.id AND m.kind IN ({ph}))"
+                ));
+                for kind_str in canonical {
+                    self.args.push(SqlValue::Text(kind_str.to_owned()));
+                }
+            }
+        } else if req.has_meta {
+            self.where_parts.push(
+                "EXISTS (SELECT 1 FROM idx_meta_record m WHERE m.kb = e.kb AND m.id = e.id)"
+                    .to_owned(),
+            );
+        }
+        Ok(())
     }
 
     fn push_date_range_filter(&mut self, req: &QueryRequest) -> Result<(), FesError> {
@@ -277,139 +320,6 @@ impl SqlFilterPlan {
             self.args.extend(group.args.iter().cloned());
         }
     }
-}
-
-fn builtin_entry_col(field: &str) -> Option<&'static str> {
-    match field {
-        "kb" => Some("e.kb"),
-        "id" => Some("e.id"),
-        "title" => Some("e.title"),
-        "entry_type" => Some("e.entry_type"),
-        _ => None,
-    }
-}
-
-fn build_scalar_op_sql(op: &WhereOp) -> (String, Vec<SqlValue>) {
-    match op {
-        WhereOp::Eq(rhs) => scalar_eq_or_ne(rhs, true),
-        WhereOp::Ne(rhs) => scalar_eq_or_ne(rhs, false),
-        WhereOp::Gt(rhs) => scalar_ord(rhs, ">"),
-        WhereOp::Gte(rhs) => scalar_ord(rhs, ">="),
-        WhereOp::Lt(rhs) => scalar_ord(rhs, "<"),
-        WhereOp::Lte(rhs) => scalar_ord(rhs, "<="),
-        WhereOp::In(items) => {
-            if items.iter().all(|v| v.num.is_none()) {
-                let ph = vec!["?"; items.len()].join(", ");
-                let args = items
-                    .iter()
-                    .map(|v| SqlValue::Text(v.text.clone()))
-                    .collect();
-                (format!("s.val_text IN ({ph})"), args)
-            } else {
-                let mut parts = Vec::with_capacity(items.len());
-                let mut args = Vec::new();
-                for item in items {
-                    let (p, mut a) = scalar_eq_or_ne(item, true);
-                    parts.push(p);
-                    args.append(&mut a);
-                }
-                (format!("({})", parts.join(" OR ")), args)
-            }
-        }
-    }
-}
-
-fn scalar_eq_or_ne(rhs: &WhereVal, is_eq: bool) -> (String, Vec<SqlValue>) {
-    let cmp = if is_eq { "=" } else { "!=" };
-    if let Some(num) = rhs.num {
-        (
-            format!("((s.val_num IS NOT NULL AND s.val_num {cmp} ?) OR (s.val_num IS NULL AND s.val_text {cmp} ?))"),
-            vec![SqlValue::Real(num), SqlValue::Text(rhs.text.clone())],
-        )
-    } else {
-        (
-            format!("s.val_text {cmp} ?"),
-            vec![SqlValue::Text(rhs.text.clone())],
-        )
-    }
-}
-
-fn scalar_ord(rhs: &WhereVal, cmp: &str) -> (String, Vec<SqlValue>) {
-    if let Some(num) = rhs.num {
-        (
-            format!("(s.val_num IS NOT NULL AND s.val_num {cmp} ?)"),
-            vec![SqlValue::Real(num)],
-        )
-    } else {
-        (
-            format!("s.val_text {cmp} ?"),
-            vec![SqlValue::Text(rhs.text.clone())],
-        )
-    }
-}
-
-fn build_list_op_sql(field: &str, op: &WhereOp) -> Option<(String, Vec<SqlValue>)> {
-    match op {
-        WhereOp::Eq(rhs) => Some((
-            "EXISTS (SELECT 1 FROM idx_field_list l WHERE l.kb = e.kb AND l.id = e.id AND l.field = ? AND l.item_text = ?)".to_owned(),
-            vec![SqlValue::Text(field.to_owned()), SqlValue::Text(rhs.text.clone())],
-        )),
-        WhereOp::Ne(rhs) => Some((
-            "(EXISTS (SELECT 1 FROM idx_field_list l WHERE l.kb = e.kb AND l.id = e.id AND l.field = ?) \
-              AND NOT EXISTS (SELECT 1 FROM idx_field_list l WHERE l.kb = e.kb AND l.id = e.id AND l.field = ? AND l.item_text = ?))".to_owned(),
-            vec![
-                SqlValue::Text(field.to_owned()),
-                SqlValue::Text(field.to_owned()),
-                SqlValue::Text(rhs.text.clone()),
-            ],
-        )),
-        WhereOp::In(items) => {
-            let ph = vec!["?"; items.len()].join(", ");
-            let mut args = vec![SqlValue::Text(field.to_owned())];
-            for item in items {
-                args.push(SqlValue::Text(item.text.clone()));
-            }
-            Some((
-                format!(
-                    "EXISTS (SELECT 1 FROM idx_field_list l WHERE l.kb = e.kb AND l.id = e.id AND l.field = ? AND l.item_text IN ({ph}))"
-                ),
-                args,
-            ))
-        }
-        WhereOp::Gt(_) | WhereOp::Gte(_) | WhereOp::Lt(_) | WhereOp::Lte(_) => None,
-    }
-}
-
-fn build_builtin_op_sql(col: &str, op: &WhereOp) -> Option<(String, Vec<SqlValue>)> {
-    match op {
-        WhereOp::Eq(rhs) => Some((format!("{col} = ?"), vec![SqlValue::Text(rhs.text.clone())])),
-        WhereOp::Ne(rhs) => Some((
-            format!("{col} != ?"),
-            vec![SqlValue::Text(rhs.text.clone())],
-        )),
-        WhereOp::Gt(rhs) => builtin_ord(col, rhs, ">"),
-        WhereOp::Gte(rhs) => builtin_ord(col, rhs, ">="),
-        WhereOp::Lt(rhs) => builtin_ord(col, rhs, "<"),
-        WhereOp::Lte(rhs) => builtin_ord(col, rhs, "<="),
-        WhereOp::In(items) => {
-            let ph = vec!["?"; items.len()].join(", ");
-            let args = items
-                .iter()
-                .map(|v| SqlValue::Text(v.text.clone()))
-                .collect();
-            Some((format!("{col} IN ({ph})"), args))
-        }
-    }
-}
-
-fn builtin_ord(col: &str, rhs: &WhereVal, cmp: &str) -> Option<(String, Vec<SqlValue>)> {
-    if rhs.num.is_some() {
-        return None;
-    }
-    Some((
-        format!("{col} {cmp} ?"),
-        vec![SqlValue::Text(rhs.text.clone())],
-    ))
 }
 
 /// Returns `(optional_join_sql, order_by_sql)` when `spec` can be sorted directly in SQL

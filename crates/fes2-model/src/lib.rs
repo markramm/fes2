@@ -18,6 +18,7 @@ pub mod queue;
 pub mod queue_workflows;
 pub mod registry;
 pub mod request;
+mod request_types;
 pub mod schema;
 pub mod schema_archive;
 mod schema_validate;

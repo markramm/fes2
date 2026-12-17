@@ -76,6 +76,7 @@ fn orient_claim_req(id: &str, worker: &str) -> Request {
         claim_ttl_secs: Some(300),
         claim_durable: false,
         cold_copy: false,
+        strip_sections: Vec::new(),
         from_index: false,
     })
 }

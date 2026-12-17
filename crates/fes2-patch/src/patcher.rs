@@ -1,6 +1,8 @@
 use crate::document::{parse_entry, split_lines_with_offsets, ParsedEntry};
 use crate::frontmatter_scan::{is_block_scalar_header, split_top_level_key_colon};
-use crate::markdown_scan::{is_closing_fence_line, scan_body_wikilink_spans};
+use crate::markdown_scan::{
+    find_trailing_thematic_break_offset, is_closing_fence_line, scan_body_wikilink_spans,
+};
 use crate::yaml_emit::{format_yaml_inline_value, format_yaml_top_level_field};
 use fes2_model::{EntryId, ErrorCode, FesError, PatchOp};
 use similar::TextDiff;
@@ -302,13 +304,28 @@ fn apply_append_section(
         .iter()
         .find(|h| h.slug == target_slug || h.title.eq_ignore_ascii_case(heading_query))
     {
-        let existing = doc.raw[h.content_byte_start..h.subtree_byte_end].trim_end();
-        let mut out = String::with_capacity(doc.raw.len() + clean.len() + 8);
+        let section_raw = &doc.raw[h.content_byte_start..h.subtree_byte_end];
+        let mut out = String::with_capacity(doc.raw.len() + clean.len() + 12);
         out.push_str(&doc.raw[..h.content_byte_start]);
-        if existing.is_empty() {
-            out.push_str(&format!("{nl}{clean}{nl}{nl}"));
+        if let Some(hr_offset) = find_trailing_thematic_break_offset(section_raw) {
+            let before_trimmed = section_raw[..hr_offset].trim_end();
+            let hr_tail = &section_raw[hr_offset..];
+            if before_trimmed.is_empty() {
+                out.push_str(&format!("{nl}{clean}{nl}{nl}"));
+            } else {
+                out.push_str(&format!("{before_trimmed}{nl}{clean}{nl}{nl}"));
+            }
+            out.push_str(hr_tail);
+            if !hr_tail.ends_with('\n') {
+                out.push_str(nl);
+            }
         } else {
-            out.push_str(&format!("{existing}{nl}{clean}{nl}{nl}"));
+            let existing = section_raw.trim_end();
+            if existing.is_empty() {
+                out.push_str(&format!("{nl}{clean}{nl}{nl}"));
+            } else {
+                out.push_str(&format!("{existing}{nl}{clean}{nl}{nl}"));
+            }
         }
         out.push_str(&doc.raw[h.subtree_byte_end..]);
         Ok(out)

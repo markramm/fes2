@@ -1,4 +1,5 @@
 use fes2_model::{ErrorCode, FesError, WhereClause, WhereOperator};
+use rusqlite::types::Value as SqlValue;
 
 #[derive(Debug, Clone)]
 pub(crate) struct WhereVal {
@@ -107,4 +108,137 @@ fn is_valid_field_name(field: &str) -> bool {
         && field
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
+
+pub(crate) fn builtin_entry_col(field: &str) -> Option<&'static str> {
+    match field {
+        "kb" => Some("e.kb"),
+        "id" => Some("e.id"),
+        "title" => Some("e.title"),
+        "entry_type" => Some("e.entry_type"),
+        _ => None,
+    }
+}
+
+pub(crate) fn build_scalar_op_sql(op: &WhereOp) -> (String, Vec<SqlValue>) {
+    match op {
+        WhereOp::Eq(rhs) => scalar_eq_or_ne(rhs, true),
+        WhereOp::Ne(rhs) => scalar_eq_or_ne(rhs, false),
+        WhereOp::Gt(rhs) => scalar_ord(rhs, ">"),
+        WhereOp::Gte(rhs) => scalar_ord(rhs, ">="),
+        WhereOp::Lt(rhs) => scalar_ord(rhs, "<"),
+        WhereOp::Lte(rhs) => scalar_ord(rhs, "<="),
+        WhereOp::In(items) => {
+            if items.iter().all(|v| v.num.is_none()) {
+                let ph = vec!["?"; items.len()].join(", ");
+                let args = items
+                    .iter()
+                    .map(|v| SqlValue::Text(v.text.clone()))
+                    .collect();
+                (format!("s.val_text IN ({ph})"), args)
+            } else {
+                let mut parts = Vec::with_capacity(items.len());
+                let mut args = Vec::new();
+                for item in items {
+                    let (p, mut a) = scalar_eq_or_ne(item, true);
+                    parts.push(p);
+                    args.append(&mut a);
+                }
+                (format!("({})", parts.join(" OR ")), args)
+            }
+        }
+    }
+}
+
+fn scalar_eq_or_ne(rhs: &WhereVal, is_eq: bool) -> (String, Vec<SqlValue>) {
+    let cmp = if is_eq { "=" } else { "!=" };
+    if let Some(num) = rhs.num {
+        (
+            format!("((s.val_num IS NOT NULL AND s.val_num {cmp} ?) OR (s.val_num IS NULL AND s.val_text {cmp} ?))"),
+            vec![SqlValue::Real(num), SqlValue::Text(rhs.text.clone())],
+        )
+    } else {
+        (
+            format!("s.val_text {cmp} ?"),
+            vec![SqlValue::Text(rhs.text.clone())],
+        )
+    }
+}
+
+fn scalar_ord(rhs: &WhereVal, cmp: &str) -> (String, Vec<SqlValue>) {
+    if let Some(num) = rhs.num {
+        (
+            format!("(s.val_num IS NOT NULL AND s.val_num {cmp} ?)"),
+            vec![SqlValue::Real(num)],
+        )
+    } else {
+        (
+            format!("s.val_text {cmp} ?"),
+            vec![SqlValue::Text(rhs.text.clone())],
+        )
+    }
+}
+
+pub(crate) fn build_list_op_sql(field: &str, op: &WhereOp) -> Option<(String, Vec<SqlValue>)> {
+    match op {
+        WhereOp::Eq(rhs) => Some((
+            "EXISTS (SELECT 1 FROM idx_field_list l WHERE l.kb = e.kb AND l.id = e.id AND l.field = ? AND l.item_text = ?)".to_owned(),
+            vec![SqlValue::Text(field.to_owned()), SqlValue::Text(rhs.text.clone())],
+        )),
+        WhereOp::Ne(rhs) => Some((
+            "(EXISTS (SELECT 1 FROM idx_field_list l WHERE l.kb = e.kb AND l.id = e.id AND l.field = ?) \
+              AND NOT EXISTS (SELECT 1 FROM idx_field_list l WHERE l.kb = e.kb AND l.id = e.id AND l.field = ? AND l.item_text = ?))".to_owned(),
+            vec![
+                SqlValue::Text(field.to_owned()),
+                SqlValue::Text(field.to_owned()),
+                SqlValue::Text(rhs.text.clone()),
+            ],
+        )),
+        WhereOp::In(items) => {
+            let ph = vec!["?"; items.len()].join(", ");
+            let mut args = vec![SqlValue::Text(field.to_owned())];
+            for item in items {
+                args.push(SqlValue::Text(item.text.clone()));
+            }
+            Some((
+                format!(
+                    "EXISTS (SELECT 1 FROM idx_field_list l WHERE l.kb = e.kb AND l.id = e.id AND l.field = ? AND l.item_text IN ({ph}))"
+                ),
+                args,
+            ))
+        }
+        WhereOp::Gt(_) | WhereOp::Gte(_) | WhereOp::Lt(_) | WhereOp::Lte(_) => None,
+    }
+}
+
+pub(crate) fn build_builtin_op_sql(col: &str, op: &WhereOp) -> Option<(String, Vec<SqlValue>)> {
+    match op {
+        WhereOp::Eq(rhs) => Some((format!("{col} = ?"), vec![SqlValue::Text(rhs.text.clone())])),
+        WhereOp::Ne(rhs) => Some((
+            format!("{col} != ?"),
+            vec![SqlValue::Text(rhs.text.clone())],
+        )),
+        WhereOp::Gt(rhs) => builtin_ord(col, rhs, ">"),
+        WhereOp::Gte(rhs) => builtin_ord(col, rhs, ">="),
+        WhereOp::Lt(rhs) => builtin_ord(col, rhs, "<"),
+        WhereOp::Lte(rhs) => builtin_ord(col, rhs, "<="),
+        WhereOp::In(items) => {
+            let ph = vec!["?"; items.len()].join(", ");
+            let args = items
+                .iter()
+                .map(|v| SqlValue::Text(v.text.clone()))
+                .collect();
+            Some((format!("{col} IN ({ph})"), args))
+        }
+    }
+}
+
+fn builtin_ord(col: &str, rhs: &WhereVal, cmp: &str) -> Option<(String, Vec<SqlValue>)> {
+    if rhs.num.is_some() {
+        return None;
+    }
+    Some((
+        format!("{col} {cmp} ?"),
+        vec![SqlValue::Text(rhs.text.clone())],
+    ))
 }

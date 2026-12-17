@@ -38,6 +38,8 @@ pub(crate) fn build_match_basis(
         || req.until.is_some()
         || !plain_clauses.is_empty()
         || req.epistemic_filter.is_some()
+        || req.has_meta
+        || !req.meta_kinds.is_empty()
     {
         match_basis.push("structured_facets".to_owned());
     }

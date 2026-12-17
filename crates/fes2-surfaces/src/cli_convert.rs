@@ -27,7 +27,7 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
         Commands::Migrate(m) => Ok(build_migrate_request(m, base_cwd)),
         Commands::Sync { kb, embed } => Ok(Request::Sync { kb, embed }),
         Commands::Health => Ok(Request::Health),
-        Commands::Schema { kb, entry_type } => {
+        Commands::Schema { kb, entry_type, .. } => {
             Ok(Request::Schema(SchemaRequest { kb, entry_type }))
         }
         Commands::Move {
@@ -179,6 +179,7 @@ fn build_orient_request(cmd: Commands) -> Result<Request, FesError> {
         ttl,
         durable,
         cold_copy,
+        strip_sections,
         from_index,
     } = cmd
     {
@@ -191,6 +192,7 @@ fn build_orient_request(cmd: Commands) -> Result<Request, FesError> {
             claim_ttl_secs: ttl,
             claim_durable: durable,
             cold_copy,
+            strip_sections,
             from_index,
         }))
     } else {

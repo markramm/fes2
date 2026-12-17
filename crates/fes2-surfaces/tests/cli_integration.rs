@@ -43,6 +43,7 @@ fn dogfoods_cleanly_on_real_fes2_kb() {
             claim_ttl_secs: None,
             claim_durable: false,
             cold_copy: false,
+            strip_sections: Vec::new(),
             from_index: false,
         }))
         .unwrap()
@@ -256,6 +257,7 @@ fn orient_exposes_schema_and_single_scalar_coerces_on_ref_list() {
             claim_ttl_secs: None,
             claim_durable: false,
             cold_copy: false,
+            strip_sections: Vec::new(),
             from_index: false,
         }))
         .unwrap()

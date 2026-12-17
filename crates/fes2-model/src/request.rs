@@ -13,80 +13,13 @@ use crate::queue_workflows::{
     QueueParkRequest, QueuePullNextRequest, QueueRetestDueRequest, QueueReviewQueueRequest,
     QueueReviewRequest, QueueSubmitRequest,
 };
+pub use crate::request_types::{
+    FeedbackRequest, InitRequest, InitTemplate, MigrateRequest, PatchOp,
+};
 use crate::where_clause::WhereClause;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-
-/// Starter `kb.yaml` templates supporting progressive formalization across team archetypes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum InitTemplate {
-    /// Zero-ceremony progressive formalization (notes, claims/hypotheses, syntheses).
-    Notes,
-    /// Truth-functional research & discovery (observations, hypotheses, claims, sources, syntheses, tickets).
-    Research,
-    /// Editorial drafting, revision, and adversarial fact-checking workflow (drafts, claims, sources, notes).
-    Editorial,
-    /// Software architecture & pull-kanban (notes, ADRs, components, validations, conventions, backlog).
-    Software,
-    /// Product-planning & visual design workspace (comps, framework notes, ADRs, designs, milestones, backlog).
-    Vibecheck,
-    /// Minimal empty v2 `kb.yaml` with `note` only.
-    Empty,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub enum PatchOp {
-    Set {
-        field: String,
-        value: serde_json::Value,
-    },
-    Append {
-        field: String,
-        value: serde_json::Value,
-    },
-    Remove {
-        field: String,
-        value: serde_json::Value,
-    },
-    Unset {
-        field: String,
-    },
-    ReplaceSection {
-        heading: String,
-        content: String,
-    },
-    AppendSection {
-        heading: String,
-        content: String,
-    },
-    ReplaceBlock {
-        block_id: String,
-        content: String,
-    },
-    ReplaceBody {
-        content: String,
-    },
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct InitRequest {
-    #[serde(default = "default_cwd")]
-    pub dir: std::path::PathBuf,
-    #[serde(default)]
-    pub name: Option<String>,
-    #[serde(default = "default_init_template")]
-    pub template: InitTemplate,
-}
-
-fn default_cwd() -> std::path::PathBuf {
-    std::path::PathBuf::from(".")
-}
-
-fn default_init_template() -> InitTemplate {
-    InitTemplate::Notes
-}
 
 fn default_true() -> bool {
     true
@@ -98,14 +31,6 @@ fn default_entry_type() -> String {
 
 fn default_meta_target() -> String {
     "entry".to_owned()
-}
-
-fn default_feedback_persona() -> String {
-    "agent".to_owned()
-}
-
-fn default_feedback_context() -> String {
-    "rpc".to_owned()
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
@@ -120,6 +45,7 @@ pub struct OrientRequest {
     #[serde(alias = "durable")]
     pub claim_durable: bool,
     pub cold_copy: bool,
+    pub strip_sections: Vec<String>,
     pub from_index: bool,
 }
 
@@ -157,6 +83,8 @@ pub struct QueryRequest {
     #[serde(alias = "where")]
     pub where_clauses: Vec<WhereClause>,
     pub epistemic_filter: Option<EpistemicState>,
+    pub has_meta: bool,
+    pub meta_kinds: Vec<String>,
     pub group_by: Option<String>,
     pub sort: Option<String>,
     pub since: Option<String>,
@@ -181,6 +109,8 @@ impl Default for QueryRequest {
             tags: Vec::new(),
             where_clauses: Vec::new(),
             epistemic_filter: None,
+            has_meta: false,
+            meta_kinds: Vec::new(),
             group_by: None,
             sort: None,
             since: None,
@@ -372,50 +302,6 @@ pub struct LintRequest {
     pub permissive: bool,
     /// Emphasize per-KB rollup summary (omitting per-finding lines in text/markdown views).
     pub summary: bool,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
-pub struct MigrateRequest {
-    pub source: std::path::PathBuf,
-    #[serde(default)]
-    pub out: Option<std::path::PathBuf>,
-    #[serde(default)]
-    pub in_place: bool,
-    #[serde(default)]
-    pub force: bool,
-    #[serde(default)]
-    pub dry_run: bool,
-    #[serde(default)]
-    pub max_entries: Option<usize>,
-    /// Override target KB name during migration.
-    #[serde(default)]
-    pub kb_name: Option<String>,
-    /// Pre-flight ID pinning mode: insert missing `id:` lines while preserving existing IDs and bodies.
-    #[serde(default)]
-    pub pin_ids: bool,
-    /// Normalize legacy `type:` spelling drift into canonical kebab-case schema type names.
-    #[serde(default)]
-    pub normalize_types: bool,
-    /// Optional YAML/JSON mapping file of explicit legacy-to-canonical type overrides.
-    #[serde(default)]
-    pub type_map: Option<std::path::PathBuf>,
-    /// Rewrite unambiguous bare `[[slug]]` cross-KB wikilinks to `[[target-kb:slug]]`.
-    #[serde(default)]
-    pub qualify_cross_kb_links: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct FeedbackRequest {
-    #[serde(default = "default_cwd")]
-    pub dir: std::path::PathBuf,
-    pub slug: String,
-    #[serde(default = "default_feedback_persona")]
-    pub persona: String,
-    #[serde(default = "default_feedback_context")]
-    pub command_context: String,
-    pub friction: String,
-    #[serde(default)]
-    pub worked_well: Option<String>,
 }
 
 macro_rules! define_request_enum {

@@ -58,7 +58,7 @@ pub fn build_mcp_request(name: &str, args: &Value, cwd: &Path) -> Result<Request
 fn build_orient(obj: &Obj) -> Result<Request, FesError> {
     reject_unknown_csv(
         obj,
-        "kb,profile,id,budget_words,claim_worker,claim_ttl_secs,claim_durable,cold_copy,from_index",
+        "kb,profile,id,budget_words,claim_worker,claim_ttl_secs,claim_durable,cold_copy,strip_sections,from_index",
     )?;
     let budget_words = opt_min_usize(obj, "budget_words", 1)?;
     let claim_ttl_secs = opt_u64(obj, "claim_ttl_secs")?;
@@ -77,6 +77,7 @@ fn build_orient(obj: &Obj) -> Result<Request, FesError> {
         claim_ttl_secs,
         claim_durable: opt_bool(obj, "claim_durable")?.unwrap_or(false),
         cold_copy: opt_bool(obj, "cold_copy")?.unwrap_or(false),
+        strip_sections: opt_str_list(obj, "strip_sections")?,
         from_index: opt_bool(obj, "from_index")?.unwrap_or(false),
     }))
 }
@@ -84,7 +85,7 @@ fn build_orient(obj: &Obj) -> Result<Request, FesError> {
 fn build_query(obj: &Obj) -> Result<Request, FesError> {
     reject_unknown_csv(
         obj,
-        "kbs,text,mode,rerank,entry_type,entry_types,tag,tags,where,epistemic,group_by,sort,since,until,include_fields,fields,facets_only,limit,offset",
+        "kbs,text,mode,rerank,entry_type,entry_types,tag,tags,where,epistemic,has_meta,meta_kind,meta_kinds,group_by,sort,since,until,include_fields,fields,facets_only,limit,offset",
     )?;
     let mode = match opt_str(obj, "mode")? {
         Some(raw) => parse_search_mode(&raw)?,
@@ -96,6 +97,15 @@ fn build_query(obj: &Obj) -> Result<Request, FesError> {
         Some(raw) => Some(parse_epistemic(&raw)?),
         None => None,
     };
+    let (_, raw_meta_kinds) = merge_single_and_list(obj, "meta_kind", "meta_kinds")?;
+    let mut meta_kinds = Vec::with_capacity(raw_meta_kinds.len());
+    for raw in &raw_meta_kinds {
+        let canonical = parse_meta_kind(raw)?.as_str().to_owned();
+        if !meta_kinds.contains(&canonical) {
+            meta_kinds.push(canonical);
+        }
+    }
+    let has_meta = opt_bool(obj, "has_meta")?.unwrap_or(false) || !meta_kinds.is_empty();
     let (entry_type, entry_types) = merge_single_and_list(obj, "entry_type", "entry_types")?;
     let (tag, tags) = merge_single_and_list(obj, "tag", "tags")?;
     let group_by = opt_str(obj, "group_by")?;
@@ -113,6 +123,8 @@ fn build_query(obj: &Obj) -> Result<Request, FesError> {
         tags,
         where_clauses,
         epistemic_filter,
+        has_meta,
+        meta_kinds,
         group_by,
         sort: opt_str(obj, "sort")?,
         since: opt_str(obj, "since")?,

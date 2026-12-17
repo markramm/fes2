@@ -44,6 +44,7 @@ mod render_meta;
 mod render_orient;
 pub mod render_queue;
 pub mod render_schema;
+mod render_schema_compact;
 pub mod setup_skill;
 
 use clap::Parser;
@@ -96,14 +97,7 @@ where
         return code;
     }
 
-    let tags_only = matches!(cli.command, Commands::Tags(_));
-    let meta_latest_only = matches!(cli.command, Commands::Meta(MetaSubcommand::Log { .. }));
-    let (meta_compact, meta_limit) =
-        if let Commands::Meta(MetaSubcommand::List { compact, limit, .. }) = &cli.command {
-            (*compact, *limit)
-        } else {
-            (false, None)
-        };
+    let mut view = render_view_for_command(&cli.command);
     let request = match into_engine_request(cli.command, &cwd) {
         Ok(req) => req,
         Err(err) => {
@@ -112,7 +106,7 @@ where
         }
     };
 
-    let hide_entry_fields = should_hide_entry_fields(&request);
+    view.hide_entry_fields = should_hide_entry_fields(&request);
 
     let principal = fes2_model::Principal::local(cli_convert::resolve_actor(None));
     let exec_result = if let Some(daemon_res) =
@@ -131,17 +125,7 @@ where
                 let summary = format_unreadable_kbs_warning(unreadable);
                 let _ = writeln!(std::io::stderr().lock(), "{summary}");
             }
-            let rendered = render_outcome_with_view(
-                &outcome,
-                format,
-                RenderView {
-                    hide_entry_fields,
-                    tags_only,
-                    meta_latest_only,
-                    meta_compact,
-                    meta_limit,
-                },
-            );
+            let rendered = render_outcome_with_view(&outcome, format, view);
             if (!rendered.is_empty() || !matches!(format, OutputFormat::Ids | OutputFormat::Jsonl))
                 && !write_stdout_line(&rendered)
             {
@@ -163,6 +147,30 @@ where
             emit_error(&err, format);
             err.code.exit_category().exit_code()
         }
+    }
+}
+
+fn render_view_for_command(cmd: &Commands) -> RenderView {
+    let (meta_compact, meta_limit) =
+        if let Commands::Meta(MetaSubcommand::List { compact, limit, .. }) = cmd {
+            (*compact, *limit)
+        } else {
+            (false, None)
+        };
+    RenderView {
+        hide_entry_fields: false,
+        tags_only: matches!(cmd, Commands::Tags(_)),
+        meta_latest_only: matches!(cmd, Commands::Meta(MetaSubcommand::Log { .. })),
+        meta_compact,
+        meta_limit,
+        schema_compact: matches!(
+            cmd,
+            Commands::Schema {
+                entry_type: None,
+                verbose: false,
+                ..
+            }
+        ),
     }
 }
 

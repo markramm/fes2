@@ -487,3 +487,81 @@ fn find_body_start_line_idx(raw: &str, lines: &[RawLine<'_>]) -> usize {
     }
     0
 }
+
+fn is_hyphen_thematic_break(line: &str) -> bool {
+    let leading_spaces = line.bytes().take_while(|&b| b == b' ').count();
+    leading_spaces <= 3 && line[leading_spaces..].starts_with('-')
+}
+
+fn is_non_paragraph_block_line(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    trimmed.starts_with('>')
+        || is_list_item_prefix(trimmed)
+        || parse_atx_heading(line).is_some()
+        || is_thematic_break(line)
+}
+
+/// Returns the byte offset within `section_raw` of a trailing thematic break line
+/// (`---`, `***`, or `___`) when it is the last non-blank line of the section and lies
+/// outside fenced code blocks, indented code blocks, HTML comments, and setext headings.
+pub(crate) fn find_trailing_thematic_break_offset(section_raw: &str) -> Option<usize> {
+    let lines = split_lines_with_offsets(section_raw);
+    let mut fence = None;
+    let mut prev_blank = true;
+    let mut in_indented = false;
+    let mut in_html_comment = false;
+    let mut prev_paragraph_line = false;
+    let mut last_non_blank: Option<(usize, bool)> = None;
+
+    for line in &lines {
+        if in_html_comment {
+            let _ = is_html_comment_line(&mut in_html_comment, line.text);
+            if !line.text.trim().is_empty() {
+                last_non_blank = Some((line.byte_start, false));
+            }
+            prev_blank = !in_html_comment;
+            in_indented = false;
+            prev_paragraph_line = false;
+            continue;
+        }
+        if is_fence_delimiter_line(&mut fence, line.text) || fence.is_some() {
+            if !line.text.trim().is_empty() {
+                last_non_blank = Some((line.byte_start, false));
+            }
+            prev_blank = fence.is_none();
+            in_indented = false;
+            prev_paragraph_line = false;
+            continue;
+        }
+        if line.text.trim().is_empty() {
+            prev_blank = true;
+            in_indented = false;
+            prev_paragraph_line = false;
+            continue;
+        }
+        if is_indented_code_line(&mut prev_blank, &mut in_indented, line.text) {
+            last_non_blank = Some((line.byte_start, false));
+            prev_paragraph_line = false;
+            continue;
+        }
+        if is_html_comment_line(&mut in_html_comment, line.text) {
+            last_non_blank = Some((line.byte_start, false));
+            prev_blank = !in_html_comment;
+            in_indented = false;
+            prev_paragraph_line = false;
+            continue;
+        }
+        if is_thematic_break(line.text) {
+            let is_setext_underline = prev_paragraph_line && is_hyphen_thematic_break(line.text);
+            last_non_blank = Some((line.byte_start, !is_setext_underline));
+            prev_paragraph_line = false;
+        } else {
+            last_non_blank = Some((line.byte_start, false));
+            prev_paragraph_line = !is_non_paragraph_block_line(line.text);
+        }
+    }
+    if fence.is_some() {
+        return None;
+    }
+    last_non_blank.and_then(|(offset, is_hr)| is_hr.then_some(offset))
+}

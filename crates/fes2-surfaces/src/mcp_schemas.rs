@@ -44,7 +44,8 @@ fn read_query_tools() -> Vec<Value> {
                     "claim_worker": { "type": "string", "description": "Atomically acquire a WAL TTL lease on the focal entry for this worker ID (mutates WAL lease state)." },
                     "claim_ttl_secs": { "type": "integer", "minimum": 1, "description": "Lease TTL in seconds when 'claim_worker' is passed (defaults to 1800)." },
                     "claim_durable": { "type": "boolean", "description": "Persist the 'claim_worker' claim durably on disk (status/assignee + .kb/meta/) so it survives cache rebuilds." },
-                    "cold_copy": { "type": "boolean", "description": "Strip all frontmatter fields, meta_tail, and linked sections; emit prose body only for blind review." },
+                    "cold_copy": { "type": "boolean", "description": "Blind-review prose mode: strips frontmatter (except subtitle), meta_tail, linked sections, HTML comments, and default internal headings (Work Log, Revision Log, Fact-Check Log, Open Items); defaults to uncapped prose unless budget_words is set, and redacts internal identifiers." },
+                    "strip_sections": { "type": "array", "items": { "type": "string" }, "description": "Additional Markdown heading titles to strip under cold_copy (e.g. ['Sources'])." },
                     "from_index": { "type": "boolean", "description": "Allow reading indexed KB summaries, focal metadata, and body from SQLite cache when source KB folders are unreadable." }
                 },
                 "additionalProperties": false
@@ -52,59 +53,7 @@ fn read_query_tools() -> Vec<Value> {
             false,
             false,
         ),
-        tool_def(
-            "kb_query",
-            "Search and filter KB entries with FTS5 lexical, semantic vector, or hybrid RRF ranking, optional reranking, structured where clauses, epistemic filters, sorting, and facets.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "kbs": { "type": "array", "items": { "type": "string" }, "description": "Restrict search to specific knowledge base names." },
-                    "text": { "type": "string", "description": "Search query text (omit for pure structured/epistemic filtering)." },
-                    "mode": { "type": "string", "enum": ["lexical", "semantic", "hybrid"], "description": "Retrieval mode: 'lexical' (FTS5 BM25, default), 'semantic' (vector cosine), or 'hybrid' (RRF fusion of lexical and semantic)." },
-                    "rerank": { "type": "boolean", "description": "Rescore top candidates with the cross-encoder reranker (defaults to false)." },
-                    "entry_type": { "type": "string", "description": "Filter by a single entry type declared in kb.yaml." },
-                    "entry_types": { "type": "array", "items": { "type": "string" }, "description": "Filter by multiple entry types declared in kb.yaml (OR-matched)." },
-                    "tag": { "type": "string", "description": "Filter by a single tag." },
-                    "tags": { "type": "array", "items": { "type": "string" }, "description": "Filter by multiple tags." },
-                    "where": {
-                        "type": "array",
-                        "items": {
-                            "oneOf": [
-                                { "type": "string" },
-                                {
-                                    "type": "object",
-                                    "required": ["target", "op", "value"],
-                                    "properties": {
-                                        "target": { "type": "string" },
-                                        "op": { "type": "string", "enum": ["eq", "ne", "lt", "lte", "gt", "gte", "in", "within", "overlaps", "=", "!=", "<", "<=", ">", ">="] },
-                                        "value": { "type": "string" }
-                                    },
-                                    "additionalProperties": false
-                                }
-                            ]
-                        },
-                        "description": "Structured frontmatter, dotted protocol, or graph traversal predicates (e.g., 'quantifiable.value>=1000', 'temporal.overlaps=2025', 'locatable.within=lat,lon,50km', 'graph.descendants_of(parent_org)=kb:id', 'graph.ancestors_of(rel)=kb:id', 'graph.downstream_of(rel)=kb:id', 'graph.upstream_of(rel)=kb:id', 'graph.reachable(rel)=kb:id' [excludes wikilink unless named], 'graph.cycles(rel)=true', 'graph.max_depth=16', 'graph.via.temporal.overlaps=2025', 'graph.via.verifiable.state=fresh', or {target, op, value} objects)."
-                    },
-                    "epistemic": {
-                        "type": "string",
-                        "enum": ["verified", "supported", "unverified", "stale", "contested", "refuted", "compromised"],
-                        "description": "Filter by computed truth-functional epistemic state."
-                    },
-                    "group_by": { "type": "string", "description": "Aggregate facet counts by field name, dotted protocol column ('locatable.address', 'quantifiable.unit', 'verifiable.state'), 'type', 'kb', or 'epistemic'." },
-                    "sort": { "type": "string", "description": "Sort hits: 'score', 'date[:asc|:desc]', 'mtime[:asc|:desc]', 'updated[:asc|:desc]', 'importance[:asc|:desc]', 'title[:asc|:desc]', 'id[:asc|:desc]', or projected protocol column ('-quantifiable.value', 'temporal.start:asc', 'locatable.distance')." },
-                    "since": { "type": "string", "description": "Include entries updated/dated on or after this ISO date or RFC3339 timestamp." },
-                    "until": { "type": "string", "description": "Include entries updated/dated on or before this ISO date or RFC3339 timestamp." },
-                    "include_fields": { "type": "boolean", "description": "Include frontmatter 'fields' map on each hit (defaults to false for compact results)." },
-                    "fields": { "type": "array", "items": { "type": "string" }, "description": "Specific frontmatter field names to project onto each hit." },
-                    "facets_only": { "type": "boolean", "description": "Return facet counts without listing hit rows (useful with group_by)." },
-                    "limit": { "type": "integer", "minimum": 0, "description": "Maximum hits to return (>= 1, or 0 when group_by or facets_only is set; defaults to 25)." },
-                    "offset": { "type": "integer", "minimum": 0, "description": "Pagination offset into matched results (defaults to 0)." }
-                },
-                "additionalProperties": false
-            }),
-            true,
-            false,
-        ),
+        kb_query_tool(),
         tool_def(
             "kb_get",
             "Read one or more KB entries by id (or kb:id handle) with content_hash, spans, and epistemic status.",
@@ -124,6 +73,79 @@ fn read_query_tools() -> Vec<Value> {
             false,
         ),
     ]
+}
+
+fn kb_query_tool() -> Value {
+    tool_def(
+        "kb_query",
+        "Search and filter KB entries with FTS5 lexical, semantic vector, or hybrid RRF ranking, optional reranking, structured where clauses, epistemic filters, sorting, and facets.",
+        json!({
+            "type": "object",
+            "properties": {
+                "kbs": { "type": "array", "items": { "type": "string" }, "description": "Restrict search to specific knowledge base names." },
+                "text": { "type": "string", "description": "Search query text (omit for pure structured/epistemic filtering)." },
+                "mode": { "type": "string", "enum": ["lexical", "semantic", "hybrid"], "description": "Retrieval mode: 'lexical' (FTS5 BM25, default), 'semantic' (vector cosine), or 'hybrid' (RRF fusion of lexical and semantic)." },
+                "rerank": { "type": "boolean", "description": "Rescore top candidates with the cross-encoder reranker (defaults to false)." },
+                "entry_type": { "type": "string", "description": "Filter by a single entry type declared in kb.yaml." },
+                "entry_types": { "type": "array", "items": { "type": "string" }, "description": "Filter by multiple entry types declared in kb.yaml (OR-matched)." },
+                "tag": { "type": "string", "description": "Filter by a single tag." },
+                "tags": { "type": "array", "items": { "type": "string" }, "description": "Filter by multiple tags." },
+                "where": {
+                    "type": "array",
+                    "items": {
+                        "oneOf": [
+                            { "type": "string" },
+                            {
+                                "type": "object",
+                                "required": ["target", "op", "value"],
+                                "properties": {
+                                    "target": { "type": "string" },
+                                    "op": { "type": "string", "enum": ["eq", "ne", "lt", "lte", "gt", "gte", "in", "within", "overlaps", "=", "!=", "<", "<=", ">", ">="] },
+                                    "value": { "type": "string" }
+                                },
+                                "additionalProperties": false
+                            }
+                        ]
+                    },
+                    "description": "Structured frontmatter, dotted protocol, or graph traversal predicates (e.g., 'quantifiable.value>=1000', 'temporal.overlaps=2025', 'locatable.within=lat,lon,50km', 'graph.descendants_of(parent_org)=kb:id', 'graph.ancestors_of(rel)=kb:id', 'graph.downstream_of(rel)=kb:id', 'graph.upstream_of(rel)=kb:id', 'graph.reachable(rel)=kb:id' [excludes wikilink unless named], 'graph.cycles(rel)=true', 'graph.max_depth=16', 'graph.via.temporal.overlaps=2025', 'graph.via.verifiable.state=fresh', or {target, op, value} objects)."
+                },
+                "epistemic": {
+                    "type": "string",
+                    "enum": ["verified", "supported", "unverified", "stale", "contested", "refuted", "compromised"],
+                    "description": "Filter by computed truth-functional epistemic state."
+                },
+                "has_meta": {
+                    "type": "boolean",
+                    "description": "Filter to entries having at least one companion .kb/meta/ record."
+                },
+                "meta_kind": {
+                    "type": "string",
+                    "enum": ["verification", "sweep", "challenge", "work_log", "pass_log", "review", "absorption", "comment"],
+                    "description": "Filter to entries having at least one .kb/meta/ record of this kind (also accepts kebab-case like 'pass-log')."
+                },
+                "meta_kinds": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": ["verification", "sweep", "challenge", "work_log", "pass_log", "review", "absorption", "comment"]
+                    },
+                    "description": "Filter to entries having at least one .kb/meta/ record of any listed kind."
+                },
+                "group_by": { "type": "string", "description": "Aggregate facet counts by field name, dotted protocol column ('locatable.address', 'quantifiable.unit', 'verifiable.state'), 'type', 'kb', or 'epistemic'." },
+                "sort": { "type": "string", "description": "Sort hits: 'score', 'date[:asc|:desc]', 'mtime[:asc|:desc]', 'updated[:asc|:desc]', 'importance[:asc|:desc]', 'title[:asc|:desc]', 'id[:asc|:desc]', or projected protocol column ('-quantifiable.value', 'temporal.start:asc', 'locatable.distance')." },
+                "since": { "type": "string", "description": "Include entries updated/dated on or after this ISO date or RFC3339 timestamp." },
+                "until": { "type": "string", "description": "Include entries updated/dated on or before this ISO date or RFC3339 timestamp." },
+                "include_fields": { "type": "boolean", "description": "Include frontmatter 'fields' map on each hit (defaults to false for compact results)." },
+                "fields": { "type": "array", "items": { "type": "string" }, "description": "Specific frontmatter field names to project onto each hit." },
+                "facets_only": { "type": "boolean", "description": "Return facet counts without listing hit rows (useful with group_by)." },
+                "limit": { "type": "integer", "minimum": 0, "description": "Maximum hits to return (>= 1, or 0 when group_by or facets_only is set; defaults to 25)." },
+                "offset": { "type": "integer", "minimum": 0, "description": "Pagination offset into matched results (defaults to 0)." }
+            },
+            "additionalProperties": false
+        }),
+        true,
+        false,
+    )
 }
 
 fn read_graph_tools() -> Vec<Value> {
