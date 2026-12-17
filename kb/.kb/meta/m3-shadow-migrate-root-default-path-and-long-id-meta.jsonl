@@ -1,0 +1,1 @@
+{"id":"m-1797491610949-0","ts":"2026-12-17T07:13:30.949936Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"note":"Merged 873f6af: root subdirectory: '' -> '{id}.md' (preserving file_pattern), deterministic bounded hashed .kb/meta/ filenames for >180-char IDs (up to 512 chars) across sync/meta/lint/migrate/commit, and write-meta-before-strip safety."}

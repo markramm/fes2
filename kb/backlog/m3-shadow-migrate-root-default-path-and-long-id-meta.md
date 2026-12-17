@@ -3,7 +3,7 @@ id: m3-shadow-migrate-root-default-path-and-long-id-meta
 title: "Shadow blocker: fix migrate root default_path '/{id}.md' and long-ID (>180 char) meta ledger loss"
 type: backlog_item
 kind: bug
-status: accepted
+status: done
 milestone: M3
 priority: high
 rank: 16
