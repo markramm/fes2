@@ -188,6 +188,7 @@ impl Engine {
 
     /// Executes `request` with explicit authenticated or local caller identity (ADR-0009 §1).
     pub fn execute_as(&self, principal: &Principal, request: Request) -> Result<Outcome, FesError> {
+        fes2_model::param_bounds::validate_request_params(&request)?;
         match request {
             Request::Init(req) => {
                 self.authorize_host_op(principal, "init")?;
@@ -408,6 +409,7 @@ impl EngineSession {
         principal: &Principal,
         request: Request,
     ) -> Result<Outcome, FesError> {
+        fes2_model::param_bounds::validate_request_params(&request)?;
         let scoped = ScopedLibrary::new(&self.ctx, principal, self.authorizer.as_ref());
         let sem = build_semantic_ctx(
             #[cfg(feature = "semantic")]

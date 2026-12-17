@@ -1,10 +1,12 @@
 use crate::mcp_tools::{opt_bool, opt_str, opt_str_list, opt_u64, reject_unknown, req_str, Obj};
+use fes2_model::param_bounds::{
+    invalid_enum_error, parse_review_verdict, validate_lease_ttl_secs, VALID_QUEUE_ACT_ACTIONS,
+};
 use fes2_model::{
     CreateRequest, DeleteRequest, ErrorCode, FeedbackRequest, FesError, MetaAppendRequest,
     MetaKind, MetaResolveRequest, MoveRequest, PatchOp, PatchRequest, QueueAbsorbRequest,
     QueueClaimRequest, QueueHeartbeatRequest, QueueParkRequest, QueuePullNextRequest,
     QueueReleaseRequest, QueueReviewRequest, QueueSubmitRequest, QueueTransitionRequest, Request,
-    ReviewVerdict,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -254,39 +256,11 @@ pub(crate) fn build_meta_append(obj: &Obj) -> Result<Request, FesError> {
 }
 
 pub(crate) fn build_queue_act(obj: &Obj) -> Result<Request, FesError> {
-    reject_unknown(
-        obj,
-        &[
-            "action",
-            "kb",
-            "id",
-            "worker_id",
-            "run_id",
-            "ttl_secs",
-            "to_status",
-            "reason",
-            "expect_hash",
-            "release_lease",
-            "note",
-            "verdict",
-            "reviewer",
-            "awaiting",
-            "retest_after",
-            "force",
-            "durable",
-            "exclude_prefixes",
-            "leaf_only",
-        ],
-    )?;
     let action = req_str(obj, "action")?;
     let kb = opt_str(obj, "kb")?;
-    let ttl_opt = opt_u64(obj, "ttl_secs")?;
-    if ttl_opt == Some(0) {
-        return Err(FesError::new(
-            ErrorCode::InvalidArgument,
-            "argument 'ttl_secs' must be >= 1",
-        ));
-    }
+    let ttl_opt = opt_u64(obj, "ttl_secs")?
+        .map(validate_lease_ttl_secs)
+        .transpose()?;
     let durable = opt_bool(obj, "durable")?.unwrap_or(false);
     let force = opt_bool(obj, "force")?.unwrap_or(false);
     if action == "pull_next" {
@@ -325,24 +299,10 @@ pub(crate) fn build_queue_act(obj: &Obj) -> Result<Request, FesError> {
         "submit" | "review" | "park" | "absorb" | "transition" => {
             build_queue_workflow_act(&action, obj, kb, id, force)
         }
-        _ => Err(FesError::new(
-            ErrorCode::InvalidArgument,
-            format!("invalid queue_act action '{action}'"),
-        )
-        .with_did_you_mean(
-            [
-                "claim",
-                "heartbeat",
-                "release",
-                "transition",
-                "pull_next",
-                "submit",
-                "review",
-                "park",
-                "absorb",
-            ]
-            .map(str::to_owned)
-            .to_vec(),
+        _ => Err(invalid_enum_error(
+            "queue_act action",
+            &action,
+            VALID_QUEUE_ACT_ACTIONS,
         )),
     }
 }
@@ -405,21 +365,7 @@ fn build_queue_review_act(
     force: bool,
 ) -> Result<Request, FesError> {
     let verdict_raw = req_str(obj, "verdict")?;
-    let verdict = match verdict_raw.trim().to_ascii_lowercase().as_str() {
-        "approved" => ReviewVerdict::Approved,
-        "changes_requested" => ReviewVerdict::ChangesRequested,
-        _ => {
-            return Err(FesError::new(
-                ErrorCode::InvalidArgument,
-                format!("invalid review verdict '{verdict_raw}'"),
-            )
-            .with_did_you_mean(
-                ["approved", "changes_requested"]
-                    .map(str::to_owned)
-                    .to_vec(),
-            ));
-        }
-    };
+    let verdict = parse_review_verdict(&verdict_raw)?;
     let reviewer = match opt_str(obj, "reviewer")? {
         Some(r) => Some(r),
         None => opt_str(obj, "worker_id")?,

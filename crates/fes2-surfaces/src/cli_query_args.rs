@@ -138,7 +138,7 @@ pub struct CreateArgs {
     /// Tag to attach (repeatable: `--tag a --tag b`)
     #[arg(long = "tag")]
     pub tags: Vec<String>,
-    /// Frontmatter field `KEY=VALUE` (repeat `-f k=a -f k=b` or pass JSON `-f k=["a","b"]` / `-f 'obj={"k":"v"}'`; dotted paths are not split into nested objects)
+    /// Frontmatter field `KEY=VALUE` (pass JSON `-f k=["a","b"]` / `-f 'obj={"k":"v"}'` for lists/objects; duplicate keys are rejected)
     #[arg(short = 'f', long = "field")]
     pub fields: Vec<String>,
     /// Markdown body prose (supports headings, `[[wikilinks]]`, and trailing `^block-id` anchors)

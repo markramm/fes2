@@ -161,6 +161,7 @@ impl EngineReadSession {
     }
 
     pub fn execute_as(&self, principal: &Principal, request: Request) -> Result<Outcome, FesError> {
+        fes2_model::param_bounds::validate_request_params(&request)?;
         if !is_read_only_request(&request) {
             return Err(FesError::new(
                 ErrorCode::InvalidArgument,

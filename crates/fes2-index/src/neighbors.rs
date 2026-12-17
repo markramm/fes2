@@ -1,5 +1,8 @@
 use crate::epistemic::compute_epistemic_summary;
 use crate::schema_sql::SqliteIndex;
+use fes2_model::param_bounds::{
+    validate_neighbor_depth, validate_neighbor_direction, validate_neighbor_limit,
+};
 use fes2_model::{ErrorCode, FesError, KbSchema, NeighborEdge, NeighborsRequest, ReadScope};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -19,14 +22,13 @@ enum TraversalDir {
 
 impl TraversalDir {
     fn parse(raw: Option<&str>) -> Result<Self, FesError> {
-        match raw.map(str::trim) {
-            None | Some("" | "both") => Ok(Self::Both),
-            Some("out" | "outgoing") => Ok(Self::Out),
-            Some("in" | "incoming") => Ok(Self::In),
-            Some(other) => Err(FesError::new(
-                ErrorCode::InvalidArgument,
-                format!("invalid neighbors direction '{other}'; expected 'out', 'in', or 'both'"),
-            )),
+        match raw.map(str::trim).filter(|s| !s.is_empty()) {
+            None => Ok(Self::Both),
+            Some(val) => match validate_neighbor_direction(val)? {
+                "out" => Ok(Self::Out),
+                "in" => Ok(Self::In),
+                _ => Ok(Self::Both),
+            },
         }
     }
 
@@ -213,20 +215,11 @@ pub fn traverse_neighbors(
     req: &NeighborsRequest,
 ) -> Result<Vec<NeighborEdge>, FesError> {
     let max_depth = match req.depth {
-        Some(0) => {
-            return Err(FesError::new(
-                ErrorCode::InvalidArgument,
-                "neighbors depth must be >= 1",
-            ))
-        }
-        Some(d) => d,
+        Some(d) => validate_neighbor_depth(d)?,
         None => 1,
     };
-    if req.limit == Some(0) {
-        return Err(FesError::new(
-            ErrorCode::InvalidArgument,
-            "neighbors limit must be >= 1",
-        ));
+    if let Some(lim) = req.limit {
+        validate_neighbor_limit(lim)?;
     }
     let dir = TraversalDir::parse(req.direction.as_deref())?;
     let rel_filter: BTreeSet<&str> = req

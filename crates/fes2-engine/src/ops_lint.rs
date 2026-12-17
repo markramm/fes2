@@ -26,16 +26,10 @@ impl MinSeverityFilter {
     fn parse(raw: Option<&str>) -> Result<Self, FesError> {
         match raw.map(str::trim).filter(|s| !s.is_empty()) {
             None => Ok(Self::Warning),
-            Some(s) if s.eq_ignore_ascii_case("warning") || s.eq_ignore_ascii_case("warn") => {
-                Ok(Self::Warning)
-            }
-            Some(s) if s.eq_ignore_ascii_case("error") || s.eq_ignore_ascii_case("err") => {
-                Ok(Self::Error)
-            }
-            Some(other) => Err(FesError::new(
-                ErrorCode::InvalidArgument,
-                format!("invalid lint min_severity '{other}'; expected 'error' or 'warning'"),
-            )),
+            Some(s) => match fes2_model::param_bounds::validate_lint_severity(s)? {
+                "error" => Ok(Self::Error),
+                _ => Ok(Self::Warning),
+            },
         }
     }
 }
@@ -65,11 +59,8 @@ pub fn exec_lint(
     index: &SqliteIndex,
     req: &LintRequest,
 ) -> Result<LintOutcome, FesError> {
-    if req.limit == Some(0) {
-        return Err(FesError::new(
-            ErrorCode::InvalidArgument,
-            "lint limit must be >= 1",
-        ));
+    if let Some(lim) = req.limit {
+        fes2_model::param_bounds::validate_lint_limit(lim)?;
     }
     let mut rule_filter = BTreeSet::new();
     for raw_rule in &req.rules {

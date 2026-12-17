@@ -51,11 +51,8 @@ pub(crate) fn build_meta_request(m: MetaSubcommand, base_cwd: &Path) -> Result<R
             compact: _,
             limit,
         } => {
-            if limit == Some(0) {
-                return Err(FesError::new(
-                    ErrorCode::InvalidArgument,
-                    "meta list --limit must be >= 1",
-                ));
+            if let Some(lim) = limit {
+                fes2_model::param_bounds::validate_query_limit(lim, false)?;
             }
             Ok(Request::MetaList(MetaListRequest {
                 kb,
