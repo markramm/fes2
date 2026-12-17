@@ -36,13 +36,16 @@ Make `fes2 serve` ergonomic for browser SPAs, local desktop shells, and IDE plug
 
 - **HTTP batch RPC (`POST /api/v2/rpc/batch`):**
   - Execute an ordered JSON array of `Request` objects in a single HTTP request (matching `fes batch` semantics) and return an ordered array of `RpcEnvelope` results.
-- **Verified loopback CORS + `OPTIONS` preflight:**
-  - Respond to `OPTIONS` preflight requests and emit `Access-Control-Allow-Origin` and `Access-Control-Allow-Credentials: true` strictly for validated loopback origins (`127.0.0.1`, `localhost`, `[::1]`) while keeping DNS-rebinding protections intact.
-- **SSE `Last-Event-ID` replay:**
-  - Attach monotonic `id:` fields to `/api/v2/events` frames and maintain a bounded in-memory ring buffer so reconnecting `EventSource` clients passing `Last-Event-ID` receive missed events cleanly.
+- **Verified loopback CORS + `OPTIONS` preflight & session ergonomics:**
+  - Expose CLI `--allow-origin` on `fes serve`, respond to `OPTIONS` preflight requests before auth, and emit `Access-Control-Allow-Origin` and `Access-Control-Allow-Credentials: true` strictly for validated loopback / explicitly allowed origins while keeping DNS-rebinding protections intact.
+  - Add `GET /api/v2/whoami` and `POST /auth/logout` for clean browser session lifecycle management.
+- **SSE `Last-Event-ID` replay & enriched event envelope:**
+  - Attach monotonic `id:` fields and `: ping` keepalives to `/api/v2/events` frames, emit normalized `{seq, ts, op, kb, id, actor, changed_layers}` payloads, and maintain a bounded in-memory ring buffer so reconnecting `EventSource` clients passing `Last-Event-ID` receive missed events cleanly.
+- **Persistent multiplexed Unix-socket RPC + push stream (`daemon.rs`):**
+  - Support persistent multiplexed NDJSON connections and a `Subscribe` push event stream over the local `0600` Unix domain socket (mirroring SSE frames) so native desktop clients (e.g. Swift macOS apps) receive sub-millisecond live updates without HTTP/CORS overhead.
 - **Complete discovery & `/api/v2/schema.json`:**
-  - Keep `GET /api/v2` `rpc_ops` discovery aligned with every `Request` variant (including `section`, `neighbors`, `queue_pulse`, `meta_resolve`, `move`, `delete`).
-  - Expose `/api/v2/schema.json` generated from `fes2-model` (`Request`, `Outcome`, `FesError`) so TypeScript, Python, and IDE clients can generate typed bindings directly.
+  - Keep `GET /api/v2` `rpc_ops` discovery aligned with every `Request` variant (including `get_many`, `section`, `neighbors`, `queue_pulse`, `meta_resolve`, `move`, `delete`).
+  - Expose `/api/v2/schema.json` generated from `fes2-model` (`Request`, `Outcome`, `FesError`) so TypeScript, Swift, Python, and IDE clients can generate typed bindings directly.
 
 ## Acceptance Criteria
 
