@@ -3,7 +3,9 @@ use crate::fs_lock::KbWriteLock;
 use crate::library::KbHandle;
 use crate::ops_read::{locate_entry, read_meta_with_status};
 use chrono::Utc;
-use fes2_index::epistemic::normalize_anchor_quote;
+use fes2_index::epistemic::{
+    entry_level_supersede_key, is_migrated_meta_record, normalize_anchor_quote,
+};
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
     Capability, EntryId, ErrorCode, FesError, MetaAnchorTarget, MetaAppendRequest, MetaKind,
@@ -22,21 +24,6 @@ pub(crate) fn next_meta_record_id() -> (chrono::DateTime<Utc>, String) {
     let seq = META_REC_SEQ.fetch_add(1, Ordering::Relaxed);
     let rec_id = format!("m-{}-{seq}", now.timestamp_millis());
     (now, rec_id)
-}
-
-pub(crate) fn is_migrated_meta_record(record: &MetaRecord) -> bool {
-    record.author == "fes-migrate" || record.id.starts_with("m-mig-")
-}
-
-pub(crate) fn entry_level_supersede_key(source_ref: Option<&str>, note: &str) -> Option<String> {
-    source_ref
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| format!("src:{s}"))
-        .or_else(|| {
-            let trimmed = note.trim();
-            (!trimmed.is_empty()).then(|| format!("note:{trimmed}"))
-        })
 }
 
 pub(crate) fn is_delete_tombstone(record: &MetaRecord) -> bool {
@@ -480,12 +467,14 @@ fn find_superseded_verification_id(
     let records = parse_meta_jsonl(&raw)?;
     let req_quote = normalize_anchor_quote(req.quote.as_deref());
     let req_entry_key = (lookup.target_compact == "entry")
-        .then(|| entry_level_supersede_key(req.source_ref.as_deref(), &req.note));
+        .then(|| entry_level_supersede_key(req.source_ref.as_deref()))
+        .flatten();
     let policy = &handle.schema().epistemic;
     let prev = records.iter().rev().find(|r| {
         if r.kind != MetaKind::Verification
             || r.resolved
             || r.target != lookup.target_compact
+            || is_migrated_meta_record(r)
             || !fes2_index::epistemic::is_promoting_verification_with_kbs(
                 r,
                 policy,
@@ -502,12 +491,8 @@ fn find_superseded_verification_id(
                 req_quote.is_some() && normalize_anchor_quote(r.quote.as_deref()) == req_quote;
             hash_matches || quote_matches
         } else if lookup.target_compact == "entry" {
-            if is_migrated_meta_record(r) {
-                return false;
-            }
             normalize_anchor_quote(r.quote.as_deref()) == req_quote
-                && entry_level_supersede_key(r.source_ref.as_deref(), &r.note)
-                    == req_entry_key.clone().flatten()
+                && entry_level_supersede_key(r.source_ref.as_deref()) == req_entry_key
         } else {
             normalize_anchor_quote(r.quote.as_deref()) == req_quote
         }

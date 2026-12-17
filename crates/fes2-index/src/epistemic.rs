@@ -16,12 +16,35 @@ pub fn normalize_anchor_quote(quote: Option<&str>) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+pub fn is_migrated_meta_record(record: &MetaRecord) -> bool {
+    record.author == "fes-migrate" || record.id.starts_with("m-mig-")
+}
+
+pub fn entry_level_supersede_key(source_ref: Option<&str>) -> Option<String> {
+    source_ref
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("src:{s}"))
+}
+
+pub fn verification_anchor_key(rec: &MetaRecord) -> (String, Option<String>, Option<String>) {
+    let anchor_key = if rec.target == "quote" {
+        normalize_anchor_quote(rec.quote.as_deref()).or_else(|| rec.value_hash.clone())
+    } else {
+        normalize_anchor_quote(rec.quote.as_deref())
+    };
+    let entry_scope = (rec.target == "entry")
+        .then(|| entry_level_supersede_key(rec.source_ref.as_deref()))
+        .flatten();
+    (rec.target.clone(), anchor_key, entry_scope)
+}
+
 pub use fes2_protocols::{
     is_kb_self_citation_ref, is_kb_self_citation_ref_with_kbs, is_promoting_verification,
     is_promoting_verification_with_kbs,
 };
 
-/// Returns the indices of active (latest, non-superseded) promoting `Verification` records per `(target, quote)`.
+/// Returns the indices of active (latest, non-superseded) promoting `Verification` records per anchor.
 pub fn active_verification_indices(
     records: &[MetaRecord],
     policy: &EpistemicPolicySpec,
@@ -40,7 +63,9 @@ pub fn active_verification_indices_with_kbs(
         .filter(|r| r.resolved || is_promoting_verification_with_kbs(r, policy, known_kbs))
         .filter_map(|r| r.supersedes.as_deref())
         .collect();
-    let mut latest_by_anchor: BTreeMap<(String, Option<String>), usize> = BTreeMap::new();
+    let mut active = BTreeSet::new();
+    let mut latest_by_anchor: BTreeMap<(String, Option<String>, Option<String>), usize> =
+        BTreeMap::new();
     for (idx, rec) in records.iter().enumerate() {
         if !is_promoting_verification_with_kbs(rec, policy, known_kbs)
             || rec.resolved
@@ -48,13 +73,14 @@ pub fn active_verification_indices_with_kbs(
         {
             continue;
         }
-        let key = (
-            rec.target.clone(),
-            normalize_anchor_quote(rec.quote.as_deref()),
-        );
-        latest_by_anchor.insert(key, idx);
+        if is_migrated_meta_record(rec) {
+            active.insert(idx);
+            continue;
+        }
+        latest_by_anchor.insert(verification_anchor_key(rec), idx);
     }
-    latest_by_anchor.into_values().collect()
+    active.extend(latest_by_anchor.into_values());
+    active
 }
 
 fn is_refuted_status(status: Option<&str>) -> bool {

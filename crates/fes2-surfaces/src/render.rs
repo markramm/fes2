@@ -74,9 +74,7 @@ pub fn render_outcome_with_view(
             serde_yaml::to_string(outcome).unwrap_or_else(|_| "---\n".to_owned())
         }
         OutputFormat::Text => render_text_outcome(outcome, view),
-        OutputFormat::Markdown => {
-            render_markdown_outcome(outcome, view.hide_entry_fields, view.tags_only)
-        }
+        OutputFormat::Markdown => render_markdown_outcome(outcome, view),
     }
 }
 

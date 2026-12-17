@@ -34,14 +34,20 @@ pub fn exec_query(
     req: &QueryRequest,
     semantic_ctx: &SemanticQueryContext<'_>,
 ) -> Result<QueryOutcome, FesError> {
-    for kb in &req.kbs {
-        scoped.resolve_kb_for(Some(kb), Capability::Read)?;
-    }
-    let scope = scoped.read_scope();
     let has_group_by = req
         .group_by
         .as_deref()
         .is_some_and(|g| !g.trim().is_empty());
+    if req.limit == 0 && !req.facets_only && !has_group_by {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "query limit must be >= 1 (or pass group_by / facets_only with limit 0)",
+        ));
+    }
+    for kb in &req.kbs {
+        scoped.resolve_kb_for(Some(kb), Capability::Read)?;
+    }
+    let scope = scoped.read_scope();
     let suppress_hits = req.facets_only || (req.limit == 0 && has_group_by);
     let effective_req;
     let query_req = if suppress_hits {
@@ -551,21 +557,10 @@ pub(crate) fn read_meta_with_status(
         {
             continue;
         }
-        if rec.target == "entry" && crate::ops_meta::is_migrated_meta_record(rec) {
+        if fes2_index::epistemic::is_migrated_meta_record(rec) {
             continue;
         }
-        let anchor_key = if rec.target == "quote" {
-            fes2_index::epistemic::normalize_anchor_quote(rec.quote.as_deref())
-                .or_else(|| rec.value_hash.clone())
-        } else {
-            fes2_index::epistemic::normalize_anchor_quote(rec.quote.as_deref())
-        };
-        let entry_scope = (rec.target == "entry")
-            .then(|| {
-                crate::ops_meta::entry_level_supersede_key(rec.source_ref.as_deref(), &rec.note)
-            })
-            .flatten();
-        let key = (rec.target.clone(), anchor_key, entry_scope);
+        let key = fes2_index::epistemic::verification_anchor_key(rec);
         if let Some(prev_id) = latest_promoting_by_anchor.insert(key, rec.id.clone()) {
             superseded_by
                 .entry(prev_id)
