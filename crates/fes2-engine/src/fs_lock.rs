@@ -53,6 +53,57 @@ impl Drop for KbWriteLock {
     }
 }
 
+pub(crate) struct ConfigWriteLock {
+    file: File,
+}
+
+impl ConfigWriteLock {
+    pub(crate) fn acquire(config_path: &Path) -> Result<Self, FesError> {
+        let parent = config_path.parent().unwrap_or_else(|| Path::new("."));
+        let lock_dir = if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                FesError::new(
+                    ErrorCode::IoError,
+                    format!("failed creating '{}': {e}", parent.display()),
+                )
+            })?;
+            parent
+        };
+        let fname = config_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("config.toml");
+        let lock_path = lock_dir.join(format!("{fname}.lock"));
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&lock_path)
+            .map_err(|e| {
+                FesError::new(
+                    ErrorCode::IoError,
+                    format!("failed opening lockfile '{}': {e}", lock_path.display()),
+                )
+            })?;
+        file.lock().map_err(|e| {
+            FesError::new(
+                ErrorCode::IoError,
+                format!("failed acquiring config write lock: {e}"),
+            )
+        })?;
+        Ok(Self { file })
+    }
+}
+
+impl Drop for ConfigWriteLock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
+}
+
 pub(crate) fn atomic_write_str(dest: &Path, content: &str) -> Result<(), FesError> {
     atomic_write_bytes(dest, content.as_bytes())
 }

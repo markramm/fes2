@@ -41,6 +41,7 @@ drafts   = "~/kb-shadow/drafts"
 - Manage `~/.config/fes2/config.toml` atomically from the CLI without hand-editing TOML:
   - `fes kb add <name> <path> [--library <lib>]` / `fes kb remove <name> [--library <lib>]`
   - `fes kb discover <root> [--library <lib>]` / `fes kb list`
+  - `fes kb import-v1 <path/to/config.yaml> [--library <lib>] [--dry-run] [--skip-missing]` (imports a legacy v1 multi-KB `config.yaml` while preserving custom KB registry names, `~/` and `config.yaml`-relative paths, and unrelated libraries/settings; pass `--dry-run` to preview and `--skip-missing` to skip non-existent directories)
   - `fes library trust [path]` (records canonical `.fes2-library.toml` paths in `trusted_library_files`)
 - SQLite FTS5/protocol caches are stored outside your Git repos in `$XDG_CACHE_HOME/fes2/` (`~/Library/Caches/fes2/` on macOS), never dirtying working trees.
 

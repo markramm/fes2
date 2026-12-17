@@ -4,7 +4,7 @@ title: "M3.x: Import legacy v1 config.yaml multi-KB registry into fes2 config.to
 type: backlog_item
 summary: "Provide fes kb import-v1 <config.yaml> to atomically convert a legacy v1 multi-KB registry (spanning multiple root directories and custom KB names) into ~/.config/fes2/config.toml."
 kind: feature
-status: accepted
+status: review
 milestone: M3
 priority: medium
 effort: S
