@@ -5,9 +5,9 @@ type: backlog_item
 summary: Add single-call graph.subgraph / graph.snapshot (+ premises/dependents) RPC for visual DAG/case maps and support dynamic Stage-0 virtual vault attach without writing kb.yaml into plain Markdown folders.
 effort: M
 kind: feature
-milestone: M4
+milestone: M5
 priority: medium
-rank: 32
+rank: 2
 status: proposed
 subtask_of: m4-editor-lsp-and-polish
 touches:
@@ -26,6 +26,8 @@ tags:
   - stage0
   - macos
   - ui
+blocked_by:
+  - m4-http-ui-surface-batch-cors-sse-replay-and-schema
 ---
 
 # M4: Single-call `graph.subgraph`/`snapshot` RPC and Stage-0 virtual vault attach

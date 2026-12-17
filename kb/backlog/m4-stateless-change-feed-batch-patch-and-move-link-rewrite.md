@@ -5,9 +5,9 @@ type: backlog_item
 summary: "Add stateless delta queries (fes changes --since <cursor>) for periodic conductors, pre-validated CLI fes patch --batch, comprehensive link rewriting on move/rename, and distinct {slug} vs {id} path templates with static-site ignore presets."
 effort: M
 kind: feature
-milestone: M4
+milestone: M5
 priority: medium
-rank: 27
+rank: 4
 status: proposed
 subtask_of: m4-editor-lsp-and-polish
 touches:

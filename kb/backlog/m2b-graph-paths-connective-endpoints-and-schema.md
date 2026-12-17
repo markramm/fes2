@@ -7,7 +7,7 @@ effort: S
 kind: feature
 milestone: M2
 priority: low
-rank: 0
+rank: 10
 status: proposed
 subtask_of: m2b-protocols-query-algebra-and-rest-sse
 touches:

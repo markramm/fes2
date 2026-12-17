@@ -7,7 +7,7 @@ effort: M
 kind: feature
 milestone: M4
 priority: high
-rank: 20
+rank: 5
 status: proposed
 touches:
   - fes2-model
@@ -22,6 +22,7 @@ tags:
   - versioning
   - cli
   - contracts
+subtask_of: m4-api-ui-readiness-and-public-launch
 ---
 
 # M4: HTTP/MCP API versioning policy and CLI version management

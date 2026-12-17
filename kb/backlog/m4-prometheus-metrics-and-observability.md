@@ -5,9 +5,9 @@ type: backlog_item
 summary: "Expose a Prometheus-format /metrics endpoint on fes serve covering RPC/MCP/SSE latency, index syncs, queue depth, leases, lint gauges, and authz denials."
 effort: S
 kind: feature
-milestone: M4
+milestone: M5
 priority: medium
-rank: 18
+rank: 7
 status: proposed
 touches:
   - fes2-engine
@@ -20,6 +20,7 @@ tags:
   - metrics
   - observability
   - daemon
+subtask_of: m4-editor-lsp-and-polish
 ---
 
 # M4: Prometheus `/metrics` scraping endpoint and daemon observability

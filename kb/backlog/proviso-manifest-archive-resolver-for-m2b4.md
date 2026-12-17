@@ -7,8 +7,8 @@ effort: S
 kind: feature
 milestone: M2
 priority: high
-rank: 6
-status: proposed
+rank: 3
+status: planned
 subtask_of: m2b-4-layered-artifacts-and-proviso-ingest
 touches:
   - fes2-model

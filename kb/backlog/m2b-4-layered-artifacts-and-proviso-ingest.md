@@ -7,8 +7,8 @@ effort: S
 kind: feature
 milestone: M2
 priority: medium
-rank: 5
-status: accepted
+rank: 4
+status: planned
 subtask_of: m2b-protocols-query-algebra-and-rest-sse
 touches:
   - fes2-model
@@ -23,6 +23,10 @@ tags:
   - artifacts
   - proviso
   - epistemics
+blocked_by:
+  - proviso-sweep-schema-alignment-and-fallback
+  - proviso-verify-from-proviso-and-tier-guard
+  - proviso-manifest-archive-resolver-for-m2b4
 ---
 
 # M2b-4: Layered source artifacts, log slice locators, and Proviso auto-ingest

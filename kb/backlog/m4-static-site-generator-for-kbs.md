@@ -5,9 +5,9 @@ type: backlog_item
 summary: "Publish static HTML sites from any fes2 KB with visibility filtering, wikilink resolution, feeds, and deterministic incremental builds."
 effort: M
 kind: feature
-milestone: M4
+milestone: M5
 priority: medium
-rank: 17
+rank: 1
 status: proposed
 touches:
   - fes2-index
@@ -21,6 +21,7 @@ tags:
   - ssg
   - publishing
   - docs
+subtask_of: m4-editor-lsp-and-polish
 ---
 
 # M4: Static site generator for publishing public KB and project sites

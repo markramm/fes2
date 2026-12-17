@@ -7,7 +7,7 @@ effort: S
 kind: feature
 milestone: M4
 priority: high
-rank: 21
+rank: 6
 status: proposed
 touches:
   - fes2-surfaces
@@ -19,6 +19,7 @@ tags:
   - cli
   - dx
   - help
+subtask_of: m4-api-ui-readiness-and-public-launch
 ---
 
 # M4: CLI `--help` examples, topic guides, shell completions, and error hints

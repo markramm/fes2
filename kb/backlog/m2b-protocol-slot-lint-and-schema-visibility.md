@@ -7,7 +7,7 @@ effort: S
 kind: feature
 milestone: M2
 priority: medium
-rank: 8
+rank: 7
 status: accepted
 touches:
   - fes2-protocols

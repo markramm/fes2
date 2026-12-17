@@ -7,7 +7,7 @@ kind: feature
 milestone: M3
 priority: low
 rank: 0
-status: proposed
+status: wont_do
 tags:
   - m3
   - migrate

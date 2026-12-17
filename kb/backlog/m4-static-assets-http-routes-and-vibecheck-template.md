@@ -7,9 +7,9 @@ effort: S
 kind: feature
 milestone: M4
 priority: medium
-rank: 30
+rank: 3
 status: proposed
-subtask_of: m4-editor-lsp-and-polish
+subtask_of: m4-api-ui-readiness-and-public-launch
 touches:
   - fes2-model
   - fes2-engine
@@ -24,6 +24,9 @@ tags:
   - http
   - templates
   - ui
+blocked_by:
+  - m3-image-embed-lint-fix-and-mount-read-only
+  - m4-http-ui-surface-batch-cors-sse-replay-and-schema
 ---
 
 # M4: Path-contained HTTP static asset routes and bundled `vibecheck` template

@@ -7,7 +7,7 @@ effort: S
 kind: docs
 milestone: M4
 priority: high
-rank: 19
+rank: 8
 status: proposed
 touches:
   - fes2-model
@@ -25,6 +25,7 @@ tags:
   - readme
   - contributors
   - proviso
+subtask_of: m4-api-ui-readiness-and-public-launch
 ---
 
 # M4: Public README, contributor setup, Pyrite attribution, Proviso & authz docs

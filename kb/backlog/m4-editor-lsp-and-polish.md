@@ -4,7 +4,7 @@ title: "M4: Built-in fes2 lsp for VS Code / Zed / Neovim and remote mount evalua
 type: backlog_item
 kind: milestone
 status: planned
-milestone: M4
+milestone: M5
 priority: medium
 effort: M
 blocked_by:
@@ -20,7 +20,7 @@ tags:
   - milestone
   - lsp
   - dx
-rank: 16
+rank: 8
 ---
 
 # M4: Built-in `fes2 lsp` for IDE ergonomics

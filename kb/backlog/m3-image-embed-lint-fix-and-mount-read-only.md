@@ -7,8 +7,8 @@ effort: S
 kind: bug
 milestone: M3
 priority: medium
-rank: 0
-status: proposed
+rank: 25
+status: planned
 subtask_of: m3-migration-and-production-cutover
 touches:
   - fes2-model

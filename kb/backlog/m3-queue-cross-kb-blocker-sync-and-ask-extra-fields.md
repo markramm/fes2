@@ -6,7 +6,7 @@ effort: S
 kind: feature
 milestone: M3
 priority: medium
-rank: 0
+rank: 30
 status: proposed
 tags:
   - m3

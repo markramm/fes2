@@ -5,9 +5,9 @@ type: backlog_item
 summary: "Build derived entry centroids, k-NN semantic neighbors, unlinked suggested-backlink and duplicate/contradiction triage, and ReadScope-filtered 2D projection coordinates on top of M3.6 idx_vec_chunk."
 effort: L
 kind: feature
-milestone: M4
+milestone: M5
 priority: medium
-rank: 24
+rank: 6
 status: proposed
 touches:
   - fes2-model
@@ -23,6 +23,7 @@ tags:
   - graph
   - visualization
   - api
+subtask_of: m4-editor-lsp-and-polish
 ---
 
 # M4.x: Semantic neighbors, suggested backlinks, and 2D KB visual map API

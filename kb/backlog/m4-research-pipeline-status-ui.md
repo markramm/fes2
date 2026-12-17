@@ -7,8 +7,8 @@ effort: M
 kind: feature
 milestone: M4
 priority: medium
-rank: 23
-status: proposed
+rank: 0
+status: wont_do
 touches:
   - fes2-surfaces
   - fes2-engine

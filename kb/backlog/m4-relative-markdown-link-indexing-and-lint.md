@@ -5,9 +5,9 @@ type: backlog_item
 summary: "Parse and index standard relative Markdown links ([text](../other.md#heading)) into idx_edge with path-based resolution and broken-link lint diagnostics for Git, Obsidian, and static-site KBs."
 effort: M
 kind: feature
-milestone: M4
+milestone: M5
 priority: medium
-rank: 26
+rank: 3
 status: proposed
 subtask_of: m4-editor-lsp-and-polish
 touches:

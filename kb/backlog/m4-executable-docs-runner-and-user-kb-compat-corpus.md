@@ -7,9 +7,9 @@ effort: M
 kind: feature
 milestone: M4
 priority: high
-rank: 25
+rank: 9
 status: proposed
-subtask_of: m4-editor-lsp-and-polish
+subtask_of: m4-api-ui-readiness-and-public-launch
 touches:
   - fes2-patch
   - fes2-engine

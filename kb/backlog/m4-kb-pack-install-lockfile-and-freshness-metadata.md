@@ -5,9 +5,9 @@ type: backlog_item
 summary: "Add fes kb install|update|verify to mount curated read-only Git KBs with commit/tree lockfile pinning (.fes2-library.lock), and surface optional pack freshness (covers_version, stale) and trust_tier provenance in API responses."
 effort: M
 kind: feature
-milestone: M4
+milestone: M5
 priority: medium
-rank: 33
+rank: 5
 status: proposed
 subtask_of: m4-editor-lsp-and-polish
 touches:
@@ -24,6 +24,8 @@ tags:
   - cli
   - security
   - registry
+blocked_by:
+  - m3-image-embed-lint-fix-and-mount-read-only
 ---
 
 # M4: Git-native KB pack CLI (`fes kb install/update/verify`), `.fes2-library.lock`, and freshness/trust metadata

@@ -137,7 +137,7 @@ types:
     fields:
       kind:            { type: select, options: [milestone, epic, spike, feature, bug, refactor, docs, chore], required: true }
       status:          { type: select, options: [proposed, planned, accepted, in_progress, review, done, deferred, wont_do, retired], default: proposed, required: true }
-      milestone:       { type: select, options: [M1, M2, M3, M4] }
+      milestone:       { type: select, options: [M1, M2, M3, M4, M5] }
       priority:        { type: select, options: [critical, high, medium, low], default: medium }
       rank:            { type: number, default: 0 }
       effort:          { type: select, options: [XS, S, M, L, XL] }

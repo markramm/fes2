@@ -7,9 +7,9 @@ effort: S
 kind: feature
 milestone: M4
 priority: medium
-rank: 31
+rank: 4
 status: proposed
-subtask_of: m4-editor-lsp-and-polish
+subtask_of: m4-api-ui-readiness-and-public-launch
 touches:
   - fes2-model
   - fes2-engine
@@ -24,6 +24,8 @@ tags:
   - proviso
   - http
   - ui
+blocked_by:
+  - m2b-4-layered-artifacts-and-proviso-ingest
 ---
 
 # M4: Expose `meta.stale_diff` for stale verifications and HTTP RPC `meta.ingest_proviso` parity
