@@ -82,27 +82,7 @@ fn into_core_request(cmd: Commands, base_cwd: &Path) -> Result<Request, FesError
             name,
             template,
         } => Ok(build_init_request(base_cwd, dir, name, template)),
-        Commands::Orient {
-            profile_or_id,
-            id,
-            kb,
-            budget,
-            claim,
-            ttl,
-            durable,
-            cold_copy,
-            from_index,
-        } => Ok(Request::Orient(OrientRequest {
-            kb,
-            profile: profile_or_id,
-            id,
-            budget_words: budget,
-            claim_worker: claim,
-            claim_ttl_secs: ttl,
-            claim_durable: durable,
-            cold_copy,
-            from_index,
-        })),
+        Commands::Orient { .. } => build_orient_request(cmd),
         Commands::Get {
             targets,
             kb,
@@ -175,6 +155,38 @@ fn into_core_request(cmd: Commands, base_cwd: &Path) -> Result<Request, FesError
             ErrorCode::InvalidArgument,
             "unexpected command dispatched to into_core_request",
         )),
+    }
+}
+
+fn build_orient_request(cmd: Commands) -> Result<Request, FesError> {
+    if let Commands::Orient {
+        profile_or_id,
+        id,
+        kb,
+        budget,
+        claim,
+        ttl,
+        durable,
+        cold_copy,
+        from_index,
+    } = cmd
+    {
+        Ok(Request::Orient(OrientRequest {
+            kb,
+            profile: profile_or_id,
+            id,
+            budget_words: budget,
+            claim_worker: claim,
+            claim_ttl_secs: ttl,
+            claim_durable: durable,
+            cold_copy,
+            from_index,
+        }))
+    } else {
+        Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "unexpected command dispatched to build_orient_request",
+        ))
     }
 }
 

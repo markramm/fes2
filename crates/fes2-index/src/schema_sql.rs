@@ -1,6 +1,7 @@
 use fes2_model::{ErrorCode, FesError};
-use rusqlite::Connection;
+use rusqlite::{Connection, Error as SqlError, ErrorCode as SqlErrorCode};
 use std::path::Path;
+use std::time::Duration;
 
 pub struct SqliteIndex {
     pub(crate) conn: Connection,
@@ -293,17 +294,7 @@ impl SqliteIndex {
     }
 
     fn init_conn(conn: Connection, lease_conn: Option<Connection>) -> Result<Self, FesError> {
-        conn.execute_batch(
-            "PRAGMA busy_timeout = 10000;
-             PRAGMA journal_mode = WAL;
-             PRAGMA synchronous = NORMAL;",
-        )
-        .map_err(|err| {
-            FesError::new(
-                ErrorCode::IndexError,
-                format!("failed to set SQLite WAL pragmas: {err}"),
-            )
-        })?;
+        configure_wal_pragmas(&conn, "SQLite WAL pragmas")?;
         conn.execute_batch(SCHEMA_DDL).map_err(|err| {
             FesError::new(
                 ErrorCode::IndexError,
@@ -356,6 +347,52 @@ impl SqliteIndex {
     }
 }
 
+fn is_sqlite_busy(err: &SqlError) -> bool {
+    matches!(
+        err,
+        SqlError::SqliteFailure(
+            rusqlite::ffi::Error {
+                code: SqlErrorCode::DatabaseBusy | SqlErrorCode::DatabaseLocked,
+                ..
+            },
+            _,
+        )
+    )
+}
+
+fn configure_wal_pragmas(conn: &Connection, label: &str) -> Result<(), FesError> {
+    conn.busy_timeout(Duration::from_millis(10_000))
+        .map_err(|err| {
+            FesError::new(
+                ErrorCode::IndexError,
+                format!("failed to set {label}: {err}"),
+            )
+        })?;
+    for attempt in 0..16 {
+        let res = conn.execute_batch(
+            "PRAGMA busy_timeout = 10000;
+             PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;",
+        );
+        match res {
+            Ok(()) => return Ok(()),
+            Err(err) if is_sqlite_busy(&err) && attempt + 1 < 16 => {
+                std::thread::sleep(Duration::from_millis(10 * (attempt + 1)));
+            }
+            Err(err) => {
+                return Err(FesError::new(
+                    ErrorCode::IndexError,
+                    format!("failed to set {label}: {err}"),
+                ));
+            }
+        }
+    }
+    Err(FesError::new(
+        ErrorCode::IndexError,
+        format!("failed to set {label}: database remained busy"),
+    ))
+}
+
 fn open_shared_lease_conn(lease_db_path: &Path) -> Result<Connection, FesError> {
     let conn = Connection::open(lease_db_path).map_err(|err| {
         FesError::new(
@@ -369,17 +406,7 @@ fn open_shared_lease_conn(lease_db_path: &Path) -> Result<Connection, FesError> 
             "Verify cache directory permissions or set FES2_CACHE_DIR to a writable shared cache directory.",
         )
     })?;
-    conn.execute_batch(
-        "PRAGMA busy_timeout = 10000;
-         PRAGMA journal_mode = WAL;
-         PRAGMA synchronous = NORMAL;",
-    )
-    .map_err(|err| {
-        FesError::new(
-            ErrorCode::IndexError,
-            format!("failed to set SQLite WAL pragmas on lease DB: {err}"),
-        )
-    })?;
+    configure_wal_pragmas(&conn, "SQLite WAL pragmas on lease DB")?;
     conn.execute_batch(LEASE_TABLE_DDL).map_err(|err| {
         FesError::new(
             ErrorCode::IndexError,

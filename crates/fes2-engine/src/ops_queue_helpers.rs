@@ -303,12 +303,17 @@ pub(crate) fn is_item_ready(
     if let Some(slots) = slots_opt {
         if let Ok(handle) = scoped.resolve_kb_for(Some(&item.kb), Capability::Read) {
             if let Some(tspec) = handle.schema().types.get(&item.entry_type) {
+                let current_assignee =
+                    index.scalar_field_value(&item.kb, &item.id, &slots.assignee_field);
                 if crate::ops_queue_durable::active_durable_claim_holder(
-                    handle,
-                    tspec,
-                    slots,
-                    &item.id,
-                    &item.disk_status,
+                    &crate::ops_queue_durable::DurableHolderQuery {
+                        handle,
+                        tspec,
+                        slots,
+                        clean_id: &item.id,
+                        disk_status: &item.disk_status,
+                        current_assignee: current_assignee.as_deref(),
+                    },
                 )
                 .is_some()
                 {
@@ -379,7 +384,11 @@ pub(crate) fn board_lanes_for(tspec: &TypeSpec) -> Option<Vec<BoardLaneSpec>> {
 }
 
 fn resolve_board_lane(item: &QueueItem, specs: &[BoardLaneSpec]) -> Option<String> {
-    if item.lease.is_some() {
+    if item.lease.is_some()
+        || !item
+            .effective_status
+            .eq_ignore_ascii_case(&item.disk_status)
+    {
         if let Some(lane) = specs.iter().find(|l| l.include_active_leases) {
             return Some(lane.name.clone());
         }

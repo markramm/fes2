@@ -199,7 +199,11 @@ impl SqliteIndex {
                         rec.worker_id,
                         fmt_ts(rec.expires_at)
                     ),
-                ));
+                )
+                .with_suggestion(format!(
+                    "Wait for lease expiry, or run `fes queue release {}:{} --force` to take over.",
+                    key.kb, key.id
+                )));
             }
             Some((rec, false)) => (
                 rec.claimed_at,
@@ -289,7 +293,11 @@ impl SqliteIndex {
                     "lease for '{}:{}' is held by '{}', not '{worker_id}'",
                     key.kb, key.id, rec.worker_id
                 ),
-            ));
+            )
+            .with_suggestion(format!(
+                "Wait for '{}' to release, or run `fes queue release {}:{} --force`.",
+                rec.worker_id, key.kb, key.id
+            )));
         }
 
         tx.execute(

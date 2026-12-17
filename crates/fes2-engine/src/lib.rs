@@ -365,7 +365,9 @@ fn extract_scoped_kbs(req: &Request) -> Option<Vec<String>> {
         Request::MetaAppend(m) => single(&m.kb, &m.id),
         Request::MetaResolve(m) => single(&m.kb, &m.id),
         Request::MetaList(m) => single(&m.kb, &m.id),
-        Request::Orient(o) if o.profile.is_none() => o.kb.as_ref().map(|k| vec![k.clone()]),
+        Request::Orient(o) if o.profile.is_none() && o.claim_worker.is_none() => {
+            o.kb.as_ref().map(|k| vec![k.clone()])
+        }
         Request::Schema(s) => s.kb.as_ref().map(|k| vec![k.clone()]),
         Request::QueueBoard(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
         Request::QueueReady(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
@@ -375,7 +377,6 @@ fn extract_scoped_kbs(req: &Request) -> Option<Vec<String>> {
         Request::QueueRetestDue(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
         Request::QueueAsks(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
         Request::QueuePullNext(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
-        Request::QueueClaim(q) => single(&q.kb, &q.id),
         Request::QueueHeartbeat(q) => single(&q.kb, &q.id),
         Request::QueueRelease(q) => single(&q.kb, &q.id),
         Request::QueueSubmit(q) => single(&q.kb, &q.id),
@@ -400,6 +401,7 @@ fn extract_scoped_kbs(req: &Request) -> Option<Vec<String>> {
         | Request::Neighbors(_)
         | Request::Lint(_)
         | Request::Orient(_)
+        | Request::QueueClaim(_)
         | Request::Init(_)
         | Request::Feedback(_)
         | Request::Migrate(_)
@@ -430,7 +432,15 @@ fn dispatch_with_index(
         }
         Request::Section(req) => ops_read::exec_section(scoped, index, &req).map(Outcome::Section),
         Request::Create(req) => ops_write::exec_create(scoped, index, &req).map(Outcome::Write),
-        Request::Patch(req) => ops_write::exec_patch(scoped, index, &req).map(Outcome::Write),
+        Request::Patch(req) => {
+            let out = ops_write::exec_patch(scoped, index, &req)?;
+            if !out.dry_run && out.changed {
+                ops_queue_durable::maybe_release_durable_claim_after_manual_patch(
+                    scoped, index, &out.kb, &out.id, &req.ops,
+                )?;
+            }
+            Ok(Outcome::Write(out))
+        }
         Request::Move(req) => ops_write::exec_move(scoped, index, &req).map(Outcome::Write),
         Request::Delete(req) => ops_write::exec_delete(scoped, index, &req).map(Outcome::Write),
         Request::MetaAppend(req) => {

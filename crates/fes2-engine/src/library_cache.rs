@@ -6,6 +6,7 @@ use std::fs::OpenOptions;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 static CACHE_PROBE_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -180,20 +181,32 @@ fn ensure_writable_cache_dir(dir: &Path, source: &str) -> Result<PathBuf, FesErr
             dir.display()
         )));
     }
-    let seq = CACHE_PROBE_SEQ.fetch_add(1, Ordering::Relaxed);
-    let probe = dir.join(format!(".fes2-write-probe-{}-{seq}", std::process::id()));
-    let created = OpenOptions::new().write(true).create_new(true).open(&probe);
-    match created {
-        Ok(file) => {
-            drop(file);
-            let _ = std::fs::remove_file(&probe);
-            Ok(dir.to_path_buf())
+    let pid = std::process::id();
+    for _ in 0..8 {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let seq = CACHE_PROBE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let probe = dir.join(format!(".fes2-write-probe-{pid}-{nanos}-{seq}"));
+        match OpenOptions::new().write(true).create_new(true).open(&probe) {
+            Ok(file) => {
+                drop(file);
+                let _ = std::fs::remove_file(&probe);
+                return Ok(dir.to_path_buf());
+            }
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => {}
+            Err(err) => {
+                return Err(cache_dir_error(format!(
+                    "FeS2 cache directory '{}' (from {source}) is not writable: {err}",
+                    dir.display()
+                )));
+            }
         }
-        Err(err) => Err(cache_dir_error(format!(
-            "FeS2 cache directory '{}' (from {source}) is not writable: {err}",
-            dir.display()
-        ))),
     }
+    Err(cache_dir_error(format!(
+        "FeS2 cache directory '{}' (from {source}) is not writable: write probe collided",
+        dir.display()
+    )))
 }
 
 fn resolve_cache_dir(override_dir: Option<&Path>) -> Result<PathBuf, FesError> {

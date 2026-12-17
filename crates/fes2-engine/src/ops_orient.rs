@@ -37,6 +37,16 @@ pub fn exec_orient(
             "orient --durable requires --claim <worker>",
         ));
     }
+    if req
+        .claim_worker
+        .as_deref()
+        .is_some_and(|w| w.trim().is_empty())
+    {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "orient --claim requires a non-empty worker identifier",
+        ));
+    }
     if let (Some(profile_name), Some(focal_id)) = (&req.profile, &req.id) {
         return exec_profile_orient(scoped, index, req, profile_name, focal_id);
     }
@@ -143,9 +153,16 @@ fn maybe_claim_orient_lease(
     id: &str,
     req: &OrientRequest,
 ) -> Result<Option<fes2_model::LeaseRecord>, FesError> {
-    let Some(worker) = &req.claim_worker else {
+    let Some(raw_worker) = req.claim_worker.as_deref() else {
         return Ok(None);
     };
+    let worker = raw_worker.trim();
+    if worker.is_empty() {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "orient --claim requires a non-empty worker identifier",
+        ));
+    }
     let handle = scoped.resolve_kb_for(Some(kb), Capability::Claim)?;
     let claimed = claim_entry_with_gates(
         scoped,

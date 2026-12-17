@@ -23,6 +23,7 @@ pub enum QueueSubcommand {
     CheckReady {
         /// Entry ID or `<kb>:<id>` handle
         id: String,
+        /// Optional knowledge base name
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
     },
@@ -93,6 +94,7 @@ pub enum QueueSubcommand {
     Claim {
         /// Entry ID or `<kb>:<id>` handle
         id: String,
+        /// Optional knowledge base name
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
         /// Worker identifier claiming the item (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
@@ -112,6 +114,7 @@ pub enum QueueSubcommand {
     Heartbeat {
         /// Entry ID or `<kb>:<id>` handle
         id: String,
+        /// Optional knowledge base name
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
         /// Worker identifier holding the lease (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
@@ -125,6 +128,7 @@ pub enum QueueSubcommand {
     Release {
         /// Entry ID or `<kb>:<id>` handle
         id: String,
+        /// Optional knowledge base name
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
         /// Worker identifier releasing the lease (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
@@ -138,6 +142,7 @@ pub enum QueueSubcommand {
     Submit {
         /// Entry ID or `<kb>:<id>` handle
         id: String,
+        /// Optional knowledge base name
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
         /// Worker identifier submitting the item (checked against active lease)
@@ -160,6 +165,7 @@ pub enum QueueSubcommand {
     Review {
         /// Entry ID or `<kb>:<id>` handle
         id: String,
+        /// Optional knowledge base name
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
         /// Approve the item and transition to `approved_state` (e.g. `done`)
@@ -182,6 +188,7 @@ pub enum QueueSubcommand {
     Park {
         /// Entry ID or `<kb>:<id>` handle
         id: String,
+        /// Optional knowledge base name
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
         /// Worker identifier parking the item (checked against active lease)
@@ -204,6 +211,7 @@ pub enum QueueSubcommand {
     Absorb {
         /// Entry ID or `<kb>:<id>` handle
         id: String,
+        /// Optional knowledge base name
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
         /// Worker identifier recording the absorption (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
@@ -219,6 +227,7 @@ pub enum QueueSubcommand {
         id: String,
         /// Target status declared in `kb.yaml`
         to_status: String,
+        /// Optional knowledge base name
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
         /// Worker identifier performing the transition (checked against active lease)

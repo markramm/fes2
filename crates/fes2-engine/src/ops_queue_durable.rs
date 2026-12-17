@@ -1,12 +1,14 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::ops_queue_gates::ClaimableEntryInfo;
-use crate::ops_queue_helpers::{append_queue_meta_record, next_queue_meta_id, ClaimableSlots};
+use crate::ops_queue_helpers::{
+    append_queue_meta_record, claimable_slots_for, next_queue_meta_id, ClaimableSlots,
+};
 use crate::ops_write::exec_patch;
 use chrono::{DateTime, SecondsFormat, Utc};
 use fes2_index::SqliteIndex;
 use fes2_model::{
-    Capability, EntryId, FesError, MetaKind, MetaRecord, PatchOp, PatchRequest, TypeSpec,
+    Capability, EntryId, FesError, FieldType, MetaKind, MetaRecord, PatchOp, PatchRequest, TypeSpec,
 };
 use fes2_patch::parse_meta_jsonl;
 use serde_json::{json, Value};
@@ -37,36 +39,48 @@ pub(crate) struct DurableReleaseMeta<'a> {
     pub force: bool,
 }
 
-pub(crate) fn active_durable_claim_holder(
-    handle: &KbHandle,
-    tspec: &TypeSpec,
-    slots: &ClaimableSlots,
-    clean_id: &str,
-    disk_status: &str,
-) -> Option<String> {
-    if tspec.is_status_settled(disk_status) || disk_status.eq_ignore_ascii_case(&slots.review_state)
-    {
-        return None;
+pub(crate) struct DurableHolderQuery<'a> {
+    pub handle: &'a KbHandle,
+    pub tspec: &'a TypeSpec,
+    pub slots: &'a ClaimableSlots,
+    pub clean_id: &'a str,
+    pub disk_status: &'a str,
+    pub current_assignee: Option<&'a str>,
+}
+
+pub(crate) fn can_set_in_progress_state(tspec: &TypeSpec, slots: &ClaimableSlots) -> bool {
+    if let Some(sm) = &tspec.state_machine {
+        return sm
+            .states
+            .iter()
+            .any(|s| s.eq_ignore_ascii_case(&slots.effective_in_progress_state));
     }
+    match tspec.fields.get(&slots.state_field) {
+        Some(fspec) if fspec.field_type == FieldType::Select => fspec
+            .options
+            .iter()
+            .any(|opt| opt.eq_ignore_ascii_case(&slots.effective_in_progress_state)),
+        Some(_) => true,
+        None => false,
+    }
+}
+
+fn read_meta_records(handle: &KbHandle, clean_id: &str) -> Option<Vec<MetaRecord>> {
     let eid = EntryId::parse_lenient(clean_id).ok()?;
     let raw = handle.read_meta_raw(&eid).ok()??;
-    let records = parse_meta_jsonl(&raw).ok()?;
+    parse_meta_jsonl(&raw).ok()
+}
+
+pub(crate) fn latest_durable_claim_meta_holder(
+    handle: &KbHandle,
+    clean_id: &str,
+) -> Option<String> {
+    let records = read_meta_records(handle, clean_id)?;
     let latest = records
         .iter()
         .rev()
         .find_map(|rec| rec.data.get("durable_claim").and_then(Value::as_object))?;
-    let action = latest.get("action").and_then(Value::as_str)?;
-    if action != "claimed" {
-        return None;
-    }
-    let has_in_progress_state = tspec.state_machine.as_ref().is_some_and(|sm| {
-        sm.states
-            .iter()
-            .any(|s| s.eq_ignore_ascii_case(&slots.effective_in_progress_state))
-    });
-    if has_in_progress_state
-        && !disk_status.eq_ignore_ascii_case(&slots.effective_in_progress_state)
-    {
+    if latest.get("action").and_then(Value::as_str) != Some("claimed") {
         return None;
     }
     latest
@@ -75,6 +89,70 @@ pub(crate) fn active_durable_claim_holder(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
+}
+
+pub(crate) fn active_durable_claim_run_id(handle: &KbHandle, clean_id: &str) -> Option<String> {
+    let records = read_meta_records(handle, clean_id)?;
+    let latest = records
+        .iter()
+        .rev()
+        .find_map(|rec| rec.data.get("durable_claim").and_then(Value::as_object))?;
+    if latest.get("action").and_then(Value::as_str) != Some("claimed") {
+        return None;
+    }
+    latest
+        .get("run_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+pub(crate) fn active_durable_claim_holder(q: &DurableHolderQuery<'_>) -> Option<String> {
+    if q.tspec.is_status_settled(q.disk_status)
+        || q.disk_status.eq_ignore_ascii_case(&q.slots.review_state)
+    {
+        return None;
+    }
+    if can_set_in_progress_state(q.tspec, q.slots)
+        && !q
+            .disk_status
+            .eq_ignore_ascii_case(&q.slots.effective_in_progress_state)
+    {
+        return None;
+    }
+    let records = read_meta_records(q.handle, q.clean_id)?;
+    for rec in records.iter().rev() {
+        if let Some(dc) = rec.data.get("durable_claim").and_then(Value::as_object) {
+            if dc.get("action").and_then(Value::as_str) != Some("claimed") {
+                return None;
+            }
+            let worker = dc
+                .get("worker_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())?;
+            if q.tspec.fields.contains_key(&q.slots.assignee_field)
+                && q.current_assignee.map(str::trim) != Some(worker)
+            {
+                return None;
+            }
+            return Some(worker.to_owned());
+        }
+        if rec.kind == MetaKind::Review {
+            return None;
+        }
+        if let Some(tr) = rec.data.get("transition").and_then(Value::as_object) {
+            if tr
+                .get("to")
+                .and_then(Value::as_str)
+                .is_some_and(|to| !to.eq_ignore_ascii_case(&q.slots.effective_in_progress_state))
+            {
+                return None;
+            }
+        }
+    }
+    None
 }
 
 pub(crate) fn apply_durable_claim_on_disk(
@@ -87,15 +165,7 @@ pub(crate) fn apply_durable_claim_on_disk(
     let mut ops = Vec::new();
     let mut resulting_status = params.info.disk_status.clone();
 
-    let can_set_in_progress = tspec.state_machine.as_ref().map_or_else(
-        || tspec.fields.contains_key(&slots.state_field),
-        |sm| {
-            sm.states
-                .iter()
-                .any(|s| s.eq_ignore_ascii_case(&slots.effective_in_progress_state))
-        },
-    );
-    if can_set_in_progress
+    if can_set_in_progress_state(tspec, slots)
         && !params
             .info
             .disk_status
@@ -163,23 +233,16 @@ pub(crate) fn apply_durable_claim_on_disk(
     Ok(resulting_status)
 }
 
-pub(crate) fn release_durable_claim_on_disk(
-    scoped: &ScopedLibrary<'_>,
-    index: &mut SqliteIndex,
-    params: &DurableClaimRelease<'_>,
-) -> Result<(), FesError> {
-    scoped.require_capability(params.handle.name(), Capability::Write)?;
-    let slots = &params.info.slots;
-    let tspec = params.info.tspec;
+pub(crate) fn durable_release_patch_ops(
+    tspec: &TypeSpec,
+    slots: &ClaimableSlots,
+    disk_status: &str,
+    fields: &serde_json::Map<String, Value>,
+    previous_holder: &str,
+) -> Vec<PatchOp> {
     let mut ops = Vec::new();
-    if params
-        .info
-        .disk_status
-        .eq_ignore_ascii_case(&slots.effective_in_progress_state)
-    {
-        if let Some(target_state) =
-            pick_release_dispatchable_state(tspec, slots, &params.info.disk_status)
-        {
+    if disk_status.eq_ignore_ascii_case(&slots.effective_in_progress_state) {
+        if let Some(target_state) = pick_release_dispatchable_state(tspec, slots, disk_status) {
             ops.push(PatchOp::Set {
                 field: slots.state_field.clone(),
                 value: Value::String(target_state),
@@ -190,17 +253,32 @@ pub(crate) fn release_durable_claim_on_disk(
         .fields
         .get(&slots.assignee_field)
         .is_some_and(|f| !f.required)
-        && params
-            .info
-            .fields
+        && fields
             .get(&slots.assignee_field)
             .and_then(Value::as_str)
-            == Some(params.previous_holder)
+            .map(str::trim)
+            == Some(previous_holder)
     {
         ops.push(PatchOp::Unset {
             field: slots.assignee_field.clone(),
         });
     }
+    ops
+}
+
+pub(crate) fn release_durable_claim_on_disk(
+    scoped: &ScopedLibrary<'_>,
+    index: &mut SqliteIndex,
+    params: &DurableClaimRelease<'_>,
+) -> Result<(), FesError> {
+    scoped.require_capability(params.handle.name(), Capability::Write)?;
+    let ops = durable_release_patch_ops(
+        params.info.tspec,
+        &params.info.slots,
+        &params.info.disk_status,
+        &params.info.fields,
+        params.previous_holder,
+    );
     if !ops.is_empty() {
         exec_patch(
             scoped,
@@ -227,7 +305,78 @@ pub(crate) fn release_durable_claim_on_disk(
     )
 }
 
-fn pick_release_dispatchable_state(
+pub(crate) fn maybe_release_durable_claim_after_manual_patch(
+    scoped: &ScopedLibrary<'_>,
+    index: &mut SqliteIndex,
+    kb: &str,
+    clean_id: &str,
+    ops: &[PatchOp],
+) -> Result<(), FesError> {
+    let Ok(handle) = scoped.resolve_kb_for(Some(kb), Capability::Read) else {
+        return Ok(());
+    };
+    let Some(prev_holder) = latest_durable_claim_meta_holder(handle, clean_id) else {
+        return Ok(());
+    };
+    let Some(summary) = index.get_entry_summary(kb, clean_id) else {
+        return Ok(());
+    };
+    let Some(tspec) = handle.schema().types.get(&summary.entry_type) else {
+        return Ok(());
+    };
+    let Some(slots) = claimable_slots_for(tspec) else {
+        return Ok(());
+    };
+    let touched_field = |name: &str| {
+        ops.iter().any(|op| match op {
+            PatchOp::Set { field, .. }
+            | PatchOp::Append { field, .. }
+            | PatchOp::Remove { field, .. }
+            | PatchOp::Unset { field } => field == name,
+            PatchOp::ReplaceSection { .. }
+            | PatchOp::AppendSection { .. }
+            | PatchOp::ReplaceBlock { .. } => false,
+        })
+    };
+    if !touched_field(&slots.state_field) && !touched_field(&slots.assignee_field) {
+        return Ok(());
+    }
+    let fields: serde_json::Map<String, Value> =
+        serde_json::from_str(&summary.fields_json).unwrap_or_default();
+    let disk_status = fields
+        .get(&slots.state_field)
+        .and_then(Value::as_str)
+        .or_else(|| fields.get("status").and_then(Value::as_str))
+        .unwrap_or("open");
+    let current_assignee = fields
+        .get(&slots.assignee_field)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let still_active = active_durable_claim_holder(&DurableHolderQuery {
+        handle,
+        tspec,
+        slots: &slots,
+        clean_id,
+        disk_status,
+        current_assignee,
+    });
+    if still_active.as_deref() != Some(prev_holder.as_str()) {
+        record_durable_claim_released_meta(
+            handle,
+            index,
+            &DurableReleaseMeta {
+                clean_id,
+                caller: &scoped.principal().actor,
+                previous_holder: &prev_holder,
+                force: false,
+            },
+        )?;
+    }
+    Ok(())
+}
+
+pub(crate) fn pick_release_dispatchable_state(
     tspec: &TypeSpec,
     slots: &ClaimableSlots,
     from_status: &str,

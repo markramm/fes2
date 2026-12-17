@@ -2,8 +2,8 @@ use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::ops_queue::{collect_queue, sort_queue_items};
 use crate::ops_queue_durable::{
-    apply_durable_claim_on_disk, record_durable_claim_released_meta, DurableClaimApply,
-    DurableReleaseMeta,
+    apply_durable_claim_on_disk, durable_release_patch_ops, latest_durable_claim_meta_holder,
+    record_durable_claim_released_meta, DurableClaimApply, DurableReleaseMeta,
 };
 use crate::ops_queue_gates::{
     effective_worker, ensure_lease_owner_or_force, require_claimable_entry, LeaseOwnerCheck,
@@ -33,6 +33,9 @@ pub fn exec_queue_pull_next(
 ) -> Result<QueuePullNextOutcome, FesError> {
     if let Some(kb) = req.kb.as_deref() {
         let _ = scoped.resolve_kb_for(Some(kb), Capability::Claim)?;
+        if req.durable {
+            let _ = scoped.resolve_kb_for(Some(kb), Capability::Write)?;
+        }
     }
     let collected = collect_queue(scoped, index, req.kb.as_deref())?;
     let mut candidates: Vec<_> = collected
@@ -80,6 +83,17 @@ pub fn exec_queue_pull_next(
                     ) {
                         Ok(new_status) => {
                             cand.disk_status = new_status;
+                        }
+                        Err(err) if err.code == ErrorCode::Conflict => {
+                            let _ = index.release_lease(&key, Some(worker));
+                            last_lease_err = Some(FesError::new(
+                                ErrorCode::LeaseHeld,
+                                format!(
+                                    "entry '{}:{}' changed concurrently while acquiring durable claim: {}",
+                                    cand.kb, cand.id, err.message
+                                ),
+                            ));
+                            continue;
                         }
                         Err(err) => {
                             let _ = index.release_lease(&key, Some(worker));
@@ -269,6 +283,18 @@ pub fn exec_queue_review(
 
     let key = handle.lease_key(&clean_id);
     let _ = index.release_lease(&key, None)?;
+    if let Some(prev_holder) = latest_durable_claim_meta_holder(handle, &clean_id) {
+        record_durable_claim_released_meta(
+            handle,
+            index,
+            &DurableReleaseMeta {
+                clean_id: &clean_id,
+                caller: reviewer,
+                previous_holder: &prev_holder,
+                force: false,
+            },
+        )?;
+    }
     let lease = index.active_lease_for(&key)?;
     Ok(QueueReviewOutcome {
         library: scoped.library_name().to_owned(),
@@ -340,6 +366,20 @@ pub fn exec_queue_park(
             value: Value::String(date_str),
         });
     }
+    let mut patch_reason = None;
+    if let Some(prev_holder) = durable_holder.as_deref() {
+        let release_ops = durable_release_patch_ops(
+            info.tspec,
+            &info.slots,
+            &info.disk_status,
+            &info.fields,
+            prev_holder,
+        );
+        if !release_ops.is_empty() {
+            ops.extend(release_ops);
+            patch_reason = Some(format!("parked awaiting {awaiting}"));
+        }
+    }
 
     let write_out = exec_patch(
         scoped,
@@ -348,7 +388,7 @@ pub fn exec_queue_park(
             kb: Some(handle.name().to_owned()),
             id: clean_id.clone(),
             expect_hash: req.expect_hash.clone(),
-            reason: None,
+            reason: patch_reason,
             ops,
             dry_run: false,
         },

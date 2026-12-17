@@ -2,7 +2,7 @@ use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::ops_queue::collect_queue;
 use crate::ops_queue_durable::{
-    active_durable_claim_holder, apply_durable_claim_on_disk, DurableClaimApply,
+    active_durable_claim_holder, apply_durable_claim_on_disk, DurableClaimApply, DurableHolderQuery,
 };
 use crate::ops_queue_helpers::{
     blocker_is_settled, claimable_slots_for, dep_is_settled_or_absent, extract_blocked_by,
@@ -130,13 +130,21 @@ pub(crate) fn ensure_lease_owner_or_force(
             .with_suggestion("Pass --force to override another worker's active lease."));
         }
     }
-    let durable_holder = active_durable_claim_holder(
-        params.handle,
-        params.info.tspec,
-        &params.info.slots,
-        params.clean_id,
-        &params.info.disk_status,
-    );
+    let current_assignee = params
+        .info
+        .fields
+        .get(&params.info.slots.assignee_field)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let durable_holder = active_durable_claim_holder(&DurableHolderQuery {
+        handle: params.handle,
+        tspec: params.info.tspec,
+        slots: &params.info.slots,
+        clean_id: params.clean_id,
+        disk_status: &params.info.disk_status,
+        current_assignee,
+    });
     if let Some(holder) = &durable_holder {
         if !params.force && holder != params.caller {
             return Err(FesError::new(
@@ -178,13 +186,20 @@ pub(crate) fn claim_entry_with_gates(
         .with_suggestion("Settled items cannot be leased; pick an item from `fes queue ready`."));
     }
 
-    let durable_holder = active_durable_claim_holder(
-        params.handle,
-        info.tspec,
-        &info.slots,
-        params.clean_id,
-        &info.disk_status,
-    );
+    let current_assignee = info
+        .fields
+        .get(&info.slots.assignee_field)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let durable_holder = active_durable_claim_holder(&DurableHolderQuery {
+        handle: params.handle,
+        tspec: info.tspec,
+        slots: &info.slots,
+        clean_id: params.clean_id,
+        disk_status: &info.disk_status,
+        current_assignee,
+    });
     if let Some(out) =
         try_renew_existing_claim(scoped, index, params, &info, durable_holder.as_deref())?
     {
@@ -217,6 +232,52 @@ pub(crate) fn claim_entry_with_gates(
     Ok(out)
 }
 
+fn ensure_renewable_claim_state(
+    kb: &str,
+    clean_id: &str,
+    info: &ClaimableEntryInfo<'_>,
+) -> Result<(), FesError> {
+    let slots = &info.slots;
+    let is_claimable_state = slots
+        .dispatchable_states
+        .iter()
+        .any(|s| s.eq_ignore_ascii_case(&info.disk_status))
+        || info
+            .disk_status
+            .eq_ignore_ascii_case(&slots.effective_in_progress_state);
+    if !is_claimable_state {
+        return Err(FesError::new(
+            ErrorCode::TransitionDenied,
+            format!(
+                "cannot claim '{kb}:{clean_id}': status is '{}', expected one of [{}] or '{}'",
+                info.disk_status,
+                slots.dispatchable_states.join(", "),
+                slots.effective_in_progress_state
+            ),
+        )
+        .with_suggestion(format!(
+            "Run `fes queue check-ready {kb}:{clean_id}` to inspect readiness gates."
+        )));
+    }
+    let parked = info
+        .fields
+        .get(&slots.parked_awaiting_field)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(awaiting) = parked {
+        return Err(FesError::new(
+            ErrorCode::ValidationFailed,
+            format!("cannot claim '{kb}:{clean_id}': parked awaiting '{awaiting}'"),
+        )
+        .with_suggestion(format!(
+            "Clear '{}' before claiming, or inspect with `fes queue check-ready {kb}:{clean_id}`.",
+            slots.parked_awaiting_field
+        )));
+    }
+    Ok(())
+}
+
 fn try_renew_existing_claim(
     scoped: &ScopedLibrary<'_>,
     index: &mut SqliteIndex,
@@ -224,22 +285,27 @@ fn try_renew_existing_claim(
     info: &ClaimableEntryInfo<'_>,
     durable_holder: Option<&str>,
 ) -> Result<Option<ClaimLeaseOutcome>, FesError> {
+    let kb = params.handle.name();
     let key = params.handle.lease_key(params.clean_id);
     if let Some(existing) = index.active_lease_for(&key)? {
         if existing.worker_id != params.worker {
             return Err(FesError::new(
                 ErrorCode::LeaseHeld,
                 format!(
-                    "entry '{}:{}' is currently leased by '{}' until {}",
-                    params.handle.name(),
+                    "entry '{kb}:{}' is currently leased by '{}' until {}",
                     params.clean_id,
                     existing.worker_id,
                     existing
                         .expires_at
                         .to_rfc3339_opts(SecondsFormat::Millis, true)
                 ),
-            ));
+            )
+            .with_suggestion(format!(
+                "Wait for lease expiry, or run `fes queue release {kb}:{} --force` to take over.",
+                params.clean_id
+            )));
         }
+        ensure_renewable_claim_state(kb, params.clean_id, info)?;
         let renewed = index.claim_lease(&key, params.worker, params.run_id, params.ttl_secs)?;
         if params.durable && durable_holder != Some(params.worker) {
             let _ = apply_durable_claim_on_disk(
@@ -263,12 +329,16 @@ fn try_renew_existing_claim(
             return Err(FesError::new(
                 ErrorCode::LeaseHeld,
                 format!(
-                    "entry '{}:{}' is durably claimed on disk by '{holder}'",
-                    params.handle.name(),
+                    "entry '{kb}:{}' is durably claimed on disk by '{holder}'",
                     params.clean_id
                 ),
-            ));
+            )
+            .with_suggestion(format!(
+                "Wait for '{holder}' to release, or run `fes queue release {kb}:{} --force` to take over.",
+                params.clean_id
+            )));
         }
+        ensure_renewable_claim_state(kb, params.clean_id, info)?;
         let mut out = index.claim_lease(&key, params.worker, params.run_id, params.ttl_secs)?;
         out.renewed = true;
         return Ok(Some(out));
@@ -320,33 +390,37 @@ fn enforce_claim_readiness_gates(
         )));
     }
 
-    let collected = collect_queue(scoped, index, None)?;
-    let mut unresolved = Vec::new();
-    for raw in extract_blocked_by(&info.fields, &slots.blocked_by_field) {
-        let (kb_opt, bid) = split_entry_ref(&raw);
-        let bkb = kb_opt.unwrap_or(kb);
-        if !blocker_is_settled(scoped, index, &collected, bkb, bid) {
-            unresolved.push(format!("blocked_by '{raw}'"));
+    let blocked_by_refs = extract_blocked_by(&info.fields, &slots.blocked_by_field);
+    let depends_on_refs = extract_blocked_by(&info.fields, "depends_on");
+    if !blocked_by_refs.is_empty() || !depends_on_refs.is_empty() {
+        let collected = collect_queue(scoped, index, None)?;
+        let mut unresolved = Vec::new();
+        for raw in blocked_by_refs {
+            let (kb_opt, bid) = split_entry_ref(&raw);
+            let bkb = kb_opt.unwrap_or(kb);
+            if !blocker_is_settled(scoped, index, &collected, bkb, bid) {
+                unresolved.push(format!("blocked_by '{raw}'"));
+            }
         }
-    }
-    for raw in extract_blocked_by(&info.fields, "depends_on") {
-        let (kb_opt, did) = split_entry_ref(&raw);
-        let dkb = kb_opt.unwrap_or(kb);
-        if !dep_is_settled_or_absent(scoped, index, &collected, dkb, did) {
-            unresolved.push(format!("depends_on '{raw}'"));
+        for raw in depends_on_refs {
+            let (kb_opt, did) = split_entry_ref(&raw);
+            let dkb = kb_opt.unwrap_or(kb);
+            if !dep_is_settled_or_absent(scoped, index, &collected, dkb, did) {
+                unresolved.push(format!("depends_on '{raw}'"));
+            }
         }
-    }
-    if !unresolved.is_empty() {
-        return Err(FesError::new(
-            ErrorCode::ValidationFailed,
-            format!(
-                "cannot claim '{kb}:{clean_id}': unresolved blocker(s): {}",
-                unresolved.join(", ")
-            ),
-        )
-        .with_suggestion(format!(
-            "Settle blocking entries first or run `fes queue check-ready {kb}:{clean_id}`."
-        )));
+        if !unresolved.is_empty() {
+            return Err(FesError::new(
+                ErrorCode::ValidationFailed,
+                format!(
+                    "cannot claim '{kb}:{clean_id}': unresolved blocker(s): {}",
+                    unresolved.join(", ")
+                ),
+            )
+            .with_suggestion(format!(
+                "Settle blocking entries first or run `fes queue check-ready {kb}:{clean_id}`."
+            )));
+        }
     }
 
     let missing_gates =
