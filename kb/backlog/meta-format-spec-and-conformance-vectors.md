@@ -7,7 +7,7 @@ kind: docs
 milestone: M3
 priority: high
 rank: 0
-status: proposed
+status: accepted
 subtask_of: m3-migration-and-production-cutover
 tracks:
   - adr-0001
