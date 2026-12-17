@@ -4,7 +4,7 @@ title: "M4.x: Web UI daemon ergonomics — HTTP RPC batch, loopback CORS, SSE La
 type: backlog_item
 summary: "Upgrade fes2 serve for browser SPAs and IDE plugins with POST /api/v2/rpc/batch, verified loopback CORS + OPTIONS preflight, SSE Last-Event-ID replay buffer, full discovery, and /api/v2/schema.json."
 kind: feature
-status: planned
+status: accepted
 milestone: M4
 priority: high
 effort: M

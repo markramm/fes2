@@ -1,0 +1,1 @@
+{"id":"m-1797490128612-0","ts":"2026-12-17T06:48:48.612819Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"note":"Merged 8da73df: fes meta verify --from-proviso in proviso_verify.rs with conservative 1A/1B/2 tiering, source_hash/layer_hash/as_of extraction, OCR miss/blocker refusals, and pipefail help docs."}

@@ -1,0 +1,1 @@
+{"id":"m-1797490128658-0","ts":"2026-12-17T06:48:48.658794Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"note":"Merged 8da73df: cas_sha256 & proviso_manifest archive roots in schema_archive.rs + library_archives.rs, MANIFEST-proviso.txt/legacy TSV parser, #cap= capture triples, O_NOFOLLOW/containment guards, and FIPS 180-4 SHA-256."}

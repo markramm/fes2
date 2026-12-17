@@ -1,0 +1,1 @@
+{"id":"m-1797490128542-0","ts":"2026-12-17T06:48:48.542236Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"note":"Merged 8da73df: coverage.is_clean + legacy v0.2.0 fallback, extract VerifiedAbsence & complete investigate bundles, OCR miss & blocker refusals, scope derivation, and coverage/probes retention."}
