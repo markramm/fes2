@@ -5,9 +5,11 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 readme.workspace = true
+exclude.workspace = true
 keywords.workspace = true
-categories.workspace = true
+categories = ["data-structures", "text-processing"]
 description = "Core domain types, kb.yaml v2 schema specs, epistemic lattice, and error contracts for FeS2."
 
 [lints]

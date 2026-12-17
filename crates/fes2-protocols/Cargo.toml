@@ -5,10 +5,12 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 readme.workspace = true
+exclude.workspace = true
 keywords.workspace = true
-categories.workspace = true
-description = "Declarative relation, epistemic role, and protocol gate validation traits for FeS2."
+categories = ["data-structures", "text-processing"]
+description = "Declarative protocol table projections, graph topology checks, and epistemic gate validators for FeS2."
 
 [lints]
 workspace = true

@@ -5,10 +5,12 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 readme.workspace = true
+exclude.workspace = true
 keywords.workspace = true
 categories.workspace = true
-description = "CLI binaries (fes2 and fes) providing human TTY and piped agent JSON/JSONL/batch surfaces."
+description = "CLI (fes2/fes), loopback REST+SSE daemon, and MCP server surfaces for the FeS2 knowledge engine."
 default-run = "fes2"
 
 [lints]
