@@ -7,7 +7,7 @@ kind: feature
 milestone: M3
 priority: critical
 rank: 2
-status: accepted
+status: done
 subtask_of: m3-migration-and-production-cutover
 ---
 

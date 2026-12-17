@@ -2,7 +2,8 @@ use crate::authz::ScopedLibrary;
 use crate::fs_lock::{atomic_write_str, sync_dir, KbWriteLock};
 use crate::library::KbHandle;
 use crate::ops_delete_journal::{
-    execute_durable_delete, reconcile_pending_deletes_locked, unlink_duplicate_entry_only,
+    build_delete_tombstone, execute_durable_delete, reconcile_pending_deletes_locked,
+    unlink_duplicate_entry_only,
 };
 use crate::ops_read::locate_entry;
 use crate::ops_write_cas::{

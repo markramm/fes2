@@ -461,10 +461,22 @@ mod tests {
             super::encode_direct_meta_stem("a%2fb").to_ascii_lowercase()
         );
         // Single-pass decoding handles ONLY %25 and %2F/%2f, never arbitrary %XX
-        assert_eq!(super::decode_direct_meta_stem("a%252fb"), "a%2fb");
-        assert_eq!(super::decode_direct_meta_stem("a%2Fb"), "a/b");
-        assert_eq!(super::decode_direct_meta_stem("a%2fb"), "a/b");
-        assert_eq!(super::decode_direct_meta_stem("a%41b"), "a%41b");
+        assert_eq!(
+            super::decode_direct_meta_filename_str("a%252fb.jsonl").unwrap(),
+            "a%2fb"
+        );
+        assert_eq!(
+            super::decode_direct_meta_filename_str("a%2Fb.jsonl").unwrap(),
+            "a/b"
+        );
+        assert_eq!(
+            super::decode_direct_meta_filename_str("a%2fb.jsonl").unwrap(),
+            "a/b"
+        );
+        assert_eq!(
+            super::decode_direct_meta_filename_str("a%41b.jsonl").unwrap(),
+            "a%41b"
+        );
 
         // Existing uppercase IDs preserve direct filenames (e.g. ADR-0001.jsonl)
         let adr = EntryId::parse_lenient("ADR-0001").unwrap();

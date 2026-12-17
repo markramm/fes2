@@ -75,6 +75,21 @@ pub(crate) fn render_migrate_text(m: &MigrateOutcome) -> String {
             m.out_of_scope_links
         ));
     }
+    append_migrate_field_stats(m, &mut lines);
+    for diff in &m.diffs {
+        lines.push(String::new());
+        lines.push(diff.trim_end().to_owned());
+    }
+    for w in &m.warnings {
+        lines.push(format!("  warning: {w}"));
+    }
+    for s in &m.skipped {
+        lines.push(format!("  skipped: {s}"));
+    }
+    lines.join("\n")
+}
+
+fn append_migrate_field_stats(m: &MigrateOutcome, lines: &mut Vec<String>) {
     if !m.moved_fields.is_empty() {
         let pairs: Vec<String> = m
             .moved_fields
@@ -95,17 +110,6 @@ pub(crate) fn render_migrate_text(m: &MigrateOutcome) -> String {
             .collect();
         lines.push(format!("  rare_fields: {}", items.join(", ")));
     }
-    for diff in &m.diffs {
-        lines.push(String::new());
-        lines.push(diff.trim_end().to_owned());
-    }
-    for w in &m.warnings {
-        lines.push(format!("  warning: {w}"));
-    }
-    for s in &m.skipped {
-        lines.push(format!("  skipped: {s}"));
-    }
-    lines.join("\n")
 }
 
 pub(crate) fn render_lint_text(l: &LintOutcome) -> String {
