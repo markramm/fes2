@@ -449,8 +449,14 @@ fn compute_as_of(root: &Value) -> Result<String, FesError> {
             "Proviso coverage.cache_age_s must be a non-negative finite number",
         ));
     };
+    if !raw_secs.is_finite() || raw_secs < 0.0 {
+        return Err(FesError::new(
+            ErrorCode::ValidationFailed,
+            format!("Proviso coverage.cache_age_s ({raw_secs}) is out of valid range"),
+        ));
+    }
     let rounded = raw_secs.round();
-    if !rounded.is_finite() || rounded < 0.0 || rounded >= (i64::MAX as f64) {
+    if !rounded.is_finite() || rounded >= (i64::MAX as f64) {
         return Err(FesError::new(
             ErrorCode::ValidationFailed,
             format!("Proviso coverage.cache_age_s ({raw_secs}) is out of valid range"),

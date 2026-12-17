@@ -256,6 +256,10 @@ fn append_stale_diff_lines(lines: &mut Vec<String>, diff: &StaleAnchorDiff, comp
         }
         return;
     }
+    if diff.reason == "modified_beyond_excerpt" {
+        lines.push("      (change occurred beyond the 8 KiB anchored excerpt boundary)".to_owned());
+        return;
+    }
     if let Some(prior) = &diff.prior_excerpt {
         lines.push(format!(
             "      prior: {}",
@@ -297,6 +301,10 @@ pub(crate) fn render_meta_stale_diff_text(m: &MetaStaleDiffOutcome) -> String {
             for line in unified.trim_end().lines() {
                 lines.push(format!("    {line}"));
             }
+        } else if entry.diff.reason == "modified_beyond_excerpt" {
+            lines.push(
+                "    (change occurred beyond the 8 KiB anchored excerpt boundary)".to_owned(),
+            );
         } else {
             if let Some(prior) = &entry.diff.prior_excerpt {
                 lines.push(format!(

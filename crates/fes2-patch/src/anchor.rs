@@ -287,6 +287,11 @@ pub fn compute_stale_anchor_diff(
     }
 
     if current_hash.is_none() {
+        let reason = if status_reason.starts_with("ambiguous duplicate block id") {
+            "ambiguous_anchor"
+        } else {
+            "anchor_removed"
+        };
         return Some(StaleAnchorDiff {
             target: record.target.clone(),
             prior_hash: recorded_hash.clone(),
@@ -294,20 +299,28 @@ pub fn compute_stale_anchor_diff(
             prior_excerpt,
             current_excerpt: None,
             unified_diff: None,
-            reason: "anchor_removed".to_owned(),
+            reason: reason.to_owned(),
         });
     }
 
     match (prior_excerpt, current_excerpt) {
-        (Some(prior), Some(current)) => Some(StaleAnchorDiff {
-            target: record.target.clone(),
-            prior_hash: recorded_hash.clone(),
-            current_hash: current_hash.clone(),
-            unified_diff: build_excerpt_unified_diff(&record.target, &prior, &current),
-            prior_excerpt: Some(prior),
-            current_excerpt: Some(current),
-            reason: "content_modified".to_owned(),
-        }),
+        (Some(prior), Some(current)) => {
+            let unified_diff = build_excerpt_unified_diff(&record.target, &prior, &current);
+            let reason = if unified_diff.is_none() && prior == current {
+                "modified_beyond_excerpt"
+            } else {
+                "content_modified"
+            };
+            Some(StaleAnchorDiff {
+                target: record.target.clone(),
+                prior_hash: recorded_hash.clone(),
+                current_hash: current_hash.clone(),
+                unified_diff,
+                prior_excerpt: Some(prior),
+                current_excerpt: Some(current),
+                reason: reason.to_owned(),
+            })
+        }
         (None, current) => Some(StaleAnchorDiff {
             target: record.target.clone(),
             prior_hash: recorded_hash.clone(),

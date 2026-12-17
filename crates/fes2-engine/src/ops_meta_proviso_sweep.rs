@@ -115,7 +115,10 @@ fn ensure_clean_absence(root: &Value, is_investigate: bool) -> Result<(), FesErr
         ));
     }
     if is_investigate {
-        if !is_investigate_complete(root) || has_unclean_investigate_child(root) {
+        if explicit_is_clean(root) == Some(false)
+            || !is_investigate_complete(root)
+            || has_unclean_investigate_child(root)
+        {
             return Err(incomplete_investigate_error());
         }
         return Ok(());

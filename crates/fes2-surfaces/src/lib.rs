@@ -20,6 +20,7 @@ mod daemon_client;
 mod daemon_events;
 mod daemon_http;
 mod daemon_http_assets;
+mod daemon_http_assets_fs;
 pub mod daemon_http_cors;
 mod daemon_http_discovery;
 mod daemon_http_rpc;

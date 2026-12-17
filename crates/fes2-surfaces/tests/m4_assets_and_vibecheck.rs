@@ -216,10 +216,9 @@ fn verify_asset_case(
     assert!(h_g.contains(&format!("Content-Type: {expected_ct}\r\n")));
     assert!(h_g.contains("X-Content-Type-Options: nosniff\r\n"));
     assert!(h_g.contains("Cache-Control: no-store\r\n"));
-    assert_eq!(
-        h_g.contains("Content-Security-Policy: sandbox\r\n"),
-        expect_sandbox
-    );
+    let has_sandbox_csp =
+        h_g.contains("Content-Security-Policy: default-src 'none'") && h_g.contains("sandbox\r\n");
+    assert_eq!(has_sandbox_csp, expect_sandbox);
     assert_eq!(
         h_g.contains("Content-Disposition: attachment\r\n"),
         expect_attach
@@ -413,6 +412,9 @@ fn assets_reject_path_traversal_internal_files_and_symlinks() -> TestResult {
         "/api/v2/assets/public/assets/a%00b.png",
         "/api/v2/assets/public/assets/linked.txt",
         "/api/v2/assets/public/assets/linked-dir/secret.txt",
+        "/api/v2/assets/public/assets/CON.png",
+        "/api/v2/assets/public/assets/ads.png:stream",
+        "/api/v2/assets/public/.gitignore",
     ];
 
     for p in bad_paths {
@@ -422,6 +424,14 @@ fn assets_reject_path_traversal_internal_files_and_symlinks() -> TestResult {
         let (st_p, _, _) = req_http_bytes(&daemon, &format!("POST {p}"), &auth, Some(b"pwned"))?;
         assert_eq!(st_p, 400, "POST {p} must be rejected with 400");
     }
+    // Markdown entries must never be overwritten via POST /api/v2/assets (must use RPC create/patch).
+    let (st_md, _, _) = req_http_bytes(
+        &daemon,
+        "POST /api/v2/assets/public/notes/p-seed.md",
+        &auth,
+        Some(b"# Bypassed"),
+    )?;
+    assert_eq!(st_md, 400, "POST .md via assets must be rejected with 400");
 
     // Outside file and symlinked dir remain completely untouched.
     assert_eq!(std::fs::read(&secret_file)?, b"outside-secret");
