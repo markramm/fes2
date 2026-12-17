@@ -1,5 +1,6 @@
 use crate::schema_upgrade::{
-    apply_legacy_schema_upgrades, ensure_lease_schema_upgraded, LEASE_TABLE_DDL,
+    apply_legacy_schema_upgrades, ensure_lease_schema_upgraded, ensure_location_rtree_upgraded,
+    LEASE_TABLE_DDL,
 };
 use fes2_model::{ErrorCode, FesError};
 use rusqlite::{Connection, TransactionBehavior};
@@ -515,17 +516,7 @@ fn apply_schema_and_upgrades(
     })?;
     apply_legacy_schema_upgrades(conn)?;
     if has_rtree {
-        conn.execute_batch(
-            "CREATE VIRTUAL TABLE IF NOT EXISTS idx_location_rtree USING rtree(
-                loc_rowid, min_lat, max_lat, min_lon, max_lon
-            );",
-        )
-        .map_err(|err| {
-            FesError::new(
-                ErrorCode::IndexError,
-                format!("failed to initialize idx_location_rtree: {err}"),
-            )
-        })?;
+        ensure_location_rtree_upgraded(conn)?;
     }
     conn.execute_batch(&format!("PRAGMA user_version = {expected_ver};"))
         .map_err(|err| {

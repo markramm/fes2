@@ -28,17 +28,15 @@ impl SqliteIndex {
     /// when nothing changed on disk.
     pub fn sync_kb(&mut self, src: &KbDiskSource<'_>) -> Result<KbSyncStats, FesError> {
         let has_rtree = self.has_rtree_support();
-        let schema_hash = format!(
-            "v3-fts3-meta1:{}",
-            compute_blake3_hex(src.schema_raw.as_bytes())
-        );
         let md_files = collect_markdown_files(src.root_dir, src.schema)?;
         let meta_files = collect_meta_files(src.root_dir)?;
         let pre_registered_kbs = self.known_library_kbs.clone();
 
         // Read-only pre-flight check: skip BEGIN IMMEDIATE entirely when disk matches index.
+        let ro_known_kbs = collect_known_kbs(&self.conn, &pre_registered_kbs, src.kb_name)?;
+        let ro_expected_hash = compute_schema_hash(src.schema_raw, &ro_known_kbs);
         let ro_schema_hash = query_kb_schema_hash(&self.conn, src.kb_name);
-        if ro_schema_hash.as_deref() == Some(schema_hash.as_str()) {
+        if ro_schema_hash.as_deref() == Some(ro_expected_hash.as_str()) {
             let ro_stats = load_stored_file_stats(&self.conn, src.kb_name)?;
             if is_kb_unchanged(&md_files, &meta_files, &ro_stats) {
                 return Ok(KbSyncStats::default());
@@ -57,6 +55,7 @@ impl SqliteIndex {
             })?;
 
         let known_kbs = collect_known_kbs(&tx, &pre_registered_kbs, src.kb_name)?;
+        let schema_hash = compute_schema_hash(src.schema_raw, &known_kbs);
         let prev_schema_hash = query_kb_schema_hash(&tx, src.kb_name);
         let force_full = prev_schema_hash.as_deref() != Some(schema_hash.as_str());
         if force_full {
@@ -80,7 +79,6 @@ impl SqliteIndex {
         remove_deleted_files(
             &tx,
             src.kb_name,
-            has_rtree,
             (&md_files, &meta_files),
             &stored_stats,
             (&mut stats, &mut dirty_entry_ids),
@@ -95,42 +93,93 @@ impl SqliteIndex {
             (&mut dirty_entry_ids, &mut stats.warnings),
         )?;
 
-        for f in &md_files {
-            let cached = stored_stats.get(&f.rel_path);
-            let md_unchanged = !force_full
-                && cached.is_some_and(|st| {
-                    st.mtime_ns == f.mtime_ns
-                        && st.size == f.size
-                        && !dirty_entry_ids.contains(&st.entry_id)
-                });
-            if md_unchanged {
-                continue;
-            }
-            let already_deleted_id = match cached {
-                Some(st) if !st.entry_id.is_empty() => {
-                    delete_entry_rows(&tx, src.kb_name, &st.entry_id, has_rtree)?;
-                    Some(st.entry_id.as_str())
-                }
-                _ => None,
-            };
-            if let Some(indexed_id) = index_single_md_file(
-                &tx,
-                src,
-                f,
-                already_deleted_id,
-                has_rtree,
-                (&known_kbs, &mut stats.warnings),
-            )? {
-                upsert_file_stat(&tx, src.kb_name, f, "md", &indexed_id)?;
-                stats.files_indexed += 1;
-            } else {
-                upsert_file_stat(&tx, src.kb_name, f, "corrupt", "")?;
-            }
-        }
+        sync_markdown_files(
+            &tx,
+            src,
+            (has_rtree, force_full),
+            (&md_files, &stored_stats, &known_kbs),
+            (&mut dirty_entry_ids, &mut stats),
+        )?;
 
         tx.commit().map_err(sql_err)?;
         Ok(stats)
     }
+}
+
+fn compute_schema_hash(schema_raw: &str, known_kbs: &[String]) -> String {
+    let schema_digest = compute_blake3_hex(schema_raw.as_bytes());
+    let mut kbs_buf = String::new();
+    for kb in known_kbs {
+        kbs_buf.push_str(kb);
+        kbs_buf.push('\0');
+    }
+    let kbs_digest = compute_blake3_hex(kbs_buf.as_bytes());
+    let short_kbs: String = kbs_digest
+        .strip_prefix("blake3:")
+        .unwrap_or(&kbs_digest)
+        .chars()
+        .take(16)
+        .collect();
+    format!("v3-fts3-meta1:{schema_digest}:{short_kbs}")
+}
+
+fn sync_markdown_files(
+    tx: &Transaction<'_>,
+    src: &KbDiskSource<'_>,
+    (has_rtree, force_full): (bool, bool),
+    (md_files, stored_stats, known_kbs): (
+        &[DiskFileStat],
+        &BTreeMap<String, StoredFileStat>,
+        &[String],
+    ),
+    (dirty_entry_ids, stats): (&mut BTreeSet<String>, &mut KbSyncStats),
+) -> Result<(), FesError> {
+    let mut deleted_ids = BTreeSet::new();
+    if !force_full {
+        // Pass 1: collect all old entry_ids of changed files before deleting any rows,
+        // so ID swaps (a: x->y, b: y->z) and duplicate-ID fixes never wipe surviving rows.
+        for f in md_files {
+            if let Some(st) = stored_stats.get(&f.rel_path) {
+                let stat_changed = st.mtime_ns != f.mtime_ns || st.size != f.size;
+                if stat_changed && !st.entry_id.is_empty() {
+                    dirty_entry_ids.insert(st.entry_id.clone());
+                }
+            }
+        }
+        for dirty_id in dirty_entry_ids.iter() {
+            delete_entry_rows(tx, src.kb_name, dirty_id, has_rtree)?;
+            deleted_ids.insert(dirty_id.clone());
+        }
+    }
+
+    // Pass 2: re-index every changed file and every surviving file sharing a dirty entry_id.
+    for f in md_files {
+        let cached = stored_stats.get(&f.rel_path);
+        let md_unchanged = !force_full
+            && cached.is_some_and(|st| {
+                st.mtime_ns == f.mtime_ns
+                    && st.size == f.size
+                    && !dirty_entry_ids.contains(&st.entry_id)
+            });
+        if md_unchanged {
+            continue;
+        }
+        if let Some(indexed_id) = index_single_md_file(
+            tx,
+            src,
+            f,
+            &mut deleted_ids,
+            has_rtree,
+            (known_kbs, &mut stats.warnings),
+        )? {
+            dirty_entry_ids.insert(indexed_id.clone());
+            upsert_file_stat(tx, src.kb_name, f, "md", &indexed_id)?;
+            stats.files_indexed += 1;
+        } else {
+            upsert_file_stat(tx, src.kb_name, f, "corrupt", "")?;
+        }
+    }
+    Ok(())
 }
 
 fn query_kb_schema_hash(conn: &Connection, kb_name: &str) -> Option<String> {
@@ -143,13 +192,20 @@ fn query_kb_schema_hash(conn: &Connection, kb_name: &str) -> Option<String> {
 }
 
 fn collect_known_kbs(
-    tx: &Transaction<'_>,
+    conn: &Connection,
     pre_registered: &BTreeSet<String>,
     current_kb: &str,
 ) -> Result<Vec<String>, FesError> {
-    let mut kbs: BTreeSet<String> = pre_registered.clone();
+    if !pre_registered.is_empty() {
+        let mut kbs: BTreeSet<String> = pre_registered.clone();
+        kbs.insert(current_kb.to_owned());
+        return Ok(kbs.into_iter().collect());
+    }
+    let mut kbs = BTreeSet::new();
     kbs.insert(current_kb.to_owned());
-    let mut stmt = tx.prepare("SELECT kb FROM idx_kb_state").map_err(sql_err)?;
+    let mut stmt = conn
+        .prepare("SELECT kb FROM idx_kb_state")
+        .map_err(sql_err)?;
     let rows = stmt
         .query_map([], |r| r.get::<_, String>(0))
         .map_err(sql_err)?;
@@ -181,7 +237,6 @@ fn is_kb_unchanged(
 fn remove_deleted_files(
     tx: &Transaction<'_>,
     kb: &str,
-    has_rtree: bool,
     (md_files, meta_files): (&[DiskFileStat], &[DiskFileStat]),
     stored_stats: &BTreeMap<String, StoredFileStat>,
     (stats, dirty_entry_ids): (&mut KbSyncStats, &mut BTreeSet<String>),
@@ -202,7 +257,6 @@ fn remove_deleted_files(
             .map_err(sql_err)?;
             if st.kind == "md" {
                 if !st.entry_id.is_empty() {
-                    delete_entry_rows(tx, kb, &st.entry_id, has_rtree)?;
                     dirty_entry_ids.insert(st.entry_id.clone());
                 }
                 stats.files_removed += 1;

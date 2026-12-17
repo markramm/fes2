@@ -58,9 +58,11 @@ fn walk_dir_md(
             .unwrap_or(&path)
             .to_string_lossy()
             .replace('\\', "/");
-        let meta = entry
-            .metadata()
+        let meta = std::fs::symlink_metadata(&path)
             .map_err(|err| io_to_fes_error(&err, err.to_string()))?;
+        if meta.file_type().is_symlink() {
+            continue;
+        }
         if meta.is_dir() {
             if name_str.eq_ignore_ascii_case("_templates") || schema.is_ignored_dir(&rel_str) {
                 continue;
@@ -83,8 +85,14 @@ fn walk_dir_md(
 }
 
 pub(crate) fn collect_meta_files(root_dir: &Path) -> Result<Vec<DiskFileStat>, FesError> {
-    let meta_dir = root_dir.join(".kb").join("meta");
-    if !meta_dir.is_dir() {
+    let kb_dir = root_dir.join(".kb");
+    let meta_dir = kb_dir.join("meta");
+    let kb_is_real_dir =
+        std::fs::symlink_metadata(&kb_dir).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir());
+    let meta_is_real_dir = kb_is_real_dir
+        && std::fs::symlink_metadata(&meta_dir)
+            .is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir());
+    if !meta_is_real_dir {
         return Ok(Vec::new());
     }
     let mut out = Vec::new();
@@ -103,10 +111,9 @@ pub(crate) fn collect_meta_files(root_dir: &Path) -> Result<Vec<DiskFileStat>, F
         if !name_str.ends_with(".jsonl") {
             continue;
         }
-        let meta = entry
-            .metadata()
+        let meta = std::fs::symlink_metadata(&path)
             .map_err(|err| io_to_fes_error(&err, err.to_string()))?;
-        if meta.is_file() {
+        if !meta.file_type().is_symlink() && meta.is_file() {
             out.push(stat_for_path(root_dir, path, &meta));
         }
     }

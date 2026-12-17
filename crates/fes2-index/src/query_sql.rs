@@ -425,11 +425,11 @@ pub(crate) fn non_text_sql_order(spec: &SortSpec) -> Option<(&'static str, &'sta
         SortSpec::IdDesc => Some(("", "e.id DESC, e.kb ASC")),
         SortSpec::DateDesc => Some((
             "LEFT JOIN idx_field_scalar sort_d ON sort_d.kb = e.kb AND sort_d.id = e.id AND sort_d.field = 'date'",
-            "CASE WHEN sort_d.val_text IS NULL THEN 1 ELSE 0 END ASC, sort_d.val_text DESC, e.kb ASC, e.id ASC",
+            "CASE WHEN sort_d.val_text IS NULL OR TRIM(sort_d.val_text) = '' THEN 1 ELSE 0 END ASC, CASE WHEN sort_d.val_text IS NULL OR TRIM(sort_d.val_text) = '' THEN NULL ELSE sort_d.val_text END DESC, e.kb ASC, e.id ASC",
         )),
         SortSpec::DateAsc => Some((
             "LEFT JOIN idx_field_scalar sort_d ON sort_d.kb = e.kb AND sort_d.id = e.id AND sort_d.field = 'date'",
-            "CASE WHEN sort_d.val_text IS NULL THEN 1 ELSE 0 END ASC, sort_d.val_text ASC, e.kb ASC, e.id ASC",
+            "CASE WHEN sort_d.val_text IS NULL OR TRIM(sort_d.val_text) = '' THEN 1 ELSE 0 END ASC, CASE WHEN sort_d.val_text IS NULL OR TRIM(sort_d.val_text) = '' THEN NULL ELSE sort_d.val_text END ASC, e.kb ASC, e.id ASC",
         )),
         SortSpec::ImportanceDesc | SortSpec::ImportanceAsc | SortSpec::Protocol { .. } => None,
     }

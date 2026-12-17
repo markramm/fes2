@@ -69,7 +69,7 @@ pub(crate) fn index_single_md_file(
     tx: &Transaction<'_>,
     src: &crate::sync::KbDiskSource<'_>,
     f: &DiskFileStat,
-    already_deleted_id: Option<&str>,
+    deleted_ids: &mut BTreeSet<String>,
     has_rtree: bool,
     (known_kbs, warnings): (&[String], &mut Vec<String>),
 ) -> Result<Option<String>, FesError> {
@@ -114,7 +114,7 @@ pub(crate) fn index_single_md_file(
         .and_then(serde_json::Value::as_str)
         .unwrap_or("note");
     let meta_records = read_entry_meta_records(src.root_dir, &eid).unwrap_or_default();
-    if already_deleted_id != Some(eid.as_str()) {
+    if !deleted_ids.remove(eid.as_str()) {
         delete_entry_rows(tx, src.kb_name, eid.as_str(), has_rtree)?;
     }
     let proj = project_entry_protocols_with_context(
@@ -191,7 +191,9 @@ fn insert_entry_and_fts_rows(
     let direct_status = parsed
         .fields
         .get("status")
-        .and_then(serde_json::Value::as_str);
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let fields_json = serde_json::to_string(&parsed.fields).unwrap_or_else(|_| "{}".to_owned());
     let (v_cnt, s_cnt, sw_cnt, corr_sw_cnt, ch_cnt) =
         tally_meta_signals(parsed, ctx.meta_records, ctx.policy, ctx.known_kbs);
@@ -502,12 +504,21 @@ fn extract_ref_strings(val: &serde_json::Value) -> Vec<String> {
     }
 }
 
+fn is_symlink_or_missing(path: &Path) -> bool {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta.file_type().is_symlink(),
+        Err(_) => true,
+    }
+}
+
 fn read_entry_meta_records(root_dir: &Path, eid: &EntryId) -> Result<Vec<MetaRecord>, FesError> {
-    let meta_path = root_dir
-        .join(".kb")
-        .join("meta")
-        .join(eid.encoded_meta_filename());
-    if !meta_path.exists() {
+    let kb_dir = root_dir.join(".kb");
+    let meta_dir = kb_dir.join("meta");
+    let meta_path = meta_dir.join(eid.encoded_meta_filename());
+    if is_symlink_or_missing(&kb_dir)
+        || is_symlink_or_missing(&meta_dir)
+        || is_symlink_or_missing(&meta_path)
+    {
         return Ok(Vec::new());
     }
     let raw = std::fs::read_to_string(&meta_path).map_err(|err| {

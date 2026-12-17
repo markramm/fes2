@@ -95,10 +95,12 @@ pub(crate) fn sort_filtered_candidates(
             filtered.sort_by(|(a, _), (b, _)| {
                 let da = map
                     .get(&(a.kb.clone(), a.id.clone()))
-                    .map(|(t, _)| t.as_str());
+                    .map(|(t, _)| t.as_str())
+                    .filter(|s| !s.trim().is_empty());
                 let db = map
                     .get(&(b.kb.clone(), b.id.clone()))
-                    .map(|(t, _)| t.as_str());
+                    .map(|(t, _)| t.as_str())
+                    .filter(|s| !s.trim().is_empty());
                 cmp_opt_ord(da, db, desc).then_with(|| cmp_tie_break(a, b))
             });
             Ok(())

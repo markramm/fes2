@@ -89,7 +89,11 @@ impl DirectNodeSignals {
                 EpistemicState::Refuted,
                 format!(
                     "status is '{}'",
-                    self.direct_status.as_deref().unwrap_or("refuted")
+                    self.direct_status
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("refuted")
                 ),
             ));
         }
@@ -289,11 +293,12 @@ fn find_compromised_premises(
             }
             continue;
         }
-        let signals = if is_restricted {
-            load_direct_signals(index, &dep_kb, &dep_id, None)?
+        let sig_scope = if scope.contains(&dep_kb) {
+            Some(scope)
         } else {
-            load_direct_signals(index, &dep_kb, &dep_id, Some(scope))?
+            None
         };
+        let signals = load_direct_signals(index, &dep_kb, &dep_id, sig_scope)?;
         if let Some((fail_state, reason)) = signals.local_failure_state() {
             if is_restricted {
                 restricted_failures.push(((dep_kb.clone(), dep_id.clone()), fail_state));

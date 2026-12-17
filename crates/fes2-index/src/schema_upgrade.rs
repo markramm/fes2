@@ -264,3 +264,29 @@ fn ensure_vec_chunk_schema_upgraded(conn: &Connection) -> Result<(), FesError> {
     }
     Ok(())
 }
+
+pub(crate) fn ensure_location_rtree_upgraded(conn: &Connection) -> Result<(), FesError> {
+    conn.execute_batch(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS idx_location_rtree USING rtree(
+            loc_rowid, min_lat, max_lat, min_lon, max_lon
+        );
+        INSERT INTO idx_location_rtree (loc_rowid, min_lat, max_lat, min_lon, max_lon)
+        SELECT l.loc_rowid, l.min_lat, l.max_lat, l.min_lon, l.max_lon
+        FROM idx_location l
+        WHERE l.min_lat IS NOT NULL
+          AND l.max_lat IS NOT NULL
+          AND l.min_lon IS NOT NULL
+          AND l.max_lon IS NOT NULL
+          AND l.min_lat <= l.max_lat
+          AND l.min_lon <= l.max_lon
+          AND NOT EXISTS (
+              SELECT 1 FROM idx_location_rtree r WHERE r.loc_rowid = l.loc_rowid
+          );",
+    )
+    .map_err(|err| {
+        FesError::new(
+            ErrorCode::IndexError,
+            format!("failed to initialize or backfill idx_location_rtree: {err}"),
+        )
+    })
+}

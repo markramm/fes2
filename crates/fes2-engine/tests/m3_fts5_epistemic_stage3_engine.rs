@@ -245,3 +245,47 @@ fn lint_warns_on_status_supported_mismatch_and_clears_when_supported() -> TestRe
     }));
     Ok(())
 }
+
+#[test]
+fn lint_trims_whitespace_padded_verified_and_supported_status() -> TestResult {
+    let tmp = TempDir::new()?;
+    let engine = seed_library(tmp.path())?;
+    let admin = Principal::local("admin");
+
+    create_claim(
+        &engine,
+        &admin,
+        "other-kb",
+        "c-pad-verif",
+        BTreeMap::from([("status".into(), json!("  verified  "))]),
+    )?;
+    create_claim(
+        &engine,
+        &admin,
+        "other-kb",
+        "c-pad-sup",
+        BTreeMap::from([("status".into(), json!("  supported  "))]),
+    )?;
+
+    let Outcome::Lint(out) = engine.execute_as(
+        &admin,
+        Request::Lint(LintRequest {
+            kb: Some("other-kb".into()),
+            ..LintRequest::default()
+        }),
+    )?
+    else {
+        return Err("expected Lint outcome".into());
+    };
+    assert!(out.findings.iter().any(|f| {
+        f.rule == "status_epistemic_mismatch"
+            && f.id.as_deref() == Some("c-pad-verif")
+            && f.message.contains("verified")
+    }));
+    assert!(out.findings.iter().any(|f| {
+        f.rule == "status_epistemic_mismatch"
+            && f.id.as_deref() == Some("c-pad-sup")
+            && f.message.contains("supported")
+    }));
+    Ok(())
+}

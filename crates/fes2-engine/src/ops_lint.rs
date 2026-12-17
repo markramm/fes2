@@ -356,7 +356,9 @@ fn lint_single_kb(
         let direct_status = parsed
             .fields
             .get("status")
-            .and_then(serde_json::Value::as_str);
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         check_links_and_epistemic(
             handle,
             index,
@@ -390,7 +392,7 @@ fn check_links_and_epistemic(
     }
 
     let ep = compute_epistemic_summary(index, handle.name(), id, scope)?;
-    if direct_status.is_some_and(|s| s.eq_ignore_ascii_case("verified"))
+    if direct_status.is_some_and(|s| s.trim().eq_ignore_ascii_case("verified"))
         && ep.state != EpistemicState::Verified
     {
         findings.push(LintFinding::new(
@@ -404,7 +406,7 @@ fn check_links_and_epistemic(
                 ep.state.as_str()
             ),
         ));
-    } else if direct_status.is_some_and(|s| s.eq_ignore_ascii_case("supported"))
+    } else if direct_status.is_some_and(|s| s.trim().eq_ignore_ascii_case("supported"))
         && !matches!(
             ep.state,
             EpistemicState::Supported | EpistemicState::Verified

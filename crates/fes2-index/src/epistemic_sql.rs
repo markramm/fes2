@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 /// - Transitive `depends_on` preserves `compromised` taint without broken-link probes
 ///   on out-of-scope KBs.
 pub(crate) const EPISTEMIC_STATE_CASE_SQL: &str = "CASE
-    WHEN LOWER(COALESCE(e.direct_status, '')) IN ('refuted', 'retracted', 'rejected') THEN 'refuted'
+    WHEN LOWER(TRIM(COALESCE(e.direct_status, ''))) IN ('refuted', 'retracted', 'rejected') THEN 'refuted'
     WHEN e.open_challenges > 0 OR EXISTS (
         SELECT 1 FROM active_sig s
         WHERE s.epistemic_role = 'contradicts'
@@ -44,7 +44,7 @@ active_dep(src_kb, src_id, dst_kb, dst_id, is_edge_restricted) AS (
     LEFT JOIN idx_entry via
       ON ed.via_kb IS NOT NULL AND via.kb = ed.via_kb AND via.id = ed.via_id
     WHERE ed.epistemic_role = 'depends_on'
-      AND LOWER(COALESCE(via.direct_status, '')) NOT IN ('refuted', 'retracted', 'rejected')
+      AND LOWER(TRIM(COALESCE(via.direct_status, ''))) NOT IN ('refuted', 'retracted', 'rejected')
 ),
 active_sig(dst_kb, dst_id, epistemic_role, in_scope) AS (
     SELECT ed.dst_kb, ed.dst_id, ed.epistemic_role,
@@ -57,8 +57,8 @@ active_sig(dst_kb, dst_id, epistemic_role, in_scope) AS (
     LEFT JOIN idx_entry via
       ON ed.via_kb IS NOT NULL AND via.kb = ed.via_kb AND via.id = ed.via_id
     WHERE ed.epistemic_role IN ('supports', 'contradicts')
-      AND LOWER(COALESCE(src.direct_status, '')) NOT IN ('refuted', 'retracted', 'rejected')
-      AND LOWER(COALESCE(via.direct_status, '')) NOT IN ('refuted', 'retracted', 'rejected')
+      AND LOWER(TRIM(COALESCE(src.direct_status, ''))) NOT IN ('refuted', 'retracted', 'rejected')
+      AND LOWER(TRIM(COALESCE(via.direct_status, ''))) NOT IN ('refuted', 'retracted', 'rejected')
 ),
 dep_targets(kb, id) AS (
     SELECT DISTINCT dst_kb, dst_id FROM active_dep
@@ -67,7 +67,7 @@ bad_vis(kb, id) AS (
     SELECT t.kb, t.id FROM dep_targets t
     LEFT JOIN idx_entry e ON e.kb = t.kb AND e.id = t.id
     WHERE e.entry_rowid IS NULL
-       OR LOWER(COALESCE(e.direct_status, '')) IN ('refuted', 'retracted', 'rejected')
+       OR LOWER(TRIM(COALESCE(e.direct_status, ''))) IN ('refuted', 'retracted', 'rejected')
        OR e.open_challenges > 0
        OR e.stale_anchors > 0
        OR EXISTS (
@@ -79,13 +79,14 @@ bad_vis(kb, id) AS (
 bad_res(kb, id) AS (
     SELECT t.kb, t.id FROM dep_targets t
     JOIN idx_entry e ON e.kb = t.kb AND e.id = t.id
-    WHERE LOWER(COALESCE(e.direct_status, '')) IN ('refuted', 'retracted', 'rejected')
+    WHERE LOWER(TRIM(COALESCE(e.direct_status, ''))) IN ('refuted', 'retracted', 'rejected')
        OR e.open_challenges > 0
        OR e.stale_anchors > 0
        OR EXISTS (
            SELECT 1 FROM active_sig s
            WHERE s.epistemic_role = 'contradicts'
              AND s.dst_kb = t.kb AND s.dst_id = t.id
+             AND (s.in_scope = 1 OR t.kb NOT IN (SELECT kb FROM scope_kb))
        )
 ),
 vis_comp(kb, id) AS (
