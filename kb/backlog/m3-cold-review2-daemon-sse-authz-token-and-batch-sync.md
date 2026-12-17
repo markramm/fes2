@@ -7,7 +7,7 @@ kind: bug
 milestone: M3
 priority: high
 rank: 17
-status: accepted
+status: done
 ---
 
 # Cold Review #2 — Daemon SSE Authz, Token Hardening, Socket Routing & Dispatch Sync
