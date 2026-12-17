@@ -37,7 +37,8 @@ Make the repository approachable, well-documented, and ready for external users 
 
 - **Public `README.md` & Quickstart:** Clear project positioning, installation, 5-minute walkthrough (init, create, query, queue, MCP), design philosophy, and explicit acknowledgment + link to **Pyrite** as design inspiration.
 - **Contributor Onboarding (`CONTRIBUTING.md` & repo setup):** Document workspace layout, 6-crate DAG (`[[adr-0006]]`), build/test/`scripts/check-code-health` commands, ADR process, issue/PR templates, and good-first-issue labels/conventions.
-- **Ecosystem Architecture Guides (`docs/`):**
+- **Ecosystem Architecture Guides (`docs/` & main FeS2 website):**
+  - **Agent & Client Integration Guides:** Dedicated copy-pasteable setup and workflow guides on the main FeS2 website and `docs/` for **Claude Code**, **Claude Desktop**, **Antigravity CLI (`agy`) & IDE**, **OpenAI Codex**, **Cursor**, and **Pi** (CLI-first `bash` + `SKILL.md` + `fes skill install --target pi` with zero MCP overhead), explaining when to use CLI-first vs. 15-tool MCP vs. hybrid workflows.
   - **Proviso Integration Guide:** Explain how Proviso feeds verified provenance, manifest archives, and layered artifacts (`[[adr-0008]]`, `[[adr-0009]]`) into `fes2` KBs and `.kb/meta/` journals.
   - **Authorization-First Design Guide:** Document how `ReadScope`, `Authorizer` seams, collection-level ACLs, scoped tokens, and trust-domain boundaries (`[[adr-0010]]`, `[[authz-collection-acls-scoped-tokens-and-retention]]`) are baked in from the engine core upward so external UIs and multi-agent daemons can rely on enforced isolation.
 
