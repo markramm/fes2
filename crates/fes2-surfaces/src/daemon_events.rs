@@ -163,8 +163,51 @@ fn outcome_changed_layers(outcome: &Outcome) -> Vec<String> {
     }
 }
 
+fn sanitized_event_payload(outcome: &Outcome) -> Value {
+    match outcome {
+        Outcome::Meta(meta) => {
+            let mut safe = meta.clone();
+            // Redact caller-scoped cross-KB epistemic references before broadcasting
+            // an event whose authz gate only checks the focal entry's KB.
+            safe.epistemic.supported_by.clear();
+            safe.epistemic.contradicted_by.clear();
+            safe.epistemic.compromised_premises.clear();
+            serde_json::to_value(Outcome::Meta(safe)).unwrap_or(Value::Null)
+        }
+        Outcome::Init(_)
+        | Outcome::Orient(_)
+        | Outcome::Query(_)
+        | Outcome::Entry(_)
+        | Outcome::Entries(_)
+        | Outcome::Section(_)
+        | Outcome::Write(_)
+        | Outcome::Neighbors(_)
+        | Outcome::Schema(_)
+        | Outcome::Lint(_)
+        | Outcome::Feedback(_)
+        | Outcome::QueueBoard(_)
+        | Outcome::QueueReady(_)
+        | Outcome::QueueCheckReady(_)
+        | Outcome::QueueReviewQueue(_)
+        | Outcome::QueueOldest(_)
+        | Outcome::QueueRetestDue(_)
+        | Outcome::QueueAsks(_)
+        | Outcome::QueuePullNext(_)
+        | Outcome::QueueReview(_)
+        | Outcome::Lease(_)
+        | Outcome::QueuePulse(_)
+        | Outcome::Commit(_)
+        | Outcome::ArtifactAttach(_)
+        | Outcome::ArtifactVerify(_)
+        | Outcome::ArtifactSlice(_)
+        | Outcome::Migrate(_)
+        | Outcome::Sync(_)
+        | Outcome::Health(_) => serde_json::to_value(outcome).unwrap_or(Value::Null),
+    }
+}
+
 pub fn event_for_request(req: &Request, outcome: &Outcome) -> Option<DaemonEvent> {
-    let payload = || serde_json::to_value(outcome).unwrap_or(Value::Null);
+    let payload = || sanitized_event_payload(outcome);
     let single = |name: &'static str| {
         outcome_kb(outcome).map(|kb| {
             DaemonEvent::for_kb(name, kb, payload())
@@ -203,7 +246,24 @@ pub fn event_for_request(req: &Request, outcome: &Outcome) -> Option<DaemonEvent
                 single("lease.changed")
             }
         }
-        Request::Orient(o) if o.claim_worker.is_some() => single("lease.changed"),
+        Request::Orient(o) if o.claim_worker.is_some() => {
+            if let Outcome::Orient(oo) = outcome {
+                if let Some(lease) = &oo.lease {
+                    let lease_payload = serde_json::json!({
+                        "library": oo.library,
+                        "kb": lease.kb,
+                        "id": lease.id,
+                        "action": "claim",
+                        "lease": lease,
+                    });
+                    return Some(
+                        DaemonEvent::for_kb("lease.changed", lease.kb.clone(), lease_payload)
+                            .with_id(Some(lease.id.clone())),
+                    );
+                }
+            }
+            None
+        }
         Request::Commit(c) if !c.dry_run => {
             if let Outcome::Commit(co) = outcome {
                 if co.commit_sha.is_some() {

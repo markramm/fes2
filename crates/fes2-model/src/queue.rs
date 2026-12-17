@@ -136,6 +136,7 @@ pub struct QueueClaimRequest {
         default = "default_lease_ttl_secs",
         deserialize_with = "deserialize_ttl_secs"
     )]
+    #[schemars(schema_with = "crate::json_schema::nullable_u64_schema")]
     pub ttl_secs: u64,
     #[serde(default)]
     pub durable: bool,
@@ -151,6 +152,7 @@ pub struct QueueHeartbeatRequest {
         default = "default_lease_ttl_secs",
         deserialize_with = "deserialize_ttl_secs"
     )]
+    #[schemars(schema_with = "crate::json_schema::nullable_u64_schema")]
     pub ttl_secs: u64,
 }
 
@@ -229,6 +231,7 @@ pub struct QueuePulseRequest {
     #[serde(default)]
     pub kb: Option<String>,
     #[serde(default, deserialize_with = "deserialize_optional_since")]
+    #[schemars(schema_with = "crate::json_schema::optional_since_schema")]
     pub since: Option<DateTime<Utc>>,
     #[serde(default = "default_queue_limit")]
     pub limit: usize,

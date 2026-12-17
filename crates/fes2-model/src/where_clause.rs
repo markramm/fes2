@@ -1,11 +1,12 @@
 use crate::error::{ErrorCode, FesError};
-use schemars::JsonSchema;
+use schemars::{json_schema, JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Deserializer, Serialize};
+use std::borrow::Cow;
 
 const WHERE_EXPRS_HINT: &str = "expected TARGET=VAL, >=, <=, !=, >, <, TARGET IN a,b, TARGET WITHIN lat,lon,radius, or TARGET OVERLAPS range";
 
 /// Comparison or protocol operator in a structured [`WhereClause`] (ADR-0007 §4).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WhereOperator {
     #[serde(alias = "=")]
@@ -25,12 +26,70 @@ pub enum WhereOperator {
     Overlaps,
 }
 
+impl JsonSchema for WhereOperator {
+    fn schema_name() -> Cow<'static, str> {
+        Cow::Borrowed("WhereOperator")
+    }
+
+    fn json_schema(_gen: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "string",
+            "enum": [
+                "eq", "=",
+                "ne", "!=",
+                "lt", "<",
+                "lte", "<=",
+                "gt", ">",
+                "gte", ">=",
+                "in",
+                "within",
+                "overlaps"
+            ]
+        })
+    }
+}
+
 /// Structured query filter predicate over frontmatter or projected protocol tables (ADR-0007 §4).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct WhereClause {
     pub target: String,
     pub op: WhereOperator,
     pub value: String,
+}
+
+impl JsonSchema for WhereClause {
+    fn schema_name() -> Cow<'static, str> {
+        Cow::Borrowed("WhereClause")
+    }
+
+    fn json_schema(gen: &mut SchemaGenerator) -> Schema {
+        let op_schema = gen.subschema_for::<WhereOperator>();
+        json_schema!({
+            "anyOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "target": { "type": "string" },
+                        "op": op_schema,
+                        "value": { "type": "string" }
+                    },
+                    "required": ["target", "op", "value"]
+                },
+                {
+                    "type": "array",
+                    "prefixItems": [
+                        { "type": "string" },
+                        { "type": "string" }
+                    ],
+                    "minItems": 2,
+                    "maxItems": 2
+                },
+                {
+                    "type": "string"
+                }
+            ]
+        })
+    }
 }
 
 #[derive(Deserialize)]

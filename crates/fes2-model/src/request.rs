@@ -427,7 +427,9 @@ macro_rules! define_request_enum {
             $( $lvar($lty), )*
             $( $hvar($hty), )*
             Sync {
+                #[serde(default)]
                 kb: Option<String>,
+                #[serde(default)]
                 embed: bool,
             },
             Health,

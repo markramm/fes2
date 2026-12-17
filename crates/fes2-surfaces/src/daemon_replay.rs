@@ -6,7 +6,7 @@ use chrono::{SecondsFormat, Utc};
 use fes2_engine::Authorizer;
 use fes2_model::{Capability, Principal};
 use serde_json::{json, Map, Value};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 pub const DEFAULT_SSE_REPLAY_CAPACITY: usize = 1024;
 
@@ -24,6 +24,25 @@ pub(crate) struct SseReplayBuffer {
     capacity: usize,
     next_seq: u64,
     events: VecDeque<SseEvent>,
+    evicted_max_seq_by_kbs: BTreeMap<Vec<String>, u64>,
+}
+
+fn normalized_kb_key(required_kbs: &[String]) -> Vec<String> {
+    let mut kbs = required_kbs.to_vec();
+    kbs.sort();
+    kbs.dedup();
+    kbs
+}
+
+fn permits_kbs(
+    required_kbs: &[String],
+    authorizer: &dyn Authorizer,
+    principal: &Principal,
+) -> bool {
+    !required_kbs.is_empty()
+        && required_kbs
+            .iter()
+            .all(|kb| authorizer.permits(principal, kb, Capability::Read))
 }
 
 impl SseReplayBuffer {
@@ -33,22 +52,27 @@ impl SseReplayBuffer {
             capacity: cap,
             next_seq: 1,
             events: VecDeque::with_capacity(cap.min(DEFAULT_SSE_REPLAY_CAPACITY)),
+            evicted_max_seq_by_kbs: BTreeMap::new(),
+        }
+    }
+
+    fn evict_oldest(&mut self) {
+        if let Some(evicted) = self.events.pop_front() {
+            let key = normalized_kb_key(&evicted.required_kbs);
+            if !key.is_empty() {
+                self.evicted_max_seq_by_kbs
+                    .entry(key)
+                    .and_modify(|s| *s = (*s).max(evicted.seq))
+                    .or_insert(evicted.seq);
+            }
         }
     }
 
     pub(crate) fn set_capacity(&mut self, capacity: usize) {
         self.capacity = capacity.max(1);
         while self.events.len() > self.capacity {
-            self.events.pop_front();
+            self.evict_oldest();
         }
-    }
-
-    pub(crate) fn latest_seq(&self) -> u64 {
-        self.next_seq.saturating_sub(1)
-    }
-
-    pub(crate) fn oldest_available(&self) -> u64 {
-        self.events.front().map_or(0, |e| e.seq)
     }
 
     pub(crate) fn record(&mut self, event: DaemonEvent) -> SseEvent {
@@ -64,7 +88,7 @@ impl SseReplayBuffer {
             data_json,
         };
         if self.events.len() >= self.capacity {
-            self.events.pop_front();
+            self.evict_oldest();
         }
         self.events.push_back(sse.clone());
         sse
@@ -77,8 +101,25 @@ impl SseReplayBuffer {
         principal: &Principal,
         kb_filter: Option<&str>,
     ) -> ReplayPlan {
-        let latest = self.latest_seq();
-        if latest == 0 {
+        let visible_buffered: Vec<&SseEvent> = self
+            .events
+            .iter()
+            .filter(|evt| permits_kbs(&evt.required_kbs, authorizer, principal))
+            .filter(|evt| kb_filter.is_none_or(|f| evt.matches_kb_filter(f)))
+            .collect();
+        let visible_oldest = visible_buffered.first().map_or(0, |e| e.seq);
+        let visible_latest_buffered = visible_buffered.last().map_or(0, |e| e.seq);
+        let visible_evicted_max = self
+            .evicted_max_seq_by_kbs
+            .iter()
+            .filter(|(kbs, _)| permits_kbs(kbs, authorizer, principal))
+            .filter(|(kbs, _)| kb_filter.is_none_or(|f| kbs.iter().any(|kb| kb == f)))
+            .map(|(_, &seq)| seq)
+            .max()
+            .unwrap_or(0);
+        let visible_latest = visible_latest_buffered.max(visible_evicted_max);
+
+        if visible_latest == 0 {
             return if since_seq == 0 {
                 ReplayPlan::UpToDate
             } else {
@@ -88,29 +129,19 @@ impl SseReplayBuffer {
                 }
             };
         }
-        if since_seq == latest {
+        if since_seq == visible_latest {
             return ReplayPlan::UpToDate;
         }
-        let oldest = self.oldest_available();
-        if since_seq > latest || since_seq.saturating_add(1) < oldest {
+        if since_seq > visible_latest || visible_evicted_max > since_seq {
             return ReplayPlan::ResyncRequired {
-                latest_seq: latest,
-                oldest_available: oldest,
+                latest_seq: visible_latest,
+                oldest_available: visible_oldest,
             };
         }
 
-        let frames = self
-            .events
-            .iter()
+        let frames = visible_buffered
+            .into_iter()
             .filter(|evt| evt.seq > since_seq)
-            .filter(|evt| {
-                !evt.required_kbs.is_empty()
-                    && evt
-                        .required_kbs
-                        .iter()
-                        .all(|kb| authorizer.permits(principal, kb, Capability::Read))
-            })
-            .filter(|evt| kb_filter.is_none_or(|f| evt.matches_kb_filter(f)))
             .cloned()
             .collect();
         ReplayPlan::Frames(frames)
@@ -212,6 +243,16 @@ mod tests {
                 oldest_available: 3,
             }
         );
+        // For PublicOnlyAuth, evicted seq 2 belonged to `secret`, so since_seq=1 must NOT
+        // trigger a spurious resync or leak secret seqs.
+        let ReplayPlan::Frames(pub_from_1) = buf.plan_replay(1, &PublicOnlyAuth, &reader, None)
+        else {
+            panic!("reader since_seq=1 should replay [3, 4, 5] without spurious resync");
+        };
+        assert_eq!(
+            pub_from_1.iter().map(|e| e.seq).collect::<Vec<_>>(),
+            vec![3, 4, 5]
+        );
         let ReplayPlan::Frames(from_2) = buf.plan_replay(2, &AllowAllAuthorizer, &reader, None)
         else {
             panic!("since_seq=2 with oldest=3 must replay [3, 4, 5]");
@@ -219,6 +260,62 @@ mod tests {
         assert_eq!(
             from_2.iter().map(|e| e.seq).collect::<Vec<_>>(),
             vec![3, 4, 5]
+        );
+    }
+
+    #[test]
+    fn replay_resync_clamps_sequences_to_authorized_view() {
+        let reader = Principal::token("reader");
+
+        // Secret-only daemon must never leak global sequence numbers to an unauthorized reader.
+        let mut secret_only = SseReplayBuffer::new(2);
+        for i in 1..=4 {
+            let _ = secret_only.record(DaemonEvent::for_kb(
+                "entry.created",
+                "secret".into(),
+                json!({ "i": i }),
+            ));
+        }
+        assert_eq!(
+            secret_only.plan_replay(0, &PublicOnlyAuth, &reader, None),
+            ReplayPlan::UpToDate
+        );
+        assert_eq!(
+            secret_only.plan_replay(5, &PublicOnlyAuth, &reader, None),
+            ReplayPlan::ResyncRequired {
+                latest_seq: 0,
+                oldest_available: 0,
+            }
+        );
+
+        // Secret burst evicting a public event: reader caught up at seq 1 is UpToDate;
+        // reader behind at seq 0 gets ResyncRequired clamped to latest_seq=1 (never seq 3).
+        let mut mixed = SseReplayBuffer::new(2);
+        let _ = mixed.record(DaemonEvent::for_kb(
+            "entry.created",
+            "public".into(),
+            json!({}),
+        ));
+        let _ = mixed.record(DaemonEvent::for_kb(
+            "entry.created",
+            "secret".into(),
+            json!({}),
+        ));
+        let _ = mixed.record(DaemonEvent::for_kb(
+            "entry.created",
+            "secret".into(),
+            json!({}),
+        ));
+        assert_eq!(
+            mixed.plan_replay(1, &PublicOnlyAuth, &reader, None),
+            ReplayPlan::UpToDate
+        );
+        assert_eq!(
+            mixed.plan_replay(0, &PublicOnlyAuth, &reader, None),
+            ReplayPlan::ResyncRequired {
+                latest_seq: 1,
+                oldest_available: 0,
+            }
         );
     }
 }

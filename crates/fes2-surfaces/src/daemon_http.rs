@@ -311,10 +311,9 @@ fn handle_auth_session(
 }
 
 fn authenticate_request(req: &HttpRequest, auth: &DaemonAuthStore) -> Option<Principal> {
-    if let Some(tok) = extract_header_token(&req.headers) {
-        if let Some(principal) = auth.verify_bearer(tok) {
-            return Some(principal);
-        }
+    if req.headers.contains_key("authorization") || req.headers.contains_key("x-fes2-token") {
+        let tok = extract_header_token(&req.headers)?;
+        return auth.verify_bearer(tok);
     }
     for sid in extract_session_cookies(&req.headers) {
         if let Some(principal) = auth.verify_session(sid) {

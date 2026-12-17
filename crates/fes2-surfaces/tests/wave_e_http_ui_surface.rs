@@ -491,7 +491,14 @@ fn sse_enriched_envelope_keepalive_ping_and_last_event_id_replay() -> TestResult
     drop((qr, _qs));
 
     daemon.set_sse_replay_capacity(2);
-    let (_es, mut er, _) = open_sse_raw(&daemon, &reader, "", "Last-Event-ID: 1\r\n")?;
+    // Evicted seq 2 is `secret`, so reader at Last-Event-ID: 1 missed nothing visible and replays [3, 4].
+    let (_ns, mut nr, _) = open_sse_raw(&daemon, &reader, "", "Last-Event-ID: 1\r\n")?;
+    let (no_spurious, _) = read_sse(&mut nr, Duration::from_secs(2), |f, _| f.len() >= 2);
+    assert_eq!((no_spurious.len(), no_spurious[0].id), (2, Some(3)));
+    drop((nr, _ns));
+
+    // Reader at Last-Event-ID: 0 missed evicted public seq 1 -> stream.resync_required.
+    let (_es, mut er, _) = open_sse_raw(&daemon, &reader, "", "Last-Event-ID: 0\r\n")?;
     let (resync, _) = read_sse(&mut er, Duration::from_secs(2), |f, _| !f.is_empty());
     assert_eq!(
         (resync.len(), resync[0].event.as_str()),

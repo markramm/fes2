@@ -221,6 +221,7 @@ pub struct QueuePullNextRequest {
         default = "default_lease_ttl_secs",
         deserialize_with = "deserialize_ttl_secs"
     )]
+    #[schemars(schema_with = "crate::json_schema::nullable_u64_schema")]
     pub ttl_secs: u64,
     #[serde(default)]
     pub durable: bool,

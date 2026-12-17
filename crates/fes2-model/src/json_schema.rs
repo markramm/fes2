@@ -67,6 +67,24 @@ impl JsonSchema for QueueParkedItem {
     }
 }
 
+pub(crate) fn nullable_u64_schema(_gen: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "type": ["integer", "null"],
+        "format": "uint64",
+        "minimum": 0
+    })
+}
+
+pub(crate) fn optional_since_schema(_gen: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "anyOf": [
+            { "type": "string", "format": "date-time" },
+            { "type": "string", "format": "date" },
+            { "type": "null" }
+        ]
+    })
+}
+
 /// Top-level schema bundle exposing all core FeS2 API v2 wire types under `$defs`.
 #[derive(Debug, Clone, JsonSchema)]
 #[schemars(title = "FeS2 API v2 Schema Bundle")]
@@ -146,5 +164,61 @@ mod tests {
 
         let cached: Value = serde_json::from_str(api_v2_json_schema_str()).unwrap();
         assert_eq!(cached, doc);
+
+        // Sync params must both be optional (allowing {"op":"sync","params":{}}).
+        let sync_variant = req_variants
+            .iter()
+            .find(|v| {
+                v["properties"]["op"]["const"].as_str() == Some("sync")
+                    || v["properties"]["op"]["enum"]
+                        .as_array()
+                        .is_some_and(|a| a.iter().any(|x| x.as_str() == Some("sync")))
+            })
+            .expect("missing sync variant in Request schema");
+        let sync_required = sync_variant["properties"]["params"]["required"]
+            .as_array()
+            .map_or(0, Vec::len);
+        assert_eq!(
+            sync_required, 0,
+            "sync params should have no required fields"
+        );
+
+        // WhereClause must advertise object, 2-tuple array, and string expression forms.
+        let where_any_of = defs["WhereClause"]["anyOf"]
+            .as_array()
+            .expect("WhereClause schema must use anyOf");
+        assert!(where_any_of.iter().any(|s| s["type"] == "object"));
+        assert!(where_any_of.iter().any(|s| s["type"] == "array"));
+        assert!(where_any_of.iter().any(|s| s["type"] == "string"));
+        let where_ops = defs["WhereOperator"]["enum"]
+            .as_array()
+            .expect("WhereOperator must define enum");
+        for sym in ["eq", "=", "!=", "<=", ">="] {
+            assert!(
+                where_ops.iter().any(|v| v.as_str() == Some(sym)),
+                "WhereOperator schema missing '{sym}'"
+            );
+        }
+
+        // QueuePulseRequest.since must accept date-time, YYYY-MM-DD date, or null.
+        let since_any = defs["QueuePulseRequest"]["properties"]["since"]["anyOf"]
+            .as_array()
+            .expect("QueuePulseRequest.since must use anyOf");
+        assert!(since_any.iter().any(|s| s["format"] == "date-time"));
+        assert!(since_any.iter().any(|s| s["format"] == "date"));
+        assert!(since_any.iter().any(|s| s["type"] == "null"));
+
+        // ttl_secs must allow integer or null on claim, heartbeat, and pull_next.
+        for req_name in [
+            "QueueClaimRequest",
+            "QueueHeartbeatRequest",
+            "QueuePullNextRequest",
+        ] {
+            let ttl_types = defs[req_name]["properties"]["ttl_secs"]["type"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{req_name}.ttl_secs must allow [integer, null]"));
+            assert!(ttl_types.iter().any(|v| v.as_str() == Some("integer")));
+            assert!(ttl_types.iter().any(|v| v.as_str() == Some("null")));
+        }
     }
 }
