@@ -110,6 +110,7 @@ pub fn exec_queue_pull_next(
                 &WriteThroughClaimParams {
                     handle,
                     clean_id: &cand.id,
+                    rel_path: None,
                     worker,
                     run_id: req.run_id.as_deref(),
                     ttl_secs: req.ttl_secs,
@@ -170,9 +171,9 @@ pub fn exec_queue_submit(
     index: &mut SqliteIndex,
     req: &QueueSubmitRequest,
 ) -> Result<LeaseOutcome, FesError> {
-    let (handle, clean_id, _) =
+    let (handle, clean_id, rel_path) =
         locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Write)?;
-    let info = require_claimable_entry(handle, index, &clean_id)?;
+    let info = require_claimable_entry(handle, index, &clean_id, Some(&rel_path))?;
     let caller = effective_worker(req.worker_id.as_deref(), scoped);
     let durable_holder = ensure_lease_owner_or_force(
         &LeaseOwnerCheck {
@@ -195,7 +196,7 @@ pub fn exec_queue_submit(
         index,
         &PatchRequest {
             kb: Some(handle.name().to_owned()),
-            id: clean_id.clone(),
+            id: rel_path.clone(),
             expect_hash: req.expect_hash.clone(),
             reason: req.note.clone(),
             ops: vec![PatchOp::Set {
@@ -243,9 +244,9 @@ pub fn exec_queue_review(
     index: &mut SqliteIndex,
     req: &QueueReviewRequest,
 ) -> Result<QueueReviewOutcome, FesError> {
-    let (handle, clean_id, _) =
+    let (handle, clean_id, rel_path) =
         locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Write)?;
-    let info = require_claimable_entry(handle, index, &clean_id)?;
+    let info = require_claimable_entry(handle, index, &clean_id, Some(&rel_path))?;
     let state_field = info.slots.state_field.clone();
     let from_status = info.disk_status.clone();
     let expected_review = info.slots.review_state.as_str();
@@ -295,7 +296,7 @@ pub fn exec_queue_review(
         index,
         &PatchRequest {
             kb: Some(handle.name().to_owned()),
-            id: clean_id.clone(),
+            id: rel_path.clone(),
             expect_hash: req.expect_hash.clone(),
             reason: req.reason.clone(),
             ops,
@@ -372,9 +373,9 @@ pub fn exec_queue_park(
         None => None,
     };
 
-    let (handle, clean_id, _) =
+    let (handle, clean_id, rel_path) =
         locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Write)?;
-    let info = require_claimable_entry(handle, index, &clean_id)?;
+    let info = require_claimable_entry(handle, index, &clean_id, Some(&rel_path))?;
     let caller = effective_worker(req.worker_id.as_deref(), scoped);
     let durable_holder = ensure_lease_owner_or_force(
         &LeaseOwnerCheck {
@@ -422,7 +423,7 @@ pub fn exec_queue_park(
         index,
         &PatchRequest {
             kb: Some(handle.name().to_owned()),
-            id: clean_id.clone(),
+            id: rel_path.clone(),
             expect_hash: req.expect_hash.clone(),
             reason: patch_reason,
             ops,

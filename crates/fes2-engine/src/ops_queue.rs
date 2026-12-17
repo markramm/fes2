@@ -9,7 +9,8 @@ use crate::ops_queue_gates::{
 };
 use crate::ops_queue_helpers::{
     append_transition_work_log, claimable_slots_for, has_unresolved_blocker, is_item_ready,
-    project_board_lanes, rules::build_queue_item_from_row, CollectedQueue, TransitionLogParams,
+    project_board_lanes, rules::build_queue_item_from_row, ClaimableSlots, CollectedQueue,
+    TransitionLogParams,
 };
 use crate::ops_queue_write_through::{
     heartbeat_claim_with_durable_refresh, release_disk_claim_locked, HeartbeatClaimParams,
@@ -39,6 +40,29 @@ pub(crate) fn target_handles<'a>(
     }
 }
 
+fn register_kb_queue_types(
+    h: &KbHandle,
+    settled_by_type: &mut HashMap<(String, String), Vec<String>>,
+    slots_by_type: &mut HashMap<(String, String), ClaimableSlots>,
+) -> Vec<String> {
+    let mut relevant_types = Vec::new();
+    for (tname, tspec) in &h.schema().types {
+        if let Some(slots) = claimable_slots_for(tspec) {
+            for sp in h.schema().type_and_aliases(tname) {
+                settled_by_type.insert((h.name().to_owned(), sp.to_owned()), slots.settled.clone());
+                slots_by_type.insert((h.name().to_owned(), sp.to_owned()), slots.clone());
+                relevant_types.push(sp.to_owned());
+            }
+        } else if let Some(sm) = &tspec.state_machine {
+            for sp in h.schema().type_and_aliases(tname) {
+                settled_by_type.insert((h.name().to_owned(), sp.to_owned()), sm.settled.clone());
+                relevant_types.push(sp.to_owned());
+            }
+        }
+    }
+    relevant_types
+}
+
 pub(crate) fn collect_queue(
     scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
@@ -62,17 +86,7 @@ pub(crate) fn collect_queue(
 
     let mut valid_leases: HashSet<(String, String)> = HashSet::new();
     for h in handles {
-        let mut relevant_types = Vec::new();
-        for (tname, tspec) in &h.schema().types {
-            if let Some(slots) = claimable_slots_for(tspec) {
-                settled_by_type.insert((h.name().to_owned(), tname.clone()), slots.settled.clone());
-                slots_by_type.insert((h.name().to_owned(), tname.clone()), slots);
-                relevant_types.push(tname.clone());
-            } else if let Some(sm) = &tspec.state_machine {
-                settled_by_type.insert((h.name().to_owned(), tname.clone()), sm.settled.clone());
-                relevant_types.push(tname.clone());
-            }
-        }
+        let relevant_types = register_kb_queue_types(h, &mut settled_by_type, &mut slots_by_type);
         if relevant_types.is_empty() {
             continue;
         }
@@ -103,8 +117,7 @@ pub(crate) fn collect_queue(
                 items.push(built.item);
             } else if let Some(sm) = h
                 .schema()
-                .types
-                .get(&row.entry_type)
+                .get_type_spec(&row.entry_type)
                 .and_then(|t| t.state_machine.as_ref())
             {
                 let fields: serde_json::Map<String, serde_json::Value> =
@@ -257,7 +270,7 @@ fn resolve_ready_filter_matches(
         return Ok(None);
     }
     let scope = scoped.read_scope();
-    let query_req = QueryRequest {
+    let mut query_req = QueryRequest {
         kbs: req.kb.iter().cloned().collect(),
         entry_type: (req.entry_types.len() == 1).then(|| req.entry_types[0].clone()),
         entry_types: req.entry_types.clone(),
@@ -267,6 +280,12 @@ fn resolve_ready_filter_matches(
         limit: index.total_entries_in_scope(&scope).max(1),
         ..QueryRequest::default()
     };
+    if let Some(expanded_types) =
+        crate::ops_read_locate::resolve_and_validate_query_types(scoped, index, &query_req)?
+    {
+        query_req.entry_type = None;
+        query_req.entry_types = expanded_types;
+    }
     let out =
         QueryPlanner::default().execute_query(index, scoped.library_name(), &scope, &query_req)?;
     Ok(Some(out.hits.into_iter().map(|h| (h.kb, h.id)).collect()))
@@ -314,7 +333,7 @@ pub fn exec_queue_claim(
     index: &mut SqliteIndex,
     req: &QueueClaimRequest,
 ) -> Result<LeaseOutcome, FesError> {
-    let (handle, clean_id, _) =
+    let (handle, clean_id, rel_path) =
         locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Claim)?;
     let worker = effective_worker(Some(&req.worker_id), scoped);
     let claimed = claim_entry_with_gates(
@@ -323,6 +342,7 @@ pub fn exec_queue_claim(
         &ClaimGateParams {
             handle,
             clean_id: &clean_id,
+            rel_path: Some(&rel_path),
             worker,
             run_id: req.run_id.as_deref(),
             ttl_secs: req.ttl_secs,
@@ -348,9 +368,9 @@ pub fn exec_queue_heartbeat(
     index: &mut SqliteIndex,
     req: &QueueHeartbeatRequest,
 ) -> Result<LeaseOutcome, FesError> {
-    let (handle, clean_id, _) =
+    let (handle, clean_id, rel_path) =
         locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Claim)?;
-    let info = require_claimable_entry(handle, index, &clean_id)?;
+    let info = require_claimable_entry(handle, index, &clean_id, Some(&rel_path))?;
     if info.tspec.is_status_settled(&info.disk_status) {
         return Err(FesError::new(
             ErrorCode::TransitionDenied,
@@ -369,6 +389,7 @@ pub fn exec_queue_heartbeat(
         &HeartbeatClaimParams {
             handle,
             clean_id: &clean_id,
+            rel_path: Some(&rel_path),
             worker,
             ttl_secs: req.ttl_secs,
             info: &info,
@@ -388,9 +409,9 @@ pub fn exec_queue_release(
     index: &mut SqliteIndex,
     req: &QueueReleaseRequest,
 ) -> Result<LeaseOutcome, FesError> {
-    let (handle, clean_id, _) =
+    let (handle, clean_id, rel_path) =
         locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Claim)?;
-    let info = require_claimable_entry(handle, index, &clean_id)?;
+    let info = require_claimable_entry(handle, index, &clean_id, Some(&rel_path))?;
     let caller = effective_worker(req.worker_id.as_deref(), scoped);
     let _ = ensure_lease_owner_or_force(
         &LeaseOwnerCheck {
@@ -409,6 +430,7 @@ pub fn exec_queue_release(
         &WriteThroughReleaseParams {
             handle,
             clean_id: &clean_id,
+            rel_path: Some(&rel_path),
             caller,
             force: req.force,
         },
@@ -436,9 +458,9 @@ pub fn exec_queue_transition(
     index: &mut SqliteIndex,
     req: &QueueTransitionRequest,
 ) -> Result<LeaseOutcome, FesError> {
-    let (handle, clean_id, _) =
+    let (handle, clean_id, rel_path) =
         locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Write)?;
-    let info = require_claimable_entry(handle, index, &clean_id)?;
+    let info = require_claimable_entry(handle, index, &clean_id, Some(&rel_path))?;
     let caller = effective_worker(req.worker_id.as_deref(), scoped);
     let durable_holder = ensure_lease_owner_or_force(
         &LeaseOwnerCheck {
@@ -473,7 +495,7 @@ pub fn exec_queue_transition(
         index,
         &PatchRequest {
             kb: Some(handle.name().to_owned()),
-            id: clean_id.clone(),
+            id: rel_path.clone(),
             expect_hash: req.expect_hash.clone(),
             reason: req.reason.clone(),
             ops: vec![PatchOp::Set {

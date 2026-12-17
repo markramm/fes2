@@ -199,7 +199,12 @@ impl EntryId {
             if Self::parse(trimmed).is_ok() {
                 segments.push(trimmed.to_owned());
             } else {
-                segments.push(Self::slugify(trimmed));
+                let lower = trimmed.to_ascii_lowercase();
+                if Self::parse(&lower).is_ok() {
+                    segments.push(lower);
+                } else {
+                    segments.push(Self::slugify(trimmed));
+                }
             }
         }
         if segments.is_empty() {
@@ -259,9 +264,11 @@ pub fn split_entry_ref(raw: &str) -> (Option<&str>, &str) {
     }
 }
 
-/// Percent-encodes `%` -> `%25`, `/` -> `%2F`, and ASCII uppercase `A-Z` -> `%41..%5A`
-/// so lowercase ASCII IDs keep exact direct names while `/` vs literal `%2f` and case-only
-/// ID differences (`Foo` vs `foo`) never collide on case-insensitive filesystems (APFS/NTFS).
+/// Percent-encodes `%` -> `%25` and `/` -> `%2F` (ADR-0055 / `docs/meta-format.md`) so literal
+/// `%2f` encodes as `%252f` and never collides with `/` -> `%2F`, while preserving backward
+/// compatibility with existing `.kb/meta/<ID>.jsonl` filenames (including uppercase IDs like
+/// `ADR-0001.jsonl`). Case-only ID collisions (`Foo` vs `foo`) are rejected by `create` and
+/// flagged by `lint` rather than changing filename encoding.
 fn encode_direct_meta_stem(raw: &str) -> String {
     let mut encoded = String::with_capacity(raw.len() + 8);
     for ch in raw.chars() {
@@ -269,8 +276,6 @@ fn encode_direct_meta_stem(raw: &str) -> String {
             encoded.push_str("%25");
         } else if ch == '/' {
             encoded.push_str("%2F");
-        } else if ch.is_ascii_uppercase() {
-            encoded.push_str(&format!("%{:02X}", ch as u8));
         } else {
             encoded.push(ch);
         }
@@ -284,13 +289,18 @@ fn decode_direct_meta_stem(stem: &str) -> String {
     let mut i = 0usize;
     while i < bytes.len() {
         if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2])) {
-                let decoded = (hi << 4) | lo;
-                if decoded.is_ascii() {
-                    out.push(char::from(decoded));
+            match (bytes[i + 1], bytes[i + 2]) {
+                (b'2', b'5') => {
+                    out.push('%');
                     i += 3;
                     continue;
                 }
+                (b'2', b'F' | b'f') => {
+                    out.push('/');
+                    i += 3;
+                    continue;
+                }
+                _ => {}
             }
         }
         if let Some(ch) = stem[i..].chars().next() {
@@ -301,15 +311,6 @@ fn decode_direct_meta_stem(stem: &str) -> String {
         }
     }
     out
-}
-
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
 }
 
 /// Deterministic 128-bit FNV-1a hash (zero external dependencies) for bounded long-ID meta files.
@@ -435,23 +436,24 @@ mod tests {
             super::encode_direct_meta_stem("a/b").to_ascii_lowercase(),
             super::encode_direct_meta_stem("a%2fb").to_ascii_lowercase()
         );
+        // Single-pass decoding handles ONLY %25 and %2F/%2f, never arbitrary %XX
+        assert_eq!(super::decode_direct_meta_stem("a%252fb"), "a%2fb");
+        assert_eq!(super::decode_direct_meta_stem("a%2Fb"), "a/b");
+        assert_eq!(super::decode_direct_meta_stem("a%2fb"), "a/b");
+        assert_eq!(super::decode_direct_meta_stem("a%41b"), "a%41b");
 
-        // Case-only IDs never collide on case-insensitive filesystems (APFS/NTFS)
-        let upper = EntryId::parse_lenient("Foo").unwrap();
-        let lower = EntryId::parse("foo").unwrap();
-        assert_eq!(lower.encoded_meta_filename(), "foo.jsonl");
-        assert_ne!(
-            upper.encoded_meta_filename().to_ascii_lowercase(),
-            lower.encoded_meta_filename().to_ascii_lowercase()
-        );
+        // Existing uppercase IDs preserve direct filenames (e.g. ADR-0001.jsonl)
+        let adr = EntryId::parse_lenient("ADR-0001").unwrap();
+        assert_eq!(adr.encoded_meta_filename(), "ADR-0001.jsonl");
         assert_eq!(
-            EntryId::from_encoded_meta_filename(&upper.encoded_meta_filename()).unwrap(),
-            upper
+            EntryId::from_encoded_meta_filename("ADR-0001.jsonl").unwrap(),
+            adr
         );
-        // Backwards-compatible decoding of legacy unencoded uppercase filenames
+        let legacy = EntryId::parse_lenient("Legacy/Case-42").unwrap();
+        assert_eq!(legacy.encoded_meta_filename(), "Legacy%2FCase-42.jsonl");
         assert_eq!(
             EntryId::from_encoded_meta_filename("Legacy%2FCase-42.jsonl").unwrap(),
-            EntryId::parse_lenient("Legacy/Case-42").unwrap()
+            legacy
         );
     }
 
@@ -468,6 +470,7 @@ mod tests {
             "notes/sub/item"
         );
         assert_eq!(EntryId::from_rel_path("notes/My Note.md"), "notes/my-note");
+        assert_eq!(EntryId::from_rel_path("notes/My_Note.md"), "notes/my_note");
         assert_eq!(
             EntryId::from_rel_path("sub/2026-04-12_hearing.md"),
             "sub/2026-04-12_hearing"

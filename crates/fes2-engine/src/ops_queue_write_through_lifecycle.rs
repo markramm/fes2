@@ -17,6 +17,7 @@ use fes2_model::{Capability, EntryId, ErrorCode, FesError, LeaseRecord, PatchReq
 pub(crate) struct WriteThroughReleaseParams<'a> {
     pub handle: &'a KbHandle,
     pub clean_id: &'a str,
+    pub rel_path: Option<&'a str>,
     pub caller: &'a str,
     pub force: bool,
 }
@@ -24,6 +25,7 @@ pub(crate) struct WriteThroughReleaseParams<'a> {
 pub(crate) struct HeartbeatClaimParams<'a> {
     pub handle: &'a KbHandle,
     pub clean_id: &'a str,
+    pub rel_path: Option<&'a str>,
     pub worker: &'a str,
     pub ttl_secs: Option<u64>,
     pub info: &'a ClaimableEntryInfo<'a>,
@@ -78,12 +80,15 @@ pub(crate) fn release_disk_claim_locked(
     params: &WriteThroughReleaseParams<'_>,
 ) -> Result<bool, FesError> {
     let kb = params.handle.name();
-    let rel_path = index.entry_rel_path(kb, params.clean_id).ok_or_else(|| {
-        FesError::new(
-            ErrorCode::NotFound,
-            format!("entry '{kb}:{}' not found in index", params.clean_id),
-        )
-    })?;
+    let rel_path = match params.rel_path {
+        Some(p) => p.to_owned(),
+        None => index.entry_rel_path(kb, params.clean_id).ok_or_else(|| {
+            FesError::new(
+                ErrorCode::NotFound,
+                format!("entry '{kb}:{}' not found in index", params.clean_id),
+            )
+        })?,
+    };
     let abs_path = resolve_contained_md_path(params.handle, &rel_path, "release claim")?;
     let guard = KbWriteLock::acquire(params.handle)?;
     reconcile_pending_deletes_locked(params.handle)?;
@@ -233,12 +238,15 @@ fn heartbeat_with_disk_lock(
 ) -> Result<LeaseRecord, FesError> {
     let kb = params.handle.name();
     let key = params.handle.lease_key(params.clean_id);
-    let rel_path = index.entry_rel_path(kb, params.clean_id).ok_or_else(|| {
-        FesError::new(
-            ErrorCode::NotFound,
-            format!("entry '{kb}:{}' not found in index", params.clean_id),
-        )
-    })?;
+    let rel_path = match params.rel_path {
+        Some(p) => p.to_owned(),
+        None => index.entry_rel_path(kb, params.clean_id).ok_or_else(|| {
+            FesError::new(
+                ErrorCode::NotFound,
+                format!("entry '{kb}:{}' not found in index", params.clean_id),
+            )
+        })?,
+    };
     let abs_path = resolve_contained_md_path(params.handle, &rel_path, "heartbeat claim")?;
     let _guard = KbWriteLock::acquire(params.handle)?;
     reconcile_pending_deletes_locked(params.handle)?;

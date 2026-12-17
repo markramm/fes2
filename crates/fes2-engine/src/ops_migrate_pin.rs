@@ -96,10 +96,16 @@ fn prepare_pin_kb(
         &mut md_files,
     )?;
     md_files.sort();
+    let mut used_ids_lower = BTreeSet::new();
     if let Some(limit) = req.max_entries.filter(|&n| n > 0) {
         if md_files.len() > limit {
             let excluded = md_files.split_off(limit);
             for rel in excluded {
+                if let Ok(raw) = std::fs::read(kb.source_dir.join(&rel)) {
+                    if let Ok(Some(eid)) = inspect_existing_id(&rel, &raw) {
+                        used_ids_lower.insert(eid.to_ascii_lowercase());
+                    }
+                }
                 record_pin_skip(
                     kb,
                     &rel,
@@ -110,7 +116,7 @@ fn prepare_pin_kb(
         }
     }
 
-    let (mut used_ids_lower, candidates) = scan_pin_candidates(kb, md_files, outcome);
+    let candidates = scan_pin_candidates(kb, md_files, &mut used_ids_lower, outcome);
     let ctx = PinBuildCtx {
         kb,
         normalizer,
@@ -137,9 +143,9 @@ fn prepare_pin_kb(
 fn scan_pin_candidates(
     kb: &DiscoveredKb,
     md_files: Vec<PathBuf>,
+    used_ids_lower: &mut BTreeSet<String>,
     outcome: &mut MigrateOutcome,
-) -> (BTreeSet<String>, Vec<PinCandidate>) {
-    let mut used_ids_lower = BTreeSet::new();
+) -> Vec<PinCandidate> {
     let mut candidates = Vec::new();
     for rel_path in md_files {
         outcome.files_scanned += 1;
@@ -166,7 +172,7 @@ fn scan_pin_candidates(
             Err(e) => record_pin_skip(kb, &rel_path, e.message, outcome),
         }
     }
-    (used_ids_lower, candidates)
+    candidates
 }
 
 struct PinBuildCtx<'a> {

@@ -429,6 +429,56 @@ fn assert_mcp_duplicate_ambiguous_and_disambiguated(
     Ok(())
 }
 
+fn assert_disambiguated_gets(reports_dir: &Path, cache: &Path) -> TestResult {
+    for (args, exp_path, exp_title) in [
+        (
+            vec!["get", "reports:2026-10-14_pr-triage.md"],
+            "2026-10-14_pr-triage.md",
+            "PR Triage 2026-10-14 Edited",
+        ),
+        (
+            vec!["get", "2026-10-14_pr-triage.md"],
+            "2026-10-14_pr-triage.md",
+            "PR Triage 2026-10-14 Edited",
+        ),
+        (
+            vec!["get", "--path", "2026-10-14.md"],
+            "2026-10-14.md",
+            "Daily Report 2026-10-14",
+        ),
+        (
+            vec![
+                "get",
+                "-k",
+                "reports",
+                "--path",
+                "./2026-10-14_pr-triage.md",
+            ],
+            "2026-10-14_pr-triage.md",
+            "PR Triage 2026-10-14 Edited",
+        ),
+        (
+            vec!["get", "./2026-10-14.md"],
+            "2026-10-14.md",
+            "Daily Report 2026-10-14",
+        ),
+    ] {
+        let g = run_fes_ok(reports_dir, cache, &args)?;
+        assert_eq!(g["path"], exp_path);
+        assert_eq!(g["title"], exp_title);
+    }
+
+    // Combining positional entry ID with --path is rejected with INVALID_ARGUMENT
+    let (bad_code, bad_val, _) = run_fes(
+        reports_dir,
+        cache,
+        &["get", "2026-10-14", "--path", "2026-10-14_pr-triage.md"],
+    )?;
+    assert_ne!(bad_code, 0);
+    assert_eq!(bad_val["error"]["code"], "INVALID_ARGUMENT");
+    Ok(())
+}
+
 #[test]
 fn duplicate_id_option_a_sync_lint_ambiguous_errors_and_path_disambiguation() -> TestResult {
     let tmp = TempDir::new()?;
@@ -448,7 +498,6 @@ fn duplicate_id_option_a_sync_lint_ambiguous_errors_and_path_disambiguation() ->
         "---\nid: 2026-10-14\ntitle: PR Triage 2026-10-14\ntype: note\n---\nDuplicate.\n",
     )?;
 
-    // Deterministic lexicographically-first primary row survives incremental duplicate edits
     run_fes_ok(&reports_dir, &cache, &["sync"])?;
     let q1 = run_fes_ok(&reports_dir, &cache, &["query", "-t", "note"])?;
     assert_eq!(q1["total"], 1);
@@ -464,20 +513,18 @@ fn duplicate_id_option_a_sync_lint_ambiguous_errors_and_path_disambiguation() ->
         "2026-10-14.md"
     );
 
-    // Lint exits 1 and reports duplicate_id for both files
     let (lc, l_val, _) = run_fes(&reports_dir, &cache, &["lint"])?;
     assert_eq!(lc, 1, "expected lint exit 1: {l_val}");
-    assert!(
+    assert_eq!(
         l_val["findings"]
             .as_array()
             .unwrap()
             .iter()
             .filter(|f| f["rule"] == "duplicate_id")
-            .count()
-            == 2
+            .count(),
+        2
     );
 
-    // Direct get and writes fail non-zero with AMBIGUOUS listing both candidate paths
     let expected_paths = json!(["2026-10-14.md", "2026-10-14_pr-triage.md"]);
     for cmd_args in [
         vec!["get", "2026-10-14"],
@@ -493,37 +540,9 @@ fn duplicate_id_option_a_sync_lint_ambiguous_errors_and_path_disambiguation() ->
         assert_eq!(val["error"]["candidate_paths"], expected_paths);
     }
 
-    // Path-disambiguated get succeeds via <kb>:<rel>.md, <rel>.md, and --path
-    for (args, exp_path, exp_title) in [
-        (
-            vec!["get", "reports:2026-10-14_pr-triage.md"],
-            "2026-10-14_pr-triage.md",
-            "PR Triage 2026-10-14 Edited",
-        ),
-        (
-            vec!["get", "2026-10-14_pr-triage.md"],
-            "2026-10-14_pr-triage.md",
-            "PR Triage 2026-10-14 Edited",
-        ),
-        (
-            vec!["get", "--path", "2026-10-14.md"],
-            "2026-10-14.md",
-            "Daily Report 2026-10-14",
-        ),
-        (
-            vec!["get", "2026-10-14", "--path", "2026-10-14_pr-triage.md"],
-            "2026-10-14_pr-triage.md",
-            "PR Triage 2026-10-14 Edited",
-        ),
-    ] {
-        let g = run_fes_ok(&reports_dir, &cache, &args)?;
-        assert_eq!(g["path"], exp_path);
-        assert_eq!(g["title"], exp_title);
-    }
-
+    assert_disambiguated_gets(&reports_dir, &cache)?;
     assert_mcp_duplicate_ambiguous_and_disambiguated(&reports_dir, &cache, &expected_paths)?;
 
-    // Path-disambiguated patch resolves the duplicate cleanly; bare get & lint then succeed
     run_fes_ok(
         &reports_dir,
         &cache,

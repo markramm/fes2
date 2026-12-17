@@ -53,6 +53,17 @@ impl SqliteIndex {
             .unwrap_or(false)
     }
 
+    /// Returns an existing entry ID colliding with `id` (exact or case-only) in `kb`.
+    pub fn entry_exists_case_insensitive(&self, kb: &str, id: &str) -> Option<String> {
+        self.conn
+            .query_row(
+                "SELECT id FROM idx_entry WHERE kb = ?1 AND LOWER(id) = LOWER(?2) ORDER BY id LIMIT 1",
+                params![kb, id],
+                |r| r.get(0),
+            )
+            .ok()
+    }
+
     pub fn entry_rel_path(&self, kb: &str, id: &str) -> Option<String> {
         self.conn
             .query_row(
@@ -276,20 +287,22 @@ impl SqliteIndex {
         Ok(rows)
     }
 
+    /// Lists exact AND case-only duplicate entry IDs in `kb` (protecting `.kb/meta/` on
+    /// case-insensitive filesystems such as macOS APFS and Windows NTFS).
     pub fn list_duplicate_ids(&self, kb: &str) -> Result<Vec<(String, Vec<String>)>, FesError> {
         let mut stmt = self
             .conn
             .prepare(
                 "SELECT entry_id, rel_path FROM idx_file_stat
-                 WHERE kb = ?1 AND kind = 'md' AND entry_id IN (
-                     SELECT entry_id FROM idx_file_stat
+                 WHERE kb = ?1 AND kind = 'md' AND LOWER(entry_id) IN (
+                     SELECT LOWER(entry_id) FROM idx_file_stat
                      WHERE kb = ?1 AND kind = 'md' AND entry_id != ''
-                     GROUP BY entry_id HAVING COUNT(*) > 1
+                     GROUP BY LOWER(entry_id) HAVING COUNT(*) > 1
                  )
-                 ORDER BY entry_id, rel_path",
+                 ORDER BY LOWER(entry_id), rel_path",
             )
             .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
-        let mut grouped: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut grouped: BTreeMap<String, (String, Vec<String>)> = BTreeMap::new();
         for row in stmt
             .query_map(params![kb], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
@@ -298,9 +311,14 @@ impl SqliteIndex {
         {
             let (eid, rel_path) =
                 row.map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
-            grouped.entry(eid).or_default().push(rel_path);
+            let key = eid.to_ascii_lowercase();
+            grouped
+                .entry(key)
+                .or_insert_with(|| (eid, Vec::new()))
+                .1
+                .push(rel_path);
         }
-        Ok(grouped.into_iter().collect())
+        Ok(grouped.into_values().collect())
     }
 
     pub fn list_orphan_meta_files(&self, kb: &str) -> Result<Vec<(String, String)>, FesError> {

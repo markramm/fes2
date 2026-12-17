@@ -50,6 +50,36 @@ fn allows_implicit_empty_type(schema: &fes2_model::KbSchema) -> bool {
     schema.is_schemaless || (schema.is_format1() && schema.types.is_empty())
 }
 
+/// Returns all declared canonical type names and their declared aliases for suggestions.
+pub(crate) fn valid_type_names(schema: &fes2_model::KbSchema) -> Vec<String> {
+    let mut out = Vec::new();
+    for (tname, tspec) in &schema.types {
+        out.push(tname.clone());
+        out.extend(tspec.aliases.iter().cloned());
+    }
+    out
+}
+
+/// Ensures `id` does not collide with any existing entry in `handle` (exact or case-only).
+pub(crate) fn ensure_unique_entry_id(
+    handle: &KbHandle,
+    index: &SqliteIndex,
+    id: &str,
+) -> Result<(), FesError> {
+    if let Some(existing) = index.entry_exists_case_insensitive(handle.name(), id) {
+        let msg = if existing == id {
+            format!("entry '{id}' already exists in KB '{}'", handle.name())
+        } else {
+            format!(
+                "entry '{id}' collides case-insensitively with existing entry '{existing}' in KB '{}'",
+                handle.name()
+            )
+        };
+        return Err(FesError::new(ErrorCode::DuplicateId, msg));
+    }
+    Ok(())
+}
+
 fn validate_entry_fields_inner(
     handle: &KbHandle,
     lint_ctx: Option<&LintValidationContext<'_>>,
@@ -62,7 +92,6 @@ fn validate_entry_fields_inner(
         Some(ts) => ts,
         None if allows_implicit_empty_type(handle.schema()) => &implicit_empty,
         None => {
-            let valid_types: Vec<String> = handle.schema().types.keys().cloned().collect();
             return Err(FesError::new(
                 ErrorCode::ValidationFailed,
                 format!(
@@ -70,7 +99,7 @@ fn validate_entry_fields_inner(
                     handle.name()
                 ),
             )
-            .with_did_you_mean(valid_types));
+            .with_did_you_mean(valid_type_names(handle.schema())));
         }
     };
 
@@ -436,7 +465,7 @@ pub fn prepare_new_entry(
                 ErrorCode::ValidationFailed,
                 format!("unknown entry type '{entry_type}'"),
             )
-            .with_did_you_mean(handle.schema().types.keys().cloned().collect()));
+            .with_did_you_mean(valid_type_names(handle.schema())));
         }
     };
 
@@ -462,12 +491,7 @@ pub fn prepare_new_entry(
     };
     let eid = EntryId::parse(&resolved_id_str)?;
 
-    if index.entry_exists(handle.name(), eid.as_str()) {
-        return Err(FesError::new(
-            ErrorCode::DuplicateId,
-            format!("entry '{}' already exists in KB '{}'", eid, handle.name()),
-        ));
-    }
+    ensure_unique_entry_id(handle, index, eid.as_str())?;
 
     let path_tmpl = tspec.default_path.as_deref().unwrap_or("{id}.md");
     let mut rel_path = expand_path_template(path_tmpl, &slug, eid.as_str(), &fields)?;

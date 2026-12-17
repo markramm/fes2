@@ -536,19 +536,21 @@ pub(crate) fn lint_kb_unique_while_open(
             continue;
         };
         let mut by_key: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
-        for (eid, rel_path, fields_json) in
-            index.list_entries_fields_by_type(handle.name(), type_name)?
-        {
-            let Ok(fields) =
-                serde_json::from_str::<BTreeMap<String, serde_json::Value>>(&fields_json)
-            else {
-                continue;
-            };
-            let Some(key_val) = extract_open_dedupe_key(tspec, dedupe, &fields) else {
-                continue;
-            };
-            if let Ok(canon) = serde_json::to_string(key_val) {
-                by_key.entry(canon).or_default().push((eid, rel_path));
+        for spelling in handle.schema().type_and_aliases(type_name) {
+            for (eid, rel_path, fields_json) in
+                index.list_entries_fields_by_type(handle.name(), spelling)?
+            {
+                let Ok(fields) =
+                    serde_json::from_str::<BTreeMap<String, serde_json::Value>>(&fields_json)
+                else {
+                    continue;
+                };
+                let Some(key_val) = extract_open_dedupe_key(tspec, dedupe, &fields) else {
+                    continue;
+                };
+                if let Ok(canon) = serde_json::to_string(key_val) {
+                    by_key.entry(canon).or_default().push((eid, rel_path));
+                }
             }
         }
         for (key_canon, entries) in by_key {

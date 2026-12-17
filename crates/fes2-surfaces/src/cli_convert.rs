@@ -330,19 +330,14 @@ fn build_get_request(
                 "--path cannot be empty",
             ));
         }
-        if raw_ids.len() > 1 {
+        if !raw_ids.is_empty() {
             return Err(FesError::new(
                 ErrorCode::InvalidArgument,
-                "--path can only be combined with at most one entry ID",
+                "cannot combine positional entry IDs with --path; pass either positional IDs or --path (with optional -k <kb>)",
             ));
         }
-        let target_kb = kb.or_else(|| {
-            raw_ids
-                .first()
-                .and_then(|t| fes2_model::split_entry_ref(t).0.map(str::to_owned))
-        });
         return Ok(Request::Get(GetRequest {
-            kb: target_kb,
+            kb,
             id: clean_path.to_owned(),
             max_body_lines: max_lines,
             include_fields,

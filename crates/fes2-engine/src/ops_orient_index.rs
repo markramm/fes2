@@ -307,3 +307,44 @@ pub(crate) fn load_hit_for_orient(
         fields,
     })
 }
+
+pub(crate) fn maybe_claim_orient_lease(
+    scoped: &ScopedLibrary<'_>,
+    index: Option<&mut SqliteIndex>,
+    kb: &str,
+    id: &str,
+    rel_path: Option<&str>,
+    req: &OrientRequest,
+) -> Result<Option<fes2_model::LeaseRecord>, FesError> {
+    let Some(raw_worker) = req.claim_worker.as_deref() else {
+        return Ok(None);
+    };
+    let worker = raw_worker.trim();
+    if worker.is_empty() {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "orient --claim requires a non-empty worker identifier",
+        ));
+    }
+    let writable_index = index.ok_or_else(|| {
+        FesError::new(
+            ErrorCode::InvalidArgument,
+            "orient --claim requires a writable session",
+        )
+    })?;
+    let handle = scoped.resolve_kb_for(Some(kb), Capability::Claim)?;
+    let claimed = crate::ops_queue_gates::claim_entry_with_gates(
+        scoped,
+        writable_index,
+        &crate::ops_queue_gates::ClaimGateParams {
+            handle,
+            clean_id: id,
+            rel_path,
+            worker,
+            run_id: None,
+            ttl_secs: req.claim_ttl_secs,
+            durable: req.claim_durable,
+        },
+    )?;
+    Ok(Some(claimed.lease))
+}

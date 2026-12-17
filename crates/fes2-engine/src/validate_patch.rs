@@ -151,7 +151,6 @@ pub fn validate_patch_fields(input: &PatchValidationInput<'_>) -> Result<(), Fes
         let allows_any_type =
             schema.is_schemaless || (schema.is_format1() && schema.types.is_empty());
         if touched_fields.contains("type") && !allows_any_type {
-            let valid_types: Vec<String> = schema.types.keys().cloned().collect();
             return Err(FesError::new(
                 ErrorCode::ValidationFailed,
                 format!(
@@ -160,7 +159,7 @@ pub fn validate_patch_fields(input: &PatchValidationInput<'_>) -> Result<(), Fes
                     input.handle.name()
                 ),
             )
-            .with_did_you_mean(valid_types));
+            .with_did_you_mean(crate::validate::valid_type_names(schema)));
         }
         return if violations.is_empty() {
             Ok(())

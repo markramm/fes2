@@ -19,6 +19,53 @@ struct PendingDeleteRecord {
     tombstone: Option<MetaRecord>,
 }
 
+/// Builds a delete tombstone record for `.kb/meta/` when deleting the sole file for an entry ID.
+pub(crate) fn build_delete_tombstone(
+    actor: &str,
+    clean_id: &str,
+    rel_path: &str,
+    content_hash: &str,
+) -> MetaRecord {
+    let (now, rec_id) = crate::ops_meta::next_meta_record_id();
+    let mut data = std::collections::BTreeMap::new();
+    data.insert("event".to_owned(), serde_json::json!("deleted"));
+    data.insert("tombstone".to_owned(), serde_json::json!(true));
+    data.insert("deleted_path".to_owned(), serde_json::json!(rel_path));
+    data.insert("deleted_hash".to_owned(), serde_json::json!(content_hash));
+    let mut rec = MetaRecord::simple(
+        rec_id,
+        now,
+        actor.to_owned(),
+        fes2_model::MetaKind::WorkLog,
+        format!("Deleted entry '{clean_id}' (was '{rel_path}')"),
+    );
+    rec.verdict = Some("deleted".to_owned());
+    rec.data = data;
+    rec
+}
+
+/// Unlinks a single duplicate `.md` file without writing a tombstone or purging `.kb/meta/`,
+/// preserving the surviving entry's meta ledger. Callers must hold [`KbWriteLock`].
+pub(crate) fn unlink_duplicate_entry_only(
+    handle: &KbHandle,
+    rel_path: &str,
+) -> Result<(), FesError> {
+    let abs_path = resolve_contained_md_path(handle, rel_path, "delete")?;
+    match std::fs::remove_file(&abs_path) {
+        Ok(()) => {
+            if let Some(parent) = abs_path.parent() {
+                sync_dir(parent)?;
+            }
+            Ok(())
+        }
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(FesError::new(
+            ErrorCode::IoError,
+            format!("failed removing '{}': {err}", abs_path.display()),
+        )),
+    }
+}
+
 /// Executes a crash-recoverable delete (unlink `.md` + tombstone or purge `.kb/meta/`) using a
 /// write-ahead journal under `.kb/.pending-delete/`. Callers must hold [`KbWriteLock`].
 pub(crate) fn execute_durable_delete(

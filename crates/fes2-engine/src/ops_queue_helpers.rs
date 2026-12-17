@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static QUEUE_META_SEQ: AtomicU64 = AtomicU64::new(0);
 
+#[derive(Clone)]
 pub(crate) struct ClaimableSlots {
     pub state_field: String,
     pub assignee_field: String,

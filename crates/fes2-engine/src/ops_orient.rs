@@ -10,14 +10,14 @@ use crate::ops_orient_budget::{
 use crate::ops_orient_file::{load_file_section_hits, FileSectionCtx};
 use crate::ops_orient_index::{
     build_orient_read_scope, finish_single_arg_orient, load_hit_for_orient,
-    resolve_profile_orient_entry, scoped_orient_unreadable, single_arg_fallback_error,
-    summarize_handle_for_orient, summarize_kb_from_index, SingleArgOrientInput,
+    maybe_claim_orient_lease, resolve_profile_orient_entry, scoped_orient_unreadable,
+    single_arg_fallback_error, summarize_handle_for_orient, summarize_kb_from_index,
+    SingleArgOrientInput,
 };
 use crate::ops_orient_sources::{
     collect_hub_field_names, extract_direct_field_refs, filter_meta_tail_with_caps,
     record_omitted_meta_left_out, resolve_entry_refs_from_template, resolve_sibling_refs,
 };
-use crate::ops_queue_gates::{claim_entry_with_gates, ClaimGateParams};
 use crate::ops_read::{
     load_entry_projection, load_entry_projection_from_index, locate_entry, locate_indexed_entry,
 };
@@ -184,45 +184,6 @@ fn exec_library_summary_orient(
     })
 }
 
-fn maybe_claim_orient_lease(
-    scoped: &ScopedLibrary<'_>,
-    index: &mut OrientIndex<'_>,
-    kb: &str,
-    id: &str,
-    req: &OrientRequest,
-) -> Result<Option<fes2_model::LeaseRecord>, FesError> {
-    let Some(raw_worker) = req.claim_worker.as_deref() else {
-        return Ok(None);
-    };
-    let worker = raw_worker.trim();
-    if worker.is_empty() {
-        return Err(FesError::new(
-            ErrorCode::InvalidArgument,
-            "orient --claim requires a non-empty worker identifier",
-        ));
-    }
-    let writable_index = index.as_mut().ok_or_else(|| {
-        FesError::new(
-            ErrorCode::InvalidArgument,
-            "orient --claim requires a writable session",
-        )
-    })?;
-    let handle = scoped.resolve_kb_for(Some(kb), Capability::Claim)?;
-    let claimed = claim_entry_with_gates(
-        scoped,
-        writable_index,
-        &ClaimGateParams {
-            handle,
-            clean_id: id,
-            worker,
-            run_id: None,
-            ttl_secs: req.claim_ttl_secs,
-            durable: req.claim_durable,
-        },
-    )?;
-    Ok(Some(claimed.lease))
-}
-
 fn prepare_profile_focal(
     focal: &mut fes2_model::EntryProjection,
     handle: &KbHandle,
@@ -307,7 +268,15 @@ fn exec_profile_orient(
         )
         .with_did_you_mean(handle.schema().orient_profiles.keys().cloned().collect()));
     };
-    let lease = maybe_claim_orient_lease(scoped, index, handle.name(), &clean_id, req)?;
+    let claim_rel = (!req.from_index && !rel_path.is_empty()).then_some(rel_path.as_str());
+    let lease = maybe_claim_orient_lease(
+        scoped,
+        index.as_mut(),
+        handle.name(),
+        &clean_id,
+        claim_rel,
+        req,
+    )?;
     let index_ref = index.as_ref();
 
     let scope = scoped.read_scope();
@@ -538,7 +507,14 @@ fn exec_single_arg_orient(
             Capability::Read,
         ) {
             Ok((kb_name, clean_id)) => {
-                let lease = maybe_claim_orient_lease(scoped, index, &kb_name, &clean_id, req)?;
+                let lease = maybe_claim_orient_lease(
+                    scoped,
+                    index.as_mut(),
+                    &kb_name,
+                    &clean_id,
+                    None,
+                    req,
+                )?;
                 let index_ref = index.as_ref();
                 let scope = build_orient_read_scope(scoped, true);
                 let focal =
@@ -571,7 +547,15 @@ fn exec_single_arg_orient(
             Capability::Read,
         ) {
             Ok((handle, clean_id, rel_path)) => {
-                let lease = maybe_claim_orient_lease(scoped, index, handle.name(), &clean_id, req)?;
+                let rel = Some(rel_path.as_str());
+                let lease = maybe_claim_orient_lease(
+                    scoped,
+                    index.as_mut(),
+                    handle.name(),
+                    &clean_id,
+                    rel,
+                    req,
+                )?;
                 let index_ref = index.as_ref();
                 let scope = build_orient_read_scope(scoped, false);
                 let focal =

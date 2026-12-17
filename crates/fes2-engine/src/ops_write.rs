@@ -1,7 +1,10 @@
 use crate::authz::ScopedLibrary;
 use crate::fs_lock::{atomic_write_str, sync_dir, KbWriteLock};
 use crate::library::KbHandle;
-use crate::ops_delete_journal::{execute_durable_delete, reconcile_pending_deletes_locked};
+use crate::ops_delete_journal::{
+    build_delete_tombstone, execute_durable_delete, reconcile_pending_deletes_locked,
+    unlink_duplicate_entry_only,
+};
 use crate::ops_read::{locate_entry, read_meta_with_status};
 use crate::ops_write_cas::{
     compute_changed_layers, compute_entry_hashes, verify_delete_cas, verify_move_cas,
@@ -12,8 +15,8 @@ use crate::ops_write_paths::{
     validate_move_destination,
 };
 use crate::validate::{
-    coerce_fields_for_type, prepare_new_entry, validate_entry_fields, validate_patch_fields,
-    validate_state_transition, PatchValidationInput,
+    coerce_fields_for_type, ensure_unique_entry_id, prepare_new_entry, validate_entry_fields,
+    validate_patch_fields, validate_state_transition, PatchValidationInput,
 };
 use crate::validate_state_rules::check_unique_while_open;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
@@ -62,12 +65,7 @@ pub fn exec_create(
     validate_entry_fields(handle, canonical_type, &parsed.fields)?;
     check_unique_while_open(handle, index, canonical_type, eid.as_str(), &parsed.fields)?;
 
-    if index.entry_exists(handle.name(), eid.as_str()) {
-        return Err(FesError::new(
-            ErrorCode::DuplicateId,
-            format!("entry '{}' already exists in KB '{}'", eid, handle.name()),
-        ));
-    }
+    ensure_unique_entry_id(handle, index, eid.as_str())?;
 
     let abs_path = resolve_contained_md_path(handle, &rel_path, "create")?;
     if std::fs::symlink_metadata(&abs_path).is_ok() {
@@ -556,29 +554,24 @@ pub fn exec_delete(
             epistemic_state: ep_state,
         });
     }
-    let tombstone =
-        (!req.purge_meta && !handle.schema().has_unsupported_meta_format()).then(|| {
-            let (now, rec_id) = crate::ops_meta::next_meta_record_id();
-            let mut data = std::collections::BTreeMap::new();
-            data.insert("event".to_owned(), serde_json::json!("deleted"));
-            data.insert("tombstone".to_owned(), serde_json::json!(true));
-            data.insert("deleted_path".to_owned(), serde_json::json!(&rel_path));
-            data.insert(
-                "deleted_hash".to_owned(),
-                serde_json::json!(&hashes.content_hash),
-            );
-            let mut rec = fes2_model::MetaRecord::simple(
-                rec_id,
-                now,
-                scoped.principal().actor.clone(),
-                fes2_model::MetaKind::WorkLog,
-                format!("Deleted entry '{clean_id}' (was '{rel_path}')"),
-            );
-            rec.verdict = Some("deleted".to_owned());
-            rec.data = data;
-            rec
-        });
-    execute_durable_delete(handle, &clean_id, &rel_path, req.purge_meta, tombstone)?;
+    let has_surviving_duplicate = index
+        .entry_rel_paths_for_id(handle.name(), &clean_id)?
+        .iter()
+        .any(|p| p != &rel_path);
+    if has_surviving_duplicate {
+        unlink_duplicate_entry_only(handle, &rel_path)?;
+    } else {
+        let tombstone =
+            (!req.purge_meta && !handle.schema().has_unsupported_meta_format()).then(|| {
+                build_delete_tombstone(
+                    &scoped.principal().actor,
+                    &clean_id,
+                    &rel_path,
+                    &hashes.content_hash,
+                )
+            });
+        execute_durable_delete(handle, &clean_id, &rel_path, req.purge_meta, tombstone)?;
+    }
     index.sync_kb(&handle.as_disk_source())?;
     Ok(WriteOutcome {
         library: scoped.library_name().to_owned(),

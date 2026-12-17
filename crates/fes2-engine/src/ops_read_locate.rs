@@ -48,7 +48,14 @@ pub(crate) fn resolve_and_validate_query_types(
     };
     let searched_kbs: Vec<String> = handles.iter().map(|h| h.name().to_owned()).collect();
     if searched_kbs.is_empty() {
-        return Ok(None);
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!(
+                "unknown entry type '{}' in library '{}' (no readable KBs)",
+                requested[0],
+                scoped.library_name()
+            ),
+        ));
     }
 
     let mut expanded = Vec::new();
@@ -162,6 +169,15 @@ fn is_md_path_ref(raw: &str) -> bool {
     raw.len() > 3 && raw[raw.len() - 3..].eq_ignore_ascii_case(".md")
 }
 
+fn normalize_rel_path_ref(raw: &str) -> String {
+    let normalized = raw.replace('\\', "/");
+    let mut trimmed = normalized.as_str();
+    while let Some(rest) = trimmed.strip_prefix("./") {
+        trimmed = rest;
+    }
+    trimmed.to_owned()
+}
+
 fn ambiguous_id_error(kb: &str, id: &str, paths: &[String]) -> FesError {
     let example = paths.first().map_or("path/to/file.md", String::as_str);
     FesError::new(
@@ -247,7 +263,7 @@ fn try_locate_by_rel_path<'a>(
     raw_rel: &str,
     cap: Capability,
 ) -> Result<Option<(&'a KbHandle, String, String)>, FesError> {
-    let rel_path = raw_rel.replace('\\', "/");
+    let rel_path = normalize_rel_path_ref(raw_rel);
     if let Some(kb) = effective_kb {
         let handle = scoped.resolve_kb_for(Some(kb), Capability::Read)?;
         scoped.require_capability(handle.name(), cap)?;
@@ -326,7 +342,7 @@ pub(crate) fn locate_indexed_entry(
         permitted_kbs.insert(u.kb);
     }
     if is_md_path_ref(id_or_path) {
-        let rel_path = id_or_path.replace('\\', "/");
+        let rel_path = normalize_rel_path_ref(id_or_path);
         let path_matches: Vec<(String, String)> = permitted_kbs
             .iter()
             .filter_map(|kb| {
@@ -420,7 +436,7 @@ fn resolve_single_indexed_kb(
     id_or_path: &str,
 ) -> Result<(String, String), FesError> {
     if is_md_path_ref(id_or_path) {
-        let rel_path = id_or_path.replace('\\', "/");
+        let rel_path = normalize_rel_path_ref(id_or_path);
         if let Some(eid) = index.entry_id_by_rel_path(kb, &rel_path) {
             return verify_indexed_path_matches_primary(index, kb, &eid, &rel_path);
         }
