@@ -46,8 +46,8 @@ pub use queue_workflows::{
     ReviewVerdict,
 };
 pub use registry::{
-    DiscoveredKbEntry, KbDiscoverOutcome, KbListOutcome, KbRegistryWriteOutcome,
-    LibraryTrustOutcome, RegisteredKbEntry, RegistryOutcome,
+    DiscoveredKbEntry, ImportedKbEntry, KbDiscoverOutcome, KbImportV1Outcome, KbListOutcome,
+    KbRegistryWriteOutcome, LibraryTrustOutcome, RegisteredKbEntry, RegistryOutcome,
 };
 pub use request::{
     CreateRequest, DeleteRequest, FeedbackRequest, GetRequest, InitRequest, InitTemplate,
