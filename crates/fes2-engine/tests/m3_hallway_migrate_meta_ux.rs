@@ -87,6 +87,17 @@ fn query_facets_only_and_limit_zero_with_group_by_suppress_hits() -> TestResult 
     assert_eq!(q_zero.total, 3);
     assert!(q_zero.hits.is_empty(), "limit=0 with group_by omits hits");
     assert_eq!(q_zero.facets["type"].len(), 2);
+
+    // Low #2: direct Request::Query with limit: 0, facets_only: false, group_by: None fails
+    let err_zero = engine
+        .execute(Request::Query(QueryRequest {
+            limit: 0,
+            facets_only: false,
+            group_by: None,
+            ..QueryRequest::default()
+        }))
+        .unwrap_err();
+    assert_eq!(err_zero.code, ErrorCode::InvalidArgument);
     Ok(())
 }
 
@@ -207,6 +218,13 @@ fn append_verif(
     Ok(meta)
 }
 
+fn count_fresh(meta: &fes2_model::MetaOutcome) -> usize {
+    meta.records
+        .iter()
+        .filter(|r| r.verification_status == Some(VerificationStatus::Fresh))
+        .count()
+}
+
 #[test]
 fn migrated_entry_verifications_stay_fresh_and_respect_explicit_supersedes() -> TestResult {
     let tmp = TempDir::new()?;
@@ -220,10 +238,9 @@ fn migrated_entry_verifications_stay_fresh_and_respect_explicit_supersedes() -> 
         return Err("expected MetaList".into());
     };
     assert_eq!(mlist.records.len(), 5, "3 claims + 2 sources");
-    assert!(mlist
-        .records
-        .iter()
-        .all(|r| r.verification_status == Some(VerificationStatus::Fresh)));
+    assert_eq!(count_fresh(&mlist), 5);
+    assert_eq!(mlist.epistemic.verified_anchors, 5);
+    assert_eq!(mlist.epistemic.stale_anchors, 0);
 
     // Manual verify with different sources keeps migrated records untouched & distinct sources FRESH
     let after_a = append_verif(
@@ -235,6 +252,7 @@ fn migrated_entry_verifications_stay_fresh_and_respect_explicit_supersedes() -> 
     )?;
     let manual_a = after_a.records.last().ok_or("missing a")?.record.clone();
     assert!(manual_a.supersedes.is_none());
+    assert_eq!(after_a.epistemic.verified_anchors, 6);
 
     let after_b = append_verif(
         &engine,
@@ -250,6 +268,7 @@ fn migrated_entry_verifications_stay_fresh_and_respect_explicit_supersedes() -> 
         .record
         .supersedes
         .is_none());
+    assert_eq!(after_b.epistemic.verified_anchors, 7);
 
     // Re-verifying with the SAME source as manual_a DOES auto-supersede manual_a
     let after_a2 = append_verif(
@@ -259,16 +278,16 @@ fn migrated_entry_verifications_stay_fresh_and_respect_explicit_supersedes() -> 
         None,
         "Re-check source A",
     )?;
-    assert_eq!(
-        after_a2
-            .records
-            .last()
-            .ok_or("missing a2")?
-            .record
-            .supersedes
-            .as_deref(),
-        Some(manual_a.id.as_str())
-    );
+    let a2_sup = after_a2
+        .records
+        .last()
+        .ok_or("missing a2")?
+        .record
+        .supersedes
+        .as_deref();
+    assert_eq!(a2_sup, Some(manual_a.id.as_str()));
+    assert_eq!(count_fresh(&after_a2), 7);
+    assert_eq!(after_a2.epistemic.verified_anchors, 7);
 
     // Explicit --supersedes on a migrated m-mig-* record supersedes ONLY that record
     let first_mig_id = mlist.records[0].record.id.clone();
@@ -297,6 +316,8 @@ fn migrated_entry_verifications_stay_fresh_and_respect_explicit_supersedes() -> 
             superseded_by: exp_new_id
         })
     );
+    assert_eq!(count_fresh(&after_exp), 7);
+    assert_eq!(after_exp.epistemic.verified_anchors, 7);
     Ok(())
 }
 

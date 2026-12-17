@@ -1,6 +1,6 @@
 use crate::ops_orient_sources::{
-    filter_meta_tail_with_caps, meta_record_words, record_omitted_meta_left_out,
-    select_meta_within_words,
+    filter_meta_tail_with_caps, meta_record_words, normalize_meta_kind,
+    record_omitted_meta_left_out, select_meta_within_words,
 };
 use fes2_model::{
     EntryHit, EntryProjection, KbSchema, LeftOutItem, OrientProfileSpec, OrientSectionSpec,
@@ -235,6 +235,57 @@ fn evict_focal_fields_until(
     }
 }
 
+fn compute_focal_meta_reserve(
+    focal: &EntryProjection,
+    priority_kinds: &[String],
+    meta_words: usize,
+    remaining_after_body: usize,
+) -> usize {
+    if meta_words == 0 || remaining_after_body == 0 {
+        return 0;
+    }
+    if priority_kinds.is_empty() {
+        return meta_words.min(remaining_after_body / 2);
+    }
+    let norm_priority: Vec<String> = priority_kinds
+        .iter()
+        .map(|k| normalize_meta_kind(k))
+        .collect();
+    let priority_words: usize = focal
+        .meta_tail
+        .iter()
+        .filter(|item| {
+            norm_priority
+                .iter()
+                .any(|pk| pk == item.record.kind.as_str())
+        })
+        .map(meta_record_words)
+        .sum();
+    if priority_words > 0 {
+        priority_words.min(remaining_after_body)
+    } else {
+        meta_words.min(remaining_after_body / 2)
+    }
+}
+
+fn collect_evictable_fields(
+    focal: &EntryProjection,
+    params: &FocalBudgetParams<'_>,
+    only_unpinned: bool,
+) -> Vec<(String, usize)> {
+    let mut fields: Vec<(String, usize)> = focal
+        .fields
+        .iter()
+        .filter(|(k, _)| {
+            !is_never_evict_field(params.schema, &focal.entry_type, k, params.cold_copy)
+                && (!only_unpinned || !params.pinned_keep.iter().any(|allowed| allowed == *k))
+        })
+        .map(|(k, v)| (k.clone(), estimate_json_words(v)))
+        .collect();
+    fields.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    fields
+}
+
 pub(crate) fn enforce_focal_budget(
     focal: &mut EntryProjection,
     params: &FocalBudgetParams<'_>,
@@ -248,22 +299,33 @@ pub(crate) fn enforce_focal_budget(
         return body_words + fields_words + meta_words;
     }
 
-    // Reserve budget for focal workflow fields ahead of long prose bodies.
-    let field_allowance = budget.saturating_sub(body_words.min(budget / 2));
+    // Reserve budget for short body + priority meta_tail ahead of oversized non-essential fields,
+    // evicting unpinned fields first and then non-essential soft_pinned (pinned_keep) fields.
+    let body_reserve = body_words.min(budget / 2);
+    let remaining_after_body = budget.saturating_sub(body_reserve);
+    let meta_reserve = compute_focal_meta_reserve(
+        focal,
+        params.priority_kinds,
+        meta_words,
+        remaining_after_body,
+    );
+    let field_allowance = budget.saturating_sub(body_reserve + meta_reserve);
     if fields_words > field_allowance {
-        let mut unpinned: Vec<(String, usize)> = focal
-            .fields
-            .iter()
-            .filter(|(k, _)| {
-                !is_never_evict_field(params.schema, &focal.entry_type, k, params.cold_copy)
-                    && !params.pinned_keep.iter().any(|allowed| allowed == *k)
-            })
-            .map(|(k, v)| (k.clone(), estimate_json_words(v)))
-            .collect();
-        unpinned.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let unpinned = collect_evictable_fields(focal, params, true);
         evict_focal_fields_until(
             focal,
             unpinned,
+            &mut fields_words,
+            field_allowance,
+            params,
+            left_out,
+        );
+    }
+    if fields_words > field_allowance {
+        let soft_pinned = collect_evictable_fields(focal, params, false);
+        evict_focal_fields_until(
+            focal,
+            soft_pinned,
             &mut fields_words,
             field_allowance,
             params,
@@ -274,8 +336,8 @@ pub(crate) fn enforce_focal_budget(
     // Reserve budget for bounded meta_tail ahead of truncating long prose bodies,
     // while keeping short bodies intact when meta_tail itself exceeds the budget.
     let avail_after_fields = budget.saturating_sub(fields_words);
-    let body_reserve = body_words.min(avail_after_fields / 2);
-    let meta_budget = avail_after_fields.saturating_sub(body_reserve);
+    let body_reserve_after = body_words.min(avail_after_fields / 2);
+    let meta_budget = avail_after_fields.saturating_sub(body_reserve_after);
     if meta_words > meta_budget && !focal.meta_tail.is_empty() {
         let indexed: Vec<(usize, _)> = std::mem::take(&mut focal.meta_tail)
             .into_iter()
@@ -297,28 +359,6 @@ pub(crate) fn enforce_focal_budget(
                 *focal.meta_tail_omitted.entry(k).or_insert(0) += cnt;
             }
         }
-    }
-
-    // Only evict non-essential pinned fields if fields + meta_tail alone exceed budget.
-    if fields_words + meta_words > budget {
-        let mut soft_pinned: Vec<(String, usize)> = focal
-            .fields
-            .iter()
-            .filter(|(k, _)| {
-                !is_never_evict_field(params.schema, &focal.entry_type, k, params.cold_copy)
-            })
-            .map(|(k, v)| (k.clone(), estimate_json_words(v)))
-            .collect();
-        soft_pinned.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        let target_fields = budget.saturating_sub(meta_words);
-        evict_focal_fields_until(
-            focal,
-            soft_pinned,
-            &mut fields_words,
-            target_fields,
-            params,
-            left_out,
-        );
     }
 
     let body_budget = budget.saturating_sub(fields_words + meta_words);

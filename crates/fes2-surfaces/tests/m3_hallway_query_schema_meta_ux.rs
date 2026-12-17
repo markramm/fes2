@@ -516,5 +516,57 @@ fn cli_dry_run_headers_and_mcp_move_dry_run() -> TestResult {
     assert_eq!(resp["result"]["structuredContent"]["dry_run"], true);
     assert!(kb_dir.join("notes/d-1.md").is_file());
     assert!(!kb_dir.join("archive/d-1.md").exists());
+
+    // Low #1: Markdown write header includes (dry-run)
+    let md_args = [
+        "--format",
+        "markdown",
+        "move",
+        "d-1",
+        "archive/d-1.md",
+        "--dry-run",
+    ];
+    let (cmd, md_dry, emd) = run_fes(&kb_dir, &cache, &md_args)?;
+    assert_eq!(cmd, 0, "stderr: {emd}");
+    assert!(md_dry.lines().next().unwrap_or("").contains("(dry-run)"));
+    Ok(())
+}
+
+#[test]
+fn cli_meta_markdown_honors_latest_only_limit_and_compact() -> TestResult {
+    let tmp = TempDir::new()?;
+    let cache = tmp.path().join("cache");
+    let v2_dir = seed_migrated_meta_kb(&tmp, &cache)?;
+
+    let list_args = [
+        "--format",
+        "markdown",
+        "meta",
+        "list",
+        "hist-1",
+        "--compact",
+        "--limit",
+        "2",
+    ];
+    let (cl, list_md, list_err) = run_fes(&v2_dir, &cache, &list_args)?;
+    assert_eq!(cl, 0, "stderr: {list_err}");
+    assert_eq!(list_md.lines().filter(|l| l.starts_with("| `")).count(), 2);
+    assert!(list_md.contains("...") && list_md.contains("showing latest 2 of 3"));
+
+    let log_args = [
+        "--format",
+        "markdown",
+        "meta",
+        "log",
+        "hist-1",
+        "--note",
+        "Markdown latest check",
+    ];
+    let (clog, log_md, log_err) = run_fes(&v2_dir, &cache, &log_args)?;
+    assert_eq!(clog, 0, "stderr: {log_err}");
+    assert_eq!(log_md.lines().filter(|l| l.starts_with("| `")).count(), 1);
+    assert!(log_md.contains("Markdown latest check"));
+    assert!(log_md.contains("3 earlier record(s) omitted"));
+    assert!(!log_md.contains("歴史的データ詳細_"));
     Ok(())
 }

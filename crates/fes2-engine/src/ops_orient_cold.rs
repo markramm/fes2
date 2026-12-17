@@ -47,9 +47,9 @@ pub(crate) fn strip_for_cold_copy(focal: &mut EntryProjection, handle: Option<&K
 }
 
 pub(crate) fn scrub_cold_copy_body(body: &str, strip_sections: &[String]) -> String {
-    let without_sections = strip_appendix_sections(body, strip_sections);
-    let without_comments = strip_html_comments(&without_sections);
-    collapse_blank_lines(&without_comments)
+    let without_comments = strip_html_comments(body);
+    let without_sections = strip_appendix_sections(&without_comments, strip_sections);
+    collapse_blank_lines(&without_sections)
 }
 
 #[derive(Clone, Copy)]
@@ -170,12 +170,12 @@ fn strip_appendix_sections(body: &str, strip_sections: &[String]) -> String {
 }
 
 fn strip_html_comments(body: &str) -> String {
+    let lines: Vec<&str> = body.split('\n').map(|l| l.trim_end_matches('\r')).collect();
     let mut out = Vec::new();
     let mut fence: Option<FenceState> = None;
     let mut in_comment = false;
 
-    for raw_line in body.split('\n') {
-        let line = raw_line.trim_end_matches('\r');
+    for (idx, &line) in lines.iter().enumerate() {
         if let Some(open) = fence {
             if is_fence_close(line, open) {
                 fence = None;
@@ -190,14 +190,83 @@ fn strip_html_comments(body: &str) -> String {
                 continue;
             }
         }
-        if let Some(cleaned) = strip_comments_from_line(line, &mut in_comment) {
+        let remaining = &lines[(idx + 1)..];
+        if let Some(cleaned) = strip_comments_from_line(line, remaining, &mut in_comment) {
             out.push(cleaned);
         }
     }
     out.join("\n")
 }
 
-fn strip_comments_from_line(line: &str, in_comment: &mut bool) -> Option<String> {
+fn find_matching_backtick_run(bytes: &[u8], from: usize, tick_len: usize) -> Option<usize> {
+    let mut i = from;
+    while i < bytes.len() {
+        if bytes[i] == b'`' {
+            let start = i;
+            while i < bytes.len() && bytes[i] == b'`' {
+                i += 1;
+            }
+            if i - start == tick_len {
+                return Some(i);
+            }
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+fn find_comment_start_outside_code_spans(line: &str) -> Option<usize> {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'`' {
+            let run_start = i;
+            while i < bytes.len() && bytes[i] == b'`' {
+                i += 1;
+            }
+            let tick_len = i - run_start;
+            if let Some(close_end) = find_matching_backtick_run(bytes, i, tick_len) {
+                i = close_end;
+            }
+            continue;
+        }
+        if bytes[i..].starts_with(b"<!--") {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn has_closing_comment_ahead(rest_after_open: &str, remaining_lines: &[&str]) -> bool {
+    if rest_after_open.contains("-->") {
+        return true;
+    }
+    let mut fence: Option<FenceState> = None;
+    for &line in remaining_lines {
+        if let Some(open) = fence {
+            if is_fence_close(line, open) {
+                fence = None;
+            }
+            continue;
+        }
+        if let Some(open) = parse_fence_open(line) {
+            fence = Some(open);
+            continue;
+        }
+        if line.contains("-->") {
+            return true;
+        }
+    }
+    false
+}
+
+fn strip_comments_from_line(
+    line: &str,
+    remaining_lines: &[&str],
+    in_comment: &mut bool,
+) -> Option<String> {
     let mut rest = line;
     let mut out = String::with_capacity(line.len());
     let mut touched = false;
@@ -214,10 +283,15 @@ fn strip_comments_from_line(line: &str, in_comment: &mut bool) -> Option<String>
             } else {
                 break;
             }
-        } else if let Some(start_idx) = rest.find("<!--") {
+        } else if let Some(start_idx) = find_comment_start_outside_code_spans(rest) {
+            let after_open = &rest[(start_idx + 4)..];
+            if !has_closing_comment_ahead(after_open, remaining_lines) {
+                out.push_str(rest);
+                break;
+            }
             touched = true;
             out.push_str(&rest[..start_idx]);
-            rest = &rest[(start_idx + 4)..];
+            rest = after_open;
             *in_comment = true;
         } else {
             out.push_str(rest);

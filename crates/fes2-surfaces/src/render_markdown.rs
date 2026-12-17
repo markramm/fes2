@@ -1,19 +1,18 @@
+use crate::render::RenderView;
 use crate::render_artifact::{
     render_artifact_attach_markdown, render_artifact_slice_markdown,
     render_artifact_verify_markdown,
 };
+use crate::render_meta::render_meta_markdown;
 use fes2_model::{
-    EntryProjection, EpistemicState, LintOutcome, LintSeverity, MetaOutcome, NeighborsOutcome,
-    OrientOutcome, Outcome, QueryOutcome, SchemaOutcome,
+    EntryProjection, EpistemicState, LintOutcome, LintSeverity, NeighborsOutcome, OrientOutcome,
+    Outcome, QueryOutcome, SchemaOutcome,
 };
 
-pub(crate) fn render_markdown_outcome(
-    outcome: &Outcome,
-    hide_entry_fields: bool,
-    tags_only: bool,
-) -> String {
+pub(crate) fn render_markdown_outcome(outcome: &Outcome, view: RenderView) -> String {
+    let hide_entry_fields = view.hide_entry_fields;
     match outcome {
-        Outcome::Query(q) if tags_only => render_tags_markdown(q),
+        Outcome::Query(q) if view.tags_only => render_tags_markdown(q),
         Outcome::Query(q) => render_query_markdown(q),
         Outcome::Entry(e) => render_entry_markdown(e, hide_entry_fields),
         Outcome::Entries(list) => list
@@ -23,7 +22,7 @@ pub(crate) fn render_markdown_outcome(
             .join("\n\n---\n\n"),
         Outcome::Orient(o) => render_orient_markdown(o),
         Outcome::Neighbors(n) => render_neighbors_markdown(n),
-        Outcome::Meta(m) => render_meta_markdown(m),
+        Outcome::Meta(m) => render_meta_markdown(m, view),
         Outcome::Lint(l) => render_lint_markdown(l),
         Outcome::Schema(s) => render_schema_markdown(s),
         Outcome::Init(i) => format!(
@@ -43,8 +42,9 @@ pub(crate) fn render_markdown_outcome(
             s.content.trim_end()
         ),
         Outcome::Write(w) => {
+            let dry_tag = if w.dry_run { " (dry-run)" } else { "" };
             let mut out = format!(
-                "- **{}** (`{}`) [{}] changed=`{}` hash=`{}`",
+                "- **{}** (`{}`) [{}]{dry_tag} changed=`{}` hash=`{}`",
                 w.entry_ref,
                 w.path,
                 ep_badge(w.epistemic_state),
@@ -362,36 +362,6 @@ fn render_neighbors_markdown(n: &NeighborsOutcome) -> String {
             lines.push(format!(
                 "| {} | `{}` | `{}:{}` | {} | {} |",
                 e.direction, e.relation, e.kb, e.id, ep, e.hop
-            ));
-        }
-    }
-    lines.join("\n")
-}
-
-fn render_meta_markdown(m: &MetaOutcome) -> String {
-    let mut lines = vec![
-        format!(
-            "## Meta Ledger: `{}:{}` [{}] ({} records)",
-            m.kb,
-            m.id,
-            ep_badge(m.epistemic.state),
-            m.records.len()
-        ),
-        String::new(),
-    ];
-    if m.records.is_empty() {
-        lines.push("_No meta records._".to_owned());
-    } else {
-        lines.push("| Kind | Target | Author | Verdict | Note |".to_owned());
-        lines.push("| --- | --- | --- | --- | --- |".to_owned());
-        for item in &m.records {
-            lines.push(format!(
-                "| `{}` | `{}` | {} | {} | {} |",
-                item.record.kind.as_str(),
-                esc_cell(&item.record.target),
-                esc_cell(&item.record.author),
-                item.record.verdict.as_deref().unwrap_or("-"),
-                esc_cell(&item.record.note)
             ));
         }
     }

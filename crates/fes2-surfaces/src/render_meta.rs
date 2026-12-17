@@ -1,4 +1,5 @@
 use crate::render::{epistemic_badge, RenderView};
+use crate::render_markdown::esc_cell;
 use fes2_model::{MetaKind, MetaOutcome, VerificationStatus};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
@@ -178,4 +179,60 @@ fn format_meta_record_line(
         status_label,
         note_text
     )
+}
+
+pub(crate) fn render_meta_markdown(m: &MetaOutcome, view: RenderView) -> String {
+    let total = m.records.len();
+    let mut lines = vec![
+        format!(
+            "## Meta Ledger: `{}:{}` [{}] ({total} records)",
+            m.kb,
+            m.id,
+            epistemic_badge(m.epistemic.state),
+        ),
+        String::new(),
+    ];
+    if m.records.is_empty() {
+        lines.push("_No meta records._".to_owned());
+        return lines.join("\n");
+    }
+    let sliced = if view.meta_latest_only {
+        Some(slice_meta_for_limit(m, 1))
+    } else {
+        view.meta_limit.map(|lim| slice_meta_for_limit(m, lim))
+    };
+    let records = sliced.as_ref().map_or(&m.records[..], |s| &s.records[..]);
+    lines.push("| Kind | Target | Author | Verdict | Note |".to_owned());
+    lines.push("| --- | --- | --- | --- | --- |".to_owned());
+    for item in records {
+        let note_text = if view.meta_compact {
+            truncate_utf8_single_line(&item.record.note, MAX_COMPACT_META_NOTE_CHARS)
+        } else {
+            item.record.note.clone()
+        };
+        lines.push(format!(
+            "| `{}` | `{}` | {} | {} | {} |",
+            item.record.kind.as_str(),
+            esc_cell(&item.record.target),
+            esc_cell(&item.record.author),
+            item.record.verdict.as_deref().unwrap_or("-"),
+            esc_cell(&note_text)
+        ));
+    }
+    if view.meta_latest_only && total > 1 {
+        let prior = total - 1;
+        lines.push(String::new());
+        lines.push(format!(
+            "_({prior} earlier record(s) omitted; run `fes meta list {}:{} --compact` to view history)_",
+            m.kb, m.id
+        ));
+    } else if let Some(lim) = view.meta_limit {
+        if total > lim {
+            lines.push(String::new());
+            lines.push(format!(
+                "_(... showing latest {lim} of {total} record(s); omit `--limit` for all)_"
+            ));
+        }
+    }
+    lines.join("\n")
 }
