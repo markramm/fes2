@@ -1,8 +1,9 @@
-//! Bundled `InitTemplate::Vibecheck` starter `kb.yaml` v2 schema template.
+//! Bundled `InitTemplate::Vibecheck` starter `kb.yaml` Format-1 schema template (ADR-0055 #16).
 
 pub(crate) fn render_vibecheck_template(kb_name: &str) -> String {
     let body = format!(
-        r#"version: 2
+        r#"version: 1
+strict_fields: true
 name: {kb_name}
 description: "Visual product planning, design comps, framework notes, ADRs, milestones, and pull-kanban backlog."
 

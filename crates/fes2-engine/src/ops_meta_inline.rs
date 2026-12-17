@@ -345,8 +345,14 @@ fn inline_one_migrate_entry(
         .and_then(serde_json::Value::as_str)
         .unwrap_or("note");
     let declared = schema.effective_meta_fields(Some(entry_type));
-    let records = read_meta_records_for_dir(&kb.source_dir, &eid_str);
-    let res = inline_entry_markdown(&eid_str, &raw, &records, &declared)?;
+    let ledger = read_meta_ledger_for_dir(&kb.source_dir, &eid_str)?;
+    for skipped in &ledger.skipped_lines {
+        outcome.warnings.push(format!(
+            "{}:{}: skipped malformed meta line {}: {}",
+            kb.name, eid_str, skipped.line_number, skipped.error
+        ));
+    }
+    let res = inline_entry_markdown(&eid_str, &raw, &ledger.active_records, &declared)?;
     for st in res.stale_records {
         outcome.warnings.push(format!(
             "{}:{}: stale meta record '{}' on '{}': {}",
@@ -378,16 +384,25 @@ fn inline_one_migrate_entry(
     Ok(())
 }
 
-fn read_meta_records_for_dir(kb_dir: &Path, eid_str: &str) -> Vec<MetaRecord> {
+fn read_meta_ledger_for_dir(
+    kb_dir: &Path,
+    eid_str: &str,
+) -> Result<fes2_model::ParsedMetaLedger, FesError> {
     let Ok(eid) = EntryId::parse_lenient(eid_str) else {
-        return Vec::new();
+        return Ok(fes2_model::ParsedMetaLedger::default());
     };
     let meta_path = kb_dir
         .join(".kb")
         .join("meta")
         .join(eid.encoded_meta_filename());
-    let Ok(raw) = std::fs::read_to_string(meta_path) else {
-        return Vec::new();
-    };
-    parse_meta_jsonl_tolerant(&raw).active_records
+    match std::fs::read_to_string(&meta_path) {
+        Ok(raw) => Ok(parse_meta_jsonl_tolerant(&raw)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            Ok(fes2_model::ParsedMetaLedger::default())
+        }
+        Err(err) => Err(FesError::new(
+            ErrorCode::IoError,
+            format!("failed reading '{}': {err}", meta_path.display()),
+        )),
+    }
 }

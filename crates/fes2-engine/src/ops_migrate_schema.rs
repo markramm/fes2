@@ -139,7 +139,7 @@ pub(crate) fn build_kb_yaml_with_options(
         version: opts.target_version,
         schema_version: None,
         meta_format_version: opts.had_meta_records.then_some(CURRENT_META_FORMAT_VERSION),
-        meta_fields: Vec::new(),
+        meta_fields: None,
         name: kb_name.to_owned(),
         description,
         read_only,
@@ -334,7 +334,7 @@ fn build_type_spec(
         protocols,
         state_machine,
         unique_while_open: None,
-        meta_fields: Vec::new(),
+        meta_fields: None,
         fields,
         extra: BTreeMap::new(),
     }

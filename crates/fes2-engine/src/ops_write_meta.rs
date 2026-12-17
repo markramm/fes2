@@ -16,8 +16,9 @@ use crate::ops_read::read_meta_with_status;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
     closed_split_keys_for_field, compute_item_value_hash, extract_item_id, extract_list_item_key,
-    parse_meta_jsonl_tolerant, value_as_key_str, EntryId, EpistemicState, ErrorCode, FesError,
-    MetaFieldDecl, MetaKind, MetaRecord, PatchOp, VerificationStatus,
+    extract_record_item_key, extract_source_ref, parse_meta_jsonl_tolerant, EntryId,
+    EpistemicState, ErrorCode, FesError, MetaFieldDecl, MetaKind, MetaRecord, PatchOp,
+    VerificationStatus,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -102,6 +103,20 @@ pub(crate) fn reconcile_patch_split_meta(
         });
     }
 
+    if !stale_records.is_empty() {
+        if let Some(msg) = handle
+            .schema()
+            .unsupported_meta_format_warning(handle.name())
+        {
+            return Err(FesError::new(
+                ErrorCode::SchemaMismatch,
+                format!(
+                    "{msg}; refusing patch that would drop split check keys without writing .kb/meta/"
+                ),
+            ));
+        }
+    }
+
     Ok(ReconciledPatchMeta {
         ops: reconciled_ops,
         stale_records,
@@ -131,16 +146,7 @@ fn collect_active_item_meta_keys(field: &str, records: &[MetaRecord]) -> BTreeSe
         if !matches_field {
             continue;
         }
-        let key = if field.eq_ignore_ascii_case("sources") {
-            rec.source_ref
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-        } else {
-            rec.data.get("item_id").and_then(value_as_key_str)
-        };
-        if let Some(k) = key {
+        if let Some(k) = extract_record_item_key(field, rec) {
             keys.insert(k);
         }
     }
@@ -312,6 +318,7 @@ fn check_duplicate_keys(
     Ok(())
 }
 
+#[derive(Clone, Copy)]
 struct MatchedItemRef<'a> {
     idx: usize,
     key: &'a str,
@@ -339,17 +346,17 @@ fn reconcile_matched_item(
         return Ok(());
     }
 
-    // Value changed: old in-file split keys leave the file and become a stale meta record!
-    if !existing_split_vals.is_empty() {
-        if let Some(inc_obj) = inc_item.as_object_mut() {
-            for sk in existing_split_vals.keys() {
-                inc_obj.remove(sk);
-            }
+    // Value changed: strip ALL declared split keys from incoming payload unconditionally
+    // (prevents writing stale check keys back after a --with-meta-fields read + edit).
+    if let Some(inc_obj) = inc_item.as_object_mut() {
+        for sk in ctx.split_keys {
+            inc_obj.remove(sk);
         }
+    }
+    if !existing_split_vals.is_empty() {
         stale_records.push(build_stale_split_record(
             ctx,
-            matched.idx,
-            matched.key,
+            matched,
             &old_hash,
             &existing_split_vals,
         ));
@@ -367,8 +374,17 @@ pub(crate) fn append_patch_stale_records(
     clean_id: &str,
     records: &[MetaRecord],
 ) -> Result<(), FesError> {
-    if records.is_empty() || handle.schema().has_unsupported_meta_format() {
+    if records.is_empty() {
         return Ok(());
+    }
+    if let Some(msg) = handle
+        .schema()
+        .unsupported_meta_format_warning(handle.name())
+    {
+        return Err(FesError::new(
+            ErrorCode::SchemaMismatch,
+            format!("{msg}; refusing .kb/meta/ write"),
+        ));
     }
     let eid = EntryId::parse_lenient(clean_id)?;
     for rec in records {
@@ -423,19 +439,21 @@ pub(crate) fn simulate_dry_run_epistemic(
 
 fn build_stale_split_record(
     ctx: &ListReconcileCtx<'_>,
-    idx: usize,
-    match_key: &str,
+    matched: MatchedItemRef<'_>,
     old_hash: &str,
     old_split_vals: &BTreeMap<String, Value>,
 ) -> MetaRecord {
     let (now, rec_id) = next_meta_record_id();
     let mut data = BTreeMap::new();
     data.insert("source_key".to_owned(), Value::String(ctx.field.to_owned()));
-    data.insert("source_index".to_owned(), Value::Number(idx.into()));
+    data.insert("source_index".to_owned(), Value::Number(matched.idx.into()));
     let source_ref = if ctx.field.eq_ignore_ascii_case("sources") {
-        Some(match_key.to_owned())
+        if let Some(explicit_id) = extract_item_id(matched.existing) {
+            data.insert("item_id".to_owned(), Value::String(explicit_id));
+        }
+        extract_source_ref(matched.existing).or_else(|| Some(matched.key.to_owned()))
     } else {
-        data.insert("item_id".to_owned(), Value::String(match_key.to_owned()));
+        data.insert("item_id".to_owned(), Value::String(matched.key.to_owned()));
         None
     };
     for (k, v) in old_split_vals {
@@ -458,8 +476,8 @@ fn build_stale_split_record(
         supersedes: None,
         data,
         note: format!(
-            "Preserved prior split check keys for {}[{match_key}] after content edit (stale)",
-            ctx.field
+            "Preserved prior split check keys for {}[{}] after content edit (stale)",
+            ctx.field, matched.key
         ),
     }
 }

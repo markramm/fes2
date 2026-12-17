@@ -79,6 +79,52 @@ pub(crate) fn hydrate_entry_meta_fields(
     Ok(())
 }
 
+/// Hydrates `EntryProjection.meta_fields` for `--from-index --with-meta-fields` using indexed
+/// `.kb/meta/` records (and schema `meta_fields` when the KB handle is readable).
+pub(crate) fn hydrate_indexed_entry_meta_fields(
+    scoped: &ScopedLibrary<'_>,
+    index: &fes2_index::SqliteIndex,
+    proj: &mut EntryProjection,
+) -> Result<(), FesError> {
+    let Ok(handle) = scoped.resolve_kb_for(Some(&proj.kb), Capability::Read) else {
+        proj.warnings.push(format!(
+            "meta_fields unavailable under --from-index: KB '{}' schema is unreadable on disk",
+            proj.kb
+        ));
+        proj.meta_fields = Some(BTreeMap::new());
+        return Ok(());
+    };
+    if handle.schema().has_unsupported_meta_format() {
+        proj.meta_fields = Some(BTreeMap::new());
+        return Ok(());
+    }
+    let declared = handle
+        .schema()
+        .effective_meta_fields(Some(&proj.entry_type));
+    if declared.is_empty() {
+        proj.meta_fields = Some(BTreeMap::new());
+        return Ok(());
+    }
+    let records = index.list_meta_records_for_entry(&proj.kb, &proj.id)?;
+    let rebuilt = rebuild_meta_fields(&proj.fields, &records, &declared);
+    for st in &rebuilt.stale_records {
+        proj.warnings.push(format!(
+            "stale meta record '{}' for '{}': {}",
+            st.record_id, st.field, st.reason
+        ));
+    }
+    for orph in &rebuilt.orphaned_records {
+        proj.warnings.push(format!(
+            "orphaned meta record '{}' for '{}': {}",
+            orph.record_id, orph.field, orph.reason
+        ));
+    }
+    proj.meta_fields = Some(rebuilt.fields);
+    proj.meta_field_stale = rebuilt.stale_records;
+    proj.meta_field_orphaned = rebuilt.orphaned_records;
+    Ok(())
+}
+
 /// Bulk `--with-meta-fields` hydration for `exec_query` hits (for state scripts scanning a KB).
 pub(crate) fn hydrate_query_hits_meta_fields(
     scoped: &ScopedLibrary<'_>,

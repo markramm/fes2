@@ -8,7 +8,9 @@ An independent reader (Python, TypeScript, Go, Rust, etc.) can implement filenam
 
 ## 1. `kb.yaml` Declaration & Format Versioning (No `version:` Bump)
 
-Moving declared metadata out of Markdown frontmatter into `.kb/meta/` **does not bump `kb.yaml` `version:`**. A Format-1 KB stays at `version: 1` (or omits `version:`); a Format-2 KB stays at `version: 2`.
+Moving declared metadata out of Markdown frontmatter into `.kb/meta/` **does not bump `kb.yaml` `version:`**. A Format-1 KB stays at `version: 1` (or omits `version:`); freshly initialized KBs (`fes init`) also write `version: 1` (with `strict_fields: true`). Legacy Format-2 KBs continue to read at `version: 2`.
+
+Every meta behavior is **strictly opt-in** through `meta_fields` in `kb.yaml`: a KB that declares no `meta_fields` moves zero frontmatter fields and leaves untouched entry bytes identical.
 
 Meta support is signaled strictly through two keys in `kb.yaml`:
 
@@ -33,11 +35,16 @@ types:
 - **`meta_format_version: <u32>`**: Integer format version of `.kb/meta/*.jsonl`. Current version is `1`.
   - **Graceful degradation for unknown versions:** If `meta_format_version` is `0` or greater than the maximum version understood by the reader (e.g. `meta_format_version: 99`), the reader **MUST** still read all Markdown entry content normally, skip reading `.kb/meta/` records, refuse mutating `.kb/meta/` writes with `SCHEMA_MISMATCH`, and emit a clear diagnostic warning.
 - **L0 durability invariant:** Deleting `<kb>/.kb/` completely must **never** make Markdown entries unreadable. Content reads without `--with-meta-fields` return identical entry content whether `.kb/` exists or not.
-- **`meta_fields: [...]`**: Declared per type under `types.<type>.meta_fields` (and optionally at KB top level `meta_fields: [...]`, merged with per-type declarations).
+- **`meta_fields: defaults | [...]`**: Declared at KB top level (`meta_fields:`) and/or per type (`types.<type>.meta_fields:`).
+  - **Omitted**: no opt-in; nothing moves out of frontmatter.
+  - **`meta_fields: defaults`** (top-level or per-type): opts into the core defaults (`reviews`, `qa_assessments`, `revision_log`, `status_change_log`, and closed split-list keys on `sources[]` and `claims[]`), plus `checkpoints` on `task` / `claimable` types.
+  - **Explicit list `[...]`**: replaces defaults for that KB or type. An explicit empty list `types.<type>.meta_fields: []` opts that type back **out** even when top-level `meta_fields: defaults` is set.
+  - **Named writer tokens**: Three default tokens name a writer rather than a frontmatter key: `checkpoints` (on tasks/claimable types), `reviews`, and `qa_assessments`.
   - Supported path syntaxes:
-    - `<field>` — whole non-never-meta frontmatter field (e.g. `revision_log`, `status_change_log`).
+    - `<field>` — whole non-never-meta frontmatter field or named writer token (e.g. `revision_log`, `status_change_log`, `checkpoints`, `reviews`, `qa_assessments`).
     - `<field>.<subkey>[.<nested>...]` — dotted sub-key on a non-never-meta object field (e.g. `provenance.agent_confidence`).
-    - `<field>[].<subkey>` — split sub-key on items of a list field (e.g. `sources[].verified`, `claims[].outcome`).
+    - `<field>[].<subkey>` — split sub-key on items of a field with a closed split-list (`sources[]` or `claims[]` ONLY; exact `[]` with no whitespace inside).
+  - Overlapping whole + sub-key declarations on the same root field (e.g. `provenance` + `provenance.agent_confidence`) are refused with `SCHEMA_MISMATCH`.
 
 ### 1.1 Canonical Key Folding, Never-Meta List, and Closed Split-Lists
 
@@ -63,7 +70,9 @@ Only the following sub-keys may be declared using `<field>[].<subkey>` on never-
 | `claims[]` | `outcome`, `checked`, `read`, `found_by`, `verified_by` | `id`, `assertion`, `value`, `type`, `span` |
 | All other 14 never-meta fields (`id`, `type`, `title`, `body`, `links`, `tags`, `date`, `status`, `summary`, `corrections`, `aliases`, `assignee`, `lifecycle`, `_schema_version`) | **NONE** | Everything (e.g. `links[].note`, `tags[]` are refused) |
 
-Non-never-meta fields (e.g. `status_change_log`, `revision_log`, `fact_check_log`, `manuscript_review`, `publish_audit`, `editorial_notes`, `provenance.agent_confidence`, `custom_checks[].score`) may be declared whole, by dotted sub-key, or by list-item sub-key.
+Non-never-meta fields (e.g. `status_change_log`, `revision_log`, `fact_check_log`, `manuscript_review`, `publish_audit`, `editorial_notes`, `provenance.agent_confidence`, plus named writer tokens `checkpoints`, `reviews`, `qa_assessments`) may be declared whole or by dotted object sub-key (`field.subkey`). List-item `[].<subkey>` syntax is **refused** on any field without a closed split-list (only `sources[]` and `claims[]` allow `[].<subkey>`), preserving the invariant that `value_hash` never depends on `kb.yaml`'s `meta_fields`.
+
+When two `sources[]` items share the same `url`, give each item an explicit `id:` field; extract, rebuild, writeback, and verification prefer `id:` (`data.item_id`) alongside `source_ref` to disambiguate them cleanly.
 
 ---
 

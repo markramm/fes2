@@ -111,6 +111,34 @@ pub(crate) fn parse_yaml_frontmatter(
     }
 }
 
+/// Parses frontmatter strictly under the YAML 1.2 core schema -> JCS JSON mapping (rejecting
+/// non-finite floats `.inf`/`-.inf`/`.nan` cleanly instead of coercing them to strings).
+pub(crate) fn parse_yaml_frontmatter_jcs(
+    fm_str: &str,
+    rel_path: &Path,
+) -> Result<BTreeMap<String, Value>, FesError> {
+    if fm_str.trim().is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let mut yaml_val: serde_yaml::Value = serde_yaml::from_str(fm_str).map_err(|e| {
+        FesError::new(
+            ErrorCode::ValidationFailed,
+            format!("YAML syntax error in '{}': {e}", rel_path.display()),
+        )
+    })?;
+    let _ = yaml_val.apply_merge();
+    match fes2_model::yaml_value_to_jcs_json(&yaml_val)? {
+        Value::Null => Ok(BTreeMap::new()),
+        Value::Object(map) => Ok(map.into_iter().collect()),
+        Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => {
+            Err(FesError::new(
+                ErrorCode::ValidationFailed,
+                format!("frontmatter in '{}' is not a mapping", rel_path.display()),
+            ))
+        }
+    }
+}
+
 pub(crate) fn yaml_to_json_map(val: &serde_yaml::Value) -> Option<serde_json::Map<String, Value>> {
     match yaml_to_json(val) {
         Value::Object(map) => Some(map),

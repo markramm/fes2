@@ -40,6 +40,7 @@ pub(crate) fn parse_v1_kb_migrate_config(
     };
     let version_key = serde_yaml::Value::String("version".to_owned());
     if v2_err.message.contains("meta_fields")
+        || raw_yaml_declares_meta_fields(raw)
         || map.get(&version_key).and_then(serde_yaml::Value::as_u64) == Some(2)
     {
         return Err(v2_err);
@@ -64,6 +65,28 @@ pub(crate) fn parse_v1_kb_migrate_config(
         is_valid_v2: false,
         raw_yaml: Some(raw.to_owned()),
     })
+}
+
+pub(crate) fn raw_yaml_declares_meta_fields(raw: &str) -> bool {
+    let Ok(val) = serde_yaml::from_str::<serde_yaml::Value>(raw) else {
+        return false;
+    };
+    let Some(map) = val.as_mapping() else {
+        return false;
+    };
+    let mf_key = serde_yaml::Value::String("meta_fields".to_owned());
+    if map.contains_key(&mf_key) {
+        return true;
+    }
+    let types_key = serde_yaml::Value::String("types".to_owned());
+    map.get(&types_key)
+        .and_then(serde_yaml::Value::as_mapping)
+        .is_some_and(|types_map| {
+            types_map.values().any(|v| {
+                v.as_mapping()
+                    .is_some_and(|tmap| tmap.contains_key(&mf_key))
+            })
+        })
 }
 
 pub(crate) fn raw_yaml_has_explicit_version(raw: &str) -> bool {

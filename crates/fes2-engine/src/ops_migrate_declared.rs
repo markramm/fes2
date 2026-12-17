@@ -8,13 +8,14 @@ use crate::ops_migrate::{DiscoveredKb, PreparedKb};
 use crate::ops_migrate_extract::{extract_declared_meta_from_markdown, DeclaredExtractResult};
 use crate::ops_migrate_io::{filter_unencodable_meta_entries, resolve_contained_dest_dir};
 use crate::ops_migrate_schema_synth::{
-    raw_yaml_has_explicit_version, synthesize_or_augment_kb_yaml, DeclaredSchemaObservation,
+    raw_yaml_declares_meta_fields, raw_yaml_has_explicit_version, synthesize_or_augment_kb_yaml,
+    DeclaredSchemaObservation,
 };
 use crate::ops_migrate_transform::{value_as_trimmed_string, TransformedEntry};
 use crate::ops_migrate_types::{
     collect_markdown_files, load_kb_migrate_config, patch_type_byte_preserving, TypeNormalizer,
 };
-use crate::ops_migrate_yaml::{parse_yaml_frontmatter, split_frontmatter_bytes};
+use crate::ops_migrate_yaml::{parse_yaml_frontmatter_jcs, split_frontmatter_bytes};
 use fes2_model::{ErrorCode, FesError, KbSchema, MigrateOutcome, MigrateRequest};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -30,17 +31,8 @@ pub(crate) fn prepare_kb_declared(
 ) -> Result<PreparedKb, FesError> {
     let cfg = load_kb_migrate_config(&kb.source_dir)?;
     let existing_raw = cfg.raw_yaml;
-    let existing_schema = match existing_raw.as_deref() {
-        Some(raw) => match KbSchema::parse_yaml(raw) {
-            Ok(parsed)
-                if raw_yaml_has_explicit_version(raw) || parsed.has_declared_meta_fields() =>
-            {
-                Some(parsed)
-            }
-            Ok(_) | Err(_) => None,
-        },
-        None => None,
-    };
+    let existing_schema =
+        load_declared_existing_schema(&kb.name, existing_raw.as_deref(), normalizer)?;
 
     let ignore_globs = cfg.ignore_globs;
     let schema_types: BTreeSet<String> = existing_schema
@@ -129,6 +121,36 @@ pub(crate) fn prepare_kb_declared(
         entries,
         skipped_paths,
     })
+}
+
+fn load_declared_existing_schema(
+    kb_name: &str,
+    existing_raw: Option<&str>,
+    normalizer: &TypeNormalizer,
+) -> Result<Option<KbSchema>, FesError> {
+    let Some(raw) = existing_raw else {
+        return Ok(None);
+    };
+    match KbSchema::parse_yaml(raw) {
+        Ok(parsed) => {
+            if let Some(msg) = parsed.unsupported_meta_format_warning(kb_name) {
+                return Err(FesError::new(
+                    ErrorCode::SchemaMismatch,
+                    format!("{msg}; refusing migration that writes .kb/meta/"),
+                ));
+            }
+            // Preserve valid existing kb.yaml unless --normalize-types is normalizing a versionless legacy v1 schema.
+            if normalizer.is_active() && !raw_yaml_has_explicit_version(raw) {
+                Ok(None)
+            } else {
+                Ok(Some(parsed))
+            }
+        }
+        Err(err) if err.message.contains("meta_fields") || raw_yaml_declares_meta_fields(raw) => {
+            Err(err)
+        }
+        Err(_) => Ok(None),
+    }
 }
 
 struct DeclaredFileCtx<'a> {
@@ -252,7 +274,7 @@ fn extract_declared_for_file(
             format!("non-UTF-8 frontmatter in '{}': {e}", rel_path.display()),
         )
     })?;
-    let mut fm_map = parse_yaml_frontmatter(fm_str, rel_path)?;
+    let mut fm_map = parse_yaml_frontmatter_jcs(fm_str, rel_path)?;
     let stem = rel_path
         .file_stem()
         .and_then(|s| s.to_str())

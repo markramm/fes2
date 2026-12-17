@@ -2,7 +2,7 @@
 //! and closed split-list validation (ADR-0055).
 
 use crate::error::{ErrorCode, FesError};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeSet;
 
 /// Fields that may NEVER be declared whole in `meta_fields` (ADR-0055).
@@ -32,6 +32,104 @@ pub const SOURCES_CLOSED_SPLIT_KEYS: &[&str] =
 /// Closed split-list sub-keys permitted on `claims[]` (assertions stay in frontmatter).
 pub const CLAIMS_CLOSED_SPLIT_KEYS: &[&str] =
     &["outcome", "checked", "read", "found_by", "verified_by"];
+
+/// Named writer tokens permitted in `meta_fields` (ADR-0055 #15).
+pub const META_WRITER_TOKENS: &[&str] = &["checkpoints", "reviews", "qa_assessments"];
+
+/// Core default `meta_fields` declarations applied by `meta_fields: defaults` on every type.
+pub const DEFAULT_META_FIELDS: &[&str] = &[
+    "reviews",
+    "qa_assessments",
+    "revision_log",
+    "status_change_log",
+    "sources[].verified",
+    "sources[].verified_by",
+    "sources[].archive_url",
+    "sources[].confidence",
+    "claims[].outcome",
+    "claims[].checked",
+    "claims[].read",
+    "claims[].found_by",
+    "claims[].verified_by",
+];
+
+/// Returns `true` when `token` names one of the three ADR-0055 #15 writer defaults
+/// (`checkpoints`, `reviews`, `qa_assessments`).
+pub fn is_meta_writer_token(token: &str) -> bool {
+    let folded = fold_canonical_key(token);
+    META_WRITER_TOKENS.contains(&folded.as_str())
+}
+
+/// Returns the default `meta_fields` declaration list for a type (`checkpoints` is included on
+/// `task` / `claimable` types; `reviews`, `qa_assessments`, and core split/log defaults on all).
+pub fn default_meta_fields_for_type(is_task_or_claimable: bool) -> Vec<String> {
+    let mut out = Vec::with_capacity(DEFAULT_META_FIELDS.len() + 1);
+    if is_task_or_claimable {
+        out.push("checkpoints".to_owned());
+    }
+    out.extend(DEFAULT_META_FIELDS.iter().map(|s| (*s).to_owned()));
+    out
+}
+
+/// Configuration value for top-level or per-type `meta_fields:` in `kb.yaml` (ADR-0055 #15):
+/// - Omitted (`None`): no opt-in; nothing moves out of frontmatter.
+/// - `defaults`: opts into the core and plugin defaults (`checkpoints` on tasks/claimable types,
+///   `reviews`, `qa_assessments`, and standard split/log defaults).
+/// - `[...]`: explicit list replacing defaults (`[]` opts a type back out even under top-level `defaults`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MetaFieldsConfig {
+    Defaults,
+    Explicit(Vec<String>),
+}
+
+impl MetaFieldsConfig {
+    /// Returns `true` when explicitly configured as an empty opt-out list (`[]`).
+    pub fn is_empty_explicit(&self) -> bool {
+        matches!(self, Self::Explicit(list) if list.is_empty())
+    }
+}
+
+impl Serialize for MetaFieldsConfig {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Defaults => serializer.serialize_str("defaults"),
+            Self::Explicit(list) => list.serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for MetaFieldsConfig {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let val = serde_yaml::Value::deserialize(deserializer)?;
+        match val {
+            serde_yaml::Value::String(s) if s.trim().eq_ignore_ascii_case("defaults") => {
+                Ok(Self::Defaults)
+            }
+            serde_yaml::Value::String(other) => Err(serde::de::Error::custom(format!(
+                "invalid meta_fields string '{other}'; expected 'defaults' or a list of field declarations"
+            ))),
+            serde_yaml::Value::Sequence(seq) => {
+                let mut out = Vec::with_capacity(seq.len());
+                for item in seq {
+                    let Some(s) = item.as_str() else {
+                        return Err(serde::de::Error::custom(
+                            "meta_fields list entries must be strings",
+                        ));
+                    };
+                    out.push(s.to_owned());
+                }
+                Ok(Self::Explicit(out))
+            }
+            serde_yaml::Value::Null
+            | serde_yaml::Value::Bool(_)
+            | serde_yaml::Value::Number(_)
+            | serde_yaml::Value::Mapping(_)
+            | serde_yaml::Value::Tagged(_) => Err(serde::de::Error::custom(
+                "meta_fields must be 'defaults' or a list of field declarations",
+            )),
+        }
+    }
+}
 
 /// Parsed, canonicalized `meta_fields` declaration entry from `kb.yaml`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -84,21 +182,13 @@ pub fn closed_split_keys_for_field(field: &str) -> &'static [&'static str] {
 pub fn fold_canonical_key(raw: &str) -> String {
     let mut s = raw.trim().to_ascii_lowercase();
     loop {
-        let stripped = s.strip_prefix("metadata.").map(str::trim_start);
+        let stripped = s.strip_prefix("metadata.").map(str::trim);
         match stripped {
             Some(rest) if !rest.is_empty() => s = rest.to_owned(),
             _ => break,
         }
     }
-    if matches!(
-        s.as_str(),
-        "_schema-version" | "schema_version" | "schema-version"
-    ) && (raw.trim().starts_with('_')
-        || raw
-            .trim()
-            .to_ascii_lowercase()
-            .ends_with("._schema-version"))
-    {
+    if s == "_schema-version" {
         return "_schema_version".to_owned();
     }
     s
@@ -160,7 +250,7 @@ pub fn parse_and_validate_meta_field_decl(
         return Err(FesError::new(
             ErrorCode::SchemaMismatch,
             format!(
-                "{scope}: field '{field}' (from '{raw}') is on the never-meta list and cannot be moved as a whole field"
+                "{scope}: meta_fields declaration '{raw}' targets never-meta field '{field}', which cannot be moved as a whole field"
             ),
         ));
     }
@@ -171,8 +261,8 @@ fn split_list_item_syntax(raw: &str) -> Option<(&str, &str)> {
     let open = raw.find('[')?;
     let after_open = &raw[open + 1..];
     let close_rel = after_open.find(']')?;
-    let inside = after_open[..close_rel].trim();
-    if !inside.is_empty() {
+    // Require exact `[]` with no whitespace or tokens inside brackets.
+    if !after_open[..close_rel].is_empty() {
         return None;
     }
     let lhs = raw[..open].trim();
@@ -199,25 +289,23 @@ fn validate_list_item_decl(
     let subkey = rhs_raw.trim().to_ascii_lowercase();
     validate_identifier_segment(scope, raw, &field)?;
     validate_identifier_segment(scope, raw, &subkey)?;
-    if NEVER_META_FIELDS.contains(&field.as_str()) {
-        let allowed = closed_split_keys_for_field(&field);
-        if allowed.is_empty() {
-            return Err(FesError::new(
-                ErrorCode::SchemaMismatch,
-                format!(
-                    "{scope}: never-meta field '{field}' permits no sub-key splits (refused '{raw}')"
-                ),
-            ));
-        }
-        if !allowed.contains(&subkey.as_str()) {
-            return Err(FesError::new(
-                ErrorCode::SchemaMismatch,
-                format!(
-                    "{scope}: sub-key '{subkey}' is not in the closed split-list for never-meta field '{field}' (allowed: {})",
-                    allowed.join(", ")
-                ),
-            ));
-        }
+    let allowed = closed_split_keys_for_field(&field);
+    if allowed.is_empty() {
+        return Err(FesError::new(
+            ErrorCode::SchemaMismatch,
+            format!(
+                "{scope}: meta_fields list-item split '{raw}' is not permitted on '{field}' (only fields with a closed split-list — sources[] and claims[] — allow '[].<subkey>')"
+            ),
+        ));
+    }
+    if !allowed.contains(&subkey.as_str()) {
+        return Err(FesError::new(
+            ErrorCode::SchemaMismatch,
+            format!(
+                "{scope}: meta_fields sub-key '{subkey}' is not in the closed split-list for '{field}' (allowed: {})",
+                allowed.join(", ")
+            ),
+        ));
     }
     Ok(MetaFieldDecl::ListItemSubKey { field, subkey })
 }
@@ -248,14 +336,14 @@ fn validate_dotted_subkey_decl(
             return Err(FesError::new(
                 ErrorCode::SchemaMismatch,
                 format!(
-                    "{scope}: never-meta field '{field}' permits no sub-key splits (refused '{raw}')"
+                    "{scope}: meta_fields declaration '{raw}' targets never-meta field '{field}', which permits no sub-key splits"
                 ),
             ));
         }
         return Err(FesError::new(
             ErrorCode::SchemaMismatch,
             format!(
-                "{scope}: never-meta list field '{field}' requires list-item syntax '{field}[].<subkey>' (allowed: {})",
+                "{scope}: meta_fields declaration '{raw}' on never-meta list field '{field}' requires list-item syntax '{field}[].<subkey>' (allowed: {})",
                 allowed.join(", ")
             ),
         ));
@@ -277,18 +365,48 @@ fn validate_identifier_segment(scope: &str, raw: &str, seg: &str) -> Result<(), 
     Ok(())
 }
 
+/// Validates an optional `MetaFieldsConfig` (no-op for `None` and `Defaults`).
+pub fn validate_meta_fields_config(
+    scope: &str,
+    cfg: Option<&MetaFieldsConfig>,
+) -> Result<(), FesError> {
+    if let Some(MetaFieldsConfig::Explicit(list)) = cfg {
+        parse_and_validate_meta_field_list(scope, list)?;
+    }
+    Ok(())
+}
+
 /// Validates a list of raw `meta_fields` declarations and returns deduplicated parsed declarations.
+/// Refuses overlapping `Whole(field)` + `SubKey`/`ListItemSubKey` on the same root field.
 pub fn parse_and_validate_meta_field_list(
     scope: &str,
     raw_list: &[String],
 ) -> Result<Vec<MetaFieldDecl>, FesError> {
     let mut out = Vec::with_capacity(raw_list.len());
     let mut seen = BTreeSet::new();
+    let mut whole_roots = BTreeSet::new();
+    let mut subkey_roots = BTreeSet::new();
     for raw in raw_list {
         let decl = parse_and_validate_meta_field_decl(scope, raw)?;
+        match &decl {
+            MetaFieldDecl::Whole(f) => {
+                whole_roots.insert(f.clone());
+            }
+            MetaFieldDecl::SubKey { field, .. } | MetaFieldDecl::ListItemSubKey { field, .. } => {
+                subkey_roots.insert(field.clone());
+            }
+        }
         if seen.insert(decl.clone()) {
             out.push(decl);
         }
+    }
+    if let Some(root) = whole_roots.intersection(&subkey_roots).next() {
+        return Err(FesError::new(
+            ErrorCode::SchemaMismatch,
+            format!(
+                "{scope}: meta_fields declares overlapping whole field '{root}' and sub-key split on '{root}'"
+            ),
+        ));
     }
     Ok(out)
 }
@@ -370,11 +488,13 @@ mod tests {
     }
 
     #[test]
-    fn allows_non_never_meta_whole_subkey_and_list_subkey() {
-        assert_eq!(
-            parse_and_validate_meta_field_decl("type 'draft'", "revision_log").unwrap(),
-            MetaFieldDecl::Whole("revision_log".to_owned())
-        );
+    fn allows_non_never_meta_whole_and_dotted_subkey_and_refuses_unclosed_list_splits() {
+        for ok_whole in ["revision_log", "checkpoints", "reviews", "qa_assessments"] {
+            assert_eq!(
+                parse_and_validate_meta_field_decl("type 'draft'", ok_whole).unwrap(),
+                MetaFieldDecl::Whole(ok_whole.to_owned())
+            );
+        }
         assert_eq!(
             parse_and_validate_meta_field_decl("type 'draft'", "provenance.agent_confidence")
                 .unwrap(),
@@ -383,12 +503,14 @@ mod tests {
                 subkeys: vec!["agent_confidence".to_owned()],
             }
         );
-        assert_eq!(
-            parse_and_validate_meta_field_decl("type 'draft'", "custom_checks[].score").unwrap(),
-            MetaFieldDecl::ListItemSubKey {
-                field: "custom_checks".to_owned(),
-                subkey: "score".to_owned(),
-            }
-        );
+        for bad in [
+            "custom_checks[].score",
+            "sources[ ].verified",
+            "metadata. _schema-version",
+        ] {
+            let err = parse_and_validate_meta_field_decl("type 'draft'", bad).unwrap_err();
+            assert_eq!(err.code, ErrorCode::SchemaMismatch, "bad={bad}");
+            assert!(err.message.contains("meta_fields"), "{}", err.message);
+        }
     }
 }

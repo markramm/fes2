@@ -10,8 +10,9 @@ use crate::ops_migrate_transform::value_as_trimmed_string;
 use crate::ops_migrate_yaml::split_frontmatter_bytes;
 use chrono::{DateTime, Utc};
 use fes2_model::{
-    compute_item_value_hash, compute_object_split_value_hash, extract_list_item_key,
-    remove_nested_key, EntryId, ErrorCode, FesError, MetaFieldDecl, MetaKind, MetaRecord, PatchOp,
+    compute_item_value_hash, compute_object_split_value_hash, extract_item_id,
+    extract_list_item_key, extract_source_ref, remove_nested_key, EntryId, ErrorCode, FesError,
+    MetaFieldDecl, MetaKind, MetaRecord, PatchOp,
 };
 use fes2_patch::apply_patch_ops;
 use serde_json::Value;
@@ -220,7 +221,10 @@ fn extract_list_split_field(
         data.insert("source_key".to_owned(), Value::String(field.to_owned()));
         data.insert("source_index".to_owned(), Value::Number(idx.into()));
         let source_ref = if field.eq_ignore_ascii_case("sources") {
-            Some(item_key.clone())
+            if let Some(explicit_id) = extract_item_id(item) {
+                data.insert("item_id".to_owned(), Value::String(explicit_id));
+            }
+            extract_source_ref(item).or_else(|| Some(item_key.clone()))
         } else {
             data.insert("item_id".to_owned(), Value::String(item_key.clone()));
             obj.get("url")

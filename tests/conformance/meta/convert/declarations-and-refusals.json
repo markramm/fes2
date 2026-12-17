@@ -15,7 +15,10 @@
       "claims[].read",
       "claims[].found_by",
       "claims[].verified_by",
-      "provenance.agent_confidence"
+      "provenance.agent_confidence",
+      "checkpoints",
+      "reviews",
+      "qa_assessments"
     ],
     "invalid_declarations": [
       "id",
@@ -46,7 +49,10 @@
       "tags[].label",
       "corrections[].note",
       "aliases[].source",
-      "status.sub"
+      "status.sub",
+      "reviews[].score",
+      "sources[ ].verified",
+      "metadata. _schema-version"
     ]
   },
   "expected": {

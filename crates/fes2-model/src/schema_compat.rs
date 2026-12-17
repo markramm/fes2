@@ -227,7 +227,7 @@ impl KbSchema {
             version: 1,
             schema_version: None,
             meta_format_version: None,
-            meta_fields: Vec::new(),
+            meta_fields: None,
             name: name.into(),
             description: None,
             read_only: false,
@@ -275,21 +275,44 @@ impl KbSchema {
     }
 
     /// Returns parsed, deduplicated effective `meta_fields` declarations for `entry_type`
-    /// (merging KB-level `meta_fields` and per-type `meta_fields`).
+    /// per ADR-0055 #15:
+    /// - Omitted on both KB and type -> empty (no opt-in; nothing moves).
+    /// - Per-type `meta_fields` overrides KB-level `meta_fields` (`[]` opts a type back out even
+    ///   when top-level `meta_fields: defaults` is configured).
+    /// - `defaults` expands to core defaults (`reviews`, `qa_assessments`, split/log defaults) plus
+    ///   `checkpoints` on `task` / `claimable` types.
     pub fn effective_meta_fields(
         &self,
         entry_type: Option<&str>,
     ) -> Vec<crate::meta_decl::MetaFieldDecl> {
-        let mut raw = self.meta_fields.clone();
-        if let Some(tspec) = entry_type.and_then(|t| self.types.get(t)) {
-            raw.extend(tspec.meta_fields.iter().cloned());
-        }
+        let tspec = entry_type.and_then(|t| self.types.get(t));
+        let is_task_or_claimable = entry_type.is_some_and(|t| t.eq_ignore_ascii_case("task"))
+            || tspec.is_some_and(|t| t.protocols.contains_key("claimable"));
+        let chosen = tspec
+            .and_then(|t| t.meta_fields.as_ref())
+            .or(self.meta_fields.as_ref());
+        let raw = match chosen {
+            None => return Vec::new(),
+            Some(crate::meta_decl::MetaFieldsConfig::Defaults) => {
+                crate::meta_decl::default_meta_fields_for_type(is_task_or_claimable)
+            }
+            Some(crate::meta_decl::MetaFieldsConfig::Explicit(list)) => list.clone(),
+        };
         crate::meta_decl::parse_and_validate_meta_field_list("kb.yaml", &raw).unwrap_or_default()
     }
 
-    /// Returns `true` when any KB-level or per-type `meta_fields` are declared.
+    /// Returns `true` when any KB-level or per-type `meta_fields` opt-in is active.
     pub fn has_declared_meta_fields(&self) -> bool {
-        !self.meta_fields.is_empty() || self.types.values().any(|t| !t.meta_fields.is_empty())
+        let kb_opted_in = self
+            .meta_fields
+            .as_ref()
+            .is_some_and(|c| !c.is_empty_explicit());
+        kb_opted_in
+            || self.types.values().any(|t| {
+                t.meta_fields
+                    .as_ref()
+                    .is_some_and(|c| !c.is_empty_explicit())
+            })
     }
 
     /// Returns `true` when `kb.yaml` declares a `meta_format_version` unsupported by this binary.

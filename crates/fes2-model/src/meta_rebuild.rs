@@ -118,10 +118,13 @@ pub fn extract_item_id(item: &Value) -> Option<String> {
     item.as_object()?.get("id").and_then(value_as_key_str)
 }
 
-/// Extracts the canonical list-item key for `field` (`source_ref` for `sources`, `id` for `claims`/others).
+/// Extracts the canonical list-item key for `field`:
+/// - For `sources`: prefers explicit `id:` when present (enabling duplicate-URL disambiguation),
+///   otherwise falls back to `source_ref` (`url`, or `title` when no `url`).
+/// - For `claims` and other lists: explicit `id:`.
 pub fn extract_list_item_key(field: &str, item: &Value) -> Option<String> {
     if field.eq_ignore_ascii_case("sources") {
-        extract_source_ref(item)
+        extract_item_id(item).or_else(|| extract_source_ref(item))
     } else {
         extract_item_id(item)
     }
@@ -420,13 +423,22 @@ fn rebuild_list_split_field(
         .insert(field.to_owned(), Value::Array(rebuilt_items));
 }
 
-fn extract_record_item_key(field: &str, rec: &MetaRecord) -> Option<String> {
+/// Extracts the canonical record item key for a list-item meta record:
+/// - For `sources`: prefers explicit `data.item_id` (when disambiguating duplicate-URL sources),
+///   otherwise falls back to `source_ref`.
+/// - For `claims` and other lists: `data.item_id`.
+pub fn extract_record_item_key(field: &str, rec: &MetaRecord) -> Option<String> {
     if field.eq_ignore_ascii_case("sources") {
-        rec.source_ref
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
+        rec.data
+            .get("item_id")
+            .and_then(value_as_key_str)
+            .or_else(|| {
+                rec.source_ref
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            })
     } else {
         rec.data.get("item_id").and_then(value_as_key_str)
     }

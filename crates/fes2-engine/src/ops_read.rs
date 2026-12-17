@@ -79,13 +79,17 @@ pub fn exec_get(
     if req.from_index {
         let (kb_name, clean_id) =
             locate_indexed_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Read)?;
-        return load_entry_projection_from_index(
+        let mut proj = load_entry_projection_from_index(
             scoped,
             index,
             &kb_name,
             &clean_id,
             req.max_body_lines,
-        );
+        )?;
+        if req.with_meta_fields {
+            crate::ops_read_meta::hydrate_indexed_entry_meta_fields(scoped, index, &mut proj)?;
+        }
+        return Ok(proj);
     }
     let (handle, clean_id, rel_path) =
         locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Read)?;

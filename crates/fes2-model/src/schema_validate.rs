@@ -12,7 +12,7 @@ impl KbSchema {
         }
         self.validate_strictness_flags()?;
         self.validate_unknown_field_types()?;
-        crate::meta_decl::parse_and_validate_meta_field_list("kb.yaml", &self.meta_fields)?;
+        crate::meta_decl::validate_meta_fields_config("kb.yaml", self.meta_fields.as_ref())?;
         crate::glob::validate_ignore_globs(&self.ignore_globs)?;
         for (rel_name, rel) in &self.relations {
             if rel.topology == Some(RelationTopology::Tree) && rel.parent.is_none() {
@@ -85,9 +85,9 @@ impl KbSchema {
         if let Some(dedupe) = &tspec.unique_while_open {
             validate_dedupe_spec(type_name, tspec, dedupe)?;
         }
-        crate::meta_decl::parse_and_validate_meta_field_list(
+        crate::meta_decl::validate_meta_fields_config(
             &format!("type '{type_name}'"),
-            &tspec.meta_fields,
+            tspec.meta_fields.as_ref(),
         )?;
         crate::schema_validate_claimable::validate_claimable_protocol(type_name, tspec)?;
         Ok(())

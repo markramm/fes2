@@ -1,6 +1,6 @@
 use crate::request::InitTemplate;
 
-/// Renders a domain-neutral `kb.yaml` v2 starter file for `fes2 init`.
+/// Renders a domain-neutral `kb.yaml` Format-1 starter file for `fes2 init` (ADR-0055 #16).
 pub fn render_init_kb_yaml(kb_name: &str, template: InitTemplate) -> String {
     match template {
         InitTemplate::Empty => render_empty_template(kb_name),
@@ -14,13 +14,14 @@ pub fn render_init_kb_yaml(kb_name: &str, template: InitTemplate) -> String {
 
 fn render_empty_template(kb_name: &str) -> String {
     format!(
-        "version: 2\nname: {kb_name}\ndescription: \"Knowledge base {kb_name}\"\n\ntypes:\n  note:\n    description: \"Plain Markdown note\"\n    default_path: \"notes/{{id}}.md\"\n    enforce_path: false\n    fields: {{}}\n"
+        "version: 1\nstrict_fields: true\nname: {kb_name}\ndescription: \"Knowledge base {kb_name}\"\n\ntypes:\n  note:\n    description: \"Plain Markdown note\"\n    default_path: \"notes/{{id}}.md\"\n    enforce_path: false\n    fields: {{}}\n"
     )
 }
 
 fn render_notes_template(kb_name: &str) -> String {
     format!(
-        r#"version: 2
+        r#"version: 1
+strict_fields: true
 name: {kb_name}
 description: "Progressive truth-functional notes, claims, and syntheses."
 
@@ -152,7 +153,8 @@ orient_profiles:
 
 fn render_editorial_template(kb_name: &str) -> String {
     let body = format!(
-        r#"version: 2
+        r#"version: 1
+strict_fields: true
 name: {kb_name}
 description: "Editorial drafts, primary sources, factual claims, and adversarial verification passes."
 
@@ -233,7 +235,8 @@ types:
 
 fn render_research_template(kb_name: &str) -> String {
     let body = format!(
-        r#"version: 2
+        r#"version: 1
+strict_fields: true
 name: {kb_name}
 description: "Truth-functional research, hypotheses, source claims, syntheses, and investigation queue."
 
@@ -437,7 +440,8 @@ fn software_backlog_type_yaml() -> &'static str {
 
 fn render_software_template(kb_name: &str) -> String {
     let body = format!(
-        r#"version: 2
+        r#"version: 1
+strict_fields: true
 name: {kb_name}
 description: "Software architecture, ADRs, components, standards, and pull-kanban backlog."
 
@@ -530,7 +534,8 @@ mod tests {
         ] {
             let yaml = render_init_kb_yaml("demo-kb", tmpl);
             let parsed = KbSchema::parse_yaml(&yaml).unwrap();
-            assert_eq!(parsed.version, 2);
+            assert_eq!(parsed.version, 1);
+            assert_eq!(parsed.strict_fields, Some(true));
             assert_eq!(parsed.name, "demo-kb");
             if tmpl == InitTemplate::Software {
                 assert!(parsed.types.contains_key("convention"));

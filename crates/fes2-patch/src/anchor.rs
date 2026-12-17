@@ -368,19 +368,7 @@ fn evaluate_sha256_field_verification(
             reason: format!("frontmatter field '{field}' removed since verification"),
         };
     };
-    let item_key = if field.eq_ignore_ascii_case("sources") {
-        record
-            .source_ref
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-    } else {
-        record
-            .data
-            .get("item_id")
-            .and_then(fes2_model::value_as_key_str)
-    };
+    let item_key = fes2_model::extract_record_item_key(field, record);
     let current = if let (Some(key), Some(items)) = (item_key.as_deref(), val.as_array()) {
         match items
             .iter()
