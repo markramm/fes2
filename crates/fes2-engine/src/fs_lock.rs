@@ -178,15 +178,18 @@ fn generate_tmp_suffix() -> String {
     out
 }
 
+fn open_exclusive_tmp(tmp_path: &Path) -> std::io::Result<File> {
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(tmp_path)
+}
+
 fn create_unique_tmp_file(tmp_dir: &Path) -> Result<(PathBuf, File), FesError> {
     for _ in 0..TMP_CREATE_RETRIES {
         let suffix = generate_tmp_suffix();
         let tmp_path = tmp_dir.join(format!(".fes2-tmp-{suffix}"));
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp_path)
-        {
+        match open_exclusive_tmp(&tmp_path) {
             Ok(file) => return Ok((tmp_path, file)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => {
@@ -495,7 +498,8 @@ fn copy_non_entry_inner(
 
 #[cfg(test)]
 mod tests {
-    use super::{atomic_write_bytes, create_unique_tmp_file};
+    use super::{atomic_write_bytes, create_unique_tmp_file, open_exclusive_tmp};
+    use fes2_model::ErrorCode;
     use tempfile::TempDir;
 
     #[test]
@@ -524,6 +528,41 @@ mod tests {
             atomic_write_bytes(&dest, b"safe payload").unwrap();
             assert_eq!(std::fs::read_to_string(&dest).unwrap(), "safe payload");
             assert_eq!(std::fs::read_to_string(&victim).unwrap(), "untouched");
+        }
+    }
+
+    #[test]
+    fn atomic_write_cleans_temp_files_on_error_and_refuses_planted_symlinks() {
+        let tmp = TempDir::new().unwrap();
+        let dir_dest = tmp.path().join("dest-is-dir");
+        std::fs::create_dir_all(&dir_dest).unwrap();
+
+        let err = atomic_write_bytes(&dir_dest, b"must-clean-up").unwrap_err();
+        assert_eq!(err.code, ErrorCode::IoError);
+
+        let leftovers: Vec<_> = std::fs::read_dir(tmp.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".fes2-tmp-"))
+            .collect();
+        assert!(leftovers.is_empty(), "leftover temp files: {leftovers:?}");
+
+        #[cfg(unix)]
+        {
+            let victim = tmp.path().join("victim-direct.txt");
+            std::fs::write(&victim, "original").unwrap();
+            let planted_existing = tmp.path().join(".fes2-tmp-planted-existing");
+            std::os::unix::fs::symlink(&victim, &planted_existing).unwrap();
+            let err_exist = open_exclusive_tmp(&planted_existing).unwrap_err();
+            assert_eq!(err_exist.kind(), std::io::ErrorKind::AlreadyExists);
+            assert_eq!(std::fs::read_to_string(&victim).unwrap(), "original");
+
+            let missing_victim = tmp.path().join("victim-dangling.txt");
+            let planted_dangling = tmp.path().join(".fes2-tmp-planted-dangling");
+            std::os::unix::fs::symlink(&missing_victim, &planted_dangling).unwrap();
+            let err_dangle = open_exclusive_tmp(&planted_dangling).unwrap_err();
+            assert_eq!(err_dangle.kind(), std::io::ErrorKind::AlreadyExists);
+            assert!(!missing_victim.exists());
         }
     }
 }

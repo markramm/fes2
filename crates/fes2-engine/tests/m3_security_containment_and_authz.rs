@@ -1,7 +1,7 @@
 use fes2_engine::{Authorizer, Engine};
 use fes2_model::{
     Capability, CreateRequest, ErrorCode, FeedbackRequest, InitRequest, InitTemplate, KbSchema,
-    MigrateRequest, Outcome, Principal, Request,
+    MigrateRequest, MoveRequest, Outcome, Principal, Request,
 };
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -341,4 +341,180 @@ fn init_and_migrate_succeed_for_authorized_local_principals() {
         }))
         .is_ok());
     assert!(fresh_target.join("kb.yaml").is_file());
+}
+
+#[test]
+fn create_and_move_reject_escaping_caller_ids_and_paths() {
+    let tmp = TempDir::new().unwrap();
+    let kb_dir = seed_templated_kb(tmp.path()).unwrap();
+    let engine = Engine::new(&kb_dir).with_cache_dir(tmp.path().join("cache"));
+
+    for bad_id in [
+        "../escape",
+        "sub/../escape",
+        "/etc/passwd",
+        "sub\\escape",
+        "foo/",
+        "foo//bar",
+        "a/./b",
+    ] {
+        for dry_run in [true, false] {
+            let err = engine
+                .execute(Request::Create(CreateRequest {
+                    kb: None,
+                    entry_type: "component".into(),
+                    id: Some(bad_id.into()),
+                    title: "Bad Id".into(),
+                    summary: None,
+                    tags: Vec::new(),
+                    fields: BTreeMap::from([("path".into(), json!("src/lib.rs"))]),
+                    body: "Must fail closed.".into(),
+                    dry_run,
+                }))
+                .unwrap_err();
+            assert_eq!(
+                err.code,
+                ErrorCode::InvalidArgument,
+                "create bad_id={bad_id} dry_run={dry_run}"
+            );
+        }
+    }
+    assert!(!tmp.path().join("escape.md").exists());
+
+    let created = engine
+        .execute(Request::Create(CreateRequest {
+            kb: None,
+            entry_type: "component".into(),
+            id: Some("orig".into()),
+            title: "Original".into(),
+            summary: None,
+            tags: Vec::new(),
+            fields: BTreeMap::from([("path".into(), json!("src/lib.rs"))]),
+            body: "Keep safe.".into(),
+            dry_run: false,
+        }))
+        .unwrap();
+    assert!(matches!(created, Outcome::Write(_)));
+
+    for bad_move_id in ["../escape", "sub/../orig", "/etc/passwd", "sub\\orig"] {
+        let err = engine
+            .execute(Request::Move(MoveRequest {
+                kb: None,
+                id: bad_move_id.into(),
+                new_rel_path: "components/renamed.md".into(),
+            }))
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::NotFound, "move bad_id={bad_move_id}");
+    }
+
+    for bad_dest in [
+        "../escape.md",
+        "components/../../escape.md",
+        "/tmp/escape.md",
+        "components\\escape.md",
+        "C:/escape.md",
+        "components/./escape.md",
+        "components//escape.md",
+    ] {
+        let err = engine
+            .execute(Request::Move(MoveRequest {
+                kb: None,
+                id: "orig".into(),
+                new_rel_path: bad_dest.into(),
+            }))
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidArgument, "move dest={bad_dest}");
+    }
+    assert!(kb_dir.join("components/orig.md").is_file());
+    assert!(!tmp.path().join("escape.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn create_and_move_block_nested_symlink_dir_and_dangling_md_on_dry_run_and_write() {
+    let tmp = TempDir::new().unwrap();
+    let kb_dir = seed_templated_kb(tmp.path()).unwrap();
+    let outside = tmp.path().join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    let engine = Engine::new(&kb_dir).with_cache_dir(tmp.path().join("cache"));
+
+    // Existing nested subdir symlinked outside root_dir
+    std::fs::create_dir_all(kb_dir.join("deep")).unwrap();
+    std::os::unix::fs::symlink(&outside, kb_dir.join("deep/nested")).unwrap();
+    for dry_run in [true, false] {
+        let err = engine
+            .execute(Request::Create(CreateRequest {
+                kb: None,
+                entry_type: "deep_note".into(),
+                id: Some("n-1".into()),
+                title: "Nested Symlink".into(),
+                summary: None,
+                tags: Vec::new(),
+                fields: BTreeMap::new(),
+                body: "Must not escape.".into(),
+                dry_run,
+            }))
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidArgument, "dry_run={dry_run}");
+    }
+    assert!(!outside.join("folder").exists());
+
+    // Caller-supplied nested '/' ID traversing symlinked subdir + dangling target .md symlink
+    std::fs::create_dir_all(kb_dir.join("components")).unwrap();
+    std::os::unix::fs::symlink(&outside, kb_dir.join("components/extlink")).unwrap();
+    let dangling_target = outside.join("never-created.md");
+    std::os::unix::fs::symlink(&dangling_target, kb_dir.join("components/dry-dangle.md")).unwrap();
+
+    for id in ["extlink/pwn", "dry-dangle"] {
+        for dry_run in [true, false] {
+            let err = engine
+                .execute(Request::Create(CreateRequest {
+                    kb: None,
+                    entry_type: "component".into(),
+                    id: Some(id.into()),
+                    title: "Symlink Target".into(),
+                    summary: None,
+                    tags: Vec::new(),
+                    fields: BTreeMap::from([("path".into(), json!("src/lib.rs"))]),
+                    body: "No write.".into(),
+                    dry_run,
+                }))
+                .unwrap_err();
+            assert_eq!(
+                err.code,
+                ErrorCode::InvalidArgument,
+                "id={id} dry_run={dry_run}"
+            );
+        }
+    }
+    assert!(!outside.join("pwn.md").exists());
+    assert!(!dangling_target.exists());
+
+    // Move into symlinked subdir and dangling target .md symlink also fails closed
+    engine
+        .execute(Request::Create(CreateRequest {
+            kb: None,
+            entry_type: "component".into(),
+            id: Some("movable".into()),
+            title: "Movable".into(),
+            summary: None,
+            tags: Vec::new(),
+            fields: BTreeMap::from([("path".into(), json!("src/lib.rs"))]),
+            body: "Stay inside KB.".into(),
+            dry_run: false,
+        }))
+        .unwrap();
+    for bad_dest in ["components/extlink/moved.md", "components/dry-dangle.md"] {
+        let err = engine
+            .execute(Request::Move(MoveRequest {
+                kb: None,
+                id: "movable".into(),
+                new_rel_path: bad_dest.into(),
+            }))
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidArgument, "bad_dest={bad_dest}");
+    }
+    assert!(kb_dir.join("components/movable.md").is_file());
+    assert!(!outside.join("moved.md").exists());
+    assert!(!dangling_target.exists());
 }

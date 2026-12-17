@@ -394,6 +394,9 @@ fn resolve_contained_md_path(
         || has_drive
         || rel_path.is_absolute()
         || !raw_rel.ends_with(".md")
+        || raw_rel
+            .split('/')
+            .any(|seg| seg.is_empty() || seg == "." || seg == "..")
         || rel_path.components().next().is_none()
         || !rel_path
             .components()

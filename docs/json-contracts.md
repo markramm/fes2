@@ -116,3 +116,23 @@ MCP preserves the static 15-tool surface (`ADR-0003`):
 - `kb_query` accepts `mode` (`"lexical" | "semantic" | "hybrid"`) and `rerank` (`boolean`).
 - `tools/call` responses return `{ "content": [{ "type": "text", "text": "..." }], "structuredContent": <Outcome>, "isError": false }` on success, or `{ "content": [{ "type": "text", "text": "<FesError JSON>" }], "isError": true }` on refusal.
 - Builds compiled with `--no-default-features` refuse `"semantic"`, `"hybrid"`, `rerank: true`, and `sync { embed: true }` with `INVALID_ARGUMENT` across CLI, HTTP `/api/v2/rpc`, and MCP.
+
+---
+
+## 5. HTTP Daemon Security, Sessions & Host-Op Authorization (`fes2 serve`)
+
+- **Loopback `Host` & Exact `Origin` CSRF Guards (`403 Forbidden`):**
+  - Every HTTP request must carry a loopback `Host` header (`127.0.0.1[:port]`, `localhost[:port]`, or `[::1][:port]`).
+  - Whenever an `Origin` header is present, it must match `http://<bound-addr>` (case-insensitive, e.g. `http://127.0.0.1:8787`) or an origin explicitly registered via `DaemonHandle::allow_origin`. Cross-port localhost origins (`http://127.0.0.1:<other-port>`), hostname mismatches (`http://localhost:<same-port>` when bound to `127.0.0.1`), `Origin: null`, and non-loopback origins are rejected with `403`.
+- **JSON Media-Type Enforcement (`415 Unsupported Media Type`):**
+  - `POST /api/v2/rpc`, `POST /mcp`, and JSON-body `POST /auth/session` require a `Content-Type` header whose media type is `application/json` (case-insensitive, optional parameters such as `; charset=utf-8` accepted). Missing `Content-Type` or non-JSON types (`text/plain`, `application/x-www-form-urlencoded`) are rejected with `415`.
+- **Ephemeral Session Exchange (`POST /auth/session`):**
+  - Exchange a verified bearer token (`Authorization: Bearer <tok>`, `X-Fes2-Token`, or JSON body `{"token": "<tok>"}` with `Content-Type: application/json`) via `POST /auth/session` for an ephemeral, TTL-bounded (`3600s`) `Set-Cookie: fes2_session=<ephemeral-id>; HttpOnly; SameSite=Strict; Path=/; Max-Age=3600` response (`{"ok": true, "expires_in_secs": 3600}`).
+  - `GET /auth/session` (and all non-`POST` methods) returns `405 Method Not Allowed` (`Allow: POST`) with no `Set-Cookie`.
+  - Query-string tokens (`POST /auth/session?token=...`) are rejected with `400 Bad Request` and no `Set-Cookie`.
+  - Presenting the raw static master token as a `fes2_session` cookie is rejected with `401 Unauthorized`; only server-minted ephemeral session IDs are accepted as cookies.
+- **Server-Bound `Principal` Derivation:**
+  - HTTP routes (`/api/v2/*`, `/mcp`) derive `Principal` exclusively from the verified bearer token (`serve.token` or `DaemonHandle::issue_token`) or server-side session record; caller-supplied `X-Fes2-Actor` headers are ignored and cannot escalate privileges.
+  - Under policy auth (`DaemonConfig.authorizer.is_some()`), Unix socket requests pin `Principal` to `Principal::local("unix-local")` and ignore caller-supplied `wire.principal`.
+- **Host-Level Filesystem Operations (`init`, `migrate`, `feedback`):**
+  - `Request::Init`, `Request::Migrate`, and `Request::Feedback` require `AuthMode::Local` plus `Capability::Admin` across `"*"` and all loaded KBs. HTTP RPC/MCP callers (`AuthMode::Token`) and restricted principals are rejected with `PERMISSION_DENIED` (and CLI daemon routing bypasses the daemon for `init`, `migrate`, and `feedback`).
