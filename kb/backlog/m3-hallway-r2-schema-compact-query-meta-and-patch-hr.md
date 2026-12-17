@@ -3,7 +3,7 @@ id: m3-hallway-r2-schema-compact-query-meta-and-patch-hr
 title: "Hallway R2: compact fes schema summaries, query --has-meta filter, patch --append-section HR placement, and cold-copy options"
 type: backlog_item
 kind: feature
-status: accepted
+status: done
 milestone: M3
 priority: medium
 rank: 23
