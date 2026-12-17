@@ -96,6 +96,36 @@ fn parse_rfc3339_utc(raw: &str) -> Option<DateTime<Utc>> {
         .map(|dt| dt.with_timezone(&Utc))
 }
 
+pub(crate) fn has_durable_claim_meta_record(handle: &KbHandle, clean_id: &str) -> bool {
+    read_meta_records(handle, clean_id).is_some_and(|records| {
+        records
+            .iter()
+            .any(|rec| rec.data.contains_key("durable_claim"))
+    })
+}
+
+/// Returns `true` if `.kb/meta/` shows a durable-claim release or review recorded at or after
+/// `since` with no subsequent `claimed`/`renewed` record (indicating a stale local WAL lease).
+pub(crate) fn latest_durable_claim_released_after(
+    handle: &KbHandle,
+    clean_id: &str,
+    since: DateTime<Utc>,
+) -> bool {
+    let Some(records) = read_meta_records(handle, clean_id) else {
+        return false;
+    };
+    for rec in records.iter().rev() {
+        if let Some(dc) = rec.data.get("durable_claim").and_then(Value::as_object) {
+            return matches!(dc.get("action").and_then(Value::as_str), Some("released"))
+                && rec.ts >= since;
+        }
+        if rec.kind == MetaKind::Review && rec.ts >= since {
+            return true;
+        }
+    }
+    false
+}
+
 pub(crate) fn latest_durable_claim_meta_holder(
     handle: &KbHandle,
     clean_id: &str,
@@ -227,6 +257,23 @@ pub(crate) fn active_durable_claim_holder(q: &DurableHolderQuery<'_>) -> Option<
     .map(str::to_owned)
 }
 
+/// Single shared readiness predicate for disk status + on-disk claim state across
+/// `queue ready`, `queue pull-next`, `queue check-ready`, `queue claim`, and `orient --claim`.
+pub(crate) fn is_disk_status_claimable_for(
+    slots: &ClaimableSlots,
+    disk_status: &str,
+    disk_claim: &DiskClaimState,
+) -> bool {
+    match disk_claim {
+        DiskClaimState::Active { .. } => false,
+        DiskClaimState::Expired { .. } => {
+            slots.is_state_claimable(disk_status)
+                || disk_status.eq_ignore_ascii_case(&slots.effective_in_progress_state)
+        }
+        DiskClaimState::Unclaimed => slots.is_state_claimable(disk_status),
+    }
+}
+
 /// Returns `true` if `item` is eligible to be dispatched given its disk status and on-disk claim state.
 pub(crate) fn item_status_and_claim_ready(
     scoped: &ScopedLibrary<'_>,
@@ -250,15 +297,7 @@ pub(crate) fn item_status_and_claim_ready(
             });
         }
     }
-    match disk_state {
-        DiskClaimState::Active { .. } => false,
-        DiskClaimState::Expired { .. } => {
-            slots.write_through
-                || slots.allows_in_progress_reclaim()
-                || slots.is_state_claimable(&item.disk_status)
-        }
-        DiskClaimState::Unclaimed => slots.is_state_claimable(&item.disk_status),
-    }
+    is_disk_status_claimable_for(slots, &item.disk_status, &disk_state)
 }
 
 pub(crate) fn build_claim_meta_record(
@@ -290,16 +329,21 @@ pub(crate) fn build_claim_meta_record(
     record
 }
 
-pub(crate) fn record_durable_claim_renewed_meta(
-    handle: &KbHandle,
-    index: &mut SqliteIndex,
-    clean_id: &str,
-    worker: &str,
-    run_id: Option<&str>,
-    expires_at: DateTime<Utc>,
-) -> Result<(), FesError> {
-    let record = build_claim_meta_record("renewed", worker, run_id, expires_at);
-    append_queue_meta_record(handle, clean_id, &record, index)
+pub(crate) fn can_unset_assignee(
+    tspec: &TypeSpec,
+    slots: &ClaimableSlots,
+    fields: &serde_json::Map<String, Value>,
+) -> bool {
+    let unsettable = tspec
+        .fields
+        .get(&slots.assignee_field)
+        .map_or(slots.write_through, |f| !f.required);
+    unsettable
+        && fields
+            .get(&slots.assignee_field)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .is_some_and(|s| !s.is_empty())
 }
 
 pub(crate) fn durable_release_patch_ops(
@@ -318,11 +362,7 @@ pub(crate) fn durable_release_patch_ops(
             });
         }
     }
-    let assignee_unsettable = tspec
-        .fields
-        .get(&slots.assignee_field)
-        .map_or(slots.write_through, |f| !f.required);
-    if assignee_unsettable
+    if can_unset_assignee(tspec, slots, fields)
         && fields
             .get(&slots.assignee_field)
             .and_then(Value::as_str)
@@ -436,8 +476,15 @@ pub(crate) fn pick_release_dispatchable_state(
             }
             return None;
         }
+        for cand in &candidates {
+            if let Some(canonical) = sm.states.iter().find(|s| s.eq_ignore_ascii_case(cand)) {
+                return Some(canonical.clone());
+            }
+        }
     }
-    candidates.first().map(|s| (*s).to_owned())
+    candidates.first().map(|s| {
+        crate::ops_queue_helpers::rules::canonicalize_state_name(tspec, &slots.state_field, s)
+    })
 }
 
 pub(crate) fn build_release_meta_record(params: &DurableReleaseMeta<'_>) -> MetaRecord {

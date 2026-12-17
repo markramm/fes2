@@ -229,7 +229,6 @@ pub(crate) fn extract_scoped_kbs(req: &Request) -> Option<Vec<String>> {
         Request::MetaIngestProviso(m) => single(&m.kb, &m.id),
         Request::Schema(s) => s.kb.as_ref().map(|k| vec![k.clone()]),
         Request::QueueReviewQueue(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
-        Request::QueueOldest(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
         Request::QueueAsks(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
         Request::QueueHeartbeat(q) => single(&q.kb, &q.id),
         Request::QueueRelease(q) => single(&q.kb, &q.id),
@@ -263,6 +262,7 @@ pub(crate) fn extract_scoped_kbs(req: &Request) -> Option<Vec<String>> {
         | Request::Orient(_)
         | Request::QueueBoard(_)
         | Request::QueueReady(_)
+        | Request::QueueOldest(_)
         | Request::QueueRetestDue(_)
         | Request::QueueCheckReady(_)
         | Request::QueuePullNext(_)

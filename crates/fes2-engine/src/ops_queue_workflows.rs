@@ -2,7 +2,8 @@ use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::ops_queue::{collect_queue, sort_queue_items};
 use crate::ops_queue_durable::{
-    durable_release_patch_ops, release_after_workflow, release_review_leases,
+    can_unset_assignee, durable_release_patch_ops, latest_durable_claim_meta_holder,
+    release_after_workflow, release_review_leases,
 };
 use crate::ops_queue_gates::{
     effective_worker, enforce_review_approve_gates, enforce_submit_gates,
@@ -217,12 +218,14 @@ pub fn exec_queue_submit(
             },
         )?;
     }
+    let release_holder =
+        durable_holder.or_else(|| latest_durable_claim_meta_holder(handle, &clean_id));
     release_after_workflow(
         handle,
         index,
         &clean_id,
         caller,
-        durable_holder.as_deref(),
+        release_holder.as_deref(),
         req.force,
     )?;
     let lease = index.active_lease_for(&handle.lease_key(&clean_id))?;
@@ -275,6 +278,18 @@ pub fn exec_queue_review(
         }
     };
 
+    let mut ops = vec![PatchOp::Set {
+        field: state_field,
+        value: Value::String(target_status.clone()),
+    }];
+    if req.verdict == ReviewVerdict::ChangesRequested
+        && target_status.eq_ignore_ascii_case(&info.slots.effective_in_progress_state)
+        && can_unset_assignee(info.tspec, &info.slots, &info.fields)
+    {
+        ops.push(PatchOp::Unset {
+            field: info.slots.assignee_field.clone(),
+        });
+    }
     let write_out = exec_patch(
         scoped,
         index,
@@ -283,10 +298,7 @@ pub fn exec_queue_review(
             id: clean_id.clone(),
             expect_hash: req.expect_hash.clone(),
             reason: req.reason.clone(),
-            ops: vec![PatchOp::Set {
-                field: state_field,
-                value: Value::String(target_status.clone()),
-            }],
+            ops,
             ..PatchRequest::default()
         },
     )?;
@@ -388,8 +400,10 @@ pub fn exec_queue_park(
             value: Value::String(date_str),
         });
     }
+    let release_holder =
+        durable_holder.or_else(|| latest_durable_claim_meta_holder(handle, &clean_id));
     let mut patch_reason = None;
-    if let Some(prev_holder) = durable_holder.as_deref() {
+    if let Some(prev_holder) = release_holder.as_deref() {
         let release_ops = durable_release_patch_ops(
             info.tspec,
             &info.slots,
@@ -420,7 +434,7 @@ pub fn exec_queue_park(
         index,
         &clean_id,
         caller,
-        durable_holder.as_deref(),
+        release_holder.as_deref(),
         req.force,
     )?;
     Ok(write_out)
@@ -554,25 +568,7 @@ mod tests {
 
     #[test]
     fn pick_changes_requested_target_matches_from_and_to_case_insensitively() {
-        let yaml = r#"version: 2
-name: ci_review
-types:
-  task:
-    protocols:
-      claimable:
-        state: status
-        dispatchable_states: [Accepted]
-        effective_in_progress_state: In_Progress
-        review_state: Review
-    state_machine:
-      field: status
-      initial: Accepted
-      states: [Accepted, In_Progress, Review, Done]
-      transitions:
-        - { from: Review, to: [In_Progress, Done] }
-    fields:
-      status: { type: select, options: [Accepted, In_Progress, Review, Done] }
-"#;
+        let yaml = "version: 2\nname: ci_review\ntypes:\n  task:\n    protocols: { claimable: { state: status, dispatchable_states: [Accepted], effective_in_progress_state: In_Progress, review_state: Review } }\n    state_machine: { field: status, initial: Accepted, states: [Accepted, In_Progress, Review, Done], transitions: [{ from: Review, to: [In_Progress, Done] }] }\n    fields: { status: { type: select, options: [Accepted, In_Progress, Review, Done] } }\n";
         let schema = KbSchema::parse_yaml(yaml).unwrap();
         let tspec = &schema.types["task"];
         let slots = claimable_slots_for(tspec).unwrap();

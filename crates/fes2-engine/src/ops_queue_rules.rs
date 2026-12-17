@@ -10,12 +10,16 @@ pub(crate) use exclusions::{
 };
 
 use crate::library::KbHandle;
-use crate::ops_queue_durable::{active_durable_claim_holder, DurableHolderQuery};
+use crate::ops_queue_durable::{
+    active_durable_claim_holder, inspect_disk_claim_state, latest_durable_claim_released_after,
+    DiskClaimQuery, DiskClaimState, DurableHolderQuery,
+};
 use crate::ops_queue_helpers::{BoardLaneSpec, ClaimableSlots};
 use chrono::{DateTime, NaiveDate, Utc};
 use fes2_index::{QueueEntryRow, SqliteIndex};
 use fes2_model::{
-    is_default_settled_status, ErrorCode, FesError, LeaseRecord, QueueItem, ReadScope, TypeSpec,
+    is_default_settled_status, ErrorCode, FesError, FieldType, LeaseRecord, QueueItem, ReadScope,
+    TypeSpec,
 };
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -28,6 +32,22 @@ pub(crate) struct ClaimablePolicyConfig {
     pub default_ttl_secs: Option<u64>,
     pub claimable_states: Vec<String>,
     pub allow_reclaim_in_progress: bool,
+}
+
+pub(crate) fn canonicalize_state_name(tspec: &TypeSpec, state_field: &str, raw: &str) -> String {
+    if let Some(sm) = &tspec.state_machine {
+        if let Some(found) = sm.states.iter().find(|s| s.eq_ignore_ascii_case(raw)) {
+            return found.clone();
+        }
+    }
+    if let Some(fspec) = tspec.fields.get(state_field) {
+        if fspec.field_type == FieldType::Select {
+            if let Some(found) = fspec.options.iter().find(|o| o.eq_ignore_ascii_case(raw)) {
+                return found.clone();
+            }
+        }
+    }
+    raw.to_owned()
 }
 
 pub(crate) fn parse_claimable_policy_config(
@@ -179,6 +199,64 @@ pub(crate) struct BuiltQueueRow {
     pub exclusion_reasons: Vec<String>,
 }
 
+fn reconcile_row_lease_with_disk(
+    handle: &KbHandle,
+    row: &QueueEntryRow,
+    disk_status: &str,
+    fields: &serde_json::Map<String, Value>,
+    slots: &ClaimableSlots,
+    lease: Option<LeaseRecord>,
+) -> (Option<LeaseRecord>, String) {
+    let current_assignee = fields
+        .get(&slots.assignee_field)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let tspec_opt = handle.schema().types.get(&row.entry_type);
+    if slots.write_through {
+        if let Some(tspec) = tspec_opt {
+            let disk_state = inspect_disk_claim_state(&DiskClaimQuery {
+                handle,
+                tspec,
+                slots,
+                clean_id: &row.id,
+                disk_status,
+                current_assignee,
+                enforce_frontmatter_holder: true,
+            });
+            return match disk_state {
+                DiskClaimState::Active { holder, .. } => {
+                    let matching = lease.filter(|l| l.worker_id == holder);
+                    (matching, slots.effective_in_progress_state.clone())
+                }
+                DiskClaimState::Expired { .. } | DiskClaimState::Unclaimed => {
+                    (None, disk_status.to_owned())
+                }
+            };
+        }
+    }
+    let lease =
+        lease.filter(|l| !latest_durable_claim_released_after(handle, &row.id, l.claimed_at));
+    let durable_claimed = lease.is_none()
+        && tspec_opt.is_some_and(|tspec| {
+            active_durable_claim_holder(&DurableHolderQuery {
+                handle,
+                tspec,
+                slots,
+                clean_id: &row.id,
+                disk_status,
+                current_assignee,
+            })
+            .is_some()
+        });
+    let effective_status = if lease.is_some() || durable_claimed {
+        slots.effective_in_progress_state.clone()
+    } else {
+        disk_status.to_owned()
+    };
+    (lease, effective_status)
+}
+
 pub(crate) fn build_queue_item_from_row(
     handle: &KbHandle,
     row: QueueEntryRow,
@@ -194,32 +272,8 @@ pub(crate) fn build_queue_item_from_row(
         .or_else(|| fields.get("status").and_then(Value::as_str))
         .unwrap_or("open")
         .to_owned();
-    let durable_claimed = lease.is_none()
-        && handle
-            .schema()
-            .types
-            .get(&row.entry_type)
-            .is_some_and(|tspec| {
-                let current_assignee = fields
-                    .get(&slots.assignee_field)
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty());
-                active_durable_claim_holder(&DurableHolderQuery {
-                    handle,
-                    tspec,
-                    slots,
-                    clean_id: &row.id,
-                    disk_status: &disk_status,
-                    current_assignee,
-                })
-                .is_some()
-            });
-    let effective_status = if lease.is_some() || durable_claimed {
-        slots.effective_in_progress_state.clone()
-    } else {
-        disk_status.clone()
-    };
+    let (lease, effective_status) =
+        reconcile_row_lease_with_disk(handle, &row, &disk_status, &fields, slots, lease);
     let priority = fields
         .get(&slots.priority_field)
         .and_then(Value::as_str)

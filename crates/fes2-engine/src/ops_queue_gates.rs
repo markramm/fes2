@@ -2,8 +2,8 @@ use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::ops_queue::collect_queue;
 use crate::ops_queue_durable::{
-    active_durable_claim_holder, inspect_disk_claim_state, DiskClaimQuery, DiskClaimState,
-    DurableHolderQuery,
+    active_durable_claim_holder, inspect_disk_claim_state, is_disk_status_claimable_for,
+    latest_durable_claim_released_after, DiskClaimQuery, DiskClaimState, DurableHolderQuery,
 };
 use crate::ops_queue_helpers::rules::check_claim_retest_and_exclusions;
 use crate::ops_queue_helpers::{
@@ -115,27 +115,15 @@ pub(crate) fn require_claimable_entry<'a>(
     })
 }
 
+fn lease_held_err(msg: String, suggestion: impl Into<String>) -> FesError {
+    FesError::new(ErrorCode::LeaseHeld, msg).with_suggestion(suggestion.into())
+}
+
 pub(crate) fn ensure_lease_owner_or_force(
     params: &LeaseOwnerCheck<'_>,
     index: &SqliteIndex,
 ) -> Result<Option<String>, FesError> {
-    let key = params.handle.lease_key(params.clean_id);
-    if let Some(lease) = index.active_lease_for(&key)? {
-        if !params.force && lease.worker_id != params.caller {
-            return Err(FesError::new(
-                ErrorCode::LeaseHeld,
-                format!(
-                    "cannot {} '{}:{}': lease held by '{}', not '{}'",
-                    params.action_label,
-                    params.handle.name(),
-                    params.clean_id,
-                    lease.worker_id,
-                    params.caller
-                ),
-            )
-            .with_suggestion("Pass --force to override another worker's active lease."));
-        }
-    }
+    let kb = params.handle.name();
     let current_assignee = params
         .info
         .fields
@@ -153,18 +141,32 @@ pub(crate) fn ensure_lease_owner_or_force(
     });
     if let Some(holder) = &durable_holder {
         if !params.force && holder != params.caller {
-            return Err(FesError::new(
-                ErrorCode::LeaseHeld,
+            return Err(lease_held_err(
                 format!(
-                    "cannot {} '{}:{}': durable claim held by '{}', not '{}'",
-                    params.action_label,
-                    params.handle.name(),
-                    params.clean_id,
-                    holder,
-                    params.caller
+                    "cannot {} '{kb}:{}': durable claim held by '{holder}', not '{}'",
+                    params.action_label, params.clean_id, params.caller
                 ),
-            )
-            .with_suggestion("Pass --force to override another worker's active durable claim."));
+                "Pass --force to override another worker's active durable claim.",
+            ));
+        }
+    }
+    if !params.info.slots.write_through {
+        let key = params.handle.lease_key(params.clean_id);
+        if let Some(lease) = index.active_lease_for(&key)? {
+            let stale = latest_durable_claim_released_after(
+                params.handle,
+                params.clean_id,
+                lease.claimed_at,
+            );
+            if !stale && !params.force && lease.worker_id != params.caller {
+                return Err(lease_held_err(
+                    format!(
+                        "cannot {} '{kb}:{}': lease held by '{}', not '{}'",
+                        params.action_label, params.clean_id, lease.worker_id, params.caller
+                    ),
+                    "Pass --force to override another worker's active lease.",
+                ));
+            }
         }
     }
     Ok(durable_holder)
@@ -263,14 +265,13 @@ pub(crate) fn claim_entry_with_gates(
         return Ok(out);
     }
 
-    let reclaim_expired = matches!(disk_claim, DiskClaimState::Expired { .. });
-    enforce_claim_readiness_gates_with_reclaim(
+    enforce_claim_readiness_gates(
         scoped,
         index,
         params.handle,
         params.clean_id,
         &info,
-        reclaim_expired,
+        &disk_claim,
     )?;
     let key = params.handle.lease_key(params.clean_id);
     index.claim_lease(&key, params.worker, params.run_id, ttl)
@@ -386,22 +387,17 @@ fn try_renew_existing_claim(
     Ok(None)
 }
 
-pub(crate) fn enforce_claim_readiness_gates_with_reclaim(
+pub(crate) fn enforce_claim_readiness_gates(
     scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     handle: &KbHandle,
     clean_id: &str,
     info: &ClaimableEntryInfo<'_>,
-    reclaim_expired: bool,
+    disk_claim: &DiskClaimState,
 ) -> Result<(), FesError> {
     let kb = handle.name();
     let slots = &info.slots;
-    let status_ok = slots.is_state_claimable(&info.disk_status)
-        || (reclaim_expired
-            && info
-                .disk_status
-                .eq_ignore_ascii_case(&slots.effective_in_progress_state));
-    if !status_ok {
+    if !is_disk_status_claimable_for(slots, &info.disk_status, disk_claim) {
         return Err(FesError::new(
             ErrorCode::TransitionDenied,
             format!(

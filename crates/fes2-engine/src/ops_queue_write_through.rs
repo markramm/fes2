@@ -1,21 +1,31 @@
+#[path = "ops_queue_write_through_lifecycle.rs"]
+mod lifecycle;
+
+pub(crate) use lifecycle::{
+    heartbeat_claim_with_durable_refresh, release_disk_claim_locked, HeartbeatClaimParams,
+    WriteThroughReleaseParams,
+};
+
 use crate::authz::ScopedLibrary;
 use crate::fs_lock::{atomic_write_bytes, KbWriteLock};
 use crate::library::KbHandle;
 use crate::ops_delete_journal::reconcile_pending_deletes_locked;
 use crate::ops_queue_durable::{
-    build_claim_meta_record, build_release_meta_record, can_set_in_progress_state,
-    durable_release_patch_ops, inspect_disk_claim_state, latest_durable_claim_meta_holder,
-    DiskClaimQuery, DiskClaimState, DurableReleaseMeta,
+    build_claim_meta_record, can_set_in_progress_state, inspect_disk_claim_state,
+    latest_durable_claim_released_after, DiskClaimQuery, DiskClaimState,
 };
 use crate::ops_queue_gates::{
-    enforce_claim_readiness_gates_with_reclaim, ensure_renewable_claim_state, ClaimableEntryInfo,
+    enforce_claim_readiness_gates, ensure_renewable_claim_state, ClaimableEntryInfo,
 };
 use crate::ops_queue_helpers::claimable_slots_for;
 use crate::ops_write::{exec_patch_locked, LockedPatchTarget};
 use crate::ops_write_paths::resolve_contained_md_path;
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use fes2_index::{ClaimLeaseOutcome, SqliteIndex};
-use fes2_model::{Capability, EntryId, ErrorCode, FesError, LeaseRecord, PatchOp, PatchRequest};
+use fes2_model::{
+    param_bounds::validate_lease_ttl_secs, Capability, EntryId, ErrorCode, FesError, LeaseRecord,
+    PatchOp, PatchRequest,
+};
 use fes2_patch::{compute_blake3_hex, parse_entry_lenient};
 use serde_json::Value;
 use std::path::Path;
@@ -29,14 +39,29 @@ pub(crate) struct WriteThroughClaimParams<'a> {
     pub allow_same_worker_renewal: bool,
 }
 
-pub(crate) struct WriteThroughReleaseParams<'a> {
-    pub handle: &'a KbHandle,
-    pub clean_id: &'a str,
-    pub caller: &'a str,
-    pub force: bool,
+pub(super) fn compute_planned_expiry(ttl_secs: u64) -> Result<DateTime<Utc>, FesError> {
+    let valid_ttl = validate_lease_ttl_secs(ttl_secs)?;
+    let ttl_i64 = i64::try_from(valid_ttl).map_err(|_| {
+        FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("lease ttl_secs {ttl_secs} out of range"),
+        )
+    })?;
+    let delta = Duration::try_seconds(ttl_i64).ok_or_else(|| {
+        FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("lease ttl_secs {ttl_secs} out of range"),
+        )
+    })?;
+    Utc::now().checked_add_signed(delta).ok_or_else(|| {
+        FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("lease ttl_secs {ttl_secs} overflowed timestamp"),
+        )
+    })
 }
 
-fn load_live_entry_under_lock<'a>(
+pub(super) fn load_live_entry_under_lock<'a>(
     handle: &'a KbHandle,
     clean_id: &str,
     rel_path: &str,
@@ -102,7 +127,7 @@ fn load_live_entry_under_lock<'a>(
     ))
 }
 
-fn current_assignee_from_fields<'a>(
+pub(super) fn current_assignee_from_fields<'a>(
     fields: &'a serde_json::Map<String, Value>,
     assignee_field: &str,
 ) -> Option<&'a str> {
@@ -187,8 +212,36 @@ fn apply_claim_on_disk_locked(
         }
         return Err(err);
     }
-    index.sync_kb(&ctx.handle.as_disk_source())?;
+    // Disk frontmatter + `.kb/meta/` are already committed; sync SQLite best-effort so a
+    // trailing cache sync failure never causes callers to drop the committed claim's lease.
+    let _ = index.sync_kb(&ctx.handle.as_disk_source());
     Ok(())
+}
+
+fn reconcile_stale_wal_lease_for_claim(
+    index: &mut SqliteIndex,
+    params: &WriteThroughClaimParams<'_>,
+    write_through: bool,
+    disk_claim: &DiskClaimState,
+) -> Result<Option<LeaseRecord>, FesError> {
+    let key = params.handle.lease_key(params.clean_id);
+    let Some(wal) = index.active_lease_for(&key)? else {
+        return Ok(None);
+    };
+    let is_stale = if write_through {
+        match disk_claim {
+            DiskClaimState::Active { holder, .. } => wal.worker_id != *holder,
+            DiskClaimState::Expired { .. } | DiskClaimState::Unclaimed => true,
+        }
+    } else {
+        matches!(disk_claim, DiskClaimState::Unclaimed)
+            && latest_durable_claim_released_after(params.handle, params.clean_id, wal.claimed_at)
+    };
+    if is_stale {
+        let _ = index.release_lease(&key, None);
+        return Ok(None);
+    }
+    Ok(Some(wal))
 }
 
 fn check_write_through_conflicts(
@@ -253,9 +306,7 @@ fn renew_write_through_locked(
 ) -> Result<ClaimLeaseOutcome, FesError> {
     let kb = ctx.params.handle.name();
     ensure_renewable_claim_state(kb, ctx.params.clean_id, ctx.live_info, "claim")?;
-    let key = ctx.params.handle.lease_key(ctx.params.clean_id);
-    let mut out = index.claim_lease(&key, ctx.params.worker, ctx.params.run_id, ctx.ttl)?;
-    out.renewed = true;
+    let planned_expires = compute_planned_expiry(ctx.ttl)?;
     let is_meta = matches!(
         ctx.disk_claim,
         DiskClaimState::Active {
@@ -263,8 +314,8 @@ fn renew_write_through_locked(
             ..
         }
     );
+    let eff_run_id = ctx.params.run_id.or_else(|| ctx.disk_claim.active_run_id());
     if !is_meta || ctx.live_info.slots.write_through {
-        let eff_run_id = ctx.params.run_id.or_else(|| ctx.disk_claim.active_run_id());
         apply_claim_on_disk_locked(
             scoped,
             index,
@@ -277,12 +328,15 @@ fn renew_write_through_locked(
                 info: ctx.live_info,
                 worker: ctx.params.worker,
                 run_id: eff_run_id,
-                expires_at: out.lease.expires_at,
+                expires_at: planned_expires,
                 meta_action: if is_meta { "renewed" } else { "claimed" },
             },
             guard,
         )?;
     }
+    let key = ctx.params.handle.lease_key(ctx.params.clean_id);
+    let mut out = index.claim_lease(&key, ctx.params.worker, eff_run_id, ctx.ttl)?;
+    out.renewed = true;
     Ok(out)
 }
 
@@ -322,8 +376,6 @@ pub(crate) fn claim_write_through_locked(
     }
 
     let ttl = live_info.slots.effective_ttl_secs(params.ttl_secs);
-    let key = params.handle.lease_key(params.clean_id);
-    let wal_lease = index.active_lease_for(&key)?;
     let live_assignee =
         current_assignee_from_fields(&live_info.fields, &live_info.slots.assignee_field);
     let disk_claim = inspect_disk_claim_state(&DiskClaimQuery {
@@ -335,6 +387,12 @@ pub(crate) fn claim_write_through_locked(
         current_assignee: live_assignee,
         enforce_frontmatter_holder: true,
     });
+    let wal_lease = reconcile_stale_wal_lease_for_claim(
+        index,
+        params,
+        live_info.slots.write_through,
+        &disk_claim,
+    )?;
 
     if check_write_through_conflicts(kb, params, wal_lease.as_ref(), &disk_claim)? {
         return renew_write_through_locked(
@@ -353,25 +411,17 @@ pub(crate) fn claim_write_through_locked(
         );
     }
 
-    let reclaim_expired = matches!(disk_claim, DiskClaimState::Expired { .. });
-    enforce_claim_readiness_gates_with_reclaim(
+    enforce_claim_readiness_gates(
         scoped,
         index,
         params.handle,
         params.clean_id,
         &live_info,
-        reclaim_expired,
+        &disk_claim,
     )?;
 
-    let out = if params.allow_same_worker_renewal {
-        index.claim_lease(&key, params.worker, params.run_id, ttl)?
-    } else {
-        ClaimLeaseOutcome {
-            lease: index.claim_lease_if_unleased(&key, params.worker, params.run_id, ttl)?,
-            renewed: false,
-        }
-    };
-    let apply_res = apply_claim_on_disk_locked(
+    let planned_expires = compute_planned_expiry(ttl)?;
+    apply_claim_on_disk_locked(
         scoped,
         index,
         &WriteThroughApplyCtx {
@@ -383,209 +433,19 @@ pub(crate) fn claim_write_through_locked(
             info: &live_info,
             worker: params.worker,
             run_id: params.run_id,
-            expires_at: out.lease.expires_at,
+            expires_at: planned_expires,
             meta_action: "claimed",
         },
         &guard,
-    );
-    if let Err(err) = apply_res {
-        if !out.renewed {
-            let _ = index.release_lease(&key, Some(params.worker));
-        }
-        return Err(err);
-    }
-    Ok(out)
-}
+    )?;
 
-/// Releases an active or expired durable / write-through claim atomically under `KbWriteLock`.
-/// Returns `Ok(true)` if an on-disk claim was released, `Ok(false)` if none existed on disk.
-pub(crate) fn release_disk_claim_locked(
-    scoped: &ScopedLibrary<'_>,
-    index: &mut SqliteIndex,
-    params: &WriteThroughReleaseParams<'_>,
-) -> Result<bool, FesError> {
-    let kb = params.handle.name();
-    let rel_path = index.entry_rel_path(kb, params.clean_id).ok_or_else(|| {
-        FesError::new(
-            ErrorCode::NotFound,
-            format!("entry '{kb}:{}' not found in index", params.clean_id),
-        )
-    })?;
-    let abs_path = resolve_contained_md_path(params.handle, &rel_path, "release claim")?;
-    let guard = KbWriteLock::acquire(params.handle)?;
-    reconcile_pending_deletes_locked(params.handle)?;
-
-    let (_, live_info) =
-        load_live_entry_under_lock(params.handle, params.clean_id, &rel_path, &abs_path)?;
-    let live_assignee =
-        current_assignee_from_fields(&live_info.fields, &live_info.slots.assignee_field);
-    let disk_claim = inspect_disk_claim_state(&DiskClaimQuery {
-        handle: params.handle,
-        tspec: live_info.tspec,
-        slots: &live_info.slots,
-        clean_id: params.clean_id,
-        disk_status: &live_info.disk_status,
-        current_assignee: live_assignee,
-        enforce_frontmatter_holder: false,
-    });
-    let (prev_holder, record_meta) = match disk_claim {
-        DiskClaimState::Active {
-            holder, from_meta, ..
-        } => {
-            if !params.force && holder != params.caller {
-                return Err(FesError::new(
-                    ErrorCode::LeaseHeld,
-                    format!(
-                        "cannot release lease on '{kb}:{}': durable claim held by '{holder}', not '{}'",
-                        params.clean_id, params.caller
-                    ),
-                )
-                .with_suggestion(
-                    "Pass --force to override another worker's active durable claim.",
-                ));
-            }
-            (holder, from_meta || live_info.slots.write_through)
-        }
-        DiskClaimState::Expired { previous_holder } => {
-            if !params.force && previous_holder != params.caller {
-                return Err(FesError::new(
-                    ErrorCode::LeaseHeld,
-                    format!(
-                        "cannot release lease on '{kb}:{}': expired durable claim held by '{previous_holder}', not '{}'",
-                        params.clean_id, params.caller
-                    ),
-                )
-                .with_suggestion("Pass --force to release another worker's expired claim."));
-            }
-            (previous_holder, true)
-        }
-        DiskClaimState::Unclaimed => return Ok(false),
-    };
-
-    scoped.require_capability(kb, Capability::Write)?;
-    let ops = durable_release_patch_ops(
-        live_info.tspec,
-        &live_info.slots,
-        &live_info.disk_status,
-        &live_info.fields,
-        &prev_holder,
-    );
-    if !ops.is_empty() {
-        exec_patch_locked(
-            scoped,
-            index,
-            &LockedPatchTarget {
-                handle: params.handle,
-                clean_id: params.clean_id,
-                rel_path: &rel_path,
-            },
-            &PatchRequest {
-                kb: Some(kb.to_owned()),
-                id: params.clean_id.to_owned(),
-                expect_hash: Some(live_info.content_hash.clone()),
-                reason: Some(format!("durable claim released by {}", params.caller)),
-                ops,
-                ..PatchRequest::default()
-            },
-            &guard,
-        )?;
-    }
-    let has_meta_holder =
-        record_meta || latest_durable_claim_meta_holder(params.handle, params.clean_id).is_some();
-    if has_meta_holder {
-        let eid = EntryId::parse_lenient(params.clean_id)?;
-        let record = build_release_meta_record(&DurableReleaseMeta {
-            clean_id: params.clean_id,
-            caller: params.caller,
-            previous_holder: &prev_holder,
-            force: params.force,
-        });
-        crate::ops_meta::append_meta_record_line(params.handle, &eid, &record)?;
-        index.sync_kb(&params.handle.as_disk_source())?;
-    }
-    Ok(true)
-}
-
-pub(crate) struct HeartbeatClaimParams<'a> {
-    pub handle: &'a KbHandle,
-    pub clean_id: &'a str,
-    pub worker: &'a str,
-    pub ttl_secs: Option<u64>,
-    pub info: &'a ClaimableEntryInfo<'a>,
-}
-
-/// Refreshes an active WAL lease (or re-establishes it from a durable on-disk claim)
-/// and updates `.kb/meta/` `durable_claim` expiry when a durable/write-through claim is active.
-pub(crate) fn heartbeat_claim_with_durable_refresh(
-    scoped: &ScopedLibrary<'_>,
-    index: &mut SqliteIndex,
-    params: &HeartbeatClaimParams<'_>,
-) -> Result<LeaseRecord, FesError> {
-    let kb = params.handle.name();
-    let ttl = params.info.slots.effective_ttl_secs(params.ttl_secs);
-    let current_assignee =
-        current_assignee_from_fields(&params.info.fields, &params.info.slots.assignee_field);
-    let disk_claim = inspect_disk_claim_state(&DiskClaimQuery {
-        handle: params.handle,
-        tspec: params.info.tspec,
-        slots: &params.info.slots,
-        clean_id: params.clean_id,
-        disk_status: &params.info.disk_status,
-        current_assignee,
-        enforce_frontmatter_holder: false,
-    });
     let key = params.handle.lease_key(params.clean_id);
-    if index.active_lease_for(&key)?.is_some() {
-        let updated = index.heartbeat_lease(&key, params.worker, ttl)?;
-        if disk_claim.active_holder() == Some(params.worker)
-            && scoped.permits(kb, Capability::Write)
-        {
-            let run_id = updated
-                .run_id
-                .as_deref()
-                .or_else(|| disk_claim.active_run_id());
-            crate::ops_queue_durable::record_durable_claim_renewed_meta(
-                params.handle,
-                index,
-                params.clean_id,
-                params.worker,
-                run_id,
-                updated.expires_at,
-            )?;
-        }
-        return Ok(updated);
-    }
-    match disk_claim {
-        DiskClaimState::Active { holder, .. } if holder != params.worker => Err(FesError::new(
-            ErrorCode::LeaseHeld,
-            format!(
-                "cannot heartbeat '{kb}:{}': durable claim held by '{holder}', not '{}'",
-                params.clean_id, params.worker
-            ),
-        )
-        .with_suggestion(format!(
-            "Wait for '{holder}' to release, or run `fes queue release {kb}:{} --force`.",
-            params.clean_id
-        ))),
-        DiskClaimState::Active { run_id, .. } => {
-            ensure_renewable_claim_state(kb, params.clean_id, params.info, "heartbeat")?;
-            let restored = index
-                .claim_lease(&key, params.worker, run_id.as_deref(), ttl)?
-                .lease;
-            if scoped.permits(kb, Capability::Write) {
-                crate::ops_queue_durable::record_durable_claim_renewed_meta(
-                    params.handle,
-                    index,
-                    params.clean_id,
-                    params.worker,
-                    run_id.as_deref(),
-                    restored.expires_at,
-                )?;
-            }
-            Ok(restored)
-        }
-        DiskClaimState::Expired { .. } | DiskClaimState::Unclaimed => {
-            index.heartbeat_lease(&key, params.worker, ttl)
-        }
+    if params.allow_same_worker_renewal {
+        index.claim_lease(&key, params.worker, params.run_id, ttl)
+    } else {
+        Ok(ClaimLeaseOutcome {
+            lease: index.claim_lease_if_unleased(&key, params.worker, params.run_id, ttl)?,
+            renewed: false,
+        })
     }
 }

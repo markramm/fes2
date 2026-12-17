@@ -23,6 +23,7 @@ static QUEUE_META_SEQ: AtomicU64 = AtomicU64::new(0);
 pub(crate) struct ClaimableSlots {
     pub state_field: String,
     pub assignee_field: String,
+    pub has_explicit_assignee_slot: bool,
     pub blocked_by_field: String,
     pub priority_field: String,
     pub rank_field: String,
@@ -107,15 +108,27 @@ pub(crate) fn claimable_slots_for(tspec: &TypeSpec) -> Option<ClaimableSlots> {
         .state_machine
         .as_ref()
         .map_or("status", |sm| sm.field.as_str());
+    let state_field = slot_str("state", default_state);
+    let has_explicit_assignee_slot = proto_map
+        .and_then(|m| m.get(serde_yaml::Value::String("assignee".to_owned())))
+        .and_then(serde_yaml::Value::as_str)
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty() && !s.eq_ignore_ascii_case("assignee"));
     let settled = tspec.effective_settled_states();
     let policy = rules::parse_claimable_policy_config(proto_map);
-    let effective_in_progress_state = policy
+    let raw_in_progress = policy
         .claimed_state
         .unwrap_or_else(|| slot_str("effective_in_progress_state", "in_progress"));
+    let effective_in_progress_state =
+        rules::canonicalize_state_name(tspec, &state_field, &raw_in_progress);
+    let release_state = policy
+        .release_state
+        .map(|st| rules::canonicalize_state_name(tspec, &state_field, &st));
 
     Some(ClaimableSlots {
-        state_field: slot_str("state", default_state),
+        state_field,
         assignee_field: slot_str("assignee", "assignee"),
+        has_explicit_assignee_slot,
         blocked_by_field: slot_str("blocked_by", "blocked_by"),
         priority_field: slot_str("priority", "priority"),
         rank_field: slot_str("rank", "rank"),
@@ -130,7 +143,7 @@ pub(crate) fn claimable_slots_for(tspec: &TypeSpec) -> Option<ClaimableSlots> {
         done_gates,
         settled,
         write_through: policy.write_through,
-        release_state: policy.release_state,
+        release_state,
         default_ttl_secs: policy.default_ttl_secs,
         claimable_states: policy.claimable_states,
         allow_reclaim_in_progress: policy.allow_reclaim_in_progress,

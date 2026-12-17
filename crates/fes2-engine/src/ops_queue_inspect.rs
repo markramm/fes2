@@ -1,7 +1,10 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::ops_queue::{collect_queue, sort_queue_items, target_handles};
-use crate::ops_queue_durable::{inspect_disk_claim_state, DiskClaimQuery, DiskClaimState};
+use crate::ops_queue_durable::{
+    inspect_disk_claim_state, is_disk_status_claimable_for, latest_durable_claim_released_after,
+    DiskClaimQuery, DiskClaimState,
+};
 use crate::ops_queue_gates::ClaimableEntryInfo;
 use crate::ops_queue_helpers::rules::{
     claimable_exclusion_reasons, future_retest_reason, is_excluded_for_retest_due,
@@ -110,7 +113,7 @@ struct CheckReadyTarget<'a> {
 }
 
 fn disk_claim_for_check_ready(target: &CheckReadyTarget<'_>, status: &str) -> DiskClaimState {
-    if target.active_lease.is_some() {
+    if !target.slots.write_through && target.active_lease.is_some() {
         return DiskClaimState::Unclaimed;
     }
     let Some(tspec) = target.handle.schema().types.get(target.entry_type) else {
@@ -123,7 +126,7 @@ fn disk_claim_for_check_ready(target: &CheckReadyTarget<'_>, status: &str) -> Di
         clean_id: target.id,
         disk_status: status,
         current_assignee: scalar_str(target.fields, &target.slots.assignee_field),
-        enforce_frontmatter_holder: false,
+        enforce_frontmatter_holder: target.slots.write_through,
     })
 }
 
@@ -176,8 +179,16 @@ fn diagnose_claimable_readiness(
         .unwrap_or("open")
         .to_owned();
     let disk_claim = disk_claim_for_check_ready(target, &status);
+    let active_lease = target.active_lease.clone().filter(|l| {
+        if slots.write_through {
+            disk_claim.active_holder() == Some(l.worker_id.as_str())
+        } else {
+            !latest_durable_claim_released_after(target.handle, id, l.claimed_at)
+        }
+    });
+    let lease_ttl_remaining_secs = active_lease.as_ref().and(target.lease_ttl_remaining_secs);
     let durable_holder = disk_claim.active_holder().map(str::to_owned);
-    let effective_status = if target.active_lease.is_some() || durable_holder.is_some() {
+    let effective_status = if active_lease.is_some() || durable_holder.is_some() {
         slots.effective_in_progress_state.clone()
     } else {
         status.clone()
@@ -187,21 +198,22 @@ fn diagnose_claimable_readiness(
     let mut reasons = Vec::new();
     let mut missing_gates = Vec::new();
 
-    let reclaim_expired = matches!(disk_claim, DiskClaimState::Expired { .. })
-        && (slots.write_through || slots.allows_in_progress_reclaim());
-    let status_ok = slots.is_state_claimable(&status)
-        || (reclaim_expired && status.eq_ignore_ascii_case(&slots.effective_in_progress_state));
+    let status_ok = if durable_holder.is_some() {
+        slots.is_state_claimable(&status)
+    } else {
+        is_disk_status_claimable_for(slots, &status, &disk_claim)
+    };
     if !status_ok {
         reasons.push(format!(
             "status is '{status}', expected one of [{}]",
             slots.dispatchable_states.join(", ")
         ));
     }
-    if let Some(lease) = &target.active_lease {
+    if let Some(lease) = &active_lease {
         reasons.push(format!(
             "active lease held by '{}' ({}s remaining)",
             lease.worker_id,
-            target.lease_ttl_remaining_secs.unwrap_or(0)
+            lease_ttl_remaining_secs.unwrap_or(0)
         ));
     } else if let Some(holder) = &durable_holder {
         reasons.push(format!("durable claim held by '{holder}'"));
@@ -246,8 +258,8 @@ fn diagnose_claimable_readiness(
         ready,
         status,
         effective_status,
-        active_lease: target.active_lease.clone(),
-        lease_ttl_remaining_secs: target.lease_ttl_remaining_secs,
+        active_lease,
+        lease_ttl_remaining_secs,
         unresolved_blocked_by,
         unresolved_depends_on,
         missing_gates,

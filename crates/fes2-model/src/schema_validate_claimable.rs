@@ -1,7 +1,37 @@
 use crate::error::{ErrorCode, FesError};
 use crate::param_bounds::validate_lease_ttl_secs;
-use crate::schema::TypeSpec;
+use crate::schema::{FieldType, TypeSpec};
 
+const ALLOWED_CLAIMABLE_KEYS: &[&str] = &[
+    "state",
+    "assignee",
+    "priority",
+    "rank",
+    "blocked_by",
+    "parked_awaiting",
+    "retest_after",
+    "dispatchable_states",
+    "effective_in_progress_state",
+    "review_state",
+    "approved_state",
+    "board",
+    "write_through",
+    "claimed_state",
+    "release_state",
+    "default_ttl_secs",
+    "claimable_states",
+    "allow_reclaim_in_progress",
+    "exclude_id_prefixes",
+    "exclude_types",
+    "exclude_assignees",
+    "exclude_if_present",
+    "exclude_blocked",
+    "exclude_fields",
+    "ask_for",
+    "ask_kind",
+    "park_until",
+    "ask_fields",
+];
 const ALLOWED_BOARD_GATE_KEYS: &[&str] = &["ready", "review", "done"];
 const ALLOWED_ASK_FIELD_KEYS: &[&str] = &["for", "kind", "park_until", "expires"];
 
@@ -16,10 +46,118 @@ pub(crate) fn validate_claimable_protocol(
     else {
         return Ok(());
     };
-    validate_claimable_write_through_config(type_name, claimable)?;
+    validate_claimable_known_keys(type_name, claimable)?;
+    validate_claimable_write_through_config(type_name, tspec, claimable)?;
     validate_claimable_exclusions(type_name, claimable)?;
     validate_claimable_ask_slots(type_name, claimable)?;
     validate_claimable_board_gates(type_name, claimable)?;
+    Ok(())
+}
+
+fn validate_claimable_known_keys(
+    type_name: &str,
+    claimable: &serde_yaml::Mapping,
+) -> Result<(), FesError> {
+    for (k, _) in claimable {
+        let key_str = k.as_str().ok_or_else(|| {
+            FesError::new(
+                ErrorCode::SchemaMismatch,
+                format!("type '{type_name}' protocols.claimable keys must be strings"),
+            )
+        })?;
+        if !ALLOWED_CLAIMABLE_KEYS.contains(&key_str) {
+            return Err(FesError::new(
+                ErrorCode::SchemaMismatch,
+                format!(
+                    "type '{type_name}' protocols.claimable contains unknown key '{key_str}'; allowed keys: {}",
+                    ALLOWED_CLAIMABLE_KEYS.join(", ")
+                ),
+            )
+            .with_did_you_mean(
+                ALLOWED_CLAIMABLE_KEYS
+                    .iter()
+                    .map(|s| (*s).to_owned())
+                    .collect(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn is_scalar_assignee_field_type(ft: FieldType) -> bool {
+    match ft {
+        FieldType::Text | FieldType::Select | FieldType::Ref => true,
+        FieldType::Number
+        | FieldType::Boolean
+        | FieldType::Date
+        | FieldType::Timestamp
+        | FieldType::Sequence
+        | FieldType::List
+        | FieldType::Object
+        | FieldType::RefList => false,
+    }
+}
+
+fn validate_write_through_assignee_field(
+    type_name: &str,
+    tspec: &TypeSpec,
+    claimable: &serde_yaml::Mapping,
+) -> Result<(), FesError> {
+    let write_through = claimable
+        .get(serde_yaml::Value::String("write_through".to_owned()))
+        .and_then(serde_yaml::Value::as_bool)
+        .unwrap_or(false);
+    if !write_through {
+        return Ok(());
+    }
+    let assignee_field = claimable
+        .get(serde_yaml::Value::String("assignee".to_owned()))
+        .and_then(serde_yaml::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("assignee");
+    let Some(fspec) = tspec.fields.get(assignee_field) else {
+        return Err(FesError::new(
+            ErrorCode::SchemaMismatch,
+            format!(
+                "type '{type_name}' enables protocols.claimable.write_through=true, which requires scalar field '{assignee_field}' to be declared in types.{type_name}.fields"
+            ),
+        ));
+    };
+    if !is_scalar_assignee_field_type(fspec.field_type) {
+        return Err(FesError::new(
+            ErrorCode::SchemaMismatch,
+            format!(
+                "type '{type_name}' enables protocols.claimable.write_through=true, but field '{assignee_field}' has incompatible type '{:?}' (expected scalar text, select, or ref)",
+                fspec.field_type
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_state_in_state_machine(
+    type_name: &str,
+    tspec: &TypeSpec,
+    key: &str,
+    value: &str,
+) -> Result<(), FesError> {
+    let Some(sm) = &tspec.state_machine else {
+        return Ok(());
+    };
+    if sm.states.is_empty() {
+        return Ok(());
+    }
+    if !sm.states.iter().any(|s| s.eq_ignore_ascii_case(value)) {
+        return Err(FesError::new(
+            ErrorCode::SchemaMismatch,
+            format!(
+                "type '{type_name}' protocols.claimable.{key} references state '{value}' not declared in state_machine.states ({})",
+                sm.states.join(", ")
+            ),
+        )
+        .with_did_you_mean(sm.states.clone()));
+    }
     Ok(())
 }
 
@@ -59,6 +197,7 @@ fn validate_optional_non_empty_str(
 
 fn validate_claimable_write_through_config(
     type_name: &str,
+    tspec: &TypeSpec,
     claimable: &serde_yaml::Mapping,
 ) -> Result<(), FesError> {
     validate_optional_bool(type_name, claimable, "write_through")?;
@@ -66,6 +205,23 @@ fn validate_claimable_write_through_config(
     validate_optional_non_empty_str(type_name, claimable, "claimed_state")?;
     validate_optional_non_empty_str(type_name, claimable, "release_state")?;
     validate_non_empty_string_list(type_name, claimable, "claimable_states")?;
+    validate_write_through_assignee_field(type_name, tspec, claimable)?;
+    for key in ["claimed_state", "release_state"] {
+        if let Some(val) = claimable
+            .get(serde_yaml::Value::String(key.to_owned()))
+            .and_then(serde_yaml::Value::as_str)
+        {
+            validate_state_in_state_machine(type_name, tspec, key, val.trim())?;
+        }
+    }
+    if let Some(seq) = claimable
+        .get(serde_yaml::Value::String("claimable_states".to_owned()))
+        .and_then(serde_yaml::Value::as_sequence)
+    {
+        for item in seq.iter().filter_map(serde_yaml::Value::as_str) {
+            validate_state_in_state_machine(type_name, tspec, "claimable_states", item.trim())?;
+        }
+    }
     if let Some(ttl_val) = claimable.get(serde_yaml::Value::String("default_ttl_secs".to_owned())) {
         let ttl = ttl_val.as_u64().ok_or_else(|| {
             FesError::new(
@@ -357,10 +513,16 @@ types:
           park_until: park_until
     fields:
       status: { type: select, options: [open, in_progress, done] }
+      assignee: { type: text }
 "#;
         assert!(KbSchema::parse_yaml(valid).is_ok());
 
         for (bad_fragment, expected_msg) in [
+            (
+                "exclude_assignee: [alice]",
+                "unknown key 'exclude_assignee'",
+            ),
+            ("write_through: true", "requires scalar field 'assignee'"),
             ("write_through: \"yes\"", "write_through"),
             ("allow_reclaim_in_progress: 1", "allow_reclaim_in_progress"),
             ("claimed_state: \"\"", "claimed_state"),

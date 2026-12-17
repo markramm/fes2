@@ -68,27 +68,25 @@ impl Default for ClaimableExclusions {
     }
 }
 
-/// Case-insensitive wildcard matcher supporting `*` (0+ chars) and `?` (1 char).
+/// Case-insensitive wildcard matcher supporting `*` (0+ chars) and `?` (1 char) in `O(T)` space.
 pub(crate) fn wildcard_matches_ci(pattern: &str, text: &str) -> bool {
     let pat: Vec<char> = pattern.trim().to_ascii_lowercase().chars().collect();
     let txt: Vec<char> = text.trim().to_ascii_lowercase().chars().collect();
-    let mut dp = vec![vec![false; txt.len() + 1]; pat.len() + 1];
-    dp[0][0] = true;
-    for i in 1..=pat.len() {
-        if pat[i - 1] == '*' {
-            dp[i][0] = dp[i - 1][0];
-        }
-    }
-    for i in 1..=pat.len() {
-        for j in 1..=txt.len() {
-            dp[i][j] = match pat[i - 1] {
-                '*' => dp[i - 1][j] || dp[i][j - 1],
-                '?' => dp[i - 1][j - 1],
-                ch => dp[i - 1][j - 1] && ch == txt[j - 1],
+    let mut prev = vec![false; txt.len() + 1];
+    let mut curr = vec![false; txt.len() + 1];
+    prev[0] = true;
+    for &p in &pat {
+        curr[0] = p == '*' && prev[0];
+        for (j, &t) in txt.iter().enumerate() {
+            curr[j + 1] = match p {
+                '*' => prev[j + 1] || curr[j],
+                '?' => prev[j],
+                ch => prev[j] && ch == t,
             };
         }
+        std::mem::swap(&mut prev, &mut curr);
     }
-    dp[pat.len()][txt.len()]
+    prev[txt.len()]
 }
 
 /// Returns `true` when `val` counts as present for `exclude_if_present`:
@@ -242,10 +240,14 @@ fn lookup_field<'a>(fields: &'a serde_json::Map<String, Value>, field: &str) -> 
 fn collect_entry_assignees(
     fields: &serde_json::Map<String, Value>,
     assignee_field: &str,
+    has_explicit_assignee_slot: bool,
 ) -> Vec<String> {
     let primary = field_assignees(fields, assignee_field);
     if !primary.is_empty() {
         return primary;
+    }
+    if has_explicit_assignee_slot {
+        return Vec::new();
     }
     for fallback in ["assignee", "owner"] {
         if fallback != assignee_field {
@@ -307,7 +309,11 @@ pub(crate) fn claimable_exclusion_reasons_filtered(
         }
     }
     if !slots.exclusions.exclude_assignees.is_empty() {
-        for assignee in collect_entry_assignees(fields, &slots.assignee_field) {
+        for assignee in collect_entry_assignees(
+            fields,
+            &slots.assignee_field,
+            slots.has_explicit_assignee_slot,
+        ) {
             if slots
                 .exclusions
                 .exclude_assignees

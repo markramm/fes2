@@ -60,6 +60,7 @@ pub(crate) fn collect_queue(
     let mut excluded_by_ref = HashMap::new();
     let mut items = Vec::new();
 
+    let mut valid_leases: HashSet<(String, String)> = HashSet::new();
     for h in handles {
         let mut relevant_types = Vec::new();
         for (tname, tspec) in &h.schema().types {
@@ -83,6 +84,9 @@ pub(crate) fn collect_queue(
                 let etype = row.entry_type.clone();
                 let lease = lease_map.get(&(h.name().to_owned(), eid.clone())).cloned();
                 let built = build_queue_item_from_row(h, row, slots, lease);
+                if built.item.lease.is_some() {
+                    valid_leases.insert((h.name().to_owned(), eid.clone()));
+                }
                 status_by_ref.insert(
                     (h.name().to_owned(), eid.clone()),
                     (etype, built.item.disk_status.clone()),
@@ -114,6 +118,11 @@ pub(crate) fn collect_queue(
             }
         }
     }
+
+    let active_leases: Vec<LeaseRecord> = active_leases
+        .into_iter()
+        .filter(|l| valid_leases.contains(&(l.kb.clone(), l.id.clone())))
+        .collect();
 
     let mut collected = CollectedQueue {
         items,
@@ -404,10 +413,11 @@ pub fn exec_queue_release(
             force: req.force,
         },
     )?;
-    let owner_check = (!req.force).then_some(caller);
     let key = handle.lease_key(&clean_id);
+    let owner_check =
+        (!req.force && !info.slots.write_through && !removed_durable).then_some(caller);
     let removed_wal = index.release_lease(&key, owner_check)?;
-    let action = if removed_wal || removed_durable {
+    let action = if removed_durable || (!info.slots.write_through && removed_wal) {
         "released"
     } else {
         "noop"
