@@ -271,3 +271,284 @@ fn cli_and_mcp_from_index_fallback_and_health_cache_path_parity() {
         hh_val["cache_db_path"]
     );
 }
+
+#[cfg(unix)]
+fn seed_b2_and_meta_log(root: &Path, cache_dir: &Path) {
+    assert_eq!(
+        run_fes(
+            root,
+            cache_dir,
+            &[
+                "create",
+                "-k",
+                "beta",
+                "-t",
+                "note",
+                "--id",
+                "b-2",
+                "--title",
+                "Beta Second",
+                "--body",
+                "Second cached body.",
+            ],
+        )
+        .0,
+        0
+    );
+    assert_eq!(
+        run_fes(
+            root,
+            cache_dir,
+            &[
+                "meta",
+                "log",
+                "beta:b-1",
+                "--kind",
+                "work-log",
+                "--note",
+                "SECRET-META-NOTE",
+            ],
+        )
+        .0,
+        0
+    );
+    assert_eq!(run_fes(root, cache_dir, &["health"]).0, 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn cli_from_index_batch_and_missing_entry_errors() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("ws");
+    let cache_dir = tmp.path().join("cache");
+    let cold_cache_dir = tmp.path().join("cold-cache");
+    std::fs::create_dir_all(&root).unwrap();
+    init_three_kb_library(&root, &cache_dir);
+    seed_b2_and_meta_log(&root, &cache_dir);
+
+    let mut guard = ChmodRestoreGuard::new();
+    guard.lock_dir(&root.join("beta"));
+    guard.lock_dir(&root.join("gamma"));
+
+    let (batch_code, batch_out, batch_err) = run_fes(
+        &root,
+        &cache_dir,
+        &[
+            "--format",
+            "json",
+            "get",
+            "alpha:a-1",
+            "beta:b-1",
+            "--from-index",
+        ],
+    );
+    assert_eq!(batch_code, 0, "batch get stderr: {batch_err}");
+    let batch_val: Value = serde_json::from_str(&batch_out).unwrap();
+    let arr = batch_val.as_array().unwrap();
+    assert_eq!(arr.len(), 2);
+    assert_eq!(arr[0]["from_index"], true);
+    assert_eq!(arr[1]["from_index"], true);
+
+    for (cdir, args) in [
+        (
+            &cache_dir,
+            vec![
+                "--format",
+                "json",
+                "get",
+                "beta:does-not-exist",
+                "--from-index",
+            ],
+        ),
+        (
+            &cache_dir,
+            vec![
+                "--format",
+                "json",
+                "get",
+                "alpha:a-1",
+                "beta:does-not-exist",
+                "--from-index",
+            ],
+        ),
+        (
+            &cold_cache_dir,
+            vec!["--format", "json", "get", "beta:b-1", "--from-index"],
+        ),
+    ] {
+        let (code, _, err) = run_fes(&root, cdir, &args);
+        assert_eq!(code, 1);
+        let err_json: Value = serde_json::from_str(&err).unwrap();
+        assert_eq!(err_json["error"]["code"], "NOT_FOUND");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cli_and_mcp_from_index_cold_copy_and_batch_roundtrip() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("ws");
+    let cache_dir = tmp.path().join("cache");
+    std::fs::create_dir_all(&root).unwrap();
+    init_three_kb_library(&root, &cache_dir);
+    seed_b2_and_meta_log(&root, &cache_dir);
+
+    let mut guard = ChmodRestoreGuard::new();
+    guard.lock_dir(&root.join("beta"));
+    guard.lock_dir(&root.join("gamma"));
+
+    let (cc_code, cc_out, _) = run_fes(
+        &root,
+        &cache_dir,
+        &[
+            "--format",
+            "json",
+            "orient",
+            "beta:b-1",
+            "--from-index",
+            "--cold-copy",
+        ],
+    );
+    assert_eq!(cc_code, 0);
+    let cc_val: Value = serde_json::from_str(&cc_out).unwrap();
+    assert_eq!(cc_val["from_index"], true);
+    assert_eq!(cc_val["cold_copy"], true);
+    assert!(
+        cc_val["sections"].is_null() || cc_val["sections"].as_object().is_none_or(|m| m.is_empty())
+    );
+    assert!(
+        cc_val["focal_entry"]["fields"].is_null()
+            || cc_val["focal_entry"]["fields"]
+                .as_object()
+                .is_none_or(|m| m.is_empty())
+    );
+    assert!(
+        cc_val["focal_entry"]["meta_tail"].is_null()
+            || cc_val["focal_entry"]["meta_tail"]
+                .as_array()
+                .is_none_or(|a| a.is_empty())
+    );
+    assert_eq!(cc_val["focal_entry"]["epistemic"]["state"], "unverified");
+
+    let (cct_code, cct_out, _) = run_fes(
+        &root,
+        &cache_dir,
+        &[
+            "--format",
+            "text",
+            "orient",
+            "beta:b-1",
+            "--from-index",
+            "--cold-copy",
+        ],
+    );
+    assert_eq!(cct_code, 0);
+    assert!(cct_out.contains("Cached body line 1."));
+    assert!(!cct_out.contains("SECRET-META-NOTE"));
+    assert!(!cct_out.contains("beta:b-1"));
+    assert!(!cct_out.contains("Focal Entry"));
+    assert!(!cct_out.contains("source: index"));
+    assert!(!cct_out.contains("unverified"));
+
+    run_mcp_from_index_checks(&root, &cache_dir);
+}
+
+#[cfg(unix)]
+fn run_mcp_from_index_checks(root: &Path, cache_dir: &Path) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fes2"))
+        .arg("-C")
+        .arg(root)
+        .arg("mcp")
+        .env("FES2_CACHE_DIR", cache_dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let mut sin = child.stdin.take().unwrap();
+        let reqs = [
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"kb_get","arguments":{"ids":["alpha:a-1","beta:b-2"],"from_index":true}}}),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kb_get","arguments":{"id":"beta:missing-id","from_index":true}}}),
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"kb_orient","arguments":{"id":"beta:b-1","from_index":true,"cold_copy":true}}}),
+            json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"kb_orient","arguments":{"from_index":true}}}),
+        ];
+        for r in reqs {
+            writeln!(sin, "{r}").unwrap();
+        }
+    }
+    let mcp_out = child.wait_with_output().unwrap();
+    assert_eq!(mcp_out.status.code(), Some(0));
+    let resps: Vec<Value> = String::from_utf8_lossy(&mcp_out.stdout)
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(resps.len(), 4);
+    assert_eq!(resps[0]["result"]["isError"], false);
+    let mcp_batch = resps[0]["result"]["structuredContent"].as_array().unwrap();
+    assert_eq!(mcp_batch.len(), 2);
+    assert_eq!(mcp_batch[0]["from_index"], true);
+    assert_eq!(mcp_batch[1]["from_index"], true);
+    assert_eq!(resps[1]["result"]["isError"], true);
+    assert!(resps[1]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("NOT_FOUND"));
+    assert_eq!(resps[2]["result"]["isError"], false);
+    assert_eq!(resps[2]["result"]["structuredContent"]["from_index"], true);
+    assert_eq!(resps[2]["result"]["structuredContent"]["cold_copy"], true);
+    let cold_txt = resps[2]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(cold_txt.contains("Cached body line 1."));
+    assert!(!cold_txt.contains("SECRET-META-NOTE"));
+    assert!(!cold_txt.contains("beta:b-1"));
+    assert!(!cold_txt.contains("unverified"));
+    assert!(!cold_txt.contains("[from_index]"));
+    assert_eq!(resps[3]["result"]["isError"], false);
+    assert_eq!(resps[3]["result"]["structuredContent"]["from_index"], true);
+    assert_eq!(
+        resps[3]["result"]["structuredContent"]["unreadable_kbs"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn cli_all_kbs_unreadable_behavior() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("ws");
+    let cache_dir = tmp.path().join("cache");
+    std::fs::create_dir_all(&root).unwrap();
+    init_three_kb_library(&root, &cache_dir);
+
+    let mut guard = ChmodRestoreGuard::new();
+    guard.lock_dir(&root.join("alpha"));
+    guard.lock_dir(&root.join("beta"));
+    guard.lock_dir(&root.join("gamma"));
+
+    for cmd in ["health", "orient", "query", "lint"] {
+        let (code, out, err) = run_fes(&root, &cache_dir, &["--format", "json", cmd]);
+        assert_eq!(code, 0, "{cmd} failed: {err}");
+        assert!(err.trim().is_empty(), "{cmd} json stderr not empty: {err}");
+        let val: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(val["unreadable_kbs"].as_array().unwrap().len(), 3);
+    }
+
+    let (t_code, _, t_err) = run_fes(&root, &cache_dir, &["--format", "text", "health"]);
+    assert_eq!(t_code, 0);
+    let err_lines: Vec<&str> = t_err.lines().filter(|l| !l.trim().is_empty()).collect();
+    assert_eq!(err_lines.len(), 1);
+    assert!(err_lines[0].contains("3 unreadable KB(s)"));
+
+    let (oi_code, oi_out, _) = run_fes(
+        &root,
+        &cache_dir,
+        &["--format", "json", "orient", "--from-index"],
+    );
+    assert_eq!(oi_code, 0);
+    let oi_val: Value = serde_json::from_str(&oi_out).unwrap();
+    assert_eq!(oi_val["from_index"], true);
+    assert_eq!(oi_val["unreadable_kbs"].as_array().unwrap().len(), 3);
+    assert!(oi_val["kbs"].as_array().unwrap().len() >= 2);
+}
