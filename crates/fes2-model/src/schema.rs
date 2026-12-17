@@ -381,6 +381,8 @@ pub struct KbSchema {
     pub types: BTreeMap<String, TypeSpec>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub orient_profiles: BTreeMap<String, OrientProfileSpec>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub archives: BTreeMap<String, crate::schema_archive::ArchiveRootSpec>,
 }
 
 impl KbSchema {

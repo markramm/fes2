@@ -171,7 +171,7 @@ fn unix_o_nofollow_flag() -> Option<i32> {
 }
 
 #[cfg(unix)]
-fn apply_nofollow(opts: &mut OpenOptions) {
+pub(crate) fn apply_nofollow(opts: &mut OpenOptions) {
     use std::os::unix::fs::OpenOptionsExt;
     if let Some(flag) = unix_o_nofollow_flag() {
         opts.custom_flags(flag);
@@ -179,10 +179,10 @@ fn apply_nofollow(opts: &mut OpenOptions) {
 }
 
 #[cfg(not(unix))]
-fn apply_nofollow(_opts: &mut OpenOptions) {}
+pub(crate) fn apply_nofollow(_opts: &mut OpenOptions) {}
 
 #[cfg(unix)]
-fn is_symlink_loop_io_error(err: &std::io::Error) -> bool {
+pub(crate) fn is_symlink_loop_io_error(err: &std::io::Error) -> bool {
     #[cfg(any(
         target_os = "macos",
         target_os = "ios",
@@ -217,7 +217,7 @@ fn is_symlink_loop_io_error(err: &std::io::Error) -> bool {
 }
 
 #[cfg(not(unix))]
-fn is_symlink_loop_io_error(_err: &std::io::Error) -> bool {
+pub(crate) fn is_symlink_loop_io_error(_err: &std::io::Error) -> bool {
     false
 }
 

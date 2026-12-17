@@ -1,7 +1,11 @@
+use crate::proviso_common::{
+    clean_opt, compute_effective_is_clean, copy_structured_coverage, explicit_is_clean,
+    extract_primary_source, is_extract_payload, is_ocr_grep_miss, is_operational_blocker,
+    join_non_empty_strings, normalize_outcome, parse_proviso_json, pick_str, verbatim_text_layer,
+};
 use fes2_model::{ErrorCode, FesError};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::io::Read;
 use std::path::Path;
 
 pub(crate) struct ParsedProvisoSweep {
@@ -16,92 +20,21 @@ pub(crate) fn parse_proviso_sweep(
     cli_scope: Option<String>,
     cli_note: Option<String>,
 ) -> Result<ParsedProvisoSweep, FesError> {
-    let raw = read_payload(path)?;
-    let root: Value = serde_json::from_str(&raw).map_err(|err| {
-        FesError::new(
-            ErrorCode::InvalidArgument,
-            format!("invalid Proviso JSON payload: {err}"),
-        )
-    })?;
-    let outcome_raw = root
-        .get("outcome")
-        .or_else(|| root.get("status"))
-        .and_then(Value::as_str)
-        .ok_or_else(|| {
-            FesError::new(
-                ErrorCode::ValidationFailed,
-                "Proviso payload missing 'outcome' string",
-            )
-        })?;
-    let normalized = outcome_raw
-        .trim()
-        .to_ascii_lowercase()
-        .replace(['_', '-', ' '], "");
+    let root = parse_proviso_json(path)?;
+    let is_investigate = is_investigate_bundle(&root);
+    let outcome_raw = resolve_sweep_outcome(&root, is_investigate)?;
+    let normalized = normalize_outcome(&outcome_raw);
 
-    let verdict = match normalized.as_str() {
-        "accessblocker" | "ratelimited" | "awaitinghuman" | "held" => {
-            return Err(FesError::new(
-                ErrorCode::ValidationFailed,
-                format!(
-                    "Proviso outcome '{outcome_raw}' cannot be recorded as a negative sweep"
-                ),
-            )
-            .with_suggestion(
-                "Log this operational blocker with 'fes meta log <id> --kind work-log --note \"...\"' instead of a sweep.",
-            ));
-        }
-        "verifiedabsence" => {
-            let is_clean = root
-                .get("coverage")
-                .and_then(|c| c.get("is_clean"))
-                .or_else(|| root.get("is_clean"))
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            if !is_clean {
-                return Err(FesError::new(
-                    ErrorCode::ValidationFailed,
-                    "Proviso VerifiedAbsence sweep requires coverage.is_clean == true",
-                )
-                .with_suggestion(
-                    "Incomplete coverage cannot corroborate absence; log with 'fes meta log <id> --kind work-log'.",
-                ));
-            }
-            "supports_absence".to_owned()
-        }
-        "hit" => "corroborates".to_owned(),
-        _ => {
-            return Err(FesError::new(
-                ErrorCode::ValidationFailed,
-                format!("unsupported Proviso outcome '{outcome_raw}'"),
-            )
-            .with_did_you_mean(
-                [
-                    "VerifiedAbsence",
-                    "Hit",
-                    "AccessBlocker",
-                    "RateLimited",
-                    "AwaitingHuman",
-                    "Held",
-                ]
-                .map(str::to_owned)
-                .to_vec(),
-            ));
-        }
-    };
-
-    let scope = cli_scope
-        .or_else(|| pick_str(&root, &["scope", "source", "query"]))
-        .unwrap_or_else(|| "proviso".to_owned());
-    let note = cli_note
-        .or_else(|| pick_str(&root, &["note", "summary"]))
-        .unwrap_or_else(|| format!("Proviso {outcome_raw} sweep on {scope}"));
+    let verdict = evaluate_sweep_verdict(&root, &outcome_raw, &normalized, is_investigate)?;
+    let scope = derive_sweep_scope(&root, cli_scope);
+    let note = derive_sweep_note(&root, cli_note, &outcome_raw, &scope);
 
     let mut data = BTreeMap::new();
     data.insert(
         "proviso_outcome".to_owned(),
-        Value::String(outcome_raw.to_owned()),
+        Value::String(outcome_raw.clone()),
     );
-    copy_coverage_fields(&root, &mut data);
+    copy_sweep_metadata(&root, &normalized, is_investigate, &mut data);
 
     Ok(ParsedProvisoSweep {
         scope,
@@ -111,42 +44,299 @@ pub(crate) fn parse_proviso_sweep(
     })
 }
 
-fn read_payload(path: &Path) -> Result<String, FesError> {
-    if path == Path::new("-") {
-        let mut buf = String::new();
-        std::io::stdin().read_to_string(&mut buf).map_err(|e| {
-            FesError::new(
-                ErrorCode::IoError,
-                format!("failed reading Proviso payload from stdin: {e}"),
-            )
-        })?;
-        return Ok(buf);
-    }
-    std::fs::read_to_string(path).map_err(|e| {
-        FesError::new(
-            ErrorCode::IoError,
-            format!("failed reading Proviso file '{}': {e}", path.display()),
+fn evaluate_sweep_verdict(
+    root: &Value,
+    outcome_raw: &str,
+    normalized: &str,
+    is_investigate: bool,
+) -> Result<String, FesError> {
+    if is_operational_blocker(normalized) {
+        return Err(FesError::new(
+            ErrorCode::ValidationFailed,
+            format!("Proviso outcome '{outcome_raw}' cannot be recorded as a negative sweep"),
         )
+        .with_suggestion(
+            "Log this operational blocker with 'fes meta log <id> --kind work-log --note \"...\"' instead of a sweep.",
+        ));
+    }
+    if is_ocr_grep_miss(root, normalized) {
+        return Err(FesError::new(
+            ErrorCode::ValidationFailed,
+            "Proviso extract OCR grep miss (outcome='Hit', grep_matched=false) cannot be recorded as a sweep",
+        )
+        .with_suggestion(
+            "OCR misses do not corroborate hits or absence; log with 'fes meta log <id> --kind work-log --note \"...\"'.",
+        ));
+    }
+    match normalized {
+        "verifiedabsence" => {
+            ensure_clean_absence(root, is_investigate)?;
+            Ok("supports_absence".to_owned())
+        }
+        "hit" => {
+            if is_investigate && !is_investigate_complete(root) {
+                return Err(incomplete_investigate_error());
+            }
+            Ok("corroborates".to_owned())
+        }
+        _ => Err(FesError::new(
+            ErrorCode::ValidationFailed,
+            format!("unsupported Proviso outcome '{outcome_raw}'"),
+        )
+        .with_did_you_mean(
+            [
+                "VerifiedAbsence",
+                "Hit",
+                "AccessBlocker",
+                "RateLimited",
+                "AwaitingHuman",
+                "Held",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        )),
+    }
+}
+
+fn ensure_clean_absence(root: &Value, is_investigate: bool) -> Result<(), FesError> {
+    if is_investigate {
+        if !is_investigate_complete(root) || has_unclean_investigate_child(root) {
+            return Err(incomplete_investigate_error());
+        }
+        return Ok(());
+    }
+    if is_extract_payload(root) {
+        if verbatim_text_layer(root) == Some(false) {
+            return Err(FesError::new(
+                ErrorCode::ValidationFailed,
+                "Proviso extract with non-verbatim OCR text layer (verbatim_text_layer=false) cannot corroborate VerifiedAbsence",
+            )
+            .with_suggestion(
+                "Log OCR-only negative checks with 'fes meta log <id> --kind work-log --note \"...\"'.",
+            ));
+        }
+        if let Some(explicit) = explicit_is_clean(root) {
+            return if explicit {
+                Ok(())
+            } else {
+                Err(unclean_absence_error())
+            };
+        }
+        if root.get("coverage").is_some() && !compute_effective_is_clean(root) {
+            return Err(unclean_absence_error());
+        }
+        return Ok(());
+    }
+    if !compute_effective_is_clean(root) {
+        return Err(unclean_absence_error());
+    }
+    Ok(())
+}
+
+fn incomplete_investigate_error() -> FesError {
+    FesError::new(
+        ErrorCode::ValidationFailed,
+        "Proviso investigate bundle requires summary.is_complete == true with clean child outcomes",
+    )
+    .with_suggestion(
+        "Incomplete investigate bundles cannot corroborate absence; log partial coverage with 'fes meta log <id> --kind work-log --note \"...\"'.",
+    )
+}
+
+fn unclean_absence_error() -> FesError {
+    FesError::new(
+        ErrorCode::ValidationFailed,
+        "Proviso VerifiedAbsence sweep requires coverage.is_clean == true (or non-empty queried with empty rate_limited/errored)",
+    )
+    .with_suggestion(
+        "Incomplete coverage cannot corroborate absence; log with 'fes meta log <id> --kind work-log --note \"...\"'.",
+    )
+}
+
+fn is_investigate_bundle(root: &Value) -> bool {
+    root.get("outcomes").is_some()
+        || root
+            .get("summary")
+            .and_then(|s| s.get("is_complete"))
+            .is_some()
+        || root.get("investigated_sources").is_some()
+}
+
+fn resolve_sweep_outcome(root: &Value, is_investigate: bool) -> Result<String, FesError> {
+    if let Some(s) = root
+        .get("outcome")
+        .or_else(|| root.get("status"))
+        .and_then(Value::as_str)
+    {
+        return Ok(s.to_owned());
+    }
+    if is_investigate {
+        if let Some(s) = root
+            .get("summary")
+            .and_then(|sm| sm.get("outcome"))
+            .and_then(Value::as_str)
+        {
+            return Ok(s.to_owned());
+        }
+        if let Some(derived) = derive_investigate_outcome(root) {
+            return Ok(derived);
+        }
+    }
+    Err(FesError::new(
+        ErrorCode::ValidationFailed,
+        "Proviso payload missing 'outcome' string",
+    ))
+}
+
+fn derive_investigate_outcome(root: &Value) -> Option<String> {
+    let items: Vec<&Value> = match root.get("outcomes")? {
+        Value::Object(map) => map.values().collect(),
+        Value::Array(arr) => arr.iter().collect(),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => return None,
+    };
+    let mut saw_absence = false;
+    for child in items {
+        let raw = child
+            .get("outcome")
+            .or_else(|| child.get("status"))
+            .and_then(Value::as_str)?;
+        let norm = normalize_outcome(raw);
+        if is_operational_blocker(&norm) || norm == "hit" {
+            return Some(raw.to_owned());
+        }
+        if norm == "verifiedabsence" {
+            saw_absence = true;
+        }
+    }
+    saw_absence.then(|| "VerifiedAbsence".to_owned())
+}
+
+fn is_investigate_complete(root: &Value) -> bool {
+    root.get("summary")
+        .and_then(|s| s.get("is_complete"))
+        .and_then(Value::as_bool)
+        == Some(true)
+}
+
+fn has_unclean_investigate_child(root: &Value) -> bool {
+    let items: Vec<&Value> = match root.get("outcomes") {
+        Some(Value::Object(map)) => map.values().collect(),
+        Some(Value::Array(arr)) => arr.iter().collect(),
+        None | Some(Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_)) => {
+            return false;
+        }
+    };
+    items.into_iter().any(|child| {
+        let bad_outcome = child
+            .get("outcome")
+            .or_else(|| child.get("status"))
+            .and_then(Value::as_str)
+            .is_some_and(|raw| {
+                let norm = normalize_outcome(raw);
+                is_operational_blocker(&norm) || norm == "hit"
+            });
+        bad_outcome || explicit_is_clean(child) == Some(false)
     })
 }
 
-fn pick_str(root: &Value, keys: &[&str]) -> Option<String> {
-    for key in keys {
-        if let Some(s) = root.get(*key).and_then(Value::as_str) {
-            let trimmed = s.trim();
-            if !trimmed.is_empty() {
-                return Some(trimmed.to_owned());
-            }
-        }
-    }
-    None
+fn derive_sweep_scope(root: &Value, cli_scope: Option<String>) -> String {
+    clean_opt(cli_scope)
+        .or_else(|| pick_str(root, &["scope", "source"]))
+        .or_else(|| extract_primary_source(root))
+        .or_else(|| pick_str(root, &["target"]))
+        .or_else(|| derive_investigated_sources_scope(root))
+        .unwrap_or_else(|| "proviso".to_owned())
 }
 
-fn copy_coverage_fields(root: &Value, data: &mut BTreeMap<String, Value>) {
+fn derive_investigated_sources_scope(root: &Value) -> Option<String> {
+    if let Some(joined) = join_non_empty_strings(root.get("investigated_sources")) {
+        return Some(joined);
+    }
+    let map = root.get("outcomes")?.as_object()?;
+    let mut keys: Vec<String> = map
+        .keys()
+        .map(|k| k.trim().to_owned())
+        .filter(|k| !k.is_empty())
+        .collect();
+    keys.sort();
+    (!keys.is_empty()).then(|| keys.join(", "))
+}
+
+fn derive_sweep_note(
+    root: &Value,
+    cli_note: Option<String>,
+    outcome_raw: &str,
+    scope: &str,
+) -> String {
+    if let Some(n) = clean_opt(cli_note) {
+        return n;
+    }
+    if let Some(n) = pick_str(root, &["note"]) {
+        return n;
+    }
+    let base = pick_str(root, &["searched"])
+        .or_else(|| pick_str(root, &["summary"]))
+        .unwrap_or_else(|| format!("Proviso {outcome_raw} sweep on {scope}"));
+    let mut suffixes = Vec::new();
+    for (key, label) in [("not_searched", "not_searched"), ("caveats", "caveats")] {
+        let val = root
+            .get(key)
+            .or_else(|| root.get("coverage").and_then(|c| c.get(key)));
+        if let Some(joined) = join_non_empty_strings(val) {
+            suffixes.push(format!("{label}: {joined}"));
+        }
+    }
+    if suffixes.is_empty() {
+        base
+    } else {
+        format!("{base} ({})", suffixes.join("; "))
+    }
+}
+
+fn copy_sweep_metadata(
+    root: &Value,
+    normalized: &str,
+    is_investigate: bool,
+    data: &mut BTreeMap<String, Value>,
+) {
     let cov = root.get("coverage");
-    for key in ["is_clean", "asked", "not_searched", "caveats"] {
-        if let Some(val) = cov.and_then(|c| c.get(key)).or_else(|| root.get(key)) {
+    if normalized == "verifiedabsence" {
+        let clean = if is_investigate {
+            is_investigate_complete(root)
+        } else if is_extract_payload(root) && cov.is_none() && explicit_is_clean(root).is_none() {
+            true
+        } else {
+            compute_effective_is_clean(root)
+        };
+        data.insert("is_clean".to_owned(), Value::Bool(clean));
+    } else if let Some(explicit) = explicit_is_clean(root) {
+        data.insert("is_clean".to_owned(), Value::Bool(explicit));
+    }
+    for key in ["asked", "not_searched", "caveats"] {
+        if let Some(val) = root.get(key).or_else(|| cov.and_then(|c| c.get(key))) {
             data.insert(key.to_owned(), val.clone());
         }
     }
+    for key in [
+        "searched",
+        "probes",
+        "target",
+        "raw_sha256",
+        "archived",
+        "provenance",
+        "investigated_sources",
+    ] {
+        if let Some(val) = root.get(key) {
+            data.insert(key.to_owned(), val.clone());
+        }
+    }
+    if is_investigate {
+        if let Some(summary) = root.get("summary") {
+            data.insert("summary".to_owned(), summary.clone());
+        }
+    }
+    if let Some(vtl) = verbatim_text_layer(root) {
+        data.insert("verbatim_text_layer".to_owned(), Value::Bool(vtl));
+    }
+    copy_structured_coverage(root, data);
 }

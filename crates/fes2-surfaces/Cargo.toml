@@ -28,6 +28,7 @@ name = "fes"
 path = "src/bin/fes.rs"
 
 [dependencies]
+chrono.workspace = true
 clap.workspace = true
 fes2-engine.workspace = true
 fes2-model.workspace = true

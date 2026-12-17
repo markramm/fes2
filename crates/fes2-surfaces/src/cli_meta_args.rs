@@ -1,4 +1,4 @@
-use clap::{Subcommand, ValueEnum};
+use clap::{Args, Subcommand, ValueEnum};
 use fes2_model::{EpistemicState, InitTemplate, MetaKind};
 
 const VERIFY_HELP: &str = "\
@@ -6,22 +6,33 @@ PROVENANCE & SOURCE-TIER RULES:
   - Positive verifications (`--verdict verified`) require an external `--source` (or `--source-hash`).
   - Internal KB handles (`kb:<id>` or `<known-kb>:<id>`) are rejected as self-citations unless `epistemic.allow_kb_self_citation: true`.
   - Tiers `1A` (primary artifact), `1B` (official record), and `2` (corroborated secondary) can promote to `verified` (with external `--source`).
-  - Tier `3` (uncorroborated/preliminary) is recorded for auditability but cannot promote an entry to `verified`.";
+  - Tier `3` (uncorroborated/preliminary) is recorded for auditability but cannot promote an entry to `verified`.
+
+PROVISO HIT INGEST (--from-proviso <PATH|->):
+  - Accepts real Proviso `Hit` JSON from single-source searches (`results[0].url` / `results[0].meta.record_id` -> `proviso:record:<id>`) and `extract` (`target`, `raw_sha256`, `archived.extracted.sha256`, `matches[0]`, `provenance.verbatim_text_layer`).
+  - Computes `--as-of` automatically from `now - coverage.cache_age_s` unless `--as-of` is explicitly passed.
+  - Requires explicit `--source-tier 1A|1B|2` (never auto-promotes `web`/`news`/`gdelt` or arbitrary `extract` URLs to `1A`).
+  - Refuses `VerifiedAbsence`, `AccessBlocker`, `RateLimited`, `AwaitingHuman`, `Held`, and OCR grep misses (`grep_matched: false`).
+  - PIPEFAIL NOTE: Proviso returns non-zero exit codes `10` (Hit) and `11` (VerifiedAbsence). Under `set -euo pipefail`, capture stdout + exit code before piping:
+      rc=0; proviso ... --json >\"$TMP\" || rc=$?; [ \"$rc\" -eq 10 ] && fes meta verify <id> --from-proviso \"$TMP\" --source-tier 1B --note \"...\"";
 
 const SWEEP_PROVISO_HELP: &str = "\
 PROVISO JSON SCHEMA (--from-proviso <PATH|->):
   Required fields:
     outcome (or status):
-      \"VerifiedAbsence\"  Corroborates absence (verdict=supports_absence); REQUIRES coverage.is_clean == true.
-      \"Hit\"              Positive hit (verdict=corroborates).
+      \"VerifiedAbsence\"  Corroborates absence (verdict=supports_absence).
+                         Search: requires `coverage.is_clean == true` (or legacy v0.2.0 fallback: non-empty `coverage.queried` with empty `rate_limited`/`errored`).
+                         Extract: retains `target`, `raw_sha256`, `archived`, `provenance.verbatim_text_layer` (refuses OCR `verbatim_text_layer: false`).
+                         Investigate: requires `summary.is_complete == true` with clean child outcomes.
+      \"Hit\"              Positive hit (verdict=corroborates); refuses OCR misses (`grep_matched: false`).
       \"AccessBlocker\" / \"RateLimited\" / \"AwaitingHuman\" / \"Held\":
                          Rejected as sweeps; log instead with `fes meta log <id> --kind work-log`.
-    coverage.is_clean:   Boolean; must be `true` for VerifiedAbsence.
-  Optional fields:
-    scope / source / query, note / summary,
-    coverage: { \"is_clean\": true, \"asked\": [...], \"not_searched\": [...], \"caveats\": [...] }
-  Example:
-    {\"outcome\":\"VerifiedAbsence\",\"scope\":\"pacer-2026\",\"coverage\":{\"is_clean\":true,\"asked\":[\"docket-9\"],\"not_searched\":[]}}";
+  Metadata & defaults:
+    Derives default `scope` from `asked[0].source` / `probes[0].source` / `target` / `investigated_sources` (never raw `query`),
+    derives default `note` from `searched` + `not_searched`/`caveats`, and preserves `searched`, `probes`, `coverage.{queried,responsive,cache_age_s}`, `raw_sha256`, and `archived`.
+  PIPEFAIL NOTE (exit codes 10=Hit, 11=VerifiedAbsence):
+    Under `set -euo pipefail`, capture stdout + exit code first:
+      rc=0; proviso ... --json >\"$TMP\" || rc=$?; [ \"$rc\" -eq 11 ] && fes meta sweep <id> --from-proviso \"$TMP\"";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum OutputFormat {
@@ -118,6 +129,56 @@ impl From<CliMetaKind> for MetaKind {
     }
 }
 
+#[derive(Debug, Args)]
+pub struct MetaVerifyArgs {
+    /// Entry ID or `<kb>:<id>` handle
+    pub id: String,
+    #[arg(short = 'k', long = "kb")]
+    pub kb: Option<String>,
+    /// Content selector to hash-anchor (`entry`, `field:<name>`, `^block-id`, `block:^id`, `#heading`, `heading:slug`, or `quote`)
+    #[arg(long, default_value = "entry")]
+    pub target: String,
+    /// Exact quoted phrase from body when `--target quote` is used (whitespace-normalized)
+    #[arg(long, allow_hyphen_values = true)]
+    pub quote: Option<String>,
+    /// External citation, file path, URL, or primary-source identifier (no `kb:*` self-citations)
+    #[arg(long = "source")]
+    pub source_ref: Option<String>,
+    /// Epistemic source tier (`1A`, `1B`, `2` promote with external `--source`; `3` cannot promote to `verified`)
+    #[arg(long = "source-tier")]
+    pub source_tier: Option<String>,
+    /// BLAKE3/SHA-256 hash of preserved raw source artifact (`blake3:...` / `sha256:...`)
+    #[arg(long = "source-hash")]
+    pub source_hash: Option<String>,
+    /// Hash of extracted/OCR layer used for verification
+    #[arg(long = "layer-hash")]
+    pub layer_hash: Option<String>,
+    /// Specific page, docket line, byte range, or DOM locator within source
+    #[arg(long = "locator")]
+    pub locator: Option<String>,
+    /// Short verbatim excerpt supporting verification
+    #[arg(long = "excerpt", allow_hyphen_values = true)]
+    pub excerpt: Option<String>,
+    /// Effective source date or timestamp (`YYYY-MM-DD` / RFC3339)
+    #[arg(long = "as-of")]
+    pub as_of: Option<String>,
+    /// Import structured Proviso Hit JSON file (`-` for stdin)
+    #[arg(long = "from-proviso")]
+    pub from_proviso: Option<std::path::PathBuf>,
+    /// Editorial verdict (`verified`, `wrong`, `overstated`, `understated`, `unconfirmed`)
+    #[arg(long, default_value = "verified")]
+    pub verdict: String,
+    /// Prior verification record ID (e.g. `m-...`) to explicitly supersede when quote text or anchor changed
+    #[arg(long)]
+    pub supersedes: Option<String>,
+    /// Actor recording the verification (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
+    #[arg(long)]
+    pub author: Option<String>,
+    /// Verification notes (optional with --from-proviso)
+    #[arg(long, allow_hyphen_values = true)]
+    pub note: Option<String>,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum MetaSubcommand {
     /// List companion `.kb/meta/` records and live verification freshness
@@ -132,51 +193,7 @@ pub enum MetaSubcommand {
     },
     /// Record a hash-anchored verification on `entry`, `field:<name>`, `^block-id`, `#heading`, or `quote`
     #[command(after_help = VERIFY_HELP)]
-    Verify {
-        /// Entry ID or `<kb>:<id>` handle
-        id: String,
-        #[arg(short = 'k', long = "kb")]
-        kb: Option<String>,
-        /// Content selector to hash-anchor (`entry`, `field:<name>`, `^block-id`, `block:^id`, `#heading`, `heading:slug`, or `quote`)
-        #[arg(long, default_value = "entry")]
-        target: String,
-        /// Exact quoted phrase from body when `--target quote` is used (whitespace-normalized)
-        #[arg(long, allow_hyphen_values = true)]
-        quote: Option<String>,
-        /// External citation, file path, URL, or primary-source identifier (no `kb:*` self-citations)
-        #[arg(long = "source")]
-        source_ref: Option<String>,
-        /// Epistemic source tier (`1A`, `1B`, `2` promote with external `--source`; `3` cannot promote to `verified`)
-        #[arg(long = "source-tier")]
-        source_tier: Option<String>,
-        /// BLAKE3/SHA-256 hash of preserved raw source artifact (`blake3:...` / `sha256:...`)
-        #[arg(long = "source-hash")]
-        source_hash: Option<String>,
-        /// Hash of extracted/OCR layer used for verification
-        #[arg(long = "layer-hash")]
-        layer_hash: Option<String>,
-        /// Specific page, docket line, byte range, or DOM locator within source
-        #[arg(long = "locator")]
-        locator: Option<String>,
-        /// Short verbatim excerpt supporting verification
-        #[arg(long = "excerpt", allow_hyphen_values = true)]
-        excerpt: Option<String>,
-        /// Effective source date or timestamp (`YYYY-MM-DD` / RFC3339)
-        #[arg(long = "as-of")]
-        as_of: Option<String>,
-        /// Editorial verdict (`verified`, `wrong`, `overstated`, `understated`, `unconfirmed`)
-        #[arg(long, default_value = "verified")]
-        verdict: String,
-        /// Prior verification record ID (e.g. `m-...`) to explicitly supersede when quote text or anchor changed
-        #[arg(long)]
-        supersedes: Option<String>,
-        /// Actor recording the verification (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
-        #[arg(long)]
-        author: Option<String>,
-        /// Verification notes
-        #[arg(long, allow_hyphen_values = true)]
-        note: String,
-    },
+    Verify(Box<MetaVerifyArgs>),
     /// Record a search sweep (`negative` logs coverage; `supports_absence` corroborates an absence claim; `contradicts` contests a positive hypothesis)
     #[command(after_long_help = SWEEP_PROVISO_HELP)]
     Sweep {

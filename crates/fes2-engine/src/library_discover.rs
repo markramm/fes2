@@ -249,14 +249,17 @@ fn load_standalone_kb(
         Ok(handle) => {
             let lib_name = format!("local-{}", handle.name());
             let cache_db_path = compute_cache_db_path(&lib_name, kb_dir, cache_dir_override)?;
+            let archives = crate::library_archives::resolve_archive_roots_for_kb(
+                &handle.schema().archives,
+                kb_dir,
+                false,
+            )?;
             let mut kbs = BTreeMap::new();
             kbs.insert(handle.name().to_owned(), handle);
-            Ok(LibraryContext::new(
-                lib_name,
-                cache_db_path,
-                kbs,
-                Vec::new(),
-            ))
+            Ok(
+                LibraryContext::new(lib_name, cache_db_path, kbs, Vec::new())
+                    .with_archives(archives),
+            )
         }
         Err(err) if err.code == ErrorCode::PermissionDenied => {
             let fallback_name = kb_dir
@@ -439,13 +442,18 @@ pub(crate) fn load_from_library_toml(
         )?;
     }
 
+    let mut archives = crate::library_archives::resolve_archive_roots_for_toml(
+        &parsed.archives,
+        &contain_root,
+        &canonical_toml,
+        is_trusted,
+    )?;
+    crate::library_archives::merge_kb_archive_roots(&kbs, &mut archives, is_trusted)?;
     let cache_db_path = compute_cache_db_path(&parsed.library, &contain_root, cache_dir_override)?;
-    Ok(LibraryContext::new(
-        parsed.library,
-        cache_db_path,
-        kbs,
-        unreadable_kbs,
-    ))
+    Ok(
+        LibraryContext::new(parsed.library, cache_db_path, kbs, unreadable_kbs)
+            .with_archives(archives),
+    )
 }
 
 fn collect_toml_library_roots(
@@ -560,11 +568,11 @@ fn load_named_user_library(
             &mut unreadable_kbs,
         )?;
     }
+    let mut archives = BTreeMap::new();
+    crate::library_archives::merge_kb_archive_roots(&kbs, &mut archives, true)?;
     let cache_db_path = compute_cache_db_path(lib_name, Path::new(lib_name), cache_dir_override)?;
-    Ok(LibraryContext::new(
-        lib_name.to_owned(),
-        cache_db_path,
-        kbs,
-        unreadable_kbs,
-    ))
+    Ok(
+        LibraryContext::new(lib_name.to_owned(), cache_db_path, kbs, unreadable_kbs)
+            .with_archives(archives),
+    )
 }

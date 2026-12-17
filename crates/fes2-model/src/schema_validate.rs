@@ -42,6 +42,7 @@ impl KbSchema {
         for (prof_name, prof) in &self.orient_profiles {
             crate::schema_validate_orient::validate_orient_profile(prof_name, prof)?;
         }
+        crate::schema_archive::validate_archive_roots(&self.archives)?;
         Ok(())
     }
 
