@@ -8,7 +8,7 @@ kind: feature
 milestone: M4
 priority: high
 rank: 6
-status: accepted
+status: done
 touches:
   - fes2-surfaces
 tracks:
