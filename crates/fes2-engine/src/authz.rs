@@ -49,6 +49,20 @@ impl<'a> ScopedLibrary<'a> {
         self.principal
     }
 
+    pub fn archives(
+        &self,
+    ) -> &'a std::collections::BTreeMap<String, crate::library_archives::ConfiguredArchiveRoot>
+    {
+        self.ctx.archives()
+    }
+
+    pub fn archive(
+        &self,
+        name: &str,
+    ) -> Option<&'a crate::library_archives::ConfiguredArchiveRoot> {
+        self.ctx.archive(name)
+    }
+
     pub fn permits(&self, kb: &str, cap: Capability) -> bool {
         if cap != Capability::Read
             && self

@@ -572,6 +572,11 @@ pub(crate) fn build_rpc_ops_discovery() -> serde_json::Value {
         "queue_transition": { "params": { "id": "required", "to_status": "required", "worker_id": "optional", "reason": "optional", "release_lease": true, "force": false } },
         "queue_pulse": { "params": { "kb": "optional", "since": "optional", "limit": 25 } },
         "commit": { "params": { "ids": "required[]", "message": "required", "dry_run": false } },
+        "artifact_attach": { "params": { "kb": "optional", "archive_root": "optional", "source_hash": "optional", "source_ref": "optional" } },
+        "artifact_attach_layer": { "params": { "kb": "optional", "source_hash": "required", "layer_kind": "required", "content": "optional", "archive_root": "optional", "layer_hash": "optional", "supersedes_layer_hash": "optional" } },
+        "artifact_ingest_proviso": { "params": { "kb": "optional", "payload": "required", "archive_root": "optional", "supersedes_layer_hash": "optional" } },
+        "artifact_verify": { "params": { "kb": "optional" } },
+        "artifact_slice": { "params": { "kb": "optional", "hash": "required", "layer_hash": "optional", "locator": "required (line:N|lines:N-M)" } },
         "sync": { "params": { "kb": "optional", "embed": false } },
         "health": { "params": {} }
     }"#;

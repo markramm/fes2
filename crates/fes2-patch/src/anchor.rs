@@ -1,5 +1,8 @@
 use crate::document::ParsedEntry;
-use fes2_model::{ErrorCode, FesError, MetaAnchorTarget, MetaKind, MetaRecord, VerificationStatus};
+use fes2_model::{
+    ErrorCode, FesError, MetaAnchorTarget, MetaKind, MetaRecord, SupersededLayerIndex,
+    VerificationStatus,
+};
 
 pub fn compute_blake3_hex(bytes: &[u8]) -> String {
     format!("blake3:{}", blake3::hash(bytes).to_hex())
@@ -171,6 +174,47 @@ pub fn evaluate_verification(doc: &ParsedEntry, record: &MetaRecord) -> Option<V
             reason: err.message,
         }),
     }
+}
+
+/// Evaluates whether a `MetaRecord` verification is still `Fresh` or `Stale` against current `doc`
+/// and any superseded derived `layer_hash`es recorded in `.kb/artifacts/manifest.jsonl`.
+pub fn evaluate_verification_with_superseded_layers(
+    doc: &ParsedEntry,
+    record: &MetaRecord,
+    superseded_layers: Option<&SupersededLayerIndex>,
+) -> Option<VerificationStatus> {
+    let status = evaluate_verification(doc, record)?;
+    if !matches!(status, VerificationStatus::Fresh) {
+        return Some(status);
+    }
+    let Some(idx) = superseded_layers.filter(|m| !m.is_empty()) else {
+        return Some(status);
+    };
+    let layer_hash = record
+        .data
+        .get("layer_hash")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let Some(layer_raw) = layer_hash else {
+        return Some(status);
+    };
+    let source_hash = record
+        .data
+        .get("source_hash")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(newer_layer) = idx.replacement_for(source_hash, layer_raw) {
+        return Some(VerificationStatus::Stale {
+            recorded_hash: layer_raw.to_owned(),
+            current_hash: Some(newer_layer.to_owned()),
+            reason: format!(
+                "anchored artifact layer_hash '{layer_raw}' was superseded by '{newer_layer}'"
+            ),
+        });
+    }
+    Some(status)
 }
 
 pub fn encode_meta_jsonl_line(record: &MetaRecord) -> Result<String, FesError> {

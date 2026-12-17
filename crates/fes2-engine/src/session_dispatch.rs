@@ -2,8 +2,8 @@ use crate::authz::{Authorizer, ScopedLibrary};
 use crate::library::LibraryContext;
 use crate::ops_sync::{exec_sync, SyncDispatchMeta};
 use crate::{
-    fs_lock, ops_commit, ops_lint, ops_meta, ops_migrate, ops_orient, ops_queue, ops_queue_durable,
-    ops_queue_inspect, ops_queue_workflows, ops_read, ops_schema, ops_write,
+    fs_lock, ops_artifact, ops_commit, ops_lint, ops_meta, ops_migrate, ops_orient, ops_queue,
+    ops_queue_durable, ops_queue_inspect, ops_queue_workflows, ops_read, ops_schema, ops_write,
 };
 use fes2_index::{SemanticQueryContext, SqliteIndex, SqliteReadPool};
 use fes2_model::{split_entry_ref, ErrorCode, FesError, Outcome, Principal, Request};
@@ -31,7 +31,9 @@ pub fn is_read_only_request(request: &Request) -> bool {
         | Request::QueueOldest(_)
         | Request::QueueRetestDue(_)
         | Request::QueueAsks(_)
-        | Request::QueuePulse(_) => true,
+        | Request::QueuePulse(_)
+        | Request::ArtifactVerify(_)
+        | Request::ArtifactSlice(_) => true,
         Request::Orient(req) => req.claim_worker.is_none(),
         Request::Create(_)
         | Request::Patch(_)
@@ -49,6 +51,9 @@ pub fn is_read_only_request(request: &Request) -> bool {
         | Request::QueueAbsorb(_)
         | Request::QueueTransition(_)
         | Request::Commit(_)
+        | Request::ArtifactAttach(_)
+        | Request::ArtifactAttachLayer(_)
+        | Request::ArtifactIngestProviso(_)
         | Request::Sync { .. }
         | Request::Init(_)
         | Request::Feedback(_)
@@ -202,6 +207,11 @@ pub(crate) fn extract_scoped_kbs(req: &Request) -> Option<Vec<String>> {
         Request::QueueAbsorb(q) => single(&q.kb, &q.id),
         Request::QueueTransition(q) => single(&q.kb, &q.id),
         Request::QueuePulse(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
+        Request::ArtifactAttach(a) => a.kb.as_ref().map(|k| vec![k.clone()]),
+        Request::ArtifactAttachLayer(a) => a.kb.as_ref().map(|k| vec![k.clone()]),
+        Request::ArtifactIngestProviso(a) => a.kb.as_ref().map(|k| vec![k.clone()]),
+        Request::ArtifactVerify(a) => a.kb.as_ref().map(|k| vec![k.clone()]),
+        Request::ArtifactSlice(a) => a.kb.as_ref().map(|k| vec![k.clone()]),
         Request::Commit(c) if !c.ids.is_empty() => {
             let mut kbs = BTreeSet::new();
             for id in &c.ids {
@@ -284,6 +294,12 @@ pub(crate) fn dispatch_read_only(
         Request::QueuePulse(req) => {
             ops_queue::exec_queue_pulse(scoped, index, &req).map(Outcome::QueuePulse)
         }
+        Request::ArtifactVerify(req) => {
+            ops_artifact::exec_artifact_verify(scoped, index, &req).map(Outcome::ArtifactVerify)
+        }
+        Request::ArtifactSlice(req) => {
+            ops_artifact::exec_artifact_slice(scoped, &req).map(Outcome::ArtifactSlice)
+        }
         Request::Create(_)
         | Request::Patch(_)
         | Request::Move(_)
@@ -300,6 +316,9 @@ pub(crate) fn dispatch_read_only(
         | Request::QueueAbsorb(_)
         | Request::QueueTransition(_)
         | Request::Commit(_)
+        | Request::ArtifactAttach(_)
+        | Request::ArtifactAttachLayer(_)
+        | Request::ArtifactIngestProviso(_)
         | Request::Sync { .. }
         | Request::Init(_)
         | Request::Feedback(_)
@@ -374,6 +393,23 @@ pub(crate) fn dispatch_with_index(
         | Request::QueueTransition(_)
         | Request::QueuePulse(_)) => dispatch_queue_request(scoped, index, q),
         Request::Commit(req) => ops_commit::exec_commit(scoped, index, &req).map(Outcome::Commit),
+        Request::ArtifactAttach(req) => {
+            ops_artifact::exec_artifact_attach(scoped, index, &req).map(Outcome::ArtifactAttach)
+        }
+        Request::ArtifactAttachLayer(req) => {
+            ops_artifact::exec_artifact_attach_layer(scoped, index, &req)
+                .map(Outcome::ArtifactAttach)
+        }
+        Request::ArtifactIngestProviso(req) => {
+            ops_artifact::exec_artifact_ingest_proviso(scoped, index, &req)
+                .map(Outcome::ArtifactAttach)
+        }
+        Request::ArtifactVerify(req) => {
+            ops_artifact::exec_artifact_verify(scoped, index, &req).map(Outcome::ArtifactVerify)
+        }
+        Request::ArtifactSlice(req) => {
+            ops_artifact::exec_artifact_slice(scoped, &req).map(Outcome::ArtifactSlice)
+        }
         Request::Init(req) => {
             scoped.require_host_admin("init")?;
             fs_lock::exec_init(&req).map(Outcome::Init)
@@ -468,6 +504,11 @@ fn dispatch_queue_request(
         | Request::Lint(_)
         | Request::Feedback(_)
         | Request::Commit(_)
+        | Request::ArtifactAttach(_)
+        | Request::ArtifactAttachLayer(_)
+        | Request::ArtifactIngestProviso(_)
+        | Request::ArtifactVerify(_)
+        | Request::ArtifactSlice(_)
         | Request::Migrate(_)
         | Request::Sync { .. }
         | Request::Health => Err(FesError::new(

@@ -3,6 +3,7 @@
 //! Physically isolated from `rusqlite` and `fes2-patch` by Cargo workspace DAG rules (ADR-0006 §1).
 
 pub mod cli_args;
+pub mod cli_artifact_args;
 pub mod cli_convert;
 pub mod cli_meta_args;
 mod cli_meta_convert;
@@ -31,6 +32,7 @@ mod proviso;
 mod proviso_common;
 mod proviso_verify;
 pub mod render;
+mod render_artifact;
 mod render_markdown;
 mod render_orient;
 pub mod render_queue;
@@ -133,6 +135,11 @@ where
                     return 1;
                 }
             }
+            if let Outcome::ArtifactVerify(verify) = &outcome {
+                if verify.error_count > 0 {
+                    return 1;
+                }
+            }
             0
         }
         Err(err) => {
@@ -191,6 +198,11 @@ fn should_hide_entry_fields(request: &Request) -> bool {
         | Request::QueueTransition(_)
         | Request::QueuePulse(_)
         | Request::Commit(_)
+        | Request::ArtifactAttach(_)
+        | Request::ArtifactAttachLayer(_)
+        | Request::ArtifactIngestProviso(_)
+        | Request::ArtifactVerify(_)
+        | Request::ArtifactSlice(_)
         | Request::Migrate(_)
         | Request::Sync { .. }
         | Request::Health => false,
@@ -260,6 +272,7 @@ fn dispatch_transport_command(cmd: &Commands, cwd: &Path, format: OutputFormat) 
         | Commands::Move { .. }
         | Commands::Delete { .. }
         | Commands::Meta(_)
+        | Commands::Artifact(_)
         | Commands::Queue(_)
         | Commands::Commit { .. }
         | Commands::Lint { .. }
@@ -400,6 +413,11 @@ fn exec_batch_step(
         | Request::QueueTransition(_)
         | Request::QueuePulse(_)
         | Request::Commit(_)
+        | Request::ArtifactAttach(_)
+        | Request::ArtifactAttachLayer(_)
+        | Request::ArtifactIngestProviso(_)
+        | Request::ArtifactVerify(_)
+        | Request::ArtifactSlice(_)
         | Request::Sync { .. }
         | Request::Health) => {
             let sess = match session {

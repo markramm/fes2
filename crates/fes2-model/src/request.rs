@@ -1,3 +1,7 @@
+use crate::artifact::{
+    ArtifactAttachLayerRequest, ArtifactAttachRequest, ArtifactIngestProvisoRequest,
+    ArtifactSliceRequest, ArtifactVerifyRequest,
+};
 use crate::epistemic::EpistemicState;
 use crate::meta::MetaKind;
 use crate::queue::{
@@ -522,6 +526,11 @@ define_request_enum! {
         QueueTransition(QueueTransitionRequest) => "queue_transition",
         QueuePulse(QueuePulseRequest) => "queue_pulse",
         Commit(CommitRequest) => "commit",
+        ArtifactAttach(ArtifactAttachRequest) => "artifact_attach",
+        ArtifactAttachLayer(ArtifactAttachLayerRequest) => "artifact_attach_layer",
+        ArtifactIngestProviso(ArtifactIngestProvisoRequest) => "artifact_ingest_proviso",
+        ArtifactVerify(ArtifactVerifyRequest) => "artifact_verify",
+        ArtifactSlice(ArtifactSliceRequest) => "artifact_slice",
     ]
 }
 

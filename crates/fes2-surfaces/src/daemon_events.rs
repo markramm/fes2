@@ -34,15 +34,15 @@ impl DaemonEvent {
     }
 }
 
-pub fn event_for_request(req: &Request, outcome: &Outcome) -> Option<DaemonEvent> {
-    let payload = || serde_json::to_value(outcome).unwrap_or(Value::Null);
-    let outcome_kb = || match outcome {
+fn outcome_kb(outcome: &Outcome) -> Option<String> {
+    match outcome {
         Outcome::Write(w) => Some(w.kb.clone()),
         Outcome::Meta(m) => Some(m.kb.clone()),
         Outcome::Lease(l) => Some(l.kb.clone()),
         Outcome::QueueReview(r) => Some(r.kb.clone()),
         Outcome::QueuePullNext(p) => p.lease.as_ref().map(|l| l.kb.clone()),
         Outcome::Orient(o) => o.focal_entry.as_ref().map(|f| f.kb.clone()),
+        Outcome::ArtifactAttach(a) => Some(a.kb.clone()),
         Outcome::Init(_)
         | Outcome::Query(_)
         | Outcome::Entry(_)
@@ -61,12 +61,18 @@ pub fn event_for_request(req: &Request, outcome: &Outcome) -> Option<DaemonEvent
         | Outcome::QueueAsks(_)
         | Outcome::QueuePulse(_)
         | Outcome::Commit(_)
+        | Outcome::ArtifactVerify(_)
+        | Outcome::ArtifactSlice(_)
         | Outcome::Migrate(_)
         | Outcome::Sync(_)
         | Outcome::Health(_) => None,
-    };
+    }
+}
+
+pub fn event_for_request(req: &Request, outcome: &Outcome) -> Option<DaemonEvent> {
+    let payload = || serde_json::to_value(outcome).unwrap_or(Value::Null);
     let single =
-        |name: &'static str| outcome_kb().map(|kb| DaemonEvent::for_kb(name, kb, payload()));
+        |name: &'static str| outcome_kb(outcome).map(|kb| DaemonEvent::for_kb(name, kb, payload()));
     match req {
         Request::Create(c) if !c.dry_run => single("entry.created"),
         Request::Patch(p) if !p.dry_run => single("entry.patched"),
@@ -74,6 +80,9 @@ pub fn event_for_request(req: &Request, outcome: &Outcome) -> Option<DaemonEvent
         Request::Delete(d) if !d.dry_run => single("entry.deleted"),
         Request::MetaAppend(_) => single("meta.appended"),
         Request::MetaResolve(_) => single("meta.resolved"),
+        Request::ArtifactAttach(_) => single("artifact.attached"),
+        Request::ArtifactAttachLayer(_) => single("artifact.layer_attached"),
+        Request::ArtifactIngestProviso(_) => single("artifact.ingested"),
         Request::QueueClaim(_)
         | Request::QueueHeartbeat(_)
         | Request::QueueTransition(_)
@@ -131,6 +140,8 @@ pub fn event_for_request(req: &Request, outcome: &Outcome) -> Option<DaemonEvent
         | Request::QueueAsks(_)
         | Request::QueuePulse(_)
         | Request::Commit(_)
+        | Request::ArtifactVerify(_)
+        | Request::ArtifactSlice(_)
         | Request::Migrate(_)
         | Request::Sync { .. }
         | Request::Health => None,

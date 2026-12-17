@@ -349,11 +349,12 @@ pub(crate) fn eval_verification_state(
     parsed: &fes2_patch::ParsedEntry,
     rec: &MetaRecord,
     superseded_ids: &BTreeSet<&str>,
+    superseded_layers: Option<&fes2_model::SupersededLayerIndex>,
 ) -> &'static str {
     if superseded_ids.contains(rec.id.as_str()) {
         return "superseded";
     }
-    match fes2_patch::evaluate_verification(parsed, rec) {
+    match fes2_patch::evaluate_verification_with_superseded_layers(parsed, rec, superseded_layers) {
         Some(VerificationStatus::Fresh) => "fresh",
         Some(VerificationStatus::Stale { .. }) => "stale",
         Some(VerificationStatus::Superseded { .. }) => "superseded",

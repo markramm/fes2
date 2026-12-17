@@ -1,3 +1,4 @@
+pub use crate::cli_artifact_args::{ArtifactSubcommand, CliArtifactLayerKind};
 pub use crate::cli_meta_args::{
     CliEpistemic, CliMetaKind, CliTemplate, MetaSubcommand, OutputFormat,
 };
@@ -313,6 +314,10 @@ pub enum Commands {
     /// Inspect or append hash-anchored verifications, negative sweeps, challenges, and logs
     #[command(subcommand)]
     Meta(MetaSubcommand),
+
+    /// Attach, ingest, slice, and verify immutable primary-source artifacts and derived layers
+    #[command(subcommand)]
+    Artifact(ArtifactSubcommand),
 
     /// Multi-agent queue inspection, ephemeral WAL TTL leases, status transitions, and pulse
     #[command(subcommand)]

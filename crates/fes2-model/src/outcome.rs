@@ -1,3 +1,4 @@
+use crate::artifact::{ArtifactAttachOutcome, ArtifactSliceOutcome, ArtifactVerifyOutcome};
 use crate::authz::{RetentionPolicy, StorageKind};
 use crate::epistemic::{EpistemicState, EpistemicSummary, MatchVerdict};
 use crate::error::{ErrorCode, FesError};
@@ -34,6 +35,7 @@ pub const KNOWN_LINT_RULES: &[&str] = &[
     "status_epistemic_mismatch",
     "stale_verification",
     "compromised_premise",
+    "artifact_integrity",
 ];
 
 fn default_hop() -> usize {
@@ -368,6 +370,9 @@ pub enum Outcome {
     Lease(crate::queue::LeaseOutcome),
     QueuePulse(QueuePulseOutcome),
     Commit(CommitOutcome),
+    ArtifactAttach(ArtifactAttachOutcome),
+    ArtifactVerify(ArtifactVerifyOutcome),
+    ArtifactSlice(ArtifactSliceOutcome),
     Migrate(MigrateOutcome),
     Sync(SyncOutcome),
     Health(HealthOutcome),
@@ -401,6 +406,9 @@ impl Outcome {
             | Self::Lease(_)
             | Self::QueuePulse(_)
             | Self::Commit(_)
+            | Self::ArtifactAttach(_)
+            | Self::ArtifactVerify(_)
+            | Self::ArtifactSlice(_)
             | Self::Migrate(_)
             | Self::Sync(_) => &[],
         }
@@ -432,6 +440,9 @@ impl Outcome {
             Self::Lease(_) => "lease",
             Self::QueuePulse(_) => "queue_pulse",
             Self::Commit(_) => "commit",
+            Self::ArtifactAttach(_) => "artifact_attach",
+            Self::ArtifactVerify(_) => "artifact_verify",
+            Self::ArtifactSlice(_) => "artifact_slice",
             Self::Migrate(_) => "migrate",
             Self::Sync(_) => "sync",
             Self::Health(_) => "health",
@@ -439,94 +450,49 @@ impl Outcome {
     }
 
     pub fn from_tagged_value(kind: &str, value: serde_json::Value) -> Result<Self, FesError> {
-        let decode_err = |err: serde_json::Error| {
-            FesError::new(
-                ErrorCode::InvalidArgument,
-                format!("failed decoding outcome '{kind}': {err}"),
-            )
-        };
+        fn dec<T: serde::de::DeserializeOwned>(
+            kind: &str,
+            value: serde_json::Value,
+            wrap: fn(T) -> Outcome,
+        ) -> Result<Outcome, FesError> {
+            serde_json::from_value(value).map(wrap).map_err(|err| {
+                FesError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("failed decoding outcome '{kind}': {err}"),
+                )
+            })
+        }
         match kind {
-            "init" => serde_json::from_value(value)
-                .map(Self::Init)
-                .map_err(decode_err),
-            "orient" => serde_json::from_value(value)
-                .map(|o| Self::Orient(Box::new(o)))
-                .map_err(decode_err),
-            "query" => serde_json::from_value(value)
-                .map(|q| Self::Query(Box::new(q)))
-                .map_err(decode_err),
-            "entry" => serde_json::from_value(value)
-                .map(|e| Self::Entry(Box::new(e)))
-                .map_err(decode_err),
-            "entries" => serde_json::from_value(value)
-                .map(Self::Entries)
-                .map_err(decode_err),
-            "section" => serde_json::from_value(value)
-                .map(Self::Section)
-                .map_err(decode_err),
-            "write" => serde_json::from_value(value)
-                .map(Self::Write)
-                .map_err(decode_err),
-            "meta" => serde_json::from_value(value)
-                .map(Self::Meta)
-                .map_err(decode_err),
-            "neighbors" => serde_json::from_value(value)
-                .map(Self::Neighbors)
-                .map_err(decode_err),
-            "schema" => serde_json::from_value(value)
-                .map(Self::Schema)
-                .map_err(decode_err),
-            "lint" => serde_json::from_value(value)
-                .map(Self::Lint)
-                .map_err(decode_err),
-            "feedback" => serde_json::from_value(value)
-                .map(Self::Feedback)
-                .map_err(decode_err),
-            "queue_board" => serde_json::from_value(value)
-                .map(Self::QueueBoard)
-                .map_err(decode_err),
-            "queue_ready" => serde_json::from_value(value)
-                .map(Self::QueueReady)
-                .map_err(decode_err),
-            "queue_check_ready" => serde_json::from_value(value)
-                .map(Self::QueueCheckReady)
-                .map_err(decode_err),
-            "queue_review_queue" => serde_json::from_value(value)
-                .map(Self::QueueReviewQueue)
-                .map_err(decode_err),
-            "queue_oldest" => serde_json::from_value(value)
-                .map(Self::QueueOldest)
-                .map_err(decode_err),
-            "queue_retest_due" => serde_json::from_value(value)
-                .map(Self::QueueRetestDue)
-                .map_err(decode_err),
-            "queue_asks" => serde_json::from_value(value)
-                .map(Self::QueueAsks)
-                .map_err(decode_err),
-            "queue_pull_next" => serde_json::from_value(value)
-                .map(Self::QueuePullNext)
-                .map_err(decode_err),
-            "queue_review" => serde_json::from_value(value)
-                .map(Self::QueueReview)
-                .map_err(decode_err),
-            "lease" => serde_json::from_value(value)
-                .map(Self::Lease)
-                .map_err(decode_err),
-            "queue_pulse" => serde_json::from_value(value)
-                .map(Self::QueuePulse)
-                .map_err(decode_err),
-            "commit" => serde_json::from_value(value)
-                .map(Self::Commit)
-                .map_err(decode_err),
-            "migrate" => serde_json::from_value(value)
-                .map(Self::Migrate)
-                .map_err(decode_err),
-            "sync" => serde_json::from_value(value)
-                .map(Self::Sync)
-                .map_err(decode_err),
-            "health" => serde_json::from_value(value)
-                .map(Self::Health)
-                .map_err(decode_err),
+            "init" => dec(kind, value, Self::Init),
+            "orient" => dec(kind, value, |o| Self::Orient(Box::new(o))),
+            "query" => dec(kind, value, |q| Self::Query(Box::new(q))),
+            "entry" => dec(kind, value, |e| Self::Entry(Box::new(e))),
+            "entries" => dec(kind, value, Self::Entries),
+            "section" => dec(kind, value, Self::Section),
+            "write" => dec(kind, value, Self::Write),
+            "meta" => dec(kind, value, Self::Meta),
+            "neighbors" => dec(kind, value, Self::Neighbors),
+            "schema" => dec(kind, value, Self::Schema),
+            "lint" => dec(kind, value, Self::Lint),
+            "feedback" => dec(kind, value, Self::Feedback),
+            "queue_board" => dec(kind, value, Self::QueueBoard),
+            "queue_ready" => dec(kind, value, Self::QueueReady),
+            "queue_check_ready" => dec(kind, value, Self::QueueCheckReady),
+            "queue_review_queue" => dec(kind, value, Self::QueueReviewQueue),
+            "queue_oldest" => dec(kind, value, Self::QueueOldest),
+            "queue_retest_due" => dec(kind, value, Self::QueueRetestDue),
+            "queue_asks" => dec(kind, value, Self::QueueAsks),
+            "queue_pull_next" => dec(kind, value, Self::QueuePullNext),
+            "queue_review" => dec(kind, value, Self::QueueReview),
+            "lease" => dec(kind, value, Self::Lease),
+            "queue_pulse" => dec(kind, value, Self::QueuePulse),
+            "commit" => dec(kind, value, Self::Commit),
+            "artifact_attach" => dec(kind, value, Self::ArtifactAttach),
+            "artifact_verify" => dec(kind, value, Self::ArtifactVerify),
+            "artifact_slice" => dec(kind, value, Self::ArtifactSlice),
+            "migrate" => dec(kind, value, Self::Migrate),
+            "sync" => dec(kind, value, Self::Sync),
+            "health" => dec(kind, value, Self::Health),
             _ => Err(FesError::new(
                 ErrorCode::InvalidArgument,
                 format!("unknown outcome kind '{kind}'"),
