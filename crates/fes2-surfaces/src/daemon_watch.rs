@@ -1,0 +1,394 @@
+use crate::daemon::DaemonState;
+use crate::daemon_events::DaemonEvent;
+use notify::event::ModifyKind;
+use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use serde_json::json;
+use std::collections::BTreeSet;
+use std::path::{Component, Path, PathBuf};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Default low-frequency reconciliation interval so missed OS watcher events self-heal
+/// without burning idle CPU.
+pub const DEFAULT_FALLBACK_SYNC_INTERVAL_MS: u64 = 30_000;
+
+const DEFAULT_DEBOUNCE_WINDOW: Duration = Duration::from_millis(80);
+const MAX_DEBOUNCE_WAIT: Duration = Duration::from_millis(240);
+const SHUTDOWN_POLL_SLICE: Duration = Duration::from_millis(50);
+const MAX_DRAIN_PER_TICK: usize = 256;
+
+#[derive(Debug, Clone)]
+pub(crate) struct WatchedKbRoot {
+    pub kb: String,
+    pub canon_root: PathBuf,
+}
+
+pub(crate) struct ArmedWatcher {
+    watcher: Option<RecommendedWatcher>,
+    rx: mpsc::Receiver<notify::Result<Event>>,
+    roots: Vec<WatchedKbRoot>,
+}
+
+/// Synchronously arms the OS `notify` recursive watcher on all KB root directories before
+/// `start_daemon` returns so external edits immediately after startup are never missed.
+pub(crate) fn arm_kb_watcher(kb_root_map: &[(String, PathBuf)]) -> ArmedWatcher {
+    let mut roots: Vec<WatchedKbRoot> = kb_root_map
+        .iter()
+        .map(|(kb, root)| WatchedKbRoot {
+            kb: kb.clone(),
+            canon_root: std::fs::canonicalize(root).unwrap_or_else(|_| root.clone()),
+        })
+        .collect();
+    // Match most-specific (longest) root path first if any KB roots share an ancestor.
+    roots.sort_by(|a, b| {
+        b.canon_root
+            .as_os_str()
+            .len()
+            .cmp(&a.canon_root.as_os_str().len())
+            .then_with(|| a.kb.cmp(&b.kb))
+    });
+
+    let (tx, rx) = mpsc::channel::<notify::Result<Event>>();
+    let mut watcher = notify::recommended_watcher(move |res| {
+        let _ = tx.send(res);
+    })
+    .ok();
+    if let Some(w) = watcher.as_mut() {
+        for root in &roots {
+            let _ = w.watch(&root.canon_root, RecursiveMode::Recursive);
+        }
+    }
+    ArmedWatcher { watcher, rx, roots }
+}
+
+/// Runs the debounced OS `notify` watch loop with a low-frequency fallback reconciliation sweep,
+/// exiting cleanly and dropping the OS watcher when `state.is_shutting_down()` flips.
+pub(crate) fn run_watch_loop(
+    state: Arc<DaemonState>,
+    armed: ArmedWatcher,
+    fallback_interval_ms: u64,
+) {
+    let ArmedWatcher { watcher, rx, roots } = armed;
+    let effective_fallback_ms = if fallback_interval_ms == 0 {
+        DEFAULT_FALLBACK_SYNC_INTERVAL_MS
+    } else {
+        fallback_interval_ms.max(100)
+    };
+    let fallback_interval = Duration::from_millis(effective_fallback_ms);
+    let mut pending_kbs: BTreeSet<String> = BTreeSet::new();
+    let mut first_pending_at: Option<Instant> = None;
+    let mut debounce_deadline: Option<Instant> = None;
+    let mut next_fallback = Instant::now() + fallback_interval;
+    let mut channel_open = true;
+
+    while !state.is_shutting_down() {
+        let now = Instant::now();
+        let next_wakeup = match debounce_deadline {
+            Some(deadline) => deadline.min(next_fallback),
+            None => next_fallback,
+        };
+        let wait = next_wakeup
+            .saturating_duration_since(now)
+            .min(SHUTDOWN_POLL_SLICE);
+
+        if channel_open {
+            match rx.recv_timeout(wait) {
+                Ok(ev_res) => {
+                    ingest_notify_result(
+                        ev_res,
+                        &roots,
+                        &mut pending_kbs,
+                        &mut first_pending_at,
+                        &mut debounce_deadline,
+                    );
+                    for _ in 0..MAX_DRAIN_PER_TICK {
+                        match rx.try_recv() {
+                            Ok(more) => ingest_notify_result(
+                                more,
+                                &roots,
+                                &mut pending_kbs,
+                                &mut first_pending_at,
+                                &mut debounce_deadline,
+                            ),
+                            Err(mpsc::TryRecvError::Empty) => break,
+                            Err(mpsc::TryRecvError::Disconnected) => {
+                                channel_open = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => {
+                    channel_open = false;
+                }
+            }
+        } else {
+            std::thread::sleep(wait);
+        }
+
+        if state.is_shutting_down() {
+            break;
+        }
+
+        let now = Instant::now();
+        if debounce_deadline.is_some_and(|d| now >= d) && !pending_kbs.is_empty() {
+            let kbs: Vec<String> = std::mem::take(&mut pending_kbs).into_iter().collect();
+            first_pending_at = None;
+            debounce_deadline = None;
+            sync_and_broadcast_kbs(&state, Some(&kbs));
+        } else if now >= next_fallback {
+            next_fallback = now + fallback_interval;
+            pending_kbs.clear();
+            first_pending_at = None;
+            debounce_deadline = None;
+            sync_and_broadcast_kbs(&state, None);
+        }
+    }
+
+    drop(watcher);
+}
+
+fn ingest_notify_result(
+    ev_res: notify::Result<Event>,
+    roots: &[WatchedKbRoot],
+    pending_kbs: &mut BTreeSet<String>,
+    first_pending_at: &mut Option<Instant>,
+    debounce_deadline: &mut Option<Instant>,
+) {
+    let matched: Vec<String> = match ev_res {
+        Ok(event) => match_event_to_kbs(roots, &event),
+        Err(_) => roots.iter().map(|r| r.kb.clone()).collect(),
+    };
+    if matched.is_empty() {
+        return;
+    }
+    for kb in matched {
+        pending_kbs.insert(kb);
+    }
+    let now = Instant::now();
+    let first = *first_pending_at.get_or_insert(now);
+    let max_deadline = first + MAX_DEBOUNCE_WAIT;
+    let next_deadline = (now + DEFAULT_DEBOUNCE_WINDOW).min(max_deadline);
+    *debounce_deadline = Some(next_deadline);
+}
+
+fn should_process_event_kind(kind: &EventKind) -> bool {
+    match kind {
+        EventKind::Access(_) => false,
+        EventKind::Create(_)
+        | EventKind::Modify(_)
+        | EventKind::Remove(_)
+        | EventKind::Any
+        | EventKind::Other => true,
+    }
+}
+
+fn match_event_to_kbs(roots: &[WatchedKbRoot], event: &Event) -> Vec<String> {
+    if !should_process_event_kind(&event.kind) {
+        return Vec::new();
+    }
+    let allow_dir_event = matches!(
+        event.kind,
+        EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
+    );
+    let mut out = BTreeSet::new();
+    for raw_path in &event.paths {
+        let Some(root) = find_root_for_path(roots, raw_path) else {
+            continue;
+        };
+        if is_relevant_kb_path(&root.canon_root, raw_path)
+            || (allow_dir_event && is_watchable_directory_event(&root.canon_root, raw_path))
+        {
+            out.insert(root.kb.clone());
+        }
+    }
+    out.into_iter().collect()
+}
+
+fn find_root_for_path<'a>(roots: &'a [WatchedKbRoot], path: &Path) -> Option<&'a WatchedKbRoot> {
+    roots.iter().find(|r| path.starts_with(&r.canon_root))
+}
+
+/// Returns `true` when `event_path` inside `kb_root` is a tracked KB source file
+/// (`.md`, `.kb/meta/*.jsonl`, or root `kb.yaml`), explicitly ignoring `.kb/cache*`,
+/// `.git/`, `.fes2-tmp-*`, and any path traversing or ending at a symlink.
+pub fn is_relevant_kb_path(kb_root: &Path, event_path: &Path) -> bool {
+    let Some(components) = extract_safe_rel_components(kb_root, event_path) else {
+        return false;
+    };
+    let Some(leaf) = components.last() else {
+        return false;
+    };
+
+    if components.len() == 1 && leaf == "kb.yaml" {
+        return true;
+    }
+
+    if components.len() >= 3 && components[0] == ".kb" && components[1] == "meta" {
+        return Path::new(leaf)
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("jsonl"));
+    }
+
+    if components
+        .iter()
+        .any(|c| c.starts_with('.') || c.eq_ignore_ascii_case("_templates"))
+    {
+        return false;
+    }
+
+    Path::new(leaf)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+}
+
+fn is_watchable_directory_event(kb_root: &Path, event_path: &Path) -> bool {
+    let Some(components) = extract_safe_rel_components(kb_root, event_path) else {
+        return false;
+    };
+    let Some(leaf) = components.last() else {
+        return false;
+    };
+    if Path::new(leaf).extension().is_some() {
+        return false;
+    }
+    if components[0] == ".kb" {
+        return components.get(1).is_some_and(|c| c == "meta");
+    }
+    !components
+        .iter()
+        .any(|c| c.starts_with('.') || c.eq_ignore_ascii_case("_templates"))
+}
+
+fn extract_safe_rel_components(kb_root: &Path, event_path: &Path) -> Option<Vec<String>> {
+    let rel = event_path.strip_prefix(kb_root).ok()?;
+    let mut components = Vec::new();
+    for comp in rel.components() {
+        match comp {
+            Component::Normal(os) => {
+                let s = os.to_str()?;
+                if s == ".git" || s.starts_with(".fes2-tmp-") {
+                    return None;
+                }
+                components.push(s.to_owned());
+            }
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    if components.is_empty() {
+        return None;
+    }
+    if components[0] == ".kb"
+        && components
+            .get(1)
+            .is_some_and(|c| c.to_ascii_lowercase().starts_with("cache"))
+    {
+        return None;
+    }
+    if has_symlink_component(kb_root, &components) {
+        return None;
+    }
+    Some(components)
+}
+
+fn has_symlink_component(kb_root: &Path, components: &[String]) -> bool {
+    let mut cur = kb_root.to_path_buf();
+    for comp in components {
+        cur.push(comp);
+        if let Ok(meta) = std::fs::symlink_metadata(&cur) {
+            if meta.file_type().is_symlink() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn sync_and_broadcast_kbs(state: &DaemonState, target_kbs: Option<&[String]>) {
+    let per_kb = {
+        let Ok(mut sess) = state.session.lock() else {
+            return;
+        };
+        match target_kbs {
+            Some(kbs) => sess.sync_kbs_per_kb(kbs).ok(),
+            None => sess.sync_all_per_kb().ok(),
+        }
+    };
+    if let Some(changes) = per_kb {
+        for delta in changes {
+            if delta.files_indexed > 0 || delta.files_removed > 0 {
+                state.broadcast(DaemonEvent::for_kb(
+                    "fs.synced",
+                    delta.kb.clone(),
+                    json!({
+                        "kb": delta.kb,
+                        "files_indexed": delta.files_indexed,
+                        "files_removed": delta.files_removed,
+                    }),
+                ));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_relevant_kb_path;
+    use tempfile::TempDir;
+
+    #[test]
+    fn filters_relevant_and_ignored_kb_paths() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+
+        assert!(is_relevant_kb_path(root, &root.join("kb.yaml")));
+        assert!(is_relevant_kb_path(root, &root.join("notes/a.md")));
+        assert!(is_relevant_kb_path(
+            root,
+            &root.join(".kb/meta/note-1.jsonl")
+        ));
+
+        assert!(!is_relevant_kb_path(root, &root.join(".git/index")));
+        assert!(!is_relevant_kb_path(root, &root.join(".git/notes/a.md")));
+        assert!(!is_relevant_kb_path(root, &root.join(".kb/cache/index.db")));
+        assert!(!is_relevant_kb_path(
+            root,
+            &root.join(".kb/cache-wal/foo.md")
+        ));
+        assert!(!is_relevant_kb_path(
+            root,
+            &root.join("notes/.fes2-tmp-123.md")
+        ));
+        assert!(!is_relevant_kb_path(
+            root,
+            &root.join(".kb/meta/.fes2-tmp-1.jsonl")
+        ));
+        assert!(!is_relevant_kb_path(root, &root.join("notes/readme.txt")));
+        assert!(!is_relevant_kb_path(root, &root.join("_templates/note.md")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ignores_symlinked_markdown_and_symlinked_dirs() {
+        use std::os::unix::fs::symlink;
+
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join("kb");
+        let outside = tmp.path().join("outside");
+        std::fs::create_dir_all(root.join("notes")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let ext_file = outside.join("secret.md");
+        std::fs::write(&ext_file, "# secret\n").unwrap();
+
+        let link_file = root.join("notes/linked.md");
+        symlink(&ext_file, &link_file).unwrap();
+        assert!(!is_relevant_kb_path(&root, &link_file));
+
+        let link_dir = root.join("linked-dir");
+        symlink(&outside, &link_dir).unwrap();
+        assert!(!is_relevant_kb_path(&root, &link_dir.join("secret.md")));
+    }
+}

@@ -47,6 +47,7 @@ mod ops_write_paths;
 pub mod registry;
 mod registry_helpers;
 pub mod registry_import_v1;
+mod session_dispatch;
 mod validate;
 mod validate_patch;
 mod validate_state_rules;
@@ -59,14 +60,15 @@ pub use registry::{
     trust_library_file,
 };
 pub use registry_import_v1::import_v1_registry;
+pub use session_dispatch::{is_read_only_request, EngineReadSession};
 
-use fes2_index::{SemanticQueryContext, SqliteIndex};
-use fes2_model::{split_entry_ref, FesError, Outcome, Principal, Request};
+use fes2_index::{SqliteIndex, SqliteReadPool};
+use fes2_model::{FesError, Outcome, Principal, Request};
 use library_cache::{sync_all_kbs, sync_specific_kbs};
-use ops_sync::{exec_sync, SyncDispatchMeta};
-use std::collections::BTreeSet;
+use ops_sync::SyncDispatchMeta;
+use session_dispatch::{build_semantic_ctx, dispatch_with_index, extract_scoped_kbs};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 pub struct Engine {
     cwd: PathBuf,
@@ -78,9 +80,10 @@ pub struct Engine {
     reranker: Option<Arc<dyn fes2_index::Reranker>>,
 }
 
-/// Persistent in-process session keeping `LibraryContext`, `SqliteIndex`, and `Authorizer` warm across calls.
+/// Persistent in-process write/sync session keeping `LibraryContext`, `SqliteIndex`, and `Authorizer` warm across calls.
 pub struct EngineSession {
     ctx: LibraryContext,
+    shared_ctx: Arc<RwLock<Arc<LibraryContext>>>,
     index: SqliteIndex,
     authorizer: Arc<dyn Authorizer>,
     #[cfg(feature = "semantic")]
@@ -128,13 +131,15 @@ impl Engine {
         &self.cwd
     }
 
-    /// Opens a warm session and performs one initial synchronization across the library.
+    /// Opens a warm write/sync session and performs one initial synchronization across the library.
     pub fn open_session(&self) -> Result<EngineSession, FesError> {
         let mut ctx = discover_library(&self.cwd, self.cache_dir_override.as_deref())?;
         let mut index = SqliteIndex::open(&ctx.cache_db_path)?;
         sync_all_kbs(&mut ctx, &mut index)?;
+        let shared_ctx = Arc::new(RwLock::new(Arc::new(ctx.clone())));
         Ok(EngineSession {
             ctx,
+            shared_ctx,
             index,
             authorizer: Arc::clone(&self.authorizer),
             #[cfg(feature = "semantic")]
@@ -142,6 +147,22 @@ impl Engine {
             #[cfg(feature = "semantic")]
             reranker: self.reranker.clone(),
         })
+    }
+
+    /// Opens a concurrent (`Send + Sync`) read-only session backed by [`SqliteReadPool`].
+    pub fn open_read_session(&self) -> Result<EngineReadSession, FesError> {
+        let ctx = discover_library(&self.cwd, self.cache_dir_override.as_deref())?;
+        let pool = Arc::new(SqliteReadPool::open(&ctx.cache_db_path)?);
+        let shared_ctx = Arc::new(RwLock::new(Arc::new(ctx)));
+        Ok(EngineReadSession::from_parts(
+            shared_ctx,
+            pool,
+            Arc::clone(&self.authorizer),
+            #[cfg(feature = "semantic")]
+            self.embedder.clone(),
+            #[cfg(feature = "semantic")]
+            self.reranker.clone(),
+        ))
     }
 
     /// Single request chokepoint shared across CLI, REST, MCP, and LSP surfaces (ADR-0006 §1).
@@ -254,6 +275,21 @@ impl Engine {
 }
 
 impl EngineSession {
+    /// Opens a concurrent (`Send + Sync`) read-only session sharing this session's `LibraryContext`
+    /// snapshot and backed by a dedicated [`SqliteReadPool`] against the same WAL database.
+    pub fn open_read_session(&self) -> Result<EngineReadSession, FesError> {
+        let pool = Arc::new(SqliteReadPool::open(&self.ctx.cache_db_path)?);
+        Ok(EngineReadSession::from_parts(
+            Arc::clone(&self.shared_ctx),
+            pool,
+            Arc::clone(&self.authorizer),
+            #[cfg(feature = "semantic")]
+            self.embedder.clone(),
+            #[cfg(feature = "semantic")]
+            self.reranker.clone(),
+        ))
+    }
+
     pub fn kb_roots(&self) -> Vec<PathBuf> {
         self.ctx
             .handles()
@@ -263,17 +299,50 @@ impl EngineSession {
             .collect()
     }
 
+    /// Returns `(kb_name, canonical_root_dir)` for every registered KB in the session.
+    pub fn kb_root_map(&self) -> Vec<(String, PathBuf)> {
+        self.ctx
+            .handles()
+            .map(|h| {
+                let canon = std::fs::canonicalize(h.root_dir())
+                    .unwrap_or_else(|_| h.root_dir().to_path_buf());
+                (h.name().to_owned(), canon)
+            })
+            .collect()
+    }
+
     pub fn library_name(&self) -> &str {
         &self.ctx.library_name
     }
 
     pub fn sync_all(&mut self) -> Result<(usize, usize), FesError> {
+        let kb_names = self.ctx.kb_names();
+        for name in &kb_names {
+            self.ctx.refresh_kb_schema(name);
+        }
         let res = sync_all_kbs(&mut self.ctx, &mut self.index)?;
+        self.publish_ctx_snapshot();
         Ok((res.files_indexed, res.files_removed))
     }
 
     pub fn sync_all_per_kb(&mut self) -> Result<Vec<KbSyncCounts>, FesError> {
+        let kb_names = self.ctx.kb_names();
+        for name in &kb_names {
+            self.ctx.refresh_kb_schema(name);
+        }
         let res = sync_all_kbs(&mut self.ctx, &mut self.index)?;
+        self.publish_ctx_snapshot();
+        Ok(res.per_kb)
+    }
+
+    /// Incrementally synchronizes only the specified `kb_names`, reloading modified `kb.yaml`
+    /// schemas and publishing the updated `LibraryContext` snapshot to concurrent readers.
+    pub fn sync_kbs_per_kb(&mut self, kb_names: &[String]) -> Result<Vec<KbSyncCounts>, FesError> {
+        for name in kb_names {
+            self.ctx.refresh_kb_schema(name);
+        }
+        let res = sync_specific_kbs(&mut self.ctx, &mut self.index, kb_names)?;
+        self.publish_ctx_snapshot();
         Ok(res.per_kb)
     }
 
@@ -303,6 +372,7 @@ impl EngineSession {
             }
         };
         let res = sync_specific_kbs(&mut self.ctx, &mut self.index, &allowed_kbs)?;
+        self.publish_ctx_snapshot();
         Ok((res.files_indexed, res.files_removed))
     }
 
@@ -336,246 +406,12 @@ impl EngineSession {
             },
         )
     }
-}
 
-#[cfg(feature = "semantic")]
-fn build_semantic_ctx<'a>(
-    embedder: Option<&'a dyn fes2_index::Embedder>,
-    reranker: Option<&'a dyn fes2_index::Reranker>,
-) -> SemanticQueryContext<'a> {
-    SemanticQueryContext {
-        embedder,
-        reranker,
-        tau_cos: fes2_index::DEFAULT_TAU_COS,
-    }
-}
-
-#[cfg(not(feature = "semantic"))]
-fn build_semantic_ctx<'a>() -> SemanticQueryContext<'a> {
-    SemanticQueryContext::default()
-}
-
-fn scope_from_kb_or_id(kb: &Option<String>, raw_id: &str) -> Option<String> {
-    let (prefix, _) = split_entry_ref(raw_id);
-    prefix.map(str::to_owned).or_else(|| kb.clone())
-}
-
-fn extract_scoped_kbs(req: &Request) -> Option<Vec<String>> {
-    let single = |kb: &Option<String>, id: &str| scope_from_kb_or_id(kb, id).map(|k| vec![k]);
-    match req {
-        Request::Sync { kb, .. } => kb.as_ref().map(|k| vec![k.clone()]),
-        Request::Section(s) => single(&s.kb, &s.id),
-        Request::Create(c) => c.kb.as_ref().map(|k| vec![k.clone()]),
-        Request::Patch(p) => single(&p.kb, &p.id),
-        Request::Move(m) => single(&m.kb, &m.id),
-        Request::Delete(d) => single(&d.kb, &d.id),
-        Request::MetaAppend(m) => single(&m.kb, &m.id),
-        Request::MetaResolve(m) => single(&m.kb, &m.id),
-        Request::Schema(s) => s.kb.as_ref().map(|k| vec![k.clone()]),
-        Request::QueueReviewQueue(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
-        Request::QueueOldest(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
-        Request::QueueRetestDue(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
-        Request::QueueAsks(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
-        Request::QueueHeartbeat(q) => single(&q.kb, &q.id),
-        Request::QueueRelease(q) => single(&q.kb, &q.id),
-        Request::QueueSubmit(q) => single(&q.kb, &q.id),
-        Request::QueueReview(q) => single(&q.kb, &q.id),
-        Request::QueuePark(q) => single(&q.kb, &q.id),
-        Request::QueueAbsorb(q) => single(&q.kb, &q.id),
-        Request::QueueTransition(q) => single(&q.kb, &q.id),
-        Request::QueuePulse(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
-        Request::Commit(c) if !c.ids.is_empty() => {
-            let mut kbs = BTreeSet::new();
-            for id in &c.ids {
-                kbs.insert(scope_from_kb_or_id(&c.kb, id)?);
-            }
-            Some(kbs.into_iter().collect())
-        }
-        // Operations that evaluate cross-KB epistemic edges or cross-KB blockers sync all
-        // readable KBs (unchanged KBs take zero write locks via stat-only checks).
-        Request::Query(_)
-        | Request::Get(_)
-        | Request::GetMany(_)
-        | Request::MetaList(_)
-        | Request::Neighbors(_)
-        | Request::Lint(_)
-        | Request::Orient(_)
-        | Request::QueueBoard(_)
-        | Request::QueueReady(_)
-        | Request::QueueCheckReady(_)
-        | Request::QueuePullNext(_)
-        | Request::QueueClaim(_)
-        | Request::Commit(_)
-        | Request::Init(_)
-        | Request::Feedback(_)
-        | Request::Migrate(_)
-        | Request::Health => None,
-    }
-}
-
-fn dispatch_with_index(
-    ctx: &LibraryContext,
-    scoped: &ScopedLibrary<'_>,
-    index: &mut SqliteIndex,
-    request: Request,
-    meta: &SyncDispatchMeta<'_>,
-) -> Result<Outcome, FesError> {
-    match request {
-        Request::Sync { kb, embed } => exec_sync(ctx, scoped, index, kb, embed, meta),
-        Request::Health => ops_read::exec_health(scoped, index).map(Outcome::Health),
-        Request::Orient(req) => {
-            ops_orient::exec_orient(scoped, index, &req).map(|o| Outcome::Orient(Box::new(o)))
-        }
-        Request::Query(req) => ops_read::exec_query(scoped, index, &req, meta.semantic)
-            .map(|q| Outcome::Query(Box::new(q))),
-        Request::Get(req) => {
-            ops_read::exec_get(scoped, index, &req).map(|e| Outcome::Entry(Box::new(e)))
-        }
-        Request::GetMany(reqs) => {
-            ops_read::exec_get_many(scoped, index, &reqs).map(Outcome::Entries)
-        }
-        Request::Section(req) => ops_read::exec_section(scoped, index, &req).map(Outcome::Section),
-        Request::Create(req) => ops_write::exec_create(scoped, index, &req).map(Outcome::Write),
-        Request::Patch(req) => {
-            let out = ops_write::exec_patch(scoped, index, &req)?;
-            if !out.dry_run && out.changed {
-                ops_queue_durable::maybe_release_durable_claim_after_manual_patch(
-                    scoped, index, &out.kb, &out.id, &req.ops,
-                )?;
-            }
-            Ok(Outcome::Write(out))
-        }
-        Request::Move(req) => ops_write::exec_move(scoped, index, &req).map(Outcome::Write),
-        Request::Delete(req) => ops_write::exec_delete(scoped, index, &req).map(Outcome::Write),
-        Request::MetaAppend(req) => {
-            ops_meta::exec_meta_append(scoped, index, &req).map(Outcome::Meta)
-        }
-        Request::MetaResolve(req) => {
-            ops_meta::exec_meta_resolve(scoped, index, &req).map(Outcome::Meta)
-        }
-        Request::MetaList(req) => ops_read::exec_meta_list(scoped, index, &req).map(Outcome::Meta),
-        Request::Neighbors(req) => {
-            ops_read::exec_neighbors(scoped, index, &req).map(Outcome::Neighbors)
-        }
-        Request::Schema(req) => ops_schema::exec_schema(scoped, &req).map(Outcome::Schema),
-        Request::Lint(req) => ops_lint::exec_lint(scoped, index, &req).map(Outcome::Lint),
-        q @ (Request::QueueBoard(_)
-        | Request::QueueReady(_)
-        | Request::QueueCheckReady(_)
-        | Request::QueueReviewQueue(_)
-        | Request::QueueOldest(_)
-        | Request::QueueRetestDue(_)
-        | Request::QueueAsks(_)
-        | Request::QueuePullNext(_)
-        | Request::QueueClaim(_)
-        | Request::QueueHeartbeat(_)
-        | Request::QueueRelease(_)
-        | Request::QueueSubmit(_)
-        | Request::QueueReview(_)
-        | Request::QueuePark(_)
-        | Request::QueueAbsorb(_)
-        | Request::QueueTransition(_)
-        | Request::QueuePulse(_)) => dispatch_queue_request(scoped, index, q),
-        Request::Commit(req) => ops_commit::exec_commit(scoped, index, &req).map(Outcome::Commit),
-        Request::Init(req) => {
-            scoped.require_host_admin("init")?;
-            fs_lock::exec_init(&req).map(Outcome::Init)
-        }
-        Request::Feedback(req) => {
-            scoped.require_host_admin("feedback")?;
-            fs_lock::exec_feedback(&req).map(Outcome::Feedback)
-        }
-        Request::Migrate(req) => {
-            scoped.require_host_admin("migrate")?;
-            ops_migrate::exec_migrate(&req).map(Outcome::Migrate)
-        }
-    }
-}
-
-fn dispatch_queue_request(
-    scoped: &ScopedLibrary<'_>,
-    index: &mut SqliteIndex,
-    request: Request,
-) -> Result<Outcome, FesError> {
-    match request {
-        Request::QueueBoard(req) => {
-            ops_queue::exec_queue_board(scoped, index, &req).map(Outcome::QueueBoard)
-        }
-        Request::QueueReady(req) => {
-            ops_queue::exec_queue_ready(scoped, index, &req).map(Outcome::QueueReady)
-        }
-        Request::QueueCheckReady(req) => {
-            ops_queue_inspect::exec_queue_check_ready(scoped, index, &req)
-                .map(Outcome::QueueCheckReady)
-        }
-        Request::QueueReviewQueue(req) => {
-            ops_queue_inspect::exec_queue_review_queue(scoped, index, &req)
-                .map(Outcome::QueueReviewQueue)
-        }
-        Request::QueueOldest(req) => {
-            ops_queue_inspect::exec_queue_oldest(scoped, index, &req).map(Outcome::QueueOldest)
-        }
-        Request::QueueRetestDue(req) => {
-            ops_queue_inspect::exec_queue_retest_due(scoped, index, &req)
-                .map(Outcome::QueueRetestDue)
-        }
-        Request::QueueAsks(req) => {
-            ops_queue_inspect::exec_queue_asks(scoped, index, &req).map(Outcome::QueueAsks)
-        }
-        Request::QueuePullNext(req) => {
-            ops_queue_workflows::exec_queue_pull_next(scoped, index, &req)
-                .map(Outcome::QueuePullNext)
-        }
-        Request::QueueClaim(req) => {
-            ops_queue::exec_queue_claim(scoped, index, &req).map(Outcome::Lease)
-        }
-        Request::QueueHeartbeat(req) => {
-            ops_queue::exec_queue_heartbeat(scoped, index, &req).map(Outcome::Lease)
-        }
-        Request::QueueRelease(req) => {
-            ops_queue::exec_queue_release(scoped, index, &req).map(Outcome::Lease)
-        }
-        Request::QueueSubmit(req) => {
-            ops_queue_workflows::exec_queue_submit(scoped, index, &req).map(Outcome::Lease)
-        }
-        Request::QueueReview(req) => {
-            ops_queue_workflows::exec_queue_review(scoped, index, &req).map(Outcome::QueueReview)
-        }
-        Request::QueuePark(req) => {
-            ops_queue_workflows::exec_queue_park(scoped, index, &req).map(Outcome::Write)
-        }
-        Request::QueueAbsorb(req) => {
-            ops_queue_workflows::exec_queue_absorb(scoped, index, &req).map(Outcome::Meta)
-        }
-        Request::QueueTransition(req) => {
-            ops_queue::exec_queue_transition(scoped, index, &req).map(Outcome::Lease)
-        }
-        Request::QueuePulse(req) => {
-            ops_queue::exec_queue_pulse(scoped, index, &req).map(Outcome::QueuePulse)
-        }
-        Request::Init(_)
-        | Request::Orient(_)
-        | Request::Query(_)
-        | Request::Get(_)
-        | Request::GetMany(_)
-        | Request::Section(_)
-        | Request::Create(_)
-        | Request::Patch(_)
-        | Request::Move(_)
-        | Request::Delete(_)
-        | Request::MetaAppend(_)
-        | Request::MetaResolve(_)
-        | Request::MetaList(_)
-        | Request::Neighbors(_)
-        | Request::Schema(_)
-        | Request::Lint(_)
-        | Request::Feedback(_)
-        | Request::Commit(_)
-        | Request::Migrate(_)
-        | Request::Sync { .. }
-        | Request::Health => Err(FesError::new(
-            fes2_model::ErrorCode::InvalidArgument,
-            "unexpected non-queue request in dispatch_queue_request",
-        )),
+    fn publish_ctx_snapshot(&self) {
+        let mut guard = self
+            .shared_ctx
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = Arc::new(self.ctx.clone());
     }
 }

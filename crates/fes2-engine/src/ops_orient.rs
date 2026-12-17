@@ -26,9 +26,46 @@ use fes2_model::{
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
+enum OrientIndex<'a> {
+    ReadOnly(&'a SqliteIndex),
+    ReadWrite(&'a mut SqliteIndex),
+}
+
+impl OrientIndex<'_> {
+    fn as_ref(&self) -> &SqliteIndex {
+        match self {
+            Self::ReadOnly(idx) => idx,
+            Self::ReadWrite(idx) => idx,
+        }
+    }
+
+    fn as_mut(&mut self) -> Option<&mut SqliteIndex> {
+        match self {
+            Self::ReadOnly(_) => None,
+            Self::ReadWrite(idx) => Some(idx),
+        }
+    }
+}
+
 pub fn exec_orient(
     scoped: &ScopedLibrary<'_>,
     index: &mut SqliteIndex,
+    req: &OrientRequest,
+) -> Result<OrientOutcome, FesError> {
+    exec_orient_inner(scoped, OrientIndex::ReadWrite(index), req)
+}
+
+pub fn exec_orient_read_only(
+    scoped: &ScopedLibrary<'_>,
+    index: &SqliteIndex,
+    req: &OrientRequest,
+) -> Result<OrientOutcome, FesError> {
+    exec_orient_inner(scoped, OrientIndex::ReadOnly(index), req)
+}
+
+fn exec_orient_inner(
+    scoped: &ScopedLibrary<'_>,
+    mut index: OrientIndex<'_>,
     req: &OrientRequest,
 ) -> Result<OrientOutcome, FesError> {
     if req.claim_durable && req.claim_worker.is_none() {
@@ -48,13 +85,13 @@ pub fn exec_orient(
         ));
     }
     if let (Some(profile_name), Some(focal_id)) = (&req.profile, &req.id) {
-        return exec_profile_orient(scoped, index, req, profile_name, focal_id);
+        return exec_profile_orient(scoped, &mut index, req, profile_name, focal_id);
     }
     if let (Some(single_arg), None) = (&req.profile, &req.id) {
-        return exec_single_arg_orient(scoped, index, req, single_arg);
+        return exec_single_arg_orient(scoped, &mut index, req, single_arg);
     }
     if let (None, Some(focal_id)) = (&req.profile, &req.id) {
-        return exec_single_arg_orient(scoped, index, req, focal_id);
+        return exec_single_arg_orient(scoped, &mut index, req, focal_id);
     }
     if req.claim_worker.is_some() {
         return Err(FesError::new(
@@ -69,6 +106,14 @@ pub fn exec_orient(
         ));
     }
 
+    exec_library_summary_orient(scoped, index.as_ref(), req)
+}
+
+fn exec_library_summary_orient(
+    scoped: &ScopedLibrary<'_>,
+    index_ref: &SqliteIndex,
+    req: &OrientRequest,
+) -> Result<OrientOutcome, FesError> {
     let mut kbs = Vec::new();
     let mut total_epistemic_counts = BTreeMap::new();
     let mut used_index = false;
@@ -76,7 +121,7 @@ pub fn exec_orient(
     if let Some(kb_name) = &req.kb {
         match scoped.resolve_kb_for(Some(kb_name), Capability::Read) {
             Ok(h) => kbs.push(summarize_handle_for_orient(
-                index,
+                index_ref,
                 &orient_scope,
                 h,
                 &mut total_epistemic_counts,
@@ -84,11 +129,11 @@ pub fn exec_orient(
             Err(_)
                 if req.from_index
                     && scoped.find_unreadable(kb_name).is_some()
-                    && index.has_indexed_kb(kb_name) =>
+                    && index_ref.has_indexed_kb(kb_name) =>
             {
                 used_index = true;
                 kbs.push(summarize_kb_from_index(
-                    index,
+                    index_ref,
                     &orient_scope,
                     kb_name,
                     &mut total_epistemic_counts,
@@ -99,7 +144,7 @@ pub fn exec_orient(
     } else {
         for h in scoped.authorized_handles(Capability::Read) {
             kbs.push(summarize_handle_for_orient(
-                index,
+                index_ref,
                 &orient_scope,
                 h,
                 &mut total_epistemic_counts,
@@ -107,10 +152,10 @@ pub fn exec_orient(
         }
         if req.from_index {
             for u in scoped.unreadable_kbs() {
-                if index.has_indexed_kb(&u.kb) {
+                if index_ref.has_indexed_kb(&u.kb) {
                     used_index = true;
                     kbs.push(summarize_kb_from_index(
-                        index,
+                        index_ref,
                         &orient_scope,
                         &u.kb,
                         &mut total_epistemic_counts,
@@ -153,7 +198,7 @@ pub(crate) fn strip_for_cold_copy(focal: &mut EntryProjection) {
 
 fn maybe_claim_orient_lease(
     scoped: &ScopedLibrary<'_>,
-    index: &mut SqliteIndex,
+    index: &mut OrientIndex<'_>,
     kb: &str,
     id: &str,
     req: &OrientRequest,
@@ -168,10 +213,16 @@ fn maybe_claim_orient_lease(
             "orient --claim requires a non-empty worker identifier",
         ));
     }
+    let writable_index = index.as_mut().ok_or_else(|| {
+        FesError::new(
+            ErrorCode::InvalidArgument,
+            "orient --claim requires a writable session",
+        )
+    })?;
     let handle = scoped.resolve_kb_for(Some(kb), Capability::Claim)?;
     let claimed = claim_entry_with_gates(
         scoped,
-        index,
+        writable_index,
         &ClaimGateParams {
             handle,
             clean_id: id,
@@ -186,13 +237,13 @@ fn maybe_claim_orient_lease(
 
 fn exec_profile_orient(
     scoped: &ScopedLibrary<'_>,
-    index: &mut SqliteIndex,
+    index: &mut OrientIndex<'_>,
     req: &OrientRequest,
     profile_name: &str,
     focal_id: &str,
 ) -> Result<OrientOutcome, FesError> {
     let (handle, clean_id, rel_path) =
-        resolve_profile_orient_entry(scoped, index, req, profile_name, focal_id)?;
+        resolve_profile_orient_entry(scoped, index.as_ref(), req, profile_name, focal_id)?;
     let Some(prof) = handle.schema().orient_profiles.get(profile_name).cloned() else {
         return Err(FesError::new(
             ErrorCode::NotFound,
@@ -204,12 +255,13 @@ fn exec_profile_orient(
         .with_did_you_mean(handle.schema().orient_profiles.keys().cloned().collect()));
     };
     let lease = maybe_claim_orient_lease(scoped, index, handle.name(), &clean_id, req)?;
+    let index_ref = index.as_ref();
 
     let scope = scoped.read_scope();
     let mut focal = if req.from_index {
-        load_entry_projection_from_index(scoped, index, handle.name(), &clean_id, None)?
+        load_entry_projection_from_index(scoped, index_ref, handle.name(), &clean_id, None)?
     } else {
-        load_entry_projection(scoped, index, handle, &clean_id, &rel_path, None)?
+        load_entry_projection(scoped, index_ref, handle, &clean_id, &rel_path, None)?
     };
     let raw_focal_fields = focal.fields.clone();
     let focal_sec_opt = prof
@@ -273,7 +325,7 @@ fn exec_profile_orient(
                 left_out: &mut left_out,
             };
             let sec_hits =
-                evaluate_profile_section(scoped, index, &scope, &focal_ctx, sec, &mut tracker)?;
+                evaluate_profile_section(scoped, index_ref, &scope, &focal_ctx, sec, &mut tracker)?;
             if !sec_hits.is_empty() {
                 sections.insert(sec.name.clone(), sec_hits);
             }
@@ -442,30 +494,31 @@ fn follow_relation_paths(
 
 fn exec_single_arg_orient(
     scoped: &ScopedLibrary<'_>,
-    index: &mut SqliteIndex,
+    index: &mut OrientIndex<'_>,
     req: &OrientRequest,
     single_arg: &str,
 ) -> Result<OrientOutcome, FesError> {
     if req.from_index {
         match locate_indexed_entry(
             scoped,
-            index,
+            index.as_ref(),
             req.kb.as_deref(),
             single_arg,
             Capability::Read,
         ) {
             Ok((kb_name, clean_id)) => {
                 let lease = maybe_claim_orient_lease(scoped, index, &kb_name, &clean_id, req)?;
+                let index_ref = index.as_ref();
                 let scope = build_orient_read_scope(scoped, true);
                 let focal =
-                    load_entry_projection_from_index(scoped, index, &kb_name, &clean_id, None)?;
+                    load_entry_projection_from_index(scoped, index_ref, &kb_name, &clean_id, None)?;
                 let schema_opt = scoped
                     .resolve_kb_for(Some(&kb_name), Capability::Read)
                     .ok()
                     .map(KbHandle::schema);
                 finish_single_arg_orient(
                     scoped,
-                    index,
+                    index_ref,
                     SingleArgOrientInput {
                         scope: &scope,
                         req,
@@ -482,19 +535,20 @@ fn exec_single_arg_orient(
     } else {
         match locate_entry(
             scoped,
-            index,
+            index.as_ref(),
             req.kb.as_deref(),
             single_arg,
             Capability::Read,
         ) {
             Ok((handle, clean_id, rel_path)) => {
                 let lease = maybe_claim_orient_lease(scoped, index, handle.name(), &clean_id, req)?;
+                let index_ref = index.as_ref();
                 let scope = build_orient_read_scope(scoped, false);
                 let focal =
-                    load_entry_projection(scoped, index, handle, &clean_id, &rel_path, None)?;
+                    load_entry_projection(scoped, index_ref, handle, &clean_id, &rel_path, None)?;
                 finish_single_arg_orient(
                     scoped,
-                    index,
+                    index_ref,
                     SingleArgOrientInput {
                         scope: &scope,
                         req,

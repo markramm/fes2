@@ -20,6 +20,7 @@ mod daemon_http;
 mod daemon_limits;
 #[cfg(unix)]
 mod daemon_unix;
+pub mod daemon_watch;
 pub mod mcp;
 mod mcp_schemas;
 mod mcp_summary;
@@ -237,7 +238,7 @@ fn dispatch_transport_command(cmd: &Commands, cwd: &Path, format: OutputFormat) 
                 bind: bind.clone(),
                 socket: socket.clone(),
                 token_file: token_file.clone(),
-                sync_interval_ms: 250,
+                sync_interval_ms: daemon_watch::DEFAULT_FALLBACK_SYNC_INTERVAL_MS,
                 authorizer: None,
             },
             matches!(format, OutputFormat::Jsonl),

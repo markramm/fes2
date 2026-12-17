@@ -23,6 +23,7 @@ mod query_sort;
 mod query_sql;
 mod query_where;
 pub mod read_ops;
+pub mod read_pool;
 pub mod schema_sql;
 mod schema_upgrade;
 pub mod semantic_embed;
@@ -48,6 +49,7 @@ pub use query_graph::{
 };
 pub use query_semantic::SemanticQueryContext;
 pub use read_ops::IndexedEntrySummary;
+pub use read_pool::{PooledReadIndex, SqliteReadPool, DEFAULT_MAX_IDLE_READERS};
 pub use schema_sql::SqliteIndex;
 #[cfg(feature = "semantic")]
 pub use semantic_embed::{
