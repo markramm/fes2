@@ -14,7 +14,7 @@ which fes fes2
 fes --version
 ```
 
-By default `cargo install` places both `fes2` (canonical binary for MCP and scripts) and `fes` (3-keystroke interactive CLI alias) into `~/.cargo/bin/`.
+By default `cargo install` places both `fes2` (canonical binary for MCP and scripts) and `fes` (3-keystroke interactive CLI alias) into `~/.cargo/bin/` with the default `semantic` feature enabled. To compile a lean lexical-only binary without ONNX/vector dependencies, pass `--no-default-features`.
 
 ---
 
@@ -143,7 +143,7 @@ When satisfied, stage and commit only the touched entry and its `.kb/meta/` ledg
 fes commit <id> -m "Verify primary figures and log editorial pass"
 ```
 
-Everyday query and linking shortcuts:
+Everyday query, semantic search, and linking shortcuts:
 
 ```bash
 fes tags                                   # Faceted tag counts across KBs
@@ -151,7 +151,17 @@ fes timeline 2025-01..2025-12              # Chronological range query (date:asc
 fes query --sort -mtime --limit 10         # Recently modified files first
 fes link <src-id> supports <dst-id>        # Idempotent typed relation append
 fes --format markdown queue ready          # Render Markdown tables for reports
+
+# Hybrid & semantic retrieval (opt-in incremental embedding)
+fes sync --embed                           # Embed new/changed passages into idx_vec_chunk
+fes sync --embed -k research               # Embed a single KB only
+fes query "rate policy" --mode hybrid      # RRF fusion of FTS5 BM25 + semantic cosine
+fes query "rate policy" --mode semantic --rerank   # Cosine scan + cross-encoder rescore
 ```
+
+- **Lazy ML initialization & model cache:** `get`, `patch`, `queue`, `sync` (without `--embed`), and `query --mode lexical` never initialize ONNX models. Semantic/hybrid queries and `sync --embed` cache ONNX weights in `$FES2_MODEL_CACHE_DIR`, `$XDG_CACHE_HOME/fes2/models/`, or `~/.cache/fes2/models/` (with temp fallback). Set `FES2_EMBEDDER=hash` for deterministic offline smoke runs without model downloads.
+- **Unembedded-KB honesty:** If any authorized KB in scope contains unembedded or modified entries, `--mode semantic` and `--mode hybrid` cap `match_verdict` at `weak` and list the unembedded counts in `not_searched` (`semantic_vectors:<kb> (<n> unembedded)`).
+- **Lean lexical-only builds (`--no-default-features`):** Reject `--mode semantic`, `--mode hybrid`, `--rerank`, and `sync --embed` with `INVALID_ARGUMENT` (exit code `2`).
 
 ---
 
