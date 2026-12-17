@@ -283,8 +283,21 @@ mod tests {
         assert!(glob_matches("notes/part-[0-9].md", "notes/part-3.md"));
         assert!(!glob_matches("notes/part-[0-9].md", "notes/part-a.md"));
         assert!(glob_matches("notes/part-[!0-9].md", "notes/part-a.md"));
+        assert!(!glob_matches("notes/part-[!0-9].md", "notes/part-7.md"));
+        assert!(glob_matches("notes/draft-[a-z].md", "notes/draft-k.md"));
+        assert!(!glob_matches("notes/draft-[a-z].md", "notes/draft-K.md"));
+        assert!(!glob_matches("notes/draft-[a-z].md", "notes/draft-5.md"));
+        assert!(glob_matches("notes/part-[^0-9].md", "notes/part-z.md"));
+        assert!(!glob_matches("notes/part-[^0-9].md", "notes/part-0.md"));
         assert!(dir_could_match_glob("docs/**/*.md", "docs"));
         assert!(dir_could_match_glob("docs/**/*.md", "docs/sub"));
+        assert!(dir_could_match_glob("docs/part-[a-z]/*.md", "docs/part-m"));
+        assert!(!dir_could_match_glob("docs/part-[a-z]/*.md", "docs/part-1"));
+        assert!(dir_could_match_glob("docs/part-[!0-9]/*.md", "docs/part-a"));
+        assert!(!dir_could_match_glob(
+            "docs/part-[!0-9]/*.md",
+            "docs/part-4"
+        ));
     }
 
     #[test]
@@ -293,6 +306,8 @@ mod tests {
             "**/README*.md".into(),
             "**/*.PROVENANCE.md".into(),
             "datasets/**".into(),
+            "notes/draft-[a-z].md".into(),
+            "notes/item-[!0-9].md".into(),
         ])
         .is_ok());
 
@@ -301,6 +316,8 @@ mod tests {
             "   ",
             "docs/[unclosed",
             "docs/[]",
+            "docs/[!]",
+            "docs/[^]",
             "../outside/*.md",
             "a/../b/*.md",
             "/etc/*.md",

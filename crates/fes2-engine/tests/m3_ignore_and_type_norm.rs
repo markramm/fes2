@@ -1,5 +1,8 @@
 #![allow(clippy::unwrap_used)]
 
+#[path = "m3_ignore_and_type_norm_edge/mod.rs"]
+mod edge_cases;
+
 use fes2_engine::Engine;
 use fes2_model::{
     ErrorCode, LintRequest, MigrateRequest, OrientRequest, Outcome, QueryRequest, Request,

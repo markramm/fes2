@@ -181,3 +181,255 @@ fn cli_migrate_help_and_normalize_types_type_map_dry_run_and_idempotency() {
     assert_eq!(idem_json["entries_migrated"], 0);
     assert!(idem_json.get("diffs").is_none());
 }
+
+fn write_pin_norm_cli_fixture(
+    tmp: &Path,
+    src: &Path,
+) -> (std::path::PathBuf, Vec<u8>, &'static str) {
+    std::fs::create_dir_all(src.join("notes")).unwrap();
+    let map_file = tmp.join("pin-map.yaml");
+    std::fs::write(&map_file, "legacy_memo: note\n").unwrap();
+
+    let mut missing_id_bom = Vec::from(&[0xEF, 0xBB, 0xBF][..]);
+    missing_id_bom.extend_from_slice(
+        b"---\r\n# Keep header comment\r\ntitle: \"Pinned And Normalized\"\r\ntype: \"Research Note\" # inline note\r\nz_key: zeta\r\na_key: alpha\r\n---\r\n\r\nExact CRLF body.\r\n",
+    );
+    std::fs::write(src.join("notes/draft.md"), &missing_id_bom).unwrap();
+
+    std::fs::write(
+        src.join("notes/mapped.md"),
+        "---\nid: m1\ntitle: Mapped\ntype: legacy_memo\n---\n\nBody m1.\n",
+    )
+    .unwrap();
+
+    let canonical = "---\nid: c1\ntitle: Canonical\ntype: claim\n---\n\nCanonical body.\n";
+    std::fs::write(src.join("notes/canon.md"), canonical).unwrap();
+    (map_file, missing_id_bom, canonical)
+}
+
+fn assert_pin_norm_cli_idempotent(cwd: &Path, out: &Path, map_file: &Path) {
+    let (idem_json_code, idem_json_out, idem_json_err) = run_fes(
+        cwd,
+        &[
+            "migrate",
+            out.to_str().unwrap(),
+            "--in-place",
+            "--force",
+            "--pin-ids",
+            "--normalize-types",
+            "--type-map",
+            map_file.to_str().unwrap(),
+            "--format",
+            "json",
+        ],
+    );
+    assert_eq!(idem_json_code, 0, "stderr: {idem_json_err}");
+    let idem_json: Value = serde_json::from_str(&idem_json_out).unwrap();
+    assert_eq!(idem_json["ids_pinned"], 0);
+    assert_eq!(idem_json["ids_preserved"], 3);
+    assert_eq!(idem_json["types_normalized"], 0);
+    assert_eq!(idem_json["entries_migrated"], 0);
+    assert!(idem_json.get("diffs").is_none());
+
+    let (idem_txt_code, idem_txt_out, idem_txt_err) = run_fes(
+        cwd,
+        &[
+            "migrate",
+            out.to_str().unwrap(),
+            "--in-place",
+            "--force",
+            "--pin-ids",
+            "--normalize-types",
+            "--type-map",
+            map_file.to_str().unwrap(),
+            "--format",
+            "text",
+        ],
+    );
+    assert_eq!(idem_txt_code, 0, "stderr: {idem_txt_err}");
+    assert!(
+        idem_txt_out.contains("ids_pinned=0 ids_preserved=3"),
+        "{idem_txt_out}"
+    );
+    assert!(
+        !idem_txt_out.contains("types_normalized="),
+        "{idem_txt_out}"
+    );
+}
+
+#[test]
+fn cli_migrate_pin_ids_normalize_types_dry_run_json_text_and_idempotency() {
+    let tmp = TempDir::new().unwrap();
+    let src = tmp.path().join("pin-norm-src");
+    let out = tmp.path().join("pin-norm-out");
+    let (map_file, missing_id_bom, canonical) = write_pin_norm_cli_fixture(tmp.path(), &src);
+
+    let (dry_json_code, dry_json_out, dry_json_err) = run_fes(
+        tmp.path(),
+        &[
+            "migrate",
+            src.to_str().unwrap(),
+            "--pin-ids",
+            "--normalize-types",
+            "--type-map",
+            map_file.to_str().unwrap(),
+            "--dry-run",
+            "--format",
+            "json",
+        ],
+    );
+    assert_eq!(dry_json_code, 0, "stderr: {dry_json_err}");
+    let dry_json: Value = serde_json::from_str(&dry_json_out).unwrap();
+    assert_eq!(dry_json["dry_run"], true);
+    assert_eq!(dry_json["pin_ids"], true);
+    assert_eq!(dry_json["ids_pinned"], 1);
+    assert_eq!(dry_json["ids_preserved"], 2);
+    assert_eq!(dry_json["types_normalized"], 2);
+    assert_eq!(dry_json["entries_migrated"], 2);
+    let diffs = dry_json["diffs"].as_array().unwrap();
+    assert_eq!(diffs.len(), 2);
+    assert!(diffs.iter().any(|d| {
+        let s = d.as_str().unwrap();
+        s.contains("+id: draft") && s.contains("+type: research-note # inline note")
+    }));
+    assert_eq!(
+        std::fs::read(src.join("notes/draft.md")).unwrap(),
+        missing_id_bom
+    );
+
+    let (dry_txt_code, dry_txt_out, dry_txt_err) = run_fes(
+        tmp.path(),
+        &[
+            "migrate",
+            src.to_str().unwrap(),
+            "--pin-ids",
+            "--normalize-types",
+            "--type-map",
+            map_file.to_str().unwrap(),
+            "--dry-run",
+            "--format",
+            "text",
+        ],
+    );
+    assert_eq!(dry_txt_code, 0, "stderr: {dry_txt_err}");
+    assert!(dry_txt_out.contains("pin_ids=true"), "{dry_txt_out}");
+    assert!(
+        dry_txt_out.contains("ids_pinned=1 ids_preserved=2"),
+        "{dry_txt_out}"
+    );
+    assert!(dry_txt_out.contains("types_normalized=2"), "{dry_txt_out}");
+    assert!(
+        dry_txt_out.contains("+type: research-note # inline note"),
+        "{dry_txt_out}"
+    );
+
+    let (out_code, out_stdout, out_stderr) = run_fes(
+        tmp.path(),
+        &[
+            "migrate",
+            src.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+            "--pin-ids",
+            "--normalize-types",
+            "--type-map",
+            map_file.to_str().unwrap(),
+            "--format",
+            "json",
+        ],
+    );
+    assert_eq!(out_code, 0, "stderr: {out_stderr}");
+    let out_json: Value = serde_json::from_str(&out_stdout).unwrap();
+    assert_eq!(out_json["ids_pinned"], 1);
+    assert_eq!(out_json["types_normalized"], 2);
+
+    let draft_after = std::fs::read(out.join("notes/draft.md")).unwrap();
+    assert!(draft_after.starts_with(&[0xEF, 0xBB, 0xBF]));
+    let draft_str = std::str::from_utf8(&draft_after[3..]).unwrap();
+    assert!(draft_str.contains("# Keep header comment\r\n"));
+    assert!(draft_str.contains("id: draft\r\n"));
+    assert!(draft_str.contains("type: research-note # inline note\r\n"));
+    assert!(draft_str.ends_with("\r\n\r\nExact CRLF body.\r\n"));
+    assert_eq!(
+        std::fs::read_to_string(out.join("notes/canon.md")).unwrap(),
+        canonical
+    );
+
+    assert_pin_norm_cli_idempotent(tmp.path(), &out, &map_file);
+}
+
+#[test]
+fn cli_migrate_type_map_errors_and_type_map_only_output() {
+    let tmp = TempDir::new().unwrap();
+    let src = tmp.path().join("src");
+    let out = tmp.path().join("out");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        src.join("a.md"),
+        "---\nid: a1\ntitle: A1\ntype: legacy_memo\n---\n\nBody A.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("b.md"),
+        "---\nid: b1\ntitle: B1\ntype: research_note\n---\n\nBody B.\n",
+    )
+    .unwrap();
+
+    // Missing --type-map file -> exit 1 + NOT_FOUND
+    let (miss_code, _, miss_err) = run_fes(
+        tmp.path(),
+        &[
+            "migrate",
+            src.to_str().unwrap(),
+            "--type-map",
+            tmp.path().join("missing.yaml").to_str().unwrap(),
+            "--dry-run",
+            "--format",
+            "json",
+        ],
+    );
+    assert_eq!(miss_code, 1);
+    let miss_json: Value = serde_json::from_str(&miss_err).unwrap();
+    assert_eq!(miss_json["error"]["code"], "NOT_FOUND");
+
+    // Malformed --type-map file -> exit 1 + VALIDATION_FAILED
+    let bad_map = tmp.path().join("bad-map.yaml");
+    std::fs::write(&bad_map, "legacy_memo: [unclosed\n").unwrap();
+    let (bad_code, _, bad_err) = run_fes(
+        tmp.path(),
+        &[
+            "migrate",
+            src.to_str().unwrap(),
+            "--type-map",
+            bad_map.to_str().unwrap(),
+            "--dry-run",
+            "--format",
+            "json",
+        ],
+    );
+    assert_eq!(bad_code, 1);
+    let bad_json: Value = serde_json::from_str(&bad_err).unwrap();
+    assert_eq!(bad_json["error"]["code"], "VALIDATION_FAILED");
+
+    // --type-map ONLY (without --normalize-types) maps legacy_memo -> note and preserves research_note
+    let good_map = tmp.path().join("good-map.json");
+    std::fs::write(&good_map, r#"{"legacy_memo": "note"}"#).unwrap();
+    let (ok_code, ok_out, ok_err) = run_fes(
+        tmp.path(),
+        &[
+            "migrate",
+            src.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+            "--type-map",
+            good_map.to_str().unwrap(),
+            "--format",
+            "text",
+        ],
+    );
+    assert_eq!(ok_code, 0, "stderr: {ok_err}");
+    assert!(ok_out.contains("types_normalized=1"), "{ok_out}");
+    let out_yaml = std::fs::read_to_string(out.join("kb.yaml")).unwrap();
+    assert!(out_yaml.contains("research_note:"), "{out_yaml}");
+    assert!(!out_yaml.contains("legacy_memo:"), "{out_yaml}");
+}
