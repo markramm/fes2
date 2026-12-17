@@ -16,8 +16,8 @@ use fes2_model::{
     MoveRequest, PatchOp, PatchRequest, VerificationStatus, WriteOutcome,
 };
 use fes2_patch::{
-    apply_patch_ops, compute_blake3_hex, create_entry_markdown, parse_entry, render_unified_diff,
-    NewEntrySpec,
+    apply_patch_ops, compute_blake3_hex, create_entry_markdown, parse_entry, parse_entry_lenient,
+    render_unified_diff, NewEntrySpec,
 };
 
 pub fn exec_create(
