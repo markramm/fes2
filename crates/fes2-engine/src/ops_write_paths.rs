@@ -1,5 +1,5 @@
 use crate::library::KbHandle;
-use fes2_model::{ErrorCode, FesError};
+use fes2_model::{EntryId, ErrorCode, FesError};
 use fes2_patch::parse_entry_lenient;
 use std::path::{Component, Path, PathBuf};
 
@@ -121,4 +121,69 @@ pub(crate) fn validate_move_destination(
         }
     }
     Ok(joined)
+}
+
+pub(crate) fn archive_stale_meta_ledger(
+    handle: &KbHandle,
+    eid: &EntryId,
+) -> Result<Option<(PathBuf, PathBuf)>, FesError> {
+    let meta_dir = handle.root_dir().join(".kb").join("meta");
+    let encoded_name = eid.encoded_meta_filename();
+    let meta_path = meta_dir.join(&encoded_name);
+    let Ok(meta) = std::fs::symlink_metadata(&meta_path) else {
+        return Ok(None);
+    };
+    if meta.file_type().is_symlink() {
+        return Err(FesError::new(
+            ErrorCode::OutsideKbRoot,
+            format!(
+                "refusing symlinked meta ledger '{}' when creating '{}'",
+                meta_path.display(),
+                eid.as_str()
+            ),
+        ));
+    }
+    if !meta.is_file() {
+        return Ok(None);
+    }
+    let archive_dir = meta_dir.join(".archive");
+    if let Ok(arch_meta) = std::fs::symlink_metadata(&archive_dir) {
+        if arch_meta.file_type().is_symlink() {
+            return Err(FesError::new(
+                ErrorCode::OutsideKbRoot,
+                format!(
+                    "refusing symlinked meta archive directory '{}'",
+                    archive_dir.display()
+                ),
+            ));
+        }
+    }
+    std::fs::create_dir_all(&archive_dir)
+        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
+    let stem = encoded_name.strip_suffix(".jsonl").unwrap_or(&encoded_name);
+    let ts_ms = chrono::Utc::now().timestamp_millis();
+    let mut seq = 0u32;
+    let archive_path = loop {
+        let fname = if seq == 0 {
+            format!("{stem}-{ts_ms}.jsonl")
+        } else {
+            format!("{stem}-{ts_ms}-{seq}.jsonl")
+        };
+        let cand = archive_dir.join(fname);
+        if std::fs::symlink_metadata(&cand).is_err() {
+            break cand;
+        }
+        seq = seq.saturating_add(1);
+    };
+    std::fs::rename(&meta_path, &archive_path).map_err(|e| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!(
+                "failed archiving prior meta ledger '{}' to '{}': {e}",
+                meta_path.display(),
+                archive_path.display()
+            ),
+        )
+    })?;
+    Ok(Some((meta_path, archive_path)))
 }

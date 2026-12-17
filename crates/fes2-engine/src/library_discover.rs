@@ -6,7 +6,9 @@ use crate::library_cache::{
     compute_cache_db_path, env_non_empty, io_kind_to_error_code, load_user_config,
     resolve_config_kb_path, resolve_user_config_path,
 };
-use fes2_model::{EntryId, ErrorCode, FesError, RetentionPolicy, StorageKind, UnreadableKb};
+use fes2_model::{
+    validate_safe_name, EntryId, ErrorCode, FesError, RetentionPolicy, StorageKind, UnreadableKb,
+};
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
@@ -325,6 +327,7 @@ fn parse_local_library_toml(
             ),
         )
     })?;
+    validate_safe_name(".fes2-library.toml 'library'", &parsed.library)?;
     let contain_root = std::fs::canonicalize(toml_parent_dir(toml_path))
         .map_err(|err| FesError::new(ErrorCode::IoError, err.to_string()))?;
     let canonical_toml =
@@ -469,6 +472,7 @@ fn load_named_user_library(
     config_dir: Option<&Path>,
     cache_dir_override: Option<&Path>,
 ) -> Result<LibraryContext, FesError> {
+    validate_safe_name("library name", lib_name)?;
     let mut kbs = BTreeMap::new();
     let mut unreadable_kbs = Vec::new();
     for (kb_name, loc_cfg) in kb_map {

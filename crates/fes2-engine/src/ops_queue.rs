@@ -6,7 +6,8 @@ use crate::ops_queue_durable::{
     DurableHolderQuery, DurableReleaseMeta,
 };
 use crate::ops_queue_gates::{
-    claim_entry_with_gates, effective_worker, ensure_lease_owner_or_force, require_claimable_entry,
+    claim_entry_with_gates, effective_worker, ensure_lease_owner_or_force,
+    ensure_renewable_claim_state, require_claimable_entry, validate_keep_lease_transition,
     ClaimGateParams, LeaseOwnerCheck,
 };
 use crate::ops_queue_helpers::{
@@ -373,6 +374,7 @@ pub fn exec_queue_heartbeat(
                 )));
             }
             Some(_) => {
+                ensure_renewable_claim_state(handle.name(), &clean_id, &info, "heartbeat")?;
                 let run_id = active_durable_claim_run_id(handle, &clean_id);
                 index
                     .claim_lease(&key, worker, run_id.as_deref(), req.ttl_secs)?
@@ -465,6 +467,21 @@ pub fn exec_queue_transition(
         },
         index,
     )?;
+    let key = handle.lease_key(&clean_id);
+    let has_wal_lease = index.active_lease_for(&key)?.is_some();
+    let left_in_progress = !req
+        .to_status
+        .eq_ignore_ascii_case(&info.slots.effective_in_progress_state);
+    if !req.release_lease {
+        validate_keep_lease_transition(
+            handle.name(),
+            &clean_id,
+            &info,
+            &req.to_status,
+            has_wal_lease,
+            durable_holder.is_some(),
+        )?;
+    }
     let state_field = info.slots.state_field.clone();
     let from_status = info.disk_status.clone();
 
@@ -493,15 +510,11 @@ pub fn exec_queue_transition(
             },
         )?;
     }
-    let key = handle.lease_key(&clean_id);
     if req.release_lease {
         let owner_check = (!req.force).then_some(caller);
         let _ = index.release_lease(&key, owner_check)?;
     }
-    let left_in_progress = !req
-        .to_status
-        .eq_ignore_ascii_case(&info.slots.effective_in_progress_state);
-    if req.release_lease || left_in_progress {
+    if req.release_lease || (left_in_progress && !has_wal_lease) {
         let stale_holder = durable_holder.or_else(|| {
             left_in_progress
                 .then(|| latest_durable_claim_meta_holder(handle, &clean_id))

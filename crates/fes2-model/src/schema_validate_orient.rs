@@ -3,6 +3,31 @@ use crate::glob::has_unclosed_glob_bracket;
 use crate::schema::{OrientProfileSpec, OrientSectionSpec};
 use std::collections::BTreeSet;
 
+pub fn validate_safe_name(label: &str, name: &str) -> Result<(), FesError> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err(FesError::new(
+            ErrorCode::SchemaMismatch,
+            format!("{label} must not be empty"),
+        ));
+    }
+    if trimmed == "."
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains("..")
+        || name.contains('\0')
+        || name.chars().any(char::is_control)
+    {
+        return Err(FesError::new(
+            ErrorCode::SchemaMismatch,
+            format!(
+                "{label} '{name}' contains forbidden path or control characters (must not contain '/', '\\', '..', NUL, or control characters)"
+            ),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_orient_profile(
     prof_name: &str,
     prof: &OrientProfileSpec,
@@ -198,5 +223,30 @@ orient_profiles:
         let err = KbSchema::parse_yaml(&bad_kind).unwrap_err();
         assert_eq!(err.code, ErrorCode::SchemaMismatch);
         assert!(err.message.contains("unknown meta kind"));
+    }
+
+    #[test]
+    fn rejects_path_traversal_and_control_chars_in_kb_name() {
+        for bad in [
+            "foo/../../../pwn",
+            "../../pwn/x",
+            "a\\b",
+            "..",
+            ".",
+            "bad..name",
+            "bad\nname",
+            "bad\rname",
+            "bad\tname",
+            "bad\u{0000}name",
+            "   ",
+        ] {
+            let yaml = format!(
+                "version: 2\nname: {}\ntypes: {{}}\n",
+                serde_json::json!(bad)
+            );
+            let err = KbSchema::parse_yaml(&yaml).unwrap_err();
+            assert_eq!(err.code, ErrorCode::SchemaMismatch, "bad={bad:?}");
+        }
+        assert!(KbSchema::parse_yaml("version: 2\nname: my-kb_v2\ntypes: {}\n").is_ok());
     }
 }

@@ -485,17 +485,23 @@ fn pick_changes_requested_target(
     );
     if let Some(sm) = tspec_opt.and_then(|t| t.state_machine.as_ref()) {
         if !sm.transitions.is_empty() {
-            let allows = |to: &str| {
-                sm.transitions
-                    .iter()
-                    .any(|r| r.from == from_status && r.to.iter().any(|t| t == to))
+            let match_allowed = |cand: &str| -> Option<String> {
+                sm.transitions.iter().find_map(|r| {
+                    if !r.from.eq_ignore_ascii_case(from_status) {
+                        return None;
+                    }
+                    r.to.iter().find(|t| t.eq_ignore_ascii_case(cand)).cloned()
+                })
             };
-            if allows(&cand1) {
-                return cand1;
+            if let Some(target) = match_allowed(&cand1) {
+                return target;
             }
-            if allows(&cand2) {
-                return cand2;
+            if let Some(target) = match_allowed(&cand2) {
+                return target;
             }
+        }
+        if let Some(canonical) = sm.states.iter().find(|s| s.eq_ignore_ascii_case(&cand1)) {
+            return canonical.clone();
         }
     }
     cand1
@@ -547,4 +553,45 @@ fn record_review_meta(
     };
     append_queue_meta_record(handle, params.id, &record, index)?;
     Ok(rec_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pick_changes_requested_target;
+    use crate::ops_queue_helpers::claimable_slots_for;
+    use fes2_model::KbSchema;
+
+    #[test]
+    fn pick_changes_requested_target_matches_from_and_to_case_insensitively() {
+        let yaml = r#"version: 2
+name: ci_review
+types:
+  task:
+    protocols:
+      claimable:
+        state: status
+        dispatchable_states: [Accepted]
+        effective_in_progress_state: In_Progress
+        review_state: Review
+    state_machine:
+      field: status
+      initial: Accepted
+      states: [Accepted, In_Progress, Review, Done]
+      transitions:
+        - { from: Review, to: [In_Progress, Done] }
+    fields:
+      status: { type: select, options: [Accepted, In_Progress, Review, Done] }
+"#;
+        let schema = KbSchema::parse_yaml(yaml).unwrap();
+        let tspec = &schema.types["task"];
+        let slots = claimable_slots_for(tspec).unwrap();
+        assert_eq!(
+            pick_changes_requested_target(Some(tspec), Some(&slots), "review"),
+            "In_Progress"
+        );
+        assert_eq!(
+            pick_changes_requested_target(Some(tspec), Some(&slots), "REVIEW"),
+            "In_Progress"
+        );
+    }
 }

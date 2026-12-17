@@ -164,6 +164,41 @@ pub(crate) fn ensure_lease_owner_or_force(
     Ok(durable_holder)
 }
 
+pub(crate) fn validate_keep_lease_transition(
+    kb: &str,
+    clean_id: &str,
+    info: &ClaimableEntryInfo<'_>,
+    to_status: &str,
+    has_wal_lease: bool,
+    has_durable_holder: bool,
+) -> Result<(), FesError> {
+    if info.tspec.is_status_settled(to_status) && (has_wal_lease || has_durable_holder) {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!(
+                "cannot keep lease (--keep-lease) when transitioning '{kb}:{clean_id}' to settled status '{to_status}'"
+            ),
+        )
+        .with_suggestion(
+            "Omit --keep-lease (set release_lease=true) when transitioning to a settled status.",
+        ));
+    }
+    let left_in_progress = !to_status.eq_ignore_ascii_case(&info.slots.effective_in_progress_state);
+    if left_in_progress && has_durable_holder {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!(
+                "cannot keep durable lease (--keep-lease) when transitioning '{kb}:{clean_id}' out of '{}' to '{to_status}'",
+                info.slots.effective_in_progress_state
+            ),
+        )
+        .with_suggestion(
+            "Omit --keep-lease (set release_lease=true) so both the WAL lease and durable claim are released together.",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn claim_entry_with_gates(
     scoped: &ScopedLibrary<'_>,
     index: &mut SqliteIndex,
@@ -232,10 +267,11 @@ pub(crate) fn claim_entry_with_gates(
     Ok(out)
 }
 
-fn ensure_renewable_claim_state(
+pub(crate) fn ensure_renewable_claim_state(
     kb: &str,
     clean_id: &str,
     info: &ClaimableEntryInfo<'_>,
+    action: &str,
 ) -> Result<(), FesError> {
     let slots = &info.slots;
     let is_claimable_state = slots
@@ -249,7 +285,7 @@ fn ensure_renewable_claim_state(
         return Err(FesError::new(
             ErrorCode::TransitionDenied,
             format!(
-                "cannot claim '{kb}:{clean_id}': status is '{}', expected one of [{}] or '{}'",
+                "cannot {action} '{kb}:{clean_id}': status is '{}', expected one of [{}] or '{}'",
                 info.disk_status,
                 slots.dispatchable_states.join(", "),
                 slots.effective_in_progress_state
@@ -268,7 +304,7 @@ fn ensure_renewable_claim_state(
     if let Some(awaiting) = parked {
         return Err(FesError::new(
             ErrorCode::ValidationFailed,
-            format!("cannot claim '{kb}:{clean_id}': parked awaiting '{awaiting}'"),
+            format!("cannot {action} '{kb}:{clean_id}': parked awaiting '{awaiting}'"),
         )
         .with_suggestion(format!(
             "Clear '{}' before claiming, or inspect with `fes queue check-ready {kb}:{clean_id}`.",
@@ -305,7 +341,7 @@ fn try_renew_existing_claim(
                 params.clean_id
             )));
         }
-        ensure_renewable_claim_state(kb, params.clean_id, info)?;
+        ensure_renewable_claim_state(kb, params.clean_id, info, "claim")?;
         let renewed = index.claim_lease(&key, params.worker, params.run_id, params.ttl_secs)?;
         if params.durable && durable_holder != Some(params.worker) {
             let _ = apply_durable_claim_on_disk(
@@ -338,7 +374,7 @@ fn try_renew_existing_claim(
                 params.clean_id
             )));
         }
-        ensure_renewable_claim_state(kb, params.clean_id, info)?;
+        ensure_renewable_claim_state(kb, params.clean_id, info, "claim")?;
         let mut out = index.claim_lease(&key, params.worker, params.run_id, params.ttl_secs)?;
         out.renewed = true;
         return Ok(Some(out));
