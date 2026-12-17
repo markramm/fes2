@@ -355,6 +355,7 @@ fn queue_board_dedup_blockers_orient_newlines_and_schema_details() -> TestResult
         claim_ttl_secs: None,
         claim_durable: false,
         cold_copy: false,
+        strip_sections: Vec::new(),
         from_index: false,
     }))?
     else {

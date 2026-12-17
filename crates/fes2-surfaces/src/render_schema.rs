@@ -1,3 +1,4 @@
+use crate::render_schema_compact::compact_field_desc;
 use fes2_model::{LintOutcome, LintSeverity, MigrateOutcome, SchemaOutcome};
 
 pub(crate) fn render_migrate_text(m: &MigrateOutcome) -> String {
@@ -152,8 +153,9 @@ pub(crate) fn render_lint_text(l: &LintOutcome) -> String {
     lines.join("\n")
 }
 
-pub(crate) fn render_schema_text(s: &SchemaOutcome) -> String {
+pub(crate) fn render_schema_text(s: &SchemaOutcome, compact: bool) -> String {
     let mut lines = vec![format!("library: {}", s.library)];
+    let mut any_collapsed = false;
     for kb in &s.kbs {
         lines.push(format!("kb: {}", kb.kb));
         if let Some(desc) = &kb.description {
@@ -161,7 +163,9 @@ pub(crate) fn render_schema_text(s: &SchemaOutcome) -> String {
         }
         lines.push("  types:".to_owned());
         for (tname, tsum) in &kb.types {
-            render_type_summary(&mut lines, tname, tsum);
+            if render_type_summary(&mut lines, tname, tsum, compact) {
+                any_collapsed = true;
+            }
         }
         if !kb.relations.is_empty() {
             let rels: Vec<String> = kb
@@ -196,6 +200,12 @@ pub(crate) fn render_schema_text(s: &SchemaOutcome) -> String {
             lines.push(format!("  context: {}", ctxs.join("; ")));
         }
     }
+    if compact && any_collapsed {
+        lines.push(
+            "  (compact summary: pass --verbose or -t <type> to expand full enum/object definitions)"
+                .to_owned(),
+        );
+    }
     lines.join("\n")
 }
 
@@ -209,11 +219,24 @@ fn is_priority_schema_field(fname: &str, fdesc: &str, tsum: &fes2_model::KbTypeS
     is_sm_field || is_required || is_protocol
 }
 
-fn render_type_summary(lines: &mut Vec<String>, tname: &str, tsum: &fes2_model::KbTypeSummary) {
+fn render_type_summary(
+    lines: &mut Vec<String>,
+    tname: &str,
+    tsum: &fes2_model::KbTypeSummary,
+    compact: bool,
+) -> bool {
     let mut priority_fields = Vec::new();
     let mut optional_fields = Vec::new();
+    let mut any_collapsed = false;
     for (fk, fv) in &tsum.fields {
-        let entry = format!("{fk}:{fv}");
+        let rendered_val = if compact {
+            let (short, col) = compact_field_desc(fv);
+            any_collapsed |= col;
+            short
+        } else {
+            fv.clone()
+        };
+        let entry = format!("{fk}:{rendered_val}");
         if is_priority_schema_field(fk, fv, tsum) {
             priority_fields.push(entry);
         } else {
@@ -296,6 +319,7 @@ fn render_type_summary(lines: &mut Vec<String>, tname: &str, tsum: &fes2_model::
             ));
         }
     }
+    any_collapsed
 }
 
 #[cfg(test)]
@@ -395,7 +419,7 @@ mod tests {
 
     #[test]
     fn renders_state_requirements_and_unique_while_open() {
-        let out = render_schema_text(&sample_schema_outcome());
+        let out = render_schema_text(&sample_schema_outcome(), false);
         assert!(out.contains("state_requirements:"), "{out}");
         assert!(
             out.contains(

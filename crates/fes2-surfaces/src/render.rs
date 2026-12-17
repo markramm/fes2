@@ -26,6 +26,7 @@ pub struct RenderView {
     pub meta_latest_only: bool,
     pub meta_compact: bool,
     pub meta_limit: Option<usize>,
+    pub schema_compact: bool,
 }
 
 pub fn render_outcome(outcome: &Outcome, format: OutputFormat) -> String {
@@ -331,7 +332,7 @@ fn render_text_outcome(outcome: &Outcome, view: RenderView) -> String {
         Outcome::Meta(m) => render_meta_text(m, view),
         Outcome::MetaStaleDiff(m) => render_meta_stale_diff_text(m),
         Outcome::Neighbors(n) => render_neighbors_text(n),
-        Outcome::Schema(s) => render_schema_text(s),
+        Outcome::Schema(s) => render_schema_text(s, view.schema_compact),
         Outcome::Lint(l) => render_lint_text(l),
         Outcome::Feedback(f) => format!("feedback recorded: {} ({})", f.path, f.slug),
         Outcome::QueueBoard(b) => render_queue_board_text(b),

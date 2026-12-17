@@ -199,7 +199,11 @@ pub(crate) fn finish_single_arg_orient(
     mut input: SingleArgOrientInput<'_>,
 ) -> Result<OrientOutcome, FesError> {
     if input.req.cold_copy {
-        crate::ops_orient::cold::strip_for_cold_copy(&mut input.focal, input.handle_opt);
+        crate::ops_orient::cold::strip_for_cold_copy(
+            &mut input.focal,
+            input.handle_opt,
+            &input.req.strip_sections,
+        );
     }
     let mut left_out = Vec::new();
     let mut used_words = match input.req.budget_words {

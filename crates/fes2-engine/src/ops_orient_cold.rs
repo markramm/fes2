@@ -1,23 +1,53 @@
 use crate::library::KbHandle;
 use fes2_model::schema::{parse_cold_copy_strip_sections_yaml, DEFAULT_COLD_COPY_STRIP_SECTIONS};
-use fes2_model::{EntryId, EntryProjection, EpistemicState, EpistemicSummary};
+use fes2_model::{
+    EntryId, EntryProjection, EpistemicState, EpistemicSummary, ErrorCode, FesError, OrientRequest,
+};
 use serde_json::Value;
 
-pub(crate) fn resolve_cold_copy_strip_sections(handle: Option<&KbHandle>) -> Vec<String> {
-    if let Some(h) = handle {
-        if let Ok(raw) = std::fs::read_to_string(h.root_dir().join("kb.yaml")) {
-            if let Ok(Some(configured)) = parse_cold_copy_strip_sections_yaml(&raw) {
-                return configured;
-            }
-        }
+pub(crate) fn validate_cold_copy_args(req: &OrientRequest) -> Result<(), FesError> {
+    if !req.strip_sections.is_empty() && !req.cold_copy {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "orient --strip-section requires --cold-copy",
+        ));
     }
-    DEFAULT_COLD_COPY_STRIP_SECTIONS
-        .iter()
-        .map(|s| (*s).to_owned())
-        .collect()
+    if req.strip_sections.iter().any(|s| s.trim().is_empty()) {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "orient --strip-section heading cannot be empty",
+        ));
+    }
+    Ok(())
 }
 
-pub(crate) fn strip_for_cold_copy(focal: &mut EntryProjection, handle: Option<&KbHandle>) {
+pub(crate) fn resolve_cold_copy_strip_sections(
+    handle: Option<&KbHandle>,
+    extra_sections: &[String],
+) -> Vec<String> {
+    let mut sections = handle
+        .and_then(|h| std::fs::read_to_string(h.root_dir().join("kb.yaml")).ok())
+        .and_then(|raw| parse_cold_copy_strip_sections_yaml(&raw).ok().flatten())
+        .unwrap_or_else(|| {
+            DEFAULT_COLD_COPY_STRIP_SECTIONS
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect()
+        });
+    for extra in extra_sections {
+        let trimmed = extra.trim();
+        if !trimmed.is_empty() && !sections.iter().any(|s| s.eq_ignore_ascii_case(trimmed)) {
+            sections.push(trimmed.to_owned());
+        }
+    }
+    sections
+}
+
+pub(crate) fn strip_for_cold_copy(
+    focal: &mut EntryProjection,
+    handle: Option<&KbHandle>,
+    extra_sections: &[String],
+) {
     let subtitle = focal
         .fields
         .get("subtitle")
@@ -31,7 +61,15 @@ pub(crate) fn strip_for_cold_copy(focal: &mut EntryProjection, handle: Option<&K
     focal.meta_tail.clear();
     focal.meta_tail_omitted.clear();
     focal.spans.clear();
+    focal.entry_ref.clear();
+    focal.kb.clear();
+    focal.id.clear();
     focal.path.clear();
+    focal.content_hash.clear();
+    focal.frontmatter_hash.clear();
+    focal.body_hash.clear();
+    focal.frontmatter_lines = (0, 0);
+    focal.body_lines = (0, 0);
     focal.epistemic = EpistemicSummary {
         state: EpistemicState::Unverified,
         verified_anchors: 0,
@@ -42,7 +80,7 @@ pub(crate) fn strip_for_cold_copy(focal: &mut EntryProjection, handle: Option<&K
         contradicted_by: Vec::new(),
         compromised_premises: Vec::new(),
     };
-    let strip_sections = resolve_cold_copy_strip_sections(handle);
+    let strip_sections = resolve_cold_copy_strip_sections(handle, extra_sections);
     focal.body = scrub_cold_copy_body(&focal.body, &strip_sections);
 }
 

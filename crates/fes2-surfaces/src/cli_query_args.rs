@@ -78,6 +78,17 @@ pub struct QueryArgs {
     /// Filter by computed truth-functional epistemic state (`compromised`, `stale`, `contested`, `verified`, etc.)
     #[arg(long = "epistemic", value_enum)]
     pub epistemic: Option<CliEpistemic>,
+    /// Filter to entries with companion `.kb/meta/` records (bare `--has-meta` matches any kind; `--has-meta <KIND>` matches a specific kind such as `pass-log` or `verification`)
+    #[arg(
+        long = "has-meta",
+        value_name = "KIND",
+        num_args = 0..=1,
+        default_missing_value = "any"
+    )]
+    pub has_meta: Option<String>,
+    /// Filter to entries having at least one `.kb/meta/` record of the given kind (`verification`, `sweep`, `challenge`, `work-log`, `pass-log`, `review`, `absorption`, `comment`; repeatable)
+    #[arg(long = "meta-kind", value_name = "KIND")]
+    pub meta_kinds: Vec<String>,
     /// Aggregate facet counts by field name, dotted protocol field (`locatable.address`, `quantifiable.unit`), `epistemic`, or `kb`
     #[arg(long = "group-by")]
     pub group_by: Option<String>,

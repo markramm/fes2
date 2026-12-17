@@ -181,9 +181,12 @@ pub enum Commands {
         /// Record the `--claim` durably on disk (`status`/`assignee` + `.kb/meta/`) so it survives cache rebuilds
         #[arg(long)]
         durable: bool,
-        /// Omit all frontmatter fields, meta_tail, and linked sections; emit prose body only
+        /// Blind-review prose mode: strips frontmatter (except `subtitle`), `meta_tail`, linked sections, HTML comments, and default internal headings (`## Work Log`, `## Revision Log`, `## Fact-Check Log`, `## Open Items`; add `## Sources` or custom headings via `--strip-section` or `kb.yaml` `cold_copy_strip_sections`). Defaults to full uncapped prose unless `--budget` is set, and redacts internal identifiers (`entry_ref`, `kb`, `id`, `path`, hashes, `spans`, `left_out`, neutral `epistemic`) in `--json`
         #[arg(long = "cold-copy")]
         cold_copy: bool,
+        /// Additional Markdown heading title to strip under `--cold-copy` (repeatable, e.g. `--strip-section Sources`)
+        #[arg(long = "strip-section", value_name = "HEADING")]
+        strip_sections: Vec<String>,
         /// Allow reading indexed KB summaries, focal metadata, and body from SQLite cache when source KB folders are unreadable
         #[arg(long = "from-index")]
         from_index: bool,
@@ -197,6 +200,9 @@ pub enum Commands {
         /// Filter schema output to a single declared entry type
         #[arg(short = 't', long = "type")]
         entry_type: Option<String>,
+        /// Expand full `select[...]` enum options and nested `Object{...}` properties when `-t/--type` is omitted
+        #[arg(long)]
+        verbose: bool,
     },
 
     /// Search and filter entries with epistemic verdicts, `content_hash`, and facet counts

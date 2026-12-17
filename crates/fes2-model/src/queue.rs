@@ -527,6 +527,7 @@ mod tests {
             claim_ttl_secs: Some(600),
             claim_durable: false,
             cold_copy: false,
+            strip_sections: Vec::new(),
             from_index: false,
         });
         let orient_json = serde_json::to_string(&orient_req).unwrap();

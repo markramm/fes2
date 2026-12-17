@@ -35,6 +35,17 @@ pub enum MetaKind {
 }
 
 impl MetaKind {
+    pub const ALL_NAMES: &'static [&'static str] = &[
+        "verification",
+        "sweep",
+        "challenge",
+        "work_log",
+        "pass_log",
+        "review",
+        "absorption",
+        "comment",
+    ];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Verification => "verification",
@@ -45,6 +56,25 @@ impl MetaKind {
             Self::Review => "review",
             Self::Absorption => "absorption",
             Self::Comment => "comment",
+        }
+    }
+
+    /// Parses canonical snake_case or CLI kebab-case meta kind strings (e.g. `pass_log`, `pass-log`).
+    pub fn parse(raw: &str) -> Result<Self, FesError> {
+        match raw.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+            "verification" => Ok(Self::Verification),
+            "sweep" => Ok(Self::Sweep),
+            "challenge" => Ok(Self::Challenge),
+            "work_log" => Ok(Self::WorkLog),
+            "pass_log" => Ok(Self::PassLog),
+            "review" => Ok(Self::Review),
+            "absorption" => Ok(Self::Absorption),
+            "comment" => Ok(Self::Comment),
+            _ => Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!("unknown meta kind '{raw}'"),
+            )
+            .with_did_you_mean(Self::ALL_NAMES.iter().map(|s| (*s).to_owned()).collect())),
         }
     }
 }

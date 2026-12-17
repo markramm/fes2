@@ -230,6 +230,7 @@ fn sse_redacts_cross_kb_orient_claim_and_meta_epistemic_refs() -> TestResult {
             claim_ttl_secs: Some(300),
             claim_durable: false,
             cold_copy: false,
+            strip_sections: Vec::new(),
             from_index: false,
         }),
     )?;

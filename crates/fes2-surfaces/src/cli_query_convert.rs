@@ -3,8 +3,8 @@ use crate::cli_query_args::{
 };
 use crate::cli_timeline_parse::{parse_timeline_bound, parse_timeline_range};
 use fes2_model::{
-    CreateRequest, ErrorCode, FesError, MigrateRequest, PatchOp, PatchRequest, QueryRequest,
-    Request, SearchMode, WhereClause,
+    CreateRequest, ErrorCode, FesError, MetaKind, MigrateRequest, PatchOp, PatchRequest,
+    QueryRequest, Request, SearchMode, WhereClause,
 };
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -45,6 +45,8 @@ pub(crate) fn build_query_request(q: QueryArgs) -> Result<Request, FesError> {
         .filter(|s| !s.is_empty())
         .collect();
 
+    let (has_meta, meta_kinds) = parse_query_meta_filters(q.has_meta.as_deref(), &q.meta_kinds)?;
+
     Ok(Request::Query(QueryRequest {
         kbs: q.kbs,
         text: q.text,
@@ -56,6 +58,8 @@ pub(crate) fn build_query_request(q: QueryArgs) -> Result<Request, FesError> {
         tags,
         where_clauses,
         epistemic_filter: q.epistemic.map(Into::into),
+        has_meta,
+        meta_kinds,
         group_by: q.group_by,
         sort: q.sort,
         since: q.since,
@@ -66,6 +70,45 @@ pub(crate) fn build_query_request(q: QueryArgs) -> Result<Request, FesError> {
         limit: q.limit,
         offset: q.offset,
     }))
+}
+
+fn parse_query_meta_filters(
+    has_meta_opt: Option<&str>,
+    raw_kinds: &[String],
+) -> Result<(bool, Vec<String>), FesError> {
+    let mut has_meta = false;
+    let mut meta_kinds = Vec::new();
+    if let Some(raw) = has_meta_opt {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                "query --has-meta kind cannot be empty",
+            ));
+        }
+        has_meta = true;
+        if !trimmed.eq_ignore_ascii_case("any") {
+            let kind_str = MetaKind::parse(trimmed)?.as_str().to_owned();
+            if !meta_kinds.contains(&kind_str) {
+                meta_kinds.push(kind_str);
+            }
+        }
+    }
+    for raw in raw_kinds {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                "query --meta-kind cannot be empty",
+            ));
+        }
+        let kind_str = MetaKind::parse(trimmed)?.as_str().to_owned();
+        has_meta = true;
+        if !meta_kinds.contains(&kind_str) {
+            meta_kinds.push(kind_str);
+        }
+    }
+    Ok((has_meta, meta_kinds))
 }
 
 pub(crate) fn build_tags_request(t: TagsArgs) -> Result<Request, FesError> {
@@ -86,6 +129,8 @@ pub(crate) fn build_tags_request(t: TagsArgs) -> Result<Request, FesError> {
         tags: Vec::new(),
         where_clauses,
         epistemic_filter: None,
+        has_meta: false,
+        meta_kinds: Vec::new(),
         group_by: Some("tags".to_owned()),
         sort: None,
         since: t.since,
@@ -162,6 +207,8 @@ pub(crate) fn build_timeline_request(t: TimelineArgs) -> Result<Request, FesErro
         tags,
         where_clauses,
         epistemic_filter: t.epistemic.map(Into::into),
+        has_meta: false,
+        meta_kinds: Vec::new(),
         group_by: None,
         sort: Some(t.sort.unwrap_or_else(|| "date:asc".to_owned())),
         since,

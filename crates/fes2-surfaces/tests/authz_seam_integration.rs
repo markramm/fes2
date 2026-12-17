@@ -168,6 +168,7 @@ fn scoped_authorizer_enforces_read_scope_and_verb_capabilities() {
                 claim_ttl_secs: None,
                 claim_durable: false,
                 cold_copy: false,
+                strip_sections: Vec::new(),
                 from_index: false,
             }),
         )
