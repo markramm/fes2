@@ -471,11 +471,17 @@ pub(crate) fn apply_queue_item_filters(
     exclude_prefixes: &[String],
     leaf_only: bool,
 ) -> Result<(), FesError> {
-    let clean_prefixes: Vec<String> = exclude_prefixes
-        .iter()
-        .map(|p| p.trim().to_ascii_lowercase())
-        .filter(|p| !p.is_empty())
-        .collect();
+    let mut clean_prefixes = Vec::with_capacity(exclude_prefixes.len());
+    for raw in exclude_prefixes {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                "exclude_prefixes entries must be non-empty",
+            ));
+        }
+        clean_prefixes.push(trimmed.to_ascii_lowercase());
+    }
     if clean_prefixes.is_empty() && !leaf_only {
         return Ok(());
     }

@@ -282,7 +282,11 @@ fn query_has_meta_and_meta_kind_across_cli_mcp_and_http_rpc() {
         vec!["e-both", "e-pass", "e-verif"]
     );
     assert_eq!(
-        hit_ids(&["query", "--has-meta", "pass-log", "--json"]),
+        hit_ids(&["query", "--has-meta", "Pass", "--json"]),
+        vec!["e-both", "e-pass"]
+    );
+    assert_eq!(
+        hit_ids(&["query", "--has-meta=pass-log", "--json"]),
         vec!["e-both", "e-pass"]
     );
     assert_eq!(
@@ -302,7 +306,7 @@ fn query_has_meta_and_meta_kind_across_cli_mcp_and_http_rpc() {
     );
 
     for bad_args in [
-        &["query", "--has-meta", "not-a-kind", "--json"][..],
+        &["query", "--has-meta=not-a-kind", "--json"][..],
         &["query", "--meta-kind", "not-a-kind", "--json"][..],
     ] {
         let (code, _, err) = run_fes(&kb_dir, &cache_dir, bad_args);

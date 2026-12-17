@@ -84,6 +84,16 @@ pub(crate) fn strip_for_cold_copy(
     focal.body = scrub_cold_copy_body(&focal.body, &strip_sections);
 }
 
+pub(crate) fn redact_cold_copy_lease(
+    lease: Option<fes2_model::LeaseRecord>,
+) -> Option<fes2_model::LeaseRecord> {
+    lease.map(|mut l| {
+        l.kb.clear();
+        l.id.clear();
+        l
+    })
+}
+
 pub(crate) fn scrub_cold_copy_body(body: &str, strip_sections: &[String]) -> String {
     let without_comments = strip_html_comments(body);
     let without_sections = strip_appendix_sections(&without_comments, strip_sections);

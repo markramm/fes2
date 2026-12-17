@@ -351,6 +351,11 @@ fn exec_profile_orient(
         }
     }
 
+    let (lease, unreadable_kbs) = if req.cold_copy {
+        (cold::redact_cold_copy_lease(lease), Vec::new())
+    } else {
+        (lease, scoped_orient_unreadable(scoped, req.kb.as_deref()))
+    };
     Ok(OrientOutcome {
         library: scoped.library_name().to_owned(),
         profile: Some(profile_name.to_owned()),
@@ -362,7 +367,7 @@ fn exec_profile_orient(
         lease,
         sections,
         left_out,
-        unreadable_kbs: scoped_orient_unreadable(scoped, req.kb.as_deref()),
+        unreadable_kbs,
     })
 }
 

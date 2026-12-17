@@ -30,6 +30,21 @@ pub(crate) fn queue_subcommand_to_request(sub: QueueSubcommand) -> Result<Reques
     }
 }
 
+fn validate_non_empty_prefixes(items: Vec<String>) -> Result<Vec<String>, FesError> {
+    let mut out = Vec::with_capacity(items.len());
+    for raw in items {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                "--exclude-prefix requires a non-empty prefix",
+            ));
+        }
+        out.push(trimmed.to_owned());
+    }
+    Ok(out)
+}
+
 fn clean_non_empty(items: Vec<String>) -> Vec<String> {
     items
         .into_iter()
@@ -74,7 +89,7 @@ fn queue_inspect_to_request(sub: QueueSubcommand) -> Result<Request, FesError> {
                 entry_types: clean_non_empty(entry_types),
                 tags: clean_non_empty(tags),
                 where_clauses: parsed_where,
-                exclude_prefixes: clean_non_empty(exclude_prefixes),
+                exclude_prefixes: validate_non_empty_prefixes(exclude_prefixes)?,
                 leaf_only,
             }))
         }
@@ -150,7 +165,7 @@ fn queue_lease_to_request(sub: QueueSubcommand) -> Result<Request, FesError> {
             run_id,
             ttl_secs,
             durable,
-            exclude_prefixes: clean_non_empty(exclude_prefixes),
+            exclude_prefixes: validate_non_empty_prefixes(exclude_prefixes)?,
             leaf_only,
         })),
         QueueSubcommand::Claim {

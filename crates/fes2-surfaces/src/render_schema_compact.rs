@@ -14,9 +14,25 @@ fn truncate_preview(raw: &str, max_chars: usize) -> String {
 }
 
 fn find_matching_delim(s: &str, open_idx: usize, open: u8, close: u8) -> Option<usize> {
+    let (other_open, other_close) = if open == b'{' {
+        (b'[', b']')
+    } else {
+        (b'{', b'}')
+    };
     let mut depth = 0usize;
+    let mut other_depth = 0usize;
     for (idx, &b) in s.as_bytes().iter().enumerate().skip(open_idx) {
-        if b == open {
+        if other_depth > 0 {
+            if b == other_open {
+                other_depth += 1;
+            } else if b == other_close {
+                other_depth -= 1;
+            }
+            continue;
+        }
+        if b == other_open && depth > 0 {
+            other_depth = 1;
+        } else if b == open {
             depth += 1;
         } else if b == close {
             depth = depth.saturating_sub(1);

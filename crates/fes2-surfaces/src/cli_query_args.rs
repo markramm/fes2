@@ -78,11 +78,12 @@ pub struct QueryArgs {
     /// Filter by computed truth-functional epistemic state (`compromised`, `stale`, `contested`, `verified`, etc.)
     #[arg(long = "epistemic", value_enum)]
     pub epistemic: Option<CliEpistemic>,
-    /// Filter to entries with companion `.kb/meta/` records (bare `--has-meta` matches any kind; `--has-meta <KIND>` matches a specific kind such as `pass-log` or `verification`)
+    /// Filter to entries with companion `.kb/meta/` records (bare `--has-meta` matches any kind; `--has-meta=<KIND>` matches a specific kind such as `pass-log` or `verification`)
     #[arg(
         long = "has-meta",
         value_name = "KIND",
         num_args = 0..=1,
+        require_equals = true,
         default_missing_value = "any"
     )]
     pub has_meta: Option<String>,

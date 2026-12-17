@@ -256,6 +256,17 @@ pub(crate) fn finish_single_arg_orient(
             }
         }
     }
+    let (lease, unreadable_kbs) = if input.req.cold_copy {
+        (
+            crate::ops_orient::cold::redact_cold_copy_lease(input.lease),
+            Vec::new(),
+        )
+    } else {
+        (
+            input.lease,
+            scoped_orient_unreadable(scoped, input.req.kb.as_deref()),
+        )
+    };
     Ok(OrientOutcome {
         library: scoped.library_name().to_owned(),
         profile: Some("default".to_owned()),
@@ -264,10 +275,10 @@ pub(crate) fn finish_single_arg_orient(
         kbs: Vec::new(),
         epistemic_counts: BTreeMap::new(),
         focal_entry: Some(input.focal),
-        lease: input.lease,
+        lease,
         sections,
         left_out,
-        unreadable_kbs: scoped_orient_unreadable(scoped, input.req.kb.as_deref()),
+        unreadable_kbs,
     })
 }
 
