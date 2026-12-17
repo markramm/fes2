@@ -4,7 +4,7 @@ title: "M3.x: Qualify unambiguous bare cross-KB wikilinks in migrate and classif
 type: backlog_item
 summary: "Add an opt-in --qualify-cross-kb-links pass in fes migrate for bare wikilinks that resolve uniquely in another library KB, plus per-KB broken-link rollups and unqualified_cross_kb classification in fes lint."
 kind: feature
-status: accepted
+status: done
 milestone: M3
 priority: high
 effort: M
