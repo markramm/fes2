@@ -1,5 +1,8 @@
 #![allow(clippy::unwrap_used)]
 
+#[path = "m3_qualify_links_edge/mod.rs"]
+mod edge_cases;
+
 use fes2_engine::{Authorizer, Engine};
 use fes2_model::{
     BrokenLinkClassification, Capability, InitRequest, InitTemplate, LintRequest, MigrateRequest,

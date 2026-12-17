@@ -95,6 +95,19 @@ fn cli_lint_summary_flags_work_across_text_json_and_markdown() {
     assert_eq!(l_json["broken_links"]["ambiguous_cross_kb"], 1);
     assert_eq!(l_json["broken_links"]["missing"], 1);
     assert_eq!(l_json["per_kb"]["alpha"]["broken_links"]["total"], 3);
+    assert_eq!(l_json["per_kb"]["beta"]["broken_links"]["total"], 0);
+    assert_eq!(l_json["per_kb"]["gamma"]["broken_links"]["total"], 0);
+
+    let (ld_code, ld_out, _) = run_fes(
+        &root,
+        &envs,
+        &["lint", "--rule", "broken_link", "--format", "text"],
+    );
+    assert_eq!(ld_code, 1);
+    assert!(ld_out.contains("[unqualified_cross_kb]"), "{ld_out}");
+    assert!(ld_out.contains("[ambiguous_cross_kb]"), "{ld_out}");
+    assert!(ld_out.contains("[missing]"), "{ld_out}");
+    assert!(ld_out.contains("hint:"), "{ld_out}");
 
     let (lt_code, lt_out, _) = run_fes(
         &root,
@@ -109,9 +122,20 @@ fn cli_lint_summary_flags_work_across_text_json_and_markdown() {
         ],
     );
     assert_eq!(lt_code, 1);
-    assert!(lt_out.contains("broken_links: total=3"), "{lt_out}");
+    assert!(
+        lt_out.contains(
+            "broken_links: total=3 (missing=1, unqualified_cross_kb=1, ambiguous_cross_kb=1)"
+        ),
+        "{lt_out}"
+    );
     assert!(lt_out.contains("kb alpha:"), "{lt_out}");
-    assert!(lt_out.contains("summary mode:"), "{lt_out}");
+    assert!(lt_out.contains("kb beta:"), "{lt_out}");
+    assert!(lt_out.contains("kb gamma:"), "{lt_out}");
+    assert!(
+        lt_out.contains("summary mode: 3 finding(s) omitted"),
+        "{lt_out}"
+    );
+    assert!(!lt_out.contains("[ERROR]"), "{lt_out}");
 
     let (lm_code, lm_out, _) = run_fes(
         &root,
@@ -126,17 +150,27 @@ fn cli_lint_summary_flags_work_across_text_json_and_markdown() {
         ],
     );
     assert_eq!(lm_code, 1);
-    assert!(lm_out.contains("| KB | Checked | Errors |"), "{lm_out}");
+    assert!(
+        lm_out.contains("| KB | Checked | Errors | Warnings | Broken Links | Missing | Unqualified Cross-KB | Ambiguous Cross-KB |"),
+        "{lm_out}"
+    );
+    assert!(
+        lm_out.contains("| `alpha` | 1 | 3 | 0 | 3 | 1 | 1 | 1 |"),
+        "{lm_out}"
+    );
+    assert!(!lm_out.contains("| ERROR |"), "{lm_out}");
 }
 
 #[test]
-fn cli_migrate_qualify_cross_kb_links_dry_run_in_place_and_idempotency() {
+fn cli_migrate_qualify_cross_kb_links_dry_run_text_json_and_out_markdown() {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path().join("ws");
+    let out_dir = tmp.path().join("ws-out");
     let cache = tmp.path().join("cache");
     std::fs::create_dir_all(&root).unwrap();
     seed_two_kb_cli_fixture(&root, &cache);
     let envs = [("FES2_CACHE_DIR", cache.to_str().unwrap())];
+    let a1_before = std::fs::read_to_string(root.join("alpha/a1.md")).unwrap();
 
     let (hm_c, hm_out, _) = run_fes(&root, &envs, &["migrate", "--help"]);
     assert_eq!(hm_c, 0);
@@ -161,6 +195,66 @@ fn cli_migrate_qualify_cross_kb_links_dry_run_in_place_and_idempotency() {
         "{md_out}"
     );
     assert!(md_out.contains("+See [[beta:beta-doc|Beta]]"), "{md_out}");
+
+    let (mj_code, mj_out, mj_err) = run_fes(
+        &root,
+        &envs,
+        &[
+            "migrate",
+            root.to_str().unwrap(),
+            "--qualify-cross-kb-links",
+            "--dry-run",
+            "--json",
+        ],
+    );
+    assert_eq!(mj_code, 0, "stderr: {mj_err}");
+    let mj_json: Value = serde_json::from_str(&mj_out).unwrap();
+    assert_eq!(mj_json["dry_run"], true);
+    assert_eq!(mj_json["qualify_cross_kb_links"], true);
+    assert_eq!(mj_json["links_qualified"], 1);
+    assert_eq!(mj_json["links_ambiguous_skipped"], 1);
+    assert_eq!(mj_json["links_missing_skipped"], 1);
+    assert_eq!(mj_json["qualified_links"][0]["to"], "beta:beta-doc");
+    assert!(mj_json["diffs"][0]
+        .as_str()
+        .unwrap()
+        .contains("+See [[beta:beta-doc|Beta]]"));
+    assert_eq!(
+        std::fs::read_to_string(root.join("alpha/a1.md")).unwrap(),
+        a1_before
+    );
+
+    let (mo_code, mo_out, mo_err) = run_fes(
+        &root,
+        &envs,
+        &[
+            "migrate",
+            root.to_str().unwrap(),
+            "--out",
+            out_dir.to_str().unwrap(),
+            "--qualify-cross-kb-links",
+            "--format",
+            "markdown",
+        ],
+    );
+    assert_eq!(mo_code, 0, "stderr: {mo_err}");
+    assert!(
+        mo_out.contains("- Links qualified: 1 | Ambiguous skipped: 1 | Missing skipped: 1"),
+        "{mo_out}"
+    );
+    assert!(std::fs::read_to_string(out_dir.join("alpha/a1.md"))
+        .unwrap()
+        .contains("See [[beta:beta-doc|Beta]]"));
+}
+
+#[test]
+fn cli_migrate_qualify_cross_kb_links_in_place_and_idempotency() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("ws");
+    let cache = tmp.path().join("cache");
+    std::fs::create_dir_all(&root).unwrap();
+    seed_two_kb_cli_fixture(&root, &cache);
+    let envs = [("FES2_CACHE_DIR", cache.to_str().unwrap())];
 
     let (mi_code, mi_out, mi_err) = run_fes(
         &root,
@@ -196,14 +290,13 @@ fn cli_migrate_qualify_cross_kb_links_dry_run_in_place_and_idempotency() {
 }
 
 #[test]
-fn mcp_and_http_discovery_expose_lint_summary_and_15_tools() {
+fn mcp_exposes_lint_summary_and_15_tools() {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path().join("ws");
     let cache = tmp.path().join("cache");
     std::fs::create_dir_all(&root).unwrap();
     seed_two_kb_cli_fixture(&root, &cache);
 
-    // Check MCP stdio tools/list (15 tools) and kb_lint with summary=true
     let mut child = Command::new(env!("CARGO_BIN_EXE_fes2"))
         .arg("-C")
         .arg(&root)
@@ -230,17 +323,46 @@ fn mcp_and_http_discovery_expose_lint_summary_and_15_tools() {
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 15);
+    let tools = lines[1]["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 15);
+    let kb_lint_tool = tools
+        .iter()
+        .find(|t| t["name"] == "kb_lint")
+        .expect("kb_lint tool in tools/list");
+    assert_eq!(
+        kb_lint_tool["inputSchema"]["properties"]["summary"]["type"],
+        "boolean"
+    );
     let lint_res = &lines[2]["result"];
     assert_eq!(lint_res["isError"], false);
     assert_eq!(lint_res["structuredContent"]["summary"], true);
+    assert_eq!(lint_res["structuredContent"]["truncated"], true);
+    assert_eq!(
+        lint_res["structuredContent"]["findings"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     assert_eq!(lint_res["structuredContent"]["broken_links"]["total"], 3);
-    assert!(lint_res["content"][0]["text"]
-        .as_str()
-        .unwrap()
-        .contains("broken_links: total=3"));
+    assert_eq!(
+        lint_res["structuredContent"]["per_kb"]["alpha"]["broken_links"]["total"],
+        3
+    );
+    let mcp_text = lint_res["content"][0]["text"].as_str().unwrap();
+    assert!(mcp_text.contains("broken_links: total=3"), "{mcp_text}");
+    assert!(mcp_text.contains("kb alpha:"), "{mcp_text}");
+    assert!(!mcp_text.contains("[ERROR]"), "{mcp_text}");
+}
 
-    // Check HTTP /api/v2 discovery + /api/v2/rpc lint
+#[test]
+fn http_discovery_and_rpc_expose_lint_summary() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("ws");
+    let cache = tmp.path().join("cache");
+    std::fs::create_dir_all(&root).unwrap();
+    seed_two_kb_cli_fixture(&root, &cache);
+
     let daemon = start_daemon(DaemonConfig {
         cwd: root,
         bind: "127.0.0.1:0".to_owned(),
@@ -265,6 +387,7 @@ fn mcp_and_http_discovery_expose_lint_summary_and_15_tools() {
     let (_, body1) = b1.split_once("\r\n\r\n").unwrap();
     let disc: Value = serde_json::from_str(body1).unwrap();
     assert_eq!(disc["rpc_ops"]["lint"]["params"]["summary"], false);
+    assert!(disc["rpc_ops"].get("migrate").is_none());
 
     let rpc_req =
         json!({"op":"lint","params":{"rules":["broken_link"],"summary":true}}).to_string();

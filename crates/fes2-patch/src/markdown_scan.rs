@@ -12,6 +12,53 @@ pub(crate) struct WikilinkSpan {
     pub(crate) target_byte_end: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FenceState {
+    ch: u8,
+    len: usize,
+}
+
+fn parse_fence_line(line: &str) -> Option<(u8, usize, &str)> {
+    let leading_spaces = line.bytes().take_while(|&b| b == b' ').count();
+    if leading_spaces > 3 {
+        return None;
+    }
+    let trimmed = &line[leading_spaces..];
+    let first = *trimmed.as_bytes().first()?;
+    if first != b'`' && first != b'~' {
+        return None;
+    }
+    let run = trimmed.bytes().take_while(|&b| b == first).count();
+    if run < 3 {
+        return None;
+    }
+    Some((first, run, &trimmed[run..]))
+}
+
+fn is_fence_delimiter_line(fence: &mut Option<FenceState>, line: &str) -> bool {
+    let Some((ch, len, rest)) = parse_fence_line(line) else {
+        return false;
+    };
+    match *fence {
+        Some(open) => {
+            if ch == open.ch && len >= open.len && rest.trim().is_empty() {
+                *fence = None;
+                true
+            } else {
+                false
+            }
+        }
+        None => {
+            // Backtick fence info strings cannot contain backticks (distinguishes inline ```code```).
+            if ch == b'`' && rest.contains('`') {
+                return false;
+            }
+            *fence = Some(FenceState { ch, len });
+            true
+        }
+    }
+}
+
 pub(crate) fn scan_markdown_body(
     body_lines: &[RawLine<'_>],
     doc_byte_len: usize,
@@ -19,15 +66,10 @@ pub(crate) fn scan_markdown_body(
     let mut headings: Vec<HeadingSpan> = Vec::new();
     let mut blocks = Vec::new();
     let mut wikilinks = Vec::new();
-    let mut in_fence = false;
+    let mut fence = None;
 
     for line in body_lines {
-        let trimmed = line.text.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            in_fence = !in_fence;
-            continue;
-        }
-        if in_fence {
+        if is_fence_delimiter_line(&mut fence, line.text) || fence.is_some() {
             continue;
         }
         if let Some((level, title)) = parse_atx_heading(line.text) {
@@ -119,14 +161,9 @@ pub(crate) fn scan_body_wikilink_spans(raw: &str) -> Vec<WikilinkSpan> {
     let lines = split_lines_with_offsets(raw);
     let body_start_idx = find_body_start_line_idx(raw, &lines);
     let mut out = Vec::new();
-    let mut in_fence = false;
+    let mut fence = None;
     for line in &lines[body_start_idx..] {
-        let trimmed = line.text.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            in_fence = !in_fence;
-            continue;
-        }
-        if in_fence {
+        if is_fence_delimiter_line(&mut fence, line.text) || fence.is_some() {
             continue;
         }
         out.extend(scan_line_wikilink_spans(line));

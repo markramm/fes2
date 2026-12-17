@@ -58,14 +58,16 @@ ignore_globs:
   - "datasets/**"
 ```
 
-Before migrating a legacy v1 KB—or before running v1 and v2 side by side—pin missing `id:` fields cleanly and optionally collapse legacy `type:` spelling drift (`--normalize-types` for separator/case drift into canonical kebab-case schema names, and `--type-map <file>` for explicit YAML/JSON legacy-to-canonical overrides):
+Before migrating a legacy v1 KB—or before running v1 and v2 side by side—pin missing `id:` fields cleanly, optionally collapse legacy `type:` spelling drift (`--normalize-types` for separator/case drift into canonical kebab-case schema names, and `--type-map <file>` for explicit YAML/JSON legacy-to-canonical overrides), and for multi-KB libraries optionally rewrite unambiguous bare `[[slug]]` cross-KB wikilinks (`--qualify-cross-kb-links`, leaving ambiguous/missing targets, `ignore_globs`, code fences/spans, and frontmatter untouched):
 
 ```bash
 # 1. Preview deterministic unified diffs without writing any bytes
 fes migrate ~/kb/drafts --pin-ids --normalize-types --type-map type-map.yaml --dry-run
+fes migrate ~/kb-library --pin-ids --normalize-types --qualify-cross-kb-links --dry-run
 
-# 2. Materialize pinned/normalized copies into a safe shadow workspace first
+# 2. Materialize pinned/normalized/qualified copies into a safe shadow workspace first
 fes migrate ~/kb/drafts --pin-ids --normalize-types --out /tmp/shadow-pin-drafts
+fes migrate ~/kb-library --qualify-cross-kb-links --out /tmp/shadow-qualified
 
 # 3. Full v1 -> v2 shadow migration (synthesizes kb.yaml v2 preserving ignore_globs,
 #    extracts frontmatter revision_log/fact_check_log/drafter_log/editorial_notes -> .kb/meta/*.jsonl)
@@ -77,9 +79,10 @@ Wait until you are satisfied with diff review on a clean Git checkout before run
 
 ```bash
 fes migrate ~/kb/drafts --pin-ids --normalize-types --in-place
+fes migrate ~/kb-library --qualify-cross-kb-links --in-place
 ```
 
-Every untouched `.md` body, BOM/CRLF line ending, YAML comment, custom key order, and existing `id:` is preserved verbatim; re-running `--pin-ids` and `--normalize-types` / `--type-map` is a clean idempotent no-op (`ids_pinned=0`, `types_normalized=0`).
+Every untouched `.md` body, BOM/CRLF line ending, YAML comment, custom key order, and existing `id:` is preserved verbatim; re-running `--pin-ids`, `--normalize-types` / `--type-map`, and `--qualify-cross-kb-links` is a clean idempotent no-op (`ids_pinned=0`, `types_normalized=0`, `links_qualified=0`).
 
 ---
 
@@ -161,7 +164,7 @@ Run these six checks against your `shadow` library before promoting workflows to
 
 1. `FES2_LIBRARY=shadow fes health` — confirms every configured KB opened and indexed cleanly.
 2. `FES2_LIBRARY=shadow fes orient` — verifies entry counts, schemas, and `research-worker` / `editorial-reviser` / `editorial-fact-checker` profiles.
-3. `FES2_LIBRARY=shadow fes lint` — exits `0` with `0` `schema_validation`, `broken_link`, or `duplicate_id` errors.
+3. `FES2_LIBRARY=shadow fes lint` — exits `0` with `0` `schema_validation`, `broken_link`, or `duplicate_id` errors (use `FES2_LIBRARY=shadow fes lint --rule broken_link --summary` to inspect pre-limit per-KB `missing` / `unqualified_cross_kb` / `ambiguous_cross_kb` totals across large multi-KB libraries).
 4. `FES2_LIBRARY=shadow fes queue ready` — lists unleased, unblocked claimable tasks/drafts cleanly.
 5. `FES2_LIBRARY=shadow fes query "test" --limit 5` — confirms FTS5 search and JSON/text rendering.
 6. `FES2_LIBRARY=shadow fes orient editorial-reviser <draft-id> --format text` — confirms focal prose, bounded `meta_tail` (`pass_log`/`review`), and linked sources render within `budget_words`.
