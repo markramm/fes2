@@ -1,0 +1,25 @@
+{
+  "name": "fes2",
+  "version": "0.1.0",
+  "description": "FeS2 (fes2 / fes) CLI-first knowledge engine skill package for Pi.",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/markramm/fes2"
+  },
+  "keywords": [
+    "pi-package",
+    "knowledge-base",
+    "markdown",
+    "cli",
+    "fes2"
+  ],
+  "pi": {
+    "skills": [
+      "./skills"
+    ]
+  },
+  "files": [
+    "skills/"
+  ]
+}

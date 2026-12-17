@@ -5,6 +5,7 @@
 pub mod anchor;
 pub mod document;
 mod frontmatter_scan;
+mod markdown_embeds;
 mod markdown_scan;
 pub mod patcher;
 pub mod yaml_emit;
@@ -17,6 +18,7 @@ pub use document::{
     parse_entry, parse_entry_lenient, BlockSpan, FrontmatterKeySpan, HeadingSpan, ParsedEntry,
     WikilinkRef,
 };
+pub use markdown_embeds::AssetEmbedRef;
 pub use patcher::{
     apply_patch_ops, qualify_bare_wikilinks, render_unified_diff, PatchedDocument,
     RewrittenWikilinks, WikilinkResolution, WikilinkRewrite,

@@ -1,15 +1,14 @@
 use crate::document::{split_lines_with_offsets, BlockSpan, HeadingSpan, RawLine, WikilinkRef};
+use crate::markdown_embeds::{
+    scan_line_links_and_embeds, scan_line_wikilink_spans, AssetEmbedRef, WikilinkSpan,
+};
 use fes2_model::EntryId;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WikilinkSpan {
-    pub(crate) kb: Option<String>,
-    pub(crate) target_id: String,
-    pub(crate) raw_target: String,
-    pub(crate) anchor: Option<String>,
-    pub(crate) line: usize,
-    pub(crate) target_byte_start: usize,
-    pub(crate) target_byte_end: usize,
+pub(crate) struct ScannedMarkdownBody {
+    pub(crate) headings: Vec<HeadingSpan>,
+    pub(crate) blocks: Vec<BlockSpan>,
+    pub(crate) wikilinks: Vec<WikilinkRef>,
+    pub(crate) asset_embeds: Vec<AssetEmbedRef>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -211,13 +210,43 @@ fn push_block_span(
     acc.reset_prose();
 }
 
+fn push_heading_span(
+    headings: &mut Vec<HeadingSpan>,
+    blocks: &mut Vec<BlockSpan>,
+    line: &RawLine<'_>,
+    (level, title): (u8, &str),
+    doc_byte_len: usize,
+) {
+    let slug = EntryId::slugify(title);
+    headings.push(HeadingSpan {
+        level,
+        title: title.to_owned(),
+        slug,
+        start_line: line.line_no,
+        end_line: line.line_no,
+        heading_byte_start: line.byte_start,
+        content_byte_start: line.byte_end,
+        subtree_byte_end: doc_byte_len,
+    });
+    if let Some(BlockIdMatch::Trailing(block_id)) = parse_block_id(line.text) {
+        blocks.push(BlockSpan {
+            id: block_id,
+            start_line: line.line_no,
+            end_line: line.line_no,
+            byte_start: line.byte_start,
+            byte_end: line.byte_end,
+        });
+    }
+}
+
 pub(crate) fn scan_markdown_body(
     body_lines: &[RawLine<'_>],
     doc_byte_len: usize,
-) -> (Vec<HeadingSpan>, Vec<BlockSpan>, Vec<WikilinkRef>) {
+) -> ScannedMarkdownBody {
     let mut headings: Vec<HeadingSpan> = Vec::new();
     let mut blocks = Vec::new();
     let mut wikilinks = Vec::new();
+    let mut asset_embeds = Vec::new();
     let mut fence = None;
     let mut prev_blank = true;
     let mut in_indented = false;
@@ -263,27 +292,14 @@ pub(crate) fn scan_markdown_body(
             continue;
         }
         if let Some((level, title)) = parse_atx_heading(line.text) {
-            let slug = EntryId::slugify(title);
-            headings.push(HeadingSpan {
-                level,
-                title: title.to_owned(),
-                slug,
-                start_line: line.line_no,
-                end_line: line.line_no,
-                heading_byte_start: line.byte_start,
-                content_byte_start: line.byte_end,
-                subtree_byte_end: doc_byte_len,
-            });
-            if let Some(BlockIdMatch::Trailing(block_id)) = parse_block_id(line.text) {
-                blocks.push(BlockSpan {
-                    id: block_id,
-                    start_line: line.line_no,
-                    end_line: line.line_no,
-                    byte_start: line.byte_start,
-                    byte_end: line.byte_end,
-                });
-            }
-            extract_line_wikilinks(line, &mut wikilinks);
+            push_heading_span(
+                &mut headings,
+                &mut blocks,
+                line,
+                (level, title),
+                doc_byte_len,
+            );
+            extract_line_links_and_embeds(line, &mut wikilinks, &mut asset_embeds);
             acc.reset_prose();
             continue;
         }
@@ -291,7 +307,7 @@ pub(crate) fn scan_markdown_body(
             acc.reset_prose();
             continue;
         }
-        extract_line_wikilinks(line, &mut wikilinks);
+        extract_line_links_and_embeds(line, &mut wikilinks, &mut asset_embeds);
         if let Some(matched) = parse_block_id(line.text) {
             push_block_span(&mut blocks, &mut acc, line, matched);
         } else {
@@ -312,7 +328,12 @@ pub(crate) fn scan_markdown_body(
     }
 
     finalize_heading_subtrees(&mut headings, body_lines, doc_byte_len);
-    (headings, blocks, wikilinks)
+    ScannedMarkdownBody {
+        headings,
+        blocks,
+        wikilinks,
+        asset_embeds,
+    }
 }
 
 fn finalize_heading_subtrees(
@@ -392,15 +413,21 @@ fn parse_block_id(line: &str) -> Option<BlockIdMatch> {
     }
 }
 
-fn extract_line_wikilinks(line: &RawLine<'_>, out: &mut Vec<WikilinkRef>) {
-    for span in scan_line_wikilink_spans(line) {
-        out.push(WikilinkRef {
+fn extract_line_links_and_embeds(
+    line: &RawLine<'_>,
+    out_links: &mut Vec<WikilinkRef>,
+    out_embeds: &mut Vec<AssetEmbedRef>,
+) {
+    let scanned = scan_line_links_and_embeds(line);
+    for span in scanned.wikilinks {
+        out_links.push(WikilinkRef {
             kb: span.kb,
             target_id: span.target_id,
             anchor: span.anchor,
             line: span.line,
         });
     }
+    out_embeds.extend(scanned.asset_embeds);
 }
 
 pub(crate) fn scan_body_wikilink_spans(raw: &str) -> Vec<WikilinkSpan> {
@@ -459,128 +486,4 @@ fn find_body_start_line_idx(raw: &str, lines: &[RawLine<'_>]) -> usize {
         }
     }
     0
-}
-
-fn has_matching_backtick_run(rest: &str, target_len: usize) -> bool {
-    let bytes = rest.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if bytes[i] == b'`' {
-            let run = bytes[i..].iter().take_while(|&&b| b == b'`').count();
-            if run == target_len {
-                return true;
-            }
-            i += run;
-        } else {
-            i += 1;
-        }
-    }
-    false
-}
-
-fn scan_line_wikilink_spans(line: &RawLine<'_>) -> Vec<WikilinkSpan> {
-    let mut out = Vec::new();
-    let text = line.text;
-    let bytes = text.as_bytes();
-    let mut i = 0usize;
-    let mut in_code: Option<usize> = None;
-
-    while i < bytes.len() {
-        if bytes[i] == b'`' {
-            let run = bytes[i..].iter().take_while(|&&b| b == b'`').count();
-            match in_code {
-                Some(open_len) if run == open_len => in_code = None,
-                Some(_) => {}
-                None if has_matching_backtick_run(&text[(i + run)..], run) => {
-                    in_code = Some(run);
-                }
-                None => {}
-            }
-            i += run;
-            continue;
-        }
-        if in_code.is_none() && text[i..].starts_with("[[") {
-            let backslashes = bytes[..i].iter().rev().take_while(|&&b| b == b'\\').count();
-            if backslashes % 2 == 1 {
-                i += 2;
-                continue;
-            }
-            let after_open_offset = i + 2;
-            let after_open = &text[after_open_offset..];
-            if let Some(close) = after_open.find("]]") {
-                let inner = &after_open[..close];
-                if let Some(inner_open) = inner.find("[[") {
-                    i = after_open_offset + inner_open;
-                    continue;
-                }
-                if !inner.contains('`') {
-                    if let Some(span) = parse_wikilink_span(
-                        inner,
-                        line.byte_start + after_open_offset,
-                        line.line_no,
-                    ) {
-                        out.push(span);
-                    }
-                    i = after_open_offset + close + 2;
-                    continue;
-                }
-            } else {
-                break;
-            }
-        }
-        if let Some(ch) = text[i..].chars().next() {
-            i += ch.len_utf8();
-        } else {
-            break;
-        }
-    }
-    out
-}
-
-fn parse_wikilink_span(
-    inner: &str,
-    inner_byte_start: usize,
-    line_no: usize,
-) -> Option<WikilinkSpan> {
-    let before_alias_end = inner.find('|').unwrap_or(inner.len());
-    let before_alias = &inner[..before_alias_end];
-    if before_alias.trim().is_empty() {
-        return None;
-    }
-    let (target_part, anchor) = if let Some(pos) = before_alias.find(['#', '^']) {
-        (&before_alias[..pos], Some(before_alias[pos..].to_owned()))
-    } else {
-        (before_alias, None)
-    };
-    let raw_target = target_part.trim();
-    if raw_target.is_empty() {
-        return None;
-    }
-    let lead_ws = target_part.len() - target_part.trim_start().len();
-    let target_byte_start = inner_byte_start + lead_ws;
-    let target_byte_end = target_byte_start + raw_target.len();
-
-    let (kb, raw_id) = if let Some((k, id_str)) = raw_target.split_once(':') {
-        let kt = k.trim();
-        if kt.is_empty() {
-            (None, raw_target)
-        } else {
-            (Some(kt.to_owned()), id_str.trim())
-        }
-    } else {
-        (None, raw_target)
-    };
-    let clean_id = raw_id.strip_suffix(".md").unwrap_or(raw_id).trim();
-    if clean_id.is_empty() {
-        return None;
-    }
-    Some(WikilinkSpan {
-        kb,
-        target_id: clean_id.to_owned(),
-        raw_target: raw_target.to_owned(),
-        anchor,
-        line: line_no,
-        target_byte_start,
-        target_byte_end,
-    })
 }

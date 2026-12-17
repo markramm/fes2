@@ -54,7 +54,7 @@ impl<'a> ScopedLibrary<'a> {
             && self
                 .ctx
                 .resolve_kb(Some(kb))
-                .is_ok_and(|h| h.schema().read_only)
+                .is_ok_and(KbHandle::is_read_only)
         {
             return false;
         }
@@ -84,7 +84,7 @@ impl<'a> ScopedLibrary<'a> {
         self.ctx
             .handles()
             .filter(|h| {
-                if cap != Capability::Read && h.schema().read_only {
+                if cap != Capability::Read && h.is_read_only() {
                     return false;
                 }
                 self.auth.permits(self.principal, h.name(), cap)
@@ -117,7 +117,7 @@ impl<'a> ScopedLibrary<'a> {
             && self
                 .ctx
                 .resolve_kb(Some(kb))
-                .is_ok_and(|h| h.schema().read_only)
+                .is_ok_and(KbHandle::is_read_only)
         {
             return Err(FesError::new(
                 ErrorCode::PermissionDenied,

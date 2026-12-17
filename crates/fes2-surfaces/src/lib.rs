@@ -206,11 +206,21 @@ fn dispatch_transport_command(cmd: &Commands, cwd: &Path, format: OutputFormat) 
             cwd, *project, command, *no_cwd, format,
         )),
         Commands::Skill {
-            action: SkillSubcommand::Install { target, dir },
+            action:
+                SkillSubcommand::Install {
+                    target,
+                    dir,
+                    project,
+                    global,
+                },
         } => Some(setup_skill::run_skill_install(
             cwd,
-            *target,
-            dir.as_deref(),
+            setup_skill::SkillInstallOptions {
+                target: *target,
+                dir: dir.as_deref(),
+                project: *project,
+                global: *global,
+            },
             format,
         )),
         Commands::Kb { action } => Some(cli_registry::run_kb_command(action, cwd, format)),

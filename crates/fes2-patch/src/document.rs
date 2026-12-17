@@ -1,4 +1,5 @@
 use crate::frontmatter_scan::{check_unsafe_yaml_constructs, scan_frontmatter_key_spans};
+use crate::markdown_embeds::AssetEmbedRef;
 use crate::markdown_scan::scan_markdown_body;
 use fes2_model::{ErrorCode, FesError, SpanInfo};
 use std::collections::BTreeMap;
@@ -59,6 +60,7 @@ pub struct ParsedEntry {
     pub headings: Vec<HeadingSpan>,
     pub blocks: Vec<BlockSpan>,
     pub wikilinks: Vec<WikilinkRef>,
+    pub asset_embeds: Vec<AssetEmbedRef>,
 }
 
 impl ParsedEntry {
@@ -208,7 +210,7 @@ pub fn parse_entry(raw: &str) -> Result<ParsedEntry, FesError> {
     let body_start_line = (lines[close_i].line_no + 1).min(total_lines.max(lines[close_i].line_no));
     let body_lines = (body_start_line, total_lines);
 
-    let (headings, blocks, wikilinks) = scan_markdown_body(&lines[(close_i + 1)..], raw.len());
+    let scanned = scan_markdown_body(&lines[(close_i + 1)..], raw.len());
 
     Ok(ParsedEntry {
         raw: raw.to_owned(),
@@ -221,9 +223,10 @@ pub fn parse_entry(raw: &str) -> Result<ParsedEntry, FesError> {
         body_lines,
         key_spans,
         fields,
-        headings,
-        blocks,
-        wikilinks,
+        headings: scanned.headings,
+        blocks: scanned.blocks,
+        wikilinks: scanned.wikilinks,
+        asset_embeds: scanned.asset_embeds,
     })
 }
 
@@ -266,8 +269,9 @@ pub fn parse_entry_lenient(raw: &str, fallback_id: &str) -> Result<ParsedEntry, 
     let newline = if raw.contains("\r\n") { "\r\n" } else { "\n" };
     let lines = split_lines_with_offsets(raw);
     let total_lines = lines.last().map_or(1, |l| l.line_no);
-    let (headings, blocks, wikilinks) = scan_markdown_body(&lines, raw.len());
-    let title = headings
+    let scanned = scan_markdown_body(&lines, raw.len());
+    let title = scanned
+        .headings
         .first()
         .map_or_else(|| fallback_id.to_owned(), |h| h.title.clone());
     let mut fields = BTreeMap::new();
@@ -292,9 +296,10 @@ pub fn parse_entry_lenient(raw: &str, fallback_id: &str) -> Result<ParsedEntry, 
         body_lines: (1, total_lines),
         key_spans: Vec::new(),
         fields,
-        headings,
-        blocks,
-        wikilinks,
+        headings: scanned.headings,
+        blocks: scanned.blocks,
+        wikilinks: scanned.wikilinks,
+        asset_embeds: scanned.asset_embeds,
     })
 }
 

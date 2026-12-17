@@ -6,7 +6,7 @@ pub use crate::cli_query_args::{
     TagsArgs, TimelineArgs,
 };
 pub use crate::cli_queue_args::QueueSubcommand;
-pub use crate::setup_skill::SkillTarget;
+pub use crate::setup_skill::{SkillSubcommand, SkillTarget};
 use clap::{Parser, Subcommand};
 use fes2_model::{ErrorCode, FesError};
 use std::path::PathBuf;
@@ -339,7 +339,7 @@ pub enum Commands {
         /// Optional knowledge base name
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
-        /// Restrict lint to specific rule IDs (repeatable: `frontmatter_syntax`, `corrupt_meta`, `duplicate_id`, `duplicate_dedupe_key`, `orphan_meta`, `schema_validation`, `enforce_path`, `claimable_ready_gate`, `broken_link`, `relation_topology`, `status_epistemic_mismatch`, `stale_verification`, `compromised_premise`)
+        /// Restrict lint to specific rule IDs (repeatable: `frontmatter_syntax`, `corrupt_meta`, `duplicate_id`, `duplicate_dedupe_key`, `orphan_meta`, `schema_validation`, `enforce_path`, `claimable_ready_gate`, `broken_link`, `missing_asset`, `outside_kb_root`, `relation_topology`, `status_epistemic_mismatch`, `stale_verification`, `compromised_premise`)
         #[arg(long = "rule")]
         rules: Vec<String>,
         /// Minimum finding severity to report (`error` or `warning`)
@@ -503,19 +503,6 @@ pub enum LibrarySubcommand {
     Trust {
         /// Path to `.fes2-library.toml` or its containing directory (defaults to nearest ancestor from cwd)
         path: Option<PathBuf>,
-    },
-}
-
-#[derive(Debug, Subcommand)]
-pub enum SkillSubcommand {
-    /// Install the bundled FeS2 skill into a client-specific location
-    Install {
-        /// Agent harness target (`claude`, `codex`, `cursor`, `antigravity`)
-        #[arg(long, value_enum)]
-        target: SkillTarget,
-        /// Base directory override (defaults to current working directory)
-        #[arg(long)]
-        dir: Option<PathBuf>,
     },
 }
 

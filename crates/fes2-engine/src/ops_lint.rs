@@ -1,7 +1,7 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::library_cache::{io_entry_read_error, is_unreadable_error};
-use crate::lint_links::classify_broken_link;
+use crate::lint_links::{classify_broken_link, lint_asset_embeds};
 use crate::lint_topology::lint_kb_topology;
 use crate::ops_write_paths::{read_meta_rel_path_safe, validate_kb_meta_tree_no_symlinks};
 use crate::validate::{validate_entry_fields_for_lint, LintValidationContext};
@@ -426,6 +426,7 @@ fn check_links_and_epistemic(
             ));
         }
     }
+    lint_asset_embeds(handle, parsed, (id, rel_path), findings);
 
     let ep = compute_epistemic_summary(index, handle.name(), id, scope)?;
     if direct_status.is_some_and(|s| s.trim().eq_ignore_ascii_case("verified"))

@@ -25,6 +25,7 @@ pub struct KbHandle {
     schema_raw: String,
     storage: StorageKind,
     retention: RetentionPolicy,
+    mount_read_only: bool,
 }
 
 impl KbHandle {
@@ -62,6 +63,10 @@ impl KbHandle {
 
     pub fn retention(&self) -> RetentionPolicy {
         self.retention
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.mount_read_only || self.schema.read_only
     }
 
     pub fn read_entry_raw(&self, rel_path: &str) -> Result<String, FesError> {
@@ -166,6 +171,23 @@ impl LibraryContext {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct KbMountOptions {
+    pub(crate) storage: StorageKind,
+    pub(crate) retention: RetentionPolicy,
+    pub(crate) mount_read_only: bool,
+}
+
+impl Default for KbMountOptions {
+    fn default() -> Self {
+        Self {
+            storage: StorageKind::MarkdownDir,
+            retention: RetentionPolicy::Permanent,
+            mount_read_only: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
 pub(crate) enum KbPathConfig {
@@ -176,6 +198,8 @@ pub(crate) enum KbPathConfig {
         storage: Option<StorageKind>,
         #[serde(default)]
         retention_ttl_days: Option<u32>,
+        #[serde(default)]
+        read_only: bool,
     },
 }
 
@@ -187,18 +211,18 @@ impl KbPathConfig {
         }
     }
 
-    pub(crate) fn resolved_storage_and_retention(
-        &self,
-    ) -> Result<(StorageKind, RetentionPolicy), FesError> {
-        let (storage, ttl) = match self {
-            Self::Simple(_) => (StorageKind::MarkdownDir, None),
+    pub(crate) fn resolved_mount_options(&self) -> Result<KbMountOptions, FesError> {
+        let (storage, ttl, mount_read_only) = match self {
+            Self::Simple(_) => (StorageKind::MarkdownDir, None, false),
             Self::Table {
                 storage,
                 retention_ttl_days,
+                read_only,
                 ..
             } => (
                 storage.unwrap_or(StorageKind::MarkdownDir),
                 *retention_ttl_days,
+                *read_only,
             ),
         };
         if matches!(storage, StorageKind::Sqlite | StorageKind::LogStream) {
@@ -211,7 +235,11 @@ impl KbPathConfig {
             ));
         }
         let retention = ttl.map_or(RetentionPolicy::Permanent, RetentionPolicy::TtlDays);
-        Ok((storage, retention))
+        Ok(KbMountOptions {
+            storage,
+            retention,
+            mount_read_only,
+        })
     }
 }
 
@@ -237,11 +265,11 @@ pub(crate) struct UserConfigToml {
 pub(crate) fn try_insert_kb_handle(
     kb_name: &str,
     resolved: &Path,
-    (storage, retention): (StorageKind, RetentionPolicy),
+    mount: KbMountOptions,
     kbs: &mut BTreeMap<String, KbHandle>,
     unreadable_kbs: &mut Vec<UnreadableKb>,
 ) -> Result<(), FesError> {
-    match load_kb_handle(Some(kb_name), resolved, storage, retention) {
+    match load_kb_handle(Some(kb_name), resolved, mount) {
         Ok(handle) => {
             kbs.insert(kb_name.to_owned(), handle);
         }
@@ -261,8 +289,7 @@ pub(crate) fn try_insert_kb_handle(
 pub(crate) fn load_kb_handle(
     override_name: Option<&str>,
     kb_dir: &Path,
-    storage: StorageKind,
-    retention: RetentionPolicy,
+    mount: KbMountOptions,
 ) -> Result<KbHandle, FesError> {
     let schema_path = kb_dir.join("kb.yaml");
     let schema_raw = std::fs::read_to_string(&schema_path).map_err(|err| {
@@ -281,7 +308,8 @@ pub(crate) fn load_kb_handle(
         root_key,
         schema,
         schema_raw,
-        storage,
-        retention,
+        storage: mount.storage,
+        retention: mount.retention,
+        mount_read_only: mount.mount_read_only,
     })
 }

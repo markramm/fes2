@@ -3,6 +3,9 @@ use fes2_index::SqliteIndex;
 use fes2_model::{split_entry_ref, BrokenLinkClassification, LintFinding, LintSeverity, ReadScope};
 use fes2_patch::ParsedEntry;
 use serde_json::Value;
+use std::collections::BTreeSet;
+use std::io::ErrorKind;
+use std::path::{Component, Path, PathBuf};
 
 pub(crate) fn classify_broken_link(
     handle: &KbHandle,
@@ -101,4 +104,163 @@ fn value_contains_bare_ref(val: &Value, dst_id: &str) -> bool {
         Value::Object(obj) => obj.values().any(|v| value_contains_bare_ref(v, dst_id)),
         Value::Null | Value::Bool(_) | Value::Number(_) => false,
     }
+}
+
+enum AssetResolveStatus {
+    Found,
+    Missing,
+    OutsideRoot(String),
+}
+
+pub(crate) fn lint_asset_embeds(
+    handle: &KbHandle,
+    parsed: &ParsedEntry,
+    (id, rel_path): (&str, &str),
+    findings: &mut Vec<LintFinding>,
+) {
+    if parsed.asset_embeds.is_empty() {
+        return;
+    }
+    let Ok(canon_root) = std::fs::canonicalize(handle.root_dir()) else {
+        return;
+    };
+    let entry_parent = Path::new(rel_path)
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty());
+    let mut seen = BTreeSet::new();
+
+    for embed in &parsed.asset_embeds {
+        if !seen.insert(embed.raw_path.as_str()) {
+            continue;
+        }
+        match check_asset_embed_path(
+            handle.root_dir(),
+            &canon_root,
+            entry_parent,
+            &embed.raw_path,
+        ) {
+            AssetResolveStatus::Found => {}
+            AssetResolveStatus::OutsideRoot(reason) => {
+                findings.push(LintFinding::new(
+                    handle.name(),
+                    Some(id.to_owned()),
+                    rel_path,
+                    LintSeverity::Error,
+                    "outside_kb_root",
+                    format!(
+                        "embedded asset '{}' on line {} {reason}",
+                        embed.raw_path, embed.line
+                    ),
+                ));
+            }
+            AssetResolveStatus::Missing => {
+                findings.push(LintFinding::new(
+                    handle.name(),
+                    Some(id.to_owned()),
+                    rel_path,
+                    LintSeverity::Warning,
+                    "missing_asset",
+                    format!(
+                        "embedded asset '{}' on line {} not found inside KB root",
+                        embed.raw_path, embed.line
+                    ),
+                ));
+            }
+        }
+    }
+}
+
+fn sanitize_relative_asset_path(raw: &str) -> Result<PathBuf, &'static str> {
+    let has_drive =
+        raw.len() >= 2 && raw.as_bytes()[0].is_ascii_alphabetic() && raw.as_bytes()[1] == b':';
+    if raw.is_empty() || raw.contains('\0') || raw.contains('\\') || has_drive {
+        return Err("is not a safe relative path inside the KB root");
+    }
+    let stripped = raw.strip_prefix("./").unwrap_or(raw);
+    let path = Path::new(stripped);
+    if path.is_absolute() || stripped.starts_with('/') {
+        return Err("must be a relative path inside the KB root");
+    }
+    let mut clean = PathBuf::new();
+    for seg in stripped.split('/') {
+        if seg.is_empty() || seg == "." {
+            return Err("contains invalid empty or '.' path segments");
+        }
+        if seg == ".." {
+            return Err("escapes KB root via '..' path traversal");
+        }
+    }
+    for comp in path.components() {
+        match comp {
+            Component::Normal(part) => clean.push(part),
+            Component::ParentDir
+            | Component::RootDir
+            | Component::Prefix(_)
+            | Component::CurDir => {
+                return Err("escapes KB root");
+            }
+        }
+    }
+    if clean.as_os_str().is_empty() {
+        return Err("is empty");
+    }
+    Ok(clean)
+}
+
+fn check_single_candidate(kb_root: &Path, canon_root: &Path, rel: &Path) -> AssetResolveStatus {
+    let mut cur = kb_root.to_path_buf();
+    let mut final_is_file = false;
+    for comp in rel.components() {
+        cur.push(comp);
+        match std::fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return AssetResolveStatus::OutsideRoot(
+                        "resolves through a symlink (symlinks are forbidden for embedded assets)"
+                            .to_owned(),
+                    );
+                }
+                final_is_file = meta.is_file();
+            }
+            Err(err) if err.kind() == ErrorKind::NotFound => {
+                return AssetResolveStatus::Missing;
+            }
+            Err(_) => {
+                return AssetResolveStatus::Missing;
+            }
+        }
+    }
+    let Ok(canon_target) = std::fs::canonicalize(&cur) else {
+        return AssetResolveStatus::OutsideRoot("failed canonical containment check".to_owned());
+    };
+    if !canon_target.starts_with(canon_root) {
+        return AssetResolveStatus::OutsideRoot("resolves outside KB root".to_owned());
+    }
+    if final_is_file {
+        AssetResolveStatus::Found
+    } else {
+        AssetResolveStatus::Missing
+    }
+}
+
+fn check_asset_embed_path(
+    kb_root: &Path,
+    canon_root: &Path,
+    entry_parent: Option<&Path>,
+    raw_path: &str,
+) -> AssetResolveStatus {
+    let clean_rel = match sanitize_relative_asset_path(raw_path) {
+        Ok(p) => p,
+        Err(reason) => return AssetResolveStatus::OutsideRoot(reason.to_owned()),
+    };
+    match check_single_candidate(kb_root, canon_root, &clean_rel) {
+        AssetResolveStatus::Found => return AssetResolveStatus::Found,
+        AssetResolveStatus::OutsideRoot(reason) => return AssetResolveStatus::OutsideRoot(reason),
+        AssetResolveStatus::Missing => {}
+    }
+    if let Some(parent) = entry_parent {
+        let sibling_rel = parent.join(&clean_rel);
+        return check_single_candidate(kb_root, canon_root, &sibling_rel);
+    }
+    AssetResolveStatus::Missing
 }

@@ -1,14 +1,12 @@
 use crate::library::{
-    load_kb_handle, try_insert_kb_handle, KbPathConfig, LibraryContext, LocalLibraryToml,
-    UserConfigToml,
+    load_kb_handle, try_insert_kb_handle, KbMountOptions, KbPathConfig, LibraryContext,
+    LocalLibraryToml, UserConfigToml,
 };
 use crate::library_cache::{
     compute_cache_db_path, env_non_empty, io_kind_to_error_code, load_user_config,
     resolve_config_kb_path, resolve_user_config_path,
 };
-use fes2_model::{
-    validate_safe_name, EntryId, ErrorCode, FesError, RetentionPolicy, StorageKind, UnreadableKb,
-};
+use fes2_model::{validate_safe_name, EntryId, ErrorCode, FesError, UnreadableKb};
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
@@ -240,12 +238,7 @@ fn load_standalone_kb(
     kb_dir: &Path,
     cache_dir_override: Option<&Path>,
 ) -> Result<LibraryContext, FesError> {
-    match load_kb_handle(
-        None,
-        kb_dir,
-        StorageKind::MarkdownDir,
-        RetentionPolicy::Permanent,
-    ) {
+    match load_kb_handle(None, kb_dir, KbMountOptions::default()) {
         Ok(handle) => {
             let lib_name = format!("local-{}", handle.name());
             let cache_db_path = compute_cache_db_path(&lib_name, kb_dir, cache_dir_override)?;
@@ -394,7 +387,7 @@ pub(crate) fn load_from_library_toml(
     let mut kbs = BTreeMap::new();
     let mut unreadable_kbs = Vec::new();
     for (kb_name, loc_cfg) in &parsed.kbs {
-        let (storage, retention) = loc_cfg.resolved_storage_and_retention()?;
+        let mount = loc_cfg.resolved_mount_options()?;
         let rel_or_abs = loc_cfg.as_path_str();
         let joined = resolve_config_kb_path(Some(&contain_root), rel_or_abs);
         let resolved = match std::fs::canonicalize(&joined) {
@@ -430,13 +423,7 @@ pub(crate) fn load_from_library_toml(
         if !resolved.starts_with(&contain_root) && !is_trusted {
             return Err(trust_violation_error(&canonical_toml, &resolved, kb_name));
         }
-        try_insert_kb_handle(
-            kb_name,
-            &resolved,
-            (storage, retention),
-            &mut kbs,
-            &mut unreadable_kbs,
-        )?;
+        try_insert_kb_handle(kb_name, &resolved, mount, &mut kbs, &mut unreadable_kbs)?;
     }
 
     let cache_db_path = compute_cache_db_path(&parsed.library, &contain_root, cache_dir_override)?;
@@ -524,7 +511,7 @@ fn load_named_user_library(
     let mut kbs = BTreeMap::new();
     let mut unreadable_kbs = Vec::new();
     for (kb_name, loc_cfg) in kb_map {
-        let (storage, retention) = loc_cfg.resolved_storage_and_retention()?;
+        let mount = loc_cfg.resolved_mount_options()?;
         let path_str = loc_cfg.as_path_str();
         let joined = resolve_config_kb_path(config_dir, path_str);
         let resolved = match std::fs::canonicalize(&joined) {
@@ -552,13 +539,7 @@ fn load_named_user_library(
                 ));
             }
         };
-        try_insert_kb_handle(
-            kb_name,
-            &resolved,
-            (storage, retention),
-            &mut kbs,
-            &mut unreadable_kbs,
-        )?;
+        try_insert_kb_handle(kb_name, &resolved, mount, &mut kbs, &mut unreadable_kbs)?;
     }
     let cache_db_path = compute_cache_db_path(lib_name, Path::new(lib_name), cache_dir_override)?;
     Ok(LibraryContext::new(

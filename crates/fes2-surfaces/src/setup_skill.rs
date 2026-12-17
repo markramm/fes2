@@ -1,6 +1,6 @@
 use crate::cli_args::OutputFormat;
 use crate::render::render_error;
-use clap::ValueEnum;
+use clap::{Subcommand, ValueEnum};
 use fes2_model::{ErrorCode, FesError};
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -12,6 +12,34 @@ pub enum SkillTarget {
     Codex,
     Cursor,
     Antigravity,
+    Pi,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SkillSubcommand {
+    /// Install the bundled FeS2 skill into a client-specific location
+    Install {
+        /// Agent harness target (`claude`, `codex`, `cursor`, `antigravity`, `pi`)
+        #[arg(long, value_enum)]
+        target: SkillTarget,
+        /// Base directory override for project-local install (defaults to current working directory)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Install into the project-local skill directory (default)
+        #[arg(long)]
+        project: bool,
+        /// Install into the user's global skill directory (e.g. `~/.pi/agent/skills/fes2/SKILL.md`)
+        #[arg(long)]
+        global: bool,
+    },
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct SkillInstallOptions<'a> {
+    pub target: SkillTarget,
+    pub dir: Option<&'a Path>,
+    pub project: bool,
+    pub global: bool,
 }
 
 impl SkillTarget {
@@ -22,6 +50,7 @@ impl SkillTarget {
             Self::Codex => "codex",
             Self::Cursor => "cursor",
             Self::Antigravity => "antigravity",
+            Self::Pi => "pi",
         }
     }
 
@@ -31,6 +60,17 @@ impl SkillTarget {
             Self::Codex => ".agents/skills/fes2/SKILL.md",
             Self::Cursor => ".cursor/rules/fes2.mdc",
             Self::Antigravity => ".gemini/skills/fes2/SKILL.md",
+            Self::Pi => ".pi/skills/fes2/SKILL.md",
+        }
+    }
+
+    fn global_rel_path(self) -> &'static str {
+        match self {
+            Self::Claude => ".claude/skills/fes2/SKILL.md",
+            Self::Codex => ".agents/skills/fes2/SKILL.md",
+            Self::Cursor => ".cursor/rules/fes2.mdc",
+            Self::Antigravity => ".gemini/skills/fes2/SKILL.md",
+            Self::Pi => ".pi/agent/skills/fes2/SKILL.md",
         }
     }
 }
@@ -149,15 +189,46 @@ fn write_project_mcp_json(
     0
 }
 
-/// Writes the bundled FeS2 agent skill file to a target-specific relative path under `dir` (or `cwd`).
-pub fn run_skill_install(
+fn resolve_home_dir() -> Result<PathBuf, FesError> {
+    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+        return Ok(PathBuf::from(home));
+    }
+    if let Some(home) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
+        return Ok(PathBuf::from(home));
+    }
+    Err(FesError::new(
+        ErrorCode::IoError,
+        "unable to resolve user home directory (HOME / USERPROFILE not set)",
+    ))
+}
+
+fn resolve_skill_install_dest(
     cwd: &Path,
-    target: SkillTarget,
-    dir: Option<&Path>,
-    format: OutputFormat,
-) -> i32 {
-    let base = dir.map_or_else(|| cwd.to_path_buf(), PathBuf::from);
-    let dest = base.join(target.default_rel_path());
+    opts: SkillInstallOptions<'_>,
+) -> Result<PathBuf, FesError> {
+    if opts.global {
+        if opts.dir.is_some() || opts.project {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                "cannot combine --global with --dir or --project",
+            ));
+        }
+        let home = resolve_home_dir()?;
+        return Ok(home.join(opts.target.global_rel_path()));
+    }
+    let base = opts.dir.map_or_else(|| cwd.to_path_buf(), PathBuf::from);
+    Ok(base.join(opts.target.default_rel_path()))
+}
+
+/// Writes the bundled FeS2 agent skill file to a target-specific path (project-local or `--global`).
+pub fn run_skill_install(cwd: &Path, opts: SkillInstallOptions<'_>, format: OutputFormat) -> i32 {
+    let dest = match resolve_skill_install_dest(cwd, opts) {
+        Ok(p) => p,
+        Err(fe) => {
+            eprintln!("{}", render_error(&fe, format));
+            return fe.code.exit_category().exit_code();
+        }
+    };
     if let Some(parent) = dest.parent() {
         if let Err(e) = std::fs::create_dir_all(parent) {
             let fe = FesError::new(
@@ -171,7 +242,7 @@ pub fn run_skill_install(
             return 3;
         }
     }
-    if let Err(e) = std::fs::write(&dest, bundled_skill_markdown(target)) {
+    if let Err(e) = std::fs::write(&dest, bundled_skill_markdown(opts.target)) {
         let fe = FesError::new(
             ErrorCode::IoError,
             format!("failed writing skill file '{}': {e}", dest.display()),
@@ -181,7 +252,7 @@ pub fn run_skill_install(
     }
     let doc = json!({
         "ok": true,
-        "target": target.as_str(),
+        "target": opts.target.as_str(),
         "path": dest.display().to_string()
     });
     let out = match format {
@@ -191,7 +262,7 @@ pub fn run_skill_install(
         OutputFormat::Ids | OutputFormat::Text | OutputFormat::Markdown => {
             format!(
                 "Installed FeS2 skill ({}) to {}",
-                target.as_str(),
+                opts.target.as_str(),
                 dest.display()
             )
         }
@@ -201,15 +272,52 @@ pub fn run_skill_install(
 }
 
 fn bundled_skill_markdown(target: SkillTarget) -> String {
-    let frontmatter = match target {
-        SkillTarget::Cursor => {
-            "---\ndescription: Operate FeS2 (fes2 / fes) knowledge bases directly via CLI/MCP with truth-functional verification, WAL leases, and safe commits.\nalwaysApply: false\n---\n\n"
-        }
-        SkillTarget::Claude | SkillTarget::Codex | SkillTarget::Antigravity => {
-            "---\nname: fes2\ndescription: Operate FeS2 (fes2 / fes) knowledge bases directly via CLI/MCP with truth-functional verification, WAL leases, and safe commits.\n---\n\n"
-        }
-    };
-    format!("{frontmatter}{}", bundled_skill_body())
+    match target {
+        SkillTarget::Pi => bundled_pi_skill_markdown().to_owned(),
+        SkillTarget::Cursor => format!(
+            "---\ndescription: Operate FeS2 (fes2 / fes) knowledge bases directly via CLI/MCP with truth-functional verification, WAL leases, and safe commits.\nalwaysApply: false\n---\n\n{}",
+            bundled_skill_body()
+        ),
+        SkillTarget::Claude | SkillTarget::Codex | SkillTarget::Antigravity => format!(
+            "---\nname: fes2\ndescription: Operate FeS2 (fes2 / fes) knowledge bases directly via CLI/MCP with truth-functional verification, WAL leases, and safe commits.\n---\n\n{}",
+            bundled_skill_body()
+        ),
+    }
+}
+
+fn bundled_pi_skill_markdown() -> &'static str {
+    r#"---
+name: fes2
+description: Operate FeS2 (fes2 / fes) knowledge bases directly via CLI with truth-functional verification, WAL leases, and safe commits.
+---
+
+# FeS2 CLI Workflow (Pi)
+
+Use `fes` (or `fes2`) directly from the shell. Output defaults to JSON when piped and text on a TTY (`--json`, `--jsonl`, `--ids`, `--format markdown`).
+
+1. **Orient first:** Run `fes orient` to inspect KBs, declared types, `orient_profiles`, state machines, and epistemic counts. Use `fes kb list` / `fes kb add` / `fes kb discover` to manage registered KBs.
+2. **Pull work atomically:** Run `fes queue ready`, then `fes orient <profile> <id> --claim <worker> --ttl 1800` (or `fes queue claim <id> --worker <worker>`). Exit code `4` (`LEASE_HELD`) means another worker holds the active WAL lease.
+3. **Search and read with hashes:** Use `fes query "<terms>" --where status=open`, `fes get <id>`, and `fes section <id> ^block` to obtain `content_hash` or `value_hash` before editing.
+4. **Surgical writes:** Use `fes patch <id> --expect-hash <hash> ...` (preview with `--dry-run`) rather than rewriting whole files. Commit entry Markdown and `.kb/meta/` atomically with `fes commit <id> -m "..."`.
+5. **Lint and inspect findings:** Run `fes lint --json || true` to inspect structured findings without aborting a shell step (`fes lint` exits `1` when `error_count > 0`, and `0` when clean or warning-only).
+6. **Truth-functional verification & Proviso handoffs:**
+   - Positive verification: pass `--source-tier 1A|1B|2` and an external `--source <primary-ref>` to `fes meta verify <id> --target <anchor> ...` (never cite `kb:*` alone or Tier `3` as `verified`).
+   - Lockstep `proviso` sweeps: invoke `proviso` with `--exit-zero` (or `PROVISO_EXIT_ZERO=1`) and `--out <path>`, then import clean `VerifiedAbsence` or `Hit` records with `fes meta sweep <id> --from-proviso <path>` (or `--from-proviso -` from stdin).
+   - Operational blockers (`AccessBlocker`, `RateLimited`, `AwaitingHuman`, `Held`) are rejected as sweeps; record them with `fes meta log <id> --kind work-log --note "..."`.
+
+## Exit Codes
+
+- `0`: Healthy success (including zero-hit `fes query` and warning-only `fes lint`).
+- `1`: Domain refusal (`NOT_FOUND`, `CONFLICT`, `PERMISSION_DENIED`, `VALIDATION_FAILED`) or `fes lint` with `error_count > 0` (use `fes lint --json || true` to inspect findings).
+- `2`: Usage or invalid argument error.
+- `3`: Operational I/O or index error.
+- `4`: `LEASE_HELD` (claim race lost; pick another ready item).
+
+## Skill Placement
+
+- Project-local: `fes skill install --target pi` (writes `.pi/skills/fes2/SKILL.md`).
+- User-global: `fes skill install --target pi --global` (writes `~/.pi/agent/skills/fes2/SKILL.md`).
+"#
 }
 
 fn bundled_skill_body() -> &'static str {
