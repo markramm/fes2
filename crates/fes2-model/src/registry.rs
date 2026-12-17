@@ -51,6 +51,36 @@ pub struct KbDiscoverOutcome {
     pub discovered: Vec<DiscoveredKbEntry>,
 }
 
+/// One KB entry processed by `fes kb import-v1`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportedKbEntry {
+    pub kb: String,
+    pub raw_path: String,
+    pub path: String,
+    pub action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_only: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// Outcome returned by `fes kb import-v1`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KbImportV1Outcome {
+    pub config_path: String,
+    pub source_config: String,
+    pub library: String,
+    pub dry_run: bool,
+    pub skip_missing: bool,
+    pub added_count: usize,
+    pub existing_count: usize,
+    pub conflict_count: usize,
+    pub skipped_count: usize,
+    pub entries: Vec<ImportedKbEntry>,
+}
+
 /// Outcome returned by `fes library trust`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LibraryTrustOutcome {
@@ -67,5 +97,6 @@ pub enum RegistryOutcome {
     List(KbListOutcome),
     Write(KbRegistryWriteOutcome),
     Discover(KbDiscoverOutcome),
+    ImportV1(KbImportV1Outcome),
     Trust(LibraryTrustOutcome),
 }

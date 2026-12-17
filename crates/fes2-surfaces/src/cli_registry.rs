@@ -2,12 +2,12 @@ use crate::cli_args::{KbSubcommand, LibrarySubcommand, OutputFormat};
 use crate::render::render_error;
 use crate::render_markdown::esc_cell;
 use fes2_engine::{
-    add_registered_kb, discover_and_register_kbs, list_registered_kbs, remove_registered_kb,
-    trust_library_file,
+    add_registered_kb, discover_and_register_kbs, import_v1_registry, list_registered_kbs,
+    remove_registered_kb, trust_library_file,
 };
 use fes2_model::{
-    FesError, KbDiscoverOutcome, KbListOutcome, KbRegistryWriteOutcome, LibraryTrustOutcome,
-    RegistryOutcome,
+    FesError, KbDiscoverOutcome, KbImportV1Outcome, KbListOutcome, KbRegistryWriteOutcome,
+    LibraryTrustOutcome, RegistryOutcome,
 };
 use std::path::Path;
 
@@ -27,6 +27,13 @@ pub(crate) fn run_kb_command(action: &KbSubcommand, cwd: &Path, format: OutputFo
         KbSubcommand::Discover { root, library } => {
             discover_and_register_kbs(cwd, root, library.as_deref()).map(RegistryOutcome::Discover)
         }
+        KbSubcommand::ImportV1 {
+            path,
+            library,
+            dry_run,
+            skip_missing,
+        } => import_v1_registry(cwd, path, library.as_deref(), *dry_run, *skip_missing)
+            .map(RegistryOutcome::ImportV1),
     };
     emit_registry_result(result, format)
 }
@@ -87,6 +94,12 @@ fn render_registry_jsonl(outcome: &RegistryOutcome) -> String {
             .filter_map(|item| serde_json::to_string(item).ok())
             .collect::<Vec<_>>()
             .join("\n"),
+        RegistryOutcome::ImportV1(imp) => imp
+            .entries
+            .iter()
+            .filter_map(|item| serde_json::to_string(item).ok())
+            .collect::<Vec<_>>()
+            .join("\n"),
         other @ (RegistryOutcome::Write(_) | RegistryOutcome::Trust(_)) => {
             serde_json::to_string(other).unwrap_or_else(|_| "{}".to_owned())
         }
@@ -108,6 +121,13 @@ fn render_registry_ids(outcome: &RegistryOutcome) -> String {
             .map(|item| format!("{}:{}", d.library, item.kb))
             .collect::<Vec<_>>()
             .join("\n"),
+        RegistryOutcome::ImportV1(imp) => imp
+            .entries
+            .iter()
+            .filter(|item| item.action != "skipped")
+            .map(|item| format!("{}:{}", imp.library, item.kb))
+            .collect::<Vec<_>>()
+            .join("\n"),
         RegistryOutcome::Trust(t) => t.trusted_file.clone(),
     }
 }
@@ -117,6 +137,7 @@ fn render_registry_text(outcome: &RegistryOutcome) -> String {
         RegistryOutcome::List(l) => render_list_text(l),
         RegistryOutcome::Write(w) => render_write_text(w),
         RegistryOutcome::Discover(d) => render_discover_text(d),
+        RegistryOutcome::ImportV1(imp) => render_import_v1_text(imp),
         RegistryOutcome::Trust(t) => render_trust_text(t),
     }
 }
@@ -179,6 +200,43 @@ fn render_discover_text(d: &KbDiscoverOutcome) -> String {
     )];
     for item in &d.discovered {
         lines.push(format!("  {} [{}] -> {}", item.kb, item.action, item.path));
+    }
+    lines.join("\n")
+}
+
+fn render_import_v1_text(imp: &KbImportV1Outcome) -> String {
+    let dry_tag = if imp.dry_run { " [dry-run]" } else { "" };
+    let mut lines = vec![format!(
+        "[{}] imported v1 config {}{} -> {} (added={}, existing={}, conflicts={}, skipped={})",
+        imp.library,
+        imp.source_config,
+        dry_tag,
+        imp.config_path,
+        imp.added_count,
+        imp.existing_count,
+        imp.conflict_count,
+        imp.skipped_count
+    )];
+    for item in &imp.entries {
+        let mut notes = Vec::new();
+        if item.read_only == Some(true) {
+            notes.push("read_only".to_owned());
+        }
+        if let Some(desc) = &item.description {
+            notes.push(desc.clone());
+        }
+        if let Some(reason) = &item.reason {
+            notes.push(reason.clone());
+        }
+        let suffix = if notes.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", notes.join("; "))
+        };
+        lines.push(format!(
+            "  {} [{}] -> {}{}",
+            item.kb, item.action, item.path, suffix
+        ));
     }
     lines.join("\n")
 }
@@ -267,6 +325,7 @@ fn render_registry_markdown(outcome: &RegistryOutcome) -> String {
             }
             lines.join("\n")
         }
+        RegistryOutcome::ImportV1(imp) => render_import_v1_markdown(imp),
         RegistryOutcome::Trust(t) => format!(
             "- **{}** library `{}` (`{}`) in `{}`",
             if t.already_trusted {
@@ -279,4 +338,48 @@ fn render_registry_markdown(outcome: &RegistryOutcome) -> String {
             t.config_path
         ),
     }
+}
+
+fn render_import_v1_markdown(imp: &KbImportV1Outcome) -> String {
+    let dry_tag = if imp.dry_run { " _(dry-run)_" } else { "" };
+    let mut lines = vec![
+        format!(
+            "## Import v1 Registry (`{}`){dry_tag}",
+            esc_cell(&imp.library)
+        ),
+        String::new(),
+        format!("- Source: `{}`", esc_cell(&imp.source_config)),
+        format!("- Config: `{}`", esc_cell(&imp.config_path)),
+        format!(
+            "- Summary: added={}, existing={}, conflicts={}, skipped={}",
+            imp.added_count, imp.existing_count, imp.conflict_count, imp.skipped_count
+        ),
+        String::new(),
+    ];
+    if imp.entries.is_empty() {
+        lines.push("_No knowledge bases listed in v1 config._".to_owned());
+    } else {
+        lines.push("| KB | Action | Path | Notes |".to_owned());
+        lines.push("| --- | --- | --- | --- |".to_owned());
+        for item in &imp.entries {
+            let mut notes = Vec::new();
+            if item.read_only == Some(true) {
+                notes.push("read_only".to_owned());
+            }
+            if let Some(desc) = &item.description {
+                notes.push(desc.clone());
+            }
+            if let Some(reason) = &item.reason {
+                notes.push(reason.clone());
+            }
+            lines.push(format!(
+                "| `{}` | {} | `{}` | {} |",
+                esc_cell(&item.kb),
+                item.action,
+                esc_cell(&item.path),
+                esc_cell(&notes.join("; "))
+            ));
+        }
+    }
+    lines.join("\n")
 }
