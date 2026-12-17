@@ -1,8 +1,8 @@
 use crate::ops_migrate_logs::{make_meta_record, NewMetaSpec};
-use crate::ops_migrate_transform::{
-    serialize_entry_bytes, value_as_trimmed_string, TransformedEntry,
+use crate::ops_migrate_transform::{value_as_trimmed_string, TransformedEntry};
+use crate::ops_migrate_yaml::{
+    has_v1_empty_placeholder, serialize_entry_bytes, split_frontmatter_bytes,
 };
-use crate::ops_migrate_yaml::split_frontmatter_bytes;
 use fes2_model::glob::{is_dir_ignored_by_globs, is_ignored_by_globs, validate_ignore_globs};
 use fes2_model::{
     ErrorCode, FesError, FieldType, KbSchema, MetaAnchorTarget, MetaKind, MigrateRequest, PatchOp,
@@ -287,6 +287,9 @@ pub(crate) fn can_preserve_v2_frontmatter(
     {
         return false;
     }
+    if !is_valid_v2 && fm_map.values().any(has_v1_empty_placeholder) {
+        return false;
+    }
     if let Some(tags) = fm_map.get("tags") {
         let valid_tags = tags.as_array().is_some_and(|arr| {
             arr.iter()
@@ -316,48 +319,93 @@ pub(crate) fn can_preserve_v2_frontmatter(
     true
 }
 
-fn coerce_value_for_field_type(ftype: FieldType, val: &Value) -> Option<(Value, Option<Value>)> {
+enum CoerceAction {
+    Keep,
+    Unset,
+    Set(Value, Option<Value>),
+}
+
+fn coerce_value_for_field_type(ftype: FieldType, val: &Value) -> CoerceAction {
     match ftype {
         FieldType::List => match val {
-            Value::String(s) => Some((Value::Array(vec![Value::String(s.clone())]), None)),
-            Value::Number(n) => Some((Value::Array(vec![Value::String(n.to_string())]), None)),
-            Value::Bool(b) => Some((Value::Array(vec![Value::String(b.to_string())]), None)),
-            Value::Object(_) => Some((Value::Array(Vec::new()), Some(val.clone()))),
-            Value::Array(_) | Value::Null => None,
+            Value::String(s) if s.trim().is_empty() => CoerceAction::Unset,
+            Value::String(s) => {
+                CoerceAction::Set(Value::Array(vec![Value::String(s.clone())]), None)
+            }
+            Value::Number(n) => {
+                CoerceAction::Set(Value::Array(vec![Value::String(n.to_string())]), None)
+            }
+            Value::Bool(b) => {
+                CoerceAction::Set(Value::Array(vec![Value::String(b.to_string())]), None)
+            }
+            Value::Object(_) => CoerceAction::Set(Value::Array(Vec::new()), Some(val.clone())),
+            Value::Array(_) | Value::Null => CoerceAction::Keep,
         },
         FieldType::RefList => match val {
-            Value::String(s) => Some((Value::Array(vec![Value::String(s.clone())]), None)),
-            Value::Number(n) => Some((Value::Array(vec![Value::String(n.to_string())]), None)),
-            Value::Bool(b) => Some((Value::Array(vec![Value::String(b.to_string())]), None)),
-            Value::Array(arr) if arr.iter().any(|item| !item.is_string()) => {
+            Value::String(s) if s.trim().is_empty() => CoerceAction::Unset,
+            Value::String(s) => {
+                CoerceAction::Set(Value::Array(vec![Value::String(s.clone())]), None)
+            }
+            Value::Number(n) => {
+                CoerceAction::Set(Value::Array(vec![Value::String(n.to_string())]), None)
+            }
+            Value::Bool(b) => {
+                CoerceAction::Set(Value::Array(vec![Value::String(b.to_string())]), None)
+            }
+            Value::Array(arr)
+                if arr.iter().any(|item| {
+                    !item.is_string() || item.as_str().is_some_and(|s| s.trim().is_empty())
+                }) =>
+            {
                 let mut coerced = Vec::with_capacity(arr.len());
                 let mut displaced = Vec::new();
                 for item in arr {
                     if let Some(s) = value_as_trimmed_string(item) {
-                        coerced.push(Value::String(s));
-                    } else {
+                        if !s.is_empty() {
+                            coerced.push(Value::String(s));
+                        }
+                    } else if !item.is_null() {
                         displaced.push(item.clone());
                     }
                 }
-                let snap = (!displaced.is_empty()).then_some(Value::Array(displaced));
-                Some((Value::Array(coerced), snap))
+                if coerced.is_empty() && displaced.is_empty() {
+                    CoerceAction::Unset
+                } else {
+                    let snap = (!displaced.is_empty()).then_some(Value::Array(displaced));
+                    CoerceAction::Set(Value::Array(coerced), snap)
+                }
             }
-            Value::Object(_) => Some((Value::Array(Vec::new()), Some(val.clone()))),
-            Value::Array(_) | Value::Null => None,
+            Value::Object(_) => CoerceAction::Set(Value::Array(Vec::new()), Some(val.clone())),
+            Value::Array(_) | Value::Null => CoerceAction::Keep,
+        },
+        FieldType::Object => match val {
+            Value::Object(_) => CoerceAction::Keep,
+            Value::Null => CoerceAction::Unset,
+            Value::String(s) if s.trim().is_empty() => CoerceAction::Unset,
+            Value::Array(arr) if arr.is_empty() => CoerceAction::Unset,
+            Value::Array(_) => {
+                let mut map = serde_json::Map::new();
+                map.insert("items".to_owned(), val.clone());
+                CoerceAction::Set(Value::Object(map), Some(val.clone()))
+            }
+            Value::String(_) | Value::Number(_) | Value::Bool(_) => {
+                let mut map = serde_json::Map::new();
+                map.insert("value".to_owned(), val.clone());
+                CoerceAction::Set(Value::Object(map), Some(val.clone()))
+            }
         },
         FieldType::Text | FieldType::Date | FieldType::Timestamp | FieldType::Ref => match val {
-            Value::Number(n) => Some((Value::String(n.to_string()), None)),
-            Value::Bool(b) => Some((Value::String(b.to_string()), None)),
-            Value::Array(_) | Value::Object(_) => serde_json::to_string(val)
-                .ok()
-                .map(|s| (Value::String(s), None)),
-            Value::String(_) | Value::Null => None,
+            Value::String(s) if s.trim().is_empty() => CoerceAction::Unset,
+            Value::Number(n) => CoerceAction::Set(Value::String(n.to_string()), None),
+            Value::Bool(b) => CoerceAction::Set(Value::String(b.to_string()), None),
+            Value::Array(_) => serde_json::to_string(val).map_or(CoerceAction::Keep, |s| {
+                CoerceAction::Set(Value::String(s), None)
+            }),
+            Value::Object(_) | Value::String(_) | Value::Null => CoerceAction::Keep,
         },
-        FieldType::Select
-        | FieldType::Sequence
-        | FieldType::Number
-        | FieldType::Boolean
-        | FieldType::Object => None,
+        FieldType::Select | FieldType::Sequence | FieldType::Number | FieldType::Boolean => {
+            CoerceAction::Keep
+        }
     }
 }
 
@@ -368,21 +416,34 @@ pub(crate) fn coerce_mixed_scalars_for_schema(
     let mut fm_bytes_delta: isize = 0;
     for (_, entry) in entries.iter_mut() {
         let mut coerced_ops = Vec::new();
+        let mut unset_keys = Vec::new();
         let mut displaced_map = serde_json::Map::new();
         for (fname, val) in entry.clean_fields.iter_mut() {
             let Some(&ftype) = field_types.get(&(entry.entry_type.clone(), fname.clone())) else {
                 continue;
             };
-            if let Some((new_val, displaced)) = coerce_value_for_field_type(ftype, val) {
-                if let Some(disp) = displaced {
-                    displaced_map.insert(fname.clone(), disp);
+            match coerce_value_for_field_type(ftype, val) {
+                CoerceAction::Keep => {}
+                CoerceAction::Unset => {
+                    unset_keys.push(fname.clone());
+                    coerced_ops.push(PatchOp::Unset {
+                        field: fname.clone(),
+                    });
                 }
-                *val = new_val.clone();
-                coerced_ops.push(PatchOp::Set {
-                    field: fname.clone(),
-                    value: new_val,
-                });
+                CoerceAction::Set(new_val, displaced) => {
+                    if let Some(disp) = displaced {
+                        displaced_map.insert(fname.clone(), disp);
+                    }
+                    *val = new_val.clone();
+                    coerced_ops.push(PatchOp::Set {
+                        field: fname.clone(),
+                        value: new_val,
+                    });
+                }
             }
+        }
+        for key in unset_keys {
+            entry.clean_fields.remove(&key);
         }
         if !displaced_map.is_empty() {
             let mut data = BTreeMap::new();

@@ -1,4 +1,4 @@
-use fes2_model::{ErrorCode, FesError, MetaRecord, PatchOp};
+use fes2_model::{EntryId, ErrorCode, FesError, MetaRecord, PatchOp};
 use fes2_patch::{apply_patch_ops, parse_entry, parse_entry_lenient};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,7 +10,8 @@ use crate::ops_migrate_types::{
     apply_preserve_v2_type, can_preserve_v2_frontmatter, TypeNormalizer,
 };
 use crate::ops_migrate_yaml::{
-    has_yaml_alias_or_anchor, json_to_yaml, parse_yaml_frontmatter, split_frontmatter_bytes,
+    clean_v1_optional_value, has_yaml_alias_or_anchor, parse_yaml_frontmatter,
+    serialize_entry_bytes, split_frontmatter_bytes,
 };
 
 pub(crate) use crate::ops_migrate_rels::count_out_of_scope_links;
@@ -36,7 +37,6 @@ const STRIP_KEYS: &[&str] = &[
     "proof_documents",
 ];
 
-const UNIVERSAL_FIELDS: &[&str] = &["id", "title", "type", "summary", "tags", "aliases"];
 pub(crate) const RELATION_FIELDS: &[&str] = &["related", "supports", "contradicts", "depends_on"];
 
 pub(crate) struct TransformedEntry {
@@ -199,6 +199,19 @@ fn transform_v1_entry(
         &body_lossy,
         &normalized.link_items,
     )?;
+    if !meta_records.is_empty() {
+        if let Err(err) = EntryId::parse_lenient(&args.eid) {
+            return Err(FesError::new(
+                ErrorCode::ValidationFailed,
+                format!(
+                    "cannot write {} meta record(s) for invalid entry id '{}': {}; preserving original frontmatter",
+                    meta_records.len(),
+                    args.eid,
+                    err.message
+                ),
+            ));
+        }
+    }
 
     Ok(TransformedEntry {
         id: args.eid,
@@ -354,7 +367,14 @@ fn build_clean_frontmatter(
         {
             continue;
         }
-        apply_clean_field(k, v, &ctx, &mut clean, &mut snapshot);
+        if !is_valid_v2 {
+            let Some(cleaned) = clean_v1_optional_value(v) else {
+                continue;
+            };
+            apply_clean_field(k, &cleaned, &ctx, &mut clean, &mut snapshot);
+        } else {
+            apply_clean_field(k, v, &ctx, &mut clean, &mut snapshot);
+        }
     }
 
     if etype == "task" && !is_valid_v2 {
@@ -390,7 +410,13 @@ fn apply_clean_field(
                 clean.insert(k.to_owned(), Value::Array(norm));
             }
             Value::String(s) => {
-                clean.insert(k.to_owned(), Value::Array(vec![Value::String(s.clone())]));
+                let trimmed = s.trim();
+                if !trimmed.is_empty() {
+                    clean.insert(
+                        k.to_owned(),
+                        Value::Array(vec![Value::String(trimmed.to_owned())]),
+                    );
+                }
             }
             Value::Bool(_) | Value::Number(_) | Value::Object(_) | Value::Null => {
                 snapshot.insert(k.to_owned(), v.clone());
@@ -400,7 +426,9 @@ fn apply_clean_field(
     }
     if k == "summary" {
         if let Some(s) = value_as_trimmed_string(v) {
-            clean.insert(k.to_owned(), Value::String(s));
+            if !s.is_empty() {
+                clean.insert(k.to_owned(), Value::String(s));
+            }
         } else {
             snapshot.insert(k.to_owned(), v.clone());
         }
@@ -469,46 +497,6 @@ fn apply_task_clean_field(
         return true;
     }
     false
-}
-
-pub(crate) fn serialize_entry_bytes(
-    clean_fm: &BTreeMap<String, Value>,
-    sep: &[u8],
-    body_bytes: &[u8],
-) -> Result<(Vec<u8>, usize), FesError> {
-    let mut mapping = serde_yaml::Mapping::new();
-    for key in UNIVERSAL_FIELDS {
-        if let Some(val) = clean_fm.get(*key) {
-            mapping.insert(
-                serde_yaml::Value::String((*key).to_owned()),
-                json_to_yaml(val),
-            );
-        }
-    }
-    for (k, v) in clean_fm {
-        if !UNIVERSAL_FIELDS.contains(&k.as_str()) {
-            mapping.insert(serde_yaml::Value::String(k.clone()), json_to_yaml(v));
-        }
-    }
-    let raw_yaml = serde_yaml::to_string(&serde_yaml::Value::Mapping(mapping)).map_err(|e| {
-        FesError::new(
-            ErrorCode::IoError,
-            format!("YAML serialization failed: {e}"),
-        )
-    })?;
-    let trimmed_yaml = raw_yaml
-        .strip_prefix("---\n")
-        .unwrap_or(&raw_yaml)
-        .trim_end_matches(['\r', '\n']);
-
-    let mut out = Vec::with_capacity(trimmed_yaml.len() + body_bytes.len() + 16);
-    out.extend_from_slice(b"---\n");
-    out.extend_from_slice(trimmed_yaml.as_bytes());
-    out.extend_from_slice(b"\n---");
-    out.extend_from_slice(sep);
-    let fm_len = out.len();
-    out.extend_from_slice(body_bytes);
-    Ok((out, fm_len))
 }
 
 fn map_task_priority(raw: Option<&Value>) -> (String, Option<i64>, bool) {

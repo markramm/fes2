@@ -363,8 +363,9 @@ fn allocate_unique_id(rel_path: &Path, used_ids_lower: &mut BTreeSet<String>) ->
 }
 
 fn normalize_candidate_id(raw: &str) -> String {
-    if EntryId::parse_lenient(raw).is_ok() {
-        raw.trim().to_owned()
+    let trimmed = raw.trim();
+    if trimmed.len() <= MAX_ENTRY_ID_LEN && EntryId::parse_lenient(trimmed).is_ok() {
+        trimmed.to_owned()
     } else {
         EntryId::slugify(raw)
     }
@@ -382,7 +383,7 @@ fn rel_path_candidate_id(rel_path: &Path, fallback_stem: &str) -> String {
         return normalize_candidate_id(fallback_stem);
     }
     let joined = segments.join("/");
-    if EntryId::parse_lenient(&joined).is_ok() {
+    if joined.len() <= MAX_ENTRY_ID_LEN && EntryId::parse_lenient(&joined).is_ok() {
         joined
     } else {
         EntryId::slugify(&without_ext.to_string_lossy())

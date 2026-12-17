@@ -297,24 +297,49 @@ fn sync_meta_files(
             upsert_file_stat(tx, kb, mf, "corrupt_meta", "")?;
             continue;
         };
-        let Ok(eid) = EntryId::from_encoded_meta_filename(fname) else {
-            warnings.push(format!(
-                "{kb}:{}: skipped meta file with invalid encoded entry id",
-                mf.rel_path
-            ));
-            upsert_file_stat(tx, kb, mf, "corrupt_meta", "")?;
-            continue;
+        let eid_str = if let Some(stored_id) = stored_stats
+            .get(&mf.rel_path)
+            .map(|st| st.entry_id.as_str())
+            .filter(|id| {
+                !id.is_empty()
+                    && EntryId::parse_lenient(id)
+                        .is_ok_and(|parsed| parsed.encoded_meta_filename() == fname)
+            }) {
+            stored_id.to_owned()
+        } else if EntryId::is_hashed_meta_filename(fname) {
+            if let Some(matched) = resolve_hashed_meta_entry_id(tx, kb, fname) {
+                matched
+            } else if let Ok(eid) = EntryId::from_encoded_meta_filename(fname) {
+                eid.as_str().to_owned()
+            } else {
+                warnings.push(format!(
+                    "{kb}:{}: skipped meta file with invalid encoded entry id",
+                    mf.rel_path
+                ));
+                upsert_file_stat(tx, kb, mf, "corrupt_meta", "")?;
+                continue;
+            }
+        } else {
+            let Ok(eid) = EntryId::from_encoded_meta_filename(fname) else {
+                warnings.push(format!(
+                    "{kb}:{}: skipped meta file with invalid encoded entry id",
+                    mf.rel_path
+                ));
+                upsert_file_stat(tx, kb, mf, "corrupt_meta", "")?;
+                continue;
+            };
+            eid.as_str().to_owned()
         };
-        dirty_entry_ids.insert(eid.as_str().to_owned());
+        dirty_entry_ids.insert(eid_str.clone());
         tx.execute(
             "DELETE FROM idx_meta_record WHERE kb = ?1 AND id = ?2",
-            params![kb, eid.as_str()],
+            params![kb, &eid_str],
         )
         .map_err(sql_err)?;
         let kind = match crate::fs_scan::read_file_nofollow_to_string(&mf.abs_path) {
             Ok(raw) => match parse_meta_jsonl(&raw) {
                 Ok(records) => {
-                    insert_meta_records(tx, kb, eid.as_str(), &records)?;
+                    insert_meta_records(tx, kb, &eid_str, &records)?;
                     "meta"
                 }
                 Err(err) => {
@@ -333,9 +358,26 @@ fn sync_meta_files(
                 "corrupt_meta"
             }
         };
-        upsert_file_stat(tx, kb, mf, kind, eid.as_str())?;
+        upsert_file_stat(tx, kb, mf, kind, &eid_str)?;
     }
     Ok(())
+}
+
+fn resolve_hashed_meta_entry_id(tx: &Transaction<'_>, kb: &str, fname: &str) -> Option<String> {
+    let mut stmt = tx
+        .prepare_cached(
+            "SELECT id FROM idx_entry WHERE kb = ?1 AND (length(id) > 180 OR instr(id, '/') > 0)",
+        )
+        .ok()?;
+    let found = stmt
+        .query_map(params![kb], |r| r.get::<_, String>(0))
+        .ok()?
+        .flatten()
+        .find(|id| {
+            EntryId::parse_lenient(id).is_ok_and(|eid| eid.encoded_meta_filename() == fname)
+        });
+    drop(stmt);
+    found
 }
 
 fn insert_meta_records(

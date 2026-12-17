@@ -517,12 +517,12 @@ fn write_migrated_kbs(
             )
         })?;
         for (rel_path, entry) in &prep.entries {
+            if !entry.meta_records.is_empty() {
+                written_meta_total += write_meta_file_merged(prep, entry, outcome)?;
+            }
             let dest_md = prep.dest_dir.join(rel_path);
             if !req.in_place || entry.cleaned_bytes != entry.raw_bytes {
                 atomic_write_bytes(&dest_md, &entry.cleaned_bytes)?;
-            }
-            if !entry.meta_records.is_empty() {
-                written_meta_total += write_meta_file_merged(prep, entry, outcome)?;
             }
         }
         if !req.in_place || !prep.kb_yaml_unchanged {

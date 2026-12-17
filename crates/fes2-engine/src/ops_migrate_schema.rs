@@ -4,9 +4,10 @@ use crate::ops_migrate_protocols::{
 use crate::ops_migrate_task::{
     build_task_state_machine, collect_task_states, default_orient_profiles, insert_task_fields,
 };
-use crate::ops_migrate_transform::{is_iso_date_str, RELATION_FIELDS};
+use crate::ops_migrate_transform::RELATION_FIELDS;
 use crate::ops_migrate_types::normalize_type_kebab;
 use crate::ops_migrate_yaml::yaml_to_json_map;
+use chrono::{DateTime, NaiveDate};
 use fes2_model::{
     EpistemicPolicySpec, ErrorCode, FesError, FieldSpec, FieldType, KbSchema, RelationSpec,
     TypeSpec, UNIVERSAL_OPTIONAL_FIELDS, UNIVERSAL_REQUIRED_FIELDS,
@@ -299,25 +300,77 @@ fn resolve_type_default_path(
     etype: &str,
     v1_type: Option<&serde_json::Map<String, Value>>,
 ) -> Option<String> {
-    v1_type
+    if let Some(clean_dp) = v1_type
         .and_then(|t| t.get("default_path"))
         .and_then(Value::as_str)
-        .map(str::to_owned)
-        .or_else(|| {
-            v1_type
-                .and_then(|t| t.get("subdirectory"))
-                .and_then(Value::as_str)
-                .map(|sub| format!("{}/{{id}}.md", sub.trim_matches('/')))
-        })
-        .or_else(|| {
-            if etype == "timeline_event" {
-                Some("{id}.md".to_owned())
-            } else if etype == "task" {
-                Some("notes/{id}.md".to_owned())
-            } else {
-                Some(format!("{etype}s/{{id}}.md"))
+        .and_then(sanitize_rel_path_segments)
+    {
+        return Some(clean_dp);
+    }
+
+    let filename = resolve_v1_file_pattern(v1_type);
+
+    if let Some(sub_val) = v1_type.and_then(|t| t.get("subdirectory")) {
+        match sub_val {
+            Value::Null => return Some(filename),
+            Value::String(raw_sub) => {
+                return match sanitize_rel_path_segments(raw_sub) {
+                    Some(clean_sub) => Some(format!("{clean_sub}/{filename}")),
+                    None => Some(filename),
+                };
             }
-        })
+            Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_) => {}
+        }
+    }
+
+    if etype == "timeline_event" {
+        Some(filename)
+    } else if etype == "task" {
+        Some(format!("notes/{filename}"))
+    } else {
+        Some(format!("{etype}s/{filename}"))
+    }
+}
+
+fn resolve_v1_file_pattern(v1_type: Option<&serde_json::Map<String, Value>>) -> String {
+    let Some(raw) = v1_type
+        .and_then(|t| t.get("file_pattern"))
+        .and_then(Value::as_str)
+    else {
+        return "{id}.md".to_owned();
+    };
+    let Some(mut clean) = sanitize_rel_path_segments(raw) else {
+        return "{id}.md".to_owned();
+    };
+    if !clean.ends_with(".md") {
+        clean.push_str(".md");
+    }
+    clean
+}
+
+fn sanitize_rel_path_segments(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') || trimmed.contains('\\') {
+        return None;
+    }
+    let has_drive = trimmed.len() >= 2
+        && trimmed.as_bytes()[0].is_ascii_alphabetic()
+        && trimmed.as_bytes()[1] == b':';
+    if has_drive {
+        return None;
+    }
+    let mut segs = Vec::new();
+    for seg in trimmed.split('/') {
+        let s = seg.trim();
+        if s.is_empty() || s == "." {
+            continue;
+        }
+        if s == ".." {
+            return None;
+        }
+        segs.push(s);
+    }
+    (!segs.is_empty()).then(|| segs.join("/"))
 }
 
 fn infer_field_spec(
@@ -326,60 +379,14 @@ fn infer_field_spec(
     v1_field: Option<&serde_json::Map<String, Value>>,
 ) -> FieldSpec {
     let non_null: Vec<&Value> = vals.iter().filter(|v| !v.is_null()).collect();
-    if let Some(v1) = v1_field {
-        let v1_ty = v1
-            .get("type")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_ascii_lowercase();
-        if matches!(v1_ty.as_str(), "select" | "enum") && non_null.iter().all(|v| v.is_string()) {
-            let mut opts: BTreeSet<String> = v1
-                .get("options")
-                .or_else(|| v1.get("values"))
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect();
-            for v in &non_null {
-                if let Some(s) = v.as_str() {
-                    opts.insert(s.to_owned());
-                }
-            }
-            if !opts.is_empty() {
-                return FieldSpec {
-                    field_type: FieldType::Select,
-                    required: false,
-                    options: opts.into_iter().collect(),
-                    default: None,
-                    format: None,
-                    items: None,
-                    properties: BTreeMap::new(),
-                    target_types: Vec::new(),
-                    inverse: None,
-                };
-            }
-        }
-        if matches!(v1_ty.as_str(), "date") && non_null.iter().all(|v| v.is_string()) {
-            return plain_field_spec(FieldType::Date);
-        }
-        if matches!(v1_ty.as_str(), "datetime" | "timestamp")
-            && non_null.iter().all(|v| v.is_string())
-        {
-            return plain_field_spec(FieldType::Timestamp);
-        }
-        if matches!(v1_ty.as_str(), "ref" | "entry_ref" | "reference")
-            && non_null.iter().all(|v| v.is_string())
-        {
-            return plain_field_spec(FieldType::Ref);
-        }
-        if matches!(v1_ty.as_str(), "ref_list")
-            && non_null.iter().all(|v| v.is_array() || v.is_string())
-        {
-            return plain_field_spec(FieldType::RefList);
-        }
+    if let Some(spec) = v1_field.and_then(|v1| infer_v1_hint_spec(v1, &non_null)) {
+        return spec;
+    }
+    if !non_null.is_empty() && non_null.iter().all(|v| v.is_object()) {
+        return infer_object_field_spec(&non_null);
+    }
+    if non_null.iter().any(|v| v.is_object()) {
+        return plain_field_spec(FieldType::Object);
     }
 
     let field_type = if non_null.is_empty() {
@@ -388,10 +395,6 @@ fn infer_field_spec(
         FieldType::Boolean
     } else if non_null.iter().all(|v| v.is_number()) {
         FieldType::Number
-    } else if non_null.iter().all(|v| v.is_array()) {
-        FieldType::List
-    } else if non_null.iter().all(|v| v.is_object()) {
-        FieldType::Object
     } else if non_null.iter().any(|v| v.is_array())
         && non_null
             .iter()
@@ -401,14 +404,142 @@ fn infer_field_spec(
     } else if is_date_like_field_name(fname)
         && non_null
             .iter()
-            .all(|v| v.as_str().is_some_and(is_iso_date_str))
+            .all(|v| v.as_str().is_some_and(is_valid_schema_date_str))
     {
         FieldType::Date
     } else {
         FieldType::Text
     };
-
     plain_field_spec(field_type)
+}
+
+fn infer_v1_hint_spec(
+    v1: &serde_json::Map<String, Value>,
+    non_null: &[&Value],
+) -> Option<FieldSpec> {
+    let v1_ty = v1
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if matches!(v1_ty.as_str(), "select" | "enum") && non_null.iter().all(|v| v.is_string()) {
+        let mut opts: BTreeSet<String> = v1
+            .get("options")
+            .or_else(|| v1.get("values"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        for v in non_null {
+            if let Some(s) = v.as_str() {
+                opts.insert(s.to_owned());
+            }
+        }
+        if !opts.is_empty() {
+            let mut spec = plain_field_spec(FieldType::Select);
+            spec.options = opts.into_iter().collect();
+            return Some(spec);
+        }
+    }
+    if v1_ty == "date"
+        && non_null
+            .iter()
+            .all(|v| v.as_str().is_some_and(is_valid_schema_date_str))
+    {
+        return Some(plain_field_spec(FieldType::Date));
+    }
+    if matches!(v1_ty.as_str(), "datetime" | "timestamp") && non_null.iter().all(|v| v.is_string())
+    {
+        return Some(plain_field_spec(FieldType::Timestamp));
+    }
+    if matches!(v1_ty.as_str(), "ref" | "entry_ref" | "reference")
+        && non_null.iter().all(|v| v.is_string())
+    {
+        return Some(plain_field_spec(FieldType::Ref));
+    }
+    if v1_ty == "ref_list" && non_null.iter().all(|v| v.is_array() || v.is_string()) {
+        return Some(plain_field_spec(FieldType::RefList));
+    }
+    if matches!(v1_ty.as_str(), "object" | "dict" | "map") && non_null.iter().all(|v| v.is_object())
+    {
+        return Some(infer_object_field_spec(non_null));
+    }
+    None
+}
+
+fn infer_object_field_spec(objs: &[&Value]) -> FieldSpec {
+    let mut sub_buckets: BTreeMap<String, Vec<&Value>> = BTreeMap::new();
+    for val in objs {
+        if let Some(map) = val.as_object() {
+            for (k, v) in map {
+                if !v.is_null() {
+                    sub_buckets.entry(k.clone()).or_default().push(v);
+                }
+            }
+        }
+    }
+    let mut properties = BTreeMap::new();
+    for (sub_k, sub_vals) in &sub_buckets {
+        match infer_uniform_nested_spec(sub_k, sub_vals) {
+            Some(spec) => {
+                properties.insert(sub_k.clone(), spec);
+            }
+            None => return plain_field_spec(FieldType::Object),
+        }
+    }
+    let mut spec = plain_field_spec(FieldType::Object);
+    spec.properties = properties;
+    spec
+}
+
+fn infer_uniform_nested_spec(fname: &str, vals: &[&Value]) -> Option<FieldSpec> {
+    if vals.is_empty() {
+        return None;
+    }
+    if vals.iter().all(|v| v.is_boolean()) {
+        return Some(plain_field_spec(FieldType::Boolean));
+    }
+    if vals.iter().all(|v| v.is_number()) {
+        return Some(plain_field_spec(FieldType::Number));
+    }
+    if vals.iter().all(|v| v.is_array()) {
+        return Some(plain_field_spec(FieldType::List));
+    }
+    if vals.iter().all(|v| v.is_object()) {
+        return Some(infer_object_field_spec(vals));
+    }
+    if vals.iter().all(|v| v.is_string()) {
+        let ftype = if is_date_like_field_name(fname)
+            && vals
+                .iter()
+                .all(|v| v.as_str().is_some_and(is_valid_schema_date_str))
+        {
+            FieldType::Date
+        } else {
+            FieldType::Text
+        };
+        return Some(plain_field_spec(ftype));
+    }
+    None
+}
+
+fn is_valid_schema_date_str(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if DateTime::parse_from_rfc3339(trimmed).is_ok() {
+        return true;
+    }
+    let bytes = trimmed.as_bytes();
+    let strict_ymd = bytes.len() == 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit());
+    strict_ymd && NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").is_ok()
 }
 
 fn is_date_like_field_name(fname: &str) -> bool {
@@ -450,15 +581,7 @@ fn plain_field_spec(field_type: FieldType) -> FieldSpec {
 }
 
 fn relation_field_spec(inverse: &str) -> FieldSpec {
-    FieldSpec {
-        field_type: FieldType::RefList,
-        required: false,
-        options: Vec::new(),
-        default: None,
-        format: None,
-        items: None,
-        properties: BTreeMap::new(),
-        target_types: Vec::new(),
-        inverse: Some(inverse.to_owned()),
-    }
+    let mut spec = plain_field_spec(FieldType::RefList);
+    spec.inverse = Some(inverse.to_owned());
+    spec
 }
