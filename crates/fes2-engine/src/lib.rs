@@ -4,6 +4,7 @@
 mod authz;
 mod fs_lock;
 mod library;
+mod library_cache;
 mod lint_topology;
 mod ops_commit;
 mod ops_lint;
@@ -19,6 +20,7 @@ mod ops_migrate_yaml;
 mod ops_orient;
 mod ops_orient_budget;
 mod ops_orient_file;
+mod ops_orient_index;
 mod ops_orient_sources;
 mod ops_queue;
 mod ops_queue_helpers;
@@ -43,7 +45,7 @@ pub use registry_import_v1::import_v1_registry;
 
 use fes2_index::SqliteIndex;
 use fes2_model::{split_entry_ref, FesError, Outcome, Principal, Request, SyncOutcome};
-use library::{sync_all_kbs, sync_specific_kbs};
+use library_cache::{sync_all_kbs, sync_specific_kbs};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -86,9 +88,9 @@ impl Engine {
 
     /// Opens a warm session and performs one initial synchronization across the library.
     pub fn open_session(&self) -> Result<EngineSession, FesError> {
-        let ctx = discover_library(&self.cwd, self.cache_dir_override.as_deref())?;
+        let mut ctx = discover_library(&self.cwd, self.cache_dir_override.as_deref())?;
         let mut index = SqliteIndex::open(&ctx.cache_db_path)?;
-        sync_all_kbs(&ctx, &mut index)?;
+        sync_all_kbs(&mut ctx, &mut index)?;
         Ok(EngineSession {
             ctx,
             index,
@@ -150,20 +152,22 @@ impl Engine {
         principal: &Principal,
         request: Request,
     ) -> Result<Outcome, FesError> {
-        let ctx = discover_library(&self.cwd, self.cache_dir_override.as_deref())?;
+        let mut ctx = discover_library(&self.cwd, self.cache_dir_override.as_deref())?;
         let mut index = SqliteIndex::open(&ctx.cache_db_path)?;
-        let scoped = ScopedLibrary::new(&ctx, principal, self.authorizer.as_ref());
         let scoped_kbs = extract_scoped_kbs(&request);
         let (files_indexed, files_removed) = if let Some(kbs) = &scoped_kbs {
-            let allowed_kbs: Vec<String> = kbs
-                .iter()
-                .filter(|kb| scoped.permits(kb, fes2_model::Capability::Read))
-                .cloned()
-                .collect();
-            sync_specific_kbs(&ctx, &mut index, &allowed_kbs)?
+            let allowed_kbs: Vec<String> = {
+                let scoped = ScopedLibrary::new(&ctx, principal, self.authorizer.as_ref());
+                kbs.iter()
+                    .filter(|kb| scoped.permits(kb, fes2_model::Capability::Read))
+                    .cloned()
+                    .collect()
+            };
+            sync_specific_kbs(&mut ctx, &mut index, &allowed_kbs)?
         } else {
-            sync_all_kbs(&ctx, &mut index)?
+            sync_all_kbs(&mut ctx, &mut index)?
         };
+        let scoped = ScopedLibrary::new(&ctx, principal, self.authorizer.as_ref());
         dispatch_with_index(
             &ctx,
             &scoped,
@@ -190,7 +194,7 @@ impl EngineSession {
     }
 
     pub fn sync_all(&mut self) -> Result<(usize, usize), FesError> {
-        sync_all_kbs(&self.ctx, &mut self.index)
+        sync_all_kbs(&mut self.ctx, &mut self.index)
     }
 
     pub fn sync_for_request(&mut self, request: &Request) -> Result<(usize, usize), FesError> {
@@ -201,9 +205,9 @@ impl EngineSession {
             return Ok((0, 0));
         }
         if let Some(kbs) = extract_scoped_kbs(request) {
-            sync_specific_kbs(&self.ctx, &mut self.index, &kbs)
+            sync_specific_kbs(&mut self.ctx, &mut self.index, &kbs)
         } else {
-            sync_all_kbs(&self.ctx, &mut self.index)
+            sync_all_kbs(&mut self.ctx, &mut self.index)
         }
     }
 
@@ -345,10 +349,13 @@ fn dispatch_with_index(
             }
             let (idx_n, rem_n) = if files_indexed > 0 || files_removed > 0 {
                 (files_indexed, files_removed)
-            } else if let Some(name) = &kb {
-                sync_specific_kbs(ctx, index, std::slice::from_ref(name))?
             } else {
-                sync_all_kbs(ctx, index)?
+                let mut cloned_ctx = ctx.clone();
+                if let Some(name) = &kb {
+                    sync_specific_kbs(&mut cloned_ctx, index, std::slice::from_ref(name))?
+                } else {
+                    sync_all_kbs(&mut cloned_ctx, index)?
+                }
             };
             Ok(Outcome::Sync(SyncOutcome {
                 library: scoped.library_name().to_owned(),

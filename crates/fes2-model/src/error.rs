@@ -44,6 +44,28 @@ impl ExitCategory {
 }
 
 impl ErrorCode {
+    /// Exhaustive wire name in `SCREAMING_SNAKE_CASE` matching JSON serialization.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NotFound => "NOT_FOUND",
+            Self::DuplicateId => "DUPLICATE_ID",
+            Self::ValidationFailed => "VALIDATION_FAILED",
+            Self::TransitionDenied => "TRANSITION_DENIED",
+            Self::Conflict => "CONFLICT",
+            Self::TruncatedReadWriteRefused => "TRUNCATED_READ_WRITE_REFUSED",
+            Self::UnsafeYamlConstruct => "UNSAFE_YAML_CONSTRUCT",
+            Self::SchemaMismatch => "SCHEMA_MISMATCH",
+            Self::LibraryTrustViolation => "LIBRARY_TRUST_VIOLATION",
+            Self::OutsideKbRoot => "OUTSIDE_KB_ROOT",
+            Self::KbNotFound => "KB_NOT_FOUND",
+            Self::LeaseHeld => "LEASE_HELD",
+            Self::PermissionDenied => "PERMISSION_DENIED",
+            Self::InvalidArgument => "INVALID_ARGUMENT",
+            Self::IoError => "IO_ERROR",
+            Self::IndexError => "INDEX_ERROR",
+        }
+    }
+
     /// Exhaustive mapping without wildcard arms (ADR-0006 §2).
     pub fn exit_category(self) -> ExitCategory {
         match self {

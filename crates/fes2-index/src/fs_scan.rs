@@ -20,6 +20,17 @@ pub(crate) fn collect_markdown_files(
     Ok(out)
 }
 
+pub(crate) fn io_to_fes_error(err: &std::io::Error, context: String) -> FesError {
+    let code = if err.kind() == std::io::ErrorKind::PermissionDenied {
+        ErrorCode::PermissionDenied
+    } else if err.kind() == std::io::ErrorKind::NotFound {
+        ErrorCode::NotFound
+    } else {
+        ErrorCode::IoError
+    };
+    FesError::new(code, context)
+}
+
 fn walk_dir_md(
     base: &Path,
     current: &Path,
@@ -27,13 +38,13 @@ fn walk_dir_md(
     out: &mut Vec<DiskFileStat>,
 ) -> Result<(), FesError> {
     let entries = std::fs::read_dir(current).map_err(|err| {
-        FesError::new(
-            ErrorCode::IoError,
+        io_to_fes_error(
+            &err,
             format!("failed reading dir '{}': {err}", current.display()),
         )
     })?;
     for entry in entries {
-        let entry = entry.map_err(|err| FesError::new(ErrorCode::IoError, err.to_string()))?;
+        let entry = entry.map_err(|err| io_to_fes_error(&err, err.to_string()))?;
         let path = entry.path();
         let name = entry.file_name();
         let Some(name_str) = name.to_str() else {
@@ -49,7 +60,7 @@ fn walk_dir_md(
             .replace('\\', "/");
         let meta = entry
             .metadata()
-            .map_err(|err| FesError::new(ErrorCode::IoError, err.to_string()))?;
+            .map_err(|err| io_to_fes_error(&err, err.to_string()))?;
         if meta.is_dir() {
             if name_str == "_templates" || schema.is_ignored_dir(&rel_str) {
                 continue;
@@ -78,13 +89,13 @@ pub(crate) fn collect_meta_files(root_dir: &Path) -> Result<Vec<DiskFileStat>, F
     }
     let mut out = Vec::new();
     let entries = std::fs::read_dir(&meta_dir).map_err(|err| {
-        FesError::new(
-            ErrorCode::IoError,
+        io_to_fes_error(
+            &err,
             format!("failed reading meta dir '{}': {err}", meta_dir.display()),
         )
     })?;
     for entry in entries {
-        let entry = entry.map_err(|err| FesError::new(ErrorCode::IoError, err.to_string()))?;
+        let entry = entry.map_err(|err| io_to_fes_error(&err, err.to_string()))?;
         let path = entry.path();
         let Some(name_str) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
@@ -94,7 +105,7 @@ pub(crate) fn collect_meta_files(root_dir: &Path) -> Result<Vec<DiskFileStat>, F
         }
         let meta = entry
             .metadata()
-            .map_err(|err| FesError::new(ErrorCode::IoError, err.to_string()))?;
+            .map_err(|err| io_to_fes_error(&err, err.to_string()))?;
         if meta.is_file() {
             out.push(stat_for_path(root_dir, path, &meta));
         }

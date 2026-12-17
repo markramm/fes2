@@ -60,8 +60,8 @@ pub(crate) fn index_single_md_file(
     has_rtree: bool,
 ) -> Result<Option<String>, FesError> {
     let raw = std::fs::read_to_string(&f.abs_path).map_err(|err| {
-        FesError::new(
-            ErrorCode::IoError,
+        crate::fs_scan::io_to_fes_error(
+            &err,
             format!("failed reading '{}': {err}", f.abs_path.display()),
         )
     })?;

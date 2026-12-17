@@ -58,8 +58,14 @@ pub(crate) fn render_migrate_text(m: &MigrateOutcome) -> String {
 }
 
 pub(crate) fn render_lint_text(l: &LintOutcome) -> String {
+    let unrd = if l.unreadable_kbs.is_empty() {
+        String::new()
+    } else {
+        let names: Vec<&str> = l.unreadable_kbs.iter().map(|u| u.kb.as_str()).collect();
+        format!(" unreadable=[{}]", names.join(", "))
+    };
     let mut lines = vec![format!(
-        "[{}] checked={} errors={} warnings={}",
+        "[{}] checked={} errors={} warnings={}{unrd}",
         l.library, l.checked_entries, l.error_count, l.warning_count
     )];
     for f in &l.findings {

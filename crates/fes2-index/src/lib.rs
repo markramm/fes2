@@ -3,6 +3,7 @@
 pub mod epistemic;
 mod fs_scan;
 mod fts_backend;
+mod index_fallback;
 mod lease;
 pub mod neighbors;
 pub mod protocol_read;
@@ -23,6 +24,7 @@ mod sync_entry;
 
 pub use epistemic::compute_epistemic_summary;
 pub use fs_scan::canonical_index_dump;
+pub use index_fallback::IndexedEntryRecord;
 pub use neighbors::{traverse_neighbors, NeighborsQuery};
 pub use protocol_read::haversine_km;
 pub use query::{

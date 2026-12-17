@@ -88,6 +88,7 @@ fn into_core_request(cmd: Commands, base_cwd: &Path) -> Result<Request, FesError
             claim,
             ttl,
             cold_copy,
+            from_index,
         } => Ok(Request::Orient(OrientRequest {
             kb,
             profile: profile_or_id,
@@ -96,13 +97,15 @@ fn into_core_request(cmd: Commands, base_cwd: &Path) -> Result<Request, FesError
             claim_worker: claim,
             claim_ttl_secs: ttl,
             cold_copy,
+            from_index,
         })),
         Commands::Get {
             targets,
             kb,
             max_lines,
             no_fields,
-        } => build_get_request(targets, kb, max_lines, !no_fields),
+            from_index,
+        } => build_get_request(targets, kb, max_lines, !no_fields, from_index),
         Commands::Section {
             id,
             selector,
@@ -258,6 +261,7 @@ fn build_get_request(
     kb: Option<String>,
     max_lines: Option<usize>,
     include_fields: bool,
+    from_index: bool,
 ) -> Result<Request, FesError> {
     let mut expanded = Vec::new();
     for item in raw_ids {
@@ -288,6 +292,7 @@ fn build_get_request(
             id: expanded.remove(0),
             max_body_lines: max_lines,
             include_fields,
+            from_index,
         }))
     } else {
         let reqs = expanded
@@ -297,6 +302,7 @@ fn build_get_request(
                 id,
                 max_body_lines: max_lines,
                 include_fields,
+                from_index,
             })
             .collect();
         Ok(Request::GetMany(reqs))

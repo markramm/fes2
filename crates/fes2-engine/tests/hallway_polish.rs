@@ -350,6 +350,7 @@ fn queue_board_dedup_blockers_orient_newlines_and_schema_details() -> TestResult
         claim_worker: None,
         claim_ttl_secs: None,
         cold_copy: false,
+        from_index: false,
     }))?
     else {
         return Err("expected Orient".into());

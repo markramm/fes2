@@ -115,6 +115,7 @@ impl<B: SearchBackend> QueryPlanner<B> {
             identifier_matches,
             facets,
             aggregations,
+            unreadable_kbs: Vec::new(),
         })
     }
 }
@@ -156,6 +157,7 @@ fn empty_query_outcome(
         identifier_matches: Vec::new(),
         facets: BTreeMap::new(),
         aggregations: BTreeMap::new(),
+        unreadable_kbs: Vec::new(),
     }
 }
 

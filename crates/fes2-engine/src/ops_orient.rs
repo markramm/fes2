@@ -2,19 +2,25 @@ use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::ops_orient_budget::{
     apply_focal_section_filters, apply_section_caps_and_budget, effective_priority_kinds,
-    enforce_focal_budget, push_budgeted_hit, SectionBudgetTracker,
+    enforce_focal_budget, SectionBudgetTracker,
 };
 use crate::ops_orient_file::load_file_section_hits;
+use crate::ops_orient_index::{
+    build_orient_read_scope, finish_single_arg_orient, load_hit_for_orient,
+    resolve_profile_orient_entry, scoped_orient_unreadable, single_arg_fallback_error,
+    summarize_handle_for_orient, summarize_kb_from_index, SingleArgOrientInput,
+};
 use crate::ops_orient_sources::{
     collect_hub_field_names, extract_direct_field_refs, filter_meta_tail_with_caps,
     record_omitted_meta_left_out, resolve_entry_refs_from_template, resolve_sibling_refs,
 };
-use crate::ops_read::{load_entry_projection, locate_entry};
-use crate::ops_schema::{summarize_schema_relations, summarize_schema_types};
-use fes2_index::{compute_epistemic_summary, SqliteIndex};
+use crate::ops_read::{
+    load_entry_projection, load_entry_projection_from_index, locate_entry, locate_indexed_entry,
+};
+use fes2_index::SqliteIndex;
 use fes2_model::{
     Capability, EntryHit, EntryProjection, EpistemicState, EpistemicSummary, ErrorCode, FesError,
-    KbOrientSummary, OrientOutcome, OrientRequest, OrientSectionSpec, ReadScope,
+    OrientOutcome, OrientRequest, OrientSectionSpec, ReadScope,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -46,54 +52,68 @@ pub fn exec_orient(
         ));
     }
 
-    let handles: Vec<&KbHandle> = if let Some(kb_name) = &req.kb {
-        vec![scoped.resolve_kb_for(Some(kb_name), Capability::Read)?]
-    } else {
-        scoped.authorized_handles(Capability::Read)
-    };
-
-    let mut kbs = Vec::with_capacity(handles.len());
+    let mut kbs = Vec::new();
     let mut total_epistemic_counts = BTreeMap::new();
-    for h in handles {
-        let mut type_counts = BTreeMap::new();
-        let mut epistemic_counts = BTreeMap::new();
-        let rows = index.list_kb_entries_with_paths(h.name())?;
-
-        for (eid, etype, _) in &rows {
-            *type_counts.entry(etype.clone()).or_insert(0) += 1;
-            if let Ok(ep) = compute_epistemic_summary(index, h.name(), eid) {
-                let state_key = ep.state.as_str().to_owned();
-                *epistemic_counts.entry(state_key.clone()).or_insert(0) += 1;
-                *total_epistemic_counts.entry(state_key).or_insert(0) += 1;
+    let mut used_index = false;
+    if let Some(kb_name) = &req.kb {
+        match scoped.resolve_kb_for(Some(kb_name), Capability::Read) {
+            Ok(h) => kbs.push(summarize_handle_for_orient(
+                index,
+                h,
+                &mut total_epistemic_counts,
+            )?),
+            Err(_)
+                if req.from_index
+                    && scoped.find_unreadable(kb_name).is_some()
+                    && index.has_indexed_kb(kb_name) =>
+            {
+                used_index = true;
+                kbs.push(summarize_kb_from_index(
+                    index,
+                    kb_name,
+                    &mut total_epistemic_counts,
+                )?);
+            }
+            Err(err) => return Err(err),
+        }
+    } else {
+        for h in scoped.authorized_handles(Capability::Read) {
+            kbs.push(summarize_handle_for_orient(
+                index,
+                h,
+                &mut total_epistemic_counts,
+            )?);
+        }
+        if req.from_index {
+            for u in scoped.unreadable_kbs() {
+                if index.has_indexed_kb(&u.kb) {
+                    used_index = true;
+                    kbs.push(summarize_kb_from_index(
+                        index,
+                        &u.kb,
+                        &mut total_epistemic_counts,
+                    )?);
+                }
             }
         }
-        kbs.push(KbOrientSummary {
-            kb: h.name().to_owned(),
-            description: h.schema().description.clone(),
-            total_entries: rows.len(),
-            type_counts,
-            epistemic_counts,
-            relations: summarize_schema_relations(h),
-            types: summarize_schema_types(h),
-            context: h.schema().context.clone(),
-            orient_profiles: h.schema().orient_profiles.keys().cloned().collect(),
-        });
     }
 
     Ok(OrientOutcome {
         library: scoped.library_name().to_owned(),
         profile: None,
         cold_copy: false,
+        from_index: used_index,
         kbs,
         epistemic_counts: total_epistemic_counts,
         focal_entry: None,
         lease: None,
         sections: BTreeMap::new(),
         left_out: Vec::new(),
+        unreadable_kbs: scoped_orient_unreadable(scoped, req.kb.as_deref()),
     })
 }
 
-fn strip_for_cold_copy(focal: &mut EntryProjection) {
+pub(crate) fn strip_for_cold_copy(focal: &mut EntryProjection) {
     focal.fields.clear();
     focal.meta_tail.clear();
     focal.meta_tail_omitted.clear();
@@ -132,7 +152,7 @@ fn exec_profile_orient(
     focal_id: &str,
 ) -> Result<OrientOutcome, FesError> {
     let (handle, clean_id, rel_path) =
-        locate_entry(scoped, index, req.kb.as_deref(), focal_id, Capability::Read)?;
+        resolve_profile_orient_entry(scoped, index, req, profile_name, focal_id)?;
     let Some(prof) = handle.schema().orient_profiles.get(profile_name).cloned() else {
         return Err(FesError::new(
             ErrorCode::NotFound,
@@ -146,7 +166,11 @@ fn exec_profile_orient(
     let lease = maybe_claim_orient_lease(scoped, index, handle.name(), &clean_id, req)?;
 
     let scope = scoped.read_scope();
-    let mut focal = load_entry_projection(scoped, index, handle, &clean_id, &rel_path, None)?;
+    let mut focal = if req.from_index {
+        load_entry_projection_from_index(scoped, index, handle.name(), &clean_id, None)?
+    } else {
+        load_entry_projection(scoped, index, handle, &clean_id, &rel_path, None)?
+    };
     let raw_focal_fields = focal.fields.clone();
     let focal_sec_opt = prof
         .sections
@@ -184,7 +208,7 @@ fn exec_profile_orient(
 
     let mut used_words = enforce_focal_budget(
         &mut focal,
-        handle,
+        Some(handle.schema()),
         focal_sec_name,
         budget,
         priority_kinds,
@@ -220,12 +244,14 @@ fn exec_profile_orient(
         library: scoped.library_name().to_owned(),
         profile: Some(profile_name.to_owned()),
         cold_copy: req.cold_copy,
+        from_index: req.from_index,
         kbs: Vec::new(),
         epistemic_counts: BTreeMap::new(),
         focal_entry: Some(focal),
         lease,
         sections,
         left_out,
+        unreadable_kbs: scoped_orient_unreadable(scoped, req.kb.as_deref()),
     })
 }
 
@@ -380,104 +406,67 @@ fn exec_single_arg_orient(
     req: &OrientRequest,
     single_arg: &str,
 ) -> Result<OrientOutcome, FesError> {
-    if let Ok((handle, clean_id, rel_path)) = locate_entry(
-        scoped,
-        index,
-        req.kb.as_deref(),
-        single_arg,
-        Capability::Read,
-    ) {
-        let lease = maybe_claim_orient_lease(scoped, index, handle.name(), &clean_id, req)?;
-        let scope = scoped.read_scope();
-        let mut focal = load_entry_projection(scoped, index, handle, &clean_id, &rel_path, None)?;
-        if req.cold_copy {
-            strip_for_cold_copy(&mut focal);
-        }
-        let mut left_out = Vec::new();
-        let mut used_words = match req.budget_words {
-            Some(budget) => enforce_focal_budget(
-                &mut focal,
-                handle,
-                "focal_entry",
-                budget,
-                &[],
-                &mut left_out,
-            ),
-            None => focal.body.split_whitespace().count(),
-        };
-        let mut sections: BTreeMap<String, Vec<EntryHit>> = BTreeMap::new();
-        if !req.cold_copy {
-            for (_, dst_kb, dst_id) in
-                index.outgoing_links_in_scope(handle.name(), &clean_id, &scope)?
-            {
-                if let Some(hit) = load_hit_for_orient(index, &dst_kb, &dst_id) {
-                    push_budgeted_hit(
-                        &mut sections,
-                        &mut left_out,
-                        &mut used_words,
-                        req.budget_words,
-                        "outgoing_links",
-                        hit,
-                    );
-                }
+    if req.from_index {
+        match locate_indexed_entry(
+            scoped,
+            index,
+            req.kb.as_deref(),
+            single_arg,
+            Capability::Read,
+        ) {
+            Ok((kb_name, clean_id)) => {
+                let lease = maybe_claim_orient_lease(scoped, index, &kb_name, &clean_id, req)?;
+                let scope = build_orient_read_scope(scoped, true);
+                let focal =
+                    load_entry_projection_from_index(scoped, index, &kb_name, &clean_id, None)?;
+                let schema_opt = scoped
+                    .resolve_kb_for(Some(&kb_name), Capability::Read)
+                    .ok()
+                    .map(KbHandle::schema);
+                finish_single_arg_orient(
+                    scoped,
+                    index,
+                    SingleArgOrientInput {
+                        scope: &scope,
+                        req,
+                        kb_name: &kb_name,
+                        clean_id: &clean_id,
+                        schema_opt,
+                        focal,
+                        lease,
+                    },
+                )
             }
-            for (_, src_kb, src_id) in
-                index.incoming_links_in_scope(handle.name(), &clean_id, &scope)?
-            {
-                if let Some(hit) = load_hit_for_orient(index, &src_kb, &src_id) {
-                    push_budgeted_hit(
-                        &mut sections,
-                        &mut left_out,
-                        &mut used_words,
-                        req.budget_words,
-                        "incoming_links",
-                        hit,
-                    );
-                }
-            }
+            Err(err) => Err(single_arg_fallback_error(scoped, req, single_arg, err)),
         }
-        return Ok(OrientOutcome {
-            library: scoped.library_name().to_owned(),
-            profile: Some("default".to_owned()),
-            cold_copy: req.cold_copy,
-            kbs: Vec::new(),
-            epistemic_counts: BTreeMap::new(),
-            focal_entry: Some(focal),
-            lease,
-            sections,
-            left_out,
-        });
-    }
-    for h in scoped.authorized_handles(Capability::Read) {
-        if h.schema().orient_profiles.contains_key(single_arg) {
-            return Err(FesError::new(
-                ErrorCode::InvalidArgument,
-                format!("orient profile '{single_arg}' requires an entry ID: 'fes orient {single_arg} <id>'"),
-            ));
+    } else {
+        match locate_entry(
+            scoped,
+            index,
+            req.kb.as_deref(),
+            single_arg,
+            Capability::Read,
+        ) {
+            Ok((handle, clean_id, rel_path)) => {
+                let lease = maybe_claim_orient_lease(scoped, index, handle.name(), &clean_id, req)?;
+                let scope = build_orient_read_scope(scoped, false);
+                let focal =
+                    load_entry_projection(scoped, index, handle, &clean_id, &rel_path, None)?;
+                finish_single_arg_orient(
+                    scoped,
+                    index,
+                    SingleArgOrientInput {
+                        scope: &scope,
+                        req,
+                        kb_name: handle.name(),
+                        clean_id: &clean_id,
+                        schema_opt: Some(handle.schema()),
+                        focal,
+                        lease,
+                    },
+                )
+            }
+            Err(err) => Err(single_arg_fallback_error(scoped, req, single_arg, err)),
         }
     }
-    Err(FesError::new(
-        ErrorCode::NotFound,
-        format!("'{single_arg}' is neither an entry ID nor a declared orient profile"),
-    ))
-}
-
-fn load_hit_for_orient(index: &SqliteIndex, kb: &str, id: &str) -> Option<EntryHit> {
-    let summary_row = index.get_entry_summary(kb, id)?;
-    let ep = compute_epistemic_summary(index, kb, id).ok()?;
-    let fields = serde_json::from_str(&summary_row.fields_json).unwrap_or_default();
-    Some(EntryHit {
-        entry_ref: format!("{kb}:{id}"),
-        kb: kb.to_owned(),
-        id: id.to_owned(),
-        title: summary_row.title,
-        entry_type: summary_row.entry_type,
-        path: summary_row.rel_path,
-        content_hash: summary_row.content_hash,
-        summary: summary_row.summary,
-        epistemic_state: ep.state,
-        score: None,
-        snippet: None,
-        fields,
-    })
 }

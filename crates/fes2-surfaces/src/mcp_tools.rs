@@ -65,6 +65,7 @@ fn build_orient(obj: &Obj) -> Result<Request, FesError> {
             "claim_worker",
             "claim_ttl_secs",
             "cold_copy",
+            "from_index",
         ],
     )?;
     let budget_words = opt_min_usize(obj, "budget_words", 1)?;
@@ -83,6 +84,7 @@ fn build_orient(obj: &Obj) -> Result<Request, FesError> {
         claim_worker: opt_str(obj, "claim_worker")?,
         claim_ttl_secs,
         cold_copy: opt_bool(obj, "cold_copy")?.unwrap_or(false),
+        from_index: opt_bool(obj, "from_index")?.unwrap_or(false),
     }))
 }
 
@@ -156,11 +158,19 @@ fn build_query(obj: &Obj) -> Result<Request, FesError> {
 fn build_get(obj: &Obj) -> Result<Request, FesError> {
     reject_unknown(
         obj,
-        &["kb", "id", "ids", "max_body_lines", "include_fields"],
+        &[
+            "kb",
+            "id",
+            "ids",
+            "max_body_lines",
+            "include_fields",
+            "from_index",
+        ],
     )?;
     let kb = opt_str(obj, "kb")?;
     let max_body_lines = opt_min_usize(obj, "max_body_lines", 1)?;
     let include_fields = opt_bool(obj, "include_fields")?.unwrap_or(true);
+    let from_index = opt_bool(obj, "from_index")?.unwrap_or(false);
     let has_ids = obj.get("ids").is_some_and(|v| !v.is_null());
     if has_ids {
         if obj.get("id").is_some_and(|v| !v.is_null()) {
@@ -183,6 +193,7 @@ fn build_get(obj: &Obj) -> Result<Request, FesError> {
                     id,
                     max_body_lines,
                     include_fields,
+                    from_index,
                 })
                 .collect(),
         ));
@@ -193,6 +204,7 @@ fn build_get(obj: &Obj) -> Result<Request, FesError> {
         id,
         max_body_lines,
         include_fields,
+        from_index,
     }))
 }
 

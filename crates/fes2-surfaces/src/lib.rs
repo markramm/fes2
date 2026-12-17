@@ -102,6 +102,13 @@ where
     };
     match exec_result {
         Ok(outcome) => {
+            let unreadable = outcome.unreadable_kbs();
+            if !unreadable.is_empty()
+                && matches!(format, OutputFormat::Text | OutputFormat::Markdown)
+            {
+                let summary = format_unreadable_kbs_warning(unreadable);
+                let _ = writeln!(std::io::stderr().lock(), "{summary}");
+            }
             let rendered = render_outcome_with_view(
                 &outcome,
                 format,
@@ -127,6 +134,18 @@ where
             err.code.exit_category().exit_code()
         }
     }
+}
+
+fn format_unreadable_kbs_warning(unreadable: &[fes2_model::UnreadableKb]) -> String {
+    let names: Vec<String> = unreadable
+        .iter()
+        .map(|u| format!("{} ({})", u.kb, u.error_code.as_str()))
+        .collect();
+    format!(
+        "warning: skipped {} unreadable KB(s): {}",
+        unreadable.len(),
+        names.join(", ")
+    )
 }
 
 fn should_hide_entry_fields(request: &Request) -> bool {
