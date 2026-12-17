@@ -23,10 +23,14 @@ impl EntryId {
                 format!("entry id exceeds {MAX_ENTRY_ID_LEN} characters: '{raw}'"),
             ));
         }
-        if raw.ends_with('/') || raw.contains("//") || raw.contains("..") {
+        if raw.ends_with('/')
+            || raw.contains("//")
+            || raw.contains("..")
+            || raw.split('/').any(|seg| seg == ".")
+        {
             return Err(FesError::new(
                 ErrorCode::InvalidArgument,
-                format!("entry id '{raw}' contains forbidden path segments ('..', '//', or trailing '/')"),
+                format!("entry id '{raw}' contains forbidden path segments ('.', '..', '//', or trailing '/')"),
             ));
         }
         let mut chars = raw.chars();
@@ -66,7 +70,11 @@ impl EntryId {
         if trimmed.is_empty() || trimmed.len() > MAX_ENTRY_ID_LEN {
             return Self::parse(trimmed);
         }
-        if trimmed.ends_with('/') || trimmed.contains("//") || trimmed.contains("..") {
+        if trimmed.ends_with('/')
+            || trimmed.contains("//")
+            || trimmed.contains("..")
+            || trimmed.split('/').any(|seg| seg == ".")
+        {
             return Self::parse(trimmed);
         }
         let mut chars = trimmed.chars();

@@ -282,13 +282,14 @@ fn sse_events_filter_by_subscriber_principal_and_sqlite_backend_is_gated() {
     })
     .unwrap();
     let addr = daemon.http_addr();
-    let tok = daemon.token().to_owned();
+    let reader_tok = daemon.issue_token("reader-agent").unwrap();
+    let admin_tok = daemon.issue_token("admin").unwrap();
 
     let mut sse_stream = daemon.open_http_pair_stream().unwrap();
     sse_stream
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
-    let sub_req = format!("GET /api/v2/events HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {tok}\r\nX-Fes2-Actor: reader-agent\r\nConnection: close\r\n\r\n");
+    let sub_req = format!("GET /api/v2/events HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {reader_tok}\r\nConnection: close\r\n\r\n");
     sse_stream.write_all(sub_req.as_bytes()).unwrap();
     let mut sse_reader = BufReader::new(sse_stream);
     let mut hdr_buf = String::new();
@@ -301,7 +302,7 @@ fn sse_events_filter_by_subscriber_principal_and_sqlite_backend_is_gated() {
     for (kb, id) in [("secret", "s-2"), ("public", "p-2")] {
         let mut rpc_stream = daemon.open_http_pair_stream().unwrap();
         let body = json!({"op":"create","params":{"kb":kb,"entry_type":"note","id":id,"title":id,"summary":null,"tags":[],"fields":{},"body":"x","dry_run":false}}).to_string();
-        let raw = format!("POST /api/v2/rpc HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {tok}\r\nX-Fes2-Actor: admin\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
+        let raw = format!("POST /api/v2/rpc HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {admin_tok}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
         rpc_stream.write_all(raw.as_bytes()).unwrap();
         let mut resp = String::new();
         rpc_stream.read_to_string(&mut resp).unwrap();

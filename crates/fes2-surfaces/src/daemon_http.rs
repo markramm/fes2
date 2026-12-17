@@ -1,11 +1,14 @@
 use crate::daemon::DaemonState;
-use crate::daemon_auth::constant_time_eq;
+use crate::daemon_auth::{
+    extract_header_token, is_allowed_origin, is_json_content_type, is_loopback_authority,
+    parse_http_headers, DaemonAuthStore, SESSION_TTL_SECS,
+};
 use crate::mcp::handle_mcp_message;
 use fes2_model::{ErrorCode, FesError, Principal, Request, RpcEnvelope};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream};
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
@@ -103,7 +106,12 @@ fn handle_http_io(mut stream: HttpStream, state: Arc<DaemonState>) {
         }
     };
 
-    if let Err(msg) = check_loopback_guards(&req.headers) {
+    let allowed_origins = state
+        .allowed_origins
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    if let Err(msg) = check_loopback_guards(&req.headers, state.http_addr, &allowed_origins) {
         write_json_response(
             &mut stream,
             403,
@@ -114,30 +122,37 @@ fn handle_http_io(mut stream: HttpStream, state: Arc<DaemonState>) {
         return;
     }
 
-    if req.method == "GET" && req.path == "/auth/session" {
-        handle_auth_session(&mut stream, &req, &state);
+    if req.path == "/auth/session" {
+        if req.method == "POST" {
+            handle_auth_session(&mut stream, &req, &state);
+        } else {
+            let msg = format!(
+                "{} /auth/session is not allowed; use POST /auth/session with Authorization header or JSON body",
+                req.method
+            );
+            write_method_not_allowed(&mut stream, "POST", &msg);
+        }
         return;
     }
 
     // Authenticate before route matching / 404 fallback so unauthenticated callers cannot probe route topology.
-    if !is_authorized(&req, &state.token) {
+    let Some(principal) = authenticate_request(&req, &state.auth) else {
         write_unauthorized(&mut stream);
         return;
-    }
+    };
 
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/api/v2") => handle_api_discovery(&mut stream),
         ("GET", "/api/v2/health") => {
-            let principal = extract_actor_principal(&req.headers, "http");
             let env = match state.execute_and_broadcast(&principal, Request::Health) {
                 Ok(out) => RpcEnvelope::success(out),
                 Err(err) => RpcEnvelope::failure(err),
             };
             write_rpc_envelope(&mut stream, &env);
         }
-        ("POST", "/api/v2/rpc") => handle_rpc(&mut stream, &req, &state),
-        ("GET", "/api/v2/events") => handle_sse(&mut stream, &req, &state),
-        ("POST", "/mcp") => handle_mcp_http(&mut stream, &req, &state),
+        ("POST", "/api/v2/rpc") => handle_rpc(&mut stream, &req, &state, &principal),
+        ("GET", "/api/v2/events") => handle_sse(&mut stream, &req, &state, principal),
+        ("POST", "/mcp") => handle_mcp_http(&mut stream, &req, &state, &principal),
         _ => write_json_response(
             &mut stream,
             404,
@@ -157,7 +172,7 @@ fn handle_api_discovery(stream: &mut HttpStream) {
             "ok": true,
             "api_version": "v2",
             "routes": [
-                { "method": "GET", "path": "/auth/session", "auth": "query_or_bearer" },
+                { "method": "POST", "path": "/auth/session", "auth": "bearer_or_json_body" },
                 { "method": "GET", "path": "/api/v2", "auth": "bearer_or_cookie" },
                 { "method": "GET", "path": "/api/v2/health", "auth": "bearer_or_cookie" },
                 { "method": "POST", "path": "/api/v2/rpc", "auth": "bearer_or_cookie" },
@@ -202,29 +217,69 @@ fn handle_api_discovery(stream: &mut HttpStream) {
 }
 
 fn handle_auth_session(stream: &mut HttpStream, req: &HttpRequest, state: &DaemonState) {
-    let supplied = req
-        .query
-        .get("token")
-        .map(String::as_str)
-        .or_else(|| extract_header_token(&req.headers));
-    let Some(tok) = supplied else {
-        write_unauthorized(stream);
-        return;
-    };
-    if !constant_time_eq(tok.as_bytes(), state.token.as_bytes()) {
-        write_unauthorized(stream);
+    if req.query.contains_key("token") {
+        write_json_response(
+            stream,
+            400,
+            "Bad Request",
+            &json!({ "error": "token query parameter is forbidden; use Authorization: Bearer header or JSON body" }),
+            None,
+        );
         return;
     }
+    let body_token = if extract_header_token(&req.headers).is_none() && !req.body.is_empty() {
+        if !is_json_content_type(&req.headers) {
+            write_unsupported_media_type(stream);
+            return;
+        }
+        serde_json::from_slice::<Value>(&req.body)
+            .ok()
+            .and_then(|v| v.get("token").and_then(Value::as_str).map(str::to_owned))
+    } else {
+        None
+    };
+    let supplied = extract_header_token(&req.headers).or(body_token.as_deref());
+    let Some(tok) = supplied else {
+        write_bearer_unauthorized(stream);
+        return;
+    };
+    let Some(principal) = state.auth.verify_bearer(tok) else {
+        write_bearer_unauthorized(stream);
+        return;
+    };
+    let session_id = match state.auth.mint_session(principal) {
+        Ok(sid) => sid,
+        Err(err) => {
+            write_json_response(
+                stream,
+                500,
+                "Internal Server Error",
+                &json!({ "error": format!("failed minting ephemeral session: {}", err.message) }),
+                None,
+            );
+            return;
+        }
+    };
     let cookie = format!(
-        "fes2_session={}; HttpOnly; SameSite=Strict; Path=/",
-        state.token
+        "fes2_session={session_id}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_TTL_SECS}"
     );
-    write_json_response(stream, 200, "OK", &json!({ "ok": true }), Some(&cookie));
+    write_json_response(
+        stream,
+        200,
+        "OK",
+        &json!({ "ok": true, "expires_in_secs": SESSION_TTL_SECS }),
+        Some(&cookie),
+    );
 }
 
-fn handle_rpc(stream: &mut HttpStream, req: &HttpRequest, state: &DaemonState) {
-    if !is_authorized(req, &state.token) {
-        write_unauthorized(stream);
+fn handle_rpc(
+    stream: &mut HttpStream,
+    req: &HttpRequest,
+    state: &DaemonState,
+    principal: &Principal,
+) {
+    if !is_json_content_type(&req.headers) {
+        write_unsupported_media_type(stream);
         return;
     }
     let parsed: Request = match serde_json::from_slice(&req.body) {
@@ -244,17 +299,21 @@ fn handle_rpc(stream: &mut HttpStream, req: &HttpRequest, state: &DaemonState) {
             return;
         }
     };
-    let principal = extract_actor_principal(&req.headers, "http");
-    let env = match state.execute_and_broadcast(&principal, parsed) {
+    let env = match state.execute_and_broadcast(principal, parsed) {
         Ok(out) => RpcEnvelope::success(out),
         Err(err) => RpcEnvelope::failure(err),
     };
     write_rpc_envelope(stream, &env);
 }
 
-fn handle_mcp_http(stream: &mut HttpStream, req: &HttpRequest, state: &DaemonState) {
-    if !is_authorized(req, &state.token) {
-        write_unauthorized(stream);
+fn handle_mcp_http(
+    stream: &mut HttpStream,
+    req: &HttpRequest,
+    state: &DaemonState,
+    principal: &Principal,
+) {
+    if !is_json_content_type(&req.headers) {
+        write_unsupported_media_type(stream);
         return;
     }
     let Ok(raw) = std::str::from_utf8(&req.body) else {
@@ -267,7 +326,6 @@ fn handle_mcp_http(stream: &mut HttpStream, req: &HttpRequest, state: &DaemonSta
         );
         return;
     };
-    let principal = extract_actor_principal(&req.headers, "mcp-http");
     let dispatched = {
         let Ok(mut session) = state.session.lock() else {
             write_json_response(
@@ -279,7 +337,7 @@ fn handle_mcp_http(stream: &mut HttpStream, req: &HttpRequest, state: &DaemonSta
             );
             return;
         };
-        handle_mcp_message(&mut session, &state.cwd, &principal, raw)
+        handle_mcp_message(&mut session, &state.cwd, principal, raw)
     };
     if let Some((evt_name, evt_kb, payload)) = dispatched.event {
         state.broadcast(evt_name, evt_kb, payload);
@@ -294,12 +352,12 @@ fn handle_mcp_http(stream: &mut HttpStream, req: &HttpRequest, state: &DaemonSta
     }
 }
 
-fn handle_sse(stream: &mut HttpStream, req: &HttpRequest, state: &DaemonState) {
-    if !is_authorized(req, &state.token) {
-        write_unauthorized(stream);
-        return;
-    }
-    let principal = extract_actor_principal(&req.headers, "sse");
+fn handle_sse(
+    stream: &mut HttpStream,
+    req: &HttpRequest,
+    state: &DaemonState,
+    principal: Principal,
+) {
     let kb_filter = req
         .query
         .get("kb")
@@ -376,12 +434,7 @@ fn read_http_request(stream: &mut HttpStream) -> Result<HttpRequest, (u16, &'sta
         .ok_or_else(|| (400, "Bad Request", "missing HTTP target".to_owned()))?;
     let (path, query) = split_query(raw_target);
 
-    let mut headers = BTreeMap::new();
-    for hline in lines.iter().skip(1) {
-        if let Some((k, v)) = hline.split_once(':') {
-            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_owned());
-        }
-    }
+    let headers = parse_http_headers(&lines[1..])?;
     let content_len = match headers.get("content-length") {
         None => 0usize,
         Some(raw) => raw.parse::<usize>().map_err(|_| {
@@ -427,7 +480,11 @@ fn split_query(raw_target: &str) -> (String, BTreeMap<String, String>) {
     (path.to_owned(), query)
 }
 
-fn check_loopback_guards(headers: &BTreeMap<String, String>) -> Result<(), String> {
+fn check_loopback_guards(
+    headers: &BTreeMap<String, String>,
+    bound_addr: SocketAddr,
+    allowed_origins: &[String],
+) -> Result<(), String> {
     let Some(host) = headers.get("host") else {
         return Err("missing Host header (DNS-rebinding protection)".to_owned());
     };
@@ -435,80 +492,43 @@ fn check_loopback_guards(headers: &BTreeMap<String, String>) -> Result<(), Strin
         return Err(format!("non-loopback Host '{host}' rejected"));
     }
     if let Some(origin) = headers.get("origin") {
-        if !is_loopback_origin(origin) {
-            return Err(format!("non-loopback Origin '{origin}' rejected"));
+        if !is_allowed_origin(origin, bound_addr, allowed_origins) {
+            return Err(format!(
+                "unpermitted Origin '{origin}' rejected (expected 'http://{bound_addr}')"
+            ));
         }
     }
     Ok(())
 }
 
-fn is_loopback_authority(raw: &str) -> bool {
-    let trimmed = raw.trim().to_ascii_lowercase();
-    if matches!(trimmed.as_str(), "localhost" | "127.0.0.1" | "[::1]") {
-        return true;
-    }
-    for prefix in ["localhost:", "127.0.0.1:", "[::1]:"] {
-        if let Some(port) = trimmed.strip_prefix(prefix) {
-            return !port.is_empty() && port.parse::<u16>().is_ok();
-        }
-    }
-    false
-}
-
-fn extract_actor_principal(headers: &BTreeMap<String, String>, fallback: &str) -> Principal {
-    let actor = headers
-        .get("x-fes2-actor")
-        .map(String::as_str)
-        .map(str::trim)
-        .filter(|s| {
-            !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_graphic() || c == ' ')
-        })
-        .unwrap_or(fallback);
-    Principal::token(actor)
-}
-
-fn is_loopback_origin(raw: &str) -> bool {
-    let lower = raw.trim().to_ascii_lowercase();
-    let rest = lower
-        .strip_prefix("http://")
-        .or_else(|| lower.strip_prefix("https://"));
-    let Some(after_scheme) = rest else {
-        return false;
-    };
-    let authority = after_scheme.split('/').next().unwrap_or("");
-    is_loopback_authority(authority)
-}
-
-fn is_authorized(req: &HttpRequest, expected_token: &str) -> bool {
+fn authenticate_request(req: &HttpRequest, auth: &DaemonAuthStore) -> Option<Principal> {
     if let Some(tok) = extract_header_token(&req.headers) {
-        if constant_time_eq(tok.as_bytes(), expected_token.as_bytes()) {
-            return true;
+        if let Some(principal) = auth.verify_bearer(tok) {
+            return Some(principal);
         }
     }
     if let Some(cookie_hdr) = req.headers.get("cookie") {
         for part in cookie_hdr.split(';') {
             if let Some((k, v)) = part.trim().split_once('=') {
-                if k.trim() == "fes2_session"
-                    && constant_time_eq(v.trim().as_bytes(), expected_token.as_bytes())
-                {
-                    return true;
+                if k.trim() == "fes2_session" {
+                    if let Some(principal) = auth.verify_session(v.trim()) {
+                        return Some(principal);
+                    }
                 }
             }
         }
     }
-    false
+    None
 }
 
-fn extract_header_token(headers: &BTreeMap<String, String>) -> Option<&str> {
-    if let Some(auth) = headers.get("authorization") {
-        if let Some(tok) = auth
-            .strip_prefix("Bearer ")
-            .or_else(|| auth.strip_prefix("bearer "))
-        {
-            return Some(tok.trim());
-        }
-    }
-    headers.get("x-fes2-token").map(|s| s.trim())
+fn write_bearer_unauthorized(stream: &mut HttpStream) {
+    write_json_response(
+        stream,
+        401,
+        "Unauthorized",
+        &json!({ "error": "missing or invalid bearer token" }),
+        None,
+    );
 }
 
 fn write_unauthorized(stream: &mut HttpStream) {
@@ -519,6 +539,27 @@ fn write_unauthorized(stream: &mut HttpStream) {
         &json!({ "error": "missing or invalid bearer token / session cookie" }),
         None,
     );
+}
+
+fn write_unsupported_media_type(stream: &mut HttpStream) {
+    write_json_response(
+        stream,
+        415,
+        "Unsupported Media Type",
+        &json!({ "error": "Content-Type must be application/json" }),
+        None,
+    );
+}
+
+fn write_method_not_allowed(stream: &mut HttpStream, allow: &str, msg: &str) {
+    let body = serde_json::to_vec(&json!({ "error": msg })).unwrap_or_else(|_| b"{}".to_vec());
+    let hdr = format!(
+        "HTTP/1.1 405 Method Not Allowed\r\nAllow: {allow}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(hdr.as_bytes());
+    let _ = stream.write_all(&body);
+    let _ = stream.flush();
 }
 
 fn write_rpc_envelope(stream: &mut HttpStream, env: &RpcEnvelope) {

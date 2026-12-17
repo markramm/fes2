@@ -462,15 +462,9 @@ fn serve_daemon_enforces_loopback_guards_and_token_auth() {
         401
     );
 
-    let (s_cook, hdrs, _) = http_exchange(
-        &daemon,
-        &format!(
-            "GET /auth/session?token={tok} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
-        ),
-    )
-    .unwrap();
+    let (s_cook, hdrs, _) = http_exchange(&daemon, &format!("POST /auth/session HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {tok}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")).unwrap();
     assert_eq!(s_cook, 200);
-    assert!(hdrs.contains("HttpOnly") && hdrs.contains("SameSite=Strict"));
+    assert!(hdrs.contains("HttpOnly") && hdrs.contains("SameSite=Strict") && !hdrs.contains(tok));
     daemon.shutdown();
 }
 
@@ -503,11 +497,20 @@ fn serve_daemon_streams_sse_mcp_and_routes_cli_with_wal_fallback() {
     let addr = daemon.http_addr();
     let tok = daemon.token().to_owned();
 
+    let (s_sess, sess_hdrs, _) = http_exchange(&daemon, &format!("POST /auth/session HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {tok}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")).unwrap();
+    assert_eq!(s_sess, 200);
+    let session_cookie = sess_hdrs
+        .lines()
+        .find_map(|l| l.strip_prefix("Set-Cookie: "))
+        .and_then(|v| v.split(';').next())
+        .unwrap()
+        .to_owned();
+    assert!(!session_cookie.contains(&tok));
     let mut sse_stream = daemon.open_http_pair_stream().unwrap();
     sse_stream
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
-    sse_stream.write_all(format!("GET /api/v2/events HTTP/1.1\r\nHost: {addr}\r\nCookie: fes2_session={tok}\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
+    sse_stream.write_all(format!("GET /api/v2/events HTTP/1.1\r\nHost: {addr}\r\nCookie: {session_cookie}\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
     let mut sse_reader = BufReader::new(sse_stream);
     let mut hdr_buf = String::new();
     while !hdr_buf.ends_with(": connected\n\n") {

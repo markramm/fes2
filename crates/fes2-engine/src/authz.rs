@@ -1,5 +1,5 @@
 use crate::library::{KbHandle, LibraryContext};
-use fes2_model::{Capability, ErrorCode, FesError, Principal, ReadScope, UnreadableKb};
+use fes2_model::{AuthMode, Capability, ErrorCode, FesError, Principal, ReadScope, UnreadableKb};
 use std::path::Path;
 
 /// Authorization seam deciding whether `principal` holds `capability` on collection `kb` (ADR-0010 §3).
@@ -102,6 +102,10 @@ impl<'a> ScopedLibrary<'a> {
         ))
     }
 
+    pub fn require_host_admin(&self, op: &str) -> Result<(), FesError> {
+        require_host_admin_access(self.auth, self.principal, op, Some(self.ctx))
+    }
+
     pub fn resolve_kb_for(
         &self,
         requested: Option<&str>,
@@ -190,4 +194,58 @@ impl<'a> ScopedLibrary<'a> {
             }
         }
     }
+}
+
+/// Enforces local host-level admin authorization for filesystem operations outside a single `KbHandle`
+/// (`init`, `migrate`, `feedback`).
+pub(crate) fn require_host_admin_access(
+    authorizer: &dyn Authorizer,
+    principal: &Principal,
+    op: &str,
+    ctx: Option<&LibraryContext>,
+) -> Result<(), FesError> {
+    if principal.auth_mode != AuthMode::Local {
+        return Err(FesError::new(
+            ErrorCode::PermissionDenied,
+            format!(
+                "operation '{op}' is restricted to direct local CLI/in-process callers; HTTP/RPC token caller '{}' is not permitted",
+                principal.actor
+            ),
+        ));
+    }
+    if !authorizer.permits(principal, "*", Capability::Admin) {
+        return Err(FesError::new(
+            ErrorCode::PermissionDenied,
+            format!(
+                "permission 'admin' denied for operation '{op}' and actor '{}'",
+                principal.actor
+            ),
+        ));
+    }
+    if let Some(lib_ctx) = ctx {
+        for handle in lib_ctx.handles() {
+            if !authorizer.permits(principal, handle.name(), Capability::Admin) {
+                return Err(FesError::new(
+                    ErrorCode::PermissionDenied,
+                    format!(
+                        "permission 'admin' denied on KB '{}' for operation '{op}' and actor '{}'",
+                        handle.name(),
+                        principal.actor
+                    ),
+                ));
+            }
+        }
+        for unreadable in lib_ctx.unreadable_kbs() {
+            if !authorizer.permits(principal, &unreadable.kb, Capability::Admin) {
+                return Err(FesError::new(
+                    ErrorCode::PermissionDenied,
+                    format!(
+                        "permission 'admin' denied on KB '{}' for operation '{op}' and actor '{}'",
+                        unreadable.kb, principal.actor
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
 }

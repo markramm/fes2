@@ -17,6 +17,8 @@ mod daemon_auth;
 mod daemon_client;
 mod daemon_events;
 mod daemon_http;
+#[cfg(unix)]
+mod daemon_unix;
 pub mod mcp;
 mod mcp_schemas;
 mod mcp_summary;
@@ -376,7 +378,7 @@ fn exec_batch_step(
             | Request::Sync { .. }
             | Request::Health) => {
                 let mut sess = engine.open_session()?;
-                sess.sync_for_request(&other)?;
+                sess.sync_for_request(&principal, &other)?;
                 let res = sess.execute_as(&principal, other);
                 *session = Some(sess);
                 res

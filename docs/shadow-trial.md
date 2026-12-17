@@ -165,6 +165,10 @@ fes query "rate policy" --mode semantic --rerank   # Cosine scan + cross-encoder
 - **Lazy ML initialization & model cache:** `get`, `patch`, `queue`, `sync` (without `--embed`), and `query --mode lexical` never initialize ONNX models. Semantic/hybrid queries and `sync --embed` cache ONNX weights in `$FES2_MODEL_CACHE_DIR`, `$XDG_CACHE_HOME/fes2/models/`, or `~/.cache/fes2/models/` (with temp fallback). Set `FES2_EMBEDDER=hash` for deterministic offline smoke runs without model downloads.
 - **Unembedded-KB honesty:** If any authorized KB in scope contains unembedded or modified entries, `--mode semantic` and `--mode hybrid` cap `match_verdict` at `weak` and list the unembedded counts in `not_searched` (`semantic_vectors:<kb> (<n> unembedded)`).
 - **Lean lexical-only builds (`--no-default-features`):** Reject `--mode semantic`, `--mode hybrid`, `--rerank`, and `sync --embed` with `INVALID_ARGUMENT` (exit code `2`).
+- **Running the loopback daemon (`fes2 serve`) safely:**
+  - `fes2 serve` binds loopback only (`127.0.0.1`, `::1`, or `localhost`), publishes optional Unix sockets with `0600` permissions via a private `0700` staging directory, and rejects cross-port localhost `Origin` headers (`403`) as well as non-`application/json` `POST /api/v2/rpc` / `POST /mcp` requests (`415`).
+  - Browser clients exchange the `0600` token via `POST /auth/session` (`Authorization: Bearer <tok>` or JSON body `{"token": "<tok>"}`) for an ephemeral, TTL-bounded `HttpOnly; SameSite=Strict` `fes2_session` cookie; `GET /auth/session` (`405`), `?token=` query strings (`400`), and raw static master tokens sent as cookies (`401`) are refused.
+  - Host filesystem operations (`init`, `migrate`, `feedback`) require local admin authorization (`AuthMode::Local`) and are always rejected over HTTP RPC with `PERMISSION_DENIED`; run them locally from the CLI.
 
 ---
 

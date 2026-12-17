@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 const SERVE_HELP: &str = "\
 HTTP / SSE / MCP ENDPOINTS (loopback-only, Bearer token or HttpOnly session cookie):
-  GET  /auth/session            Exchange ?token=<TOK> or Bearer header for fes2_session cookie
+  POST /auth/session            Exchange Bearer header or JSON body for ephemeral fes2_session cookie
   GET  /api/v2                  Route discovery JSON (routes, sse_kb_filter, mcp_endpoint)
   GET  /api/v2/health           Library and SQLite cache health envelope
   POST /api/v2/rpc              Execute JSON Request envelope against EngineSession
@@ -359,7 +359,7 @@ pub enum Commands {
         /// Loopback TCP address (`127.0.0.1:8787` or `127.0.0.1:0`)
         #[arg(long, default_value = "127.0.0.1:8787")]
         bind: String,
-        /// Optional Unix domain socket path for local CLI fast-path RPC
+        /// Optional Unix domain socket path for local CLI fast-path RPC (clients connect via `FES2_DAEMON_SOCKET`)
         #[arg(long)]
         socket: Option<PathBuf>,
         /// Bearer token file path (defaults to `$XDG_STATE_HOME/fes2/serve.token` with `0600` permissions)

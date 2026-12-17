@@ -54,8 +54,8 @@ pub fn exec_create(
         ));
     }
 
-    let abs_path = handle.root_dir().join(&rel_path);
-    if abs_path.exists() {
+    let abs_path = resolve_contained_md_path(handle, &rel_path, "create")?;
+    if std::fs::symlink_metadata(&abs_path).is_ok() {
         return Err(FesError::new(
             ErrorCode::DuplicateId,
             format!("file '{rel_path}' already exists in KB '{}'", handle.name()),
@@ -80,6 +80,7 @@ pub fn exec_create(
         });
     }
 
+    ensure_contained_parent_dir(handle, &abs_path, "create")?;
     atomic_write_str(&abs_path, &md)?;
     index.sync_kb(&handle.as_disk_source())?;
     let ep = compute_epistemic_summary(index, handle.name(), eid.as_str())?;
@@ -107,7 +108,7 @@ pub fn exec_patch(
         locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Write)?;
     let _guard = KbWriteLock::acquire(handle)?;
 
-    let abs_path = handle.root_dir().join(&rel_path);
+    let abs_path = resolve_contained_md_path(handle, &rel_path, "patch")?;
     let current_raw = handle.read_entry_raw(&rel_path)?;
     let current_hash = compute_blake3_hex(current_raw.as_bytes());
 
@@ -349,26 +350,13 @@ pub fn exec_move(
     let old_abs = handle.root_dir().join(&old_rel);
     let source_raw = handle.read_entry_raw(&old_rel)?;
     let new_abs = validate_move_destination(handle, &clean_id, &source_raw, &req.new_rel_path)?;
-    if new_abs.exists() {
+    if std::fs::symlink_metadata(&new_abs).is_ok() {
         return Err(FesError::new(
             ErrorCode::DuplicateId,
             format!("destination '{}' already exists", req.new_rel_path),
         ));
     }
-    if let Some(parent) = new_abs.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
-        let canon_root = std::fs::canonicalize(handle.root_dir())
-            .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
-        let canon_parent = std::fs::canonicalize(parent)
-            .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
-        if !canon_parent.starts_with(&canon_root) {
-            return Err(FesError::new(
-                ErrorCode::InvalidArgument,
-                "destination path resolves outside KB root",
-            ));
-        }
-    }
+    ensure_contained_parent_dir(handle, &new_abs, "destination")?;
     std::fs::rename(&old_abs, &new_abs)
         .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
     let content_hash = compute_blake3_hex(source_raw.as_bytes());
@@ -389,45 +377,100 @@ pub fn exec_move(
     })
 }
 
-fn validate_move_destination(
+fn resolve_contained_md_path(
     handle: &KbHandle,
-    clean_id: &str,
-    source_raw: &str,
-    raw_dest: &str,
+    raw_rel: &str,
+    label: &str,
 ) -> Result<std::path::PathBuf, FesError> {
     use std::path::{Component, Path};
 
-    let rel_path = Path::new(raw_dest);
-    if rel_path.is_absolute()
-        || !raw_dest.ends_with(".md")
+    let has_drive = raw_rel.len() >= 2
+        && raw_rel.as_bytes()[0].is_ascii_alphabetic()
+        && raw_rel.as_bytes()[1] == b':';
+    let rel_path = Path::new(raw_rel);
+    if raw_rel.is_empty()
+        || raw_rel.contains('\0')
+        || raw_rel.contains('\\')
+        || has_drive
+        || rel_path.is_absolute()
+        || !raw_rel.ends_with(".md")
+        || raw_rel
+            .split('/')
+            .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+        || rel_path.components().next().is_none()
         || !rel_path
             .components()
             .all(|c| matches!(c, Component::Normal(_)))
     {
         return Err(FesError::new(
             ErrorCode::InvalidArgument,
-            "destination path must be a relative '.md' path inside the KB",
+            format!("{label} path must be a relative '.md' path inside the KB"),
         ));
     }
 
     let canon_root = std::fs::canonicalize(handle.root_dir())
         .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
     let joined = handle.root_dir().join(rel_path);
+    if let Ok(meta) = std::fs::symlink_metadata(&joined) {
+        if meta.file_type().is_symlink() {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!("{label} path '{raw_rel}' escapes KB root via symlink"),
+            ));
+        }
+    }
     let mut existing_ancestor = joined.parent();
     while let Some(anc) = existing_ancestor {
-        if anc.exists() {
-            let canon_anc = std::fs::canonicalize(anc)
-                .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
+        if std::fs::symlink_metadata(anc).is_ok() {
+            let canon_anc = std::fs::canonicalize(anc).map_err(|_| {
+                FesError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("{label} path '{raw_rel}' escapes KB root via symlink"),
+                )
+            })?;
             if !canon_anc.starts_with(&canon_root) {
                 return Err(FesError::new(
                     ErrorCode::InvalidArgument,
-                    "destination path escapes KB root via symlink",
+                    format!("{label} path '{raw_rel}' escapes KB root via symlink"),
                 ));
             }
             break;
         }
         existing_ancestor = anc.parent();
     }
+    Ok(joined)
+}
+
+fn ensure_contained_parent_dir(
+    handle: &KbHandle,
+    target_abs: &std::path::Path,
+    label: &str,
+) -> Result<(), FesError> {
+    let Some(parent) = target_abs.parent() else {
+        return Ok(());
+    };
+    std::fs::create_dir_all(parent)
+        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
+    let canon_root = std::fs::canonicalize(handle.root_dir())
+        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
+    let canon_parent = std::fs::canonicalize(parent)
+        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
+    if !canon_parent.starts_with(&canon_root) {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("{label} path resolves outside KB root"),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_move_destination(
+    handle: &KbHandle,
+    clean_id: &str,
+    source_raw: &str,
+    raw_dest: &str,
+) -> Result<std::path::PathBuf, FesError> {
+    let joined = resolve_contained_md_path(handle, raw_dest, "destination")?;
 
     if let Ok(parsed) = parse_entry_lenient(source_raw, clean_id) {
         let entry_type = parsed
