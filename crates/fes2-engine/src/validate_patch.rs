@@ -146,9 +146,12 @@ pub fn validate_patch_fields(input: &PatchValidationInput<'_>) -> Result<(), Fes
     let mut violations = Vec::new();
     validate_touched_universal_fields(input.after_fields, &touched_fields, &mut violations);
 
-    let Some(tspec) = input.handle.schema().types.get(input.entry_type) else {
-        if touched_fields.contains("type") {
-            let valid_types: Vec<String> = input.handle.schema().types.keys().cloned().collect();
+    let schema = input.handle.schema();
+    let Some(tspec) = schema.types.get(input.entry_type) else {
+        let allows_any_type =
+            schema.is_schemaless || (schema.is_format1() && schema.types.is_empty());
+        if touched_fields.contains("type") && !allows_any_type {
+            let valid_types: Vec<String> = schema.types.keys().cloned().collect();
             return Err(FesError::new(
                 ErrorCode::ValidationFailed,
                 format!(
@@ -166,19 +169,24 @@ pub fn validate_patch_fields(input: &PatchValidationInput<'_>) -> Result<(), Fes
         };
     };
 
-    for key in &written_fields {
-        if !input.after_fields.contains_key(key) {
-            continue;
-        }
-        let is_universal = UNIVERSAL_REQUIRED_FIELDS.contains(&key.as_str())
-            || UNIVERSAL_OPTIONAL_FIELDS.contains(&key.as_str());
-        if !is_universal && !tspec.fields.contains_key(key) {
-            violations.push(FieldViolation {
-                field: key.clone(),
-                message: format!("undeclared field on type '{}'", input.entry_type),
-                expected: Some(tspec.fields.keys().cloned().collect::<Vec<_>>().join(", ")),
-                actual: Some(key.clone()),
-            });
+    if schema.is_strict_fields(Some(input.entry_type)) {
+        for key in &written_fields {
+            let Some(val) = input.after_fields.get(key) else {
+                continue;
+            };
+            let is_universal = UNIVERSAL_REQUIRED_FIELDS.contains(&key.as_str())
+                || UNIVERSAL_OPTIONAL_FIELDS.contains(&key.as_str());
+            if !is_universal
+                && !tspec.fields.contains_key(key)
+                && !crate::validate::is_format1_links_field(schema, key, val)
+            {
+                violations.push(FieldViolation {
+                    field: key.clone(),
+                    message: format!("undeclared field on type '{}'", input.entry_type),
+                    expected: Some(tspec.fields.keys().cloned().collect::<Vec<_>>().join(", ")),
+                    actual: Some(key.clone()),
+                });
+            }
         }
     }
 
@@ -221,6 +229,93 @@ pub fn validate_patch_fields(input: &PatchValidationInput<'_>) -> Result<(), Fes
 
     if !violations.is_empty() {
         return Err(build_validation_error(input.entry_type, violations));
+    }
+    Ok(())
+}
+
+pub(crate) fn expand_template(
+    tmpl: &str,
+    slug: &str,
+    fields: &BTreeMap<String, serde_json::Value>,
+) -> String {
+    let mut out = String::with_capacity(tmpl.len());
+    let mut rest = tmpl;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after_open = &rest[open + 1..];
+        let Some(close) = after_open.find('}') else {
+            out.push_str(&rest[open..]);
+            return out;
+        };
+        let key = &after_open[..close];
+        if key == "slug" {
+            out.push_str(slug);
+        } else if let Some(s) = fields.get(key).and_then(serde_json::Value::as_str) {
+            out.push_str(s);
+        } else {
+            out.push('{');
+            out.push_str(key);
+            out.push('}');
+        }
+        rest = &after_open[close + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+pub(crate) fn expand_path_template(
+    tmpl: &str,
+    slug: &str,
+    entry_id: &str,
+    fields: &BTreeMap<String, serde_json::Value>,
+) -> Result<String, FesError> {
+    let mut out = String::with_capacity(tmpl.len());
+    let mut rest = tmpl;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after_open = &rest[open + 1..];
+        let Some(close) = after_open.find('}') else {
+            out.push_str(&rest[open..]);
+            return Ok(out);
+        };
+        let key = &after_open[..close];
+        if key == "slug" {
+            out.push_str(slug);
+        } else if key == "id" {
+            out.push_str(entry_id);
+        } else if let Some(s) = fields.get(key).and_then(serde_json::Value::as_str) {
+            validate_path_template_value(key, s)?;
+            out.push_str(s);
+        } else {
+            out.push('{');
+            out.push_str(key);
+            out.push('}');
+        }
+        rest = &after_open[close + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+fn validate_path_template_value(field: &str, val: &str) -> Result<(), FesError> {
+    let trimmed = val.trim();
+    let has_drive = trimmed.len() >= 2
+        && trimmed.as_bytes()[0].is_ascii_alphabetic()
+        && trimmed.as_bytes()[1] == b':';
+    if trimmed.is_empty()
+        || trimmed == "."
+        || val.contains("..")
+        || val.contains('/')
+        || val.contains('\\')
+        || val.contains('\0')
+        || has_drive
+    {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!(
+                "field '{field}' value '{val}' contains forbidden path traversal or separator characters for default_path"
+            ),
+        ));
     }
     Ok(())
 }

@@ -33,6 +33,19 @@ pub(crate) fn is_delete_tombstone(record: &MetaRecord) -> bool {
         && record.data.get("tombstone") == Some(&serde_json::Value::Bool(true))
 }
 
+pub(crate) fn require_supported_meta_format_for_write(handle: &KbHandle) -> Result<(), FesError> {
+    if let Some(msg) = handle
+        .schema()
+        .unsupported_meta_format_warning(handle.name())
+    {
+        return Err(FesError::new(
+            ErrorCode::SchemaMismatch,
+            format!("cannot write .kb/meta/: {msg}"),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn append_meta_record_line(
     handle: &KbHandle,
     eid: &EntryId,
@@ -61,6 +74,7 @@ pub fn exec_meta_append(
         Capability::MetaAppend,
     )?;
     let _guard = KbWriteLock::acquire(handle)?;
+    require_supported_meta_format_for_write(handle)?;
     let verdict = validate_meta_append_policy(scoped, handle, req)?;
     let raw = handle.read_entry_raw(&rel_path)?;
     let parsed = parse_entry_lenient(&raw, &clean_id)?;
@@ -142,6 +156,7 @@ pub fn exec_meta_resolve(
         Capability::TransitionApprove,
     )?;
     let _guard = KbWriteLock::acquire(handle)?;
+    require_supported_meta_format_for_write(handle)?;
     let raw = handle.read_entry_raw(&rel_path)?;
     let parsed = parse_entry_lenient(&raw, &clean_id)?;
     let eid = EntryId::parse_lenient(&clean_id)?;

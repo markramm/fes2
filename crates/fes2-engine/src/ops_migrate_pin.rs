@@ -291,8 +291,15 @@ fn record_pin_skip(
 fn check_kb_yaml_warning(kb: &DiscoveredKb, outcome: &mut MigrateOutcome) {
     let kb_yaml_path = kb.source_dir.join("kb.yaml");
     match std::fs::read_to_string(&kb_yaml_path) {
-        Ok(raw) => {
-            if let Err(err) = KbSchema::parse_yaml(&raw) {
+        Ok(raw) => match KbSchema::parse_yaml(&raw) {
+            Ok(schema) if schema.version >= 2 => {}
+            Ok(_) => {
+                outcome.warnings.push(format!(
+                    "KB '{}': legacy v1 kb.yaml left untouched by --pin-ids (run full 'fes migrate' to convert schema to v2)",
+                    kb.name
+                ));
+            }
+            Err(err) => {
                 if serde_yaml::from_str::<serde_yaml::Value>(&raw).is_ok() {
                     outcome.warnings.push(format!(
                         "KB '{}': legacy v1 kb.yaml left untouched by --pin-ids (run full 'fes migrate' to convert schema to v2)",
@@ -305,7 +312,7 @@ fn check_kb_yaml_warning(kb: &DiscoveredKb, outcome: &mut MigrateOutcome) {
                     ));
                 }
             }
-        }
+        },
         Err(_) => {
             outcome.warnings.push(format!(
                 "KB '{}': kb.yaml missing and was left untouched by --pin-ids (run full 'fes migrate' to synthesize v2 kb.yaml)",

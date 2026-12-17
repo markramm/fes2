@@ -1,11 +1,12 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
+pub use crate::ops_schema::exec_health;
 use fes2_index::{
     compute_epistemic_summary, traverse_neighbors, NeighborsQuery, QueryPlanner,
     SemanticQueryContext, SqliteIndex,
 };
 use fes2_model::{
-    Capability, EntryId, EntryProjection, ErrorCode, FesError, GetRequest, HealthOutcome, KbSchema,
+    Capability, EntryId, EntryProjection, ErrorCode, FesError, GetRequest, KbSchema,
     MetaAnchorTarget, MetaListRequest, MetaOutcome, MetaRecordWithStatus, NeighborsOutcome,
     NeighborsRequest, QueryOutcome, QueryRequest, SectionOutcome, SectionRequest,
 };
@@ -13,20 +14,6 @@ use fes2_patch::{
     compute_blake3_hex, compute_layer_hashes, compute_stale_anchor_diff, compute_target_hash,
     evaluate_verification_with_superseded_layers, parse_entry_lenient, parse_meta_jsonl,
 };
-
-pub fn exec_health(
-    scoped: &ScopedLibrary<'_>,
-    index: &SqliteIndex,
-) -> Result<HealthOutcome, FesError> {
-    let scope = scoped.read_scope();
-    Ok(HealthOutcome {
-        library: scoped.library_name().to_owned(),
-        cache_db_path: scoped.cache_db_path().to_string_lossy().into_owned(),
-        total_entries: index.total_entries_in_scope(&scope),
-        kbs: scope.kbs(),
-        unreadable_kbs: scoped.unreadable_kbs(),
-    })
-}
 
 pub fn exec_query(
     scoped: &ScopedLibrary<'_>,
@@ -155,8 +142,12 @@ pub(crate) fn load_entry_projection(
 
     let eid = EntryId::parse_lenient(id)?;
     let known_kbs = scoped.all_library_kb_names();
-    let meta_records = read_meta_with_status(handle, &eid, &parsed, &known_kbs)?;
-
+    let meta_tail = read_meta_with_status(handle, &eid, &parsed, &known_kbs)?;
+    let warnings = handle
+        .schema()
+        .unsupported_meta_format_warning(handle.name())
+        .into_iter()
+        .collect();
     Ok(EntryProjection {
         library: scoped.library_name().to_owned(),
         entry_ref: format!("{}:{id}", handle.name()),
@@ -175,20 +166,20 @@ pub(crate) fn load_entry_projection(
         spans: parsed.span_infos(),
         body,
         body_truncated,
-        meta_tail: meta_records,
+        meta_tail,
         meta_tail_omitted: std::collections::BTreeMap::new(),
         from_index: false,
+        warnings,
     })
 }
 
 fn truncate_body_lines(full_body: &str, max_body_lines: Option<usize>) -> (String, bool) {
-    if let Some(max_l) = max_body_lines {
-        let all_lines: Vec<&str> = full_body.lines().collect();
-        if all_lines.len() > max_l {
-            (all_lines[..max_l].join("\n"), true)
-        } else {
-            (full_body.to_owned(), false)
-        }
+    let Some(max_l) = max_body_lines else {
+        return (full_body.to_owned(), false);
+    };
+    let all_lines: Vec<&str> = full_body.lines().collect();
+    if all_lines.len() > max_l {
+        (all_lines[..max_l].join("\n"), true)
     } else {
         (full_body.to_owned(), false)
     }
@@ -234,6 +225,7 @@ pub(crate) fn load_entry_projection_from_index(
         meta_tail: Vec::new(),
         meta_tail_omitted: std::collections::BTreeMap::new(),
         from_index: true,
+        warnings: Vec::new(),
     })
 }
 

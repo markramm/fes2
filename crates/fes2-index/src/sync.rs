@@ -5,8 +5,9 @@ use crate::fs_scan::{
 use crate::protocol_store::purge_kb_protocol_rows;
 use crate::schema_sql::SqliteIndex;
 use crate::sync_entry::{delete_entry_rows, dt_to_sortable_ns, index_single_md_file, sql_err};
+use crate::sync_links::{compute_schema_hash, stats_with_warnings};
 use fes2_model::{EntryId, ErrorCode, FesError, KbSchema, SupersededLayerIndex};
-use fes2_patch::{compute_blake3_hex, parse_meta_jsonl};
+use fes2_patch::parse_meta_jsonl;
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -31,20 +32,24 @@ impl SqliteIndex {
     /// when nothing changed on disk.
     pub fn sync_kb(&mut self, src: &KbDiskSource<'_>) -> Result<KbSyncStats, FesError> {
         let has_rtree = self.has_rtree_support();
+        let meta_warning = src.schema.unsupported_meta_format_warning(src.kb_name);
         let md_files = collect_markdown_files(src.root_dir, src.schema)?;
-        let meta_files = collect_meta_files(src.root_dir)?;
+        let meta_files = collect_supported_meta_files(src)?;
         let (manifest_stat, manifest_warning) = collect_artifact_manifest_stat(src.root_dir)?;
         let pre_registered_kbs = self.known_library_kbs.clone();
 
         // Read-only pre-flight check: skip BEGIN IMMEDIATE entirely when disk matches index.
-        let ro_known_kbs = collect_known_kbs(&self.conn, &pre_registered_kbs, src.kb_name)?;
-        let ro_expected_hash = compute_schema_hash(src.schema_raw, &ro_known_kbs);
-        let ro_schema_hash = query_kb_schema_hash(&self.conn, src.kb_name);
-        if ro_schema_hash.as_deref() == Some(ro_expected_hash.as_str()) {
-            let ro_stats = load_stored_file_stats(&self.conn, src.kb_name)?;
-            if is_kb_unchanged(&md_files, &meta_files, manifest_stat.as_ref(), &ro_stats) {
-                return Ok(stats_with_manifest_warning(src.kb_name, manifest_warning));
-            }
+        if is_ro_snapshot_unchanged(
+            &self.conn,
+            src,
+            &pre_registered_kbs,
+            (&md_files, &meta_files, manifest_stat.as_ref()),
+        )? {
+            return Ok(stats_with_warnings(
+                src.kb_name,
+                manifest_warning,
+                meta_warning,
+            ));
         }
 
         self.record_write_tx();
@@ -82,10 +87,14 @@ impl SqliteIndex {
             )
         {
             tx.commit().map_err(sql_err)?;
-            return Ok(stats_with_manifest_warning(src.kb_name, manifest_warning));
+            return Ok(stats_with_warnings(
+                src.kb_name,
+                manifest_warning,
+                meta_warning,
+            ));
         }
 
-        let mut stats = stats_with_manifest_warning(src.kb_name, manifest_warning);
+        let mut stats = stats_with_warnings(src.kb_name, manifest_warning, meta_warning);
         let mut dirty_entry_ids = BTreeSet::new();
         remove_deleted_files(
             &tx,
@@ -131,31 +140,36 @@ impl SqliteIndex {
     }
 }
 
-fn stats_with_manifest_warning(kb: &str, warn: Option<String>) -> KbSyncStats {
-    let mut stats = KbSyncStats::default();
-    if let Some(msg) = warn {
-        stats
-            .warnings
-            .push(format!("{kb}:.kb/artifacts/manifest.jsonl: {msg}"));
+fn collect_supported_meta_files(src: &KbDiskSource<'_>) -> Result<Vec<DiskFileStat>, FesError> {
+    if src.schema.has_unsupported_meta_format() {
+        Ok(Vec::new())
+    } else {
+        collect_meta_files(src.root_dir)
     }
-    stats
 }
 
-fn compute_schema_hash(schema_raw: &str, known_kbs: &[String]) -> String {
-    let schema_digest = compute_blake3_hex(schema_raw.as_bytes());
-    let mut kbs_buf = String::new();
-    for kb in known_kbs {
-        kbs_buf.push_str(kb);
-        kbs_buf.push('\0');
+fn is_ro_snapshot_unchanged(
+    conn: &Connection,
+    src: &KbDiskSource<'_>,
+    pre_registered_kbs: &BTreeSet<String>,
+    (md_files, meta_files, manifest_stat): (
+        &[DiskFileStat],
+        &[DiskFileStat],
+        Option<&DiskFileStat>,
+    ),
+) -> Result<bool, FesError> {
+    let ro_known_kbs = collect_known_kbs(conn, pre_registered_kbs, src.kb_name)?;
+    let ro_expected_hash = compute_schema_hash(src.schema_raw, &ro_known_kbs);
+    if query_kb_schema_hash(conn, src.kb_name).as_deref() != Some(ro_expected_hash.as_str()) {
+        return Ok(false);
     }
-    let kbs_digest = compute_blake3_hex(kbs_buf.as_bytes());
-    let short_kbs: String = kbs_digest
-        .strip_prefix("blake3:")
-        .unwrap_or(&kbs_digest)
-        .chars()
-        .take(16)
-        .collect();
-    format!("v3-fts3-meta1:{schema_digest}:{short_kbs}")
+    let ro_stats = load_stored_file_stats(conn, src.kb_name)?;
+    Ok(is_kb_unchanged(
+        md_files,
+        meta_files,
+        manifest_stat,
+        &ro_stats,
+    ))
 }
 
 fn sync_markdown_files(

@@ -281,6 +281,9 @@ fn render_entry_markdown(e: &EntryProjection, hide_fields: bool) -> String {
             lines.push(format!("- Fields: {}", domain_fields.join(", ")));
         }
     }
+    for warn in &e.warnings {
+        lines.push(format!("- Warning: {warn}"));
+    }
     lines.push(String::new());
     lines.push(e.body.trim_end().to_owned());
     lines.join("\n")

@@ -77,7 +77,7 @@ pub fn discover_library_roots(cwd: &Path) -> Result<Vec<PathBuf>, FesError> {
         },
         DiscoveryPlan::StandaloneKb { kb_dir } => {
             let canon = std::fs::canonicalize(&kb_dir).unwrap_or(kb_dir);
-            if is_readable_kb_yaml(&canon) {
+            if crate::library_schemaless::is_readable_kb_dir(&canon) {
                 vec![canon]
             } else {
                 Vec::new()
@@ -154,6 +154,10 @@ fn resolve_discovery_plan(cwd: &Path) -> Result<DiscoveryPlan, FesError> {
         if err.kind() == ErrorKind::PermissionDenied {
             return Ok(plan_for_kb_dir(canonical_cwd, user_cfg, missing_config_err));
         }
+    }
+
+    if crate::library_schemaless::dir_contains_kb_markdown_files(&canonical_cwd) {
+        return Ok(plan_for_kb_dir(canonical_cwd, user_cfg, missing_config_err));
     }
 
     if let Some(def_lib) = user_cfg.default_library.clone() {
@@ -474,7 +478,7 @@ fn collect_toml_library_roots(
         if !resolved.starts_with(&contain_root) && !is_trusted {
             return Err(trust_violation_error(&canonical_toml, &resolved, kb_name));
         }
-        if is_readable_kb_yaml(&resolved) {
+        if crate::library_schemaless::is_readable_kb_dir(&resolved) {
             roots.push(resolved);
         }
     }
@@ -489,17 +493,12 @@ fn collect_user_library_roots(
     for loc_cfg in kb_map.values() {
         let joined = resolve_config_kb_path(config_dir, loc_cfg.as_path_str());
         if let Ok(resolved) = std::fs::canonicalize(&joined) {
-            if is_readable_kb_yaml(&resolved) {
+            if crate::library_schemaless::is_readable_kb_dir(&resolved) {
                 roots.push(resolved);
             }
         }
     }
     roots
-}
-
-fn is_readable_kb_yaml(kb_dir: &Path) -> bool {
-    let path = kb_dir.join("kb.yaml");
-    path.is_file() && std::fs::File::open(&path).is_ok()
 }
 
 fn trust_violation_error(canonical_toml: &Path, resolved: &Path, kb_name: &str) -> FesError {

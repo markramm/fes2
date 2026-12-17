@@ -91,8 +91,12 @@ pub(crate) fn load_kb_migrate_config(kb_dir: &Path) -> Result<KbMigrateConfig, F
     match KbSchema::parse_yaml(&raw) {
         Ok(schema) => Ok(KbMigrateConfig {
             ignore_globs: schema.ignore_globs,
-            schema_types: schema.types.keys().cloned().collect(),
-            is_valid_v2: true,
+            schema_types: if schema.version >= 2 {
+                schema.types.keys().cloned().collect()
+            } else {
+                BTreeSet::new()
+            },
+            is_valid_v2: schema.version >= 2,
             raw_yaml: Some(raw),
         }),
         Err(v2_err) => parse_v1_kb_migrate_config(&raw, v2_err),

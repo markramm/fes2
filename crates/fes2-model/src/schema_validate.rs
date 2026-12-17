@@ -7,7 +7,11 @@ use crate::schema::{
 impl KbSchema {
     pub fn validate_self(&self) -> Result<(), FesError> {
         crate::version::validate_kb_schema_version(self.version)?;
-        crate::validate_safe_name("kb.yaml 'name'", &self.name)?;
+        if !self.name.is_empty() || !self.is_format1() {
+            crate::validate_safe_name("kb.yaml 'name'", &self.name)?;
+        }
+        self.validate_strictness_flags()?;
+        self.validate_unknown_field_types()?;
         crate::glob::validate_ignore_globs(&self.ignore_globs)?;
         for (rel_name, rel) in &self.relations {
             if rel.topology == Some(RelationTopology::Tree) && rel.parent.is_none() {
@@ -42,8 +46,9 @@ impl KbSchema {
             validate_default_path_template(type_name, def_path)?;
         }
         for (field_name, fspec) in &tspec.fields {
-            if UNIVERSAL_REQUIRED_FIELDS.contains(&field_name.as_str())
-                || UNIVERSAL_OPTIONAL_FIELDS.contains(&field_name.as_str())
+            if !self.is_format1()
+                && (UNIVERSAL_REQUIRED_FIELDS.contains(&field_name.as_str())
+                    || UNIVERSAL_OPTIONAL_FIELDS.contains(&field_name.as_str()))
             {
                 return Err(FesError::new(
                     ErrorCode::SchemaMismatch,
@@ -90,6 +95,9 @@ impl KbSchema {
         fspec: &FieldSpec,
         is_top_level: bool,
     ) -> Result<(), FesError> {
+        if self.is_format1() && fspec.unknown_type_name.is_some() {
+            return Ok(());
+        }
         if matches!(fspec.field_type, FieldType::Select) && fspec.options.is_empty() {
             return Err(FesError::new(
                 ErrorCode::SchemaMismatch,
@@ -166,6 +174,9 @@ impl KbSchema {
         item_spec: &FieldItemSpec,
     ) -> Result<(), FesError> {
         let item_path = format!("{field_path}[]");
+        if self.is_format1() && item_spec.unknown_type_name.is_some() {
+            return Ok(());
+        }
         if matches!(item_spec.item_type, FieldType::Select) && item_spec.options.is_empty() {
             return Err(FesError::new(
                 ErrorCode::SchemaMismatch,
@@ -211,6 +222,9 @@ impl KbSchema {
         field_path: &str,
         target_types: &[String],
     ) -> Result<(), FesError> {
+        if self.is_format1() {
+            return Ok(());
+        }
         for target_t in target_types {
             let is_cross_kb = target_t
                 .split_once(':')
@@ -461,12 +475,7 @@ types:
         );
         let err = KbSchema::parse_yaml(&bad_nested_ref).unwrap_err();
         assert_eq!(err.code, ErrorCode::SchemaMismatch);
-        assert!(
-            err.message.contains("verdicts[].reviewer"),
-            "{}",
-            err.message
-        );
-        assert!(err.message.contains("ghost_type"), "{}", err.message);
+        assert!(err.message.contains("verdicts[].reviewer") && err.message.contains("ghost_type"));
 
         let bad_nested_ref_list = BASE_NESTED_SCHEMA.replace(
             "evidence: { type: ref_list, target_types: [person, \"sources:doc\"] }",
@@ -475,11 +484,8 @@ types:
         let err = KbSchema::parse_yaml(&bad_nested_ref_list).unwrap_err();
         assert_eq!(err.code, ErrorCode::SchemaMismatch);
         assert!(
-            err.message.contains("verdicts[].evidence"),
-            "{}",
-            err.message
+            err.message.contains("verdicts[].evidence") && err.message.contains("phantom_type")
         );
-        assert!(err.message.contains("phantom_type"), "{}", err.message);
 
         let bad_list_item_select = concat!(
             "version: 2\nname: bad\ntypes:\n  note:\n    fields:\n",

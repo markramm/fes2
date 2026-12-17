@@ -24,11 +24,14 @@ pub const MCP_TOOL_CONTRACT_VERSION: &str = "1";
 /// Fixed static MCP tool count enforced by `ADR-0003`.
 pub const MCP_STATIC_TOOL_COUNT: usize = 15;
 
-/// Minimum `kb.yaml` schema version recognized by migration tooling (`v1`).
+/// Minimum `kb.yaml` format version supported by this binary (`v1`).
 pub const KB_SCHEMA_VERSION_MIN: u32 = 1;
 
-/// Maximum active `kb.yaml` schema version supported by this binary (`v2`).
+/// Maximum `kb.yaml` format version supported by this binary (`v2`).
 pub const KB_SCHEMA_VERSION_MAX: u32 = 2;
+
+/// Current `.kb/meta/` record format version understood by this binary (ADR-0055 #4).
+pub const CURRENT_META_FORMAT_VERSION: u32 = 1;
 
 /// Derived SQLite index `PRAGMA user_version` without R-Tree support.
 pub const INDEX_SCHEMA_VERSION_BASE: i64 = 300;
@@ -43,40 +46,40 @@ pub const LEASE_SCHEMA_VERSION: i64 = 1;
 struct KbYamlVersionProbe {
     #[serde(default)]
     version: Option<u32>,
-    #[serde(default)]
-    schema_version: Option<u32>,
 }
 
-/// Pre-checks raw `kb.yaml` text for an unsupported future `version` or `schema_version`
-/// before full deserialization so future schema changes still yield an actionable diagnostic.
+/// Pre-checks raw `kb.yaml` text for an unsupported `version` before full deserialization so
+/// future schema changes still yield an actionable diagnostic.
+///
+/// `schema_version` is deliberately NOT checked here: in Format 1 it is the KB author's own
+/// revision counter, not the file format version.
 pub fn check_raw_kb_yaml_version(raw: &str) -> Result<(), FesError> {
     let Ok(probe) = serde_yaml::from_str::<KbYamlVersionProbe>(raw) else {
         return Ok(());
     };
-    if let Some(ver) = probe.schema_version {
-        validate_kb_schema_version(ver)?;
-    }
     if let Some(ver) = probe.version {
         validate_kb_schema_version(ver)?;
     }
     Ok(())
 }
 
-/// Validates a parsed `kb.yaml` schema version against `KB_SCHEMA_VERSION_MIN..=KB_SCHEMA_VERSION_MAX`.
+/// Validates a parsed `kb.yaml` format version against `KB_SCHEMA_VERSION_MIN..=KB_SCHEMA_VERSION_MAX`.
 pub fn validate_kb_schema_version(ver: u32) -> Result<(), FesError> {
     if ver > KB_SCHEMA_VERSION_MAX {
         return Err(future_kb_schema_version_error(ver));
     }
-    if ver != KB_SCHEMA_VERSION_MAX {
+    if ver < KB_SCHEMA_VERSION_MIN {
         return Err(FesError::new(
             ErrorCode::SchemaMismatch,
             format!(
-                "unsupported kb.yaml schema version {ver}; expected version: {KB_SCHEMA_VERSION_MAX} \
-                 (supported range {KB_SCHEMA_VERSION_MIN}..={KB_SCHEMA_VERSION_MAX}, current fes2 binary version {})",
+                "unsupported kb.yaml version {ver}; supported range is \
+                 {KB_SCHEMA_VERSION_MIN}..={KB_SCHEMA_VERSION_MAX} (current fes2 binary version {})",
                 env!("CARGO_PKG_VERSION")
             ),
         )
-        .with_suggestion("Run 'fes2 migrate' or set 'version: 2' in kb.yaml."));
+        .with_suggestion(format!(
+            "Set 'version: {KB_SCHEMA_VERSION_MIN}' or 'version: {KB_SCHEMA_VERSION_MAX}' (or omit 'version:' for Format 1) in kb.yaml."
+        )));
     }
     Ok(())
 }
@@ -85,27 +88,34 @@ fn future_kb_schema_version_error(ver: u32) -> FesError {
     FesError::new(
         ErrorCode::SchemaMismatch,
         format!(
-            "unsupported future kb.yaml schema version {ver}; supported range is \
-             {KB_SCHEMA_VERSION_MIN}..={KB_SCHEMA_VERSION_MAX} (current fes2 binary version {})",
+            "unsupported future kb.yaml version {ver}; max supported version is {KB_SCHEMA_VERSION_MAX} \
+             (supported range {KB_SCHEMA_VERSION_MIN}..={KB_SCHEMA_VERSION_MAX}, current fes2 binary version {})",
             env!("CARGO_PKG_VERSION")
         ),
     )
     .with_suggestion(format!(
-        "Upgrade fes2 or downgrade schema_version (version) in kb.yaml to {KB_SCHEMA_VERSION_MAX}."
+        "Upgrade fes2 or downgrade version in kb.yaml to {KB_SCHEMA_VERSION_MAX}."
     ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        check_raw_kb_yaml_version, validate_kb_schema_version, KB_SCHEMA_VERSION_MAX,
-        KB_SCHEMA_VERSION_MIN,
+        check_raw_kb_yaml_version, validate_kb_schema_version, CURRENT_META_FORMAT_VERSION,
+        KB_SCHEMA_VERSION_MAX, KB_SCHEMA_VERSION_MIN,
     };
     use crate::ErrorCode;
 
     #[test]
-    fn rejects_future_schema_version_with_actionable_upgrade_hint() {
-        let err = check_raw_kb_yaml_version("schema_version: 99\nname: future\n").unwrap_err();
+    fn rejects_future_and_zero_version_while_ignoring_schema_version_counter() {
+        assert_eq!(CURRENT_META_FORMAT_VERSION, 1);
+        // Format-1 `schema_version` is the author's revision counter and must never be rejected.
+        assert!(check_raw_kb_yaml_version("schema_version: 99\nname: author-rev\n").is_ok());
+        assert!(check_raw_kb_yaml_version("name: implicit-v1\n").is_ok());
+        assert!(check_raw_kb_yaml_version("version: 1\nname: v1\n").is_ok());
+        assert!(check_raw_kb_yaml_version("version: 2\nname: v2\n").is_ok());
+
+        let err = check_raw_kb_yaml_version("version: 99\nname: future\n").unwrap_err();
         assert_eq!(err.code, ErrorCode::SchemaMismatch);
         assert!(err.message.contains("99"));
         assert!(err.message.contains(&format!(
@@ -115,7 +125,11 @@ mod tests {
         assert!(err
             .suggestion()
             .unwrap_or("")
-            .contains("Upgrade fes2 or downgrade schema_version"));
+            .contains("Upgrade fes2 or downgrade version"));
+
+        let err_zero = validate_kb_schema_version(0).unwrap_err();
+        assert_eq!(err_zero.code, ErrorCode::SchemaMismatch);
+        assert!(err_zero.message.contains('0'));
 
         let err_v = validate_kb_schema_version(42).unwrap_err();
         assert_eq!(err_v.code, ErrorCode::SchemaMismatch);

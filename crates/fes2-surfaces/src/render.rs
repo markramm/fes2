@@ -537,6 +537,9 @@ fn render_entry_text(e: &EntryProjection, hide_fields: bool) -> String {
             e.epistemic.contradicted_by.join(", ")
         ));
     }
+    for warn in &e.warnings {
+        lines.push(format!("  warning: {warn}"));
+    }
     lines.push(String::new());
     lines.push(e.body.trim_end().to_owned());
     if e.body_truncated {

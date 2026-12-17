@@ -188,12 +188,12 @@ fn future_kb_yaml_and_future_sqlite_cache_emit_actionable_diagnostics() -> TestR
     let cache_dir = tmp.path().join("cache");
     let cache_s = cache_dir.to_string_lossy().into_owned();
 
-    // 1. Future kb.yaml with `schema_version: 99`
+    // 1. Future kb.yaml with `version: 99`
     let future_schema_kb = tmp.path().join("future-schema-kb");
     std::fs::create_dir_all(&future_schema_kb)?;
     std::fs::write(
         future_schema_kb.join("kb.yaml"),
-        "schema_version: 99\nname: future\ntypes:\n  note: { fields: {} }\n",
+        "version: 99\nname: future\ntypes:\n  note: { fields: {} }\n",
     )?;
     let kb_s = future_schema_kb.to_string_lossy().into_owned();
     let (code, _, err) = run_fes(

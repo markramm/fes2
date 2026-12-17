@@ -167,13 +167,29 @@ pub(crate) fn resolve_and_validate_kb_dir(cwd: &Path, path: &Path) -> Result<Pat
         )
     })?;
     let schema_path = canon.join("kb.yaml");
-    let raw = std::fs::read_to_string(&schema_path).map_err(|err| {
-        FesError::new(
-            ErrorCode::KbNotFound,
-            format!("missing or unreadable '{}': {err}", schema_path.display()),
-        )
-    })?;
-    let _ = KbSchema::parse_yaml(&raw)?;
+    match std::fs::read_to_string(&schema_path) {
+        Ok(raw) => {
+            let _ = KbSchema::parse_yaml(&raw)?;
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            if !crate::library_schemaless::dir_contains_kb_markdown_files(&canon) {
+                return Err(FesError::new(
+                    ErrorCode::KbNotFound,
+                    format!(
+                        "missing '{}' and no Markdown files found in '{}'",
+                        schema_path.display(),
+                        canon.display()
+                    ),
+                ));
+            }
+        }
+        Err(err) => {
+            return Err(FesError::new(
+                ErrorCode::KbNotFound,
+                format!("missing or unreadable '{}': {err}", schema_path.display()),
+            ));
+        }
+    }
     Ok(canon)
 }
 

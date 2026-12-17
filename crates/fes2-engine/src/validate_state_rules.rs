@@ -101,6 +101,25 @@ pub(crate) fn validate_field_recursive(
                         violations,
                     );
                 }
+            } else if !fspec.options.is_empty() {
+                for (idx, item_val) in arr.iter().enumerate() {
+                    let item_path = format!("{path}[{idx}]");
+                    match item_val.as_str() {
+                        Some(s) if fspec.options.iter().any(|opt| opt == s) => {}
+                        Some(s) => violations.push(FieldViolation {
+                            field: item_path,
+                            message: format!("invalid multi-select option '{s}'"),
+                            expected: Some(fspec.options.join(" | ")),
+                            actual: Some(s.to_owned()),
+                        }),
+                        None => violations.push(FieldViolation {
+                            field: item_path,
+                            message: "multi-select item must be a string".to_owned(),
+                            expected: Some(fspec.options.join(" | ")),
+                            actual: Some(item_val.to_string()),
+                        }),
+                    }
+                }
             }
         }
         FieldType::Select
@@ -170,6 +189,8 @@ fn item_spec_as_field_spec(item: &FieldItemSpec) -> FieldSpec {
         properties: item.properties.clone(),
         target_types: item.target_types.clone(),
         inverse: None,
+        extra: BTreeMap::new(),
+        unknown_type_name: None,
     }
 }
 

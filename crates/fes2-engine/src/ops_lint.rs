@@ -2,10 +2,11 @@ use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::library_cache::{io_entry_read_error, is_unreadable_error};
 use crate::lint_links::{classify_broken_link, lint_asset_embeds};
+use crate::lint_schema::{lint_entry_schema_and_links, lint_kb_schema_compat};
 use crate::lint_topology::lint_kb_topology;
 use crate::ops_orient_file::lint_orient_profile_file_paths;
 use crate::ops_write_paths::{read_meta_rel_path_safe, validate_kb_meta_tree_no_symlinks};
-use crate::validate::{validate_entry_fields_for_lint, LintValidationContext};
+use crate::validate::LintValidationContext;
 use crate::validate_state_rules::lint_kb_unique_while_open;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
@@ -205,7 +206,9 @@ fn lint_kb_index_hygiene(
     checked_entries: &mut usize,
     findings: &mut Vec<LintFinding>,
 ) -> Result<(), FesError> {
-    validate_kb_meta_tree_no_symlinks(handle)?;
+    if !handle.schema().has_unsupported_meta_format() {
+        validate_kb_meta_tree_no_symlinks(handle)?;
+    }
 
     for corrupt_rel in index.list_corrupt_files(handle.name())? {
         if handle.schema().is_ignored_path(&corrupt_rel) {
@@ -305,6 +308,7 @@ fn lint_single_kb(
     let handle = vctx.handle;
     let index = vctx.index;
     let scope = vctx.scope;
+    lint_kb_schema_compat(handle, findings);
     lint_kb_index_hygiene(handle, index, checked_entries, findings)?;
     lint_kb_topology(handle, index, scope, findings)?;
     lint_kb_unique_while_open(handle, index, findings)?;
@@ -346,16 +350,7 @@ fn lint_single_kb(
             }
         };
 
-        if let Err(err) = validate_entry_fields_for_lint(vctx, &etype, &parsed.fields) {
-            findings.push(LintFinding::new(
-                handle.name(),
-                Some(id.clone()),
-                rel_path.clone(),
-                LintSeverity::Error,
-                "schema_validation",
-                err.message,
-            ));
-        }
+        lint_entry_schema_and_links(vctx, &id, &etype, &rel_path, &parsed, findings);
 
         if let Some(tspec) = handle.schema().types.get(&etype) {
             if tspec.enforce_path {

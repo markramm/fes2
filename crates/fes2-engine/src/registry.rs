@@ -65,7 +65,7 @@ pub fn list_registered_kbs(library_filter: Option<&str>) -> Result<KbListOutcome
                 };
                 let joined = resolve_config_kb_path(config_dir, raw_path);
                 let resolved = std::fs::canonicalize(&joined).unwrap_or(joined);
-                let exists = resolved.join("kb.yaml").is_file();
+                let exists = resolved.join("kb.yaml").is_file() || resolved.is_dir();
                 kbs.push(RegisteredKbEntry {
                     library: lib_name.clone(),
                     kb: kb_name.clone(),

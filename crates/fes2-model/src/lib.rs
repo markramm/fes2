@@ -23,6 +23,7 @@ pub mod request;
 mod request_types;
 pub mod schema;
 pub mod schema_archive;
+pub mod schema_compat;
 mod schema_validate;
 mod schema_validate_orient;
 pub mod templates;
@@ -85,12 +86,13 @@ pub use schema::{
     DEFAULT_SETTLED_STATES, UNIVERSAL_OPTIONAL_FIELDS, UNIVERSAL_REQUIRED_FIELDS,
 };
 pub use schema_archive::{validate_archive_roots, ArchiveRootKind, ArchiveRootSpec};
+pub use schema_compat::{default_epistemic_role, parse_known_field_type, UnknownFieldType};
 pub use schema_validate_orient::validate_safe_name;
 pub use templates::render_init_kb_yaml;
 pub use version::{
-    DEPRECATION_HEADERS, HTTP_API_VERSION, HTTP_API_VERSION_HEADER, INDEX_SCHEMA_VERSION,
-    INDEX_SCHEMA_VERSION_BASE, KB_SCHEMA_VERSION_MAX, KB_SCHEMA_VERSION_MIN, LEASE_SCHEMA_VERSION,
-    MCP_PROTOCOL_VERSION, MCP_STATIC_TOOL_COUNT, MCP_TOOL_CONTRACT_VERSION,
+    CURRENT_META_FORMAT_VERSION, DEPRECATION_HEADERS, HTTP_API_VERSION, HTTP_API_VERSION_HEADER,
+    INDEX_SCHEMA_VERSION, INDEX_SCHEMA_VERSION_BASE, KB_SCHEMA_VERSION_MAX, KB_SCHEMA_VERSION_MIN,
+    LEASE_SCHEMA_VERSION, MCP_PROTOCOL_VERSION, MCP_STATIC_TOOL_COUNT, MCP_TOOL_CONTRACT_VERSION,
     SUPPORTED_HTTP_API_VERSIONS,
 };
 pub use where_clause::{WhereClause, WhereOperator};

@@ -169,8 +169,10 @@ impl LibraryContext {
             return false;
         };
         let schema_path = existing.root_dir().join("kb.yaml");
-        let Ok(disk_raw) = std::fs::read_to_string(&schema_path) else {
-            return false;
+        let disk_raw = match std::fs::read_to_string(&schema_path) {
+            Ok(raw) => raw,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(_) => return false,
         };
         if disk_raw == existing.schema_raw() {
             return false;
@@ -354,14 +356,34 @@ pub(crate) fn load_kb_handle(
     mount: KbMountOptions,
 ) -> Result<KbHandle, FesError> {
     let schema_path = kb_dir.join("kb.yaml");
-    let schema_raw = std::fs::read_to_string(&schema_path).map_err(|err| {
-        FesError::new(
-            io_kind_to_error_code(err.kind()),
-            format!("missing or unreadable '{}': {err}", schema_path.display()),
-        )
-    })?;
-    let schema = KbSchema::parse_yaml(&schema_raw)?;
-    validate_schema_protocols(&schema)?;
+    let (schema, schema_raw) = match std::fs::read_to_string(&schema_path) {
+        Ok(raw) => {
+            let mut parsed = KbSchema::parse_yaml(&raw)?;
+            if parsed.name.is_empty() {
+                parsed.name = crate::library_schemaless::derive_kb_name_from_dir(kb_dir);
+            }
+            validate_schema_protocols(&parsed)?;
+            (parsed, raw)
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::read_dir(kb_dir).map_err(|dir_err| {
+                FesError::new(
+                    io_kind_to_error_code(dir_err.kind()),
+                    format!("missing or unreadable '{}': {dir_err}", kb_dir.display()),
+                )
+            })?;
+            let derived = override_name
+                .map(str::to_owned)
+                .unwrap_or_else(|| crate::library_schemaless::derive_kb_name_from_dir(kb_dir));
+            (KbSchema::schemaless(derived), String::new())
+        }
+        Err(err) => {
+            return Err(FesError::new(
+                io_kind_to_error_code(err.kind()),
+                format!("missing or unreadable '{}': {err}", schema_path.display()),
+            ));
+        }
+    };
     let name = override_name.unwrap_or(&schema.name).to_owned();
     let root_key = canonical_kb_root_key(kb_dir);
     Ok(KbHandle {
