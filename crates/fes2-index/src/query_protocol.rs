@@ -25,7 +25,7 @@ pub(crate) enum ProtoTable {
 }
 
 impl ProtoTable {
-    fn sql_table(self) -> &'static str {
+    pub(crate) fn sql_table(self) -> &'static str {
         match self {
             Self::Quantity => "idx_quantity",
             Self::Temporal => "idx_temporal",
@@ -62,10 +62,6 @@ pub(crate) struct ProtocolWherePlan {
 }
 
 impl ProtocolWherePlan {
-    pub(crate) fn is_empty(&self) -> bool {
-        self.groups.is_empty() && self.within_distances.is_none() && !self.graph.has_predicates
-    }
-
     pub(crate) fn has_protocol_groups(&self) -> bool {
         !self.groups.is_empty() || self.within_distances.is_some()
     }
@@ -83,6 +79,19 @@ impl ProtocolWherePlan {
             .values()
             .filter(|g| g.table == ProtoTable::Quantity)
             .collect()
+    }
+
+    pub(crate) fn sql_pushable_groups(&self) -> Vec<&ProtoGroup> {
+        self.groups
+            .values()
+            .filter(|g| g.within.is_empty() && !g.sql_preds.is_empty())
+            .collect()
+    }
+
+    pub(crate) fn has_rust_filters(&self) -> bool {
+        self.within_distances.is_some()
+            || self.graph.has_predicates
+            || self.groups.values().any(|g| !g.within.is_empty())
     }
 }
 
@@ -471,13 +480,20 @@ pub(crate) fn entry_matches_protocol_plan(
     }
     let conn = index.connection();
     for group in plan.groups.values() {
-        let needs_geo_check =
-            !group.within.is_empty() && (!group.sql_preds.is_empty() || group.within.len() > 1);
-        if !group.within.is_empty() && group.sql_preds.is_empty() && group.within.len() <= 1 {
+        if group.within.is_empty() {
+            // Pure SQL protocol predicates were already pushed down into SqlFilterPlan.
+            continue;
+        }
+        let needs_geo_check = !group.sql_preds.is_empty() || group.within.len() > 1;
+        if !needs_geo_check {
             // Pure single-within query already verified via R*Tree + Haversine in `within_distances`
             continue;
         }
-        let mut conds = vec!["kb = ?".to_owned(), "id = ?".to_owned()];
+        let mut conds = vec![
+            "kb = ?".to_owned(),
+            "id = ?".to_owned(),
+            "lat IS NOT NULL AND lon IS NOT NULL".to_owned(),
+        ];
         let mut args = vec![
             SqlValue::Text(cand.kb.clone()),
             SqlValue::Text(cand.id.clone()),
@@ -485,43 +501,28 @@ pub(crate) fn entry_matches_protocol_plan(
         conds.extend(group.sql_preds.iter().cloned());
         args.extend(group.args.iter().cloned());
 
-        if needs_geo_check {
-            conds.push("lat IS NOT NULL AND lon IS NOT NULL".to_owned());
-            let sql = format!(
-                "SELECT lat, lon FROM {} WHERE {}",
-                group.table.sql_table(),
-                conds.join(" AND ")
-            );
-            let mut stmt = conn.prepare(&sql).map_err(sql_err)?;
-            let mut rows = stmt.query(params_from_iter(args)).map_err(sql_err)?;
-            let mut matched_row = false;
-            while let Some(r) = rows.next().map_err(sql_err)? {
-                let rlat: f64 = r.get(0).map_err(sql_err)?;
-                let rlon: f64 = r.get(1).map_err(sql_err)?;
-                if group
-                    .within
-                    .iter()
-                    .all(|c| haversine_km(c.lat, c.lon, rlat, rlon) <= c.radius_km)
-                {
-                    matched_row = true;
-                    break;
-                }
+        let sql = format!(
+            "SELECT lat, lon FROM {} WHERE {}",
+            group.table.sql_table(),
+            conds.join(" AND ")
+        );
+        let mut stmt = conn.prepare(&sql).map_err(sql_err)?;
+        let mut rows = stmt.query(params_from_iter(args)).map_err(sql_err)?;
+        let mut matched_row = false;
+        while let Some(r) = rows.next().map_err(sql_err)? {
+            let rlat: f64 = r.get(0).map_err(sql_err)?;
+            let rlon: f64 = r.get(1).map_err(sql_err)?;
+            if group
+                .within
+                .iter()
+                .all(|c| haversine_km(c.lat, c.lon, rlat, rlon) <= c.radius_km)
+            {
+                matched_row = true;
+                break;
             }
-            if !matched_row {
-                return Ok(false);
-            }
-        } else {
-            let sql = format!(
-                "SELECT EXISTS(SELECT 1 FROM {} WHERE {})",
-                group.table.sql_table(),
-                conds.join(" AND ")
-            );
-            let hit: i64 = conn
-                .query_row(&sql, params_from_iter(args), |r| r.get(0))
-                .map_err(sql_err)?;
-            if hit == 0 {
-                return Ok(false);
-            }
+        }
+        if !matched_row {
+            return Ok(false);
         }
     }
     Ok(true)

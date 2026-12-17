@@ -43,6 +43,7 @@ Requests use tagged `{"op": "<snake_case>", "params": { ... }}` JSON:
 - **Sync (`op: "sync"`):**
   - `kb`: optional string (omit to sync all authorized KBs)
   - `embed`: `boolean` (default `false`; incrementally populates `idx_vec_chunk`)
+  - `SyncOutcome.warnings` (omitted when empty): path-qualified (`<kb>:<rel_path>`) parse/meta diagnostics collected during sync.
 - **Delete (`op: "delete"`):**
   - `kb`: optional string; `id`: entry ID or `<kb>:<id>` handle; `expect_hash`: optional `blake3:...` CAS guard; `dry_run`: `boolean` (default `false`); `purge_meta`: `boolean` (default `false`).
   - By default (`purge_meta: false`), deletes only the `.md` file, retains `.kb/meta/<encoded-id>.jsonl`, and appends a `work_log` deletion tombstone record (`verdict: "deleted"`, `data: { "event": "deleted", "tombstone": true, "deleted_path": "<rel>", "deleted_hash": "blake3:..." }`). `lint` skips `orphan_meta` warnings for ledgers ending in a valid deletion tombstone.
@@ -179,6 +180,9 @@ MCP preserves the static 15-tool surface (`ADR-0003`):
   - Under policy auth (`DaemonConfig.authorizer.is_some()`), Unix socket requests pin `Principal` to `Principal::local("unix-local")` and ignore caller-supplied `wire.principal`.
 - **Host-Level Filesystem Operations (`init`, `migrate`, `feedback`):**
   - `Request::Init`, `Request::Migrate`, and `Request::Feedback` require `AuthMode::Local` plus `Capability::Admin` across `"*"` and all loaded KBs. HTTP RPC/MCP callers (`AuthMode::Token`) and restricted principals are rejected with `PERMISSION_DENIED` (and CLI daemon routing bypasses the daemon for `init`, `migrate`, and `feedback`).
+- **Bounded Concurrency & Backpressure (`503 Service Unavailable`):**
+  - Concurrent HTTP/Unix connections are capped (`DEFAULT_MAX_CONCURRENT_CONNECTIONS = 64`) alongside SSE subscribers (`DEFAULT_MAX_SSE_SUBSCRIBERS = 32`) using RAII permits.
+  - Saturated HTTP connections and SSE subscriptions return `503 Service Unavailable` with `Retry-After: 1`, `Content-Type: application/json`, and `{"error": "..."}`; saturated Unix socket connections return a canonical `RpcEnvelope` failure (`ok: false`, `error.code: "IO_ERROR"`).
 
 ---
 

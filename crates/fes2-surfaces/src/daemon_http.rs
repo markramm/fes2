@@ -363,29 +363,19 @@ fn handle_sse(
         .get("kb")
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty());
-    let rx = state.subscribe(principal, kb_filter.clone());
+    let Some((rx, _sse_permit)) = state.try_subscribe(principal, kb_filter.clone()) else {
+        crate::daemon_limits::write_http_503(
+            stream,
+            "daemon SSE subscriber limit reached; retry later",
+        );
+        return;
+    };
     let headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n: connected\n\n";
     if stream.write_all(headers.as_bytes()).is_err() || stream.flush().is_err() {
         return;
     }
     stream.set_write_timeout(Some(Duration::from_secs(2)));
-    while !state.is_shutting_down() {
-        match rx.recv_timeout(Duration::from_millis(200)) {
-            Ok(evt) => {
-                if let Some(expected_kb) = &kb_filter {
-                    if evt.kb.as_deref() != Some(expected_kb.as_str()) {
-                        continue;
-                    }
-                }
-                let frame = format!("event: {}\ndata: {}\n\n", evt.name, evt.data_json);
-                if stream.write_all(frame.as_bytes()).is_err() || stream.flush().is_err() {
-                    break;
-                }
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-        }
-    }
+    crate::daemon_limits::stream_sse_loop(stream, &rx, kb_filter.as_deref(), &state.shutdown);
 }
 
 fn read_http_request(stream: &mut HttpStream) -> Result<HttpRequest, (u16, &'static str, String)> {

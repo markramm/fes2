@@ -382,63 +382,87 @@ struct AggAccum {
     max_micros: i64,
 }
 
-/// Computes `(unit, kind)`-partitioned rollups over matched entries' `summable` rows (ADR-0007 §4).
+/// Fast indexed check returning `true` if any KB in `searched` has at least one summable quantity row.
+pub(crate) fn has_summable_quantities_in_kbs(
+    index: &SqliteIndex,
+    searched: &[String],
+) -> Result<bool, FesError> {
+    if searched.is_empty() {
+        return Ok(false);
+    }
+    let in_sql = kb_in_sql(searched.len());
+    let sql = format!("SELECT 1 FROM idx_quantity WHERE {in_sql} AND summable = 1 LIMIT 1");
+    let args: Vec<SqlValue> = searched.iter().cloned().map(SqlValue::Text).collect();
+    match index
+        .connection()
+        .query_row(&sql, params_from_iter(args), |_| Ok(true))
+    {
+        Ok(_) => Ok(true),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(false),
+        Err(err) => Err(sql_err(err)),
+    }
+}
+
+/// Computes `(unit, kind)`-partitioned rollups over matched entries' `summable` rows (ADR-0007 §4)
+/// in a single bulk SQL query instead of per-entry N+1 lookups.
 pub(crate) fn compute_quantity_aggregations(
     index: &SqliteIndex,
+    searched: &[String],
     filtered: &[(CandidateRow, Option<EpistemicState>)],
     plan: &ProtocolWherePlan,
 ) -> Result<BTreeMap<String, QuantityAggregation>, FesError> {
-    if filtered.is_empty() {
+    if filtered.is_empty()
+        || searched.is_empty()
+        || !has_summable_quantities_in_kbs(index, searched)?
+    {
         return Ok(BTreeMap::new());
     }
+    let matched_keys: std::collections::HashSet<(&str, &str)> = filtered
+        .iter()
+        .map(|(c, _)| (c.kb.as_str(), c.id.as_str()))
+        .collect();
     let groups = plan.quantity_groups();
-    let mut group_conds = vec![
-        "kb = ?".to_owned(),
-        "id = ?".to_owned(),
-        "summable = 1".to_owned(),
-    ];
-    let mut group_args = Vec::new();
-    append_quantity_group_sql(&groups, &mut group_conds, &mut group_args);
+    let mut conds = vec![kb_in_sql(searched.len()), "summable = 1".to_owned()];
+    let mut args: Vec<SqlValue> = searched.iter().cloned().map(SqlValue::Text).collect();
+    append_quantity_group_sql(&groups, &mut conds, &mut args);
     let sql = format!(
-        "SELECT value_micros, unit, kind FROM idx_quantity WHERE {}",
-        group_conds.join(" AND ")
+        "SELECT kb, id, value_micros, unit, kind FROM idx_quantity WHERE {}",
+        conds.join(" AND ")
     );
     let mut stmt = index.connection().prepare(&sql).map_err(sql_err)?;
     let mut accums: BTreeMap<String, AggAccum> = BTreeMap::new();
 
-    for (cand, _) in filtered {
-        let mut args = vec![
-            SqlValue::Text(cand.kb.clone()),
-            SqlValue::Text(cand.id.clone()),
-        ];
-        args.extend(group_args.iter().cloned());
-        let rows = stmt
-            .query_map(params_from_iter(args), |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                ))
-            })
-            .map_err(sql_err)?;
-        for row in rows {
-            let (micros, unit, kind) = row.map_err(sql_err)?;
-            let key = format!("{unit}:{kind}");
-            let entry = accums.entry(key).or_insert_with(|| AggAccum {
-                unit,
-                kind,
-                count: 0,
-                entries: BTreeSet::new(),
-                sum_micros: 0,
-                min_micros: micros,
-                max_micros: micros,
-            });
-            entry.count += 1;
-            entry.entries.insert((cand.kb.clone(), cand.id.clone()));
-            entry.sum_micros += i128::from(micros);
-            entry.min_micros = entry.min_micros.min(micros);
-            entry.max_micros = entry.max_micros.max(micros);
+    let rows = stmt
+        .query_map(params_from_iter(args), |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+            ))
+        })
+        .map_err(sql_err)?;
+    for row in rows {
+        let (kb, id, micros, unit, kind) = row.map_err(sql_err)?;
+        if !matched_keys.contains(&(kb.as_str(), id.as_str())) {
+            continue;
         }
+        let key = format!("{unit}:{kind}");
+        let entry = accums.entry(key).or_insert_with(|| AggAccum {
+            unit,
+            kind,
+            count: 0,
+            entries: BTreeSet::new(),
+            sum_micros: 0,
+            min_micros: micros,
+            max_micros: micros,
+        });
+        entry.count += 1;
+        entry.entries.insert((kb, id));
+        entry.sum_micros += i128::from(micros);
+        entry.min_micros = entry.min_micros.min(micros);
+        entry.max_micros = entry.max_micros.max(micros);
     }
 
     let mut out = BTreeMap::new();

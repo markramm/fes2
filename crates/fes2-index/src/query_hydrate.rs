@@ -1,128 +1,13 @@
 use crate::epistemic::compute_epistemic_summary;
 use crate::fts_backend::fix_snippet_brackets;
-use crate::query::LexicalCandidate;
 use crate::query_protocol::ProtocolWherePlan;
 use crate::query_semantic::load_semantic_snippet;
 use crate::query_sort::CandidateRow;
 use crate::schema_sql::SqliteIndex;
 use crate::vec_store::SemanticEntryHit;
-use fes2_model::{EntryHit, EpistemicState, ErrorCode, FesError, QueryRequest, SearchMode};
+use fes2_model::{EntryHit, EpistemicState, FesError, QueryRequest, SearchMode};
 use rusqlite::params;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-
-pub(crate) fn hydrate_lexical_candidates(
-    index: &SqliteIndex,
-    candidates: Vec<LexicalCandidate>,
-    searched_set: &BTreeSet<&str>,
-) -> Result<Vec<CandidateRow>, FesError> {
-    let conn = index.connection();
-    let mut stmt = conn
-        .prepare_cached(
-            "SELECT kb, id, title, entry_type, rel_path, content_hash, summary, mtime_ns
-             FROM idx_entry WHERE entry_rowid = ?1",
-        )
-        .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
-    let mut out = Vec::with_capacity(candidates.len());
-    for lc in candidates {
-        let Ok((kb, id, title, entry_type, rel_path, content_hash, summary, mtime_ns)) = stmt
-            .query_row(params![lc.entry_rowid], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, String>(4)?,
-                    r.get::<_, String>(5)?,
-                    r.get::<_, Option<String>>(6)?,
-                    r.get::<_, i64>(7)?,
-                ))
-            })
-        else {
-            continue;
-        };
-        if !searched_set.contains(kb.as_str()) {
-            continue;
-        }
-        out.push(CandidateRow {
-            entry_rowid: lc.entry_rowid,
-            kb,
-            id,
-            title,
-            entry_type,
-            rel_path,
-            content_hash,
-            summary,
-            mtime_ns,
-            score: Some(lc.score),
-            fts_expr: Some(lc.fts_expr),
-        });
-    }
-    Ok(out)
-}
-
-pub(crate) fn run_all_entries_sql(
-    index: &SqliteIndex,
-    searched_kbs: &[String],
-    searched_set: &BTreeSet<&str>,
-) -> Result<Vec<CandidateRow>, FesError> {
-    let conn = index.connection();
-    let single_kb = (searched_kbs.len() == 1).then(|| searched_kbs[0].as_str());
-    let sql = if single_kb.is_some() {
-        "SELECT entry_rowid, kb, id, title, entry_type, rel_path, content_hash, summary, mtime_ns
-         FROM idx_entry WHERE kb = ?1 ORDER BY kb ASC, id ASC"
-    } else {
-        "SELECT entry_rowid, kb, id, title, entry_type, rel_path, content_hash, summary, mtime_ns
-         FROM idx_entry ORDER BY kb ASC, id ASC"
-    };
-    let mut stmt = conn
-        .prepare(sql)
-        .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
-    let row_mapper = |r: &rusqlite::Row<'_>| {
-        Ok((
-            r.get::<_, i64>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, String>(3)?,
-            r.get::<_, String>(4)?,
-            r.get::<_, String>(5)?,
-            r.get::<_, String>(6)?,
-            r.get::<_, Option<String>>(7)?,
-            r.get::<_, i64>(8)?,
-        ))
-    };
-    let raw_rows: Vec<_> = if let Some(kb_only) = single_kb {
-        stmt.query_map(params![kb_only], row_mapper)
-            .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?
-    } else {
-        stmt.query_map([], row_mapper)
-            .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?
-    };
-
-    let mut out = Vec::with_capacity(raw_rows.len());
-    for (entry_rowid, kb, id, title, etype, rel_path, content_hash, summary, mtime_ns) in raw_rows {
-        if single_kb.is_none() && !searched_set.contains(kb.as_str()) {
-            continue;
-        }
-        out.push(CandidateRow {
-            entry_rowid,
-            kb,
-            id,
-            title,
-            entry_type: etype,
-            rel_path,
-            content_hash,
-            summary,
-            mtime_ns,
-            score: None,
-            fts_expr: None,
-        });
-    }
-    Ok(out)
-}
 
 pub(crate) fn build_match_basis(
     req: &QueryRequest,
@@ -171,10 +56,24 @@ pub(crate) fn materialize_paged_hits(
     req: &QueryRequest,
     sem_hits: &HashMap<i64, SemanticEntryHit>,
 ) -> Result<Vec<EntryHit>, FesError> {
+    let page: Vec<_> = filtered
+        .into_iter()
+        .skip(req.offset)
+        .take(req.limit.max(1))
+        .collect();
+    materialize_hits_slice(index, page, req, sem_hits)
+}
+
+pub(crate) fn materialize_hits_slice(
+    index: &SqliteIndex,
+    page: Vec<(CandidateRow, Option<EpistemicState>)>,
+    req: &QueryRequest,
+    sem_hits: &HashMap<i64, SemanticEntryHit>,
+) -> Result<Vec<EntryHit>, FesError> {
     let want_fields = req.include_fields || !req.fields.is_empty();
     let requested_keys: BTreeSet<&str> = req.fields.iter().map(|s| s.trim()).collect();
-    let mut paged_hits = Vec::new();
-    for (cand, ep_opt) in filtered.into_iter().skip(req.offset).take(req.limit.max(1)) {
+    let mut paged_hits = Vec::with_capacity(page.len());
+    for (cand, ep_opt) in page {
         let ep_state = match ep_opt {
             Some(s) => s,
             None => compute_epistemic_summary(index, &cand.kb, &cand.id)?.state,

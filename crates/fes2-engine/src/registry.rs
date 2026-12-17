@@ -1,5 +1,5 @@
 use crate::fs_lock::ConfigWriteLock;
-use crate::library::{expand_tilde, LocalLibraryToml};
+use crate::library::{resolve_config_kb_path, LocalLibraryToml};
 use crate::registry_helpers::{
     collect_kb_dirs_recursive, ensure_table_field, extract_kb_path_str, extract_string_array,
     read_config_table, read_or_empty_config_table, require_config_path, require_config_path_in,
@@ -48,6 +48,7 @@ pub fn list_registered_kbs(library_filter: Option<&str>) -> Result<KbListOutcome
         }
     }
 
+    let config_dir = config_path.parent().filter(|p| !p.as_os_str().is_empty());
     let mut kbs = Vec::new();
     if let Some(libs_tbl) = libs {
         for (lib_name, lib_val) in libs_tbl {
@@ -62,8 +63,8 @@ pub fn list_registered_kbs(library_filter: Option<&str>) -> Result<KbListOutcome
                 let Some(raw_path) = extract_kb_path_str(kb_val) else {
                     continue;
                 };
-                let expanded = expand_tilde(raw_path);
-                let resolved = std::fs::canonicalize(&expanded).unwrap_or(expanded);
+                let joined = resolve_config_kb_path(config_dir, raw_path);
+                let resolved = std::fs::canonicalize(&joined).unwrap_or(joined);
                 let exists = resolved.join("kb.yaml").is_file();
                 kbs.push(RegisteredKbEntry {
                     library: lib_name.clone(),
@@ -223,6 +224,7 @@ pub fn discover_and_register_kbs(
     let libs_tbl = ensure_table_field(&mut cfg_root, "libraries", &config_path)?;
     let lib_tbl = ensure_table_field(libs_tbl, &target_lib, &config_path)?;
 
+    let config_dir = config_path.parent().filter(|p| !p.as_os_str().is_empty());
     let mut discovered = Vec::new();
     let mut added_count = 0usize;
     let mut existing_count = 0usize;
@@ -230,8 +232,8 @@ pub fn discover_and_register_kbs(
         let kb_dir_str = kb_dir.to_string_lossy().into_owned();
         if let Some(existing_val) = lib_tbl.get(&kb_name) {
             let existing_canon = extract_kb_path_str(existing_val).map(|raw| {
-                let exp = expand_tilde(raw);
-                std::fs::canonicalize(&exp).unwrap_or(exp)
+                let joined = resolve_config_kb_path(config_dir, raw);
+                std::fs::canonicalize(&joined).unwrap_or(joined)
             });
             if existing_canon.as_ref() == Some(&kb_dir) {
                 existing_count += 1;
@@ -314,12 +316,13 @@ pub fn trust_library_file(
     let mut root = read_or_empty_config_table(&config_path)?;
     let canonical_str = canonical_toml.to_string_lossy().into_owned();
 
+    let config_dir = config_path.parent().filter(|p| !p.as_os_str().is_empty());
     let already_trusted = match root.get_mut("trusted_library_files") {
         Some(toml::Value::Array(arr)) => {
             let exists = arr.iter().any(|item| {
                 item.as_str().is_some_and(|raw| {
-                    let expanded = expand_tilde(raw);
-                    let cand = std::fs::canonicalize(&expanded).unwrap_or(expanded);
+                    let joined = resolve_config_kb_path(config_dir, raw);
+                    let cand = std::fs::canonicalize(&joined).unwrap_or(joined);
                     cand == canonical_toml
                 })
             });

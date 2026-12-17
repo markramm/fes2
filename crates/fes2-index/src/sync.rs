@@ -1,10 +1,10 @@
 use crate::fs_scan::{collect_markdown_files, collect_meta_files, DiskFileStat};
 use crate::protocol_store::purge_kb_protocol_rows;
 use crate::schema_sql::SqliteIndex;
-use crate::sync_entry::{delete_entry_rows, index_single_md_file, sql_err};
+use crate::sync_entry::{delete_entry_rows, dt_to_sortable_ns, index_single_md_file, sql_err};
 use fes2_model::{EntryId, ErrorCode, FesError, KbSchema};
 use fes2_patch::{compute_blake3_hex, parse_meta_jsonl};
-use rusqlite::{params, Transaction, TransactionBehavior};
+use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -19,16 +19,29 @@ pub struct KbDiskSource<'a> {
 pub struct KbSyncStats {
     pub files_indexed: usize,
     pub files_removed: usize,
+    pub warnings: Vec<String>,
 }
 
 impl SqliteIndex {
     /// Incrementally synchronizes SQLite derived tables against disk `.md` and `.kb/meta/*.jsonl` files.
+    /// Performs a read-only snapshot comparison first and acquires ZERO `BEGIN IMMEDIATE` writer locks
+    /// when nothing changed on disk.
     pub fn sync_kb(&mut self, src: &KbDiskSource<'_>) -> Result<KbSyncStats, FesError> {
         let has_rtree = self.has_rtree_support();
-        let schema_hash = format!("v2-edge1:{}", compute_blake3_hex(src.schema_raw.as_bytes()));
+        let schema_hash = format!("v3-meta1:{}", compute_blake3_hex(src.schema_raw.as_bytes()));
         let md_files = collect_markdown_files(src.root_dir, src.schema)?;
         let meta_files = collect_meta_files(src.root_dir)?;
 
+        // Read-only pre-flight check: skip BEGIN IMMEDIATE entirely when disk matches index.
+        let ro_schema_hash = query_kb_schema_hash(&self.conn, src.kb_name);
+        if ro_schema_hash.as_deref() == Some(schema_hash.as_str()) {
+            let ro_stats = load_stored_file_stats(&self.conn, src.kb_name)?;
+            if is_kb_unchanged(&md_files, &meta_files, &ro_stats) {
+                return Ok(KbSyncStats::default());
+            }
+        }
+
+        self.record_write_tx();
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -39,14 +52,7 @@ impl SqliteIndex {
                 )
             })?;
 
-        let prev_schema_hash: Option<String> = tx
-            .query_row(
-                "SELECT schema_hash FROM idx_kb_state WHERE kb = ?1",
-                params![src.kb_name],
-                |r| r.get(0),
-            )
-            .ok();
-
+        let prev_schema_hash = query_kb_schema_hash(&tx, src.kb_name);
         let force_full = prev_schema_hash.as_deref() != Some(schema_hash.as_str());
         if force_full {
             purge_kb_derived_rows(&tx, src.kb_name, has_rtree)?;
@@ -59,34 +65,21 @@ impl SqliteIndex {
         }
 
         let stored_stats = load_stored_file_stats(&tx, src.kb_name)?;
+        if !force_full && is_kb_unchanged(&md_files, &meta_files, &stored_stats) {
+            tx.commit().map_err(sql_err)?;
+            return Ok(KbSyncStats::default());
+        }
+
         let mut stats = KbSyncStats::default();
         let mut dirty_entry_ids = BTreeSet::new();
-        let mut current_rel_paths = BTreeSet::new();
-
-        for f in &md_files {
-            current_rel_paths.insert(f.rel_path.clone());
-        }
-        for mf in &meta_files {
-            current_rel_paths.insert(mf.rel_path.clone());
-        }
-        for (old_rel, st) in &stored_stats {
-            if !current_rel_paths.contains(old_rel) {
-                tx.execute(
-                    "DELETE FROM idx_file_stat WHERE kb = ?1 AND rel_path = ?2",
-                    params![src.kb_name, old_rel],
-                )
-                .map_err(sql_err)?;
-                if st.kind == "md" {
-                    if !st.entry_id.is_empty() {
-                        delete_entry_rows(&tx, src.kb_name, &st.entry_id, has_rtree)?;
-                        dirty_entry_ids.insert(st.entry_id.clone());
-                    }
-                    stats.files_removed += 1;
-                } else {
-                    dirty_entry_ids.insert(st.entry_id.clone());
-                }
-            }
-        }
+        remove_deleted_files(
+            &tx,
+            src.kb_name,
+            has_rtree,
+            (&md_files, &meta_files),
+            &stored_stats,
+            (&mut stats, &mut dirty_entry_ids),
+        )?;
 
         sync_meta_files(
             &tx,
@@ -94,7 +87,7 @@ impl SqliteIndex {
             force_full,
             &meta_files,
             &stored_stats,
-            &mut dirty_entry_ids,
+            (&mut dirty_entry_ids, &mut stats.warnings),
         )?;
 
         for f in &md_files {
@@ -115,9 +108,14 @@ impl SqliteIndex {
                 }
                 _ => None,
             };
-            if let Some(indexed_id) =
-                index_single_md_file(&tx, src, f, already_deleted_id, has_rtree)?
-            {
+            if let Some(indexed_id) = index_single_md_file(
+                &tx,
+                src,
+                f,
+                already_deleted_id,
+                has_rtree,
+                &mut stats.warnings,
+            )? {
                 upsert_file_stat(&tx, src.kb_name, f, "md", &indexed_id)?;
                 stats.files_indexed += 1;
             } else {
@@ -130,13 +128,84 @@ impl SqliteIndex {
     }
 }
 
+fn query_kb_schema_hash(conn: &Connection, kb_name: &str) -> Option<String> {
+    conn.query_row(
+        "SELECT schema_hash FROM idx_kb_state WHERE kb = ?1",
+        params![kb_name],
+        |r| r.get(0),
+    )
+    .ok()
+}
+
+fn is_kb_unchanged(
+    md_files: &[DiskFileStat],
+    meta_files: &[DiskFileStat],
+    stored: &BTreeMap<String, StoredFileStat>,
+) -> bool {
+    if stored.len() != md_files.len() + meta_files.len() {
+        return false;
+    }
+    md_files.iter().all(|f| {
+        stored
+            .get(&f.rel_path)
+            .is_some_and(|st| st.mtime_ns == f.mtime_ns && st.size == f.size)
+    }) && meta_files.iter().all(|mf| {
+        stored
+            .get(&mf.rel_path)
+            .is_some_and(|st| st.mtime_ns == mf.mtime_ns && st.size == mf.size)
+    })
+}
+
+fn remove_deleted_files(
+    tx: &Transaction<'_>,
+    kb: &str,
+    has_rtree: bool,
+    (md_files, meta_files): (&[DiskFileStat], &[DiskFileStat]),
+    stored_stats: &BTreeMap<String, StoredFileStat>,
+    (stats, dirty_entry_ids): (&mut KbSyncStats, &mut BTreeSet<String>),
+) -> Result<(), FesError> {
+    let mut current_rel_paths = BTreeSet::new();
+    for f in md_files {
+        current_rel_paths.insert(f.rel_path.as_str());
+    }
+    for mf in meta_files {
+        current_rel_paths.insert(mf.rel_path.as_str());
+    }
+    for (old_rel, st) in stored_stats {
+        if !current_rel_paths.contains(old_rel.as_str()) {
+            tx.execute(
+                "DELETE FROM idx_file_stat WHERE kb = ?1 AND rel_path = ?2",
+                params![kb, old_rel],
+            )
+            .map_err(sql_err)?;
+            if st.kind == "md" {
+                if !st.entry_id.is_empty() {
+                    delete_entry_rows(tx, kb, &st.entry_id, has_rtree)?;
+                    dirty_entry_ids.insert(st.entry_id.clone());
+                }
+                stats.files_removed += 1;
+            } else {
+                if !st.entry_id.is_empty() {
+                    tx.execute(
+                        "DELETE FROM idx_meta_record WHERE kb = ?1 AND id = ?2",
+                        params![kb, st.entry_id],
+                    )
+                    .map_err(sql_err)?;
+                    dirty_entry_ids.insert(st.entry_id.clone());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn sync_meta_files(
     tx: &Transaction<'_>,
     kb: &str,
     force_full: bool,
     meta_files: &[DiskFileStat],
     stored_stats: &BTreeMap<String, StoredFileStat>,
-    dirty_entry_ids: &mut BTreeSet<String>,
+    (dirty_entry_ids, warnings): (&mut BTreeSet<String>, &mut Vec<String>),
 ) -> Result<(), FesError> {
     for mf in meta_files {
         let unchanged = !force_full
@@ -147,17 +216,78 @@ fn sync_meta_files(
             continue;
         }
         let Some(fname) = mf.abs_path.file_name().and_then(|n| n.to_str()) else {
+            warnings.push(format!(
+                "{kb}:{}: skipped meta file with non-UTF-8 name",
+                mf.rel_path
+            ));
+            upsert_file_stat(tx, kb, mf, "corrupt_meta", "")?;
             continue;
         };
         let Ok(eid) = EntryId::from_encoded_meta_filename(fname) else {
+            warnings.push(format!(
+                "{kb}:{}: skipped meta file with invalid encoded entry id",
+                mf.rel_path
+            ));
+            upsert_file_stat(tx, kb, mf, "corrupt_meta", "")?;
             continue;
         };
         dirty_entry_ids.insert(eid.as_str().to_owned());
-        let is_valid = std::fs::read_to_string(&mf.abs_path)
-            .ok()
-            .is_some_and(|raw| parse_meta_jsonl(&raw).is_ok());
-        let kind = if is_valid { "meta" } else { "corrupt_meta" };
+        tx.execute(
+            "DELETE FROM idx_meta_record WHERE kb = ?1 AND id = ?2",
+            params![kb, eid.as_str()],
+        )
+        .map_err(sql_err)?;
+        let kind = match std::fs::read_to_string(&mf.abs_path) {
+            Ok(raw) => match parse_meta_jsonl(&raw) {
+                Ok(records) => {
+                    insert_meta_records(tx, kb, eid.as_str(), &records)?;
+                    "meta"
+                }
+                Err(err) => {
+                    warnings.push(format!(
+                        "{kb}:{}: corrupt meta ledger: {}",
+                        mf.rel_path, err.message
+                    ));
+                    "corrupt_meta"
+                }
+            },
+            Err(err) => {
+                warnings.push(format!(
+                    "{kb}:{}: unreadable meta ledger: {err}",
+                    mf.rel_path
+                ));
+                "corrupt_meta"
+            }
+        };
         upsert_file_stat(tx, kb, mf, kind, eid.as_str())?;
+    }
+    Ok(())
+}
+
+fn insert_meta_records(
+    tx: &Transaction<'_>,
+    kb: &str,
+    eid: &str,
+    records: &[fes2_model::MetaRecord],
+) -> Result<(), FesError> {
+    let mut stmt = tx
+        .prepare_cached(
+            "INSERT INTO idx_meta_record (kb, id, seq, record_id, ts_ns, kind, record_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        )
+        .map_err(sql_err)?;
+    for (seq, rec) in records.iter().enumerate() {
+        let json = serde_json::to_string(rec).unwrap_or_else(|_| "{}".to_owned());
+        stmt.execute(params![
+            kb,
+            eid,
+            i64::try_from(seq).unwrap_or(0),
+            rec.id,
+            dt_to_sortable_ns(rec.ts),
+            rec.kind.as_str(),
+            json,
+        ])
+        .map_err(sql_err)?;
     }
     Ok(())
 }
@@ -191,6 +321,7 @@ fn purge_kb_derived_rows(tx: &Transaction<'_>, kb: &str, has_rtree: bool) -> Res
         "DELETE FROM idx_edge WHERE (via_kb IS NULL AND src_kb = ?1) OR via_kb = ?1",
         "DELETE FROM idx_relation_meta WHERE kb = ?1",
         "DELETE FROM idx_span WHERE kb = ?1",
+        "DELETE FROM idx_meta_record WHERE kb = ?1",
     ] {
         tx.execute(sql, params![kb]).map_err(sql_err)?;
     }
@@ -206,10 +337,10 @@ struct StoredFileStat {
 }
 
 fn load_stored_file_stats(
-    tx: &Transaction<'_>,
+    conn: &Connection,
     kb: &str,
 ) -> Result<BTreeMap<String, StoredFileStat>, FesError> {
-    let mut stmt = tx
+    let mut stmt = conn
         .prepare("SELECT rel_path, kind, entry_id, mtime_ns, size FROM idx_file_stat WHERE kb = ?1")
         .map_err(sql_err)?;
     let rows = stmt

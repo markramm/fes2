@@ -1,0 +1,233 @@
+use fes2_model::{ErrorCode, FesError};
+use fes2_protocols::parse_temporal_bounds;
+use rusqlite::{params, Connection};
+
+pub(crate) const LEASE_TABLE_DDL: &str = "
+CREATE TABLE IF NOT EXISTS idx_lease (
+    kb_root_key TEXT NOT NULL,
+    kb TEXT NOT NULL,
+    id TEXT NOT NULL,
+    worker_id TEXT NOT NULL,
+    run_id TEXT,
+    claimed_at TEXT NOT NULL,
+    heartbeat_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    PRIMARY KEY (kb_root_key, id)
+);";
+
+pub(crate) fn apply_legacy_schema_upgrades(conn: &Connection) -> Result<(), FesError> {
+    ensure_lease_schema_upgraded(conn)?;
+    ensure_edge_schema_upgraded(conn)?;
+    ensure_entry_mtime_upgraded(conn)?;
+    ensure_entry_date_bounds_upgraded(conn)?;
+    ensure_vec_chunk_schema_upgraded(conn)?;
+    Ok(())
+}
+
+fn table_column_names(conn: &Connection, table: &str) -> Result<Vec<String>, FesError> {
+    let mut stmt = conn
+        .prepare(&format!("PRAGMA table_info({table})"))
+        .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
+    let cols = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?
+        .filter_map(Result::ok)
+        .collect();
+    Ok(cols)
+}
+
+pub(crate) fn ensure_lease_schema_upgraded(conn: &Connection) -> Result<(), FesError> {
+    let cols = table_column_names(conn, "idx_lease")?;
+    if !cols.iter().any(|c| c == "run_id") || !cols.iter().any(|c| c == "kb_root_key") {
+        conn.execute_batch(&format!(
+            "DROP TABLE IF EXISTS idx_lease; {LEASE_TABLE_DDL}"
+        ))
+        .map_err(|err| {
+            FesError::new(
+                ErrorCode::IndexError,
+                format!("failed upgrading idx_lease table: {err}"),
+            )
+        })?;
+    }
+    conn.execute_batch("CREATE INDEX IF NOT EXISTS idx_lease_kb_root ON idx_lease (kb_root_key);")
+        .map_err(|err| {
+            FesError::new(
+                ErrorCode::IndexError,
+                format!("failed creating idx_lease_kb_root index: {err}"),
+            )
+        })?;
+    Ok(())
+}
+
+fn ensure_edge_schema_upgraded(conn: &Connection) -> Result<(), FesError> {
+    let has_legacy: bool = conn
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'idx_link'",
+            [],
+            |_| Ok(true),
+        )
+        .unwrap_or(false);
+    if has_legacy {
+        conn.execute_batch(
+            "DROP TABLE IF EXISTS idx_link;
+             DELETE FROM idx_kb_state;
+             DELETE FROM idx_file_stat;",
+        )
+        .map_err(|err| {
+            FesError::new(
+                ErrorCode::IndexError,
+                format!("failed upgrading legacy idx_link table to idx_edge: {err}"),
+            )
+        })?;
+    }
+    Ok(())
+}
+
+fn ensure_entry_mtime_upgraded(conn: &Connection) -> Result<(), FesError> {
+    let cols = table_column_names(conn, "idx_entry")?;
+    if !cols.iter().any(|c| c == "mtime_ns") {
+        conn.execute_batch(
+            "ALTER TABLE idx_entry ADD COLUMN mtime_ns INTEGER NOT NULL DEFAULT 0;
+             UPDATE idx_entry SET mtime_ns = COALESCE(
+                 (SELECT fs.mtime_ns FROM idx_file_stat fs
+                  WHERE fs.kb = idx_entry.kb AND fs.entry_id = idx_entry.id AND fs.kind = 'md'
+                  LIMIT 1),
+                 0
+             );",
+        )
+        .map_err(|err| {
+            FesError::new(
+                ErrorCode::IndexError,
+                format!("failed upgrading idx_entry.mtime_ns column: {err}"),
+            )
+        })?;
+    }
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_entry_mtime ON idx_entry (kb, mtime_ns DESC);",
+    )
+    .map_err(|err| {
+        FesError::new(
+            ErrorCode::IndexError,
+            format!("failed creating idx_entry_mtime index: {err}"),
+        )
+    })?;
+    Ok(())
+}
+
+fn ensure_entry_date_bounds_upgraded(conn: &Connection) -> Result<(), FesError> {
+    let cols = table_column_names(conn, "idx_entry")?;
+    let mut added = false;
+    if !cols.iter().any(|c| c == "date_start_s") {
+        conn.execute_batch("ALTER TABLE idx_entry ADD COLUMN date_start_s INTEGER;")
+            .map_err(|err| {
+                FesError::new(
+                    ErrorCode::IndexError,
+                    format!("failed upgrading idx_entry.date_start_s: {err}"),
+                )
+            })?;
+        added = true;
+    }
+    if !cols.iter().any(|c| c == "date_end_excl_s") {
+        conn.execute_batch("ALTER TABLE idx_entry ADD COLUMN date_end_excl_s INTEGER;")
+            .map_err(|err| {
+                FesError::new(
+                    ErrorCode::IndexError,
+                    format!("failed upgrading idx_entry.date_end_excl_s: {err}"),
+                )
+            })?;
+        added = true;
+    }
+    if added {
+        backfill_entry_date_bounds(conn)?;
+    }
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_entry_date_range ON idx_entry (kb, date_start_s, date_end_excl_s);",
+    )
+    .map_err(|err| {
+        FesError::new(
+            ErrorCode::IndexError,
+            format!("failed creating idx_entry_date_range index: {err}"),
+        )
+    })?;
+    Ok(())
+}
+
+fn backfill_entry_date_bounds(conn: &Connection) -> Result<(), FesError> {
+    let rows: Vec<(String, String, String)> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT kb, id, val_text FROM idx_field_scalar \
+                 WHERE field = 'date' AND TRIM(val_text) != ''",
+            )
+            .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
+        let iter = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
+        let mut out = Vec::new();
+        for row in iter {
+            out.push(row.map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?);
+        }
+        out
+    };
+    let mut upd = conn
+        .prepare(
+            "UPDATE idx_entry SET date_start_s = ?1, date_end_excl_s = ?2 \
+             WHERE kb = ?3 AND id = ?4 AND date_start_s IS NULL",
+        )
+        .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
+    for (kb, id, raw) in rows {
+        if let Some((start_s, end_excl_s, _)) = parse_temporal_bounds(raw.trim()) {
+            upd.execute(params![start_s, end_excl_s, kb, id])
+                .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
+        }
+    }
+    Ok(())
+}
+
+fn ensure_vec_chunk_schema_upgraded(conn: &Connection) -> Result<(), FesError> {
+    let cols = table_column_names(conn, "idx_vec_chunk")?;
+    let required = [
+        "kb",
+        "id",
+        "content_hash",
+        "chunk_idx",
+        "model_id",
+        "dim",
+        "char_start",
+        "char_end",
+        "vec_blob",
+    ];
+    let has_all = required.iter().all(|c| cols.iter().any(|col| col == c));
+    if !has_all {
+        conn.execute_batch(
+            "DROP TABLE IF EXISTS idx_vec_chunk;
+             CREATE TABLE idx_vec_chunk (
+                 kb TEXT NOT NULL,
+                 id TEXT NOT NULL,
+                 content_hash TEXT NOT NULL,
+                 chunk_idx INTEGER NOT NULL,
+                 model_id TEXT NOT NULL,
+                 dim INTEGER NOT NULL,
+                 char_start INTEGER NOT NULL,
+                 char_end INTEGER NOT NULL,
+                 vec_blob BLOB NOT NULL,
+                 PRIMARY KEY (kb, id, content_hash, chunk_idx)
+             );
+             CREATE INDEX IF NOT EXISTS idx_vec_chunk_kb_model
+                 ON idx_vec_chunk (kb, model_id, id, content_hash);",
+        )
+        .map_err(|err| {
+            FesError::new(
+                ErrorCode::IndexError,
+                format!("failed upgrading idx_vec_chunk table: {err}"),
+            )
+        })?;
+    }
+    Ok(())
+}

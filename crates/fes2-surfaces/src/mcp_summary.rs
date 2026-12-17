@@ -96,7 +96,7 @@ fn summarize_migrate(m: &MigrateOutcome) -> String {
 }
 
 fn summarize_sync(s: &SyncOutcome) -> String {
-    if s.entries_embedded > 0
+    let mut out = if s.entries_embedded > 0
         || s.chunks_embedded > 0
         || s.chunks_skipped > 0
         || s.chunks_pruned > 0
@@ -120,7 +120,11 @@ fn summarize_sync(s: &SyncOutcome) -> String {
             s.files_indexed,
             s.files_removed
         )
+    };
+    if !s.warnings.is_empty() {
+        out.push_str(&format!(" ({} warning(s))", s.warnings.len()));
     }
+    out
 }
 
 fn summarize_queue_outcome(outcome: &Outcome) -> String {

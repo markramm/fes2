@@ -1,21 +1,22 @@
-use crate::epistemic::compute_epistemic_summary;
 pub use crate::fts_backend::FtsSearchBackend;
 use crate::query_facets::{
     extract_facet_values, finalize_facets, load_custom_facet_map, parse_sort_spec,
-    passes_structural_filters, rescue_tag_and_id_matches, sort_filtered_candidates, CandidateRow,
+    rescue_tag_and_id_matches, sort_filtered_candidates,
 };
-use crate::query_hydrate::{
-    build_match_basis, hydrate_lexical_candidates, materialize_paged_hits, run_all_entries_sql,
-};
+use crate::query_hydrate::{build_match_basis, materialize_hits_slice, materialize_paged_hits};
 use crate::query_protocol::{
     entry_matches_protocol_plan, partition_where_clauses, ProtocolWherePlan,
 };
-use crate::query_protocol_agg::compute_quantity_aggregations;
+use crate::query_protocol_agg::{compute_quantity_aggregations, has_summable_quantities_in_kbs};
 use crate::query_semantic::{
     apply_optional_rerank, classify_query_verdict, ensure_semantic_feature_available,
     fetch_candidates_for_text, SemanticFetchOutput, SemanticQueryContext, VerdictSignals,
 };
-use crate::query_where::{compile_where_clauses, CompiledWhere};
+use crate::query_sql::{
+    non_text_sql_order, run_filtered_lexical_batch, run_filtered_non_text_all,
+    run_filtered_non_text_paged, CandidateWithEp, SqlFilterPlan,
+};
+use crate::query_where::compile_where_clauses;
 use crate::schema_sql::SqliteIndex;
 use fes2_model::{EpistemicState, FesError, MatchVerdict, QueryOutcome, QueryRequest, ReadScope};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -97,19 +98,34 @@ impl<B: SearchBackend> QueryPlanner<B> {
         let (plain_clauses, protocol_plan) =
             partition_where_clauses(&req.where_clauses, index, &searched_scope)?;
         let compiled_where = compile_where_clauses(&plain_clauses)?;
+        let sql_plan = SqlFilterPlan::build(&searched, req, &compiled_where, &protocol_plan)?;
+        let has_text = req.text.as_deref().is_some_and(|s| !s.trim().is_empty());
 
-        let (candidates, fetch_meta) =
-            fetch_candidates(&self.backend, index, &searched, req, semantic_ctx)?;
-        not_searched.extend(fetch_meta.unembedded_notes.iter().cloned());
+        if !has_text {
+            if let Some(outcome) = try_execute_fast_paged_query(
+                index,
+                library_name,
+                (&searched, &not_searched),
+                req,
+                &sort_spec,
+                (&plain_clauses, &protocol_plan, &sql_plan),
+            )? {
+                return Ok(outcome);
+            }
+        }
 
-        let (mut filtered, facet_counts) = filter_and_tally_facets(
+        let (candidates, fetch_meta) = fetch_candidates(
+            &self.backend,
             index,
             &searched,
             req,
-            &compiled_where,
-            &protocol_plan,
-            candidates,
+            &sql_plan,
+            semantic_ctx,
         )?;
+        not_searched.extend(fetch_meta.unembedded_notes.iter().cloned());
+
+        let (mut filtered, facet_counts) =
+            filter_rust_and_tally_facets(index, &searched, req, &protocol_plan, candidates)?;
 
         let total = filtered.len();
         sort_filtered_candidates(
@@ -127,7 +143,8 @@ impl<B: SearchBackend> QueryPlanner<B> {
             &mut filtered,
             semantic_ctx,
         )?;
-        let aggregations = compute_quantity_aggregations(index, &filtered, &protocol_plan)?;
+        let aggregations =
+            compute_quantity_aggregations(index, &searched, &filtered, &protocol_plan)?;
         let (tag_matches, identifier_matches) = if let Some(qtext) = req.text.as_deref() {
             rescue_tag_and_id_matches(index, &searched, qtext)?
         } else {
@@ -143,7 +160,7 @@ impl<B: SearchBackend> QueryPlanner<B> {
             .any(|(c, _)| fetch_meta.exact_lex_rowids.contains(&c.entry_rowid));
         let match_verdict = classify_query_verdict(&VerdictSignals {
             mode: req.mode,
-            has_text: req.text.as_deref().is_some_and(|s| !s.trim().is_empty()),
+            has_text,
             total,
             used_relaxed_or: fetch_meta.used_relaxed_or,
             has_unembedded: fetch_meta.has_unembedded,
@@ -169,6 +186,56 @@ impl<B: SearchBackend> QueryPlanner<B> {
             unreadable_kbs: Vec::new(),
         })
     }
+}
+
+fn try_execute_fast_paged_query(
+    index: &SqliteIndex,
+    library_name: &str,
+    (searched, not_searched): (&[String], &[String]),
+    req: &QueryRequest,
+    sort_spec: &crate::query_sort::SortSpec,
+    (plain_clauses, protocol_plan, sql_plan): (
+        &[fes2_model::WhereClause],
+        &ProtocolWherePlan,
+        &SqlFilterPlan,
+    ),
+) -> Result<Option<QueryOutcome>, FesError> {
+    if req.group_by.is_some() || protocol_plan.has_rust_filters() {
+        return Ok(None);
+    }
+    let Some(sql_order) = non_text_sql_order(sort_spec) else {
+        return Ok(None);
+    };
+    if has_summable_quantities_in_kbs(index, searched)? {
+        return Ok(None);
+    }
+    let (total, paged_rows) =
+        run_filtered_non_text_paged(index, sql_plan, sql_order, req.limit, req.offset)?;
+    let match_verdict = classify_query_verdict(&VerdictSignals {
+        mode: req.mode,
+        has_text: false,
+        total,
+        used_relaxed_or: false,
+        has_unembedded: false,
+        top_cos: None,
+        has_exact_lex_hit: false,
+    });
+    let match_basis = build_match_basis(req, plain_clauses, protocol_plan, false);
+    let hits = materialize_hits_slice(index, paged_rows, req, &HashMap::new())?;
+    Ok(Some(QueryOutcome {
+        library: library_name.to_owned(),
+        match_verdict,
+        match_basis,
+        searched: searched.to_vec(),
+        not_searched: not_searched.to_vec(),
+        total,
+        hits,
+        tag_matches: Vec::new(),
+        identifier_matches: Vec::new(),
+        facets: BTreeMap::new(),
+        aggregations: BTreeMap::new(),
+        unreadable_kbs: Vec::new(),
+    }))
 }
 
 fn partition_scope_kbs(scope: &ReadScope, req_kbs: &[String]) -> (Vec<String>, Vec<String>) {
@@ -212,24 +279,16 @@ fn empty_query_outcome(
     }
 }
 
-type FilteredAndFacets = (
-    Vec<(CandidateRow, Option<EpistemicState>)>,
-    BTreeMap<String, usize>,
-);
+type FilteredAndFacets = (Vec<CandidateWithEp>, BTreeMap<String, usize>);
 
-fn filter_and_tally_facets(
+fn filter_rust_and_tally_facets(
     index: &SqliteIndex,
     searched: &[String],
     req: &QueryRequest,
-    compiled_where: &[CompiledWhere],
     protocol_plan: &ProtocolWherePlan,
-    candidates: Vec<CandidateRow>,
+    candidates: Vec<CandidateWithEp>,
 ) -> Result<FilteredAndFacets, FesError> {
-    let needs_all_epistemic = req.epistemic_filter.is_some()
-        || matches!(
-            req.group_by.as_deref(),
-            Some("epistemic" | "epistemic_state")
-        );
+    let has_rust_proto = protocol_plan.has_rust_filters();
     let facet_lookup = match req.group_by.as_deref() {
         Some(field)
             if !matches!(
@@ -242,26 +301,12 @@ fn filter_and_tally_facets(
         _ => None,
     };
 
-    let mut filtered = Vec::new();
+    let mut filtered = Vec::with_capacity(candidates.len());
     let mut facet_counts = BTreeMap::new();
-    for cand in candidates {
-        if !passes_structural_filters(index, &cand, req, compiled_where)? {
+    for (cand, ep_opt) in candidates {
+        if has_rust_proto && !entry_matches_protocol_plan(index, &cand, protocol_plan)? {
             continue;
         }
-        if !protocol_plan.is_empty() && !entry_matches_protocol_plan(index, &cand, protocol_plan)? {
-            continue;
-        }
-        let ep_opt = if needs_all_epistemic {
-            let ep = compute_epistemic_summary(index, &cand.kb, &cand.id)?.state;
-            if let Some(expected_ep) = req.epistemic_filter {
-                if ep != expected_ep {
-                    continue;
-                }
-            }
-            Some(ep)
-        } else {
-            None
-        };
         if let Some(group_field) = &req.group_by {
             let state_for_facet = ep_opt.unwrap_or(EpistemicState::Unverified);
             for bucket_val in
@@ -280,16 +325,16 @@ fn fetch_candidates<B: SearchBackend>(
     index: &SqliteIndex,
     searched_kbs: &[String],
     req: &QueryRequest,
+    sql_plan: &SqlFilterPlan,
     semantic_ctx: &SemanticQueryContext<'_>,
-) -> Result<(Vec<CandidateRow>, SemanticFetchOutput), FesError> {
-    let searched_set: BTreeSet<&str> = searched_kbs.iter().map(String::as_str).collect();
+) -> Result<(Vec<CandidateWithEp>, SemanticFetchOutput), FesError> {
     if let Some(qraw) = req.text.as_deref().filter(|s| !s.trim().is_empty()) {
         let out = fetch_candidates_for_text(backend, index, searched_kbs, req, qraw, semantic_ctx)?;
-        let rows = hydrate_lexical_candidates(index, out.candidates.clone(), &searched_set)?;
+        let rows = run_filtered_lexical_batch(index, sql_plan, &out.candidates)?;
         Ok((rows, out))
     } else {
         Ok((
-            run_all_entries_sql(index, searched_kbs, &searched_set)?,
+            run_filtered_non_text_all(index, sql_plan)?,
             SemanticFetchOutput {
                 candidates: Vec::new(),
                 used_relaxed_or: false,

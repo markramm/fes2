@@ -5,6 +5,7 @@ mod fs_scan;
 mod fts_backend;
 mod index_fallback;
 mod lease;
+mod meta_read;
 pub mod neighbors;
 pub mod protocol_read;
 mod protocol_store;
@@ -18,16 +19,21 @@ mod query_protocol_agg;
 mod query_protocol_sql;
 pub mod query_semantic;
 mod query_sort;
+mod query_sql;
 mod query_where;
 pub mod read_ops;
 pub mod schema_sql;
+mod schema_upgrade;
 pub mod semantic_embed;
 pub mod sync;
 mod sync_entry;
 pub mod vec_chunker;
 pub mod vec_store;
 
-pub use epistemic::compute_epistemic_summary;
+pub use epistemic::{
+    compute_epistemic_summary, list_entries_with_epistemic_by_types, summarize_kb_counts,
+    KbIndexCounts, QueueEntryRow,
+};
 pub use fs_scan::canonical_index_dump;
 pub use index_fallback::IndexedEntryRecord;
 pub use lease::{ClaimLeaseOutcome, LeaseKey};

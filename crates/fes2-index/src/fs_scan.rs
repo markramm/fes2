@@ -84,7 +84,7 @@ fn walk_dir_md(
 
 pub(crate) fn collect_meta_files(root_dir: &Path) -> Result<Vec<DiskFileStat>, FesError> {
     let meta_dir = root_dir.join(".kb").join("meta");
-    if !meta_dir.exists() {
+    if !meta_dir.is_dir() {
         return Ok(Vec::new());
     }
     let mut out = Vec::new();
@@ -208,6 +208,27 @@ pub fn canonical_index_dump(index: &SqliteIndex) -> Result<String, FesError> {
 
     append_edge_and_rel_dump(conn, &mut lines)?;
     crate::protocol_store::append_protocol_dump_lines(conn, &mut lines)?;
+    let mut s6 = conn
+        .prepare(
+            "SELECT kb, id, seq, record_id, ts_ns, kind FROM idx_meta_record ORDER BY kb, id, seq",
+        )
+        .map_err(sql_err)?;
+    for item in s6
+        .query_map([], |r| {
+            Ok(format!(
+                "META_REC|{}|{}|{}|{}|{}|{}",
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, String>(5)?,
+            ))
+        })
+        .map_err(sql_err)?
+    {
+        lines.push(item.map_err(sql_err)?);
+    }
     Ok(lines.join("\n"))
 }
 

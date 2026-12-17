@@ -324,7 +324,7 @@ fn render_text_outcome(outcome: &Outcome, view: RenderView) -> String {
 }
 
 fn render_sync_text(s: &fes2_model::SyncOutcome) -> String {
-    if s.entries_embedded > 0
+    let mut out = if s.entries_embedded > 0
         || s.chunks_embedded > 0
         || s.chunks_skipped > 0
         || s.chunks_pruned > 0
@@ -348,7 +348,11 @@ fn render_sync_text(s: &fes2_model::SyncOutcome) -> String {
             s.files_indexed,
             s.files_removed
         )
+    };
+    for warn in &s.warnings {
+        out.push_str(&format!("\n  warning: {warn}"));
     }
+    out
 }
 
 fn render_tags_text(q: &QueryOutcome) -> String {

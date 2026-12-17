@@ -2,9 +2,13 @@ use crate::daemon_auth::{default_token_path, load_or_create_token, DaemonAuthSto
 pub use crate::daemon_events::event_for_request;
 use crate::daemon_http::handle_http_connection;
 #[cfg(unix)]
+use crate::daemon_limits::write_unix_retryable_overload;
+use crate::daemon_limits::{write_http_503, ConnectionPermit, DaemonConcurrency, SsePermit};
+pub use crate::daemon_limits::{DEFAULT_MAX_CONCURRENT_CONNECTIONS, DEFAULT_MAX_SSE_SUBSCRIBERS};
+#[cfg(unix)]
 use crate::daemon_unix::bind_unix_socket;
 use fes2_engine::{AllowAllAuthorizer, Authorizer, Engine, EngineSession};
-use fes2_model::{Capability, ErrorCode, FesError, Outcome, Principal, Request, RpcEnvelope};
+use fes2_model::{ErrorCode, FesError, Outcome, Principal, Request, RpcEnvelope};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
@@ -42,12 +46,6 @@ pub(crate) struct RpcWireRequest {
     pub request: Request,
 }
 
-struct SseSubscriber {
-    principal: Principal,
-    kb_filter: Option<String>,
-    tx: mpsc::Sender<SseEvent>,
-}
-
 pub(crate) struct DaemonState {
     pub session: Mutex<EngineSession>,
     pub authorizer: Arc<dyn Authorizer>,
@@ -57,53 +55,26 @@ pub(crate) struct DaemonState {
     pub http_addr: SocketAddr,
     pub allowed_origins: Mutex<Vec<String>>,
     pub auth: DaemonAuthStore,
-    subscribers: Mutex<Vec<SseSubscriber>>,
+    pub concurrency: DaemonConcurrency,
     pub shutdown: AtomicBool,
 }
 
 impl DaemonState {
-    pub(crate) fn subscribe(
+    pub(crate) fn try_acquire_connection(&self) -> Option<ConnectionPermit> {
+        self.concurrency.try_acquire_connection()
+    }
+
+    pub(crate) fn try_subscribe(
         &self,
         principal: Principal,
         kb_filter: Option<String>,
-    ) -> mpsc::Receiver<SseEvent> {
-        let (tx, rx) = mpsc::channel();
-        if let Ok(mut guard) = self.subscribers.lock() {
-            guard.push(SseSubscriber {
-                principal,
-                kb_filter,
-                tx,
-            });
-        }
-        rx
+    ) -> Option<(mpsc::Receiver<SseEvent>, SsePermit)> {
+        self.concurrency.try_subscribe(principal, kb_filter)
     }
 
     pub(crate) fn broadcast(&self, name: &'static str, kb: Option<String>, payload: Value) {
-        let data_json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_owned());
-        let evt = SseEvent {
-            name,
-            kb,
-            data_json,
-        };
-        if let Ok(mut guard) = self.subscribers.lock() {
-            guard.retain(|sub| {
-                let kb_matches = sub
-                    .kb_filter
-                    .as_deref()
-                    .is_none_or(|f| evt.kb.as_deref() == Some(f));
-                if !kb_matches {
-                    return true;
-                }
-                let allowed = evt
-                    .kb
-                    .as_deref()
-                    .is_none_or(|k| self.authorizer.permits(&sub.principal, k, Capability::Read));
-                if !allowed {
-                    return true;
-                }
-                sub.tx.send(evt.clone()).is_ok()
-            });
-        }
+        self.concurrency
+            .broadcast(self.authorizer.as_ref(), name, kb, payload);
     }
 
     pub(crate) fn execute_and_broadcast(
@@ -176,13 +147,50 @@ impl DaemonHandle {
         self.state.shutdown.store(true, Ordering::Relaxed);
     }
 
+    /// Configures active connection and SSE subscriber caps for runtime or test tuning.
+    /// Clamps `max_sse_subscribers` strictly below `max_connections` when `max_connections > 1`.
+    pub fn set_concurrency_limits(&self, max_connections: usize, max_sse_subscribers: usize) {
+        self.state
+            .concurrency
+            .set_limits(max_connections, max_sse_subscribers);
+    }
+
+    pub fn active_connections(&self) -> usize {
+        self.state.concurrency.active_connections()
+    }
+
+    pub fn active_sse_subscribers(&self) -> usize {
+        self.state.concurrency.active_sse_subscribers()
+    }
+
+    pub fn registered_sse_subscribers(&self) -> usize {
+        self.state.concurrency.registered_sse_subscribers()
+    }
+
     #[cfg(unix)]
     pub fn open_http_pair_stream(&self) -> Result<UnixStream, FesError> {
-        let (client, server) = UnixStream::pair().map_err(|e| {
+        let (client, mut server) = UnixStream::pair().map_err(|e| {
             FesError::new(ErrorCode::IoError, format!("UnixStream::pair failed: {e}"))
         })?;
+        let Some(permit) = self.state.try_acquire_connection() else {
+            let _ = server.set_write_timeout(Some(Duration::from_millis(200)));
+            write_http_503(&mut server, "daemon connection limit reached; retry later");
+            return Ok(client);
+        };
+        let fallback = server.try_clone().ok();
         let state = Arc::clone(&self.state);
-        thread::spawn(move || crate::daemon_http::handle_unix_http_connection(server, state));
+        if thread::Builder::new()
+            .spawn(move || {
+                let _permit = permit;
+                crate::daemon_http::handle_unix_http_connection(server, state);
+            })
+            .is_err()
+        {
+            if let Some(mut fb) = fallback {
+                let _ = fb.set_write_timeout(Some(Duration::from_millis(200)));
+                write_http_503(&mut fb, "daemon worker thread limit reached; retry later");
+            }
+        }
         Ok(client)
     }
 
@@ -206,7 +214,9 @@ pub fn start_daemon(cfg: DaemonConfig) -> Result<DaemonHandle, FesError> {
     let session = Engine::new(&cfg.cwd)
         .with_authorizer(Arc::clone(&authorizer))
         .open_session()?;
-    let kb_roots = session.kb_roots();
+    let mut kb_roots = session.kb_roots();
+    kb_roots.sort();
+    kb_roots.dedup();
     let library_name = session.library_name().to_owned();
     let token_file = cfg.token_file.unwrap_or_else(default_token_path);
     let token = load_or_create_token(&token_file)?;
@@ -247,7 +257,7 @@ pub fn start_daemon(cfg: DaemonConfig) -> Result<DaemonHandle, FesError> {
         http_addr,
         allowed_origins: Mutex::new(Vec::new()),
         auth: DaemonAuthStore::new(token.clone()),
-        subscribers: Mutex::new(Vec::new()),
+        concurrency: DaemonConcurrency::new(),
         shutdown: AtomicBool::new(false),
     });
 
@@ -314,9 +324,30 @@ pub fn run_serve_with_compact(cfg: DaemonConfig, compact_json: bool) -> i32 {
 fn accept_http_loop(listener: TcpListener, state: Arc<DaemonState>) {
     while !state.is_shutting_down() {
         match listener.accept() {
-            Ok((stream, _addr)) => {
-                let conn_state = Arc::clone(&state);
-                thread::spawn(move || handle_http_connection(stream, conn_state));
+            Ok((mut stream, _addr)) => {
+                let _ = stream.set_nonblocking(false);
+                if let Some(permit) = state.try_acquire_connection() {
+                    let fallback = stream.try_clone().ok();
+                    let conn_state = Arc::clone(&state);
+                    if thread::Builder::new()
+                        .spawn(move || {
+                            let _permit = permit;
+                            handle_http_connection(stream, conn_state);
+                        })
+                        .is_err()
+                    {
+                        if let Some(mut fb) = fallback {
+                            let _ = fb.set_write_timeout(Some(Duration::from_millis(200)));
+                            write_http_503(
+                                &mut fb,
+                                "daemon worker thread limit reached; retry later",
+                            );
+                        }
+                    }
+                } else {
+                    let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
+                    write_http_503(&mut stream, "daemon connection limit reached; retry later");
+                }
             }
             Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(15));
@@ -330,9 +361,33 @@ fn accept_http_loop(listener: TcpListener, state: Arc<DaemonState>) {
 fn accept_unix_loop(listener: UnixListener, state: Arc<DaemonState>) {
     while !state.is_shutting_down() {
         match listener.accept() {
-            Ok((stream, _)) => {
-                let conn_state = Arc::clone(&state);
-                thread::spawn(move || handle_unix_connection(stream, conn_state));
+            Ok((mut stream, _)) => {
+                let _ = stream.set_nonblocking(false);
+                if let Some(permit) = state.try_acquire_connection() {
+                    let fallback = stream.try_clone().ok();
+                    let conn_state = Arc::clone(&state);
+                    if thread::Builder::new()
+                        .spawn(move || {
+                            let _permit = permit;
+                            handle_unix_connection(stream, conn_state);
+                        })
+                        .is_err()
+                    {
+                        if let Some(mut fb) = fallback {
+                            let _ = fb.set_write_timeout(Some(Duration::from_millis(200)));
+                            write_unix_retryable_overload(
+                                &mut fb,
+                                "daemon worker thread limit reached; retry later",
+                            );
+                        }
+                    }
+                } else {
+                    let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
+                    write_unix_retryable_overload(
+                        &mut stream,
+                        "daemon connection limit reached; retry later",
+                    );
+                }
             }
             Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(15));
@@ -425,13 +480,9 @@ fn cwd_belongs_to_library(cwd: &Path, kb_roots: &[PathBuf]) -> bool {
     if kb_roots.iter().any(|r| cand.starts_with(r)) {
         return true;
     }
-    let Ok(ctx) = fes2_engine::discover_library(&cand, None) else {
+    let Ok(discovered) = fes2_engine::discover_library_roots(&cand) else {
         return false;
     };
-    let discovered: Vec<PathBuf> = ctx
-        .handles()
-        .map(|h| std::fs::canonicalize(h.root_dir()).unwrap_or_else(|_| h.root_dir().to_path_buf()))
-        .collect();
     !discovered.is_empty() && discovered == kb_roots
 }
 

@@ -294,6 +294,8 @@ pub struct SyncOutcome {
     pub chunks_skipped: usize,
     #[serde(default)]
     pub chunks_pruned: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

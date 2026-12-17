@@ -5,6 +5,7 @@ mod authz;
 mod fs_lock;
 mod library;
 mod library_cache;
+mod library_discover;
 mod lint_links;
 mod lint_topology;
 mod ops_commit;
@@ -50,7 +51,7 @@ mod validate_patch;
 mod validate_state_rules;
 
 pub use authz::{AllowAllAuthorizer, Authorizer, ScopedLibrary};
-pub use library::{discover_library, KbHandle, LibraryContext};
+pub use library::{discover_library, discover_library_roots, KbHandle, LibraryContext};
 pub use registry::{
     add_registered_kb, discover_and_register_kbs, list_registered_kbs, remove_registered_kb,
     trust_library_file,
@@ -226,7 +227,7 @@ impl Engine {
                 None => scoped.read_scope().kbs(),
             }
         };
-        let (files_indexed, files_removed) = sync_specific_kbs(&mut ctx, &mut index, &allowed_kbs)?;
+        let sync_res = sync_specific_kbs(&mut ctx, &mut index, &allowed_kbs)?;
         let scoped = ScopedLibrary::new(&ctx, principal, self.authorizer.as_ref());
         let sem = build_semantic_ctx(
             #[cfg(feature = "semantic")]
@@ -240,8 +241,9 @@ impl Engine {
             &mut index,
             request,
             &SyncDispatchMeta {
-                files_indexed,
-                files_removed,
+                files_indexed: sync_res.files_indexed,
+                files_removed: sync_res.files_removed,
+                warnings: sync_res.warnings,
                 already_synced: true,
                 semantic: &sem,
             },
@@ -264,7 +266,8 @@ impl EngineSession {
     }
 
     pub fn sync_all(&mut self) -> Result<(usize, usize), FesError> {
-        sync_all_kbs(&mut self.ctx, &mut self.index)
+        let res = sync_all_kbs(&mut self.ctx, &mut self.index)?;
+        Ok((res.files_indexed, res.files_removed))
     }
 
     pub fn sync_for_request(
@@ -288,7 +291,8 @@ impl EngineSession {
                 None => scoped.read_scope().kbs(),
             }
         };
-        sync_specific_kbs(&mut self.ctx, &mut self.index, &allowed_kbs)
+        let res = sync_specific_kbs(&mut self.ctx, &mut self.index, &allowed_kbs)?;
+        Ok((res.files_indexed, res.files_removed))
     }
 
     pub fn execute(&mut self, request: Request) -> Result<Outcome, FesError> {
@@ -315,6 +319,7 @@ impl EngineSession {
             &SyncDispatchMeta {
                 files_indexed: 0,
                 files_removed: 0,
+                warnings: Vec::new(),
                 already_synced: false,
                 semantic: &sem,
             },

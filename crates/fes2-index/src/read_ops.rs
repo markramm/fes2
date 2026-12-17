@@ -524,7 +524,7 @@ impl SqliteIndex {
     }
 }
 
-fn escape_like_literal(raw: &str) -> String {
+pub(crate) fn escape_like_literal(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for ch in raw.chars() {
         if matches!(ch, '\\' | '%' | '_') {

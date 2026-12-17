@@ -52,30 +52,58 @@ pub(crate) fn fallback_id_from_rel_path(rel_path: &str) -> String {
     EntryId::slugify(base)
 }
 
+pub(crate) fn dt_to_sortable_ns(dt: chrono::DateTime<chrono::Utc>) -> i64 {
+    dt.timestamp_nanos_opt().unwrap_or_else(|| {
+        if dt.timestamp() < 0 {
+            i64::MIN
+        } else {
+            i64::MAX
+        }
+    })
+}
+
 pub(crate) fn index_single_md_file(
     tx: &Transaction<'_>,
     src: &crate::sync::KbDiskSource<'_>,
     f: &DiskFileStat,
     already_deleted_id: Option<&str>,
     has_rtree: bool,
+    warnings: &mut Vec<String>,
 ) -> Result<Option<String>, FesError> {
     let raw = std::fs::read_to_string(&f.abs_path).map_err(|err| {
         crate::fs_scan::io_to_fes_error(
             &err,
-            format!("failed reading '{}': {err}", f.abs_path.display()),
+            format!("failed reading '{}:{}': {err}", src.kb_name, f.rel_path),
         )
     })?;
     let fallback_id = fallback_id_from_rel_path(&f.rel_path);
-    let Ok(parsed) = parse_entry_lenient(&raw, &fallback_id) else {
-        return Ok(None);
+    let parsed = match parse_entry_lenient(&raw, &fallback_id) {
+        Ok(p) => p,
+        Err(err) => {
+            warnings.push(format!(
+                "{}:{}: skipped corrupt entry: {}",
+                src.kb_name, f.rel_path, err.message
+            ));
+            return Ok(None);
+        }
     };
     let id_str = parsed
         .fields
         .get("id")
         .and_then(serde_json::Value::as_str)
         .unwrap_or(&fallback_id);
-    let eid =
-        EntryId::parse_lenient(id_str).or_else(|_| EntryId::parse(&EntryId::slugify(id_str)))?;
+    let eid = match EntryId::parse_lenient(id_str)
+        .or_else(|_| EntryId::parse(&EntryId::slugify(id_str)))
+    {
+        Ok(id) => id,
+        Err(err) => {
+            warnings.push(format!(
+                "{}:{}: skipped entry with invalid id '{id_str}': {}",
+                src.kb_name, f.rel_path, err.message
+            ));
+            return Ok(None);
+        }
+    };
     let content_hash = compute_blake3_hex(raw.as_bytes());
     let entry_type = parsed
         .fields
@@ -143,13 +171,15 @@ fn insert_entry_and_fts_rows(
         .and_then(serde_json::Value::as_str);
     let fields_json = serde_json::to_string(&parsed.fields).unwrap_or_else(|_| "{}".to_owned());
     let (v_cnt, s_cnt, sw_cnt, corr_sw_cnt, ch_cnt) = tally_meta_signals(parsed, meta_records);
+    let (date_start_s, date_end_excl_s) = date_field_bounds(&parsed.fields);
 
     tx.execute(
         "INSERT INTO idx_entry (
             kb, id, title, entry_type, rel_path, summary, content_hash,
             fm_start, fm_end, body_start, body_end, fields_json, mtime_ns,
+            date_start_s, date_end_excl_s,
             direct_status, verified_anchors, stale_anchors, negative_sweeps, corroborating_sweeps, open_challenges
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
         params![
             kb_name,
             eid,
@@ -164,6 +194,8 @@ fn insert_entry_and_fts_rows(
             i64::try_from(parsed.body_lines.1).unwrap_or(1),
             fields_json,
             mtime_ns,
+            date_start_s,
+            date_end_excl_s,
             direct_status,
             v_cnt,
             s_cnt,
@@ -182,6 +214,24 @@ fn insert_entry_and_fts_rows(
     )
     .map_err(sql_err)?;
     Ok(entry_rowid)
+}
+
+fn date_field_bounds(fields: &BTreeMap<String, serde_json::Value>) -> (Option<i64>, Option<i64>) {
+    let raw = match fields.get("date") {
+        Some(serde_json::Value::String(s)) => s.trim().to_owned(),
+        Some(serde_json::Value::Number(n)) => n.to_string(),
+        None
+        | Some(
+            serde_json::Value::Null
+            | serde_json::Value::Bool(_)
+            | serde_json::Value::Array(_)
+            | serde_json::Value::Object(_),
+        ) => return (None, None),
+    };
+    if raw.is_empty() {
+        return (None, None);
+    }
+    fes2_protocols::parse_temporal_bounds(&raw).map_or((None, None), |(s, e, _)| (Some(s), Some(e)))
 }
 
 fn tally_meta_signals(doc: &ParsedEntry, records: &[MetaRecord]) -> (i64, i64, i64, i64, i64) {
