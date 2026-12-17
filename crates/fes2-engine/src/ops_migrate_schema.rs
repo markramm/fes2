@@ -1,11 +1,17 @@
+use crate::ops_migrate_protocols::{
+    infer_relation_spec, normalize_relation_name, synthesize_type_protocols,
+};
+use crate::ops_migrate_task::{
+    build_task_state_machine, collect_task_states, default_orient_profiles, insert_task_fields,
+};
 use crate::ops_migrate_transform::{is_iso_date_str, RELATION_FIELDS};
 use crate::ops_migrate_types::normalize_type_kebab;
 use crate::ops_migrate_yaml::yaml_to_json_map;
 use fes2_model::{
-    EpistemicPolicySpec, EpistemicRole, ErrorCode, FesError, FieldSpec, FieldType, KbSchema,
-    OrientProfileSpec, OrientSectionSpec, RelationSpec, StateMachineSpec, TransitionRule, TypeSpec,
-    UNIVERSAL_OPTIONAL_FIELDS, UNIVERSAL_REQUIRED_FIELDS,
+    EpistemicPolicySpec, ErrorCode, FesError, FieldSpec, FieldType, KbSchema, RelationSpec,
+    TypeSpec, UNIVERSAL_OPTIONAL_FIELDS, UNIVERSAL_REQUIRED_FIELDS,
 };
+use fes2_protocols::validate_schema_protocols;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,11 +20,17 @@ pub(crate) struct SynthesizedSchema {
     pub field_types: BTreeMap<(String, String), FieldType>,
 }
 
+pub(crate) struct SchemaEntryInput {
+    pub entry_type: String,
+    pub fields: BTreeMap<String, Value>,
+    pub emitted_relations: BTreeSet<String>,
+}
+
 pub(crate) fn build_v2_kb_yaml(
     kb_name: &str,
     existing_kb_yaml: Option<&str>,
     ignore_globs: &[String],
-    entry_fields: &[(String, BTreeMap<String, Value>)],
+    entry_inputs: &[SchemaEntryInput],
 ) -> Result<SynthesizedSchema, FesError> {
     let v1_root = existing_kb_yaml.and_then(|raw| {
         serde_yaml::from_str::<serde_yaml::Value>(raw)
@@ -35,17 +47,19 @@ pub(crate) fn build_v2_kb_yaml(
         .map(str::to_owned)
         .or_else(|| Some(format!("Migrated FeS2 v2 knowledge base ({kb_name})")));
 
-    let mut by_type: BTreeMap<String, BTreeMap<String, Vec<Value>>> = BTreeMap::new();
-    for (etype, fields) in entry_fields {
-        let bucket = by_type.entry(etype.clone()).or_default();
-        for (k, v) in fields {
-            if is_universal_field(k) {
-                continue;
-            }
-            bucket.entry(k.clone()).or_default().push(v.clone());
-        }
-    }
-    by_type.entry("task".to_owned()).or_default();
+    let read_only = v1_root
+        .as_ref()
+        .and_then(|m| m.get("read_only").or_else(|| m.get("readonly")))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    let v1_relations = v1_root
+        .as_ref()
+        .and_then(|m| m.get("relations"))
+        .and_then(Value::as_object);
+
+    let (by_type, type_relations, relations) =
+        collect_schema_observations(entry_inputs, v1_relations);
 
     let v1_types = v1_root
         .as_ref()
@@ -63,7 +77,15 @@ pub(crate) fn build_v2_kb_yaml(
                 })
             })
             .and_then(Value::as_object);
-        let tspec = build_type_spec(kb_name, &etype, &observed, v1_type_obj);
+        let extra_rels = type_relations.get(&etype);
+        let tspec = build_type_spec(
+            kb_name,
+            &etype,
+            &observed,
+            extra_rels,
+            &relations,
+            v1_type_obj,
+        );
         types.insert(etype, tspec);
     }
 
@@ -78,10 +100,11 @@ pub(crate) fn build_v2_kb_yaml(
         version: 2,
         name: kb_name.to_owned(),
         description,
+        read_only,
         ignore_globs: ignore_globs.to_vec(),
         epistemic: EpistemicPolicySpec::default(),
         context: BTreeMap::new(),
-        relations: default_relations(),
+        relations,
         types,
         orient_profiles: default_orient_profiles(),
     };
@@ -93,11 +116,65 @@ pub(crate) fn build_v2_kb_yaml(
         )
     })?;
     let clean_yaml = yaml.strip_prefix("---\n").unwrap_or(&yaml).to_owned();
-    let _ = KbSchema::parse_yaml(&clean_yaml)?;
+    let parsed = KbSchema::parse_yaml(&clean_yaml)?;
+    validate_schema_protocols(&parsed)?;
     Ok(SynthesizedSchema {
         yaml: clean_yaml,
         field_types,
     })
+}
+
+type SchemaObsTuple = (
+    BTreeMap<String, BTreeMap<String, Vec<Value>>>,
+    BTreeMap<String, BTreeSet<String>>,
+    BTreeMap<String, RelationSpec>,
+);
+
+fn collect_schema_observations(
+    entry_inputs: &[SchemaEntryInput],
+    v1_relations: Option<&serde_json::Map<String, Value>>,
+) -> SchemaObsTuple {
+    let mut by_type: BTreeMap<String, BTreeMap<String, Vec<Value>>> = BTreeMap::new();
+    let mut type_relations: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut all_rel_names: BTreeSet<String> = [
+        "related",
+        "depends_on",
+        "supports",
+        "contradicts",
+        "blocked_by",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+
+    if let Some(v1_rels) = v1_relations {
+        for raw_name in v1_rels.keys() {
+            all_rel_names.insert(normalize_relation_name(raw_name));
+        }
+    }
+
+    for input in entry_inputs {
+        let bucket = by_type.entry(input.entry_type.clone()).or_default();
+        for (k, v) in &input.fields {
+            if is_universal_field(k) {
+                continue;
+            }
+            bucket.entry(k.clone()).or_default().push(v.clone());
+        }
+        let rel_set = type_relations.entry(input.entry_type.clone()).or_default();
+        for rel in &input.emitted_relations {
+            rel_set.insert(rel.clone());
+            all_rel_names.insert(rel.clone());
+        }
+    }
+    by_type.entry("task".to_owned()).or_default();
+
+    let mut relations = BTreeMap::new();
+    for rel_name in all_rel_names {
+        let spec = infer_relation_spec(&rel_name, v1_relations);
+        relations.insert(rel_name, spec);
+    }
+    (by_type, type_relations, relations)
 }
 
 fn is_universal_field(name: &str) -> bool {
@@ -108,29 +185,14 @@ fn build_type_spec(
     kb_name: &str,
     etype: &str,
     observed: &BTreeMap<String, Vec<Value>>,
+    extra_rels: Option<&BTreeSet<String>>,
+    all_relations: &BTreeMap<String, RelationSpec>,
     v1_type: Option<&serde_json::Map<String, Value>>,
 ) -> TypeSpec {
     let v1_fields = v1_type
         .and_then(|t| t.get("fields"))
         .and_then(Value::as_object);
-
-    let mut fields = BTreeMap::new();
-    for rel in RELATION_FIELDS {
-        fields.insert((*rel).to_owned(), relation_field_spec(rel));
-    }
-
-    for (fname, vals) in observed {
-        if RELATION_FIELDS.contains(&fname.as_str()) || is_universal_field(fname) {
-            continue;
-        }
-        if etype == "task" && matches!(fname.as_str(), "status" | "priority" | "rank") {
-            continue;
-        }
-        let v1_f = v1_fields
-            .and_then(|f| f.get(fname))
-            .and_then(Value::as_object);
-        fields.insert(fname.clone(), infer_field_spec(fname, vals, v1_f));
-    }
+    let mut fields = populate_type_fields(etype, observed, extra_rels, all_relations, v1_fields);
 
     let description = v1_type
         .and_then(|t| t.get("description"))
@@ -139,8 +201,104 @@ fn build_type_spec(
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .or_else(|| Some(format!("Migrated v2 '{etype}' entries in {kb_name}")));
+    let default_path = resolve_type_default_path(etype, v1_type);
 
-    let default_path = v1_type
+    let state_machine = if etype == "task" {
+        let observed_statuses = observed.get("status").map(Vec::as_slice).unwrap_or(&[]);
+        let states = collect_task_states(observed_statuses, v1_fields);
+        let blocked_inv = all_relations
+            .get("blocked_by")
+            .map_or("blocks", |r| r.inverse.as_str());
+        insert_task_fields(&mut fields, &states, blocked_inv);
+        Some(build_task_state_machine(&states))
+    } else {
+        None
+    };
+
+    let protocols = synthesize_type_protocols(etype, &fields, v1_type, v1_fields);
+
+    TypeSpec {
+        description,
+        id_template: None,
+        default_path,
+        enforce_path: false,
+        protocols,
+        state_machine,
+        unique_while_open: None,
+        fields,
+    }
+}
+
+fn is_observed_ref_list_compatible(vals: Option<&Vec<Value>>) -> bool {
+    let Some(items) = vals else {
+        return true;
+    };
+    items.iter().all(|v| match v {
+        Value::Null | Value::String(_) | Value::Number(_) | Value::Bool(_) => true,
+        Value::Array(arr) => arr
+            .iter()
+            .all(|e| matches!(e, Value::String(_) | Value::Number(_) | Value::Bool(_))),
+        Value::Object(_) => false,
+    })
+}
+
+fn populate_type_fields(
+    etype: &str,
+    observed: &BTreeMap<String, Vec<Value>>,
+    extra_rels: Option<&BTreeSet<String>>,
+    all_relations: &BTreeMap<String, RelationSpec>,
+    v1_fields: Option<&serde_json::Map<String, Value>>,
+) -> BTreeMap<String, FieldSpec> {
+    let mut fields = BTreeMap::new();
+    let mut candidate_rels: BTreeSet<String> =
+        RELATION_FIELDS.iter().map(|r| (*r).to_owned()).collect();
+    if let Some(rels) = extra_rels {
+        for r in rels {
+            candidate_rels.insert(r.clone());
+        }
+    }
+    let mut declared_rels = BTreeSet::new();
+    for rel in candidate_rels {
+        if is_observed_ref_list_compatible(observed.get(&rel)) {
+            let inverse = all_relations
+                .get(&rel)
+                .map_or("related", |spec| spec.inverse.as_str());
+            fields.insert(rel.clone(), relation_field_spec(inverse));
+            declared_rels.insert(rel);
+        }
+    }
+
+    for (fname, vals) in observed {
+        if declared_rels.contains(fname) || is_universal_field(fname) {
+            continue;
+        }
+        if etype == "task"
+            && matches!(
+                fname.as_str(),
+                "status"
+                    | "priority"
+                    | "rank"
+                    | "assignee"
+                    | "blocked_by"
+                    | "parked_awaiting"
+                    | "retest_after"
+            )
+        {
+            continue;
+        }
+        let v1_f = v1_fields
+            .and_then(|f| f.get(fname))
+            .and_then(Value::as_object);
+        fields.insert(fname.clone(), infer_field_spec(fname, vals, v1_f));
+    }
+    fields
+}
+
+fn resolve_type_default_path(
+    etype: &str,
+    v1_type: Option<&serde_json::Map<String, Value>>,
+) -> Option<String> {
+    v1_type
         .and_then(|t| t.get("default_path"))
         .and_then(Value::as_str)
         .map(str::to_owned)
@@ -158,25 +316,7 @@ fn build_type_spec(
             } else {
                 Some(format!("{etype}s/{{id}}.md"))
             }
-        });
-
-    let (protocols, state_machine) = if etype == "task" {
-        insert_task_fields(&mut fields);
-        (task_claimable_protocols(), Some(task_state_machine()))
-    } else {
-        (BTreeMap::new(), None)
-    };
-
-    TypeSpec {
-        description,
-        id_template: None,
-        default_path,
-        enforce_path: false,
-        protocols,
-        state_machine,
-        unique_while_open: None,
-        fields,
-    }
+        })
 }
 
 fn infer_field_spec(
@@ -192,7 +332,7 @@ fn infer_field_spec(
             .unwrap_or("")
             .trim()
             .to_ascii_lowercase();
-        if v1_ty == "select" && non_null.iter().all(|v| v.is_string()) {
+        if matches!(v1_ty.as_str(), "select" | "enum") && non_null.iter().all(|v| v.is_string()) {
             let mut opts: BTreeSet<String> = v1
                 .get("options")
                 .or_else(|| v1.get("values"))
@@ -221,6 +361,24 @@ fn infer_field_spec(
                 };
             }
         }
+        if matches!(v1_ty.as_str(), "date") && non_null.iter().all(|v| v.is_string()) {
+            return plain_field_spec(FieldType::Date);
+        }
+        if matches!(v1_ty.as_str(), "datetime" | "timestamp")
+            && non_null.iter().all(|v| v.is_string())
+        {
+            return plain_field_spec(FieldType::Timestamp);
+        }
+        if matches!(v1_ty.as_str(), "ref" | "entry_ref" | "reference")
+            && non_null.iter().all(|v| v.is_string())
+        {
+            return plain_field_spec(FieldType::Ref);
+        }
+        if matches!(v1_ty.as_str(), "ref_list")
+            && non_null.iter().all(|v| v.is_array() || v.is_string())
+        {
+            return plain_field_spec(FieldType::RefList);
+        }
     }
 
     let field_type = if non_null.is_empty() {
@@ -239,7 +397,7 @@ fn infer_field_spec(
             .all(|v| v.is_array() || v.is_string() || v.is_number() || v.is_boolean())
     {
         FieldType::List
-    } else if fname == "date"
+    } else if is_date_like_field_name(fname)
         && non_null
             .iter()
             .all(|v| v.as_str().is_some_and(is_iso_date_str))
@@ -249,6 +407,34 @@ fn infer_field_spec(
         FieldType::Text
     };
 
+    plain_field_spec(field_type)
+}
+
+fn is_date_like_field_name(fname: &str) -> bool {
+    matches!(
+        fname,
+        "date"
+            | "start_date"
+            | "end_date"
+            | "date_start"
+            | "date_end"
+            | "valid_from"
+            | "valid_to"
+            | "effective_date"
+            | "expiration_date"
+            | "period_start"
+            | "period_end"
+            | "event_date"
+            | "happened_on"
+            | "occurred_on"
+            | "published_date"
+            | "source_published_date"
+            | "retest_after"
+            | "as_of"
+    ) || fname.ends_with("_date")
+}
+
+fn plain_field_spec(field_type: FieldType) -> FieldSpec {
     FieldSpec {
         field_type,
         required: false,
@@ -262,13 +448,7 @@ fn infer_field_spec(
     }
 }
 
-fn relation_field_spec(rel: &str) -> FieldSpec {
-    let inverse = match rel {
-        "depends_on" => "depended_on_by",
-        "supports" => "supported_by",
-        "contradicts" => "contradicted_by",
-        _ => "related",
-    };
+fn relation_field_spec(inverse: &str) -> FieldSpec {
     FieldSpec {
         field_type: FieldType::RefList,
         required: false,
@@ -279,297 +459,5 @@ fn relation_field_spec(rel: &str) -> FieldSpec {
         properties: BTreeMap::new(),
         target_types: Vec::new(),
         inverse: Some(inverse.to_owned()),
-    }
-}
-
-fn insert_task_fields(fields: &mut BTreeMap<String, FieldSpec>) {
-    fields.insert(
-        "status".to_owned(),
-        FieldSpec {
-            field_type: FieldType::Select,
-            required: true,
-            options: [
-                "open",
-                "in_progress",
-                "review",
-                "done",
-                "cancelled",
-                "blocked",
-            ]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-            default: Some(Value::String("open".to_owned())),
-            format: None,
-            items: None,
-            properties: BTreeMap::new(),
-            target_types: Vec::new(),
-            inverse: None,
-        },
-    );
-    fields.insert(
-        "priority".to_owned(),
-        FieldSpec {
-            field_type: FieldType::Select,
-            required: false,
-            options: ["critical", "high", "medium", "low"]
-                .into_iter()
-                .map(str::to_owned)
-                .collect(),
-            default: Some(Value::String("medium".to_owned())),
-            format: None,
-            items: None,
-            properties: BTreeMap::new(),
-            target_types: Vec::new(),
-            inverse: None,
-        },
-    );
-    fields.insert(
-        "rank".to_owned(),
-        FieldSpec {
-            field_type: FieldType::Number,
-            required: false,
-            options: Vec::new(),
-            default: Some(Value::Number(0.into())),
-            format: None,
-            items: None,
-            properties: BTreeMap::new(),
-            target_types: Vec::new(),
-            inverse: None,
-        },
-    );
-}
-
-fn task_claimable_protocols() -> BTreeMap<String, serde_yaml::Value> {
-    let mut claimable = serde_yaml::Mapping::new();
-    let s = |v: &str| serde_yaml::Value::String(v.to_owned());
-    claimable.insert(s("state"), s("status"));
-    claimable.insert(
-        s("dispatchable_states"),
-        serde_yaml::Value::Sequence(vec![s("open")]),
-    );
-    claimable.insert(s("effective_in_progress_state"), s("in_progress"));
-    claimable.insert(s("review_state"), s("review"));
-    claimable.insert(s("approved_state"), s("done"));
-    claimable.insert(s("priority"), s("priority"));
-    claimable.insert(s("rank"), s("rank"));
-
-    let mut protocols = BTreeMap::new();
-    protocols.insert(
-        "claimable".to_owned(),
-        serde_yaml::Value::Mapping(claimable),
-    );
-    protocols
-}
-
-fn task_state_machine() -> StateMachineSpec {
-    let s = |v: &str| v.to_owned();
-    let rule = |from: &str, to: &[&str], reason_required: bool| TransitionRule {
-        from: from.to_owned(),
-        to: to.iter().map(|x| (*x).to_owned()).collect(),
-        reason_required,
-    };
-    StateMachineSpec {
-        field: s("status"),
-        initial: s("open"),
-        settled: vec![s("done"), s("cancelled")],
-        states: vec![
-            s("open"),
-            s("in_progress"),
-            s("review"),
-            s("done"),
-            s("cancelled"),
-            s("blocked"),
-        ],
-        transitions: vec![
-            rule("open", &["in_progress", "review", "done", "blocked"], false),
-            rule("open", &["cancelled"], true),
-            rule("in_progress", &["review", "done", "blocked"], false),
-            rule("in_progress", &["open", "cancelled"], true),
-            rule("blocked", &["open", "in_progress"], false),
-            rule("blocked", &["cancelled"], true),
-            rule("review", &["done"], false),
-            rule("review", &["in_progress", "open"], true),
-            rule("done", &["open"], true),
-        ],
-        state_requirements: BTreeMap::new(),
-    }
-}
-
-fn default_relations() -> BTreeMap<String, RelationSpec> {
-    let mut rels = BTreeMap::new();
-    rels.insert(
-        "related".to_owned(),
-        RelationSpec {
-            inverse: "related".to_owned(),
-            epistemic_role: None,
-            topology: None,
-            parent: None,
-        },
-    );
-    rels.insert(
-        "depends_on".to_owned(),
-        RelationSpec {
-            inverse: "depended_on_by".to_owned(),
-            epistemic_role: Some(EpistemicRole::DependsOn),
-            topology: None,
-            parent: None,
-        },
-    );
-    rels.insert(
-        "supports".to_owned(),
-        RelationSpec {
-            inverse: "supported_by".to_owned(),
-            epistemic_role: Some(EpistemicRole::Supports),
-            topology: None,
-            parent: None,
-        },
-    );
-    rels.insert(
-        "contradicts".to_owned(),
-        RelationSpec {
-            inverse: "contradicted_by".to_owned(),
-            epistemic_role: Some(EpistemicRole::Contradicts),
-            topology: None,
-            parent: None,
-        },
-    );
-    rels
-}
-
-fn default_orient_profiles() -> BTreeMap<String, OrientProfileSpec> {
-    let mut profiles = BTreeMap::new();
-    let keep_summary: Vec<String> = ["id", "title", "type", "status", "summary"]
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-    let evidence_follow: Vec<String> = [
-        "supports",
-        "contradicts",
-        "depends_on",
-        "related",
-        "supported_by",
-        "contradicted_by",
-        "depended_on_by",
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect();
-    let reviser_follow: Vec<String> = [
-        "related",
-        "supports",
-        "depends_on",
-        "supported_by",
-        "depended_on_by",
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect();
-
-    profiles.insert(
-        "investigator".to_owned(),
-        build_two_section_profile(
-            "Focal entry with verification tail and 1-hop relations",
-            1200,
-            (
-                "focal",
-                600,
-                &[("verification", 5), ("work_log", 3), ("comment", 3)],
-            ),
-            ("linked", 600, &evidence_follow, &keep_summary),
-        ),
-    );
-    profiles.insert(
-        "research-worker".to_owned(),
-        build_two_section_profile(
-            "Research worker context: focal entry, verifications/sweeps, and 1-hop evidence",
-            2400,
-            (
-                "focal",
-                1200,
-                &[
-                    ("verification", 8),
-                    ("sweep", 5),
-                    ("challenge", 5),
-                    ("work_log", 5),
-                ],
-            ),
-            ("evidence", 1200, &evidence_follow, &keep_summary),
-        ),
-    );
-    profiles.insert(
-        "editorial-reviser".to_owned(),
-        build_two_section_profile(
-            "Editorial reviser context: draft body, pass logs, review notes, and sources",
-            3500,
-            (
-                "draft",
-                2200,
-                &[
-                    ("pass_log", 10),
-                    ("review", 5),
-                    ("comment", 5),
-                    ("challenge", 5),
-                ],
-            ),
-            ("sources", 1300, &reviser_follow, &keep_summary),
-        ),
-    );
-    profiles.insert(
-        "editorial-fact-checker".to_owned(),
-        build_two_section_profile(
-            "Adversarial editorial fact-checker context: draft anchors, verifications, challenges, sweeps, and evidence",
-            4000,
-            (
-                "draft",
-                2000,
-                &[
-                    ("verification", 15),
-                    ("challenge", 10),
-                    ("sweep", 5),
-                    ("pass_log", 10),
-                    ("review", 5),
-                    ("comment", 10),
-                ],
-            ),
-            ("evidence", 2000, &evidence_follow, &keep_summary),
-        ),
-    );
-    profiles
-}
-
-fn build_two_section_profile(
-    description: &str,
-    budget_words: usize,
-    focal_spec: (&str, usize, &[(&str, usize)]),
-    refs_spec: (&str, usize, &[String], &[String]),
-) -> OrientProfileSpec {
-    let mut meta_tail = BTreeMap::new();
-    for (k, n) in focal_spec.2 {
-        meta_tail.insert((*k).to_owned(), *n);
-    }
-    OrientProfileSpec {
-        description: Some(description.to_owned()),
-        budget_words,
-        meta_tail_cap_words: None,
-        priority_kinds: Vec::new(),
-        sections: vec![
-            OrientSectionSpec {
-                name: focal_spec.0.to_owned(),
-                source: "entry".to_owned(),
-                id: Some("{id}".to_owned()),
-                cap_words: Some(focal_spec.1),
-                meta_tail,
-                ..OrientSectionSpec::default()
-            },
-            OrientSectionSpec {
-                name: refs_spec.0.to_owned(),
-                source: "refs".to_owned(),
-                follow: refs_spec.2.to_vec(),
-                keep: refs_spec.3.to_vec(),
-                cap_words: Some(refs_spec.1),
-                ..OrientSectionSpec::default()
-            },
-        ],
     }
 }

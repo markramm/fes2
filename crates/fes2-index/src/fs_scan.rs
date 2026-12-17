@@ -62,7 +62,7 @@ fn walk_dir_md(
             .metadata()
             .map_err(|err| io_to_fes_error(&err, err.to_string()))?;
         if meta.is_dir() {
-            if name_str == "_templates" || schema.is_ignored_dir(&rel_str) {
+            if name_str.eq_ignore_ascii_case("_templates") || schema.is_ignored_dir(&rel_str) {
                 continue;
             }
             walk_dir_md(base, &path, schema, out)?;

@@ -310,6 +310,7 @@ fn migrate_combines_pin_ids_normalize_types_and_qualify_cross_kb_links() {
         .execute(Request::Migrate(MigrateRequest {
             source: out.clone(),
             in_place: true,
+            force: true,
             pin_ids: true,
             normalize_types: true,
             qualify_cross_kb_links: true,
@@ -381,6 +382,7 @@ fn migrate_v1_to_v2_combines_normalize_types_and_qualify_cross_kb_links() {
         .execute(Request::Migrate(MigrateRequest {
             source: v1_out.clone(),
             in_place: true,
+            force: true,
             normalize_types: true,
             qualify_cross_kb_links: true,
             ..MigrateRequest::default()

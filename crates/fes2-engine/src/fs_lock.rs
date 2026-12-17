@@ -484,7 +484,7 @@ fn copy_non_entry_inner(
             let is_md = path
                 .extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("md"));
-            let copy_md = fname.eq_ignore_ascii_case("README.md")
+            let copy_md = (cur_src == ctx.src_root && fname.eq_ignore_ascii_case("README.md"))
                 || is_ignored_by_globs(ctx.ignore_globs, &rel_str);
             if !is_md || copy_md {
                 if let Some(parent) = target.parent() {

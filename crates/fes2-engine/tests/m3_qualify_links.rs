@@ -182,6 +182,7 @@ fn migrate_qualify_cross_kb_links_dry_run_out_in_place_and_idempotency() {
         .execute(Request::Migrate(MigrateRequest {
             source: out.clone(),
             in_place: true,
+            force: true,
             qualify_cross_kb_links: true,
             ..MigrateRequest::default()
         }))
@@ -204,6 +205,7 @@ fn migrate_qualify_cross_kb_links_dry_run_out_in_place_and_idempotency() {
         .execute(Request::Migrate(MigrateRequest {
             source: src.clone(),
             in_place: true,
+            force: true,
             qualify_cross_kb_links: true,
             ..MigrateRequest::default()
         }))
@@ -238,6 +240,7 @@ fn migrate_pin_ids_plus_qualify_cross_kb_links_works_across_kbs() {
         .execute(Request::Migrate(MigrateRequest {
             source: src.clone(),
             in_place: true,
+            force: true,
             pin_ids: true,
             qualify_cross_kb_links: true,
             ..MigrateRequest::default()
@@ -392,6 +395,7 @@ fn lint_broken_link_respects_authz_and_roundtrips_with_migrate() {
         .execute(Request::Migrate(MigrateRequest {
             source: src.clone(),
             in_place: true,
+            force: true,
             qualify_cross_kb_links: true,
             ..MigrateRequest::default()
         }))

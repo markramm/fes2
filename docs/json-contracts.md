@@ -160,7 +160,7 @@ MCP preserves the static 15-tool surface (`ADR-0003`):
 
 ---
 
-## 5. HTTP Daemon Security, Sessions & Host-Op Authorization (`fes2 serve`)
+## 6. HTTP Daemon Security, Sessions & Host-Op Authorization (`fes2 serve`)
 
 - **Loopback `Host` & Exact `Origin` CSRF Guards (`403 Forbidden`):**
   - Every HTTP request must carry a loopback `Host` header (`127.0.0.1[:port]`, `localhost[:port]`, or `[::1][:port]`).
@@ -177,3 +177,16 @@ MCP preserves the static 15-tool surface (`ADR-0003`):
   - Under policy auth (`DaemonConfig.authorizer.is_some()`), Unix socket requests pin `Principal` to `Principal::local("unix-local")` and ignore caller-supplied `wire.principal`.
 - **Host-Level Filesystem Operations (`init`, `migrate`, `feedback`):**
   - `Request::Init`, `Request::Migrate`, and `Request::Feedback` require `AuthMode::Local` plus `Capability::Admin` across `"*"` and all loaded KBs. HTTP RPC/MCP callers (`AuthMode::Token`) and restricted principals are rejected with `PERMISSION_DENIED` (and CLI daemon routing bypasses the daemon for `init`, `migrate`, and `feedback`).
+
+---
+
+## 7. Migration & Read-Only KB Contracts (`migrate`, `KbSchema.read_only`)
+
+- **Read-only KB enforcement (`kb.yaml`):**
+  - `read_only: true` (default `false`) marks a KB as immutable at runtime.
+  - All mutating requests targeting a read-only KB (`create`, `patch`, `delete`, `claim`, `release`, `transition`, `annotate`, `meta_resolve`, `schema_evolve`) fail with `PERMISSION_DENIED`.
+- **Fail-closed `--in-place` migration:**
+  - `migrate --in-place` without `--force` fails with `CONFLICT` when the source directory is dirty, is not inside a git work tree, or is gitignored inside a parent git repository.
+- **Lossless meta merge & skipped accounting (`MigrateOutcome`):**
+  - Re-running `migrate` merges `.kb/meta/<encoded-id>.jsonl` idempotently by deterministic record ID and content fingerprint, preserving hand-authored destination records and merging newly added source records on `--out --force`.
+  - Unparseable files and `--max-entries`-excluded files are reported in `skipped` and `warnings`; unparseable files are also copied verbatim into `--out` so non-migrated files never vanish silently.

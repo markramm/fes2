@@ -486,6 +486,7 @@ fn migrate_pin_ids_second_run_is_idempotent() {
         MigrateRequest {
             source: pinned.clone(),
             in_place: true,
+            force: true,
             pin_ids: true,
             ..MigrateRequest::default()
         },

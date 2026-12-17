@@ -50,6 +50,14 @@ impl<'a> ScopedLibrary<'a> {
     }
 
     pub fn permits(&self, kb: &str, cap: Capability) -> bool {
+        if cap != Capability::Read
+            && self
+                .ctx
+                .resolve_kb(Some(kb))
+                .is_ok_and(|h| h.schema().read_only)
+        {
+            return false;
+        }
         self.auth.permits(self.principal, kb, cap)
     }
 
@@ -64,7 +72,12 @@ impl<'a> ScopedLibrary<'a> {
     pub fn authorized_handles(&self, cap: Capability) -> Vec<&'a KbHandle> {
         self.ctx
             .handles()
-            .filter(|h| self.auth.permits(self.principal, h.name(), cap))
+            .filter(|h| {
+                if cap != Capability::Read && h.schema().read_only {
+                    return false;
+                }
+                self.auth.permits(self.principal, h.name(), cap)
+            })
             .collect()
     }
 
@@ -89,6 +102,20 @@ impl<'a> ScopedLibrary<'a> {
     }
 
     pub fn require_capability(&self, kb: &str, cap: Capability) -> Result<(), FesError> {
+        if cap != Capability::Read
+            && self
+                .ctx
+                .resolve_kb(Some(kb))
+                .is_ok_and(|h| h.schema().read_only)
+        {
+            return Err(FesError::new(
+                ErrorCode::PermissionDenied,
+                format!(
+                    "knowledge base '{kb}' is read_only; permission '{}' denied",
+                    cap.as_str()
+                ),
+            ));
+        }
         if self.auth.permits(self.principal, kb, cap) {
             return Ok(());
         }
