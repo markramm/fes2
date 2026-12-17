@@ -1,0 +1,1 @@
+{"id":"m-1797488362217-0","ts":"2026-12-17T06:19:22.217Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"note":"Cross-KB blocker sync shipped in CR2 Worker 2 (4f5720b) and [parked] badge in queue board shipped in Hallway Fix Worker 2 (4f2a1b0); remaining scope is preserving extra custom ask keys in queue asks JSON."}

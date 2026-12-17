@@ -1,11 +1,11 @@
 ---
 id: m3-queue-cross-kb-blocker-sync-and-ask-extra-fields
-title: "M3.x: Sync cross-KB blockers on single-KB queue commands and preserve ask metadata"
+title: "M3.x: Preserve extra custom ask object fields in queue asks JSON"
 type: backlog_item
 effort: S
 kind: feature
 milestone: M3
-priority: medium
+priority: low
 rank: 30
 status: proposed
 tags:

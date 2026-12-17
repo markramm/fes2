@@ -1,6 +1,6 @@
 ---
 id: m4-protected-pins-macos-ci-release-rehearsal-and-heavy-lock
-title: "M4: Protected pins manifest, macOS CI leg, changelog.d release rehearsal, and cross-worktree heavy_lock"
+title: "M4: Protected pins manifest, changelog.d release rehearsal, and cross-worktree heavy_lock"
 type: backlog_item
 summary: "Add a single-source protected-pins manifest with CI enforcement, a macOS case-insensitive FS CI leg, collision-free changelog.d fragments with dry-run release rehearsal, and a kernel-flock heavy_lock helper for multi-worktree workstations."
 effort: S

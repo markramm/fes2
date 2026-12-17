@@ -1,6 +1,6 @@
 ---
 id: m3-registry-toml-edit-and-link-date-validation
-title: "M3 follow-up: toml_edit registry preservation, link/date validation, and markdown parity"
+title: "M3 follow-up: toml_edit registry preservation, link validation, and markdown parity"
 type: backlog_item
 summary: "Capture deferred m3-5 Stage 2 UX and validation polish: toml_edit comment preservation + advisory config lock, kb add --force/duplicate-path guards, link/date pre-write validation, tags JSON hits omission, library list/untrust, and full markdown coverage."
 effort: S

@@ -8,7 +8,7 @@ kind: docs
 milestone: M4
 priority: high
 rank: 8
-status: proposed
+status: done
 touches:
   - fes2-model
   - fes2-protocols

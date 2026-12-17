@@ -1,0 +1,1 @@
+{"id":"m-1797488362290-0","ts":"2026-12-17T06:19:22.290774Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"note":"macOS CI leg (3-OS ubuntu/macos/windows matrix) shipped in Lane 4 (28f883b); remaining scope is protected pins manifest, changelog.d release rehearsal, and heavy_lock."}
