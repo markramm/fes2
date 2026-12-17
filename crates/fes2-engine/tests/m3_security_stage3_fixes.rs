@@ -157,7 +157,7 @@ fn atomic_write_preserves_existing_permissions_and_patch_blocks_symlink_escape()
             }],
             expect_hash: None,
             reason: None,
-            dry_run: false,
+            ..Default::default()
         }))
         .unwrap();
     assert_eq!(
@@ -193,7 +193,7 @@ fn atomic_write_preserves_existing_permissions_and_patch_blocks_symlink_escape()
             }],
             expect_hash: None,
             reason: None,
-            dry_run: false,
+            ..Default::default()
         }))
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::InvalidArgument);

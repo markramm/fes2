@@ -182,7 +182,7 @@ fn patch_entry_rpc(
             }],
             expect_hash: None,
             reason: None,
-            dry_run: false,
+            ..Default::default()
         }),
     )?;
     assert_eq!(resp["ok"], true, "patch {kb}:{id} failed: {resp}");

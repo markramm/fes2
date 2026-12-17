@@ -15,8 +15,8 @@ pub use anchor::{
     evaluate_verification, parse_meta_jsonl,
 };
 pub use document::{
-    parse_entry, parse_entry_lenient, BlockSpan, FrontmatterKeySpan, HeadingSpan, ParsedEntry,
-    WikilinkRef,
+    compute_layer_hashes, parse_entry, parse_entry_lenient, BlockSpan, FrontmatterKeySpan,
+    HeadingSpan, ParsedEntry, WikilinkRef,
 };
 pub use markdown_embeds::AssetEmbedRef;
 pub use patcher::{

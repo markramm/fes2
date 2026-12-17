@@ -212,7 +212,7 @@ fn unique_while_open_conflict_has_violation_and_non_empty_false_allows_empty_lis
             field: "checks".into(),
             value: json!({"reviewer": "alice", "sources": ["sec-filing"]}),
         }],
-        dry_run: false,
+        ..Default::default()
     }))?
     else {
         panic!("expected Write outcome");

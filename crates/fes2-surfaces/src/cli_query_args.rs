@@ -153,6 +153,12 @@ pub struct PatchArgs {
     /// Whole-file `blake3:...` CAS guard (refuses write with `CONFLICT` if file changed)
     #[arg(long = "expect-hash")]
     pub expect_hash: Option<String>,
+    /// Body-only `blake3:...` CAS guard (refuses write with `CONFLICT` if body changed; allows concurrent frontmatter edits)
+    #[arg(long = "expect-body-hash")]
+    pub expect_body_hash: Option<String>,
+    /// Frontmatter-only `blake3:...` CAS guard (refuses write with `CONFLICT` if frontmatter changed; allows concurrent body edits)
+    #[arg(long = "expect-frontmatter-hash")]
+    pub expect_frontmatter_hash: Option<String>,
     /// Explanation required by guarded `state_machine` transitions
     #[arg(long)]
     pub reason: Option<String>,
@@ -177,6 +183,9 @@ pub struct PatchArgs {
     /// Replace paragraph carrying trailing `^<BLOCK_ID>` while preserving the `^block-id` anchor (requires `--content` or `--content-file`)
     #[arg(long = "replace-block")]
     pub replace_block: Option<String>,
+    /// Replace entire Markdown body from file path (or `-` for stdin) while preserving YAML frontmatter bytes verbatim
+    #[arg(long = "replace-body", value_name = "FILE")]
+    pub replace_body: Option<PathBuf>,
     /// Markdown text payload for `--replace-section`, `--append-section`, or `--replace-block`
     #[arg(
         long = "content",
@@ -300,6 +309,12 @@ pub struct LinkArgs {
     /// Whole-file `blake3:...` CAS guard (refuses write with `CONFLICT` if file changed)
     #[arg(long = "expect-hash")]
     pub expect_hash: Option<String>,
+    /// Body-only `blake3:...` CAS guard (refuses write with `CONFLICT` if body changed; allows concurrent frontmatter edits)
+    #[arg(long = "expect-body-hash")]
+    pub expect_body_hash: Option<String>,
+    /// Frontmatter-only `blake3:...` CAS guard (refuses write with `CONFLICT` if frontmatter changed; allows concurrent body edits)
+    #[arg(long = "expect-frontmatter-hash")]
+    pub expect_frontmatter_hash: Option<String>,
     /// Preview unified diff without writing bytes
     #[arg(long = "dry-run")]
     pub dry_run: bool,

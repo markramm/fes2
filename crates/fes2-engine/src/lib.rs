@@ -42,6 +42,7 @@ mod ops_read;
 mod ops_schema;
 mod ops_sync;
 mod ops_write;
+mod ops_write_cas;
 mod ops_write_paths;
 pub mod registry;
 mod registry_helpers;

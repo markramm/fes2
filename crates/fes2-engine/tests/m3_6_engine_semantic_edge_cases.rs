@@ -389,7 +389,7 @@ fn partial_stale_embedding_honesty_caps_verdict_at_weak() {
                 field: "summary".into(),
                 value: json!("Edited without re-embedding"),
             }],
-            dry_run: false,
+            ..Default::default()
         }),
     )
     .unwrap();
@@ -499,7 +499,7 @@ fn run_non_semantic_read_and_write_ops(eng: &Engine) {
             field: "summary".into(),
             value: json!("Updated without semantic trap"),
         }],
-        dry_run: false,
+        ..Default::default()
     }))
     .unwrap();
     eng.execute(Request::MetaAppend(MetaAppendRequest {

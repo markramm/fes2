@@ -159,7 +159,7 @@ fn heartbeat_rejects_parked_item_after_cache_wipe() {
             field: "parked_awaiting".into(),
             value: json!("ops-approval"),
         }],
-        dry_run: false,
+        ..Default::default()
     }))
     .unwrap();
     drop(eng);

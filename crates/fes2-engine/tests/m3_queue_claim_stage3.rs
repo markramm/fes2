@@ -87,7 +87,7 @@ fn patch_ops(eng: &Engine, id: &str, reason: Option<&str>, ops: Vec<PatchOp>) {
         expect_hash: None,
         reason: reason.map(str::to_owned),
         ops,
-        dry_run: false,
+        ..Default::default()
     }))
     .unwrap();
 }

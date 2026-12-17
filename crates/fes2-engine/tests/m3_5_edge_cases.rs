@@ -399,7 +399,7 @@ fn software_template_dry_run_today_and_standards_crud() {
                 field: "validates".into(),
                 value: json!("adr-0001"),
             }],
-            dry_run: false,
+            ..Default::default()
         }))
         .unwrap();
     assert!(matches!(patched, Outcome::Write(w) if w.changed));

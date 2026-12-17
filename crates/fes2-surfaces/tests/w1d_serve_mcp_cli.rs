@@ -338,7 +338,7 @@ fn mcp_schemas_have_property_descriptions_compact_text_and_clean_errors() {
     let ops_one_of = patch_tool["inputSchema"]["properties"]["ops"]["items"]["oneOf"]
         .as_array()
         .expect("kb_patch.ops.items.oneOf must be documented");
-    assert_eq!(ops_one_of.len(), 7);
+    assert_eq!(ops_one_of.len(), 8);
 
     // 2. Compact 1-6 line content[0].text without duplicating JSON dump
     for idx in [1usize, 3, 8, 9, 10] {

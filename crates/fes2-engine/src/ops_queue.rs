@@ -505,7 +505,7 @@ pub fn exec_queue_transition(
                 field: state_field,
                 value: serde_json::Value::String(req.to_status.clone()),
             }],
-            dry_run: false,
+            ..PatchRequest::default()
         },
     )?;
     if write_out.changed || from_status != req.to_status {

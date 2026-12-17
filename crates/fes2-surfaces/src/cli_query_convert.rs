@@ -183,6 +183,8 @@ pub(crate) fn build_link_request(l: LinkArgs) -> Result<Request, FesError> {
         kb: l.kb,
         id: l.src,
         expect_hash: l.expect_hash,
+        expect_body_hash: None,
+        expect_frontmatter_hash: None,
         reason: None,
         ops: vec![PatchOp::Append {
             field,
@@ -252,13 +254,15 @@ pub(crate) fn build_patch_request(p: PatchArgs) -> Result<Request, FesError> {
     if ops.is_empty() {
         return Err(FesError::new(
             ErrorCode::InvalidArgument,
-            "patch requires at least one operation (--set, --append, --remove, --unset, --replace-section, --append-section, or --replace-block)",
+            "patch requires at least one operation (--set, --append, --remove, --unset, --replace-section, --append-section, --replace-block, or --replace-body)",
         ));
     }
     Ok(Request::Patch(PatchRequest {
         kb: p.kb,
         id: p.id,
         expect_hash: p.expect_hash,
+        expect_body_hash: p.expect_body_hash,
+        expect_frontmatter_hash: p.expect_frontmatter_hash,
         reason: p.reason,
         ops,
         dry_run: p.dry_run,
@@ -326,6 +330,20 @@ fn append_body_patch_ops(p: &PatchArgs, ops: &mut Vec<PatchOp>) -> Result<(), Fe
             block_id: b.clone(),
             content: text,
         });
+    }
+    if let Some(body_path) = &p.replace_body {
+        if needs_content
+            && p.content_file.as_deref() == Some(Path::new("-"))
+            && body_path == Path::new("-")
+        {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                "cannot read stdin '-' for both --replace-body and --content-file",
+            ));
+        }
+        let body_text =
+            read_optional_text_input(None, Some(body_path.as_path()))?.unwrap_or_default();
+        ops.push(PatchOp::ReplaceBody { content: body_text });
     }
     Ok(())
 }

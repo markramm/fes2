@@ -58,6 +58,9 @@ pub enum PatchOp {
         block_id: String,
         content: String,
     },
+    ReplaceBody {
+        content: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -239,13 +242,17 @@ pub struct CreateRequest {
     pub dry_run: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PatchRequest {
     #[serde(default)]
     pub kb: Option<String>,
     pub id: String,
     #[serde(default)]
     pub expect_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect_body_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect_frontmatter_hash: Option<String>,
     #[serde(default)]
     pub reason: Option<String>,
     pub ops: Vec<PatchOp>,

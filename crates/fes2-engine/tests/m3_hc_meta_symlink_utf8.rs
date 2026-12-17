@@ -263,11 +263,11 @@ fn non_utf8_binary_md_is_isolated_across_sync_query_get_patch_and_lint() -> Test
         id: "healthy-1".into(),
         expect_hash: Some(got.content_hash),
         reason: None,
-        dry_run: false,
         ops: vec![PatchOp::Set {
             field: "title".into(),
             value: json!("Healthy Entry Patched"),
         }],
+        ..Default::default()
     }))?
     else {
         return Err("expected Write outcome".into());

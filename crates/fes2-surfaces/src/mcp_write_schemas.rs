@@ -27,7 +27,7 @@ pub(crate) fn write_entry_tools() -> Vec<Value> {
         ),
         tool_def(
             "kb_patch",
-            "Surgically patch frontmatter fields, headings, or ^blocks without reformatting untouched bytes (supports expect_hash CAS).",
+            "Surgically patch frontmatter fields, headings, ^blocks, or full Markdown body without reformatting untouched bytes (supports whole-file and disjoint-layer blake3 CAS).",
             json!({
                 "type": "object",
                 "required": ["id", "ops"],
@@ -35,11 +35,13 @@ pub(crate) fn write_entry_tools() -> Vec<Value> {
                     "kb": { "type": "string", "description": "Optional knowledge base name when 'id' is unqualified." },
                     "id": { "type": "string", "description": "Entry ID or 'kb:id' handle to patch." },
                     "expect_hash": { "type": "string", "description": "Whole-file 'blake3:...' CAS guard hash; refuses write with CONFLICT if changed." },
+                    "expect_body_hash": { "type": "string", "description": "Body-only 'blake3:...' CAS guard hash; refuses write with CONFLICT if body changed while allowing concurrent frontmatter edits." },
+                    "expect_frontmatter_hash": { "type": "string", "description": "Frontmatter-only 'blake3:...' CAS guard hash; refuses write with CONFLICT if frontmatter changed while allowing concurrent body edits." },
                     "reason": { "type": "string", "description": "Explanation required by guarded state_machine transitions." },
                     "ops": {
                         "type": "array",
                         "minItems": 1,
-                        "description": "Ordered list of surgical patch operations (`set`, `append`, `remove`, `unset`, `replace_section`, `append_section`, `replace_block`).",
+                        "description": "Ordered list of surgical patch operations (`set`, `append`, `remove`, `unset`, `replace_section`, `append_section`, `replace_block`, `replace_body`).",
                         "items": patch_op_item_schema()
                     },
                     "dry_run": { "type": "boolean", "description": "Preview unified diff and simulated epistemic_state without writing to disk." }
@@ -162,6 +164,16 @@ fn patch_op_item_schema() -> Value {
                     "op": { "type": "string", "const": "replace_block", "description": "Operation name ('replace_block')." },
                     "block_id": { "type": "string", "description": "Target block anchor ID (with or without leading '^')." },
                     "content": { "type": "string", "description": "Replacement paragraph Markdown." }
+                },
+                "additionalProperties": false
+            },
+            {
+                "type": "object",
+                "description": "Replace the entire Markdown body while preserving YAML frontmatter bytes verbatim.",
+                "required": ["op", "content"],
+                "properties": {
+                    "op": { "type": "string", "const": "replace_body", "description": "Operation name ('replace_body')." },
+                    "content": { "type": "string", "description": "Replacement Markdown body content." }
                 },
                 "additionalProperties": false
             }

@@ -189,6 +189,7 @@ fn init_canonicalizes_dot_dir_create_rejects_dup_id_and_dry_run_keeps_contested_
                 content: "Value is 99.".into(),
             }],
             dry_run: true,
+            ..Default::default()
         }))
         .unwrap()
     else {

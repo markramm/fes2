@@ -152,7 +152,7 @@ fn cas_conflict_refuses_stale_patch_with_retryable_flag() {
                 field: "status".into(),
                 value: json!("verified"),
             }],
-            dry_run: false,
+            ..Default::default()
         }))
         .unwrap_err();
     assert_eq!(cas_err.code, ErrorCode::Conflict);
@@ -204,7 +204,7 @@ fn truth_functional_workflow_propagates_refuted_premise_to_synthesis() {
                 field: "status".into(),
                 value: json!("refuted"),
             }],
-            dry_run: false,
+            ..Default::default()
         }))
         .unwrap();
 
@@ -366,6 +366,7 @@ fn query_hit_handle_and_hash_compose_into_dry_run_cas_patch() {
                 value: json!("refuted"),
             }],
             dry_run: true,
+            ..Default::default()
         }))
         .unwrap()
     else {
@@ -495,7 +496,7 @@ fn legacy_uppercase_id_read_patch_verify_and_lint_succeed() {
                 field: "tags".into(),
                 value: json!("audited"),
             }],
-            dry_run: false,
+            ..Default::default()
         }))
         .unwrap()
     else {

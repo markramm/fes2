@@ -64,6 +64,10 @@ pub struct ParsedEntry {
 }
 
 impl ParsedEntry {
+    pub fn frontmatter_raw_str(&self) -> &str {
+        &self.raw[..self.body_byte_start]
+    }
+
     pub fn body_str(&self) -> &str {
         &self.raw[self.body_byte_start..]
     }
@@ -156,6 +160,40 @@ pub(crate) fn split_lines_with_offsets(raw: &str) -> Vec<RawLine<'_>> {
         });
     }
     out
+}
+
+/// Returns the byte offset separating the raw frontmatter slice (including opening/closing `---`
+/// delimiters and the closing delimiter's trailing newline) from the raw Markdown body slice.
+pub(crate) fn frontmatter_body_split_offset(raw: &str) -> usize {
+    let has_bom = raw.starts_with('\u{feff}');
+    let bom_len = if has_bom { '\u{feff}'.len_utf8() } else { 0 };
+    let lines = split_lines_with_offsets(raw);
+    let Some(first) = lines.first() else {
+        return 0;
+    };
+    let first_clean = if has_bom {
+        &first.text[bom_len..]
+    } else {
+        first.text
+    };
+    if first_clean.trim_end() != "---" {
+        return bom_len;
+    }
+    for line in lines.iter().skip(1) {
+        if line.text.trim_end() == "---" {
+            return line.byte_end;
+        }
+    }
+    bom_len
+}
+
+/// Computes `(frontmatter_hash, body_hash)` as `blake3:<hex>` over the exact raw frontmatter
+/// slice `&raw[..body_start]` (including delimiters) and exact raw body slice `&raw[body_start..]`.
+pub fn compute_layer_hashes(raw: &str) -> (String, String) {
+    let split = frontmatter_body_split_offset(raw);
+    let fm_hash = crate::anchor::compute_blake3_hex(&raw.as_bytes()[..split]);
+    let body_hash = crate::anchor::compute_blake3_hex(&raw.as_bytes()[split..]);
+    (fm_hash, body_hash)
 }
 
 pub fn parse_entry(raw: &str) -> Result<ParsedEntry, FesError> {
