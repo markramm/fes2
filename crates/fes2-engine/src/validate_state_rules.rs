@@ -343,7 +343,7 @@ fn is_entry_settled(
     fields
         .get(state_field)
         .and_then(serde_json::Value::as_str)
-        .is_some_and(|st| settled.iter().any(|s| s == st))
+        .is_some_and(|st| settled.iter().any(|s| s.eq_ignore_ascii_case(st)))
 }
 
 fn extract_open_dedupe_key<'a>(

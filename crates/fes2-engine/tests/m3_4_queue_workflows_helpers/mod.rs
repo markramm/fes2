@@ -78,6 +78,7 @@ pub fn claim(
         worker_id: worker.into(),
         run_id: None,
         ttl_secs: 300,
+        durable: false,
     };
     Ok(unwrap_outcome!(
         engine.execute(Request::QueueClaim(req))?,
@@ -94,9 +95,11 @@ pub fn park_item(
     engine.execute(Request::QueuePark(QueueParkRequest {
         kb: None,
         id: id.into(),
+        worker_id: None,
         awaiting: awaiting.into(),
         retest_after: retest.map(str::to_owned),
         expect_hash: None,
+        force: false,
     }))
 }
 
@@ -119,6 +122,7 @@ pub fn pull_next(engine: &Engine, worker: &str) -> QueuePullNextOutcome {
         worker_id: Some(worker.into()),
         run_id: None,
         ttl_secs: 300,
+        durable: false,
     };
     unwrap_outcome!(
         exec_ok(engine, Request::QueuePullNext(req)),
@@ -182,6 +186,7 @@ pub fn submit_item(
         worker_id: worker.map(str::to_owned),
         note: note.map(str::to_owned),
         expect_hash: None,
+        force: false,
     };
     Ok(unwrap_outcome!(
         engine.execute(Request::QueueSubmit(req))?,

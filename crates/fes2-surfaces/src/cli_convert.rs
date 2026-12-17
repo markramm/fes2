@@ -89,6 +89,7 @@ fn into_core_request(cmd: Commands, base_cwd: &Path) -> Result<Request, FesError
             budget,
             claim,
             ttl,
+            durable,
             cold_copy,
             from_index,
         } => Ok(Request::Orient(OrientRequest {
@@ -98,6 +99,7 @@ fn into_core_request(cmd: Commands, base_cwd: &Path) -> Result<Request, FesError
             budget_words: budget,
             claim_worker: claim,
             claim_ttl_secs: ttl,
+            claim_durable: durable,
             cold_copy,
             from_index,
         })),

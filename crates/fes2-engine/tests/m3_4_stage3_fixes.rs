@@ -104,9 +104,11 @@ fn park_normalizes_unpadded_retest_after_date_and_review_requires_review_state()
     eng.execute(Request::QueuePark(QueueParkRequest {
         kb: None,
         id: "item-park".into(),
+        worker_id: None,
         awaiting: "upstream".into(),
         retest_after: Some("2026-2-5".into()),
         expect_hash: None,
+        force: false,
     }))
     .unwrap();
 
@@ -149,6 +151,7 @@ fn excessive_lease_ttl_returns_invalid_argument_without_panicking() {
             worker_id: "worker-a".into(),
             run_id: None,
             ttl_secs: u64::MAX,
+            durable: false,
         }))
         .unwrap_err();
     assert_eq!(claim_err.code, ErrorCode::InvalidArgument);
@@ -159,6 +162,7 @@ fn excessive_lease_ttl_returns_invalid_argument_without_panicking() {
             worker_id: Some("worker-a".into()),
             run_id: None,
             ttl_secs: u64::MAX,
+            durable: false,
         }))
         .unwrap_err();
     assert_eq!(pull_err.code, ErrorCode::InvalidArgument);

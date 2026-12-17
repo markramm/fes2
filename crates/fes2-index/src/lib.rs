@@ -30,6 +30,7 @@ pub mod vec_store;
 pub use epistemic::compute_epistemic_summary;
 pub use fs_scan::canonical_index_dump;
 pub use index_fallback::IndexedEntryRecord;
+pub use lease::{ClaimLeaseOutcome, LeaseKey};
 pub use neighbors::{traverse_neighbors, NeighborsQuery};
 pub use protocol_read::haversine_km;
 pub use query::{

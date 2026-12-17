@@ -43,6 +43,7 @@ fn read_query_tools() -> Vec<Value> {
                     "budget_words": { "type": "integer", "minimum": 1, "description": "Override word budget cap from the orient profile." },
                     "claim_worker": { "type": "string", "description": "Atomically acquire a WAL TTL lease on the focal entry for this worker ID (mutates WAL lease state)." },
                     "claim_ttl_secs": { "type": "integer", "minimum": 1, "description": "Lease TTL in seconds when 'claim_worker' is passed (defaults to 1800)." },
+                    "claim_durable": { "type": "boolean", "description": "Persist the 'claim_worker' claim durably on disk (status/assignee + .kb/meta/) so it survives cache rebuilds." },
                     "cold_copy": { "type": "boolean", "description": "Strip all frontmatter fields, meta_tail, and linked sections; emit prose body only for blind review." },
                     "from_index": { "type": "boolean", "description": "Allow reading indexed KB summaries, focal metadata, and body from SQLite cache when source KB folders are unreadable." }
                 },

@@ -4,10 +4,12 @@ use std::path::Path;
 
 pub struct SqliteIndex {
     pub(crate) conn: Connection,
+    pub(crate) lease_conn: Option<Connection>,
 }
 
 const LEASE_TABLE_DDL: &str = "
 CREATE TABLE IF NOT EXISTS idx_lease (
+    kb_root_key TEXT NOT NULL,
     kb TEXT NOT NULL,
     id TEXT NOT NULL,
     worker_id TEXT NOT NULL,
@@ -15,8 +17,9 @@ CREATE TABLE IF NOT EXISTS idx_lease (
     claimed_at TEXT NOT NULL,
     heartbeat_at TEXT NOT NULL,
     expires_at TEXT NOT NULL,
-    PRIMARY KEY (kb, id)
-);";
+    PRIMARY KEY (kb_root_key, id)
+);
+CREATE INDEX IF NOT EXISTS idx_lease_kb_root ON idx_lease (kb_root_key);";
 
 const SCHEMA_DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS idx_kb_state (
@@ -128,6 +131,7 @@ CREATE TABLE IF NOT EXISTS idx_span (
 CREATE INDEX IF NOT EXISTS idx_span_entry ON idx_span (kb, id);
 
 CREATE TABLE IF NOT EXISTS idx_lease (
+    kb_root_key TEXT NOT NULL,
     kb TEXT NOT NULL,
     id TEXT NOT NULL,
     worker_id TEXT NOT NULL,
@@ -135,8 +139,9 @@ CREATE TABLE IF NOT EXISTS idx_lease (
     claimed_at TEXT NOT NULL,
     heartbeat_at TEXT NOT NULL,
     expires_at TEXT NOT NULL,
-    PRIMARY KEY (kb, id)
+    PRIMARY KEY (kb_root_key, id)
 );
+CREATE INDEX IF NOT EXISTS idx_lease_kb_root ON idx_lease (kb_root_key);
 
 CREATE TABLE IF NOT EXISTS idx_temporal (
     kb TEXT NOT NULL,
@@ -256,6 +261,9 @@ impl SqliteIndex {
                     ErrorCode::IoError,
                     format!("failed to create cache dir '{}': {err}", parent.display()),
                 )
+                .with_suggestion(
+                    "Set FES2_CACHE_DIR to a writable shared cache directory so all agents share one lease database.",
+                )
             })?;
         }
         let conn = Connection::open(db_path).map_err(|err| {
@@ -263,8 +271,15 @@ impl SqliteIndex {
                 ErrorCode::IndexError,
                 format!("failed to open SQLite index '{}': {err}", db_path.display()),
             )
+            .with_suggestion(
+                "Verify cache directory permissions or set FES2_CACHE_DIR to a writable shared cache directory.",
+            )
         })?;
-        Self::init_conn(conn)
+        let lease_conn = match db_path.parent() {
+            Some(parent) => Some(open_shared_lease_conn(&parent.join("leases.db"))?),
+            None => None,
+        };
+        Self::init_conn(conn, lease_conn)
     }
 
     pub fn open_in_memory() -> Result<Self, FesError> {
@@ -274,10 +289,10 @@ impl SqliteIndex {
                 format!("failed to open in-memory SQLite index: {err}"),
             )
         })?;
-        Self::init_conn(conn)
+        Self::init_conn(conn, None)
     }
 
-    fn init_conn(conn: Connection) -> Result<Self, FesError> {
+    fn init_conn(conn: Connection, lease_conn: Option<Connection>) -> Result<Self, FesError> {
         conn.execute_batch(
             "PRAGMA busy_timeout = 10000;
              PRAGMA journal_mode = WAL;
@@ -312,7 +327,7 @@ impl SqliteIndex {
                 )
             })?;
         }
-        Ok(Self { conn })
+        Ok(Self { conn, lease_conn })
     }
 
     pub fn has_rtree_support(&self) -> bool {
@@ -323,11 +338,56 @@ impl SqliteIndex {
         &self.conn
     }
 
+    pub(crate) fn lease_conn_ref(&self) -> &Connection {
+        self.lease_conn.as_ref().unwrap_or(&self.conn)
+    }
+
+    pub(crate) fn lease_conn_mut(&mut self) -> &mut Connection {
+        self.lease_conn.as_mut().unwrap_or(&mut self.conn)
+    }
+
     /// Checkpoints and truncates `.db-wal` after large bulk syncs so disk footprint stays compact
     /// and subsequent short-lived CLI processes open `.db` without scanning a giant WAL.
     pub fn checkpoint_wal(&self) {
         let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        if let Some(lc) = &self.lease_conn {
+            let _ = lc.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        }
     }
+}
+
+fn open_shared_lease_conn(lease_db_path: &Path) -> Result<Connection, FesError> {
+    let conn = Connection::open(lease_db_path).map_err(|err| {
+        FesError::new(
+            ErrorCode::IndexError,
+            format!(
+                "failed to open shared SQLite lease DB '{}': {err}",
+                lease_db_path.display()
+            ),
+        )
+        .with_suggestion(
+            "Verify cache directory permissions or set FES2_CACHE_DIR to a writable shared cache directory.",
+        )
+    })?;
+    conn.execute_batch(
+        "PRAGMA busy_timeout = 10000;
+         PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = NORMAL;",
+    )
+    .map_err(|err| {
+        FesError::new(
+            ErrorCode::IndexError,
+            format!("failed to set SQLite WAL pragmas on lease DB: {err}"),
+        )
+    })?;
+    conn.execute_batch(LEASE_TABLE_DDL).map_err(|err| {
+        FesError::new(
+            ErrorCode::IndexError,
+            format!("failed to initialize shared lease schema: {err}"),
+        )
+    })?;
+    ensure_lease_schema_upgraded(&conn)?;
+    Ok(conn)
 }
 
 fn has_rtree_conn(conn: &Connection) -> bool {
@@ -349,7 +409,7 @@ fn ensure_lease_schema_upgraded(conn: &Connection) -> Result<(), FesError> {
         .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?
         .filter_map(Result::ok)
         .collect();
-    if !cols.iter().any(|c| c == "run_id") {
+    if !cols.iter().any(|c| c == "run_id") || !cols.iter().any(|c| c == "kb_root_key") {
         conn.execute_batch(&format!(
             "DROP TABLE IF EXISTS idx_lease; {LEASE_TABLE_DDL}"
         ))

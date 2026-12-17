@@ -194,7 +194,12 @@ fn queue_ready_respects_proposed_blockers_leases_and_pulse() {
         &["meta", "log", "t-dep", "--note", "Implemented fix"],
     )
     .unwrap();
-    let sub = run_fes_json(&kb_dir, &cache_dir, &["queue", "submit", "t-dep"]).unwrap();
+    let sub = run_fes_json(
+        &kb_dir,
+        &cache_dir,
+        &["queue", "submit", "t-dep", "--worker", "agent-1"],
+    )
+    .unwrap();
     assert_eq!(sub["action"], "transition:review");
     assert!(sub["lease"].is_null());
 

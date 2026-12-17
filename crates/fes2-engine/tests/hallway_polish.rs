@@ -319,6 +319,7 @@ fn queue_board_dedup_blockers_orient_newlines_and_schema_details() -> TestResult
         worker_id: "w-1".into(),
         run_id: None,
         ttl_secs: 600,
+        durable: false,
     }))?;
 
     let Outcome::QueueBoard(board) =
@@ -352,6 +353,7 @@ fn queue_board_dedup_blockers_orient_newlines_and_schema_details() -> TestResult
         budget_words: Some(15),
         claim_worker: None,
         claim_ttl_secs: None,
+        claim_durable: false,
         cold_copy: false,
         from_index: false,
     }))?

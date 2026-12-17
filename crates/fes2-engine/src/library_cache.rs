@@ -2,8 +2,54 @@ use crate::library::{LibraryContext, UserConfigToml};
 use fes2_index::SqliteIndex;
 use fes2_model::{ErrorCode, FesError};
 use fes2_patch::compute_blake3_hex;
+use std::fs::OpenOptions;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static CACHE_PROBE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn lexically_clean_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
+                    out.pop();
+                } else {
+                    out.push(comp);
+                }
+            }
+            Component::Normal(_) | Component::RootDir | Component::Prefix(_) => out.push(comp),
+        }
+    }
+    out
+}
+
+pub(crate) fn trust_violation_error(
+    canonical_toml: &Path,
+    resolved: &Path,
+    kb_name: &str,
+) -> FesError {
+    let cfg_hint = resolve_user_config_path().map_or_else(
+        || "~/.config/fes2/config.toml".to_owned(),
+        |(p, _)| p.display().to_string(),
+    );
+    FesError::new(
+        ErrorCode::LibraryTrustViolation,
+        format!(
+            ".fes2-library.toml at '{}' references outside path '{}' for KB '{kb_name}'",
+            canonical_toml.display(),
+            resolved.display()
+        ),
+    )
+    .with_suggestion(format!(
+        "Run `fes library trust '{}'` (or add it to trusted_library_files in {cfg_hint} / set FES2_TRUSTED_LIBRARY_FILES), or run from inside '{}'.",
+        canonical_toml.display(),
+        resolved.display()
+    ))
+}
 
 pub(crate) fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME")
@@ -110,11 +156,73 @@ pub(crate) fn is_unreadable_error(err: &FesError) -> bool {
     )
 }
 
+pub(crate) fn canonical_kb_root_key(root_dir: &Path) -> String {
+    let canonical = std::fs::canonicalize(root_dir).unwrap_or_else(|_| root_dir.to_path_buf());
+    compute_blake3_hex(canonical.to_string_lossy().as_bytes())
+}
+
+fn cache_dir_error(msg: String) -> FesError {
+    FesError::new(ErrorCode::IoError, msg).with_suggestion(
+        "Set FES2_CACHE_DIR to a writable shared cache directory so all agents share one lease database.",
+    )
+}
+
+fn ensure_writable_cache_dir(dir: &Path, source: &str) -> Result<PathBuf, FesError> {
+    std::fs::create_dir_all(dir).map_err(|err| {
+        cache_dir_error(format!(
+            "FeS2 cache directory '{}' (from {source}) is not writable: {err}",
+            dir.display()
+        ))
+    })?;
+    if !dir.is_dir() {
+        return Err(cache_dir_error(format!(
+            "FeS2 cache path '{}' (from {source}) is not a directory",
+            dir.display()
+        )));
+    }
+    let seq = CACHE_PROBE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let probe = dir.join(format!(".fes2-write-probe-{}-{seq}", std::process::id()));
+    let created = OpenOptions::new().write(true).create_new(true).open(&probe);
+    match created {
+        Ok(file) => {
+            drop(file);
+            let _ = std::fs::remove_file(&probe);
+            Ok(dir.to_path_buf())
+        }
+        Err(err) => Err(cache_dir_error(format!(
+            "FeS2 cache directory '{}' (from {source}) is not writable: {err}",
+            dir.display()
+        ))),
+    }
+}
+
+fn resolve_cache_dir(override_dir: Option<&Path>) -> Result<PathBuf, FesError> {
+    if let Some(dir) = override_dir {
+        return ensure_writable_cache_dir(dir, "cache_dir_override");
+    }
+    if let Some(env_dir) = env_non_empty("FES2_CACHE_DIR") {
+        let path = expand_tilde(&env_dir);
+        return ensure_writable_cache_dir(&path, "FES2_CACHE_DIR");
+    }
+    if let Some(xdg) = env_non_empty("XDG_CACHE_HOME") {
+        let candidate = expand_tilde(&xdg).join("fes2");
+        return ensure_writable_cache_dir(&candidate, "XDG_CACHE_HOME");
+    }
+    if let Some(home) = home_dir() {
+        let candidate = home.join(".cache").join("fes2");
+        return ensure_writable_cache_dir(&candidate, "HOME");
+    }
+    Err(cache_dir_error(
+        "cannot determine FeS2 cache directory: none of FES2_CACHE_DIR, XDG_CACHE_HOME, or HOME is set"
+            .to_owned(),
+    ))
+}
+
 pub(crate) fn compute_cache_db_path(
     library_name: &str,
     anchor_path: &Path,
     override_dir: Option<&Path>,
-) -> PathBuf {
+) -> Result<PathBuf, FesError> {
     let hash_full = compute_blake3_hex(anchor_path.to_string_lossy().as_bytes());
     let short_hash = hash_full
         .strip_prefix("blake3:")
@@ -123,30 +231,8 @@ pub(crate) fn compute_cache_db_path(
         .take(8)
         .collect::<String>();
     let db_filename = format!("{library_name}-{short_hash}.db");
-
-    if let Some(dir) = override_dir {
-        return dir.join(db_filename);
-    }
-    if let Ok(env_dir) = std::env::var("FES2_CACHE_DIR") {
-        if !env_dir.is_empty() {
-            return PathBuf::from(env_dir).join(db_filename);
-        }
-    }
-    if let Ok(xdg) = std::env::var("XDG_CACHE_HOME") {
-        if !xdg.is_empty() {
-            let candidate = PathBuf::from(xdg).join("fes2");
-            if std::fs::create_dir_all(&candidate).is_ok() {
-                return candidate.join(db_filename);
-            }
-        }
-    }
-    if let Some(home) = home_dir() {
-        let candidate = home.join(".cache").join("fes2");
-        if std::fs::create_dir_all(&candidate).is_ok() {
-            return candidate.join(db_filename);
-        }
-    }
-    std::env::temp_dir().join("fes2-cache").join(db_filename)
+    let cache_dir = resolve_cache_dir(override_dir)?;
+    Ok(cache_dir.join(db_filename))
 }
 
 pub fn sync_all_kbs(

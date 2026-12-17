@@ -32,6 +32,8 @@ mod ops_orient_file;
 mod ops_orient_index;
 mod ops_orient_sources;
 mod ops_queue;
+mod ops_queue_durable;
+mod ops_queue_gates;
 mod ops_queue_helpers;
 mod ops_queue_inspect;
 mod ops_queue_workflows;

@@ -15,12 +15,12 @@ types:
   person:
     description: "Editorial reviewer"
     default_path: "people/{id}.md"
-    fields:
-      role: { type: text }
+    fields: { role: { type: text } }
 
   pitch:
     description: "Editorial pitch with nested schedule and review verdicts"
     default_path: "pitches/{id}.md"
+    protocols: { claimable: { state: status, dispatchable_states: [ready] } }
     state_machine:
       field: status
       initial: draft
@@ -59,8 +59,7 @@ types:
             verdict: { type: select, options: [holds, fails], required: true }
             reviewer: { type: ref, target_types: [person] }
             evidence: { type: ref_list, target_types: [person] }
-      extra_meta:
-        type: object
+      extra_meta: { type: object }
 
   ticket:
     description: "Work item with explicit settled_states override on unique_while_open"
@@ -388,9 +387,11 @@ fn queue_transition(engine: &Engine, id: &str, to_status: &str) -> Result<Outcom
         kb: None,
         id: id.into(),
         to_status: to_status.into(),
+        worker_id: None,
         reason: None,
         expect_hash: None,
         release_lease: false,
+        force: false,
     }))
 }
 

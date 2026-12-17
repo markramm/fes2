@@ -153,6 +153,7 @@ fn pull_next_handles_empty_queue_and_concurrent_single_winner_race() {
                         worker_id: Some(format!("worker-{idx}")),
                         run_id: None,
                         ttl_secs: 300,
+                        durable: false,
                     }))
                 })
             })
@@ -202,6 +203,7 @@ fn submit_review_and_transition_record_structured_work_log_and_enforce_reason() 
                 worker_id: Some("dev-1".into()),
                 run_id: None,
                 ttl_secs: 300,
+                durable: false,
             }),
         )
         .unwrap()
@@ -229,7 +231,11 @@ fn submit_review_and_transition_record_structured_work_log_and_enforce_reason() 
     assert_eq!(rq.total, 1);
     assert_eq!(rq.items[0].id, "t-flow");
 
-    claim(&engine, "t-flow", "rev-lease").unwrap();
+    // Claiming an item in non-dispatchable `review` state is refused
+    assert_eq!(
+        claim(&engine, "t-flow", "rev-lease").unwrap_err().code,
+        ErrorCode::TransitionDenied
+    );
 
     let no_reason =
         review_item(&engine, "t-flow", ReviewVerdict::ChangesRequested, None).unwrap_err();
@@ -247,13 +253,7 @@ fn submit_review_and_transition_record_structured_work_log_and_enforce_reason() 
     );
     let still_review = check_ready(&engine, "t-flow");
     assert_eq!(still_review.status, "review");
-    assert_eq!(
-        still_review
-            .active_lease
-            .as_ref()
-            .map(|l| l.worker_id.as_str()),
-        Some("rev-lease")
-    );
+    assert!(still_review.active_lease.is_none());
 
     let chg = review_item(
         &engine,
@@ -440,10 +440,30 @@ fn park_retest_due_asks_and_absorb_preserving_md_mtime() {
         ErrorCode::InvalidArgument
     );
     claim(&engine, "p-today", "w-park").unwrap();
+    // Another worker cannot park an actively leased entry without --force
+    assert_eq!(
+        park_item(&engine, "p-today", "ops", Some(today.as_str()))
+            .unwrap_err()
+            .code,
+        ErrorCode::LeaseHeld
+    );
+    engine
+        .execute_as(
+            &Principal::local("w-park"),
+            Request::QueuePark(fes2_model::QueueParkRequest {
+                kb: None,
+                id: "p-today".into(),
+                worker_id: Some("w-park".into()),
+                awaiting: "ops".into(),
+                retest_after: Some(today.clone()),
+                expect_hash: None,
+                force: false,
+            }),
+        )
+        .unwrap();
 
     for (id, awaiting, retest) in [
         ("p-due", "external-vendor", Some("2020-01-01")),
-        ("p-today", "ops", Some(today.as_str())),
         ("p-tomorrow", "ops", Some(tomorrow.as_str())),
         ("p-undated", "alice", None),
     ] {
@@ -463,31 +483,33 @@ fn park_retest_due_asks_and_absorb_preserving_md_mtime() {
 
     assert_eq!(retest_due_ids(&engine, false), vec!["p-due", "p-today"]);
     assert_eq!(retest_due_ids(&engine, true), vec!["p-undated"]);
+    assert_asks_queries(&engine);
+    assert_absorb_preserves_md(&engine, &kb_dir, "a-structured");
+}
 
-    let all_asks = asks(&engine, None, None);
+fn assert_asks_queries(engine: &Engine) {
+    let all_asks = asks(engine, None, None);
     assert_eq!(all_asks.total, 5);
     assert!(!all_asks.items.iter().any(|i| i.id == "a-settled"));
 
-    let maint = asks(&engine, Some("maintainer"), Some("approval"));
+    let maint = asks(engine, Some("maintainer"), Some("approval"));
     assert_eq!(maint.total, 1);
     assert_eq!(maint.items[0].id, "a-structured");
     assert_eq!(maint.items[0].ask.unblocks, vec!["p-due"]);
     assert!(!maint.items[0].from_fallback);
 
-    let fallback_kind = asks(&engine, None, Some("PARKED_AWAITING"));
+    let fallback_kind = asks(engine, None, Some("PARKED_AWAITING"));
     assert_eq!(fallback_kind.total, 4);
     assert!(fallback_kind.items.iter().all(|i| i.from_fallback));
     assert_eq!(
-        asks(&engine, Some("external-vendor"), Some("approval")).total,
+        asks(engine, Some("external-vendor"), Some("approval")).total,
         0
     );
 
-    let alice = asks(&engine, Some("ALICE"), None);
+    let alice = asks(engine, Some("ALICE"), None);
     assert_eq!(alice.total, 1);
     assert_eq!(alice.items[0].id, "p-undated");
     assert!(alice.items[0].from_fallback);
-
-    assert_absorb_preserves_md(&engine, &kb_dir, "a-structured");
 }
 
 fn assert_absorb_preserves_md(engine: &Engine, kb_dir: &Path, id: &str) {

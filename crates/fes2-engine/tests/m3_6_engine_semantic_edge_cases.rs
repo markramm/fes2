@@ -541,14 +541,16 @@ fn run_non_semantic_queue_and_query_ops(eng: &Engine) {
         worker_id: "w-1".into(),
         run_id: None,
         ttl_secs: 60,
+        durable: false,
     }))
-    .unwrap();
+    .unwrap_err();
     eng.execute(Request::QueueRelease(QueueReleaseRequest {
         kb: Some("alpha".into()),
         id: "a-1".into(),
         worker_id: Some("w-1".into()),
+        force: false,
     }))
-    .unwrap();
+    .unwrap_err();
     eng.execute(Request::Health).unwrap();
     eng.execute(Request::Sync {
         kb: None,

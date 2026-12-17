@@ -232,11 +232,6 @@ fn check_unresolved_blockers(
         .and_then(|c| c.get(serde_yaml::Value::String("blocked_by".into())))
         .and_then(serde_yaml::Value::as_str)
         .unwrap_or("blocked_by");
-    let settled: Vec<&str> = tspec
-        .state_machine
-        .as_ref()
-        .map(|sm| sm.settled.iter().map(String::as_str).collect())
-        .unwrap_or_else(|| vec!["done", "retired", "wont_do"]);
 
     let blockers = parsed
         .fields
@@ -249,7 +244,7 @@ fn check_unresolved_blockers(
         let (target_kb, target_id) = fes2_model::split_entry_ref(item);
         let lookup_kb = target_kb.unwrap_or(kb);
         if let Some(st) = index.scalar_field_value(lookup_kb, target_id, state_field) {
-            if !settled.contains(&st.as_str()) {
+            if !tspec.is_status_settled(&st) {
                 out.push(LintFinding::new(
                     kb,
                     Some(id.to_owned()),

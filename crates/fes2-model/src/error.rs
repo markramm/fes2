@@ -16,6 +16,7 @@ pub enum ErrorCode {
     LibraryTrustViolation,
     OutsideKbRoot,
     KbNotFound,
+    ProtocolNotBound,
     LeaseHeld,
     PermissionDenied,
     InvalidArgument,
@@ -58,6 +59,7 @@ impl ErrorCode {
             Self::LibraryTrustViolation => "LIBRARY_TRUST_VIOLATION",
             Self::OutsideKbRoot => "OUTSIDE_KB_ROOT",
             Self::KbNotFound => "KB_NOT_FOUND",
+            Self::ProtocolNotBound => "PROTOCOL_NOT_BOUND",
             Self::LeaseHeld => "LEASE_HELD",
             Self::PermissionDenied => "PERMISSION_DENIED",
             Self::InvalidArgument => "INVALID_ARGUMENT",
@@ -80,6 +82,7 @@ impl ErrorCode {
             | Self::LibraryTrustViolation
             | Self::OutsideKbRoot
             | Self::KbNotFound
+            | Self::ProtocolNotBound
             | Self::PermissionDenied => ExitCategory::DomainRefusal,
             Self::InvalidArgument => ExitCategory::UsageError,
             Self::IoError | Self::IndexError => ExitCategory::OperationalError,
