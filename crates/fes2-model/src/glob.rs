@@ -66,8 +66,27 @@ pub fn validate_ignore_globs(globs: &[String]) -> Result<(), FesError> {
                 format!("ignore_globs[{idx}] has malformed glob '{trimmed}' (empty '[]')"),
             ));
         }
+        if trimmed.contains('{') || trimmed.contains('}') {
+            return Err(FesError::new(
+                ErrorCode::SchemaMismatch,
+                format!(
+                    "ignore_globs[{idx}] '{trimmed}' uses unsupported '{{...}}' brace alternation; list separate patterns instead"
+                ),
+            ));
+        }
     }
     Ok(())
+}
+
+fn normalize_glob_pattern(raw: &str) -> String {
+    let norm = normalize_rel_path(raw);
+    if let Some(prefix) = norm.strip_suffix('/') {
+        let stripped = prefix.trim_end_matches('/');
+        if !stripped.is_empty() {
+            return format!("{stripped}/**");
+        }
+    }
+    norm
 }
 
 /// Returns `true` when `rel_path` matches any glob in `globs`.
@@ -76,7 +95,9 @@ pub fn is_ignored_by_globs(globs: &[String], rel_path: &str) -> bool {
         return false;
     }
     let clean = normalize_rel_path(rel_path);
-    globs.iter().any(|pat| glob_matches(pat, &clean))
+    globs
+        .iter()
+        .any(|pat| glob_matches(&normalize_glob_pattern(pat), &clean))
 }
 
 /// Returns `true` when every descendant under `rel_dir` is guaranteed to match `globs`.
@@ -89,11 +110,13 @@ pub fn is_dir_ignored_by_globs(globs: &[String], rel_dir: &str) -> bool {
     if trimmed.is_empty() {
         return false;
     }
-    globs.iter().any(|pat| dir_fully_ignored(pat, trimmed))
+    globs
+        .iter()
+        .any(|pat| dir_fully_ignored(&normalize_glob_pattern(pat), trimmed))
 }
 
 fn dir_fully_ignored(pattern: &str, dir_rel: &str) -> bool {
-    let norm_pat = normalize_rel_path(pattern);
+    let norm_pat = normalize_glob_pattern(pattern);
     if norm_pat == "**" {
         return true;
     }
@@ -110,18 +133,20 @@ fn normalize_rel_path(raw: &str) -> String {
 
 /// Matches a relative path `candidate` against a glob `pattern` supporting `*`, `?`, `[...]`, and `**`.
 pub fn glob_matches(pattern: &str, candidate: &str) -> bool {
-    let norm_pat = normalize_rel_path(pattern);
+    let norm_pat = normalize_glob_pattern(pattern);
     let norm_cand = normalize_rel_path(candidate);
-    let pat_segs: Vec<&str> = norm_pat.split('/').collect();
+    let mut pat_segs: Vec<&str> = norm_pat.split('/').collect();
+    pat_segs.dedup_by(|a, b| *a == "**" && *b == "**");
     let cand_segs: Vec<&str> = norm_cand.split('/').collect();
     glob_segs_match(&pat_segs, &cand_segs)
 }
 
 /// Returns `true` when a directory `dir_rel` could contain descendants matching `pattern`.
 pub fn dir_could_match_glob(pattern: &str, dir_rel: &str) -> bool {
-    let norm_pat = normalize_rel_path(pattern);
+    let norm_pat = normalize_glob_pattern(pattern);
     let norm_dir = normalize_rel_path(dir_rel);
-    let pat_segs: Vec<&str> = norm_pat.split('/').collect();
+    let mut pat_segs: Vec<&str> = norm_pat.split('/').collect();
+    pat_segs.dedup_by(|a, b| *a == "**" && *b == "**");
     let dir_segs: Vec<&str> = norm_dir.split('/').filter(|s| !s.is_empty()).collect();
     glob_dir_prefix_matches(&pat_segs, &dir_segs)
 }

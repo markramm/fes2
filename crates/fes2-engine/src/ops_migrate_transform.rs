@@ -89,7 +89,7 @@ pub(crate) fn transform_markdown_bytes(
     let etype = normalizer.resolve(&raw_etype, schema_types)?;
     let type_normalized = normalizer.is_active() && etype != raw_etype;
 
-    if can_preserve_v2_frontmatter(raw, &fm_map, STRIP_KEYS) {
+    if can_preserve_v2_frontmatter(raw, &fm_map, &etype, STRIP_KEYS) {
         let (cleaned_bytes, fm_bytes_after, changed_type) =
             apply_preserve_v2_type(raw, &etype, type_normalized, &mut fm_map)?;
         return Ok(TransformedEntry {

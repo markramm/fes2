@@ -51,8 +51,9 @@ pub(crate) fn load_file_section_hits(
         validate_relative_pattern_syntax(glob_raw)?;
     }
 
-    let candidates = if primary_abs.is_file() {
-        vec![(rel_raw.replace('\\', "/"), primary_abs)]
+    let rel_norm = rel_raw.replace('\\', "/");
+    let candidates = if primary_abs.is_file() && !handle.schema().is_ignored_path(&rel_norm) {
+        vec![(rel_norm, primary_abs)]
     } else if let Some((glob_raw, _)) = glob_split {
         collect_glob_matches(handle.root_dir(), &canon_root, handle.schema(), glob_raw)?
     } else {

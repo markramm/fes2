@@ -1,4 +1,5 @@
 use crate::ops_migrate_transform::{is_iso_date_str, RELATION_FIELDS};
+use crate::ops_migrate_types::normalize_type_kebab;
 use crate::ops_migrate_yaml::yaml_to_json_map;
 use fes2_model::{
     EpistemicPolicySpec, EpistemicRole, ErrorCode, FesError, FieldSpec, FieldType, KbSchema,
@@ -54,7 +55,13 @@ pub(crate) fn build_v2_kb_yaml(
     let mut types = BTreeMap::new();
     for (etype, observed) in by_type {
         let v1_type_obj = v1_types
-            .and_then(|t| t.get(&etype))
+            .and_then(|t| {
+                t.get(&etype).or_else(|| {
+                    t.iter()
+                        .find(|(k, _)| normalize_type_kebab(k).as_deref() == Some(etype.as_str()))
+                        .map(|(_, v)| v)
+                })
+            })
             .and_then(Value::as_object);
         let tspec = build_type_spec(kb_name, &etype, &observed, v1_type_obj);
         types.insert(etype, tspec);

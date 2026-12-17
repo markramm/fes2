@@ -1,4 +1,6 @@
-use crate::fs_lock::{atomic_write_bytes, atomic_write_str, ensure_gitignore_entry};
+use crate::fs_lock::{
+    atomic_write_bytes, atomic_write_str, copy_non_entry_files, ensure_gitignore_entry,
+};
 use crate::ops_migrate_pin::diff_label;
 use crate::ops_migrate_schema::build_v2_kb_yaml;
 use crate::ops_migrate_transform::{
@@ -23,7 +25,9 @@ pub(crate) struct DiscoveredKb {
 struct PreparedKb {
     name: String,
     rel_dir: PathBuf,
+    source_dir: PathBuf,
     dest_dir: PathBuf,
+    ignore_globs: Vec<String>,
     kb_yaml: String,
     kb_yaml_unchanged: bool,
     entries: Vec<(PathBuf, TransformedEntry)>,
@@ -357,7 +361,9 @@ fn prepare_kb(
     Ok(PreparedKb {
         name: kb.name.clone(),
         rel_dir: kb.rel_dir.clone(),
+        source_dir: kb.source_dir.clone(),
         dest_dir,
+        ignore_globs: kb_cfg.ignore_globs,
         kb_yaml,
         kb_yaml_unchanged,
         entries,
@@ -460,6 +466,16 @@ fn write_migrated_kbs(
     outcome: &mut MigrateOutcome,
 ) -> Result<(), FesError> {
     for prep in prepared {
+        if !req.in_place {
+            let canon_root =
+                std::fs::canonicalize(&prep.source_dir).unwrap_or_else(|_| prep.source_dir.clone());
+            copy_non_entry_files(
+                &canon_root,
+                &prep.source_dir,
+                &prep.dest_dir,
+                &prep.ignore_globs,
+            )?;
+        }
         std::fs::create_dir_all(prep.dest_dir.join(".kb").join("meta")).map_err(|e| {
             FesError::new(
                 ErrorCode::IoError,

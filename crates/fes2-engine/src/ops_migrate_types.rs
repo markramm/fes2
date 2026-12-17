@@ -121,19 +121,9 @@ fn parse_v1_kb_migrate_config(raw: &str, v2_err: FesError) -> Result<KbMigrateCo
         }
     };
 
-    let mut schema_types = BTreeSet::new();
-    let types_key = serde_yaml::Value::String("types".to_owned());
-    if let Some(serde_yaml::Value::Mapping(tmap)) = map.get(&types_key) {
-        for key in tmap.keys() {
-            if let Some(s) = key.as_str().map(str::trim).filter(|s| !s.is_empty()) {
-                schema_types.insert(s.to_owned());
-            }
-        }
-    }
-
     Ok(KbMigrateConfig {
         ignore_globs,
-        schema_types,
+        schema_types: BTreeSet::new(),
         is_valid_v2: false,
         raw_yaml: Some(raw.to_owned()),
     })
@@ -269,6 +259,7 @@ pub(crate) fn apply_preserve_v2_type(
 pub(crate) fn can_preserve_v2_frontmatter(
     raw: &[u8],
     fm_map: &BTreeMap<String, Value>,
+    resolved_type: &str,
     strip_keys: &[&str],
 ) -> bool {
     let Ok(raw_str) = std::str::from_utf8(raw) else {
@@ -304,8 +295,7 @@ pub(crate) fn can_preserve_v2_frontmatter(
     if fm_map.get("summary").is_some_and(|v| !v.is_string()) {
         return false;
     }
-    let etype = fm_map.get("type").and_then(Value::as_str).unwrap_or("");
-    if etype == "task" {
+    if resolved_type == "task" {
         let valid_status = fm_map
             .get("status")
             .and_then(Value::as_str)
