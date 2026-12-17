@@ -1,0 +1,7 @@
+schema_version: 1
+name: legacy-v1-schema
+types:
+  note:
+    fields:
+      status:
+        type: text

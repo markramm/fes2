@@ -15,7 +15,6 @@ use crate::ops_queue_helpers::{
 };
 use crate::ops_read::{locate_entry, read_meta_with_status};
 use crate::ops_write::exec_patch;
-use chrono::NaiveDate;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
     Capability, EntryId, ErrorCode, FesError, LeaseOutcome, MetaKind, MetaOutcome, MetaRecord,
@@ -345,12 +344,7 @@ pub fn exec_queue_park(
         .filter(|s| !s.is_empty())
     {
         Some(raw) => {
-            let parsed = NaiveDate::parse_from_str(raw, "%Y-%m-%d").map_err(|_| {
-                FesError::new(
-                    ErrorCode::InvalidArgument,
-                    format!("invalid retest_after date '{raw}'; expected YYYY-MM-DD"),
-                )
-            })?;
+            let parsed = fes2_model::param_bounds::validate_strict_iso_date(raw, "retest_after")?;
             Some(parsed.format("%Y-%m-%d").to_string())
         }
         None => None,

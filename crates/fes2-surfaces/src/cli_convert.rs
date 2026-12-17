@@ -5,6 +5,10 @@ use crate::cli_query_convert::{
     build_create_request, build_link_request, build_migrate_request, build_patch_request,
     build_query_request, build_tags_request, build_timeline_request,
 };
+use fes2_model::param_bounds::{
+    validate_budget_words, validate_lease_ttl_secs, validate_lint_limit, validate_max_body_lines,
+    validate_neighbor_depth, validate_neighbor_limit,
+};
 use fes2_model::{
     CommitRequest, DeleteRequest, ErrorCode, FeedbackRequest, FesError, GetRequest, InitRequest,
     LintRequest, MoveRequest, NeighborsRequest, OrientRequest, Request, SchemaRequest,
@@ -189,6 +193,12 @@ fn build_orient_request(cmd: Commands) -> Result<Request, FesError> {
         from_index,
     } = cmd
     {
+        if let Some(b) = budget {
+            validate_budget_words(b)?;
+        }
+        if let Some(t) = ttl {
+            validate_lease_ttl_secs(t)?;
+        }
         Ok(Request::Orient(OrientRequest {
             kb,
             profile: profile_or_id,
@@ -217,8 +227,12 @@ fn build_neighbors_request(
     relations: Vec<String>,
     limit: Option<usize>,
 ) -> Result<Request, FesError> {
-    ensure_positive(depth, "neighbors --depth")?;
-    ensure_positive(limit, "neighbors --limit")?;
+    if let Some(d) = depth {
+        validate_neighbor_depth(d)?;
+    }
+    if let Some(l) = limit {
+        validate_neighbor_limit(l)?;
+    }
     Ok(Request::Neighbors(NeighborsRequest {
         kb,
         id,
@@ -237,7 +251,9 @@ fn build_lint_request(
     permissive: bool,
     summary: bool,
 ) -> Result<Request, FesError> {
-    ensure_positive(limit, "lint --limit")?;
+    if let Some(l) = limit {
+        validate_lint_limit(l)?;
+    }
     Ok(Request::Lint(LintRequest {
         kb,
         rules,
@@ -246,16 +262,6 @@ fn build_lint_request(
         permissive,
         summary,
     }))
-}
-
-fn ensure_positive(val: Option<usize>, label: &str) -> Result<(), FesError> {
-    if val == Some(0) {
-        return Err(FesError::new(
-            ErrorCode::InvalidArgument,
-            format!("{label} must be >= 1"),
-        ));
-    }
-    Ok(())
 }
 
 fn build_init_request(
@@ -301,6 +307,9 @@ fn build_get_request(
     include_fields: bool,
     from_index: bool,
 ) -> Result<Request, FesError> {
+    if let Some(lines) = max_lines {
+        validate_max_body_lines(lines)?;
+    }
     let mut expanded = Vec::new();
     for item in raw_ids {
         if item == "-" {

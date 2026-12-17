@@ -1,4 +1,8 @@
 use crate::mcp_schemas::tool_def;
+use fes2_model::param_bounds::{
+    MAX_LEASE_TTL_SECS, MIN_LEASE_TTL_SECS, VALID_QUEUE_ACT_ACTIONS, VALID_REVIEW_VERDICTS,
+};
+use fes2_model::MetaKind;
 use serde_json::{json, Value};
 
 pub(crate) fn write_entry_tools() -> Vec<Value> {
@@ -195,7 +199,7 @@ pub(crate) fn write_coord_tools() -> Vec<Value> {
                     "id": { "type": "string", "description": "Entry ID or 'kb:id' handle." },
                     "kind": {
                         "type": "string",
-                        "enum": ["verification", "sweep", "challenge", "work_log", "pass_log", "review", "absorption", "comment"],
+                        "enum": MetaKind::ALL_NAMES,
                         "description": "Meta record kind (defaults to 'comment'; ignored when 'challenge_id' resolves an open challenge)."
                     },
                     "author": { "type": "string", "description": "Actor name recording the event (defaults to caller principal)." },
@@ -227,20 +231,20 @@ pub(crate) fn write_coord_tools() -> Vec<Value> {
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["claim", "heartbeat", "release", "transition", "pull_next", "submit", "review", "park", "absorb"],
+                        "enum": VALID_QUEUE_ACT_ACTIONS,
                         "description": "Queue action: 'pull_next' (atomically claim top ready item), 'claim', 'heartbeat', 'release', 'submit' (to review_state + work_log + release), 'review' (approve or request_changes), 'park' (set parked_awaiting/retest_after), 'absorb' (append absorption meta without touching .md), or 'transition'."
                     },
                     "kb": { "type": "string", "description": "Optional knowledge base name filter or disambiguator." },
                     "id": { "type": "string", "description": "Claimable entry ID or 'kb:id' handle (required for all actions except 'pull_next')." },
                     "worker_id": { "type": "string", "description": "Worker identifier (required for 'claim' and 'heartbeat'; optional for 'pull_next', 'release', 'transition', 'park', 'submit', 'absorb')." },
                     "run_id": { "type": "string", "description": "Optional worker run or session identifier recorded on 'claim' or 'pull_next'." },
-                    "ttl_secs": { "type": "integer", "minimum": 1, "description": "Lease time-to-live in seconds (defaults to 1800)." },
+                    "ttl_secs": { "type": "integer", "minimum": MIN_LEASE_TTL_SECS, "maximum": MAX_LEASE_TTL_SECS, "description": "Lease time-to-live in seconds (defaults to 1800)." },
                     "to_status": { "type": "string", "description": "Target status declared in kb.yaml state_machine (required for 'transition')." },
                     "reason": { "type": "string", "description": "Explanation required for guarded state transitions and 'review' change requests." },
                     "note": { "type": "string", "description": "Work summary or absorption note (required for 'absorb', optional for 'submit')." },
                     "verdict": {
                         "type": "string",
-                        "enum": ["approved", "changes_requested"],
+                        "enum": VALID_REVIEW_VERDICTS,
                         "description": "Review verdict (required for 'review')."
                     },
                     "reviewer": { "type": "string", "description": "Reviewer identifier recorded on 'review' (defaults to principal)." },

@@ -37,11 +37,15 @@ FeS2 already dogfoods itself in [`kb/`](kb/) — coordinating its own ADRs, comp
 
 Requires **Rust 1.89+** (`cargo` and a C toolchain for bundled SQLite).
 
+<!-- doc-test: skip -->
 ```bash
 # Build and install both `fes2` and `fes` binaries onto PATH
 # (add `--no-default-features` for a lean lexical-only build without ONNX)
 cargo install --path crates/fes2-surfaces
+```
 
+<!-- doc-test: expect-exit=0 expect-text="widget-latency-stayed-under-5ms" output-keys=checked_entries,error_count -->
+```bash
 # Initialize a KB (templates: notes, research, editorial, software, empty)
 fes init ./my-kb --template research
 cd my-kb
@@ -68,6 +72,7 @@ fes lint --summary
 
 ### Hybrid Semantic Search, Pull-Kanban Queues & Daemon
 
+<!-- doc-test: skip -->
 ```bash
 # Optional: incrementally compute local passage embeddings and run hybrid RRF search
 fes sync --embed
@@ -90,6 +95,7 @@ fes mcp-setup --project
 
 You can also inspect FeS2's own dogfooded knowledge base right in this repository:
 
+<!-- doc-test: repo-root expect-exit=0 expect-text="backlog_item" -->
 ```bash
 fes -C kb orient --format text
 fes -C kb queue ready --format text

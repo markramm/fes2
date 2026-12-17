@@ -1,0 +1,12 @@
+version: 2
+name: bom-crlf-yaml11
+types:
+  note:
+    fields:
+      flag_yes: { type: text }
+      flag_no: { type: text }
+      flag_on: { type: text }
+      flag_off: { type: text }
+      code_str: { type: text }
+      version_str: { type: text }
+      status: { type: select, options: [draft, reviewed, published] }

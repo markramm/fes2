@@ -1,13 +1,20 @@
+use crate::mcp_schemas::tool_definitions;
 use crate::mcp_write_tools::{
     build_create, build_delete, build_feedback, build_meta_append, build_move, build_patch,
     build_queue_act, parse_meta_kind,
 };
+use fes2_model::param_bounds::{
+    invalid_enum_error, parse_epistemic_state, parse_search_mode, rank_suggestions,
+    unknown_argument_error, validate_budget_words, validate_lease_ttl_secs, validate_lint_limit,
+    validate_lint_severity, validate_max_body_lines, validate_neighbor_depth,
+    validate_neighbor_direction, validate_neighbor_limit, validate_query_limit,
+    validate_query_offset, validate_queue_limit, VALID_QUEUE_INSPECT_ACTIONS,
+};
 use fes2_model::{
-    EpistemicState, ErrorCode, FesError, GetRequest, LintRequest, MetaListRequest,
-    NeighborsRequest, OrientRequest, QueryRequest, QueueAsksRequest, QueueBoardRequest,
-    QueueCheckReadyRequest, QueueOldestRequest, QueuePulseRequest, QueueReadyRequest,
-    QueueRetestDueRequest, QueueReviewQueueRequest, Request, SearchMode, SectionRequest,
-    WhereClause,
+    ErrorCode, FesError, GetRequest, LintRequest, MetaListRequest, NeighborsRequest, OrientRequest,
+    QueryRequest, QueueAsksRequest, QueueBoardRequest, QueueCheckReadyRequest, QueueOldestRequest,
+    QueuePulseRequest, QueueReadyRequest, QueueRetestDueRequest, QueueReviewQueueRequest, Request,
+    SearchMode, SectionRequest, WhereClause,
 };
 use serde_json::{Map, Value};
 use std::path::Path;
@@ -25,6 +32,8 @@ pub fn build_mcp_request(name: &str, args: &Value, cwd: &Path) -> Result<Request
             ))
         }
     };
+
+    validate_mcp_args_against_schema(name, &obj)?;
 
     match name {
         "kb_orient" => build_orient(&obj),
@@ -45,29 +54,114 @@ pub fn build_mcp_request(name: &str, args: &Value, cwd: &Path) -> Result<Request
         _ => Err(FesError::new(
             ErrorCode::InvalidArgument,
             format!("unknown MCP tool '{name}'"),
-        )
-        .with_did_you_mean(
-            crate::mcp_schemas::tool_definitions()
-                .into_iter()
-                .filter_map(|t| t.get("name").and_then(Value::as_str).map(str::to_owned))
-                .collect(),
         )),
     }
 }
 
-fn build_orient(obj: &Obj) -> Result<Request, FesError> {
-    reject_unknown_csv(
-        obj,
-        "kb,profile,id,budget_words,claim_worker,claim_ttl_secs,claim_durable,cold_copy,strip_sections,from_index",
-    )?;
-    let budget_words = opt_min_usize(obj, "budget_words", 1)?;
-    let claim_ttl_secs = opt_u64(obj, "claim_ttl_secs")?;
-    if claim_ttl_secs == Some(0) {
-        return Err(FesError::new(
-            ErrorCode::InvalidArgument,
-            "argument 'claim_ttl_secs' must be >= 1",
-        ));
+fn validate_mcp_args_against_schema(name: &str, obj: &Obj) -> Result<(), FesError> {
+    let defs = tool_definitions();
+    let Some(tool) = defs
+        .iter()
+        .find(|t| t.get("name").and_then(Value::as_str) == Some(name))
+    else {
+        let tool_names: Vec<&str> = defs
+            .iter()
+            .filter_map(|t| t.get("name").and_then(Value::as_str))
+            .collect();
+        let (best, ranked) = rank_suggestions(name, &tool_names);
+        let msg = match best {
+            Some(ref closest) => format!("unknown MCP tool '{name}'; did you mean '{closest}'?"),
+            None => format!("unknown MCP tool '{name}'"),
+        };
+        return Err(FesError::new(ErrorCode::InvalidArgument, msg).with_did_you_mean(ranked));
+    };
+    let Some(props) = tool
+        .get("inputSchema")
+        .and_then(|s| s.get("properties"))
+        .and_then(Value::as_object)
+    else {
+        return Ok(());
+    };
+    let allowed: Vec<&str> = props.keys().map(String::as_str).collect();
+    for (key, val) in obj {
+        let Some(prop_schema) = props.get(key) else {
+            return Err(unknown_argument_error(key, &allowed));
+        };
+        if val.is_null() {
+            continue;
+        }
+        validate_mcp_prop_value(key, val, prop_schema)?;
     }
+    Ok(())
+}
+
+fn validate_mcp_prop_value(key: &str, val: &Value, prop_schema: &Value) -> Result<(), FesError> {
+    let Some(expected_ty) = prop_schema.get("type").and_then(Value::as_str) else {
+        return Ok(());
+    };
+    match expected_ty {
+        "boolean" if !val.is_boolean() => {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!(
+                    "argument '{key}' must be a JSON boolean (true or false), not coerced from {val}"
+                ),
+            ));
+        }
+        "integer" => {
+            let Some(n) = val.as_u64() else {
+                return Err(FesError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("argument '{key}' must be a non-negative integer"),
+                ));
+            };
+            if let Some(min) = prop_schema.get("minimum").and_then(Value::as_u64) {
+                if n < min {
+                    return Err(FesError::new(
+                        ErrorCode::InvalidArgument,
+                        format!("argument '{key}' must be >= {min}"),
+                    ));
+                }
+            }
+            if let Some(max) = prop_schema.get("maximum").and_then(Value::as_u64) {
+                if n > max {
+                    return Err(FesError::new(
+                        ErrorCode::InvalidArgument,
+                        format!("argument '{key}' ({n}) exceeds maximum {max}"),
+                    ));
+                }
+            }
+        }
+        "string" if !val.is_string() => {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!("argument '{key}' must be a string"),
+            ));
+        }
+        "array" if !val.is_array() => {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!("argument '{key}' must be an array"),
+            ));
+        }
+        "object" if !val.is_object() => {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!("argument '{key}' must be a JSON object"),
+            ));
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn build_orient(obj: &Obj) -> Result<Request, FesError> {
+    let budget_words = opt_usize(obj, "budget_words")?
+        .map(validate_budget_words)
+        .transpose()?;
+    let claim_ttl_secs = opt_u64(obj, "claim_ttl_secs")?
+        .map(validate_lease_ttl_secs)
+        .transpose()?;
     Ok(Request::Orient(OrientRequest {
         kb: opt_str(obj, "kb")?,
         profile: opt_str(obj, "profile")?,
@@ -83,10 +177,6 @@ fn build_orient(obj: &Obj) -> Result<Request, FesError> {
 }
 
 fn build_query(obj: &Obj) -> Result<Request, FesError> {
-    reject_unknown_csv(
-        obj,
-        "kbs,text,mode,rerank,entry_type,entry_types,tag,tags,where,epistemic,has_meta,meta_kind,meta_kinds,group_by,sort,since,until,include_fields,fields,facets_only,limit,offset",
-    )?;
     let mode = match opt_str(obj, "mode")? {
         Some(raw) => parse_search_mode(&raw)?,
         None => SearchMode::Lexical,
@@ -94,7 +184,7 @@ fn build_query(obj: &Obj) -> Result<Request, FesError> {
     let rerank = opt_bool(obj, "rerank")?.unwrap_or(false);
     let where_clauses = parse_mcp_where_clauses(obj)?;
     let epistemic_filter = match opt_str(obj, "epistemic")? {
-        Some(raw) => Some(parse_epistemic(&raw)?),
+        Some(raw) => Some(parse_epistemic_state(&raw)?),
         None => None,
     };
     let (_, raw_meta_kinds) = merge_single_and_list(obj, "meta_kind", "meta_kinds")?;
@@ -110,8 +200,9 @@ fn build_query(obj: &Obj) -> Result<Request, FesError> {
     let (tag, tags) = merge_single_and_list(obj, "tag", "tags")?;
     let group_by = opt_str(obj, "group_by")?;
     let facets_only = opt_bool(obj, "facets_only")?.unwrap_or(false);
-    let min_limit = usize::from(group_by.is_none() && !facets_only);
-    let limit = opt_min_usize(obj, "limit", min_limit)?.unwrap_or(25);
+    let allow_zero = facets_only || group_by.as_deref().is_some_and(|g| !g.trim().is_empty());
+    let limit = validate_query_limit(opt_usize(obj, "limit")?.unwrap_or(25), allow_zero)?;
+    let offset = validate_query_offset(opt_usize(obj, "offset")?.unwrap_or(0))?;
     Ok(Request::Query(QueryRequest {
         kbs: opt_str_list(obj, "kbs")?,
         text: opt_str(obj, "text")?,
@@ -133,24 +224,15 @@ fn build_query(obj: &Obj) -> Result<Request, FesError> {
         fields: opt_str_list(obj, "fields")?,
         facets_only,
         limit,
-        offset: opt_usize(obj, "offset")?.unwrap_or(0),
+        offset,
     }))
 }
 
 fn build_get(obj: &Obj) -> Result<Request, FesError> {
-    reject_unknown(
-        obj,
-        &[
-            "kb",
-            "id",
-            "ids",
-            "max_body_lines",
-            "include_fields",
-            "from_index",
-        ],
-    )?;
     let kb = opt_str(obj, "kb")?;
-    let max_body_lines = opt_min_usize(obj, "max_body_lines", 1)?;
+    let max_body_lines = opt_usize(obj, "max_body_lines")?
+        .map(validate_max_body_lines)
+        .transpose()?;
     let include_fields = opt_bool(obj, "include_fields")?.unwrap_or(true);
     let from_index = opt_bool(obj, "from_index")?.unwrap_or(false);
     let has_ids = obj.get("ids").is_some_and(|v| !v.is_null());
@@ -191,7 +273,6 @@ fn build_get(obj: &Obj) -> Result<Request, FesError> {
 }
 
 fn build_section(obj: &Obj) -> Result<Request, FesError> {
-    reject_unknown(obj, &["kb", "id", "heading", "block"])?;
     let heading = opt_str(obj, "heading")?;
     let block = opt_str(obj, "block")?;
     if heading.is_none() && block.is_none() {
@@ -209,22 +290,17 @@ fn build_section(obj: &Obj) -> Result<Request, FesError> {
 }
 
 fn build_neighbors(obj: &Obj) -> Result<Request, FesError> {
-    reject_unknown(
-        obj,
-        &["kb", "id", "depth", "direction", "relations", "limit"],
-    )?;
-    let depth = opt_min_usize(obj, "depth", 1)?;
-    let limit = opt_min_usize(obj, "limit", 1)?;
-    let direction = match opt_str(obj, "direction")? {
-        Some(raw) => {
-            let norm = raw.trim().to_ascii_lowercase();
-            if !matches!(norm.as_str(), "out" | "in" | "both") {
-                return Err(invalid_enum_err("direction", &raw, &["out", "in", "both"]));
-            }
-            Some(norm)
-        }
-        None => None,
-    };
+    let depth = opt_usize(obj, "depth")?
+        .map(validate_neighbor_depth)
+        .transpose()?;
+    let limit = opt_usize(obj, "limit")?
+        .map(validate_neighbor_limit)
+        .transpose()?;
+    let direction = opt_str(obj, "direction")?
+        .as_deref()
+        .map(validate_neighbor_direction)
+        .transpose()?
+        .map(str::to_owned);
     Ok(Request::Neighbors(NeighborsRequest {
         kb: opt_str(obj, "kb")?,
         id: req_str(obj, "id")?,
@@ -236,43 +312,25 @@ fn build_neighbors(obj: &Obj) -> Result<Request, FesError> {
 }
 
 fn build_lint(obj: &Obj) -> Result<Request, FesError> {
-    reject_unknown(
-        obj,
-        &[
-            "kb",
-            "rules",
-            "min_severity",
-            "limit",
-            "permissive",
-            "summary",
-        ],
-    )?;
-    let min_severity = match opt_str(obj, "min_severity")? {
-        Some(raw) => {
-            let norm = raw.trim().to_ascii_lowercase();
-            if !matches!(norm.as_str(), "error" | "warning") {
-                return Err(invalid_enum_err(
-                    "min_severity",
-                    &raw,
-                    &["error", "warning"],
-                ));
-            }
-            Some(norm)
-        }
-        None => None,
-    };
+    let min_severity = opt_str(obj, "min_severity")?
+        .as_deref()
+        .map(validate_lint_severity)
+        .transpose()?
+        .map(str::to_owned);
+    let limit = opt_usize(obj, "limit")?
+        .map(validate_lint_limit)
+        .transpose()?;
     Ok(Request::Lint(LintRequest {
         kb: opt_str(obj, "kb")?,
         rules: opt_str_list(obj, "rules")?,
         min_severity,
-        limit: opt_min_usize(obj, "limit", 1)?,
+        limit,
         permissive: opt_bool(obj, "permissive")?.unwrap_or(false),
         summary: opt_bool(obj, "summary")?.unwrap_or(false),
     }))
 }
 
 fn build_meta_list(obj: &Obj) -> Result<Request, FesError> {
-    reject_unknown(obj, &["kb", "id", "kind"])?;
     let kind = match opt_str(obj, "kind")? {
         Some(raw) => Some(parse_meta_kind(&raw)?),
         None => None,
@@ -300,31 +358,24 @@ fn merge_single_and_list(
     Ok((resolved, list))
 }
 
-fn invalid_enum_err(kind: &str, raw: &str, allowed: &[&str]) -> FesError {
-    FesError::new(
-        ErrorCode::InvalidArgument,
-        format!("unknown {kind} '{raw}'"),
-    )
-    .with_did_you_mean(allowed.iter().map(|s| (*s).to_owned()).collect())
-}
-
 fn build_queue_inspect(obj: &Obj) -> Result<Request, FesError> {
-    reject_unknown_csv(
-        obj,
-        "action,kb,id,limit,lane,summary,include_settled,since,undated,for,kind,include_future_retest,exclude_prefixes,leaf_only,entry_type,entry_types,tag,tags,where",
-    )?;
     let action = opt_str(obj, "action")?.unwrap_or_else(|| "board".to_owned());
     let kb = opt_str(obj, "kb")?;
     if action == "board" {
+        let limit = opt_usize(obj, "limit")?
+            .map(|l| validate_queue_limit(l, true))
+            .transpose()?;
         return Ok(Request::QueueBoard(QueueBoardRequest {
             kb,
-            limit: opt_usize(obj, "limit")?,
+            limit,
             lane: opt_str(obj, "lane")?,
             summary: opt_bool(obj, "summary")?.unwrap_or(false),
             include_settled: opt_bool(obj, "include_settled")?.unwrap_or(false),
         }));
     }
-    let limit_opt = opt_min_usize(obj, "limit", 1)?;
+    let limit_opt = opt_usize(obj, "limit")?
+        .map(|l| validate_queue_limit(l, false))
+        .transpose()?;
     match action.as_str() {
         "ready" => {
             let (_, entry_types) = merge_single_and_list(obj, "entry_type", "entry_types")?;
@@ -371,36 +422,18 @@ fn build_queue_inspect(obj: &Obj) -> Result<Request, FesError> {
                 .transpose()?,
             limit: limit_opt.unwrap_or(50),
         })),
-        _ => Err(invalid_enum_err(
+        _ => Err(invalid_enum_error(
             "queue_inspect action",
             &action,
-            &[
-                "board",
-                "ready",
-                "pulse",
-                "check_ready",
-                "review_queue",
-                "oldest",
-                "retest_due",
-                "asks",
-            ],
+            VALID_QUEUE_INSPECT_ACTIONS,
         )),
     }
-}
-
-fn reject_unknown_csv(obj: &Obj, allowed_csv: &str) -> Result<(), FesError> {
-    let allowed: Vec<&str> = allowed_csv.split(',').collect();
-    reject_unknown(obj, &allowed)
 }
 
 pub(crate) fn reject_unknown(obj: &Obj, allowed: &[&str]) -> Result<(), FesError> {
     for key in obj.keys() {
         if !allowed.iter().any(|a| a == key) {
-            return Err(FesError::new(
-                ErrorCode::InvalidArgument,
-                format!("unknown argument '{key}'"),
-            )
-            .with_did_you_mean(allowed.iter().map(|s| (*s).to_owned()).collect()));
+            return Err(unknown_argument_error(key, allowed));
         }
     }
     Ok(())
@@ -466,19 +499,6 @@ pub(crate) fn opt_usize(obj: &Obj, key: &str) -> Result<Option<usize>, FesError>
         .transpose()
 }
 
-pub(crate) fn opt_min_usize(obj: &Obj, key: &str, min: usize) -> Result<Option<usize>, FesError> {
-    let val = opt_usize(obj, key)?;
-    if let Some(n) = val {
-        if n < min {
-            return Err(FesError::new(
-                ErrorCode::InvalidArgument,
-                format!("argument '{key}' must be >= {min}"),
-            ));
-        }
-    }
-    Ok(val)
-}
-
 pub(crate) fn opt_str_list(obj: &Obj, key: &str) -> Result<Vec<String>, FesError> {
     match obj.get(key) {
         None | Some(Value::Null) => Ok(Vec::new()),
@@ -517,44 +537,6 @@ fn parse_mcp_where_clauses(obj: &Obj) -> Result<Vec<WhereClause>, FesError> {
         Some(_) => Err(FesError::new(
             ErrorCode::InvalidArgument,
             "argument 'where' must be an array of filter expressions or {target, op, value} objects",
-        )),
-    }
-}
-
-fn parse_search_mode(raw: &str) -> Result<SearchMode, FesError> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "lexical" => Ok(SearchMode::Lexical),
-        "semantic" => Ok(SearchMode::Semantic),
-        "hybrid" => Ok(SearchMode::Hybrid),
-        _ => Err(invalid_enum_err(
-            "search mode",
-            raw,
-            &["lexical", "semantic", "hybrid"],
-        )),
-    }
-}
-
-fn parse_epistemic(raw: &str) -> Result<EpistemicState, FesError> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "verified" => Ok(EpistemicState::Verified),
-        "supported" => Ok(EpistemicState::Supported),
-        "unverified" => Ok(EpistemicState::Unverified),
-        "stale" => Ok(EpistemicState::Stale),
-        "contested" => Ok(EpistemicState::Contested),
-        "refuted" => Ok(EpistemicState::Refuted),
-        "compromised" => Ok(EpistemicState::Compromised),
-        _ => Err(invalid_enum_err(
-            "epistemic filter",
-            raw,
-            &[
-                "verified",
-                "supported",
-                "unverified",
-                "stale",
-                "contested",
-                "refuted",
-                "compromised",
-            ],
         )),
     }
 }

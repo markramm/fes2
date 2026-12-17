@@ -1,0 +1,16 @@
+version: 2
+name: idless-hand-authored
+types:
+  note:
+    fields:
+      category: { type: text }
+      metadata:
+        type: object
+        properties:
+          owner: { type: text }
+          cadence: { type: text }
+          review:
+            type: object
+            properties:
+              tier: { type: text }
+              approved: { type: boolean }

@@ -400,23 +400,16 @@ fn validate_sweep_verdict(raw: Option<&str>) -> Result<Option<String>, FesError>
         return Ok(None);
     };
     let lower = raw_str.trim().to_ascii_lowercase();
-    if !matches!(
-        lower.as_str(),
-        "negative" | "supports_absence" | "contradicts" | "corroborates"
-    ) {
+    if !fes2_model::param_bounds::VALID_SWEEP_VERDICTS.contains(&lower.as_str()) {
         return Err(FesError::new(
             ErrorCode::ValidationFailed,
             format!("invalid sweep verdict '{}'", raw_str.trim()),
         )
         .with_did_you_mean(
-            [
-                "negative",
-                "supports_absence",
-                "contradicts",
-                "corroborates",
-            ]
-            .map(str::to_owned)
-            .to_vec(),
+            fes2_model::param_bounds::VALID_SWEEP_VERDICTS
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
         ));
     }
     Ok(Some(lower))
@@ -426,15 +419,20 @@ fn parse_source_tier(val: Option<&serde_json::Value>) -> Result<Option<String>, 
     match val {
         None => Ok(None),
         Some(serde_json::Value::String(s)) => {
-            let trimmed = s.trim();
-            if matches!(trimmed, "1A" | "1B" | "2" | "3" | "1a" | "1b") {
-                Ok(Some(trimmed.to_ascii_uppercase()))
+            let upper = s.trim().to_ascii_uppercase();
+            if fes2_model::param_bounds::VALID_SOURCE_TIERS.contains(&upper.as_str()) {
+                Ok(Some(upper))
             } else {
                 Err(FesError::new(
                     ErrorCode::ValidationFailed,
                     format!("invalid source_tier '{s}'; expected 1A, 1B, 2, or 3"),
                 )
-                .with_did_you_mean(["1A", "1B", "2", "3"].map(str::to_owned).to_vec()))
+                .with_did_you_mean(
+                    fes2_model::param_bounds::VALID_SOURCE_TIERS
+                        .iter()
+                        .map(|t| (*t).to_owned())
+                        .collect(),
+                ))
             }
         }
         Some(_) => Err(FesError::new(
@@ -450,24 +448,16 @@ fn validate_verification_verdict(raw: Option<&str>) -> Result<Option<String>, Fe
         .filter(|s| !s.is_empty())
         .map(str::to_ascii_lowercase);
     if let Some(v) = &lower {
-        if !matches!(
-            v.as_str(),
-            "verified" | "wrong" | "overstated" | "understated" | "unconfirmed"
-        ) {
+        if !fes2_model::param_bounds::VALID_VERIFICATION_VERDICTS.contains(&v.as_str()) {
             return Err(FesError::new(
                 ErrorCode::ValidationFailed,
                 format!("invalid verification verdict '{v}'"),
             )
             .with_did_you_mean(
-                [
-                    "verified",
-                    "wrong",
-                    "overstated",
-                    "understated",
-                    "unconfirmed",
-                ]
-                .map(str::to_owned)
-                .to_vec(),
+                fes2_model::param_bounds::VALID_VERIFICATION_VERDICTS
+                    .iter()
+                    .map(|s| (*s).to_owned())
+                    .collect(),
             ));
         }
     }

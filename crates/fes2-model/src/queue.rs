@@ -1,9 +1,10 @@
 use crate::epistemic::EpistemicState;
-use crate::error::{ErrorCode, FesError};
+use crate::error::FesError;
 use crate::meta::MetaRecord;
 use crate::outcome::Outcome;
+use crate::param_bounds::parse_iso_date_or_rfc3339_utc;
 use crate::where_clause::WhereClause;
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Utc};
 use schemars::JsonSchema;
 use serde::ser::{SerializeMap, SerializeStruct};
 use serde::{Deserialize, Serialize};
@@ -191,34 +192,6 @@ pub struct QueueTransitionRequest {
     pub force: bool,
 }
 
-fn is_strict_iso_date(s: &str) -> bool {
-    let bytes = s.as_bytes();
-    bytes.len() == 10
-        && bytes[4] == b'-'
-        && bytes[7] == b'-'
-        && bytes
-            .iter()
-            .enumerate()
-            .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
-}
-
-fn parse_since_str(raw: &str) -> Result<DateTime<Utc>, String> {
-    let trimmed = raw.trim();
-    if let Ok(dt) = DateTime::parse_from_rfc3339(trimmed) {
-        return Ok(dt.with_timezone(&Utc));
-    }
-    if is_strict_iso_date(trimmed) {
-        if let Ok(date) = NaiveDate::parse_from_str(trimmed, "%Y-%m-%d") {
-            if let Some(naive_dt) = date.and_hms_opt(0, 0, 0) {
-                return Ok(naive_dt.and_utc());
-            }
-        }
-    }
-    Err(format!(
-        "invalid --since timestamp '{raw}'; expected YYYY-MM-DD or RFC3339 timestamp (e.g. 2026-12-17 or 2026-12-17T00:00:00Z)"
-    ))
-}
-
 fn deserialize_optional_since<'de, D>(deserializer: D) -> Result<Option<DateTime<Utc>>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -226,9 +199,9 @@ where
     let opt = Option::<String>::deserialize(deserializer)?;
     match opt {
         None => Ok(None),
-        Some(raw) => parse_since_str(&raw)
+        Some(raw) => parse_iso_date_or_rfc3339_utc(&raw, "--since")
             .map(Some)
-            .map_err(serde::de::Error::custom),
+            .map_err(|err| serde::de::Error::custom(err.message)),
     }
 }
 
@@ -245,7 +218,7 @@ pub struct QueuePulseRequest {
 
 impl QueuePulseRequest {
     pub fn parse_since(raw: &str) -> Result<DateTime<Utc>, FesError> {
-        parse_since_str(raw).map_err(|msg| FesError::new(ErrorCode::InvalidArgument, msg))
+        parse_iso_date_or_rfc3339_utc(raw, "--since")
     }
 }
 

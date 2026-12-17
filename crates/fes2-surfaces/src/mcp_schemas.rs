@@ -1,4 +1,12 @@
 use crate::mcp_write_schemas::{write_coord_tools, write_entry_tools};
+use fes2_model::param_bounds::{
+    MAX_BUDGET_WORDS, MAX_LEASE_TTL_SECS, MAX_LINT_LIMIT, MAX_MAX_BODY_LINES, MAX_NEIGHBOR_DEPTH,
+    MAX_QUERY_LIMIT, MAX_QUERY_OFFSET, MIN_BUDGET_WORDS, MIN_LEASE_TTL_SECS, MIN_LINT_LIMIT,
+    MIN_MAX_BODY_LINES, MIN_NEIGHBOR_DEPTH, MIN_QUERY_LIMIT, VALID_EPISTEMIC_STATES,
+    VALID_LINT_SEVERITIES, VALID_NEIGHBOR_DIRECTIONS, VALID_QUEUE_INSPECT_ACTIONS,
+    VALID_SEARCH_MODES,
+};
+use fes2_model::MetaKind;
 use serde_json::{json, Value};
 
 pub(crate) fn tool_def(
@@ -40,9 +48,9 @@ fn read_query_tools() -> Vec<Value> {
                     "kb": { "type": "string", "description": "Optional knowledge base name filter or disambiguator." },
                     "profile": { "type": "string", "description": "Declared orient_profile name from kb.yaml (e.g. 'dev', 'reviewer')." },
                     "id": { "type": "string", "description": "Focal entry ID or 'kb:id' handle to orient around." },
-                    "budget_words": { "type": "integer", "minimum": 1, "description": "Override word budget cap from the orient profile." },
+                    "budget_words": { "type": "integer", "minimum": MIN_BUDGET_WORDS, "maximum": MAX_BUDGET_WORDS, "description": "Override word budget cap from the orient profile." },
                     "claim_worker": { "type": "string", "description": "Atomically acquire a WAL TTL lease on the focal entry for this worker ID (mutates WAL lease state)." },
-                    "claim_ttl_secs": { "type": "integer", "minimum": 1, "description": "Lease TTL in seconds when 'claim_worker' is passed (defaults to 1800)." },
+                    "claim_ttl_secs": { "type": "integer", "minimum": MIN_LEASE_TTL_SECS, "maximum": MAX_LEASE_TTL_SECS, "description": "Lease TTL in seconds when 'claim_worker' is passed (defaults to 1800)." },
                     "claim_durable": { "type": "boolean", "description": "Persist the 'claim_worker' claim durably on disk (status/assignee + .kb/meta/) so it survives cache rebuilds." },
                     "cold_copy": { "type": "boolean", "description": "Blind-review prose mode: strips frontmatter (except subtitle), meta_tail, linked sections, HTML comments, and default internal headings (Work Log, Revision Log, Fact-Check Log, Open Items); defaults to uncapped prose unless budget_words is set, and redacts internal identifiers." },
                     "strip_sections": { "type": "array", "items": { "type": "string" }, "description": "Additional Markdown heading titles to strip under cold_copy (e.g. ['Sources'])." },
@@ -63,7 +71,7 @@ fn read_query_tools() -> Vec<Value> {
                     "kb": { "type": "string", "description": "Optional knowledge base name when 'id'/'ids' are unqualified." },
                     "id": { "type": "string", "description": "Single entry ID or 'kb:id' handle (mutually exclusive with 'ids')." },
                     "ids": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Non-empty batch of entry IDs or 'kb:id' handles." },
-                    "max_body_lines": { "type": "integer", "minimum": 1, "description": "Truncate Markdown body to N lines (sets body_truncated=true)." },
+                    "max_body_lines": { "type": "integer", "minimum": MIN_MAX_BODY_LINES, "maximum": MAX_MAX_BODY_LINES, "description": "Truncate Markdown body to N lines (sets body_truncated=true)." },
                     "include_fields": { "type": "boolean", "description": "Include frontmatter 'fields' map in projection (defaults to true; set false for body-only)." },
                     "from_index": { "type": "boolean", "description": "Read indexed entry metadata, body, and epistemic status from SQLite cache when the source KB folder is unreadable." }
                 },
@@ -84,7 +92,7 @@ fn kb_query_tool() -> Value {
             "properties": {
                 "kbs": { "type": "array", "items": { "type": "string" }, "description": "Restrict search to specific knowledge base names." },
                 "text": { "type": "string", "description": "Search query text (omit for pure structured/epistemic filtering)." },
-                "mode": { "type": "string", "enum": ["lexical", "semantic", "hybrid"], "description": "Retrieval mode: 'lexical' (FTS5 BM25, default), 'semantic' (vector cosine), or 'hybrid' (RRF fusion of lexical and semantic)." },
+                "mode": { "type": "string", "enum": VALID_SEARCH_MODES, "description": "Retrieval mode: 'lexical' (FTS5 BM25, default), 'semantic' (vector cosine), or 'hybrid' (RRF fusion of lexical and semantic)." },
                 "rerank": { "type": "boolean", "description": "Rescore top candidates with the cross-encoder reranker (defaults to false)." },
                 "entry_type": { "type": "string", "description": "Filter by a single entry type declared in kb.yaml." },
                 "entry_types": { "type": "array", "items": { "type": "string" }, "description": "Filter by multiple entry types declared in kb.yaml (OR-matched)." },
@@ -111,7 +119,7 @@ fn kb_query_tool() -> Value {
                 },
                 "epistemic": {
                     "type": "string",
-                    "enum": ["verified", "supported", "unverified", "stale", "contested", "refuted", "compromised"],
+                    "enum": VALID_EPISTEMIC_STATES,
                     "description": "Filter by computed truth-functional epistemic state."
                 },
                 "has_meta": {
@@ -120,14 +128,14 @@ fn kb_query_tool() -> Value {
                 },
                 "meta_kind": {
                     "type": "string",
-                    "enum": ["verification", "sweep", "challenge", "work_log", "pass_log", "review", "absorption", "comment"],
+                    "enum": MetaKind::ALL_NAMES,
                     "description": "Filter to entries having at least one .kb/meta/ record of this kind (also accepts kebab-case like 'pass-log')."
                 },
                 "meta_kinds": {
                     "type": "array",
                     "items": {
                         "type": "string",
-                        "enum": ["verification", "sweep", "challenge", "work_log", "pass_log", "review", "absorption", "comment"]
+                        "enum": MetaKind::ALL_NAMES
                     },
                     "description": "Filter to entries having at least one .kb/meta/ record of any listed kind."
                 },
@@ -138,8 +146,8 @@ fn kb_query_tool() -> Value {
                 "include_fields": { "type": "boolean", "description": "Include frontmatter 'fields' map on each hit (defaults to false for compact results)." },
                 "fields": { "type": "array", "items": { "type": "string" }, "description": "Specific frontmatter field names to project onto each hit." },
                 "facets_only": { "type": "boolean", "description": "Return facet counts without listing hit rows (useful with group_by)." },
-                "limit": { "type": "integer", "minimum": 0, "description": "Maximum hits to return (>= 1, or 0 when group_by or facets_only is set; defaults to 25)." },
-                "offset": { "type": "integer", "minimum": 0, "description": "Pagination offset into matched results (defaults to 0)." }
+                "limit": { "type": "integer", "minimum": 0, "maximum": MAX_QUERY_LIMIT, "description": "Maximum hits to return (>= 1, or 0 when group_by or facets_only is set; defaults to 25)." },
+                "offset": { "type": "integer", "minimum": 0, "maximum": MAX_QUERY_OFFSET, "description": "Pagination offset into matched results (defaults to 0)." }
             },
             "additionalProperties": false
         }),
@@ -176,10 +184,10 @@ fn read_graph_tools() -> Vec<Value> {
                 "properties": {
                     "kb": { "type": "string", "description": "Optional knowledge base name when 'id' is unqualified." },
                     "id": { "type": "string", "description": "Focal entry ID or 'kb:id' handle." },
-                    "depth": { "type": "integer", "minimum": 1, "description": "Traversal hop depth (must be >= 1; defaults to 1)." },
-                    "direction": { "type": "string", "enum": ["out", "in", "both"], "description": "Edge direction filter ('out', 'in', or 'both')." },
+                    "depth": { "type": "integer", "minimum": MIN_NEIGHBOR_DEPTH, "maximum": MAX_NEIGHBOR_DEPTH, "description": "Traversal hop depth (must be 1..=10; defaults to 1)." },
+                    "direction": { "type": "string", "enum": VALID_NEIGHBOR_DIRECTIONS, "description": "Edge direction filter ('out', 'in', or 'both')." },
                     "relations": { "type": "array", "items": { "type": "string" }, "description": "Restrict traversal to specific relation names." },
-                    "limit": { "type": "integer", "minimum": 1, "description": "Maximum neighbor edges to return (must be >= 1)." }
+                    "limit": { "type": "integer", "minimum": MIN_QUERY_LIMIT, "maximum": MAX_QUERY_LIMIT, "description": "Maximum neighbor edges to return (must be >= 1)." }
                 },
                 "additionalProperties": false
             }),
@@ -197,7 +205,7 @@ fn read_graph_tools() -> Vec<Value> {
                     "id": { "type": "string", "description": "Entry ID or 'kb:id' handle." },
                     "kind": {
                         "type": "string",
-                        "enum": ["verification", "sweep", "challenge", "work_log", "pass_log", "review", "absorption", "comment"],
+                        "enum": MetaKind::ALL_NAMES,
                         "description": "Optional filter by meta record kind."
                     }
                 },
@@ -214,8 +222,8 @@ fn read_graph_tools() -> Vec<Value> {
                 "properties": {
                     "kb": { "type": "string", "description": "Optional knowledge base name to scope lint checks." },
                     "rules": { "type": "array", "items": { "type": "string" }, "description": "Optional list of specific lint rule IDs to run." },
-                    "min_severity": { "type": "string", "enum": ["error", "warning"], "description": "Minimum finding severity ('error' or 'warning')." },
-                    "limit": { "type": "integer", "minimum": 1, "description": "Maximum lint findings to return (must be >= 1)." },
+                    "min_severity": { "type": "string", "enum": VALID_LINT_SEVERITIES, "description": "Minimum finding severity ('error' or 'warning')." },
+                    "limit": { "type": "integer", "minimum": MIN_LINT_LIMIT, "maximum": MAX_LINT_LIMIT, "description": "Maximum lint findings to return (must be >= 1)." },
                     "permissive": { "type": "boolean", "description": "Treat schema warnings/soft violations permissively when supported." },
                     "summary": { "type": "boolean", "description": "Emphasize per-KB rollup summary including broken-link classification totals." }
                 },
@@ -237,12 +245,12 @@ fn queue_inspect_tool() -> Value {
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["board", "ready", "pulse", "check_ready", "review_queue", "oldest", "retest_due", "asks"],
+                    "enum": VALID_QUEUE_INSPECT_ACTIONS,
                     "description": "Queue view: 'board', 'ready', 'pulse', 'check_ready' (requires id), 'review_queue', 'oldest', 'retest_due', or 'asks'."
                 },
                 "kb": { "type": "string", "description": "Optional knowledge base name filter." },
                 "id": { "type": "string", "description": "Entry ID or 'kb:id' handle (required for 'check_ready')." },
-                "limit": { "type": "integer", "minimum": 0, "description": "Maximum items/events to return (for 'board': per-lane cap, 0 = unlimited; other actions require >= 1)." },
+                "limit": { "type": "integer", "minimum": 0, "maximum": MAX_QUERY_LIMIT, "description": "Maximum items/events to return (for 'board': per-lane cap, 0 = unlimited; other actions require >= 1)." },
                 "lane": { "type": "string", "description": "For 'board': filter to a single lane name (case-insensitive)." },
                 "summary": { "type": "boolean", "description": "For 'board': return lane counts only without individual item rows." },
                 "include_settled": { "type": "boolean", "description": "For 'board': include settled lanes/items (excluded by default)." },

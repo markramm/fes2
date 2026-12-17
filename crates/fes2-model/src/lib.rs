@@ -14,6 +14,8 @@ pub mod meta;
 pub mod outcome;
 mod outcome_lint;
 mod outcome_write;
+pub mod param_bounds;
+mod param_validate;
 pub mod queue;
 pub mod queue_workflows;
 pub mod registry;

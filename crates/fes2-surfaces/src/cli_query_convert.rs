@@ -2,6 +2,7 @@ use crate::cli_query_args::{
     CreateArgs, LinkArgs, MigrateArgs, PatchArgs, QueryArgs, TagsArgs, TimelineArgs,
 };
 use crate::cli_timeline_parse::{parse_timeline_bound, parse_timeline_range};
+use fes2_model::param_bounds::{validate_query_limit, validate_query_offset};
 use fes2_model::{
     CreateRequest, ErrorCode, FesError, MetaKind, MigrateRequest, PatchOp, PatchRequest,
     QueryRequest, Request, SearchMode, WhereClause,
@@ -12,12 +13,8 @@ use std::path::{Path, PathBuf};
 
 pub(crate) fn build_query_request(q: QueryArgs) -> Result<Request, FesError> {
     let has_group_by = q.group_by.as_deref().is_some_and(|g| !g.trim().is_empty());
-    if q.limit == 0 && !has_group_by && !q.facets_only {
-        return Err(FesError::new(
-            ErrorCode::InvalidArgument,
-            "query --limit must be >= 1 (or pass --group-by / --facets-only with --limit 0)",
-        ));
-    }
+    validate_query_limit(q.limit, has_group_by || q.facets_only)?;
+    validate_query_offset(q.offset)?;
     let mut where_clauses = Vec::with_capacity(q.where_clauses.len());
     for raw in &q.where_clauses {
         where_clauses.push(WhereClause::parse_expr(raw)?);
@@ -144,12 +141,8 @@ pub(crate) fn build_tags_request(t: TagsArgs) -> Result<Request, FesError> {
 }
 
 pub(crate) fn build_timeline_request(t: TimelineArgs) -> Result<Request, FesError> {
-    if t.limit == 0 {
-        return Err(FesError::new(
-            ErrorCode::InvalidArgument,
-            "timeline --limit must be >= 1",
-        ));
-    }
+    validate_query_limit(t.limit, false)?;
+    validate_query_offset(t.offset)?;
     let mut where_clauses = Vec::with_capacity(t.where_clauses.len());
     for raw in &t.where_clauses {
         where_clauses.push(WhereClause::parse_expr(raw)?);
@@ -254,19 +247,24 @@ fn clean_non_empty(items: Vec<String>) -> Vec<String> {
 }
 
 pub(crate) fn build_create_request(c: CreateArgs) -> Result<Request, FesError> {
+    if c.body.is_some() && c.body_file.is_some() {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "conflicting body inputs: specify either --body or --body-file, not both",
+        ));
+    }
     let mut fields: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     for raw in &c.fields {
         let (k, val) = parse_kv_value(raw)?;
-        match fields.get_mut(&k) {
-            Some(serde_json::Value::Array(arr)) => arr.push(val),
-            Some(prev) => {
-                let first = prev.clone();
-                *prev = serde_json::Value::Array(vec![first, val]);
-            }
-            None => {
-                fields.insert(k, val);
-            }
+        if fields.contains_key(&k) {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!(
+                    "duplicate -f/--field key '{k}'; pass each field once (use JSON array syntax -f '{k}=[\"a\",\"b\"]' for lists)"
+                ),
+            ));
         }
+        fields.insert(k, val);
     }
     let body = read_text_input(c.body, c.body_file)?;
     Ok(Request::Create(CreateRequest {

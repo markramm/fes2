@@ -1,10 +1,8 @@
 use crate::schema_sql::SqliteIndex;
 use crate::sync_entry::sql_err;
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
-use fes2_model::{ErrorCode, FesError, LeaseRecord};
+use fes2_model::{param_bounds::validate_lease_ttl_secs, ErrorCode, FesError, LeaseRecord};
 use rusqlite::{params, OptionalExtension, Row, TransactionBehavior};
-
-const MAX_LEASE_TTL_SECS: u64 = 365 * 24 * 3600;
 
 /// Canonical lease identity keying active leases by canonical KB root hash + entry ID.
 #[derive(Debug, Clone, Copy)]
@@ -22,14 +20,8 @@ pub struct ClaimLeaseOutcome {
 }
 
 fn compute_lease_expiry(now: DateTime<Utc>, ttl_secs: u64) -> Result<DateTime<Utc>, FesError> {
-    let clamped = ttl_secs.max(1);
-    if clamped > MAX_LEASE_TTL_SECS {
-        return Err(FesError::new(
-            ErrorCode::InvalidArgument,
-            format!("lease ttl_secs {ttl_secs} exceeds maximum {MAX_LEASE_TTL_SECS}s"),
-        ));
-    }
-    let ttl_i64 = i64::try_from(clamped).map_err(|_| {
+    let valid_ttl = validate_lease_ttl_secs(ttl_secs)?;
+    let ttl_i64 = i64::try_from(valid_ttl).map_err(|_| {
         FesError::new(
             ErrorCode::InvalidArgument,
             format!("lease ttl_secs {ttl_secs} out of range"),
