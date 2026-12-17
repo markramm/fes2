@@ -104,9 +104,8 @@ fn entry_field(eng: &Engine, id: &str, field: &str) -> Option<serde_json::Value>
 fn ready_ids(eng: &Engine) -> Vec<String> {
     let Outcome::QueueReady(r) = eng
         .execute(Request::QueueReady(QueueReadyRequest {
-            kb: None,
             limit: 20,
-            include_future_retest: false,
+            ..QueueReadyRequest::default()
         }))
         .unwrap()
     else {

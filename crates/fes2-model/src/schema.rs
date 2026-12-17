@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 
 pub const UNIVERSAL_REQUIRED_FIELDS: &[&str] = &["id", "title", "type"];
 pub const UNIVERSAL_OPTIONAL_FIELDS: &[&str] = &["summary", "tags", "aliases"];
-pub const DEFAULT_SETTLED_STATES: &[&str] = &["done", "wont_do", "retired"];
+pub const DEFAULT_SETTLED_STATES: &[&str] = &["done", "cancelled", "wont_do", "retired"];
+pub const DEFAULT_COLD_COPY_STRIP_SECTIONS: &[&str] =
+    &["Work Log", "Revision Log", "Fact-Check Log", "Open Items"];
 
 /// Canonical check for whether a status matches the default settled states when no `state_machine` is declared.
 pub fn is_default_settled_status(status: &str) -> bool {
@@ -393,6 +395,7 @@ impl KbSchema {
                 format!("failed to parse kb.yaml: {err}"),
             )
         })?;
+        let _ = parse_cold_copy_strip_sections_yaml(raw)?;
         schema.validate_self()?;
         Ok(schema)
     }
@@ -405,6 +408,41 @@ impl KbSchema {
     /// Returns `true` when every descendant under directory `rel_dir` matches `ignore_globs`.
     pub fn is_ignored_dir(&self, rel_dir: &str) -> bool {
         crate::glob::is_dir_ignored_by_globs(&self.ignore_globs, rel_dir)
+    }
+}
+
+/// Parses optional top-level `cold_copy_strip_sections` from a `kb.yaml` document.
+/// Returns `Ok(None)` when absent or empty so callers fall back to `DEFAULT_COLD_COPY_STRIP_SECTIONS`.
+pub fn parse_cold_copy_strip_sections_yaml(raw: &str) -> Result<Option<Vec<String>>, FesError> {
+    #[derive(Deserialize)]
+    struct ColdCopyYaml {
+        #[serde(default)]
+        cold_copy_strip_sections: Option<Vec<String>>,
+    }
+    let parsed: ColdCopyYaml = serde_yaml::from_str(raw).map_err(|err| {
+        FesError::new(
+            ErrorCode::SchemaMismatch,
+            format!("invalid cold_copy_strip_sections in kb.yaml: {err}"),
+        )
+    })?;
+    let Some(items) = parsed.cold_copy_strip_sections else {
+        return Ok(None);
+    };
+    let mut clean = Vec::with_capacity(items.len());
+    for item in items {
+        let trimmed = item.trim();
+        if trimmed.is_empty() {
+            return Err(FesError::new(
+                ErrorCode::SchemaMismatch,
+                "kb.yaml cold_copy_strip_sections entries must be non-empty strings",
+            ));
+        }
+        clean.push(trimmed.to_owned());
+    }
+    if clean.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(clean))
     }
 }
 

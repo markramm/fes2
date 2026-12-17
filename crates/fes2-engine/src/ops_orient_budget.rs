@@ -182,7 +182,15 @@ fn estimate_json_words(val: &Value) -> usize {
     }
 }
 
-fn is_essential_focal_field(schema: Option<&KbSchema>, entry_type: &str, field: &str) -> bool {
+fn is_never_evict_field(
+    schema: Option<&KbSchema>,
+    entry_type: &str,
+    field: &str,
+    cold_copy: bool,
+) -> bool {
+    if cold_copy && field == "subtitle" {
+        return true;
+    }
     if matches!(field, "id" | "title" | "type" | "status" | "priority") {
         return true;
     }
@@ -192,14 +200,47 @@ fn is_essential_focal_field(schema: Option<&KbSchema>, entry_type: &str, field: 
         .is_some_and(|sm| sm.field == field)
 }
 
+pub(crate) struct FocalBudgetParams<'a> {
+    pub schema: Option<&'a KbSchema>,
+    pub section_name: &'a str,
+    pub budget: usize,
+    pub profile_budget: usize,
+    pub priority_kinds: &'a [String],
+    pub pinned_keep: &'a [String],
+    pub cold_copy: bool,
+}
+
+fn evict_focal_fields_until(
+    focal: &mut EntryProjection,
+    candidates: Vec<(String, usize)>,
+    fields_words: &mut usize,
+    target_max_fields: usize,
+    params: &FocalBudgetParams<'_>,
+    left_out: &mut Vec<LeftOutItem>,
+) {
+    for (fname, fwords) in candidates {
+        if *fields_words <= target_max_fields {
+            break;
+        }
+        focal.fields.remove(&fname);
+        *fields_words = fields_words.saturating_sub(fwords);
+        left_out.push(LeftOutItem {
+            section: params.section_name.to_owned(),
+            id: format!("{}:{}", focal.kb, focal.id),
+            reason: format!(
+                "dropped non-essential field '{fname}' ({fwords} words) to fit {}-word budget",
+                params.budget
+            ),
+        });
+    }
+}
+
 pub(crate) fn enforce_focal_budget(
     focal: &mut EntryProjection,
-    schema: Option<&KbSchema>,
-    section_name: &str,
-    budget: usize,
-    priority_kinds: &[String],
+    params: &FocalBudgetParams<'_>,
     left_out: &mut Vec<LeftOutItem>,
 ) -> usize {
+    let budget = params.budget;
     let mut body_words = focal.body.split_whitespace().count();
     let mut fields_words: usize = focal.fields.values().map(estimate_json_words).sum();
     let mut meta_words: usize = focal.meta_tail.iter().map(meta_record_words).sum();
@@ -207,43 +248,48 @@ pub(crate) fn enforce_focal_budget(
         return body_words + fields_words + meta_words;
     }
 
-    let mut non_essential: Vec<(String, usize)> = focal
-        .fields
-        .iter()
-        .filter(|(k, _)| !is_essential_focal_field(schema, &focal.entry_type, k))
-        .map(|(k, v)| (k.clone(), estimate_json_words(v)))
-        .collect();
-    non_essential.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-
-    for (fname, fwords) in non_essential {
-        if body_words + fields_words + meta_words <= budget {
-            break;
-        }
-        focal.fields.remove(&fname);
-        fields_words = fields_words.saturating_sub(fwords);
-        left_out.push(LeftOutItem {
-            section: section_name.to_owned(),
-            id: format!("{}:{}", focal.kb, focal.id),
-            reason: format!(
-                "dropped non-essential field '{fname}' ({fwords} words) to fit {budget}-word budget"
-            ),
-        });
+    // Reserve budget for focal workflow fields ahead of long prose bodies.
+    let field_allowance = budget.saturating_sub(body_words.min(budget / 2));
+    if fields_words > field_allowance {
+        let mut unpinned: Vec<(String, usize)> = focal
+            .fields
+            .iter()
+            .filter(|(k, _)| {
+                !is_never_evict_field(params.schema, &focal.entry_type, k, params.cold_copy)
+                    && !params.pinned_keep.iter().any(|allowed| allowed == *k)
+            })
+            .map(|(k, v)| (k.clone(), estimate_json_words(v)))
+            .collect();
+        unpinned.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        evict_focal_fields_until(
+            focal,
+            unpinned,
+            &mut fields_words,
+            field_allowance,
+            params,
+            left_out,
+        );
     }
 
-    if body_words + fields_words + meta_words > budget && !focal.meta_tail.is_empty() {
-        let meta_budget = budget.saturating_sub(fields_words + body_words);
+    // Reserve budget for bounded meta_tail ahead of truncating long prose bodies,
+    // while keeping short bodies intact when meta_tail itself exceeds the budget.
+    let avail_after_fields = budget.saturating_sub(fields_words);
+    let body_reserve = body_words.min(avail_after_fields / 2);
+    let meta_budget = avail_after_fields.saturating_sub(body_reserve);
+    if meta_words > meta_budget && !focal.meta_tail.is_empty() {
         let indexed: Vec<(usize, _)> = std::mem::take(&mut focal.meta_tail)
             .into_iter()
             .enumerate()
             .collect();
-        let (kept, newly_omitted) = select_meta_within_words(indexed, meta_budget, priority_kinds);
+        let (kept, newly_omitted) =
+            select_meta_within_words(indexed, meta_budget, params.priority_kinds);
         focal.meta_tail = kept.into_iter().map(|(_, item)| item).collect();
         meta_words = focal.meta_tail.iter().map(meta_record_words).sum();
         if !newly_omitted.is_empty() {
             record_omitted_meta_left_out(
                 &focal.kb,
                 &focal.id,
-                section_name,
+                params.section_name,
                 &newly_omitted,
                 left_out,
             );
@@ -253,18 +299,48 @@ pub(crate) fn enforce_focal_budget(
         }
     }
 
+    // Only evict non-essential pinned fields if fields + meta_tail alone exceed budget.
+    if fields_words + meta_words > budget {
+        let mut soft_pinned: Vec<(String, usize)> = focal
+            .fields
+            .iter()
+            .filter(|(k, _)| {
+                !is_never_evict_field(params.schema, &focal.entry_type, k, params.cold_copy)
+            })
+            .map(|(k, v)| (k.clone(), estimate_json_words(v)))
+            .collect();
+        soft_pinned.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let target_fields = budget.saturating_sub(meta_words);
+        evict_focal_fields_until(
+            focal,
+            soft_pinned,
+            &mut fields_words,
+            target_fields,
+            params,
+            left_out,
+        );
+    }
+
     let body_budget = budget.saturating_sub(fields_words + meta_words);
     if body_words > body_budget {
         let (truncated_body, kept_len) =
             truncate_words_preserving_newlines(&focal.body, body_budget);
         focal.body = truncated_body;
         focal.body_truncated = true;
-        left_out.push(LeftOutItem {
-            section: section_name.to_owned(),
-            id: format!("{}:{}", focal.kb, focal.id),
-            reason: format!(
+        let reason = if budget < params.profile_budget {
+            format!(
+                "truncated body from {body_words} to {kept_len} words (exceeded {budget}-word section cap; budget {} words)",
+                params.profile_budget
+            )
+        } else {
+            format!(
                 "truncated body from {body_words} to {kept_len} words (exceeded {budget}-word budget)"
-            ),
+            )
+        };
+        left_out.push(LeftOutItem {
+            section: params.section_name.to_owned(),
+            id: format!("{}:{}", focal.kb, focal.id),
+            reason,
         });
         body_words = kept_len;
     }

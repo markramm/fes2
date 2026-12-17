@@ -1,6 +1,6 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
-use crate::ops_orient_budget::{enforce_focal_budget, push_budgeted_hit};
+use crate::ops_orient_budget::{enforce_focal_budget, push_budgeted_hit, FocalBudgetParams};
 use crate::ops_read::{locate_entry, locate_indexed_entry};
 use crate::ops_schema::{summarize_schema_relations, summarize_schema_types};
 use fes2_index::{compute_epistemic_summary, summarize_kb_counts, SqliteIndex};
@@ -109,6 +109,7 @@ pub(crate) struct SingleArgOrientInput<'a> {
     pub req: &'a OrientRequest,
     pub kb_name: &'a str,
     pub clean_id: &'a str,
+    pub handle_opt: Option<&'a KbHandle>,
     pub schema_opt: Option<&'a KbSchema>,
     pub focal: EntryProjection,
     pub lease: Option<LeaseRecord>,
@@ -198,20 +199,28 @@ pub(crate) fn finish_single_arg_orient(
     mut input: SingleArgOrientInput<'_>,
 ) -> Result<OrientOutcome, FesError> {
     if input.req.cold_copy {
-        crate::ops_orient::strip_for_cold_copy(&mut input.focal);
+        crate::ops_orient::cold::strip_for_cold_copy(&mut input.focal, input.handle_opt);
     }
     let mut left_out = Vec::new();
     let mut used_words = match input.req.budget_words {
         Some(budget) => enforce_focal_budget(
             &mut input.focal,
-            input.schema_opt,
-            "focal_entry",
-            budget,
-            &[],
+            &FocalBudgetParams {
+                schema: input.schema_opt,
+                section_name: "focal_entry",
+                budget,
+                profile_budget: budget,
+                priority_kinds: &[],
+                pinned_keep: &[],
+                cold_copy: input.req.cold_copy,
+            },
             &mut left_out,
         ),
         None => input.focal.body.split_whitespace().count(),
     };
+    if input.req.cold_copy {
+        left_out.clear();
+    }
     let mut sections: BTreeMap<String, Vec<EntryHit>> = BTreeMap::new();
     if !input.req.cold_copy {
         for (_, dst_kb, dst_id) in

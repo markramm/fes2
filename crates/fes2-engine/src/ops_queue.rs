@@ -16,14 +16,16 @@ use crate::ops_queue_helpers::{
 };
 use crate::ops_read::locate_entry;
 use crate::ops_write::exec_patch;
-use fes2_index::{list_entries_with_epistemic_by_types, SqliteIndex};
+use fes2_index::{list_entries_with_epistemic_by_types, QueryPlanner, SqliteIndex};
 use fes2_model::{
-    Capability, ErrorCode, FesError, LeaseOutcome, LeaseRecord, PatchOp, PatchRequest,
-    QueueBoardOutcome, QueueBoardRequest, QueueClaimRequest, QueueHeartbeatRequest, QueueItem,
-    QueuePulseOutcome, QueuePulseRequest, QueueReadyOutcome, QueueReadyRequest,
-    QueueReleaseRequest, QueueTransitionRequest,
+    is_default_settled_status, Capability, ErrorCode, FesError, LeaseOutcome, LeaseRecord, PatchOp,
+    PatchRequest, QueryRequest, QueueBoardOutcome, QueueBoardRequest, QueueClaimRequest,
+    QueueHeartbeatRequest, QueueItem, QueuePulseOutcome, QueuePulseRequest, QueueReadyOutcome,
+    QueueReadyRequest, QueueReleaseRequest, QueueTransitionRequest,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+const DEFAULT_BOARD_LANE_LIMIT: usize = 20;
 
 pub(crate) fn target_handles<'a>(
     scoped: &ScopedLibrary<'a>,
@@ -158,6 +160,25 @@ pub(crate) fn sort_queue_items(items: &mut [QueueItem]) {
     });
 }
 
+fn is_board_item_settled(
+    item: &QueueItem,
+    settled_by_type: &HashMap<(String, String), Vec<String>>,
+) -> bool {
+    if item.lease.is_some()
+        || !item
+            .effective_status
+            .eq_ignore_ascii_case(&item.disk_status)
+    {
+        return false;
+    }
+    match settled_by_type.get(&(item.kb.clone(), item.entry_type.clone())) {
+        Some(settled) if !settled.is_empty() => settled
+            .iter()
+            .any(|s| s.eq_ignore_ascii_case(&item.disk_status)),
+        _ => is_default_settled_status(&item.disk_status),
+    }
+}
+
 pub fn exec_queue_board(
     scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
@@ -176,19 +197,69 @@ pub fn exec_queue_board(
         .filter(|i| i.disk_status.eq_ignore_ascii_case("proposed"))
         .count();
 
-    let (lane_order, mut lanes) = project_board_lanes(scoped, &handles, collected.items);
-    for items in lanes.values_mut() {
+    let board_items: Vec<QueueItem> = if req.include_settled {
+        collected.items
+    } else {
+        collected
+            .items
+            .into_iter()
+            .filter(|item| !is_board_item_settled(item, &collected.settled_by_type))
+            .collect()
+    };
+
+    let (mut lane_order, mut lanes) =
+        project_board_lanes(scoped, &handles, board_items, req.include_settled);
+    if let Some(want_lane) = req.lane.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        lanes.retain(|name, _| name.eq_ignore_ascii_case(want_lane));
+        lane_order.retain(|name| name.eq_ignore_ascii_case(want_lane));
+    }
+
+    let mut lane_totals = BTreeMap::new();
+    let effective_limit = req.limit.unwrap_or(DEFAULT_BOARD_LANE_LIMIT);
+    for (lane_name, items) in &mut lanes {
         sort_queue_items(items);
+        lane_totals.insert(lane_name.clone(), items.len());
+        if req.summary {
+            items.clear();
+        } else if effective_limit > 0 && items.len() > effective_limit {
+            items.truncate(effective_limit);
+        }
     }
 
     Ok(QueueBoardOutcome {
         library: scoped.library_name().to_owned(),
         lane_order,
         lanes,
+        lane_totals,
+        summary: req.summary,
         active_leases: collected.active_leases,
         ready_count,
         proposed_count,
     })
+}
+
+fn resolve_ready_filter_matches(
+    scoped: &ScopedLibrary<'_>,
+    index: &SqliteIndex,
+    req: &QueueReadyRequest,
+) -> Result<Option<HashSet<(String, String)>>, FesError> {
+    if req.entry_types.is_empty() && req.tags.is_empty() && req.where_clauses.is_empty() {
+        return Ok(None);
+    }
+    let scope = scoped.read_scope();
+    let query_req = QueryRequest {
+        kbs: req.kb.iter().cloned().collect(),
+        entry_type: (req.entry_types.len() == 1).then(|| req.entry_types[0].clone()),
+        entry_types: req.entry_types.clone(),
+        tag: (req.tags.len() == 1).then(|| req.tags[0].clone()),
+        tags: req.tags.clone(),
+        where_clauses: req.where_clauses.clone(),
+        limit: index.total_entries_in_scope(&scope).max(1),
+        ..QueryRequest::default()
+    };
+    let out =
+        QueryPlanner::default().execute_query(index, scoped.library_name(), &scope, &query_req)?;
+    Ok(Some(out.hits.into_iter().map(|h| (h.kb, h.id)).collect()))
 }
 
 pub fn exec_queue_ready(
@@ -197,10 +268,16 @@ pub fn exec_queue_ready(
     req: &QueueReadyRequest,
 ) -> Result<QueueReadyOutcome, FesError> {
     let collected = collect_queue(scoped, index, req.kb.as_deref())?;
+    let allowed_refs = resolve_ready_filter_matches(scoped, index, req)?;
     let mut ready: Vec<QueueItem> = collected
         .items
         .iter()
         .filter(|i| is_item_ready(i, &collected, scoped, index, req.include_future_retest))
+        .filter(|i| {
+            allowed_refs
+                .as_ref()
+                .is_none_or(|set| set.contains(&(i.kb.clone(), i.id.clone())))
+        })
         .cloned()
         .collect();
     sort_queue_items(&mut ready);

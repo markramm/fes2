@@ -146,9 +146,8 @@ fn corrupt_meta_jsonl_is_isolated_to_lint_and_healthy_entries_stay_readable() {
 
     let Outcome::QueueReady(ready) = eng
         .execute(Request::QueueReady(QueueReadyRequest {
-            kb: None,
             limit: 10,
-            include_future_retest: false,
+            ..QueueReadyRequest::default()
         }))
         .unwrap()
     else {

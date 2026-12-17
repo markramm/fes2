@@ -144,14 +144,27 @@ pub fn render_queue_review_text(r: &QueueReviewOutcome) -> String {
     )
 }
 
+const MAX_AWAITING_TEXT_CHARS: usize = 80;
+
+fn compact_awaiting(raw: &str) -> String {
+    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= MAX_AWAITING_TEXT_CHARS {
+        collapsed
+    } else {
+        let prefix: String = collapsed
+            .chars()
+            .take(MAX_AWAITING_TEXT_CHARS.saturating_sub(3))
+            .collect();
+        format!("{prefix}...")
+    }
+}
+
 fn format_parked_tag(item: &fes2_model::QueueItem) -> String {
     if !item.parked && item.parked_awaiting.is_none() {
         return String::new();
     }
-    match (
-        item.parked_awaiting.as_deref(),
-        item.retest_after.as_deref(),
-    ) {
+    let awaiting = item.parked_awaiting.as_deref().map(compact_awaiting);
+    match (awaiting.as_deref(), item.retest_after.as_deref()) {
         (Some(aw), Some(ret)) => format!(" [parked] (awaiting={aw}, retest={ret})"),
         (Some(aw), None) => format!(" [parked] (awaiting={aw})"),
         (None, Some(ret)) => format!(" [parked] (retest={ret})"),
@@ -168,7 +181,11 @@ pub fn render_queue_board_text(b: &QueueBoardOutcome) -> String {
         b.active_leases.len()
     )];
     for (lane, items) in b.ordered_lanes() {
-        lines.push(format!("  [{lane}] ({})", items.len()));
+        let total = b.lane_totals.get(lane).copied().unwrap_or(items.len());
+        lines.push(format!("  [{lane}] ({total})"));
+        if b.summary {
+            continue;
+        }
         for item in items {
             let prio = item.priority.as_deref().unwrap_or("-");
             let lease_tag = item
@@ -181,6 +198,12 @@ pub fn render_queue_board_text(b: &QueueBoardOutcome) -> String {
             lines.push(format!(
                 "    - {} (prio={prio}, disk={}){lease_tag}{blocked_tag}{parked_tag} — {}",
                 item.entry_ref, item.disk_status, item.title
+            ));
+        }
+        if total > items.len() {
+            lines.push(format!(
+                "    ... (+{} more; pass --limit 0 for all)",
+                total - items.len()
             ));
         }
     }
@@ -296,6 +319,8 @@ mod tests {
                 "Done".to_owned(),
             ],
             lanes,
+            lane_totals: BTreeMap::new(),
+            summary: false,
             active_leases: Vec::new(),
             ready_count: 0,
             proposed_count: 0,

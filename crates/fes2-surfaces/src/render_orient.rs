@@ -12,7 +12,7 @@ pub(crate) fn render_orient_text(o: &OrientOutcome) -> String {
         return o
             .focal_entry
             .as_ref()
-            .map(render_cold_copy_text)
+            .map(|focal| render_cold_copy_text(o, focal))
             .unwrap_or_default();
     }
     let mut lines = vec![format!("library: {}", o.library)];
@@ -33,8 +33,15 @@ pub(crate) fn render_orient_text(o: &OrientOutcome) -> String {
             .map(|r| format!(" run={r}"))
             .unwrap_or_default();
         lines.push(format!(
-            "lease: {}:{} worker={}{} expires={}",
-            lease.kb, lease.id, lease.worker_id, run_tag, lease.expires_at
+            "lease: {}:{} worker={}{} expires={} (release: fes queue release {}:{} --worker {})",
+            lease.kb,
+            lease.id,
+            lease.worker_id,
+            run_tag,
+            lease.expires_at,
+            lease.kb,
+            lease.id,
+            lease.worker_id
         ));
     }
     if !o.epistemic_counts.is_empty() {
@@ -53,9 +60,10 @@ pub(crate) fn render_orient_text(o: &OrientOutcome) -> String {
     lines.join("\n")
 }
 
-fn render_cold_copy_text(focal: &EntryProjection) -> String {
+pub(crate) fn format_cold_copy_prose(focal: &EntryProjection) -> String {
     let title = focal.title.trim();
-    let body = focal.body.trim();
+    let body_norm = focal.body.replace("\r\n", "\n");
+    let body = body_norm.trim();
     let subtitle = focal
         .fields
         .get("subtitle")
@@ -63,11 +71,11 @@ fn render_cold_copy_text(focal: &EntryProjection) -> String {
         .map(str::trim)
         .filter(|s| !s.is_empty());
 
-    let mut out = if !title.is_empty() && body_starts_with_title_heading(body, title) {
-        if let Some(sub) = subtitle.filter(|sub| !body.contains(sub)) {
-            let mut split = body.splitn(2, '\n');
-            let first_line = split.next().unwrap_or("");
-            let rest = split.next().unwrap_or("").trim_start();
+    if !title.is_empty() && body_starts_with_title_heading(body, title) {
+        let mut split = body.splitn(2, '\n');
+        let first_line = split.next().unwrap_or("").trim_end_matches('\r');
+        let rest = split.next().unwrap_or("").trim_start();
+        if let Some(sub) = subtitle.filter(|sub| !starts_with_subtitle_line(rest, sub)) {
             if rest.is_empty() {
                 format!("{first_line}\n{sub}")
             } else {
@@ -83,7 +91,7 @@ fn render_cold_copy_text(focal: &EntryProjection) -> String {
             buf.push_str(title);
             buf.push('\n');
         }
-        if let Some(sub) = subtitle {
+        if let Some(sub) = subtitle.filter(|sub| !starts_with_subtitle_line(body, sub)) {
             buf.push_str(sub);
             buf.push('\n');
         }
@@ -92,17 +100,64 @@ fn render_cold_copy_text(focal: &EntryProjection) -> String {
         }
         buf.push_str(body);
         buf.trim_end_matches('\n').to_owned()
-    };
+    }
+}
 
+pub(crate) fn extract_truncated_budget_words(
+    o: &OrientOutcome,
+    focal: &EntryProjection,
+) -> Option<usize> {
+    for item in &o.left_out {
+        if item.reason.starts_with("truncated body from ") {
+            if let Some(n) = parse_word_budget_from_reason(&item.reason) {
+                return Some(n);
+            }
+        }
+    }
+    let kept = focal.body.split_whitespace().count();
+    (kept > 0).then_some(kept)
+}
+
+fn parse_word_budget_from_reason(reason: &str) -> Option<usize> {
+    if let Some(after) = reason.split("; budget ").nth(1) {
+        if let Some(num) = after.split_whitespace().next().and_then(|s| s.parse().ok()) {
+            return Some(num);
+        }
+    }
+    let after = reason.split("exceeded ").nth(1)?;
+    let num_str = after.split("-word ").next()?;
+    num_str.trim().parse().ok()
+}
+
+fn format_body_truncated_text_hint(o: &OrientOutcome, focal: &EntryProjection) -> String {
+    match extract_truncated_budget_words(o, focal) {
+        Some(words) => {
+            format!("[body truncated at {words} words — increase --budget for full body]")
+        }
+        None => "[body truncated — increase --budget for full body]".to_owned(),
+    }
+}
+
+fn render_cold_copy_text(o: &OrientOutcome, focal: &EntryProjection) -> String {
+    let mut out = format_cold_copy_prose(focal);
     if focal.body_truncated {
-        out.push_str("\n[body truncated — increase --budget for full body]");
+        out.push('\n');
+        out.push_str(&format_body_truncated_text_hint(o, focal));
     }
     out
+}
+
+fn starts_with_subtitle_line(text: &str, subtitle: &str) -> bool {
+    text.lines()
+        .map(|l| l.trim_end_matches('\r').trim())
+        .find(|l| !l.is_empty())
+        .is_some_and(|first| first.eq_ignore_ascii_case(subtitle))
 }
 
 fn body_starts_with_title_heading(body: &str, title: &str) -> bool {
     body.lines().next().is_some_and(|first| {
         first
+            .trim_end_matches('\r')
             .trim()
             .strip_prefix("# ")
             .is_some_and(|heading| heading.trim().eq_ignore_ascii_case(title))
@@ -178,6 +233,9 @@ fn render_orient_focal_and_sections(o: &OrientOutcome, lines: &mut Vec<String>) 
             focal.path,
             index_tag
         ));
+        if !focal.content_hash.is_empty() {
+            lines.push(format!("content_hash: {}", focal.content_hash));
+        }
         if !focal.fields.is_empty() {
             lines.push("fields:".to_owned());
             for (k, v) in &focal.fields {
@@ -189,7 +247,7 @@ fn render_orient_focal_and_sections(o: &OrientOutcome, lines: &mut Vec<String>) 
         }
         lines.push(focal.body.trim().to_owned());
         if focal.body_truncated {
-            lines.push("[body truncated — increase --budget for full body]".to_owned());
+            lines.push(format_body_truncated_text_hint(o, focal));
         }
         if !focal.meta_tail.is_empty() || !focal.meta_tail_omitted.is_empty() {
             render_focal_meta_tail(&focal.meta_tail, &focal.meta_tail_omitted, lines);

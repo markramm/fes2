@@ -477,6 +477,7 @@ pub(crate) fn project_board_lanes(
     scoped: &ScopedLibrary<'_>,
     handles: &[&KbHandle],
     items: Vec<QueueItem>,
+    include_settled: bool,
 ) -> (Vec<String>, BTreeMap<String, Vec<QueueItem>>) {
     let mut specs_by_type: HashMap<(String, String), Vec<BoardLaneSpec>> = HashMap::new();
     let mut lane_order: Vec<String> = Vec::new();
@@ -487,6 +488,9 @@ pub(crate) fn project_board_lanes(
         for (tname, tspec) in &h.schema().types {
             if let Some(board_specs) = board_lanes_for(tspec) {
                 for spec in &board_specs {
+                    if !include_settled && rules::is_settled_board_lane(tspec, spec) {
+                        continue;
+                    }
                     if !lanes.contains_key(&spec.name) {
                         lane_order.push(spec.name.clone());
                         lanes.insert(spec.name.clone(), Vec::new());

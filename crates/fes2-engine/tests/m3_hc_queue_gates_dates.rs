@@ -495,7 +495,10 @@ fn board_preserves_declared_lane_order_and_surfaces_parked_metadata() {
     .unwrap();
 
     let Outcome::QueueBoard(board) = eng
-        .execute(Request::QueueBoard(QueueBoardRequest { kb: None }))
+        .execute(Request::QueueBoard(QueueBoardRequest {
+            include_settled: true,
+            ..QueueBoardRequest::default()
+        }))
         .unwrap()
     else {
         panic!("expected QueueBoard");
