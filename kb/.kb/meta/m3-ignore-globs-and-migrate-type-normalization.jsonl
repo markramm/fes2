@@ -1,2 +1,3 @@
 {"id":"m-1797464980251-0","ts":"2026-12-16T23:49:40.251859Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"data":{"transition":{"from":"accepted","to":"in_progress"}},"note":"accepted -> in_progress"}
 {"id":"m-1797466015562-0","ts":"2026-12-17T00:06:55.562965Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"data":{"transition":{"from":"in_progress","to":"review"}},"note":"in_progress -> review"}
+{"id":"m-1797466717233-0","ts":"2026-12-17T00:18:37.233813Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"data":{"transition":{"from":"review","to":"done"}},"note":"review -> done"}
