@@ -109,6 +109,8 @@ fn migrated_and_quote_value_hash_verifs_align_meta_list_with_epistemic() -> Test
         target: target.into(),
         quote: None,
         value_hash: Some(vh.into()),
+        anchored_excerpt: None,
+        anchored_excerpt_truncated: false,
         source_ref: Some("https://example.org/primary".into()),
         scope: None,
         verdict: Some("verified".into()),

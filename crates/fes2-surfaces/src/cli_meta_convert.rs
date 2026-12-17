@@ -1,13 +1,14 @@
 use crate::cli_args::MetaSubcommand;
 use crate::cli_convert::resolve_actor;
 use crate::cli_meta_args::MetaVerifyArgs;
-use crate::proviso::parse_proviso_sweep;
-use crate::proviso_verify::{parse_proviso_verify, VerifyProvisoInputs};
+use crate::proviso_common::parse_proviso_json;
 use fes2_model::{
-    ErrorCode, FesError, MetaAppendRequest, MetaKind, MetaListRequest, MetaResolveRequest, Request,
+    ErrorCode, FesError, MetaAppendRequest, MetaIngestProvisoRequest, MetaKind, MetaListRequest,
+    MetaResolveRequest, MetaStaleDiffRequest, ProvisoIngestMode, Request,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 fn base_meta_append(
     kb: Option<String>,
@@ -33,7 +34,15 @@ fn base_meta_append(
     }
 }
 
-pub(crate) fn build_meta_request(m: MetaSubcommand) -> Result<Request, FesError> {
+fn resolve_proviso_path(base_cwd: &Path, raw: PathBuf) -> PathBuf {
+    if raw == Path::new("-") || raw.is_absolute() || raw.exists() {
+        raw
+    } else {
+        base_cwd.join(raw)
+    }
+}
+
+pub(crate) fn build_meta_request(m: MetaSubcommand, base_cwd: &Path) -> Result<Request, FesError> {
     match m {
         MetaSubcommand::List {
             id,
@@ -54,8 +63,15 @@ pub(crate) fn build_meta_request(m: MetaSubcommand) -> Result<Request, FesError>
                 kind: kind.map(Into::into),
             }))
         }
-        MetaSubcommand::Verify(verify) => build_verify_meta(*verify),
-        sweep @ MetaSubcommand::Sweep { .. } => build_sweep_meta(sweep),
+        MetaSubcommand::StaleDiff { id, kb, record_id } => {
+            Ok(Request::MetaStaleDiff(MetaStaleDiffRequest {
+                kb,
+                id,
+                record_id,
+            }))
+        }
+        MetaSubcommand::Verify(verify) => build_verify_meta(*verify, base_cwd),
+        sweep @ MetaSubcommand::Sweep { .. } => build_sweep_meta(sweep, base_cwd),
         MetaSubcommand::Challenge {
             id,
             kb,
@@ -100,7 +116,7 @@ pub(crate) fn build_meta_request(m: MetaSubcommand) -> Result<Request, FesError>
     }
 }
 
-fn build_verify_meta(args: MetaVerifyArgs) -> Result<Request, FesError> {
+fn build_verify_meta(args: MetaVerifyArgs, base_cwd: &Path) -> Result<Request, FesError> {
     let MetaVerifyArgs {
         id,
         kb,
@@ -123,34 +139,29 @@ fn build_verify_meta(args: MetaVerifyArgs) -> Result<Request, FesError> {
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty());
     if let Some(proviso_path) = from_proviso {
-        let parsed = parse_proviso_verify(
-            &proviso_path,
-            VerifyProvisoInputs {
-                verdict: verdict.clone(),
-                source_ref,
-                source_tier,
-                source_hash,
-                layer_hash,
-                locator,
-                excerpt,
-                as_of,
-                note,
-            },
-        )?;
-        let mut req = base_meta_append(kb, id, author, MetaKind::Verification, parsed.note);
-        req.target = target;
-        req.quote = quote;
-        req.source_ref = parsed.source_ref;
-        req.verdict = Some(verdict);
-        req.supersedes = clean_supersedes;
-        req.data = parsed.data;
-        insert_opt_str(&mut req.data, "source_tier", parsed.source_tier);
-        insert_opt_str(&mut req.data, "source_hash", parsed.source_hash);
-        insert_opt_str(&mut req.data, "layer_hash", parsed.layer_hash);
-        insert_opt_str(&mut req.data, "source_locator", parsed.locator);
-        insert_opt_str(&mut req.data, "source_excerpt", parsed.excerpt);
-        insert_opt_str(&mut req.data, "as_of", Some(parsed.as_of));
-        return Ok(Request::MetaAppend(req));
+        let resolved = resolve_proviso_path(base_cwd, proviso_path);
+        let payload = parse_proviso_json(&resolved)?;
+        return Ok(Request::MetaIngestProviso(MetaIngestProvisoRequest {
+            kb,
+            id,
+            mode: ProvisoIngestMode::Verify,
+            payload,
+            target: Some(target),
+            quote,
+            source_ref,
+            source_tier,
+            source_hash,
+            layer_hash,
+            locator,
+            excerpt,
+            verdict: Some(verdict),
+            as_of,
+            supersedes: clean_supersedes,
+            author: Some(resolve_actor(author)),
+            note,
+            scope: None,
+            retest_after: None,
+        }));
     }
     let note_val = note.ok_or_else(|| {
         FesError::new(
@@ -176,7 +187,7 @@ fn build_verify_meta(args: MetaVerifyArgs) -> Result<Request, FesError> {
     Ok(Request::MetaAppend(req))
 }
 
-fn build_sweep_meta(m: MetaSubcommand) -> Result<Request, FesError> {
+fn build_sweep_meta(m: MetaSubcommand, base_cwd: &Path) -> Result<Request, FesError> {
     let MetaSubcommand::Sweep {
         id,
         kb,
@@ -190,12 +201,29 @@ fn build_sweep_meta(m: MetaSubcommand) -> Result<Request, FesError> {
         return Ok(Request::Health);
     };
     if let Some(proviso_path) = from_proviso {
-        let parsed = parse_proviso_sweep(&proviso_path, scope, note)?;
-        let mut req = base_meta_append(kb, id, author, MetaKind::Sweep, parsed.note);
-        req.scope = Some(parsed.scope);
-        req.verdict = Some(parsed.verdict);
-        req.data = parsed.data;
-        return Ok(Request::MetaAppend(req));
+        let resolved = resolve_proviso_path(base_cwd, proviso_path);
+        let payload = parse_proviso_json(&resolved)?;
+        return Ok(Request::MetaIngestProviso(MetaIngestProvisoRequest {
+            kb,
+            id,
+            mode: ProvisoIngestMode::Sweep,
+            payload,
+            target: None,
+            quote: None,
+            source_ref: None,
+            source_tier: None,
+            source_hash: None,
+            layer_hash: None,
+            locator: None,
+            excerpt: None,
+            verdict: None,
+            as_of: None,
+            supersedes: None,
+            author: Some(resolve_actor(author)),
+            note,
+            scope,
+            retest_after: None,
+        }));
     }
     let scope_val = scope.ok_or_else(|| {
         FesError::new(

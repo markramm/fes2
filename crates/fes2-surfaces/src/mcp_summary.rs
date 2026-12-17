@@ -38,6 +38,14 @@ pub(crate) fn summarize_outcome_for_mcp(outcome: &Outcome) -> String {
             w.content_hash
         ),
         Outcome::Meta(m) => summarize_meta(m),
+        Outcome::MetaStaleDiff(m) => format!(
+            "[{}] {}:{} [{}] stale_diffs={}",
+            m.library,
+            m.kb,
+            m.id,
+            ep_label(m.epistemic.state),
+            m.stale_count
+        ),
         Outcome::Neighbors(n) => summarize_neighbors(n),
         Outcome::Schema(s) => summarize_schema(s),
         Outcome::Lint(l) => summarize_lint(l),
@@ -212,6 +220,7 @@ fn summarize_queue_outcome(outcome: &Outcome) -> String {
         | Outcome::Section(_)
         | Outcome::Write(_)
         | Outcome::Meta(_)
+        | Outcome::MetaStaleDiff(_)
         | Outcome::Neighbors(_)
         | Outcome::Schema(_)
         | Outcome::Lint(_)

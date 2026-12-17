@@ -3,7 +3,9 @@ use crate::render_artifact::{
     render_artifact_attach_text, render_artifact_slice_text, render_artifact_verify_text,
 };
 use crate::render_markdown::render_markdown_outcome;
-use crate::render_meta::{format_query_hit_fields, render_meta_text, slice_meta_for_limit};
+use crate::render_meta::{
+    format_query_hit_fields, render_meta_stale_diff_text, render_meta_text, slice_meta_for_limit,
+};
 use crate::render_orient::render_orient_text;
 use crate::render_queue::{
     render_commit_text, render_lease_text, render_queue_asks_text, render_queue_board_text,
@@ -103,6 +105,7 @@ fn render_jsonl_outcome(outcome: &Outcome, tags_only: bool) -> String {
         Outcome::Entries(entries) => join_jsonl(entries),
         Outcome::Neighbors(n) => join_jsonl(&n.edges),
         Outcome::Meta(m) => join_jsonl(&m.records),
+        Outcome::MetaStaleDiff(m) => join_jsonl(&m.diffs),
         Outcome::QueueReady(r) => join_jsonl(&r.items),
         Outcome::QueueReviewQueue(r) => join_jsonl(&r.items),
         Outcome::QueueOldest(o) => join_jsonl(&o.items),
@@ -210,6 +213,7 @@ fn render_ids_outcome(outcome: &Outcome, tags_only: bool) -> String {
         }
         Outcome::Init(_)
         | Outcome::Meta(_)
+        | Outcome::MetaStaleDiff(_)
         | Outcome::Schema(_)
         | Outcome::Lint(_)
         | Outcome::Feedback(_)
@@ -325,6 +329,7 @@ fn render_text_outcome(outcome: &Outcome, view: RenderView) -> String {
             out
         }
         Outcome::Meta(m) => render_meta_text(m, view),
+        Outcome::MetaStaleDiff(m) => render_meta_stale_diff_text(m),
         Outcome::Neighbors(n) => render_neighbors_text(n),
         Outcome::Schema(s) => render_schema_text(s),
         Outcome::Lint(l) => render_lint_text(l),

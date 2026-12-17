@@ -55,6 +55,8 @@ fn write_verif_meta(root: &Path, eid: &str, vhash: String, source_ref: &str) -> 
         target: "entry".into(),
         quote: None,
         value_hash: Some(vhash),
+        anchored_excerpt: None,
+        anchored_excerpt_truncated: false,
         source_ref: Some(source_ref.to_owned()),
         scope: None,
         verdict: Some("verified".into()),

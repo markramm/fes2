@@ -109,6 +109,8 @@ pub(crate) fn make_meta_record(spec: NewMetaSpec<'_>) -> MetaRecord {
         target: spec.target.to_owned(),
         quote: spec.quote,
         value_hash: spec.value_hash,
+        anchored_excerpt: None,
+        anchored_excerpt_truncated: false,
         source_ref: spec.source_ref,
         scope: None,
         verdict: spec.verdict.map(str::to_owned),

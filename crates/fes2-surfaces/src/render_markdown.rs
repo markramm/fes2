@@ -3,7 +3,7 @@ use crate::render_artifact::{
     render_artifact_attach_markdown, render_artifact_slice_markdown,
     render_artifact_verify_markdown,
 };
-use crate::render_meta::render_meta_markdown;
+use crate::render_meta::{render_meta_markdown, render_meta_stale_diff_markdown};
 use fes2_model::{
     EntryProjection, EpistemicState, LintOutcome, LintSeverity, NeighborsOutcome, OrientOutcome,
     Outcome, QueryOutcome, SchemaOutcome,
@@ -23,6 +23,7 @@ pub(crate) fn render_markdown_outcome(outcome: &Outcome, view: RenderView) -> St
         Outcome::Orient(o) => render_orient_markdown(o),
         Outcome::Neighbors(n) => render_neighbors_markdown(n),
         Outcome::Meta(m) => render_meta_markdown(m, view),
+        Outcome::MetaStaleDiff(m) => render_meta_stale_diff_markdown(m),
         Outcome::Lint(l) => render_lint_markdown(l),
         Outcome::Schema(s) => render_schema_markdown(s),
         Outcome::Init(i) => format!(
@@ -500,6 +501,7 @@ fn render_queue_markdown(outcome: &Outcome) -> String {
         | Outcome::Section(_)
         | Outcome::Write(_)
         | Outcome::Meta(_)
+        | Outcome::MetaStaleDiff(_)
         | Outcome::Neighbors(_)
         | Outcome::Schema(_)
         | Outcome::Lint(_)

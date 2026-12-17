@@ -120,6 +120,8 @@ fn apply_external_beta_edits(root: &Path) -> TestResult {
         target: "entry".into(),
         quote: None,
         value_hash: None,
+        anchored_excerpt: None,
+        anchored_excerpt_truncated: false,
         source_ref: None,
         scope: None,
         verdict: None,

@@ -572,21 +572,13 @@ pub(crate) fn append_transition_work_log(
         data.insert("reason".to_owned(), serde_json::Value::String(r.to_owned()));
     }
     let (now, rec_id) = next_queue_meta_id();
-    let record = MetaRecord {
-        id: rec_id,
-        ts: now,
-        author: params.actor.to_owned(),
-        kind: MetaKind::WorkLog,
-        target: "entry".to_owned(),
-        quote: None,
-        value_hash: None,
-        source_ref: None,
-        scope: None,
-        verdict: None,
-        resolved: false,
-        supersedes: None,
-        data,
+    let mut record = MetaRecord::simple(
+        rec_id,
+        now,
+        params.actor.to_owned(),
+        MetaKind::WorkLog,
         note,
-    };
+    );
+    record.data = data;
     append_queue_meta_record(handle, params.id, &record, index)
 }

@@ -1,6 +1,8 @@
 use crate::render::{epistemic_badge, RenderView};
 use crate::render_markdown::esc_cell;
-use fes2_model::{MetaKind, MetaOutcome, VerificationStatus};
+use fes2_model::{
+    MetaKind, MetaOutcome, MetaStaleDiffOutcome, StaleAnchorDiff, VerificationStatus,
+};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 
@@ -118,6 +120,9 @@ pub(crate) fn render_meta_text(m: &MetaOutcome, view: RenderView) -> String {
             &resolved_ids,
             view.meta_compact,
         ));
+        if let Some(diff) = &item.stale_diff {
+            append_stale_diff_lines(&mut lines, diff, view.meta_compact);
+        }
     }
     if let Some(lim) = view.meta_limit {
         if total > lim {
@@ -235,4 +240,124 @@ pub(crate) fn render_meta_markdown(m: &MetaOutcome, view: RenderView) -> String 
         }
     }
     lines.join("\n")
+}
+
+fn append_stale_diff_lines(lines: &mut Vec<String>, diff: &StaleAnchorDiff, compact: bool) {
+    lines.push(format!(
+        "    stale_diff [reason={}] target={}",
+        diff.reason, diff.target
+    ));
+    if compact {
+        return;
+    }
+    if let Some(unified) = &diff.unified_diff {
+        for line in unified.trim_end().lines() {
+            lines.push(format!("      {line}"));
+        }
+        return;
+    }
+    if let Some(prior) = &diff.prior_excerpt {
+        lines.push(format!(
+            "      prior: {}",
+            truncate_utf8_single_line(prior, MAX_COMPACT_META_NOTE_CHARS)
+        ));
+    }
+    match &diff.current_excerpt {
+        Some(curr) => lines.push(format!(
+            "      current: {}",
+            truncate_utf8_single_line(curr, MAX_COMPACT_META_NOTE_CHARS)
+        )),
+        None => lines.push("      current: <removed>".to_owned()),
+    }
+}
+
+pub(crate) fn render_meta_stale_diff_text(m: &MetaStaleDiffOutcome) -> String {
+    let mut lines = vec![format!(
+        "[{}] {}:{} epistemic=[{}] stale_diffs={}",
+        m.library,
+        m.kb,
+        m.id,
+        epistemic_badge(m.epistemic.state),
+        m.stale_count,
+    )];
+    if m.diffs.is_empty() {
+        lines.push("  (no stale verification anchors)".to_owned());
+        return lines.join("\n");
+    }
+    for entry in &m.diffs {
+        lines.push(format!(
+            "  - {} {} ({}) [{}]: {}",
+            entry.record_id,
+            entry.target,
+            entry.author,
+            entry.diff.reason,
+            truncate_utf8_single_line(&entry.note, MAX_COMPACT_META_NOTE_CHARS),
+        ));
+        if let Some(unified) = &entry.diff.unified_diff {
+            for line in unified.trim_end().lines() {
+                lines.push(format!("    {line}"));
+            }
+        } else {
+            if let Some(prior) = &entry.diff.prior_excerpt {
+                lines.push(format!(
+                    "    prior: {}",
+                    truncate_utf8_single_line(prior, MAX_COMPACT_META_NOTE_CHARS)
+                ));
+            }
+            match &entry.diff.current_excerpt {
+                Some(curr) => lines.push(format!(
+                    "    current: {}",
+                    truncate_utf8_single_line(curr, MAX_COMPACT_META_NOTE_CHARS)
+                )),
+                None => lines.push("    current: <removed>".to_owned()),
+            }
+        }
+    }
+    lines.join("\n")
+}
+
+pub(crate) fn render_meta_stale_diff_markdown(m: &MetaStaleDiffOutcome) -> String {
+    let mut lines = vec![
+        format!(
+            "## Stale Verification Diffs: `{}:{}` [{}] ({})",
+            m.kb,
+            m.id,
+            epistemic_badge(m.epistemic.state),
+            m.stale_count,
+        ),
+        String::new(),
+    ];
+    if m.diffs.is_empty() {
+        lines.push("_No stale verification anchors._".to_owned());
+        return lines.join("\n");
+    }
+    for entry in &m.diffs {
+        lines.push(format!(
+            "### `{}` on `{}` (`{}`)",
+            entry.record_id,
+            esc_cell(&entry.target),
+            entry.diff.reason
+        ));
+        lines.push(String::new());
+        if let Some(unified) = &entry.diff.unified_diff {
+            lines.push("```diff".to_owned());
+            lines.push(unified.trim_end().to_owned());
+            lines.push("```".to_owned());
+        } else {
+            lines.push(format!(
+                "- Prior: `{}`",
+                entry
+                    .diff
+                    .prior_excerpt
+                    .as_deref()
+                    .unwrap_or("<unavailable>")
+            ));
+            lines.push(format!(
+                "- Current: `{}`",
+                entry.diff.current_excerpt.as_deref().unwrap_or("<removed>")
+            ));
+        }
+        lines.push(String::new());
+    }
+    lines.join("\n").trim_end().to_owned()
 }

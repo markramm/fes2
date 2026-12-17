@@ -21,7 +21,7 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
         Commands::Link(l) => build_link_request(l),
         Commands::Create(c) => build_create_request(c),
         Commands::Patch(p) => build_patch_request(p),
-        Commands::Meta(m) => build_meta_request(m),
+        Commands::Meta(m) => build_meta_request(m, base_cwd),
         Commands::Artifact(a) => build_artifact_request(a, base_cwd),
         Commands::Queue(q) => q.into_request(),
         Commands::Migrate(m) => Ok(build_migrate_request(m, base_cwd)),

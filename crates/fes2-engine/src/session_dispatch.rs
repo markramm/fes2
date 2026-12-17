@@ -2,8 +2,9 @@ use crate::authz::{Authorizer, ScopedLibrary};
 use crate::library::LibraryContext;
 use crate::ops_sync::{exec_sync, SyncDispatchMeta};
 use crate::{
-    fs_lock, ops_artifact, ops_commit, ops_lint, ops_meta, ops_migrate, ops_orient, ops_queue,
-    ops_queue_durable, ops_queue_inspect, ops_queue_workflows, ops_read, ops_schema, ops_write,
+    fs_lock, ops_artifact, ops_commit, ops_lint, ops_meta, ops_meta_proviso, ops_migrate,
+    ops_orient, ops_queue, ops_queue_durable, ops_queue_inspect, ops_queue_workflows, ops_read,
+    ops_schema, ops_write,
 };
 use fes2_index::{SemanticQueryContext, SqliteIndex, SqliteReadPool};
 use fes2_model::{split_entry_ref, ErrorCode, FesError, Outcome, Principal, Request};
@@ -23,6 +24,7 @@ pub fn is_read_only_request(request: &Request) -> bool {
         | Request::Query(_)
         | Request::Neighbors(_)
         | Request::MetaList(_)
+        | Request::MetaStaleDiff(_)
         | Request::Lint(_)
         | Request::QueueBoard(_)
         | Request::QueueReady(_)
@@ -41,6 +43,7 @@ pub fn is_read_only_request(request: &Request) -> bool {
         | Request::Delete(_)
         | Request::MetaAppend(_)
         | Request::MetaResolve(_)
+        | Request::MetaIngestProviso(_)
         | Request::QueuePullNext(_)
         | Request::QueueClaim(_)
         | Request::QueueHeartbeat(_)
@@ -194,6 +197,7 @@ pub(crate) fn extract_scoped_kbs(req: &Request) -> Option<Vec<String>> {
         Request::Delete(d) => single(&d.kb, &d.id),
         Request::MetaAppend(m) => single(&m.kb, &m.id),
         Request::MetaResolve(m) => single(&m.kb, &m.id),
+        Request::MetaIngestProviso(m) => single(&m.kb, &m.id),
         Request::Schema(s) => s.kb.as_ref().map(|k| vec![k.clone()]),
         Request::QueueReviewQueue(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
         Request::QueueOldest(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
@@ -225,6 +229,7 @@ pub(crate) fn extract_scoped_kbs(req: &Request) -> Option<Vec<String>> {
         | Request::Get(_)
         | Request::GetMany(_)
         | Request::MetaList(_)
+        | Request::MetaStaleDiff(_)
         | Request::Neighbors(_)
         | Request::Lint(_)
         | Request::Orient(_)
@@ -266,6 +271,9 @@ pub(crate) fn dispatch_read_only(
             ops_read::exec_neighbors(scoped, index, &req).map(Outcome::Neighbors)
         }
         Request::MetaList(req) => ops_read::exec_meta_list(scoped, index, &req).map(Outcome::Meta),
+        Request::MetaStaleDiff(req) => {
+            ops_meta::exec_meta_stale_diff(scoped, index, &req).map(Outcome::MetaStaleDiff)
+        }
         Request::Lint(req) => ops_lint::exec_lint(scoped, index, &req).map(Outcome::Lint),
         Request::QueueBoard(req) => {
             ops_queue::exec_queue_board(scoped, index, &req).map(Outcome::QueueBoard)
@@ -306,6 +314,7 @@ pub(crate) fn dispatch_read_only(
         | Request::Delete(_)
         | Request::MetaAppend(_)
         | Request::MetaResolve(_)
+        | Request::MetaIngestProviso(_)
         | Request::QueuePullNext(_)
         | Request::QueueClaim(_)
         | Request::QueueHeartbeat(_)
@@ -370,6 +379,12 @@ pub(crate) fn dispatch_with_index(
             ops_meta::exec_meta_resolve(scoped, index, &req).map(Outcome::Meta)
         }
         Request::MetaList(req) => ops_read::exec_meta_list(scoped, index, &req).map(Outcome::Meta),
+        Request::MetaStaleDiff(req) => {
+            ops_meta::exec_meta_stale_diff(scoped, index, &req).map(Outcome::MetaStaleDiff)
+        }
+        Request::MetaIngestProviso(req) => {
+            ops_meta_proviso::exec_meta_ingest_proviso(scoped, index, &req).map(Outcome::Meta)
+        }
         Request::Neighbors(req) => {
             ops_read::exec_neighbors(scoped, index, &req).map(Outcome::Neighbors)
         }
@@ -499,6 +514,8 @@ fn dispatch_queue_request(
         | Request::MetaAppend(_)
         | Request::MetaResolve(_)
         | Request::MetaList(_)
+        | Request::MetaStaleDiff(_)
+        | Request::MetaIngestProviso(_)
         | Request::Neighbors(_)
         | Request::Schema(_)
         | Request::Lint(_)

@@ -1,5 +1,5 @@
 use crate::epistemic::{EpistemicState, EpistemicSummary, SpanInfo};
-use crate::meta::{MetaRecord, VerificationStatus};
+use crate::meta::{MetaRecord, StaleAnchorDiff, VerificationStatus};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -43,6 +43,8 @@ pub struct MetaRecordWithStatus {
     pub record: MetaRecord,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verification_status: Option<VerificationStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stale_diff: Option<StaleAnchorDiff>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

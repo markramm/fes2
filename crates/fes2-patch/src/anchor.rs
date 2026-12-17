@@ -1,8 +1,24 @@
 use crate::document::ParsedEntry;
+use crate::patcher::render_unified_diff;
 use fes2_model::{
-    ErrorCode, FesError, MetaAnchorTarget, MetaKind, MetaRecord, SupersededLayerIndex,
-    VerificationStatus,
+    ErrorCode, FesError, MetaAnchorTarget, MetaKind, MetaRecord, StaleAnchorDiff,
+    SupersededLayerIndex, VerificationStatus,
 };
+
+/// Maximum UTF-8 byte length stored in `MetaRecord::anchored_excerpt`.
+pub const MAX_ANCHORED_EXCERPT_BYTES: usize = 8192;
+
+/// Truncates `raw` to at most `max_bytes` on a UTF-8 char boundary, returning `(text, truncated)`.
+pub fn truncate_anchored_excerpt(raw: &str, max_bytes: usize) -> (String, bool) {
+    if raw.len() <= max_bytes {
+        return (raw.to_owned(), false);
+    }
+    let mut end = max_bytes;
+    while end > 0 && !raw.is_char_boundary(end) {
+        end -= 1;
+    }
+    (raw[..end].to_owned(), true)
+}
 
 pub fn compute_blake3_hex(bytes: &[u8]) -> String {
     format!("blake3:{}", blake3::hash(bytes).to_hex())
@@ -146,6 +162,186 @@ pub fn compute_target_hash(
     }
 }
 
+/// Extracts the bounded anchored text snapshot for `target` inside `doc`.
+pub fn extract_target_excerpt(
+    doc: &ParsedEntry,
+    target: &MetaAnchorTarget,
+    quote: Option<&str>,
+) -> Result<(String, bool), FesError> {
+    match target {
+        MetaAnchorTarget::Entry => Ok(truncate_anchored_excerpt(
+            &doc.raw,
+            MAX_ANCHORED_EXCERPT_BYTES,
+        )),
+        MetaAnchorTarget::Field(name) => {
+            let Some(val) = doc.fields.get(name) else {
+                return Err(FesError::new(
+                    ErrorCode::NotFound,
+                    format!("cannot anchor to missing frontmatter field '{name}'"),
+                ));
+            };
+            let text = if let Some(span) = doc.key_spans.iter().find(|s| s.key == *name) {
+                doc.raw[span.key_line_start..span.value_end]
+                    .trim_end()
+                    .to_owned()
+            } else {
+                format!("{name}: {}", canonical_json_string(val))
+            };
+            Ok(truncate_anchored_excerpt(&text, MAX_ANCHORED_EXCERPT_BYTES))
+        }
+        MetaAnchorTarget::Block(id) => {
+            let clean_id = id.trim_start_matches('^');
+            let blk = doc.find_unique_block(clean_id)?;
+            let raw_block = &doc.raw[blk.byte_start..blk.byte_end];
+            let without_marker = strip_trailing_block_marker(raw_block, clean_id);
+            Ok(truncate_anchored_excerpt(
+                without_marker,
+                MAX_ANCHORED_EXCERPT_BYTES,
+            ))
+        }
+        MetaAnchorTarget::Heading(slug) => {
+            let target_slug = fes2_model::EntryId::slugify(slug);
+            let Some(h) = doc
+                .headings
+                .iter()
+                .find(|h| h.slug == target_slug || h.title.eq_ignore_ascii_case(slug))
+            else {
+                return Err(FesError::new(
+                    ErrorCode::NotFound,
+                    format!("cannot anchor to missing heading '{slug}'"),
+                ));
+            };
+            let subtree = doc.raw[h.heading_byte_start..h.subtree_byte_end].trim_end();
+            Ok(truncate_anchored_excerpt(
+                subtree,
+                MAX_ANCHORED_EXCERPT_BYTES,
+            ))
+        }
+        MetaAnchorTarget::Quote => {
+            let Some(q_norm) = quote
+                .map(collapse_ascii_whitespace)
+                .filter(|s| !s.is_empty())
+            else {
+                return Err(FesError::new(
+                    ErrorCode::InvalidArgument,
+                    "target 'quote' requires a non-empty --quote string",
+                ));
+            };
+            let norm_body = collapse_ascii_whitespace(doc.body_str());
+            if !norm_body.contains(&q_norm) {
+                return Err(FesError::new(
+                    ErrorCode::NotFound,
+                    format!("quoted text not found in entry body: '{q_norm}'"),
+                ));
+            }
+            let raw_q = quote
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&q_norm);
+            Ok(truncate_anchored_excerpt(raw_q, MAX_ANCHORED_EXCERPT_BYTES))
+        }
+    }
+}
+
+/// Computes structured prior-vs-current diff ONLY when `status` is `VerificationStatus::Stale`.
+pub fn compute_stale_anchor_diff(
+    doc: &ParsedEntry,
+    record: &MetaRecord,
+    status: &VerificationStatus,
+) -> Option<StaleAnchorDiff> {
+    let VerificationStatus::Stale {
+        recorded_hash,
+        current_hash,
+        reason: status_reason,
+    } = status
+    else {
+        return None;
+    };
+    let parsed_target = MetaAnchorTarget::parse(&record.target).ok();
+    let current_excerpt = parsed_target
+        .as_ref()
+        .and_then(|t| extract_target_excerpt(doc, t, record.quote.as_deref()).ok())
+        .map(|(text, _)| text);
+    let prior_excerpt = record.anchored_excerpt.clone().or_else(|| {
+        (record.target == "quote")
+            .then(|| record.quote.clone())
+            .flatten()
+    });
+
+    let is_layer_superseded = status_reason.starts_with("anchored artifact layer_hash ")
+        && parsed_target
+            .as_ref()
+            .and_then(|t| compute_target_hash(doc, t, record.quote.as_deref()).ok())
+            .as_deref()
+            == record.value_hash.as_deref();
+    if is_layer_superseded {
+        return Some(StaleAnchorDiff {
+            target: record.target.clone(),
+            prior_hash: recorded_hash.clone(),
+            current_hash: current_hash.clone(),
+            prior_excerpt,
+            current_excerpt,
+            unified_diff: None,
+            reason: "layer_superseded".to_owned(),
+        });
+    }
+
+    if current_hash.is_none() {
+        return Some(StaleAnchorDiff {
+            target: record.target.clone(),
+            prior_hash: recorded_hash.clone(),
+            current_hash: None,
+            prior_excerpt,
+            current_excerpt: None,
+            unified_diff: None,
+            reason: "anchor_removed".to_owned(),
+        });
+    }
+
+    match (prior_excerpt, current_excerpt) {
+        (Some(prior), Some(current)) => Some(StaleAnchorDiff {
+            target: record.target.clone(),
+            prior_hash: recorded_hash.clone(),
+            current_hash: current_hash.clone(),
+            unified_diff: build_excerpt_unified_diff(&record.target, &prior, &current),
+            prior_excerpt: Some(prior),
+            current_excerpt: Some(current),
+            reason: "content_modified".to_owned(),
+        }),
+        (None, current) => Some(StaleAnchorDiff {
+            target: record.target.clone(),
+            prior_hash: recorded_hash.clone(),
+            current_hash: current_hash.clone(),
+            prior_excerpt: None,
+            current_excerpt: current,
+            unified_diff: None,
+            reason: "prior_excerpt_unavailable".to_owned(),
+        }),
+        (prior, None) => Some(StaleAnchorDiff {
+            target: record.target.clone(),
+            prior_hash: recorded_hash.clone(),
+            current_hash: current_hash.clone(),
+            prior_excerpt: prior,
+            current_excerpt: None,
+            unified_diff: None,
+            reason: "anchor_removed".to_owned(),
+        }),
+    }
+}
+
+fn build_excerpt_unified_diff(target: &str, prior: &str, current: &str) -> Option<String> {
+    let mut old_buf = prior.to_owned();
+    if !old_buf.ends_with('\n') {
+        old_buf.push('\n');
+    }
+    let mut new_buf = current.to_owned();
+    if !new_buf.ends_with('\n') {
+        new_buf.push('\n');
+    }
+    let diff = render_unified_diff(target, &old_buf, &new_buf);
+    (!diff.is_empty()).then_some(diff)
+}
+
 /// Evaluates whether a `MetaRecord` verification is still `Fresh` or `Stale` against current `doc`.
 pub fn evaluate_verification(doc: &ParsedEntry, record: &MetaRecord) -> Option<VerificationStatus> {
     if record.kind != MetaKind::Verification {
@@ -263,5 +459,61 @@ mod tests {
     fn rejects_corrupt_meta_jsonl_with_line_number() {
         let err = parse_meta_jsonl("{\"not\": \"a meta record\"}\n").unwrap_err();
         assert!(err.message.contains("line 1"));
+    }
+
+    #[test]
+    fn truncate_anchored_excerpt_respects_utf8_char_boundaries() {
+        let s = "abc🦀def";
+        let (cut, truncated) = super::truncate_anchored_excerpt(s, 5);
+        assert!(truncated);
+        assert_eq!(cut, "abc");
+        let (full, not_trunc) = super::truncate_anchored_excerpt(s, 32);
+        assert!(!not_trunc);
+        assert_eq!(full, s);
+    }
+
+    #[test]
+    fn stale_diff_handles_legacy_record_without_prior_excerpt_and_superseded_layer() {
+        let doc =
+            crate::parse_entry("---\nid: e1\ntitle: Test\ntype: claim\n---\nNew body.\n").unwrap();
+        let mut legacy = fes2_model::MetaRecord::simple(
+            "m-old".into(),
+            chrono::Utc::now(),
+            "auditor".into(),
+            fes2_model::MetaKind::Verification,
+            "verified".into(),
+        );
+        legacy.value_hash = Some("blake3:old".into());
+        let st = fes2_model::VerificationStatus::Stale {
+            recorded_hash: "blake3:old".into(),
+            current_hash: Some("blake3:new".into()),
+            reason: "content at 'entry' changed since verification".into(),
+        };
+        let diff = super::compute_stale_anchor_diff(&doc, &legacy, &st).unwrap();
+        assert_eq!(diff.reason, "prior_excerpt_unavailable");
+        assert_eq!(diff.prior_excerpt, None);
+        assert!(diff.current_excerpt.is_some());
+        assert_eq!(diff.unified_diff, None);
+
+        let mut layer_rec = fes2_model::MetaRecord::simple(
+            "m-layer".into(),
+            chrono::Utc::now(),
+            "auditor".into(),
+            fes2_model::MetaKind::Verification,
+            "verified".into(),
+        );
+        layer_rec.value_hash = Some(super::compute_blake3_hex(doc.raw.as_bytes()));
+        let layer_st = fes2_model::VerificationStatus::Stale {
+            recorded_hash: "sha256:oldlayer".into(),
+            current_hash: Some("sha256:newlayer".into()),
+            reason:
+                "anchored artifact layer_hash 'sha256:oldlayer' was superseded by 'sha256:newlayer'"
+                    .into(),
+        };
+        let ldiff = super::compute_stale_anchor_diff(&doc, &layer_rec, &layer_st).unwrap();
+        assert_eq!(ldiff.reason, "layer_superseded");
+        assert_eq!(ldiff.prior_hash, "sha256:oldlayer");
+        assert_eq!(ldiff.current_hash.as_deref(), Some("sha256:newlayer"));
+        assert_eq!(ldiff.unified_diff, None);
     }
 }

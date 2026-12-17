@@ -72,6 +72,7 @@ fn outcome_kb(outcome: &Outcome) -> Option<String> {
         | Outcome::Entry(_)
         | Outcome::Entries(_)
         | Outcome::Section(_)
+        | Outcome::MetaStaleDiff(_)
         | Outcome::Neighbors(_)
         | Outcome::Schema(_)
         | Outcome::Lint(_)
@@ -106,6 +107,7 @@ fn outcome_entry_id(outcome: &Outcome) -> Option<String> {
         | Outcome::Entry(_)
         | Outcome::Entries(_)
         | Outcome::Section(_)
+        | Outcome::MetaStaleDiff(_)
         | Outcome::Neighbors(_)
         | Outcome::Schema(_)
         | Outcome::Lint(_)
@@ -138,6 +140,7 @@ fn outcome_changed_layers(outcome: &Outcome) -> Vec<String> {
         | Outcome::Entries(_)
         | Outcome::Section(_)
         | Outcome::Meta(_)
+        | Outcome::MetaStaleDiff(_)
         | Outcome::Neighbors(_)
         | Outcome::Schema(_)
         | Outcome::Lint(_)
@@ -181,6 +184,7 @@ fn sanitized_event_payload(outcome: &Outcome) -> Value {
         | Outcome::Entries(_)
         | Outcome::Section(_)
         | Outcome::Write(_)
+        | Outcome::MetaStaleDiff(_)
         | Outcome::Neighbors(_)
         | Outcome::Schema(_)
         | Outcome::Lint(_)
@@ -220,7 +224,7 @@ pub fn event_for_request(req: &Request, outcome: &Outcome) -> Option<DaemonEvent
         Request::Patch(p) if !p.dry_run => single("entry.patched"),
         Request::Move(m) if !m.dry_run => single("entry.moved"),
         Request::Delete(d) if !d.dry_run => single("entry.deleted"),
-        Request::MetaAppend(_) => single("meta.appended"),
+        Request::MetaAppend(_) | Request::MetaIngestProviso(_) => single("meta.appended"),
         Request::MetaResolve(_) => single("meta.resolved"),
         Request::ArtifactAttach(_) => single("artifact.attached"),
         Request::ArtifactAttachLayer(_) => single("artifact.layer_attached"),
@@ -287,6 +291,7 @@ pub fn event_for_request(req: &Request, outcome: &Outcome) -> Option<DaemonEvent
         | Request::Move(_)
         | Request::Delete(_)
         | Request::MetaList(_)
+        | Request::MetaStaleDiff(_)
         | Request::Neighbors(_)
         | Request::Schema(_)
         | Request::Lint(_)

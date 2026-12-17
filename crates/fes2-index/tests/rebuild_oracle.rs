@@ -42,6 +42,8 @@ fn make_verif_rec(id: &str, target: &str, vhash: String, source: &str) -> MetaRe
         target: target.into(),
         quote: None,
         value_hash: Some(vhash),
+        anchored_excerpt: None,
+        anchored_excerpt_truncated: false,
         source_ref: Some(source.into()),
         scope: None,
         verdict: Some("verified".into()),

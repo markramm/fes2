@@ -35,9 +35,7 @@ mod mcp_summary;
 pub mod mcp_tools;
 mod mcp_write_schemas;
 mod mcp_write_tools;
-mod proviso;
 mod proviso_common;
-mod proviso_verify;
 pub mod render;
 mod render_artifact;
 mod render_markdown;
@@ -194,6 +192,8 @@ fn should_hide_entry_fields(request: &Request) -> bool {
         | Request::MetaAppend(_)
         | Request::MetaResolve(_)
         | Request::MetaList(_)
+        | Request::MetaStaleDiff(_)
+        | Request::MetaIngestProviso(_)
         | Request::Neighbors(_)
         | Request::Schema(_)
         | Request::Lint(_)
@@ -407,6 +407,8 @@ fn exec_batch_step(
         | Request::MetaAppend(_)
         | Request::MetaResolve(_)
         | Request::MetaList(_)
+        | Request::MetaStaleDiff(_)
+        | Request::MetaIngestProviso(_)
         | Request::Neighbors(_)
         | Request::Schema(_)
         | Request::Lint(_)

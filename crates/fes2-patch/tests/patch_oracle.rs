@@ -152,21 +152,20 @@ fn detects_verification_freshness_and_staleness_across_all_anchor_kinds() {
     let quote_target = MetaAnchorTarget::parse("quote").unwrap();
     let quote_str = "raised the ceiling to $42,000,000 across   fourteen facilities.";
 
-    let make_rec = |target: &str, hash: String, q: Option<&str>| MetaRecord {
-        id: "m1".into(),
-        ts: Utc::now(),
-        author: "verifier-agent".into(),
-        kind: MetaKind::Verification,
-        target: target.into(),
-        quote: q.map(str::to_owned),
-        value_hash: Some(hash),
-        source_ref: Some("mod-p0004.pdf#p2".into()),
-        scope: None,
-        verdict: Some("verified".into()),
-        resolved: false,
-        supersedes: None,
-        data: std::collections::BTreeMap::new(),
-        note: "Checked against signed PDF.".into(),
+    let make_rec = |target: &str, hash: String, q: Option<&str>| {
+        let mut r = MetaRecord::simple(
+            "m1".into(),
+            Utc::now(),
+            "verifier-agent".into(),
+            MetaKind::Verification,
+            "Checked against signed PDF.".into(),
+        );
+        r.target = target.into();
+        r.quote = q.map(str::to_owned);
+        r.value_hash = Some(hash);
+        r.source_ref = Some("mod-p0004.pdf#p2".into());
+        r.verdict = Some("verified".into());
+        r
     };
 
     let rec_field = make_rec(

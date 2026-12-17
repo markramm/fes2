@@ -20,6 +20,9 @@ mod ops_commit_git;
 mod ops_commit_path;
 mod ops_lint;
 mod ops_meta;
+mod ops_meta_proviso;
+mod ops_meta_proviso_common;
+mod ops_meta_proviso_sweep;
 mod ops_migrate;
 mod ops_migrate_io;
 mod ops_migrate_links;
@@ -210,6 +213,8 @@ impl Engine {
             | Request::MetaAppend(_)
             | Request::MetaResolve(_)
             | Request::MetaList(_)
+            | Request::MetaStaleDiff(_)
+            | Request::MetaIngestProviso(_)
             | Request::Neighbors(_)
             | Request::Schema(_)
             | Request::Lint(_)

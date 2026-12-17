@@ -35,6 +35,8 @@ fn make_verif(target: &str, hash: String) -> MetaRecord {
         target: target.into(),
         quote: None,
         value_hash: Some(hash),
+        anchored_excerpt: None,
+        anchored_excerpt_truncated: false,
         source_ref: Some("src-s3".into()),
         scope: None,
         verdict: Some("verified".into()),

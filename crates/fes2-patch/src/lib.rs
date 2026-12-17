@@ -11,8 +11,10 @@ pub mod patcher;
 pub mod yaml_emit;
 
 pub use anchor::{
-    collapse_ascii_whitespace, compute_blake3_hex, compute_target_hash, encode_meta_jsonl_line,
-    evaluate_verification, evaluate_verification_with_superseded_layers, parse_meta_jsonl,
+    collapse_ascii_whitespace, compute_blake3_hex, compute_stale_anchor_diff, compute_target_hash,
+    encode_meta_jsonl_line, evaluate_verification, evaluate_verification_with_superseded_layers,
+    extract_target_excerpt, parse_meta_jsonl, truncate_anchored_excerpt,
+    MAX_ANCHORED_EXCERPT_BYTES,
 };
 pub use document::{
     compute_layer_hashes, parse_entry, parse_entry_lenient, BlockSpan, FrontmatterKeySpan,

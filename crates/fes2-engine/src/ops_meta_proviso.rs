@@ -1,43 +1,162 @@
-use crate::proviso_common::{
+//! Proviso verification/sweep JSON ingest for `.kb/meta/` (shared by CLI and HTTP RPC).
+
+use crate::authz::ScopedLibrary;
+use crate::ops_meta::exec_meta_append;
+use crate::ops_meta_proviso_common::{
     clean_opt, copy_structured_coverage, extract_primary_source, is_extract_payload,
-    is_ocr_grep_miss, is_operational_blocker, normalize_outcome, parse_proviso_json, pick_str,
-    verbatim_text_layer,
+    is_ocr_grep_miss, is_operational_blocker, normalize_outcome, pick_str, verbatim_text_layer,
 };
+use crate::ops_meta_proviso_sweep::parse_proviso_sweep_value;
+use crate::ops_read::locate_entry;
 use chrono::{Duration, Utc};
-use fes2_model::{ErrorCode, FesError};
+use fes2_index::SqliteIndex;
+use fes2_model::{
+    Capability, ErrorCode, FesError, MetaAppendRequest, MetaIngestProvisoRequest, MetaKind,
+    MetaOutcome, ProvisoIngestMode,
+};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::path::Path;
 
-pub(crate) struct VerifyProvisoInputs {
-    pub verdict: String,
-    pub source_ref: Option<String>,
-    pub source_tier: Option<String>,
-    pub source_hash: Option<String>,
-    pub layer_hash: Option<String>,
-    pub locator: Option<String>,
-    pub excerpt: Option<String>,
-    pub as_of: Option<String>,
-    pub note: Option<String>,
+/// Executes `meta_ingest_proviso` under full `Authorizer` (`ReadScope` + `MetaAppend`) and `read_only` checks.
+pub fn exec_meta_ingest_proviso(
+    scoped: &ScopedLibrary<'_>,
+    index: &mut SqliteIndex,
+    req: &MetaIngestProvisoRequest,
+) -> Result<MetaOutcome, FesError> {
+    let _ = locate_entry(
+        scoped,
+        index,
+        req.kb.as_deref(),
+        &req.id,
+        Capability::MetaAppend,
+    )?;
+    let append_req = build_meta_append_from_proviso(req)?;
+    exec_meta_append(scoped, index, &append_req)
 }
 
-pub(crate) struct ParsedProvisoVerify {
-    pub source_ref: Option<String>,
-    pub source_tier: Option<String>,
-    pub source_hash: Option<String>,
-    pub layer_hash: Option<String>,
-    pub locator: Option<String>,
-    pub excerpt: Option<String>,
-    pub as_of: String,
-    pub note: String,
-    pub data: BTreeMap<String, Value>,
+/// Pure conversion from `MetaIngestProvisoRequest` to a validated `MetaAppendRequest`.
+pub(crate) fn build_meta_append_from_proviso(
+    req: &MetaIngestProvisoRequest,
+) -> Result<MetaAppendRequest, FesError> {
+    let target = clean_opt(req.target.clone()).unwrap_or_else(|| "entry".to_owned());
+    let author = req.author.clone().unwrap_or_default();
+    let supersedes = clean_opt(req.supersedes.clone());
+    match req.mode {
+        ProvisoIngestMode::Verify => {
+            let verdict = clean_opt(req.verdict.clone()).unwrap_or_else(|| "verified".to_owned());
+            let parsed = parse_proviso_verify_value(
+                &req.payload,
+                VerifyProvisoInputs {
+                    verdict: verdict.clone(),
+                    source_ref: req.source_ref.clone(),
+                    source_tier: req.source_tier.clone(),
+                    source_hash: req.source_hash.clone(),
+                    layer_hash: req.layer_hash.clone(),
+                    locator: req.locator.clone(),
+                    excerpt: req.excerpt.clone(),
+                    as_of: req.as_of.clone(),
+                    note: req.note.clone(),
+                },
+            )?;
+            let mut data = parsed.data;
+            insert_opt_str(&mut data, "source_tier", parsed.source_tier);
+            insert_opt_str(&mut data, "source_hash", parsed.source_hash);
+            insert_opt_str(&mut data, "layer_hash", parsed.layer_hash);
+            insert_opt_str(&mut data, "source_locator", parsed.locator);
+            insert_opt_str(&mut data, "source_excerpt", parsed.excerpt);
+            insert_opt_str(&mut data, "as_of", Some(parsed.as_of));
+            insert_opt_str(&mut data, "retest_after", req.retest_after.clone());
+            Ok(MetaAppendRequest {
+                kb: req.kb.clone(),
+                id: req.id.clone(),
+                author,
+                kind: MetaKind::Verification,
+                target,
+                quote: req.quote.clone(),
+                source_ref: parsed.source_ref,
+                scope: None,
+                verdict: Some(verdict),
+                resolved: false,
+                supersedes,
+                data,
+                note: parsed.note,
+            })
+        }
+        ProvisoIngestMode::Sweep => {
+            let parsed =
+                parse_proviso_sweep_value(&req.payload, req.scope.clone(), req.note.clone())?;
+            if let Some(explicit_verdict) = clean_opt(req.verdict.clone()) {
+                if !explicit_verdict.eq_ignore_ascii_case(&parsed.verdict) {
+                    return Err(FesError::new(
+                        ErrorCode::ValidationFailed,
+                        format!(
+                            "Proviso sweep verdict is derived from payload ('{}') and cannot be overridden to '{explicit_verdict}'",
+                            parsed.verdict
+                        ),
+                    ));
+                }
+            }
+            let mut data = parsed.data;
+            insert_opt_str(&mut data, "retest_after", req.retest_after.clone());
+            Ok(MetaAppendRequest {
+                kb: req.kb.clone(),
+                id: req.id.clone(),
+                author,
+                kind: MetaKind::Sweep,
+                target,
+                quote: req.quote.clone(),
+                source_ref: None,
+                scope: Some(parsed.scope),
+                verdict: Some(parsed.verdict),
+                resolved: false,
+                supersedes: None,
+                data,
+                note: parsed.note,
+            })
+        }
+    }
 }
 
-pub(crate) fn parse_proviso_verify(
-    path: &Path,
+fn insert_opt_str(map: &mut BTreeMap<String, Value>, key: &str, val: Option<String>) {
+    if let Some(v) = clean_opt(val) {
+        map.insert(key.to_owned(), Value::String(v));
+    }
+}
+
+struct VerifyProvisoInputs {
+    verdict: String,
+    source_ref: Option<String>,
+    source_tier: Option<String>,
+    source_hash: Option<String>,
+    layer_hash: Option<String>,
+    locator: Option<String>,
+    excerpt: Option<String>,
+    as_of: Option<String>,
+    note: Option<String>,
+}
+
+struct ParsedProvisoVerify {
+    source_ref: Option<String>,
+    source_tier: Option<String>,
+    source_hash: Option<String>,
+    layer_hash: Option<String>,
+    locator: Option<String>,
+    excerpt: Option<String>,
+    as_of: String,
+    note: String,
+    data: BTreeMap<String, Value>,
+}
+
+fn parse_proviso_verify_value(
+    root: &Value,
     inputs: VerifyProvisoInputs,
 ) -> Result<ParsedProvisoVerify, FesError> {
-    let root = parse_proviso_json(path)?;
+    if !root.is_object() {
+        return Err(FesError::new(
+            ErrorCode::ValidationFailed,
+            "Proviso payload must be a JSON object",
+        ));
+    }
     let outcome_raw = root
         .get("outcome")
         .or_else(|| root.get("status"))
@@ -49,26 +168,26 @@ pub(crate) fn parse_proviso_verify(
             )
         })?;
     let normalized = normalize_outcome(outcome_raw);
-    validate_verify_outcome(&root, outcome_raw, &normalized)?;
+    validate_verify_outcome(root, outcome_raw, &normalized)?;
 
-    let detected_source = extract_primary_source(&root).or_else(|| pick_str(&root, &["source"]));
+    let detected_source = extract_primary_source(root).or_else(|| pick_str(root, &["source"]));
     let source_tier = validate_verify_tier(
         inputs.source_tier,
         &inputs.verdict,
         detected_source.as_deref(),
-        is_extract_payload(&root),
+        is_extract_payload(root),
     )?;
 
-    let record_handle = extract_record_handle(&root);
-    let source_ref = clean_opt(inputs.source_ref)
-        .or_else(|| extract_source_ref(&root, record_handle.as_deref()));
-    let source_hash = clean_opt(inputs.source_hash).or_else(|| extract_source_hash(&root));
-    let layer_hash = clean_opt(inputs.layer_hash).or_else(|| extract_layer_hash(&root));
-    let locator = clean_opt(inputs.locator).or_else(|| extract_locator(&root));
-    let excerpt = clean_opt(inputs.excerpt).or_else(|| extract_excerpt(&root));
+    let record_handle = extract_record_handle(root);
+    let source_ref =
+        clean_opt(inputs.source_ref).or_else(|| extract_source_ref(root, record_handle.as_deref()));
+    let source_hash = clean_opt(inputs.source_hash).or_else(|| extract_source_hash(root));
+    let layer_hash = clean_opt(inputs.layer_hash).or_else(|| extract_layer_hash(root));
+    let locator = clean_opt(inputs.locator).or_else(|| extract_locator(root));
+    let excerpt = clean_opt(inputs.excerpt).or_else(|| extract_excerpt(root));
     let as_of = match clean_opt(inputs.as_of) {
         Some(explicit) => explicit,
-        None => compute_as_of(&root)?,
+        None => compute_as_of(root)?,
     };
 
     if is_positive_verdict(&inputs.verdict) && source_ref.is_none() && source_hash.is_none() {
@@ -100,7 +219,7 @@ pub(crate) fn parse_proviso_verify(
     if let Some(rec) = record_handle {
         data.insert("proviso_record".to_owned(), Value::String(rec));
     }
-    if let Some(vtl) = verbatim_text_layer(&root) {
+    if let Some(vtl) = verbatim_text_layer(root) {
         data.insert("verbatim_text_layer".to_owned(), Value::Bool(vtl));
     }
     for key in ["searched", "archived", "provenance"] {
@@ -108,7 +227,7 @@ pub(crate) fn parse_proviso_verify(
             data.insert(key.to_owned(), val.clone());
         }
     }
-    copy_structured_coverage(&root, &mut data);
+    copy_structured_coverage(root, &mut data);
 
     Ok(ParsedProvisoVerify {
         source_ref,

@@ -1,12 +1,13 @@
-use crate::proviso_common::{
+//! Pure Proviso sweep JSON payload parsing and truth-functional absence validation.
+
+use crate::ops_meta_proviso_common::{
     clean_opt, compute_effective_is_clean, copy_structured_coverage, explicit_is_clean,
     extract_primary_source, is_extract_payload, is_ocr_grep_miss, is_operational_blocker,
-    join_non_empty_strings, normalize_outcome, parse_proviso_json, pick_str, verbatim_text_layer,
+    join_non_empty_strings, normalize_outcome, pick_str, verbatim_text_layer,
 };
 use fes2_model::{ErrorCode, FesError};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::path::Path;
 
 pub(crate) struct ParsedProvisoSweep {
     pub scope: String,
@@ -15,26 +16,31 @@ pub(crate) struct ParsedProvisoSweep {
     pub data: BTreeMap<String, Value>,
 }
 
-pub(crate) fn parse_proviso_sweep(
-    path: &Path,
+pub(crate) fn parse_proviso_sweep_value(
+    root: &Value,
     cli_scope: Option<String>,
     cli_note: Option<String>,
 ) -> Result<ParsedProvisoSweep, FesError> {
-    let root = parse_proviso_json(path)?;
-    let is_investigate = is_investigate_bundle(&root);
-    let outcome_raw = resolve_sweep_outcome(&root, is_investigate)?;
+    if !root.is_object() {
+        return Err(FesError::new(
+            ErrorCode::ValidationFailed,
+            "Proviso payload must be a JSON object",
+        ));
+    }
+    let is_investigate = is_investigate_bundle(root);
+    let outcome_raw = resolve_sweep_outcome(root, is_investigate)?;
     let normalized = normalize_outcome(&outcome_raw);
 
-    let verdict = evaluate_sweep_verdict(&root, &outcome_raw, &normalized, is_investigate)?;
-    let scope = derive_sweep_scope(&root, cli_scope);
-    let note = derive_sweep_note(&root, cli_note, &outcome_raw, &scope);
+    let verdict = evaluate_sweep_verdict(root, &outcome_raw, &normalized, is_investigate)?;
+    let scope = derive_sweep_scope(root, cli_scope);
+    let note = derive_sweep_note(root, cli_note, &outcome_raw, &scope);
 
     let mut data = BTreeMap::new();
     data.insert(
         "proviso_outcome".to_owned(),
         Value::String(outcome_raw.clone()),
     );
-    copy_sweep_metadata(&root, &normalized, is_investigate, &mut data);
+    copy_sweep_metadata(root, &normalized, is_investigate, &mut data);
 
     Ok(ParsedProvisoSweep {
         scope,

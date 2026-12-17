@@ -197,6 +197,16 @@ pub enum MetaSubcommand {
         #[arg(long)]
         limit: Option<usize>,
     },
+    /// Show structured prior-vs-current diffs for stale hash-anchored verifications
+    StaleDiff {
+        /// Entry ID or `<kb>:<id>` handle
+        id: String,
+        #[arg(short = 'k', long = "kb")]
+        kb: Option<String>,
+        /// Optional specific verification record ID (`m-...`)
+        #[arg(long = "record")]
+        record_id: Option<String>,
+    },
     /// Record a hash-anchored verification on `entry`, `field:<name>`, `^block-id`, `#heading`, or `quote`
     #[command(after_help = VERIFY_HELP)]
     Verify(Box<MetaVerifyArgs>),
