@@ -360,6 +360,68 @@ fn resolve_contained_archive_file(
     Ok(canon)
 }
 
+fn open_and_hash_blob(
+    safe_path: PathBuf,
+    stored_name: Option<String>,
+    expected_hex: String,
+    expected_size: Option<u64>,
+) -> BlobVerification {
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    apply_nofollow(&mut opts);
+    let file = match opts.open(&safe_path) {
+        Ok(f) => f,
+        Err(err) if err.kind() == ErrorKind::NotFound => {
+            return blob_result(
+                expected_hex,
+                stored_name,
+                None,
+                expected_size,
+                BlobVerifyStatus::MissingFile,
+            );
+        }
+        Err(err) => {
+            let reason = map_nofollow_open_err(&safe_path, &err).message;
+            return blob_result(
+                expected_hex,
+                stored_name,
+                Some(safe_path),
+                expected_size,
+                BlobVerifyStatus::UnsafePath { reason },
+            );
+        }
+    };
+    match sha256_reader_hex(file) {
+        Ok((actual_hex, actual_size)) => {
+            let status = if actual_hex == expected_hex {
+                BlobVerifyStatus::Verified
+            } else {
+                BlobVerifyStatus::HashMismatch {
+                    expected: expected_hex.clone(),
+                    actual: actual_hex,
+                }
+            };
+            BlobVerification {
+                sha256: expected_hex,
+                stored_name,
+                path: Some(safe_path),
+                expected_size,
+                actual_size: Some(actual_size),
+                status,
+            }
+        }
+        Err(err) => blob_result(
+            expected_hex,
+            stored_name,
+            Some(safe_path),
+            expected_size,
+            BlobVerifyStatus::UnsafePath {
+                reason: format!("failed hashing archive blob: {err}"),
+            },
+        ),
+    }
+}
+
 fn verify_file_against_hash(
     canon_root: &Path,
     stored_name: &str,
@@ -390,64 +452,10 @@ fn verify_file_against_hash(
             );
         }
     };
-    let mut opts = OpenOptions::new();
-    opts.read(true);
-    apply_nofollow(&mut opts);
-    let file = match opts.open(&safe_path) {
-        Ok(f) => f,
-        Err(err) if err.kind() == ErrorKind::NotFound => {
-            return blob_result(
-                expected_hex.to_owned(),
-                name_opt,
-                None,
-                expected_size,
-                BlobVerifyStatus::MissingFile,
-            );
-        }
-        Err(err) => {
-            let reason = map_nofollow_open_err(&safe_path, &err).message;
-            return blob_result(
-                expected_hex.to_owned(),
-                name_opt,
-                Some(safe_path),
-                expected_size,
-                BlobVerifyStatus::UnsafePath { reason },
-            );
-        }
-    };
-    match sha256_reader_hex(file) {
-        Ok((actual_hex, actual_size)) => {
-            let status = if actual_hex == expected_hex {
-                BlobVerifyStatus::Verified
-            } else {
-                BlobVerifyStatus::HashMismatch {
-                    expected: expected_hex.to_owned(),
-                    actual: actual_hex,
-                }
-            };
-            BlobVerification {
-                sha256: expected_hex.to_owned(),
-                stored_name: name_opt,
-                path: Some(safe_path),
-                expected_size,
-                actual_size: Some(actual_size),
-                status,
-            }
-        }
-        Err(err) => blob_result(
-            expected_hex.to_owned(),
-            name_opt,
-            Some(safe_path),
-            expected_size,
-            BlobVerifyStatus::UnsafePath {
-                reason: format!("failed hashing archive blob '{stored_name}': {err}"),
-            },
-        ),
-    }
+    open_and_hash_blob(safe_path, name_opt, expected_hex.to_owned(), expected_size)
 }
 
-fn resolve_cas_hash(root_dir: &Path, sha256: &str) -> Result<Option<PathBuf>, FesError> {
-    let hex = normalize_sha256_hex(sha256)?;
+fn open_cas_root(root_dir: &Path) -> Result<PathBuf, FesError> {
     let canon_root = std::fs::canonicalize(root_dir).map_err(|err| {
         FesError::new(
             archive_io_error_code(err.kind()),
@@ -457,15 +465,46 @@ fn resolve_cas_hash(root_dir: &Path, sha256: &str) -> Result<Option<PathBuf>, Fe
             ),
         )
     })?;
-    let flat = canon_root.join(&hex);
-    if std::fs::symlink_metadata(&flat).is_ok() {
-        return verify_cas_candidate(&canon_root, &flat).map(Some);
+    if !canon_root.is_dir() {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!(
+                "cas archive root '{}' is not a directory",
+                canon_root.display()
+            ),
+        ));
     }
-    let sharded = canon_root.join(&hex[..2]).join(&hex);
-    if std::fs::symlink_metadata(&sharded).is_ok() {
-        return verify_cas_candidate(&canon_root, &sharded).map(Some);
+    Ok(canon_root)
+}
+
+fn resolve_cas_in_root(canon_root: &Path, hex: &str) -> Result<Option<PathBuf>, FesError> {
+    let flat = canon_root.join(hex);
+    if std::fs::symlink_metadata(&flat).is_ok() {
+        return verify_cas_candidate(canon_root, &flat).map(Some);
+    }
+    let shard_dir = canon_root.join(&hex[..2]);
+    if let Ok(shard_meta) = std::fs::symlink_metadata(&shard_dir) {
+        if shard_meta.file_type().is_symlink() {
+            return Err(FesError::new(
+                ErrorCode::OutsideKbRoot,
+                format!(
+                    "refusing symlinked CAS shard directory '{}'",
+                    shard_dir.display()
+                ),
+            ));
+        }
+        let sharded = shard_dir.join(hex);
+        if std::fs::symlink_metadata(&sharded).is_ok() {
+            return verify_cas_candidate(canon_root, &sharded).map(Some);
+        }
     }
     Ok(None)
+}
+
+fn resolve_cas_hash(root_dir: &Path, sha256: &str) -> Result<Option<PathBuf>, FesError> {
+    let hex = normalize_sha256_hex(sha256)?;
+    let canon_root = open_cas_root(root_dir)?;
+    resolve_cas_in_root(&canon_root, &hex)
 }
 
 fn verify_cas_candidate(canon_root: &Path, candidate: &Path) -> Result<PathBuf, FesError> {
@@ -493,37 +532,39 @@ fn verify_cas_candidate(canon_root: &Path, candidate: &Path) -> Result<PathBuf, 
 
 fn verify_cas_blob(root_dir: &Path, sha256: &str) -> Result<BlobVerification, FesError> {
     let hex = normalize_sha256_hex(sha256)?;
-    let Some(path) = resolve_cas_hash(root_dir, &hex)? else {
-        return Ok(blob_result(
-            hex,
-            None,
-            None,
-            None,
-            BlobVerifyStatus::MissingFile,
-        ));
-    };
-    let mut opts = OpenOptions::new();
-    opts.read(true);
-    apply_nofollow(&mut opts);
-    let file = opts
-        .open(&path)
-        .map_err(|err| map_nofollow_open_err(&path, &err))?;
-    let (actual, size) = sha256_reader_hex(file)
-        .map_err(|err| FesError::new(ErrorCode::IoError, err.to_string()))?;
-    let status = if actual == hex {
-        BlobVerifyStatus::Verified
-    } else {
-        BlobVerifyStatus::HashMismatch {
-            expected: hex.clone(),
-            actual,
+    let canon_root = open_cas_root(root_dir)?;
+    let path = match resolve_cas_in_root(&canon_root, &hex) {
+        Ok(Some(p)) => p,
+        Ok(None) => {
+            return Ok(blob_result(
+                hex,
+                None,
+                None,
+                None,
+                BlobVerifyStatus::MissingFile,
+            ));
+        }
+        Err(err) if err.code == ErrorCode::NotFound => {
+            return Ok(blob_result(
+                hex,
+                None,
+                None,
+                None,
+                BlobVerifyStatus::MissingFile,
+            ));
+        }
+        Err(err) => {
+            return Ok(blob_result(
+                hex,
+                None,
+                None,
+                None,
+                BlobVerifyStatus::UnsafePath {
+                    reason: err.message,
+                },
+            ));
         }
     };
-    Ok(BlobVerification {
-        sha256: hex,
-        stored_name: path.file_name().and_then(|s| s.to_str()).map(str::to_owned),
-        path: Some(path),
-        expected_size: None,
-        actual_size: Some(size),
-        status,
-    })
+    let stored_name = path.file_name().and_then(|s| s.to_str()).map(str::to_owned);
+    Ok(open_and_hash_blob(path, stored_name, hex, None))
 }

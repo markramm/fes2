@@ -10,6 +10,7 @@ use std::path::Path;
 pub struct SqliteIndex {
     pub(crate) conn: Connection,
     pub(crate) lease_conn: Option<Connection>,
+    pub(crate) read_only: bool,
     write_tx_count: usize,
     pub(crate) known_library_kbs: BTreeSet<String>,
 }
@@ -319,6 +320,7 @@ impl SqliteIndex {
             return Ok(Self {
                 conn,
                 lease_conn,
+                read_only: false,
                 write_tx_count: 0,
                 known_library_kbs: BTreeSet::new(),
             });
@@ -345,6 +347,7 @@ impl SqliteIndex {
         Ok(Self {
             conn,
             lease_conn,
+            read_only: false,
             write_tx_count: 0,
             known_library_kbs: BTreeSet::new(),
         })
@@ -365,6 +368,7 @@ impl SqliteIndex {
         Self {
             conn,
             lease_conn,
+            read_only: true,
             write_tx_count: 0,
             known_library_kbs: BTreeSet::new(),
         }
@@ -378,12 +382,27 @@ impl SqliteIndex {
         &self.conn
     }
 
-    pub(crate) fn lease_conn_ref(&self) -> &Connection {
-        self.lease_conn.as_ref().unwrap_or(&self.conn)
+    pub(crate) fn lease_conn_ref(&self) -> Option<&Connection> {
+        if let Some(lc) = self.lease_conn.as_ref() {
+            Some(lc)
+        } else if self.read_only {
+            None
+        } else {
+            Some(&self.conn)
+        }
     }
 
-    pub(crate) fn lease_conn_mut(&mut self) -> &mut Connection {
-        self.lease_conn.as_mut().unwrap_or(&mut self.conn)
+    pub(crate) fn lease_conn_mut(&mut self) -> Result<&mut Connection, FesError> {
+        if let Some(lc) = self.lease_conn.as_mut() {
+            Ok(lc)
+        } else if self.read_only {
+            Err(FesError::new(
+                ErrorCode::IndexError,
+                "cannot mutate leases on a read-only SQLite index without a lease DB",
+            ))
+        } else {
+            Ok(&mut self.conn)
+        }
     }
 
     /// Number of `BEGIN IMMEDIATE` write transactions opened by `sync_kb` on this handle.

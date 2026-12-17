@@ -130,7 +130,9 @@ fn unix_o_nofollow_flag() -> Option<i32> {
     }
     #[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
     {
-        Some(0x10000)
+        // Linux ARM/AArch64 define O_NOFOLLOW as 0100000 (octal) = 0x8000
+        // (0x10000 is O_DIRECT). See arch/arm*/include/uapi/asm/fcntl.h.
+        Some(0x8000)
     }
     #[cfg(all(
         target_os = "linux",

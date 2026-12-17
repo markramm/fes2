@@ -183,7 +183,7 @@ impl SqliteIndex {
         let now = Utc::now();
         let expires = compute_lease_expiry(now, ttl_secs)?;
         let tx = self
-            .lease_conn_mut()
+            .lease_conn_mut()?
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(sql_err)?;
 
@@ -264,7 +264,7 @@ impl SqliteIndex {
         let now = Utc::now();
         let expires = compute_lease_expiry(now, ttl_secs)?;
         let tx = self
-            .lease_conn_mut()
+            .lease_conn_mut()?
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(sql_err)?;
 
@@ -319,7 +319,7 @@ impl SqliteIndex {
         worker_id_opt: Option<&str>,
     ) -> Result<bool, FesError> {
         let tx = self
-            .lease_conn_mut()
+            .lease_conn_mut()?
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(sql_err)?;
         let Some((rec, expired)) = fetch_lease_in_tx(&tx, key)? else {
@@ -350,8 +350,10 @@ impl SqliteIndex {
     }
 
     pub fn active_lease_for(&self, key: &LeaseKey<'_>) -> Result<Option<LeaseRecord>, FesError> {
-        let row_opt = self
-            .lease_conn_ref()
+        let Some(conn) = self.lease_conn_ref() else {
+            return Ok(None);
+        };
+        let row_opt = conn
             .query_row(
                 "SELECT kb, id, worker_id, run_id, claimed_at, heartbeat_at, expires_at
                  FROM idx_lease WHERE kb_root_key = ?1 AND id = ?2",
@@ -376,8 +378,10 @@ impl SqliteIndex {
         &self,
         kb_roots: &[(&str, &str)],
     ) -> Result<Vec<LeaseRecord>, FesError> {
-        let mut stmt = self
-            .lease_conn_ref()
+        let Some(conn) = self.lease_conn_ref() else {
+            return Ok(Vec::new());
+        };
+        let mut stmt = conn
             .prepare(
                 "SELECT kb, id, worker_id, run_id, claimed_at, heartbeat_at, expires_at
                  FROM idx_lease WHERE kb_root_key = ?1 ORDER BY id",

@@ -379,3 +379,67 @@ fn standalone_kb_yaml_archive_config_enforces_containment() {
     let esc_err = discover_library(&solo, None).unwrap_err();
     assert_eq!(esc_err.code, ErrorCode::LibraryTrustViolation);
 }
+
+#[cfg(unix)]
+#[test]
+fn verify_cas_blob_maps_symlinks_non_regular_and_missing_to_unified_status() {
+    use fes2_engine::library_archives::ConfiguredArchiveRoot;
+    use std::os::unix::fs::symlink;
+
+    let tmp = TempDir::new().unwrap();
+    let cas_dir = tmp.path().join("cas");
+    fs::create_dir_all(&cas_dir).unwrap();
+    let outside = tmp.path().join("outside-cas.bin");
+    fs::write(&outside, b"outside secret cas blob").unwrap();
+    let outside_sha = sha256_bytes_hex(b"outside secret cas blob");
+
+    // 1. Flat symlink inside CAS root -> UnsafePath (matching ProvisoManifestArchive::verify_blob)
+    symlink(&outside, cas_dir.join(&outside_sha)).unwrap();
+    let cfg = ConfiguredArchiveRoot {
+        name: "cas".to_owned(),
+        root_dir: cas_dir.clone(),
+        kind: ArchiveRootKind::CasSha256,
+        read_only: true,
+        unset_env_var: None,
+    };
+    let ver_sym = verify_configured_archive_blob(&cfg, &outside_sha).unwrap();
+    assert!(
+        matches!(ver_sym.status, BlobVerifyStatus::UnsafePath { .. }),
+        "expected UnsafePath for symlinked CAS blob, got {:?}",
+        ver_sym.status
+    );
+    assert_eq!(
+        resolve_configured_archive_hash(&cfg, &outside_sha)
+            .unwrap_err()
+            .code,
+        ErrorCode::OutsideKbRoot
+    );
+
+    // 2. Symlinked CAS shard directory -> UnsafePath
+    let outside_shard = tmp.path().join("outside-shard");
+    fs::create_dir_all(&outside_shard).unwrap();
+    let sharded_sha = sha256_bytes_hex(b"sharded secret payload");
+    fs::write(outside_shard.join(&sharded_sha), b"sharded secret payload").unwrap();
+    symlink(&outside_shard, cas_dir.join(&sharded_sha[..2])).unwrap();
+    let ver_shard = verify_configured_archive_blob(&cfg, &sharded_sha).unwrap();
+    assert!(
+        matches!(ver_shard.status, BlobVerifyStatus::UnsafePath { .. }),
+        "expected UnsafePath for symlinked CAS shard dir, got {:?}",
+        ver_shard.status
+    );
+
+    // 3. Non-regular entry (directory named as sha256) -> UnsafePath
+    let dir_sha = sha256_bytes_hex(b"directory not file");
+    fs::create_dir_all(cas_dir.join(&dir_sha)).unwrap();
+    let ver_dir = verify_configured_archive_blob(&cfg, &dir_sha).unwrap();
+    assert!(
+        matches!(ver_dir.status, BlobVerifyStatus::UnsafePath { .. }),
+        "expected UnsafePath for directory CAS entry, got {:?}",
+        ver_dir.status
+    );
+
+    // 4. Missing CAS blob -> MissingFile
+    let missing_sha = sha256_bytes_hex(b"never stored in cas");
+    let ver_missing = verify_configured_archive_blob(&cfg, &missing_sha).unwrap();
+    assert_eq!(ver_missing.status, BlobVerifyStatus::MissingFile);
+}

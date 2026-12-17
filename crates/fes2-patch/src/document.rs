@@ -162,14 +162,18 @@ pub(crate) fn split_lines_with_offsets(raw: &str) -> Vec<RawLine<'_>> {
     out
 }
 
-/// Returns the byte offset separating the raw frontmatter slice (including opening/closing `---`
-/// delimiters and the closing delimiter's trailing newline) from the raw Markdown body slice.
-pub(crate) fn frontmatter_body_split_offset(raw: &str) -> usize {
+/// Returns `(fm_hash_end, body_start)`:
+/// - `fm_hash_end` ends immediately after the closing `---` delimiter line text (excluding its
+///   trailing `\n`/`\r\n`), so adding or clearing a body on an EOF-`---` file never perturbs
+///   `frontmatter_hash`.
+/// - `body_start` is `lines[close_i].byte_end` (immediately after the closing delimiter's line
+///   ending), matching `ParsedEntry::body_byte_start`.
+pub(crate) fn frontmatter_layer_offsets(raw: &str) -> (usize, usize) {
     let has_bom = raw.starts_with('\u{feff}');
     let bom_len = if has_bom { '\u{feff}'.len_utf8() } else { 0 };
     let lines = split_lines_with_offsets(raw);
     let Some(first) = lines.first() else {
-        return 0;
+        return (0, 0);
     };
     let first_clean = if has_bom {
         &first.text[bom_len..]
@@ -177,22 +181,23 @@ pub(crate) fn frontmatter_body_split_offset(raw: &str) -> usize {
         first.text
     };
     if first_clean.trim_end() != "---" {
-        return bom_len;
+        return (bom_len, bom_len);
     }
     for line in lines.iter().skip(1) {
         if line.text.trim_end() == "---" {
-            return line.byte_end;
+            return (line.byte_start + line.text.len(), line.byte_end);
         }
     }
-    bom_len
+    (bom_len, bom_len)
 }
 
-/// Computes `(frontmatter_hash, body_hash)` as `blake3:<hex>` over the exact raw frontmatter
-/// slice `&raw[..body_start]` (including delimiters) and exact raw body slice `&raw[body_start..]`.
+/// Computes `(frontmatter_hash, body_hash)` as `blake3:<hex>` over the raw frontmatter slice
+/// up to the closing `---` token (excluding its trailing line ending) and the exact raw body
+/// slice `&raw[body_start..]`.
 pub fn compute_layer_hashes(raw: &str) -> (String, String) {
-    let split = frontmatter_body_split_offset(raw);
-    let fm_hash = crate::anchor::compute_blake3_hex(&raw.as_bytes()[..split]);
-    let body_hash = crate::anchor::compute_blake3_hex(&raw.as_bytes()[split..]);
+    let (fm_hash_end, body_start) = frontmatter_layer_offsets(raw);
+    let fm_hash = crate::anchor::compute_blake3_hex(&raw.as_bytes()[..fm_hash_end]);
+    let body_hash = crate::anchor::compute_blake3_hex(&raw.as_bytes()[body_start..]);
     (fm_hash, body_hash)
 }
 

@@ -236,3 +236,81 @@ fn read_pool_reads_committed_leases_from_shared_leases_db() {
     assert_eq!(lease.worker_id, "worker-alpha");
     assert_eq!(lease.id, "n-1");
 }
+
+#[test]
+fn read_only_pool_handles_absent_leases_db_and_lazily_opens_on_checkout() {
+    let tmp = TempDir::new().unwrap();
+    let kb_dir = tmp.path().join("demo");
+    let schema = seed_kb_dir(&kb_dir).unwrap();
+    let cache_dir = tmp.path().join("cache");
+    let db_path = cache_dir.join("lazy-lease.db");
+    let leases_path = cache_dir.join("leases.db");
+
+    // Seed index.db, then drop idx_lease from index.db and remove leases.db so a read-only
+    // handle starts with lease_conn=None and index.db lacks idx_lease completely.
+    {
+        let mut writer = SqliteIndex::open(&db_path).unwrap();
+        let src = KbDiskSource {
+            kb_name: "demo",
+            root_dir: &kb_dir,
+            schema: &schema,
+            schema_raw: TEST_KB_YAML,
+        };
+        writer.sync_kb(&src).unwrap();
+        writer
+            .connection()
+            .execute_batch("DROP TABLE idx_lease;")
+            .unwrap();
+        writer.checkpoint_wal();
+    }
+    for suffix in ["", "-wal", "-shm"] {
+        let p = cache_dir.join(format!("leases.db{suffix}"));
+        if p.exists() {
+            std::fs::remove_file(&p).unwrap();
+        }
+    }
+    assert!(!leases_path.exists());
+
+    let key = LeaseKey {
+        kb_root_key: "root-demo",
+        kb: "demo",
+        id: "n-1",
+    };
+
+    // Direct open_read_only and pooled reader must treat missing leases.db as no active leases
+    // rather than falling back to index.db (which lacks idx_lease).
+    let direct_ro = SqliteIndex::open_read_only(&db_path).unwrap();
+    assert!(direct_ro.active_lease_for(&key).unwrap().is_none());
+    assert!(direct_ro
+        .list_active_leases_for_roots(&[("root-demo", "demo")])
+        .unwrap()
+        .is_empty());
+
+    let pool = SqliteReadPool::with_max_idle(&db_path, 1).unwrap();
+    assert_eq!(pool.idle_count(), 1);
+    assert!(pool
+        .with_reader(|idx| idx.active_lease_for(&key))
+        .unwrap()
+        .is_none());
+    assert!(pool
+        .with_reader(|idx| idx.list_active_leases_for_roots(&[("root-demo", "demo")]))
+        .unwrap()
+        .is_empty());
+
+    // Now a writer creates leases.db and claims a lease; checking out the cached idle reader
+    // must lazily open leases.db and observe the active lease.
+    let mut writer = SqliteIndex::open(&db_path).unwrap();
+    assert!(leases_path.is_file());
+    writer.claim_lease(&key, "worker-lazy", None, 600).unwrap();
+
+    let active = pool
+        .with_reader(|idx| idx.active_lease_for(&key))
+        .unwrap()
+        .expect("cached idle reader must lazily open newly created leases.db on checkout");
+    assert_eq!(active.worker_id, "worker-lazy");
+    let listed = pool
+        .with_reader(|idx| idx.list_active_leases_for_roots(&[("root-demo", "demo")]))
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].worker_id, "worker-lazy");
+}
