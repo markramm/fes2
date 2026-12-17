@@ -164,6 +164,7 @@ fn excessive_lease_ttl_returns_invalid_argument_without_panicking() {
             run_id: None,
             ttl_secs: u64::MAX,
             durable: false,
+            ..QueuePullNextRequest::default()
         }))
         .unwrap_err();
     assert_eq!(pull_err.code, ErrorCode::InvalidArgument);

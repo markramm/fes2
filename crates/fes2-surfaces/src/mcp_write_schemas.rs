@@ -249,7 +249,9 @@ pub(crate) fn write_coord_tools() -> Vec<Value> {
                     "expect_hash": { "type": "string", "description": "Whole-file 'blake3:...' CAS guard hash for 'transition', 'submit', 'review', or 'park'." },
                     "release_lease": { "type": "boolean", "description": "Whether 'transition' releases the active WAL lease (defaults to true)." },
                     "force": { "type": "boolean", "description": "Override active lease ownership checks for 'release', 'transition', 'submit', or 'park' (defaults to false)." },
-                    "durable": { "type": "boolean", "description": "Persist 'claim' or 'pull_next' durably on disk (status/assignee + .kb/meta/) so claims survive cache rebuilds (defaults to false)." }
+                    "durable": { "type": "boolean", "description": "Persist 'claim' or 'pull_next' durably on disk (status/assignee + .kb/meta/) so claims survive cache rebuilds (defaults to false)." },
+                    "exclude_prefixes": { "type": "array", "items": { "type": "string" }, "description": "For 'pull_next': exclude entries whose ID starts with any of these prefixes (case-insensitive)." },
+                    "leaf_only": { "type": "boolean", "description": "For 'pull_next': exclude container items (referenced via subtask_of/parent, epic-* IDs, or kind=epic/milestone)." }
                 },
                 "additionalProperties": false
             }),

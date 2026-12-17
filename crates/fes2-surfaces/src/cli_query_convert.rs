@@ -161,7 +161,7 @@ pub(crate) fn build_timeline_request(t: TimelineArgs) -> Result<Request, FesErro
         tag,
         tags,
         where_clauses,
-        epistemic_filter: None,
+        epistemic_filter: t.epistemic.map(Into::into),
         group_by: None,
         sort: Some(t.sort.unwrap_or_else(|| "date:asc".to_owned())),
         since,

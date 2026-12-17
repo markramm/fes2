@@ -227,6 +227,8 @@ fn queue_inspect_tool() -> Value {
                 "since": { "type": "string", "description": "RFC3339 timestamp filter for 'pulse' recent_meta events." },
                 "undated": { "type": "boolean", "description": "For 'retest_due': return items parked with 'parked_awaiting' and no 'retest_after' date." },
                 "include_future_retest": { "type": "boolean", "description": "For 'ready': include open items whose 'retest_after' date is strictly in the future." },
+                "exclude_prefixes": { "type": "array", "items": { "type": "string" }, "description": "For 'ready': exclude entries whose ID starts with any of these prefixes (case-insensitive)." },
+                "leaf_only": { "type": "boolean", "description": "For 'ready': exclude container items (referenced via subtask_of/parent, epic-* IDs, or kind=epic/milestone)." },
                 "entry_type": { "type": "string", "description": "For 'ready': filter by a single entry type declared in kb.yaml." },
                 "entry_types": { "type": "array", "items": { "type": "string" }, "description": "For 'ready': filter by multiple entry types declared in kb.yaml (OR-matched)." },
                 "tag": { "type": "string", "description": "For 'ready': filter by a single tag." },

@@ -100,6 +100,7 @@ fn durable_claim_rolls_back_md_patch_when_meta_append_fails() {
             run_id: None,
             ttl_secs: 300,
             durable: true,
+            ..QueuePullNextRequest::default()
         }))
         .unwrap_err();
     assert_eq!(err2.code, ErrorCode::PermissionDenied);

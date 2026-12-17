@@ -299,7 +299,7 @@ fn invalid_enum_err(kind: &str, raw: &str, allowed: &[&str]) -> FesError {
 fn build_queue_inspect(obj: &Obj) -> Result<Request, FesError> {
     reject_unknown_csv(
         obj,
-        "action,kb,id,limit,lane,summary,include_settled,since,undated,for,kind,include_future_retest,entry_type,entry_types,tag,tags,where",
+        "action,kb,id,limit,lane,summary,include_settled,since,undated,for,kind,include_future_retest,exclude_prefixes,leaf_only,entry_type,entry_types,tag,tags,where",
     )?;
     let action = opt_str(obj, "action")?.unwrap_or_else(|| "board".to_owned());
     let kb = opt_str(obj, "kb")?;
@@ -324,6 +324,8 @@ fn build_queue_inspect(obj: &Obj) -> Result<Request, FesError> {
                 entry_types,
                 tags,
                 where_clauses: parse_mcp_where_clauses(obj)?,
+                exclude_prefixes: opt_str_list(obj, "exclude_prefixes")?,
+                leaf_only: opt_bool(obj, "leaf_only")?.unwrap_or(false),
             }))
         }
         "check_ready" => Ok(Request::QueueCheckReady(QueueCheckReadyRequest {

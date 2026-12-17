@@ -42,6 +42,12 @@ pub enum QueueSubcommand {
         /// Include open items whose `retest_after` date is strictly in the future
         #[arg(long = "include-future-retest")]
         include_future_retest: bool,
+        /// Exclude entries whose ID starts with this prefix (case-insensitive, repeatable: `--exclude-prefix epic-`)
+        #[arg(long = "exclude-prefix")]
+        exclude_prefixes: Vec<String>,
+        /// Exclude container items (referenced via `subtask_of`/`parent`, `epic-*` IDs, or `kind=epic`/`milestone`)
+        #[arg(long = "leaf-only")]
+        leaf_only: bool,
     },
     /// Diagnose exact readiness status, active lease, unresolved blockers, and missing gates for an entry
     CheckReady {
@@ -113,6 +119,12 @@ pub enum QueueSubcommand {
         /// Record the claim durably on disk (`status`/`assignee` + `.kb/meta/`) so it survives cache rebuilds
         #[arg(long)]
         durable: bool,
+        /// Exclude entries whose ID starts with this prefix (case-insensitive, repeatable: `--exclude-prefix epic-`)
+        #[arg(long = "exclude-prefix")]
+        exclude_prefixes: Vec<String>,
+        /// Exclude container items (referenced via `subtask_of`/`parent`, `epic-*` IDs, or `kind=epic`/`milestone`)
+        #[arg(long = "leaf-only")]
+        leaf_only: bool,
     },
     /// Acquire or renew an ephemeral WAL TTL lease without dirtying `.md` files (use `--durable` for on-disk persistence)
     Claim {

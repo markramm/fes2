@@ -90,6 +90,18 @@ impl<'a> BfsState<'a> {
                     compute_epistemic_summary(self.index, &dst_kb, tid, self.query.scope).ok()
                 })
                 .map(|s| s.state);
+            let candidate_kbs: Vec<String> = if resolved {
+                Vec::new()
+            } else {
+                let mut cands = BTreeSet::new();
+                for (cand_kb, _) in
+                    self.index
+                        .resolve_link_target_across_scope(&dst_kb, &dst_id, self.query.scope)
+                {
+                    cands.insert(cand_kb);
+                }
+                cands.into_iter().collect()
+            };
 
             let hop = depth + 1;
             let via = (depth > 0).then(|| format!("{cur_kb}:{cur_id}"));
@@ -110,6 +122,7 @@ impl<'a> BfsState<'a> {
                     epistemic_state,
                     hop,
                     via,
+                    candidate_kbs,
                 });
                 if self.limit_reached() {
                     return Ok(());
@@ -176,6 +189,7 @@ impl<'a> BfsState<'a> {
                     epistemic_state,
                     hop,
                     via,
+                    candidate_kbs: Vec::new(),
                 });
                 if self.limit_reached() {
                     return Ok(());
@@ -257,4 +271,80 @@ pub fn traverse_neighbors(
         }
     }
     Ok(state.edges)
+}
+
+impl SqliteIndex {
+    /// Returns `(kb, id)` pairs of entries referenced as parents via `subtask_of` or `parent`
+    /// (in `idx_edge`, `idx_field_scalar`, or `idx_field_list`) within `scope`.
+    pub fn referenced_parent_targets_in_scope(
+        &self,
+        scope: &ReadScope,
+    ) -> Result<BTreeSet<(String, String)>, FesError> {
+        let mut parents = BTreeSet::new();
+        if scope.is_empty() {
+            return Ok(parents);
+        }
+        let mut edge_stmt = self
+            .conn
+            .prepare(
+                "SELECT src_kb, dst_kb, dst_id, via_kb FROM idx_edge
+                 WHERE relation IN ('subtask_of', 'parent')",
+            )
+            .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
+        for (src_kb, dst_kb, dst_id, via_kb) in edge_stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                ))
+            })
+            .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?
+            .filter_map(Result::ok)
+        {
+            if scope.contains(&src_kb)
+                && scope.contains(&dst_kb)
+                && via_kb.as_deref().is_none_or(|v| scope.contains(v))
+            {
+                let resolved = self.resolve_link_target(&dst_kb, &dst_id).unwrap_or(dst_id);
+                parents.insert((dst_kb, resolved));
+            }
+        }
+        for sql in [
+            "SELECT kb, val_text FROM idx_field_scalar WHERE field IN ('subtask_of', 'parent')",
+            "SELECT kb, item_text FROM idx_field_list WHERE field IN ('subtask_of', 'parent')",
+        ] {
+            let mut stmt = self
+                .conn
+                .prepare(sql)
+                .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
+            for (src_kb, raw_val) in stmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?
+                .filter_map(Result::ok)
+            {
+                if !scope.contains(&src_kb) {
+                    continue;
+                }
+                let cleaned = raw_val
+                    .trim()
+                    .trim_start_matches("[[")
+                    .trim_end_matches("]]")
+                    .split('|')
+                    .next()
+                    .unwrap_or("")
+                    .trim();
+                let (opt_kb, bare_id) = fes2_model::split_entry_ref(cleaned);
+                let dst_kb = opt_kb.unwrap_or(&src_kb);
+                if !bare_id.is_empty() && scope.contains(dst_kb) {
+                    let resolved = self
+                        .resolve_link_target(dst_kb, bare_id)
+                        .unwrap_or_else(|| bare_id.to_owned());
+                    parents.insert((dst_kb.to_owned(), resolved));
+                }
+            }
+        }
+        Ok(parents)
+    }
 }

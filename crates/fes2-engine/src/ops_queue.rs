@@ -280,6 +280,13 @@ pub fn exec_queue_ready(
         })
         .cloned()
         .collect();
+    crate::ops_queue_helpers::rules::apply_queue_item_filters(
+        &mut ready,
+        index,
+        &scoped.read_scope(),
+        &req.exclude_prefixes,
+        req.leaf_only,
+    )?;
     sort_queue_items(&mut ready);
     let total_ready = ready.len();
     if req.limit > 0 && ready.len() > req.limit {
@@ -570,26 +577,4 @@ pub fn exec_queue_pulse(
         proposed,
         recent_meta,
     })
-}
-
-pub(crate) fn release_after_workflow(
-    handle: &KbHandle,
-    index: &mut SqliteIndex,
-    clean_id: &str,
-    caller: &str,
-    durable_holder: Option<&str>,
-    force: bool,
-) -> Result<(), FesError> {
-    let key = handle.lease_key(clean_id);
-    let _ = index.release_lease(&key, (!force).then_some(caller))?;
-    if let Some(prev_holder) = durable_holder {
-        let meta = DurableReleaseMeta {
-            clean_id,
-            caller,
-            previous_holder: prev_holder,
-            force,
-        };
-        record_durable_claim_released_meta(handle, index, &meta)?;
-    }
-    Ok(())
 }

@@ -154,6 +154,7 @@ fn pull_next_handles_empty_queue_and_concurrent_single_winner_race() {
                         run_id: None,
                         ttl_secs: 300,
                         durable: false,
+                        ..QueuePullNextRequest::default()
                     }))
                 })
             })
@@ -204,6 +205,7 @@ fn submit_review_and_transition_record_structured_work_log_and_enforce_reason() 
                 run_id: None,
                 ttl_secs: 300,
                 durable: false,
+                ..QueuePullNextRequest::default()
             }),
         )
         .unwrap()
