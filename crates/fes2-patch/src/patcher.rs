@@ -408,10 +408,7 @@ fn apply_replace_block(
 
 fn apply_replace_body(doc: &ParsedEntry, content: &str) -> Result<String, FesError> {
     let fm_prefix = &doc.raw[..doc.body_byte_start];
-    let needs_sep = !fm_prefix.ends_with('\n')
-        && !content.is_empty()
-        && !content.starts_with('\n')
-        && !content.starts_with('\r');
+    let needs_sep = !fm_prefix.ends_with('\n') && !content.is_empty();
     let extra = if needs_sep { doc.newline.len() } else { 0 };
     let mut out = String::with_capacity(fm_prefix.len() + extra + content.len());
     out.push_str(fm_prefix);

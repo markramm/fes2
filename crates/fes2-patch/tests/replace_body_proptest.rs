@@ -95,8 +95,10 @@ fn replace_body_handles_empty_body_and_eof_closing_delimiter() {
     );
 
     // Closing delimiter at EOF with no trailing newline: replacing with non-empty body
-    // must insert a newline so the closing `---` stays a valid delimiter line.
+    // must insert a newline so the closing `---` stays a valid delimiter line,
+    // without swallowing a leading newline in `content` or perturbing `frontmatter_hash`.
     let eof_raw = "---\nid: eof-1\ntitle: EOF\ntype: note\n---";
+    let (eof_fm_before, _) = compute_layer_hashes(eof_raw);
     let populated = apply_patch_ops(
         eof_raw,
         &[PatchOp::ReplaceBody {
@@ -110,6 +112,55 @@ fn replace_body_handles_empty_body_and_eof_closing_delimiter() {
         populated.parsed.fields.get("id").and_then(|v| v.as_str()),
         Some("eof-1")
     );
+    assert_eq!(
+        compute_layer_hashes(&populated.content).0,
+        eof_fm_before,
+        "adding body to EOF-`---` entry must not change frontmatter_hash"
+    );
+
+    // Leading `\n` in body content must be preserved verbatim (not swallowed into `---`).
+    let leading_nl_body = "\n# Heading\n\nBody after blank line.\n";
+    let with_leading_nl = apply_patch_ops(
+        eof_raw,
+        &[PatchOp::ReplaceBody {
+            content: leading_nl_body.to_owned(),
+        }],
+    )
+    .unwrap();
+    assert!(with_leading_nl.changed);
+    assert_eq!(with_leading_nl.parsed.body_str(), leading_nl_body);
+    assert_eq!(
+        compute_layer_hashes(&with_leading_nl.content).0,
+        eof_fm_before
+    );
+
+    // Same for CRLF EOF-`---` with leading `\r\n` body content.
+    let eof_crlf = "---\r\nid: eof-crlf\r\ntitle: EOF CRLF\r\ntype: note\r\n---";
+    let (crlf_fm_before, _) = compute_layer_hashes(eof_crlf);
+    let crlf_body = "\r\n# CRLF Heading\r\n";
+    let crlf_patched = apply_patch_ops(
+        eof_crlf,
+        &[PatchOp::ReplaceBody {
+            content: crlf_body.to_owned(),
+        }],
+    )
+    .unwrap();
+    assert_eq!(crlf_patched.parsed.body_str(), crlf_body);
+    assert_eq!(
+        compute_layer_hashes(&crlf_patched.content).0,
+        crlf_fm_before
+    );
+
+    // Clearing body back to empty also keeps frontmatter_hash invariant.
+    let recleared = apply_patch_ops(
+        &with_leading_nl.content,
+        &[PatchOp::ReplaceBody {
+            content: String::new(),
+        }],
+    )
+    .unwrap();
+    assert_eq!(recleared.parsed.body_str(), "");
+    assert_eq!(compute_layer_hashes(&recleared.content).0, eof_fm_before);
 }
 
 #[test]

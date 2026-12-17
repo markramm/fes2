@@ -28,23 +28,34 @@ fn open_read_only_conn(path: &Path, label: &str) -> Result<Connection, FesError>
     Ok(conn)
 }
 
+fn try_open_read_only_lease_conn(db_path: &Path) -> Result<Option<Connection>, FesError> {
+    let Some(parent) = db_path.parent() else {
+        return Ok(None);
+    };
+    let lease_path = parent.join("leases.db");
+    if lease_path.is_file() {
+        Ok(Some(open_read_only_conn(&lease_path, "lease DB")?))
+    } else {
+        Ok(None)
+    }
+}
+
 impl SqliteIndex {
     /// Opens a read-only SQLite WAL reader connection (`SQLITE_OPEN_READ_ONLY | SQLITE_OPEN_NO_MUTEX`)
     /// with `PRAGMA busy_timeout = 5000` and `PRAGMA query_only = ON`.
     pub fn open_read_only(db_path: &Path) -> Result<Self, FesError> {
         let conn = open_read_only_conn(db_path, "index")?;
-        let lease_conn = match db_path.parent() {
-            Some(parent) => {
-                let lease_path = parent.join("leases.db");
-                if lease_path.is_file() {
-                    Some(open_read_only_conn(&lease_path, "lease DB")?)
-                } else {
-                    None
-                }
-            }
-            None => None,
-        };
+        let lease_conn = try_open_read_only_lease_conn(db_path)?;
         Ok(Self::from_read_only_conns(conn, lease_conn))
+    }
+
+    /// Lazily opens `leases.db` read-only if this read-only handle was created before `leases.db`
+    /// existed on disk and the file is now present.
+    pub(crate) fn ensure_read_only_lease_conn(&mut self, db_path: &Path) -> Result<(), FesError> {
+        if self.read_only && self.lease_conn.is_none() {
+            self.lease_conn = try_open_read_only_lease_conn(db_path)?;
+        }
+        Ok(())
     }
 }
 
@@ -149,7 +160,10 @@ impl SqliteReadPool {
             guard.pop()
         };
         match cached {
-            Some(index) => Ok(index),
+            Some(mut index) => {
+                index.ensure_read_only_lease_conn(&self.db_path)?;
+                Ok(index)
+            }
             None => SqliteIndex::open_read_only(&self.db_path),
         }
     }

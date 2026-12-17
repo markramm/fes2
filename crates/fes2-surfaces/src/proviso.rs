@@ -99,6 +99,15 @@ fn evaluate_sweep_verdict(
 }
 
 fn ensure_clean_absence(root: &Value, is_investigate: bool) -> Result<(), FesError> {
+    if root.get("grep_matched").and_then(Value::as_bool) == Some(true) {
+        return Err(FesError::new(
+            ErrorCode::ValidationFailed,
+            "Proviso VerifiedAbsence payload cannot have grep_matched=true",
+        )
+        .with_suggestion(
+            "Inspect the matched text and record a verification or log with 'fes meta log <id> --kind work-log --note \"...\"'.",
+        ));
+    }
     if is_investigate {
         if !is_investigate_complete(root) || has_unclean_investigate_child(root) {
             return Err(incomplete_investigate_error());
@@ -106,31 +115,75 @@ fn ensure_clean_absence(root: &Value, is_investigate: bool) -> Result<(), FesErr
         return Ok(());
     }
     if is_extract_payload(root) {
-        if verbatim_text_layer(root) == Some(false) {
-            return Err(FesError::new(
-                ErrorCode::ValidationFailed,
-                "Proviso extract with non-verbatim OCR text layer (verbatim_text_layer=false) cannot corroborate VerifiedAbsence",
-            )
-            .with_suggestion(
-                "Log OCR-only negative checks with 'fes meta log <id> --kind work-log --note \"...\"'.",
-            ));
-        }
-        if let Some(explicit) = explicit_is_clean(root) {
-            return if explicit {
-                Ok(())
-            } else {
-                Err(unclean_absence_error())
-            };
-        }
-        if root.get("coverage").is_some() && !compute_effective_is_clean(root) {
-            return Err(unclean_absence_error());
-        }
-        return Ok(());
+        return ensure_clean_extract_absence(root);
     }
     if !compute_effective_is_clean(root) {
         return Err(unclean_absence_error());
     }
     Ok(())
+}
+
+fn ensure_clean_extract_absence(root: &Value) -> Result<(), FesError> {
+    match verbatim_text_layer(root) {
+        Some(false) => Err(FesError::new(
+            ErrorCode::ValidationFailed,
+            "Proviso extract with non-verbatim OCR text layer (verbatim_text_layer=false) cannot corroborate VerifiedAbsence",
+        )
+        .with_suggestion(
+            "Log OCR-only negative checks with 'fes meta log <id> --kind work-log --note \"...\"'.",
+        )),
+        Some(true) => {
+            if let Some(explicit) = explicit_is_clean(root) {
+                return if explicit {
+                    Ok(())
+                } else {
+                    Err(unclean_absence_error())
+                };
+            }
+            if root.get("coverage").is_some() && !compute_effective_is_clean(root) {
+                return Err(unclean_absence_error());
+            }
+            Ok(())
+        }
+        None => {
+            if has_clean_coverage_object(root) {
+                Ok(())
+            } else {
+                Err(FesError::new(
+                    ErrorCode::ValidationFailed,
+                    "Proviso extract VerifiedAbsence requires provenance.verbatim_text_layer == true (or explicit clean coverage)",
+                )
+                .with_suggestion(
+                    "Verify the document has a verbatim text layer or log with 'fes meta log <id> --kind work-log --note \"...\"'.",
+                ))
+            }
+        }
+    }
+}
+
+fn has_clean_coverage_object(root: &Value) -> bool {
+    if root.get("is_clean").and_then(Value::as_bool) == Some(false) {
+        return false;
+    }
+    let Some(cov) = root.get("coverage").and_then(Value::as_object) else {
+        return false;
+    };
+    if let Some(explicit) = cov.get("is_clean").and_then(Value::as_bool) {
+        return explicit;
+    }
+    let queried_non_empty = cov
+        .get("queried")
+        .and_then(Value::as_array)
+        .is_some_and(|a| !a.is_empty());
+    let rate_limited_empty = cov
+        .get("rate_limited")
+        .and_then(Value::as_array)
+        .is_none_or(Vec::is_empty);
+    let errored_empty = cov
+        .get("errored")
+        .and_then(Value::as_array)
+        .is_none_or(Vec::is_empty);
+    queried_non_empty && rate_limited_empty && errored_empty
 }
 
 fn incomplete_investigate_error() -> FesError {
@@ -194,21 +247,35 @@ fn derive_investigate_outcome(root: &Value) -> Option<String> {
         Value::Array(arr) => arr.iter().collect(),
         Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => return None,
     };
+    if items.is_empty() {
+        return None;
+    }
     let mut saw_absence = false;
+    let mut first_blocker: Option<String> = None;
+    let mut first_hit: Option<String> = None;
     for child in items {
         let raw = child
             .get("outcome")
             .or_else(|| child.get("status"))
             .and_then(Value::as_str)?;
         let norm = normalize_outcome(raw);
-        if is_operational_blocker(&norm) || norm == "hit" {
-            return Some(raw.to_owned());
-        }
-        if norm == "verifiedabsence" {
+        if is_operational_blocker(&norm) {
+            if first_blocker.is_none() {
+                first_blocker = Some(raw.to_owned());
+            }
+        } else if norm == "hit" {
+            if first_hit.is_none() {
+                first_hit = Some(raw.to_owned());
+            }
+        } else if norm == "verifiedabsence" {
             saw_absence = true;
+        } else {
+            return None;
         }
     }
-    saw_absence.then(|| "VerifiedAbsence".to_owned())
+    first_blocker
+        .or(first_hit)
+        .or_else(|| saw_absence.then(|| "VerifiedAbsence".to_owned()))
 }
 
 fn is_investigate_complete(root: &Value) -> bool {
@@ -223,19 +290,24 @@ fn has_unclean_investigate_child(root: &Value) -> bool {
         Some(Value::Object(map)) => map.values().collect(),
         Some(Value::Array(arr)) => arr.iter().collect(),
         None | Some(Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_)) => {
-            return false;
+            return true;
         }
     };
+    if items.is_empty() {
+        return true;
+    }
     items.into_iter().any(|child| {
-        let bad_outcome = child
+        let Some(raw) = child
             .get("outcome")
             .or_else(|| child.get("status"))
             .and_then(Value::as_str)
-            .is_some_and(|raw| {
-                let norm = normalize_outcome(raw);
-                is_operational_blocker(&norm) || norm == "hit"
-            });
-        bad_outcome || explicit_is_clean(child) == Some(false)
+        else {
+            return true;
+        };
+        if normalize_outcome(raw) != "verifiedabsence" {
+            return true;
+        }
+        ensure_clean_absence(child, false).is_err()
     })
 }
 

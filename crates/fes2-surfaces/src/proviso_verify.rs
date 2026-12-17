@@ -66,7 +66,10 @@ pub(crate) fn parse_proviso_verify(
     let layer_hash = clean_opt(inputs.layer_hash).or_else(|| extract_layer_hash(&root));
     let locator = clean_opt(inputs.locator).or_else(|| extract_locator(&root));
     let excerpt = clean_opt(inputs.excerpt).or_else(|| extract_excerpt(&root));
-    let as_of = clean_opt(inputs.as_of).unwrap_or_else(|| compute_as_of(&root));
+    let as_of = match clean_opt(inputs.as_of) {
+        Some(explicit) => explicit,
+        None => compute_as_of(&root)?,
+    };
 
     if is_positive_verdict(&inputs.verdict) && source_ref.is_none() && source_hash.is_none() {
         return Err(FesError::new(
@@ -312,14 +315,40 @@ fn extract_excerpt(root: &Value) -> Option<String> {
         .or_else(|| first_result(root).and_then(|r| pick_str(r, &["snippet", "excerpt", "text"])))
 }
 
-fn compute_as_of(root: &Value) -> String {
+fn compute_as_of(root: &Value) -> Result<String, FesError> {
     let now = Utc::now();
-    let age_secs = root
+    let Some(raw_val) = root
         .get("coverage")
         .and_then(|c| c.get("cache_age_s"))
-        .and_then(Value::as_f64)
-        .filter(|v| v.is_finite() && *v >= 0.0)
-        .map(|v| v.round() as i64);
-    let effective = age_secs.map_or(now, |secs| now - Duration::seconds(secs));
-    effective.format("%Y-%m-%d").to_string()
+        .filter(|v| !v.is_null())
+    else {
+        return Ok(now.format("%Y-%m-%d").to_string());
+    };
+    let Some(raw_secs) = raw_val.as_f64() else {
+        return Err(FesError::new(
+            ErrorCode::ValidationFailed,
+            "Proviso coverage.cache_age_s must be a non-negative finite number",
+        ));
+    };
+    let rounded = raw_secs.round();
+    if !rounded.is_finite() || rounded < 0.0 || rounded >= (i64::MAX as f64) {
+        return Err(FesError::new(
+            ErrorCode::ValidationFailed,
+            format!("Proviso coverage.cache_age_s ({raw_secs}) is out of valid range"),
+        ));
+    }
+    let secs = rounded as i64;
+    let delta = Duration::try_seconds(secs).ok_or_else(|| {
+        FesError::new(
+            ErrorCode::ValidationFailed,
+            format!("Proviso coverage.cache_age_s ({raw_secs}) exceeds supported duration"),
+        )
+    })?;
+    let effective = now.checked_sub_signed(delta).ok_or_else(|| {
+        FesError::new(
+            ErrorCode::ValidationFailed,
+            format!("Proviso coverage.cache_age_s ({raw_secs}) underflows valid date range"),
+        )
+    })?;
+    Ok(effective.format("%Y-%m-%d").to_string())
 }

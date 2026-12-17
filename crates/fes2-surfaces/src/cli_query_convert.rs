@@ -183,8 +183,8 @@ pub(crate) fn build_link_request(l: LinkArgs) -> Result<Request, FesError> {
         kb: l.kb,
         id: l.src,
         expect_hash: l.expect_hash,
-        expect_body_hash: None,
-        expect_frontmatter_hash: None,
+        expect_body_hash: l.expect_body_hash,
+        expect_frontmatter_hash: l.expect_frontmatter_hash,
         reason: None,
         ops: vec![PatchOp::Append {
             field,
