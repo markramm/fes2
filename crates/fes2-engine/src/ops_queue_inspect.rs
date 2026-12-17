@@ -3,6 +3,10 @@ use crate::library::KbHandle;
 use crate::ops_queue::{collect_queue, sort_queue_items, target_handles};
 use crate::ops_queue_durable::{active_durable_claim_holder, DurableHolderQuery};
 use crate::ops_queue_gates::ClaimableEntryInfo;
+use crate::ops_queue_helpers::rules::{
+    claimable_exclusion_reasons, future_retest_reason, parse_ask_or_fallback, parse_naive_date,
+    AskExtractInput,
+};
 use crate::ops_queue_helpers::{
     blocker_is_settled, claimable_slots_for, dep_is_settled_or_absent, extract_blocked_by,
     is_item_ready, missing_board_gates, ClaimableSlots, CollectedQueue,
@@ -12,7 +16,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use fes2_index::SqliteIndex;
 use fes2_model::{
     is_default_settled_status, split_entry_ref, Capability, EntryId, ErrorCode, FesError, MetaKind,
-    QueueAskItem, QueueAskSpec, QueueAsksOutcome, QueueAsksRequest, QueueCheckReadyOutcome,
+    QueueAskItem, QueueAsksOutcome, QueueAsksRequest, QueueCheckReadyOutcome,
     QueueCheckReadyRequest, QueueItem, QueueOldestItem, QueueOldestOutcome, QueueOldestRequest,
     QueueParkedItem, QueueRetestDueOutcome, QueueRetestDueRequest, QueueReviewQueueOutcome,
     QueueReviewQueueRequest,
@@ -167,6 +171,10 @@ fn diagnose_claimable_readiness(
     if let Some(awaiting) = &parked_awaiting {
         reasons.push(format!("parked awaiting '{awaiting}'"));
     }
+    if let Some(reason) = future_retest_reason(retest_after.as_deref(), Utc::now().date_naive()) {
+        reasons.push(reason);
+    }
+    reasons.extend(claimable_exclusion_reasons(id, fields, slots));
 
     let mut unresolved_blocked_by = Vec::new();
     for raw in extract_blocked_by(fields, &slots.blocked_by_field) {
@@ -259,7 +267,7 @@ pub fn exec_queue_oldest(
     let collected = collect_queue(scoped, index, req.kb.as_deref())?;
     let mut ranked: Vec<(i128, QueueOldestItem)> = Vec::new();
     for item in &collected.items {
-        if !is_item_ready(item, &collected, scoped, index) {
+        if !is_item_ready(item, &collected, scoped, index, false) {
             continue;
         }
         let fields = index
@@ -430,13 +438,23 @@ fn extract_ask_item(
         .map_or("retest_after", |s| s.retest_after_field.as_str());
     let parked_awaiting = scalar_str(&fields, parked_field).map(str::to_owned);
     let retest_after = scalar_str(&fields, retest_field).map(str::to_owned);
-    let (ask, from_fallback) = parse_ask_or_fallback(&fields, parked_awaiting.as_deref())?;
-    if let Some(expected_for) = req
+    let filter_for = req
         .for_actor
         .as_deref()
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+        .filter(|s| !s.is_empty());
+    let (ask, from_fallback, effective_retest) = parse_ask_or_fallback(&AskExtractInput {
+        handle,
+        tspec,
+        slots: slots.as_ref(),
+        clean_id: eid,
+        disk_status: &status,
+        fields: &fields,
+        parked_awaiting: parked_awaiting.as_deref(),
+        retest_after: retest_after.as_deref(),
+        filter_for,
+    })?;
+    if let Some(expected_for) = filter_for {
         if !ask
             .for_actor
             .as_deref()
@@ -469,54 +487,8 @@ fn extract_ask_item(
         rank: fields.get(rank_field).and_then(Value::as_f64),
         ask,
         parked_awaiting,
-        retest_after,
+        retest_after: effective_retest,
         from_fallback,
-    })
-}
-
-fn parse_ask_or_fallback(
-    fields: &serde_json::Map<String, Value>,
-    parked_awaiting: Option<&str>,
-) -> Option<(QueueAskSpec, bool)> {
-    if let Some(obj) = fields.get("ask").and_then(Value::as_object) {
-        let unblocks = match obj.get("unblocks") {
-            Some(Value::Array(arr)) => arr
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect(),
-            Some(Value::String(s)) if !s.trim().is_empty() => vec![s.trim().to_owned()],
-            None
-            | Some(
-                Value::Null
-                | Value::Bool(_)
-                | Value::Number(_)
-                | Value::String(_)
-                | Value::Object(_),
-            ) => Vec::new(),
-        };
-        let spec = QueueAskSpec {
-            for_actor: scalar_str(obj, "for").map(str::to_owned),
-            kind: scalar_str(obj, "kind").map(str::to_owned),
-            unblocks,
-            cost: obj.get("cost").cloned().filter(|v| !v.is_null()),
-            expires: scalar_str(obj, "expires").map(str::to_owned),
-            dedupe: scalar_str(obj, "dedupe").map(str::to_owned),
-        };
-        return Some((spec, false));
-    }
-    parked_awaiting.map(|awaiting| {
-        (
-            QueueAskSpec {
-                for_actor: Some(awaiting.to_owned()),
-                kind: Some("parked_awaiting".to_owned()),
-                unblocks: Vec::new(),
-                cost: None,
-                expires: None,
-                dedupe: None,
-            },
-            true,
-        )
     })
 }
 
@@ -526,16 +498,6 @@ fn scalar_str<'a>(fields: &'a serde_json::Map<String, Value>, key: &str) -> Opti
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
-}
-
-fn parse_naive_date(raw: &str) -> Option<NaiveDate> {
-    let trimmed = raw.trim();
-    if let Ok(d) = NaiveDate::parse_from_str(trimmed, "%Y-%m-%d") {
-        return Some(d);
-    }
-    DateTime::parse_from_rfc3339(trimmed)
-        .ok()
-        .map(|dt| dt.with_timezone(&Utc).date_naive())
 }
 
 fn parse_timestamp_or_date_ns(raw: &str) -> Option<i128> {

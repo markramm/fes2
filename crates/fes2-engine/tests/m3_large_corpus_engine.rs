@@ -419,6 +419,7 @@ fn engine_repeated_reads_acquire_zero_write_locks_on_already_synced_kb() -> Test
     let Outcome::QueueReady(ready) = engine.execute(Request::QueueReady(QueueReadyRequest {
         kb: None,
         limit: 10,
+        include_future_retest: false,
     }))?
     else {
         return Err("expected QueueReadyOutcome".into());

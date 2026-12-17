@@ -319,12 +319,18 @@ fn build_meta_list(obj: &Obj) -> Result<Request, FesError> {
 }
 
 fn build_queue_inspect(obj: &Obj) -> Result<Request, FesError> {
-    reject_unknown(
-        obj,
-        &[
-            "action", "kb", "id", "limit", "since", "undated", "for", "kind",
-        ],
-    )?;
+    const ALLOWED: &[&str] = &[
+        "action",
+        "kb",
+        "id",
+        "limit",
+        "since",
+        "undated",
+        "for",
+        "kind",
+        "include_future_retest",
+    ];
+    reject_unknown(obj, ALLOWED)?;
     let action = opt_str(obj, "action")?.unwrap_or_else(|| "board".to_owned());
     let kb = opt_str(obj, "kb")?;
     let limit_opt = opt_min_usize(obj, "limit", 1)?;
@@ -333,6 +339,7 @@ fn build_queue_inspect(obj: &Obj) -> Result<Request, FesError> {
         "ready" => Ok(Request::QueueReady(QueueReadyRequest {
             kb,
             limit: limit_opt.unwrap_or(20),
+            include_future_retest: opt_bool(obj, "include_future_retest")?.unwrap_or(false),
         })),
         "check_ready" => Ok(Request::QueueCheckReady(QueueCheckReadyRequest {
             kb,
@@ -358,20 +365,15 @@ fn build_queue_inspect(obj: &Obj) -> Result<Request, FesError> {
             limit: limit_opt.unwrap_or(25),
         })),
         "pulse" => {
-            let since_val = opt_str(obj, "since")?;
-            let limit = limit_opt.unwrap_or(50);
-            let req: QueuePulseRequest = serde_json::from_value(serde_json::json!({
-                "kb": kb,
-                "since": since_val,
-                "limit": limit
+            let since = match opt_str(obj, "since")? {
+                Some(raw) => Some(QueuePulseRequest::parse_since(&raw)?),
+                None => None,
+            };
+            Ok(Request::QueuePulse(QueuePulseRequest {
+                kb,
+                since,
+                limit: limit_opt.unwrap_or(50),
             }))
-            .map_err(|e| {
-                FesError::new(
-                    ErrorCode::InvalidArgument,
-                    format!("invalid queue pulse arguments: {e}"),
-                )
-            })?;
-            Ok(Request::QueuePulse(req))
         }
         _ => Err(FesError::new(
             ErrorCode::InvalidArgument,

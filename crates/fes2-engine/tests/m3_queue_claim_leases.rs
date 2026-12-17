@@ -75,6 +75,7 @@ fn canonical_kb_root_lease_contention_shared_across_two_distinct_libraries() {
         .execute(Request::QueueReady(QueueReadyRequest {
             kb: None,
             limit: 10,
+            include_future_retest: false,
         }))
         .unwrap()
     else {
@@ -143,6 +144,7 @@ fn canonical_kb_root_lease_contention_shared_across_two_distinct_libraries() {
         .execute(Request::QueueReady(QueueReadyRequest {
             kb: None,
             limit: 10,
+            include_future_retest: false,
         }))
         .unwrap()
     else {
@@ -249,6 +251,7 @@ fn ready_ids(eng: &Engine) -> Vec<String> {
         .execute(Request::QueueReady(QueueReadyRequest {
             kb: None,
             limit: 10,
+            include_future_retest: false,
         }))
         .unwrap()
     {
@@ -503,6 +506,7 @@ fn symlinked_kb_root_shares_leases_db_and_renders_local_aliases() {
             .execute(Request::QueueReady(QueueReadyRequest {
                 kb: None,
                 limit: 10,
+                include_future_retest: false,
             }))
             .unwrap()
         {
@@ -531,6 +535,7 @@ fn engine_override_unwritable_cache_path_fails_closed_with_io_error() {
         .execute(Request::QueueReady(QueueReadyRequest {
             kb: None,
             limit: 10,
+            include_future_retest: false,
         }))
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::IoError);

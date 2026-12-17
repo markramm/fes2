@@ -224,6 +224,7 @@ fn cross_kb_sibling_edits_refresh_get_query_and_check_ready_with_zero_write_tx_w
         engine.execute(Request::QueueReady(QueueReadyRequest {
             kb: Some("alpha".into()),
             limit: 10,
+            include_future_retest: false,
         }))?
     else {
         return Err("expected QueueReady outcome".into());

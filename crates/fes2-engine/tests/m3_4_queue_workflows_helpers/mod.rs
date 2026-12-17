@@ -137,6 +137,7 @@ pub fn ready_ids(engine: &Engine) -> Vec<String> {
             Request::QueueReady(QueueReadyRequest {
                 kb: None,
                 limit: 50,
+                include_future_retest: false,
             })
         ),
         Outcome::QueueReady

@@ -18,6 +18,9 @@ pub enum QueueSubcommand {
         /// Maximum number of items to return (0 = unlimited)
         #[arg(long, default_value_t = 25)]
         limit: usize,
+        /// Include open items whose `retest_after` date is strictly in the future
+        #[arg(long = "include-future-retest")]
+        include_future_retest: bool,
     },
     /// Diagnose exact readiness status, active lease, unresolved blockers, and missing gates for an entry
     CheckReady {
@@ -57,12 +60,12 @@ pub enum QueueSubcommand {
         #[arg(long, default_value_t = 25)]
         limit: usize,
     },
-    /// Query active non-settled items carrying structured `ask` objects or `parked_awaiting`
+    /// Query active non-settled items carrying structured `ask`, `parked_awaiting`, or flat ask/assignee fields
     Asks {
         /// Optional knowledge base name filter
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
-        /// Filter by `ask.for` (or `parked_awaiting`) actor name
+        /// Filter by `ask.for` (or `parked_awaiting` / `assignee`) actor name
         #[arg(long = "for")]
         for_actor: Option<String>,
         /// Filter by `ask.kind`

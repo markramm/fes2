@@ -106,6 +106,7 @@ fn ready_ids(eng: &Engine) -> Vec<String> {
         .execute(Request::QueueReady(QueueReadyRequest {
             kb: None,
             limit: 20,
+            include_future_retest: false,
         }))
         .unwrap()
     else {

@@ -120,6 +120,7 @@ fn non_semantic_ops_never_trigger_ml_lazy_init() {
     eng.execute(Request::QueueReady(QueueReadyRequest {
         kb: None,
         limit: 10,
+        include_future_retest: false,
     }))
     .unwrap();
     eng.execute(Request::Patch(PatchRequest {

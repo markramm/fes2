@@ -43,7 +43,7 @@ pub fn exec_queue_pull_next(
         .items
         .iter()
         .filter(|item| {
-            is_item_ready(item, &collected, scoped, index)
+            is_item_ready(item, &collected, scoped, index, false)
                 && scoped.permits(&item.kb, Capability::Claim)
                 && (!req.durable || scoped.permits(&item.kb, Capability::Write))
         })

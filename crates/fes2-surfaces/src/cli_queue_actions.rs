@@ -33,9 +33,15 @@ pub(crate) fn queue_subcommand_to_request(sub: QueueSubcommand) -> Result<Reques
 fn queue_inspect_to_request(sub: QueueSubcommand) -> Result<Request, FesError> {
     match sub {
         QueueSubcommand::Board { kb } => Ok(Request::QueueBoard(QueueBoardRequest { kb })),
-        QueueSubcommand::Ready { kb, limit } => {
-            Ok(Request::QueueReady(QueueReadyRequest { kb, limit }))
-        }
+        QueueSubcommand::Ready {
+            kb,
+            limit,
+            include_future_retest,
+        } => Ok(Request::QueueReady(QueueReadyRequest {
+            kb,
+            limit,
+            include_future_retest,
+        })),
         QueueSubcommand::CheckReady { id, kb } => {
             Ok(Request::QueueCheckReady(QueueCheckReadyRequest { kb, id }))
         }
@@ -319,6 +325,16 @@ mod tests {
         assert!(matches!(
             rev,
             Ok(Request::QueueReview(r)) if r.verdict == ReviewVerdict::Approved && r.force
+        ));
+
+        let ready_fut = queue_subcommand_to_request(QueueSubcommand::Ready {
+            kb: Some("proj".to_owned()),
+            limit: 15,
+            include_future_retest: true,
+        });
+        assert!(matches!(
+            ready_fut,
+            Ok(Request::QueueReady(r)) if r.include_future_retest && r.limit == 15
         ));
     }
 }
