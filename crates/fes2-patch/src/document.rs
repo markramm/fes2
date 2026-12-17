@@ -1,6 +1,7 @@
+use crate::frontmatter_scan::{check_unsafe_yaml_constructs, scan_frontmatter_key_spans};
 use crate::markdown_scan::scan_markdown_body;
 use fes2_model::{ErrorCode, FesError, SpanInfo};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FrontmatterKeySpan {
@@ -29,7 +30,8 @@ pub struct HeadingSpan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockSpan {
     pub id: String,
-    pub line: usize,
+    pub start_line: usize,
+    pub end_line: usize,
     pub byte_start: usize,
     pub byte_end: usize,
 }
@@ -64,6 +66,37 @@ impl ParsedEntry {
         &self.raw[self.body_byte_start..]
     }
 
+    pub fn find_unique_block(&self, block_id: &str) -> Result<&BlockSpan, FesError> {
+        let clean_id = block_id.trim_start_matches('^');
+        let matches: Vec<&BlockSpan> = self.blocks.iter().filter(|b| b.id == clean_id).collect();
+        match matches.as_slice() {
+            [] => Err(FesError::new(
+                ErrorCode::NotFound,
+                format!("block '^{clean_id}' not found in entry"),
+            )),
+            [only] => Ok(*only),
+            many => {
+                let lines: Vec<String> = many
+                    .iter()
+                    .map(|b| {
+                        if b.start_line == b.end_line {
+                            format!("line {}", b.start_line)
+                        } else {
+                            format!("lines {}-{}", b.start_line, b.end_line)
+                        }
+                    })
+                    .collect();
+                Err(FesError::new(
+                    ErrorCode::ValidationFailed,
+                    format!(
+                        "ambiguous duplicate block id '^{clean_id}' appears at {}",
+                        lines.join(", ")
+                    ),
+                ))
+            }
+        }
+    }
+
     pub fn span_infos(&self) -> Vec<SpanInfo> {
         let mut out = Vec::with_capacity(self.headings.len() + self.blocks.len());
         for h in &self.headings {
@@ -78,8 +111,8 @@ impl ParsedEntry {
             out.push(SpanInfo {
                 kind: "block".to_owned(),
                 selector: format!("^{}", b.id),
-                start_line: b.line,
-                end_line: b.line,
+                start_line: b.start_line,
+                end_line: b.end_line,
             });
         }
         out
@@ -263,185 +296,6 @@ pub fn parse_entry_lenient(raw: &str, fallback_id: &str) -> Result<ParsedEntry, 
         blocks,
         wikilinks,
     })
-}
-
-fn check_unsafe_yaml_constructs(fm_lines: &[RawLine<'_>]) -> Result<(), FesError> {
-    let mut saw_first_content = false;
-    for line in fm_lines {
-        let trimmed = line.text.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        if !saw_first_content {
-            saw_first_content = true;
-            if trimmed.starts_with('{') || trimmed.starts_with('[') {
-                return Err(FesError::new(
-                    ErrorCode::UnsafeYamlConstruct,
-                    format!(
-                        "line {}: flow-style root frontmatter is refused to protect byte layout",
-                        line.line_no
-                    ),
-                ));
-            }
-        }
-        let is_indented = line.text.starts_with(' ') || line.text.starts_with('\t');
-        if !is_indented && trimmed.starts_with("<<:") {
-            return Err(FesError::new(
-                ErrorCode::UnsafeYamlConstruct,
-                format!(
-                    "line {}: YAML merge keys ('<<:') are not supported",
-                    line.line_no
-                ),
-            ));
-        }
-        if let Some(bad_tok) = detect_yaml_node_anchor_or_alias(line.text) {
-            return Err(FesError::new(
-                ErrorCode::UnsafeYamlConstruct,
-                format!(
-                    "line {}: YAML anchors/aliases ('{bad_tok}') are refused to prevent silent alias corruption",
-                    line.line_no
-                ),
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn detect_yaml_node_anchor_or_alias(line_text: &str) -> Option<&str> {
-    let trimmed = line_text.trim_start();
-    let candidate_rhs = if let Some(after_dash) = trimmed.strip_prefix("- ") {
-        after_dash.trim_start()
-    } else if !(line_text.starts_with(' ') || line_text.starts_with('\t')) {
-        let (_, after_colon) = line_text.split_once(':')?;
-        after_colon.trim_start()
-    } else {
-        return None;
-    };
-    let first_tok = candidate_rhs.split_whitespace().next()?;
-    if (first_tok.starts_with('&') || first_tok.starts_with('*'))
-        && first_tok.len() > 1
-        && first_tok[1..]
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-    {
-        Some(first_tok)
-    } else {
-        None
-    }
-}
-
-fn scan_frontmatter_key_spans(
-    fm_lines: &[RawLine<'_>],
-) -> Result<Vec<FrontmatterKeySpan>, FesError> {
-    let mut spans: Vec<FrontmatterKeySpan> = Vec::new();
-    let mut seen_keys = BTreeSet::new();
-    let mut idx = 0usize;
-
-    while idx < fm_lines.len() {
-        let line = &fm_lines[idx];
-        let trimmed = line.text.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            idx += 1;
-            continue;
-        }
-        let is_continuation = line.text.starts_with(' ')
-            || line.text.starts_with('\t')
-            || line.text.starts_with("- ")
-            || trimmed == "-";
-        if is_continuation {
-            idx += 1;
-            continue;
-        }
-        let Some((raw_key, after_colon)) = line.text.split_once(':') else {
-            return Err(FesError::new(
-                ErrorCode::ValidationFailed,
-                format!(
-                    "line {}: malformed top-level frontmatter line",
-                    line.line_no
-                ),
-            ));
-        };
-        let key = raw_key.trim().to_owned();
-        if !seen_keys.insert(key.clone()) {
-            return Err(FesError::new(
-                ErrorCode::UnsafeYamlConstruct,
-                format!("line {}: duplicate frontmatter key '{key}'", line.line_no),
-            ));
-        }
-
-        let inline_comment = extract_inline_comment(after_colon);
-        let mut last_value_end = line.byte_end;
-        let mut lookahead = idx + 1;
-        while lookahead < fm_lines.len() {
-            let next = &fm_lines[lookahead];
-            let next_trim = next.text.trim();
-            if next_trim.is_empty() {
-                lookahead += 1;
-                continue;
-            }
-            let next_is_continuation = next.text.starts_with(' ')
-                || next.text.starts_with('\t')
-                || next.text.starts_with("- ")
-                || next_trim == "-"
-                || !next.text.contains(':');
-            if next_is_continuation {
-                if !next_trim.starts_with('#') {
-                    last_value_end = next.byte_end;
-                }
-                lookahead += 1;
-            } else {
-                break;
-            }
-        }
-
-        spans.push(FrontmatterKeySpan {
-            key,
-            key_line_start: line.byte_start,
-            value_end: last_value_end,
-            inline_comment,
-            line_number: line.line_no,
-        });
-        idx = lookahead;
-    }
-    Ok(spans)
-}
-
-fn extract_inline_comment(after_colon: &str) -> Option<String> {
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut prev_backslash = false;
-    let chars: Vec<(usize, char)> = after_colon.char_indices().collect();
-    for (pos, &(byte_idx, ch)) in chars.iter().enumerate() {
-        if in_double {
-            if ch == '"' && !prev_backslash {
-                in_double = false;
-            }
-            prev_backslash = ch == '\\' && !prev_backslash;
-        } else if in_single {
-            if ch == '\'' {
-                in_single = false;
-            }
-        } else if ch == '"' {
-            in_double = true;
-        } else if ch == '\'' {
-            in_single = true;
-        } else if ch == '#' {
-            let preceded_by_space = pos == 0
-                || chars
-                    .get(pos - 1)
-                    .is_some_and(|(_, prev)| prev.is_ascii_whitespace());
-            if preceded_by_space {
-                let value_before = after_colon[..byte_idx].trim();
-                if !value_before.is_empty()
-                    && !value_before.starts_with('|')
-                    && !value_before.starts_with('>')
-                {
-                    return Some(format!(" {}", after_colon[byte_idx..].trim_end()));
-                }
-            }
-        }
-    }
-    None
 }
 
 fn parse_frontmatter_values(

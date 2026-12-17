@@ -35,13 +35,17 @@ fn parse_fence_line(line: &str) -> Option<(u8, usize, &str)> {
     Some((first, run, &trimmed[run..]))
 }
 
+pub(crate) fn is_closing_fence_line(line: &str) -> bool {
+    parse_fence_line(line).is_some_and(|(_, _, rest)| rest.bytes().all(|b| b == b' ' || b == b'\t'))
+}
+
 fn is_fence_delimiter_line(fence: &mut Option<FenceState>, line: &str) -> bool {
     let Some((ch, len, rest)) = parse_fence_line(line) else {
         return false;
     };
     match *fence {
         Some(open) => {
-            if ch == open.ch && len >= open.len && rest.trim().is_empty() {
+            if ch == open.ch && len >= open.len && rest.bytes().all(|b| b == b' ' || b == b'\t') {
                 *fence = None;
                 true
             } else {
@@ -71,6 +75,35 @@ fn is_list_item_prefix(trimmed: &str) -> bool {
     false
 }
 
+fn is_list_item_interrupting_paragraph(trimmed: &str) -> bool {
+    trimmed.starts_with("- ")
+        || trimmed.starts_with("* ")
+        || trimmed.starts_with("+ ")
+        || trimmed.starts_with("1. ")
+        || trimmed.starts_with("1) ")
+}
+
+fn is_html_comment_line(in_comment: &mut bool, line: &str) -> bool {
+    if *in_comment {
+        if line.contains("-->") {
+            *in_comment = false;
+        }
+        return true;
+    }
+    let leading_spaces = line.bytes().take_while(|&b| b == b' ').count();
+    if leading_spaces > 3 {
+        return false;
+    }
+    let trimmed = &line[leading_spaces..];
+    if let Some(after_open) = trimmed.strip_prefix("<!--") {
+        if !after_open.contains("-->") {
+            *in_comment = true;
+        }
+        return true;
+    }
+    false
+}
+
 fn is_indented_code_line(prev_blank: &mut bool, in_indented: &mut bool, line: &str) -> bool {
     if line.trim().is_empty() {
         *in_indented = false;
@@ -92,6 +125,92 @@ fn is_indented_code_line(prev_blank: &mut bool, in_indented: &mut bool, line: &s
     is_code
 }
 
+#[derive(Debug, Default)]
+struct BlockAccum {
+    block_start: Option<(usize, usize)>,
+    list_item_start: Option<(usize, usize)>,
+    fence_start: Option<(usize, usize)>,
+    closed_fence_start: Option<(usize, usize)>,
+}
+
+impl BlockAccum {
+    fn reset_prose(&mut self) {
+        self.block_start = None;
+        self.list_item_start = None;
+        self.closed_fence_start = None;
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum BlockIdMatch {
+    Trailing(String),
+    Standalone(String),
+}
+
+fn is_thematic_break(line: &str) -> bool {
+    let leading_spaces = line.bytes().take_while(|&b| b == b' ').count();
+    if leading_spaces > 3 {
+        return false;
+    }
+    let trimmed = line[leading_spaces..].trim_end_matches([' ', '\t']);
+    let Some(&marker) = trimmed.as_bytes().first() else {
+        return false;
+    };
+    if !matches!(marker, b'-' | b'*' | b'_') {
+        return false;
+    }
+    let mut count = 0usize;
+    for b in trimmed.bytes() {
+        if b == marker {
+            count += 1;
+        } else if !matches!(b, b' ' | b'\t') {
+            return false;
+        }
+    }
+    count >= 3
+}
+
+fn push_block_span(
+    blocks: &mut Vec<BlockSpan>,
+    acc: &mut BlockAccum,
+    line: &RawLine<'_>,
+    matched: BlockIdMatch,
+) {
+    let (id, (start_line, byte_start)) = match matched {
+        BlockIdMatch::Standalone(id) => {
+            let start = acc
+                .block_start
+                .or(acc.closed_fence_start)
+                .unwrap_or((line.line_no, line.byte_start));
+            (id, start)
+        }
+        BlockIdMatch::Trailing(id) => {
+            let trimmed = line.text.trim_start();
+            let starts_list_item = if acc.block_start.is_some() && acc.list_item_start.is_none() {
+                is_list_item_interrupting_paragraph(trimmed)
+            } else {
+                is_list_item_prefix(trimmed)
+            };
+            if starts_list_item {
+                acc.list_item_start = Some((line.line_no, line.byte_start));
+            }
+            let start = acc
+                .list_item_start
+                .or(acc.block_start)
+                .unwrap_or((line.line_no, line.byte_start));
+            (id, start)
+        }
+    };
+    blocks.push(BlockSpan {
+        id,
+        start_line,
+        end_line: line.line_no,
+        byte_start,
+        byte_end: line.byte_end,
+    });
+    acc.reset_prose();
+}
+
 pub(crate) fn scan_markdown_body(
     body_lines: &[RawLine<'_>],
     doc_byte_len: usize,
@@ -102,14 +221,45 @@ pub(crate) fn scan_markdown_body(
     let mut fence = None;
     let mut prev_blank = true;
     let mut in_indented = false;
+    let mut in_html_comment = false;
+    let mut acc = BlockAccum::default();
 
     for line in body_lines {
-        if is_fence_delimiter_line(&mut fence, line.text) || fence.is_some() {
-            prev_blank = false;
+        if in_html_comment {
+            let _ = is_html_comment_line(&mut in_html_comment, line.text);
+            acc.reset_prose();
+            prev_blank = !in_html_comment;
             in_indented = false;
             continue;
         }
+        let was_in_fence = fence.is_some();
+        if is_fence_delimiter_line(&mut fence, line.text) || fence.is_some() {
+            if !was_in_fence && fence.is_some() {
+                acc.fence_start = Some((line.line_no, line.byte_start));
+                acc.closed_fence_start = None;
+            } else if was_in_fence && fence.is_none() {
+                acc.closed_fence_start = acc.fence_start.take();
+            }
+            acc.block_start = None;
+            acc.list_item_start = None;
+            prev_blank = fence.is_none();
+            in_indented = false;
+            continue;
+        }
+        if line.text.trim().is_empty() {
+            prev_blank = true;
+            in_indented = false;
+            acc.reset_prose();
+            continue;
+        }
         if is_indented_code_line(&mut prev_blank, &mut in_indented, line.text) {
+            acc.reset_prose();
+            continue;
+        }
+        if is_html_comment_line(&mut in_html_comment, line.text) {
+            acc.reset_prose();
+            prev_blank = !in_html_comment;
+            in_indented = false;
             continue;
         }
         if let Some((level, title)) = parse_atx_heading(line.text) {
@@ -124,18 +274,52 @@ pub(crate) fn scan_markdown_body(
                 content_byte_start: line.byte_end,
                 subtree_byte_end: doc_byte_len,
             });
+            if let Some(BlockIdMatch::Trailing(block_id)) = parse_block_id(line.text) {
+                blocks.push(BlockSpan {
+                    id: block_id,
+                    start_line: line.line_no,
+                    end_line: line.line_no,
+                    byte_start: line.byte_start,
+                    byte_end: line.byte_end,
+                });
+            }
+            extract_line_wikilinks(line, &mut wikilinks);
+            acc.reset_prose();
+            continue;
         }
-        if let Some(block_id) = parse_trailing_block_id(line.text) {
-            blocks.push(BlockSpan {
-                id: block_id,
-                line: line.line_no,
-                byte_start: line.byte_start,
-                byte_end: line.byte_end,
-            });
+        if is_thematic_break(line.text) {
+            acc.reset_prose();
+            continue;
         }
         extract_line_wikilinks(line, &mut wikilinks);
+        if let Some(matched) = parse_block_id(line.text) {
+            push_block_span(&mut blocks, &mut acc, line, matched);
+        } else {
+            acc.closed_fence_start = None;
+            let trimmed = line.text.trim_start();
+            let starts_list_item = if acc.block_start.is_some() && acc.list_item_start.is_none() {
+                is_list_item_interrupting_paragraph(trimmed)
+            } else {
+                is_list_item_prefix(trimmed)
+            };
+            if acc.block_start.is_none() {
+                acc.block_start = Some((line.line_no, line.byte_start));
+            }
+            if starts_list_item {
+                acc.list_item_start = Some((line.line_no, line.byte_start));
+            }
+        }
     }
 
+    finalize_heading_subtrees(&mut headings, body_lines, doc_byte_len);
+    (headings, blocks, wikilinks)
+}
+
+fn finalize_heading_subtrees(
+    headings: &mut [HeadingSpan],
+    body_lines: &[RawLine<'_>],
+    doc_byte_len: usize,
+) {
     let last_doc_line = body_lines.last().map_or(1, |l| l.line_no);
     for i in 0..headings.len() {
         let current_level = headings[i].level;
@@ -154,15 +338,18 @@ pub(crate) fn scan_markdown_body(
         headings[i].subtree_byte_end = end_byte;
         headings[i].end_line = end_line;
     }
-
-    (headings, blocks, wikilinks)
 }
 
 fn parse_atx_heading(line: &str) -> Option<(u8, &str)> {
-    let hashes = line.bytes().take_while(|&b| b == b'#').count();
+    let leading_spaces = line.bytes().take_while(|&b| b == b' ').count();
+    if leading_spaces > 3 {
+        return None;
+    }
+    let trimmed = &line[leading_spaces..];
+    let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
     if (1..=6).contains(&hashes) {
-        let rest = &line[hashes..];
-        if rest.starts_with(' ') {
+        let rest = &trimmed[hashes..];
+        if rest.starts_with(' ') || rest.starts_with('\t') {
             let title = rest.trim();
             if !title.is_empty() {
                 return u8::try_from(hashes).ok().map(|lvl| (lvl, title));
@@ -172,15 +359,34 @@ fn parse_atx_heading(line: &str) -> Option<(u8, &str)> {
     None
 }
 
-fn parse_trailing_block_id(line: &str) -> Option<String> {
-    let trimmed = line.trim_end();
-    let (_, tail) = trimmed.rsplit_once(" ^")?;
-    if !tail.is_empty()
-        && tail
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-    {
-        Some(tail.to_owned())
+fn is_valid_block_id(token: &str) -> bool {
+    let bytes = token.as_bytes();
+    let Some(&first) = bytes.first() else {
+        return false;
+    };
+    first.is_ascii_alphanumeric()
+        && bytes
+            .iter()
+            .all(|&b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        && bytes.iter().any(u8::is_ascii_alphabetic)
+}
+
+fn parse_block_id(line: &str) -> Option<BlockIdMatch> {
+    let trimmed_end = line.trim_end_matches([' ', '\t']);
+    let trimmed = trimmed_end.trim_start_matches([' ', '\t']);
+    if let Some(tail) = trimmed.strip_prefix('^') {
+        if is_valid_block_id(tail) {
+            return Some(BlockIdMatch::Standalone(tail.to_owned()));
+        }
+        return None;
+    }
+    let (before, tail) = trimmed_end.rsplit_once('^')?;
+    let preceded_by_ws = before
+        .bytes()
+        .last()
+        .is_some_and(|b| b == b' ' || b == b'\t');
+    if preceded_by_ws && is_valid_block_id(tail) {
+        Some(BlockIdMatch::Trailing(tail.to_owned()))
     } else {
         None
     }
@@ -204,13 +410,25 @@ pub(crate) fn scan_body_wikilink_spans(raw: &str) -> Vec<WikilinkSpan> {
     let mut fence = None;
     let mut prev_blank = true;
     let mut in_indented = false;
+    let mut in_html_comment = false;
     for line in &lines[body_start_idx..] {
+        if in_html_comment {
+            let _ = is_html_comment_line(&mut in_html_comment, line.text);
+            prev_blank = !in_html_comment;
+            in_indented = false;
+            continue;
+        }
         if is_fence_delimiter_line(&mut fence, line.text) || fence.is_some() {
-            prev_blank = false;
+            prev_blank = fence.is_none();
             in_indented = false;
             continue;
         }
         if is_indented_code_line(&mut prev_blank, &mut in_indented, line.text) {
+            continue;
+        }
+        if is_html_comment_line(&mut in_html_comment, line.text) {
+            prev_blank = !in_html_comment;
+            in_indented = false;
             continue;
         }
         out.extend(scan_line_wikilink_spans(line));

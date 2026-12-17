@@ -36,6 +36,7 @@ pub mod registry;
 mod registry_helpers;
 pub mod registry_import_v1;
 mod validate;
+mod validate_patch;
 mod validate_state_rules;
 
 pub use authz::{AllowAllAuthorizer, Authorizer, ScopedLibrary};

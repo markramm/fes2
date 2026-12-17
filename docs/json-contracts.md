@@ -109,7 +109,38 @@ On failure, `ok` is `false`, `kind`/`result` are omitted, and `error` holds the 
 
 ---
 
-## 4. MCP Tool Contract (`tools/call`)
+## 4. `SectionOutcome` & `Patch` Contracts (`section`, `patch`, `kb_section`, `kb_patch`)
+
+### `SectionOutcome` (`section`, `kb_section`)
+
+```json
+{
+  "library": "my-lib",
+  "entry_ref": "alpha:a-1",
+  "kb": "alpha",
+  "id": "a-1",
+  "selector": "block:^para-1",
+  "start_line": 8,
+  "end_line": 10,
+  "content_hash": "blake3:...",
+  "value_hash": "blake3:...",
+  "content": "First wrapped line\nsecond middle line\nthird closing line. ^para-1\n"
+}
+```
+
+- For `block:^<id>` selectors, `start_line..=end_line` spans the full enclosing Markdown block (multi-line paragraph, blockquote, table, list item for trailing `^id`, whole list or immediately preceding fenced code block for standalone `^id`), not only the marker line. `get` (`spans`) emits the same 1-based `start_line`/`end_line` range.
+- `value_hash` for `block:^<id>` strips the trailing or standalone `^<id>` marker and collapses ASCII whitespace (`' '`, `'\t'`, `'\r'`, `'\n'`) before hashing with `blake3`, so pure line-wrap reflows or LF/CRLF changes preserve the hash while edits anywhere inside the block mark verifications `stale`.
+- Inline math expressions such as `x ^2`, `10 ^6`, `x ^-1`, and `a^b` (and any `^id` inside backtick or tilde code fences, including 4-backtick/tilde nested fences) are never parsed as `^block-id` anchors.
+
+### `Patch` (`patch`, `kb_patch`)
+
+- **Full-block `--replace-block` / `replace_block`:** Replaces the entire multi-line block span (`start_line..=end_line`), normalizing payload newlines to the file's detected LF/CRLF ending, preserving trailing vs. standalone `^block-id` placement (unless the payload already ends with `^<id>`), and leaving zero orphan lines.
+- **Comment- & indent-preserving list `--append`:** Appending to an existing block sequence preserves existing indentation (0, 2, 4+ spaces) and header/interior/inline/trailing comments; column-0 `# comment: colon` lines inside indented blocks or lists never truncate key spans.
+- **Patch-scoped legacy validation:** Unlike `create` (which enforces strict whole-entry schema validation), `patch` validates only caller-touched frontmatter fields (`set`, `append`, `remove`, `unset`) and state requirements relevant to touched fields or transitioned states. Legacy entries carrying pre-existing undeclared fields, legacy enum values, missing newly-required fields, or undeclared legacy `type`s can be patched on unrelated fields/tags/body blocks or cleaned up via `--unset`, while caller-introduced undeclared fields, invalid values on touched declared fields, missing required fields on touched keys, or disallowed `state_machine` transitions are still strictly rejected (`VALIDATION_FAILED` / `TRANSITION_DENIED`).
+
+---
+
+## 5. MCP Tool Contract (`tools/call`)
 
 MCP preserves the static 15-tool surface (`ADR-0003`):
 

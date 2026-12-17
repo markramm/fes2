@@ -1,5 +1,6 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
+pub use crate::validate_patch::{validate_patch_fields, PatchValidationInput};
 use crate::validate_state_rules::{validate_field_recursive, validate_state_requirements};
 use fes2_index::SqliteIndex;
 use fes2_model::{
@@ -110,21 +111,28 @@ fn validate_entry_fields_inner(
     validate_state_requirements(tspec, fields, &mut violations);
 
     if !violations.is_empty() {
-        let summary = violations
-            .iter()
-            .map(|v| format!("{}: {}", v.field, v.message))
-            .collect::<Vec<_>>()
-            .join("; ");
-        let mut err = FesError::new(
-            ErrorCode::ValidationFailed,
-            format!("schema validation failed for type '{entry_type}': {summary}"),
-        );
-        for v in violations {
-            err = err.with_violation(v);
-        }
-        return Err(err);
+        return Err(build_validation_error(entry_type, violations));
     }
     Ok(())
+}
+
+pub(crate) fn build_validation_error(
+    entry_type: &str,
+    violations: Vec<FieldViolation>,
+) -> FesError {
+    let summary = violations
+        .iter()
+        .map(|v| format!("{}: {}", v.field, v.message))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let mut err = FesError::new(
+        ErrorCode::ValidationFailed,
+        format!("schema validation failed for type '{entry_type}': {summary}"),
+    );
+    for v in violations {
+        err = err.with_violation(v);
+    }
+    err
 }
 
 fn check_ref_target_types(
@@ -320,6 +328,19 @@ pub fn validate_state_transition(
     };
     if from_s == to_s || sm.transitions.is_empty() {
         return Ok(());
+    }
+    if !sm.states.is_empty() && !sm.states.iter().any(|s| s == from_s) {
+        if sm.states.iter().any(|s| s == to_s) {
+            return Ok(());
+        }
+        return Err(FesError::new(
+            ErrorCode::TransitionDenied,
+            format!(
+                "transition '{}' -> '{}' on field '{}' targets undeclared state",
+                from_s, to_s, sm.field
+            ),
+        )
+        .with_suggestion(format!("Declared states: [{}]", sm.states.join(", "))));
     }
     let matching_rule = sm
         .transitions

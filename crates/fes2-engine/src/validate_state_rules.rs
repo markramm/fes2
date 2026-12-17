@@ -4,7 +4,7 @@ use fes2_model::{
     DedupeSpec, ErrorCode, FesError, FieldItemSpec, FieldSpec, FieldType, FieldViolation,
     LintFinding, LintSeverity, TypeSpec,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Validates a value recursively against `FieldSpec` (scalar types, `select`, `object.properties`, `list.items`).
 pub(crate) fn validate_field_recursive(
@@ -205,6 +205,16 @@ pub(crate) fn validate_state_requirements(
     fields: &BTreeMap<String, serde_json::Value>,
     violations: &mut Vec<FieldViolation>,
 ) {
+    validate_state_requirements_scoped(tspec, fields, None, violations);
+}
+
+/// Validates declarative `state_machine.state_requirements`, optionally scoped to touched fields on `patch`.
+pub(crate) fn validate_state_requirements_scoped(
+    tspec: &TypeSpec,
+    fields: &BTreeMap<String, serde_json::Value>,
+    touched_fields: Option<&BTreeSet<String>>,
+    violations: &mut Vec<FieldViolation>,
+) {
     let Some(sm) = &tspec.state_machine else {
         return;
     };
@@ -217,7 +227,14 @@ pub(crate) fn validate_state_requirements(
     let Some(reqs) = sm.state_requirements.get(current_state) else {
         return;
     };
+    let state_touched = touched_fields.is_none_or(|t| t.contains(&sm.field));
     for req in reqs {
+        if let Some(touched) = touched_fields {
+            let req_root = req.path.split('.').next().map(str::trim).unwrap_or("");
+            if !state_touched && !touched.contains(req_root) {
+                continue;
+            }
+        }
         let resolved = resolve_dotted_path(fields, &req.path);
         if !req.any_item_matches.is_empty() {
             let matched = resolved

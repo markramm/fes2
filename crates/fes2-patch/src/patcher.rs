@@ -1,6 +1,7 @@
-use crate::document::{parse_entry, ParsedEntry};
-use crate::markdown_scan::scan_body_wikilink_spans;
-use crate::yaml_emit::format_yaml_top_level_field;
+use crate::document::{parse_entry, split_lines_with_offsets, ParsedEntry};
+use crate::frontmatter_scan::{is_block_scalar_header, split_top_level_key_colon};
+use crate::markdown_scan::{is_closing_fence_line, scan_body_wikilink_spans};
+use crate::yaml_emit::{format_yaml_inline_value, format_yaml_top_level_field};
 use fes2_model::{EntryId, ErrorCode, FesError, PatchOp};
 use similar::TextDiff;
 
@@ -102,6 +103,32 @@ fn apply_set(
     }
 }
 
+fn detect_block_list_indent(span_text: &str) -> Option<String> {
+    if !span_text.ends_with('\n') {
+        return None;
+    }
+    let mut lines = span_text.lines();
+    let header = lines.next()?;
+    let (_, after_colon) = split_top_level_key_colon(header)?;
+    let after_trimmed = after_colon.trim_start();
+    if !after_trimmed.is_empty() && !after_trimmed.starts_with('#') {
+        return None;
+    }
+    for line in lines {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indent_len = line.bytes().take_while(|&b| b == b' ').count();
+        let after_indent = &line[indent_len..];
+        if after_indent.starts_with("- ") || after_indent == "-" {
+            return Some(line[..indent_len].to_owned());
+        }
+        return None;
+    }
+    None
+}
+
 fn apply_append(
     doc: &ParsedEntry,
     field: &str,
@@ -120,8 +147,72 @@ fn apply_append(
     if items.contains(value) {
         return Ok(doc.raw.clone());
     }
+    if !items.is_empty() {
+        if let Some(span) = doc.key_spans.iter().find(|s| s.key == field) {
+            let span_text = &doc.raw[span.key_line_start..span.value_end];
+            if let Some(indent) = detect_block_list_indent(span_text) {
+                let nl = doc.newline;
+                let rendered = format_yaml_inline_value(value);
+                let insert = format!("{indent}- {rendered}{nl}");
+                let mut out = String::with_capacity(doc.raw.len() + insert.len());
+                out.push_str(&doc.raw[..span.value_end]);
+                out.push_str(&insert);
+                out.push_str(&doc.raw[span.value_end..]);
+                return Ok(out);
+            }
+        }
+    }
     items.push(value.clone());
     apply_set(doc, field, &serde_json::Value::Array(items))
+}
+
+fn try_remove_from_block_list(
+    doc: &ParsedEntry,
+    field: &str,
+    value: &serde_json::Value,
+    expected_remaining: usize,
+) -> Option<String> {
+    let span = doc.key_spans.iter().find(|s| s.key == field)?;
+    let span_text = &doc.raw[span.key_line_start..span.value_end];
+    let indent = detect_block_list_indent(span_text)?;
+    let item_prefix = format!("{indent}- ");
+    let lines = split_lines_with_offsets(span_text);
+    let mut deletions: Vec<(usize, usize)> = Vec::new();
+    let mut surviving = 0usize;
+
+    for line in lines.iter().skip(1) {
+        let trimmed = line.text.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let item_rhs = line.text.strip_prefix(&item_prefix)?;
+        if is_block_scalar_header(item_rhs) {
+            return None;
+        }
+        let yaml_item: serde_yaml::Value = serde_yaml::from_str(item_rhs).ok()?;
+        let json_item = serde_json::to_value(yaml_item).ok()?;
+        if json_item == *value {
+            deletions.push((
+                span.key_line_start + line.byte_start,
+                span.key_line_start + line.byte_end,
+            ));
+        } else {
+            surviving += 1;
+        }
+    }
+
+    if deletions.is_empty() || surviving != expected_remaining {
+        return None;
+    }
+
+    let mut out = String::with_capacity(doc.raw.len());
+    let mut cursor = 0usize;
+    for (start, end) in deletions {
+        out.push_str(&doc.raw[cursor..start]);
+        cursor = end;
+    }
+    out.push_str(&doc.raw[cursor..]);
+    Some(out)
 }
 
 fn apply_remove(
@@ -144,6 +235,8 @@ fn apply_remove(
     let filtered: Vec<serde_json::Value> = items.iter().filter(|&v| v != value).cloned().collect();
     if filtered.is_empty() {
         apply_unset(doc, field)
+    } else if let Some(surgical) = try_remove_from_block_list(doc, field, value, filtered.len()) {
+        Ok(surgical)
     } else {
         apply_set(doc, field, &serde_json::Value::Array(filtered))
     }
@@ -182,7 +275,7 @@ fn apply_replace_section(
         ));
     };
     let nl = doc.newline;
-    let clean = content.trim_matches(['\n', '\r']);
+    let clean = normalize_newlines(content.trim_matches(['\n', '\r']), nl);
     let replacement = if clean.is_empty() {
         nl.to_owned()
     } else {
@@ -202,7 +295,7 @@ fn apply_append_section(
 ) -> Result<String, FesError> {
     let target_slug = EntryId::slugify(heading_query);
     let nl = doc.newline;
-    let clean = content.trim_matches(['\n', '\r']);
+    let clean = normalize_newlines(content.trim_matches(['\n', '\r']), nl);
     if let Some(h) = doc
         .headings
         .iter()
@@ -225,22 +318,83 @@ fn apply_append_section(
     }
 }
 
+fn normalize_newlines(text: &str, nl: &str) -> String {
+    let lf_only = text.replace("\r\n", "\n").replace('\r', "\n");
+    if nl == "\r\n" {
+        lf_only.replace('\n', "\r\n")
+    } else {
+        lf_only
+    }
+}
+
+fn ends_with_block_marker(text: &str, clean_id: &str) -> bool {
+    let trimmed = text.trim_end_matches([' ', '\t']);
+    let marker = format!("^{clean_id}");
+    trimmed.strip_suffix(&marker).is_some_and(|prefix| {
+        prefix.is_empty()
+            || prefix
+                .bytes()
+                .last()
+                .is_some_and(|b| b.is_ascii_whitespace())
+    })
+}
+
+fn standalone_marker_prefix(raw_block: &str, clean_id: &str) -> Option<String> {
+    let marker = format!("^{clean_id}");
+    let mut lines = raw_block.lines();
+    let first = lines.next()?;
+    let mut last = first;
+    let mut count = 1usize;
+    for l in lines {
+        last = l;
+        count += 1;
+    }
+    if count <= 1 {
+        return None;
+    }
+    if last.trim() == marker {
+        return Some(String::new());
+    }
+    let before = last.trim_end().strip_suffix(&marker)?;
+    if !before.is_empty()
+        && before.contains('>')
+        && before.bytes().all(|b| matches!(b, b'>' | b' ' | b'\t'))
+    {
+        return Some(before.to_owned());
+    }
+    None
+}
+
+fn last_line_is_fence_delimiter(text: &str) -> bool {
+    text.lines().last().is_some_and(is_closing_fence_line)
+}
+
 fn apply_replace_block(
     doc: &ParsedEntry,
     block_id: &str,
     content: &str,
 ) -> Result<String, FesError> {
     let clean_id = block_id.trim_start_matches('^');
-    let Some(blk) = doc.blocks.iter().find(|b| b.id == clean_id) else {
-        return Err(FesError::new(
-            ErrorCode::NotFound,
-            format!("block '^{clean_id}' not found in entry"),
-        ));
-    };
+    let blk = doc.find_unique_block(clean_id)?;
     let nl = doc.newline;
-    let clean_text = content.trim_end_matches(['\n', '\r']);
-    let with_marker = if clean_text.ends_with(&format!(" ^{clean_id}")) {
+    let clean_text = normalize_newlines(content.trim_end_matches(['\n', '\r']), nl);
+    let raw_block = &doc.raw[blk.byte_start..blk.byte_end];
+    let with_marker = if ends_with_block_marker(&clean_text, clean_id) {
         format!("{clean_text}{nl}")
+    } else if clean_text.trim().is_empty() {
+        format!("^{clean_id}{nl}")
+    } else if last_line_is_fence_delimiter(&clean_text) {
+        format!("{clean_text}{nl}^{clean_id}{nl}")
+    } else if let Some(prefix) = standalone_marker_prefix(raw_block, clean_id) {
+        let last_is_quote = clean_text
+            .lines()
+            .last()
+            .is_some_and(|l| l.trim_start().starts_with('>'));
+        if !prefix.is_empty() && last_is_quote {
+            format!("{clean_text}{nl}{prefix}^{clean_id}{nl}")
+        } else {
+            format!("{clean_text}{nl}^{clean_id}{nl}")
+        }
     } else {
         format!("{clean_text} ^{clean_id}{nl}")
     };

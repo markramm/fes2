@@ -53,6 +53,32 @@ fn canonical_json_string(value: &serde_json::Value) -> String {
     }
 }
 
+fn strip_trailing_block_marker<'a>(raw_block: &'a str, clean_id: &str) -> &'a str {
+    let trimmed = raw_block.trim_end();
+    let marker = format!("^{clean_id}");
+    let Some(prefix) = trimmed.strip_suffix(&marker) else {
+        return trimmed;
+    };
+    if !(prefix.is_empty()
+        || prefix
+            .bytes()
+            .last()
+            .is_some_and(|b| b.is_ascii_whitespace()))
+    {
+        return trimmed;
+    }
+    let last_line_start = prefix.rfind('\n').map_or(0, |pos| pos + 1);
+    let last_line = &prefix[last_line_start..];
+    if last_line.contains('>')
+        && last_line
+            .bytes()
+            .all(|b| matches!(b, b'>' | b' ' | b'\t' | b'\r'))
+    {
+        return prefix[..last_line_start].trim_end();
+    }
+    prefix.trim_end()
+}
+
 /// Computes `value_hash` for an anchor target inside `doc` (ADR-0001 §4).
 pub fn compute_target_hash(
     doc: &ParsedEntry,
@@ -73,16 +99,9 @@ pub fn compute_target_hash(
         }
         MetaAnchorTarget::Block(id) => {
             let clean_id = id.trim_start_matches('^');
-            let Some(blk) = doc.blocks.iter().find(|b| b.id == clean_id) else {
-                return Err(FesError::new(
-                    ErrorCode::NotFound,
-                    format!("cannot anchor to missing block '^{clean_id}'"),
-                ));
-            };
-            let raw_block = doc.raw[blk.byte_start..blk.byte_end].trim_end();
-            let without_marker = raw_block
-                .strip_suffix(&format!(" ^{clean_id}"))
-                .unwrap_or(raw_block);
+            let blk = doc.find_unique_block(clean_id)?;
+            let raw_block = &doc.raw[blk.byte_start..blk.byte_end];
+            let without_marker = strip_trailing_block_marker(raw_block, clean_id);
             let normalized = collapse_ascii_whitespace(without_marker);
             Ok(compute_blake3_hex(normalized.as_bytes()))
         }

@@ -250,12 +250,7 @@ pub fn exec_section(
             .strip_prefix("block:")
             .unwrap_or(raw_b)
             .trim_start_matches('^');
-        let Some(blk) = parsed.blocks.iter().find(|b| b.id == clean) else {
-            return Err(FesError::new(
-                ErrorCode::NotFound,
-                format!("block '^{clean}' not found in '{clean_id}'"),
-            ));
-        };
+        let blk = parsed.find_unique_block(clean)?;
         let target = MetaAnchorTarget::Block(clean.to_owned());
         let value_hash = compute_target_hash(&parsed, &target, None)?;
         return Ok(SectionOutcome {
@@ -264,8 +259,8 @@ pub fn exec_section(
             kb: handle.name().to_owned(),
             id: clean_id,
             selector: format!("block:^{clean}"),
-            start_line: blk.line,
-            end_line: blk.line,
+            start_line: blk.start_line,
+            end_line: blk.end_line,
             content_hash,
             value_hash,
             content: parsed.raw[blk.byte_start..blk.byte_end].to_owned(),
