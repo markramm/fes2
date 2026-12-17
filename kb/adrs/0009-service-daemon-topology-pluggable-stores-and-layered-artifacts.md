@@ -12,7 +12,7 @@ related_adrs:
   - adr-0003
   - adr-0007
   - adr-0008
-status: proposed
+status: accepted
 tags:
   - architecture
   - daemon

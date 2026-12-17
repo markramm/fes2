@@ -9,7 +9,7 @@ Use this runbook to trial `fes2` / `fes` side-by-side against your research and 
 Requires Rust 1.89+ and a C toolchain for bundled SQLite:
 
 ```bash
-cargo install --offline --path crates/fes2-surfaces
+cargo install --path crates/fes2-surfaces
 which fes fes2
 fes --version
 ```

@@ -1,0 +1,45 @@
+# FeS2 Documentation Index
+
+Task-oriented map of FeS2 (`fes2` / `fes`) documentation across user guides, wire contracts, architecture, and contributor standards.
+
+---
+
+## Start Here & Core Concepts
+
+| Document | Audience | What It Covers |
+| :--- | :--- | :--- |
+| [`README.md`](../README.md) | New users & evaluators | Positioning, Pyrite lineage, 60-second quickstart, shipped capabilities vs. roadmap |
+| [`docs/architecture.md`](architecture.md) | Engineers & integrators | 6-crate DAG, 3-tier storage, byte-preserving CAS patcher, epistemic lattice, `ReadScope`/authz seams, daemon/MCP/CLI surfaces |
+| [`kb/design.md`](../kb/design.md) | Architects & contributors | FeS2's twelve design principles, non-goals, shipped vs. planned ledger, architecture map |
+| [`kb/adrs/`](../kb/adrs/) | Contributors & reviewers | Governing Architecture Decision Records (`ADR-0001` through `ADR-0010`) |
+
+---
+
+## Using FeS2 with AI Agents & External Pipelines
+
+| Document | Audience | What It Covers |
+| :--- | :--- | :--- |
+| [`docs/agent-integrations.md`](agent-integrations.md) | AI agent users & harness builders | Copy-paste setup for **Claude Code**, **Claude Desktop**, **Antigravity IDE/CLI**, **Codex**, **Cursor**, and **Pi**; CLI vs. 15-tool MCP vs. `fes2 serve`; skill installs & shell piping |
+| [`docs/proviso-integration.md`](proviso-integration.md) | Fact-checkers & research engineers | Composing FeS2 with [Proviso](https://github.com/pyrite-wiki/proviso): verifiable captures, `fes meta sweep --from-proviso`, typed epistemic outcomes, archive digests, and `set -o pipefail` capture idioms |
+
+---
+
+## Wire Contracts, Security & Migration
+
+| Document | Audience | What It Covers |
+| :--- | :--- | :--- |
+| [`docs/json-contracts.md`](json-contracts.md) | Tool & UI developers | Canonical `FesError` envelope & exit codes, HTTP `/api/v2/rpc` + SSE + session cookie security, `QueryOutcome`, `SectionOutcome`/`Patch`, 15-tool MCP contracts, queue claim gates, and `EpistemicSummary` `ReadScope` redaction |
+| [`docs/shadow-trial.md`](shadow-trial.md) | Migrating v1 operators | Installing `fes2`/`fes`, multi-KB `~/.config/fes2/config.toml`, `--pin-ids`/`--normalize-types`/`--qualify-cross-kb-links` shadow migrations, hybrid search, and zero-regression smoke checklist |
+| [`docs/v1-cutover-and-extension-boundaries.md`](v1-cutover-and-extension-boundaries.md) | Production teams | Settled native cutover strategy (no v1 shim), phased cutover + rollback checklist, and external adapter boundaries for legacy imperative v1 plugin hooks |
+
+---
+
+## Contributing & Governance
+
+| Document | Audience | What It Covers |
+| :--- | :--- | :--- |
+| [`CONTRIBUTING.md`](../CONTRIBUTING.md) | Human contributors | Local Rust toolchain setup, `cargo-nextest` tiers, clippy/health checks, branch & PR workflow |
+| [`AGENTS.md`](../AGENTS.md) | AI coding agents | Repo layout, dogfooded `kb/` workflow, non-negotiable engineering rules, red-first testing |
+| [`SECURITY.md`](../SECURITY.md) | Security researchers & operators | Vulnerability disclosure and loopback/containment security model |
+| [`CODE_OF_CONDUCT.md`](../CODE_OF_CONDUCT.md) | Community members | Contributor community standards |
+| [`kb/standards/`](../kb/standards/) | Contributors | Programmatic validations (`val-*`) and engineering judgment conventions (`conv-*`) |

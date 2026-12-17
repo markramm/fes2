@@ -14,7 +14,7 @@ related_adrs:
   - adr-0003
   - adr-0004
   - adr-0008
-status: proposed
+status: accepted
 tags:
   - protocols
   - query-engine

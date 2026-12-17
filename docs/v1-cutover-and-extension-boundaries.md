@@ -36,7 +36,7 @@ Downstream consumers, agent skill suites, and operator UIs cut over **directly t
 Execute cutover in four discrete phases on a clean Git working tree so every step is diff-reviewable and reversible.
 
 ### Phase 0: Pre-Flight Registry & Shadow Workspace
-1. Install `fes2` and `fes` onto `PATH` (`cargo install --offline --path crates/fes2-surfaces`) and verify `fes --version`.
+1. Install `fes2` and `fes` onto `PATH` (`cargo install --path crates/fes2-surfaces`) and verify `fes --version`.
 2. Preview and import the legacy multi-KB registry into a dedicated `shadow` library profile:
    ```bash
    fes kb import-v1 path/to/config.yaml --library shadow --dry-run

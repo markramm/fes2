@@ -13,7 +13,7 @@ related_adrs:
   - adr-0007
   - adr-0008
   - adr-0009
-status: proposed
+status: accepted
 tags:
   - architecture
   - authz
@@ -78,8 +78,8 @@ Collection grants scope capabilities by FeS2's verb algebra rather than coarse r
 
 ## Implementation Status
 
-- **Shipped (`M2a`, `M2b-1..3`, Wave D):** `Authorizer` trait (defaulting to `AllowAllAuthorizer`), `ScopedLibrary`, verb-scoped `Capability` enum (`read`, `claim`, `meta:append`, `write`, `transition:approve`, `admin`), mandatory `ReadScope` pushed into `idx_fts`, `idx_field_*`, `idx_location` + `idx_location_rtree`, `idx_quantity`, `idx_temporal`, `idx_verification`, and multi-hop `idx_edge` traversals (`src_kb`, `dst_kb`, `via_kb`), `SseEvent.kb` principal filtering, server-bound `Principal` derivation on HTTP & Unix policy-auth paths, `AuthMode::Local` gating for host-level operations (`init`, `migrate`, `feedback`), and `kb.yaml` `read_only: true` enforcement (`[[m3-security-path-containment-rpc-authz-and-csrf]]`).
-- **Still planned:** `ReadScope` redaction inside `compute_epistemic_summary` (`[[m3-fts5-phrase-alias-indexing-and-epistemic-enforcement]]`), durable->ephemeral `depends_on` `lint` check (`[[m2b-6-remote-daemon-client-and-retention-lint]]`), and declarative collection ACL policy config (`PolicyAuthorizer`), verb-scoped token management, leak-oracle conformance suite, ephemeral `ttl` GC, and multi-index trust-domain partitioning (`[[authz-collection-acls-scoped-tokens-and-retention]]`).
+- **Shipped (`M2a`, `M2b-1..3`, Wave D, `[[m3-fts5-phrase-alias-indexing-and-epistemic-enforcement]]`):** `Authorizer` trait (defaulting to `AllowAllAuthorizer`), `ScopedLibrary`, verb-scoped `Capability` enum (`read`, `claim`, `meta:append`, `write`, `transition:approve`, `admin`), mandatory `ReadScope` pushed into `idx_fts`, `idx_field_*`, `idx_location` + `idx_location_rtree`, `idx_quantity`, `idx_temporal`, `idx_verification`, multi-hop `idx_edge` traversals (`src_kb`, `dst_kb`, `via_kb`), and `compute_epistemic_summary` (`<restricted>` redaction for out-of-scope compromised premises), `SseEvent.kb` principal filtering, server-bound `Principal` derivation on HTTP & Unix policy-auth paths, `AuthMode::Local` gating for host-level operations (`init`, `migrate`, `feedback`), and `kb.yaml` `read_only: true` enforcement (`[[m3-security-path-containment-rpc-authz-and-csrf]]`).
+- **Still planned:** Durable->ephemeral `depends_on` `lint` check (`[[m2b-6-remote-daemon-client-and-retention-lint]]`), and declarative collection ACL policy config (`PolicyAuthorizer`), verb-scoped token management, leak-oracle conformance suite, ephemeral `ttl` GC, and multi-index trust-domain partitioning (`[[authz-collection-acls-scoped-tokens-and-retention]]`).
 
 ## References
 

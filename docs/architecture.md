@@ -1,0 +1,113 @@
+# FeS2 Architecture Overview
+
+FeS2 (`fes2` / `fes`) is a headless, local-first knowledge engine compiled as a single Rust binary. This guide summarizes the workspace crate DAG, storage tiers, byte-preserving patcher, truth-functional epistemic lattice, authorization seams, and transport surfaces. For the twelve governing principles, see [`kb/design.md`](../kb/design.md) and [`kb/adrs/`](../kb/adrs/).
+
+---
+
+## 1. Strict 6-Crate Workspace DAG (`ADR-0006`)
+
+Dependencies flow strictly upward from leaf models to thin transport surfaces, enforced by `Cargo.toml` boundaries and zero-mock integration tests:
+
+```text
+                       ┌───────────────────┐
+                       │   fes2-surfaces   │  CLI (`fes2`/`fes`), `batch`, `fes2 serve`
+                       │                   │  (HTTP/SSE/Unix + /mcp), stdio 15-tool MCP
+                       └────┬─────────┬────┘
+                            │         │
+                            ▼         │
+                       ┌────────────┐ │
+                       │ fes2-engine│ │  Library containment, flock, CAS dispatch,
+                       └──┬──┬──┬──┬┘ │  orient, queue, commit, lint, migrate, Authorizer
+                          │  │  │  │  │
+               ┌──────────┘  │  │  └──┼──────────┐
+               ▼             │  │     │          ▼
+        ┌────────────┐       │  │     │   ┌────────────────┐
+        │ fes2-index │───────┼──┼─────┼──▶│ fes2-protocols │
+        └─────┬───┬──┘       │  │     │   └────┬──────┬────┘
+              │   │          │  │     │        │      │
+              │   ▼          ▼  │     │        ▼      │
+              │ ┌────────────┐  │     │               │
+              │ │ fes2-patch │◀─┼─────┼───────────────┘
+              │ └──────┬─────┘  │     │
+              ▼        ▼        ▼     ▼
+              ┌─────────────────────────┐
+              │       fes2-model        │  Pure domain types, kb.yaml v2 parser,
+              └─────────────────────────┘  Request/Outcome/FesError contracts
+```
+
+| Crate | Direct Workspace Dependencies | Responsibilities |
+| :--- | :--- | :--- |
+| **`fes2-model`** | *(none — leaf crate)* | Pure domain structs, `kb.yaml` v2 schema & protocol descriptors, `Request`/`Outcome`/`FesError`, `WhereClause` AST, `EpistemicState`, `Principal`, `Capability`. |
+| **`fes2-patch`** | `fes2-model` | Byte-preserving YAML frontmatter + Markdown section/block patcher, YAML 1.1/1.2 hazard quoting, `blake3` whole-file and anchor `value_hash` computation, multi-line `^block-id` spans. |
+| **`fes2-protocols`** | `fes2-model`, `fes2-patch` | Compiled Rust protocols (`temporal`, `locatable`, `quantifiable`/`financial`, `identifiable`, `claimable`, `verifiable`, `connective`, `synthesizing`), fixed-schema `TableSpec` projections, and gate validators. |
+| **`fes2-index`** | `fes2-model`, `fes2-patch`, `fes2-protocols` | Disposable SQLite WAL cache: 8-column FTS5 (`idx_fts`), dynamic `idx_field_*`, protocol projection tables + `idx_location_rtree`, unified `idx_edge`, `idx_vec_chunk` passage embeddings + lazy ONNX `fastembed`, `QueryPlanner`, and `ReadScope` filtering. |
+| **`fes2-engine`** | `fes2-model`, `fes2-patch`, `fes2-protocols`, `fes2-index` | Single `Engine::execute(Request, Principal)` chokepoint, `.fes2-library.toml` containment & trust, per-KB `flock`, shared `<cache_dir>/leases.db`, role `orient`, `queue`, path-scoped `commit`, `lint`, `migrate`, `Authorizer`/`ScopedLibrary`. |
+| **`fes2-surfaces`** | `fes2-engine`, `fes2-model` | Thin transport adapters with zero business logic: `fes2`/`fes` CLI, `batch`, loopback `fes2 serve` (HTTP `/api/v2/rpc`, SSE, Streamable HTTP `/mcp`, Unix socket), static 15-tool stdio MCP, `proviso` ingest adapter, `mcp-setup`, `skill install`. |
+
+---
+
+## 2. Three-Tier Storage Model (`ADR-0001`, `ADR-0009`)
+
+1. **Canonical Markdown entries (`<kb>/**/*.md`, in Git):**
+   - Plain Markdown prose with slim YAML frontmatter (`id`, `title`, `type`, optional `summary`, `tags`, `aliases`, plus domain fields declared in `kb.yaml`).
+   - Auxiliary non-entry files (READMEs, exports) are cleanly excluded via top-level `ignore_globs` in `kb.yaml`.
+2. **Append-only companion ledger (`<kb>/.kb/meta/<encoded-id>.jsonl`, in Git):**
+   - Holds metadata *about* entries: hash-anchored `verification` records, `sweep` coverage/absence records, adversarial `challenge` and resolution records, `work_log`, `pass_log`, `review`, `absorption`, `comment`, and deletion tombstones.
+   - One JSONL file per entry eliminates cross-entry Git merge conflicts and keeps `.md` frontmatter readable in any editor.
+3. **Disposable derived SQLite WAL cache (outside Git):**
+   - Stored under `$FES2_CACHE_DIR`, `$XDG_CACHE_HOME/fes2/`, or `~/.cache/fes2/` (failing closed with `IO_ERROR` if unwritable; never silently falling back to `/tmp`).
+   - Rebuilt deterministically from disk via stat-based incremental sync on every direct CLI read (with a `blake3(kb.yaml)` schema stamp).
+   - Houses:
+     - **FTS5 full-text index (`idx_fts`):** 8 columns (`kb`, `id`, `title`, `summary`, `tags_text`, `body_text`, `aliases_text`, `identifiers_text`) supporting exact phrases, prefix wildcards, and boolean operators.
+     - **Dynamic facets (`idx_field_*`) & Protocol tables (`ADR-0007`):** `idx_temporal`, `idx_location` + `idx_location_rtree` (antimeridian-safe Haversine), `idx_quantity` (unit-partitioned summable aggregations), `idx_identifier`, `idx_alias`, `idx_hub_spoke`, `idx_verification`.
+     - **Unified graph (`idx_edge`):** Consolidates typed `ref`/`ref_list` fields, reified `connective` hyperedges (`via_kb`, `via_id`), and Markdown `[[wikilinks]]` with `tree`/`dag`/`network`/`symmetric` topology lint and bounded BFS / Tarjan SCC `graph.*` predicates.
+     - **Semantic vectors (`idx_vec_chunk`):** Opt-in passage chunks embedded by `fes sync --embed` (`AllMiniLML6V2Q`, cached in `$FES2_MODEL_CACHE_DIR` or `~/.cache/fes2/models/`), queried with exact pure-Rust cosine scan, RRF hybrid fusion, and optional `--rerank` cross-encoder rescoring.
+     - **Shared WAL lease store (`<cache_dir>/leases.db`):** Ephemeral worker claim leases keyed by `(blake3(canonical_kb_root), id)` so distinct library aliases pointing at the same KB share contention without dirtying `.md` files in Git.
+
+---
+
+## 3. Byte-Preserving CAS Patcher (`fes2-patch`)
+
+FeS2 never deserializes an existing `.md` file into a struct and re-emits YAML. Every mutation (`patch`, `link`, `queue transition|submit|review|park`, `migrate --pin-ids`):
+
+- Acquires a per-KB advisory lock (`flock`) and validates whole-file `blake3` `content_hash` (`--expect-hash`), refusing concurrent edits with retryable `CONFLICT`.
+- Preserves untouched lines, blank lines, key order, indentation (0/2/4+ spaces), and inline/header/trailing YAML comments byte-for-byte.
+- Quotes YAML 1.1/1.2 ambiguous scalars (`"yes"`, `"no"`, `"on"`, leading-zero strings like `"0005"`, colons, `#`) and refuses unsafe YAML constructs (anchors/aliases, flow root mappings) untouched.
+- Resolves `^block-id` selectors across the full enclosing Markdown block (multi-line paragraphs, blockquotes, lists, tables, fenced code blocks) while ignoring inline math (`x ^2`) and code fences.
+- Applies **patch-scoped legacy validation** on `patch` (strict whole-entry validation on `create`, caller-touched field/state validation on `patch`) so legacy entries can be edited incrementally without forced big-bang rewrites.
+
+---
+
+## 4. Truth-Functional Epistemic Lattice (`ADR-0008`)
+
+Every entry's computed `EpistemicState` evaluates dynamically from disk hashes, `.kb/meta/`, and `idx_edge` in strict precedence order:
+
+```text
+refuted  >  contested  >  stale  >  compromised  >  verified  >  supported  >  unverified
+```
+
+- **Double-ended anchoring:** Verifications bind to a claim selector (`entry`, `field:<name>`, `^block-id`, `#heading`, or normalized `quote`) via `blake3` `value_hash` and to external primary provenance (`source_tier` in `1A`/`1B`/`2`, `source_ref`, optional `source_hash`, `layer_hash`, `source_locator`, `source_excerpt`, `as_of`). Editing verified text automatically marks only affected anchors `stale`.
+- **Anti-laundering & primary-source policy:** Internal KB handles (`kb:<id>`) and Tier `3` commentary alone never promote an entry to `verified` (unless `epistemic.allow_kb_self_citation: true`). When `epistemic.require_primary_tier: true`, write and index paths both require explicit `1A`/`1B`/`2` tiering. Frontmatter `status: supported` never self-promotes without active supporting edges or corroborating sweeps.
+- **Transitive `depends_on` propagation:** If any transitive premise is `refuted`, `contested`, or `stale`, downstream entries compute `compromised` with causal `compromised_premises` attribution (redacted to `<restricted>` across unauthorized KB boundaries).
+
+---
+
+## 5. Authorization-First Seams (`ADR-0010`)
+
+Collection-level isolation is built into the engine and index core rather than bolted onto HTTP middleware:
+
+- **Verb-scoped `Capability` enum:** `read`, `claim`, `meta:append`, `write`, `transition:approve`, `admin` — routed through `Authorizer` and `ScopedLibrary` (`AllowAllAuthorizer` by default in local CLI mode; `read_only: true` enforced in `kb.yaml`; config-driven `PolicyAuthorizer` planned).
+- **Mandatory `ReadScope`:** Every SQLite read (`idx_fts`, `idx_field_*`, `idx_location` + `idx_location_rtree`, `idx_quantity`, `idx_temporal`, `idx_verification`, multi-hop `idx_edge` over `src_kb`/`dst_kb`/`via_kb`, `compute_epistemic_summary`, and `SseEvent.kb`) requires an explicit `ReadScope`.
+- **Host-op isolation:** Filesystem-level operations (`init`, `migrate`, `feedback`) require `AuthMode::Local` + `Capability::Admin` and are rejected over HTTP RPC/MCP (`PERMISSION_DENIED`).
+
+---
+
+## 6. Surfaces & Daemon Topology (`ADR-0003`, `ADR-0009`)
+
+All surfaces adapt a single `Engine::execute(Request, Principal)` chokepoint and map exhaustively from `FesError` (see [`docs/json-contracts.md`](json-contracts.md)):
+
+| Surface | Transport | Best For |
+| :--- | :--- | :--- |
+| **CLI (`fes` / `fes2`)** | Direct SQLite WAL or Unix socket fast-path (`FES2_DAEMON_SOCKET`) | Interactive use, shell piping (`--ids`, `--jsonl`, auto-JSON when piped), single-session `fes batch`, path-scoped `fes commit` |
+| **Persistent Daemon (`fes2 serve`)** | Loopback HTTP (`127.0.0.1` / `::1`) + optional `0600` Unix socket | Shared warm `EngineSession`, `POST /api/v2/rpc`, live `GET /api/v2/events?kb=<name>` SSE, Streamable HTTP `POST /mcp`, browser `POST /auth/session` ephemeral `HttpOnly; SameSite=Strict` cookies |
+| **Static 15-Tool MCP (`fes2 mcp` or `POST /mcp`)** | Stdio JSON-RPC 2.0 or Streamable HTTP | MCP-native AI clients (Claude Desktop, Claude Code, Cursor, Codex, Antigravity) with static `readOnlyHint`/`destructiveHint` annotations |
