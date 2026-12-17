@@ -323,7 +323,7 @@ fn queue_board_dedup_blockers_orient_newlines_and_schema_details() -> TestResult
     }))?;
 
     let Outcome::QueueBoard(board) =
-        engine.execute(Request::QueueBoard(QueueBoardRequest { kb: None }))?
+        engine.execute(Request::QueueBoard(QueueBoardRequest::default()))?
     else {
         return Err("expected QueueBoard".into());
     };
@@ -337,9 +337,8 @@ fn queue_board_dedup_blockers_orient_newlines_and_schema_details() -> TestResult
     assert!(board.lanes["Ready"][0].blocked);
 
     let Outcome::QueueReady(ready) = engine.execute(Request::QueueReady(QueueReadyRequest {
-        kb: None,
         limit: 10,
-        include_future_retest: false,
+        ..QueueReadyRequest::default()
     }))?
     else {
         return Err("expected QueueReady".into());

@@ -2,6 +2,7 @@ use crate::epistemic::EpistemicState;
 use crate::error::{ErrorCode, FesError};
 use crate::meta::MetaRecord;
 use crate::outcome::Outcome;
+use crate::where_clause::WhereClause;
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::ser::{SerializeMap, SerializeStruct};
 use serde::{Deserialize, Serialize};
@@ -79,10 +80,18 @@ fn is_false(v: &bool) -> bool {
     !*v
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueueBoardRequest {
     #[serde(default)]
     pub kb: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lane: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub summary: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub include_settled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,6 +102,12 @@ pub struct QueueReadyRequest {
     pub limit: usize,
     #[serde(default, skip_serializing_if = "is_false")]
     pub include_future_retest: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entry_types: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub where_clauses: Vec<WhereClause>,
 }
 
 impl Default for QueueReadyRequest {
@@ -101,6 +116,9 @@ impl Default for QueueReadyRequest {
             kb: None,
             limit: default_queue_limit(),
             include_future_retest: false,
+            entry_types: Vec::new(),
+            tags: Vec::new(),
+            where_clauses: Vec::new(),
         }
     }
 }
@@ -267,6 +285,10 @@ pub struct QueueBoardOutcome {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lane_order: Vec<String>,
     pub lanes: BTreeMap<String, Vec<QueueItem>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub lane_totals: BTreeMap<String, usize>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub summary: bool,
     pub active_leases: Vec<LeaseRecord>,
     pub ready_count: usize,
     pub proposed_count: usize,
@@ -314,13 +336,28 @@ impl Serialize for QueueBoardOutcome {
     where
         S: serde::Serializer,
     {
-        let field_count = if self.lane_order.is_empty() { 5 } else { 6 };
+        let mut field_count = 5;
+        if !self.lane_order.is_empty() {
+            field_count += 1;
+        }
+        if !self.lane_totals.is_empty() {
+            field_count += 1;
+        }
+        if self.summary {
+            field_count += 1;
+        }
         let mut state = serializer.serialize_struct("QueueBoardOutcome", field_count)?;
         state.serialize_field("library", &self.library)?;
         if !self.lane_order.is_empty() {
             state.serialize_field("lane_order", &self.lane_order)?;
         }
         state.serialize_field("lanes", &OrderedLanesMap(self))?;
+        if !self.lane_totals.is_empty() {
+            state.serialize_field("lane_totals", &self.lane_totals)?;
+        }
+        if self.summary {
+            state.serialize_field("summary", &self.summary)?;
+        }
         state.serialize_field("active_leases", &self.active_leases)?;
         state.serialize_field("ready_count", &self.ready_count)?;
         state.serialize_field("proposed_count", &self.proposed_count)?;

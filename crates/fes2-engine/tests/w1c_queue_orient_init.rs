@@ -363,9 +363,8 @@ fn queue_ready_withholds_items_with_unsettled_depends_on() {
 
     let Outcome::QueueReady(r0) = engine
         .execute(Request::QueueReady(QueueReadyRequest {
-            kb: None,
             limit: 0,
-            include_future_retest: false,
+            ..QueueReadyRequest::default()
         }))
         .unwrap()
     else {
@@ -391,9 +390,8 @@ fn queue_ready_withholds_items_with_unsettled_depends_on() {
 
     let Outcome::QueueReady(r1) = engine
         .execute(Request::QueueReady(QueueReadyRequest {
-            kb: None,
             limit: 0,
-            include_future_retest: false,
+            ..QueueReadyRequest::default()
         }))
         .unwrap()
     else {
@@ -458,7 +456,10 @@ types:
         .unwrap();
 
     let Outcome::QueueBoard(board) = engine
-        .execute(Request::QueueBoard(QueueBoardRequest { kb: None }))
+        .execute(Request::QueueBoard(QueueBoardRequest {
+            include_settled: true,
+            ..QueueBoardRequest::default()
+        }))
         .unwrap()
     else {
         panic!("expected QueueBoard");

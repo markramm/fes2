@@ -284,9 +284,15 @@ fn render_entry_markdown(e: &EntryProjection, hide_fields: bool) -> String {
 fn render_orient_markdown(o: &OrientOutcome) -> String {
     if o.cold_copy {
         if let Some(focal) = &o.focal_entry {
-            let mut out = focal.body.trim().to_owned();
+            let mut out = crate::render_orient::format_cold_copy_prose(focal);
             if focal.body_truncated {
-                out.push_str("\n\n_[body truncated — increase `--budget` for full body]_");
+                let notice = match crate::render_orient::extract_truncated_budget_words(o, focal) {
+                    Some(words) => format!(
+                        "\n\n_[body truncated at {words} words — increase `--budget` for full body]_"
+                    ),
+                    None => "\n\n_[body truncated — increase `--budget` for full body]_".to_owned(),
+                };
+                out.push_str(&notice);
             }
             return out;
         }
@@ -472,13 +478,19 @@ fn render_schema_markdown(s: &SchemaOutcome) -> String {
 fn render_queue_markdown(outcome: &Outcome) -> String {
     match outcome {
         Outcome::QueueBoard(b) => {
-            let mut lines = vec![
-                format!("## Queue Board (`{}`)", b.library),
-                String::new(),
-                "| Lane | Ref | Priority | Status | Title |".to_owned(),
-                "| --- | --- | --- | --- | --- |".to_owned(),
-            ];
-            for (lane, items) in &b.lanes {
+            let mut lines = vec![format!("## Queue Board (`{}`)", b.library), String::new()];
+            if b.summary {
+                lines.push("| Lane | Count |".to_owned());
+                lines.push("| --- | ---: |".to_owned());
+                for (lane, items) in b.ordered_lanes() {
+                    let total = b.lane_totals.get(lane).copied().unwrap_or(items.len());
+                    lines.push(format!("| {} | {} |", esc_cell(lane), total));
+                }
+                return lines.join("\n");
+            }
+            lines.push("| Lane | Ref | Priority | Status | Title |".to_owned());
+            lines.push("| --- | --- | --- | --- | --- |".to_owned());
+            for (lane, items) in b.ordered_lanes() {
                 for item in items {
                     lines.push(format!(
                         "| {} | `{}` | {} | {} | {} |",

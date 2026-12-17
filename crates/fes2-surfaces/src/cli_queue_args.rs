@@ -9,12 +9,33 @@ pub enum QueueSubcommand {
         /// Optional knowledge base name filter
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
+        /// Maximum items to display per lane (0 = unlimited)
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        /// Show only the specified lane (case-insensitive)
+        #[arg(long)]
+        lane: Option<String>,
+        /// Emit lane counts only without individual entry rows
+        #[arg(long)]
+        summary: bool,
+        /// Include settled lanes/items (`done`, `cancelled`, `wont_do`, `retired`)
+        #[arg(long = "include-settled")]
+        include_settled: bool,
     },
     /// List dispatchable (`accepted` / `open`), unleased, unblocked items sorted by priority & rank
     Ready {
         /// Optional knowledge base name filter
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
+        /// Filter by entry type declared in `kb.yaml` (repeatable: `-t task -t draft`)
+        #[arg(short = 't', long = "type")]
+        entry_types: Vec<String>,
+        /// Filter by tag (repeatable: `--tag a --tag b`)
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+        /// Filter by frontmatter field predicate (`priority=high`, `rank<=5`, `kind IN bug,feature`; repeatable)
+        #[arg(short = 'w', long = "where")]
+        where_clauses: Vec<String>,
         /// Maximum number of items to return (0 = unlimited)
         #[arg(long, default_value_t = 25)]
         limit: usize,

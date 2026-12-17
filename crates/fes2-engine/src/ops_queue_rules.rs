@@ -1,9 +1,16 @@
+#[path = "ops_queue_asks_rules.rs"]
+mod asks_rules;
+
+pub(crate) use asks_rules::{parse_ask_or_fallback, AskExtractInput};
+
 use crate::library::KbHandle;
 use crate::ops_queue_durable::{active_durable_claim_holder, DurableHolderQuery};
-use crate::ops_queue_helpers::ClaimableSlots;
+use crate::ops_queue_helpers::{BoardLaneSpec, ClaimableSlots};
 use chrono::{DateTime, NaiveDate, Utc};
 use fes2_index::QueueEntryRow;
-use fes2_model::{LeaseRecord, QueueAskSpec, QueueItem, TypeSpec};
+use fes2_model::{
+    is_default_settled_status, ErrorCode, FesError, LeaseRecord, QueueItem, TypeSpec,
+};
 use serde_json::Value;
 
 #[derive(Debug, Clone)]
@@ -393,155 +400,45 @@ pub(crate) fn build_queue_item_from_row(
     }
 }
 
-pub(crate) struct AskExtractInput<'a> {
-    pub handle: &'a KbHandle,
-    pub tspec: Option<&'a TypeSpec>,
-    pub slots: Option<&'a ClaimableSlots>,
-    pub clean_id: &'a str,
-    pub disk_status: &'a str,
-    pub fields: &'a serde_json::Map<String, Value>,
-    pub parked_awaiting: Option<&'a str>,
-    pub retest_after: Option<&'a str>,
-    pub filter_for: Option<&'a str>,
+pub(crate) fn is_settled_board_lane(tspec: &TypeSpec, spec: &BoardLaneSpec) -> bool {
+    !spec.include_active_leases
+        && !spec.states.is_empty()
+        && spec
+            .states
+            .iter()
+            .all(|st| tspec.is_status_settled(st) || is_default_settled_status(st))
 }
 
-fn scalar_str<'a>(fields: &'a serde_json::Map<String, Value>, key: &str) -> Option<&'a str> {
-    fields
-        .get(key)
+pub(crate) fn check_claim_retest_and_exclusions(
+    kb: &str,
+    clean_id: &str,
+    fields: &serde_json::Map<String, Value>,
+    slots: &ClaimableSlots,
+) -> Result<(), FesError> {
+    let retest = fields
+        .get(&slots.retest_after_field)
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-}
-
-pub(crate) fn parse_ask_or_fallback(
-    input: &AskExtractInput<'_>,
-) -> Option<(QueueAskSpec, bool, Option<String>)> {
-    if let Some(obj) = input.fields.get("ask").and_then(Value::as_object) {
-        let unblocks = match obj.get("unblocks") {
-            Some(Value::Array(arr)) => arr
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect(),
-            Some(Value::String(s)) if !s.trim().is_empty() => vec![s.trim().to_owned()],
-            None
-            | Some(
-                Value::Null
-                | Value::Bool(_)
-                | Value::Number(_)
-                | Value::String(_)
-                | Value::Object(_),
-            ) => Vec::new(),
-        };
-        let spec = QueueAskSpec {
-            for_actor: scalar_str(obj, "for").map(str::to_owned),
-            kind: scalar_str(obj, "kind").map(str::to_owned),
-            unblocks,
-            cost: obj.get("cost").cloned().filter(|v| !v.is_null()),
-            expires: scalar_str(obj, "expires").map(str::to_owned),
-            dedupe: scalar_str(obj, "dedupe").map(str::to_owned),
-        };
-        return Some((spec, false, input.retest_after.map(str::to_owned)));
+        .filter(|s| !s.is_empty());
+    if let Some(reason) = future_retest_reason(retest, Utc::now().date_naive()) {
+        return Err(FesError::new(
+            ErrorCode::ValidationFailed,
+            format!("cannot claim '{kb}:{clean_id}': {reason}"),
+        )
+        .with_suggestion(format!(
+            "Wait until '{}' passes or clear it before claiming; inspect with `fes queue check-ready {kb}:{clean_id}`.",
+            slots.retest_after_field
+        )));
     }
-    if let Some(awaiting) = input.parked_awaiting {
-        return Some((
-            QueueAskSpec {
-                for_actor: Some(awaiting.to_owned()),
-                kind: Some("parked_awaiting".to_owned()),
-                unblocks: Vec::new(),
-                cost: None,
-                expires: None,
-                dedupe: None,
-            },
-            true,
-            input.retest_after.map(str::to_owned),
-        ));
+    let exclusions = claimable_exclusion_reasons(clean_id, fields, slots);
+    if !exclusions.is_empty() {
+        return Err(FesError::new(
+            ErrorCode::ValidationFailed,
+            format!("cannot claim '{kb}:{clean_id}': {}", exclusions.join("; ")),
+        )
+        .with_suggestion(format!(
+            "This entry is excluded by protocols.claimable rules in kb.yaml; inspect with `fes queue check-ready {kb}:{clean_id}`."
+        )));
     }
-    parse_flat_ask_fallback(input)
-}
-
-fn parse_flat_ask_fallback(
-    input: &AskExtractInput<'_>,
-) -> Option<(QueueAskSpec, bool, Option<String>)> {
-    let ask_slots = input.slots.map(|s| &s.ask_slots);
-    let explicit_cfg = ask_slots.is_some_and(ClaimableAskSlots::has_explicit_config);
-    let for_field = ask_slots
-        .and_then(|a| a.ask_for_field.as_deref())
-        .unwrap_or_else(|| {
-            input
-                .slots
-                .map_or("assignee", |s| s.assignee_field.as_str())
-        });
-    let flat_for = scalar_str(input.fields, for_field);
-    let configured_kind = ask_slots.and_then(|a| a.ask_kind_field.as_deref());
-    let explicit_ask_kind = match configured_kind {
-        Some(k) => scalar_str(input.fields, k),
-        None => scalar_str(input.fields, "ask_kind"),
-    };
-    let flat_kind = explicit_ask_kind.or_else(|| {
-        if configured_kind.is_none() {
-            scalar_str(input.fields, "kind")
-        } else {
-            None
-        }
-    });
-    let park_until_field = ask_slots
-        .and_then(|a| a.park_until_field.as_deref())
-        .unwrap_or("park_until");
-    let flat_park_until = scalar_str(input.fields, park_until_field);
-    let effective_retest = input.retest_after.or(flat_park_until);
-
-    let has_explicit_for_slot = ask_slots.and_then(|a| a.ask_for_field.as_deref()).is_some();
-    let is_durable_agent_claim = !has_explicit_for_slot
-        && explicit_ask_kind.is_none()
-        && flat_park_until.is_none()
-        && flat_for.is_some()
-        && input.tspec.zip(input.slots).is_some_and(|(tspec, slots)| {
-            active_durable_claim_holder(&DurableHolderQuery {
-                handle: input.handle,
-                tspec,
-                slots,
-                clean_id: input.clean_id,
-                disk_status: input.disk_status,
-                current_assignee: flat_for,
-            })
-            .is_some()
-        });
-    if is_durable_agent_claim {
-        return None;
-    }
-
-    let is_human_excluded_assignee = flat_for.is_some_and(|actor| {
-        input.slots.is_some_and(|sl| {
-            sl.exclusions
-                .exclude_assignees
-                .iter()
-                .any(|ex| ex.eq_ignore_ascii_case(actor))
-        })
-    });
-    let filter_matches_for = input
-        .filter_for
-        .zip(flat_for)
-        .is_some_and(|(want, got)| got.eq_ignore_ascii_case(want));
-    let has_any_flat_signal = explicit_ask_kind.is_some() || flat_park_until.is_some();
-    let qualifies = (explicit_cfg && (flat_for.is_some() || has_any_flat_signal))
-        || has_any_flat_signal
-        || filter_matches_for
-        || is_human_excluded_assignee;
-    if !qualifies {
-        return None;
-    }
-
-    Some((
-        QueueAskSpec {
-            for_actor: flat_for.map(str::to_owned),
-            kind: flat_kind.map(str::to_owned),
-            unblocks: Vec::new(),
-            cost: None,
-            expires: effective_retest.map(str::to_owned),
-            dedupe: None,
-        },
-        true,
-        effective_retest.map(str::to_owned),
-    ))
+    Ok(())
 }

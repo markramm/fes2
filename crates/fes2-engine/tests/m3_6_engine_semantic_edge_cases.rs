@@ -528,12 +528,11 @@ fn run_non_semantic_read_and_write_ops(eng: &Engine) {
 
 #[cfg(feature = "semantic")]
 fn run_non_semantic_queue_and_query_ops(eng: &Engine) {
-    eng.execute(Request::QueueBoard(QueueBoardRequest { kb: None }))
+    eng.execute(Request::QueueBoard(QueueBoardRequest::default()))
         .unwrap();
     eng.execute(Request::QueueReady(QueueReadyRequest {
-        kb: None,
         limit: 10,
-        include_future_retest: false,
+        ..QueueReadyRequest::default()
     }))
     .unwrap();
     eng.execute(Request::QueueClaim(QueueClaimRequest {

@@ -115,9 +115,8 @@ fn claim_req(id: &str, worker: &str, durable: bool) -> Request {
 fn ready_ids(eng: &Engine) -> Vec<String> {
     if let Outcome::QueueReady(r) = eng
         .execute(Request::QueueReady(QueueReadyRequest {
-            kb: None,
             limit: 20,
-            include_future_retest: false,
+            ..QueueReadyRequest::default()
         }))
         .unwrap()
     {
@@ -433,7 +432,7 @@ types:
     assert_eq!(chk.effective_status, "in_progress");
 
     let Outcome::QueueBoard(board) = rebuilt
-        .execute(Request::QueueBoard(QueueBoardRequest { kb: None }))
+        .execute(Request::QueueBoard(QueueBoardRequest::default()))
         .unwrap()
     else {
         panic!("expected QueueBoard");

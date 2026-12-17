@@ -270,7 +270,7 @@ fn claim_and_orient_claim_enforce_dispatchable_states_blockers_parked_and_ready_
     }
 
     let Outcome::QueueBoard(board) = eng
-        .execute(Request::QueueBoard(QueueBoardRequest { kb: None }))
+        .execute(Request::QueueBoard(QueueBoardRequest::default()))
         .unwrap()
     else {
         panic!("expected QueueBoard");
@@ -446,9 +446,8 @@ fn ready_gate_lint_errors(eng: &Engine) -> usize {
 fn ready_item_ids(eng: &Engine) -> Vec<String> {
     if let Outcome::QueueReady(r) = eng
         .execute(Request::QueueReady(QueueReadyRequest {
-            kb: None,
             limit: 10,
-            include_future_retest: false,
+            ..QueueReadyRequest::default()
         }))
         .unwrap()
     {

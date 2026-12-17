@@ -73,9 +73,8 @@ fn canonical_kb_root_lease_contention_shared_across_two_distinct_libraries() {
 
     let Outcome::QueueReady(b_ready) = eng_b
         .execute(Request::QueueReady(QueueReadyRequest {
-            kb: None,
             limit: 10,
-            include_future_retest: false,
+            ..QueueReadyRequest::default()
         }))
         .unwrap()
     else {
@@ -84,7 +83,7 @@ fn canonical_kb_root_lease_contention_shared_across_two_distinct_libraries() {
     assert_eq!(b_ready.total_ready, 0);
 
     let Outcome::QueueBoard(b_board) = eng_b
-        .execute(Request::QueueBoard(QueueBoardRequest { kb: None }))
+        .execute(Request::QueueBoard(QueueBoardRequest::default()))
         .unwrap()
     else {
         panic!("expected QueueBoard");
@@ -142,9 +141,8 @@ fn canonical_kb_root_lease_contention_shared_across_two_distinct_libraries() {
         .unwrap();
     let Outcome::QueueReady(a_ready) = eng_a
         .execute(Request::QueueReady(QueueReadyRequest {
-            kb: None,
             limit: 10,
-            include_future_retest: false,
+            ..QueueReadyRequest::default()
         }))
         .unwrap()
     else {
@@ -249,9 +247,8 @@ fn assert_durable_on_disk(eng: &Engine) {
 fn ready_ids(eng: &Engine) -> Vec<String> {
     let r = if let Outcome::QueueReady(r) = eng
         .execute(Request::QueueReady(QueueReadyRequest {
-            kb: None,
             limit: 10,
-            include_future_retest: false,
+            ..QueueReadyRequest::default()
         }))
         .unwrap()
     {
@@ -454,7 +451,7 @@ fn symlinked_kb_root_shares_leases_db_and_renders_local_aliases() {
 
     assert!(ready_ids(&eng_b).is_empty());
     let Outcome::QueueBoard(b_board) = eng_b
-        .execute(Request::QueueBoard(QueueBoardRequest { kb: None }))
+        .execute(Request::QueueBoard(QueueBoardRequest::default()))
         .unwrap()
     else {
         unreachable!("expected QueueBoard");
@@ -504,9 +501,8 @@ fn symlinked_kb_root_shares_leases_db_and_renders_local_aliases() {
     for (eng, expected_kb) in [(&eng_a, "primary"), (&eng_b, "mirror_alias")] {
         let ready = if let Outcome::QueueReady(r) = eng
             .execute(Request::QueueReady(QueueReadyRequest {
-                kb: None,
                 limit: 10,
-                include_future_retest: false,
+                ..QueueReadyRequest::default()
             }))
             .unwrap()
         {
@@ -533,9 +529,8 @@ fn engine_override_unwritable_cache_path_fails_closed_with_io_error() {
     let bad_eng = Engine::new(&kb_dir).with_cache_dir(&file_blocker);
     let err = bad_eng
         .execute(Request::QueueReady(QueueReadyRequest {
-            kb: None,
             limit: 10,
-            include_future_retest: false,
+            ..QueueReadyRequest::default()
         }))
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::IoError);

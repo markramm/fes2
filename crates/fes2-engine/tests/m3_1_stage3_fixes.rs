@@ -159,9 +159,8 @@ fn editorial_draft_queue_ready_ignores_unworkflowed_depends_on() {
 
     let Outcome::QueueReady(ready) = eng
         .execute(Request::QueueReady(QueueReadyRequest {
-            kb: None,
             limit: 10,
-            include_future_retest: false,
+            ..QueueReadyRequest::default()
         }))
         .unwrap()
     else {

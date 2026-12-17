@@ -56,19 +56,9 @@ pub fn build_mcp_request(name: &str, args: &Value, cwd: &Path) -> Result<Request
 }
 
 fn build_orient(obj: &Obj) -> Result<Request, FesError> {
-    reject_unknown(
+    reject_unknown_csv(
         obj,
-        &[
-            "kb",
-            "profile",
-            "id",
-            "budget_words",
-            "claim_worker",
-            "claim_ttl_secs",
-            "claim_durable",
-            "cold_copy",
-            "from_index",
-        ],
+        "kb,profile,id,budget_words,claim_worker,claim_ttl_secs,claim_durable,cold_copy,from_index",
     )?;
     let budget_words = opt_min_usize(obj, "budget_words", 1)?;
     let claim_ttl_secs = opt_u64(obj, "claim_ttl_secs")?;
@@ -92,28 +82,9 @@ fn build_orient(obj: &Obj) -> Result<Request, FesError> {
 }
 
 fn build_query(obj: &Obj) -> Result<Request, FesError> {
-    reject_unknown(
+    reject_unknown_csv(
         obj,
-        &[
-            "kbs",
-            "text",
-            "mode",
-            "rerank",
-            "entry_type",
-            "entry_types",
-            "tag",
-            "tags",
-            "where",
-            "epistemic",
-            "group_by",
-            "sort",
-            "since",
-            "until",
-            "include_fields",
-            "fields",
-            "limit",
-            "offset",
-        ],
+        "kbs,text,mode,rerank,entry_type,entry_types,tag,tags,where,epistemic,group_by,sort,since,until,include_fields,fields,limit,offset",
     )?;
     let mode = match opt_str(obj, "mode")? {
         Some(raw) => parse_search_mode(&raw)?,
@@ -125,25 +96,8 @@ fn build_query(obj: &Obj) -> Result<Request, FesError> {
         Some(raw) => Some(parse_epistemic(&raw)?),
         None => None,
     };
-    let entry_type_single = opt_str(obj, "entry_type")?;
-    let mut entry_types = opt_str_list(obj, "entry_types")?;
-    if let Some(single) = &entry_type_single {
-        if !entry_types.iter().any(|t| t == single) {
-            entry_types.push(single.clone());
-        }
-    }
-    let entry_type =
-        entry_type_single.or_else(|| (entry_types.len() == 1).then(|| entry_types[0].clone()));
-
-    let tag_single = opt_str(obj, "tag")?;
-    let mut tags = opt_str_list(obj, "tags")?;
-    if let Some(single) = &tag_single {
-        if !tags.iter().any(|t| t == single) {
-            tags.push(single.clone());
-        }
-    }
-    let tag = tag_single.or_else(|| (tags.len() == 1).then(|| tags[0].clone()));
-
+    let (entry_type, entry_types) = merge_single_and_list(obj, "entry_type", "entry_types")?;
+    let (tag, tags) = merge_single_and_list(obj, "tag", "tags")?;
     let limit = opt_min_usize(obj, "limit", 1)?.unwrap_or(25);
     Ok(Request::Query(QueryRequest {
         kbs: opt_str_list(obj, "kbs")?,
@@ -249,11 +203,7 @@ fn build_neighbors(obj: &Obj) -> Result<Request, FesError> {
         Some(raw) => {
             let norm = raw.trim().to_ascii_lowercase();
             if !matches!(norm.as_str(), "out" | "in" | "both") {
-                return Err(FesError::new(
-                    ErrorCode::InvalidArgument,
-                    format!("invalid direction '{raw}'"),
-                )
-                .with_did_you_mean(["out", "in", "both"].map(str::to_owned).to_vec()));
+                return Err(invalid_enum_err("direction", &raw, &["out", "in", "both"]));
             }
             Some(norm)
         }
@@ -285,11 +235,11 @@ fn build_lint(obj: &Obj) -> Result<Request, FesError> {
         Some(raw) => {
             let norm = raw.trim().to_ascii_lowercase();
             if !matches!(norm.as_str(), "error" | "warning") {
-                return Err(FesError::new(
-                    ErrorCode::InvalidArgument,
-                    format!("invalid min_severity '{raw}'"),
-                )
-                .with_did_you_mean(["error", "warning"].map(str::to_owned).to_vec()));
+                return Err(invalid_enum_err(
+                    "min_severity",
+                    &raw,
+                    &["error", "warning"],
+                ));
             }
             Some(norm)
         }
@@ -318,29 +268,60 @@ fn build_meta_list(obj: &Obj) -> Result<Request, FesError> {
     }))
 }
 
+fn merge_single_and_list(
+    obj: &Obj,
+    single_key: &str,
+    list_key: &str,
+) -> Result<(Option<String>, Vec<String>), FesError> {
+    let single = opt_str(obj, single_key)?;
+    let mut list = opt_str_list(obj, list_key)?;
+    if let Some(s) = &single {
+        if !list.iter().any(|x| x == s) {
+            list.push(s.clone());
+        }
+    }
+    let resolved = single.or_else(|| (list.len() == 1).then(|| list[0].clone()));
+    Ok((resolved, list))
+}
+
+fn invalid_enum_err(kind: &str, raw: &str, allowed: &[&str]) -> FesError {
+    FesError::new(
+        ErrorCode::InvalidArgument,
+        format!("unknown {kind} '{raw}'"),
+    )
+    .with_did_you_mean(allowed.iter().map(|s| (*s).to_owned()).collect())
+}
+
 fn build_queue_inspect(obj: &Obj) -> Result<Request, FesError> {
-    const ALLOWED: &[&str] = &[
-        "action",
-        "kb",
-        "id",
-        "limit",
-        "since",
-        "undated",
-        "for",
-        "kind",
-        "include_future_retest",
-    ];
-    reject_unknown(obj, ALLOWED)?;
+    reject_unknown_csv(
+        obj,
+        "action,kb,id,limit,lane,summary,include_settled,since,undated,for,kind,include_future_retest,entry_type,entry_types,tag,tags,where",
+    )?;
     let action = opt_str(obj, "action")?.unwrap_or_else(|| "board".to_owned());
     let kb = opt_str(obj, "kb")?;
+    if action == "board" {
+        return Ok(Request::QueueBoard(QueueBoardRequest {
+            kb,
+            limit: opt_usize(obj, "limit")?,
+            lane: opt_str(obj, "lane")?,
+            summary: opt_bool(obj, "summary")?.unwrap_or(false),
+            include_settled: opt_bool(obj, "include_settled")?.unwrap_or(false),
+        }));
+    }
     let limit_opt = opt_min_usize(obj, "limit", 1)?;
     match action.as_str() {
-        "board" => Ok(Request::QueueBoard(QueueBoardRequest { kb })),
-        "ready" => Ok(Request::QueueReady(QueueReadyRequest {
-            kb,
-            limit: limit_opt.unwrap_or(20),
-            include_future_retest: opt_bool(obj, "include_future_retest")?.unwrap_or(false),
-        })),
+        "ready" => {
+            let (_, entry_types) = merge_single_and_list(obj, "entry_type", "entry_types")?;
+            let (_, tags) = merge_single_and_list(obj, "tag", "tags")?;
+            Ok(Request::QueueReady(QueueReadyRequest {
+                kb,
+                limit: limit_opt.unwrap_or(20),
+                include_future_retest: opt_bool(obj, "include_future_retest")?.unwrap_or(false),
+                entry_types,
+                tags,
+                where_clauses: parse_mcp_where_clauses(obj)?,
+            }))
+        }
         "check_ready" => Ok(Request::QueueCheckReady(QueueCheckReadyRequest {
             kb,
             id: req_str(obj, "id")?,
@@ -364,23 +345,18 @@ fn build_queue_inspect(obj: &Obj) -> Result<Request, FesError> {
             kind: opt_str(obj, "kind")?,
             limit: limit_opt.unwrap_or(25),
         })),
-        "pulse" => {
-            let since = match opt_str(obj, "since")? {
-                Some(raw) => Some(QueuePulseRequest::parse_since(&raw)?),
-                None => None,
-            };
-            Ok(Request::QueuePulse(QueuePulseRequest {
-                kb,
-                since,
-                limit: limit_opt.unwrap_or(50),
-            }))
-        }
-        _ => Err(FesError::new(
-            ErrorCode::InvalidArgument,
-            format!("invalid queue_inspect action '{action}'"),
-        )
-        .with_did_you_mean(
-            [
+        "pulse" => Ok(Request::QueuePulse(QueuePulseRequest {
+            kb,
+            since: opt_str(obj, "since")?
+                .as_deref()
+                .map(QueuePulseRequest::parse_since)
+                .transpose()?,
+            limit: limit_opt.unwrap_or(50),
+        })),
+        _ => Err(invalid_enum_err(
+            "queue_inspect action",
+            &action,
+            &[
                 "board",
                 "ready",
                 "pulse",
@@ -389,11 +365,14 @@ fn build_queue_inspect(obj: &Obj) -> Result<Request, FesError> {
                 "oldest",
                 "retest_due",
                 "asks",
-            ]
-            .map(str::to_owned)
-            .to_vec(),
+            ],
         )),
     }
+}
+
+fn reject_unknown_csv(obj: &Obj, allowed_csv: &str) -> Result<(), FesError> {
+    let allowed: Vec<&str> = allowed_csv.split(',').collect();
+    reject_unknown(obj, &allowed)
 }
 
 pub(crate) fn reject_unknown(obj: &Obj, allowed: &[&str]) -> Result<(), FesError> {
@@ -534,12 +513,10 @@ pub(crate) fn parse_meta_kind(raw: &str) -> Result<MetaKind, FesError> {
         "review" => Ok(MetaKind::Review),
         "absorption" => Ok(MetaKind::Absorption),
         "comment" => Ok(MetaKind::Comment),
-        _ => Err(FesError::new(
-            ErrorCode::InvalidArgument,
-            format!("unknown meta kind '{raw}'"),
-        )
-        .with_did_you_mean(
-            [
+        _ => Err(invalid_enum_err(
+            "meta kind",
+            raw,
+            &[
                 "verification",
                 "sweep",
                 "challenge",
@@ -548,9 +525,7 @@ pub(crate) fn parse_meta_kind(raw: &str) -> Result<MetaKind, FesError> {
                 "review",
                 "absorption",
                 "comment",
-            ]
-            .map(str::to_owned)
-            .to_vec(),
+            ],
         )),
     }
 }
@@ -560,11 +535,11 @@ fn parse_search_mode(raw: &str) -> Result<SearchMode, FesError> {
         "lexical" => Ok(SearchMode::Lexical),
         "semantic" => Ok(SearchMode::Semantic),
         "hybrid" => Ok(SearchMode::Hybrid),
-        _ => Err(FesError::new(
-            ErrorCode::InvalidArgument,
-            format!("unknown search mode '{raw}'"),
-        )
-        .with_did_you_mean(vec!["lexical".into(), "semantic".into(), "hybrid".into()])),
+        _ => Err(invalid_enum_err(
+            "search mode",
+            raw,
+            &["lexical", "semantic", "hybrid"],
+        )),
     }
 }
 
@@ -577,12 +552,10 @@ fn parse_epistemic(raw: &str) -> Result<EpistemicState, FesError> {
         "contested" => Ok(EpistemicState::Contested),
         "refuted" => Ok(EpistemicState::Refuted),
         "compromised" => Ok(EpistemicState::Compromised),
-        _ => Err(FesError::new(
-            ErrorCode::InvalidArgument,
-            format!("unknown epistemic filter '{raw}'"),
-        )
-        .with_did_you_mean(
-            [
+        _ => Err(invalid_enum_err(
+            "epistemic filter",
+            raw,
+            &[
                 "verified",
                 "supported",
                 "unverified",
@@ -590,9 +563,7 @@ fn parse_epistemic(raw: &str) -> Result<EpistemicState, FesError> {
                 "contested",
                 "refuted",
                 "compromised",
-            ]
-            .map(str::to_owned)
-            .to_vec(),
+            ],
         )),
     }
 }

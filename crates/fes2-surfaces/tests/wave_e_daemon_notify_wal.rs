@@ -186,6 +186,7 @@ fn build_worker_read_request(worker_idx: usize) -> Request {
         }),
         6 => Request::QueueBoard(QueueBoardRequest {
             kb: Some("public".into()),
+            ..QueueBoardRequest::default()
         }),
         _ => Request::Lint(LintRequest {
             kb: Some("public".into()),
@@ -456,7 +457,7 @@ fn engine_read_session_rejects_mutations_and_claiming_orient() -> TestResult {
     let ok_ready = read_sess.execute(Request::QueueReady(QueueReadyRequest {
         kb: Some("public".into()),
         limit: 10,
-        include_future_retest: false,
+        ..QueueReadyRequest::default()
     }))?;
     assert!(matches!(ok_ready, fes2_model::Outcome::QueueReady(_)));
 

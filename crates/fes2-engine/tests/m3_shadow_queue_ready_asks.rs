@@ -124,7 +124,7 @@ fn seed_task(eng: &Engine, id: &str, tags: &[&str], kv: &[(&str, Value)]) {
 
 fn board_ready_count(eng: &Engine) -> usize {
     let out = eng
-        .execute(Request::QueueBoard(QueueBoardRequest { kb: None }))
+        .execute(Request::QueueBoard(QueueBoardRequest::default()))
         .unwrap();
     if let Outcome::QueueBoard(b) = out {
         Some(b.ready_count)
@@ -176,9 +176,9 @@ fn seed(eng: &Engine, etype: &str, id: &str, tags: &[&str], kv: &[(&str, Value)]
 fn queue_ready(eng: &Engine, include_future_retest: bool) -> QueueReadyOutcome {
     let out = eng
         .execute(Request::QueueReady(QueueReadyRequest {
-            kb: None,
             limit: 50,
             include_future_retest,
+            ..QueueReadyRequest::default()
         }))
         .unwrap();
     if let Outcome::QueueReady(v) = out {

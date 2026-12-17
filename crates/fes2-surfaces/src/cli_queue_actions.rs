@@ -5,7 +5,7 @@ use fes2_model::{
     QueueCheckReadyRequest, QueueClaimRequest, QueueHeartbeatRequest, QueueOldestRequest,
     QueueParkRequest, QueuePullNextRequest, QueuePulseRequest, QueueReadyRequest,
     QueueReleaseRequest, QueueRetestDueRequest, QueueReviewQueueRequest, QueueReviewRequest,
-    QueueSubmitRequest, QueueTransitionRequest, Request, ReviewVerdict,
+    QueueSubmitRequest, QueueTransitionRequest, Request, ReviewVerdict, WhereClause,
 };
 
 pub(crate) fn queue_subcommand_to_request(sub: QueueSubcommand) -> Result<Request, FesError> {
@@ -32,16 +32,50 @@ pub(crate) fn queue_subcommand_to_request(sub: QueueSubcommand) -> Result<Reques
 
 fn queue_inspect_to_request(sub: QueueSubcommand) -> Result<Request, FesError> {
     match sub {
-        QueueSubcommand::Board { kb } => Ok(Request::QueueBoard(QueueBoardRequest { kb })),
+        QueueSubcommand::Board {
+            kb,
+            limit,
+            lane,
+            summary,
+            include_settled,
+        } => Ok(Request::QueueBoard(QueueBoardRequest {
+            kb,
+            limit: Some(limit),
+            lane,
+            summary,
+            include_settled,
+        })),
         QueueSubcommand::Ready {
             kb,
+            entry_types,
+            tags,
+            where_clauses,
             limit,
             include_future_retest,
-        } => Ok(Request::QueueReady(QueueReadyRequest {
-            kb,
-            limit,
-            include_future_retest,
-        })),
+        } => {
+            let mut parsed_where = Vec::with_capacity(where_clauses.len());
+            for raw in &where_clauses {
+                parsed_where.push(WhereClause::parse_expr(raw)?);
+            }
+            let clean_types = entry_types
+                .into_iter()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect();
+            let clean_tags = tags
+                .into_iter()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect();
+            Ok(Request::QueueReady(QueueReadyRequest {
+                kb,
+                limit,
+                include_future_retest,
+                entry_types: clean_types,
+                tags: clean_tags,
+                where_clauses: parsed_where,
+            }))
+        }
         QueueSubcommand::CheckReady { id, kb } => {
             Ok(Request::QueueCheckReady(QueueCheckReadyRequest { kb, id }))
         }
@@ -329,12 +363,20 @@ mod tests {
 
         let ready_fut = queue_subcommand_to_request(QueueSubcommand::Ready {
             kb: Some("proj".to_owned()),
+            entry_types: vec!["task".to_owned()],
+            tags: vec!["urgent".to_owned()],
+            where_clauses: vec!["priority=high".to_owned()],
             limit: 15,
             include_future_retest: true,
         });
         assert!(matches!(
             ready_fut,
-            Ok(Request::QueueReady(r)) if r.include_future_retest && r.limit == 15
+            Ok(Request::QueueReady(r))
+                if r.include_future_retest
+                    && r.limit == 15
+                    && r.entry_types == vec!["task".to_owned()]
+                    && r.tags == vec!["urgent".to_owned()]
+                    && r.where_clauses.len() == 1
         ));
     }
 }

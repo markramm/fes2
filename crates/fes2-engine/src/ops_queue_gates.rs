@@ -4,6 +4,7 @@ use crate::ops_queue::collect_queue;
 use crate::ops_queue_durable::{
     active_durable_claim_holder, apply_durable_claim_on_disk, DurableClaimApply, DurableHolderQuery,
 };
+use crate::ops_queue_helpers::rules::check_claim_retest_and_exclusions;
 use crate::ops_queue_helpers::{
     blocker_is_settled, claimable_slots_for, dep_is_settled_or_absent, extract_blocked_by,
     missing_board_gates, ClaimableSlots,
@@ -420,6 +421,7 @@ fn enforce_claim_readiness_gates(
     }
 
     check_not_parked(kb, clean_id, info, "claim")?;
+    check_claim_retest_and_exclusions(kb, clean_id, &info.fields, slots)?;
     check_blockers_and_gates(
         scoped,
         index,

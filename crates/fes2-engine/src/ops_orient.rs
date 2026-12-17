@@ -1,8 +1,11 @@
+#[path = "ops_orient_cold.rs"]
+pub(crate) mod cold;
+
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::ops_orient_budget::{
     apply_focal_section_filters, apply_section_caps_and_budget, effective_priority_kinds,
-    enforce_focal_budget, SectionBudgetTracker,
+    enforce_focal_budget, FocalBudgetParams, SectionBudgetTracker,
 };
 use crate::ops_orient_file::{load_file_section_hits, FileSectionCtx};
 use crate::ops_orient_index::{
@@ -20,8 +23,8 @@ use crate::ops_read::{
 };
 use fes2_index::SqliteIndex;
 use fes2_model::{
-    Capability, EntryHit, EntryProjection, EpistemicState, EpistemicSummary, ErrorCode, FesError,
-    OrientOutcome, OrientRequest, OrientSectionSpec, ReadScope,
+    Capability, EntryHit, ErrorCode, FesError, OrientOutcome, OrientRequest, OrientSectionSpec,
+    ReadScope,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -180,31 +183,6 @@ fn exec_library_summary_orient(
     })
 }
 
-pub(crate) fn strip_for_cold_copy(focal: &mut EntryProjection) {
-    let subtitle = focal
-        .fields
-        .get("subtitle")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .map(|s| Value::String(s.to_owned()));
-    focal.fields.clear();
-    if let Some(sub) = subtitle {
-        focal.fields.insert("subtitle".to_owned(), sub);
-    }
-    focal.meta_tail.clear();
-    focal.meta_tail_omitted.clear();
-    focal.epistemic = EpistemicSummary {
-        state: EpistemicState::Unverified,
-        verified_anchors: 0,
-        stale_anchors: 0,
-        negative_sweeps: 0,
-        open_challenges: 0,
-        supported_by: Vec::new(),
-        contradicted_by: Vec::new(),
-        compromised_premises: Vec::new(),
-    };
-}
-
 fn maybe_claim_orient_lease(
     scoped: &ScopedLibrary<'_>,
     index: &mut OrientIndex<'_>,
@@ -244,6 +222,67 @@ fn maybe_claim_orient_lease(
     Ok(Some(claimed.lease))
 }
 
+fn prepare_profile_focal(
+    focal: &mut fes2_model::EntryProjection,
+    handle: &KbHandle,
+    prof: &fes2_model::OrientProfileSpec,
+    focal_sec_opt: Option<&OrientSectionSpec>,
+    req: &OrientRequest,
+    left_out: &mut Vec<fes2_model::LeftOutItem>,
+) -> usize {
+    let focal_sec_name = focal_sec_opt.map_or("focal_entry", |s| s.name.as_str());
+    let budget = req.budget_words.unwrap_or(prof.budget_words);
+    let priority_kinds = effective_priority_kinds(prof, focal_sec_opt);
+    if req.cold_copy {
+        cold::strip_for_cold_copy(focal, Some(handle));
+    } else if let Some(focal_sec) = focal_sec_opt {
+        apply_focal_section_filters(focal, prof, focal_sec, left_out);
+    } else if prof.meta_tail_cap_words.is_some() || !prof.priority_kinds.is_empty() {
+        let records = std::mem::take(&mut focal.meta_tail);
+        let (selected, omitted) = filter_meta_tail_with_caps(
+            records,
+            &BTreeMap::new(),
+            prof.meta_tail_cap_words,
+            &prof.priority_kinds,
+        );
+        focal.meta_tail = selected;
+        if !omitted.is_empty() {
+            record_omitted_meta_left_out(&focal.kb, &focal.id, focal_sec_name, &omitted, left_out);
+            focal.meta_tail_omitted = omitted;
+        }
+    }
+
+    let has_other_sections = prof
+        .sections
+        .iter()
+        .any(|s| !(s.source == "entry" && s.id.as_deref() == Some("{id}")));
+    let focal_budget = if req.cold_copy || req.budget_words.is_some() || !has_other_sections {
+        budget
+    } else {
+        focal_sec_opt
+            .and_then(|s| s.cap_words)
+            .map_or(budget, |c| c.min(budget))
+    };
+    let pinned_keep = focal_sec_opt.map_or(&[][..], |s| s.keep.as_slice());
+    let used_words = enforce_focal_budget(
+        focal,
+        &FocalBudgetParams {
+            schema: Some(handle.schema()),
+            section_name: focal_sec_name,
+            budget: focal_budget,
+            profile_budget: budget,
+            priority_kinds,
+            pinned_keep,
+            cold_copy: req.cold_copy,
+        },
+        left_out,
+    );
+    if req.cold_copy {
+        left_out.clear();
+    }
+    used_words
+}
+
 fn exec_profile_orient(
     scoped: &ScopedLibrary<'_>,
     index: &mut OrientIndex<'_>,
@@ -277,44 +316,10 @@ fn exec_profile_orient(
         .sections
         .iter()
         .find(|s| s.source == "entry" && s.id.as_deref() == Some("{id}"));
-    let focal_sec_name = focal_sec_opt.map_or("focal_entry", |s| s.name.as_str());
     let budget = req.budget_words.unwrap_or(prof.budget_words);
     let mut left_out = Vec::new();
-    let priority_kinds = effective_priority_kinds(&prof, focal_sec_opt);
-
-    if req.cold_copy {
-        strip_for_cold_copy(&mut focal);
-    } else if let Some(focal_sec) = focal_sec_opt {
-        apply_focal_section_filters(&mut focal, &prof, focal_sec, &mut left_out);
-    } else if prof.meta_tail_cap_words.is_some() || !prof.priority_kinds.is_empty() {
-        let records = std::mem::take(&mut focal.meta_tail);
-        let (selected, omitted) = filter_meta_tail_with_caps(
-            records,
-            &BTreeMap::new(),
-            prof.meta_tail_cap_words,
-            &prof.priority_kinds,
-        );
-        focal.meta_tail = selected;
-        if !omitted.is_empty() {
-            record_omitted_meta_left_out(
-                &focal.kb,
-                &focal.id,
-                focal_sec_name,
-                &omitted,
-                &mut left_out,
-            );
-            focal.meta_tail_omitted = omitted;
-        }
-    }
-
-    let mut used_words = enforce_focal_budget(
-        &mut focal,
-        Some(handle.schema()),
-        focal_sec_name,
-        budget,
-        priority_kinds,
-        &mut left_out,
-    );
+    let mut used_words =
+        prepare_profile_focal(&mut focal, handle, &prof, focal_sec_opt, req, &mut left_out);
     let mut sections: BTreeMap<String, Vec<EntryHit>> = BTreeMap::new();
 
     if !req.cold_copy {
@@ -528,10 +533,8 @@ fn exec_single_arg_orient(
                 let scope = build_orient_read_scope(scoped, true);
                 let focal =
                     load_entry_projection_from_index(scoped, index_ref, &kb_name, &clean_id, None)?;
-                let schema_opt = scoped
-                    .resolve_kb_for(Some(&kb_name), Capability::Read)
-                    .ok()
-                    .map(KbHandle::schema);
+                let handle_opt = scoped.resolve_kb_for(Some(&kb_name), Capability::Read).ok();
+                let schema_opt = handle_opt.map(KbHandle::schema);
                 finish_single_arg_orient(
                     scoped,
                     index_ref,
@@ -540,6 +543,7 @@ fn exec_single_arg_orient(
                         req,
                         kb_name: &kb_name,
                         clean_id: &clean_id,
+                        handle_opt,
                         schema_opt,
                         focal,
                         lease,
@@ -570,6 +574,7 @@ fn exec_single_arg_orient(
                         req,
                         kb_name: handle.name(),
                         clean_id: &clean_id,
+                        handle_opt: Some(handle),
                         schema_opt: Some(handle.schema()),
                         focal,
                         lease,

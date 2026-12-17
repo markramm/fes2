@@ -113,7 +113,6 @@ pub(crate) fn lint_orient_profile_file_paths(handle: &KbHandle, findings: &mut V
                     canon_root.as_deref(),
                     (prof_name, &sec.name, "path"),
                     raw_path,
-                    true,
                     findings,
                 );
             }
@@ -128,7 +127,6 @@ pub(crate) fn lint_orient_profile_file_paths(handle: &KbHandle, findings: &mut V
                     canon_root.as_deref(),
                     (prof_name, &sec.name, "fallback_glob"),
                     raw_glob,
-                    false,
                     findings,
                 );
             }
@@ -136,12 +134,26 @@ pub(crate) fn lint_orient_profile_file_paths(handle: &KbHandle, findings: &mut V
     }
 }
 
+fn static_containment_prefix(rel_raw: &str) -> Option<String> {
+    let norm = rel_raw.replace('\\', "/");
+    let mut static_parts = Vec::new();
+    for seg in norm.split('/') {
+        if seg.is_empty() {
+            continue;
+        }
+        if seg.contains(['{', '}', '*', '?', '[']) {
+            break;
+        }
+        static_parts.push(seg);
+    }
+    (!static_parts.is_empty()).then(|| static_parts.join("/"))
+}
+
 fn lint_static_file_expr(
     handle: &KbHandle,
     canon_root: Option<&Path>,
     (prof_name, sec_name, field_label): (&str, &str, &str),
     raw_expr: &str,
-    check_symlink: bool,
     findings: &mut Vec<LintFinding>,
 ) {
     let (rel_raw, _) = split_path_and_heading(raw_expr);
@@ -162,27 +174,24 @@ fn lint_static_file_expr(
         findings.push(finding);
         return;
     }
-    if check_symlink && !rel_raw.contains('{') {
-        if let Some(croot) = canon_root {
-            if let Err(err) = validate_contained_rel_path(handle.root_dir(), croot, rel_raw) {
-                if err.code == ErrorCode::OutsideKbRoot {
-                    let mut finding = LintFinding::new(
-                        handle.name(),
-                        None,
-                        "kb.yaml",
-                        LintSeverity::Warning,
-                        "outside_kb_root",
-                        format!(
-                            "orient_profile '{prof_name}' section '{sec_name}' {field_label} '{raw_expr}': {}",
-                            err.message
-                        ),
-                    );
-                    finding.hint = Some(
-                        "Point source: file entries to files contained inside the KB root."
-                            .to_owned(),
-                    );
-                    findings.push(finding);
-                }
+    if let (Some(croot), Some(prefix)) = (canon_root, static_containment_prefix(rel_raw)) {
+        if let Err(err) = validate_contained_rel_path(handle.root_dir(), croot, &prefix) {
+            if err.code == ErrorCode::OutsideKbRoot {
+                let mut finding = LintFinding::new(
+                    handle.name(),
+                    None,
+                    "kb.yaml",
+                    LintSeverity::Warning,
+                    "outside_kb_root",
+                    format!(
+                        "orient_profile '{prof_name}' section '{sec_name}' {field_label} '{raw_expr}': {}",
+                        err.message
+                    ),
+                );
+                finding.hint = Some(
+                    "Point source: file entries to files contained inside the KB root.".to_owned(),
+                );
+                findings.push(finding);
             }
         }
     }

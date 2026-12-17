@@ -443,6 +443,7 @@ fn extract_ask_item(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
+    let filter_kind = req.kind.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let (ask, from_fallback, effective_retest) = parse_ask_or_fallback(&AskExtractInput {
         handle,
         tspec,
@@ -453,6 +454,7 @@ fn extract_ask_item(
         parked_awaiting: parked_awaiting.as_deref(),
         retest_after: retest_after.as_deref(),
         filter_for,
+        filter_kind,
     })?;
     if let Some(expected_for) = filter_for {
         if !ask
@@ -463,7 +465,7 @@ fn extract_ask_item(
             return None;
         }
     }
-    if let Some(expected_kind) = req.kind.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(expected_kind) = filter_kind {
         if !ask
             .kind
             .as_deref()

@@ -252,9 +252,15 @@ fn summarize_queue_ready(r: &fes2_model::QueueReadyOutcome) -> String {
 fn summarize_orient(o: &OrientOutcome) -> String {
     if o.cold_copy {
         if let Some(focal) = &o.focal_entry {
-            let mut out = focal.body.trim().to_owned();
+            let mut out = crate::render_orient::format_cold_copy_prose(focal);
             if focal.body_truncated {
-                out.push_str("\n[body truncated — increase budget_words for full body]");
+                let notice = match crate::render_orient::extract_truncated_budget_words(o, focal) {
+                    Some(words) => format!(
+                        "\n[body truncated at {words} words — increase budget_words for full body]"
+                    ),
+                    None => "\n[body truncated — increase budget_words for full body]".to_owned(),
+                };
+                out.push_str(&notice);
             }
             return out;
         }

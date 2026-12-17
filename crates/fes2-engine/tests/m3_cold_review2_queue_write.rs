@@ -122,9 +122,8 @@ fn durable_claim_rolls_back_md_patch_when_meta_append_fails() {
 
     let Outcome::QueueReady(ready) = eng
         .execute(Request::QueueReady(QueueReadyRequest {
-            kb: None,
             limit: 10,
-            include_future_retest: false,
+            ..QueueReadyRequest::default()
         }))
         .unwrap()
     else {
