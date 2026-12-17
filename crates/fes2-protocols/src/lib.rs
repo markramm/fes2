@@ -190,16 +190,16 @@ pub fn lint_protocol_gates(
                     .iter()
                     .any(|h| h.slug == slug || h.title.eq_ignore_ascii_case(req_heading));
                 if !has_heading {
-                    findings.push(LintFinding {
-                        kb: kb.to_owned(),
-                        id: Some(id.to_owned()),
-                        path: rel_path.to_owned(),
-                        severity: LintSeverity::Error,
-                        rule: "claimable_ready_gate".to_owned(),
-                        message: format!(
+                    findings.push(LintFinding::new(
+                        kb,
+                        Some(id.to_owned()),
+                        rel_path,
+                        LintSeverity::Error,
+                        "claimable_ready_gate",
+                        format!(
                             "dispatchable item (status='{current_state}') is missing required section '## {req_heading}'"
                         ),
-                    });
+                    ));
                 }
             }
         }
@@ -250,16 +250,14 @@ fn check_unresolved_blockers(
         let lookup_kb = target_kb.unwrap_or(kb);
         if let Some(st) = index.scalar_field_value(lookup_kb, target_id, state_field) {
             if !settled.contains(&st.as_str()) {
-                out.push(LintFinding {
-                    kb: kb.to_owned(),
-                    id: Some(id.to_owned()),
-                    path: rel_path.to_owned(),
-                    severity: LintSeverity::Error,
-                    rule: "claimable_ready_gate".to_owned(),
-                    message: format!(
-                        "dispatchable item has unresolved blocker '{item}' (status='{st}')"
-                    ),
-                });
+                out.push(LintFinding::new(
+                    kb,
+                    Some(id.to_owned()),
+                    rel_path,
+                    LintSeverity::Error,
+                    "claimable_ready_gate",
+                    format!("dispatchable item has unresolved blocker '{item}' (status='{st}')"),
+                ));
             }
         }
     }

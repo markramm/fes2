@@ -129,7 +129,8 @@ fn into_core_request(cmd: Commands, base_cwd: &Path) -> Result<Request, FesError
             severity,
             limit,
             permissive,
-        } => build_lint_request(kb, rules, severity, limit, permissive),
+            summary,
+        } => build_lint_request(kb, rules, severity, limit, permissive, summary),
         Commands::Feedback {
             slug,
             persona,
@@ -199,6 +200,7 @@ fn build_lint_request(
     severity: Option<crate::cli_args::CliLintSeverity>,
     limit: Option<usize>,
     permissive: bool,
+    summary: bool,
 ) -> Result<Request, FesError> {
     ensure_positive(limit, "lint --limit")?;
     Ok(Request::Lint(LintRequest {
@@ -207,6 +209,7 @@ fn build_lint_request(
         min_severity: severity.map(|s| s.as_str().to_owned()),
         limit,
         permissive,
+        summary,
     }))
 }
 

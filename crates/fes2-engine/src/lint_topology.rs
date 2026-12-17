@@ -56,18 +56,18 @@ fn check_tree_degree(
                 if parents.len() > 1 {
                     let list: Vec<String> = parents.into_iter().collect();
                     let rel_path = index.entry_rel_path(kb, child_id).unwrap_or_default();
-                    findings.push(LintFinding {
-                        kb: kb.to_owned(),
-                        id: Some(child_id.to_owned()),
-                        path: rel_path,
-                        severity: LintSeverity::Error,
-                        rule: "relation_topology".to_owned(),
-                        message: format!(
+                    findings.push(LintFinding::new(
+                        kb,
+                        Some(child_id.to_owned()),
+                        rel_path,
+                        LintSeverity::Error,
+                        "relation_topology",
+                        format!(
                             "tree relation '{rel_name}' (parent: dst) allows at most 1 parent, found {}: {}",
                             list.len(),
                             list.join(", ")
                         ),
-                    });
+                    ));
                 }
             }
         }
@@ -85,18 +85,18 @@ fn check_tree_degree(
                 if parents.len() > 1 {
                     let list: Vec<String> = parents.into_iter().collect();
                     let rel_path = index.entry_rel_path(kb, child_id).unwrap_or_default();
-                    findings.push(LintFinding {
-                        kb: kb.to_owned(),
-                        id: Some(child_id.to_owned()),
-                        path: rel_path,
-                        severity: LintSeverity::Error,
-                        rule: "relation_topology".to_owned(),
-                        message: format!(
+                    findings.push(LintFinding::new(
+                        kb,
+                        Some(child_id.to_owned()),
+                        rel_path,
+                        LintSeverity::Error,
+                        "relation_topology",
+                        format!(
                             "tree relation '{rel_name}' (parent: src) allows at most 1 parent, found {}: {}",
                             list.len(),
                             list.join(", ")
                         ),
-                    });
+                    ));
                 }
             }
         }
@@ -119,16 +119,16 @@ fn emit_cycle_findings(
                 continue;
             }
             let rel_path = index.entry_rel_path(kb, node_id).unwrap_or_default();
-            findings.push(LintFinding {
-                kb: kb.to_owned(),
-                id: Some(node_id.clone()),
-                path: rel_path,
-                severity: LintSeverity::Error,
-                rule: "relation_topology".to_owned(),
-                message: format!(
+            findings.push(LintFinding::new(
+                kb,
+                Some(node_id.clone()),
+                rel_path,
+                LintSeverity::Error,
+                "relation_topology",
+                format!(
                     "{topo_label} relation '{rel_name}' contains cycle involving [{cycle_desc}]"
                 ),
-            });
+            ));
         }
     }
 }

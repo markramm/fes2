@@ -16,7 +16,10 @@ pub use document::{
     parse_entry, parse_entry_lenient, BlockSpan, FrontmatterKeySpan, HeadingSpan, ParsedEntry,
     WikilinkRef,
 };
-pub use patcher::{apply_patch_ops, render_unified_diff, PatchedDocument};
+pub use patcher::{
+    apply_patch_ops, qualify_bare_wikilinks, render_unified_diff, PatchedDocument,
+    RewrittenWikilinks, WikilinkResolution, WikilinkRewrite,
+};
 pub use yaml_emit::{
     create_entry_markdown, format_yaml_scalar, format_yaml_top_level_field, NewEntrySpec,
 };

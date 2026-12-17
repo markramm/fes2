@@ -258,7 +258,17 @@ fn build_neighbors(obj: &Obj) -> Result<Request, FesError> {
 }
 
 fn build_lint(obj: &Obj) -> Result<Request, FesError> {
-    reject_unknown(obj, &["kb", "rules", "min_severity", "limit", "permissive"])?;
+    reject_unknown(
+        obj,
+        &[
+            "kb",
+            "rules",
+            "min_severity",
+            "limit",
+            "permissive",
+            "summary",
+        ],
+    )?;
     let min_severity = match opt_str(obj, "min_severity")? {
         Some(raw) => {
             let norm = raw.trim().to_ascii_lowercase();
@@ -279,6 +289,7 @@ fn build_lint(obj: &Obj) -> Result<Request, FesError> {
         min_severity,
         limit: opt_min_usize(obj, "limit", 1)?,
         permissive: opt_bool(obj, "permissive")?.unwrap_or(false),
+        summary: opt_bool(obj, "summary")?.unwrap_or(false),
     }))
 }
 

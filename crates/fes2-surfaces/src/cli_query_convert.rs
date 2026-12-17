@@ -272,6 +272,7 @@ pub(crate) fn build_migrate_request(m: MigrateArgs, base_cwd: &Path) -> Request 
         pin_ids: m.pin_ids,
         normalize_types: m.normalize_types,
         type_map: m.type_map.map(resolve),
+        qualify_cross_kb_links: m.qualify_cross_kb_links,
     })
 }
 

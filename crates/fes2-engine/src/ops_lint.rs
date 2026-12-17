@@ -1,17 +1,18 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::library_cache::is_unreadable_error;
+use crate::lint_links::classify_broken_link;
 use crate::lint_topology::lint_kb_topology;
 use crate::validate::{validate_entry_fields_for_lint, LintValidationContext};
 use crate::validate_state_rules::lint_kb_unique_while_open;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
-    Capability, EpistemicState, ErrorCode, FesError, LintFinding, LintOutcome, LintRequest,
-    LintSeverity, ReadScope, KNOWN_LINT_RULES,
+    BrokenLinkBreakdown, Capability, EpistemicState, ErrorCode, FesError, KbLintSummary,
+    LintFinding, LintOutcome, LintRequest, LintSeverity, ReadScope, KNOWN_LINT_RULES,
 };
-use fes2_patch::{parse_entry, parse_entry_lenient, parse_meta_jsonl};
+use fes2_patch::{parse_entry, parse_entry_lenient, parse_meta_jsonl, ParsedEntry};
 use fes2_protocols::lint_protocol_gates;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MinSeverityFilter {
@@ -84,6 +85,7 @@ pub fn exec_lint(
 
     let mut findings = Vec::new();
     let mut checked_entries = 0usize;
+    let mut per_kb: BTreeMap<String, KbLintSummary> = BTreeMap::new();
     let mut unreadable_kbs = if req.kb.is_none() {
         scoped.unreadable_kbs()
     } else {
@@ -102,6 +104,11 @@ pub fn exec_lint(
         match lint_single_kb(&vctx, &mut kb_checked, &mut kb_findings) {
             Ok(()) => {
                 checked_entries += kb_checked;
+                filter_findings(&mut kb_findings, &rule_filter, min_severity);
+                per_kb.insert(
+                    handle.name().to_owned(),
+                    summarize_kb_findings(kb_checked, &kb_findings),
+                );
                 findings.extend(kb_findings);
             }
             Err(err) if req.kb.is_none() && is_unreadable_error(&err) => {
@@ -117,21 +124,9 @@ pub fn exec_lint(
     }
     unreadable_kbs.sort_by(|a, b| a.kb.cmp(&b.kb));
 
-    if !rule_filter.is_empty() {
-        findings.retain(|f| rule_filter.contains(&f.rule.to_ascii_lowercase()));
-    }
-    if min_severity == MinSeverityFilter::Error {
-        findings.retain(|f| f.severity == LintSeverity::Error);
-    }
-
-    let error_count = findings
-        .iter()
-        .filter(|f| f.severity == LintSeverity::Error)
-        .count();
-    let warning_count = findings
-        .iter()
-        .filter(|f| f.severity == LintSeverity::Warning)
-        .count();
+    let error_count = per_kb.values().map(|s| s.error_count).sum();
+    let warning_count = per_kb.values().map(|s| s.warning_count).sum();
+    let broken_links = aggregate_broken_links(&per_kb);
 
     let truncated = req.limit.is_some_and(|lim| findings.len() > lim);
     if let Some(lim) = req.limit {
@@ -144,9 +139,55 @@ pub fn exec_lint(
         error_count,
         warning_count,
         truncated,
+        summary: req.summary,
+        per_kb,
+        broken_links,
         findings,
         unreadable_kbs,
     })
+}
+
+fn filter_findings(
+    findings: &mut Vec<LintFinding>,
+    rule_filter: &BTreeSet<String>,
+    min_severity: MinSeverityFilter,
+) {
+    if !rule_filter.is_empty() {
+        findings.retain(|f| rule_filter.contains(&f.rule.to_ascii_lowercase()));
+    }
+    if min_severity == MinSeverityFilter::Error {
+        findings.retain(|f| f.severity == LintSeverity::Error);
+    }
+}
+
+fn summarize_kb_findings(checked_entries: usize, findings: &[LintFinding]) -> KbLintSummary {
+    let mut sum = KbLintSummary {
+        checked_entries,
+        ..KbLintSummary::default()
+    };
+    for f in findings {
+        match f.severity {
+            LintSeverity::Error => sum.error_count += 1,
+            LintSeverity::Warning => sum.warning_count += 1,
+        }
+        if f.rule == "broken_link" {
+            if let Some(cls) = f.classification {
+                sum.broken_links.record(cls);
+            }
+        }
+    }
+    sum
+}
+
+fn aggregate_broken_links(per_kb: &BTreeMap<String, KbLintSummary>) -> BrokenLinkBreakdown {
+    let mut total = BrokenLinkBreakdown::default();
+    for kb in per_kb.values() {
+        total.total += kb.broken_links.total;
+        total.missing += kb.broken_links.missing;
+        total.unqualified_cross_kb += kb.broken_links.unqualified_cross_kb;
+        total.ambiguous_cross_kb += kb.broken_links.ambiguous_cross_kb;
+    }
+    total
 }
 
 fn lint_kb_index_hygiene(
@@ -167,29 +208,29 @@ fn lint_kb_index_hygiene(
             },
             Err(err) => err.message,
         };
-        findings.push(LintFinding {
-            kb: handle.name().to_owned(),
-            id: None,
-            path: corrupt_rel,
-            severity: LintSeverity::Error,
-            rule: "frontmatter_syntax".to_owned(),
-            message: msg,
-        });
+        findings.push(LintFinding::new(
+            handle.name(),
+            None,
+            corrupt_rel,
+            LintSeverity::Error,
+            "frontmatter_syntax",
+            msg,
+        ));
     }
 
     for (dup_id, rel_paths) in index.list_duplicate_ids(handle.name())? {
         for rel in &rel_paths {
-            findings.push(LintFinding {
-                kb: handle.name().to_owned(),
-                id: Some(dup_id.clone()),
-                path: rel.clone(),
-                severity: LintSeverity::Error,
-                rule: "duplicate_id".to_owned(),
-                message: format!(
+            findings.push(LintFinding::new(
+                handle.name(),
+                Some(dup_id.clone()),
+                rel.clone(),
+                LintSeverity::Error,
+                "duplicate_id",
+                format!(
                     "duplicate entry id '{dup_id}' shared across: {}",
                     rel_paths.join(", ")
                 ),
-            });
+            ));
         }
     }
 
@@ -202,25 +243,25 @@ fn lint_kb_index_hygiene(
             },
             Err(err) => format!("failed reading '{meta_rel}': {err}"),
         };
-        findings.push(LintFinding {
-            kb: handle.name().to_owned(),
-            id: Some(entry_id),
-            path: meta_rel,
-            severity: LintSeverity::Error,
-            rule: "corrupt_meta".to_owned(),
-            message: msg,
-        });
+        findings.push(LintFinding::new(
+            handle.name(),
+            Some(entry_id),
+            meta_rel,
+            LintSeverity::Error,
+            "corrupt_meta",
+            msg,
+        ));
     }
 
     for (meta_rel, entry_id) in index.list_orphan_meta_files(handle.name())? {
-        findings.push(LintFinding {
-            kb: handle.name().to_owned(),
-            id: Some(entry_id.clone()),
-            path: meta_rel,
-            severity: LintSeverity::Warning,
-            rule: "orphan_meta".to_owned(),
-            message: format!("meta ledger references missing entry '{entry_id}'"),
-        });
+        findings.push(LintFinding::new(
+            handle.name(),
+            Some(entry_id.clone()),
+            meta_rel,
+            LintSeverity::Warning,
+            "orphan_meta",
+            format!("meta ledger references missing entry '{entry_id}'"),
+        ));
     }
     Ok(())
 }
@@ -247,27 +288,27 @@ fn lint_single_kb(
         let parsed = match parse_entry_lenient(&raw, &id) {
             Ok(p) => p,
             Err(err) => {
-                findings.push(LintFinding {
-                    kb: handle.name().to_owned(),
-                    id: Some(id),
-                    path: rel_path,
-                    severity: LintSeverity::Error,
-                    rule: "frontmatter_syntax".to_owned(),
-                    message: err.message,
-                });
+                findings.push(LintFinding::new(
+                    handle.name(),
+                    Some(id),
+                    rel_path,
+                    LintSeverity::Error,
+                    "frontmatter_syntax",
+                    err.message,
+                ));
                 continue;
             }
         };
 
         if let Err(err) = validate_entry_fields_for_lint(vctx, &etype, &parsed.fields) {
-            findings.push(LintFinding {
-                kb: handle.name().to_owned(),
-                id: Some(id.clone()),
-                path: rel_path.clone(),
-                severity: LintSeverity::Error,
-                rule: "schema_validation".to_owned(),
-                message: err.message,
-            });
+            findings.push(LintFinding::new(
+                handle.name(),
+                Some(id.clone()),
+                rel_path.clone(),
+                LintSeverity::Error,
+                "schema_validation",
+                err.message,
+            ));
         }
 
         if let Some(tspec) = handle.schema().types.get(&etype) {
@@ -275,16 +316,14 @@ fn lint_single_kb(
                 if let Some(def_path) = &tspec.default_path {
                     let expected_prefix = def_path.split('{').next().unwrap_or("");
                     if !expected_prefix.is_empty() && !rel_path.starts_with(expected_prefix) {
-                        findings.push(LintFinding {
-                            kb: handle.name().to_owned(),
-                            id: Some(id.clone()),
-                            path: rel_path.clone(),
-                            severity: LintSeverity::Error,
-                            rule: "enforce_path".to_owned(),
-                            message: format!(
-                                "type '{etype}' requires path under '{expected_prefix}'"
-                            ),
-                        });
+                        findings.push(LintFinding::new(
+                            handle.name(),
+                            Some(id.clone()),
+                            rel_path.clone(),
+                            LintSeverity::Error,
+                            "enforce_path",
+                            format!("type '{etype}' requires path under '{expected_prefix}'"),
+                        ));
                     }
                 }
             }
@@ -306,6 +345,7 @@ fn lint_single_kb(
             handle,
             index,
             scope,
+            &parsed,
             (&id, &rel_path, direct_status),
             findings,
         )?;
@@ -317,19 +357,19 @@ fn check_links_and_epistemic(
     handle: &KbHandle,
     index: &SqliteIndex,
     scope: &ReadScope,
+    parsed: &ParsedEntry,
     (id, rel_path, direct_status): (&str, &str, Option<&str>),
     findings: &mut Vec<LintFinding>,
 ) -> Result<(), FesError> {
     for (rel, dst_kb, dst_id) in index.outgoing_links_in_scope(handle.name(), id, scope)? {
         if index.resolve_link_target(&dst_kb, &dst_id).is_none() {
-            findings.push(LintFinding {
-                kb: handle.name().to_owned(),
-                id: Some(id.to_owned()),
-                path: rel_path.to_owned(),
-                severity: LintSeverity::Error,
-                rule: "broken_link".to_owned(),
-                message: format!("unresolved {rel} target '{dst_kb}:{dst_id}'"),
-            });
+            findings.push(classify_broken_link(
+                handle,
+                index,
+                scope,
+                parsed,
+                (id, rel_path, &rel, &dst_kb, &dst_id),
+            ));
         }
     }
 
@@ -337,40 +377,40 @@ fn check_links_and_epistemic(
     if direct_status.is_some_and(|s| s.eq_ignore_ascii_case("verified"))
         && ep.state != EpistemicState::Verified
     {
-        findings.push(LintFinding {
-            kb: handle.name().to_owned(),
-            id: Some(id.to_owned()),
-            path: rel_path.to_owned(),
-            severity: LintSeverity::Warning,
-            rule: "status_epistemic_mismatch".to_owned(),
-            message: format!(
+        findings.push(LintFinding::new(
+            handle.name(),
+            Some(id.to_owned()),
+            rel_path,
+            LintSeverity::Warning,
+            "status_epistemic_mismatch",
+            format!(
                 "frontmatter status is 'verified' while computed epistemic_state is '{}'",
                 ep.state.as_str()
             ),
-        });
+        ));
     }
     if ep.stale_anchors > 0 {
-        findings.push(LintFinding {
-            kb: handle.name().to_owned(),
-            id: Some(id.to_owned()),
-            path: rel_path.to_owned(),
-            severity: LintSeverity::Warning,
-            rule: "stale_verification".to_owned(),
-            message: format!("{} verification anchor(s) are stale", ep.stale_anchors),
-        });
+        findings.push(LintFinding::new(
+            handle.name(),
+            Some(id.to_owned()),
+            rel_path,
+            LintSeverity::Warning,
+            "stale_verification",
+            format!("{} verification anchor(s) are stale", ep.stale_anchors),
+        ));
     }
     for comp in &ep.compromised_premises {
-        findings.push(LintFinding {
-            kb: handle.name().to_owned(),
-            id: Some(id.to_owned()),
-            path: rel_path.to_owned(),
-            severity: LintSeverity::Warning,
-            rule: "compromised_premise".to_owned(),
-            message: format!(
+        findings.push(LintFinding::new(
+            handle.name(),
+            Some(id.to_owned()),
+            rel_path,
+            LintSeverity::Warning,
+            "compromised_premise",
+            format!(
                 "depends on compromised premise '{}:{}' ({})",
                 comp.kb, comp.id, comp.reason
             ),
-        });
+        ));
     }
     Ok(())
 }

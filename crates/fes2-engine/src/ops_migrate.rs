@@ -22,21 +22,21 @@ pub(crate) struct DiscoveredKb {
     pub(crate) source_dir: PathBuf,
 }
 
-struct PreparedKb {
-    name: String,
-    rel_dir: PathBuf,
-    source_dir: PathBuf,
-    dest_dir: PathBuf,
-    ignore_globs: Vec<String>,
-    kb_yaml: String,
-    kb_yaml_unchanged: bool,
-    entries: Vec<(PathBuf, TransformedEntry)>,
+pub(crate) struct PreparedKb {
+    pub(crate) name: String,
+    pub(crate) rel_dir: PathBuf,
+    pub(crate) source_dir: PathBuf,
+    pub(crate) dest_dir: PathBuf,
+    pub(crate) ignore_globs: Vec<String>,
+    pub(crate) kb_yaml: String,
+    pub(crate) kb_yaml_unchanged: bool,
+    pub(crate) is_valid_v2: bool,
+    pub(crate) entries: Vec<(PathBuf, TransformedEntry)>,
 }
 
 struct PrepareKbCtx<'a> {
     req: &'a MigrateRequest,
     kb: &'a DiscoveredKb,
-    multi_kb: bool,
     normalizer: &'a TypeNormalizer,
 }
 
@@ -60,6 +60,7 @@ pub fn exec_migrate(req: &MigrateRequest) -> Result<MigrateOutcome, FesError> {
         output_dir: req.out.as_ref().map(|p| p.to_string_lossy().into_owned()),
         dry_run: req.dry_run,
         in_place: req.in_place,
+        qualify_cross_kb_links: req.qualify_cross_kb_links,
         ..MigrateOutcome::default()
     };
 
@@ -70,7 +71,6 @@ pub fn exec_migrate(req: &MigrateRequest) -> Result<MigrateOutcome, FesError> {
         let ctx = PrepareKbCtx {
             req,
             kb,
-            multi_kb,
             normalizer: &normalizer,
         };
         let prep = prepare_kb(&ctx, &mut outcome, &mut migrated_ids)?;
@@ -78,7 +78,12 @@ pub fn exec_migrate(req: &MigrateRequest) -> Result<MigrateOutcome, FesError> {
         prepared.push(prep);
     }
 
+    if req.qualify_cross_kb_links {
+        crate::ops_migrate_links::qualify_prepared_kbs(req, &mut prepared, &mut outcome)?;
+    }
+
     for prep in &prepared {
+        record_migrate_entry_metrics(req, multi_kb, prep, &mut outcome);
         for (_, entry) in &prep.entries {
             outcome.out_of_scope_links +=
                 count_out_of_scope_links(&entry.link_targets, &prep.name, &migrated_ids);
@@ -345,8 +350,6 @@ fn prepare_kb(
         (synthesized.yaml, false)
     };
 
-    record_migrate_entry_metrics(ctx, kb_cfg.is_valid_v2, &entries, outcome);
-
     let dest_dir = match &req.out {
         Some(out_root) => {
             if kb.rel_dir.as_os_str().is_empty() {
@@ -366,6 +369,7 @@ fn prepare_kb(
         ignore_globs: kb_cfg.ignore_globs,
         kb_yaml,
         kb_yaml_unchanged,
+        is_valid_v2: kb_cfg.is_valid_v2,
         entries,
     })
 }
@@ -434,22 +438,22 @@ fn scan_migrate_entries(
 }
 
 fn record_migrate_entry_metrics(
-    ctx: &PrepareKbCtx<'_>,
-    is_valid_v2: bool,
-    entries: &[(PathBuf, TransformedEntry)],
+    req: &MigrateRequest,
+    multi_kb: bool,
+    prep: &PreparedKb,
     outcome: &mut MigrateOutcome,
 ) {
-    for (rel_path, entry) in entries {
+    for (rel_path, entry) in &prep.entries {
         let entry_changed = entry.cleaned_bytes != entry.raw_bytes;
         if entry.type_normalized {
             outcome.types_normalized += 1;
         }
-        if !is_valid_v2 || ctx.req.out.is_some() || entry_changed || !entry.meta_records.is_empty()
+        if !prep.is_valid_v2 || req.out.is_some() || entry_changed || !entry.meta_records.is_empty()
         {
             outcome.entries_migrated += 1;
         }
-        if ctx.req.dry_run && entry_changed {
-            let label = diff_label(&ctx.kb.name, rel_path, ctx.multi_kb);
+        if req.dry_run && entry_changed {
+            let label = diff_label(&prep.name, rel_path, multi_kb);
             let old_text = String::from_utf8_lossy(&entry.raw_bytes);
             let new_text = String::from_utf8_lossy(&entry.cleaned_bytes);
             outcome

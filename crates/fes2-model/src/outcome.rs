@@ -2,6 +2,10 @@ use crate::authz::{RetentionPolicy, StorageKind};
 use crate::epistemic::{EpistemicState, EpistemicSummary, MatchVerdict, SpanInfo};
 use crate::error::{ErrorCode, FesError};
 use crate::meta::{MetaRecord, VerificationStatus};
+pub use crate::outcome_lint::{
+    BrokenLinkBreakdown, BrokenLinkClassification, KbLintSummary, LintFinding, LintOutcome,
+    LintSeverity, QualifiedLinkDetail,
+};
 use crate::queue::{
     CommitOutcome, LeaseRecord, QueueBoardOutcome, QueuePulseOutcome, QueueReadyOutcome,
 };
@@ -247,36 +251,6 @@ pub struct NeighborsOutcome {
     pub edges: Vec<NeighborEdge>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LintSeverity {
-    Error,
-    Warning,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LintFinding {
-    pub kb: String,
-    pub id: Option<String>,
-    pub path: String,
-    pub severity: LintSeverity,
-    pub rule: String,
-    pub message: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LintOutcome {
-    pub library: String,
-    pub checked_entries: usize,
-    pub error_count: usize,
-    pub warning_count: usize,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub truncated: bool,
-    pub findings: Vec<LintFinding>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub unreadable_kbs: Vec<UnreadableKb>,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SectionOutcome {
     pub library: String,
@@ -333,6 +307,21 @@ pub struct MigrateOutcome {
     /// Number of entries whose `type:` frontmatter field was rewritten via `--normalize-types` or `--type-map`.
     #[serde(default)]
     pub types_normalized: usize,
+    /// True when `--qualify-cross-kb-links` pass ran.
+    #[serde(default)]
+    pub qualify_cross_kb_links: bool,
+    /// Number of bare `[[slug]]` wikilinks rewritten to `[[target-kb:slug]]`.
+    #[serde(default)]
+    pub links_qualified: usize,
+    /// Number of bare `[[slug]]` wikilinks left untouched due to matching multiple sibling KBs.
+    #[serde(default)]
+    pub links_ambiguous_skipped: usize,
+    /// Number of bare `[[slug]]` wikilinks left untouched because target was absent across the library.
+    #[serde(default)]
+    pub links_missing_skipped: usize,
+    /// Per-link details for bare wikilinks rewritten under `--qualify-cross-kb-links`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub qualified_links: Vec<QualifiedLinkDetail>,
     #[serde(default)]
     pub kbs_migrated: Vec<String>,
     pub files_scanned: usize,

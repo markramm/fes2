@@ -58,14 +58,30 @@ pub(crate) fn summarize_outcome_for_mcp(outcome: &Outcome) -> String {
                 .unwrap_or(if c.dry_run { "dry-run" } else { "noop" }),
             c.committed_paths.len()
         ),
-        Outcome::Migrate(m) => format!(
-            "migrate {} -> {} (dry_run={}, entries={}, meta={})",
-            m.source,
-            m.output_dir.as_deref().unwrap_or("(in-place)"),
-            m.dry_run,
-            m.entries_migrated,
-            m.meta_records_written
-        ),
+        Outcome::Migrate(m) => {
+            if m.qualify_cross_kb_links {
+                format!(
+                    "migrate {} -> {} (dry_run={}, entries={}, meta={}, links_qualified={}, ambiguous={}, missing={})",
+                    m.source,
+                    m.output_dir.as_deref().unwrap_or("(in-place)"),
+                    m.dry_run,
+                    m.entries_migrated,
+                    m.meta_records_written,
+                    m.links_qualified,
+                    m.links_ambiguous_skipped,
+                    m.links_missing_skipped
+                )
+            } else {
+                format!(
+                    "migrate {} -> {} (dry_run={}, entries={}, meta={})",
+                    m.source,
+                    m.output_dir.as_deref().unwrap_or("(in-place)"),
+                    m.dry_run,
+                    m.entries_migrated,
+                    m.meta_records_written
+                )
+            }
+        }
         Outcome::Sync(s) => format!(
             "[{}] synced [{}]: indexed={}, removed={}",
             s.library,
@@ -420,13 +436,46 @@ fn summarize_lint(l: &LintOutcome) -> String {
         "[{}] lint checked={} errors={} warnings={}",
         l.library, l.checked_entries, l.error_count, l.warning_count
     )];
+    if l.broken_links.total > 0 || l.summary {
+        lines.push(format!(
+            "  broken_links: total={} (missing={}, unqualified_cross_kb={}, ambiguous_cross_kb={})",
+            l.broken_links.total,
+            l.broken_links.missing,
+            l.broken_links.unqualified_cross_kb,
+            l.broken_links.ambiguous_cross_kb
+        ));
+    }
+    if l.summary {
+        for (kb_name, kb_sum) in l.per_kb.iter().take(6) {
+            lines.push(format!(
+                "  kb {kb_name}: checked={} errors={} warnings={} broken_links={}",
+                kb_sum.checked_entries,
+                kb_sum.error_count,
+                kb_sum.warning_count,
+                kb_sum.broken_links.total
+            ));
+        }
+        if l.per_kb.len() > 6 {
+            lines.push(format!(
+                "  ... (+{} more KBs in structuredContent)",
+                l.per_kb.len() - 6
+            ));
+        }
+        return lines.join("\n");
+    }
     let max_rows = if l.findings.len() > 5 { 4 } else { 5 };
     for f in l.findings.iter().take(max_rows) {
         let sev = match f.severity {
             LintSeverity::Error => "ERROR",
             LintSeverity::Warning => "WARN",
         };
-        lines.push(format!("  [{sev}] {} [{}]: {}", f.path, f.rule, f.message));
+        let cls_tag = f
+            .classification
+            .map_or_else(String::new, |c| format!(" [{}]", c.as_str()));
+        lines.push(format!(
+            "  [{sev}] {} [{}]{cls_tag}: {}",
+            f.path, f.rule, f.message
+        ));
     }
     if l.findings.len() > 5 {
         lines.push(format!(

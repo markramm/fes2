@@ -198,6 +198,9 @@ pub struct MigrateArgs {
     /// Path to a YAML or JSON mapping file of explicit legacy-to-canonical type overrides
     #[arg(long = "type-map")]
     pub type_map: Option<PathBuf>,
+    /// Rewrite unambiguous bare `[[slug]]` cross-KB wikilinks to `[[target-kb:slug]]`
+    #[arg(long = "qualify-cross-kb-links")]
+    pub qualify_cross_kb_links: bool,
 }
 
 #[derive(Debug, Args)]
