@@ -69,7 +69,7 @@ struct PrimaryFtsPlan {
 }
 
 fn format_fts_term(text: &str, is_prefix: bool) -> String {
-    let escaped = text.replace('"', "\"\"");
+    let escaped = text.replace('\0', " ").replace('"', "\"\"");
     if is_prefix {
         format!("\"{escaped}\"*")
     } else {
@@ -98,8 +98,14 @@ fn consume_quoted_phrase(after_open: &str) -> Option<(String, &str)> {
 }
 
 fn parse_query_tokens(raw: &str) -> Vec<QueryTok> {
+    let sanitized;
+    let mut rest = if raw.contains('\0') {
+        sanitized = raw.replace('\0', " ");
+        sanitized.as_str()
+    } else {
+        raw
+    };
     let mut toks = Vec::new();
-    let mut rest = raw;
     while !rest.is_empty() {
         rest = rest.trim_start();
         if rest.is_empty() {
@@ -273,23 +279,27 @@ fn build_primary_fts_plan(toks: &[QueryTok]) -> Option<PrimaryFtsPlan> {
     let mut has_conjunction = false;
     for (idx, tok) in cleaned.iter().enumerate() {
         let prev = idx.checked_sub(1).and_then(|i| cleaned.get(i));
-        let needs_space = matches!(
+        let implicit_and = matches!(
+            (prev, tok),
+            (
+                Some(QueryTok::Term { .. } | QueryTok::RParen),
+                QueryTok::LParen
+            ) | (Some(QueryTok::RParen), QueryTok::Term { .. })
+        );
+        if implicit_and {
+            out.push_str(" AND ");
+            has_conjunction = true;
+        } else if matches!(
             (prev, tok),
             (
                 Some(QueryTok::Term { .. } | QueryTok::RParen | QueryTok::Op(_)),
                 QueryTok::Term { .. } | QueryTok::LParen | QueryTok::Op(_)
             )
-        );
-        if needs_space {
+        ) {
             out.push(' ');
         }
         match tok {
-            QueryTok::LParen => {
-                if matches!(prev, Some(QueryTok::Term { .. } | QueryTok::RParen)) {
-                    has_conjunction = true;
-                }
-                out.push('(');
-            }
+            QueryTok::LParen => out.push('('),
             QueryTok::RParen => out.push(')'),
             QueryTok::Op(op) => {
                 if matches!(op, BoolOp::And) {
@@ -298,7 +308,7 @@ fn build_primary_fts_plan(toks: &[QueryTok]) -> Option<PrimaryFtsPlan> {
                 out.push_str(op.as_fts());
             }
             QueryTok::Term { text, is_prefix } => {
-                if matches!(prev, Some(QueryTok::Term { .. } | QueryTok::RParen)) {
+                if matches!(prev, Some(QueryTok::Term { .. })) {
                     has_conjunction = true;
                 }
                 out.push_str(&format_fts_term(text, *is_prefix));
@@ -315,20 +325,41 @@ fn build_relaxed_or_expr(toks: &[QueryTok]) -> Option<String> {
     let mut positive: Vec<String> = Vec::new();
     let mut negated: Vec<String> = Vec::new();
     let mut after_not = false;
+    let mut negated_paren_depth = 0usize;
     for tok in toks {
         match tok {
-            QueryTok::Op(BoolOp::Not) => after_not = true,
-            QueryTok::Op(BoolOp::And | BoolOp::Or) => after_not = false,
+            QueryTok::Op(BoolOp::Not) => {
+                if negated_paren_depth == 0 {
+                    after_not = true;
+                }
+            }
+            QueryTok::Op(BoolOp::And | BoolOp::Or) => {
+                if negated_paren_depth == 0 {
+                    after_not = false;
+                }
+            }
+            QueryTok::LParen => {
+                if negated_paren_depth > 0 {
+                    negated_paren_depth += 1;
+                } else if after_not {
+                    negated_paren_depth = 1;
+                    after_not = false;
+                }
+            }
+            QueryTok::RParen => {
+                negated_paren_depth = negated_paren_depth.saturating_sub(1);
+            }
             QueryTok::Term { text, is_prefix } => {
                 let formatted = format_fts_term(text, *is_prefix);
-                if after_not {
+                if negated_paren_depth > 0 {
+                    negated.push(formatted);
+                } else if after_not {
                     negated.push(formatted);
                     after_not = false;
                 } else {
                     positive.push(formatted);
                 }
             }
-            QueryTok::LParen | QueryTok::RParen => {}
         }
     }
     if positive.len() <= 1 {

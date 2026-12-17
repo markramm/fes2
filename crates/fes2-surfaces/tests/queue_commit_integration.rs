@@ -251,7 +251,15 @@ fn path_scoped_commit_preserves_unrelated_staged_files() {
     let _ = run_fes_json(
         &kb_dir,
         &cache_dir,
-        &["meta", "verify", "scoped-note", "--note", "Confirmed"],
+        &[
+            "meta",
+            "verify",
+            "scoped-note",
+            "--source",
+            "audit.log",
+            "--note",
+            "Confirmed",
+        ],
     )
     .unwrap();
 

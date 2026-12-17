@@ -99,7 +99,7 @@ fn seed_multi_kb(root: &Path, cache_dir: &Path) -> Engine {
         kind: MetaKind::Verification,
         target: "entry".into(),
         quote: None,
-        source_ref: None,
+        source_ref: Some("audit.log".into()),
         scope: None,
         verdict: Some("verified".into()),
         resolved: false,

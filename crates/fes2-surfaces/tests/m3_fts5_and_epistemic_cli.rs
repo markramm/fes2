@@ -231,8 +231,8 @@ fn assert_cli_refuted_edge_deactivation(root: &Path) -> TestResult {
     assert_eq!(c, 0, "stderr={e}");
     assert_eq!(created["epistemic_state"], "unverified");
 
-    // Empty-provenance verification does not promote.
-    let (c, m_empty, e) = run_fes(
+    // Empty-provenance positive verification is rejected at write time with VALIDATION_FAILED.
+    let (c, m_empty, _) = run_fes(
         root,
         &[
             "meta",
@@ -242,9 +242,8 @@ fn assert_cli_refuted_edge_deactivation(root: &Path) -> TestResult {
             "empty provenance",
         ],
     )?;
-    assert_eq!(c, 0, "stderr={e}");
-    assert_eq!(m_empty["epistemic"]["state"], "unverified");
-    assert_eq!(m_empty["epistemic"]["verified_anchors"], 0);
+    assert_eq!(c, 1);
+    assert_eq!(m_empty["error"]["code"], "VALIDATION_FAILED");
 
     // Supporting and contradicting sources deactivate when patched to refuted / retracted.
     for args in [

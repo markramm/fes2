@@ -1,9 +1,11 @@
 use fes2_model::{ErrorCode, FesError};
 use rusqlite::Connection;
+use std::collections::BTreeSet;
 use std::path::Path;
 
 pub struct SqliteIndex {
     pub(crate) conn: Connection,
+    pub(crate) known_library_kbs: BTreeSet<String>,
 }
 
 const FTS_TABLE_DDL: &str = "
@@ -312,8 +314,8 @@ impl SqliteIndex {
         })?;
         ensure_lease_schema_upgraded(&conn)?;
         ensure_edge_schema_upgraded(&conn)?;
-        ensure_fts_schema_upgraded(&conn)?;
         ensure_entry_mtime_upgraded(&conn)?;
+        ensure_fts_schema_upgraded(&conn)?;
         ensure_vec_chunk_schema_upgraded(&conn)?;
         if has_rtree_conn(&conn) {
             conn.execute_batch(
@@ -328,7 +330,21 @@ impl SqliteIndex {
                 )
             })?;
         }
-        Ok(Self { conn })
+        Ok(Self {
+            conn,
+            known_library_kbs: BTreeSet::new(),
+        })
+    }
+
+    /// Registers all KB names belonging to the active library (including out-of-scope or
+    /// unreadable KBs) so index-time verification projection blocks cross-KB self-citations
+    /// consistently with write-time policy without false-positiving on external citation schemes.
+    pub fn set_known_library_kbs<I, S>(&mut self, kbs: I)
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.known_library_kbs = kbs.into_iter().map(Into::into).collect();
     }
 
     pub fn has_rtree_support(&self) -> bool {
@@ -414,12 +430,15 @@ fn ensure_fts_schema_upgraded(conn: &Connection) -> Result<(), FesError> {
         .collect();
     if !cols.iter().any(|c| c == "aliases_text") || !cols.iter().any(|c| c == "identifiers_text") {
         conn.execute_batch(&format!(
-            "DROP TABLE IF EXISTS idx_fts;
+            "BEGIN IMMEDIATE;
+             DROP TABLE IF EXISTS idx_fts;
              {FTS_TABLE_DDL}
              DELETE FROM idx_kb_state;
-             DELETE FROM idx_file_stat;"
+             DELETE FROM idx_file_stat;
+             COMMIT;"
         ))
         .map_err(|err| {
+            let _ = conn.execute_batch("ROLLBACK;");
             FesError::new(
                 ErrorCode::IndexError,
                 format!("failed upgrading idx_fts table: {err}"),

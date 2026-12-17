@@ -44,7 +44,7 @@ fn append_meta(engine: &Engine, id: &str, kind: MetaKind, note: &str, verdict: O
             note: note.to_owned(),
             author: "agent-a".to_owned(),
             quote: None,
-            source_ref: None,
+            source_ref: (kind == MetaKind::Verification).then(|| "audit.log".to_owned()),
             scope: None,
             verdict: verdict.map(str::to_owned),
             resolved: false,

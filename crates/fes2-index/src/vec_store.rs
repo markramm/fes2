@@ -302,7 +302,7 @@ pub fn has_any_embedded_chunks(
 }
 
 /// Fails fast with an actionable `SchemaMismatch` error if any current chunk in `searched_kbs`
-/// has stored `idx_vec_chunk.dim` disagreeing with `expected_dim`.
+/// has stored `idx_vec_chunk.dim` or `LENGTH(vec_blob)` disagreeing with `expected_dim`.
 pub fn verify_stored_vector_dimensions(
     index: &SqliteIndex,
     searched_kbs: &[String],
@@ -313,40 +313,43 @@ pub fn verify_stored_vector_dimensions(
         return Ok(());
     }
     let expected_i64 = i64::try_from(expected_dim).unwrap_or(0);
+    let expected_bytes = expected_i64.saturating_mul(4);
     let mut placeholders = Vec::with_capacity(searched_kbs.len());
     for i in 0..searched_kbs.len() {
-        placeholders.push(format!("?{}", i + 2));
+        placeholders.push(format!("?{}", i + 3));
     }
     let sql = format!(
-        "SELECT v.kb, v.model_id, v.dim
+        "SELECT v.kb, v.model_id, v.dim, LENGTH(v.vec_blob)
          FROM idx_vec_chunk v
          JOIN idx_entry e
            ON e.kb = v.kb AND e.id = v.id AND e.content_hash = v.content_hash
-         WHERE v.dim != ?1
+         WHERE (v.dim != ?1 OR LENGTH(v.vec_blob) != ?2)
            AND e.kb IN ({})
+         ORDER BY v.kb ASC, v.id ASC
          LIMIT 1",
         placeholders.join(", ")
     );
-    let mut param_values: Vec<rusqlite::types::Value> = Vec::with_capacity(1 + searched_kbs.len());
+    let mut param_values: Vec<rusqlite::types::Value> = Vec::with_capacity(2 + searched_kbs.len());
     param_values.push(rusqlite::types::Value::from(expected_i64));
+    param_values.push(rusqlite::types::Value::from(expected_bytes));
     for kb in searched_kbs {
         param_values.push(rusqlite::types::Value::from(kb.clone()));
     }
     let conn = index.connection();
     let mut stmt = conn.prepare(&sql).map_err(sql_err)?;
-    let mismatch: Option<(String, String, i64)> = match stmt
+    let mismatch: Option<(String, String, i64, i64)> = match stmt
         .query_row(rusqlite::params_from_iter(param_values), |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
         }) {
         Ok(row) => Some(row),
         Err(rusqlite::Error::QueryReturnedNoRows) => None,
         Err(err) => return Err(sql_err(err)),
     };
-    if let Some((kb, stored_model, stored_dim)) = mismatch {
+    if let Some((kb, stored_model, stored_dim, stored_bytes)) = mismatch {
         return Err(FesError::new(
             ErrorCode::SchemaMismatch,
             format!(
-                "vector dimension mismatch in KB '{kb}': stored idx_vec_chunk.dim={stored_dim} (model '{stored_model}') != active model '{model_id}' expected dim={expected_dim}"
+                "vector dimension mismatch in KB '{kb}': stored idx_vec_chunk.dim={stored_dim} ({stored_bytes} bytes, model '{stored_model}') != active model '{model_id}' expected dim={expected_dim} ({expected_bytes} bytes)"
             ),
         )
         .with_suggestion(
@@ -539,11 +542,21 @@ mod tests {
             .suggestion()
             .is_some_and(|s| s.contains("fes sync --embed")));
 
-        // Corrupting vec_blob byte length while leaving dim=8 also fails fast instead of skipping.
+        // Corrupting vec_blob byte length while leaving dim=8 fails fast in BOTH
+        // verify_stored_vector_dimensions and search_cosine_chunks instead of silently skipping.
         idx.connection().execute(
             "UPDATE idx_vec_chunk SET dim = 8, vec_blob = ?1 WHERE kb = 'vecs'",
             params![f32_slice_to_le_bytes(&[1.0_f32; 4])],
         )?;
+        let Err(err_verify_blob) =
+            verify_stored_vector_dimensions(&idx, &["vecs".to_owned()], "test-model", 8)
+        else {
+            return Err(
+                "expected SchemaMismatch from verify_stored_vector_dimensions on truncated blob"
+                    .into(),
+            );
+        };
+        assert_eq!(err_verify_blob.code, ErrorCode::SchemaMismatch);
         let Err(err_blob) =
             search_cosine_chunks(&idx, &["vecs".to_owned()], "test-model", &[0.5_f32; 8])
         else {

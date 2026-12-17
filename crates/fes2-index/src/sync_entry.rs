@@ -7,7 +7,9 @@ use fes2_model::{
 use fes2_patch::{
     compute_blake3_hex, evaluate_verification, parse_entry_lenient, parse_meta_jsonl, ParsedEntry,
 };
-use fes2_protocols::{project_entry_protocols_with_policy, ProtocolProjections};
+use fes2_protocols::{
+    project_entry_protocols_with_context, ProtocolProjections, VerificationEvalContext,
+};
 use rusqlite::{params, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -59,6 +61,7 @@ pub(crate) fn index_single_md_file(
     f: &DiskFileStat,
     already_deleted_id: Option<&str>,
     has_rtree: bool,
+    known_kbs: &[String],
 ) -> Result<Option<String>, FesError> {
     let raw = std::fs::read_to_string(&f.abs_path).map_err(|err| {
         crate::fs_scan::io_to_fes_error(
@@ -87,13 +90,16 @@ pub(crate) fn index_single_md_file(
     if already_deleted_id != Some(eid.as_str()) {
         delete_entry_rows(tx, src.kb_name, eid.as_str(), has_rtree)?;
     }
-    let proj = project_entry_protocols_with_policy(
+    let proj = project_entry_protocols_with_context(
         src.kb_name,
         eid.as_str(),
         src.schema.types.get(entry_type),
         &parsed,
         &meta_records,
-        &src.schema.epistemic,
+        VerificationEvalContext {
+            policy: &src.schema.epistemic,
+            known_kbs: Some(known_kbs),
+        },
     );
     insert_entry_and_fts_rows(
         tx,
@@ -106,6 +112,7 @@ pub(crate) fn index_single_md_file(
             parsed: &parsed,
             meta_records: &meta_records,
             policy: &src.schema.epistemic,
+            known_kbs,
             proj: &proj,
         },
     )?;
@@ -131,6 +138,7 @@ struct EntryInsertCtx<'a> {
     parsed: &'a ParsedEntry,
     meta_records: &'a [MetaRecord],
     policy: &'a EpistemicPolicySpec,
+    known_kbs: &'a [String],
     proj: &'a ProtocolProjections,
 }
 
@@ -159,7 +167,7 @@ fn insert_entry_and_fts_rows(
         .and_then(serde_json::Value::as_str);
     let fields_json = serde_json::to_string(&parsed.fields).unwrap_or_else(|_| "{}".to_owned());
     let (v_cnt, s_cnt, sw_cnt, corr_sw_cnt, ch_cnt) =
-        tally_meta_signals(parsed, ctx.meta_records, ctx.policy);
+        tally_meta_signals(parsed, ctx.meta_records, ctx.policy, ctx.known_kbs);
 
     tx.execute(
         "INSERT INTO idx_entry (
@@ -231,8 +239,10 @@ fn tally_meta_signals(
     doc: &ParsedEntry,
     records: &[MetaRecord],
     policy: &EpistemicPolicySpec,
+    known_kbs: &[String],
 ) -> (i64, i64, i64, i64, i64) {
-    let active_verifs = crate::epistemic::active_verification_indices(records, policy);
+    let active_verifs =
+        crate::epistemic::active_verification_indices_with_kbs(records, policy, Some(known_kbs));
     let resolved_superseded_ids: BTreeSet<&str> = records
         .iter()
         .filter(|r| r.resolved)

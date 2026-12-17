@@ -11,11 +11,14 @@ mod project_connective;
 mod project_helpers;
 
 pub use project::{
-    project_entry_protocols, project_entry_protocols_with_policy, AliasRow, EdgeRow, HubSpokeRow,
-    IdentifierRow, LocationRow, ProtocolProjections, QuantityRow, TemporalRow, VerificationRow,
+    project_entry_protocols, project_entry_protocols_with_context,
+    project_entry_protocols_with_policy, AliasRow, EdgeRow, HubSpokeRow, IdentifierRow,
+    LocationRow, ProtocolProjections, QuantityRow, TemporalRow, VerificationEvalContext,
+    VerificationRow,
 };
 pub use project_helpers::{
-    is_kb_self_citation_ref, is_promoting_verification, normalize_address, parse_temporal_bounds,
+    is_kb_self_citation_ref, is_kb_self_citation_ref_with_kbs, is_promoting_verification,
+    is_promoting_verification_with_kbs, normalize_address, parse_temporal_bounds,
 };
 
 pub const KNOWN_PROTOCOLS: &[&str] = &[

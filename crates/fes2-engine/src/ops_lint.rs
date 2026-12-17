@@ -404,6 +404,23 @@ fn check_links_and_epistemic(
                 ep.state.as_str()
             ),
         ));
+    } else if direct_status.is_some_and(|s| s.eq_ignore_ascii_case("supported"))
+        && !matches!(
+            ep.state,
+            EpistemicState::Supported | EpistemicState::Verified
+        )
+    {
+        findings.push(LintFinding::new(
+            handle.name(),
+            Some(id.to_owned()),
+            rel_path,
+            LintSeverity::Warning,
+            "status_epistemic_mismatch",
+            format!(
+                "frontmatter status is 'supported' while computed epistemic_state is '{}'",
+                ep.state.as_str()
+            ),
+        ));
     }
     if ep.stale_anchors > 0 {
         findings.push(LintFinding::new(

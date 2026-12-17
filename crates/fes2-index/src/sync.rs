@@ -25,9 +25,10 @@ impl SqliteIndex {
     /// Incrementally synchronizes SQLite derived tables against disk `.md` and `.kb/meta/*.jsonl` files.
     pub fn sync_kb(&mut self, src: &KbDiskSource<'_>) -> Result<KbSyncStats, FesError> {
         let has_rtree = self.has_rtree_support();
-        let schema_hash = format!("v2-fts2:{}", compute_blake3_hex(src.schema_raw.as_bytes()));
+        let schema_hash = format!("v2-fts3:{}", compute_blake3_hex(src.schema_raw.as_bytes()));
         let md_files = collect_markdown_files(src.root_dir, src.schema)?;
         let meta_files = collect_meta_files(src.root_dir)?;
+        let pre_registered_kbs = self.known_library_kbs.clone();
 
         let tx = self
             .conn
@@ -38,6 +39,8 @@ impl SqliteIndex {
                     format!("failed to begin sync tx: {err}"),
                 )
             })?;
+
+        let known_kbs = collect_known_kbs(&tx, &pre_registered_kbs, src.kb_name)?;
 
         let prev_schema_hash: Option<String> = tx
             .query_row(
@@ -116,7 +119,7 @@ impl SqliteIndex {
                 _ => None,
             };
             if let Some(indexed_id) =
-                index_single_md_file(&tx, src, f, already_deleted_id, has_rtree)?
+                index_single_md_file(&tx, src, f, already_deleted_id, has_rtree, &known_kbs)?
             {
                 upsert_file_stat(&tx, src.kb_name, f, "md", &indexed_id)?;
                 stats.files_indexed += 1;
@@ -128,6 +131,23 @@ impl SqliteIndex {
         tx.commit().map_err(sql_err)?;
         Ok(stats)
     }
+}
+
+fn collect_known_kbs(
+    tx: &Transaction<'_>,
+    pre_registered: &BTreeSet<String>,
+    current_kb: &str,
+) -> Result<Vec<String>, FesError> {
+    let mut kbs: BTreeSet<String> = pre_registered.clone();
+    kbs.insert(current_kb.to_owned());
+    let mut stmt = tx.prepare("SELECT kb FROM idx_kb_state").map_err(sql_err)?;
+    let rows = stmt
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(sql_err)?;
+    for row in rows {
+        kbs.insert(row.map_err(sql_err)?);
+    }
+    Ok(kbs.into_iter().collect())
 }
 
 fn sync_meta_files(

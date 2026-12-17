@@ -376,7 +376,8 @@ pub fn exec_queue_absorb(
     let raw = handle.read_entry_raw(&rel_path)?;
     let parsed = parse_entry_lenient(&raw, &clean_id)?;
     let eid = EntryId::parse_lenient(&clean_id)?;
-    let records = read_meta_with_status(handle, &eid, &parsed)?;
+    let known_kbs = scoped.all_library_kb_names();
+    let records = read_meta_with_status(handle, &eid, &parsed, &known_kbs)?;
     let scope = scoped.read_scope();
     let epistemic = compute_epistemic_summary(index, handle.name(), &clean_id, &scope)?;
     Ok(MetaOutcome {

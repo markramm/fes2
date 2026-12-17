@@ -162,6 +162,12 @@ pub fn sync_specific_kbs(
     index: &mut SqliteIndex,
     kb_names: &[String],
 ) -> Result<(usize, usize), FesError> {
+    let all_kbs: Vec<String> = ctx
+        .kb_names()
+        .into_iter()
+        .chain(ctx.unreadable_kbs().iter().map(|u| u.kb.clone()))
+        .collect();
+    index.set_known_library_kbs(all_kbs);
     let mut indexed = 0usize;
     let mut removed = 0usize;
     let mut demoted: Vec<(String, FesError)> = Vec::new();

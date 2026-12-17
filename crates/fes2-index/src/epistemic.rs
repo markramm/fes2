@@ -16,21 +16,33 @@ pub fn normalize_anchor_quote(quote: Option<&str>) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-pub use fes2_protocols::{is_kb_self_citation_ref, is_promoting_verification};
+pub use fes2_protocols::{
+    is_kb_self_citation_ref, is_kb_self_citation_ref_with_kbs, is_promoting_verification,
+    is_promoting_verification_with_kbs,
+};
 
 /// Returns the indices of active (latest, non-superseded) promoting `Verification` records per `(target, quote)`.
 pub fn active_verification_indices(
     records: &[MetaRecord],
     policy: &EpistemicPolicySpec,
 ) -> BTreeSet<usize> {
+    active_verification_indices_with_kbs(records, policy, None)
+}
+
+/// Library-aware variant of `active_verification_indices`.
+pub fn active_verification_indices_with_kbs(
+    records: &[MetaRecord],
+    policy: &EpistemicPolicySpec,
+    known_kbs: Option<&[String]>,
+) -> BTreeSet<usize> {
     let superseded_ids: BTreeSet<&str> = records
         .iter()
-        .filter(|r| r.resolved || is_promoting_verification(r, policy))
+        .filter(|r| r.resolved || is_promoting_verification_with_kbs(r, policy, known_kbs))
         .filter_map(|r| r.supersedes.as_deref())
         .collect();
     let mut latest_by_anchor: BTreeMap<(String, Option<String>), usize> = BTreeMap::new();
     for (idx, rec) in records.iter().enumerate() {
-        if !is_promoting_verification(rec, policy)
+        if !is_promoting_verification_with_kbs(rec, policy, known_kbs)
             || rec.resolved
             || superseded_ids.contains(rec.id.as_str())
         {
@@ -245,7 +257,7 @@ fn find_compromised_premises(
             !scope.contains(&dep_kb) || via_kb.as_deref().is_some_and(|v| !scope.contains(v));
         let key = (dep_kb.clone(), dep_id.clone());
         let inserted = if is_restricted {
-            visited_restricted.insert(key)
+            !visited_visible.contains(&key) && visited_restricted.insert(key)
         } else {
             visited_visible.insert(key)
         };
@@ -254,8 +266,9 @@ fn find_compromised_premises(
         }
     }
 
-    let mut compromised = Vec::new();
-    let mut seen_redacted_states: BTreeSet<EpistemicState> = BTreeSet::new();
+    let mut visible_compromised = Vec::new();
+    let mut visible_compromised_keys: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut restricted_failures: Vec<((String, String), EpistemicState)> = Vec::new();
     while let Some((dep_kb, dep_id, is_restricted)) = queue.pop_front() {
         let exists: bool = conn
             .query_row(
@@ -266,7 +279,8 @@ fn find_compromised_premises(
             .unwrap_or(false);
         if !exists {
             if !is_restricted {
-                compromised.push(CompromisedDep {
+                visible_compromised_keys.insert((dep_kb.clone(), dep_id.clone()));
+                visible_compromised.push(CompromisedDep {
                     kb: dep_kb,
                     id: dep_id,
                     state: EpistemicState::Unverified,
@@ -282,16 +296,10 @@ fn find_compromised_premises(
         };
         if let Some((fail_state, reason)) = signals.local_failure_state() {
             if is_restricted {
-                if seen_redacted_states.insert(fail_state) {
-                    compromised.push(CompromisedDep {
-                        kb: REDACTED_KB.to_owned(),
-                        id: REDACTED_ID.to_owned(),
-                        state: fail_state,
-                        reason: "restricted premise is compromised".to_owned(),
-                    });
-                }
+                restricted_failures.push(((dep_kb.clone(), dep_id.clone()), fail_state));
             } else {
-                compromised.push(CompromisedDep {
+                visible_compromised_keys.insert((dep_kb.clone(), dep_id.clone()));
+                visible_compromised.push(CompromisedDep {
                     kb: dep_kb.clone(),
                     id: dep_id.clone(),
                     state: fail_state,
@@ -314,7 +322,33 @@ fn find_compromised_premises(
             }
         }
     }
-    Ok(compromised)
+    append_redacted_compromised_premises(
+        &mut visible_compromised,
+        &visible_compromised_keys,
+        restricted_failures,
+    );
+    Ok(visible_compromised)
+}
+
+fn append_redacted_compromised_premises(
+    visible: &mut Vec<CompromisedDep>,
+    visible_keys: &BTreeSet<(String, String)>,
+    restricted_failures: Vec<((String, String), EpistemicState)>,
+) {
+    let mut seen_redacted_states: BTreeSet<EpistemicState> = BTreeSet::new();
+    for (key, fail_state) in restricted_failures {
+        if visible_keys.contains(&key) {
+            continue;
+        }
+        if seen_redacted_states.insert(fail_state) {
+            visible.push(CompromisedDep {
+                kb: REDACTED_KB.to_owned(),
+                id: REDACTED_ID.to_owned(),
+                state: fail_state,
+                reason: "restricted premise is compromised".to_owned(),
+            });
+        }
+    }
 }
 
 fn outgoing_dependencies(
@@ -324,9 +358,12 @@ fn outgoing_dependencies(
 ) -> Result<Vec<(String, String, Option<String>)>, FesError> {
     let mut stmt = conn
         .prepare(
-            "SELECT dst_kb, dst_id, via_kb FROM idx_edge
-             WHERE src_kb = ?1 AND src_id = ?2 AND epistemic_role = 'depends_on'
-             ORDER BY dst_kb, dst_id",
+            "SELECT e.dst_kb, e.dst_id, e.via_kb, via.direct_status
+             FROM idx_edge e
+             LEFT JOIN idx_entry via
+               ON e.via_kb IS NOT NULL AND via.kb = e.via_kb AND via.id = e.via_id
+             WHERE e.src_kb = ?1 AND e.src_id = ?2 AND e.epistemic_role = 'depends_on'
+             ORDER BY e.dst_kb, e.dst_id",
         )
         .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
     let rows = stmt
@@ -335,13 +372,19 @@ fn outgoing_dependencies(
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
             ))
         })
         .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
 
     let mut out = Vec::new();
     for r in rows {
-        out.push(r.map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?);
+        let (dst_kb, dst_id, via_kb, via_status) =
+            r.map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
+        if is_refuted_status(via_status.as_deref()) {
+            continue;
+        }
+        out.push((dst_kb, dst_id, via_kb));
     }
     Ok(out)
 }

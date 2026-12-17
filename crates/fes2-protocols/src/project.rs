@@ -2,8 +2,8 @@ use crate::project_connective::project_connective;
 pub use crate::project_connective::EdgeRow;
 use crate::project_helpers::{
     eval_verification_state, field_as_f64, field_as_str, field_as_string_list,
-    is_promoting_verification, normalize_address, parse_temporal_bounds, resolve_slot_or_literal,
-    scale_to_micros, yaml_map_bool, yaml_map_str,
+    is_promoting_verification_with_kbs, normalize_address, parse_temporal_bounds,
+    resolve_slot_or_literal, scale_to_micros, yaml_map_bool, yaml_map_str,
 };
 use fes2_model::{split_entry_ref, EpistemicPolicySpec, MetaKind, MetaRecord, TypeSpec};
 use fes2_patch::{collapse_ascii_whitespace, ParsedEntry};
@@ -108,6 +108,13 @@ pub struct ProtocolProjections {
     pub edges: Vec<EdgeRow>,
 }
 
+/// Policy and optional library KB name list used when evaluating verification records.
+#[derive(Debug, Clone, Copy)]
+pub struct VerificationEvalContext<'a> {
+    pub policy: &'a EpistemicPolicySpec,
+    pub known_kbs: Option<&'a [String]>,
+}
+
 /// Projects protocol bindings and verification records for one entry into canonical row structs (ADR-0007).
 pub fn project_entry_protocols(
     kb: &str,
@@ -116,13 +123,17 @@ pub fn project_entry_protocols(
     parsed: &ParsedEntry,
     meta_records: &[MetaRecord],
 ) -> ProtocolProjections {
-    project_entry_protocols_with_policy(
+    let default_policy = EpistemicPolicySpec::default();
+    project_entry_protocols_with_context(
         kb,
         id,
         type_spec,
         parsed,
         meta_records,
-        &EpistemicPolicySpec::default(),
+        VerificationEvalContext {
+            policy: &default_policy,
+            known_kbs: None,
+        },
     )
 }
 
@@ -134,6 +145,28 @@ pub fn project_entry_protocols_with_policy(
     parsed: &ParsedEntry,
     meta_records: &[MetaRecord],
     policy: &EpistemicPolicySpec,
+) -> ProtocolProjections {
+    project_entry_protocols_with_context(
+        kb,
+        id,
+        type_spec,
+        parsed,
+        meta_records,
+        VerificationEvalContext {
+            policy,
+            known_kbs: None,
+        },
+    )
+}
+
+/// Projects protocol bindings and verification records honoring both `kb.yaml` policy and library KB names.
+pub fn project_entry_protocols_with_context(
+    kb: &str,
+    id: &str,
+    type_spec: Option<&TypeSpec>,
+    parsed: &ParsedEntry,
+    meta_records: &[MetaRecord],
+    eval_ctx: VerificationEvalContext<'_>,
 ) -> ProtocolProjections {
     let mut out = ProtocolProjections::default();
     if let Some(tspec) = type_spec {
@@ -171,7 +204,14 @@ pub fn project_entry_protocols_with_policy(
         }
     }
     project_aliases(kb, id, parsed, &mut out.aliases);
-    project_verifications(kb, id, parsed, meta_records, policy, &mut out.verifications);
+    project_verifications(
+        kb,
+        id,
+        parsed,
+        meta_records,
+        eval_ctx,
+        &mut out.verifications,
+    );
     out
 }
 
@@ -477,12 +517,14 @@ fn project_verifications(
     id: &str,
     parsed: &ParsedEntry,
     records: &[MetaRecord],
-    policy: &EpistemicPolicySpec,
+    eval_ctx: VerificationEvalContext<'_>,
     out: &mut Vec<VerificationRow>,
 ) {
     let superseded_ids: BTreeSet<&str> = records
         .iter()
-        .filter(|r| r.resolved || is_promoting_verification(r, policy))
+        .filter(|r| {
+            r.resolved || is_promoting_verification_with_kbs(r, eval_ctx.policy, eval_ctx.known_kbs)
+        })
         .filter_map(|r| r.supersedes.as_deref())
         .collect();
     for rec in records {

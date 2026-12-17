@@ -399,16 +399,19 @@ fn assert_edge_deactivation_and_empty_prov(engine: &Engine, local: &Principal) -
     )?;
     assert_eq!(self_state, EpistemicState::Unverified);
 
-    // Empty-provenance verification (no source_ref and no source_tier) never promotes.
-    let Outcome::Meta(m_empty) = engine.execute_as(
-        local,
-        verif_request("relaxed", "c-self", None, None, "empty provenance"),
-    )?
-    else {
-        return Err("expected Meta".into());
-    };
-    assert_eq!(m_empty.epistemic.state, EpistemicState::Unverified);
-    assert_eq!(m_empty.epistemic.verified_anchors, 0);
+    // Empty-provenance positive verification (no source_ref / source_hash) is rejected at write time.
+    let err_empty = engine
+        .execute_as(
+            local,
+            verif_request("relaxed", "c-self", None, None, "empty provenance"),
+        )
+        .err()
+        .ok_or("expected ValidationFailed for empty provenance verification")?;
+    assert_eq!(err_empty.code, ErrorCode::ValidationFailed);
+    assert_eq!(
+        get_epistemic(engine, local, "relaxed", "c-self")?.state,
+        EpistemicState::Unverified
+    );
 
     // Refuting supporting and contradicting sources deactivates their outgoing edges.
     create_claim(engine, local, "relaxed", "t-sup", BTreeMap::new())?;

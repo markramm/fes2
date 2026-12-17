@@ -207,9 +207,13 @@ fn finalize_patch_outcome(
         let diff = patched
             .changed
             .then(|| render_unified_diff(ctx.rel_path, ctx.current_raw, &patched.content));
-        let scope = ctx.scoped.read_scope();
-        let sim_ep =
-            simulate_dry_run_epistemic(ctx.handle, index, &scope, ctx.clean_id, &patched.parsed)?;
+        let sim_ep = simulate_dry_run_epistemic(
+            ctx.scoped,
+            ctx.handle,
+            index,
+            ctx.clean_id,
+            &patched.parsed,
+        )?;
         return Ok(WriteOutcome {
             library: ctx.scoped.library_name().to_owned(),
             entry_ref,
@@ -344,13 +348,14 @@ fn coerce_patch_ops(handle: &KbHandle, entry_type: &str, ops: &[PatchOp]) -> Vec
 }
 
 fn simulate_dry_run_epistemic(
+    scoped: &ScopedLibrary<'_>,
     handle: &KbHandle,
     index: &SqliteIndex,
-    scope: &fes2_model::ReadScope,
     clean_id: &str,
     patched_doc: &fes2_patch::ParsedEntry,
 ) -> Result<EpistemicState, FesError> {
-    let current = compute_epistemic_summary(index, handle.name(), clean_id, scope)?;
+    let scope = scoped.read_scope();
+    let current = compute_epistemic_summary(index, handle.name(), clean_id, &scope)?;
     if patched_doc
         .fields
         .get("status")
@@ -369,13 +374,17 @@ fn simulate_dry_run_epistemic(
     }
     let eid = EntryId::parse_lenient(clean_id)?;
     let policy = &handle.schema().epistemic;
-    let meta = read_meta_with_status(handle, &eid, patched_doc)?;
+    let known_kbs = scoped.all_library_kb_names();
+    let meta = read_meta_with_status(handle, &eid, patched_doc, &known_kbs)?;
     if meta.iter().any(|m| {
-        fes2_index::epistemic::is_promoting_verification(&m.record, policy)
-            && matches!(
-                m.verification_status,
-                Some(VerificationStatus::Stale { .. })
-            )
+        fes2_index::epistemic::is_promoting_verification_with_kbs(
+            &m.record,
+            policy,
+            Some(&known_kbs),
+        ) && matches!(
+            m.verification_status,
+            Some(VerificationStatus::Stale { .. })
+        )
     }) {
         return Ok(EpistemicState::Stale);
     }

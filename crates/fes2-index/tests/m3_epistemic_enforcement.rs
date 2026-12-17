@@ -388,6 +388,7 @@ fn kb_yaml_require_primary_tier_is_honored_end_to_end() -> TestResult {
     )?;
 
     let mut idx = SqliteIndex::open_in_memory()?;
+    idx.set_known_library_kbs(["strict", "other-kb"]);
     let src = KbDiskSource {
         kb_name: "strict",
         root_dir: root,
