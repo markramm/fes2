@@ -85,7 +85,7 @@ fn durable_claim_rolls_back_md_patch_when_meta_append_fails() {
             durable: true,
         }))
         .unwrap_err();
-    assert_eq!(err.code, ErrorCode::IoError);
+    assert_eq!(err.code, ErrorCode::PermissionDenied);
     assert_eq!(
         std::fs::read(&md_path).unwrap(),
         orig_bytes,
@@ -102,7 +102,7 @@ fn durable_claim_rolls_back_md_patch_when_meta_append_fails() {
             durable: true,
         }))
         .unwrap_err();
-    assert_eq!(err2.code, ErrorCode::IoError);
+    assert_eq!(err2.code, ErrorCode::PermissionDenied);
     assert_eq!(std::fs::read(&md_path).unwrap(), orig_bytes);
 
     // Restore permissions before assertions/cleanup.
