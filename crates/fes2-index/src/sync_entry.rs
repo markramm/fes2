@@ -124,7 +124,8 @@ pub(crate) fn index_single_md_file(
         .get("type")
         .and_then(serde_json::Value::as_str)
         .unwrap_or("note");
-    let meta_records = read_entry_meta_records(src.root_dir, &eid).unwrap_or_default();
+    let meta_records =
+        crate::fs_scan::read_entry_meta_records(src.root_dir, &eid).unwrap_or_default();
     if eid.uses_hashed_meta_filename() {
         reconcile_hashed_meta_owner(tx, src.kb_name, &eid)?;
     }
@@ -531,41 +532,6 @@ fn extract_ref_strings(val: &serde_json::Value) -> Vec<String> {
     }
 }
 
-fn is_symlink_or_missing(path: &Path) -> bool {
-    match std::fs::symlink_metadata(path) {
-        Ok(meta) => meta.file_type().is_symlink(),
-        Err(_) => true,
-    }
-}
-
-fn read_entry_meta_records(root_dir: &Path, eid: &EntryId) -> Result<Vec<MetaRecord>, FesError> {
-    let kb_dir = root_dir.join(".kb");
-    let meta_dir = kb_dir.join("meta");
-    let meta_path = meta_dir.join(eid.encoded_meta_filename());
-    if is_symlink_or_missing(&kb_dir)
-        || is_symlink_or_missing(&meta_dir)
-        || is_symlink_or_missing(&meta_path)
-    {
-        return Ok(Vec::new());
-    }
-    let (Ok(canon_root), Ok(canon_meta)) = (
-        std::fs::canonicalize(root_dir),
-        std::fs::canonicalize(&meta_path),
-    ) else {
-        return Ok(Vec::new());
-    };
-    if !canon_meta.starts_with(&canon_root) {
-        return Ok(Vec::new());
-    }
-    let raw = crate::fs_scan::read_file_nofollow_to_string(&meta_path).map_err(|err| {
-        FesError::new(
-            ErrorCode::IoError,
-            format!("failed reading meta file '{}': {err}", meta_path.display()),
-        )
-    })?;
-    parse_meta_jsonl(&raw)
-}
-
 fn reconcile_hashed_meta_owner(
     tx: &Transaction<'_>,
     kb: &str,
@@ -574,28 +540,29 @@ fn reconcile_hashed_meta_owner(
     let meta_rel = format!(".kb/meta/{}", eid.encoded_meta_filename());
     let prev_id: Option<String> = tx
         .query_row(
-            "SELECT entry_id FROM idx_file_stat
-             WHERE kb = ?1 AND rel_path = ?2 AND kind IN ('meta', 'corrupt_meta')",
+            "SELECT entry_id FROM idx_file_stat WHERE kb = ?1 AND rel_path = ?2 AND kind IN ('meta', 'corrupt_meta')",
             params![kb, &meta_rel],
             |r| r.get(0),
         )
         .ok();
-    if let Some(old_id) = prev_id.filter(|old| old != eid.as_str()) {
-        tx.execute(
-            "UPDATE idx_file_stat SET entry_id = ?1 WHERE kb = ?2 AND rel_path = ?3",
-            params![eid.as_str(), kb, &meta_rel],
-        )
-        .map_err(sql_err)?;
-        tx.execute(
-            "DELETE FROM idx_meta_record WHERE kb = ?1 AND id = ?2",
-            params![kb, eid.as_str()],
-        )
-        .map_err(sql_err)?;
-        tx.execute(
-            "UPDATE idx_meta_record SET id = ?1 WHERE kb = ?2 AND id = ?3",
-            params![eid.as_str(), kb, &old_id],
-        )
-        .map_err(sql_err)?;
-    }
+    let Some(old_id) = prev_id.filter(|old| old != eid.as_str()) else {
+        return Ok(());
+    };
+    let (id, rel) = (eid.as_str(), meta_rel.as_str());
+    tx.execute(
+        "UPDATE idx_file_stat SET entry_id = ?1 WHERE kb = ?2 AND rel_path = ?3",
+        params![id, kb, rel],
+    )
+    .map_err(sql_err)?;
+    tx.execute(
+        "DELETE FROM idx_meta_record WHERE kb = ?1 AND id = ?2",
+        params![kb, id],
+    )
+    .map_err(sql_err)?;
+    tx.execute(
+        "UPDATE idx_meta_record SET id = ?1 WHERE kb = ?2 AND id = ?3",
+        params![id, kb, &old_id],
+    )
+    .map_err(sql_err)?;
     Ok(())
 }

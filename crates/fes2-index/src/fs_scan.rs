@@ -1,8 +1,9 @@
 use crate::schema_sql::SqliteIndex;
 use fes2_model::{
-    compute_superseded_layers, parse_artifact_manifest_jsonl, ErrorCode, FesError, KbSchema,
-    SupersededLayerIndex,
+    compute_superseded_layers, parse_artifact_manifest_jsonl, EntryId, ErrorCode, FesError,
+    KbSchema, MetaRecord, SupersededLayerIndex,
 };
+use fes2_patch::parse_meta_jsonl;
 use std::fs::OpenOptions;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -428,4 +429,42 @@ fn append_edge_and_rel_dump(
         lines.push(item.map_err(sql_err)?);
     }
     Ok(())
+}
+
+fn is_symlink_or_missing(path: &Path) -> bool {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta.file_type().is_symlink(),
+        Err(_) => true,
+    }
+}
+
+pub(crate) fn read_entry_meta_records(
+    root_dir: &Path,
+    eid: &EntryId,
+) -> Result<Vec<MetaRecord>, FesError> {
+    let kb_dir = root_dir.join(".kb");
+    let meta_dir = kb_dir.join("meta");
+    let meta_path = meta_dir.join(eid.encoded_meta_filename());
+    if is_symlink_or_missing(&kb_dir)
+        || is_symlink_or_missing(&meta_dir)
+        || is_symlink_or_missing(&meta_path)
+    {
+        return Ok(Vec::new());
+    }
+    let (Ok(canon_root), Ok(canon_meta)) = (
+        std::fs::canonicalize(root_dir),
+        std::fs::canonicalize(&meta_path),
+    ) else {
+        return Ok(Vec::new());
+    };
+    if !canon_meta.starts_with(&canon_root) {
+        return Ok(Vec::new());
+    }
+    let raw = read_file_nofollow_to_string(&meta_path).map_err(|err| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed reading meta file '{}': {err}", meta_path.display()),
+        )
+    })?;
+    parse_meta_jsonl(&raw)
 }

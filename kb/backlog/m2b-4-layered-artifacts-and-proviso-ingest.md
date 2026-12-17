@@ -8,7 +8,7 @@ kind: feature
 milestone: M2
 priority: medium
 rank: 4
-status: accepted
+status: done
 subtask_of: m2b-protocols-query-algebra-and-rest-sse
 touches:
   - fes2-model
