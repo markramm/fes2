@@ -155,7 +155,7 @@ pub enum Commands {
         /// Knowledge base identifier (defaults to slugified directory name)
         #[arg(long)]
         name: Option<String>,
-        /// Starter schema template (notes, research, editorial, software, empty)
+        /// Starter schema template (notes, research, editorial, software, vibecheck, empty)
         #[arg(long, value_enum, default_value = "notes")]
         template: CliTemplate,
     },

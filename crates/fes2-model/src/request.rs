@@ -30,6 +30,8 @@ pub enum InitTemplate {
     Editorial,
     /// Software architecture & pull-kanban (notes, ADRs, components, validations, conventions, backlog).
     Software,
+    /// Product-planning & visual design workspace (comps, framework notes, ADRs, designs, milestones, backlog).
+    Vibecheck,
     /// Minimal empty v2 `kb.yaml` with `note` only.
     Empty,
 }

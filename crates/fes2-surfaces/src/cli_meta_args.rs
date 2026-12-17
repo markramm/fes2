@@ -61,6 +61,8 @@ pub enum CliTemplate {
     Editorial,
     /// Software engineering: note, adr (auto-numbered), component, validation, convention, backlog_item
     Software,
+    /// Product planning & visual design: comp, framework_note, adr, design, milestone, backlog_item
+    Vibecheck,
     /// Minimal schema with plain `note` type only
     Empty,
 }
@@ -72,6 +74,7 @@ impl From<CliTemplate> for InitTemplate {
             CliTemplate::Research => Self::Research,
             CliTemplate::Editorial => Self::Editorial,
             CliTemplate::Software => Self::Software,
+            CliTemplate::Vibecheck => Self::Vibecheck,
             CliTemplate::Empty => Self::Empty,
         }
     }

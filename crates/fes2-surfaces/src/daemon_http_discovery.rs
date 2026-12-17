@@ -22,10 +22,13 @@ pub(crate) fn handle_api_discovery(stream: &mut HttpStream, validated_origin: Op
                 { "method": "POST", "path": "/api/v2/rpc", "auth": "bearer_or_cookie" },
                 { "method": "POST", "path": "/api/v2/rpc/batch", "auth": "bearer_or_cookie", "max_batch_size": 64 },
                 { "method": "GET", "path": "/api/v2/events", "auth": "bearer_or_cookie", "query": ["kb", "since_seq"], "headers": ["Last-Event-ID"] },
+                { "method": "GET", "path": "/api/v2/assets/:kb/<path>", "auth": "bearer_or_cookie" },
+                { "method": "POST", "path": "/api/v2/assets/:kb/<path>", "auth": "bearer_or_cookie" },
                 { "method": "POST", "path": "/mcp", "auth": "bearer_or_cookie" }
             ],
             "sse_kb_filter": "?kb=<name>",
             "sse_replay_header": "Last-Event-ID",
+            "assets_endpoint": "/api/v2/assets/:kb/<path>",
             "schema_endpoint": "/api/v2/schema.json",
             "mcp_endpoint": "/mcp",
             "rpc_ops": build_rpc_ops_discovery()

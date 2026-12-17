@@ -12,6 +12,8 @@ HTTP / SSE / MCP ENDPOINTS (loopback-only, Bearer token or HttpOnly session cook
   POST /api/v2/rpc              Execute JSON Request envelope against EngineSession
   POST /api/v2/rpc/batch        Execute ordered JSON array of up to 64 Request objects
   GET  /api/v2/events?kb=<name> Stream SSE events (supports Last-Event-ID / ?since_seq=<u64> replay)
+  GET  /api/v2/assets/:kb/<path> Fetch a path-contained KB static asset (nosniff + sandbox CSP on active types)
+  POST /api/v2/assets/:kb/<path> Upload a path-contained KB static asset (atomic write, up to 4 MiB, emits SSE)
   POST /mcp                     Streamable HTTP MCP JSON-RPC 2.0 endpoint";
 
 #[derive(Debug, Clone, Args)]
