@@ -4,7 +4,7 @@ title: "M3.x: Fix fes commit on deleted and moved entries, preserve meta history
 type: backlog_item
 summary: "Fix fes commit so deleted entries commit cleanly, moved entries stage removal of their old path without creating duplicate IDs in HEAD, .git/index.lock contention retries with backoff, and fes delete retains .kb/meta history unless explicitly purged."
 kind: bug
-status: accepted
+status: done
 milestone: M3
 priority: high
 effort: S
