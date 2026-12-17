@@ -2,12 +2,12 @@
 id: m3-v1-compat-shim-and-cutover-parity-plan
 title: "M3.x: Evaluate v1 CLI/MCP compatibility shim, plugin-hook escape hatches, and ADR-to-code status alignment"
 type: backlog_item
-summary: "Evaluate a thin v1 CLI/MCP compatibility shim vs. lockstep consumer rewrites for incremental cutover, define extension boundaries for imperative v1 plugin hooks not expressible in kb.yaml v2, and reconcile ADR/design docs with implemented crates/ behavior."
+summary: "Record native FeS2 CLI/MCP cutover (no v1 compatibility shim), document extension boundaries for imperative v1 plugin hooks not expressible in kb.yaml v2, and reconcile ADR/design docs with implemented crates/ behavior."
 kind: feature
 status: proposed
 milestone: M3
 priority: medium
-effort: M
+effort: S
 rank: 0
 subtask_of: m3-migration-and-production-cutover
 tracks:
@@ -47,3 +47,7 @@ Ensure existing multi-KB skill suites and external operator UIs have a clear, lo
 - A written design decision records whether a v1 CLI/MCP compatibility shim is built or bypassed in favor of lockstep consumer updates, with an explicit test plan for downstream skill suites.
 - Imperative v1 plugin workflows have documented FeS2-native equivalents or external adapter contracts.
 - `kb/design.md` and `kb/adrs/` accurately distinguish implemented `crates/` behavior from planned backlog items, and `fes lint` passes cleanly.
+
+## Settled Decision
+
+Downstream consumers and automation are cutting over directly to native FeS2 CLI and MCP contracts, so no v1 CLI/MCP compatibility shim will be built. Remaining work covers documenting extension/adapter boundaries for imperative legacy plugin behaviors and reconciling `kb/design.md` and `kb/adrs/` with shipped `crates/` behavior.
