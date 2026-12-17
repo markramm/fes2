@@ -122,6 +122,29 @@ impl LibraryContext {
         self.unreadable_kbs.iter().find(|u| u.kb == name)
     }
 
+    pub(crate) fn refresh_kb_schema(&mut self, kb_name: &str) -> bool {
+        let Some(existing) = self.kbs.get(kb_name) else {
+            return false;
+        };
+        let schema_path = existing.root_dir().join("kb.yaml");
+        let Ok(disk_raw) = std::fs::read_to_string(&schema_path) else {
+            return false;
+        };
+        if disk_raw == existing.schema_raw() {
+            return false;
+        }
+        let Ok(updated) = load_kb_handle(
+            Some(existing.name()),
+            existing.root_dir(),
+            existing.storage(),
+            existing.retention(),
+        ) else {
+            return false;
+        };
+        self.kbs.insert(kb_name.to_owned(), updated);
+        true
+    }
+
     pub(crate) fn mark_kb_unreadable(&mut self, name: &str, err: &FesError) {
         if let Some(handle) = self.kbs.remove(name) {
             if !self.unreadable_kbs.iter().any(|u| u.kb == name) {

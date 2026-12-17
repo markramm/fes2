@@ -7,7 +7,10 @@ use crate::daemon_limits::{write_http_503, ConnectionPermit, DaemonConcurrency, 
 pub use crate::daemon_limits::{DEFAULT_MAX_CONCURRENT_CONNECTIONS, DEFAULT_MAX_SSE_SUBSCRIBERS};
 #[cfg(unix)]
 use crate::daemon_unix::bind_unix_socket;
-use fes2_engine::{AllowAllAuthorizer, Authorizer, Engine, EngineSession};
+use crate::daemon_watch::{arm_kb_watcher, run_watch_loop};
+use fes2_engine::{
+    is_read_only_request, AllowAllAuthorizer, Authorizer, Engine, EngineReadSession, EngineSession,
+};
 use fes2_model::{ErrorCode, FesError, Outcome, Principal, Request, RpcEnvelope};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -58,6 +61,7 @@ pub(crate) struct RpcWireRequest {
 
 pub(crate) struct DaemonState {
     pub session: Mutex<EngineSession>,
+    pub read_session: EngineReadSession,
     pub authorizer: Arc<dyn Authorizer>,
     pub policy_auth: bool,
     pub library_name: String,
@@ -92,6 +96,9 @@ impl DaemonState {
         principal: &Principal,
         request: Request,
     ) -> Result<Outcome, FesError> {
+        if is_read_only_request(&request) {
+            return self.read_session.execute_as(principal, request);
+        }
         let req_snapshot = request.clone();
         let outcome = {
             let mut session = self
@@ -177,6 +184,23 @@ impl DaemonHandle {
         self.state.concurrency.registered_sse_subscribers()
     }
 
+    pub fn read_session(&self) -> EngineReadSession {
+        self.state.read_session.clone()
+    }
+
+    /// Runs `f` while holding the daemon's serialized write/sync session lock.
+    pub fn with_write_session_lock<T, F>(&self, f: F) -> Result<T, FesError>
+    where
+        F: FnOnce(&mut EngineSession) -> T,
+    {
+        let mut guard = self
+            .state
+            .session
+            .lock()
+            .map_err(|_| FesError::new(ErrorCode::IoError, "daemon session lock poisoned"))?;
+        Ok(f(&mut guard))
+    }
+
     #[cfg(unix)]
     pub fn open_http_pair_stream(&self) -> Result<UnixStream, FesError> {
         let (client, mut server) = UnixStream::pair().map_err(|e| {
@@ -224,9 +248,12 @@ pub fn start_daemon(cfg: DaemonConfig) -> Result<DaemonHandle, FesError> {
     let session = Engine::new(&cfg.cwd)
         .with_authorizer(Arc::clone(&authorizer))
         .open_session()?;
+    let read_session = session.open_read_session()?;
+    let kb_root_map = session.kb_root_map();
     let mut kb_roots = session.kb_roots();
     kb_roots.sort();
     kb_roots.dedup();
+    let armed_watcher = arm_kb_watcher(&kb_root_map);
     let library_name = session.library_name().to_owned();
     let token_file = match cfg.token_file {
         Some(path) => path,
@@ -263,6 +290,7 @@ pub fn start_daemon(cfg: DaemonConfig) -> Result<DaemonHandle, FesError> {
 
     let state = Arc::new(DaemonState {
         session: Mutex::new(session),
+        read_session,
         authorizer,
         policy_auth,
         library_name: library_name.clone(),
@@ -287,9 +315,11 @@ pub fn start_daemon(cfg: DaemonConfig) -> Result<DaemonHandle, FesError> {
         threads.push(thread::spawn(move || accept_unix_loop(ul, unix_state)));
     }
 
-    let sync_ms = cfg.sync_interval_ms.max(50);
     let sync_state = Arc::clone(&state);
-    threads.push(thread::spawn(move || sync_watch_loop(sync_state, sync_ms)));
+    let fallback_ms = cfg.sync_interval_ms;
+    threads.push(thread::spawn(move || {
+        run_watch_loop(sync_state, armed_watcher, fallback_ms)
+    }));
 
     Ok(DaemonHandle {
         http_addr,
@@ -505,37 +535,6 @@ fn cwd_belongs_to_library(cwd: &Path, kb_roots: &[PathBuf]) -> bool {
         return false;
     };
     !discovered.is_empty() && discovered == kb_roots
-}
-
-fn sync_watch_loop(state: Arc<DaemonState>, interval_ms: u64) {
-    let step = Duration::from_millis(interval_ms);
-    while !state.is_shutting_down() {
-        thread::sleep(step);
-        if state.is_shutting_down() {
-            break;
-        }
-        let per_kb = {
-            let Ok(mut sess) = state.session.lock() else {
-                continue;
-            };
-            sess.sync_all_per_kb().ok()
-        };
-        if let Some(changes) = per_kb {
-            for delta in changes {
-                if delta.files_indexed > 0 || delta.files_removed > 0 {
-                    state.broadcast(DaemonEvent::for_kb(
-                        "fs.synced",
-                        delta.kb.clone(),
-                        json!({
-                            "kb": delta.kb,
-                            "files_indexed": delta.files_indexed,
-                            "files_removed": delta.files_removed,
-                        }),
-                    ));
-                }
-            }
-        }
-    }
 }
 
 pub(crate) fn build_rpc_ops_discovery() -> serde_json::Value {

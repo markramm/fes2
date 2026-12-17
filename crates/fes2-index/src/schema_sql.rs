@@ -361,6 +361,15 @@ impl SqliteIndex {
         self.known_library_kbs = kbs.into_iter().map(Into::into).collect();
     }
 
+    pub(crate) fn from_read_only_conns(conn: Connection, lease_conn: Option<Connection>) -> Self {
+        Self {
+            conn,
+            lease_conn,
+            write_tx_count: 0,
+            known_library_kbs: BTreeSet::new(),
+        }
+    }
+
     pub fn has_rtree_support(&self) -> bool {
         has_rtree_conn(&self.conn)
     }

@@ -3,7 +3,7 @@ use crate::mcp_schemas::tool_definitions;
 use crate::mcp_summary::summarize_outcome_for_mcp;
 use crate::mcp_tools::build_mcp_request;
 use fes2_engine::{Engine, EngineSession};
-use fes2_model::{ErrorCode, FesError, Principal};
+use fes2_model::{ErrorCode, FesError, Outcome, Principal, Request};
 use serde_json::{json, Value};
 use std::io::BufRead;
 use std::path::Path;
@@ -19,6 +19,16 @@ pub fn handle_mcp_message(
     principal: &Principal,
     raw: &str,
 ) -> McpDispatchResult {
+    handle_mcp_message_with(cwd, raw, |req| {
+        session.sync_for_request(principal, &req)?;
+        session.execute_as(principal, req)
+    })
+}
+
+pub fn handle_mcp_message_with<F>(cwd: &Path, raw: &str, exec: F) -> McpDispatchResult
+where
+    F: FnOnce(Request) -> Result<Outcome, FesError>,
+{
     let req: Value = match serde_json::from_str(raw) {
         Ok(v) => v,
         Err(err) => {
@@ -68,7 +78,7 @@ pub fn handle_mcp_message(
             response: Some(json_rpc_ok(req_id, json!({ "tools": tool_definitions() }))),
             event: None,
         },
-        "tools/call" => dispatch_tool_call(session, cwd, principal, req_id, &params),
+        "tools/call" => dispatch_tool_call_with(cwd, req_id, &params, exec),
         _ => McpDispatchResult {
             response: Some(json_rpc_error(
                 req_id,
@@ -80,13 +90,15 @@ pub fn handle_mcp_message(
     }
 }
 
-fn dispatch_tool_call(
-    session: &mut EngineSession,
+fn dispatch_tool_call_with<F>(
     cwd: &Path,
-    principal: &Principal,
     req_id: Value,
     params: &Value,
-) -> McpDispatchResult {
+    exec: F,
+) -> McpDispatchResult
+where
+    F: FnOnce(Request) -> Result<Outcome, FesError>,
+{
     let Some(name) = params.get("name").and_then(Value::as_str) else {
         return McpDispatchResult {
             response: Some(json_rpc_error(
@@ -99,9 +111,8 @@ fn dispatch_tool_call(
     };
     let args = params.get("arguments").cloned().unwrap_or(Value::Null);
     let outcome_res = build_mcp_request(name, &args, cwd).and_then(|req| {
-        session.sync_for_request(principal, &req)?;
         let req_clone = req.clone();
-        let out = session.execute_as(principal, req)?;
+        let out = exec(req)?;
         Ok((req_clone, out))
     });
 

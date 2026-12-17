@@ -3,7 +3,7 @@ use crate::daemon_auth::{
     extract_header_token, is_allowed_origin, is_json_content_type, is_loopback_authority,
     parse_http_headers, DaemonAuthStore, SESSION_TTL_SECS,
 };
-use crate::mcp::handle_mcp_message;
+use crate::mcp::handle_mcp_message_with;
 use fes2_model::{ErrorCode, FesError, Principal, Request, RpcEnvelope};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -297,22 +297,9 @@ fn handle_mcp_http(
         );
         return;
     };
-    let dispatched = {
-        let Ok(mut session) = state.session.lock() else {
-            write_json_response(
-                stream,
-                500,
-                "Internal Server Error",
-                &json!({ "error": "daemon session lock poisoned" }),
-                None,
-            );
-            return;
-        };
-        handle_mcp_message(&mut session, &state.cwd, principal, raw)
-    };
-    if let Some(event) = dispatched.event {
-        state.broadcast(event);
-    }
+    let dispatched = handle_mcp_message_with(&state.cwd, raw, |req| {
+        state.execute_and_broadcast(principal, req)
+    });
     match dispatched.response {
         Some(val) => write_json_response(stream, 200, "OK", &val, None),
         None => {
