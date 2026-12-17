@@ -411,6 +411,7 @@ fn migrate_coerces_mixed_scalars_for_inferred_text_fields() -> TestResult {
         max_entries: None,
         kb_name: None,
         pin_ids: false,
+        legacy_v1_move: true,
         ..MigrateRequest::default()
     }))?
     else {

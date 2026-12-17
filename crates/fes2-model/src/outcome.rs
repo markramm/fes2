@@ -2,7 +2,7 @@ use crate::artifact::{ArtifactAttachOutcome, ArtifactSliceOutcome, ArtifactVerif
 use crate::authz::{RetentionPolicy, StorageKind};
 use crate::epistemic::{EpistemicState, EpistemicSummary, MatchVerdict};
 use crate::error::{ErrorCode, FesError};
-use crate::meta::MetaStaleDiffOutcome;
+use crate::meta::{MetaInlineOutcome, MetaStaleDiffOutcome};
 pub use crate::outcome_lint::{
     BrokenLinkBreakdown, BrokenLinkClassification, KbLintSummary, LintFinding, LintOutcome,
     LintSeverity, QualifiedLinkDetail,
@@ -71,6 +71,8 @@ pub struct EntryHit {
     pub snippet: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub fields: BTreeMap<String, serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meta_fields: Option<BTreeMap<String, serde_json::Value>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -263,6 +265,14 @@ pub struct SyncOutcome {
     pub warnings: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RareFieldReport {
+    pub kb: String,
+    pub entry_type: String,
+    pub field: String,
+    pub count: usize,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MigrateOutcome {
     pub source: String,
@@ -297,6 +307,15 @@ pub struct MigrateOutcome {
     /// Per-link details for bare wikilinks rewritten under `--qualify-cross-kb-links`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub qualified_links: Vec<QualifiedLinkDetail>,
+    /// Per-field totals of declared frontmatter fields/sub-keys moved to `.kb/meta/*.jsonl`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub moved_fields: BTreeMap<String, usize>,
+    /// Per-KB, per-field totals of declared frontmatter fields/sub-keys moved to `.kb/meta/*.jsonl`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub per_kb_moved_fields: BTreeMap<String, BTreeMap<String, usize>>,
+    /// Fields declared in synthesized `kb.yaml` from fewer than 3 entries of their type.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rare_fields: Vec<RareFieldReport>,
     #[serde(default)]
     pub kbs_migrated: Vec<String>,
     pub files_scanned: usize,
@@ -364,6 +383,7 @@ pub enum Outcome {
     Write(WriteOutcome),
     Meta(MetaOutcome),
     MetaStaleDiff(MetaStaleDiffOutcome),
+    MetaInline(MetaInlineOutcome),
     Neighbors(NeighborsOutcome),
     Schema(SchemaOutcome),
     Lint(LintOutcome),
@@ -403,6 +423,7 @@ impl Outcome {
             | Self::Write(_)
             | Self::Meta(_)
             | Self::MetaStaleDiff(_)
+            | Self::MetaInline(_)
             | Self::Neighbors(_)
             | Self::Schema(_)
             | Self::Feedback(_)
@@ -438,6 +459,7 @@ impl Outcome {
             Self::Write(_) => "write",
             Self::Meta(_) => "meta",
             Self::MetaStaleDiff(_) => "meta_stale_diff",
+            Self::MetaInline(_) => "meta_inline",
             Self::Neighbors(_) => "neighbors",
             Self::Schema(_) => "schema",
             Self::Lint(_) => "lint",
@@ -487,6 +509,7 @@ impl Outcome {
             "write" => dec(kind, value, Self::Write),
             "meta" => dec(kind, value, Self::Meta),
             "meta_stale_diff" => dec(kind, value, Self::MetaStaleDiff),
+            "meta_inline" => dec(kind, value, Self::MetaInline),
             "neighbors" => dec(kind, value, Self::Neighbors),
             "schema" => dec(kind, value, Self::Schema),
             "lint" => dec(kind, value, Self::Lint),

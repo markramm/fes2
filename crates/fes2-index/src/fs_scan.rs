@@ -512,5 +512,6 @@ pub(crate) fn read_entry_meta_records(
             format!("failed reading meta file '{}': {err}", meta_path.display()),
         )
     })?;
-    parse_meta_jsonl(&raw)
+    let records = parse_meta_jsonl(&raw)?;
+    Ok(fes2_model::active_records_after_delete(&records).to_vec())
 }

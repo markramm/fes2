@@ -37,6 +37,7 @@ pub(crate) fn expected_type_hint(fspec: &FieldSpec) -> String {
                 )
             }
         }
+        FieldType::Any => "any JSON value".to_owned(),
     }
 }
 
@@ -138,6 +139,7 @@ pub(crate) fn validate_field_recursive(
                 violations.push(v);
             }
         }
+        FieldType::Any => {}
     }
 }
 
@@ -291,7 +293,7 @@ fn check_scalar_or_ref_value(
                 actual: Some(val.to_string()),
             })
         }
-        FieldType::List | FieldType::Object => None,
+        FieldType::List | FieldType::Object | FieldType::Any => None,
     }
 }
 

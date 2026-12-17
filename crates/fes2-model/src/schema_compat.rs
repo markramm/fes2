@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 /// Known top-level `kb.yaml` keys stored in `KbSchema.extra` that are recognized by FeS2 or
 /// ADR-0055 and therefore should NOT trigger an `unknown_schema_key` lint warning.
-const RECOGNIZED_EXTRA_TOP_LEVEL_KEYS: &[&str] = &["cold_copy_strip_sections", "meta_fields"];
+const RECOGNIZED_EXTRA_TOP_LEVEL_KEYS: &[&str] = &["cold_copy_strip_sections"];
 
 /// Recorded unknown `type:` name encountered on a Format-1 `kb.yaml` field (degraded to `Text`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +34,7 @@ pub fn parse_known_field_type(raw: &str) -> Option<FieldType> {
         "object" => Some(FieldType::Object),
         "ref" | "object-ref" | "object_ref" => Some(FieldType::Ref),
         "ref_list" | "ref-list" => Some(FieldType::RefList),
+        "any" => Some(FieldType::Any),
         _ => None,
     }
 }
@@ -226,6 +227,7 @@ impl KbSchema {
             version: 1,
             schema_version: None,
             meta_format_version: None,
+            meta_fields: Vec::new(),
             name: name.into(),
             description: None,
             read_only: false,
@@ -270,6 +272,24 @@ impl KbSchema {
             return !allow;
         }
         !self.is_format1()
+    }
+
+    /// Returns parsed, deduplicated effective `meta_fields` declarations for `entry_type`
+    /// (merging KB-level `meta_fields` and per-type `meta_fields`).
+    pub fn effective_meta_fields(
+        &self,
+        entry_type: Option<&str>,
+    ) -> Vec<crate::meta_decl::MetaFieldDecl> {
+        let mut raw = self.meta_fields.clone();
+        if let Some(tspec) = entry_type.and_then(|t| self.types.get(t)) {
+            raw.extend(tspec.meta_fields.iter().cloned());
+        }
+        crate::meta_decl::parse_and_validate_meta_field_list("kb.yaml", &raw).unwrap_or_default()
+    }
+
+    /// Returns `true` when any KB-level or per-type `meta_fields` are declared.
+    pub fn has_declared_meta_fields(&self) -> bool {
+        !self.meta_fields.is_empty() || self.types.values().any(|t| !t.meta_fields.is_empty())
     }
 
     /// Returns `true` when `kb.yaml` declares a `meta_format_version` unsupported by this binary.

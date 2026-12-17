@@ -276,8 +276,7 @@ pub(crate) fn build_queue_item_from_row(
         reconcile_row_lease_with_disk(handle, &row, &disk_status, &fields, slots, lease);
     let priority = fields
         .get(&slots.priority_field)
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+        .and_then(fes2_model::value_as_key_str);
     let rank = fields.get(&slots.rank_field).and_then(Value::as_f64);
     let blocked_by = extract_blocked_by(&fields, &slots.blocked_by_field);
     let depends_on = extract_blocked_by(&fields, "depends_on");

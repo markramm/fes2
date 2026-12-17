@@ -62,6 +62,7 @@ pub(crate) fn build_query_request(q: QueryArgs) -> Result<Request, FesError> {
         since: q.since,
         until: q.until,
         include_fields: q.include_fields,
+        with_meta_fields: q.with_meta_fields,
         fields,
         facets_only: q.facets_only,
         limit: q.limit,
@@ -133,6 +134,7 @@ pub(crate) fn build_tags_request(t: TagsArgs) -> Result<Request, FesError> {
         since: t.since,
         until: t.until,
         include_fields: false,
+        with_meta_fields: false,
         fields: Vec::new(),
         facets_only: false,
         limit: 1,
@@ -207,6 +209,7 @@ pub(crate) fn build_timeline_request(t: TimelineArgs) -> Result<Request, FesErro
         since,
         until,
         include_fields: t.include_fields,
+        with_meta_fields: false,
         fields,
         facets_only: false,
         limit: t.limit,
@@ -334,6 +337,8 @@ pub(crate) fn build_migrate_request(m: MigrateArgs, base_cwd: &Path) -> Request 
         normalize_types: m.normalize_types,
         type_map: m.type_map.map(resolve),
         qualify_cross_kb_links: m.qualify_cross_kb_links,
+        inline: m.inline,
+        legacy_v1_move: false,
     })
 }
 

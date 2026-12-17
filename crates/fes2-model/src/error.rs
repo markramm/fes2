@@ -12,6 +12,7 @@ pub enum ErrorCode {
     TransitionDenied,
     Conflict,
     TruncatedReadWriteRefused,
+    MetaItemUnmatched,
     UnsafeYamlConstruct,
     SchemaMismatch,
     LibraryTrustViolation,
@@ -55,6 +56,7 @@ impl ErrorCode {
             Self::TransitionDenied => "TRANSITION_DENIED",
             Self::Conflict => "CONFLICT",
             Self::TruncatedReadWriteRefused => "TRUNCATED_READ_WRITE_REFUSED",
+            Self::MetaItemUnmatched => "META_ITEM_UNMATCHED",
             Self::UnsafeYamlConstruct => "UNSAFE_YAML_CONSTRUCT",
             Self::SchemaMismatch => "SCHEMA_MISMATCH",
             Self::LibraryTrustViolation => "LIBRARY_TRUST_VIOLATION",
@@ -78,6 +80,7 @@ impl ErrorCode {
             | Self::TransitionDenied
             | Self::Conflict
             | Self::TruncatedReadWriteRefused
+            | Self::MetaItemUnmatched
             | Self::UnsafeYamlConstruct
             | Self::SchemaMismatch
             | Self::LibraryTrustViolation

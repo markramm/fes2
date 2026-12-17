@@ -7,12 +7,11 @@ use fes2_index::{
 };
 use fes2_model::{
     Capability, EntryId, EntryProjection, ErrorCode, FesError, GetRequest, KbSchema,
-    MetaAnchorTarget, MetaListRequest, MetaOutcome, MetaRecordWithStatus, NeighborsOutcome,
-    NeighborsRequest, QueryOutcome, QueryRequest, SectionOutcome, SectionRequest,
+    MetaAnchorTarget, MetaListRequest, MetaOutcome, NeighborsOutcome, NeighborsRequest,
+    QueryOutcome, QueryRequest, SectionOutcome, SectionRequest,
 };
 use fes2_patch::{
-    compute_blake3_hex, compute_layer_hashes, compute_stale_anchor_diff, compute_target_hash,
-    evaluate_verification_with_superseded_layers, parse_entry_lenient, parse_meta_jsonl,
+    compute_blake3_hex, compute_layer_hashes, compute_target_hash, parse_entry_lenient,
 };
 
 pub fn exec_query(
@@ -57,6 +56,8 @@ pub fn exec_query(
     )?;
     if suppress_hits {
         outcome.hits.clear();
+    } else if req.with_meta_fields {
+        crate::ops_read_meta::hydrate_query_hits_meta_fields(scoped, &mut outcome.hits)?;
     }
     if req.kbs.is_empty() {
         let unreadable = scoped.unreadable_kbs();
@@ -88,14 +89,19 @@ pub fn exec_get(
     }
     let (handle, clean_id, rel_path) =
         locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Read)?;
-    load_entry_projection(
+    let mut proj = load_entry_projection(
         scoped,
         index,
         handle,
         &clean_id,
         &rel_path,
         req.max_body_lines,
-    )
+    )?;
+    if req.with_meta_fields {
+        let eid = EntryId::parse_lenient(&clean_id)?;
+        crate::ops_read_meta::hydrate_entry_meta_fields(handle, &eid, &mut proj)?;
+    }
+    Ok(proj)
 }
 
 pub fn exec_get_many(
@@ -138,7 +144,8 @@ pub(crate) fn load_entry_projection(
     let epistemic = compute_epistemic_summary(index, handle.name(), id, &scope)?;
 
     let full_body = parsed.body_str();
-    let (body, body_truncated) = truncate_body_lines(full_body, max_body_lines);
+    let (body, body_truncated) =
+        crate::ops_read_meta::truncate_body_lines(full_body, max_body_lines);
 
     let eid = EntryId::parse_lenient(id)?;
     let known_kbs = scoped.all_library_kb_names();
@@ -162,6 +169,9 @@ pub(crate) fn load_entry_projection(
         frontmatter_lines: parsed.frontmatter_lines,
         body_lines: parsed.body_lines,
         fields: parsed.fields.clone(),
+        meta_fields: None,
+        meta_field_stale: Vec::new(),
+        meta_field_orphaned: Vec::new(),
         epistemic,
         spans: parsed.span_infos(),
         body,
@@ -171,18 +181,6 @@ pub(crate) fn load_entry_projection(
         from_index: false,
         warnings,
     })
-}
-
-fn truncate_body_lines(full_body: &str, max_body_lines: Option<usize>) -> (String, bool) {
-    let Some(max_l) = max_body_lines else {
-        return (full_body.to_owned(), false);
-    };
-    let all_lines: Vec<&str> = full_body.lines().collect();
-    if all_lines.len() > max_l {
-        (all_lines[..max_l].join("\n"), true)
-    } else {
-        (full_body.to_owned(), false)
-    }
 }
 
 pub(crate) fn load_entry_projection_from_index(
@@ -202,7 +200,8 @@ pub(crate) fn load_entry_projection_from_index(
         serde_json::from_str(&rec.fields_json).unwrap_or_default();
     let scope = crate::ops_orient_index::build_orient_read_scope(scoped, true);
     let epistemic = compute_epistemic_summary(index, kb, id, &scope)?;
-    let (body, body_truncated) = truncate_body_lines(&rec.body_text, max_body_lines);
+    let (body, body_truncated) =
+        crate::ops_read_meta::truncate_body_lines(&rec.body_text, max_body_lines);
     let body_hash = compute_blake3_hex(rec.body_text.as_bytes());
     let warnings = scoped
         .resolve_kb_for(Some(kb), Capability::Read)
@@ -224,6 +223,9 @@ pub(crate) fn load_entry_projection_from_index(
         frontmatter_lines: rec.frontmatter_lines,
         body_lines: rec.body_lines,
         fields,
+        meta_fields: None,
+        meta_field_stale: Vec::new(),
+        meta_field_orphaned: Vec::new(),
         epistemic,
         spans: rec.spans,
         body,
@@ -509,89 +511,4 @@ pub(crate) fn locate_indexed_entry(
     }
 }
 
-pub(crate) fn read_meta_with_status(
-    handle: &KbHandle,
-    eid: &EntryId,
-    parsed: &fes2_patch::ParsedEntry,
-    known_kbs: &[String],
-) -> Result<Vec<MetaRecordWithStatus>, FesError> {
-    let Some(raw) = handle.read_meta_raw(eid)? else {
-        return Ok(Vec::new());
-    };
-    let recs = parse_meta_jsonl(&raw).map_err(|err| {
-        FesError::new(
-            err.code,
-            format!(".kb/meta/{}: {}", eid.encoded_meta_filename(), err.message),
-        )
-    })?;
-    let mut superseded_by: std::collections::HashMap<String, String> =
-        std::collections::HashMap::new();
-    let policy = &handle.schema().epistemic;
-    for rec in &recs {
-        if rec.resolved
-            || fes2_index::epistemic::is_promoting_verification_with_kbs(
-                rec,
-                policy,
-                Some(known_kbs),
-            )
-        {
-            if let Some(old_id) = &rec.supersedes {
-                superseded_by.insert(old_id.clone(), rec.id.clone());
-            }
-        }
-    }
-    let mut latest_promoting_by_anchor: std::collections::HashMap<
-        (String, Option<String>, Option<String>),
-        String,
-    > = std::collections::HashMap::new();
-    for rec in &recs {
-        if rec.resolved
-            || !fes2_index::epistemic::is_promoting_verification_with_kbs(
-                rec,
-                policy,
-                Some(known_kbs),
-            )
-            || superseded_by.contains_key(&rec.id)
-        {
-            continue;
-        }
-        if fes2_index::epistemic::is_migrated_meta_record(rec) {
-            continue;
-        }
-        let key = fes2_index::epistemic::verification_anchor_key(rec);
-        if let Some(prev_id) = latest_promoting_by_anchor.insert(key, rec.id.clone()) {
-            superseded_by
-                .entry(prev_id)
-                .or_insert_with(|| rec.id.clone());
-        }
-    }
-    let superseded_layers = crate::ops_artifact_store::load_kb_superseded_layers(handle)?;
-    Ok(recs
-        .into_iter()
-        .map(|record| {
-            let verification_status = if record.kind == fes2_model::MetaKind::Verification {
-                if let Some(by) = superseded_by.get(&record.id) {
-                    Some(fes2_model::VerificationStatus::Superseded {
-                        superseded_by: by.clone(),
-                    })
-                } else {
-                    evaluate_verification_with_superseded_layers(
-                        parsed,
-                        &record,
-                        Some(&superseded_layers),
-                    )
-                }
-            } else {
-                None
-            };
-            let stale_diff = verification_status
-                .as_ref()
-                .and_then(|st| compute_stale_anchor_diff(parsed, &record, st));
-            MetaRecordWithStatus {
-                record,
-                verification_status,
-                stale_diff,
-            }
-        })
-        .collect())
-}
+pub(crate) use crate::ops_read_meta::read_meta_with_status;

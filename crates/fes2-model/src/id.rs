@@ -122,34 +122,10 @@ impl EntryId {
     }
 
     /// Flat `%2F`-encoded `.kb/meta/<encoded-id>.jsonl` filename (ADR-0001 §4).
-    /// IDs `<= 180` chars preserve their exact direct `<encoded>.jsonl` filename; longer legacy
+    /// IDs `<= 180` UTF-8 bytes preserve their exact direct `<encoded>.jsonl` filename; longer
     /// IDs map deterministically to a bounded `<prefix>--h<32-hex>.jsonl` filename (`<= 180` bytes).
     pub fn encoded_meta_filename(&self) -> String {
-        let direct = encode_direct_meta_stem(&self.0);
-        if self.0.len() <= MAX_ENTRY_ID_LEN
-            && direct.len() + ".jsonl".len() <= MAX_DIRECT_META_FILENAME_LEN
-        {
-            let mut out = String::with_capacity(direct.len() + 6);
-            out.push_str(&direct);
-            out.push_str(".jsonl");
-            return out;
-        }
-        let mut prefix = String::with_capacity(HASHED_META_PREFIX_MAX);
-        for ch in self.0.chars().take(HASHED_META_PREFIX_MAX) {
-            if ch == '/' {
-                prefix.push('-');
-            } else if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-') {
-                prefix.push(ch);
-            }
-        }
-        while prefix.ends_with(['-', '.']) {
-            prefix.pop();
-        }
-        if prefix.is_empty() {
-            prefix.push_str("entry");
-        }
-        let digest = fnv1a_128(self.0.as_bytes());
-        format!("{prefix}--h{digest:032x}.jsonl")
+        encode_meta_filename_str(&self.0)
     }
 
     /// Returns true when `filename` matches the bounded hashed `.kb/meta/` filename shape.
@@ -167,18 +143,14 @@ impl EntryId {
                 .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
     }
 
-    /// Reverses `encoded_meta_filename` back to an `EntryId`.
+    /// Reverses `encoded_meta_filename` back to an `EntryId` (or hashed stem placeholder for index sync).
     pub fn from_encoded_meta_filename(filename: &str) -> Result<Self, FesError> {
-        let Some(stem) = filename.strip_suffix(".jsonl") else {
-            return Err(FesError::new(
-                ErrorCode::InvalidArgument,
-                format!("meta filename '{filename}' must end with .jsonl"),
-            ));
-        };
-        let decoded = stem
-            .replace("%2F", "/")
-            .replace("%2f", "/")
-            .replace("%25", "%");
+        if Self::is_hashed_meta_filename(filename) {
+            if let Some(stem) = filename.strip_suffix(".jsonl") {
+                return Self::parse_lenient(stem);
+            }
+        }
+        let decoded = decode_direct_meta_filename_str(filename)?;
         Self::parse_lenient(&decoded)
     }
 
@@ -226,6 +198,85 @@ pub fn split_entry_ref(raw: &str) -> (Option<&str>, &str) {
         Some((kb, id)) if !kb.is_empty() => (Some(kb), id),
         _ => (None, raw),
     }
+}
+
+/// Encodes an arbitrary UTF-8 entry ID string into its `.kb/meta/<filename>.jsonl` name
+/// per `docs/meta-format.md` (direct `%`->`%25` / `/`->`%2F` when `<= 180` UTF-8 bytes and
+/// encoded filename `<= 240` bytes; otherwise `<prefix>--h<32-hex fnv1a_128>.jsonl`).
+pub fn encode_meta_filename_str(raw: &str) -> String {
+    let direct = encode_direct_meta_stem(raw);
+    if raw.len() <= MAX_ENTRY_ID_LEN
+        && direct.len() + ".jsonl".len() <= MAX_DIRECT_META_FILENAME_LEN
+    {
+        let mut out = String::with_capacity(direct.len() + 6);
+        out.push_str(&direct);
+        out.push_str(".jsonl");
+        return out;
+    }
+    let mut prefix = String::with_capacity(HASHED_META_PREFIX_MAX);
+    for ch in raw.chars().take(HASHED_META_PREFIX_MAX) {
+        if ch == '/' {
+            prefix.push('-');
+        } else if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-') {
+            prefix.push(ch);
+        }
+    }
+    while prefix.ends_with(['-', '.']) {
+        prefix.pop();
+    }
+    if prefix.is_empty() {
+        prefix.push_str("entry");
+    }
+    let digest = fnv1a_128(raw.as_bytes());
+    format!("{prefix}--h{digest:032x}.jsonl")
+}
+
+/// Single-pass decoder reversing direct `%25`/`%2F`/`%2f` percent-encoding on a `.jsonl` filename.
+pub fn decode_direct_meta_filename_str(filename: &str) -> Result<String, FesError> {
+    if EntryId::is_hashed_meta_filename(filename) {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("meta filename '{filename}' uses one-way hashed encoding"),
+        ));
+    }
+    let Some(stem) = filename.strip_suffix(".jsonl") else {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("meta filename '{filename}' must end with .jsonl"),
+        ));
+    };
+    let bytes = stem.as_bytes();
+    let mut out = String::with_capacity(stem.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let pair = &bytes[i + 1..i + 3];
+            if pair == b"25" {
+                out.push('%');
+                i += 3;
+                continue;
+            }
+            if pair == b"2F" || pair == b"2f" {
+                out.push('/');
+                i += 3;
+                continue;
+            }
+        }
+        let rest = &stem[i..];
+        let Some(ch) = rest.chars().next() else {
+            break;
+        };
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    Ok(out)
+}
+
+/// Returns `true` when two distinct IDs produce `.kb/meta/` filenames that collide on
+/// case-insensitive filesystems (APFS/NTFS).
+pub fn meta_filenames_collide_ci(id_a: &str, id_b: &str) -> bool {
+    id_a != id_b
+        && encode_meta_filename_str(id_a).eq_ignore_ascii_case(&encode_meta_filename_str(id_b))
 }
 
 fn encode_direct_meta_stem(raw: &str) -> String {

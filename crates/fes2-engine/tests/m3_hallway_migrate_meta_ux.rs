@@ -193,6 +193,7 @@ Body prose for multi-claim verification entry.
     let Outcome::Migrate(mig) = mig_engine.execute(Request::Migrate(MigrateRequest {
         source: v1_dir,
         out: Some(out_dir.clone()),
+        legacy_v1_move: true,
         ..MigrateRequest::default()
     }))?
     else {
@@ -459,6 +460,7 @@ types:
     let Outcome::Migrate(mig) = engine.execute(Request::Migrate(MigrateRequest {
         source: v1_dir,
         out: Some(out_dir.clone()),
+        legacy_v1_move: true,
         ..MigrateRequest::default()
     }))?
     else {

@@ -58,6 +58,7 @@ fn migrate_preserves_legacy_sources_strings_and_objects_alongside_claims() {
         .execute(Request::Migrate(MigrateRequest {
             source: src,
             out: Some(out.clone()),
+            legacy_v1_move: true,
             ..MigrateRequest::default()
         }))
         .unwrap()

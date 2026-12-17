@@ -314,20 +314,14 @@ Body text.
 "#
         ),
     )?;
-    assert_eq!(
-        run_fes(
-            tmp.path(),
-            cache,
-            &[
-                "migrate",
-                v1_dir.to_str().ok_or("utf8")?,
-                "--out",
-                v2_dir.to_str().ok_or("utf8")?,
-            ],
-        )?
-        .0,
-        0
-    );
+    fes2_engine::Engine::new(tmp.path())
+        .with_cache_dir(cache)
+        .execute(fes2_model::Request::Migrate(fes2_model::MigrateRequest {
+            source: v1_dir,
+            out: Some(v2_dir.clone()),
+            legacy_v1_move: true,
+            ..fes2_model::MigrateRequest::default()
+        }))?;
     Ok(v2_dir)
 }
 

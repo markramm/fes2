@@ -3,7 +3,7 @@ use crate::artifact::{
     ArtifactSliceRequest, ArtifactVerifyRequest,
 };
 use crate::epistemic::EpistemicState;
-use crate::meta::{MetaIngestProvisoRequest, MetaKind, MetaStaleDiffRequest};
+use crate::meta::{MetaIngestProvisoRequest, MetaInlineRequest, MetaKind, MetaStaleDiffRequest};
 use crate::queue::{
     CommitRequest, QueueBoardRequest, QueueClaimRequest, QueueHeartbeatRequest, QueuePulseRequest,
     QueueReadyRequest, QueueReleaseRequest, QueueTransitionRequest,
@@ -90,6 +90,7 @@ pub struct QueryRequest {
     pub since: Option<String>,
     pub until: Option<String>,
     pub include_fields: bool,
+    pub with_meta_fields: bool,
     pub fields: Vec<String>,
     pub facets_only: bool,
     pub limit: usize,
@@ -116,6 +117,7 @@ impl Default for QueryRequest {
             since: None,
             until: None,
             include_fields: false,
+            with_meta_fields: false,
             fields: Vec::new(),
             facets_only: false,
             limit: 25,
@@ -134,6 +136,8 @@ pub struct GetRequest {
     #[serde(default = "default_true")]
     pub include_fields: bool,
     #[serde(default)]
+    pub with_meta_fields: bool,
+    #[serde(default)]
     pub from_index: bool,
 }
 
@@ -144,6 +148,7 @@ impl Default for GetRequest {
             id: String::new(),
             max_body_lines: None,
             include_fields: true,
+            with_meta_fields: false,
             from_index: false,
         }
     }
@@ -413,6 +418,7 @@ define_request_enum! {
         MetaList(MetaListRequest) => "meta_list",
         MetaStaleDiff(MetaStaleDiffRequest) => "meta_stale_diff",
         MetaIngestProviso(MetaIngestProvisoRequest) => "meta_ingest_proviso",
+        MetaInline(MetaInlineRequest) => "meta_inline",
         Neighbors(NeighborsRequest) => "neighbors",
         Schema(SchemaRequest) => "schema",
         Lint(LintRequest) => "lint",

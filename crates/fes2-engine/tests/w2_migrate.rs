@@ -53,6 +53,7 @@ fn migrate_dry_run_and_out_preserve_bodies_shrink_fm_and_pass_sync_lint_queue() 
             source: src.clone(),
             out: Some(out.clone()),
             dry_run: true,
+            legacy_v1_move: true,
             ..MigrateRequest::default()
         }))
         .unwrap()
@@ -70,6 +71,7 @@ fn migrate_dry_run_and_out_preserve_bodies_shrink_fm_and_pass_sync_lint_queue() 
         .execute(Request::Migrate(MigrateRequest {
             source: src.clone(),
             out: Some(out.clone()),
+            legacy_v1_move: true,
             ..MigrateRequest::default()
         }))
         .unwrap()

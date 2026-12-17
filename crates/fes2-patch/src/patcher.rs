@@ -296,14 +296,18 @@ fn apply_remove(
             format!("cannot remove item from non-list field '{field}'"),
         ));
     };
-    if !items.contains(value) {
+    let exact_match = items.contains(value);
+    let Some(filtered) = fes2_model::filter_list_items_for_remove(field, items, value) else {
         return Ok(doc.raw.clone());
-    }
-    let filtered: Vec<serde_json::Value> = items.iter().filter(|&v| v != value).cloned().collect();
+    };
     if filtered.is_empty() {
         apply_unset(doc, field)
-    } else if let Some(surgical) = try_remove_from_block_list(doc, field, value, filtered.len()) {
-        Ok(surgical)
+    } else if exact_match {
+        if let Some(surgical) = try_remove_from_block_list(doc, field, value, filtered.len()) {
+            Ok(surgical)
+        } else {
+            apply_set(doc, field, &serde_json::Value::Array(filtered))
+        }
     } else {
         apply_set(doc, field, &serde_json::Value::Array(filtered))
     }

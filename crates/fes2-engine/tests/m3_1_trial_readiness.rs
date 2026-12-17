@@ -210,6 +210,7 @@ fn editorial_migration_preserves_all_pass_logs_and_supports_role_profiles() {
         .execute(Request::Migrate(MigrateRequest {
             source: src,
             out: Some(out.clone()),
+            legacy_v1_move: true,
             ..MigrateRequest::default()
         }))
         .unwrap()

@@ -217,6 +217,9 @@ pub enum Commands {
         /// Omit frontmatter `fields` from output
         #[arg(long = "no-fields", visible_alias = "body-only")]
         no_fields: bool,
+        /// Rebuild declared `meta_fields` from `.kb/meta/` under a separate `meta_fields` key (never mixed into `fields`)
+        #[arg(long = "with-meta-fields")]
+        with_meta_fields: bool,
         /// Read indexed entry metadata, body, and epistemic status from SQLite cache when the source KB folder is unreadable
         #[arg(long = "from-index")]
         from_index: bool,

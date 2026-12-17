@@ -163,6 +163,7 @@ fn cross_kb_sibling_edits_refresh_get_query_and_check_ready_with_zero_write_tx_w
         max_body_lines: None,
         include_fields: true,
         from_index: false,
+        with_meta_fields: false,
     });
     let check_t1 = Request::QueueCheckReady(QueueCheckReadyRequest {
         kb: Some("alpha".into()),

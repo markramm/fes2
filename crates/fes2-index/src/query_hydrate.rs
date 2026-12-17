@@ -103,6 +103,7 @@ pub(crate) fn materialize_hits_slice(
             score: cand.score,
             snippet,
             fields,
+            meta_fields: None,
         });
     }
     Ok(paged_hits)

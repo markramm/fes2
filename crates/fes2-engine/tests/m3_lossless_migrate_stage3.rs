@@ -22,6 +22,7 @@ fn run_migrate(source: &Path, out: Option<&Path>, force: bool) -> fes2_model::Mi
             out: out.map(Path::to_path_buf),
             in_place: out.is_none(),
             force,
+            legacy_v1_move: true,
             ..MigrateRequest::default()
         }))
         .unwrap()

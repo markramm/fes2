@@ -1,5 +1,6 @@
 use crate::epistemic::{EpistemicState, EpistemicSummary, SpanInfo};
 use crate::meta::{MetaRecord, StaleAnchorDiff, VerificationStatus};
+use crate::meta_rebuild::MetaRebuildDiagnostic;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -25,6 +26,12 @@ pub struct EntryProjection {
     pub frontmatter_lines: (usize, usize),
     pub body_lines: (usize, usize),
     pub fields: BTreeMap<String, serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meta_fields: Option<BTreeMap<String, serde_json::Value>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub meta_field_stale: Vec<MetaRebuildDiagnostic>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub meta_field_orphaned: Vec<MetaRebuildDiagnostic>,
     pub epistemic: EpistemicSummary,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spans: Vec<SpanInfo>,
@@ -68,6 +75,8 @@ pub struct WriteOutcome {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diff: Option<String>,
     pub epistemic_state: EpistemicState,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

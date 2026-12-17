@@ -146,20 +146,39 @@ pub(crate) fn collect_queue(
     Ok(collected)
 }
 
-fn priority_weight(priority: Option<&str>) -> u8 {
-    match priority.map(str::to_ascii_lowercase).as_deref() {
-        Some("critical") => 0,
-        Some("high") => 1,
-        Some("medium") => 2,
-        Some("low") => 3,
-        _ => 4,
+fn priority_sort_key(priority: Option<&str>) -> (u8, f64) {
+    let Some(raw) = priority.map(str::trim).filter(|s| !s.is_empty()) else {
+        return (4, f64::INFINITY);
+    };
+    match raw.to_ascii_lowercase().as_str() {
+        "critical" => (0, f64::INFINITY),
+        "high" => (1, f64::INFINITY),
+        "medium" => (2, f64::INFINITY),
+        "low" => (3, f64::INFINITY),
+        _ => match raw.parse::<f64>() {
+            Ok(n) if n.is_finite() => {
+                let bucket = if n >= 9.0 {
+                    0
+                } else if n >= 7.0 {
+                    1
+                } else if n >= 5.0 {
+                    2
+                } else {
+                    3
+                };
+                (bucket, -n)
+            }
+            _ => (4, f64::INFINITY),
+        },
     }
 }
 
 pub(crate) fn sort_queue_items(items: &mut [QueueItem]) {
     items.sort_by(|a, b| {
-        priority_weight(a.priority.as_deref())
-            .cmp(&priority_weight(b.priority.as_deref()))
+        let (ab, an) = priority_sort_key(a.priority.as_deref());
+        let (bb, bn) = priority_sort_key(b.priority.as_deref());
+        ab.cmp(&bb)
+            .then_with(|| an.total_cmp(&bn))
             .then_with(|| {
                 let ra = a.rank.unwrap_or(f64::MAX);
                 let rb = b.rank.unwrap_or(f64::MAX);

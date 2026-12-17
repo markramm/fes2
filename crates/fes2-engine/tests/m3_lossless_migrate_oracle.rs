@@ -32,6 +32,7 @@ fn zero_loss_oracle_multi_kb_corpus_preserves_sources_fields_statuses_relations_
         .execute(Request::Migrate(MigrateRequest {
             source: src.clone(),
             out: Some(out.clone()),
+            legacy_v1_move: true,
             ..MigrateRequest::default()
         }))
         .unwrap()
@@ -345,6 +346,7 @@ fn migrate_meta_merge_is_idempotent_and_preserves_hand_added_records() {
         .execute(Request::Migrate(MigrateRequest {
             source: src.clone(),
             out: Some(out.clone()),
+            legacy_v1_move: true,
             ..MigrateRequest::default()
         }))
         .unwrap();
@@ -365,6 +367,7 @@ fn migrate_meta_merge_is_idempotent_and_preserves_hand_added_records() {
             source: src.clone(),
             out: Some(out.clone()),
             force: true,
+            legacy_v1_move: true,
             ..MigrateRequest::default()
         }))
         .unwrap()
@@ -385,6 +388,7 @@ fn migrate_meta_merge_is_idempotent_and_preserves_hand_added_records() {
             source: out.clone(),
             in_place: true,
             force: true,
+            legacy_v1_move: true,
             ..MigrateRequest::default()
         }))
         .unwrap()

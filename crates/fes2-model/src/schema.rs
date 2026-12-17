@@ -121,6 +121,7 @@ pub enum FieldType {
     Object,
     Ref,
     RefList,
+    Any,
 }
 
 fn default_true() -> bool {
@@ -279,6 +280,8 @@ pub struct TypeSpec {
     pub state_machine: Option<StateMachineSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unique_while_open: Option<DedupeSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub meta_fields: Vec<String>,
     #[serde(default)]
     pub fields: BTreeMap<String, FieldSpec>,
     #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -382,6 +385,8 @@ pub struct KbSchema {
     pub schema_version: Option<serde_yaml::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meta_format_version: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub meta_fields: Vec<String>,
     #[serde(default)]
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

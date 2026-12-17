@@ -398,6 +398,9 @@ fn orient_text_caps_huge_left_out_list_at_fifteen_items() {
             meta_tail_omitted: BTreeMap::new(),
             from_index: false,
             warnings: Vec::new(),
+            meta_fields: None,
+            meta_field_stale: Vec::new(),
+            meta_field_orphaned: Vec::new(),
         }),
         left_out,
         ..OrientOutcome::default()

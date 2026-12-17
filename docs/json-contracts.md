@@ -25,7 +25,7 @@ All structured surfaces serialize `FesError` with `SCREAMING_SNAKE_CASE` error c
 - Optional detail fields (`suggestion`, `did_you_mean`, `candidate_kbs`, `violations`) are omitted when empty/null.
 - CLI exit code categories:
   - `0`: success (`Outcome`)
-  - `1`: domain refusal (`NOT_FOUND`, `DUPLICATE_ID`, `VALIDATION_FAILED`, `TRANSITION_DENIED`, `PROTOCOL_NOT_BOUND`, `CONFLICT`, `TRUNCATED_READ_WRITE_REFUSED`, `UNSAFE_YAML_CONSTRUCT`, `SCHEMA_MISMATCH`, `LIBRARY_TRUST_VIOLATION`, `OUTSIDE_KB_ROOT`, `KB_NOT_FOUND`, `PERMISSION_DENIED`)
+  - `1`: domain refusal (`NOT_FOUND`, `DUPLICATE_ID`, `VALIDATION_FAILED`, `TRANSITION_DENIED`, `PROTOCOL_NOT_BOUND`, `CONFLICT`, `TRUNCATED_READ_WRITE_REFUSED`, `META_ITEM_UNMATCHED`, `UNSAFE_YAML_CONSTRUCT`, `SCHEMA_MISMATCH`, `LIBRARY_TRUST_VIOLATION`, `OUTSIDE_KB_ROOT`, `KB_NOT_FOUND`, `PERMISSION_DENIED`)
   - `2`: usage error (`INVALID_ARGUMENT`)
   - `3`: operational error (`IO_ERROR`, `INDEX_ERROR`)
   - `4`: claim race lost (`LEASE_HELD`)
@@ -39,7 +39,13 @@ Requests use tagged `{"op": "<snake_case>", "params": { ... }}` JSON:
 - **Query (`op: "query"`):**
   - `mode`: `"lexical"` (default) | `"semantic"` | `"hybrid"`
   - `rerank`: `boolean` (default `false`; ignored when `text` is absent or blank)
-  - `where_clauses` (alias `where`), `kbs`, `entry_type`, `entry_types`, `tag`, `tags`, `epistemic_filter`, `group_by`, `sort`, `since`, `until`, `include_fields`, `fields`, `limit` (`25`), `offset` (`0`)
+  - `where_clauses` (alias `where`), `kbs`, `entry_type`, `entry_types`, `tag`, `tags`, `epistemic_filter`, `group_by`, `sort`, `since`, `until`, `include_fields`, `with_meta_fields` (`boolean`, default `false` — rebuilds declared `meta_fields` from `.kb/meta/` onto each hit under `hit.meta_fields`, never mixed into `hit.fields`), `fields`, `limit` (`25`), `offset` (`0`)
+- **Get (`op: "get"` / `op: "get_many"`):**
+  - `id`, optional `kb`, `max_body_lines`, `include_fields` (default `true`), `with_meta_fields` (`boolean`, default `false` — populates `meta_fields`, `meta_field_stale`, and `meta_field_orphaned` on `EntryProjection` without mixing rebuilt values into `fields`), `from_index` (`boolean`, default `false`).
+- **Meta Inline (`op: "meta_inline"`):**
+  - `kb` (optional), `id` (optional), `dry_run` (`boolean`, default `false`). Inverse of declared `meta_fields:` extraction: writes rebuilt declared meta fields/sub-keys back into entry frontmatter (returns `MetaInlineOutcome`).
+- **Patch (`op: "patch"`):**
+  - Whole-field `Set` on list fields with declared split sub-keys or active `.kb/meta/` item records preserves unchanged items' split sub-keys (by RFC 8785 JCS `sha256:` `value_hash`), moves changed items' old check keys to stale `.kb/meta/` records (reported in `WriteOutcome.warnings`), and refuses unmatched or same-key duplicate items with `META_ITEM_UNMATCHED` (pointing to item-level `PatchOp::Remove` by `source_ref` / `item_id` or explicit `id:`).
 - **Sync (`op: "sync"`):**
   - `kb`: optional string (omit to sync all authorized KBs)
   - `embed`: `boolean` (default `false`; incrementally populates `idx_vec_chunk`)

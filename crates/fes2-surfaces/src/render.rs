@@ -4,7 +4,8 @@ use crate::render_artifact::{
 };
 use crate::render_markdown::render_markdown_outcome;
 use crate::render_meta::{
-    format_query_hit_fields, render_meta_stale_diff_text, render_meta_text, slice_meta_for_limit,
+    format_query_hit_fields, render_meta_inline_text, render_meta_stale_diff_text,
+    render_meta_text, render_neighbors_text, slice_meta_for_limit,
 };
 use crate::render_orient::render_orient_text;
 use crate::render_queue::{
@@ -16,9 +17,7 @@ use crate::render_queue::{
 use crate::render_schema::{
     render_cache_gc_text, render_lint_text, render_migrate_text, render_schema_text,
 };
-use fes2_model::{
-    EntryProjection, EpistemicState, FesError, NeighborsOutcome, Outcome, QueryOutcome,
-};
+use fes2_model::{EntryProjection, EpistemicState, FesError, Outcome, QueryOutcome};
 use serde_json::json;
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -121,6 +120,7 @@ fn render_jsonl_outcome(outcome: &Outcome, tags_only: bool) -> String {
         | Outcome::Entry(_)
         | Outcome::Section(_)
         | Outcome::Write(_)
+        | Outcome::MetaInline(_)
         | Outcome::Schema(_)
         | Outcome::Feedback(_)
         | Outcome::QueueBoard(_)
@@ -218,6 +218,7 @@ fn render_ids_outcome(outcome: &Outcome, tags_only: bool) -> String {
         Outcome::Init(_)
         | Outcome::Meta(_)
         | Outcome::MetaStaleDiff(_)
+        | Outcome::MetaInline(_)
         | Outcome::Schema(_)
         | Outcome::Lint(_)
         | Outcome::Feedback(_)
@@ -331,10 +332,14 @@ fn render_text_outcome(outcome: &Outcome, view: RenderView) -> String {
                 out.push('\n');
                 out.push_str(diff.trim_end());
             }
+            for warn in &w.warnings {
+                out.push_str(&format!("\n  warning: {warn}"));
+            }
             out
         }
         Outcome::Meta(m) => render_meta_text(m, view),
         Outcome::MetaStaleDiff(m) => render_meta_stale_diff_text(m),
+        Outcome::MetaInline(m) => render_meta_inline_text(m),
         Outcome::Neighbors(n) => render_neighbors_text(n),
         Outcome::Schema(s) => render_schema_text(s, view.schema_compact),
         Outcome::Lint(l) => render_lint_text(l),
@@ -474,6 +479,11 @@ fn render_query_text(q: &QueryOutcome) -> String {
         if let Some(fields_line) = format_query_hit_fields(&h.fields) {
             lines.push(format!("    fields: {fields_line}"));
         }
+        if let Some(mf) = h.meta_fields.as_ref().filter(|m| !m.is_empty()) {
+            if let Some(mf_line) = format_query_hit_fields(mf) {
+                lines.push(format!("    meta_fields: {mf_line}"));
+            }
+        }
         if let Some(snip) = &h.snippet {
             lines.push(format!("    {}", snip.replace('\n', " ")));
         }
@@ -525,6 +535,10 @@ fn render_entry_text(e: &EntryProjection, hide_fields: bool) -> String {
             lines.push(format!("fields: {}", domain_fields.join(", ")));
         }
     }
+    if let Some(mf) = e.meta_fields.as_ref().filter(|m| !m.is_empty()) {
+        let pairs: Vec<String> = mf.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        lines.push(format!("meta_fields: {}", pairs.join(", ")));
+    }
     for comp in &e.epistemic.compromised_premises {
         lines.push(format!(
             "  ! compromised premise {}:{} ({:?}): {}",
@@ -560,27 +574,4 @@ pub(crate) fn format_neighbor_status(e: &fes2_model::NeighborEdge) -> String {
         );
     }
     "missing".to_owned()
-}
-
-fn render_neighbors_text(n: &NeighborsOutcome) -> String {
-    let mut lines = vec![format!(
-        "[{}] {}:{} ({} edges)",
-        n.library,
-        n.kb,
-        n.id,
-        n.edges.len()
-    )];
-    for e in &n.edges {
-        let ep_str = format_neighbor_status(e);
-        let hop_tag = if e.hop > 1 {
-            format!(" [hop={} via={}]", e.hop, e.via.as_deref().unwrap_or("-"))
-        } else {
-            String::new()
-        };
-        lines.push(format!(
-            "  {} --{}--> {}:{} [{}]{hop_tag}",
-            e.direction, e.relation, e.kb, e.id, ep_str
-        ));
-    }
-    lines.join("\n")
 }

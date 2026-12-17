@@ -1,0 +1,279 @@
+//! ADR-0055 schema synthesis & augmentation for `fes migrate`:
+//! - Stays on `version: 1` (or preserves existing `version:`; never bumps `1 -> 2`).
+//! - Sets `meta_format_version: 1` when `meta_fields` are declared or meta records exist.
+//! - Declares EVERY observed frontmatter field on every type (no frequency cutoff), using
+//!   `FieldType::Any` for heterogeneous fields and reporting `rare_fields` (`< 3` entries).
+//! - Preserves numeric `priority` (`type: number`) when source KB uses numbers.
+
+use crate::ops_migrate_schema::{
+    build_kb_yaml_with_options, infer_field_spec, SchemaEntryInput, SchemaSynthOptions,
+};
+use chrono::{DateTime, NaiveDate};
+use fes2_model::{
+    ErrorCode, FesError, FieldSpec, FieldType, KbSchema, RareFieldReport,
+    CURRENT_META_FORMAT_VERSION, UNIVERSAL_OPTIONAL_FIELDS, UNIVERSAL_REQUIRED_FIELDS,
+};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+const RARE_FIELD_THRESHOLD: usize = 3;
+
+pub(crate) struct DeclaredSchemaObservation {
+    pub entry_type: String,
+    pub fields: BTreeMap<String, Value>,
+}
+
+pub(crate) struct SynthesizedDeclaredSchema {
+    pub yaml: String,
+    pub unchanged: bool,
+    pub rare_fields: Vec<RareFieldReport>,
+    pub warnings: Vec<String>,
+}
+
+pub(crate) fn parse_v1_kb_migrate_config(
+    raw: &str,
+    v2_err: FesError,
+) -> Result<crate::ops_migrate_types::KbMigrateConfig, FesError> {
+    let root: serde_yaml::Value = serde_yaml::from_str(raw).map_err(|_| v2_err.clone())?;
+    let Some(map) = root.as_mapping() else {
+        return Err(v2_err);
+    };
+    let version_key = serde_yaml::Value::String("version".to_owned());
+    if v2_err.message.contains("meta_fields")
+        || map.get(&version_key).and_then(serde_yaml::Value::as_u64) == Some(2)
+    {
+        return Err(v2_err);
+    }
+    let ignore_key = serde_yaml::Value::String("ignore_globs".to_owned());
+    let ignore_globs = match map.get(&ignore_key) {
+        None | Some(serde_yaml::Value::Null) => Vec::new(),
+        Some(val) => {
+            let globs: Vec<String> = serde_yaml::from_value(val.clone()).map_err(|e| {
+                FesError::new(
+                    ErrorCode::SchemaMismatch,
+                    format!("invalid 'ignore_globs' in kb.yaml: {e}"),
+                )
+            })?;
+            fes2_model::glob::validate_ignore_globs(&globs)?;
+            globs
+        }
+    };
+    Ok(crate::ops_migrate_types::KbMigrateConfig {
+        ignore_globs,
+        schema_types: BTreeSet::new(),
+        is_valid_v2: false,
+        raw_yaml: Some(raw.to_owned()),
+    })
+}
+
+pub(crate) fn raw_yaml_has_explicit_version(raw: &str) -> bool {
+    let Ok(val) = serde_yaml::from_str::<serde_yaml::Value>(raw) else {
+        return false;
+    };
+    val.as_mapping()
+        .is_some_and(|m| m.contains_key(serde_yaml::Value::String("version".to_owned())))
+}
+
+pub(crate) fn synthesize_or_augment_kb_yaml(
+    kb_name: &str,
+    existing_schema: Option<&KbSchema>,
+    existing_raw_yaml: Option<&str>,
+    ignore_globs: &[String],
+    observations: &[DeclaredSchemaObservation],
+    had_meta_records: bool,
+) -> Result<SynthesizedDeclaredSchema, FesError> {
+    let Some(existing) = existing_schema else {
+        let entry_inputs: Vec<SchemaEntryInput> = observations
+            .iter()
+            .map(|obs| SchemaEntryInput {
+                entry_type: obs.entry_type.clone(),
+                fields: obs.fields.clone(),
+                emitted_relations: BTreeSet::new(),
+            })
+            .collect();
+        let synth = build_kb_yaml_with_options(
+            kb_name,
+            existing_raw_yaml,
+            ignore_globs,
+            &entry_inputs,
+            &SchemaSynthOptions {
+                target_version: 1,
+                had_meta_records,
+                mixed_scalars_as_any: true,
+                preserve_numeric_priority: true,
+            },
+        )?;
+        return Ok(SynthesizedDeclaredSchema {
+            yaml: synth.yaml,
+            unchanged: false,
+            rare_fields: synth.rare_fields,
+            warnings: synth.warnings,
+        });
+    };
+
+    let mut by_type: BTreeMap<String, BTreeMap<String, Vec<Value>>> = BTreeMap::new();
+    for obs in observations {
+        let bucket = by_type.entry(obs.entry_type.clone()).or_default();
+        for (k, v) in &obs.fields {
+            if is_universal_field(k) {
+                continue;
+            }
+            bucket.entry(k.clone()).or_default().push(v.clone());
+        }
+    }
+
+    let mut schema = existing.clone();
+    if schema.name.trim().is_empty() {
+        schema.name = kb_name.to_owned();
+    }
+
+    let mut changed = false;
+    if (had_meta_records || schema.has_declared_meta_fields())
+        && schema.meta_format_version.is_none()
+    {
+        schema.meta_format_version = Some(CURRENT_META_FORMAT_VERSION);
+        changed = true;
+    }
+
+    let mut rare_fields = Vec::new();
+    for (etype, observed_fields) in &by_type {
+        if augment_existing_type(
+            kb_name,
+            &mut schema,
+            etype,
+            observed_fields,
+            &mut rare_fields,
+        ) {
+            changed = true;
+        }
+    }
+
+    if !changed {
+        if let Some(raw) = existing_raw_yaml {
+            return Ok(SynthesizedDeclaredSchema {
+                yaml: raw.to_owned(),
+                unchanged: true,
+                rare_fields,
+                warnings: Vec::new(),
+            });
+        }
+    }
+
+    let yaml = serde_yaml::to_string(&schema).map_err(|e| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed serializing kb.yaml for '{kb_name}': {e}"),
+        )
+    })?;
+    let clean_yaml = yaml.strip_prefix("---\n").unwrap_or(&yaml).to_owned();
+    let _ = KbSchema::parse_yaml(&clean_yaml)?;
+    Ok(SynthesizedDeclaredSchema {
+        yaml: clean_yaml,
+        unchanged: false,
+        rare_fields,
+        warnings: Vec::new(),
+    })
+}
+
+fn augment_existing_type(
+    kb_name: &str,
+    schema: &mut KbSchema,
+    etype: &str,
+    observed_fields: &BTreeMap<String, Vec<Value>>,
+    rare_fields: &mut Vec<RareFieldReport>,
+) -> bool {
+    let mut changed = !schema.types.contains_key(etype);
+    let tspec = schema.types.entry(etype.to_owned()).or_default();
+    for (fname, vals) in observed_fields {
+        if !tspec.fields.contains_key(fname) {
+            tspec
+                .fields
+                .insert(fname.clone(), infer_field_spec(fname, vals, None, true));
+            changed = true;
+            if !vals.is_empty() && vals.len() < RARE_FIELD_THRESHOLD {
+                rare_fields.push(RareFieldReport {
+                    kb: kb_name.to_owned(),
+                    entry_type: etype.to_owned(),
+                    field: fname.clone(),
+                    count: vals.len(),
+                });
+            }
+        } else if etype == "task" && fname == "priority" {
+            let all_numeric = vals.iter().filter(|v| !v.is_null()).all(Value::is_number)
+                && vals.iter().any(Value::is_number);
+            if all_numeric
+                && tspec
+                    .fields
+                    .get("priority")
+                    .is_some_and(|f| f.field_type != FieldType::Number)
+            {
+                tspec
+                    .fields
+                    .insert("priority".to_owned(), plain_field_spec(FieldType::Number));
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+pub(crate) fn is_universal_field(name: &str) -> bool {
+    UNIVERSAL_REQUIRED_FIELDS.contains(&name) || UNIVERSAL_OPTIONAL_FIELDS.contains(&name)
+}
+
+pub(crate) fn is_valid_schema_date_str(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if DateTime::parse_from_rfc3339(trimmed).is_ok() {
+        return true;
+    }
+    let bytes = trimmed.as_bytes();
+    let strict_ymd = bytes.len() == 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit());
+    strict_ymd && NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").is_ok()
+}
+
+const DATE_LIKE_FIELDS: &[&str] = &[
+    "date",
+    "start_date",
+    "end_date",
+    "date_start",
+    "date_end",
+    "valid_from",
+    "valid_to",
+    "effective_date",
+    "expiration_date",
+    "period_start",
+    "period_end",
+    "event_date",
+    "happened_on",
+    "occurred_on",
+    "published_date",
+    "source_published_date",
+    "retest_after",
+    "as_of",
+];
+
+pub(crate) fn is_date_like_field_name(fname: &str) -> bool {
+    DATE_LIKE_FIELDS.contains(&fname) || fname.ends_with("_date")
+}
+
+pub(crate) fn plain_field_spec(field_type: FieldType) -> FieldSpec {
+    FieldSpec {
+        field_type,
+        required: false,
+        options: Vec::new(),
+        default: None,
+        format: None,
+        items: None,
+        properties: BTreeMap::new(),
+        target_types: Vec::new(),
+        inverse: None,
+        extra: BTreeMap::new(),
+        unknown_type_name: None,
+    }
+}

@@ -1,6 +1,9 @@
 use crate::ops_migrate_protocols::{
     infer_relation_spec, normalize_relation_name, synthesize_type_protocols,
 };
+use crate::ops_migrate_schema_synth::{
+    is_date_like_field_name, is_universal_field, is_valid_schema_date_str, plain_field_spec,
+};
 use crate::ops_migrate_task::{
     build_task_state_machine, collect_task_states, default_orient_profiles, insert_task_fields,
     resolve_type_default_path,
@@ -8,10 +11,9 @@ use crate::ops_migrate_task::{
 use crate::ops_migrate_transform::RELATION_FIELDS;
 use crate::ops_migrate_types::normalize_type_kebab;
 use crate::ops_migrate_yaml::yaml_to_json_map;
-use chrono::{DateTime, NaiveDate};
 use fes2_model::{
-    EpistemicPolicySpec, ErrorCode, FesError, FieldSpec, FieldType, KbSchema, RelationSpec,
-    TypeSpec, UNIVERSAL_OPTIONAL_FIELDS, UNIVERSAL_REQUIRED_FIELDS,
+    EpistemicPolicySpec, ErrorCode, FesError, FieldSpec, FieldType, KbSchema, RareFieldReport,
+    RelationSpec, TypeSpec, CURRENT_META_FORMAT_VERSION,
 };
 use fes2_protocols::validate_schema_protocols;
 use serde_json::Value;
@@ -21,6 +23,14 @@ pub(crate) struct SynthesizedSchema {
     pub yaml: String,
     pub field_types: BTreeMap<(String, String), FieldType>,
     pub warnings: Vec<String>,
+    pub rare_fields: Vec<RareFieldReport>,
+}
+
+pub(crate) struct SchemaSynthOptions {
+    pub target_version: u32,
+    pub had_meta_records: bool,
+    pub mixed_scalars_as_any: bool,
+    pub preserve_numeric_priority: bool,
 }
 
 pub(crate) struct SchemaEntryInput {
@@ -34,6 +44,27 @@ pub(crate) fn build_v2_kb_yaml(
     existing_kb_yaml: Option<&str>,
     ignore_globs: &[String],
     entry_inputs: &[SchemaEntryInput],
+) -> Result<SynthesizedSchema, FesError> {
+    build_kb_yaml_with_options(
+        kb_name,
+        existing_kb_yaml,
+        ignore_globs,
+        entry_inputs,
+        &SchemaSynthOptions {
+            target_version: 2,
+            had_meta_records: false,
+            mixed_scalars_as_any: false,
+            preserve_numeric_priority: false,
+        },
+    )
+}
+
+pub(crate) fn build_kb_yaml_with_options(
+    kb_name: &str,
+    existing_kb_yaml: Option<&str>,
+    ignore_globs: &[String],
+    entry_inputs: &[SchemaEntryInput],
+    opts: &SchemaSynthOptions,
 ) -> Result<SynthesizedSchema, FesError> {
     let v1_root = existing_kb_yaml.and_then(|raw| {
         serde_yaml::from_str::<serde_yaml::Value>(raw)
@@ -69,28 +100,29 @@ pub(crate) fn build_v2_kb_yaml(
         .and_then(|m| m.get("types"))
         .and_then(Value::as_object);
 
+    let mut type_counts: BTreeMap<String, usize> = BTreeMap::new();
+    for input in entry_inputs {
+        *type_counts.entry(input.entry_type.clone()).or_insert(0) += 1;
+    }
+
     let mut types = BTreeMap::new();
     let mut warnings = Vec::new();
+    let mut rare_fields = Vec::new();
     for (etype, observed) in by_type {
-        let v1_type_obj = v1_types
-            .and_then(|t| {
-                t.get(&etype).or_else(|| {
-                    t.iter()
-                        .find(|(k, _)| normalize_type_kebab(k).as_deref() == Some(etype.as_str()))
-                        .map(|(_, v)| v)
-                })
-            })
-            .and_then(Value::as_object);
-        let extra_rels = type_relations.get(&etype);
+        collect_rare_fields(kb_name, &etype, &observed, &mut rare_fields);
+        let entry_count = type_counts.get(&etype).copied().unwrap_or(0);
+        let v1_type_obj = find_v1_type_obj(v1_types, &etype);
         let tspec = build_type_spec(
             &TypeBuildCtx {
                 kb_name,
                 etype: &etype,
                 all_relations: &relations,
                 v1_type: v1_type_obj,
+                opts,
+                entry_count,
             },
             &observed,
-            extra_rels,
+            type_relations.get(&etype),
             &mut warnings,
         );
         types.insert(etype, tspec);
@@ -104,9 +136,10 @@ pub(crate) fn build_v2_kb_yaml(
     }
 
     let schema = KbSchema {
-        version: 2,
+        version: opts.target_version,
         schema_version: None,
-        meta_format_version: None,
+        meta_format_version: opts.had_meta_records.then_some(CURRENT_META_FORMAT_VERSION),
+        meta_fields: Vec::new(),
         name: kb_name.to_owned(),
         description,
         read_only,
@@ -137,7 +170,41 @@ pub(crate) fn build_v2_kb_yaml(
         yaml: clean_yaml,
         field_types,
         warnings,
+        rare_fields,
     })
+}
+
+fn collect_rare_fields(
+    kb_name: &str,
+    etype: &str,
+    observed: &BTreeMap<String, Vec<Value>>,
+    out: &mut Vec<RareFieldReport>,
+) {
+    for (fname, vals) in observed {
+        if !is_universal_field(fname) && !vals.is_empty() && vals.len() < 3 {
+            out.push(RareFieldReport {
+                kb: kb_name.to_owned(),
+                entry_type: etype.to_owned(),
+                field: fname.clone(),
+                count: vals.len(),
+            });
+        }
+    }
+}
+
+fn find_v1_type_obj<'a>(
+    v1_types: Option<&'a serde_json::Map<String, Value>>,
+    etype: &str,
+) -> Option<&'a serde_json::Map<String, Value>> {
+    v1_types
+        .and_then(|t| {
+            t.get(etype).or_else(|| {
+                t.iter()
+                    .find(|(k, _)| normalize_type_kebab(k).as_deref() == Some(etype))
+                    .map(|(_, v)| v)
+            })
+        })
+        .and_then(Value::as_object)
 }
 
 type SchemaObsTuple = (
@@ -193,15 +260,13 @@ fn collect_schema_observations(
     (by_type, type_relations, relations)
 }
 
-fn is_universal_field(name: &str) -> bool {
-    UNIVERSAL_REQUIRED_FIELDS.contains(&name) || UNIVERSAL_OPTIONAL_FIELDS.contains(&name)
-}
-
 struct TypeBuildCtx<'a> {
     kb_name: &'a str,
     etype: &'a str,
     all_relations: &'a BTreeMap<String, RelationSpec>,
     v1_type: Option<&'a serde_json::Map<String, Value>>,
+    opts: &'a SchemaSynthOptions,
+    entry_count: usize,
 }
 
 fn build_type_spec(
@@ -217,7 +282,7 @@ fn build_type_spec(
     let v1_fields = v1_type
         .and_then(|t| t.get("fields"))
         .and_then(Value::as_object);
-    let mut fields = populate_type_fields(etype, observed, extra_rels, all_relations, v1_fields);
+    let mut fields = populate_type_fields(ctx, observed, extra_rels, v1_fields);
 
     let description = v1_type
         .and_then(|t| t.get("description"))
@@ -235,6 +300,23 @@ fn build_type_spec(
             .get("blocked_by")
             .map_or("blocks", |r| r.inverse.as_str());
         insert_task_fields(&mut fields, &states, blocked_inv);
+        if ctx.opts.preserve_numeric_priority {
+            if ctx.entry_count > 0 && observed_statuses.len() < ctx.entry_count {
+                if let Some(status_spec) = fields.get_mut("status") {
+                    status_spec.required = false;
+                }
+            }
+            let obs_prio = observed.get("priority").map(Vec::as_slice).unwrap_or(&[]);
+            let numeric_prio = !obs_prio.is_empty()
+                && obs_prio
+                    .iter()
+                    .filter(|v| !v.is_null())
+                    .all(Value::is_number)
+                && obs_prio.iter().any(Value::is_number);
+            if numeric_prio {
+                fields.insert("priority".to_owned(), plain_field_spec(FieldType::Number));
+            }
+        }
         Some(build_task_state_machine(&states))
     } else {
         None
@@ -252,6 +334,7 @@ fn build_type_spec(
         protocols,
         state_machine,
         unique_while_open: None,
+        meta_fields: Vec::new(),
         fields,
         extra: BTreeMap::new(),
     }
@@ -271,12 +354,13 @@ fn is_observed_ref_list_compatible(vals: Option<&Vec<Value>>) -> bool {
 }
 
 fn populate_type_fields(
-    etype: &str,
+    ctx: &TypeBuildCtx<'_>,
     observed: &BTreeMap<String, Vec<Value>>,
     extra_rels: Option<&BTreeSet<String>>,
-    all_relations: &BTreeMap<String, RelationSpec>,
     v1_fields: Option<&serde_json::Map<String, Value>>,
 ) -> BTreeMap<String, FieldSpec> {
+    let etype = ctx.etype;
+    let all_relations = ctx.all_relations;
     let mut fields = BTreeMap::new();
     let mut candidate_rels: BTreeSet<String> =
         RELATION_FIELDS.iter().map(|r| (*r).to_owned()).collect();
@@ -317,15 +401,19 @@ fn populate_type_fields(
         let v1_f = v1_fields
             .and_then(|f| f.get(fname))
             .and_then(Value::as_object);
-        fields.insert(fname.clone(), infer_field_spec(fname, vals, v1_f));
+        fields.insert(
+            fname.clone(),
+            infer_field_spec(fname, vals, v1_f, ctx.opts.mixed_scalars_as_any),
+        );
     }
     fields
 }
 
-fn infer_field_spec(
+pub(crate) fn infer_field_spec(
     fname: &str,
     vals: &[Value],
     v1_field: Option<&serde_json::Map<String, Value>>,
+    mixed_scalars_as_any: bool,
 ) -> FieldSpec {
     let non_null: Vec<&Value> = vals.iter().filter(|v| !v.is_null()).collect();
     if let Some(spec) = v1_field.and_then(|v1| infer_v1_hint_spec(v1, &non_null)) {
@@ -356,6 +444,8 @@ fn infer_field_spec(
             .all(|v| v.as_str().is_some_and(is_valid_schema_date_str))
     {
         FieldType::Date
+    } else if mixed_scalars_as_any && !non_null.iter().all(|v| v.is_string()) {
+        FieldType::Any
     } else {
         FieldType::Text
     };
@@ -473,63 +563,6 @@ fn infer_uniform_nested_spec(fname: &str, vals: &[&Value]) -> Option<FieldSpec> 
         return Some(plain_field_spec(ftype));
     }
     None
-}
-
-fn is_valid_schema_date_str(raw: &str) -> bool {
-    let trimmed = raw.trim();
-    if DateTime::parse_from_rfc3339(trimmed).is_ok() {
-        return true;
-    }
-    let bytes = trimmed.as_bytes();
-    let strict_ymd = bytes.len() == 10
-        && bytes[4] == b'-'
-        && bytes[7] == b'-'
-        && bytes
-            .iter()
-            .enumerate()
-            .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit());
-    strict_ymd && NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").is_ok()
-}
-
-const DATE_LIKE_FIELDS: &[&str] = &[
-    "date",
-    "start_date",
-    "end_date",
-    "date_start",
-    "date_end",
-    "valid_from",
-    "valid_to",
-    "effective_date",
-    "expiration_date",
-    "period_start",
-    "period_end",
-    "event_date",
-    "happened_on",
-    "occurred_on",
-    "published_date",
-    "source_published_date",
-    "retest_after",
-    "as_of",
-];
-
-fn is_date_like_field_name(fname: &str) -> bool {
-    DATE_LIKE_FIELDS.contains(&fname) || fname.ends_with("_date")
-}
-
-fn plain_field_spec(field_type: FieldType) -> FieldSpec {
-    FieldSpec {
-        field_type,
-        required: false,
-        options: Vec::new(),
-        default: None,
-        format: None,
-        items: None,
-        properties: BTreeMap::new(),
-        target_types: Vec::new(),
-        inverse: None,
-        extra: BTreeMap::new(),
-        unknown_type_name: None,
-    }
 }
 
 fn relation_field_spec(inverse: &str) -> FieldSpec {

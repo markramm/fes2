@@ -105,6 +105,9 @@ pub struct QueryArgs {
     /// Include frontmatter `fields` map on each query hit
     #[arg(long = "include-fields")]
     pub include_fields: bool,
+    /// Rebuild declared `meta_fields` from `.kb/meta/` onto each hit under `meta_fields`
+    #[arg(long = "with-meta-fields")]
+    pub with_meta_fields: bool,
     /// Specific frontmatter field names to project onto hits (comma-separated or repeatable)
     #[arg(long = "fields", value_delimiter = ',')]
     pub fields: Vec<String>,
@@ -253,6 +256,9 @@ pub struct MigrateArgs {
     /// Rewrite unambiguous bare `[[slug]]` cross-KB wikilinks to `[[target-kb:slug]]`
     #[arg(long = "qualify-cross-kb-links")]
     pub qualify_cross_kb_links: bool,
+    /// Inverse mode: inline declared `.kb/meta/` fields/sub-keys back into entry frontmatter
+    #[arg(long = "inline")]
+    pub inline: bool,
 }
 
 #[derive(Debug, Args)]

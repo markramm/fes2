@@ -257,6 +257,38 @@ pub struct MetaStaleDiffOutcome {
     pub epistemic: EpistemicSummary,
 }
 
+/// Request for `meta_inline` / `fes meta inline` (inverse of declared meta_fields extraction).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct MetaInlineRequest {
+    #[serde(default)]
+    pub kb: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+/// Outcome returned by `meta_inline` / `fes meta inline`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MetaInlineOutcome {
+    pub library: String,
+    pub dry_run: bool,
+    #[serde(default)]
+    pub kbs_processed: Vec<String>,
+    pub entries_scanned: usize,
+    pub entries_updated: usize,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub inlined_fields: BTreeMap<String, usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stale_records: Vec<crate::meta_rebuild::MetaRebuildDiagnostic>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub orphaned_records: Vec<crate::meta_rebuild::MetaRebuildDiagnostic>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub diffs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+}
+
 /// Request for `meta_stale_diff` / `fes meta stale-diff`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct MetaStaleDiffRequest {

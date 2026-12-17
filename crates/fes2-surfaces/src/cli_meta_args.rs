@@ -275,6 +275,18 @@ pub enum MetaSubcommand {
         #[arg(long, allow_hyphen_values = true)]
         note: String,
     },
+    /// Inverse of declared `meta_fields` extraction: write declared `.kb/meta/` fields/sub-keys back into entry frontmatter
+    Inline {
+        /// Optional knowledge base name (defaults to all writable KBs in library)
+        #[arg(short = 'k', long = "kb")]
+        kb: Option<String>,
+        /// Optional single entry ID or `<kb>:<id>` handle to inline
+        #[arg(long = "id")]
+        id: Option<String>,
+        /// Preview unified diffs without writing files
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+    },
     /// Append a `work_log`, `pass_log`, `review`, `absorption`, or `comment` record
     Log {
         /// Entry ID or `<kb>:<id>` handle

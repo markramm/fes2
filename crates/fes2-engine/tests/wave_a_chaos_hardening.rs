@@ -124,6 +124,7 @@ fn corrupt_meta_jsonl_is_isolated_to_lint_and_healthy_entries_stay_readable() {
             include_fields: true,
             max_body_lines: None,
             from_index: false,
+            with_meta_fields: false,
         }))
         .unwrap()
     else {

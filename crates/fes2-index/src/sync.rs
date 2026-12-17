@@ -434,7 +434,8 @@ fn sync_meta_files(
         let kind = match crate::fs_scan::read_file_nofollow_to_string(&mf.abs_path) {
             Ok(raw) => match parse_meta_jsonl(&raw) {
                 Ok(records) => {
-                    insert_meta_records(tx, kb, &eid_str, &records)?;
+                    let active = fes2_model::active_records_after_delete(&records);
+                    insert_meta_records(tx, kb, &eid_str, active)?;
                     "meta"
                 }
                 Err(err) => {

@@ -28,8 +28,13 @@ fn cli_migrate_dry_run_and_out_json_work_end_to_end() {
     let out = tmp.path().join("migrated-kb");
     std::fs::create_dir_all(&src).unwrap();
     std::fs::write(
+        src.join("kb.yaml"),
+        "version: 1\nmeta_format_version: 1\nname: clean-kb\ntypes:\n  note:\n    meta_fields:\n      - sources[].verified\n    fields:\n      sources:\n        type: list\n",
+    )
+    .unwrap();
+    std::fs::write(
         src.join("entry.md"),
-        "---\nid: legacy-1\ntitle: Legacy One\ntype: note\nsources:\n  - title: Official Filing\n    url: https://www.sec.gov/filing/1\n    tier: \"1\"\nlast_verified: 2026-09-01\nverification: source-verified\n---\n\n# Legacy One\n\nBody text.\n",
+        "---\nid: legacy-1\ntitle: Legacy One\ntype: note\nsources:\n  - title: Official Filing\n    url: https://www.sec.gov/filing/1\n    verified: true\n---\n\n# Legacy One\n\nBody text.\n",
     )
     .unwrap();
 
@@ -47,7 +52,7 @@ fn cli_migrate_dry_run_and_out_json_work_end_to_end() {
     let dry_json: Value = serde_json::from_str(&dry_out).unwrap();
     assert_eq!(dry_json["dry_run"], true);
     assert_eq!(dry_json["entries_migrated"], 1);
-    assert!(!src.join("kb.yaml").exists());
+    assert!(!out.exists());
 
     let (mig_code, mig_out, mig_err) = run_fes(
         tmp.path(),
@@ -67,11 +72,15 @@ fn cli_migrate_dry_run_and_out_json_work_end_to_end() {
     assert_eq!(mig_json["kbs_migrated"][0], "clean-kb");
     assert_eq!(mig_json["entries_migrated"], 1);
     assert_eq!(mig_json["meta_records_written"], 1);
+    assert_eq!(mig_json["moved_fields"]["sources[].verified"], 1);
 
-    let (get_code, get_out, get_err) = run_fes(&out, &["get", "legacy-1", "--format", "json"]);
+    let (get_code, get_out, get_err) = run_fes(
+        &out,
+        &["get", "legacy-1", "--with-meta-fields", "--format", "json"],
+    );
     assert_eq!(get_code, 0, "stderr: {get_err}");
     let got: Value = serde_json::from_str(&get_out).unwrap();
-    assert_eq!(got["epistemic"]["state"], "verified");
+    assert_eq!(got["meta_fields"]["sources"][0]["verified"], true);
     assert_eq!(got["epistemic"]["stale_anchors"], 0);
 }
 

@@ -206,6 +206,7 @@ fn from_index_reads_cached_entries_and_orient_when_source_kb_is_unreadable() {
             max_body_lines: None,
             include_fields: true,
             from_index: true,
+            with_meta_fields: false,
         }))
         .unwrap()
     else {
@@ -227,6 +228,7 @@ fn from_index_reads_cached_entries_and_orient_when_source_kb_is_unreadable() {
             max_body_lines: Some(2),
             include_fields: true,
             from_index: true,
+            with_meta_fields: false,
         }))
         .unwrap()
     else {
