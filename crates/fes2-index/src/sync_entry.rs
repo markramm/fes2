@@ -6,14 +6,13 @@ use fes2_model::{
 };
 use fes2_patch::{
     compute_blake3_hex, evaluate_verification_with_superseded_layers, parse_entry_lenient,
-    parse_meta_jsonl, ParsedEntry,
+    ParsedEntry,
 };
 use fes2_protocols::{
     project_entry_protocols_with_context, ProtocolProjections, VerificationEvalContext,
 };
 use rusqlite::{params, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 pub(crate) fn sql_err(err: rusqlite::Error) -> FesError {
     FesError::new(ErrorCode::IndexError, format!("SQLite index error: {err}"))
