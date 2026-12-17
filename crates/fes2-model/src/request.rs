@@ -14,7 +14,7 @@ use crate::queue_workflows::{
     QueueReviewRequest, QueueSubmitRequest,
 };
 pub use crate::request_types::{
-    FeedbackRequest, InitRequest, InitTemplate, MigrateRequest, PatchOp,
+    CacheGcRequest, FeedbackRequest, InitRequest, InitTemplate, MigrateRequest, PatchOp,
 };
 use crate::where_clause::WhereClause;
 use schemars::JsonSchema;
@@ -197,6 +197,8 @@ pub struct PatchRequest {
     pub ops: Vec<PatchOp>,
     #[serde(default)]
     pub dry_run: bool,
+    #[serde(default)]
+    pub force: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
@@ -206,10 +208,14 @@ pub struct MoveRequest {
     pub id: String,
     pub new_rel_path: String,
     #[serde(default)]
+    pub expect_hash: Option<String>,
+    #[serde(default)]
     pub dry_run: bool,
+    #[serde(default)]
+    pub force: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 pub struct DeleteRequest {
     #[serde(default)]
     pub kb: Option<String>,
@@ -220,6 +226,8 @@ pub struct DeleteRequest {
     pub dry_run: bool,
     #[serde(default)]
     pub purge_meta: bool,
+    #[serde(default)]
+    pub force: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -388,6 +396,7 @@ define_request_enum! {
         Init(InitRequest) => "init",
         Feedback(FeedbackRequest) => "feedback",
         Migrate(MigrateRequest) => "migrate",
+        CacheGc(CacheGcRequest) => "cache_gc",
     ],
     http: [
         Orient(OrientRequest) => "orient",

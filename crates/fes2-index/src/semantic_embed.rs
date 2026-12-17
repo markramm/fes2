@@ -1,8 +1,8 @@
 use crate::vec_chunker::{dot_product, l2_normalize};
-#[cfg(feature = "semantic")]
+#[cfg(any(feature = "semantic", test))]
 use fes2_model::ErrorCode;
 use fes2_model::FesError;
-#[cfg(feature = "semantic")]
+#[cfg(any(feature = "semantic", test))]
 use std::path::PathBuf;
 #[cfg(feature = "semantic")]
 use std::sync::{Arc, Mutex, OnceLock};
@@ -201,33 +201,69 @@ impl Reranker for FastEmbedReranker {
     }
 }
 
-#[cfg(feature = "semantic")]
-fn resolve_model_cache_dir() -> PathBuf {
-    if let Ok(raw) = std::env::var("FES2_MODEL_CACHE_DIR") {
-        let trimmed = raw.trim();
-        if !trimmed.is_empty() {
-            return PathBuf::from(trimmed);
-        }
+#[cfg(any(feature = "semantic", test))]
+fn is_truthy_env(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    trimmed == "1" || trimmed.eq_ignore_ascii_case("true") || trimmed.eq_ignore_ascii_case("yes")
+}
+
+#[cfg(any(feature = "semantic", test))]
+fn resolve_model_cache_dir_with(
+    model_cache_dir: Option<&str>,
+    fes2_cache_dir: Option<&str>,
+    deny_default_cache: bool,
+    xdg_cache_home: Option<&str>,
+    home_dir: Option<PathBuf>,
+) -> Result<PathBuf, FesError> {
+    if let Some(trimmed) = model_cache_dir.map(str::trim).filter(|s| !s.is_empty()) {
+        return Ok(PathBuf::from(trimmed));
     }
-    if let Ok(xdg) = std::env::var("XDG_CACHE_HOME") {
-        let trimmed = xdg.trim();
-        if !trimmed.is_empty() {
-            return PathBuf::from(trimmed).join("fes2").join("models");
-        }
+    if let Some(trimmed) = fes2_cache_dir.map(str::trim).filter(|s| !s.is_empty()) {
+        return Ok(PathBuf::from(trimmed).join("models"));
     }
-    if let Some(home) = std::env::var_os("HOME")
+    if deny_default_cache {
+        return Err(FesError::new(
+            ErrorCode::IoError,
+            "refusing default semantic model cache directory (~/.cache/fes2/models) \
+             while test isolation or FES2_DENY_DEFAULT_CACHE=1 is active; \
+             set FES2_MODEL_CACHE_DIR or FES2_CACHE_DIR explicitly",
+        ));
+    }
+    if let Some(trimmed) = xdg_cache_home.map(str::trim).filter(|s| !s.is_empty()) {
+        return Ok(PathBuf::from(trimmed).join("fes2").join("models"));
+    }
+    if let Some(home) = home_dir {
+        return Ok(home.join(".cache").join("fes2").join("models"));
+    }
+    Ok(std::env::temp_dir().join("fes2-cache").join("models"))
+}
+
+#[cfg(any(feature = "semantic", test))]
+fn resolve_model_cache_dir() -> Result<PathBuf, FesError> {
+    let model_cache_dir = std::env::var("FES2_MODEL_CACHE_DIR").ok();
+    let fes2_cache_dir = std::env::var("FES2_CACHE_DIR").ok();
+    let deny_default = cfg!(test)
+        || std::env::var("FES2_DENY_DEFAULT_CACHE")
+            .ok()
+            .as_deref()
+            .is_some_and(is_truthy_env);
+    let xdg = std::env::var("XDG_CACHE_HOME").ok();
+    let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-    {
-        return home.join(".cache").join("fes2").join("models");
-    }
-    std::env::temp_dir().join("fes2-cache").join("models")
+        .map(PathBuf::from);
+    resolve_model_cache_dir_with(
+        model_cache_dir.as_deref(),
+        fes2_cache_dir.as_deref(),
+        deny_default,
+        xdg.as_deref(),
+        home,
+    )
 }
 
 #[cfg(feature = "semantic")]
 fn init_fastembed_embedder() -> Result<Mutex<fastembed::TextEmbedding>, String> {
-    let cache_dir = resolve_model_cache_dir();
+    let cache_dir = resolve_model_cache_dir().map_err(|e| e.message)?;
     std::fs::create_dir_all(&cache_dir).map_err(|e| format!("mkdir model cache: {e}"))?;
     let model = fastembed::TextEmbedding::try_new(
         fastembed::TextInitOptions::new(fastembed::EmbeddingModel::AllMiniLML6V2Q)
@@ -240,7 +276,7 @@ fn init_fastembed_embedder() -> Result<Mutex<fastembed::TextEmbedding>, String> 
 
 #[cfg(feature = "semantic")]
 fn init_fastembed_reranker() -> Result<Mutex<fastembed::TextRerank>, String> {
-    let cache_dir = resolve_model_cache_dir();
+    let cache_dir = resolve_model_cache_dir().map_err(|e| e.message)?;
     std::fs::create_dir_all(&cache_dir).map_err(|e| format!("mkdir model cache: {e}"))?;
     let api = hf_hub::api::sync::ApiBuilder::new()
         .with_cache_dir(cache_dir)
@@ -400,5 +436,78 @@ impl Reranker for HashReranker {
                 .then_with(|| a.index.cmp(&b.index))
         });
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_cache_dir_respects_deny_guard_and_explicit_overrides() {
+        let err = resolve_model_cache_dir_with(
+            None,
+            None,
+            true,
+            Some("/tmp/xdg-ignored"),
+            Some(PathBuf::from("/tmp/home-ignored")),
+        )
+        .err();
+        assert!(err.is_some());
+        assert!(err.as_ref().is_some_and(
+            |e| e.code == ErrorCode::IoError && e.message.contains("FES2_DENY_DEFAULT_CACHE")
+        ));
+
+        let via_cache_dir = resolve_model_cache_dir_with(
+            None,
+            Some("/tmp/isolated-fes-cache"),
+            true,
+            Some("/tmp/xdg-ignored"),
+            Some(PathBuf::from("/tmp/home-ignored")),
+        );
+        assert_eq!(
+            via_cache_dir.ok(),
+            Some(PathBuf::from("/tmp/isolated-fes-cache/models"))
+        );
+
+        let via_model_dir = resolve_model_cache_dir_with(
+            Some("/tmp/custom-models"),
+            Some("/tmp/isolated-fes-cache"),
+            true,
+            None,
+            None,
+        );
+        assert_eq!(
+            via_model_dir.ok(),
+            Some(PathBuf::from("/tmp/custom-models"))
+        );
+
+        let via_xdg = resolve_model_cache_dir_with(None, None, false, Some("/tmp/xdg"), None);
+        assert_eq!(via_xdg.ok(), Some(PathBuf::from("/tmp/xdg/fes2/models")));
+
+        let via_home = resolve_model_cache_dir_with(
+            None,
+            None,
+            false,
+            None,
+            Some(PathBuf::from("/tmp/fake-home")),
+        );
+        assert_eq!(
+            via_home.ok(),
+            Some(PathBuf::from("/tmp/fake-home/.cache/fes2/models"))
+        );
+
+        assert!(is_truthy_env("1"));
+        assert!(is_truthy_env("TRUE"));
+        assert!(is_truthy_env(" yes "));
+        assert!(!is_truthy_env("0"));
+        assert!(!is_truthy_env(""));
+
+        // Under cfg!(test), resolve_model_cache_dir() fails closed unless an explicit env override is set.
+        if std::env::var_os("FES2_MODEL_CACHE_DIR").is_none()
+            && std::env::var_os("FES2_CACHE_DIR").is_none()
+        {
+            assert!(resolve_model_cache_dir().is_err());
+        }
     }
 }

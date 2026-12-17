@@ -10,6 +10,10 @@ use fes2_model::{
 use std::path::Path;
 use tempfile::TempDir;
 
+fn iso_eng(cwd: &Path, tmp: &TempDir) -> Engine {
+    Engine::new(cwd).with_cache_dir(tmp.path().join("cache"))
+}
+
 fn write_ignored_kb_fixture(kb_dir: &Path) {
     std::fs::create_dir_all(kb_dir.join("notes")).unwrap();
     std::fs::create_dir_all(kb_dir.join("datasets/nested")).unwrap();
@@ -38,51 +42,42 @@ orient_profiles:
 "#;
     std::fs::write(kb_dir.join("kb.yaml"), kb_yaml).unwrap();
 
-    // Valid indexed entry
-    std::fs::write(
-        kb_dir.join("notes/valid.md"),
-        "---\nid: valid-note\ntitle: Valid Note\ntype: note\n---\n\nIndexed body.\n",
-    )
-    .unwrap();
-
-    // Ignored non-entry files (broken YAML or plain markdown without frontmatter)
-    std::fs::write(
-        kb_dir.join("README-root.md"),
-        "# Root Guide\n\nPlain README without frontmatter.\n",
-    )
-    .unwrap();
-    std::fs::write(
-        kb_dir.join("notes/README-broken.md"),
-        "---\nid: [unclosed\ntitle: Broken\n---\nBad YAML.\n",
-    )
-    .unwrap();
-    std::fs::write(
-        kb_dir.join("notes/item.PROVENANCE.md"),
-        "Provenance sidecar without frontmatter.\n",
-    )
-    .unwrap();
-    std::fs::write(
-        kb_dir.join("datasets/raw.md"),
-        "---\nid: \"unclosed\n---\nBroken dataset dump.\n",
-    )
-    .unwrap();
-    std::fs::write(
-        kb_dir.join("datasets/nested/table.md"),
-        "| col1 | col2 |\n| --- | --- |\n| 1 | 2 |\n",
-    )
-    .unwrap();
-
-    // Files in docs/: one matching fallback_glob, one ignored by **/README*.md
-    std::fs::write(
-        kb_dir.join("docs/guide.md"),
-        "---\nid: guide-doc\ntitle: Guide Doc\ntype: note\n---\n\nGuide body.\n",
-    )
-    .unwrap();
-    std::fs::write(
-        kb_dir.join("docs/README-docs.md"),
-        "# Docs README\n\nIgnored from fallback_glob too.\n",
-    )
-    .unwrap();
+    for (rel, content) in [
+        (
+            "notes/valid.md",
+            "---\nid: valid-note\ntitle: Valid Note\ntype: note\n---\n\nIndexed body.\n",
+        ),
+        (
+            "README-root.md",
+            "# Root Guide\n\nPlain README without frontmatter.\n",
+        ),
+        (
+            "notes/README-broken.md",
+            "---\nid: [unclosed\ntitle: Broken\n---\nBad YAML.\n",
+        ),
+        (
+            "notes/item.PROVENANCE.md",
+            "Provenance sidecar without frontmatter.\n",
+        ),
+        (
+            "datasets/raw.md",
+            "---\nid: \"unclosed\n---\nBroken dataset dump.\n",
+        ),
+        (
+            "datasets/nested/table.md",
+            "| col1 | col2 |\n| --- | --- |\n| 1 | 2 |\n",
+        ),
+        (
+            "docs/guide.md",
+            "---\nid: guide-doc\ntitle: Guide Doc\ntype: note\n---\n\nGuide body.\n",
+        ),
+        (
+            "docs/README-docs.md",
+            "# Docs README\n\nIgnored from fallback_glob too.\n",
+        ),
+    ] {
+        std::fs::write(kb_dir.join(rel), content).unwrap();
+    }
 }
 
 #[test]
@@ -202,25 +197,23 @@ ignore_globs:
   - "datasets/**"
 "#;
     std::fs::write(src.join("kb.yaml"), v1_yaml).unwrap();
-    std::fs::write(
-        src.join("notes/real.md"),
-        "---\ntitle: Real Entry\ntype: note\n---\n\nReal body.\n",
-    )
-    .unwrap();
     let broken_dataset = b"---\nid: [unclosed\n---\nBroken dataset bytes.\n";
     std::fs::write(src.join("datasets/raw.md"), broken_dataset).unwrap();
-    std::fs::write(
-        src.join("notes/README-sub.md"),
-        "---\nid: [unclosed\n---\nIgnored README.\n",
-    )
-    .unwrap();
-    std::fs::write(
-        src.join("notes/real.PROVENANCE.md"),
-        "Plain provenance file.\n",
-    )
-    .unwrap();
+    for (rel, content) in [
+        (
+            "notes/real.md",
+            "---\ntitle: Real Entry\ntype: note\n---\n\nReal body.\n",
+        ),
+        (
+            "notes/README-sub.md",
+            "---\nid: [unclosed\n---\nIgnored README.\n",
+        ),
+        ("notes/real.PROVENANCE.md", "Plain provenance file.\n"),
+    ] {
+        std::fs::write(src.join(rel), content).unwrap();
+    }
 
-    let Outcome::Migrate(pin_res) = Engine::new(&src)
+    let Outcome::Migrate(pin_res) = iso_eng(&src, &tmp)
         .execute(Request::Migrate(MigrateRequest {
             source: src.clone(),
             out: Some(pinned.clone()),
@@ -242,7 +235,7 @@ ignore_globs:
         broken_dataset
     );
 
-    let Outcome::Migrate(mig_res) = Engine::new(&pinned)
+    let Outcome::Migrate(mig_res) = iso_eng(&pinned, &tmp)
         .execute(Request::Migrate(MigrateRequest {
             source: pinned,
             out: Some(out.clone()),
@@ -271,7 +264,7 @@ ignore_globs:
         "name: bad\nignore_globs:\n  - \"../escape/*.md\"\n",
     )
     .unwrap();
-    let err = Engine::new(&src)
+    let err = iso_eng(&src, &tmp)
         .execute(Request::Migrate(MigrateRequest {
             source: src,
             dry_run: true,
@@ -320,7 +313,7 @@ fn migrate_pin_ids_normalize_types_and_type_map_is_byte_preserving_and_idempoten
     let map_path = tmp.path().join("type-map.yaml");
     let (bom_crlf_doc, untouched) = write_pin_type_norm_fixture(&src, &map_path);
 
-    let Outcome::Migrate(dry) = Engine::new(&src)
+    let Outcome::Migrate(dry) = iso_eng(&src, &tmp)
         .execute(Request::Migrate(MigrateRequest {
             source: src.clone(),
             dry_run: true,
@@ -352,7 +345,7 @@ fn migrate_pin_ids_normalize_types_and_type_map_is_byte_preserving_and_idempoten
         bom_crlf_doc
     );
 
-    let Outcome::Migrate(res) = Engine::new(&src)
+    let Outcome::Migrate(res) = iso_eng(&src, &tmp)
         .execute(Request::Migrate(MigrateRequest {
             source: src,
             out: Some(out.clone()),
@@ -387,7 +380,7 @@ fn migrate_pin_ids_normalize_types_and_type_map_is_byte_preserving_and_idempoten
         .iter()
         .map(|rel| std::fs::read(out.join(rel)).unwrap())
         .collect();
-    let Outcome::Migrate(second) = Engine::new(&out)
+    let Outcome::Migrate(second) = iso_eng(&out, &tmp)
         .execute(Request::Migrate(MigrateRequest {
             source: out.clone(),
             in_place: true,
@@ -444,7 +437,7 @@ fn full_migrate_normalize_types_and_type_map_consolidates_schema_preserves_bytes
         "---\n# Untouched note\nid: plain-1\ntitle: Plain\ntype: note\n---\n\nPlain body.\n";
     std::fs::write(src.join("notes/plain.md"), exact_note).unwrap();
 
-    let Outcome::Migrate(dry) = Engine::new(&src)
+    let Outcome::Migrate(dry) = iso_eng(&src, &tmp)
         .execute(Request::Migrate(MigrateRequest {
             source: src.clone(),
             out: Some(out.clone()),
@@ -461,7 +454,7 @@ fn full_migrate_normalize_types_and_type_map_consolidates_schema_preserves_bytes
     assert_eq!(dry.diffs.len(), 3);
     assert!(!out.exists());
 
-    let Outcome::Migrate(mig) = Engine::new(&src)
+    let Outcome::Migrate(mig) = iso_eng(&src, &tmp)
         .execute(Request::Migrate(MigrateRequest {
             source: src,
             out: Some(out.clone()),
@@ -494,7 +487,7 @@ fn full_migrate_normalize_types_and_type_map_consolidates_schema_preserves_bytes
     assert!(!out_yaml.contains("old_memo:"), "{out_yaml}");
 
     // Lint passes cleanly
-    let eng_v2 = Engine::new(&out).with_cache_dir(tmp.path().join("cache"));
+    let eng_v2 = iso_eng(&out, &tmp);
     let Outcome::Lint(lint) = eng_v2
         .execute(Request::Lint(LintRequest::default()))
         .unwrap()
@@ -504,7 +497,7 @@ fn full_migrate_normalize_types_and_type_map_consolidates_schema_preserves_bytes
     assert_eq!(lint.error_count, 0, "findings: {:?}", lint.findings);
 
     // Second run on migrated v2 KB is idempotent
-    let Outcome::Migrate(second) = Engine::new(&out)
+    let Outcome::Migrate(second) = iso_eng(&out, &tmp)
         .execute(Request::Migrate(MigrateRequest {
             source: out,
             in_place: true,
@@ -537,23 +530,25 @@ types:
     fields: {}
 "#;
     std::fs::write(kb_dir.join("kb.yaml"), v2_yaml).unwrap();
-    std::fs::write(
-        kb_dir.join("items/b1.md"),
-        "---\nid: b1\ntitle: B1\ntype: \"Backlog Item\"\n---\n\nBody b1.\n",
-    )
-    .unwrap();
-    std::fs::write(
-        kb_dir.join("items/b2.md"),
-        "---\nid: b2\ntitle: B2\ntype: backlog_item\n---\n\nBody b2.\n",
-    )
-    .unwrap();
-    std::fs::write(
-        kb_dir.join("items/r1.md"),
-        "---\nid: r1\ntitle: R1\ntype: research_note\n---\n\nBody r1.\n",
-    )
-    .unwrap();
+    for (rel, content) in [
+        (
+            "items/b1.md",
+            "---\nid: b1\ntitle: B1\ntype: \"Backlog Item\"\n---\n\nBody b1.\n",
+        ),
+        (
+            "items/b2.md",
+            "---\nid: b2\ntitle: B2\ntype: backlog_item\n---\n\nBody b2.\n",
+        ),
+        (
+            "items/r1.md",
+            "---\nid: r1\ntitle: R1\ntype: research_note\n---\n\nBody r1.\n",
+        ),
+    ] {
+        std::fs::write(kb_dir.join(rel), content).unwrap();
+    }
 
-    let Outcome::Migrate(res) = Engine::new(&kb_dir)
+    let eng = iso_eng(&kb_dir, &tmp);
+    let Outcome::Migrate(res) = eng
         .execute(Request::Migrate(MigrateRequest {
             source: kb_dir.clone(),
             in_place: true,
@@ -577,7 +572,7 @@ types:
     assert!(std::fs::read_to_string(kb_dir.join("items/r1.md"))
         .unwrap()
         .contains("type: research-note\n"));
-    let missing_map_err = Engine::new(&kb_dir)
+    let missing_map_err = eng
         .execute(Request::Migrate(MigrateRequest {
             source: kb_dir.clone(),
             dry_run: true,
@@ -588,7 +583,7 @@ types:
     assert_eq!(missing_map_err.code, ErrorCode::NotFound);
     let bad_map = tmp.path().join("bad-map.yaml");
     std::fs::write(&bad_map, "foo: \"\"\n").unwrap();
-    let bad_map_err = Engine::new(&kb_dir)
+    let bad_map_err = eng
         .execute(Request::Migrate(MigrateRequest {
             source: kb_dir,
             dry_run: true,

@@ -1,4 +1,4 @@
-use crate::cli_args::Commands;
+use crate::cli_args::{CacheSubcommand, Commands};
 use crate::cli_artifact_args::build_artifact_request;
 use crate::cli_meta_convert::build_meta_request;
 use crate::cli_query_convert::{
@@ -10,8 +10,8 @@ use fes2_model::param_bounds::{
     validate_neighbor_depth, validate_neighbor_limit,
 };
 use fes2_model::{
-    CommitRequest, DeleteRequest, ErrorCode, FeedbackRequest, FesError, GetRequest, InitRequest,
-    LintRequest, MoveRequest, NeighborsRequest, OrientRequest, Request, SchemaRequest,
+    CacheGcRequest, CommitRequest, DeleteRequest, ErrorCode, FeedbackRequest, FesError, GetRequest,
+    InitRequest, LintRequest, MoveRequest, NeighborsRequest, OrientRequest, Request, SchemaRequest,
     SectionRequest,
 };
 use std::io::Read;
@@ -31,6 +31,9 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
         Commands::Migrate(m) => Ok(build_migrate_request(m, base_cwd)),
         Commands::Sync { kb, embed } => Ok(Request::Sync { kb, embed }),
         Commands::Health => Ok(Request::Health),
+        Commands::Cache {
+            action: CacheSubcommand::Gc { dry_run },
+        } => Ok(Request::CacheGc(CacheGcRequest { dry_run })),
         Commands::Schema { kb, entry_type, .. } => {
             Ok(Request::Schema(SchemaRequest { kb, entry_type }))
         }
@@ -38,17 +41,22 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
             id,
             new_path,
             kb,
+            expect_hash,
+            force,
             dry_run,
         } => Ok(Request::Move(MoveRequest {
             kb,
             id,
             new_rel_path: new_path,
+            expect_hash,
             dry_run,
+            force,
         })),
         Commands::Delete {
             id,
             kb,
             expect_hash,
+            force,
             dry_run,
             purge_meta,
         } => Ok(Request::Delete(DeleteRequest {
@@ -57,6 +65,7 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
             expect_hash,
             dry_run,
             purge_meta,
+            force,
         })),
         Commands::Commit {
             targets,
@@ -159,6 +168,7 @@ fn into_core_request(cmd: Commands, base_cwd: &Path) -> Result<Request, FesError
         | Commands::Migrate(_)
         | Commands::Sync { .. }
         | Commands::Health
+        | Commands::Cache { .. }
         | Commands::Schema { .. }
         | Commands::Move { .. }
         | Commands::Delete { .. }

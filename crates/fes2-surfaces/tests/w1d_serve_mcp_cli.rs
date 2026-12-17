@@ -17,7 +17,8 @@ fn run_fes(
     stdin_data: Option<&str>,
 ) -> Result<(i32, String, String), String> {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fes"));
-    cmd.arg("-C")
+    cmd.env("FES2_CACHE_DIR", cwd.parent().unwrap_or(cwd).join("cache"))
+        .arg("-C")
         .arg(cwd)
         .args(args)
         .stdout(Stdio::piped())
@@ -127,6 +128,7 @@ fn serve_auth_before_404_api_v2_discovery_and_help() {
     );
     let daemon = start_daemon(DaemonConfig {
         cwd: kb_dir.clone(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".to_owned(),
         socket: None,
         token_file: Some(tmp.path().join("serve.token")),
@@ -192,6 +194,7 @@ fn serve_sse_filters_events_by_kb_query_param() {
 
     let daemon = start_daemon(DaemonConfig {
         cwd: tmp.path().to_path_buf(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".to_owned(),
         socket: None,
         token_file: Some(tmp.path().join("serve.token")),
@@ -281,6 +284,7 @@ fn mcp_schemas_have_property_descriptions_compact_text_and_clean_errors() {
     init_two_kb_library(tmp.path()).unwrap();
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_fes2"))
+        .env("FES2_CACHE_DIR", tmp.path().join("cache"))
         .arg("-C")
         .arg(tmp.path())
         .arg("mcp")

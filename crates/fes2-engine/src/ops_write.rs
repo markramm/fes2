@@ -1,10 +1,11 @@
 use crate::authz::ScopedLibrary;
-use crate::fs_lock::{atomic_write_str, KbWriteLock};
+use crate::fs_lock::{atomic_write_str, sync_dir, KbWriteLock};
 use crate::library::KbHandle;
+use crate::ops_delete_journal::{execute_durable_delete, reconcile_pending_deletes_locked};
 use crate::ops_read::{locate_entry, read_meta_with_status};
 use crate::ops_write_cas::{
-    compute_changed_layers, compute_entry_hashes, verify_delete_cas, verify_patch_cas,
-    EntryLayerHashes,
+    compute_changed_layers, compute_entry_hashes, verify_delete_cas, verify_move_cas,
+    verify_patch_cas, EntryLayerHashes,
 };
 use crate::ops_write_paths::{
     archive_stale_meta_ledger, ensure_contained_parent_dir, resolve_contained_md_path,
@@ -22,7 +23,7 @@ use fes2_model::{
 };
 use fes2_patch::{
     apply_patch_ops, create_entry_markdown, parse_entry, parse_entry_lenient, render_unified_diff,
-    NewEntrySpec,
+    verify_untouched_frontmatter_keys, NewEntrySpec,
 };
 
 pub fn exec_create(
@@ -32,6 +33,7 @@ pub fn exec_create(
 ) -> Result<WriteOutcome, FesError> {
     let handle = scoped.resolve_kb_for(req.kb.as_deref(), Capability::Write)?;
     let _guard = KbWriteLock::acquire(handle)?;
+    reconcile_pending_deletes_locked(handle)?;
     index.sync_kb(&handle.as_disk_source())?;
 
     let (eid, rel_path, prepared_fields) = prepare_new_entry(
@@ -130,6 +132,7 @@ pub fn exec_patch(
     let (handle, clean_id, rel_path) =
         locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Write)?;
     let _guard = KbWriteLock::acquire(handle)?;
+    reconcile_pending_deletes_locked(handle)?;
 
     let abs_path = resolve_contained_md_path(handle, &rel_path, "patch")?;
     let current_raw = handle.read_entry_raw(&rel_path)?;
@@ -182,6 +185,7 @@ pub fn exec_patch(
             abs_path: &abs_path,
             current_raw: &current_raw,
             before_hashes: &before_hashes,
+            ops: &coerced_ops,
             dry_run: req.dry_run,
         },
         index,
@@ -197,6 +201,7 @@ struct PatchFinalizeCtx<'a> {
     abs_path: &'a std::path::Path,
     current_raw: &'a str,
     before_hashes: &'a EntryLayerHashes,
+    ops: &'a [PatchOp],
     dry_run: bool,
 }
 
@@ -237,9 +242,11 @@ fn finalize_patch_outcome(
     }
 
     if patched.changed {
-        // Post-merge invariant: re-parse the merged post-patch document before persisting and
-        // refreshing SQLite projections + `.kb/meta/` staleness evaluation.
-        let _merged_parsed = parse_entry(&patched.content)?;
+        // Post-merge semantic oracle: re-parse before & after documents and assert every
+        // untouched frontmatter key compares semantically equal before touching disk.
+        let before_strict = parse_entry(ctx.current_raw)?;
+        let merged_parsed = parse_entry(&patched.content)?;
+        verify_untouched_frontmatter_keys(&before_strict.fields, &merged_parsed.fields, ctx.ops)?;
         atomic_write_str(ctx.abs_path, &patched.content)?;
         index.sync_kb(&ctx.handle.as_disk_source())?;
     }
@@ -415,8 +422,11 @@ pub fn exec_move(
     let (handle, clean_id, old_rel) =
         locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Write)?;
     let _guard = KbWriteLock::acquire(handle)?;
-    let old_abs = handle.root_dir().join(&old_rel);
+    reconcile_pending_deletes_locked(handle)?;
+    let old_abs = resolve_contained_md_path(handle, &old_rel, "source")?;
     let source_raw = handle.read_entry_raw(&old_rel)?;
+    let hashes = compute_entry_hashes(&source_raw);
+    verify_move_cas(&clean_id, &hashes, req.expect_hash.as_deref(), req.force)?;
     let new_abs = validate_move_destination(handle, &clean_id, &source_raw, &req.new_rel_path)?;
     if std::fs::symlink_metadata(&new_abs).is_ok() {
         return Err(FesError::new(
@@ -424,7 +434,6 @@ pub fn exec_move(
             format!("destination '{}' already exists", req.new_rel_path),
         ));
     }
-    let hashes = compute_entry_hashes(&source_raw);
     let normalized_dest = req.new_rel_path.replace('\\', "/");
     if req.dry_run {
         let scope = scoped.read_scope();
@@ -450,6 +459,14 @@ pub fn exec_move(
     ensure_contained_parent_dir(handle, &new_abs, "destination")?;
     std::fs::rename(&old_abs, &new_abs)
         .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
+    if let Some(new_parent) = new_abs.parent() {
+        sync_dir(new_parent)?;
+    }
+    if let Some(old_parent) = old_abs.parent() {
+        if Some(old_parent) != new_abs.parent() {
+            sync_dir(old_parent)?;
+        }
+    }
     index.sync_kb(&handle.as_disk_source())?;
     let scope = scoped.read_scope();
     let ep = compute_epistemic_summary(index, handle.name(), &clean_id, &scope)?;
@@ -479,10 +496,10 @@ pub fn exec_delete(
     let (handle, clean_id, rel_path) =
         locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Admin)?;
     let _guard = KbWriteLock::acquire(handle)?;
-    let abs_path = handle.root_dir().join(&rel_path);
+    reconcile_pending_deletes_locked(handle)?;
     let raw = handle.read_entry_raw(&rel_path)?;
     let hashes = compute_entry_hashes(&raw);
-    verify_delete_cas(&clean_id, &hashes, req.expect_hash.as_deref())?;
+    verify_delete_cas(&clean_id, &hashes, req.expect_hash.as_deref(), req.force)?;
     if req.dry_run {
         let scope = scoped.read_scope();
         let ep_state = compute_epistemic_summary(index, handle.name(), &clean_id, &scope)
@@ -503,20 +520,7 @@ pub fn exec_delete(
             epistemic_state: ep_state,
         });
     }
-    std::fs::remove_file(&abs_path)
-        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
-    let eid = EntryId::parse_lenient(&clean_id)?;
-    let meta_path = handle
-        .root_dir()
-        .join(".kb")
-        .join("meta")
-        .join(eid.encoded_meta_filename());
-    if req.purge_meta {
-        if meta_path.symlink_metadata().is_ok() {
-            std::fs::remove_file(&meta_path)
-                .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
-        }
-    } else {
+    let tombstone = (!req.purge_meta).then(|| {
         let (now, rec_id) = crate::ops_meta::next_meta_record_id();
         let mut data = std::collections::BTreeMap::new();
         data.insert("event".to_owned(), serde_json::json!("deleted"));
@@ -526,17 +530,18 @@ pub fn exec_delete(
             "deleted_hash".to_owned(),
             serde_json::json!(&hashes.content_hash),
         );
-        let mut tombstone = fes2_model::MetaRecord::simple(
+        let mut rec = fes2_model::MetaRecord::simple(
             rec_id,
             now,
             scoped.principal().actor.clone(),
             fes2_model::MetaKind::WorkLog,
             format!("Deleted entry '{clean_id}' (was '{rel_path}')"),
         );
-        tombstone.verdict = Some("deleted".to_owned());
-        tombstone.data = data;
-        crate::ops_meta::append_meta_record_line(handle, &eid, &tombstone)?;
-    }
+        rec.verdict = Some("deleted".to_owned());
+        rec.data = data;
+        rec
+    });
+    execute_durable_delete(handle, &clean_id, &rel_path, req.purge_meta, tombstone)?;
     index.sync_kb(&handle.as_disk_source())?;
     Ok(WriteOutcome {
         library: scoped.library_name().to_owned(),

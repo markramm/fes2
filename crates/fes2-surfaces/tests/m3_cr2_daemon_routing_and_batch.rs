@@ -85,6 +85,7 @@ fn fes2_library_override_honored_when_daemon_socket_is_set() -> TestResult {
     let sock_path = tmp.path().join("lib-a.sock");
     let daemon = start_daemon(DaemonConfig {
         cwd: ws_a.clone(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: Some(sock_path.clone()),
         token_file: Some(tmp.path().join("serve.token")),
@@ -192,6 +193,7 @@ fn daemon_token_file_hardening_rejects_unset_env_and_symlink_parent() -> TestRes
     std::os::unix::fs::symlink(&real_dir, &sym_dir)?;
     let err_new = start_daemon(DaemonConfig {
         cwd: kb_dir.clone(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: None,
         token_file: Some(sym_dir.join("serve.token")),
@@ -206,6 +208,7 @@ fn daemon_token_file_hardening_rejects_unset_env_and_symlink_parent() -> TestRes
     std::fs::write(real_dir.join("serve.token"), "existing-token-value\n")?;
     let err_existing = start_daemon(DaemonConfig {
         cwd: kb_dir.clone(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: None,
         token_file: Some(sym_dir.join("serve.token")),
@@ -220,6 +223,7 @@ fn daemon_token_file_hardening_rejects_unset_env_and_symlink_parent() -> TestRes
     let nested_tok = tmp.path().join("fresh/state/serve.token");
     let daemon = start_daemon(DaemonConfig {
         cwd: kb_dir.clone(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: None,
         token_file: Some(nested_tok.clone()),
@@ -238,6 +242,7 @@ fn daemon_token_file_hardening_rejects_unset_env_and_symlink_parent() -> TestRes
     std::fs::set_permissions(&nested_tok, std::fs::Permissions::from_mode(0o644))?;
     let daemon2 = start_daemon(DaemonConfig {
         cwd: kb_dir,
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: None,
         token_file: Some(nested_tok.clone()),

@@ -47,12 +47,12 @@ pub use meta::{
     MetaStaleDiffRequest, ProvisoIngestMode, StaleAnchorDiff, StaleDiffRecord, VerificationStatus,
 };
 pub use outcome::{
-    BrokenLinkBreakdown, BrokenLinkClassification, EntryHit, EntryProjection, FacetBucket,
-    FeedbackOutcome, HealthOutcome, InitOutcome, KbLintSummary, KbOrientSummary, KbTypeSummary,
-    LeftOutItem, LintFinding, LintOutcome, LintSeverity, MetaOutcome, MetaRecordWithStatus,
-    MigrateOutcome, NeighborEdge, NeighborsOutcome, OrientOutcome, Outcome, QualifiedLinkDetail,
-    QuantityAggregation, QueryOutcome, SchemaKbDetail, SchemaOutcome, SectionOutcome, SyncOutcome,
-    UnreadableKb, WriteOutcome, KNOWN_LINT_RULES,
+    BrokenLinkBreakdown, BrokenLinkClassification, CacheGcEntry, CacheGcOutcome, EntryHit,
+    EntryProjection, FacetBucket, FeedbackOutcome, HealthOutcome, InitOutcome, KbLintSummary,
+    KbOrientSummary, KbTypeSummary, LeftOutItem, LintFinding, LintOutcome, LintSeverity,
+    MetaOutcome, MetaRecordWithStatus, MigrateOutcome, NeighborEdge, NeighborsOutcome,
+    OrientOutcome, Outcome, QualifiedLinkDetail, QuantityAggregation, QueryOutcome, SchemaKbDetail,
+    SchemaOutcome, SectionOutcome, SyncOutcome, UnreadableKb, WriteOutcome, KNOWN_LINT_RULES,
 };
 pub use queue::{
     AuthMode, CommitOutcome, CommitRequest, LeaseOutcome, LeaseRecord, Principal, PulseEvent,
@@ -73,10 +73,10 @@ pub use registry::{
     KbRegistryWriteOutcome, LibraryTrustOutcome, RegisteredKbEntry, RegistryOutcome,
 };
 pub use request::{
-    CreateRequest, DeleteRequest, FeedbackRequest, GetRequest, InitRequest, InitTemplate,
-    LintRequest, MetaAppendRequest, MetaListRequest, MetaResolveRequest, MigrateRequest,
-    MoveRequest, NeighborsRequest, OrientRequest, PatchOp, PatchRequest, QueryRequest, Request,
-    SchemaRequest, SearchMode, SectionRequest,
+    CacheGcRequest, CreateRequest, DeleteRequest, FeedbackRequest, GetRequest, InitRequest,
+    InitTemplate, LintRequest, MetaAppendRequest, MetaListRequest, MetaResolveRequest,
+    MigrateRequest, MoveRequest, NeighborsRequest, OrientRequest, PatchOp, PatchRequest,
+    QueryRequest, Request, SchemaRequest, SearchMode, SectionRequest,
 };
 pub use schema::{
     is_default_settled_status, DedupeSpec, EpistemicPolicySpec, EpistemicRole, FieldItemSpec,

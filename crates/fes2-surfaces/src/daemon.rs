@@ -30,6 +30,7 @@ use std::time::Duration;
 
 pub struct DaemonConfig {
     pub cwd: PathBuf,
+    pub cache_dir: Option<PathBuf>,
     pub bind: String,
     pub socket: Option<PathBuf>,
     pub token_file: Option<PathBuf>,
@@ -276,9 +277,11 @@ pub fn start_daemon_with_origins(
     let authorizer: Arc<dyn Authorizer> = cfg
         .authorizer
         .unwrap_or_else(|| Arc::new(AllowAllAuthorizer));
-    let session = Engine::new(&cfg.cwd)
-        .with_authorizer(Arc::clone(&authorizer))
-        .open_session()?;
+    let mut engine = Engine::new(&cfg.cwd).with_authorizer(Arc::clone(&authorizer));
+    if let Some(cache_dir) = &cfg.cache_dir {
+        engine = engine.with_cache_dir(cache_dir);
+    }
+    let session = engine.open_session()?;
     let read_session = session.open_read_session()?;
     let kb_root_map = session.kb_root_map();
     let mut kb_roots = session.kb_roots();
@@ -519,11 +522,11 @@ fn handle_unix_connection(stream: UnixStream, state: Arc<DaemonState>) {
         Ok(wire) => {
             if matches!(
                 wire.request,
-                Request::Init(_) | Request::Feedback(_) | Request::Migrate(_)
+                Request::Init(_) | Request::Feedback(_) | Request::Migrate(_) | Request::CacheGc(_)
             ) {
                 let env = RpcEnvelope::failure(FesError::new(
                     ErrorCode::PermissionDenied,
-                    "host filesystem operations ('init', 'migrate', 'feedback') are disabled over the daemon Unix socket; run locally via CLI",
+                    "host filesystem operations ('init', 'migrate', 'feedback', 'cache_gc') are disabled over the daemon Unix socket; run locally via CLI",
                 ));
                 serde_json::to_string(&env).unwrap_or_else(|_| "{}".to_owned())
             } else if wire

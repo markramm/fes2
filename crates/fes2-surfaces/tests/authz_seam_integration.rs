@@ -237,6 +237,7 @@ fn scoped_authorizer_allows_meta_append_blocks_writes_and_filters_lint() {
                 expect_hash: None,
                 dry_run: true,
                 purge_meta: false,
+                force: true,
             }),
         )
         .unwrap_err();
@@ -283,6 +284,7 @@ fn sse_events_filter_by_subscriber_principal_and_sqlite_backend_is_gated() {
     let _ = seed_two_kb_library(tmp.path()).unwrap();
     let daemon = start_daemon(DaemonConfig {
         cwd: tmp.path().to_path_buf(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".to_owned(),
         socket: None,
         token_file: Some(tmp.path().join("state/serve.token")),

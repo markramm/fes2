@@ -56,7 +56,8 @@ fn init_engine() -> Result<(TempDir, std::path::PathBuf, Engine), Box<dyn std::e
     std::fs::create_dir_all(kb_dir.join("tickets"))?;
     std::fs::create_dir_all(kb_dir.join("notes"))?;
     std::fs::write(kb_dir.join("kb.yaml"), TEST_KB_YAML)?;
-    let engine = Engine::new(&kb_dir);
+    let cache_dir = tmp.path().join("cache");
+    let engine = Engine::new(&kb_dir).with_cache_dir(&cache_dir);
     Ok((tmp, kb_dir, engine))
 }
 

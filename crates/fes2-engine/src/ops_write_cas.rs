@@ -59,27 +59,67 @@ pub(crate) fn classify_patch_layers(ops: &[PatchOp]) -> PatchLayerTouch {
     touch
 }
 
-/// Verifies whole-file and disjoint-layer CAS preconditions for `PatchRequest`.
-///
-/// - `expect_hash` enforces whole-file match.
-/// - `expect_body_hash` enforces body-layer match and refuses unguarded frontmatter mutations.
-/// - `expect_frontmatter_hash` enforces frontmatter-layer match and refuses unguarded body mutations.
-/// - Any CAS mismatch attaches structured `current_hash`, `current_body_hash`, and
-///   `current_frontmatter_hash` metadata in `FesError` details for single-round-trip diffing.
-pub(crate) fn verify_patch_cas(
-    clean_id: &str,
-    current: &EntryLayerHashes,
-    req: &PatchRequest,
-) -> Result<(), FesError> {
-    for hash_opt in [
-        req.expect_hash.as_deref(),
-        req.expect_body_hash.as_deref(),
-        req.expect_frontmatter_hash.as_deref(),
+fn has_non_empty_hash(opt: Option<&str>) -> bool {
+    opt.is_some_and(|s| !s.trim().is_empty())
+}
+
+fn destructive_patch_verb(ops: &[PatchOp]) -> Option<&'static str> {
+    for op in ops {
+        match op {
+            PatchOp::ReplaceBody { .. } => return Some("replace-body"),
+            PatchOp::ReplaceSection { .. } => return Some("replace-section"),
+            PatchOp::Set { .. }
+            | PatchOp::Append { .. }
+            | PatchOp::Remove { .. }
+            | PatchOp::Unset { .. }
+            | PatchOp::AppendSection { .. }
+            | PatchOp::ReplaceBlock { .. } => {}
+        }
+    }
+    None
+}
+
+fn validate_patch_cas_args(clean_id: &str, req: &PatchRequest) -> Result<(), FesError> {
+    for (label, hash_opt) in [
+        ("expect_hash", req.expect_hash.as_deref()),
+        ("expect_body_hash", req.expect_body_hash.as_deref()),
+        (
+            "expect_frontmatter_hash",
+            req.expect_frontmatter_hash.as_deref(),
+        ),
     ] {
-        if hash_opt == Some("truncated") {
+        if let Some(raw) = hash_opt {
+            if raw.trim().is_empty() {
+                return Err(FesError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("{label} must not be empty"),
+                ));
+            }
+            if raw == "truncated" {
+                return Err(FesError::new(
+                    ErrorCode::TruncatedReadWriteRefused,
+                    "write refused: expect_hash came from a truncated read",
+                ));
+            }
+        }
+    }
+
+    if let Some(verb) = destructive_patch_verb(&req.ops) {
+        if !req.force
+            && !has_non_empty_hash(req.expect_hash.as_deref())
+            && !has_non_empty_hash(req.expect_body_hash.as_deref())
+        {
             return Err(FesError::new(
-                ErrorCode::TruncatedReadWriteRefused,
-                "write refused: expect_hash came from a truncated read",
+                ErrorCode::InvalidArgument,
+                format!(
+                    "destructive patch '{verb}' on '{clean_id}' requires expect_hash \
+                     (or expect_body_hash) CAS precondition"
+                ),
+            )
+            .with_suggestion(
+                "Read the entry with 'fes get' (or 'fes orient') to obtain content_hash \
+                 and pass --expect-hash <hash> (or --expect-body-hash <body_hash>), \
+                 or pass --force on the CLI.",
             ));
         }
     }
@@ -117,6 +157,24 @@ pub(crate) fn verify_patch_cas(
             "Pass --expect-body-hash (or --expect-hash) alongside --expect-frontmatter-hash when mutating both layers.",
         ));
     }
+    Ok(())
+}
+
+/// Verifies whole-file and disjoint-layer CAS preconditions for `PatchRequest`.
+///
+/// - `expect_hash` enforces whole-file match.
+/// - `expect_body_hash` enforces body-layer match and refuses unguarded frontmatter mutations.
+/// - `expect_frontmatter_hash` enforces frontmatter-layer match and refuses unguarded body mutations.
+/// - Destructive body verbs (`replace-body`, `replace-section`) require `expect_hash` or
+///   `expect_body_hash` unless `force` is explicitly set (CLI only).
+/// - Any CAS mismatch attaches structured `current_hash`, `current_body_hash`, and
+///   `current_frontmatter_hash` metadata in `FesError` details for single-round-trip diffing.
+pub(crate) fn verify_patch_cas(
+    clean_id: &str,
+    current: &EntryLayerHashes,
+    req: &PatchRequest,
+) -> Result<(), FesError> {
+    validate_patch_cas_args(clean_id, req)?;
 
     if let Some(expected) = req.expect_hash.as_deref() {
         if expected != current.content_hash {
@@ -154,11 +212,51 @@ pub(crate) fn verify_patch_cas(
     Ok(())
 }
 
+pub(crate) fn verify_move_cas(
+    clean_id: &str,
+    current: &EntryLayerHashes,
+    expect_hash: Option<&str>,
+    force: bool,
+) -> Result<(), FesError> {
+    verify_destructive_whole_file_cas("move", clean_id, current, expect_hash, force)
+}
+
 pub(crate) fn verify_delete_cas(
     clean_id: &str,
     current: &EntryLayerHashes,
     expect_hash: Option<&str>,
+    force: bool,
 ) -> Result<(), FesError> {
+    verify_destructive_whole_file_cas("delete", clean_id, current, expect_hash, force)
+}
+
+fn verify_destructive_whole_file_cas(
+    verb: &str,
+    clean_id: &str,
+    current: &EntryLayerHashes,
+    expect_hash: Option<&str>,
+    force: bool,
+) -> Result<(), FesError> {
+    if let Some(raw) = expect_hash {
+        if raw.trim().is_empty() {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                "expect_hash must not be empty",
+            ));
+        }
+    }
+    if !force && !has_non_empty_hash(expect_hash) {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!(
+                "destructive op '{verb}' on '{clean_id}' requires expect_hash CAS precondition"
+            ),
+        )
+        .with_suggestion(
+            "Read the entry with 'fes get' (or 'fes orient') to obtain content_hash \
+             and pass --expect-hash <hash> (or --force on the CLI).",
+        ));
+    }
     if let Some(expected) = expect_hash {
         if expected == "truncated" {
             return Err(FesError::new(
@@ -169,7 +267,7 @@ pub(crate) fn verify_delete_cas(
         if expected != current.content_hash {
             return Err(build_cas_conflict(
                 format!(
-                    "CAS conflict deleting '{clean_id}': expected {expected}, found {}",
+                    "CAS conflict on {verb} '{clean_id}': expected {expected}, found {}",
                     current.content_hash
                 ),
                 current,

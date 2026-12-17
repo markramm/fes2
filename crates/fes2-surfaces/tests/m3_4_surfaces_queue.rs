@@ -12,7 +12,7 @@ use tempfile::TempDir;
 
 fn run_fes(kb_dir: &Path, cache_dir: &Path, args: &[&str]) -> (i32, Value, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_fes"))
-        .env("XDG_CACHE_HOME", cache_dir)
+        .env("FES2_CACHE_DIR", cache_dir)
         .env("FES2_FORMAT", "json")
         .env_remove("FES2_ACTOR")
         .env_remove("FES2_AUTHOR")
@@ -456,6 +456,7 @@ fn rpc_and_mcp_15_tool_contract_cover_new_queue_verbs() {
 fn verify_http_rpc(tmp: &TempDir, kb_dir: &Path) {
     let daemon = start_daemon(DaemonConfig {
         cwd: kb_dir.to_path_buf(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".to_owned(),
         socket: None,
         token_file: Some(tmp.path().join("serve.token")),
@@ -496,7 +497,7 @@ fn verify_http_rpc(tmp: &TempDir, kb_dir: &Path) {
 
 fn verify_mcp_queue_contract(kb_dir: &Path, cache_dir: &Path) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_fes2"))
-        .env("XDG_CACHE_HOME", cache_dir)
+        .env("FES2_CACHE_DIR", cache_dir)
         .arg("-C")
         .arg(kb_dir)
         .arg("mcp")

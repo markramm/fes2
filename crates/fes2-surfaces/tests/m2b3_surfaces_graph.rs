@@ -10,6 +10,7 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn run_fes(cwd: &Path, args: &[&str]) -> Result<(i32, Value), Box<dyn std::error::Error>> {
     let out = Command::new(env!("CARGO_BIN_EXE_fes"))
+        .env("FES2_CACHE_DIR", cwd.parent().unwrap_or(cwd).join("cache"))
         .arg("-C")
         .arg(cwd)
         .args(args)
@@ -93,6 +94,10 @@ types:
 
 fn verify_mcp_cycles(kb_dir: &Path) -> TestResult {
     let mut mcp = Command::new(env!("CARGO_BIN_EXE_fes"))
+        .env(
+            "FES2_CACHE_DIR",
+            kb_dir.parent().unwrap_or(kb_dir).join("cache"),
+        )
         .args(["-C", kb_dir.to_str().ok_or("utf8")?, "mcp"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -165,6 +170,7 @@ fn cli_mcp_and_http_rpc_parity_for_graph_queries_and_topology_lint() -> TestResu
     // 3. HTTP /api/v2/rpc parity
     let daemon = start_daemon(DaemonConfig {
         cwd: kb_dir.clone(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".to_owned(),
         socket: None,
         token_file: Some(tmp.path().join("serve.token")),

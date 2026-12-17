@@ -1,5 +1,6 @@
 //! SQLite WAL derived index, FTS5/facets, `SearchBackend` seam, and truth-functional epistemic propagation.
 
+mod cache_inspect;
 pub mod epistemic;
 mod epistemic_sql;
 mod fs_scan;
@@ -32,6 +33,7 @@ mod sync_entry;
 pub mod vec_chunker;
 pub mod vec_store;
 
+pub use cache_inspect::inspect_cache_db_kb_roots;
 pub use epistemic::compute_epistemic_summary;
 pub use epistemic_sql::{
     list_entries_with_epistemic_by_types, summarize_kb_counts, KbIndexCounts, QueueEntryRow,

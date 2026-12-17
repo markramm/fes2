@@ -1,8 +1,8 @@
 pub use crate::cli_artifact_args::{ArtifactSubcommand, CliArtifactLayerKind};
 pub use crate::cli_completions::CompletionShell;
 pub use crate::cli_meta_args::{
-    CliEpistemic, CliMetaKind, CliTemplate, KbSubcommand, LibrarySubcommand, MetaSubcommand,
-    OutputFormat,
+    CacheSubcommand, CliEpistemic, CliMetaKind, CliTemplate, KbSubcommand, LibrarySubcommand,
+    MetaSubcommand, OutputFormat,
 };
 pub use crate::cli_query_args::{
     CliLintSeverity, CliNeighborDirection, CreateArgs, LinkArgs, MigrateArgs, PatchArgs, QueryArgs,
@@ -277,6 +277,12 @@ pub enum Commands {
         /// Optional knowledge base name
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
+        /// Whole-file `blake3:...` CAS guard hash (required unless `--force` is passed)
+        #[arg(long = "expect-hash")]
+        expect_hash: Option<String>,
+        /// Bypass required `--expect-hash` CAS check on the CLI
+        #[arg(long)]
+        force: bool,
         /// Preview move destination and checks without touching disk
         #[arg(long = "dry-run")]
         dry_run: bool,
@@ -289,9 +295,12 @@ pub enum Commands {
         /// Optional knowledge base name
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
-        /// Whole-file `blake3:...` CAS guard hash
+        /// Whole-file `blake3:...` CAS guard hash (required unless `--force` is passed)
         #[arg(long = "expect-hash")]
         expect_hash: Option<String>,
+        /// Bypass required `--expect-hash` CAS check on the CLI
+        #[arg(long)]
+        force: bool,
         /// Preview unified diff without deleting files from disk
         #[arg(long = "dry-run")]
         dry_run: bool,
@@ -366,6 +375,12 @@ pub enum Commands {
 
     /// Inspect active library scope and derived SQLite cache health
     Health,
+
+    /// Manage derived SQLite cache databases (`gc`)
+    Cache {
+        #[command(subcommand)]
+        action: CacheSubcommand,
+    },
 
     /// Execute newline-delimited JSON argv commands (`["patch", "kb:id", ...]`) from stdin in one session (Code Mode)
     #[command(after_long_help = crate::cli_help_topics::EXAMPLES_BATCH)]

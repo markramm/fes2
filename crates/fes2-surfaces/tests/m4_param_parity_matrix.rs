@@ -1,5 +1,4 @@
 #![allow(clippy::unwrap_used)]
-
 use fes2_model::param_bounds::{
     MAX_BUDGET_WORDS, MAX_LEASE_TTL_SECS, MAX_NEIGHBOR_DEPTH, MAX_QUERY_LIMIT, MAX_QUERY_OFFSET,
 };
@@ -61,6 +60,7 @@ impl Harness {
         assert_eq!(c2, 0, "create failed: {e2}");
         let daemon = start_daemon(DaemonConfig {
             cwd: kb_dir.clone(),
+            cache_dir: Some(cache_dir.clone()),
             bind: "127.0.0.1:0".into(),
             socket: None,
             token_file: Some(token_file),

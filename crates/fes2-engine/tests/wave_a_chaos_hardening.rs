@@ -30,7 +30,7 @@ fn migrate_blocks_escaping_symlinks_across_pin_ids_and_full_migrate_and_nested_o
     .unwrap();
     std::os::unix::fs::symlink(&victim_md, kb_dir.join("notes/escape.md")).unwrap();
 
-    let eng = Engine::new(&kb_dir);
+    let eng = Engine::new(&kb_dir).with_cache_dir(tmp.path().join("cache"));
     let pin_err = eng
         .execute(Request::Migrate(MigrateRequest {
             source: kb_dir.clone(),

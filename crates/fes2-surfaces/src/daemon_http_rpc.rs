@@ -7,7 +7,7 @@ use crate::daemon_http_wire::{
     write_json_response, write_rpc_envelope, write_unsupported_media_type, HttpRequest, HttpStream,
 };
 use crate::mcp::handle_mcp_message_with;
-use fes2_model::{ErrorCode, FesError, Principal, Request, RpcEnvelope};
+use fes2_model::{ErrorCode, FesError, PatchOp, Principal, Request, RpcEnvelope};
 use serde_json::{json, Value};
 use std::io::Write;
 
@@ -42,7 +42,9 @@ pub(crate) fn handle_rpc(
             return;
         }
     };
-    let env = match state.execute_and_broadcast(principal, parsed) {
+    let env = match validate_http_destructive_cas(&parsed)
+        .and_then(|()| state.execute_and_broadcast(principal, parsed))
+    {
         Ok(out) => RpcEnvelope::success(out),
         Err(err) => RpcEnvelope::failure(err),
     };
@@ -78,7 +80,9 @@ pub(crate) fn handle_rpc_batch(
     let mut results = Vec::with_capacity(items.len());
     for (idx, item) in items.into_iter().enumerate() {
         let env = match serde_json::from_value::<Request>(item) {
-            Ok(parsed) => match state.execute_and_broadcast(principal, parsed) {
+            Ok(parsed) => match validate_http_destructive_cas(&parsed)
+                .and_then(|()| state.execute_and_broadcast(principal, parsed))
+            {
                 Ok(out) => RpcEnvelope::success(out),
                 Err(err) => RpcEnvelope::failure(err),
             },
@@ -128,6 +132,114 @@ fn parse_batch_array(body: &[u8]) -> Result<Vec<Value>, FesError> {
         ));
     }
     Ok(items)
+}
+
+const HTTP_CAS_SUGGESTION: &str =
+    "Fetch the entry with 'get' or 'orient' first and supply its content_hash as expect_hash.";
+
+fn has_non_empty_hash(hash: Option<&str>) -> bool {
+    hash.is_some_and(|s| !s.trim().is_empty())
+}
+
+fn reject_http_force(force: bool) -> Result<(), FesError> {
+    if force {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "force bypass is not allowed over HTTP RPC; supply expect_hash instead",
+        )
+        .with_suggestion(HTTP_CAS_SUGGESTION));
+    }
+    Ok(())
+}
+
+fn validate_http_patch_cas(p: &fes2_model::PatchRequest) -> Result<(), FesError> {
+    reject_http_force(p.force)?;
+    let destructive = p.ops.iter().any(|op| {
+        matches!(
+            op,
+            PatchOp::ReplaceBody { .. } | PatchOp::ReplaceSection { .. }
+        )
+    });
+    if destructive
+        && !has_non_empty_hash(p.expect_hash.as_deref())
+        && !has_non_empty_hash(p.expect_body_hash.as_deref())
+    {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "HTTP RPC 'patch' with replace_body or replace_section requires expect_hash (or expect_body_hash)",
+        )
+        .with_suggestion(HTTP_CAS_SUGGESTION));
+    }
+    Ok(())
+}
+
+fn validate_http_whole_file_cas(
+    verb: &str,
+    expect_hash: Option<&str>,
+    force: bool,
+) -> Result<(), FesError> {
+    reject_http_force(force)?;
+    if !has_non_empty_hash(expect_hash) {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("HTTP RPC '{verb}' requires expect_hash CAS precondition"),
+        )
+        .with_suggestion(HTTP_CAS_SUGGESTION));
+    }
+    Ok(())
+}
+
+fn validate_http_destructive_cas(req: &Request) -> Result<(), FesError> {
+    match req {
+        Request::Patch(p) => validate_http_patch_cas(p),
+        Request::Move(m) => validate_http_whole_file_cas("move", m.expect_hash.as_deref(), m.force),
+        Request::Delete(d) => {
+            validate_http_whole_file_cas("delete", d.expect_hash.as_deref(), d.force)
+        }
+        Request::Init(_)
+        | Request::Feedback(_)
+        | Request::Migrate(_)
+        | Request::CacheGc(_)
+        | Request::Orient(_)
+        | Request::Query(_)
+        | Request::Get(_)
+        | Request::GetMany(_)
+        | Request::Section(_)
+        | Request::Create(_)
+        | Request::MetaAppend(_)
+        | Request::MetaResolve(_)
+        | Request::MetaList(_)
+        | Request::MetaStaleDiff(_)
+        | Request::MetaIngestProviso(_)
+        | Request::Neighbors(_)
+        | Request::Schema(_)
+        | Request::Lint(_)
+        | Request::QueueBoard(_)
+        | Request::QueueReady(_)
+        | Request::QueueCheckReady(_)
+        | Request::QueueReviewQueue(_)
+        | Request::QueueOldest(_)
+        | Request::QueueRetestDue(_)
+        | Request::QueueAsks(_)
+        | Request::QueuePullNext(_)
+        | Request::QueueClaim(_)
+        | Request::QueueHeartbeat(_)
+        | Request::QueueRelease(_)
+        | Request::QueueSubmit(_)
+        | Request::QueueReview(_)
+        | Request::QueuePark(_)
+        | Request::QueueAbsorb(_)
+        | Request::QueueTransition(_)
+        | Request::QueuePulse(_)
+        | Request::Commit(_)
+        | Request::ArtifactAttach(_)
+        | Request::ArtifactAttachLayer(_)
+        | Request::ArtifactIngestProviso(_)
+        | Request::ArtifactVerify(_)
+        | Request::ArtifactSlice(_)
+        | Request::Sync { .. }
+        | Request::Health => Ok(()),
+    }
 }
 
 pub(crate) fn handle_mcp_http(

@@ -103,7 +103,7 @@ pub(crate) fn cleanup_stale_tmp_files_in_dir(dir: &Path) {
         let Some(name_str) = name.to_str() else {
             continue;
         };
-        if !name_str.starts_with(".fes2-tmp-") {
+        if !name_str.starts_with(".fes2-tmp-") && !name_str.starts_with(".fes2-asset-tmp-") {
             continue;
         }
         let path = entry.path();

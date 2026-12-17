@@ -28,6 +28,7 @@ fn zero_loss_oracle_multi_kb_corpus_preserves_sources_fields_statuses_relations_
     let long_texts = write_rich_v1_corpus(&src);
 
     let Outcome::Migrate(res) = Engine::new(&src)
+        .with_cache_dir(tmp.path().join("cache"))
         .execute(Request::Migrate(MigrateRequest {
             source: src.clone(),
             out: Some(out.clone()),
@@ -340,6 +341,7 @@ fn migrate_meta_merge_is_idempotent_and_preserves_hand_added_records() {
     write_rich_v1_corpus(&src);
 
     Engine::new(&src)
+        .with_cache_dir(tmp.path().join("cache"))
         .execute(Request::Migrate(MigrateRequest {
             source: src.clone(),
             out: Some(out.clone()),
@@ -358,6 +360,7 @@ fn migrate_meta_merge_is_idempotent_and_preserves_hand_added_records() {
     std::fs::write(&meta_path, combined).unwrap();
 
     let Outcome::Migrate(rerun_out) = Engine::new(&src)
+        .with_cache_dir(tmp.path().join("cache"))
         .execute(Request::Migrate(MigrateRequest {
             source: src.clone(),
             out: Some(out.clone()),
@@ -377,6 +380,7 @@ fn migrate_meta_merge_is_idempotent_and_preserves_hand_added_records() {
         .any(|r| r.id == "m-human-1" && r.author == "human-analyst"));
 
     let Outcome::Migrate(rerun_inp) = Engine::new(&out)
+        .with_cache_dir(tmp.path().join("cache"))
         .execute(Request::Migrate(MigrateRequest {
             source: out.clone(),
             in_place: true,
@@ -397,23 +401,22 @@ fn migrate_in_place_fails_closed_on_non_git_and_reports_skipped_and_max_entries(
     let tmp = TempDir::new().unwrap();
     let non_git = tmp.path().join("non-git-kb");
     std::fs::create_dir_all(non_git.join("notes")).unwrap();
-    std::fs::write(
-        non_git.join("notes/a.md"),
-        "---\nid: a\ntitle: A\ntype: note\n---\n\nBody A.\n",
-    )
-    .unwrap();
-    std::fs::write(
-        non_git.join("notes/b.md"),
-        "---\nid: b\ntitle: B\ntype: note\n---\n\nBody B.\n",
-    )
-    .unwrap();
-    std::fs::write(
-        non_git.join("notes/c.md"),
-        "---\nid: [broken yaml\n---\n\nBroken.\n",
-    )
-    .unwrap();
+    for (rel, body) in [
+        (
+            "notes/a.md",
+            "---\nid: a\ntitle: A\ntype: note\n---\n\nBody A.\n",
+        ),
+        (
+            "notes/b.md",
+            "---\nid: b\ntitle: B\ntype: note\n---\n\nBody B.\n",
+        ),
+        ("notes/c.md", "---\nid: [broken yaml\n---\n\nBroken.\n"),
+    ] {
+        std::fs::write(non_git.join(rel), body).unwrap();
+    }
+    let non_git_eng = Engine::new(&non_git).with_cache_dir(tmp.path().join("cache"));
 
-    let err = Engine::new(&non_git)
+    let err = non_git_eng
         .execute(Request::Migrate(MigrateRequest {
             source: non_git.clone(),
             in_place: true,
@@ -428,7 +431,7 @@ fn migrate_in_place_fails_closed_on_non_git_and_reports_skipped_and_max_entries(
     );
 
     let out_capped = tmp.path().join("out-capped");
-    let Outcome::Migrate(capped) = Engine::new(&non_git)
+    let Outcome::Migrate(capped) = non_git_eng
         .execute(Request::Migrate(MigrateRequest {
             source: non_git.clone(),
             out: Some(out_capped.clone()),
@@ -447,7 +450,7 @@ fn migrate_in_place_fails_closed_on_non_git_and_reports_skipped_and_max_entries(
         .any(|w| w.contains("--max-entries=1")));
 
     let out_full = tmp.path().join("out-full");
-    let Outcome::Migrate(full) = Engine::new(&non_git)
+    let Outcome::Migrate(full) = non_git_eng
         .execute(Request::Migrate(MigrateRequest {
             source: non_git.clone(),
             out: Some(out_full.clone()),
@@ -487,6 +490,7 @@ fn migrate_in_place_fails_closed_on_non_git_and_reports_skipped_and_max_entries(
             .success());
     }
     let Outcome::Migrate(clean_res) = Engine::new(&git_kb)
+        .with_cache_dir(tmp.path().join("cache"))
         .execute(Request::Migrate(MigrateRequest {
             source: git_kb.clone(),
             in_place: true,

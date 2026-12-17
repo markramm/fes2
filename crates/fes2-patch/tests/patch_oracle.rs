@@ -2,10 +2,11 @@ use chrono::Utc;
 use fes2_model::{ErrorCode, MetaAnchorTarget, MetaKind, MetaRecord, PatchOp, VerificationStatus};
 use fes2_patch::{
     apply_patch_ops, compute_target_hash, evaluate_verification, format_yaml_scalar, parse_entry,
-    parse_entry_lenient,
+    parse_entry_lenient, verify_untouched_frontmatter_keys,
 };
 use proptest::prelude::*;
-use serde_json::json;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
 #[test]
 fn parses_and_patches_zero_indented_yaml_lists_and_stage0_plain_markdown() {
@@ -355,4 +356,228 @@ fn parses_real_corpus_pyyaml_zero_indented_lists_and_stage0_plain_markdown() {
         Some("Scratch Investigation Idea")
     );
     assert_eq!(s0_doc.wikilinks.len(), 1);
+}
+
+#[test]
+fn post_patch_oracle_rejects_mutated_dropped_or_spurious_untouched_keys() {
+    let before = BTreeMap::from([
+        ("id".to_owned(), json!("e-1")),
+        ("title".to_owned(), json!("Title")),
+        ("tags".to_owned(), json!(["a", "b"])),
+        ("meta".to_owned(), json!({"owner": "alice", "n": 3})),
+    ]);
+    let ops = [PatchOp::Set {
+        field: "title".into(),
+        value: json!("Updated"),
+    }];
+
+    // Clean post-patch map passes
+    let mut ok_after = before.clone();
+    ok_after.insert("title".to_owned(), json!("Updated"));
+    verify_untouched_frontmatter_keys(&before, &ok_after, &ops).unwrap();
+
+    // Mutated untouched map key fails closed
+    let mut mutated = ok_after.clone();
+    mutated.insert("meta".to_owned(), json!({"owner": "mallory", "n": 3}));
+    let err_mut = verify_untouched_frontmatter_keys(&before, &mutated, &ops).unwrap_err();
+    assert_eq!(err_mut.code, ErrorCode::ValidationFailed);
+    assert!(err_mut.message.contains("meta"));
+
+    // Dropped untouched list key fails closed
+    let mut dropped = ok_after.clone();
+    dropped.remove("tags");
+    let err_drop = verify_untouched_frontmatter_keys(&before, &dropped, &ops).unwrap_err();
+    assert_eq!(err_drop.code, ErrorCode::ValidationFailed);
+    assert!(err_drop.message.contains("tags"));
+
+    // Spurious extra key fails closed
+    let mut spurious = ok_after;
+    spurious.insert("ghost".to_owned(), json!(true));
+    let err_extra = verify_untouched_frontmatter_keys(&before, &spurious, &ops).unwrap_err();
+    assert_eq!(err_extra.code, ErrorCode::ValidationFailed);
+    assert!(err_extra.message.contains("ghost"));
+}
+
+fn arb_yaml_token() -> impl Strategy<Value = String> {
+    prop_oneof![
+        Just("yes".to_owned()),
+        Just("no".to_owned()),
+        Just("0007".to_owned()),
+        Just("2026-12-17".to_owned()),
+        Just("a: b # c".to_owned()),
+        "[a-z][a-z0-9_-]{1,14}",
+    ]
+}
+
+fn arb_nested_value() -> impl Strategy<Value = Value> {
+    let leaf = prop_oneof![
+        arb_yaml_token().prop_map(Value::String),
+        any::<bool>().prop_map(Value::Bool),
+        (-500i64..500i64).prop_map(|n| json!(n)),
+    ];
+    prop_oneof![
+        prop::collection::vec(leaf.clone(), 0..4).prop_map(Value::Array),
+        prop::collection::btree_map("[a-z][a-z0-9_]{1,8}", leaf.clone(), 1..4)
+            .prop_map(|m| Value::Object(m.into_iter().collect())),
+        prop::collection::vec(
+            prop::collection::btree_map("[a-z][a-z0-9_]{1,6}", leaf, 1..3)
+                .prop_map(|m| Value::Object(m.into_iter().collect())),
+            1..3,
+        )
+        .prop_map(Value::Array),
+    ]
+}
+
+fn yaml_rust_lookup<'a>(doc: &'a yaml_rust2::Yaml, key: &str) -> Option<&'a yaml_rust2::Yaml> {
+    doc.as_hash()
+        .and_then(|h| h.get(&yaml_rust2::Yaml::String(key.to_owned())))
+}
+
+struct NestedDocInputs<'a> {
+    block_items: &'a [String],
+    flow_items: &'a [String],
+    map_k1: &'a str,
+    map_v1: &'a str,
+    map_num: i64,
+    ml_line1: &'a str,
+    ml_line2: &'a str,
+    comment_a: &'a str,
+    comment_b: &'a str,
+    zero_indent_list: bool,
+}
+
+fn render_nested_yaml_doc(inp: &NestedDocInputs<'_>) -> String {
+    let indent = if inp.zero_indent_list { "" } else { "  " };
+    let block_seq: String = inp
+        .block_items
+        .iter()
+        .map(|s| format!("{indent}- {}\n", format_yaml_scalar(s)))
+        .collect();
+    let flow_seq = inp
+        .flow_items
+        .iter()
+        .map(|s| format!("\"{s}\""))
+        .collect::<Vec<_>>()
+        .join(",\n  ");
+    format!(
+        concat!(
+            "---\n",
+            "# {ca}\n",
+            "id: nested-prop\n",
+            "title: Nested Oracle\n",
+            "type: note\n",
+            "untouched_block_list:\n",
+            "{bseq}",
+            "untouched_flow_list: [\n",
+            "  {fseq}\n",
+            "  ]\n",
+            "target:\n",
+            "  old_key: old_val\n",
+            "  old_list:\n",
+            "    - item_one\n",
+            "ml_target: |\n",
+            "  first old line\n",
+            "  nested_colon: still_scalar\n",
+            "flow_target: [\"keep-flow\", \"drop-flow\"]\n",
+            "drop_map:\n",
+            "  nested: true\n",
+            "  items: [1, 2]\n",
+            "# {cb}\n",
+            "untouched_map:\n",
+            "  {mk1}: {mv1}\n",
+            "  nested_arr:\n",
+            "    - name: alpha\n",
+            "      count: {mnum}\n",
+            "  note: |\n",
+            "    {ml1}\n",
+            "    key_inside_block: not_a_top_key\n",
+            "    {ml2}\n",
+            "tags:\n",
+            "  - base-tag\n",
+            "  - drop-tag\n",
+            "---\n\n",
+            "# Nested Oracle\n\n",
+            "Body stays verbatim.\n"
+        ),
+        ca = inp.comment_a,
+        bseq = block_seq,
+        fseq = flow_seq,
+        cb = inp.comment_b,
+        mk1 = inp.map_k1,
+        mv1 = format_yaml_scalar(inp.map_v1),
+        mnum = inp.map_num,
+        ml1 = inp.ml_line1,
+        ml2 = inp.ml_line2,
+    )
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+
+    #[test]
+    fn proptest_nested_lists_maps_flow_multiline_and_comments_preserve_untouched_semantics(
+        block_items in prop::collection::vec(arb_yaml_token(), 1..4),
+        flow_items in prop::collection::vec("[a-z][a-z0-9_-]{1,10}", 1..4),
+        map_k1 in "[a-z][a-z0-9_]{1,8}",
+        map_v1 in arb_yaml_token(),
+        map_num in 0i64..1000i64,
+        ml_line1 in "[a-zA-Z0-9_.-][a-zA-Z0-9 _.-]{2,23}",
+        ml_line2 in "[a-zA-Z0-9_.-][a-zA-Z0-9 _.-]{2,23}",
+        comment_a in "[a-zA-Z0-9 _-]{2,20}",
+        comment_b in "[a-zA-Z0-9 _-]{2,20}",
+        new_target in arb_nested_value(),
+        append_tag in "[a-z][a-z0-9_-]{2,10}",
+        zero_indent_list in any::<bool>(),
+    ) {
+        let base = render_nested_yaml_doc(&NestedDocInputs {
+            block_items: &block_items,
+            flow_items: &flow_items,
+            map_k1: &map_k1,
+            map_v1: &map_v1,
+            map_num,
+            ml_line1: &ml_line1,
+            ml_line2: &ml_line2,
+            comment_a: &comment_a,
+            comment_b: &comment_b,
+            zero_indent_list,
+        });
+        let before = parse_entry(&base).unwrap();
+        let before_fm = &base[before.fm_content_start..before.fm_content_end];
+        let before_yaml2 = &yaml_rust2::YamlLoader::load_from_str(before_fm).unwrap()[0];
+
+        let new_ml = format!("{ml_line1}\n{ml_line2}");
+        let ops = vec![
+            PatchOp::Set { field: "target".into(), value: new_target.clone() },
+            PatchOp::Set { field: "ml_target".into(), value: Value::String(new_ml.clone()) },
+            PatchOp::Append { field: "flow_target".into(), value: Value::String(append_tag.clone()) },
+            PatchOp::Remove { field: "flow_target".into(), value: json!("drop-flow") },
+            PatchOp::Append { field: "tags".into(), value: Value::String(append_tag.clone()) },
+            PatchOp::Remove { field: "tags".into(), value: json!("drop-tag") },
+            PatchOp::Unset { field: "drop_map".into() },
+        ];
+        let patched = apply_patch_ops(&base, &ops).unwrap();
+
+        let after_fm = &patched.content[patched.parsed.fm_content_start..patched.parsed.fm_content_end];
+        let after_yaml2 = &yaml_rust2::YamlLoader::load_from_str(after_fm).unwrap()[0];
+        for key in ["id", "title", "type", "untouched_block_list", "untouched_flow_list", "untouched_map"] {
+            prop_assert_eq!(patched.parsed.fields.get(key), before.fields.get(key));
+            prop_assert_eq!(yaml_rust_lookup(after_yaml2, key), yaml_rust_lookup(before_yaml2, key));
+        }
+
+        prop_assert_eq!(patched.parsed.fields.get("target"), Some(&new_target));
+        prop_assert_eq!(patched.parsed.fields.get("ml_target"), Some(&Value::String(new_ml)));
+        prop_assert!(!patched.parsed.fields.contains_key("drop_map"));
+        let flow_after = patched.parsed.fields.get("flow_target").and_then(Value::as_array).unwrap();
+        prop_assert!(flow_after.contains(&json!("keep-flow")));
+        prop_assert!(flow_after.contains(&Value::String(append_tag.clone())));
+        prop_assert!(!flow_after.contains(&json!("drop-flow")));
+        let tags = patched.parsed.fields.get("tags").and_then(Value::as_array).unwrap();
+        prop_assert!(tags.contains(&Value::String(append_tag)));
+        prop_assert!(!tags.contains(&json!("drop-tag")));
+        let exp_ca = format!("# {comment_a}\n");
+        let exp_cb = format!("# {comment_b}\n");
+        prop_assert!(patched.content.contains(&exp_ca));
+        prop_assert!(patched.content.contains(&exp_cb));
+        prop_assert!(patched.content.ends_with("\n# Nested Oracle\n\nBody stays verbatim.\n"));
+    }
 }

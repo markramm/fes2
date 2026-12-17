@@ -7,6 +7,7 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn run_fes(cwd: &Path, args: &[&str]) -> Result<(i32, Value, String), Box<dyn std::error::Error>> {
     let out = Command::new(env!("CARGO_BIN_EXE_fes"))
+        .env("FES2_CACHE_DIR", cwd.parent().unwrap_or(cwd).join("cache"))
         .arg("-C")
         .arg(cwd)
         .args(args)

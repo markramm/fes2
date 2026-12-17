@@ -191,6 +191,7 @@ fn http_api_v2_and_mcp_batch_from_index_parity() {
 
     let daemon = start_daemon(DaemonConfig {
         cwd: root.clone(),
+        cache_dir: Some(cache_dir.clone()),
         bind: "127.0.0.1:0".to_owned(),
         socket: None,
         token_file: Some(tmp.path().join("serve.token")),

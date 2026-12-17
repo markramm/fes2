@@ -179,6 +179,7 @@ fn character_classes_readme_and_datasets_honored_across_sync_lint_orient_and_mig
     .unwrap();
 
     let Outcome::Migrate(pin) = Engine::new(&v1_src)
+        .with_cache_dir(tmp.path().join("cache"))
         .execute(Request::Migrate(MigrateRequest {
             source: v1_src.clone(),
             out: Some(v1_pinned.clone()),
@@ -199,6 +200,7 @@ fn character_classes_readme_and_datasets_honored_across_sync_lint_orient_and_mig
     );
 
     let Outcome::Migrate(mig) = Engine::new(&v1_pinned)
+        .with_cache_dir(tmp.path().join("cache"))
         .execute(Request::Migrate(MigrateRequest {
             source: v1_pinned,
             out: Some(v2_out.clone()),
@@ -254,6 +256,7 @@ fn bom_crlf_commented_quoted_frontmatter_preserved_under_normalize_types_and_typ
 
     // 1. --type-map ONLY (normalize_types: false) leaves 'Research Note' unchanged
     let Outcome::Migrate(map_only) = Engine::new(&src)
+        .with_cache_dir(tmp.path().join("cache"))
         .execute(Request::Migrate(MigrateRequest {
             source: src.clone(),
             out: Some(out_map_only.clone()),
@@ -281,6 +284,7 @@ fn bom_crlf_commented_quoted_frontmatter_preserved_under_normalize_types_and_typ
 
     // 2. --normalize-types + --type-map together: map overrides research_note -> brief, while 'Research Note' -> research-note
     let Outcome::Migrate(both) = Engine::new(&src)
+        .with_cache_dir(tmp.path().join("cache"))
         .execute(Request::Migrate(MigrateRequest {
             source: src,
             out: Some(out_both.clone()),
@@ -307,6 +311,7 @@ fn bom_crlf_commented_quoted_frontmatter_preserved_under_normalize_types_and_typ
 
     // Re-running is strictly idempotent
     let Outcome::Migrate(second) = Engine::new(&out_both)
+        .with_cache_dir(tmp.path().join("cache"))
         .execute(Request::Migrate(MigrateRequest {
             source: out_both,
             in_place: true,
@@ -337,6 +342,7 @@ fn type_map_errors_reject_missing_dir_syntax_non_mapping_and_invalid_entries() {
 
     // Missing file -> NotFound
     let err_missing = Engine::new(&src)
+        .with_cache_dir(tmp.path().join("cache"))
         .execute(Request::Migrate(MigrateRequest {
             source: src.clone(),
             dry_run: true,
@@ -350,6 +356,7 @@ fn type_map_errors_reject_missing_dir_syntax_non_mapping_and_invalid_entries() {
     let map_dir = tmp.path().join("map-dir");
     std::fs::create_dir_all(&map_dir).unwrap();
     let err_dir = Engine::new(&src)
+        .with_cache_dir(tmp.path().join("cache"))
         .execute(Request::Migrate(MigrateRequest {
             source: src.clone(),
             dry_run: true,
@@ -372,6 +379,7 @@ fn type_map_errors_reject_missing_dir_syntax_non_mapping_and_invalid_entries() {
         let path = tmp.path().join(fname);
         std::fs::write(&path, content).unwrap();
         let err = Engine::new(&src)
+            .with_cache_dir(tmp.path().join("cache"))
             .execute(Request::Migrate(MigrateRequest {
                 source: src.clone(),
                 dry_run: true,

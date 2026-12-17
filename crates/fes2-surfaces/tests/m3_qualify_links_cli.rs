@@ -367,6 +367,7 @@ fn http_discovery_and_rpc_expose_lint_summary() {
 
     let daemon = start_daemon(DaemonConfig {
         cwd: root,
+        cache_dir: Some(cache.clone()),
         bind: "127.0.0.1:0".to_owned(),
         socket: None,
         token_file: Some(tmp.path().join("serve.token")),

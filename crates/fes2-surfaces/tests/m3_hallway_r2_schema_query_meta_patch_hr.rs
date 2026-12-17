@@ -226,6 +226,7 @@ fn assert_meta_query_mcp_and_rpc(tmp_path: &Path, kb_dir: &Path, cache_dir: &Pat
 
     let daemon = start_daemon(DaemonConfig {
         cwd: kb_dir.to_path_buf(),
+        cache_dir: Some(tmp_path.join("cache")),
         bind: "127.0.0.1:0".to_owned(),
         socket: None,
         token_file: Some(tmp_path.join("state/serve.token")),

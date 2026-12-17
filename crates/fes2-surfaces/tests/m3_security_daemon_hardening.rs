@@ -91,6 +91,7 @@ fn daemon_http_enforces_ephemeral_sessions_and_rejects_query_token() {
     seed_two_kbs(tmp.path()).unwrap();
     let daemon = start_daemon(DaemonConfig {
         cwd: tmp.path().to_path_buf(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: None,
         token_file: Some(tmp.path().join("serve.token")),
@@ -156,6 +157,7 @@ fn daemon_http_enforces_json_content_type_and_exact_origin_csrf_guard() {
     seed_two_kbs(tmp.path()).unwrap();
     let daemon = start_daemon(DaemonConfig {
         cwd: tmp.path().to_path_buf(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: None,
         token_file: Some(tmp.path().join("serve.token")),
@@ -242,6 +244,7 @@ fn daemon_http_blocks_host_fs_ops_and_actor_header_spoofing() {
     seed_two_kbs(tmp.path()).unwrap();
     let daemon = start_daemon(DaemonConfig {
         cwd: tmp.path().to_path_buf(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: None,
         token_file: Some(tmp.path().join("serve.token")),
@@ -324,6 +327,7 @@ fn daemon_unix_socket_enforces_0600_mode_symlink_refusal_and_principal_isolation
     let sock_path = tmp.path().join("sub/fes2.sock");
     let daemon = start_daemon(DaemonConfig {
         cwd: tmp.path().to_path_buf(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: Some(sock_path.clone()),
         token_file: Some(tmp.path().join("serve.token")),
@@ -383,6 +387,7 @@ fn daemon_unix_socket_enforces_0600_mode_symlink_refusal_and_principal_isolation
     std::os::unix::fs::symlink(&victim, &bad_sock).unwrap();
     let err = start_daemon(DaemonConfig {
         cwd: tmp.path().to_path_buf(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: Some(bad_sock),
         token_file: Some(tmp.path().join("serve.token")),

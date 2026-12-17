@@ -283,7 +283,8 @@ fn library_and_kb_archive_config_supports_cas_and_proviso_with_trust_rules() {
     )
     .unwrap();
 
-    let ctx = discover_library(&workspace, None).unwrap();
+    let cache = tmp.path().join("cache");
+    let ctx = discover_library(&workspace, Some(&cache)).unwrap();
     assert_eq!(ctx.archives().len(), 2);
     let cas_cfg = ctx.archive("cas").unwrap();
     assert_eq!(cas_cfg.kind, ArchiveRootKind::CasSha256);
@@ -317,7 +318,7 @@ fn library_and_kb_archive_config_supports_cas_and_proviso_with_trust_rules() {
         ),
     )
     .unwrap();
-    let err = discover_library(&workspace, None).unwrap_err();
+    let err = discover_library(&workspace, Some(&cache)).unwrap_err();
     assert_eq!(err.code, ErrorCode::LibraryTrustViolation);
 }
 
@@ -353,7 +354,8 @@ fn standalone_kb_yaml_archive_config_enforces_containment() {
         ),
     )
     .unwrap();
-    let solo_ctx = discover_library(&solo, None).unwrap();
+    let cache = tmp.path().join("cache");
+    let solo_ctx = discover_library(&solo, Some(&cache)).unwrap();
     assert_eq!(
         verify_configured_archive_blob(solo_ctx.archive("local").unwrap(), &solo_sha)
             .unwrap()
@@ -376,7 +378,7 @@ fn standalone_kb_yaml_archive_config_enforces_containment() {
         ),
     )
     .unwrap();
-    let esc_err = discover_library(&solo, None).unwrap_err();
+    let esc_err = discover_library(&solo, Some(&cache)).unwrap_err();
     assert_eq!(esc_err.code, ErrorCode::LibraryTrustViolation);
 }
 

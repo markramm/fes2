@@ -54,6 +54,7 @@ fn migrate_preserves_legacy_sources_strings_and_objects_alongside_claims() {
     .unwrap();
 
     let Outcome::Migrate(mig) = Engine::new(&src)
+        .with_cache_dir(tmp.path().join("cache"))
         .execute(Request::Migrate(MigrateRequest {
             source: src,
             out: Some(out.clone()),
@@ -286,6 +287,7 @@ fn pin_ids_handles_commented_whitespace_and_null_variants_and_nested_out_guard()
     // Self-nested --out is refused
     let nested_out = src.join("sub-out");
     let err = Engine::new(&src)
+        .with_cache_dir(tmp.path().join("cache"))
         .execute(Request::Migrate(MigrateRequest {
             source: src.clone(),
             out: Some(nested_out),
@@ -296,6 +298,7 @@ fn pin_ids_handles_commented_whitespace_and_null_variants_and_nested_out_guard()
     assert_eq!(err.code, ErrorCode::InvalidArgument);
 
     let Outcome::Migrate(res) = Engine::new(&src)
+        .with_cache_dir(tmp.path().join("cache"))
         .execute(Request::Migrate(MigrateRequest {
             source: src,
             out: Some(out.clone()),
@@ -311,6 +314,7 @@ fn pin_ids_handles_commented_whitespace_and_null_variants_and_nested_out_guard()
     // Synthesize clean v2 kb.yaml + lint must report zero errors / unsafe YAML duplicate keys
     let out_v2 = tmp.path().join("pin-v2");
     Engine::new(&out)
+        .with_cache_dir(tmp.path().join("cache"))
         .execute(Request::Migrate(MigrateRequest {
             source: out,
             out: Some(out_v2.clone()),

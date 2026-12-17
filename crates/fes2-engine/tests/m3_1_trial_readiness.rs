@@ -58,7 +58,7 @@ fn migrate_pin_ids_dry_run_preserves_existing_avoids_collisions_and_lints_clean(
     write_pin_ids_fixture(&src);
 
     let before_existing = std::fs::read(src.join("notes/existing.md")).unwrap();
-    let engine = Engine::new(&src);
+    let engine = Engine::new(&src).with_cache_dir(tmp.path().join("cache"));
 
     let Outcome::Migrate(dry) = engine
         .execute(Request::Migrate(MigrateRequest {
@@ -120,6 +120,7 @@ fn migrate_pin_ids_dry_run_preserves_existing_avoids_collisions_and_lints_clean(
 
     // Full v1 -> v2 migration after pinning produces 0 schema/duplicate/broken_link errors
     let Outcome::Migrate(v2_res) = Engine::new(&out_pin)
+        .with_cache_dir(tmp.path().join("cache"))
         .execute(Request::Migrate(MigrateRequest {
             source: out_pin,
             out: Some(out_v2.clone()),
@@ -204,7 +205,7 @@ fn editorial_migration_preserves_all_pass_logs_and_supports_role_profiles() {
     let out = tmp.path().join("ed-v2");
     write_editorial_fixture(&src);
 
-    let engine = Engine::new(&src);
+    let engine = Engine::new(&src).with_cache_dir(tmp.path().join("cache"));
     let Outcome::Migrate(mig) = engine
         .execute(Request::Migrate(MigrateRequest {
             source: src,
@@ -296,6 +297,7 @@ fn init_editorial_and_research_templates_support_role_profiles() {
         (&ed_dir, "drafts", InitTemplate::Editorial),
     ] {
         Engine::new(tmp.path())
+            .with_cache_dir(tmp.path().join("cache"))
             .execute(Request::Init(InitRequest {
                 dir: dir.clone(),
                 name: Some(name.into()),
@@ -396,6 +398,7 @@ fn migrate_pin_ids_preserves_utf8_bom_crlf_and_replaces_empty_or_null_ids() {
     .unwrap();
 
     let Outcome::Migrate(res) = Engine::new(&src)
+        .with_cache_dir(tmp.path().join("cache"))
         .execute(Request::Migrate(MigrateRequest {
             source: src.clone(),
             out: Some(out.clone()),
@@ -453,6 +456,7 @@ fn migrate_pin_ids_second_run_is_idempotent() {
     write_pin_ids_fixture(&src);
 
     let Outcome::Migrate(first) = Engine::new(&src)
+        .with_cache_dir(tmp.path().join("cache"))
         .execute(Request::Migrate(MigrateRequest {
             source: src,
             out: Some(pinned.clone()),
@@ -491,7 +495,10 @@ fn migrate_pin_ids_second_run_is_idempotent() {
             ..MigrateRequest::default()
         },
     ] {
-        let Outcome::Migrate(again) = Engine::new(&pinned).execute(Request::Migrate(req)).unwrap()
+        let Outcome::Migrate(again) = Engine::new(&pinned)
+            .with_cache_dir(tmp.path().join("cache"))
+            .execute(Request::Migrate(req))
+            .unwrap()
         else {
             panic!("expected Migrate outcome");
         };
@@ -521,6 +528,7 @@ fn migrate_pin_ids_multi_kb_preserves_kb_yaml_meta_and_emits_library_toml() {
     let out = tmp.path().join("multi-out");
 
     Engine::new(tmp.path())
+        .with_cache_dir(tmp.path().join("cache"))
         .execute(Request::Init(InitRequest {
             dir: src.join("alpha"),
             name: Some("alpha".into()),
@@ -553,6 +561,7 @@ fn migrate_pin_ids_multi_kb_preserves_kb_yaml_meta_and_emits_library_toml() {
 
     let alpha_kb_yaml = std::fs::read(src.join("alpha/kb.yaml")).unwrap();
     let Outcome::Migrate(res) = Engine::new(&src)
+        .with_cache_dir(tmp.path().join("cache"))
         .execute(Request::Migrate(MigrateRequest {
             source: src,
             out: Some(out.clone()),

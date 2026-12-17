@@ -361,6 +361,7 @@ fn delete_then_recreate_same_id_archives_tombstoned_meta_and_starts_clean() {
         expect_hash: None,
         purge_meta: false,
         dry_run: false,
+        force: true,
     }))
     .unwrap();
     let live_meta = kb_dir.join(".kb").join("meta").join("foo-1.jsonl");

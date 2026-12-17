@@ -89,6 +89,7 @@ fn daemon_http_accepts_uppercase_json_ct_and_blocks_auth_session_edge_cases() {
     seed_two_kbs(tmp.path()).unwrap();
     let daemon = start_daemon(DaemonConfig {
         cwd: tmp.path().to_path_buf(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: None,
         token_file: Some(tmp.path().join("serve.token")),
@@ -179,6 +180,7 @@ fn daemon_http_blocks_cookie_csrf_posts_and_default_mode_host_ops() {
     seed_two_kbs(tmp.path()).unwrap();
     let daemon = start_daemon(DaemonConfig {
         cwd: tmp.path().to_path_buf(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: None,
         token_file: Some(tmp.path().join("serve.token")),
@@ -268,6 +270,7 @@ fn daemon_policy_auth_pins_cookie_mcp_and_unix_principals() {
     let sock_path = tmp.path().join("policy.sock");
     let daemon = start_daemon(DaemonConfig {
         cwd: tmp.path().to_path_buf(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: Some(sock_path.clone()),
         token_file: Some(tmp.path().join("serve.token")),

@@ -112,6 +112,7 @@ fn delete_retains_meta_tombstone_by_default_and_commit_succeeds_preserving_unrel
             expect_hash: None,
             dry_run: false,
             purge_meta: false,
+            force: true,
         }))
         .unwrap()
     else {
@@ -223,6 +224,7 @@ fn delete_with_purge_meta_removes_ledger_and_commit_stages_both_removals() {
             expect_hash: None,
             dry_run: false,
             purge_meta: true,
+            force: true,
         }))
         .unwrap();
     assert!(!kb_dir.join("notes/del-purge.md").exists());
@@ -290,7 +292,9 @@ fn move_followed_by_fresh_engine_commit_stages_old_removal_and_new_addition_with
             kb: None,
             id: "mov-1".into(),
             new_rel_path: "archive/step-1.md".into(),
+            expect_hash: None,
             dry_run: false,
+            force: true,
         }))
         .unwrap();
     engine
@@ -298,7 +302,9 @@ fn move_followed_by_fresh_engine_commit_stages_old_removal_and_new_addition_with
             kb: None,
             id: "mov-1".into(),
             new_rel_path: "archive/final-mov-1.md".into(),
+            expect_hash: None,
             dry_run: false,
+            force: true,
         }))
         .unwrap();
 

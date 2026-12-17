@@ -16,6 +16,7 @@ const REDACTED: &str = "<restricted>";
 
 fn run_fes(cwd: &Path, args: &[&str]) -> Result<(i32, Value, String), Box<dyn std::error::Error>> {
     let out = Command::new(env!("CARGO_BIN_EXE_fes"))
+        .env("FES2_CACHE_DIR", cwd.parent().unwrap_or(cwd).join("cache"))
         .arg("-C")
         .arg(cwd)
         .args(args)
@@ -474,6 +475,7 @@ fn daemon_http_rpc_redacts_restricted_cross_kb_epistemics_across_get_query_orien
     seed_scoped_daemon_library(tmp.path())?;
     let daemon = start_daemon(DaemonConfig {
         cwd: tmp.path().to_path_buf(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".into(),
         socket: None,
         token_file: Some(tmp.path().join("state/serve.token")),

@@ -92,7 +92,7 @@ fn migrate_and_pin_reject_escaping_library_toml_paths_and_out_symlinks() {
     .unwrap();
     std::fs::write(alpha.join("a.md"), "# Alpha\n\nBody.\n").unwrap();
 
-    let eng = Engine::new(&src);
+    let eng = Engine::new(&src).with_cache_dir(tmp.path().join("cache"));
     let abs_outside = outside.to_string_lossy().replace('\\', "/");
     for bad_toml in [
         "library = \"evil\"\n\n[kbs.evil]\npath = \"../../pwn\"\n".to_owned(),
@@ -179,7 +179,7 @@ fn migrate_propagates_malformed_meta_jsonl_and_escapes_special_toml_keys_and_pat
     std::fs::write(out.join(".kb/meta/n1.jsonl"), "").unwrap();
 
     // Malformed source meta JSONL during merge must propagate Err instead of silently dropping!
-    let eng = Engine::new(&src);
+    let eng = Engine::new(&src).with_cache_dir(tmp.path().join("cache"));
     let err = eng
         .execute(make_migrate_req(&src, Some(&out), false, true))
         .unwrap_err();
@@ -225,6 +225,7 @@ fn migrate_propagates_malformed_meta_jsonl_and_escapes_special_toml_keys_and_pat
     )
     .unwrap();
     Engine::new(&multi_src)
+        .with_cache_dir(tmp.path().join("cache"))
         .execute(make_migrate_req(&multi_src, Some(&multi_out), false, false))
         .unwrap();
     let emitted = std::fs::read_to_string(multi_out.join(".fes2-library.toml")).unwrap();

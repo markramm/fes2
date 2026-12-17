@@ -2,6 +2,7 @@
 //! whole-file `blake3` CAS, capability-scoped authorization, and persona projections.
 
 mod authz;
+mod fs_atomic;
 mod fs_lock;
 mod library;
 pub mod library_archives;
@@ -15,9 +16,11 @@ mod ops_artifact_proviso;
 mod ops_artifact_slice;
 mod ops_artifact_store;
 mod ops_artifact_verify;
+mod ops_cache;
 mod ops_commit;
 mod ops_commit_git;
 mod ops_commit_path;
+mod ops_delete_journal;
 mod ops_lint;
 mod ops_meta;
 mod ops_meta_proviso;
@@ -64,6 +67,7 @@ mod validate_patch;
 mod validate_state_rules;
 
 pub use authz::{AllowAllAuthorizer, Authorizer, ScopedLibrary};
+pub use fs_lock::ensure_kb_gitignore_entries;
 pub use library::{discover_library, discover_library_roots, KbHandle, LibraryContext};
 pub use library_archives::{
     resolve_configured_archive_hash, verify_configured_archive_blob, BlobVerification,
@@ -200,7 +204,16 @@ impl Engine {
             }
             Request::Migrate(req) => {
                 self.authorize_host_op(principal, "migrate")?;
-                ops_migrate::exec_migrate(&req).map(Outcome::Migrate)
+                library_cache::with_scoped_cache_dir_override(
+                    self.cache_dir_override.as_deref(),
+                    || ops_migrate::exec_migrate(&req),
+                )
+                .map(Outcome::Migrate)
+            }
+            Request::CacheGc(req) => {
+                self.authorize_host_op(principal, "cache_gc")?;
+                ops_cache::exec_cache_gc(self.cache_dir_override.as_deref(), &req)
+                    .map(Outcome::CacheGc)
             }
             other @ (Request::Orient(_)
             | Request::Query(_)
@@ -381,7 +394,11 @@ impl EngineSession {
     ) -> Result<(usize, usize), FesError> {
         if matches!(
             request,
-            Request::Init(_) | Request::Feedback(_) | Request::Migrate(_) | Request::Sync { .. }
+            Request::Init(_)
+                | Request::Feedback(_)
+                | Request::Migrate(_)
+                | Request::CacheGc(_)
+                | Request::Sync { .. }
         ) {
             return Ok((0, 0));
         }

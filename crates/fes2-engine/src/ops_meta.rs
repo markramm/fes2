@@ -43,6 +43,8 @@ pub(crate) fn append_meta_record_line(
     f.write_all(line.as_bytes())
         .and_then(|()| f.sync_all())
         .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
+    drop(f);
+    crate::fs_atomic::sync_dir(&handle.root_dir().join(".kb").join("meta"))?;
     Ok(())
 }
 

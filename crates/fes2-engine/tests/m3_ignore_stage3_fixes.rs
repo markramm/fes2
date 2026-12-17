@@ -45,6 +45,7 @@ fn full_migrate_out_preserves_ignored_and_non_md_files_verbatim_even_with_max_en
     std::fs::write(src.join("assets/table.csv"), raw_csv).unwrap();
 
     let Outcome::Migrate(res) = Engine::new(&src)
+        .with_cache_dir(tmp.path().join("cache"))
         .execute(Request::Migrate(MigrateRequest {
             source: src,
             out: Some(out.clone()),
@@ -96,6 +97,7 @@ fn task_normalized_and_mapped_types_synthesize_required_fields_and_lint_clean() 
     .unwrap();
 
     let Outcome::Migrate(res) = Engine::new(&src)
+        .with_cache_dir(tmp.path().join("cache"))
         .execute(Request::Migrate(MigrateRequest {
             source: src,
             out: Some(out.clone()),
@@ -206,6 +208,7 @@ fn v1_kb_yaml_snake_case_types_normalize_under_normalize_types() {
     .unwrap();
 
     let Outcome::Migrate(res) = Engine::new(&src)
+        .with_cache_dir(tmp.path().join("cache"))
         .execute(Request::Migrate(MigrateRequest {
             source: src,
             out: Some(out.clone()),

@@ -8,10 +8,13 @@ use std::process::{Command, Stdio};
 use tempfile::TempDir;
 
 fn run_fes(cwd: &Path, args: &[&str]) -> Result<(i32, String, String), String> {
+    let cache = TempDir::new().map_err(|e| format!("tempdir failed: {e}"))?;
     let out = Command::new(env!("CARGO_BIN_EXE_fes"))
         .arg("-C")
         .arg(cwd)
         .args(args)
+        .env("FES2_CACHE_DIR", cache.path())
+        .env("FES2_NO_DAEMON", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

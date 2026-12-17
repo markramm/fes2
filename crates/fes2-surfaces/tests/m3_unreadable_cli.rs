@@ -255,6 +255,7 @@ fn cli_and_mcp_from_index_fallback_and_health_cache_path_parity() {
         .arg(&root)
         .args(["--format", "json", "health"])
         .env("HOME", &fake_home)
+        .env_remove("FES2_DENY_DEFAULT_CACHE")
         .env_remove("FES2_CACHE_DIR")
         .env_remove("XDG_CACHE_HOME")
         .stdout(Stdio::piped())

@@ -83,6 +83,7 @@ fn unwritable_cache_dir_fails_closed_without_tmp_fallback() {
     let fake_home = tmp.path().join("writable-home");
     std::fs::create_dir_all(&fake_home).unwrap();
     let out_xdg = Command::new(env!("CARGO_BIN_EXE_fes"))
+        .env_remove("FES2_DENY_DEFAULT_CACHE")
         .env_remove("FES2_CACHE_DIR")
         .env("XDG_CACHE_HOME", &blocker_file)
         .env("HOME", &fake_home)
@@ -105,6 +106,7 @@ fn unwritable_cache_dir_fails_closed_without_tmp_fallback() {
     std::fs::create_dir_all(&ro_home).unwrap();
     std::fs::write(ro_home.join(".cache"), "file-blocking-cache-dir").unwrap();
     let out_home = Command::new(env!("CARGO_BIN_EXE_fes"))
+        .env_remove("FES2_DENY_DEFAULT_CACHE")
         .env_remove("FES2_CACHE_DIR")
         .env_remove("XDG_CACHE_HOME")
         .env("HOME", &ro_home)

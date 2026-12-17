@@ -8,6 +8,7 @@ use tempfile::TempDir;
 fn run_fes(cwd: &Path, args: &[&str]) -> (i32, String, String) {
     let bin = env!("CARGO_BIN_EXE_fes");
     let out = Command::new(bin)
+        .env("FES2_CACHE_DIR", cwd.parent().unwrap_or(cwd).join("cache"))
         .arg("-C")
         .arg(cwd)
         .args(args)

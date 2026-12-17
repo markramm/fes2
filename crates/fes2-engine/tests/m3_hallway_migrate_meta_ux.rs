@@ -359,7 +359,9 @@ fn move_dry_run_validates_without_touching_disk() -> TestResult {
         kb: None,
         id: "n-move".into(),
         new_rel_path: "archive/nested/n-move.md".into(),
+        expect_hash: None,
         dry_run: true,
+        force: true,
     }))?
     else {
         return Err("expected Write".into());
@@ -384,7 +386,9 @@ fn move_dry_run_validates_without_touching_disk() -> TestResult {
             kb: None,
             id: "n-move".into(),
             new_rel_path: "notes/n-taken.md".into(),
+            expect_hash: None,
             dry_run: true,
+            force: true,
         }))
         .unwrap_err();
     assert_eq!(dup.code, ErrorCode::DuplicateId);
@@ -394,7 +398,9 @@ fn move_dry_run_validates_without_touching_disk() -> TestResult {
             kb: None,
             id: "n-move".into(),
             new_rel_path: "../escape.md".into(),
+            expect_hash: None,
             dry_run: true,
+            force: true,
         }))
         .unwrap_err();
     assert_eq!(esc.code, ErrorCode::InvalidArgument);
@@ -404,7 +410,9 @@ fn move_dry_run_validates_without_touching_disk() -> TestResult {
         kb: None,
         id: "n-move".into(),
         new_rel_path: "archive/nested/n-move.md".into(),
+        expect_hash: None,
         dry_run: false,
+        force: true,
     }))?
     else {
         return Err("expected Write".into());

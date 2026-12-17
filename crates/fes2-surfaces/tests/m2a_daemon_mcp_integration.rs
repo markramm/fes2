@@ -15,7 +15,9 @@ fn run_fes(
     stdin_data: Option<&str>,
 ) -> Result<(i32, Value, String), String> {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fes"));
-    cmd.arg("-C").arg(cwd).args(args).env("FES2_FORMAT", "json");
+    let cache = cwd.parent().unwrap_or(cwd).join("cache");
+    cmd.env("FES2_CACHE_DIR", cache).arg("-C").arg(cwd);
+    cmd.args(args).env("FES2_FORMAT", "json");
     for (k, v) in extra_env {
         cmd.env(k, v);
     }
@@ -344,6 +346,7 @@ fn mcp_stdio_lists_15_tools_and_enforces_write_validation() {
     );
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_fes2"))
+        .env("FES2_CACHE_DIR", tmp.path().join("cache"))
         .arg("-C")
         .arg(&kb_dir)
         .arg("mcp")
@@ -409,6 +412,7 @@ fn serve_daemon_enforces_loopback_guards_and_token_auth() {
     let tok_file = tmp.path().join("state/serve.token");
     assert!(start_daemon(DaemonConfig {
         cwd: kb_dir.clone(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "0.0.0.0:0".to_owned(),
         socket: None,
         token_file: Some(tok_file.clone()),
@@ -419,6 +423,7 @@ fn serve_daemon_enforces_loopback_guards_and_token_auth() {
 
     let daemon = start_daemon(DaemonConfig {
         cwd: kb_dir,
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".to_owned(),
         socket: None,
         token_file: Some(tok_file.clone()),
@@ -487,6 +492,7 @@ fn serve_daemon_streams_sse_mcp_and_routes_cli_with_wal_fallback() {
     let sock_file = tmp.path().join("fes2.sock");
     let daemon = start_daemon(DaemonConfig {
         cwd: kb_dir.clone(),
+        cache_dir: Some(tmp.path().join("cache")),
         bind: "127.0.0.1:0".to_owned(),
         socket: Some(sock_file.clone()),
         token_file: Some(tmp.path().join("state/serve.token")),
