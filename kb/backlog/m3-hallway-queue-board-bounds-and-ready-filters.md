@@ -3,7 +3,7 @@ id: m3-hallway-queue-board-bounds-and-ready-filters
 title: "Hallway: bound queue board output/settled lanes and add type/tag/where filters to queue ready"
 type: backlog_item
 kind: feature
-status: proposed
+status: accepted
 milestone: M3
 priority: high
 rank: 20

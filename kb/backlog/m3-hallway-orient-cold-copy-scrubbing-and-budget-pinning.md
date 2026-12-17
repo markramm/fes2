@@ -3,7 +3,7 @@ id: m3-hallway-orient-cold-copy-scrubbing-and-budget-pinning
 title: "Hallway: scrub --cold-copy log appendices/HTML comments and pin orient workflow fields under budget"
 type: backlog_item
 kind: bug
-status: proposed
+status: accepted
 milestone: M3
 priority: high
 rank: 19
