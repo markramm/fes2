@@ -79,8 +79,8 @@ pub(crate) fn handle_api_schema(stream: &mut HttpStream, validated_origin: Optio
 
 pub(crate) fn build_rpc_ops_discovery() -> Value {
     const HINTS_JSON: &str = r#"{
-        "orient": { "params": { "kb": "optional", "profile": "optional", "id": "optional", "budget_words": "optional", "claim_worker": "optional", "claim_durable": false, "cold_copy": false, "from_index": false } },
-        "query": { "params": { "text": "optional", "mode": "lexical|semantic|hybrid", "rerank": false, "entry_type": "optional", "where_clauses": "optional (WhereClause {target, op, value} | expr)", "sort": "optional", "group_by": "optional", "limit": 25 } },
+        "orient": { "params": { "kb": "optional", "profile": "optional", "id": "optional", "budget_words": "optional", "claim_worker": "optional", "claim_durable": false, "cold_copy": false, "strip_sections": [], "from_index": false } },
+        "query": { "params": { "text": "optional", "mode": "lexical|semantic|hybrid", "rerank": false, "entry_type": "optional", "where_clauses": "optional (WhereClause {target, op, value} | expr)", "has_meta": false, "meta_kinds": [], "sort": "optional", "group_by": "optional", "limit": 25 } },
         "get": { "params": { "id": "required", "kb": "optional", "max_body_lines": "optional", "include_fields": true, "from_index": false } },
         "get_many": { "params": [{ "id": "required", "kb": "optional", "max_body_lines": "optional", "include_fields": true, "from_index": false }] },
         "section": { "params": { "id": "required", "kb": "optional", "heading": "optional", "block": "optional" } },
@@ -97,13 +97,13 @@ pub(crate) fn build_rpc_ops_discovery() -> Value {
         "schema": { "params": { "kb": "optional" } },
         "lint": { "params": { "kb": "optional", "rules": [], "min_severity": "optional", "limit": "optional", "permissive": false, "summary": false } },
         "queue_board": { "params": { "kb": "optional" } },
-        "queue_ready": { "params": { "kb": "optional", "limit": 25 } },
+        "queue_ready": { "params": { "kb": "optional", "exclude_prefixes": [], "leaf_only": false, "limit": 25 } },
         "queue_check_ready": { "params": { "id": "required", "kb": "optional" } },
         "queue_review_queue": { "params": { "kb": "optional", "limit": 25 } },
         "queue_oldest": { "params": { "kb": "optional", "limit": 25 } },
         "queue_retest_due": { "params": { "kb": "optional", "undated": false, "limit": 25 } },
         "queue_asks": { "params": { "kb": "optional", "for": "optional", "kind": "optional", "limit": 25 } },
-        "queue_pull_next": { "params": { "kb": "optional", "worker_id": "optional", "run_id": "optional", "ttl_secs": 1800, "durable": false } },
+        "queue_pull_next": { "params": { "kb": "optional", "worker_id": "optional", "run_id": "optional", "ttl_secs": 1800, "durable": false, "exclude_prefixes": [], "leaf_only": false } },
         "queue_claim": { "params": { "id": "required", "worker_id": "required", "ttl_secs": 1800, "durable": false } },
         "queue_heartbeat": { "params": { "id": "required", "worker_id": "required", "ttl_secs": 1800 } },
         "queue_release": { "params": { "id": "required", "worker_id": "optional", "force": false } },
