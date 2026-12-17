@@ -6,9 +6,9 @@ summary: "Implement ADR-0008 §4 Hit -> verification handshake via fes meta veri
 effort: S
 kind: feature
 milestone: M2
-priority: medium
+priority: high
 rank: 2
-status: planned
+status: accepted
 subtask_of: m2b-protocols-query-algebra-and-rest-sse
 touches:
   - fes2-surfaces

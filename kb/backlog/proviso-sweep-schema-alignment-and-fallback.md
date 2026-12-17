@@ -8,7 +8,7 @@ kind: bug
 milestone: M2
 priority: high
 rank: 1
-status: planned
+status: accepted
 subtask_of: m2b-protocols-query-algebra-and-rest-sse
 touches:
   - fes2-surfaces
@@ -45,7 +45,7 @@ Comparing FeS2's `proviso.rs` against Proviso's actual serialization uncovered f
   - Derive default `scope` from `asked[0].source` / `probes[0].source` / `target` (for `extract`) / `investigated_sources` rather than raw `query`, and derive default `note` from `searched` + `not_searched`/`caveats`.
   - Preserve `searched`, `probes`, `coverage.{queried,responsive,cache_age_s}`, `raw_sha256`, and `archived` hashes inside `MetaRecord.data`.
 - Update `SWEEP_PROVISO_HELP` in `crates/fes2-surfaces/src/cli_meta_args.rs` to match real Proviso JSON schemas and warn about Proviso exit codes `10`/`11` under `set -o pipefail`.
-- Replace/augment synthetic fixture tests in `crates/fes2-surfaces/tests/m2a_daemon_mcp_integration.rs` with real Proviso `search`, `extract`, `investigate`, and legacy v0.2.0 fixtures.
+- Replace/augment synthetic fixture tests in a dedicated `crates/fes2-surfaces/tests/proviso_contract_integration.rs` (keeping `m2a_daemon_mcp_integration.rs` under the 600-line ADR-0006 ceiling) with real Proviso `search`, `extract`, `investigate`, and legacy v0.2.0 fixtures.
 
 ## Acceptance Criteria
 

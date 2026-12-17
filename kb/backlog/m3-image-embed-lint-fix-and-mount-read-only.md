@@ -6,9 +6,9 @@ summary: "Stop parsing Obsidian-style ![[assets/image.png]] embeds as broken ent
 effort: S
 kind: bug
 milestone: M3
-priority: medium
-rank: 25
-status: planned
+priority: high
+rank: 6
+status: accepted
 subtask_of: m3-migration-and-production-cutover
 touches:
   - fes2-model

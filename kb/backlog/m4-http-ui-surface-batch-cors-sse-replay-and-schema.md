@@ -43,13 +43,13 @@ Make `fes2 serve` ergonomic for browser SPAs, local desktop shells, and IDE plug
   - Add `GET /api/v2/whoami` and `POST /auth/logout` for clean browser session lifecycle management.
 - **SSE `Last-Event-ID` replay & enriched event envelope:**
   - Attach monotonic `id:` fields and `: ping` keepalives to `/api/v2/events` frames, emit normalized `{seq, ts, op, kb, id, actor, changed_layers}` payloads, and maintain a bounded in-memory ring buffer so reconnecting `EventSource` clients passing `Last-Event-ID` receive missed events cleanly.
-- **Persistent multiplexed Unix-socket RPC + push stream (`daemon.rs`):**
-  - Support persistent multiplexed NDJSON connections and a `Subscribe` push event stream over the local `0600` Unix domain socket (mirroring SSE frames) so native desktop clients (e.g. Swift macOS apps) receive sub-millisecond live updates without HTTP/CORS overhead.
+- **Persistent multiplexed Unix-socket RPC + push stream (`daemon_unix.rs`) — *Deferred to Phase 3B (`Ochre` / `Fes2Kit`)*:**
+  - Keep the existing one-shot `RpcWireRequest` Unix-socket handler unchanged in Wave E; persistent multiplexed NDJSON connections and `Subscribe` push event streams move to Phase 3B so they ship alongside `Fes2Kit`.
 - **Complete discovery & `/api/v2/schema.json`:**
   - Keep `GET /api/v2` `rpc_ops` discovery aligned with every `Request` variant (including `get_many`, `section`, `neighbors`, `queue_pulse`, `meta_resolve`, `move`, `delete`).
-  - Expose `/api/v2/schema.json` generated from `fes2-model` (`Request`, `Outcome`, `FesError`) so TypeScript, Swift, Python, and IDE clients can generate typed bindings directly.
+  - Expose `/api/v2/schema.json` generated from `fes2-model` (`Request`, `Outcome`, `FesError`) so TypeScript, Swift, Python, and IDE clients can generate typed bindings directly, validating real serialized `Request`/`Outcome` payloads against the emitted schema in tests while keeping `schemars` derives within the ADR-0006 600-line ceiling.
 
 ## Acceptance Criteria
 
-- HTTP integration tests verify `POST /api/v2/rpc/batch`, loopback CORS allow vs. non-loopback origin rejection, SSE `Last-Event-ID` replay across disconnects, complete `GET /api/v2` operation discovery, and valid JSON Schema output at `/api/v2/schema.json`.
+- HTTP integration tests verify `POST /api/v2/rpc/batch`, loopback CORS allow vs. non-loopback origin rejection, SSE `Last-Event-ID` replay across disconnects, complete `GET /api/v2` operation discovery, and `/api/v2/schema.json` validation against real serialized `Request`/`Outcome` payloads (while keeping touched `.rs` files `< 600` LOC).
 - `cargo fmt`, `check-code-health`, `clippy -- -D warnings`, `cargo test --workspace`, and `fes lint` are green.

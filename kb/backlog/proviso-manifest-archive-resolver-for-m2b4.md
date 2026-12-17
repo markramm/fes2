@@ -8,7 +8,7 @@ kind: feature
 milestone: M2
 priority: high
 rank: 3
-status: planned
+status: accepted
 subtask_of: m2b-4-layered-artifacts-and-proviso-ingest
 touches:
   - fes2-model
