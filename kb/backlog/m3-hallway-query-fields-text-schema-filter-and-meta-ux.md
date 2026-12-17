@@ -3,7 +3,7 @@ id: m3-hallway-query-fields-text-schema-filter-and-meta-ux
 title: "Hallway: render query --fields in text, add schema -t and query --facets-only, fix migrated [SUPERSEDED] chain & meta/dry-run UX"
 type: backlog_item
 kind: feature
-status: accepted
+status: done
 milestone: M3
 priority: medium
 rank: 21
