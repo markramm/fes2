@@ -386,7 +386,7 @@ fn assert_http_rpc_cold_copy(tmp_path: &Path, kb_dir: &Path) {
     let rpc_body = http_request(
         &daemon,
         &format!(
-            "POST /api/v2/rpc HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {tok}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            "POST /api/v2/rpc HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {tok}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
             rpc_payload.len(),
             rpc_payload
         ),

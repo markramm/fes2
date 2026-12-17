@@ -403,7 +403,7 @@ pub fn prepare_new_entry(
     }
 
     let path_tmpl = tspec.default_path.as_deref().unwrap_or("{id}.md");
-    let mut rel_path = expand_template(path_tmpl, &slug, &fields).replace("{id}", eid.as_str());
+    let mut rel_path = expand_path_template(path_tmpl, &slug, eid.as_str(), &fields)?;
     if !rel_path.ends_with(".md") {
         rel_path.push_str(".md");
     }
@@ -480,11 +480,84 @@ fn resolve_field_default(fspec: &FieldSpec, def: &serde_json::Value) -> serde_js
 }
 
 fn expand_template(tmpl: &str, slug: &str, fields: &BTreeMap<String, serde_json::Value>) -> String {
-    let mut out = tmpl.replace("{slug}", slug);
-    for (k, v) in fields {
-        if let Some(s) = v.as_str() {
-            out = out.replace(&format!("{{{k}}}"), s);
+    let mut out = String::with_capacity(tmpl.len());
+    let mut rest = tmpl;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after_open = &rest[open + 1..];
+        let Some(close) = after_open.find('}') else {
+            out.push_str(&rest[open..]);
+            return out;
+        };
+        let key = &after_open[..close];
+        if key == "slug" {
+            out.push_str(slug);
+        } else if let Some(s) = fields.get(key).and_then(serde_json::Value::as_str) {
+            out.push_str(s);
+        } else {
+            out.push('{');
+            out.push_str(key);
+            out.push('}');
         }
+        rest = &after_open[close + 1..];
     }
+    out.push_str(rest);
     out
+}
+
+fn expand_path_template(
+    tmpl: &str,
+    slug: &str,
+    entry_id: &str,
+    fields: &BTreeMap<String, serde_json::Value>,
+) -> Result<String, FesError> {
+    let mut out = String::with_capacity(tmpl.len());
+    let mut rest = tmpl;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after_open = &rest[open + 1..];
+        let Some(close) = after_open.find('}') else {
+            out.push_str(&rest[open..]);
+            return Ok(out);
+        };
+        let key = &after_open[..close];
+        if key == "slug" {
+            out.push_str(slug);
+        } else if key == "id" {
+            out.push_str(entry_id);
+        } else if let Some(s) = fields.get(key).and_then(serde_json::Value::as_str) {
+            validate_path_template_value(key, s)?;
+            out.push_str(s);
+        } else {
+            out.push('{');
+            out.push_str(key);
+            out.push('}');
+        }
+        rest = &after_open[close + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+fn validate_path_template_value(field: &str, val: &str) -> Result<(), FesError> {
+    let trimmed = val.trim();
+    let has_drive = trimmed.len() >= 2
+        && trimmed.as_bytes()[0].is_ascii_alphabetic()
+        && trimmed.as_bytes()[1] == b':';
+    if trimmed.is_empty()
+        || trimmed == "."
+        || val.contains("..")
+        || val.contains('/')
+        || val.contains('\\')
+        || val.contains('\0')
+        || has_drive
+    {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!(
+                "field '{field}' value '{val}' contains forbidden path traversal or separator characters for default_path"
+            ),
+        ));
+    }
+    Ok(())
 }

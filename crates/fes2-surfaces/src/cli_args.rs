@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 const SERVE_HELP: &str = "\
 HTTP / SSE / MCP ENDPOINTS (loopback-only, Bearer token or HttpOnly session cookie):
-  GET  /auth/session            Exchange ?token=<TOK> or Bearer header for fes2_session cookie
+  POST /auth/session            Exchange Bearer header or JSON body for ephemeral fes2_session cookie
   GET  /api/v2                  Route discovery JSON (routes, sse_kb_filter, mcp_endpoint)
   GET  /api/v2/health           Library and SQLite cache health envelope
   POST /api/v2/rpc              Execute JSON Request envelope against EngineSession

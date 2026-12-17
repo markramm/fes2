@@ -138,9 +138,18 @@ impl Engine {
     /// Executes `request` with explicit authenticated or local caller identity (ADR-0009 §1).
     pub fn execute_as(&self, principal: &Principal, request: Request) -> Result<Outcome, FesError> {
         match request {
-            Request::Init(req) => fs_lock::exec_init(&req).map(Outcome::Init),
-            Request::Feedback(req) => fs_lock::exec_feedback(&req).map(Outcome::Feedback),
-            Request::Migrate(req) => ops_migrate::exec_migrate(&req).map(Outcome::Migrate),
+            Request::Init(req) => {
+                self.authorize_host_op(principal, "init")?;
+                fs_lock::exec_init(&req).map(Outcome::Init)
+            }
+            Request::Feedback(req) => {
+                self.authorize_host_op(principal, "feedback")?;
+                fs_lock::exec_feedback(&req).map(Outcome::Feedback)
+            }
+            Request::Migrate(req) => {
+                self.authorize_host_op(principal, "migrate")?;
+                ops_migrate::exec_migrate(&req).map(Outcome::Migrate)
+            }
             other @ (Request::Orient(_)
             | Request::Query(_)
             | Request::Get(_)
@@ -176,6 +185,16 @@ impl Engine {
             | Request::Commit(_)
             | Request::Sync { .. }
             | Request::Health) => self.execute_in_library(principal, other),
+        }
+    }
+
+    fn authorize_host_op(&self, principal: &Principal, op: &str) -> Result<(), FesError> {
+        let maybe_ctx = discover_library(&self.cwd, self.cache_dir_override.as_deref()).ok();
+        match maybe_ctx.as_ref() {
+            Some(ctx) => {
+                ScopedLibrary::new(ctx, principal, self.authorizer.as_ref()).require_host_admin(op)
+            }
+            None => authz::require_host_admin_access(self.authorizer.as_ref(), principal, op, None),
         }
     }
 
@@ -262,66 +281,25 @@ impl EngineSession {
         principal: &Principal,
         request: Request,
     ) -> Result<Outcome, FesError> {
-        match request {
-            Request::Init(req) => fs_lock::exec_init(&req).map(Outcome::Init),
-            Request::Feedback(req) => fs_lock::exec_feedback(&req).map(Outcome::Feedback),
-            Request::Migrate(req) => ops_migrate::exec_migrate(&req).map(Outcome::Migrate),
-            other @ (Request::Orient(_)
-            | Request::Query(_)
-            | Request::Get(_)
-            | Request::GetMany(_)
-            | Request::Section(_)
-            | Request::Create(_)
-            | Request::Patch(_)
-            | Request::Move(_)
-            | Request::Delete(_)
-            | Request::MetaAppend(_)
-            | Request::MetaResolve(_)
-            | Request::MetaList(_)
-            | Request::Neighbors(_)
-            | Request::Schema(_)
-            | Request::Lint(_)
-            | Request::QueueBoard(_)
-            | Request::QueueReady(_)
-            | Request::QueueCheckReady(_)
-            | Request::QueueReviewQueue(_)
-            | Request::QueueOldest(_)
-            | Request::QueueRetestDue(_)
-            | Request::QueueAsks(_)
-            | Request::QueuePullNext(_)
-            | Request::QueueClaim(_)
-            | Request::QueueHeartbeat(_)
-            | Request::QueueRelease(_)
-            | Request::QueueSubmit(_)
-            | Request::QueueReview(_)
-            | Request::QueuePark(_)
-            | Request::QueueAbsorb(_)
-            | Request::QueueTransition(_)
-            | Request::QueuePulse(_)
-            | Request::Commit(_)
-            | Request::Sync { .. }
-            | Request::Health) => {
-                let scoped = ScopedLibrary::new(&self.ctx, principal, self.authorizer.as_ref());
-                let sem = build_semantic_ctx(
-                    #[cfg(feature = "semantic")]
-                    self.embedder.as_deref(),
-                    #[cfg(feature = "semantic")]
-                    self.reranker.as_deref(),
-                );
-                dispatch_with_index(
-                    &self.ctx,
-                    &scoped,
-                    &mut self.index,
-                    other,
-                    &SyncDispatchMeta {
-                        files_indexed: 0,
-                        files_removed: 0,
-                        already_synced: false,
-                        semantic: &sem,
-                    },
-                )
-            }
-        }
+        let scoped = ScopedLibrary::new(&self.ctx, principal, self.authorizer.as_ref());
+        let sem = build_semantic_ctx(
+            #[cfg(feature = "semantic")]
+            self.embedder.as_deref(),
+            #[cfg(feature = "semantic")]
+            self.reranker.as_deref(),
+        );
+        dispatch_with_index(
+            &self.ctx,
+            &scoped,
+            &mut self.index,
+            request,
+            &SyncDispatchMeta {
+                files_indexed: 0,
+                files_removed: 0,
+                already_synced: false,
+                semantic: &sem,
+            },
+        )
     }
 }
 
@@ -466,9 +444,18 @@ fn dispatch_with_index(
         | Request::QueueTransition(_)
         | Request::QueuePulse(_)) => dispatch_queue_request(scoped, index, q),
         Request::Commit(req) => ops_commit::exec_commit(scoped, index, &req).map(Outcome::Commit),
-        Request::Init(req) => fs_lock::exec_init(&req).map(Outcome::Init),
-        Request::Feedback(req) => fs_lock::exec_feedback(&req).map(Outcome::Feedback),
-        Request::Migrate(req) => ops_migrate::exec_migrate(&req).map(Outcome::Migrate),
+        Request::Init(req) => {
+            scoped.require_host_admin("init")?;
+            fs_lock::exec_init(&req).map(Outcome::Init)
+        }
+        Request::Feedback(req) => {
+            scoped.require_host_admin("feedback")?;
+            fs_lock::exec_feedback(&req).map(Outcome::Feedback)
+        }
+        Request::Migrate(req) => {
+            scoped.require_host_admin("migrate")?;
+            ops_migrate::exec_migrate(&req).map(Outcome::Migrate)
+        }
     }
 }
 

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static TMP_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
+const TMP_CREATE_RETRIES: usize = 16;
 
 pub(crate) struct KbWriteLock {
     file: File,
@@ -127,21 +128,17 @@ pub(crate) fn atomic_write_bytes(dest: &Path, content: &[u8]) -> Result<(), FesE
         })?;
         parent
     };
-    let seq = TMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp_path = tmp_dir.join(format!(".fes2-tmp-{}-{seq}", std::process::id()));
-    {
-        let mut tmp_file = File::create(&tmp_path).map_err(|e| {
-            FesError::new(
-                ErrorCode::IoError,
-                format!("failed creating temp file '{}': {e}", tmp_path.display()),
-            )
-        })?;
-        tmp_file
-            .write_all(content)
-            .and_then(|()| tmp_file.sync_all())
-            .map_err(|e| {
-                FesError::new(ErrorCode::IoError, format!("failed writing temp file: {e}"))
-            })?;
+    let (tmp_path, mut tmp_file) = create_unique_tmp_file(tmp_dir)?;
+    let write_res = tmp_file
+        .write_all(content)
+        .and_then(|()| tmp_file.sync_all());
+    drop(tmp_file);
+    if let Err(e) = write_res {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(FesError::new(
+            ErrorCode::IoError,
+            format!("failed writing temp file: {e}"),
+        ));
     }
     std::fs::rename(&tmp_path, dest).map_err(|e| {
         let _ = std::fs::remove_file(&tmp_path);
@@ -150,6 +147,63 @@ pub(crate) fn atomic_write_bytes(dest: &Path, content: &[u8]) -> Result<(), FesE
             format!("failed renaming temp file into '{}': {e}", dest.display()),
         )
     })
+}
+
+fn generate_tmp_suffix() -> String {
+    let mut bytes = [0u8; 16];
+    let got_urandom = File::open("/dev/urandom")
+        .and_then(|mut f| {
+            use std::io::Read;
+            f.read_exact(&mut bytes)
+        })
+        .is_ok();
+    if !got_urandom {
+        let mut hasher = blake3::Hasher::new();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0u128, |d| d.as_nanos());
+        hasher.update(&nanos.to_le_bytes());
+        hasher.update(&std::process::id().to_le_bytes());
+        let seq = TMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+        hasher.update(&seq.to_le_bytes());
+        let hash = hasher.finalize();
+        bytes.copy_from_slice(&hash.as_bytes()[..16]);
+    }
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(32);
+    for b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+fn create_unique_tmp_file(tmp_dir: &Path) -> Result<(PathBuf, File), FesError> {
+    for _ in 0..TMP_CREATE_RETRIES {
+        let suffix = generate_tmp_suffix();
+        let tmp_path = tmp_dir.join(format!(".fes2-tmp-{suffix}"));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)
+        {
+            Ok(file) => return Ok((tmp_path, file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                return Err(FesError::new(
+                    ErrorCode::IoError,
+                    format!("failed creating temp file '{}': {e}", tmp_path.display()),
+                ));
+            }
+        }
+    }
+    Err(FesError::new(
+        ErrorCode::IoError,
+        format!(
+            "failed creating unique temp file in '{}' after {TMP_CREATE_RETRIES} attempts",
+            tmp_dir.display()
+        ),
+    ))
 }
 
 pub fn exec_init(req: &InitRequest) -> Result<InitOutcome, FesError> {
@@ -437,4 +491,39 @@ fn copy_non_entry_inner(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{atomic_write_bytes, create_unique_tmp_file};
+    use tempfile::TempDir;
+
+    #[test]
+    fn atomic_write_uses_unpredictable_o_excl_temp_files() {
+        let tmp = TempDir::new().unwrap();
+        let (p1, f1) = create_unique_tmp_file(tmp.path()).unwrap();
+        let (p2, f2) = create_unique_tmp_file(tmp.path()).unwrap();
+        drop((f1, f2));
+        assert_ne!(p1, p2);
+        let name1 = p1.file_name().unwrap().to_str().unwrap();
+        assert!(name1.starts_with(".fes2-tmp-"));
+        assert_eq!(name1.len(), ".fes2-tmp-".len() + 32);
+        let _ = std::fs::remove_file(&p1);
+        let _ = std::fs::remove_file(&p2);
+
+        #[cfg(unix)]
+        {
+            let victim = tmp.path().join("victim.txt");
+            std::fs::write(&victim, "untouched").unwrap();
+            let predictable = tmp
+                .path()
+                .join(format!(".fes2-tmp-{}-0", std::process::id()));
+            std::os::unix::fs::symlink(&victim, &predictable).unwrap();
+
+            let dest = tmp.path().join("target.md");
+            atomic_write_bytes(&dest, b"safe payload").unwrap();
+            assert_eq!(std::fs::read_to_string(&dest).unwrap(), "safe payload");
+            assert_eq!(std::fs::read_to_string(&victim).unwrap(), "untouched");
+        }
+    }
 }

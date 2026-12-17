@@ -1,4 +1,6 @@
-use crate::daemon_auth::{default_token_path, load_or_create_token};
+#[cfg(unix)]
+use crate::daemon_auth::bind_unix_socket;
+use crate::daemon_auth::{default_token_path, load_or_create_token, DaemonAuthStore};
 pub use crate::daemon_events::event_for_request;
 use crate::daemon_http::handle_http_connection;
 use fes2_engine::{AllowAllAuthorizer, Authorizer, Engine, EngineSession};
@@ -7,8 +9,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener};
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 #[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -51,9 +51,12 @@ struct SseSubscriber {
 pub(crate) struct DaemonState {
     pub session: Mutex<EngineSession>,
     pub authorizer: Arc<dyn Authorizer>,
+    pub policy_auth: bool,
     pub kb_roots: Vec<PathBuf>,
     pub cwd: PathBuf,
-    pub token: String,
+    pub http_addr: SocketAddr,
+    pub allowed_origins: Mutex<Vec<String>>,
+    pub auth: DaemonAuthStore,
     subscribers: Mutex<Vec<SseSubscriber>>,
     pub shutdown: AtomicBool,
 }
@@ -151,6 +154,16 @@ impl DaemonHandle {
         &self.token
     }
 
+    pub fn issue_token(&self, actor: impl Into<String>) -> String {
+        self.state.auth.issue_token(actor)
+    }
+
+    pub fn allow_origin(&self, origin: impl Into<String>) {
+        if let Ok(mut guard) = self.state.allowed_origins.lock() {
+            guard.push(origin.into());
+        }
+    }
+
     pub fn token_file(&self) -> &Path {
         &self.token_file
     }
@@ -186,6 +199,7 @@ impl DaemonHandle {
 }
 
 pub fn start_daemon(cfg: DaemonConfig) -> Result<DaemonHandle, FesError> {
+    let policy_auth = cfg.authorizer.is_some();
     let authorizer: Arc<dyn Authorizer> = cfg
         .authorizer
         .unwrap_or_else(|| Arc::new(AllowAllAuthorizer));
@@ -227,9 +241,12 @@ pub fn start_daemon(cfg: DaemonConfig) -> Result<DaemonHandle, FesError> {
     let state = Arc::new(DaemonState {
         session: Mutex::new(session),
         authorizer,
+        policy_auth,
         kb_roots,
         cwd: cfg.cwd,
-        token: token.clone(),
+        http_addr,
+        allowed_origins: Mutex::new(Vec::new()),
+        auth: DaemonAuthStore::new(token.clone()),
         subscribers: Mutex::new(Vec::new()),
         shutdown: AtomicBool::new(false),
     });
@@ -310,42 +327,6 @@ fn accept_http_loop(listener: TcpListener, state: Arc<DaemonState>) {
 }
 
 #[cfg(unix)]
-fn bind_unix_socket(
-    socket: Option<PathBuf>,
-) -> Result<(Option<UnixListener>, Option<PathBuf>), FesError> {
-    let Some(sock_path) = socket else {
-        return Ok((None, None));
-    };
-    if let Some(parent) = sock_path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| {
-            FesError::new(
-                ErrorCode::IoError,
-                format!("failed creating socket parent dir: {e}"),
-            )
-        })?;
-    }
-    if sock_path.exists() {
-        if UnixStream::connect(&sock_path).is_ok() {
-            return Err(FesError::new(
-                ErrorCode::Conflict,
-                format!("daemon socket '{}' is already active", sock_path.display()),
-            ));
-        }
-        let _ = std::fs::remove_file(&sock_path);
-    }
-    let ul = UnixListener::bind(&sock_path).map_err(|e| {
-        FesError::new(
-            ErrorCode::IoError,
-            format!("failed binding unix socket '{}': {e}", sock_path.display()),
-        )
-    })?;
-    let _ = std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o600));
-    ul.set_nonblocking(true)
-        .map_err(|e| FesError::new(ErrorCode::IoError, format!("unix nonblocking failed: {e}")))?;
-    Ok((Some(ul), Some(sock_path)))
-}
-
-#[cfg(unix)]
 fn accept_unix_loop(listener: UnixListener, state: Arc<DaemonState>) {
     while !state.is_shutting_down() {
         match listener.accept() {
@@ -402,7 +383,14 @@ fn handle_unix_connection(stream: UnixStream, state: Arc<DaemonState>) {
                 serde_json::to_string(&json!({ "library_mismatch": true }))
                     .unwrap_or_else(|_| "{\"library_mismatch\":true}".to_owned())
             } else {
-                let principal = wire.principal.unwrap_or_else(Principal::local_default);
+                let principal = if state.policy_auth {
+                    Principal::local("unix-local")
+                } else {
+                    match wire.principal {
+                        Some(p) => Principal::local(p.actor),
+                        None => Principal::local_default(),
+                    }
+                };
                 let env = match state.execute_and_broadcast(&principal, wire.request) {
                     Ok(out) => RpcEnvelope::success(out),
                     Err(err) => RpcEnvelope::failure(err),

@@ -51,6 +51,9 @@ impl KbSchema {
     }
 
     fn validate_type_spec(&self, type_name: &str, tspec: &TypeSpec) -> Result<(), FesError> {
+        if let Some(def_path) = &tspec.default_path {
+            validate_default_path_template(type_name, def_path)?;
+        }
         for (field_name, fspec) in &tspec.fields {
             if UNIVERSAL_REQUIRED_FIELDS.contains(&field_name.as_str())
                 || UNIVERSAL_OPTIONAL_FIELDS.contains(&field_name.as_str())
@@ -235,6 +238,33 @@ impl KbSchema {
         }
         Ok(())
     }
+}
+
+fn validate_default_path_template(type_name: &str, def_path: &str) -> Result<(), FesError> {
+    let trimmed = def_path.trim();
+    let has_drive_prefix = trimmed.len() >= 2
+        && trimmed.as_bytes()[0].is_ascii_alphabetic()
+        && trimmed.as_bytes()[1] == b':';
+    let invalid = trimmed.is_empty()
+        || trimmed != def_path
+        || def_path.contains('\0')
+        || def_path.contains('\\')
+        || def_path.starts_with('/')
+        || def_path.ends_with('/')
+        || has_drive_prefix
+        || std::path::Path::new(def_path).is_absolute()
+        || def_path
+            .split('/')
+            .any(|seg| seg.is_empty() || seg == "." || seg == "..");
+    if invalid {
+        return Err(FesError::new(
+            ErrorCode::SchemaMismatch,
+            format!(
+                "type '{type_name}' default_path '{def_path}' must be a relative path contained within the KB root"
+            ),
+        ));
+    }
+    Ok(())
 }
 
 enum ResolvedPathTarget<'a> {
@@ -548,5 +578,22 @@ types:
         .unwrap_err();
         assert_eq!(props_err.code, ErrorCode::SchemaMismatch);
         assert!(props_err.message.contains("only valid on type: object"));
+
+        for bad_path in [
+            "../escape/{id}.md",
+            "notes/../../{id}.md",
+            "/etc/{id}.md",
+            "C:/escape/{id}.md",
+            "notes\\\\..\\\\{id}.md",
+            "notes/./{id}.md",
+            "",
+        ] {
+            let yaml = format!(
+                "version: 2\nname: bad\ntypes:\n  note:\n    default_path: \"{bad_path}\"\n    fields: {{}}\n"
+            );
+            let err = KbSchema::parse_yaml(&yaml).unwrap_err();
+            assert_eq!(err.code, ErrorCode::SchemaMismatch, "path={bad_path}");
+            assert!(err.message.contains("default_path"), "{}", err.message);
+        }
     }
 }

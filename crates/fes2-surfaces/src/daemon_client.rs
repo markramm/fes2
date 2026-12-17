@@ -29,7 +29,10 @@ pub fn try_execute_via_daemon(
     if std::env::var_os("FES2_NO_DAEMON").is_some_and(|v| v == "1" || v == "true") {
         return None;
     }
-    if matches!(request, Request::Init(_) | Request::Feedback(_)) {
+    if matches!(
+        request,
+        Request::Init(_) | Request::Feedback(_) | Request::Migrate(_)
+    ) {
         return None;
     }
     let sock_path = std::env::var_os("FES2_DAEMON_SOCKET")
