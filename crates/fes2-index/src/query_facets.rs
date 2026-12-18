@@ -1,12 +1,14 @@
 use crate::query_protocol_agg::load_protocol_facet_map;
+use crate::query_validate_protocol::parse_protocol_group_by_table_with_schemas;
 use crate::read_ops::escape_like_literal;
 use crate::schema_sql::SqliteIndex;
-use fes2_model::{ErrorCode, FacetBucket, FesError};
+use fes2_model::{ErrorCode, FacetBucket, FesError, KbSchema};
 use rusqlite::{params_from_iter, types::Value as SqlValue};
 use std::collections::BTreeMap;
 
 pub(crate) use crate::query_sort::{
-    cmp_opt_ord, cmp_tie_break, parse_sort_spec, sort_filtered_candidates, CandidateRow, OrdF64,
+    cmp_opt_ord, cmp_tie_break, parse_sort_spec_with_schemas, sort_filtered_candidates,
+    CandidateRow, OrdF64,
 };
 
 pub(crate) type CustomFacetMap = BTreeMap<(String, String), Vec<String>>;
@@ -66,19 +68,23 @@ pub(crate) fn load_custom_facet_map(
     index: &SqliteIndex,
     searched_kbs: &[String],
     field: &str,
+    schemas: Option<&BTreeMap<&str, &KbSchema>>,
 ) -> Result<CustomFacetMap, FesError> {
     if searched_kbs.is_empty() {
         return Ok(BTreeMap::new());
     }
-    if let Some(proto_map) = load_protocol_facet_map(index, searched_kbs, field)? {
-        return Ok(proto_map);
+    let trimmed = field.trim();
+    if parse_protocol_group_by_table_with_schemas(trimmed, searched_kbs, schemas)?.is_some() {
+        if let Some(proto_map) = load_protocol_facet_map(index, searched_kbs, trimmed)? {
+            return Ok(proto_map);
+        }
     }
     let conn = index.connection();
     let (kb_sql, base_args) = kb_in_clause(searched_kbs);
     let mut map: CustomFacetMap = BTreeMap::new();
 
     let mut scalar_args = base_args.clone();
-    scalar_args.push(SqlValue::Text(field.to_owned()));
+    scalar_args.push(SqlValue::Text(trimmed.to_owned()));
     collect_facet_rows(
         conn,
         &format!("SELECT kb, id, val_text FROM idx_field_scalar WHERE {kb_sql} AND field = ?"),
@@ -87,7 +93,7 @@ pub(crate) fn load_custom_facet_map(
     )?;
 
     let mut list_args = base_args;
-    list_args.push(SqlValue::Text(field.to_owned()));
+    list_args.push(SqlValue::Text(trimmed.to_owned()));
     collect_facet_rows(
         conn,
         &format!("SELECT kb, id, item_text FROM idx_field_list WHERE {kb_sql} AND field = ?"),

@@ -354,40 +354,33 @@ fn insert_scalar_or_list_field(
     } else {
         "INSERT INTO idx_field_scalar (kb, id, field, val_text, val_num) VALUES (?1, ?2, ?3, ?4, ?5)"
     };
-    match val {
-        serde_json::Value::String(s) => {
-            tx.execute(
-                scalar_sql,
-                params![kb_name, entry_id, field, s, Option::<f64>::None],
-            )
-            .map_err(sql_err)?;
-        }
-        serde_json::Value::Number(n) => {
-            tx.execute(
-                scalar_sql,
-                params![kb_name, entry_id, field, n.to_string(), n.as_f64()],
-            )
-            .map_err(sql_err)?;
-        }
-        serde_json::Value::Bool(b) => {
-            tx.execute(
-                scalar_sql,
-                params![kb_name, entry_id, field, b.to_string(), Option::<f64>::None],
-            )
-            .map_err(sql_err)?;
-        }
+    let scalar = match val {
+        serde_json::Value::String(s) => Some((s.clone(), None)),
+        serde_json::Value::Number(n) => Some((n.to_string(), n.as_f64())),
+        serde_json::Value::Bool(b) => Some((b.to_string(), None)),
         serde_json::Value::Array(items) => {
             for item in items {
-                if let Some(s) = item.as_str() {
-                    tx.execute(
-                        "INSERT INTO idx_field_list (kb, id, field, item_text) VALUES (?1, ?2, ?3, ?4)",
-                        params![kb_name, entry_id, field, s],
-                    )
-                    .map_err(sql_err)?;
-                }
+                let s = match item {
+                    serde_json::Value::String(s) => s.clone(),
+                    serde_json::Value::Number(n) => n.to_string(),
+                    serde_json::Value::Bool(b) => b.to_string(),
+                    serde_json::Value::Null
+                    | serde_json::Value::Array(_)
+                    | serde_json::Value::Object(_) => continue,
+                };
+                tx.execute(
+                    "INSERT INTO idx_field_list (kb, id, field, item_text) VALUES (?1, ?2, ?3, ?4)",
+                    params![kb_name, entry_id, field, s],
+                )
+                .map_err(sql_err)?;
             }
+            None
         }
-        serde_json::Value::Null | serde_json::Value::Object(_) => {}
+        serde_json::Value::Null | serde_json::Value::Object(_) => None,
+    };
+    if let Some((text, num)) = scalar {
+        tx.execute(scalar_sql, params![kb_name, entry_id, field, text, num])
+            .map_err(sql_err)?;
     }
     Ok(())
 }

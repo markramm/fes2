@@ -200,7 +200,7 @@ fn collect_qty_ident_conn_fields(
                         add_declared(declared, out, proto, f);
                     }
                 }
-            } else if proto == "quantifiable" {
+            } else {
                 for f in ["value", "amount", "unit", "currency"] {
                     add_declared(declared, out, proto, f);
                 }

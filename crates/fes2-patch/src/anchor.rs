@@ -1,9 +1,12 @@
 use crate::document::ParsedEntry;
-use crate::patcher::render_unified_diff;
 use fes2_model::{
-    ErrorCode, FesError, MetaAnchorTarget, MetaKind, MetaRecord, StaleAnchorDiff,
-    SupersededLayerIndex, VerificationStatus,
+    ErrorCode, FesError, MetaAnchorTarget, MetaKind, MetaRecord, SupersededLayerIndex,
+    VerificationStatus,
 };
+
+#[path = "anchor_diff.rs"]
+mod anchor_diff;
+pub use anchor_diff::compute_stale_anchor_diff;
 
 /// Maximum UTF-8 byte length stored in `MetaRecord::anchored_excerpt`.
 pub const MAX_ANCHORED_EXCERPT_BYTES: usize = 8192;
@@ -99,21 +102,69 @@ pub(crate) fn strip_trailing_block_marker<'a>(raw_block: &'a str, clean_id: &str
     prefix.trim_end()
 }
 
+fn resolve_doc_field_value<'a>(doc: &'a ParsedEntry, field: &str) -> Option<&'a serde_json::Value> {
+    if let Some(val) = doc.fields.get(field) {
+        return Some(val);
+    }
+    let (root, rest) = field.split_once('.')?;
+    let root_val = doc.fields.get(root)?;
+    let path: Vec<String> = rest.split('.').map(str::to_owned).collect();
+    fes2_model::get_nested_key(root_val, &path)
+}
+
+fn extract_data_item_id(
+    data: &std::collections::BTreeMap<String, serde_json::Value>,
+) -> Option<String> {
+    match data.get("item_id")? {
+        serde_json::Value::String(s) => {
+            let trimmed = s.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        }
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        serde_json::Value::Null
+        | serde_json::Value::Bool(_)
+        | serde_json::Value::Array(_)
+        | serde_json::Value::Object(_) => None,
+    }
+}
+
 /// Computes `value_hash` for an anchor target inside `doc` (ADR-0001 §4).
 pub fn compute_target_hash(
     doc: &ParsedEntry,
     target: &MetaAnchorTarget,
     quote: Option<&str>,
 ) -> Result<String, FesError> {
+    compute_target_hash_with_data(doc, target, quote, &std::collections::BTreeMap::new())
+}
+
+/// Computes `value_hash` for an anchor target inside `doc`, honoring item-scoped `data.item_id`
+/// for list fields (`field:claims`, `field:sources`, etc.) and dotted paths (`field:a.b`).
+pub fn compute_target_hash_with_data(
+    doc: &ParsedEntry,
+    target: &MetaAnchorTarget,
+    quote: Option<&str>,
+    data: &std::collections::BTreeMap<String, serde_json::Value>,
+) -> Result<String, FesError> {
     match target {
         MetaAnchorTarget::Entry => Ok(compute_blake3_hex(doc.raw.as_bytes())),
         MetaAnchorTarget::Field(name) => {
-            let Some(val) = doc.fields.get(name) else {
+            let Some(val) = resolve_doc_field_value(doc, name) else {
                 return Err(FesError::new(
                     ErrorCode::NotFound,
                     format!("cannot anchor to missing frontmatter field '{name}'"),
                 ));
             };
+            if let (Some(item_key), Some(items)) = (extract_data_item_id(data), val.as_array()) {
+                let Some(matched) = items.iter().find(|it| {
+                    fes2_model::extract_list_item_key(name, it).as_deref() == Some(&item_key)
+                }) else {
+                    return Err(FesError::new(
+                        ErrorCode::NotFound,
+                        format!("cannot anchor to missing item '{item_key}' in field '{name}'"),
+                    ));
+                };
+                return fes2_model::compute_item_value_hash(name, matched);
+            }
             fes2_model::jcs::canonical_json_sha256(val)
         }
         MetaAnchorTarget::Block(id) => {
@@ -174,7 +225,7 @@ pub fn extract_target_excerpt(
             MAX_ANCHORED_EXCERPT_BYTES,
         )),
         MetaAnchorTarget::Field(name) => {
-            let Some(val) = doc.fields.get(name) else {
+            let Some(val) = resolve_doc_field_value(doc, name) else {
                 return Err(FesError::new(
                     ErrorCode::NotFound,
                     format!("cannot anchor to missing frontmatter field '{name}'"),
@@ -245,147 +296,52 @@ pub fn extract_target_excerpt(
     }
 }
 
-/// Computes structured prior-vs-current diff ONLY when `status` is `VerificationStatus::Stale`.
-pub fn compute_stale_anchor_diff(
-    doc: &ParsedEntry,
-    record: &MetaRecord,
-    status: &VerificationStatus,
-) -> Option<StaleAnchorDiff> {
-    let VerificationStatus::Stale {
-        recorded_hash,
-        current_hash,
-        reason: status_reason,
-    } = status
-    else {
-        return None;
-    };
-    let parsed_target = MetaAnchorTarget::parse(&record.target).ok();
-    let current_excerpt = parsed_target
-        .as_ref()
-        .and_then(|t| extract_target_excerpt(doc, t, record.quote.as_deref()).ok())
-        .map(|(text, _)| text);
-    let prior_excerpt = record.anchored_excerpt.clone().or_else(|| {
-        (record.target == "quote")
-            .then(|| record.quote.clone())
-            .flatten()
-    });
-
-    let is_layer_superseded = status_reason.starts_with("anchored artifact layer_hash ")
-        && matches!(
-            evaluate_verification(doc, record),
-            Some(VerificationStatus::Fresh)
-        );
-    if is_layer_superseded {
-        return Some(StaleAnchorDiff {
-            target: record.target.clone(),
-            prior_hash: recorded_hash.clone(),
-            current_hash: current_hash.clone(),
-            prior_excerpt,
-            current_excerpt,
-            unified_diff: None,
-            reason: "layer_superseded".to_owned(),
-        });
-    }
-
-    if current_hash.is_none() {
-        let reason = if status_reason.starts_with("ambiguous duplicate block id") {
-            "ambiguous_anchor"
-        } else {
-            "anchor_removed"
-        };
-        return Some(StaleAnchorDiff {
-            target: record.target.clone(),
-            prior_hash: recorded_hash.clone(),
-            current_hash: None,
-            prior_excerpt,
-            current_excerpt: None,
-            unified_diff: None,
-            reason: reason.to_owned(),
-        });
-    }
-
-    match (prior_excerpt, current_excerpt) {
-        (Some(prior), Some(current)) => {
-            let unified_diff = build_excerpt_unified_diff(&record.target, &prior, &current);
-            let reason = if unified_diff.is_none() && prior == current {
-                "modified_beyond_excerpt"
-            } else {
-                "content_modified"
-            };
-            Some(StaleAnchorDiff {
-                target: record.target.clone(),
-                prior_hash: recorded_hash.clone(),
-                current_hash: current_hash.clone(),
-                unified_diff,
-                prior_excerpt: Some(prior),
-                current_excerpt: Some(current),
-                reason: reason.to_owned(),
-            })
-        }
-        (None, current) => Some(StaleAnchorDiff {
-            target: record.target.clone(),
-            prior_hash: recorded_hash.clone(),
-            current_hash: current_hash.clone(),
-            prior_excerpt: None,
-            current_excerpt: current,
-            unified_diff: None,
-            reason: "prior_excerpt_unavailable".to_owned(),
-        }),
-        (prior, None) => Some(StaleAnchorDiff {
-            target: record.target.clone(),
-            prior_hash: recorded_hash.clone(),
-            current_hash: current_hash.clone(),
-            prior_excerpt: prior,
-            current_excerpt: None,
-            unified_diff: None,
-            reason: "anchor_removed".to_owned(),
-        }),
-    }
-}
-
-fn build_excerpt_unified_diff(target: &str, prior: &str, current: &str) -> Option<String> {
-    let mut old_buf = prior.to_owned();
-    if !old_buf.ends_with('\n') {
-        old_buf.push('\n');
-    }
-    let mut new_buf = current.to_owned();
-    if !new_buf.ends_with('\n') {
-        new_buf.push('\n');
-    }
-    let diff = render_unified_diff(target, &old_buf, &new_buf);
-    (!diff.is_empty()).then_some(diff)
-}
-
 fn evaluate_sha256_field_verification(
     doc: &ParsedEntry,
     field: &str,
     record: &MetaRecord,
     recorded_hash: &str,
 ) -> VerificationStatus {
-    let Some(val) = doc.fields.get(field) else {
-        return VerificationStatus::Stale {
-            recorded_hash: recorded_hash.to_owned(),
-            current_hash: None,
-            reason: format!("frontmatter field '{field}' removed since verification"),
+    let is_object_split = !doc.fields.contains_key(field)
+        && field.contains('.')
+        && record
+            .data
+            .get("source_key")
+            .and_then(serde_json::Value::as_str)
+            == Some(field);
+    let current = if is_object_split {
+        let Some((root, tail)) = field.split_once('.') else {
+            return stale_removed_field(field, recorded_hash);
         };
-    };
-    let item_key = fes2_model::extract_record_item_key(field, record);
-    let current = if let (Some(key), Some(items)) = (item_key.as_deref(), val.as_array()) {
-        match items
-            .iter()
-            .find(|it| fes2_model::extract_list_item_key(field, it).as_deref() == Some(key))
-        {
-            Some(matched) => fes2_model::compute_item_value_hash(field, matched),
-            None => {
+        let sub_path: Vec<String> = tail.split('.').map(str::to_owned).collect();
+        fes2_model::compute_object_split_value_hash(doc.fields.get(root), &[sub_path])
+    } else {
+        let Some(val) = resolve_doc_field_value(doc, field) else {
+            return stale_removed_field(field, recorded_hash);
+        };
+        let has_split_item_meta = record.data.contains_key("item_id")
+            || record.data.contains_key("source_key")
+            || record.data.contains_key("source_index");
+        let item_key = if field.eq_ignore_ascii_case("sources") && !has_split_item_meta {
+            None
+        } else {
+            fes2_model::extract_record_item_key(field, record)
+        };
+        if let (Some(key), Some(items)) = (item_key.as_deref(), val.as_array()) {
+            let Some(matched) = items
+                .iter()
+                .find(|it| fes2_model::extract_list_item_key(field, it).as_deref() == Some(key))
+            else {
                 return VerificationStatus::Stale {
                     recorded_hash: recorded_hash.to_owned(),
                     current_hash: None,
                     reason: format!("item '{key}' removed from '{field}' since verification"),
                 };
-            }
+            };
+            fes2_model::compute_item_value_hash(field, matched)
+        } else {
+            fes2_model::jcs_sha256_value_hash(val)
         }
-    } else {
-        fes2_model::jcs_sha256_value_hash(val)
     };
     match current {
         Ok(cur) if cur == recorded_hash => VerificationStatus::Fresh,
@@ -402,17 +358,21 @@ fn evaluate_sha256_field_verification(
     }
 }
 
+fn stale_removed_field(field: &str, recorded_hash: &str) -> VerificationStatus {
+    VerificationStatus::Stale {
+        recorded_hash: recorded_hash.to_owned(),
+        current_hash: None,
+        reason: format!("frontmatter field '{field}' removed since verification"),
+    }
+}
+
 fn evaluate_legacy_blake3_field_verification(
     doc: &ParsedEntry,
     field: &str,
     recorded_hash: &str,
 ) -> VerificationStatus {
-    let Some(val) = doc.fields.get(field) else {
-        return VerificationStatus::Stale {
-            recorded_hash: recorded_hash.to_owned(),
-            current_hash: None,
-            reason: format!("frontmatter field '{field}' removed since verification"),
-        };
+    let Some(val) = resolve_doc_field_value(doc, field) else {
+        return stale_removed_field(field, recorded_hash);
     };
     let current = compute_blake3_hex(legacy_blake3_canonical_json(val).as_bytes());
     if current == recorded_hash {

@@ -2,8 +2,8 @@ use crate::query_protocol::{ProtoTable, ProtocolWherePlan};
 use crate::query_semantic::SemanticQueryContext;
 use crate::query_sort::SortSpec;
 use crate::query_validate_protocol::{
-    add_protocol_prefix_candidates, parse_protocol_group_by_table, sort_spec_protocol_table,
-    validate_protocol_bound,
+    add_protocol_prefix_candidates, parse_protocol_group_by_table_with_schemas,
+    sort_spec_protocol_table, validate_protocol_bound,
 };
 use crate::query_where::{CompiledWhere, WhereOp};
 use crate::schema_sql::SqliteIndex;
@@ -47,13 +47,32 @@ pub(crate) struct WhereValidationCtx<'a> {
     pub schemas: Option<&'a BTreeMap<&'a str, &'a KbSchema>>,
 }
 
+#[derive(Clone, Copy)]
+enum PlainFieldContext {
+    Where,
+    Sort,
+    GroupBy,
+}
+
+impl PlainFieldContext {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Where => "where",
+            Self::Sort => "sort",
+            Self::GroupBy => "group_by",
+        }
+    }
+}
+
 /// Validates `--where` fields, declared numeric operands, and protocol bindings across `--where`,
 /// `--group-by`, and `--sort`. Returns partial-scope notes for `filters_dropped`.
 pub(crate) fn validate_query_where_targets(
     ctx: &WhereValidationCtx<'_>,
 ) -> Result<Vec<String>, FesError> {
     let group_proto = match ctx.req.group_by.as_deref() {
-        Some(field) if !field.trim().is_empty() => parse_protocol_group_by_table(field)?,
+        Some(field) if !field.trim().is_empty() => {
+            parse_protocol_group_by_table_with_schemas(field, ctx.searched, ctx.schemas)?
+        }
         _ => None,
     };
     let Some(schemas) = ctx.schemas else {
@@ -66,12 +85,38 @@ pub(crate) fn validate_query_where_targets(
             ctx.searched,
             schemas,
             &compiled.field,
+            PlainFieldContext::Where,
             &mut partial_notes,
         )?;
         validate_numeric_field_operand(ctx.searched, schemas, ctx.req, compiled)?;
     }
     if let SortSpec::ScalarField { field, .. } = ctx.sort_spec {
-        validate_plain_field_known(ctx.index, ctx.searched, schemas, field, &mut partial_notes)?;
+        validate_plain_field_known(
+            ctx.index,
+            ctx.searched,
+            schemas,
+            field,
+            PlainFieldContext::Sort,
+            &mut partial_notes,
+        )?;
+    }
+    if group_proto.is_none() {
+        if let Some(group_field) = ctx
+            .req
+            .group_by
+            .as_deref()
+            .map(str::trim)
+            .filter(|f| f.contains('.'))
+        {
+            validate_plain_field_known(
+                ctx.index,
+                ctx.searched,
+                schemas,
+                group_field,
+                PlainFieldContext::GroupBy,
+                &mut partial_notes,
+            )?;
+        }
     }
 
     let mut used_protocols = ctx.protocol_plan.used_tables();
@@ -244,9 +289,11 @@ fn validate_plain_field_known(
     searched: &[String],
     schemas: &BTreeMap<&str, &KbSchema>,
     field: &str,
+    ctx: PlainFieldContext,
     partial_notes: &mut Vec<String>,
 ) -> Result<(), FesError> {
-    if UNIVERSAL_WHERE_FIELDS.contains(&field) {
+    let trimmed = field.trim();
+    if UNIVERSAL_WHERE_FIELDS.contains(&trimmed) {
         return Ok(());
     }
     let mut known_kbs = Vec::new();
@@ -255,9 +302,9 @@ fn validate_plain_field_known(
         let known_in_schema = schemas.get(kb.as_str()).is_some_and(|s| {
             s.types
                 .values()
-                .any(|ts| resolve_declared_field_spec(&ts.fields, field).is_some())
+                .any(|ts| resolve_declared_field_spec(&ts.fields, trimmed).is_some())
         });
-        let known_in_kb = known_in_schema || kb_has_dynamic_field(index, kb, field)?;
+        let known_in_kb = known_in_schema || kb_has_dynamic_field(index, kb, trimmed)?;
         if known_in_kb {
             known_kbs.push(kb.as_str());
         } else {
@@ -274,11 +321,14 @@ fn validate_plain_field_known(
         if all_empty_schemaless {
             return Ok(());
         }
-        return Err(unknown_where_field_error(index, searched, schemas, field)?);
+        return Err(unknown_plain_field_error(
+            index, searched, schemas, trimmed, ctx,
+        )?);
     }
     if !missing_kbs.is_empty() {
         let note = format!(
-            "where:{field} (absent in KB(s): {})",
+            "{}:{trimmed} (absent in KB(s): {})",
+            ctx.label(),
             missing_kbs.join(", ")
         );
         if !partial_notes.contains(&note) {
@@ -288,11 +338,12 @@ fn validate_plain_field_known(
     Ok(())
 }
 
-fn unknown_where_field_error(
+fn unknown_plain_field_error(
     index: &SqliteIndex,
     searched: &[String],
     schemas: &BTreeMap<&str, &KbSchema>,
     unknown: &str,
+    ctx: PlainFieldContext,
 ) -> Result<FesError, FesError> {
     let mut pool: BTreeSet<String> = UNIVERSAL_WHERE_FIELDS
         .iter()
@@ -314,11 +365,14 @@ fn unknown_where_field_error(
     let refs: Vec<&str> = pool.iter().map(String::as_str).collect();
     let (best, ranked) = rank_close_suggestions(unknown, &refs);
     let scope_label = format_scope_label(searched);
+    let kind_label = ctx.label();
     let message = match best {
         Some(ref closest) => {
-            format!("unknown where field '{unknown}' in {scope_label}; did you mean '{closest}'?")
+            format!(
+                "unknown {kind_label} field '{unknown}' in {scope_label}; did you mean '{closest}'?"
+            )
         }
-        None => format!("unknown where field '{unknown}' in {scope_label}"),
+        None => format!("unknown {kind_label} field '{unknown}' in {scope_label}"),
     };
     let mut err = FesError::new(ErrorCode::InvalidArgument, message);
     if !ranked.is_empty() {

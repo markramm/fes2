@@ -2,8 +2,8 @@
 mod indexed;
 
 pub(crate) use indexed::{
-    inspect_indexed_claim_state, item_status_and_claim_ready, latest_indexed_claim_released_after,
-    IndexedClaimQuery,
+    active_durable_claim_holder_from_index, inspect_indexed_claim_state,
+    item_status_and_claim_ready, latest_indexed_claim_released_after, IndexedClaimQuery,
 };
 
 use crate::authz::ScopedLibrary;

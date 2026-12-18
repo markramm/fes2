@@ -16,7 +16,19 @@ pub(crate) fn parse_protocol_bindings(
     protocols_val: Option<YamlValue>,
     slots_val: Option<YamlValue>,
 ) -> Result<ProtocolBindings, String> {
-    let slots_map = slots_val.as_ref().and_then(YamlValue::as_mapping);
+    let slots_map = match slots_val.as_ref() {
+        None | Some(YamlValue::Null) => None,
+        Some(YamlValue::Mapping(m)) => Some(m),
+        Some(
+            YamlValue::Bool(_)
+            | YamlValue::Number(_)
+            | YamlValue::String(_)
+            | YamlValue::Sequence(_)
+            | YamlValue::Tagged(_),
+        ) => {
+            return Err("slots must be a mapping (`slots: { ... }`)".to_owned());
+        }
+    };
     let mut entries: Vec<(String, YamlValue)> = Vec::new();
     match protocols_val {
         None | Some(YamlValue::Null) => {}
@@ -30,7 +42,7 @@ pub(crate) fn parse_protocol_bindings(
             }
         }
         Some(YamlValue::Sequence(seq)) => {
-            let single_proto = seq.len() == 1;
+            let mut proto_names: Vec<String> = Vec::with_capacity(seq.len());
             for item in seq {
                 let name = item
                     .as_str()
@@ -39,9 +51,9 @@ pub(crate) fn parse_protocol_bindings(
                     .ok_or_else(|| {
                         "protocols list entries must be non-empty protocol name strings".to_owned()
                     })?;
-                let val = resolve_slots_for_list_protocol(name, slots_map, single_proto);
-                entries.push((name.to_owned(), val));
+                proto_names.push(name.to_owned());
             }
+            entries = resolve_slots_for_list_protocols(&proto_names, slots_map)?;
         }
         Some(
             YamlValue::Bool(_) | YamlValue::Number(_) | YamlValue::String(_) | YamlValue::Tagged(_),
@@ -103,35 +115,83 @@ fn merge_slots_for_protocol(
     }
 }
 
-fn resolve_slots_for_list_protocol(
-    proto_name: &str,
+fn resolve_slots_for_list_protocols(
+    proto_names: &[String],
     slots_map: Option<&Mapping>,
-    single_proto: bool,
-) -> YamlValue {
+) -> Result<Vec<(String, YamlValue)>, String> {
     let Some(smap) = slots_map else {
-        return YamlValue::Bool(true);
+        return Ok(proto_names
+            .iter()
+            .map(|p| (p.clone(), YamlValue::Bool(true)))
+            .collect());
     };
-    if let Some(sub) = smap.get(YamlValue::String(proto_name.to_owned())) {
-        return sub.clone();
+    if proto_names.len() == 1 {
+        let p = &proto_names[0];
+        if let Some(sub) = smap.get(YamlValue::String(p.clone())) {
+            if smap.len() > 1 {
+                return Err(format!(
+                    "slots: cannot mix nested '{p}:' section with sibling top-level keys"
+                ));
+            }
+            return Ok(vec![(p.clone(), sub.clone())]);
+        }
+        return Ok(vec![(p.clone(), YamlValue::Mapping(smap.clone()))]);
     }
-    if single_proto {
-        return YamlValue::Mapping(smap.clone());
+    let mut nested: BTreeMap<String, YamlValue> = BTreeMap::new();
+    let mut flat: BTreeMap<String, Mapping> = BTreeMap::new();
+    for (k, v) in smap {
+        let ks = k
+            .as_str()
+            .ok_or_else(|| "slots keys must be strings".to_owned())?;
+        if proto_names.iter().any(|p| p == ks) {
+            nested.insert(ks.to_owned(), v.clone());
+        }
     }
-    let known_keys = known_slot_keys_for(proto_name);
-    if !known_keys.is_empty() {
-        let mut filtered = Mapping::new();
-        for (k, v) in smap {
-            if let Some(ks) = k.as_str() {
-                if known_keys.contains(&ks) {
-                    filtered.insert(k.clone(), v.clone());
-                }
+    for (k, v) in smap {
+        let ks = k
+            .as_str()
+            .ok_or_else(|| "slots keys must be strings".to_owned())?;
+        if nested.contains_key(ks) {
+            continue;
+        }
+        let matching: Vec<&str> = proto_names
+            .iter()
+            .filter(|p| !nested.contains_key(p.as_str()) && known_slot_keys_for(p).contains(&ks))
+            .map(String::as_str)
+            .collect();
+        match matching.as_slice() {
+            [owner] => {
+                flat.entry((*owner).to_owned())
+                    .or_default()
+                    .insert(k.clone(), v.clone());
+            }
+            [] => {
+                return Err(format!(
+                    "unknown key '{ks}' in slots: does not match any declared protocol ({})",
+                    proto_names.join(", ")
+                ));
+            }
+            many => {
+                return Err(format!(
+                    "ambiguous flat slot '{ks}' in slots: matches multiple declared protocols ({}); nest per-protocol under slots: {{ <protocol>: {{ {ks}: ... }} }}",
+                    many.join(", ")
+                ));
             }
         }
-        if !filtered.is_empty() {
-            return YamlValue::Mapping(filtered);
-        }
     }
-    YamlValue::Bool(true)
+    Ok(proto_names
+        .iter()
+        .map(|p| {
+            let val = if let Some(sub) = nested.get(p) {
+                sub.clone()
+            } else if let Some(m) = flat.remove(p) {
+                YamlValue::Mapping(m)
+            } else {
+                YamlValue::Bool(true)
+            };
+            (p.clone(), val)
+        })
+        .collect())
 }
 
 fn known_slot_keys_for(proto_name: &str) -> &'static [&'static str] {
@@ -338,13 +398,15 @@ fn parse_quantifiable(val: &YamlValue) -> QuantifiableBinding {
             }
         }
     }
-    let inline_slot = parse_quantity_slot(map);
+    let mut inline_slot = parse_quantity_slot(map);
+    let top_extra = std::mem::take(&mut inline_slot.extra);
     let has_inline =
         inline_slot.value.is_some() || inline_slot.amount.is_some() || inline_slot.each.is_some();
     QuantifiableBinding {
         inline: has_inline.then_some(inline_slot),
         entries,
         is_mapping: true,
+        extra: top_extra,
     }
 }
 
@@ -379,6 +441,17 @@ fn parse_connective(val: &YamlValue) -> ConnectiveBinding {
         .and_then(YamlValue::as_sequence)
         .map(|seq| seq.iter().filter_map(parse_endpoint).collect())
         .unwrap_or_default();
+    let known = [
+        "relation",
+        "weight",
+        "epistemic_role",
+        "symmetric",
+        "from",
+        "src",
+        "to",
+        "dst",
+        "endpoints",
+    ];
     ConnectiveBinding {
         relation: map_opt_trimmed(map, "relation"),
         weight: map_opt_str(map, "weight"),
@@ -391,6 +464,7 @@ fn parse_connective(val: &YamlValue) -> ConnectiveBinding {
         to,
         endpoints,
         is_mapping: true,
+        extra: collect_extra(map, &known),
     }
 }
 
@@ -434,6 +508,7 @@ fn parse_synthesizing(val: &YamlValue) -> SynthesizingBinding {
         sources: map_opt_str(map, "sources"),
         inputs: map_opt_str(map, "inputs"),
         is_mapping: true,
+        extra: collect_extra(map, &["spokes", "sources", "inputs"]),
     }
 }
 

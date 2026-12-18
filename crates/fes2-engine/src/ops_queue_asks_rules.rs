@@ -1,22 +1,21 @@
 use super::ClaimableAskSlots;
-use crate::library::KbHandle;
-use crate::ops_queue_durable::{active_durable_claim_holder, DurableHolderQuery};
+use crate::ops_queue_durable::{active_durable_claim_holder_from_index, IndexedClaimQuery};
 use crate::ops_queue_helpers::ClaimableSlots;
+use fes2_index::IndexedDurableClaim;
 use fes2_model::{QueueAskSpec, TypeSpec};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
 pub(crate) struct AskExtractInput<'a> {
-    pub handle: &'a KbHandle,
     pub tspec: Option<&'a TypeSpec>,
     pub slots: Option<&'a ClaimableSlots>,
-    pub clean_id: &'a str,
     pub disk_status: &'a str,
     pub fields: &'a serde_json::Map<String, Value>,
     pub parked_awaiting: Option<&'a str>,
     pub retest_after: Option<&'a str>,
     pub filter_for: Option<&'a str>,
     pub filter_kind: Option<&'a str>,
+    pub indexed_claim: Option<&'a IndexedDurableClaim>,
 }
 
 fn scalar_str<'a>(fields: &'a serde_json::Map<String, Value>, key: &str) -> Option<&'a str> {
@@ -153,13 +152,13 @@ fn parse_flat_ask_fallback(
         && flat_for.is_some()
         && input.tspec.zip(input.slots).is_some_and(|(tspec, slots)| {
             for_field == slots.assignee_field
-                && active_durable_claim_holder(&DurableHolderQuery {
-                    handle: input.handle,
+                && active_durable_claim_holder_from_index(&IndexedClaimQuery {
                     tspec,
                     slots,
-                    clean_id: input.clean_id,
                     disk_status: input.disk_status,
                     current_assignee: flat_for,
+                    enforce_frontmatter_holder: false,
+                    indexed_claim: input.indexed_claim,
                 })
                 .is_some()
         });

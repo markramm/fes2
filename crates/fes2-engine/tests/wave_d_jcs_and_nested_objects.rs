@@ -268,4 +268,150 @@ fn declared_nested_object_paths_support_where_sort_group_by_and_validation() {
         .did_you_mean()
         .iter()
         .any(|s| s == "schedule.due_date"));
+
+    let bad_group = eng
+        .execute(Request::Query(QueryRequest {
+            group_by: Some("schedule.due_dat".into()),
+            limit: 10,
+            ..QueryRequest::default()
+        }))
+        .unwrap_err();
+    assert_eq!(bad_group.code, ErrorCode::InvalidArgument);
+    assert!(bad_group.message.contains("unknown group_by field"));
+    assert!(bad_group
+        .did_you_mean()
+        .iter()
+        .any(|s| s == "schedule.due_date"));
+}
+
+fn seed_multi_kb_nested_objects(root: &Path, cache_dir: &Path) -> Engine {
+    let kb_a = root.join("alpha");
+    let kb_b = root.join("beta");
+    std::fs::create_dir_all(&kb_a).unwrap();
+    std::fs::create_dir_all(&kb_b).unwrap();
+    std::fs::write(
+        root.join(".fes2-library.toml"),
+        "library = \"multi\"\n[kbs]\nalpha = \"alpha\"\nbeta = \"beta\"\n",
+    )
+    .unwrap();
+    let alpha_yaml = r#"version: 2
+name: alpha
+types:
+  item:
+    fields:
+      schedule:
+        type: object
+        properties:
+          due_date: { type: date }
+      financial:
+        type: object
+        properties:
+          budget: { type: number }
+      verification:
+        type: object
+        properties:
+          reviewer: { type: text }
+          levels: { type: list, items: { type: number } }
+      graph:
+        type: object
+        properties:
+          layout: { type: text }
+"#;
+    std::fs::write(kb_a.join("kb.yaml"), alpha_yaml).unwrap();
+    std::fs::write(
+        kb_b.join("plain.md"),
+        "---\nid: b-1\ntitle: Plain Note\n---\nBody.\n",
+    )
+    .unwrap();
+
+    let eng = Engine::new(root).with_cache_dir(cache_dir);
+    for (id, due, budget, rev, levels, layout) in [
+        ("a-1", "2026-02-01", 300, "alice", vec![1, 2], "radial"),
+        ("a-2", "2026-06-15", 900, "bob", vec![2, 3], "tree"),
+        ("a-3", "2026-11-01", 600, "alice", vec![4], "radial"),
+    ] {
+        eng.execute(Request::Create(CreateRequest {
+            kb: Some("alpha".into()),
+            entry_type: "item".into(),
+            id: Some(id.into()),
+            title: format!("Item {id}"),
+            summary: None,
+            tags: Vec::new(),
+            fields: BTreeMap::from([
+                ("schedule".into(), json!({ "due_date": due })),
+                ("financial".into(), json!({ "budget": budget })),
+                (
+                    "verification".into(),
+                    json!({ "reviewer": rev, "levels": levels }),
+                ),
+                ("graph".into(), json!({ "layout": layout })),
+            ]),
+            body: "Body.".into(),
+            dry_run: false,
+        }))
+        .unwrap();
+    }
+    eng
+}
+
+#[test]
+fn multi_kb_schemaless_in_list_and_protocol_named_nested_object_roots() {
+    let tmp = TempDir::new().unwrap();
+    let eng = seed_multi_kb_nested_objects(&tmp.path().join("lib"), &tmp.path().join("cache"));
+
+    // Multi-KB partial scope note + IN list on nested dotted field.
+    let q_multi = run_query(
+        &eng,
+        QueryRequest {
+            where_clauses: vec![WhereClause::parse_expr(
+                "schedule.due_date IN (2026-02-01,2026-06-15)",
+            )
+            .unwrap()],
+            sort: Some("id:asc".into()),
+            limit: 10,
+            ..QueryRequest::default()
+        },
+    );
+    let multi_ids: Vec<&str> = q_multi.hits.iter().map(|h| h.id.as_str()).collect();
+    assert_eq!(multi_ids, vec!["a-1", "a-2"]);
+    assert!(q_multi
+        .filters_dropped
+        .iter()
+        .any(|n| n.contains("schedule.due_date") && n.contains("beta")));
+
+    // Protocol-named object roots across --where, --sort, --group-by, and numeric nested list.
+    let q_proto_roots = run_query(
+        &eng,
+        QueryRequest {
+            kbs: vec!["alpha".into()],
+            where_clauses: vec![
+                WhereClause::parse_expr("financial.budget>=300").unwrap(),
+                WhereClause::parse_expr("graph.layout=radial").unwrap(),
+            ],
+            sort: Some("-financial.budget".into()),
+            group_by: Some("verification.reviewer".into()),
+            limit: 10,
+            ..QueryRequest::default()
+        },
+    );
+    let root_ids: Vec<&str> = q_proto_roots.hits.iter().map(|h| h.id.as_str()).collect();
+    assert_eq!(root_ids, vec!["a-3", "a-1"]);
+    assert_eq!(
+        q_proto_roots.facets["verification.reviewer"][0].value,
+        "alice"
+    );
+    assert_eq!(q_proto_roots.facets["verification.reviewer"][0].count, 2);
+
+    let q_num_list = run_query(
+        &eng,
+        QueryRequest {
+            kbs: vec!["alpha".into()],
+            where_clauses: vec![WhereClause::parse_expr("verification.levels=2").unwrap()],
+            sort: Some("id:asc".into()),
+            limit: 10,
+            ..QueryRequest::default()
+        },
+    );
+    let num_list_ids: Vec<&str> = q_num_list.hits.iter().map(|h| h.id.as_str()).collect();
+    assert_eq!(num_list_ids, vec!["a-1", "a-2"]);
 }

@@ -4,8 +4,8 @@ use chrono::{Duration, SecondsFormat, Utc};
 use fes2_engine::Engine;
 use fes2_index::{canonical_index_dump, KbDiskSource, SqliteIndex};
 use fes2_model::{
-    CreateRequest, KbSchema, MetaKind, MetaRecord, Outcome, QueryRequest, QueueBoardRequest,
-    QueueClaimRequest, QueueReadyRequest, Request, WhereClause,
+    CreateRequest, ErrorCode, KbSchema, MetaKind, MetaRecord, Outcome, QueryRequest,
+    QueueBoardRequest, QueueClaimRequest, QueueReadyRequest, Request, WhereClause,
 };
 use fes2_patch::encode_meta_jsonl_line;
 use serde_json::json;
@@ -345,4 +345,149 @@ fn queue_ready_and_board_read_durable_claims_from_sqlite_with_delete_boundary_an
     assert!(ro_board.lanes["in_progress"]
         .iter()
         .any(|i| i.id == "t-active"));
+}
+
+#[test]
+fn protocol_bindings_slotless_defaults_slots_validation_and_json_roundtrip() {
+    let tmp = TempDir::new().unwrap();
+    let kb_dir = tmp.path().join("kb");
+    let cache_dir = tmp.path().join("cache");
+    std::fs::create_dir_all(&kb_dir).unwrap();
+    let slotless_yaml = r#"version: 2
+name: slotless_kb
+types:
+  event:
+    protocols: [temporal]
+    fields:
+      date: { type: date }
+  link_item:
+    protocols:
+      connective:
+        relation: refs
+        from: src
+        to: dst
+        custom_conn: keep-me
+      synthesizing:
+        spokes: items
+        custom_synth: keep-synth
+      quantifiable:
+        custom_quant: keep-quant
+        entries:
+          - { value: score, unit: PTS }
+    fields:
+      src: { type: ref }
+      dst: { type: ref }
+      items: { type: ref_list }
+      score: { type: number }
+"#;
+    std::fs::write(kb_dir.join("kb.yaml"), slotless_yaml).unwrap();
+    let schema = KbSchema::parse_yaml(slotless_yaml).unwrap();
+    fes2_protocols::validate_schema_protocols(&schema).unwrap();
+
+    // JSON round-trip preserves ProtocolBindings and extra keys cleanly.
+    let json_str = serde_json::to_string(&schema).unwrap();
+    let from_json: KbSchema = serde_json::from_str(&json_str).unwrap();
+    assert_eq!(
+        from_json.types["event"].protocols,
+        schema.types["event"].protocols
+    );
+    assert_eq!(
+        from_json.types["link_item"]
+            .protocols
+            .connective
+            .as_ref()
+            .unwrap()
+            .extra
+            .get("custom_conn"),
+        Some(&serde_yaml::Value::String("keep-me".into()))
+    );
+    assert_eq!(
+        from_json.types["link_item"]
+            .protocols
+            .synthesizing
+            .as_ref()
+            .unwrap()
+            .extra
+            .get("custom_synth"),
+        Some(&serde_yaml::Value::String("keep-synth".into()))
+    );
+    assert_eq!(
+        from_json.types["link_item"]
+            .protocols
+            .quantifiable
+            .as_ref()
+            .unwrap()
+            .extra
+            .get("custom_quant"),
+        Some(&serde_yaml::Value::String("keep-quant".into()))
+    );
+
+    // Slot-less `protocols: [temporal]` projects default `date` and passes `--where temporal.*`.
+    let eng = Engine::new(&kb_dir).with_cache_dir(&cache_dir);
+    eng.execute(Request::Create(CreateRequest {
+        kb: None,
+        entry_type: "event".into(),
+        id: Some("ev-default".into()),
+        title: "Default Temporal".into(),
+        summary: None,
+        tags: Vec::new(),
+        fields: BTreeMap::from([("date".into(), json!("2026-05-12"))]),
+        body: "Happened.".into(),
+        dry_run: false,
+    }))
+    .unwrap();
+    assert_eq!(
+        query_ids(&eng, "temporal.overlaps=2026-05"),
+        vec!["ev-default"]
+    );
+}
+
+#[test]
+fn protocol_bindings_rejects_ambiguous_or_unknown_slots_and_shape_mismatches() {
+    // Reject ambiguous multi-protocol flat slots, unknown flat slots, and non-mapping slots.
+    let ambig = "version: 2\nname: x\ntypes:\n  a:\n    protocols: [temporal, quantifiable]\n    slots: { point: d, each: items, value: v }\n    fields: { d: { type: date }, items: { type: list } }\n";
+    assert!(KbSchema::parse_yaml(ambig)
+        .unwrap_err()
+        .message
+        .contains("ambiguous"));
+    let unknown_slot = "version: 2\nname: x\ntypes:\n  a:\n    protocols: [temporal, quantifiable]\n    slots: { ponit: d }\n    fields: { d: { type: date } }\n";
+    assert!(KbSchema::parse_yaml(unknown_slot)
+        .unwrap_err()
+        .message
+        .contains("unknown key 'ponit'"));
+    let non_map = "version: 2\nname: x\ntypes:\n  a:\n    protocols: [temporal]\n    slots: [point]\n    fields: { d: { type: date } }\n";
+    assert!(KbSchema::parse_yaml(non_map)
+        .unwrap_err()
+        .message
+        .contains("slots must be a mapping"));
+
+    // Unknown protocol attaches did_you_mean; shape mismatches rejected.
+    let bad_proto = KbSchema::parse_yaml(
+        "version: 2\nname: x\ntypes:\n  a:\n    protocols: { temporl: true }\n",
+    )
+    .unwrap();
+    let perr = fes2_protocols::validate_schema_protocols(&bad_proto).unwrap_err();
+    assert_eq!(perr.code, ErrorCode::SchemaMismatch);
+    assert!(perr.did_you_mean().iter().any(|s| s == "temporal"));
+
+    let bad_each = KbSchema::parse_yaml(
+        "version: 2\nname: x\ntypes:\n  a:\n    protocols: { temporal: { each: note, point: d } }\n    fields: { note: { type: text } }\n",
+    )
+    .unwrap();
+    assert_eq!(
+        fes2_protocols::validate_schema_protocols(&bad_each)
+            .unwrap_err()
+            .code,
+        ErrorCode::SchemaMismatch
+    );
+    let bad_scalar = KbSchema::parse_yaml(
+        "version: 2\nname: x\ntypes:\n  a:\n    protocols: { temporal: { point: dates } }\n    fields: { dates: { type: list } }\n",
+    )
+    .unwrap();
+    assert_eq!(
+        fes2_protocols::validate_schema_protocols(&bad_scalar)
+            .unwrap_err()
+            .code,
+        ErrorCode::SchemaMismatch
+    );
 }

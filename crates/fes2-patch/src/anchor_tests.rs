@@ -115,3 +115,44 @@ fn stale_diff_handles_legacy_record_without_prior_excerpt_and_superseded_layer()
     assert_eq!(ldiff.current_hash.as_deref(), Some("sha256:newlayer"));
     assert_eq!(ldiff.unified_diff, None);
 }
+
+#[test]
+fn evaluates_object_split_dotted_field_and_rejects_unknown_hash_prefix() {
+    let md = "---\nid: e1\ntitle: Test\ntype: claim\nprovenance:\n  model: editor-v1\n---\nBody.\n";
+    let doc = crate::parse_entry(md).unwrap();
+    let expected = fes2_model::compute_object_split_value_hash(
+        doc.fields.get("provenance"),
+        &[vec!["agent_confidence".into()]],
+    )
+    .unwrap();
+    let mut rec = MetaRecord::simple(
+        "m-prov-1".into(),
+        chrono::Utc::now(),
+        "agent:checker".into(),
+        MetaKind::Verification,
+        "confidence score".into(),
+    );
+    rec.target = "field:provenance.agent_confidence".into();
+    rec.value_hash = Some(expected);
+    rec.data
+        .insert("source_key".into(), json!("provenance.agent_confidence"));
+    rec.data.insert("value".into(), json!(0.92));
+    assert_eq!(
+        evaluate_verification(&doc, &rec),
+        Some(VerificationStatus::Fresh)
+    );
+    let edited = crate::parse_entry(&md.replace("editor-v1", "editor-v2")).unwrap();
+    assert!(matches!(
+        evaluate_verification(&edited, &rec),
+        Some(VerificationStatus::Stale { .. })
+    ));
+
+    let mut bad_prefix = rec.clone();
+    bad_prefix.target = "field:provenance.model".into();
+    bad_prefix.data.clear();
+    bad_prefix.value_hash = Some("md5:deadbeef".into());
+    assert!(matches!(
+        evaluate_verification(&doc, &bad_prefix),
+        Some(VerificationStatus::Stale { .. })
+    ));
+}

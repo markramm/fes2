@@ -78,23 +78,19 @@ pub fn project_entry_protocols_with_context(
 ) -> ProtocolProjections {
     let mut out = ProtocolProjections::default();
     if let Some(tspec) = type_spec {
-        if let Some(binding) = tspec.protocols.temporal.as_ref().filter(|b| b.is_mapping) {
+        if let Some(binding) = &tspec.protocols.temporal {
             project_temporal(kb, id, binding, parsed, &mut out.temporal);
         }
-        if let Some(binding) = tspec.protocols.locatable.as_ref().filter(|b| b.is_mapping) {
+        if let Some(binding) = &tspec.protocols.locatable {
             project_locatable(kb, id, binding, parsed, &mut out.locations);
         }
-        for qb_opt in [&tspec.protocols.quantifiable, &tspec.protocols.financial] {
-            if let Some(binding) = qb_opt.as_ref().filter(|b| b.is_mapping) {
-                project_quantities(kb, id, binding, parsed, &mut out.quantities);
-            }
-        }
-        if let Some(binding) = tspec
-            .protocols
-            .identifiable
-            .as_ref()
-            .filter(|b| b.is_mapping)
+        for binding in [&tspec.protocols.quantifiable, &tspec.protocols.financial]
+            .into_iter()
+            .flatten()
         {
+            project_quantities(kb, id, binding, parsed, &mut out.quantities);
+        }
+        if let Some(binding) = &tspec.protocols.identifiable {
             project_identifiable(kb, id, binding, parsed, &mut out.identifiers);
         }
         if let Some(binding) = &tspec.protocols.synthesizing {
@@ -123,7 +119,19 @@ fn project_temporal(
     parsed: &ParsedEntry,
     out: &mut Vec<TemporalRow>,
 ) {
-    if let Some(list_field) = binding.each.as_deref() {
+    let default_binding;
+    let effective = if binding.is_mapping {
+        binding
+    } else {
+        default_binding = TemporalBinding {
+            point: Some("date".to_owned()),
+            start: Some("start_date".to_owned()),
+            end: Some("end_date".to_owned()),
+            ..TemporalBinding::default()
+        };
+        &default_binding
+    };
+    if let Some(list_field) = effective.each.as_deref() {
         let Some(items) = parsed.fields.get(list_field).and_then(JsonValue::as_array) else {
             return;
         };
@@ -131,15 +139,15 @@ fn project_temporal(
             let Some(obj) = item.as_object() else {
                 continue;
             };
-            if !item_matches_when(obj, &binding.when) {
+            if !item_matches_when(obj, &effective.when) {
                 continue;
             }
             let slot_name = each_item_slot(list_field, obj, idx);
-            push_temporal_from_lookup(kb, id, binding, Some(&slot_name), |k| obj.get(k), out);
+            push_temporal_from_lookup(kb, id, effective, Some(&slot_name), |k| obj.get(k), out);
         }
         return;
     }
-    push_temporal_from_lookup(kb, id, binding, None, |k| parsed.fields.get(k), out);
+    push_temporal_from_lookup(kb, id, effective, None, |k| parsed.fields.get(k), out);
 }
 
 fn push_temporal_from_lookup<'a, F>(
@@ -200,6 +208,19 @@ fn project_locatable(
     parsed: &ParsedEntry,
     out: &mut Vec<LocationRow>,
 ) {
+    let default_binding;
+    let binding = if binding.is_mapping {
+        binding
+    } else {
+        default_binding = LocatableBinding {
+            lat: Some("lat".to_owned()),
+            lon: Some("lon".to_owned()),
+            place: Some("location".to_owned()),
+            address: Some("address".to_owned()),
+            ..LocatableBinding::default()
+        };
+        &default_binding
+    };
     let fields = &parsed.fields;
     let slot_val = |f: Option<&str>| f.and_then(|name| field_as_str(fields, name));
     let country = slot_val(binding.country.as_deref());
@@ -272,6 +293,26 @@ fn project_quantities(
     parsed: &ParsedEntry,
     out: &mut Vec<QuantityRow>,
 ) {
+    if !binding.is_mapping {
+        let unit_field = if parsed.fields.contains_key("unit") {
+            Some("unit".to_owned())
+        } else if parsed.fields.contains_key("currency") {
+            Some("currency".to_owned())
+        } else {
+            None
+        };
+        for field in ["value", "amount"] {
+            if parsed.fields.contains_key(field) {
+                let default_slot = QuantitySlotBinding {
+                    value: Some(field.to_owned()),
+                    unit: unit_field.clone(),
+                    ..QuantitySlotBinding::default()
+                };
+                project_quantity_slot(kb, id, &default_slot, parsed, out);
+            }
+        }
+        return;
+    }
     for entry_slot in &binding.entries {
         project_quantity_slot(kb, id, entry_slot, parsed, out);
     }
@@ -386,7 +427,20 @@ fn project_identifiable(
     parsed: &ParsedEntry,
     out: &mut Vec<IdentifierRow>,
 ) {
-    for (scheme, field) in &binding.schemes {
+    let default_schemes: [(&str, &str); 2] = [
+        ("canonical_id", "canonical_id"),
+        ("external_id", "external_id"),
+    ];
+    let pairs: Vec<(&str, &str)> = if binding.is_mapping {
+        binding
+            .schemes
+            .iter()
+            .map(|(s, f)| (s.as_str(), f.as_str()))
+            .collect()
+    } else {
+        default_schemes.to_vec()
+    };
+    for (scheme, field) in pairs {
         for val in field_as_string_list(&parsed.fields, field) {
             let norm = collapse_ascii_whitespace(&val).to_ascii_uppercase();
             if !norm.is_empty() {

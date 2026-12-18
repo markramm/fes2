@@ -182,11 +182,16 @@ pub struct QuantifiableBinding {
     pub inline: Option<QuantitySlotBinding>,
     pub entries: Vec<QuantitySlotBinding>,
     pub is_mapping: bool,
+    pub extra: BTreeMap<String, serde_yaml::Value>,
 }
 
 impl Serialize for QuantifiableBinding {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if !self.is_mapping && self.inline.is_none() && self.entries.is_empty() {
+        if !self.is_mapping
+            && self.inline.is_none()
+            && self.entries.is_empty()
+            && self.extra.is_empty()
+        {
             return serializer.serialize_bool(true);
         }
         let mut map = serializer.serialize_map(None)?;
@@ -202,6 +207,9 @@ impl Serialize for QuantifiableBinding {
         }
         if !self.entries.is_empty() {
             map.serialize_entry("entries", &self.entries)?;
+        }
+        for (k, v) in &self.extra {
+            map.serialize_entry(k, v)?;
         }
         map.end()
     }
@@ -234,6 +242,8 @@ pub struct ConnectiveBinding {
     pub endpoints: Vec<ConnectiveEndpoint>,
     #[serde(skip)]
     pub is_mapping: bool,
+    #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, serde_yaml::Value>,
 }
 
 /// Strongly-typed `identifiable` protocol binding (`scheme -> field_name`).
@@ -265,6 +275,8 @@ pub struct SynthesizingBinding {
     pub inputs: Option<String>,
     #[serde(skip)]
     pub is_mapping: bool,
+    #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, serde_yaml::Value>,
 }
 
 /// Strongly-typed `verifiable` protocol binding.

@@ -4,7 +4,7 @@ use crate::schema_sql::SqliteIndex;
 use crate::sync_entry::{dt_to_sortable_ns, sql_err};
 use chrono::{DateTime, Utc};
 use fes2_model::{FesError, MetaKind, MetaRecord};
-use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection, Transaction};
+use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -133,7 +133,7 @@ fn cleared_claim_row(kb: &str, id: &str, released_at_ns: i64) -> IndexedDurableC
 }
 
 pub(crate) fn upsert_durable_claim_for_entry(
-    tx: &Transaction<'_>,
+    conn: &Connection,
     kb: &str,
     id: &str,
     records: &[MetaRecord],
@@ -143,7 +143,7 @@ pub(crate) fn upsert_durable_claim_for_entry(
     };
     let post_json = (!row.post_claim_transitions.is_empty())
         .then(|| serde_json::to_string(&row.post_claim_transitions).unwrap_or_default());
-    tx.execute(
+    conn.execute(
         "INSERT OR REPLACE INTO idx_durable_claim (
             kb, id, action, worker_id, run_id, expires_at, expires_at_ns,
             claimed_ts_ns, released_at_ns, post_claim_transitions
@@ -163,6 +163,91 @@ pub(crate) fn upsert_durable_claim_for_entry(
     )
     .map_err(sql_err)?;
     Ok(())
+}
+
+/// Rebuilds `idx_durable_claim` from already-indexed `idx_meta_record` rows during `< v302`
+/// SQLite cache upgrades so pre-`sync_kb` reads see accurate durable claims immediately.
+pub(crate) fn backfill_durable_claims_from_meta_records(conn: &Connection) -> Result<(), FesError> {
+    conn.execute("DELETE FROM idx_durable_claim", [])
+        .map_err(sql_err)?;
+    let mut stmt = conn
+        .prepare("SELECT kb, id, record_json FROM idx_meta_record ORDER BY kb ASC, id ASC, seq ASC")
+        .map_err(sql_err)?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(sql_err)?;
+
+    let mut grouped: Vec<(String, String, Vec<MetaRecord>)> = Vec::new();
+    for row in rows {
+        let (kb, id, raw_json) = row.map_err(sql_err)?;
+        let Ok(rec) = serde_json::from_str::<MetaRecord>(&raw_json) else {
+            continue;
+        };
+        if let Some(last) = grouped.last_mut() {
+            if last.0 == kb && last.1 == id {
+                last.2.push(rec);
+                continue;
+            }
+        }
+        grouped.push((kb, id, vec![rec]));
+    }
+    drop(stmt);
+    for (kb, id, records) in &grouped {
+        upsert_durable_claim_for_entry(conn, kb, id, records)?;
+    }
+    Ok(())
+}
+
+/// Replaces `idx_meta_record` and `idx_durable_claim` rows for one dirty meta file on disk.
+pub(crate) fn replace_entry_meta_and_durable_claim(
+    tx: &rusqlite::Transaction<'_>,
+    kb: &str,
+    mf: &crate::fs_scan::DiskFileStat,
+    eid_str: &str,
+    warnings: &mut Vec<String>,
+) -> Result<&'static str, FesError> {
+    tx.execute(
+        "DELETE FROM idx_meta_record WHERE kb = ?1 AND id = ?2",
+        params![kb, eid_str],
+    )
+    .map_err(sql_err)?;
+    tx.execute(
+        "DELETE FROM idx_durable_claim WHERE kb = ?1 AND id = ?2",
+        params![kb, eid_str],
+    )
+    .map_err(sql_err)?;
+    match crate::fs_scan::read_file_nofollow_to_bytes(&mf.abs_path) {
+        Ok(raw) => {
+            let ledger = fes2_model::parse_meta_jsonl_bytes_tolerant(&raw);
+            crate::sync_links::insert_meta_records(tx, kb, eid_str, &ledger.active_records)?;
+            upsert_durable_claim_for_entry(tx, kb, eid_str, &ledger.active_records)?;
+            if let Some(first) = ledger.skipped_lines.first() {
+                warnings.push(format!(
+                    "{kb}:{}: corrupt meta ledger ({} malformed line(s); first at line {}: {})",
+                    mf.rel_path,
+                    ledger.skipped_lines.len(),
+                    first.line_number,
+                    first.error
+                ));
+                Ok("corrupt_meta")
+            } else {
+                Ok("meta")
+            }
+        }
+        Err(err) => {
+            warnings.push(format!(
+                "{kb}:{}: unreadable meta ledger: {err}",
+                mf.rel_path
+            ));
+            Ok("corrupt_meta")
+        }
+    }
 }
 
 fn map_durable_claim_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<IndexedDurableClaim> {

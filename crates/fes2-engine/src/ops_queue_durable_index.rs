@@ -66,6 +66,12 @@ pub(crate) fn inspect_indexed_claim_state(q: &IndexedClaimQuery<'_>) -> DiskClai
     )
 }
 
+pub(crate) fn active_durable_claim_holder_from_index(q: &IndexedClaimQuery<'_>) -> Option<String> {
+    inspect_indexed_claim_state(q)
+        .active_holder()
+        .map(str::to_owned)
+}
+
 fn eval_indexed_claim_row(
     claim: &IndexedDurableClaim,
     slots: &ClaimableSlots,

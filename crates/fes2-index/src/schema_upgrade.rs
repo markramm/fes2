@@ -350,6 +350,7 @@ fn ensure_vec_chunk_schema_upgraded(conn: &Connection) -> Result<(), FesError> {
 }
 
 fn ensure_durable_claim_schema_upgraded(conn: &Connection) -> Result<(), FesError> {
+    let prev_ver = read_user_version(conn)?;
     let cols = table_column_names(conn, "idx_durable_claim")?;
     let required = [
         "kb",
@@ -389,6 +390,9 @@ fn ensure_durable_claim_schema_upgraded(conn: &Connection) -> Result<(), FesErro
                 format!("failed upgrading idx_durable_claim table: {err}"),
             )
         })?;
+    }
+    if !has_all || (prev_ver > 0 && prev_ver < 302) {
+        crate::durable_claim_store::backfill_durable_claims_from_meta_records(conn)?;
     }
     Ok(())
 }

@@ -1,8 +1,8 @@
 //! Declarative protocol slot-binding validators and entry projection engines (ADR-0002).
 
 use fes2_model::{
-    ErrorCode, FesError, KbSchema, LintFinding, LintSeverity, TypeSpec, UNIVERSAL_OPTIONAL_FIELDS,
-    UNIVERSAL_REQUIRED_FIELDS,
+    param_bounds::rank_suggestions, ErrorCode, FesError, FieldType, KbSchema, LintFinding,
+    LintSeverity, TypeSpec, UNIVERSAL_OPTIONAL_FIELDS, UNIVERSAL_REQUIRED_FIELDS,
 };
 use fes2_patch::ParsedEntry;
 
@@ -41,13 +41,18 @@ pub trait LintIndexLookup {
 pub fn validate_schema_protocols(schema: &KbSchema) -> Result<(), FesError> {
     for (type_name, tspec) in &schema.types {
         if let Some(unknown_name) = tspec.protocols.unknown.keys().next() {
+            let (best, ranked) = rank_suggestions(unknown_name, KNOWN_PROTOCOLS);
+            let hint = best
+                .map(|c| format!("; did you mean '{c}'?"))
+                .unwrap_or_default();
             return Err(FesError::new(
                 ErrorCode::SchemaMismatch,
                 format!(
-                    "type '{type_name}' binds unknown protocol '{unknown_name}'; known protocols: {}",
+                    "type '{type_name}' binds unknown protocol '{unknown_name}'{hint}; known protocols: {}",
                     KNOWN_PROTOCOLS.join(", ")
                 ),
-            ));
+            )
+            .with_did_you_mean(ranked));
         }
         validate_typed_slot_references(type_name, tspec)?;
     }
@@ -75,10 +80,51 @@ fn check_slot_declared(
     Ok(())
 }
 
+fn check_each_field_shape(
+    type_name: &str,
+    tspec: &TypeSpec,
+    proto_name: &str,
+    field: &str,
+) -> Result<(), FesError> {
+    if let Some(fspec) = tspec.fields.get(field) {
+        if !matches!(fspec.field_type, FieldType::List | FieldType::Any) {
+            return Err(FesError::new(
+                ErrorCode::SchemaMismatch,
+                format!(
+                    "type '{type_name}' protocol '{proto_name}' slot 'each' requires a list field, but '{field}' is declared as {:?}",
+                    fspec.field_type
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn check_scalar_slot_shape(
+    type_name: &str,
+    tspec: &TypeSpec,
+    proto_name: &str,
+    slot: &str,
+    field: &str,
+) -> Result<(), FesError> {
+    if let Some(fspec) = tspec.fields.get(field) {
+        if matches!(fspec.field_type, FieldType::List | FieldType::RefList) {
+            return Err(FesError::new(
+                ErrorCode::SchemaMismatch,
+                format!(
+                    "type '{type_name}' protocol '{proto_name}' scalar slot '{slot}' cannot bind list field '{field}' without 'each'"
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn validate_typed_slot_references(type_name: &str, tspec: &TypeSpec) -> Result<(), FesError> {
     if let Some(t) = tspec.protocols.temporal.as_ref().filter(|b| b.is_mapping) {
         if let Some(each_field) = t.each.as_deref() {
             check_slot_declared(type_name, tspec, "temporal", "each", each_field)?;
+            check_each_field_shape(type_name, tspec, "temporal", each_field)?;
         } else {
             for (slot, val) in [
                 ("point", t.point.as_deref()),
@@ -87,6 +133,7 @@ fn validate_typed_slot_references(type_name: &str, tspec: &TypeSpec) -> Result<(
             ] {
                 if let Some(field) = val {
                     check_slot_declared(type_name, tspec, "temporal", slot, field)?;
+                    check_scalar_slot_shape(type_name, tspec, "temporal", slot, field)?;
                 }
             }
         }
@@ -106,9 +153,17 @@ fn validate_typed_slot_references(type_name: &str, tspec: &TypeSpec) -> Result<(
         ] {
             if let Some(field) = val {
                 check_slot_declared(type_name, tspec, "locatable", slot, field)?;
+                check_scalar_slot_shape(type_name, tspec, "locatable", slot, field)?;
             }
         }
     }
+    validate_quantity_and_claimable_slots(type_name, tspec)
+}
+
+fn validate_quantity_and_claimable_slots(
+    type_name: &str,
+    tspec: &TypeSpec,
+) -> Result<(), FesError> {
     for (proto_name, qb_opt) in [
         ("quantifiable", &tspec.protocols.quantifiable),
         ("financial", &tspec.protocols.financial),
@@ -117,6 +172,23 @@ fn validate_typed_slot_references(type_name: &str, tspec: &TypeSpec) -> Result<(
             for s in qb.inline.iter().chain(qb.entries.iter()) {
                 if let Some(each_field) = s.each.as_deref() {
                     check_slot_declared(type_name, tspec, proto_name, "each", each_field)?;
+                    check_each_field_shape(type_name, tspec, proto_name, each_field)?;
+                } else {
+                    for (slot, val) in [
+                        ("value", s.value.as_deref()),
+                        ("amount", s.amount.as_deref()),
+                        ("unit", s.unit.as_deref()),
+                        ("currency", s.currency.as_deref()),
+                        ("kind", s.kind.as_deref()),
+                        ("as_of", s.as_of.as_deref()),
+                        ("period", s.period.as_deref()),
+                        ("fiscal_year", s.fiscal_year.as_deref()),
+                        ("denominator", s.denominator.as_deref()),
+                    ] {
+                        if let Some(field) = val {
+                            check_scalar_slot_shape(type_name, tspec, proto_name, slot, field)?;
+                        }
+                    }
                 }
             }
         }
@@ -130,10 +202,23 @@ fn validate_typed_slot_references(type_name: &str, tspec: &TypeSpec) -> Result<(
             ("blocked_by", c.blocked_by.as_deref()),
             ("parked_awaiting", c.parked_awaiting.as_deref()),
             ("retest_after", c.retest_after.as_deref()),
+            ("ask", c.ask.as_deref()),
+            ("ask_for", c.ask_for.as_deref()),
+            ("ask_kind", c.ask_kind.as_deref()),
+            ("park_until", c.park_until.as_deref()),
         ] {
             if let Some(field) = val {
                 check_slot_declared(type_name, tspec, "claimable", slot, field)?;
             }
+        }
+        for (ask_key, field) in &c.ask_fields {
+            check_slot_declared(
+                type_name,
+                tspec,
+                "claimable",
+                &format!("ask_fields.{ask_key}"),
+                field,
+            )?;
         }
     }
     Ok(())

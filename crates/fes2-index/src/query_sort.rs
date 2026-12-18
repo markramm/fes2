@@ -1,9 +1,13 @@
 use crate::query_facets::load_scalar_sort_map;
 use crate::query_protocol::ProtocolWherePlan;
 use crate::query_protocol_agg::{parse_protocol_sort, sort_by_protocol, ProtocolSortTarget};
+use crate::query_validate_protocol::{
+    any_searched_kb_binds_protocol, is_declared_nested_object_path, protocol_sort_target_table,
+};
 use crate::schema_sql::SqliteIndex;
-use fes2_model::{ErrorCode, FesError};
+use fes2_model::{ErrorCode, FesError, KbSchema};
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 
 #[derive(Clone)]
 pub(crate) struct CandidateRow {
@@ -74,11 +78,37 @@ fn parse_dotted_scalar_sort(s: &str) -> Option<(String, bool)> {
     valid.then(|| (base.to_owned(), desc))
 }
 
-pub(crate) fn parse_sort_spec(raw: Option<&str>) -> Result<SortSpec, FesError> {
+pub(crate) fn parse_sort_spec_with_schemas(
+    raw: Option<&str>,
+    searched: &[String],
+    schemas: Option<&BTreeMap<&str, &KbSchema>>,
+) -> Result<SortSpec, FesError> {
     let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(SortSpec::ScoreDesc);
     };
+    let dotted_candidate = parse_dotted_scalar_sort(s);
     if let Some(proto) = parse_protocol_sort(s) {
+        if let Some((ref field, desc)) = dotted_candidate {
+            if is_declared_nested_object_path(searched, schemas, field) {
+                match &proto {
+                    Ok((target, _)) => {
+                        let table = protocol_sort_target_table(target);
+                        if !any_searched_kb_binds_protocol(searched, schemas, table) {
+                            return Ok(SortSpec::ScalarField {
+                                field: field.clone(),
+                                desc,
+                            });
+                        }
+                    }
+                    Err(_) => {
+                        return Ok(SortSpec::ScalarField {
+                            field: field.clone(),
+                            desc,
+                        });
+                    }
+                }
+            }
+        }
         return proto.map(|(target, desc)| SortSpec::Protocol { target, desc });
     }
     match s.to_ascii_lowercase().as_str() {

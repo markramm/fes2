@@ -1,6 +1,6 @@
 pub use crate::fts_backend::FtsSearchBackend;
 use crate::query_facets::{
-    extract_facet_values, finalize_facets, load_custom_facet_map, parse_sort_spec,
+    extract_facet_values, finalize_facets, load_custom_facet_map, parse_sort_spec_with_schemas,
     rescue_tag_and_id_matches, sort_filtered_candidates,
 };
 use crate::query_hydrate::{
@@ -124,8 +124,9 @@ impl<B: SearchBackend> QueryPlanner<B> {
             exec_ctx.semantic_ctx,
         );
         ensure_semantic_feature_available(req)?;
-        let sort_spec = parse_sort_spec(req.sort.as_deref())?;
         let (searched, mut not_searched) = partition_scope_kbs(scope, &req.kbs, &req.exclude_kbs);
+        let sort_spec =
+            parse_sort_spec_with_schemas(req.sort.as_deref(), &searched, exec_ctx.schemas)?;
         let has_text = req.text.as_deref().is_some_and(|s| !s.trim().is_empty());
         if searched.is_empty() {
             return Ok(empty_query_outcome(
@@ -193,6 +194,7 @@ impl<B: SearchBackend> QueryPlanner<B> {
             plain_clauses: &plain_clauses,
             protocol_plan: &protocol_plan,
             semantic_ctx,
+            schemas: exec_ctx.schemas,
             has_text,
         };
         let mut outcome = rank_and_finalize(&ctx, searched, not_searched, candidates, fetch_meta)?;
@@ -218,6 +220,7 @@ struct RankCtx<'a> {
     plain_clauses: &'a [fes2_model::WhereClause],
     protocol_plan: &'a ProtocolWherePlan,
     semantic_ctx: &'a SemanticQueryContext<'a>,
+    schemas: Option<&'a BTreeMap<&'a str, &'a fes2_model::KbSchema>>,
     has_text: bool,
 }
 
@@ -228,8 +231,14 @@ fn rank_and_finalize(
     candidates: Vec<CandidateWithEp>,
     fetch_meta: SemanticFetchOutput,
 ) -> Result<QueryOutcome, FesError> {
-    let (mut filtered, facet_counts) =
-        filter_rust_and_tally_facets(ctx.index, &searched, ctx.req, ctx.protocol_plan, candidates)?;
+    let (mut filtered, facet_counts) = filter_rust_and_tally_facets(
+        ctx.index,
+        &searched,
+        ctx.req,
+        ctx.protocol_plan,
+        ctx.schemas,
+        candidates,
+    )?;
     let total = filtered.len();
     sort_filtered_candidates(
         ctx.index,
@@ -399,17 +408,18 @@ fn filter_rust_and_tally_facets(
     searched: &[String],
     req: &QueryRequest,
     protocol_plan: &ProtocolWherePlan,
+    schemas: Option<&BTreeMap<&str, &fes2_model::KbSchema>>,
     candidates: Vec<CandidateWithEp>,
 ) -> Result<FilteredAndFacets, FesError> {
     let has_rust_proto = protocol_plan.has_rust_filters();
     let facet_lookup = match req.group_by.as_deref() {
         Some(field)
             if !matches!(
-                field,
+                field.trim(),
                 "kb" | "type" | "entry_type" | "epistemic" | "epistemic_state"
             ) =>
         {
-            Some(load_custom_facet_map(index, searched, field)?)
+            Some(load_custom_facet_map(index, searched, field, schemas)?)
         }
         _ => None,
     };
