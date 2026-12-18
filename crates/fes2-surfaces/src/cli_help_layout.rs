@@ -51,7 +51,7 @@ pub fn build_cli_command(bin_name: &'static str) -> Command {
     let mut cmd = Cli::command().bin_name(bin_name).name(bin_name);
     let grouped = format_grouped_subcommands(&cmd);
     let template = format!(
-        "{{before-help}}{{about-with-newline}}\n{{usage-heading}} {{usage}}\n\n{grouped}\n{{options}}{{after-help}}"
+        "{{before-help}}{{about-with-newline}}\n{{usage-heading}} {{usage}}\n\n{grouped}\n{{all-args}}{{after-help}}"
     );
     cmd = cmd.help_template(template);
     cmd
