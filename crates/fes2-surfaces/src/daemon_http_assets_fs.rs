@@ -1,6 +1,7 @@
 //! Contained filesystem read/write helpers for HTTP static asset routes.
 
 use crate::daemon_auth::generate_random_hex_token;
+use fes2_model::ErrorCode;
 use std::fs::{Metadata, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
@@ -11,7 +12,7 @@ static FALLBACK_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) enum AssetError {
     BadRequest(String),
-    Forbidden(&'static str, String),
+    Forbidden(ErrorCode, String),
     NotFound(String),
     Conflict(String),
     PayloadTooLarge(String),
@@ -152,22 +153,27 @@ pub(crate) fn write_contained_asset(
     sync_asset_dir(&parent_dir)
 }
 
-fn ensure_real_asset_internal_dir(dir: &Path) -> Result<(), AssetError> {
+fn log_asset_fs_issue(rel_label: &str, host_path: &Path, detail: &str) {
+    let safe_path =
+        crate::render_sanitize::sanitize_terminal_inline(&host_path.display().to_string());
+    let safe_detail = crate::render_sanitize::sanitize_terminal_inline(detail);
+    eprintln!("warning: asset storage error for '{rel_label}' ('{safe_path}'): {safe_detail}");
+}
+
+fn ensure_real_asset_internal_dir(dir: &Path, rel_label: &'static str) -> Result<(), AssetError> {
     match std::fs::symlink_metadata(dir) {
         Ok(meta) => {
             if is_symlink_or_reparse(&meta) {
+                log_asset_fs_issue(rel_label, dir, "refusing symlinked KB internal directory");
                 return Err(AssetError::Forbidden(
-                    "OUTSIDE_KB_ROOT",
-                    format!(
-                        "refusing symlinked KB internal directory '{}'",
-                        dir.display()
-                    ),
+                    ErrorCode::OutsideKbRoot,
+                    format!("refusing symlinked KB internal directory '{rel_label}'"),
                 ));
             }
             if !meta.is_dir() {
+                log_asset_fs_issue(rel_label, dir, "expected directory");
                 return Err(AssetError::Internal(format!(
-                    "expected directory at '{}'",
-                    dir.display()
+                    "expected KB internal directory at '{rel_label}'"
                 )));
             }
             Ok(())
@@ -175,63 +181,69 @@ fn ensure_real_asset_internal_dir(dir: &Path) -> Result<(), AssetError> {
         Err(e) if e.kind() == ErrorKind::NotFound => {
             if let Err(ce) = std::fs::create_dir(dir) {
                 if ce.kind() != ErrorKind::AlreadyExists {
+                    log_asset_fs_issue(rel_label, dir, &format!("create_dir failed: {ce}"));
                     return Err(AssetError::Internal(format!(
-                        "failed creating '{}': {ce}",
-                        dir.display()
+                        "failed creating KB internal directory '{rel_label}'"
                     )));
                 }
             }
             let meta = std::fs::symlink_metadata(dir).map_err(|se| {
-                AssetError::Internal(format!("failed verifying '{}': {se}", dir.display()))
+                log_asset_fs_issue(rel_label, dir, &format!("symlink_metadata failed: {se}"));
+                AssetError::Internal(format!(
+                    "failed verifying KB internal directory '{rel_label}'"
+                ))
             })?;
             if is_symlink_or_reparse(&meta) || !meta.is_dir() {
+                log_asset_fs_issue(rel_label, dir, "refusing invalid KB internal directory");
                 return Err(AssetError::Forbidden(
-                    "OUTSIDE_KB_ROOT",
-                    format!("refusing invalid KB internal directory '{}'", dir.display()),
+                    ErrorCode::OutsideKbRoot,
+                    format!("refusing invalid KB internal directory '{rel_label}'"),
                 ));
             }
             Ok(())
         }
-        Err(e) => Err(AssetError::Internal(format!(
-            "failed inspecting '{}': {e}",
-            dir.display()
-        ))),
+        Err(e) => {
+            log_asset_fs_issue(rel_label, dir, &format!("inspect failed: {e}"));
+            Err(AssetError::Internal(format!(
+                "failed inspecting KB internal directory '{rel_label}'"
+            )))
+        }
     }
 }
 
 fn resolve_asset_tmp_dir(canon_root: &Path) -> Result<PathBuf, AssetError> {
+    const IGNORE_REL: &str = ".kb/.tmp/.gitignore";
     let kb_dir = canon_root.join(".kb");
-    ensure_real_asset_internal_dir(&kb_dir)?;
+    ensure_real_asset_internal_dir(&kb_dir, ".kb")?;
     let tmp_dir = kb_dir.join(".tmp");
-    ensure_real_asset_internal_dir(&tmp_dir)?;
+    ensure_real_asset_internal_dir(&tmp_dir, ".kb/.tmp")?;
     let ignore_path = tmp_dir.join(".gitignore");
     let needs_write = match std::fs::symlink_metadata(&ignore_path) {
         Ok(meta) => {
             if is_symlink_or_reparse(&meta) {
+                log_asset_fs_issue(IGNORE_REL, &ignore_path, "refusing symlinked ignore file");
                 return Err(AssetError::Forbidden(
-                    "OUTSIDE_KB_ROOT",
-                    format!(
-                        "refusing symlinked KB internal ignore file '{}'",
-                        ignore_path.display()
-                    ),
+                    ErrorCode::OutsideKbRoot,
+                    format!("refusing symlinked KB internal ignore file '{IGNORE_REL}'"),
                 ));
             }
             if !meta.is_file() {
+                log_asset_fs_issue(IGNORE_REL, &ignore_path, "expected regular file");
                 return Err(AssetError::Internal(format!(
-                    "expected regular file at '{}'",
-                    ignore_path.display()
+                    "expected regular file at '{IGNORE_REL}'"
                 )));
             }
             let existing = std::fs::read(&ignore_path).map_err(|e| {
-                AssetError::Internal(format!("failed reading '{}': {e}", ignore_path.display()))
+                log_asset_fs_issue(IGNORE_REL, &ignore_path, &format!("read failed: {e}"));
+                AssetError::Internal(format!("failed reading '{IGNORE_REL}'"))
             })?;
             existing != b"*\n"
         }
         Err(e) if e.kind() == ErrorKind::NotFound => true,
         Err(e) => {
+            log_asset_fs_issue(IGNORE_REL, &ignore_path, &format!("inspect failed: {e}"));
             return Err(AssetError::Internal(format!(
-                "failed inspecting '{}': {e}",
-                ignore_path.display()
+                "failed inspecting '{IGNORE_REL}'"
             )));
         }
     };
@@ -240,12 +252,14 @@ fn resolve_asset_tmp_dir(canon_root: &Path) -> Result<PathBuf, AssetError> {
         opts.write(true).create(true).truncate(true);
         apply_nofollow_write(&mut opts);
         let mut f = opts.open(&ignore_path).map_err(|e| {
-            AssetError::Internal(format!("failed writing '{}': {e}", ignore_path.display()))
+            log_asset_fs_issue(IGNORE_REL, &ignore_path, &format!("open failed: {e}"));
+            AssetError::Internal(format!("failed writing '{IGNORE_REL}'"))
         })?;
         f.write_all(b"*\n")
             .and_then(|()| f.sync_all())
             .map_err(|e| {
-                AssetError::Internal(format!("failed syncing '{}': {e}", ignore_path.display()))
+                log_asset_fs_issue(IGNORE_REL, &ignore_path, &format!("sync failed: {e}"));
+                AssetError::Internal(format!("failed syncing '{IGNORE_REL}'"))
             })?;
         drop(f);
         sync_asset_dir(&tmp_dir)?;

@@ -255,8 +255,9 @@ fn loopback_cors_preflight_cli_validation_and_error_headers() -> TestResult {
     assert!(b_o.is_empty());
     assert_cors(&h_o, orig);
     assert!(h_o.contains("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"));
-    assert!(h_o
-        .contains("Access-Control-Allow-Headers: Authorization, Content-Type, Last-Event-ID\r\n"));
+    assert!(h_o.contains(
+        "Access-Control-Allow-Headers: Authorization, Content-Type, Last-Event-ID, X-Fes2-Token\r\n"
+    ));
     assert!(h_o.contains("Access-Control-Max-Age: 600\r\n"));
 
     // Validated Origin receives CORS headers on 401, 400, 413, SSE 200, and 503 responses.

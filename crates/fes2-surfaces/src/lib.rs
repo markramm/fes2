@@ -32,6 +32,7 @@ pub mod cli_version;
 mod cli_write_convert;
 pub mod daemon;
 mod daemon_auth;
+mod daemon_banner;
 mod daemon_client;
 mod daemon_events;
 mod daemon_http;
@@ -39,6 +40,8 @@ mod daemon_http_assets;
 mod daemon_http_assets_fs;
 pub mod daemon_http_cors;
 mod daemon_http_discovery;
+mod daemon_http_inspector;
+mod daemon_http_inspector_ui;
 mod daemon_http_rpc;
 mod daemon_http_sse;
 mod daemon_http_wire;
@@ -441,23 +444,12 @@ fn dispatch_setup_and_daemon(cmd: &Commands, ctx: &TransportCtx<'_>) -> Option<i
             ctx.explicit_cwd,
             format,
         )),
-        Commands::Serve(serve) => Some(daemon::run_serve_with_origins(
-            daemon::DaemonConfig {
-                cwd: cwd.to_path_buf(),
-                cache_dir: None,
-                bind: serve.bind.clone(),
-                socket: serve.socket.clone(),
-                token_file: serve.token_file.clone(),
-                sync_interval_ms: daemon_watch::DEFAULT_FALLBACK_SYNC_INTERVAL_MS,
-                authorizer: None,
-            },
-            &serve.allow_origin,
-            matches!(format, OutputFormat::Jsonl),
-        )),
+        Commands::Serve(serve) => Some(run_cli_serve_command(serve, cwd, format)),
         Commands::Status(_)
         | Commands::Edit(_)
         | Commands::Complete(_)
         | Commands::Batch
+        | Commands::Demo { .. }
         | Commands::Mcp
         | Commands::Version
         | Commands::Guide { .. }
@@ -488,6 +480,25 @@ fn dispatch_setup_and_daemon(cmd: &Commands, ctx: &TransportCtx<'_>) -> Option<i
         | Commands::Cache { .. }
         | Commands::Feedback { .. } => None,
     }
+}
+
+fn run_cli_serve_command(serve: &cli_args::ServeArgs, cwd: &Path, format: OutputFormat) -> i32 {
+    daemon::run_serve_with_options(
+        daemon::DaemonConfig {
+            cwd: cwd.to_path_buf(),
+            cache_dir: None,
+            bind: serve.bind.clone(),
+            socket: serve.socket.clone(),
+            token_file: serve.token_file.clone(),
+            sync_interval_ms: daemon_watch::DEFAULT_FALLBACK_SYNC_INTERVAL_MS,
+            authorizer: None,
+        },
+        &daemon::ServeRunOptions {
+            allow_origins: serve.allow_origin.clone(),
+            format,
+            open_browser: serve.open,
+        },
+    )
 }
 
 /// BrokenPipe-safe stdout writer so `fes query ... | head -n 1` exits 0 cleanly without panicking.

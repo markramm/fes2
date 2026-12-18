@@ -3,9 +3,10 @@ use std::path::PathBuf;
 
 pub const SERVE_HELP: &str = "\
 HTTP / SSE / MCP ENDPOINTS (loopback-only, Bearer token or HttpOnly session cookie):
-  POST /auth/session            Exchange Bearer header or JSON body for ephemeral fes2_session cookie
+  GET  /                        Embedded zero-dependency read-only Web Inspector (CSP-hardened)
+  POST /auth/session            Exchange Bearer/X-Fes2-Token header or JSON body for ephemeral fes2_session cookie
   POST /auth/logout             Revoke active fes2_session cookie and clear browser session
-  GET  /api/v2                  Route discovery JSON (routes, sse_kb_filter, schema_endpoint, mcp_endpoint)
+  GET  /api/v2                  Route discovery JSON (library, kbs, routes, sse_kb_filter, schema_endpoint, mcp_endpoint)
   GET  /api/v2/whoami           Inspect authenticated principal subject, auth_mode, and active library
   GET  /api/v2/health           Library and SQLite cache health envelope
   GET  /api/v2/schema.json      JSON Schema bundle for Request, Outcome, FesError, PatchOp, RpcEnvelope
@@ -16,10 +17,18 @@ HTTP / SSE / MCP ENDPOINTS (loopback-only, Bearer token or HttpOnly session cook
   POST /api/v2/assets/:kb/<path> Upload a path-contained KB static asset (atomic write, up to 4 MiB, emits SSE)
   POST /mcp                     Streamable HTTP MCP JSON-RPC 2.0 endpoint
 
+BROWSER & COOKIE NOTES:
+  Browsers treat `localhost` and `127.0.0.1` as distinct sites for `SameSite=Strict` cookies.
+  For local Vite/Next/SvelteKit dev servers at `http://localhost:5173`, either pass
+  `--bind localhost:8787 --allow-origin http://localhost:5173` (same-site cookies) or send
+  `Authorization: Bearer <token>` / `X-Fes2-Token: <token>` headers directly.
+
 EXAMPLES:
   fes serve                                       # Loopback HTTP + SSE + /mcp daemon on 127.0.0.1:8787
+  fes serve --open                                # Launch daemon and open http://127.0.0.1:8787/ inspector
   fes serve --bind 127.0.0.1:0 --token-file ./serve.token
-  fes serve --allow-origin http://localhost:5173  # Permit verified local web UI origin
+  fes serve --bind localhost:8787 --allow-origin http://localhost:5173
+  fes serve --allow-origin tauri://localhost      # Permit local desktop webview origin
   fes serve --socket /tmp/fes2.sock               # Also listen on a local Unix domain socket";
 
 #[derive(Debug, Clone, Args)]
@@ -37,7 +46,11 @@ pub struct ServeArgs {
     #[arg(long = "token-file")]
     pub token_file: Option<PathBuf>,
 
-    /// Additional verified loopback CORS origin to permit (repeatable; e.g. `http://localhost:5173`)
+    /// Additional verified loopback or local webview CORS origin to permit (repeatable; e.g. `http://localhost:5173`, `tauri://localhost`)
     #[arg(long = "allow-origin", value_name = "ORIGIN")]
     pub allow_origin: Vec<String>,
+
+    /// Open the embedded read-only Web Inspector (`GET /`) in the default local browser on startup
+    #[arg(long)]
+    pub open: bool,
 }

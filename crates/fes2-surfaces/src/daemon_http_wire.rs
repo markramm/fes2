@@ -25,7 +25,7 @@ pub(crate) struct HttpRequest {
 pub(crate) struct HttpHead {
     pub(crate) method: String,
     pub(crate) path: String,
-    pub(crate) query: BTreeMap<String, String>,
+    pub(crate) raw_query: Option<String>,
     pub(crate) headers: BTreeMap<String, String>,
     pub(crate) content_len: usize,
 }
@@ -135,7 +135,10 @@ pub(crate) fn read_http_head<R: BufRead>(
     let raw_target = parts
         .next()
         .ok_or_else(|| (400, "Bad Request", "missing HTTP target".to_owned()))?;
-    let (path, query) = split_query(raw_target);
+    let (path, raw_query) = match raw_target.split_once('?') {
+        Some((p, qs)) => (p.to_owned(), Some(qs.to_owned())),
+        None => (raw_target.to_owned(), None),
+    };
 
     reject_duplicate_auth_headers(&lines[1..])?;
     let headers = parse_http_headers(&lines[1..])?;
@@ -152,7 +155,7 @@ pub(crate) fn read_http_head<R: BufRead>(
     Ok(HttpHead {
         method,
         path,
-        query,
+        raw_query,
         headers,
         content_len,
     })
@@ -192,17 +195,65 @@ fn reject_duplicate_auth_headers(lines: &[String]) -> Result<(), (u16, &'static 
     Ok(())
 }
 
-fn split_query(raw_target: &str) -> (String, BTreeMap<String, String>) {
-    let mut query = BTreeMap::new();
-    let Some((path, qs)) = raw_target.split_once('?') else {
-        return (raw_target.to_owned(), query);
-    };
-    for pair in qs.split('&') {
-        if let Some((k, v)) = pair.split_once('=') {
-            query.insert(k.to_owned(), v.to_owned());
+/// Decodes RFC 3986 `%XX` percent-escapes into UTF-8 without converting `+` into space.
+pub(crate) fn percent_decode_utf8(raw: &str, context: &str) -> Result<String, String> {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut idx = 0usize;
+    while idx < bytes.len() {
+        if bytes[idx] == b'%' {
+            let (Some(&hi), Some(&lo)) = (bytes.get(idx + 1), bytes.get(idx + 2)) else {
+                return Err(format!("truncated percent-encoding in {context}"));
+            };
+            let (Some(h), Some(l)) = (hex_nibble(hi), hex_nibble(lo)) else {
+                return Err(format!("invalid hex digit in percent-encoded {context}"));
+            };
+            out.push((h << 4) | l);
+            idx += 3;
+        } else {
+            out.push(bytes[idx]);
+            idx += 1;
         }
     }
-    (path.to_owned(), query)
+    String::from_utf8(out).map_err(|_| format!("{context} is not valid UTF-8"))
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Parses and RFC 3986 percent-decodes query string key/value pairs, rejecting duplicate keys,
+/// malformed `%XX` escapes, non-UTF-8 byte sequences, and NUL (`%00`) bytes.
+pub(crate) fn parse_query_params(raw_qs: Option<&str>) -> Result<BTreeMap<String, String>, String> {
+    let mut query = BTreeMap::new();
+    let Some(qs) = raw_qs else {
+        return Ok(query);
+    };
+    let clean_qs = qs.split('#').next().unwrap_or(qs);
+    for pair in clean_qs.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (raw_k, raw_v) = match pair.split_once('=') {
+            Some((k, v)) => (k, v),
+            None => (pair, ""),
+        };
+        let key = percent_decode_utf8(raw_k, "query parameter key")?;
+        let val = percent_decode_utf8(raw_v, "query parameter value")?;
+        if key.contains('\0') || val.contains('\0') {
+            return Err("NUL byte in query string is forbidden".to_owned());
+        }
+        if query.contains_key(&key) {
+            return Err(format!("duplicate query parameter '{key}' rejected"));
+        }
+        query.insert(key, val);
+    }
+    Ok(query)
 }
 
 pub(crate) fn write_bearer_unauthorized(stream: &mut HttpStream, origin: Option<&str>) {

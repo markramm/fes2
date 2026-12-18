@@ -4,10 +4,13 @@ use crate::daemon::DaemonState;
 use crate::daemon_events::DaemonEvent;
 use crate::daemon_http_assets_fs::{read_contained_asset, write_contained_asset, AssetError};
 use crate::daemon_http_cors::append_cors_headers;
-use crate::daemon_http_wire::{write_json_response, HttpRequest, HttpStream};
+use crate::daemon_http_wire::{percent_decode_utf8, write_json_response, HttpRequest, HttpStream};
 use fes2_engine::sha256::sha256_bytes_hex;
-use fes2_model::{validate_safe_name, Capability, Principal};
-use serde_json::json;
+use fes2_model::{
+    validate_safe_name, Capability, ErrorCode, FesError, Principal, RpcEnvelope, HTTP_API_VERSION,
+    HTTP_API_VERSION_HEADER,
+};
+use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -36,16 +39,14 @@ fn authorize_asset_target(
     let (kb, raw_rel) = split_asset_target(path).map_err(AssetError::BadRequest)?;
     let Some(access) = state.read_session.resolve_asset_kb(principal, &kb, cap) else {
         return Err(AssetError::Forbidden(
-            "PERMISSION_DENIED",
+            ErrorCode::PermissionDenied,
             format!("permission '{}' denied on KB '{kb}'", cap.as_str()),
         ));
     };
     if cap != Capability::Read && access.read_only {
         return Err(AssetError::Forbidden(
-            "READ_ONLY",
-            format!(
-                "knowledge base '{kb}' is read_only; write permission denied (PERMISSION_DENIED)"
-            ),
+            ErrorCode::PermissionDenied,
+            format!("knowledge base '{kb}' is read_only; write permission denied"),
         ));
     }
     let segments = parse_asset_rel_segments(raw_rel, cap != Capability::Read)
@@ -127,7 +128,7 @@ fn split_asset_target(path: &str) -> Result<(String, &str), String> {
     let Some((raw_kb, raw_rel)) = rest.split_once('/') else {
         return Err("asset path must include both <kb> and <rel_path>".to_owned());
     };
-    let kb = percent_decode_utf8(raw_kb)?;
+    let kb = percent_decode_utf8(raw_kb, "asset path")?;
     validate_safe_name("kb", &kb).map_err(|e| e.message)?;
     Ok((kb, raw_rel))
 }
@@ -141,7 +142,7 @@ fn parse_asset_rel_segments(raw_rel: &str, is_write: bool) -> Result<Vec<String>
         if raw_seg.is_empty() {
             return Err("asset path contains empty segment or leading/trailing slash".to_owned());
         }
-        let decoded = percent_decode_utf8(raw_seg)?;
+        let decoded = percent_decode_utf8(raw_seg, "asset path")?;
         validate_rel_segment(&decoded)?;
         segments.push(decoded);
     }
@@ -223,37 +224,6 @@ fn validate_rel_segment(seg: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn percent_decode_utf8(raw: &str) -> Result<String, String> {
-    let bytes = raw.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut idx = 0usize;
-    while idx < bytes.len() {
-        if bytes[idx] == b'%' {
-            let (Some(&hi), Some(&lo)) = (bytes.get(idx + 1), bytes.get(idx + 2)) else {
-                return Err("truncated percent-encoding in asset path".to_owned());
-            };
-            let (Some(h), Some(l)) = (hex_nibble(hi), hex_nibble(lo)) else {
-                return Err("invalid hex digit in percent-encoded asset path".to_owned());
-            };
-            out.push((h << 4) | l);
-            idx += 3;
-        } else {
-            out.push(bytes[idx]);
-            idx += 1;
-        }
-    }
-    String::from_utf8(out).map_err(|_| "asset path is not valid UTF-8".to_owned())
-}
-
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
 fn infer_asset_headers(filename: &str) -> AssetHeaders {
     let ext = Path::new(filename)
         .extension()
@@ -321,21 +291,37 @@ fn write_asset_response(
     let _ = stream.flush();
 }
 
+pub(crate) fn write_asset_method_not_allowed(
+    stream: &mut HttpStream,
+    method: &str,
+    path: &str,
+    origin: Option<&str>,
+) {
+    let msg =
+        format!("{method} {path} is not allowed; use GET or POST /api/v2/assets/<kb>/<rel_path>");
+    let env = RpcEnvelope::failure(FesError::new(ErrorCode::InvalidArgument, msg));
+    let body = serde_json::to_vec(&env).unwrap_or_else(|_| b"{}".to_vec());
+    let mut hdr = format!(
+        "HTTP/1.1 405 Method Not Allowed\r\nAllow: GET, POST\r\nContent-Type: application/json\r\nContent-Length: {}\r\nCache-Control: no-store\r\n{HTTP_API_VERSION_HEADER}: {HTTP_API_VERSION}\r\n",
+        body.len()
+    );
+    append_cors_headers(&mut hdr, origin);
+    hdr.push_str("Connection: close\r\n\r\n");
+    let _ = stream.write_all(hdr.as_bytes());
+    let _ = stream.write_all(&body);
+    let _ = stream.flush();
+}
+
 fn write_asset_err(stream: &mut HttpStream, err: AssetError, origin: Option<&str>) {
     let (status, reason, code, msg) = match err {
-        AssetError::BadRequest(m) => (400, "Bad Request", "INVALID_ARGUMENT", m),
+        AssetError::BadRequest(m) => (400, "Bad Request", ErrorCode::InvalidArgument, m),
         AssetError::Forbidden(c, m) => (403, "Forbidden", c, m),
-        AssetError::NotFound(m) => (404, "Not Found", "NOT_FOUND", m),
-        AssetError::Conflict(m) => (409, "Conflict", "CONFLICT", m),
-        AssetError::PayloadTooLarge(m) => (413, "Payload Too Large", "INVALID_ARGUMENT", m),
-        AssetError::Internal(m) => (500, "Internal Server Error", "IO_ERROR", m),
+        AssetError::NotFound(m) => (404, "Not Found", ErrorCode::NotFound, m),
+        AssetError::Conflict(m) => (409, "Conflict", ErrorCode::Conflict, m),
+        AssetError::PayloadTooLarge(m) => (413, "Payload Too Large", ErrorCode::InvalidArgument, m),
+        AssetError::Internal(m) => (500, "Internal Server Error", ErrorCode::IoError, m),
     };
-    write_json_response(
-        stream,
-        status,
-        reason,
-        &json!({ "ok": false, "code": code, "error": msg }),
-        None,
-        origin,
-    );
+    let env = RpcEnvelope::failure(FesError::new(code, msg));
+    let val = serde_json::to_value(&env).unwrap_or(Value::Null);
+    write_json_response(stream, status, reason, &val, None, origin);
 }

@@ -334,6 +334,9 @@ pub struct KbSyncCounts {
     pub kb: String,
     pub files_indexed: usize,
     pub files_removed: usize,
+    pub changed_ids: Vec<String>,
+    pub removed_ids: Vec<String>,
+    pub changed_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -380,11 +383,19 @@ pub(crate) fn sync_specific_kbs(
             Ok(st) => {
                 out.files_indexed += st.files_indexed;
                 out.files_removed += st.files_removed;
-                if st.files_indexed > 0 || st.files_removed > 0 {
+                if st.files_indexed > 0
+                    || st.files_removed > 0
+                    || !st.changed_ids.is_empty()
+                    || !st.removed_ids.is_empty()
+                    || !st.changed_paths.is_empty()
+                {
                     out.per_kb.push(KbSyncCounts {
                         kb: name.clone(),
                         files_indexed: st.files_indexed,
                         files_removed: st.files_removed,
+                        changed_ids: st.changed_ids,
+                        removed_ids: st.removed_ids,
+                        changed_paths: st.changed_paths,
                     });
                 }
                 out.warnings.extend(st.warnings);

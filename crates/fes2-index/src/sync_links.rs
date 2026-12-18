@@ -1,15 +1,15 @@
 //! Native Format-1 `links: [{target, relation, kb?, note?}]` frontmatter graph edge indexing.
 
 use crate::fs_scan::{collect_meta_files, DiskFileStat};
-use crate::sync::{KbDiskSource, KbSyncStats};
+use crate::sync::{KbDiskSource, KbSyncStats, StoredFileStat};
 use crate::sync_entry::{epistemic_role_str, sql_err};
 use fes2_model::{
-    default_epistemic_role, split_entry_ref, EntryId, FesError, FieldItemSpec, FieldSpec,
-    FieldType, KbSchema,
+    default_epistemic_role, split_entry_ref, EntryId, ErrorCode, FesError, FieldItemSpec,
+    FieldSpec, FieldType, KbSchema,
 };
 use fes2_patch::{compute_blake3_hex, parse_entry_lenient, ParsedEntry};
-use rusqlite::{params, Transaction};
-use std::collections::BTreeSet;
+use rusqlite::{params, Connection, Transaction, TransactionBehavior};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Upper bound on schema/value recursion depth while extracting nested `ref` / `ref_list` edges.
 pub(crate) const MAX_NESTED_REF_DEPTH: usize = 32;
@@ -420,4 +420,62 @@ pub(crate) fn insert_meta_records(
         .map_err(sql_err)?;
     }
     Ok(())
+}
+
+pub(crate) fn begin_immediate_sync_tx(conn: &mut Connection) -> Result<Transaction<'_>, FesError> {
+    conn.transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|err| {
+            FesError::new(
+                ErrorCode::IndexError,
+                format!("failed to begin sync tx: {err}"),
+            )
+        })
+}
+
+pub(crate) fn collect_prev_md_ids(
+    prev_stats: &BTreeMap<String, StoredFileStat>,
+) -> BTreeSet<String> {
+    prev_stats
+        .values()
+        .filter(|st| st.kind == "md" && !st.entry_id.is_empty())
+        .map(|st| st.entry_id.clone())
+        .collect()
+}
+
+pub(crate) fn compute_changed_paths(
+    schema_changed: bool,
+    md_files: &[DiskFileStat],
+    meta_files: &[DiskFileStat],
+    manifest_stat: Option<&DiskFileStat>,
+    prev_stats: &BTreeMap<String, StoredFileStat>,
+) -> Vec<String> {
+    const MANIFEST_REL: &str = ".kb/artifacts/manifest.jsonl";
+    let mut changed = BTreeSet::new();
+    let mut current_paths = BTreeSet::new();
+    if schema_changed {
+        changed.insert("kb.yaml".to_owned());
+    }
+    for f in md_files.iter().chain(meta_files.iter()) {
+        current_paths.insert(f.rel_path.as_str());
+        let is_same = prev_stats
+            .get(&f.rel_path)
+            .is_some_and(|st| st.mtime_ns == f.mtime_ns && st.size == f.size);
+        if !is_same {
+            changed.insert(f.rel_path.clone());
+        }
+    }
+    let manifest_changed = match (manifest_stat, prev_stats.get(MANIFEST_REL)) {
+        (Some(ms), Some(st)) => st.mtime_ns != ms.mtime_ns || st.size != ms.size,
+        (Some(_), None) | (None, Some(_)) => true,
+        (None, None) => false,
+    };
+    if manifest_changed {
+        changed.insert(MANIFEST_REL.to_owned());
+    }
+    for (old_rel, st) in prev_stats {
+        if st.kind != "artifact_manifest" && !current_paths.contains(old_rel.as_str()) {
+            changed.insert(old_rel.clone());
+        }
+    }
+    changed.into_iter().collect()
 }
