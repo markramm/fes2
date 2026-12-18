@@ -207,6 +207,15 @@ pub(crate) fn exec_patch_locked(
         after_fields: &patched.parsed.fields,
         ops: &reconciled.ops,
     })?;
+    if req.validate_link_targets && !req.force {
+        crate::validate_patch::validate_link_targets_for_patch(
+            scoped,
+            handle,
+            index,
+            entry_type,
+            &reconciled.ops,
+        )?;
+    }
     enforce_patch_state_and_dedupe(
         &PatchStateCtx {
             scoped,

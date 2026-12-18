@@ -26,6 +26,10 @@ fn default_true() -> bool {
     true
 }
 
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
 fn default_entry_type() -> String {
     "note".to_owned()
 }
@@ -217,6 +221,8 @@ pub struct PatchRequest {
     pub dry_run: bool,
     #[serde(default)]
     pub force: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub validate_link_targets: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]

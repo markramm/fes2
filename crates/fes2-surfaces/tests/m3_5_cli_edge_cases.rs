@@ -282,10 +282,28 @@ fn cli_link_validation_errors_and_broken_target_lint() {
         "VALIDATION_FAILED"
     );
 
-    let (mc, m_out, me) = run_fes(
+    let (mc_refuse, _, me_refuse) = run_fes(
         &kb_dir,
         &envs,
         &["link", "val-fmt", "validates", "missing-adr", "--json"],
+    );
+    assert_eq!(mc_refuse, 1, "expected missing target refusal");
+    assert_eq!(
+        serde_json::from_str::<Value>(&me_refuse).unwrap()["error"]["code"],
+        "NOT_FOUND"
+    );
+
+    let (mc, m_out, me) = run_fes(
+        &kb_dir,
+        &envs,
+        &[
+            "link",
+            "val-fmt",
+            "validates",
+            "missing-adr",
+            "--force",
+            "--json",
+        ],
     );
     assert_eq!(mc, 0, "stderr: {me}");
     assert_eq!(

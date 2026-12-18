@@ -1,11 +1,15 @@
+use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
-use crate::validate::build_validation_error;
+use crate::validate::{
+    build_validation_error, check_ref_values_against_targets, LintValidationContext,
+};
 use crate::validate_state_rules::{
     expected_type_hint, validate_field_recursive, validate_state_requirements_scoped,
 };
+use fes2_index::SqliteIndex;
 use fes2_model::{
-    ErrorCode, FesError, FieldViolation, PatchOp, TypeSpec, UNIVERSAL_OPTIONAL_FIELDS,
-    UNIVERSAL_REQUIRED_FIELDS,
+    split_entry_ref, ErrorCode, FesError, FieldType, FieldViolation, PatchOp, TypeSpec,
+    UNIVERSAL_OPTIONAL_FIELDS, UNIVERSAL_REQUIRED_FIELDS,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -235,6 +239,224 @@ pub fn validate_patch_fields(input: &PatchValidationInput<'_>) -> Result<(), Fes
         return Err(build_validation_error(input.entry_type, violations));
     }
     Ok(())
+}
+
+enum LinkFieldKind<'a> {
+    NotLink,
+    TypedRef(&'a [String]),
+    Format1Links,
+    UntypedLink,
+}
+
+fn classify_link_field<'a>(
+    schema: &'a fes2_model::KbSchema,
+    tspec: Option<&'a TypeSpec>,
+    field: &str,
+) -> LinkFieldKind<'a> {
+    if UNIVERSAL_REQUIRED_FIELDS.contains(&field) || UNIVERSAL_OPTIONAL_FIELDS.contains(&field) {
+        return LinkFieldKind::NotLink;
+    }
+    if let Some(fspec) = tspec.and_then(|ts| ts.fields.get(field)) {
+        return match fspec.field_type {
+            FieldType::Ref | FieldType::RefList => {
+                LinkFieldKind::TypedRef(fspec.target_types.as_slice())
+            }
+            FieldType::List => match fspec.items.as_deref() {
+                Some(it) if matches!(it.item_type, FieldType::Ref | FieldType::RefList) => {
+                    LinkFieldKind::TypedRef(it.target_types.as_slice())
+                }
+                Some(_) | None => {
+                    if field == "links" {
+                        LinkFieldKind::Format1Links
+                    } else {
+                        LinkFieldKind::NotLink
+                    }
+                }
+            },
+            FieldType::Text
+            | FieldType::Number
+            | FieldType::Boolean
+            | FieldType::Date
+            | FieldType::Timestamp
+            | FieldType::Select
+            | FieldType::Sequence
+            | FieldType::Object
+            | FieldType::Any => LinkFieldKind::NotLink,
+        };
+    }
+    if field == "links" {
+        return LinkFieldKind::Format1Links;
+    }
+    if schema.relations.contains_key(field) || tspec.is_none() || schema.is_schemaless {
+        return LinkFieldKind::UntypedLink;
+    }
+    if !schema.is_strict_fields(None) {
+        return LinkFieldKind::UntypedLink;
+    }
+    LinkFieldKind::NotLink
+}
+
+fn extract_link_refs_from_value(val: &serde_json::Value, allow_link_objects: bool) -> Vec<String> {
+    match val {
+        serde_json::Value::String(s) => vec![s.clone()],
+        serde_json::Value::Object(obj) if allow_link_objects => {
+            extract_ref_from_link_object(obj).into_iter().collect()
+        }
+        serde_json::Value::Array(arr) => arr
+            .iter()
+            .filter_map(|item| match item {
+                serde_json::Value::String(s) => Some(s.clone()),
+                serde_json::Value::Object(obj) if allow_link_objects => {
+                    extract_ref_from_link_object(obj)
+                }
+                serde_json::Value::Null
+                | serde_json::Value::Bool(_)
+                | serde_json::Value::Number(_)
+                | serde_json::Value::Array(_)
+                | serde_json::Value::Object(_) => None,
+            })
+            .collect(),
+        serde_json::Value::Null
+        | serde_json::Value::Bool(_)
+        | serde_json::Value::Number(_)
+        | serde_json::Value::Object(_) => Vec::new(),
+    }
+}
+
+fn extract_ref_from_link_object(
+    obj: &serde_json::Map<String, serde_json::Value>,
+) -> Option<String> {
+    let raw_target = obj.get("target")?.as_str()?.trim();
+    if raw_target.is_empty() {
+        return None;
+    }
+    let explicit_kb = obj
+        .get("kb")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    match explicit_kb {
+        Some(kb) if !raw_target.contains(':') => Some(format!("{kb}:{raw_target}")),
+        Some(_) | None => Some(raw_target.to_owned()),
+    }
+}
+
+/// Validates target existence and `target_types` compatibility for reference/link fields in a patch.
+pub(crate) fn validate_link_targets_for_patch(
+    scoped: &ScopedLibrary<'_>,
+    handle: &KbHandle,
+    index: &SqliteIndex,
+    entry_type: &str,
+    ops: &[PatchOp],
+) -> Result<(), FesError> {
+    let scope = scoped.read_scope();
+    let schema = handle.schema();
+    let tspec = schema.get_type_spec(entry_type);
+    let mut violations = Vec::new();
+    let lint_ctx = LintValidationContext {
+        scoped,
+        handle,
+        index,
+        scope: &scope,
+        permissive: false,
+    };
+
+    for op in ops {
+        let (field, val) = match op {
+            PatchOp::Append { field, value } | PatchOp::Set { field, value } => (field, value),
+            PatchOp::Remove { .. }
+            | PatchOp::Unset { .. }
+            | PatchOp::ReplaceSection { .. }
+            | PatchOp::AppendSection { .. }
+            | PatchOp::ReplaceBlock { .. }
+            | PatchOp::ReplaceBody { .. } => continue,
+        };
+        let (target_types, allow_link_objects): (&[String], bool) =
+            match classify_link_field(schema, tspec, field) {
+                LinkFieldKind::NotLink => continue,
+                LinkFieldKind::TypedRef(types) => (types, false),
+                LinkFieldKind::Format1Links => (&[], true),
+                LinkFieldKind::UntypedLink => (&[], false),
+            };
+        let refs = extract_link_refs_from_value(val, allow_link_objects);
+
+        for raw_ref in refs {
+            let trimmed = raw_ref.trim();
+            let (dst_kb_opt, raw_id) = split_entry_ref(trimmed);
+            let target_kb = dst_kb_opt.unwrap_or(handle.name());
+            if !scope.contains(target_kb) {
+                return Err(FesError::new(
+                    ErrorCode::KbNotFound,
+                    format!("link target KB '{target_kb}' not found in active library"),
+                )
+                .with_suggestion(
+                    "Check the target KB prefix or pass --force to allow a forward link.",
+                ));
+            }
+            if index.resolve_link_target(target_kb, raw_id).is_none() {
+                let suggestion = build_missing_link_suggestion(
+                    handle.name(),
+                    dst_kb_opt.is_none(),
+                    target_kb,
+                    raw_id,
+                    index,
+                    &scope,
+                );
+                return Err(FesError::new(
+                    ErrorCode::NotFound,
+                    format!("link target '{target_kb}:{raw_id}' does not exist"),
+                )
+                .with_suggestion(suggestion));
+            }
+            if !target_types.is_empty() {
+                check_ref_values_against_targets(
+                    &lint_ctx,
+                    field,
+                    target_types,
+                    &serde_json::Value::String(trimmed.to_owned()),
+                    &mut violations,
+                );
+            }
+        }
+    }
+
+    if !violations.is_empty() {
+        return Err(
+            build_validation_error(entry_type, violations).with_suggestion(
+                "Link to an entry of an allowed target type or pass --force to override.",
+            ),
+        );
+    }
+    Ok(())
+}
+
+fn build_missing_link_suggestion(
+    source_kb: &str,
+    is_bare: bool,
+    target_kb: &str,
+    raw_id: &str,
+    index: &SqliteIndex,
+    scope: &fes2_model::ReadScope,
+) -> String {
+    if is_bare {
+        let matches = index.resolve_link_target_across_scope(source_kb, raw_id, scope);
+        match matches.as_slice() {
+            [(other_kb, resolved_id)] => {
+                return format!(
+                    "Qualify as '{other_kb}:{resolved_id}', create '{target_kb}:{raw_id}' first, or pass --force to allow a forward link."
+                );
+            }
+            many if many.len() > 1 => {
+                let cands: Vec<&str> = many.iter().map(|(kb, _)| kb.as_str()).collect();
+                return format!(
+                    "Disambiguate as '<kb>:{raw_id}' across [{}], or pass --force to allow a forward link.",
+                    cands.join(", ")
+                );
+            }
+            _ => {}
+        }
+    }
+    format!("Create '{target_kb}:{raw_id}' first or pass --force to allow a forward link.")
 }
 
 pub(crate) fn expand_template(

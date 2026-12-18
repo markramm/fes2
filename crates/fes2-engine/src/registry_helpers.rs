@@ -1,5 +1,5 @@
 use crate::library::{expand_tilde, find_ancestor_file, resolve_user_config_path};
-use crate::undo_log::{blake3_hex, read_regular_file_nofollow, UndoLog};
+use crate::undo_log::{read_regular_file_nofollow, UndoLog};
 use fes2_model::{ErrorCode, FesError, KbSchema};
 use std::collections::BTreeSet;
 use std::io::ErrorKind;
@@ -22,11 +22,9 @@ pub(crate) fn require_config_path_in(cwd: &Path) -> Result<PathBuf, FesError> {
     Ok(if p.is_absolute() { p } else { cwd.join(p) })
 }
 
-pub(crate) fn read_or_empty_config_table(config_path: &Path) -> Result<toml::Table, FesError> {
-    read_or_empty_config_table_for_write(config_path, false).map(|(tbl, _)| tbl)
-}
-
-fn read_host_config_utf8_nofollow(config_path: &Path) -> Result<Option<String>, FesError> {
+pub(crate) fn read_host_config_utf8_nofollow(
+    config_path: &Path,
+) -> Result<Option<String>, FesError> {
     match std::fs::symlink_metadata(config_path) {
         Ok(meta) => {
             if meta.file_type().is_symlink() || !meta.is_file() {
@@ -64,33 +62,6 @@ fn read_host_config_utf8_nofollow(config_path: &Path) -> Result<Option<String>, 
     })
 }
 
-pub(crate) fn read_or_empty_config_table_for_write(
-    config_path: &Path,
-    force_replace_corrupt: bool,
-) -> Result<(toml::Table, Option<String>), FesError> {
-    let Some(raw) = read_host_config_utf8_nofollow(config_path)? else {
-        return Ok((toml::Table::new(), None));
-    };
-    match toml::from_str::<toml::Table>(&raw) {
-        Ok(table) => Ok((table, None)),
-        Err(_err) if force_replace_corrupt => {
-            let digest = blake3_hex(raw.as_bytes());
-            let summary = format!("unparseable host config ({} bytes, {})", raw.len(), digest);
-            Ok((toml::Table::new(), Some(summary)))
-        }
-        Err(err) => Err(FesError::new(
-            ErrorCode::SchemaMismatch,
-            format!(
-                "refusing lossy rewrite of unparseable config '{}': {err}",
-                config_path.display()
-            ),
-        )
-        .with_suggestion(
-            "Fix the TOML syntax manually or pass --force to replace the unparseable config file.",
-        )),
-    }
-}
-
 pub(crate) fn read_config_table(config_path: &Path) -> Result<toml::Table, FesError> {
     let raw = std::fs::read_to_string(config_path).map_err(|err| {
         FesError::new(
@@ -106,7 +77,7 @@ pub(crate) fn read_config_table(config_path: &Path) -> Result<toml::Table, FesEr
     })
 }
 
-fn collect_registered_kb_pairs(root: &toml::Table) -> BTreeSet<(String, String)> {
+pub(crate) fn collect_registered_kb_pairs(root: &toml::Table) -> BTreeSet<(String, String)> {
     let mut pairs = BTreeSet::new();
     let Some(libs) = root.get("libraries").and_then(toml::Value::as_table) else {
         return pairs;
@@ -194,53 +165,6 @@ pub(crate) fn save_user_config_inner(
         )
     })?;
     undo.write_file_atomic(config_path, rendered.as_bytes())
-}
-
-pub(crate) fn ensure_table_field<'a>(
-    parent: &'a mut toml::Table,
-    key: &str,
-    config_path: &Path,
-) -> Result<&'a mut toml::Table, FesError> {
-    if !parent.contains_key(key) {
-        parent.insert(key.to_owned(), toml::Value::Table(toml::Table::new()));
-    }
-    parent
-        .get_mut(key)
-        .and_then(toml::Value::as_table_mut)
-        .ok_or_else(|| {
-            FesError::new(
-                ErrorCode::SchemaMismatch,
-                format!(
-                    "'{key}' in '{}' must be a TOML table",
-                    config_path.display()
-                ),
-            )
-        })
-}
-
-pub(crate) fn upsert_kb_entry(
-    lib_tbl: &mut toml::Table,
-    name: &str,
-    canon_str: &str,
-) -> Result<&'static str, FesError> {
-    match lib_tbl.get_mut(name) {
-        Some(toml::Value::Table(tbl)) => {
-            tbl.insert("path".to_owned(), toml::Value::String(canon_str.to_owned()));
-            Ok("updated")
-        }
-        Some(toml::Value::String(existing)) => {
-            *existing = canon_str.to_owned();
-            Ok("updated")
-        }
-        Some(_) => Err(FesError::new(
-            ErrorCode::SchemaMismatch,
-            format!("existing KB entry '{name}' must be a path string or table"),
-        )),
-        None => {
-            lib_tbl.insert(name.to_owned(), toml::Value::String(canon_str.to_owned()));
-            Ok("added")
-        }
-    }
 }
 
 pub(crate) fn extract_kb_path_str(val: &toml::Value) -> Option<&str> {

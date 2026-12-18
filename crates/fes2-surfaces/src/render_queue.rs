@@ -70,7 +70,7 @@ pub fn render_queue_review_queue_text(r: &QueueReviewQueueOutcome) -> String {
     lines.join("\n")
 }
 
-fn format_epoch_ns_utc_date(ns: i64) -> Option<String> {
+pub(crate) fn format_epoch_ns_utc_date(ns: i64) -> Option<String> {
     if ns <= 0 {
         return None;
     }

@@ -378,4 +378,7 @@ pub struct LinkArgs {
     /// Preview unified diff without writing bytes
     #[arg(long = "dry-run")]
     pub dry_run: bool,
+    /// Allow intentional forward links to missing targets or bypass `target_types` validation
+    #[arg(long)]
+    pub force: bool,
 }

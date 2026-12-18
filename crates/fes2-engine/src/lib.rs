@@ -72,6 +72,7 @@ mod ops_write_cas;
 mod ops_write_meta;
 mod ops_write_paths;
 pub mod registry;
+mod registry_doc;
 mod registry_helpers;
 pub mod registry_import_v1;
 mod session_dispatch;
@@ -99,7 +100,8 @@ pub use ops_meta_inline::{inline_entry_markdown, InlineEntryResult};
 pub use ops_migrate_extract::{extract_declared_meta_from_markdown, DeclaredExtractResult};
 pub use registry::{
     add_registered_kb, add_registered_kb_with_force, discover_and_register_kbs,
-    list_registered_kbs, remove_registered_kb, save_user_config, trust_library_file,
+    list_registered_kbs, list_registered_libraries, remove_registered_kb, save_user_config,
+    trust_library_file, untrust_library_file,
 };
 pub use registry_import_v1::import_v1_registry;
 pub use session_dispatch::{is_read_only_request, AssetKbAccess, EngineReadSession};

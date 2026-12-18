@@ -1,15 +1,17 @@
 use crate::fs_lock::ConfigWriteLock;
 use crate::library::expand_tilde;
-use crate::registry::resolve_target_library_for_write;
-use crate::registry_helpers::{
-    ensure_table_field, extract_kb_path_str, read_or_empty_config_table, require_config_path_in,
-    resolve_input_path, save_user_config, validate_kb_name,
+use crate::registry_doc::{
+    doc_has_default_library, doc_has_no_libraries, ensure_doc_library_table,
+    extract_doc_kb_path_str, read_or_empty_config_doc, resolve_target_library_for_write_doc,
+    save_user_config_doc,
 };
+use crate::registry_helpers::{require_config_path_in, resolve_input_path, validate_kb_name};
 use crate::undo_log::UndoLog;
 use fes2_model::{ErrorCode, FesError, ImportedKbEntry, KbImportV1Outcome, KbSchema};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use toml_edit::TableLike;
 
 #[derive(Debug, Deserialize)]
 struct LegacyV1Config {
@@ -71,31 +73,21 @@ pub fn import_v1_registry(
     } else {
         Some(ConfigWriteLock::acquire(&config_path)?)
     };
-    let mut cfg_root = read_or_empty_config_table(&config_path)?;
-    let target_lib = resolve_target_library_for_write(&cfg_root, library)?;
-    let had_no_libraries = cfg_root
-        .get("libraries")
-        .and_then(toml::Value::as_table)
-        .is_none_or(toml::Table::is_empty);
-    let has_default = cfg_root
-        .get("default_library")
-        .and_then(toml::Value::as_str)
-        .is_some_and(|s| !s.trim().is_empty());
+    let mut doc = read_or_empty_config_doc(&config_path)?;
+    let target_lib = resolve_target_library_for_write_doc(&doc, library)?;
+    let had_no_libraries = doc_has_no_libraries(&doc);
+    let has_default = doc_has_default_library(&doc);
 
-    let libs_tbl = ensure_table_field(&mut cfg_root, "libraries", &config_path)?;
-    let lib_tbl = ensure_table_field(libs_tbl, &target_lib, &config_path)?;
+    let lib_tbl = ensure_doc_library_table(&mut doc, &target_lib, &config_path)?;
 
     let (entries, counts) = apply_v1_entries(lib_tbl, prepared);
 
     if !dry_run && counts.added > 0 {
         if had_no_libraries && !has_default {
-            cfg_root.insert(
-                "default_library".to_owned(),
-                toml::Value::String(target_lib.clone()),
-            );
+            doc.insert("default_library", toml_edit::value(target_lib.clone()));
         }
         let mut undo = UndoLog::new();
-        if let Err(err) = save_user_config(&config_path, &cfg_root, &[], &mut undo) {
+        if let Err(err) = save_user_config_doc(&config_path, &doc, &[], false, &mut undo) {
             return Err(undo.attach_rollback_to_error(err));
         }
         undo.commit();
@@ -271,7 +263,7 @@ fn prepare_single_v1_entry(
 }
 
 fn apply_v1_entries(
-    lib_tbl: &mut toml::Table,
+    lib_tbl: &mut dyn TableLike,
     prepared: Vec<PreparedV1Entry>,
 ) -> (Vec<ImportedKbEntry>, ImportCounts) {
     let mut entries = Vec::with_capacity(prepared.len());
@@ -306,7 +298,7 @@ fn apply_v1_entries(
             } => {
                 let path_str = canon_dir.to_string_lossy().into_owned();
                 if let Some(existing_val) = lib_tbl.get(&kb) {
-                    let existing_canon = extract_kb_path_str(existing_val).map(|raw| {
+                    let existing_canon = extract_doc_kb_path_str(existing_val).map(|raw| {
                         let exp = expand_tilde(raw);
                         std::fs::canonicalize(&exp).unwrap_or(exp)
                     });
@@ -326,7 +318,8 @@ fn apply_v1_entries(
                         });
                     } else {
                         counts.conflict += 1;
-                        let existing_str = extract_kb_path_str(existing_val).unwrap_or("<invalid>");
+                        let existing_str =
+                            extract_doc_kb_path_str(existing_val).unwrap_or("<invalid>");
                         entries.push(ImportedKbEntry {
                             kb,
                             raw_path,
@@ -338,7 +331,7 @@ fn apply_v1_entries(
                         });
                     }
                 } else {
-                    lib_tbl.insert(kb.clone(), toml::Value::String(path_str.clone()));
+                    lib_tbl.insert(&kb, toml_edit::value(path_str.clone()));
                     counts.added += 1;
                     entries.push(ImportedKbEntry {
                         kb,

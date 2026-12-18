@@ -171,8 +171,8 @@ pub(crate) fn build_tags_request(t: TagsArgs) -> Result<Request, FesError> {
         include_fields: false,
         with_meta_fields: false,
         fields: Vec::new(),
-        facets_only: false,
-        limit: 1,
+        facets_only: true,
+        limit: 0,
         offset: 0,
     }))
 }
@@ -264,6 +264,15 @@ pub(crate) fn build_link_request(l: LinkArgs) -> Result<Request, FesError> {
             "link requires non-empty <REL> and <DST>",
         ));
     }
+    if matches!(
+        field.as_str(),
+        "id" | "title" | "type" | "summary" | "tags" | "aliases"
+    ) {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("'{field}' is a universal base field, not a relation field; use `fes patch` instead"),
+        ));
+    }
     Ok(Request::Patch(PatchRequest {
         kb: l.kb,
         id: l.src,
@@ -277,6 +286,7 @@ pub(crate) fn build_link_request(l: LinkArgs) -> Result<Request, FesError> {
         }],
         dry_run: l.dry_run,
         force: false,
+        validate_link_targets: !l.force,
     }))
 }
 
@@ -358,6 +368,7 @@ pub(crate) fn build_patch_request(p: PatchArgs) -> Result<Request, FesError> {
         ops,
         dry_run: p.dry_run,
         force: p.force,
+        validate_link_targets: false,
     }))
 }
 

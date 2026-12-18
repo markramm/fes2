@@ -10,11 +10,12 @@ use crate::render_sanitize::{
 };
 use fes2_engine::{
     add_registered_kb_with_force, discover_and_register_kbs, import_v1_registry, library_diff,
-    library_which, list_registered_kbs, remove_registered_kb, trust_library_file,
+    library_which, list_registered_kbs, list_registered_libraries, remove_registered_kb,
+    trust_library_file, untrust_library_file,
 };
 use fes2_model::{
     FesError, KbDiscoverOutcome, KbImportV1Outcome, KbListOutcome, KbRegistryWriteOutcome,
-    LibraryTrustOutcome, RegistryOutcome,
+    LibraryListOutcome, LibraryTrustOutcome, LibraryUntrustOutcome, RegistryOutcome,
 };
 use std::path::Path;
 
@@ -54,8 +55,12 @@ pub(crate) fn run_library_command(
     format: OutputFormat,
 ) -> i32 {
     let result = match action {
+        LibrarySubcommand::List => list_registered_libraries(cwd).map(RegistryOutcome::LibraryList),
         LibrarySubcommand::Trust { path } => {
             trust_library_file(cwd, path.as_deref()).map(RegistryOutcome::Trust)
+        }
+        LibrarySubcommand::Untrust { path } => {
+            untrust_library_file(cwd, path.as_deref()).map(RegistryOutcome::Untrust)
         }
         LibrarySubcommand::Which => library_which(cwd, explicit_cwd).map(RegistryOutcome::Which),
         LibrarySubcommand::Diff { other } => {
@@ -114,8 +119,15 @@ fn render_registry_jsonl(outcome: &RegistryOutcome) -> String {
             .filter_map(|item| serde_json::to_string(item).ok())
             .collect::<Vec<_>>()
             .join("\n"),
+        RegistryOutcome::LibraryList(ll) => ll
+            .libraries
+            .iter()
+            .filter_map(|item| serde_json::to_string(item).ok())
+            .collect::<Vec<_>>()
+            .join("\n"),
         other @ (RegistryOutcome::Write(_)
         | RegistryOutcome::Trust(_)
+        | RegistryOutcome::Untrust(_)
         | RegistryOutcome::Which(_)
         | RegistryOutcome::Diff(_)) => {
             serde_json::to_string(other).unwrap_or_else(|_| "{}".to_owned())
@@ -146,6 +158,13 @@ fn render_registry_ids(outcome: &RegistryOutcome) -> String {
             .collect::<Vec<_>>()
             .join("\n"),
         RegistryOutcome::Trust(t) => s_in(&t.trusted_file),
+        RegistryOutcome::Untrust(u) => s_in(&u.untrusted_file),
+        RegistryOutcome::LibraryList(ll) => ll
+            .libraries
+            .iter()
+            .map(|lib| s_in(&lib.name))
+            .collect::<Vec<_>>()
+            .join("\n"),
         RegistryOutcome::Which(w) => render_which_ids(w),
         RegistryOutcome::Diff(d) => render_diff_ids(d),
     }
@@ -158,6 +177,8 @@ fn render_registry_text(outcome: &RegistryOutcome) -> String {
         RegistryOutcome::Discover(d) => render_discover_text(d),
         RegistryOutcome::ImportV1(imp) => render_import_v1_text(imp),
         RegistryOutcome::Trust(t) => render_trust_text(t),
+        RegistryOutcome::Untrust(u) => render_untrust_text(u),
+        RegistryOutcome::LibraryList(ll) => render_library_list_text(ll),
         RegistryOutcome::Which(w) => render_which_text(w),
         RegistryOutcome::Diff(d) => render_diff_text(d),
     }
@@ -294,6 +315,58 @@ fn render_trust_text(t: &LibraryTrustOutcome) -> String {
     )
 }
 
+fn render_untrust_text(u: &LibraryUntrustOutcome) -> String {
+    let lib_part = u
+        .library
+        .as_deref()
+        .map(|l| format!(" library '{}'", s_in(l)))
+        .unwrap_or_default();
+    format!(
+        "untrusted{lib_part} ({}) in {}",
+        s_in(&u.untrusted_file),
+        s_in(&u.config_path)
+    )
+}
+
+fn render_library_list_text(ll: &LibraryListOutcome) -> String {
+    let mut lines = vec![format!("config: {}", s_in(&ll.config_path))];
+    if let Some(def) = &ll.default_library {
+        lines.push(format!("default_library: {}", s_in(def)));
+    }
+    if ll.libraries.is_empty() {
+        lines.push("libraries: (none)".to_owned());
+    } else {
+        lines.push("libraries:".to_owned());
+        for lib in &ll.libraries {
+            let def_tag = if lib.is_default { " [default]" } else { "" };
+            let kbs: Vec<String> = lib.kbs.iter().map(|k| s_in(k)).collect();
+            lines.push(format!(
+                "  {}{def_tag} ({} KB(s)): {}",
+                s_in(&lib.name),
+                lib.kb_count,
+                if kbs.is_empty() {
+                    "(none)".to_owned()
+                } else {
+                    kbs.join(", ")
+                }
+            ));
+        }
+    }
+    if !ll.trusted_library_files.is_empty() {
+        lines.push("trusted_library_files:".to_owned());
+        for tf in &ll.trusted_library_files {
+            let status = if tf.exists { "" } else { " [missing]" };
+            let lib_tag = tf
+                .library_name
+                .as_deref()
+                .map(|n| format!(" ({})", s_in(n)))
+                .unwrap_or_default();
+            lines.push(format!("  - {}{lib_tag}{status}", s_in(&tf.resolved_path)));
+        }
+    }
+    lines.join("\n")
+}
+
 fn render_registry_markdown(outcome: &RegistryOutcome) -> String {
     match outcome {
         RegistryOutcome::List(l) => {
@@ -338,44 +411,7 @@ fn render_registry_markdown(outcome: &RegistryOutcome) -> String {
                 None => base,
             }
         }
-        RegistryOutcome::Discover(d) => {
-            let conflicts = d
-                .discovered
-                .iter()
-                .filter(|i| i.action == "conflict")
-                .count();
-            let conflict_part = if conflicts > 0 {
-                format!(", conflicts: {conflicts}")
-            } else {
-                String::new()
-            };
-            let mut lines = vec![
-                format!("## Discovered Knowledge Bases (`{}`)", esc_cell(&d.library)),
-                String::new(),
-                format!(
-                    "- Root: `{}` (added: {}, existing: {}{conflict_part})",
-                    esc_cell(&d.root),
-                    d.added_count,
-                    d.existing_count
-                ),
-                String::new(),
-            ];
-            if d.discovered.is_empty() {
-                lines.push("_No `kb.yaml` directories found._".to_owned());
-            } else {
-                lines.push("| KB | Action | Path |".to_owned());
-                lines.push("| --- | --- | --- |".to_owned());
-                for item in &d.discovered {
-                    lines.push(format!(
-                        "| `{}` | {} | `{}` |",
-                        esc_cell(&item.kb),
-                        esc_cell(&item.action),
-                        esc_cell(&item.path)
-                    ));
-                }
-            }
-            lines.join("\n")
-        }
+        RegistryOutcome::Discover(d) => render_discover_markdown(d),
         RegistryOutcome::ImportV1(imp) => render_import_v1_markdown(imp),
         RegistryOutcome::Trust(t) => format!(
             "- **{}** library `{}` (`{}`) in `{}`",
@@ -388,9 +424,61 @@ fn render_registry_markdown(outcome: &RegistryOutcome) -> String {
             s_in(&t.trusted_file),
             s_in(&t.config_path)
         ),
+        RegistryOutcome::Untrust(u) => {
+            let lib_part = u
+                .library
+                .as_deref()
+                .map(|l| format!(" library `{}`", s_in(l)))
+                .unwrap_or_default();
+            format!(
+                "- **untrusted**{lib_part} (`{}`) in `{}`",
+                s_in(&u.untrusted_file),
+                s_in(&u.config_path)
+            )
+        }
+        RegistryOutcome::LibraryList(ll) => render_library_list_markdown(ll),
         RegistryOutcome::Which(w) => render_which_markdown(w),
         RegistryOutcome::Diff(d) => render_diff_markdown(d),
     }
+}
+
+fn render_discover_markdown(d: &KbDiscoverOutcome) -> String {
+    let conflicts = d
+        .discovered
+        .iter()
+        .filter(|i| i.action == "conflict")
+        .count();
+    let conflict_part = if conflicts > 0 {
+        format!(", conflicts: {conflicts}")
+    } else {
+        String::new()
+    };
+    let mut lines = vec![
+        format!("## Discovered Knowledge Bases (`{}`)", esc_cell(&d.library)),
+        String::new(),
+        format!(
+            "- Root: `{}` (added: {}, existing: {}{conflict_part})",
+            esc_cell(&d.root),
+            d.added_count,
+            d.existing_count
+        ),
+        String::new(),
+    ];
+    if d.discovered.is_empty() {
+        lines.push("_No `kb.yaml` directories found._".to_owned());
+    } else {
+        lines.push("| KB | Action | Path |".to_owned());
+        lines.push("| --- | --- | --- |".to_owned());
+        for item in &d.discovered {
+            lines.push(format!(
+                "| `{}` | {} | `{}` |",
+                esc_cell(&item.kb),
+                esc_cell(&item.action),
+                esc_cell(&item.path)
+            ));
+        }
+    }
+    lines.join("\n")
 }
 
 fn render_import_v1_markdown(imp: &KbImportV1Outcome) -> String {
@@ -431,6 +519,54 @@ fn render_import_v1_markdown(imp: &KbImportV1Outcome) -> String {
                 esc_cell(&item.action),
                 esc_cell(&item.path),
                 esc_cell(&notes.join("; "))
+            ));
+        }
+    }
+    lines.join("\n")
+}
+
+fn render_library_list_markdown(ll: &LibraryListOutcome) -> String {
+    let mut lines = vec![
+        "## Registered Libraries".to_owned(),
+        String::new(),
+        format!("- Config: `{}`", s_in(&ll.config_path)),
+    ];
+    if let Some(def) = &ll.default_library {
+        lines.push(format!("- Default library: `{}`", s_in(def)));
+    }
+    lines.push(String::new());
+    if ll.libraries.is_empty() {
+        lines.push("_No libraries configured._".to_owned());
+    } else {
+        lines.push("| Library | Default | KBs | Names |".to_owned());
+        lines.push("| --- | --- | ---: | --- |".to_owned());
+        for lib in &ll.libraries {
+            let names = if lib.kbs.is_empty() {
+                "-".to_owned()
+            } else {
+                lib.kbs.join(", ")
+            };
+            lines.push(format!(
+                "| `{}` | {} | {} | {} |",
+                esc_cell(&lib.name),
+                lib.is_default,
+                lib.kb_count,
+                esc_cell(&names)
+            ));
+        }
+    }
+    if !ll.trusted_library_files.is_empty() {
+        lines.push(String::new());
+        lines.push("### Trusted Library Files".to_owned());
+        lines.push(String::new());
+        lines.push("| Library | Exists | Path |".to_owned());
+        lines.push("| --- | --- | --- |".to_owned());
+        for tf in &ll.trusted_library_files {
+            lines.push(format!(
+                "| {} | {} | `{}` |",
+                esc_cell(tf.library_name.as_deref().unwrap_or("-")),
+                tf.exists,
+                esc_cell(&tf.resolved_path)
             ));
         }
     }

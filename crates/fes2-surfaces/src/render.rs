@@ -68,6 +68,17 @@ pub fn render_outcome_with_view(
                 let sliced = Outcome::Meta(slice_meta_for_limit(m, lim));
                 return serde_json::to_string_pretty(&sliced).unwrap_or_else(|_| "{}".to_owned());
             }
+            if view.tags_only {
+                if let Outcome::Query(q) = outcome {
+                    if let Ok(mut val) = serde_json::to_value(q) {
+                        if let Some(obj) = val.as_object_mut() {
+                            obj.remove("hits");
+                        }
+                        return serde_json::to_string_pretty(&val)
+                            .unwrap_or_else(|_| "{}".to_owned());
+                    }
+                }
+            }
             serde_json::to_string_pretty(outcome).unwrap_or_else(|_| "{}".to_owned())
         }
         OutputFormat::Jsonl => {
@@ -82,6 +93,16 @@ pub fn render_outcome_with_view(
             if let (Outcome::Meta(m), Some(lim)) = (outcome, view.meta_limit) {
                 let sliced = Outcome::Meta(slice_meta_for_limit(m, lim));
                 return serde_yaml::to_string(&sliced).unwrap_or_else(|_| "---\n".to_owned());
+            }
+            if view.tags_only {
+                if let Outcome::Query(q) = outcome {
+                    if let Ok(mut val) = serde_json::to_value(q) {
+                        if let Some(obj) = val.as_object_mut() {
+                            obj.remove("hits");
+                        }
+                        return serde_yaml::to_string(&val).unwrap_or_else(|_| "---\n".to_owned());
+                    }
+                }
             }
             serde_yaml::to_string(outcome).unwrap_or_else(|_| "---\n".to_owned())
         }

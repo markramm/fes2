@@ -48,6 +48,7 @@ pub mod render;
 mod render_artifact;
 mod render_markdown;
 mod render_markdown_ops;
+mod render_markdown_queue;
 mod render_meta;
 mod render_orient;
 mod render_outline;

@@ -111,6 +111,7 @@ pub(crate) fn build_patch(obj: &Obj) -> Result<Request, FesError> {
         ops,
         dry_run: opt_bool(obj, "dry_run")?.unwrap_or(false),
         force: false,
+        validate_link_targets: false,
     }))
 }
 
