@@ -5,6 +5,7 @@ type: backlog_item
 summary: "Add authenticated FES2_URL/--remote CLI client routing against fes2 serve with per-KB Principal scopes, plus the fes lint rule prohibiting permanent KBs from depending on ttl ephemeral collections."
 blocked_by:
   - m2b-5-collection-store-backends
+  - m4-daemon-http-server-and-crate-submodule-reorg
 effort: S
 kind: feature
 milestone: M2

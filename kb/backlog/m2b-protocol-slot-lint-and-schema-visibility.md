@@ -36,6 +36,7 @@ Close schema-validation and developer/agent UX gaps surfaced during Stage 2 Hall
 - Display compiled `protocols:` bindings on types in `fes schema` (text and JSON) and `fes orient`.
 - Emit a `did_you_mean` hint (`synthesizing.spoke`) when a caller queries `synthesizing.source`, and document the dotted `group_by` allowlist in `fes query --help` and MCP `kb_query` schema descriptions.
 - Align `fes sync --help` and add an explicit `--rebuild` flag if full-reindex invocation is needed.
+- Also cover `verifiable` and `connective` in `validate_slot_references` so all 9 protocols have exhaustive slot validation (removing the `_ => &[]` fallback).
 
 ## Acceptance Criteria
 
