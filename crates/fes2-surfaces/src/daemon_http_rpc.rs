@@ -4,14 +4,30 @@ use crate::daemon::DaemonState;
 use crate::daemon_auth::is_json_content_type;
 use crate::daemon_http_cors::append_cors_headers;
 use crate::daemon_http_wire::{
-    write_json_response, write_rpc_envelope, write_unsupported_media_type, HttpRequest, HttpStream,
+    write_json_response, write_unsupported_media_type, HttpRequest, HttpStream,
 };
 use crate::mcp::handle_mcp_message_with;
+use crate::render_outline::{entry_fields_hide_mask, rpc_envelope_to_json_value_with_mask};
 use fes2_model::{ErrorCode, FesError, PatchOp, Principal, Request, RpcEnvelope};
 use serde_json::{json, Value};
 use std::io::Write;
 
 pub(crate) const MAX_HTTP_RPC_BATCH_LEN: usize = 64;
+
+fn execute_rpc_to_envelope_value(
+    state: &DaemonState,
+    principal: &Principal,
+    parsed: Request,
+) -> Value {
+    let hide_mask = entry_fields_hide_mask(&parsed);
+    let env = match validate_http_destructive_cas(&parsed)
+        .and_then(|()| state.execute_and_broadcast(principal, parsed))
+    {
+        Ok(out) => RpcEnvelope::success(out),
+        Err(err) => RpcEnvelope::failure(err),
+    };
+    rpc_envelope_to_json_value_with_mask(&env, hide_mask.as_deref())
+}
 
 pub(crate) fn handle_rpc(
     stream: &mut HttpStream,
@@ -42,13 +58,8 @@ pub(crate) fn handle_rpc(
             return;
         }
     };
-    let env = match validate_http_destructive_cas(&parsed)
-        .and_then(|()| state.execute_and_broadcast(principal, parsed))
-    {
-        Ok(out) => RpcEnvelope::success(out),
-        Err(err) => RpcEnvelope::failure(err),
-    };
-    write_rpc_envelope(stream, &env, origin);
+    let env_val = execute_rpc_to_envelope_value(state, principal, parsed);
+    write_json_response(stream, 200, "OK", &env_val, None, origin);
 }
 
 pub(crate) fn handle_rpc_batch(
@@ -79,19 +90,15 @@ pub(crate) fn handle_rpc_batch(
     };
     let mut results = Vec::with_capacity(items.len());
     for (idx, item) in items.into_iter().enumerate() {
-        let env = match serde_json::from_value::<Request>(item) {
-            Ok(parsed) => match validate_http_destructive_cas(&parsed)
-                .and_then(|()| state.execute_and_broadcast(principal, parsed))
-            {
-                Ok(out) => RpcEnvelope::success(out),
-                Err(err) => RpcEnvelope::failure(err),
-            },
-            Err(err) => RpcEnvelope::failure(FesError::new(
+        let env_val = match serde_json::from_value::<Request>(item) {
+            Ok(parsed) => execute_rpc_to_envelope_value(state, principal, parsed),
+            Err(err) => serde_json::to_value(RpcEnvelope::failure(FesError::new(
                 ErrorCode::InvalidArgument,
                 format!("invalid Request JSON at batch index {idx}: {err}"),
-            )),
+            )))
+            .unwrap_or(Value::Null),
         };
-        results.push(env);
+        results.push(env_val);
     }
     write_json_response(
         stream,

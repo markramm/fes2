@@ -551,11 +551,16 @@ fn handle_unix_connection(stream: UnixStream, state: Arc<DaemonState>) {
                         None => Principal::local_default(),
                     }
                 };
+                let hide_mask = crate::render_outline::entry_fields_hide_mask(&wire.request);
                 let env = match state.execute_and_broadcast(&principal, wire.request) {
                     Ok(out) => RpcEnvelope::success(out),
                     Err(err) => RpcEnvelope::failure(err),
                 };
-                serde_json::to_string(&env).unwrap_or_else(|_| "{}".to_owned())
+                let env_val = crate::render_outline::rpc_envelope_to_json_value_with_mask(
+                    &env,
+                    hide_mask.as_deref(),
+                );
+                serde_json::to_string(&env_val).unwrap_or_else(|_| "{}".to_owned())
             }
         }
         Err(err) => {

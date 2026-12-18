@@ -234,56 +234,8 @@ fn format_unreadable_kbs_warning(unreadable: &[fes2_model::UnreadableKb]) -> Str
 }
 
 fn should_hide_entry_fields(request: &Request) -> bool {
-    match request {
-        Request::Get(g) => !g.include_fields,
-        Request::GetMany(list) => list.first().is_some_and(|g| !g.include_fields),
-        Request::Init(_)
-        | Request::Orient(_)
-        | Request::Query(_)
-        | Request::Section(_)
-        | Request::Create(_)
-        | Request::Patch(_)
-        | Request::Move(_)
-        | Request::Delete(_)
-        | Request::MetaAppend(_)
-        | Request::MetaResolve(_)
-        | Request::MetaList(_)
-        | Request::MetaStaleDiff(_)
-        | Request::MetaIngestProviso(_)
-        | Request::MetaInline(_)
-        | Request::Neighbors(_)
-        | Request::Schema(_)
-        | Request::Lint(_)
-        | Request::Feedback(_)
-        | Request::QueueBoard(_)
-        | Request::QueueReady(_)
-        | Request::QueueCheckReady(_)
-        | Request::QueueReviewQueue(_)
-        | Request::QueueOldest(_)
-        | Request::QueueRetestDue(_)
-        | Request::QueueAsks(_)
-        | Request::QueuePullNext(_)
-        | Request::QueueClaim(_)
-        | Request::QueueHeartbeat(_)
-        | Request::QueueRelease(_)
-        | Request::QueueSubmit(_)
-        | Request::QueueReview(_)
-        | Request::QueuePark(_)
-        | Request::QueueUnpark(_)
-        | Request::QueueAbsorb(_)
-        | Request::QueueTransition(_)
-        | Request::QueuePulse(_)
-        | Request::Commit(_)
-        | Request::ArtifactAttach(_)
-        | Request::ArtifactAttachLayer(_)
-        | Request::ArtifactIngestProviso(_)
-        | Request::ArtifactVerify(_)
-        | Request::ArtifactSlice(_)
-        | Request::Migrate(_)
-        | Request::CacheGc(_)
-        | Request::Sync { .. }
-        | Request::Health => false,
-    }
+    render_outline::entry_fields_hide_mask(request)
+        .is_some_and(|mask| mask.first().copied().unwrap_or(false))
 }
 
 fn dispatch_transport_command(
@@ -443,10 +395,13 @@ fn run_batch_stdin(cwd: &Path) -> i32 {
         full_argv.extend(argv);
 
         match exec_batch_step(cwd, &engine, &mut session, full_argv) {
-            Ok(outcome) => {
-                let line_json =
-                    serde_json::to_string(&json!({ "ok": true, "step": idx, "result": outcome }))
-                        .unwrap_or_else(|_| "{\"ok\":true}".to_owned());
+            Ok((hide_mask, outcome)) => {
+                let result_val =
+                    render_outline::outcome_to_json_value_with_mask(&outcome, hide_mask.as_deref());
+                let line_json = serde_json::to_string(
+                    &json!({ "ok": true, "step": idx, "result": result_val }),
+                )
+                .unwrap_or_else(|_| "{\"ok\":true}".to_owned());
                 if !write_stdout_line(&line_json) {
                     return 0;
                 }
@@ -472,14 +427,15 @@ fn exec_batch_step(
     engine: &Engine,
     session: &mut Option<fes2_engine::EngineSession>,
     full_argv: Vec<String>,
-) -> Result<Outcome, FesError> {
+) -> Result<(Option<Vec<bool>>, Outcome), FesError> {
     let principal = fes2_model::Principal::local(cli_convert::resolve_actor(None));
     let sub_cli = Cli::try_parse_from(full_argv)
         .map_err(|ce| FesError::new(ErrorCode::InvalidArgument, ce.to_string()))?;
     let req = into_engine_request(sub_cli.command, cwd)?;
-    match req {
+    let hide_mask = render_outline::entry_fields_hide_mask(&req);
+    let outcome = match req {
         Request::Init(_) | Request::Feedback(_) | Request::Migrate(_) | Request::CacheGc(_) => {
-            engine.execute_as(&principal, req)
+            engine.execute_as(&principal, req)?
         }
         other @ (Request::Orient(_)
         | Request::Query(_)
@@ -530,9 +486,10 @@ fn exec_batch_step(
                 None => session.insert(engine.open_session()?),
             };
             sess.sync_for_request(&principal, &other)?;
-            sess.execute_as(&principal, other)
+            sess.execute_as(&principal, other)?
         }
-    }
+    };
+    Ok((hide_mask, outcome))
 }
 
 fn emit_error(err: &FesError, format: OutputFormat) {
