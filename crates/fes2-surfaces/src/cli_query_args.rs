@@ -84,12 +84,21 @@ pub struct QueryArgs {
     /// Restrict search to specific KB(s)
     #[arg(short = 'k', long = "kb")]
     pub kbs: Vec<String>,
+    /// Exclude specific KB(s) from search (repeatable or comma-separated)
+    #[arg(long = "exclude-kb", value_delimiter = ',')]
+    pub exclude_kbs: Vec<String>,
     /// Filter by entry type declared in `kb.yaml` (repeatable: `-t claim -t note`)
     #[arg(short = 't', long = "type")]
     pub entry_types: Vec<String>,
+    /// Exclude specific entry type(s) and their schema aliases (repeatable or comma-separated)
+    #[arg(long = "exclude-type", value_delimiter = ',')]
+    pub exclude_types: Vec<String>,
     /// Filter by tag (repeatable: `--tag a --tag b`)
     #[arg(long = "tag")]
     pub tags: Vec<String>,
+    /// Exclude entries carrying any of these tag(s) (repeatable or comma-separated)
+    #[arg(long = "exclude-tag", value_delimiter = ',')]
+    pub exclude_tags: Vec<String>,
     /// Filter by frontmatter field, dotted protocol target, or graph predicate (`quantifiable.value>=1000`, `temporal.overlaps=2025`, `locatable.within=lat,lon,50km`, `graph.descendants_of(parent_org)=kb:id`, `graph.ancestors_of(rel)=kb:id`, `graph.downstream_of(rel)=kb:id`, `graph.upstream_of(rel)=kb:id`, `graph.reachable[(rel)]=kb:id` [excludes wikilinks unless named], `graph.cycles[(rel)]=true`, `graph.max_depth=16`, `graph.via.temporal.overlaps=2025`, `graph.via.verifiable.state=fresh`, `FIELD IN a,b`; repeatable)
     #[arg(short = 'w', long = "where")]
     pub where_clauses: Vec<String>,
@@ -138,6 +147,9 @@ pub struct QueryArgs {
     /// Pagination offset
     #[arg(long, default_value_t = 0)]
     pub offset: usize,
+    /// Read newline-delimited queries (plain text or JSON QueryRequest objects) from stdin in a single session
+    #[arg(long = "batch")]
+    pub batch: bool,
 }
 
 #[derive(Debug, Args)]

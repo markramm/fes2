@@ -9,6 +9,33 @@ fn is_false(v: &bool) -> bool {
     !*v
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct OutlineHeading {
+    pub level: u8,
+    pub text: String,
+    pub start_line: usize,
+    pub end_line: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct OutlineBlockAnchor {
+    pub block_id: String,
+    pub start_line: usize,
+    pub end_line: usize,
+    pub line: usize,
+    pub preview: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct EntryOutline {
+    pub headings: Vec<OutlineHeading>,
+    pub block_anchors: Vec<OutlineBlockAnchor>,
+    pub total_lines: usize,
+    pub total_bytes: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct EntryProjection {
     pub library: String,
@@ -35,6 +62,8 @@ pub struct EntryProjection {
     pub epistemic: EpistemicSummary,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spans: Vec<SpanInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outline: Option<EntryOutline>,
     pub body: String,
     pub body_truncated: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

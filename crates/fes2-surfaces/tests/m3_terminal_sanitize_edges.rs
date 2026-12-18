@@ -390,9 +390,14 @@ fn tty_truncation_never_splits_escape_literals_mid_sequence() {
             score: None,
             fields: BTreeMap::from([("note_field".to_owned(), json!(boundary_payload))]),
             meta_fields: None,
+            body_truncated_by_model: false,
         }],
         facets: BTreeMap::new(),
         aggregations: BTreeMap::new(),
+        filters_applied: Vec::new(),
+        filters_dropped: Vec::new(),
+        truncated_by: None,
+        body_truncated_by_model: false,
     }));
 
     let rendered = render_outcome_with_view(

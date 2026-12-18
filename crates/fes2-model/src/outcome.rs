@@ -8,7 +8,8 @@ pub use crate::outcome_lint::{
     LintSeverity, QualifiedLinkDetail,
 };
 pub use crate::outcome_write::{
-    CacheGcEntry, CacheGcOutcome, EntryProjection, MetaRecordWithStatus, WriteOutcome,
+    CacheGcEntry, CacheGcOutcome, EntryOutline, EntryProjection, MetaRecordWithStatus,
+    OutlineBlockAnchor, OutlineHeading, WriteOutcome,
 };
 use crate::queue::{
     CommitOutcome, LeaseRecord, QueueBoardOutcome, QueuePulseOutcome, QueueReadyOutcome,
@@ -73,6 +74,8 @@ pub struct EntryHit {
     pub fields: BTreeMap<String, serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meta_fields: Option<BTreeMap<String, serde_json::Value>>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub body_truncated_by_model: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -124,6 +127,14 @@ pub struct QueryOutcome {
     pub aggregations: BTreeMap<String, QuantityAggregation>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unreadable_kbs: Vec<UnreadableKb>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filters_applied: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filters_dropped: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated_by: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub body_truncated_by_model: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

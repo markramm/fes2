@@ -39,9 +39,9 @@ Requests use tagged `{"op": "<snake_case>", "params": { ... }}` JSON:
 - **Query (`op: "query"`):**
   - `mode`: `"lexical"` (default) | `"semantic"` | `"hybrid"`
   - `rerank`: `boolean` (default `false`; ignored when `text` is absent or blank)
-  - `where_clauses` (alias `where`), `kbs`, `entry_type`, `entry_types`, `tag`, `tags`, `epistemic_filter`, `group_by`, `sort`, `since`, `until`, `include_fields`, `with_meta_fields` (`boolean`, default `false` — rebuilds declared `meta_fields` from `.kb/meta/` onto each hit under `hit.meta_fields`, never mixed into `hit.fields`), `fields`, `limit` (`25`), `offset` (`0`)
+  - `where_clauses` (alias `where`), `kbs`, `exclude_kbs`, `entry_type`, `entry_types`, `exclude_types` (expanded via `TypeSpec.aliases`), `tag`, `tags`, `exclude_tags`, `epistemic_filter`, `group_by`, `sort`, `since`, `until`, `include_fields`, `with_meta_fields` (`boolean`, default `false` — rebuilds declared `meta_fields` from `.kb/meta/` onto each hit under `hit.meta_fields`, never mixed into `hit.fields`), `fields`, `limit` (`25`), `offset` (`0`). Empty/whitespace-only exclusion elements fail with `INVALID_ARGUMENT`.
 - **Get (`op: "get"` / `op: "get_many"`):**
-  - `id`, optional `kb`, `max_body_lines`, `include_fields` (default `true`), `with_meta_fields` (`boolean`, default `false` — populates `meta_fields`, `meta_field_stale`, and `meta_field_orphaned` on `EntryProjection` without mixing rebuilt values into `fields`), `from_index` (`boolean`, default `false`).
+  - `id`, optional `kb`, `max_body_lines`, `include_fields` (default `true`), `with_meta_fields` (`boolean`, default `false` — populates `meta_fields`, `meta_field_stale`, and `meta_field_orphaned` on `EntryProjection` without mixing rebuilt values into `fields`), `from_index` (`boolean`, default `false`), `outline` (`boolean`, default `false` — populates `EntryProjection.outline` with `headings`, `block_anchors`, `total_lines`, and `total_bytes` matching `section` spans while omitting the full `body`).
 - **Meta Inline (`op: "meta_inline"`):**
   - `kb` (optional), `id` (optional), `dry_run` (`boolean`, default `false`). Inverse of declared `meta_fields:` extraction: writes rebuilt declared meta fields/sub-keys back into entry frontmatter (returns `MetaInlineOutcome`).
 - **Patch (`op: "patch"`):**
@@ -128,6 +128,11 @@ On failure, `ok` is `false`, `kind`/`result` are omitted, and `error` holds the 
   - In `"semantic"` or `"hybrid"` modes, if any current `idx_vec_chunk` row in `searched` has `dim` or `vec_blob` byte length disagreeing with the active embedding model's dimension, `query` fails fast with `SCHEMA_MISMATCH` (CLI exit `1`) and a suggestion to run `fes sync --embed`.
   - `sync --embed` prunes chunks whose `model_id`, `dim`, or `LENGTH(vec_blob)` does not match the active model before re-embedding.
 - `match_basis`: includes `"fts5_bm25"` (`lexical`/`hybrid`), `"semantic_cosine"` (`semantic`/`hybrid`), `"rrf_fusion"` (`hybrid`), `"cross_encoder_rerank"` (`rerank: true`), `"structured_facets"`, `"protocol_projections"`, and `"graph_traversal"` as applicable.
+- **Filter & truncation transparency (`QueryOutcome` & `EntryHit`):**
+  - `filters_applied`: list of active filters actually enforced (e.g. `"mode=hybrid"`, `"kb=alpha"`, `"exclude_kb=scratch"`, `"type=task"`, `"exclude_type=conductor-tick"`, `"tag=urgent"`, `"exclude_tag=wip"`, `"where:priority>=7"`, `"has_meta=verification"`), omitted when empty.
+  - `filters_dropped`: list of requested filters that were dropped, ignored, or degraded (e.g. `"exclude_kb=unknown (not in scope)"` without leaking unauthorized KB existence, `"exclude_type=unknown (unknown type)"`, or `"mode=hybrid (degraded to lexical: unembedded KBs)"`), omitted when empty.
+  - `truncated_by`: explicit truncation reason when hits were capped (`"limit"`, `"offset"`, or `"facets_only"`), omitted when null.
+  - `body_truncated_by_model` (on both `EntryHit` and `QueryOutcome`, omitted when `false`): `true` when semantic/hybrid embedding or cross-encoder reranking windowed/chunked a hit's body beyond the single-passage model cap.
 - `unreadable_kbs`: `[{ "kb": "...", "path": "...", "error_code": "PERMISSION_DENIED", "reason": "..." }]` (omitted when empty; strictly filtered by `ReadScope`).
 
 ---
@@ -167,7 +172,8 @@ On failure, `ok` is `false`, `kind`/`result` are omitted, and `error` holds the 
 
 MCP preserves the static 15-tool surface (`ADR-0003`):
 
-- `kb_query` accepts `mode` (`"lexical" | "semantic" | "hybrid"`) and `rerank` (`boolean`).
+- `kb_query` accepts `mode` (`"lexical" | "semantic" | "hybrid"`), `rerank` (`boolean`), `exclude_types` (`string[]`), `exclude_tags` (`string[]`), and `exclude_kbs` (`string[]`).
+- `kb_get` accepts optional `outline` (`boolean`, default `false`) to return heading/block outline spans without emitting the full body.
 - `kb_orient` accepts optional `claim_durable` (`boolean`, default `false`; requires `claim_worker`) to persist claims on disk.
 - `kb_delete` accepts optional `purge_meta` (`boolean`, default `false`) to delete `.kb/meta/<encoded-id>.jsonl` instead of retaining the append-only ledger with a deletion tombstone.
 - `queue_act` accepts optional `durable` (`boolean`, default `false`, for `claim` / `pull_next`) and `force` (`boolean`, default `false`, for `release` / `transition` / `park` / `submit`).

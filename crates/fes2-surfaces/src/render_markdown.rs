@@ -10,6 +10,7 @@ use crate::render_markdown_ops::{
 use crate::render_meta::{
     render_meta_inline_markdown, render_meta_markdown, render_meta_stale_diff_markdown,
 };
+use crate::render_outline::{append_query_transparency_markdown, render_entry_outline_markdown};
 use crate::render_sanitize::{
     sanitize_terminal_inline as s_in, sanitize_terminal_multiline as s_ml,
 };
@@ -149,6 +150,7 @@ fn render_query_markdown(q: &QueryOutcome) -> String {
             searched.join(", ")
         ),
     ];
+    append_query_transparency_markdown(&mut lines, q);
     if !q.hits.is_empty() {
         lines.push(String::new());
         let has_date = q.hits.iter().any(|h| h.fields.contains_key("date"));
@@ -252,8 +254,12 @@ fn render_entry_markdown(e: &EntryProjection, hide_fields: bool) -> String {
     for warn in &e.warnings {
         lines.push(format!("- Warning: {}", s_in(warn)));
     }
-    lines.push(String::new());
-    lines.push(s_ml(e.body.trim_end()));
+    if let Some(outline) = &e.outline {
+        render_entry_outline_markdown(&mut lines, outline);
+    } else {
+        lines.push(String::new());
+        lines.push(s_ml(e.body.trim_end()));
+    }
     lines.join("\n")
 }
 

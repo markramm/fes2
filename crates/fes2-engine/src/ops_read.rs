@@ -1,7 +1,7 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
-use crate::ops_read_locate::resolve_and_validate_query_types;
 pub(crate) use crate::ops_read_locate::{locate_entry, locate_indexed_entry};
+use crate::ops_read_locate::{resolve_and_validate_query_types, resolve_query_exclude_types};
 pub use crate::ops_schema::exec_health;
 use fes2_index::{
     compute_epistemic_summary, traverse_neighbors, NeighborsQuery, QueryPlanner,
@@ -13,7 +13,8 @@ use fes2_model::{
     QueryOutcome, QueryRequest, SectionOutcome, SectionRequest,
 };
 use fes2_patch::{
-    compute_blake3_hex, compute_layer_hashes, compute_target_hash, parse_entry_lenient,
+    build_outline_from_body, compute_blake3_hex, compute_layer_hashes, compute_target_hash,
+    parse_entry_lenient,
 };
 
 pub fn exec_query(
@@ -37,13 +38,17 @@ pub fn exec_query(
     }
     let scope = scoped.read_scope();
     let expanded_types = resolve_and_validate_query_types(scoped, index, req)?;
+    let resolved_excludes = resolve_query_exclude_types(scoped, index, req)?;
     let suppress_hits = req.facets_only || (req.limit == 0 && has_group_by);
     let effective_req;
-    let query_req = if suppress_hits || expanded_types.is_some() {
+    let query_req = if suppress_hits || expanded_types.is_some() || !req.exclude_types.is_empty() {
         let mut cloned = req.clone();
         if let Some(types) = expanded_types {
             cloned.entry_type = None;
             cloned.entry_types = types;
+        }
+        if !req.exclude_types.is_empty() {
+            cloned.exclude_types = resolved_excludes.expanded;
         }
         if suppress_hits {
             cloned.facets_only = true;
@@ -63,6 +68,17 @@ pub fn exec_query(
         query_req,
         semantic_ctx,
     )?;
+    for note in resolved_excludes.dropped_notes {
+        if !outcome.filters_dropped.contains(&note) {
+            outcome.filters_dropped.push(note);
+        }
+    }
+    if suppress_hits && (req.include_fields || !req.fields.is_empty()) {
+        let note = "fields (ignored: facets_only)".to_owned();
+        if !outcome.filters_dropped.contains(&note) {
+            outcome.filters_dropped.push(note);
+        }
+    }
     if suppress_hits {
         outcome.hits.clear();
     } else if req.with_meta_fields {
@@ -80,39 +96,44 @@ pub fn exec_query(
     Ok(outcome)
 }
 
+#[derive(Debug, Clone, Copy)]
+struct GetReadOpts {
+    max_body_lines: Option<usize>,
+    outline: bool,
+}
+
 pub fn exec_get(
     scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     req: &GetRequest,
 ) -> Result<EntryProjection, FesError> {
+    let opts = GetReadOpts {
+        max_body_lines: req.max_body_lines,
+        outline: req.outline,
+    };
     if req.from_index {
         let (kb_name, clean_id) =
             locate_indexed_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Read)?;
-        let mut proj = load_entry_projection_from_index(
-            scoped,
-            index,
-            &kb_name,
-            &clean_id,
-            req.max_body_lines,
-        )?;
+        let mut proj =
+            load_entry_projection_from_index_with_opts(scoped, index, &kb_name, &clean_id, opts)?;
         if req.with_meta_fields {
             crate::ops_read_meta::hydrate_indexed_entry_meta_fields(scoped, index, &mut proj)?;
+        }
+        if req.outline && !req.include_fields {
+            proj.fields.clear();
         }
         return Ok(proj);
     }
     let (handle, clean_id, rel_path) =
         locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Read)?;
-    let mut proj = load_entry_projection(
-        scoped,
-        index,
-        handle,
-        &clean_id,
-        &rel_path,
-        req.max_body_lines,
-    )?;
+    let mut proj =
+        load_entry_projection_with_opts(scoped, index, handle, &clean_id, &rel_path, opts)?;
     if req.with_meta_fields {
         let eid = EntryId::parse_lenient(&clean_id)?;
         crate::ops_read_meta::hydrate_entry_meta_fields(handle, &eid, &mut proj)?;
+    }
+    if req.outline && !req.include_fields {
+        proj.fields.clear();
     }
     Ok(proj)
 }
@@ -137,6 +158,27 @@ pub(crate) fn load_entry_projection(
     rel_path: &str,
     max_body_lines: Option<usize>,
 ) -> Result<EntryProjection, FesError> {
+    load_entry_projection_with_opts(
+        scoped,
+        index,
+        handle,
+        id,
+        rel_path,
+        GetReadOpts {
+            max_body_lines,
+            outline: false,
+        },
+    )
+}
+
+fn load_entry_projection_with_opts(
+    scoped: &ScopedLibrary<'_>,
+    index: &SqliteIndex,
+    handle: &KbHandle,
+    id: &str,
+    rel_path: &str,
+    opts: GetReadOpts,
+) -> Result<EntryProjection, FesError> {
     let raw = handle.read_entry_raw(rel_path)?;
     let parsed = parse_entry_lenient(&raw, id)?;
     let content_hash = compute_blake3_hex(raw.as_bytes());
@@ -156,9 +198,13 @@ pub(crate) fn load_entry_projection(
     let scope = scoped.read_scope();
     let epistemic = compute_epistemic_summary(index, handle.name(), id, &scope)?;
 
-    let full_body = parsed.body_str();
-    let (body, body_truncated) =
-        crate::ops_read_meta::truncate_body_lines(full_body, max_body_lines);
+    let (outline, body, body_truncated) = if opts.outline {
+        (Some(parsed.build_outline()), String::new(), false)
+    } else {
+        let (b, trunc) =
+            crate::ops_read_meta::truncate_body_lines(parsed.body_str(), opts.max_body_lines);
+        (None, b, trunc)
+    };
 
     let eid = EntryId::parse_lenient(id)?;
     let known_kbs = scoped.all_library_kb_names();
@@ -187,6 +233,7 @@ pub(crate) fn load_entry_projection(
         meta_field_orphaned: Vec::new(),
         epistemic,
         spans: parsed.span_infos(),
+        outline,
         body,
         body_truncated,
         meta_tail,
@@ -203,6 +250,25 @@ pub(crate) fn load_entry_projection_from_index(
     id: &str,
     max_body_lines: Option<usize>,
 ) -> Result<EntryProjection, FesError> {
+    load_entry_projection_from_index_with_opts(
+        scoped,
+        index,
+        kb,
+        id,
+        GetReadOpts {
+            max_body_lines,
+            outline: false,
+        },
+    )
+}
+
+fn load_entry_projection_from_index_with_opts(
+    scoped: &ScopedLibrary<'_>,
+    index: &SqliteIndex,
+    kb: &str,
+    id: &str,
+    opts: GetReadOpts,
+) -> Result<EntryProjection, FesError> {
     let Some(rec) = index.get_indexed_entry(kb, id)? else {
         return Err(FesError::new(
             ErrorCode::NotFound,
@@ -213,9 +279,22 @@ pub(crate) fn load_entry_projection_from_index(
         serde_json::from_str(&rec.fields_json).unwrap_or_default();
     let scope = crate::ops_orient_index::build_orient_read_scope(scoped, true);
     let epistemic = compute_epistemic_summary(index, kb, id, &scope)?;
-    let (body, body_truncated) =
-        crate::ops_read_meta::truncate_body_lines(&rec.body_text, max_body_lines);
     let body_hash = compute_blake3_hex(rec.body_text.as_bytes());
+    let (outline, body, body_truncated) = if opts.outline {
+        (
+            Some(build_outline_from_body(
+                &rec.body_text,
+                rec.body_lines.0,
+                rec.body_lines.1,
+            )),
+            String::new(),
+            false,
+        )
+    } else {
+        let (b, trunc) =
+            crate::ops_read_meta::truncate_body_lines(&rec.body_text, opts.max_body_lines);
+        (None, b, trunc)
+    };
     let warnings = scoped
         .resolve_kb_for(Some(kb), Capability::Read)
         .ok()
@@ -241,6 +320,7 @@ pub(crate) fn load_entry_projection_from_index(
         meta_field_orphaned: Vec::new(),
         epistemic,
         spans: rec.spans,
+        outline,
         body,
         body_truncated,
         meta_tail: Vec::new(),

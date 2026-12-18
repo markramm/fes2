@@ -471,9 +471,14 @@ fn render_options_toggles_compact_field_truncation_deterministically() {
             score: None,
             fields: BTreeMap::from([("subtask_of".to_owned(), json!(full_ref))]),
             meta_fields: None,
+            body_truncated_by_model: false,
         }],
         facets: BTreeMap::new(),
         aggregations: BTreeMap::new(),
+        filters_applied: Vec::new(),
+        filters_dropped: Vec::new(),
+        truncated_by: None,
+        body_truncated_by_model: false,
     }));
 
     let non_tty = render_outcome_with_view(

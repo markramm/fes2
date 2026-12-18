@@ -264,6 +264,21 @@ fn validate_query_request(req: &QueryRequest) -> Result<(), FesError> {
         }
         MetaKind::parse(trimmed)?;
     }
+    validate_non_empty_filter_list(&req.exclude_types, "exclude_types")?;
+    validate_non_empty_filter_list(&req.exclude_tags, "exclude_tags")?;
+    validate_non_empty_filter_list(&req.exclude_kbs, "exclude_kbs")?;
+    Ok(())
+}
+
+fn validate_non_empty_filter_list(items: &[String], name: &str) -> Result<(), FesError> {
+    for raw in items {
+        if raw.trim().is_empty() {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!("query '{name}' filter cannot contain empty or whitespace-only values"),
+            ));
+        }
+    }
     Ok(())
 }
 

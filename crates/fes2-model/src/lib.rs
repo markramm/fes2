@@ -75,12 +75,12 @@ pub use meta_rebuild::{
 };
 pub use outcome::{
     BrokenLinkBreakdown, BrokenLinkClassification, CacheGcEntry, CacheGcOutcome, EntryHit,
-    EntryProjection, FacetBucket, FeedbackOutcome, HealthOutcome, InitOutcome, KbLintSummary,
-    KbOrientSummary, KbTypeSummary, LeftOutItem, LintFinding, LintOutcome, LintSeverity,
-    MetaOutcome, MetaRecordWithStatus, MigrateOutcome, NeighborEdge, NeighborsOutcome,
-    OrientOutcome, Outcome, PinIdChange, QualifiedLinkDetail, QuantityAggregation, QueryOutcome,
-    RareFieldReport, SchemaKbDetail, SchemaOutcome, SectionOutcome, SyncOutcome, UnreadableKb,
-    WriteOutcome, KNOWN_LINT_RULES,
+    EntryOutline, EntryProjection, FacetBucket, FeedbackOutcome, HealthOutcome, InitOutcome,
+    KbLintSummary, KbOrientSummary, KbTypeSummary, LeftOutItem, LintFinding, LintOutcome,
+    LintSeverity, MetaOutcome, MetaRecordWithStatus, MigrateOutcome, NeighborEdge,
+    NeighborsOutcome, OrientOutcome, Outcome, OutlineBlockAnchor, OutlineHeading, PinIdChange,
+    QualifiedLinkDetail, QuantityAggregation, QueryOutcome, RareFieldReport, SchemaKbDetail,
+    SchemaOutcome, SectionOutcome, SyncOutcome, UnreadableKb, WriteOutcome, KNOWN_LINT_RULES,
 };
 pub use queue::{
     AuthMode, CommitOutcome, CommitRequest, LeaseOutcome, LeaseRecord, Principal, PulseEvent,

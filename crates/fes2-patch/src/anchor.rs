@@ -72,7 +72,7 @@ fn canonical_json_string(value: &serde_json::Value) -> String {
     }
 }
 
-fn strip_trailing_block_marker<'a>(raw_block: &'a str, clean_id: &str) -> &'a str {
+pub(crate) fn strip_trailing_block_marker<'a>(raw_block: &'a str, clean_id: &str) -> &'a str {
     let trimmed = raw_block.trim_end();
     let marker = format!("^{clean_id}");
     let Some(prefix) = trimmed.strip_suffix(&marker) else {

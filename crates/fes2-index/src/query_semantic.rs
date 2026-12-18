@@ -44,6 +44,7 @@ pub(crate) struct SemanticFetchOutput {
     pub used_relaxed_or: bool,
     pub sem_hits: HashMap<i64, SemanticEntryHit>,
     pub has_unembedded: bool,
+    pub has_any_embedded: bool,
     pub unembedded_notes: Vec<String>,
     pub exact_lex_rowids: BTreeSet<i64>,
 }
@@ -88,6 +89,7 @@ pub(crate) fn fetch_candidates_for_text<B: SearchBackend>(
                 used_relaxed_or: lex.relaxed_or,
                 sem_hits: HashMap::new(),
                 has_unembedded: false,
+                has_any_embedded: false,
                 unembedded_notes: Vec::new(),
                 exact_lex_rowids,
             })
@@ -124,7 +126,8 @@ fn fetch_semantic_only(
     let has_unembedded = !unembedded.is_empty();
     let unembedded_notes = format_unembedded_notes(&unembedded);
 
-    let sem_ranked = if has_any_embedded_chunks(index, searched_kbs, embedder.model_id())? {
+    let has_any_embedded = has_any_embedded_chunks(index, searched_kbs, embedder.model_id())?;
+    let sem_ranked = if has_any_embedded {
         let mut q_vec = embedder.embed_query(qraw)?;
         l2_normalize(&mut q_vec);
         search_cosine_chunks(index, searched_kbs, embedder.model_id(), &q_vec)?
@@ -151,6 +154,7 @@ fn fetch_semantic_only(
         used_relaxed_or: false,
         sem_hits,
         has_unembedded,
+        has_any_embedded,
         unembedded_notes,
         exact_lex_rowids: BTreeSet::new(),
     })
@@ -178,7 +182,8 @@ fn fetch_hybrid<B: SearchBackend>(
     let has_unembedded = !unembedded.is_empty();
     let unembedded_notes = format_unembedded_notes(&unembedded);
 
-    let sem_ranked = if has_any_embedded_chunks(index, searched_kbs, embedder.model_id())? {
+    let has_any_embedded = has_any_embedded_chunks(index, searched_kbs, embedder.model_id())?;
+    let sem_ranked = if has_any_embedded {
         let mut q_vec = embedder.embed_query(qraw)?;
         l2_normalize(&mut q_vec);
         search_cosine_chunks(index, searched_kbs, embedder.model_id(), &q_vec)?
@@ -210,6 +215,7 @@ fn fetch_hybrid<B: SearchBackend>(
         used_relaxed_or,
         sem_hits,
         has_unembedded,
+        has_any_embedded,
         unembedded_notes,
         exact_lex_rowids,
     })

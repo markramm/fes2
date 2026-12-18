@@ -79,8 +79,14 @@ pub struct QueryRequest {
     pub rerank: bool,
     pub entry_type: Option<String>,
     pub entry_types: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude_types: Vec<String>,
     pub tag: Option<String>,
     pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude_tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude_kbs: Vec<String>,
     #[serde(alias = "where")]
     pub where_clauses: Vec<WhereClause>,
     pub epistemic_filter: Option<EpistemicState>,
@@ -107,8 +113,11 @@ impl Default for QueryRequest {
             rerank: false,
             entry_type: None,
             entry_types: Vec::new(),
+            exclude_types: Vec::new(),
             tag: None,
             tags: Vec::new(),
+            exclude_tags: Vec::new(),
+            exclude_kbs: Vec::new(),
             where_clauses: Vec::new(),
             epistemic_filter: None,
             has_meta: false,
@@ -140,6 +149,8 @@ pub struct GetRequest {
     pub with_meta_fields: bool,
     #[serde(default)]
     pub from_index: bool,
+    #[serde(default)]
+    pub outline: bool,
 }
 
 impl Default for GetRequest {
@@ -151,6 +162,7 @@ impl Default for GetRequest {
             include_fields: true,
             with_meta_fields: false,
             from_index: false,
+            outline: false,
         }
     }
 }

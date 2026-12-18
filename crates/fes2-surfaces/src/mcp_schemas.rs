@@ -74,7 +74,8 @@ fn read_query_tools() -> Vec<Value> {
                     "max_body_lines": { "type": "integer", "minimum": MIN_MAX_BODY_LINES, "maximum": MAX_MAX_BODY_LINES, "description": "Truncate Markdown body to N lines (sets body_truncated=true)." },
                     "include_fields": { "type": "boolean", "description": "Include frontmatter 'fields' map in projection (defaults to true; set false for body-only)." },
                     "with_meta_fields": { "type": "boolean", "description": "Rebuild declared 'meta_fields' from .kb/meta/ under a separate 'meta_fields' key (never mixed into 'fields')." },
-                    "from_index": { "type": "boolean", "description": "Read indexed entry metadata, body, and epistemic status from SQLite cache when the source KB folder is unreadable." }
+                    "from_index": { "type": "boolean", "description": "Read indexed entry metadata, body, and epistemic status from SQLite cache when the source KB folder is unreadable." },
+                    "outline": { "type": "boolean", "description": "Return heading hierarchy, line spans, and ^block-id anchors in 'outline' while omitting full 'body' text (defaults to false)." }
                 },
                 "additionalProperties": false
             }),
@@ -92,13 +93,16 @@ fn kb_query_tool() -> Value {
             "type": "object",
             "properties": {
                 "kbs": { "type": "array", "items": { "type": "string" }, "description": "Restrict search to specific knowledge base names." },
+                "exclude_kbs": { "type": "array", "items": { "type": "string" }, "description": "Exclude specific knowledge base names from search." },
                 "text": { "type": "string", "description": "Search query text (omit for pure structured/epistemic filtering)." },
                 "mode": { "type": "string", "enum": VALID_SEARCH_MODES, "description": "Retrieval mode: 'lexical' (FTS5 BM25, default), 'semantic' (vector cosine), or 'hybrid' (RRF fusion of lexical and semantic)." },
                 "rerank": { "type": "boolean", "description": "Rescore top candidates with the cross-encoder reranker (defaults to false)." },
                 "entry_type": { "type": "string", "description": "Filter by a single entry type declared in kb.yaml." },
                 "entry_types": { "type": "array", "items": { "type": "string" }, "description": "Filter by multiple entry types declared in kb.yaml (OR-matched)." },
+                "exclude_types": { "type": "array", "items": { "type": "string" }, "description": "Exclude specific entry types (expanded through schema aliases)." },
                 "tag": { "type": "string", "description": "Filter by a single tag." },
                 "tags": { "type": "array", "items": { "type": "string" }, "description": "Filter by multiple tags." },
+                "exclude_tags": { "type": "array", "items": { "type": "string" }, "description": "Exclude entries carrying any of these tags." },
                 "where": {
                     "type": "array",
                     "items": {

@@ -384,7 +384,16 @@ fn summarize_query(q: &QueryOutcome) -> String {
 fn summarize_entry(e: &EntryProjection) -> String {
     let trunc = if e.body_truncated { " [truncated]" } else { "" };
     let idx_tag = if e.from_index { " [from_index]" } else { "" };
-    let preview = first_line_preview(&e.body, 100);
+    let preview = match &e.outline {
+        Some(o) => format!(
+            "outline: {} headings, {} block anchors ({} lines, {} bytes)",
+            o.headings.len(),
+            o.block_anchors.len(),
+            o.total_lines,
+            o.total_bytes
+        ),
+        None => first_line_preview(&e.body, 100),
+    };
     let mut out = format!(
         "[{}] {} ({}, type={}) [{}]{trunc}{idx_tag}\ntitle: {} | hash: {}\n{}",
         e.library,
