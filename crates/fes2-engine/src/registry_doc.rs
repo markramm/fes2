@@ -6,7 +6,7 @@ use crate::undo_log::{blake3_hex, UndoLog};
 use fes2_model::{ErrorCode, FesError};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use toml_edit::{DocumentMut, Formatted, Item, Table, TableLike, Value};
+use toml_edit::{DocumentMut, Formatted, InlineTable, Item, Table, TableLike, Value};
 
 pub(crate) fn read_or_empty_config_doc(config_path: &Path) -> Result<DocumentMut, FesError> {
     read_or_empty_config_doc_for_write(config_path, false).map(|(doc, _)| doc)
@@ -114,29 +114,84 @@ pub(crate) fn save_user_config_doc(
     undo.write_file_atomic(config_path, rendered.as_bytes())
 }
 
-pub(crate) fn ensure_doc_table<'a>(
-    parent: &'a mut dyn TableLike,
-    key: &str,
+pub(crate) fn ensure_doc_library_table<'a>(
+    doc: &'a mut DocumentMut,
+    target_lib: &str,
     config_path: &Path,
-    implicit: bool,
 ) -> Result<&'a mut dyn TableLike, FesError> {
-    if !parent.contains_key(key) {
+    let root = doc.as_table_mut();
+    if !root.contains_key("libraries") {
         let mut tbl = Table::new();
-        tbl.set_implicit(implicit);
-        parent.insert(key, Item::Table(tbl));
+        tbl.set_implicit(true);
+        root.insert("libraries", Item::Table(tbl));
     }
-    parent
-        .get_mut(key)
-        .and_then(Item::as_table_like_mut)
-        .ok_or_else(|| {
-            FesError::new(
-                ErrorCode::SchemaMismatch,
-                format!(
-                    "'{key}' in '{}' must be a TOML table",
-                    config_path.display()
-                ),
-            )
-        })
+    let libs_item = root.get_mut("libraries").ok_or_else(|| {
+        FesError::new(
+            ErrorCode::SchemaMismatch,
+            format!(
+                "'libraries' in '{}' must be a TOML table",
+                config_path.display()
+            ),
+        )
+    })?;
+    match libs_item {
+        Item::Table(libs_tbl) => {
+            if !libs_tbl.contains_key(target_lib) {
+                libs_tbl.insert(target_lib, Item::Table(Table::new()));
+            }
+            libs_tbl
+                .get_mut(target_lib)
+                .and_then(Item::as_table_like_mut)
+                .ok_or_else(|| {
+                    FesError::new(
+                        ErrorCode::SchemaMismatch,
+                        format!(
+                            "'{target_lib}' in '{}' must be a TOML table",
+                            config_path.display()
+                        ),
+                    )
+                })
+        }
+        Item::Value(Value::InlineTable(libs_inline)) => {
+            if !libs_inline.contains_key(target_lib) {
+                libs_inline.insert(target_lib, Value::InlineTable(InlineTable::new()));
+            }
+            match libs_inline.get_mut(target_lib) {
+                Some(Value::InlineTable(lib_inline)) => Ok(lib_inline as &mut dyn TableLike),
+                None
+                | Some(
+                    Value::String(_)
+                    | Value::Integer(_)
+                    | Value::Float(_)
+                    | Value::Boolean(_)
+                    | Value::Datetime(_)
+                    | Value::Array(_),
+                ) => Err(FesError::new(
+                    ErrorCode::SchemaMismatch,
+                    format!(
+                        "'{target_lib}' in '{}' must be a TOML table",
+                        config_path.display()
+                    ),
+                )),
+            }
+        }
+        Item::None
+        | Item::ArrayOfTables(_)
+        | Item::Value(
+            Value::String(_)
+            | Value::Integer(_)
+            | Value::Float(_)
+            | Value::Boolean(_)
+            | Value::Datetime(_)
+            | Value::Array(_),
+        ) => Err(FesError::new(
+            ErrorCode::SchemaMismatch,
+            format!(
+                "'libraries' in '{}' must be a TOML table",
+                config_path.display()
+            ),
+        )),
+    }
 }
 
 pub(crate) fn extract_doc_kb_path_str(item: &Item) -> Option<&str> {
@@ -261,7 +316,50 @@ pub(crate) fn resolve_target_library_for_remove_doc(
 
 pub(crate) fn canonicalize_config_kb_path(config_dir: Option<&Path>, raw: &str) -> PathBuf {
     let joined = resolve_config_kb_path(config_dir, raw);
-    std::fs::canonicalize(&joined).unwrap_or(joined)
+    canonicalize_best_effort(&joined)
+}
+
+/// Resolves symlinks via `canonicalize`, falling back to canonicalizing the deepest existing
+/// ancestor plus normalized lexical suffix so deleted files/dirs still match reliably.
+pub(crate) fn canonicalize_best_effort(path: &Path) -> PathBuf {
+    if let Ok(canon) = std::fs::canonicalize(path) {
+        return canon;
+    }
+    let mut stack: Vec<std::path::Component<'_>> = Vec::new();
+    for comp in path.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if matches!(stack.last(), Some(std::path::Component::Normal(_))) {
+                    stack.pop();
+                } else {
+                    stack.push(comp);
+                }
+            }
+            std::path::Component::Prefix(_)
+            | std::path::Component::RootDir
+            | std::path::Component::Normal(_) => stack.push(comp),
+        }
+    }
+    let cleaned: PathBuf = stack.iter().collect();
+    if let Ok(canon) = std::fs::canonicalize(&cleaned) {
+        return canon;
+    }
+    let mut suffix = Vec::new();
+    let mut cur = cleaned.as_path();
+    while let (Some(parent), Some(name)) = (cur.parent(), cur.file_name()) {
+        suffix.push(name.to_os_string());
+        if !parent.as_os_str().is_empty() {
+            if let Ok(mut base) = std::fs::canonicalize(parent) {
+                for seg in suffix.into_iter().rev() {
+                    base.push(seg);
+                }
+                return base;
+            }
+        }
+        cur = parent;
+    }
+    cleaned
 }
 
 fn replace_formatted_string(target: &mut Formatted<String>, new_val: &str) {

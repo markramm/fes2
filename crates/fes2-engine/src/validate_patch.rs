@@ -241,7 +241,107 @@ pub fn validate_patch_fields(input: &PatchValidationInput<'_>) -> Result<(), Fes
     Ok(())
 }
 
-/// Validates target existence and `target_types` compatibility for link operations (`fes link`).
+enum LinkFieldKind<'a> {
+    NotLink,
+    TypedRef(&'a [String]),
+    Format1Links,
+    UntypedLink,
+}
+
+fn classify_link_field<'a>(
+    schema: &'a fes2_model::KbSchema,
+    tspec: Option<&'a TypeSpec>,
+    field: &str,
+) -> LinkFieldKind<'a> {
+    if UNIVERSAL_REQUIRED_FIELDS.contains(&field) || UNIVERSAL_OPTIONAL_FIELDS.contains(&field) {
+        return LinkFieldKind::NotLink;
+    }
+    if let Some(fspec) = tspec.and_then(|ts| ts.fields.get(field)) {
+        return match fspec.field_type {
+            FieldType::Ref | FieldType::RefList => {
+                LinkFieldKind::TypedRef(fspec.target_types.as_slice())
+            }
+            FieldType::List => match fspec.items.as_deref() {
+                Some(it) if matches!(it.item_type, FieldType::Ref | FieldType::RefList) => {
+                    LinkFieldKind::TypedRef(it.target_types.as_slice())
+                }
+                Some(_) | None => {
+                    if field == "links" {
+                        LinkFieldKind::Format1Links
+                    } else {
+                        LinkFieldKind::NotLink
+                    }
+                }
+            },
+            FieldType::Text
+            | FieldType::Number
+            | FieldType::Boolean
+            | FieldType::Date
+            | FieldType::Timestamp
+            | FieldType::Select
+            | FieldType::Sequence
+            | FieldType::Object
+            | FieldType::Any => LinkFieldKind::NotLink,
+        };
+    }
+    if field == "links" {
+        return LinkFieldKind::Format1Links;
+    }
+    if schema.relations.contains_key(field) || tspec.is_none() || schema.is_schemaless {
+        return LinkFieldKind::UntypedLink;
+    }
+    if !schema.is_strict_fields(None) {
+        return LinkFieldKind::UntypedLink;
+    }
+    LinkFieldKind::NotLink
+}
+
+fn extract_link_refs_from_value(val: &serde_json::Value, allow_link_objects: bool) -> Vec<String> {
+    match val {
+        serde_json::Value::String(s) => vec![s.clone()],
+        serde_json::Value::Object(obj) if allow_link_objects => {
+            extract_ref_from_link_object(obj).into_iter().collect()
+        }
+        serde_json::Value::Array(arr) => arr
+            .iter()
+            .filter_map(|item| match item {
+                serde_json::Value::String(s) => Some(s.clone()),
+                serde_json::Value::Object(obj) if allow_link_objects => {
+                    extract_ref_from_link_object(obj)
+                }
+                serde_json::Value::Null
+                | serde_json::Value::Bool(_)
+                | serde_json::Value::Number(_)
+                | serde_json::Value::Array(_)
+                | serde_json::Value::Object(_) => None,
+            })
+            .collect(),
+        serde_json::Value::Null
+        | serde_json::Value::Bool(_)
+        | serde_json::Value::Number(_)
+        | serde_json::Value::Object(_) => Vec::new(),
+    }
+}
+
+fn extract_ref_from_link_object(
+    obj: &serde_json::Map<String, serde_json::Value>,
+) -> Option<String> {
+    let raw_target = obj.get("target")?.as_str()?.trim();
+    if raw_target.is_empty() {
+        return None;
+    }
+    let explicit_kb = obj
+        .get("kb")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    match explicit_kb {
+        Some(kb) if !raw_target.contains(':') => Some(format!("{kb}:{raw_target}")),
+        Some(_) | None => Some(raw_target.to_owned()),
+    }
+}
+
+/// Validates target existence and `target_types` compatibility for reference/link fields in a patch.
 pub(crate) fn validate_link_targets_for_patch(
     scoped: &ScopedLibrary<'_>,
     handle: &KbHandle,
@@ -250,7 +350,8 @@ pub(crate) fn validate_link_targets_for_patch(
     ops: &[PatchOp],
 ) -> Result<(), FesError> {
     let scope = scoped.read_scope();
-    let tspec = handle.schema().get_type_spec(entry_type);
+    let schema = handle.schema();
+    let tspec = schema.get_type_spec(entry_type);
     let mut violations = Vec::new();
     let lint_ctx = LintValidationContext {
         scoped,
@@ -270,17 +371,14 @@ pub(crate) fn validate_link_targets_for_patch(
             | PatchOp::ReplaceBlock { .. }
             | PatchOp::ReplaceBody { .. } => continue,
         };
-        let refs: Vec<&str> = match val {
-            serde_json::Value::String(s) => vec![s.as_str()],
-            serde_json::Value::Array(arr) => {
-                arr.iter().filter_map(serde_json::Value::as_str).collect()
-            }
-            serde_json::Value::Null
-            | serde_json::Value::Bool(_)
-            | serde_json::Value::Number(_)
-            | serde_json::Value::Object(_) => continue,
-        };
-        let target_types = extract_field_target_types(tspec, field);
+        let (target_types, allow_link_objects): (&[String], bool) =
+            match classify_link_field(schema, tspec, field) {
+                LinkFieldKind::NotLink => continue,
+                LinkFieldKind::TypedRef(types) => (types, false),
+                LinkFieldKind::Format1Links => (&[], true),
+                LinkFieldKind::UntypedLink => (&[], false),
+            };
+        let refs = extract_link_refs_from_value(val, allow_link_objects);
 
         for raw_ref in refs {
             let trimmed = raw_ref.trim();
@@ -330,27 +428,6 @@ pub(crate) fn validate_link_targets_for_patch(
         );
     }
     Ok(())
-}
-
-fn extract_field_target_types<'a>(tspec: Option<&'a TypeSpec>, field: &str) -> &'a [String] {
-    tspec
-        .and_then(|ts| ts.fields.get(field))
-        .map_or(&[], |fspec| match fspec.field_type {
-            FieldType::Ref | FieldType::RefList => fspec.target_types.as_slice(),
-            FieldType::List => fspec
-                .items
-                .as_deref()
-                .map_or(&[], |it| it.target_types.as_slice()),
-            FieldType::Text
-            | FieldType::Number
-            | FieldType::Boolean
-            | FieldType::Date
-            | FieldType::Timestamp
-            | FieldType::Select
-            | FieldType::Sequence
-            | FieldType::Object
-            | FieldType::Any => &[],
-        })
 }
 
 fn build_missing_link_suggestion(

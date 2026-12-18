@@ -1,8 +1,9 @@
 use crate::fs_lock::ConfigWriteLock;
 use crate::library::expand_tilde;
 use crate::registry_doc::{
-    doc_has_default_library, doc_has_no_libraries, ensure_doc_table, extract_doc_kb_path_str,
-    read_or_empty_config_doc, resolve_target_library_for_write_doc, save_user_config_doc,
+    doc_has_default_library, doc_has_no_libraries, ensure_doc_library_table,
+    extract_doc_kb_path_str, read_or_empty_config_doc, resolve_target_library_for_write_doc,
+    save_user_config_doc,
 };
 use crate::registry_helpers::{require_config_path_in, resolve_input_path, validate_kb_name};
 use crate::undo_log::UndoLog;
@@ -77,8 +78,7 @@ pub fn import_v1_registry(
     let had_no_libraries = doc_has_no_libraries(&doc);
     let has_default = doc_has_default_library(&doc);
 
-    let libs_tbl = ensure_doc_table(doc.as_table_mut(), "libraries", &config_path, true)?;
-    let lib_tbl = ensure_doc_table(libs_tbl, &target_lib, &config_path, false)?;
+    let lib_tbl = ensure_doc_library_table(&mut doc, &target_lib, &config_path)?;
 
     let (entries, counts) = apply_v1_entries(lib_tbl, prepared);
 

@@ -73,16 +73,7 @@ pub(crate) fn render_markdown_outcome(outcome: &Outcome, view: RenderView) -> St
             s_in(&f.slug)
         ),
         Outcome::Sync(s) => render_sync_markdown(s),
-        Outcome::Health(h) => {
-            let kbs: Vec<String> = h.kbs.iter().map(|k| s_in(k)).collect();
-            format!(
-                "## Library Health: `{}`\n\n- KBs: `{}`\n- Entries: {}\n- Cache: `{}`",
-                s_in(&h.library),
-                kbs.join("`, `"),
-                h.total_entries,
-                s_in(&h.cache_db_path)
-            )
-        }
+        Outcome::Health(h) => render_health_markdown(h),
         Outcome::Commit(c) => {
             let sha = s_in(
                 c.commit_sha
@@ -124,6 +115,26 @@ pub(crate) fn render_markdown_outcome(outcome: &Outcome, view: RenderView) -> St
     }
 }
 
+fn render_health_markdown(h: &fes2_model::HealthOutcome) -> String {
+    let kbs: Vec<String> = h.kbs.iter().map(|k| s_in(k)).collect();
+    let mut out = format!(
+        "## Library Health: `{}`\n\n- KBs: `{}`\n- Entries: {}\n- Cache: `{}`",
+        s_in(&h.library),
+        kbs.join("`, `"),
+        h.total_entries,
+        s_in(&h.cache_db_path)
+    );
+    if !h.unreadable_kbs.is_empty() {
+        let unrd: Vec<String> = h
+            .unreadable_kbs
+            .iter()
+            .map(|u| format!("`{}`", s_in(&u.kb)))
+            .collect();
+        out.push_str(&format!("\n- Unreadable KBs: {}", unrd.join(", ")));
+    }
+    out
+}
+
 fn render_write_markdown(w: &fes2_model::WriteOutcome) -> String {
     let dry_tag = if w.dry_run { " (dry-run)" } else { "" };
     let mut out = format!(
@@ -152,12 +163,22 @@ fn render_query_markdown(q: &QueryOutcome) -> String {
         let ns: Vec<String> = q.not_searched.iter().map(|s| s_in(s)).collect();
         format!(" | Not searched: {}", ns.join(", "))
     };
+    let unreadable_tag = if q.unreadable_kbs.is_empty() {
+        String::new()
+    } else {
+        let unrd: Vec<String> = q
+            .unreadable_kbs
+            .iter()
+            .map(|u| format!("`{}`", s_in(&u.kb)))
+            .collect();
+        format!(" | Unreadable: {}", unrd.join(", "))
+    };
     let searched: Vec<String> = q.searched.iter().map(|s| s_in(s)).collect();
     let mut lines = vec![
         format!("## Query Results (`{}`)", s_in(&q.library)),
         String::new(),
         format!(
-            "- Match: `{:?}` | Total: {} | Searched: {}{not_searched_tag}",
+            "- Match: `{:?}` | Total: {} | Searched: {}{not_searched_tag}{unreadable_tag}",
             q.match_verdict,
             q.total,
             searched.join(", ")
@@ -175,6 +196,11 @@ fn render_query_markdown(q: &QueryOutcome) -> String {
             lines.push("| --- | --- | --- | --- | --- |".to_owned());
         }
         for h in &q.hits {
+            let title_text = if h.body_truncated_by_model {
+                format!("{} [body_truncated_by_model]", h.title)
+            } else {
+                h.title.clone()
+            };
             if has_date {
                 let date_str = h
                     .fields
@@ -187,7 +213,7 @@ fn render_query_markdown(q: &QueryOutcome) -> String {
                     esc_cell(&h.entry_type),
                     esc_cell(date_str),
                     ep_badge(h.epistemic_state),
-                    esc_cell(&h.title),
+                    esc_cell(&title_text),
                     esc_cell(&h.path)
                 ));
             } else {
@@ -196,7 +222,7 @@ fn render_query_markdown(q: &QueryOutcome) -> String {
                     esc_cell(&h.entry_ref),
                     esc_cell(&h.entry_type),
                     ep_badge(h.epistemic_state),
-                    esc_cell(&h.title),
+                    esc_cell(&title_text),
                     esc_cell(&h.path)
                 ));
             }

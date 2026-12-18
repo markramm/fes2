@@ -176,6 +176,17 @@ fn cli_library_list_and_untrust_preserve_comments_and_sanitize() {
 
     let cfg_raw = std::fs::read_to_string(&cfg_path).unwrap();
     assert!(cfg_raw.contains("# Header comment"), "{cfg_raw}");
+
+    // Relative FES2_CONFIG honors `-C <dir>` for `fes library list`
+    let rel_envs = [
+        ("FES2_CONFIG", "config.toml"),
+        ("FES2_CACHE_DIR", cache.to_str().unwrap()),
+    ];
+    let (cr, rel_out, re) = run_fes(tmp.path(), &rel_envs, &["library", "list", "--json"]);
+    assert_eq!(cr, 0, "stderr: {re}");
+    let rel_val: Value = serde_json::from_str(&rel_out).unwrap();
+    assert_eq!(rel_val["default_library"], "work");
+    assert_eq!(rel_val["libraries"].as_array().unwrap().len(), 1);
 }
 
 fn seed_software_kb(tmp: &TempDir) -> (PathBuf, PathBuf) {
@@ -269,6 +280,18 @@ fn cli_link_validation_date_validation_and_tags_json_omits_hits() {
         )
         .0,
         1
+    );
+
+    // Universal non-link field `tags` rejected cleanly by `fes link`
+    let (ltag_c, _, ltag_e) = run_fes(
+        &kb_dir,
+        &envs,
+        &["link", "val-1", "tags", "note-1", "--json"],
+    );
+    assert_eq!(ltag_c, 2);
+    assert_eq!(
+        serde_json::from_str::<Value>(&ltag_e).unwrap()["error"]["code"],
+        "INVALID_ARGUMENT"
     );
 
     // Link rejects wrong target_types (`note-1` is not `component | adr`), passes with `--force`

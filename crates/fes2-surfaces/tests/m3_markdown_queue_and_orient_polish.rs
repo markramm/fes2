@@ -2,12 +2,13 @@
 
 use chrono::{TimeZone, Utc};
 use fes2_model::{
-    CompromisedDep, EntryProjection, EpistemicState, EpistemicSummary, LeaseOutcome, LeaseRecord,
-    LeftOutItem, MetaKind, MetaRecord, MetaRecordWithStatus, OrientOutcome, Outcome, PulseEvent,
-    QueueAskItem, QueueAskSpec, QueueAsksOutcome, QueueBoardOutcome, QueueCheckReadyOutcome,
-    QueueItem, QueueOldestItem, QueueOldestOutcome, QueueParkedItem, QueuePullNextOutcome,
-    QueuePulseOutcome, QueueReadyOutcome, QueueRetestDueOutcome, QueueReviewOutcome,
-    QueueReviewQueueOutcome, ReviewVerdict, VerificationStatus,
+    CompromisedDep, EntryHit, EntryProjection, EpistemicState, EpistemicSummary, ErrorCode,
+    HealthOutcome, LeaseOutcome, LeaseRecord, LeftOutItem, MatchVerdict, MetaKind, MetaRecord,
+    MetaRecordWithStatus, OrientOutcome, Outcome, PulseEvent, QueryOutcome, QueueAskItem,
+    QueueAskSpec, QueueAsksOutcome, QueueBoardOutcome, QueueCheckReadyOutcome, QueueItem,
+    QueueOldestItem, QueueOldestOutcome, QueueParkedItem, QueuePullNextOutcome, QueuePulseOutcome,
+    QueueReadyOutcome, QueueRetestDueOutcome, QueueReviewOutcome, QueueReviewQueueOutcome,
+    ReviewVerdict, UnreadableKb, VerificationStatus,
 };
 use fes2_surfaces::cli_args::OutputFormat;
 use fes2_surfaces::render::{render_outcome_with_view, RenderView};
@@ -379,6 +380,74 @@ fn markdown_surfaces_entry_and_orient_truncation_epistemics_lease_meta_tail_and_
             "### Meta Tail (1)",
             "## Left Out (1)",
             "| supports | `sw:p-2` | budget exceeded |",
+        ],
+    );
+}
+
+#[test]
+fn markdown_surfaces_unreadable_kbs_and_hit_model_truncation_sanitized() {
+    let unrd = vec![UnreadableKb {
+        kb: "secret-\x1b[31mkb".into(),
+        path: "/missing".into(),
+        error_code: ErrorCode::IoError,
+        reason: "permission denied".into(),
+    }];
+
+    assert_md_sanitized(
+        "health",
+        &Outcome::Health(HealthOutcome {
+            library: "lib".into(),
+            cache_db_path: "/tmp/c.db".into(),
+            total_entries: 1,
+            kbs: vec!["pub".into()],
+            unreadable_kbs: unrd.clone(),
+        }),
+        &[
+            "## Library Health",
+            "Unreadable KBs:",
+            "`secret-\\x1b[31mkb`",
+        ],
+    );
+
+    assert_md_sanitized(
+        "query",
+        &Outcome::Query(Box::new(QueryOutcome {
+            library: "lib".into(),
+            match_verdict: MatchVerdict::Strong,
+            match_basis: Vec::new(),
+            searched: vec!["pub".into()],
+            not_searched: Vec::new(),
+            total: 1,
+            hits: vec![EntryHit {
+                entry_ref: "pub:doc-1".into(),
+                kb: "pub".into(),
+                id: "doc-1".into(),
+                title: "Long \x1b[31mDoc".into(),
+                entry_type: "note".into(),
+                path: "notes/doc-1.md".into(),
+                content_hash: "blake3:1111".into(),
+                summary: None,
+                epistemic_state: EpistemicState::Unverified,
+                score: None,
+                snippet: None,
+                fields: BTreeMap::new(),
+                meta_fields: None,
+                body_truncated_by_model: true,
+            }],
+            tag_matches: Vec::new(),
+            identifier_matches: Vec::new(),
+            facets: BTreeMap::new(),
+            aggregations: BTreeMap::new(),
+            unreadable_kbs: unrd,
+            filters_applied: Vec::new(),
+            filters_dropped: Vec::new(),
+            truncated_by: None,
+            body_truncated_by_model: true,
+        })),
+        &[
+            "## Query Results",
+            "Unreadable: `secret-\\x1b[31mkb`",
+            "Long \\x1b[31mDoc [body_truncated_by_model]",
         ],
     );
 }

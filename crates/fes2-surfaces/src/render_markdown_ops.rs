@@ -91,10 +91,24 @@ pub(crate) fn render_sync_markdown(s: &SyncOutcome) -> String {
 
 pub(crate) fn render_tags_markdown(q: &QueryOutcome) -> String {
     let searched: Vec<String> = q.searched.iter().map(|k| s_in(k)).collect();
+    let unreadable_tag = if q.unreadable_kbs.is_empty() {
+        String::new()
+    } else {
+        let unrd: Vec<String> = q
+            .unreadable_kbs
+            .iter()
+            .map(|u| format!("`{}`", s_in(&u.kb)))
+            .collect();
+        format!(" | Unreadable: {}", unrd.join(", "))
+    };
     let mut lines = vec![
         format!("## Tags (`{}`)", s_in(&q.library)),
         String::new(),
-        format!("- Entries: {} | Searched: {}", q.total, searched.join(", ")),
+        format!(
+            "- Entries: {} | Searched: {}{unreadable_tag}",
+            q.total,
+            searched.join(", ")
+        ),
         String::new(),
     ];
     let buckets: Vec<_> = q

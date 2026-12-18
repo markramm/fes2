@@ -1,11 +1,11 @@
 use crate::fs_lock::ConfigWriteLock;
 use crate::library::{resolve_config_kb_path, LocalLibraryToml};
 use crate::registry_doc::{
-    canonicalize_config_kb_path, doc_has_default_library, doc_has_no_libraries, ensure_doc_table,
-    extract_doc_kb_path_str, read_config_doc, read_or_empty_config_doc,
-    read_or_empty_config_doc_for_write, resolve_target_library_for_remove_doc,
-    resolve_target_library_for_write_doc, save_user_config_doc, upsert_doc_kb_entry,
-    UpsertDocKbParams,
+    canonicalize_best_effort, canonicalize_config_kb_path, doc_has_default_library,
+    doc_has_no_libraries, ensure_doc_library_table, extract_doc_kb_path_str, read_config_doc,
+    read_or_empty_config_doc, read_or_empty_config_doc_for_write,
+    resolve_target_library_for_remove_doc, resolve_target_library_for_write_doc,
+    save_user_config_doc, upsert_doc_kb_entry, UpsertDocKbParams,
 };
 pub use crate::registry_helpers::save_user_config;
 use crate::registry_helpers::{
@@ -97,8 +97,8 @@ pub fn list_registered_kbs(library_filter: Option<&str>) -> Result<KbListOutcome
 }
 
 /// Lists configured `[libraries.*]` groups and `trusted_library_files` from operator config.
-pub fn list_registered_libraries() -> Result<LibraryListOutcome, FesError> {
-    let config_path = require_config_path()?;
+pub fn list_registered_libraries(cwd: &Path) -> Result<LibraryListOutcome, FesError> {
+    let config_path = require_config_path_in(cwd)?;
     if !config_path.is_file() {
         return Ok(LibraryListOutcome {
             config_path: config_path.to_string_lossy().into_owned(),
@@ -197,8 +197,7 @@ pub fn add_registered_kb_with_force(
         doc.insert("default_library", toml_edit::value(target_lib.clone()));
     }
 
-    let libs_tbl = ensure_doc_table(doc.as_table_mut(), "libraries", &config_path, true)?;
-    let lib_tbl = ensure_doc_table(libs_tbl, &target_lib, &config_path, false)?;
+    let lib_tbl = ensure_doc_library_table(&mut doc, &target_lib, &config_path)?;
 
     let (action, entry_replaced) = upsert_doc_kb_entry(
         lib_tbl,
@@ -359,8 +358,7 @@ fn apply_discovered_kbs(
     config_dir: Option<&Path>,
     found_kbs: Vec<(String, PathBuf)>,
 ) -> Result<(Vec<DiscoveredKbEntry>, usize, usize), FesError> {
-    let libs_tbl = ensure_doc_table(doc.as_table_mut(), "libraries", config_path, true)?;
-    let lib_tbl = ensure_doc_table(libs_tbl, target_lib, config_path, false)?;
+    let lib_tbl = ensure_doc_library_table(doc, target_lib, config_path)?;
     let mut discovered = Vec::new();
     let mut added_count = 0usize;
     let mut existing_count = 0usize;
@@ -485,8 +483,7 @@ pub fn untrust_library_file(
 ) -> Result<LibraryUntrustOutcome, FesError> {
     let raw_explicit = explicit_path.map(|p| p.to_string_lossy().into_owned());
     let toml_path = resolve_library_toml_target(cwd, explicit_path)?;
-    let canonical_toml = std::fs::canonicalize(&toml_path)
-        .unwrap_or_else(|_| canonicalize_parent_if_exists(&toml_path));
+    let canonical_toml = canonicalize_best_effort(&toml_path);
     let library = std::fs::read_to_string(&canonical_toml)
         .ok()
         .and_then(|raw| toml::from_str::<LocalLibraryToml>(&raw).ok())
@@ -562,13 +559,4 @@ pub fn untrust_library_file(
         library,
         removed_count,
     })
-}
-
-fn canonicalize_parent_if_exists(path: &Path) -> PathBuf {
-    if let (Some(parent), Some(fname)) = (path.parent(), path.file_name()) {
-        if let Ok(canon_parent) = std::fs::canonicalize(parent) {
-            return canon_parent.join(fname);
-        }
-    }
-    path.to_path_buf()
 }

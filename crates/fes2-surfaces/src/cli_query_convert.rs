@@ -264,6 +264,15 @@ pub(crate) fn build_link_request(l: LinkArgs) -> Result<Request, FesError> {
             "link requires non-empty <REL> and <DST>",
         ));
     }
+    if matches!(
+        field.as_str(),
+        "id" | "title" | "type" | "summary" | "tags" | "aliases"
+    ) {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("'{field}' is a universal base field, not a relation field; use `fes patch` instead"),
+        ));
+    }
     Ok(Request::Patch(PatchRequest {
         kb: l.kb,
         id: l.src,

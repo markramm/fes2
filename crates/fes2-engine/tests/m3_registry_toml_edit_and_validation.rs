@@ -242,7 +242,7 @@ fn library_list_and_untrust_handle_existing_and_deleted_manifests() {
     let _env = ScopedFes2Config::set(&cfg_path);
 
     // Empty config returns clean empty list
-    let empty = list_registered_libraries().unwrap();
+    let empty = list_registered_libraries(tmp.path()).unwrap();
     assert!(empty.libraries.is_empty());
     assert!(empty.trusted_library_files.is_empty());
 
@@ -260,7 +260,7 @@ fn library_list_and_untrust_handle_existing_and_deleted_manifests() {
     trust_library_file(&ws1, None).unwrap();
     trust_library_file(&ws2, Some(&m2)).unwrap();
 
-    let listed = list_registered_libraries().unwrap();
+    let listed = list_registered_libraries(tmp.path()).unwrap();
     assert_eq!(listed.default_library.as_deref(), Some("main"));
     assert_eq!(listed.libraries.len(), 1);
     assert_eq!(listed.libraries[0].name, "main");
@@ -284,14 +284,14 @@ fn library_list_and_untrust_handle_existing_and_deleted_manifests() {
 
     // Delete m2 from disk, verify list marks exists=false and untrust still removes it cleanly
     std::fs::remove_file(&m2).unwrap();
-    let listed_missing = list_registered_libraries().unwrap();
+    let listed_missing = list_registered_libraries(tmp.path()).unwrap();
     assert_eq!(listed_missing.trusted_library_files.len(), 1);
     assert!(!listed_missing.trusted_library_files[0].exists);
 
     let untrusted2 = untrust_library_file(tmp.path(), Some(&m2)).unwrap();
     assert_eq!(untrusted2.removed_count, 1);
     assert!(untrusted2.library.is_none());
-    assert!(list_registered_libraries()
+    assert!(list_registered_libraries(tmp.path())
         .unwrap()
         .trusted_library_files
         .is_empty());

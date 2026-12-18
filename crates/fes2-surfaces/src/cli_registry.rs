@@ -55,7 +55,7 @@ pub(crate) fn run_library_command(
     format: OutputFormat,
 ) -> i32 {
     let result = match action {
-        LibrarySubcommand::List => list_registered_libraries().map(RegistryOutcome::LibraryList),
+        LibrarySubcommand::List => list_registered_libraries(cwd).map(RegistryOutcome::LibraryList),
         LibrarySubcommand::Trust { path } => {
             trust_library_file(cwd, path.as_deref()).map(RegistryOutcome::Trust)
         }
