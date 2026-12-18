@@ -9,7 +9,7 @@ use crate::query_hydrate::{
 use crate::query_protocol::{
     entry_matches_protocol_plan, partition_where_clauses, ProtocolWherePlan,
 };
-use crate::query_protocol_agg::{compute_quantity_aggregations, has_summable_quantities_in_kbs};
+use crate::query_protocol_agg::{compute_quantity_aggregations, compute_sql_quantity_aggregations};
 use crate::query_semantic::{
     apply_optional_rerank, classify_query_verdict, ensure_semantic_feature_available,
     fetch_candidates_for_text, SemanticFetchOutput, SemanticQueryContext, VerdictSignals,
@@ -329,11 +329,10 @@ fn try_execute_fast_paged_query(
     let Some(sql_order) = non_text_sql_order(sort_spec) else {
         return Ok(None);
     };
-    if has_summable_quantities_in_kbs(index, searched)? {
-        return Ok(None);
-    }
     let (total, paged_rows) =
         run_filtered_non_text_paged(index, sql_plan, sql_order, req.limit, req.offset)?;
+    let aggregations =
+        compute_sql_quantity_aggregations(index, searched, total, sql_plan, protocol_plan)?;
     let match_verdict = classify_query_verdict(&VerdictSignals {
         mode: req.mode,
         has_text: false,
@@ -383,7 +382,7 @@ fn try_execute_fast_paged_query(
         tag_matches: Vec::new(),
         identifier_matches: Vec::new(),
         facets: BTreeMap::new(),
-        aggregations: BTreeMap::new(),
+        aggregations,
         unreadable_kbs: Vec::new(),
         filters_applied: tr.filters_applied,
         filters_dropped: tr.filters_dropped,
@@ -442,7 +441,14 @@ fn fetch_candidates<B: SearchBackend>(
     semantic_ctx: &SemanticQueryContext<'_>,
 ) -> Result<(Vec<CandidateWithEp>, SemanticFetchOutput), FesError> {
     if let Some(qraw) = req.text.as_deref().filter(|s| !s.trim().is_empty()) {
-        let out = fetch_candidates_for_text(backend, index, searched_kbs, req, qraw, semantic_ctx)?;
+        let out = fetch_candidates_for_text(
+            backend,
+            index,
+            (searched_kbs, qraw),
+            req,
+            sql_plan,
+            semantic_ctx,
+        )?;
         let rows = run_filtered_lexical_batch(index, sql_plan, &out.candidates)?;
         Ok((rows, out))
     } else {

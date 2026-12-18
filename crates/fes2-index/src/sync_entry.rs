@@ -56,13 +56,21 @@ pub(crate) fn dt_to_sortable_ns(dt: chrono::DateTime<chrono::Utc>) -> i64 {
     })
 }
 
+pub(crate) struct MdSyncContext<'a> {
+    pub(crate) known_kbs: &'a [String],
+    pub(crate) superseded_layers: &'a SupersededLayerIndex,
+    pub(crate) dirty_meta_by_fname: &'a BTreeMap<String, Vec<MetaRecord>>,
+    pub(crate) known_meta_fnames_lower: &'a BTreeSet<String>,
+    pub(crate) meta_dir_verified: bool,
+}
+
 pub(crate) fn index_single_md_file(
     tx: &Transaction<'_>,
     src: &crate::sync::KbDiskSource<'_>,
     f: &DiskFileStat,
     deleted_ids: &mut BTreeSet<String>,
     has_rtree: bool,
-    (known_kbs, superseded_layers, warnings): (&[String], &SupersededLayerIndex, &mut Vec<String>),
+    (md_ctx, warnings): (&MdSyncContext<'_>, &mut Vec<String>),
 ) -> Result<Option<String>, FesError> {
     let Some((content_hash, parsed, eid)) =
         crate::sync_links::read_and_parse_md_for_sync(src.kb_name, f, warnings)?
@@ -74,10 +82,27 @@ pub(crate) fn index_single_md_file(
         .get("type")
         .and_then(serde_json::Value::as_str)
         .unwrap_or("note");
-    let meta_records = if src.schema.has_unsupported_meta_format() {
-        Vec::new()
+    let owned_meta;
+    let meta_records: &[MetaRecord] = if src.schema.has_unsupported_meta_format() {
+        &[]
     } else {
-        crate::fs_scan::read_entry_meta_records(src.root_dir, &eid).unwrap_or_default()
+        let meta_fname = eid.encoded_meta_filename();
+        if let Some(cached) = md_ctx.dirty_meta_by_fname.get(&meta_fname) {
+            cached.as_slice()
+        } else if !md_ctx
+            .known_meta_fnames_lower
+            .contains(&meta_fname.to_ascii_lowercase())
+        {
+            &[]
+        } else {
+            owned_meta = crate::fs_scan::read_entry_meta_records_fast(
+                src.root_dir,
+                &eid,
+                md_ctx.meta_dir_verified,
+            )
+            .unwrap_or_default();
+            owned_meta.as_slice()
+        }
     };
     if !src.schema.has_unsupported_meta_format() && eid.uses_hashed_meta_filename() {
         reconcile_hashed_meta_owner(tx, src.kb_name, &eid)?;
@@ -93,11 +118,11 @@ pub(crate) fn index_single_md_file(
         eid.as_str(),
         src.schema.get_type_spec(entry_type),
         &parsed,
-        &meta_records,
+        meta_records,
         VerificationEvalContext {
             policy: &src.schema.epistemic,
-            known_kbs: Some(known_kbs),
-            superseded_layers: Some(superseded_layers),
+            known_kbs: Some(md_ctx.known_kbs),
+            superseded_layers: Some(md_ctx.superseded_layers),
         },
     );
     insert_entry_and_fts_rows(
@@ -109,10 +134,10 @@ pub(crate) fn index_single_md_file(
             content_hash: &content_hash,
             mtime_ns: f.mtime_ns,
             parsed: &parsed,
-            meta_records: &meta_records,
+            meta_records,
             policy: &src.schema.epistemic,
-            known_kbs,
-            superseded_layers,
+            known_kbs: md_ctx.known_kbs,
+            superseded_layers: md_ctx.superseded_layers,
             proj: &proj,
         },
     )?;

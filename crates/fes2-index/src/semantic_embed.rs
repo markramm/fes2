@@ -1,11 +1,10 @@
 use crate::vec_chunker::{dot_product, l2_normalize};
-#[cfg(any(feature = "semantic", test))]
-use fes2_model::ErrorCode;
-use fes2_model::FesError;
+use fes2_model::{ErrorCode, FesError};
 #[cfg(any(feature = "semantic", test))]
 use std::path::PathBuf;
 #[cfg(feature = "semantic")]
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
+use std::sync::Mutex;
 
 pub const DEFAULT_EMBED_MODEL_ID: &str = "AllMiniLML6V2Q";
 pub const DEFAULT_EMBED_DIM: usize = 384;
@@ -34,16 +33,67 @@ pub trait Reranker: Send + Sync {
     fn rerank(&self, query: &str, documents: &[&str]) -> Result<Vec<RerankScore>, FesError>;
 }
 
-#[cfg(feature = "semantic")]
-static LAZY_EMBEDDER: OnceLock<Result<Mutex<fastembed::TextEmbedding>, String>> = OnceLock::new();
-#[cfg(feature = "semantic")]
-static LAZY_RERANKER: OnceLock<Result<Mutex<fastembed::TextRerank>, String>> = OnceLock::new();
+/// Retryable thread-safe lazy model cell backed by `Mutex<Option<T>>`.
+/// Unlike `OnceLock<Result<..., String>>`, a transient initialization failure leaves the cell
+/// uninitialized (`None`) so subsequent requests can recover without restarting `fes2 serve`.
+pub struct RetryableLazy<T> {
+    slot: Mutex<Option<T>>,
+}
 
-/// Returns true iff the production `OnceLock` ONNX embedder has been initialized in this process.
+impl<T> Default for RetryableLazy<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T> RetryableLazy<T> {
+    pub const fn new() -> Self {
+        Self {
+            slot: Mutex::new(None),
+        }
+    }
+
+    pub fn is_initialized(&self) -> bool {
+        match self.slot.lock() {
+            Ok(guard) => guard.is_some(),
+            Err(poisoned) => poisoned.into_inner().is_some(),
+        }
+    }
+
+    pub fn with_mut<R, I, U>(
+        &self,
+        init: I,
+        poison_msg: &'static str,
+        use_fn: U,
+    ) -> Result<R, FesError>
+    where
+        I: FnOnce() -> Result<T, FesError>,
+        U: FnOnce(&mut T) -> Result<R, FesError>,
+    {
+        let mut guard = self
+            .slot
+            .lock()
+            .map_err(|_| FesError::new(ErrorCode::IndexError, poison_msg))?;
+        if guard.is_none() {
+            *guard = Some(init()?);
+        }
+        match guard.as_mut() {
+            Some(val) => use_fn(val),
+            None => Err(FesError::new(ErrorCode::IndexError, poison_msg)),
+        }
+    }
+}
+
+#[cfg(feature = "semantic")]
+static LAZY_EMBEDDER: RetryableLazy<fastembed::TextEmbedding> = RetryableLazy::new();
+#[cfg(feature = "semantic")]
+static LAZY_RERANKER: RetryableLazy<fastembed::TextRerank> = RetryableLazy::new();
+
+/// Returns true iff the production lazy ONNX embedder has successfully initialized in this process.
 pub fn is_production_embedder_initialized() -> bool {
     #[cfg(feature = "semantic")]
     {
-        LAZY_EMBEDDER.get().is_some()
+        LAZY_EMBEDDER.is_initialized()
     }
     #[cfg(not(feature = "semantic"))]
     {
@@ -51,11 +101,11 @@ pub fn is_production_embedder_initialized() -> bool {
     }
 }
 
-/// Returns true iff the production `OnceLock` ONNX reranker has been initialized in this process.
+/// Returns true iff the production lazy ONNX reranker has successfully initialized in this process.
 pub fn is_production_reranker_initialized() -> bool {
     #[cfg(feature = "semantic")]
     {
-        LAZY_RERANKER.get().is_some()
+        LAZY_RERANKER.is_initialized()
     }
     #[cfg(not(feature = "semantic"))]
     {
@@ -90,26 +140,10 @@ fn use_hash_backend() -> bool {
         .is_some_and(|v| v.trim().eq_ignore_ascii_case("hash"))
 }
 
-/// Production lazy ONNX embedder (`AllMiniLML6V2Q`, 384-dim) backed by `OnceLock`.
+/// Production lazy ONNX embedder (`AllMiniLML6V2Q`, 384-dim) backed by `RetryableLazy`.
 #[cfg(feature = "semantic")]
 #[derive(Debug, Default, Clone, Copy)]
 pub struct FastEmbedEmbedder;
-
-#[cfg(feature = "semantic")]
-impl FastEmbedEmbedder {
-    fn lock_model(&self) -> Result<std::sync::MutexGuard<'_, fastembed::TextEmbedding>, FesError> {
-        let init_res = LAZY_EMBEDDER.get_or_init(init_fastembed_embedder);
-        match init_res {
-            Ok(mutex) => mutex.lock().map_err(|_| {
-                FesError::new(
-                    ErrorCode::IndexError,
-                    "semantic embedder mutex poisoned".to_owned(),
-                )
-            }),
-            Err(msg) => Err(FesError::new(ErrorCode::IndexError, msg.clone())),
-        }
-    }
-}
 
 #[cfg(feature = "semantic")]
 impl Embedder for FastEmbedEmbedder {
@@ -125,50 +159,45 @@ impl Embedder for FastEmbedEmbedder {
         if texts.is_empty() {
             return Ok(Vec::new());
         }
-        let mut model = self.lock_model()?;
         let owned: Vec<String> = texts.iter().map(|s| (*s).to_owned()).collect();
-        let mut vecs = model
-            .embed(owned, None)
-            .map_err(|e| FesError::new(ErrorCode::IndexError, format!("embed passages: {e}")))?;
-        for v in &mut vecs {
-            l2_normalize(v);
-        }
-        Ok(vecs)
+        LAZY_EMBEDDER.with_mut(
+            init_fastembed_embedder,
+            "semantic embedder mutex poisoned",
+            |model| {
+                let mut vecs = model.embed(owned, None).map_err(|e| {
+                    FesError::new(ErrorCode::IndexError, format!("embed passages: {e}"))
+                })?;
+                for v in &mut vecs {
+                    l2_normalize(v);
+                }
+                Ok(vecs)
+            },
+        )
     }
 
     fn embed_query(&self, text: &str) -> Result<Vec<f32>, FesError> {
-        let mut model = self.lock_model()?;
-        let mut vecs = model
-            .embed(vec![text.to_owned()], None)
-            .map_err(|e| FesError::new(ErrorCode::IndexError, format!("embed query: {e}")))?;
-        let mut vec = vecs
-            .pop()
-            .ok_or_else(|| FesError::new(ErrorCode::IndexError, "empty embedding output"))?;
-        l2_normalize(&mut vec);
-        Ok(vec)
+        let query_owned = vec![text.to_owned()];
+        LAZY_EMBEDDER.with_mut(
+            init_fastembed_embedder,
+            "semantic embedder mutex poisoned",
+            |model| {
+                let mut vecs = model.embed(query_owned, None).map_err(|e| {
+                    FesError::new(ErrorCode::IndexError, format!("embed query: {e}"))
+                })?;
+                let mut vec = vecs.pop().ok_or_else(|| {
+                    FesError::new(ErrorCode::IndexError, "empty embedding output")
+                })?;
+                l2_normalize(&mut vec);
+                Ok(vec)
+            },
+        )
     }
 }
 
-/// Production lazy ONNX cross-encoder reranker (`Xenova/ms-marco-MiniLM-L-6-v2`) backed by `OnceLock`.
+/// Production lazy ONNX cross-encoder reranker (`Xenova/ms-marco-MiniLM-L-6-v2`) backed by `RetryableLazy`.
 #[cfg(feature = "semantic")]
 #[derive(Debug, Default, Clone, Copy)]
 pub struct FastEmbedReranker;
-
-#[cfg(feature = "semantic")]
-impl FastEmbedReranker {
-    fn lock_model(&self) -> Result<std::sync::MutexGuard<'_, fastembed::TextRerank>, FesError> {
-        let init_res = LAZY_RERANKER.get_or_init(init_fastembed_reranker);
-        match init_res {
-            Ok(mutex) => mutex.lock().map_err(|_| {
-                FesError::new(
-                    ErrorCode::IndexError,
-                    "semantic reranker mutex poisoned".to_owned(),
-                )
-            }),
-            Err(msg) => Err(FesError::new(ErrorCode::IndexError, msg.clone())),
-        }
-    }
-}
 
 #[cfg(feature = "semantic")]
 impl Reranker for FastEmbedReranker {
@@ -180,24 +209,30 @@ impl Reranker for FastEmbedReranker {
         if documents.is_empty() {
             return Ok(Vec::new());
         }
-        let mut model = self.lock_model()?;
+        let query_owned = query.to_owned();
         let owned: Vec<String> = documents.iter().map(|s| (*s).to_owned()).collect();
-        let results = model
-            .rerank(query.to_owned(), owned, false, None)
-            .map_err(|e| FesError::new(ErrorCode::IndexError, format!("rerank failed: {e}")))?;
-        let mut out: Vec<RerankScore> = results
-            .into_iter()
-            .map(|r| RerankScore {
-                index: r.index,
-                score: r.score,
-            })
-            .collect();
-        out.sort_by(|a, b| {
-            b.score
-                .total_cmp(&a.score)
-                .then_with(|| a.index.cmp(&b.index))
-        });
-        Ok(out)
+        LAZY_RERANKER.with_mut(
+            init_fastembed_reranker,
+            "semantic reranker mutex poisoned",
+            |model| {
+                let results = model.rerank(query_owned, owned, false, None).map_err(|e| {
+                    FesError::new(ErrorCode::IndexError, format!("rerank failed: {e}"))
+                })?;
+                let mut out: Vec<RerankScore> = results
+                    .into_iter()
+                    .map(|r| RerankScore {
+                        index: r.index,
+                        score: r.score,
+                    })
+                    .collect();
+                out.sort_by(|a, b| {
+                    b.score
+                        .total_cmp(&a.score)
+                        .then_with(|| a.index.cmp(&b.index))
+                });
+                Ok(out)
+            },
+        )
     }
 }
 
@@ -262,59 +297,67 @@ fn resolve_model_cache_dir() -> Result<PathBuf, FesError> {
 }
 
 #[cfg(feature = "semantic")]
-fn init_fastembed_embedder() -> Result<Mutex<fastembed::TextEmbedding>, String> {
-    let cache_dir = resolve_model_cache_dir().map_err(|e| e.message)?;
-    std::fs::create_dir_all(&cache_dir).map_err(|e| format!("mkdir model cache: {e}"))?;
-    let model = fastembed::TextEmbedding::try_new(
+fn init_fastembed_embedder() -> Result<fastembed::TextEmbedding, FesError> {
+    let cache_dir =
+        resolve_model_cache_dir().map_err(|e| FesError::new(ErrorCode::IndexError, e.message))?;
+    std::fs::create_dir_all(&cache_dir)
+        .map_err(|e| FesError::new(ErrorCode::IndexError, format!("mkdir model cache: {e}")))?;
+    fastembed::TextEmbedding::try_new(
         fastembed::TextInitOptions::new(fastembed::EmbeddingModel::AllMiniLML6V2Q)
             .with_cache_dir(cache_dir)
             .with_show_download_progress(false),
     )
-    .map_err(|e| format!("init {DEFAULT_EMBED_MODEL_ID}: {e}"))?;
-    Ok(Mutex::new(model))
+    .map_err(|e| {
+        FesError::new(
+            ErrorCode::IndexError,
+            format!("init {DEFAULT_EMBED_MODEL_ID}: {e}"),
+        )
+    })
 }
 
 #[cfg(feature = "semantic")]
-fn init_fastembed_reranker() -> Result<Mutex<fastembed::TextRerank>, String> {
-    let cache_dir = resolve_model_cache_dir().map_err(|e| e.message)?;
-    std::fs::create_dir_all(&cache_dir).map_err(|e| format!("mkdir model cache: {e}"))?;
+fn init_fastembed_reranker() -> Result<fastembed::TextRerank, FesError> {
+    let idx_err = |msg: String| FesError::new(ErrorCode::IndexError, msg);
+    let cache_dir = resolve_model_cache_dir().map_err(|e| idx_err(e.message))?;
+    std::fs::create_dir_all(&cache_dir).map_err(|e| idx_err(format!("mkdir model cache: {e}")))?;
     let api = hf_hub::api::sync::ApiBuilder::new()
         .with_cache_dir(cache_dir)
         .with_progress(false)
         .build()
-        .map_err(|e| format!("hf-hub api init: {e}"))?;
+        .map_err(|e| idx_err(format!("hf-hub api init: {e}")))?;
     let repo = api.model(DEFAULT_RERANK_MODEL_ID.to_owned());
     let onnx_path = repo
         .get("onnx/model_quantized.onnx")
-        .map_err(|e| format!("fetch reranker onnx: {e}"))?;
+        .map_err(|e| idx_err(format!("fetch reranker onnx: {e}")))?;
     let tok_path = repo
         .get("tokenizer.json")
-        .map_err(|e| format!("fetch reranker tokenizer: {e}"))?;
+        .map_err(|e| idx_err(format!("fetch reranker tokenizer: {e}")))?;
     let cfg_path = repo
         .get("config.json")
-        .map_err(|e| format!("fetch reranker config: {e}"))?;
+        .map_err(|e| idx_err(format!("fetch reranker config: {e}")))?;
     let map_path = repo
         .get("special_tokens_map.json")
-        .map_err(|e| format!("fetch reranker special_tokens_map: {e}"))?;
+        .map_err(|e| idx_err(format!("fetch reranker special_tokens_map: {e}")))?;
     let tcfg_path = repo
         .get("tokenizer_config.json")
-        .map_err(|e| format!("fetch reranker tokenizer_config: {e}"))?;
+        .map_err(|e| idx_err(format!("fetch reranker tokenizer_config: {e}")))?;
 
     let tok = fastembed::TokenizerFiles {
-        tokenizer_file: std::fs::read(tok_path).map_err(|e| format!("read tokenizer.json: {e}"))?,
-        config_file: std::fs::read(cfg_path).map_err(|e| format!("read config.json: {e}"))?,
+        tokenizer_file: std::fs::read(tok_path)
+            .map_err(|e| idx_err(format!("read tokenizer.json: {e}")))?,
+        config_file: std::fs::read(cfg_path)
+            .map_err(|e| idx_err(format!("read config.json: {e}")))?,
         special_tokens_map_file: std::fs::read(map_path)
-            .map_err(|e| format!("read special_tokens_map: {e}"))?,
+            .map_err(|e| idx_err(format!("read special_tokens_map: {e}")))?,
         tokenizer_config_file: std::fs::read(tcfg_path)
-            .map_err(|e| format!("read tokenizer_config: {e}"))?,
+            .map_err(|e| idx_err(format!("read tokenizer_config: {e}")))?,
     };
     let model = fastembed::UserDefinedRerankingModel::new(onnx_path, tok);
-    let reranker = fastembed::TextRerank::try_new_from_user_defined(
+    fastembed::TextRerank::try_new_from_user_defined(
         model,
         fastembed::RerankInitOptionsUserDefined::default(),
     )
-    .map_err(|e| format!("init TextRerank: {e}"))?;
-    Ok(Mutex::new(reranker))
+    .map_err(|e| idx_err(format!("init TextRerank: {e}")))
 }
 
 /// Deterministic offline L2-normalized feature-hashing embedder for tests and airgapped CI.

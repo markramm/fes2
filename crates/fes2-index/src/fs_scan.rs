@@ -1,8 +1,5 @@
 use crate::schema_sql::SqliteIndex;
-use fes2_model::{
-    compute_superseded_layers, parse_artifact_manifest_jsonl, EntryId, ErrorCode, FesError,
-    KbSchema, MetaRecord, SupersededLayerIndex,
-};
+use fes2_model::{EntryId, ErrorCode, FesError, KbSchema, MetaRecord};
 use std::fs::OpenOptions;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -175,7 +172,7 @@ fn walk_dir_md(
     Ok(())
 }
 
-pub(crate) fn collect_meta_files(root_dir: &Path) -> Result<Vec<DiskFileStat>, FesError> {
+pub(crate) fn collect_meta_files(root_dir: &Path) -> Result<(Vec<DiskFileStat>, bool), FesError> {
     let kb_dir = root_dir.join(".kb");
     let meta_dir = kb_dir.join("meta");
     let kb_is_real_dir =
@@ -184,16 +181,16 @@ pub(crate) fn collect_meta_files(root_dir: &Path) -> Result<Vec<DiskFileStat>, F
         && std::fs::symlink_metadata(&meta_dir)
             .is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir());
     if !meta_is_real_dir {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     }
     let Ok(canon_root) = std::fs::canonicalize(root_dir) else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     };
     let Ok(canon_meta) = std::fs::canonicalize(&meta_dir) else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     };
     if !canon_meta.starts_with(&canon_root) {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     }
     let mut out = Vec::new();
     let entries = std::fs::read_dir(&meta_dir).map_err(|err| {
@@ -208,20 +205,21 @@ pub(crate) fn collect_meta_files(root_dir: &Path) -> Result<Vec<DiskFileStat>, F
         let Some(name_str) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
         };
-        if is_fes2_temp_file(&name_str) || !name_str.ends_with(".jsonl") {
+        if is_fes2_temp_file(&name_str)
+            || !name_str.ends_with(".jsonl")
+            || name_str.contains('/')
+            || name_str.contains('\\')
+        {
             continue;
         }
         let meta = std::fs::symlink_metadata(&path)
             .map_err(|err| io_to_fes_error(&err, err.to_string()))?;
-        if !meta.file_type().is_symlink()
-            && meta.is_file()
-            && std::fs::canonicalize(&path).is_ok_and(|c| c.starts_with(&canon_root))
-        {
+        if !meta.file_type().is_symlink() && meta.is_file() {
             out.push(stat_for_path(root_dir, path, &meta));
         }
     }
     out.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
-    Ok(out)
+    Ok((out, true))
 }
 
 pub(crate) fn collect_artifact_manifest_stat(
@@ -281,36 +279,6 @@ pub(crate) fn collect_artifact_manifest_stat(
         ));
     }
     Ok((Some(stat_for_path(root_dir, manifest_path, &meta)), None))
-}
-
-pub(crate) fn load_artifact_superseded_layers(
-    kb: &str,
-    manifest_stat: Option<&DiskFileStat>,
-    warnings: &mut Vec<String>,
-) -> SupersededLayerIndex {
-    let Some(stat) = manifest_stat else {
-        return SupersededLayerIndex::default();
-    };
-    let raw = match read_file_nofollow_to_string(&stat.abs_path) {
-        Ok(raw) => raw,
-        Err(err) => {
-            warnings.push(format!(
-                "{kb}:{}: unreadable artifact manifest: {err}",
-                stat.rel_path
-            ));
-            return SupersededLayerIndex::default();
-        }
-    };
-    match parse_artifact_manifest_jsonl(&raw) {
-        Ok(records) => compute_superseded_layers(&records),
-        Err(err) => {
-            warnings.push(format!(
-                "{kb}:{}: corrupt artifact manifest: {}",
-                stat.rel_path, err.message
-            ));
-            SupersededLayerIndex::default()
-        }
-    }
 }
 
 fn stat_for_path(base: &Path, abs_path: PathBuf, meta: &std::fs::Metadata) -> DiskFileStat {
@@ -494,27 +462,37 @@ fn is_symlink_or_missing(path: &Path) -> bool {
     }
 }
 
-pub(crate) fn read_entry_meta_records(
+pub(crate) fn read_entry_meta_records_fast(
     root_dir: &Path,
     eid: &EntryId,
+    meta_dir_verified: bool,
 ) -> Result<Vec<MetaRecord>, FesError> {
-    let kb_dir = root_dir.join(".kb");
-    let meta_dir = kb_dir.join("meta");
-    let meta_path = meta_dir.join(eid.encoded_meta_filename());
-    if is_symlink_or_missing(&kb_dir)
-        || is_symlink_or_missing(&meta_dir)
-        || is_symlink_or_missing(&meta_path)
-    {
+    let fname = eid.encoded_meta_filename();
+    if fname.contains('/') || fname.contains('\\') {
         return Ok(Vec::new());
     }
-    let (Ok(canon_root), Ok(canon_meta)) = (
-        std::fs::canonicalize(root_dir),
-        std::fs::canonicalize(&meta_path),
-    ) else {
+    let kb_dir = root_dir.join(".kb");
+    let meta_dir = kb_dir.join("meta");
+    let meta_path = meta_dir.join(fname);
+    if !meta_dir_verified && (is_symlink_or_missing(&kb_dir) || is_symlink_or_missing(&meta_dir)) {
+        return Ok(Vec::new());
+    }
+    let Ok(meta) = std::fs::symlink_metadata(&meta_path) else {
         return Ok(Vec::new());
     };
-    if !canon_meta.starts_with(&canon_root) {
+    if meta.file_type().is_symlink() || !meta.is_file() {
         return Ok(Vec::new());
+    }
+    if !meta_dir_verified {
+        let (Ok(canon_root), Ok(canon_meta)) = (
+            std::fs::canonicalize(root_dir),
+            std::fs::canonicalize(&meta_dir),
+        ) else {
+            return Ok(Vec::new());
+        };
+        if !canon_meta.starts_with(&canon_root) {
+            return Ok(Vec::new());
+        }
     }
     let raw = read_file_nofollow_to_bytes(&meta_path).map_err(|err| {
         FesError::new(

@@ -68,7 +68,7 @@ impl SqlFilterPlan {
         Ok(plan)
     }
 
-    fn where_sql(&self) -> String {
+    pub(crate) fn where_sql(&self) -> String {
         if self.where_parts.is_empty() {
             "1 = 1".to_owned()
         } else {
@@ -76,11 +76,19 @@ impl SqlFilterPlan {
         }
     }
 
-    fn cte_prefix(&self) -> &str {
+    pub(crate) fn cte_prefix(&self) -> &str {
         &self.cte_sql
     }
 
-    fn combined_args(&self) -> Vec<SqlValue> {
+    pub(crate) fn cte_args(&self) -> &[SqlValue] {
+        &self.cte_args
+    }
+
+    pub(crate) fn filter_args(&self) -> &[SqlValue] {
+        &self.args
+    }
+
+    pub(crate) fn combined_args(&self) -> Vec<SqlValue> {
         let mut out = Vec::with_capacity(self.cte_args.len() + self.args.len());
         out.extend(self.cte_args.iter().cloned());
         out.extend(self.args.iter().cloned());
