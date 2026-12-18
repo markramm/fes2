@@ -45,3 +45,7 @@ By contrast, protocol column typos (`temporal.overlap`), bad ranges (`2025-13`) 
 - Each case above returns `INVALID_ARGUMENT` (exit 1) with a `did_you_mean` where a near match exists, on CLI, REST and MCP.
 - Fields declared on any type in the queried KBs, or present in the dynamic field index, are not errors.
 - A field that exists in some searched KBs but not others is reported in `filters`, not as an error.
+## Also: `IN` cannot quote values containing commas
+
+`IN` splits on commas with no quoting, so a value such as `washington, dc` cannot appear in a list: `--where 'locatable.address IN washington, dc,washington d.c'` is parsed into the wrong values and returns a wrong count, with no error. This affects every field. Add quoting (for example `IN "washington, dc","washington d.c"`), document it, and reject an unbalanced quote with `INVALID_ARGUMENT`.
+
