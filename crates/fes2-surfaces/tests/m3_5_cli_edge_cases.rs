@@ -331,7 +331,7 @@ fn cli_registry_markdown_and_defaults_preservation() {
     std::fs::write(
         &cfg_path,
         format!(
-            "default_library = \"prod\"\n\n[defaults]\nformat = \"text\"\n\n[[extra_profiles]]\nname = \"ops\"\n\n[libraries.sibling]\nkeep = \"{}\"\n",
+            "default_library = \"prod\"\n\n[defaults]\nformat = \"text\"\n\n[[extra_profiles]]\nname = \"ops\"\n\n[libraries.sibling]\nkeep = '{}'\n",
             kb_dir.display()
         ),
     )

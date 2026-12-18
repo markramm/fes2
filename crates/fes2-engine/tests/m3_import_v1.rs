@@ -168,11 +168,11 @@ custom_banner = "keep-me"
 enabled = true
 
 [libraries.prod]
-existing = {{ path = "{}", retention_ttl_days = 45 }}
-conflict = "{}"
+existing = {{ path = '{}', retention_ttl_days = 45 }}
+conflict = '{}'
 
 [libraries.archive]
-other = "{}"
+other = '{}'
 "#,
             canon_existing.display(),
             canon_conflict_old.display(),

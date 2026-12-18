@@ -79,7 +79,7 @@ fn schemaless_subdir_resolves_registered_kb_and_docs_repo_does_not_hijack_defaul
     )?;
 
     let cfg = format!(
-        "default_library = \"main\"\n\n[libraries.main]\nnotes = \"{}\"\nother = \"{}\"\n",
+        "default_library = \"main\"\n\n[libraries.main]\nnotes = '{}'\nother = '{}'\n",
         reg_schemaless.display(),
         second_kb.display(),
     );

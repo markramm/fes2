@@ -432,7 +432,7 @@ fn batch_and_query_batch_respect_library_mismatch_and_no_daemon_bypass() {
     std::fs::write(
         &cfg_path,
         format!(
-            "default_library = \"lib-a\"\n[libraries.lib-a]\nka = \"{}\"\n[libraries.lib-b]\nkb = \"{}\"\n",
+            "default_library = \"lib-a\"\n[libraries.lib-a]\nka = '{}'\n[libraries.lib-b]\nkb = '{}'\n",
             kb_a.display(),
             kb_b.display()
         ),

@@ -73,7 +73,7 @@ fn seed_cli_import_v1_fixture() -> CliImportFixture {
     std::fs::write(
         &fes_cfg,
         format!(
-            "default_library = \"main\"\ntop_flag = \"keep\"\n\n[libraries.sibling]\nsib = \"{}\"\n",
+            "default_library = \"main\"\ntop_flag = \"keep\"\n\n[libraries.sibling]\nsib = '{}'\n",
             kb_sib.display()
         ),
     )
@@ -234,7 +234,7 @@ fn cli_kb_import_v1_jsonl_ids_and_markdown_edge_formats() {
     std::fs::write(
         &fx.fes_cfg,
         format!(
-            "default_library = \"main\"\n\n[libraries.main]\ncustom-one = \"{}\"\n",
+            "default_library = \"main\"\n\n[libraries.main]\ncustom-one = '{}'\n",
             conflict_dir.display()
         ),
     )

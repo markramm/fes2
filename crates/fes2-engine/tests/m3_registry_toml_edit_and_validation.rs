@@ -85,10 +85,10 @@ trusted_library_files = [
 
 [libraries.prod]
 # Inline table comment
-existing = {{ path = "{}", retention_ttl_days = 30 }} # inline kb comment
+existing = {{ path = '{}', retention_ttl_days = 30 }} # inline kb comment
 
 [libraries.sibling]
-keep = "{}" # sibling comment
+keep = '{}' # sibling comment
 "#,
         kb_a.display(),
         kb_b.display()
@@ -194,7 +194,7 @@ fn concurrent_toml_edit_writes_preserve_comments_and_lose_zero_entries() {
     std::fs::write(
         &cfg_path,
         format!(
-            "# Concurrency header comment\ndefault_library = \"pool\"\n\n[libraries.pool]\nseed = {{ path = \"{}\", retention_ttl_days = 7 }}\n",
+            "# Concurrency header comment\ndefault_library = \"pool\"\n\n[libraries.pool]\nseed = {{ path = '{}', retention_ttl_days = 7 }}\n",
             seed_kb.display()
         ),
     )

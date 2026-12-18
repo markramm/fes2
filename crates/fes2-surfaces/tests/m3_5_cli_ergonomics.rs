@@ -65,7 +65,7 @@ fn cli_kb_registry_add_discover_list_remove_atomic() {
     std::fs::write(
         &cfg_path,
         format!(
-            "default_library = \"main\"\nbanner = \"keep\"\n\n[libraries.sibling]\nkeep_kb = \"{}\"\n",
+            "default_library = \"main\"\nbanner = \"keep\"\n\n[libraries.sibling]\nkeep_kb = '{}'\n",
             ext_kb.display()
         ),
     )
@@ -138,7 +138,7 @@ fn cli_library_trust_unlocks_escaping_paths_preserving_siblings() {
     std::fs::write(
         &cfg_path,
         format!(
-            "default_library = \"main\"\nbanner = \"keep\"\n\n[libraries.sibling]\nkeep_kb = \"{}\"\n",
+            "default_library = \"main\"\nbanner = \"keep\"\n\n[libraries.sibling]\nkeep_kb = '{}'\n",
             ext_kb.display()
         ),
     )

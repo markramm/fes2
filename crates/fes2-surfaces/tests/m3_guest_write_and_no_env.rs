@@ -172,7 +172,7 @@ fn setup_competing_library_fixture(tmp: &Path) -> (PathBuf, String) {
     std::fs::write(
         &cfg_path,
         format!(
-            "default_library = \"prod\"\n[libraries.prod]\nalpha = \"{}\"\nbeta = {{ path = \"{}\", read_only = true }}\ngamma = \"{}\"\n",
+            "default_library = \"prod\"\n[libraries.prod]\nalpha = '{}'\nbeta = {{ path = '{}', read_only = true }}\ngamma = '{}'\n",
             kb_a.display(),
             kb_b2.display(),
             kb_c.display()
@@ -485,7 +485,7 @@ fn cli_library_which_and_diff_sanitize_control_chars_in_human_output() {
     std::fs::write(
         &other_toml,
         format!(
-            "library = \"other\\u001b[32m|lib\"\n[kbs]\nalpha = {{ path = \"{}\", read_only = true }}\n",
+            "library = \"other\\u001b[32m|lib\"\n[kbs]\nalpha = {{ path = '{}', read_only = true }}\n",
             kb_a.display()
         ),
     )

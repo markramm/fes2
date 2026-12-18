@@ -365,7 +365,7 @@ fn library_which_and_diff_detect_shadowed_configs_and_drift() {
     std::fs::write(
         &active_cfg,
         format!(
-            "default_library = \"fallback\"\n\n[libraries.prod]\nalpha = \"{}\"\nbeta = {{ path = \"{}\", read_only = true }}\ngamma = \"{}\"\n\n[libraries.fallback]\nalpha = \"{}\"\n",
+            "default_library = \"fallback\"\n\n[libraries.prod]\nalpha = '{}'\nbeta = {{ path = '{}', read_only = true }}\ngamma = '{}'\n\n[libraries.fallback]\nalpha = '{}'\n",
             kb_a.display(),
             kb_b2.display(),
             kb_c.display(),
@@ -381,7 +381,7 @@ fn library_which_and_diff_detect_shadowed_configs_and_drift() {
     std::fs::write(
         &xdg_cfg,
         format!(
-            "default_library = \"xdg-lib\"\n[libraries.xdg-lib]\nalpha = \"{}\"\n",
+            "default_library = \"xdg-lib\"\n[libraries.xdg-lib]\nalpha = '{}'\n",
             kb_a.display()
         ),
     )
@@ -454,10 +454,7 @@ fn library_diff_reports_clean_no_drift_and_no_competing_config() {
     let mirror_toml = tmp.path().join("mirror.fes2-library.toml");
     std::fs::write(
         &mirror_toml,
-        format!(
-            "library = \"mirror\"\n[kbs]\nsolo = \"{}\"\n",
-            solo.display()
-        ),
+        format!("library = \"mirror\"\n[kbs]\nsolo = '{}'\n", solo.display()),
     )
     .unwrap();
     let no_drift = library_diff(&solo, false, Some(&mirror_toml)).unwrap();
@@ -476,10 +473,7 @@ fn library_diff_reports_clean_no_drift_and_no_competing_config() {
     let ro_toml = tmp.path().join("ro.fes2-library.toml");
     std::fs::write(
         &ro_toml,
-        format!(
-            "library = \"ro-lib\"\n[kbs]\nro = \"{}\"\n",
-            ro_kb.display()
-        ),
+        format!("library = \"ro-lib\"\n[kbs]\nro = '{}'\n", ro_kb.display()),
     )
     .unwrap();
     let ro_diff = library_diff(&ro_kb, false, Some(&ro_toml)).unwrap();

@@ -68,7 +68,7 @@ fn seed_two_libraries(root: &Path, cache: &Path) -> Result<(PathBuf, PathBuf), B
     std::fs::write(
         &cfg_path,
         format!(
-            "default_library = \"lib-a\"\n\n[libraries.lib-a]\nka = \"{}\"\n\n[libraries.lib-b]\nkb = \"{}\"\n",
+            "default_library = \"lib-a\"\n\n[libraries.lib-a]\nka = '{}'\n\n[libraries.lib-b]\nkb = '{}'\n",
             kb_a.display(),
             kb_b.display()
         ),

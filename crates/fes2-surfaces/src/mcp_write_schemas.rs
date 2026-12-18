@@ -188,7 +188,7 @@ fn queue_act_tool() -> Value {
                 "ids": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "commit: entry IDs." },
                 "message": str_prop("commit: Git message."),
                 "embed": bool_prop("sync: build embeddings."),
-                "worker_id": str_prop("Worker ID (required: claim/heartbeat)."),
+                "worker_id": str_prop("Worker ID (req: claim/heartbeat; opt: transition/park/etc.)."),
                 "run_id": str_prop("Run ID (claim/pull_next)."),
                 "ttl_secs": { "type": "integer", "minimum": MIN_LEASE_TTL_SECS, "maximum": MAX_LEASE_TTL_SECS, "description": "Lease TTL secs (default 1800)." },
                 "to_status": str_prop("transition: target status."),

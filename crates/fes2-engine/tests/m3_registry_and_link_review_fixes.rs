@@ -125,7 +125,7 @@ fn untrust_matches_deleted_manifest_stored_with_relative_dot_and_symlinked_paths
     std::fs::write(
         &cfg_path,
         format!(
-            "trusted_library_files = [\"{}\"]\n",
+            "trusted_library_files = ['{}']\n",
             deleted_manifest.display()
         ),
     )

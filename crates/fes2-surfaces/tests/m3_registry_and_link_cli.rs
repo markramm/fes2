@@ -56,7 +56,7 @@ fn cli_kb_add_replace_guard_and_comment_preservation() {
     std::fs::write(
         &cfg_path,
         format!(
-            "# Operator header\ndefault_library = \"work\"\n\n[libraries.work]\nalpha = {{ path = \"{}\", retention_ttl_days = 14 }} # inline\n",
+            "# Operator header\ndefault_library = \"work\"\n\n[libraries.work]\nalpha = {{ path = '{}', retention_ttl_days = 14 }} # inline\n",
             kb_a.display()
         ),
     )
@@ -127,7 +127,7 @@ fn cli_library_list_and_untrust_preserve_comments_and_sanitize() {
     std::fs::write(
         &cfg_path,
         format!(
-            "# Header comment\ndefault_library = \"work\"\n\n[libraries.work]\nalpha = \"{}\"\n",
+            "# Header comment\ndefault_library = \"work\"\n\n[libraries.work]\nalpha = '{}'\n",
             kb_a.display()
         ),
     )

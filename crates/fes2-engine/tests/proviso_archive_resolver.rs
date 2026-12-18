@@ -313,7 +313,7 @@ fn library_and_kb_archive_config_supports_cas_and_proviso_with_trust_rules() {
     fs::write(
         workspace.join(".fes2-library.toml"),
         format!(
-            "library = \"archive-lib\"\n[kbs]\nnotes = \"notes\"\n[archives.ext]\npath = \"{}\"\nkind = \"proviso_manifest\"\n",
+            "library = \"archive-lib\"\n[kbs]\nnotes = \"notes\"\n[archives.ext]\npath = '{}'\nkind = \"proviso_manifest\"\n",
             external_dir.display()
         ),
     )

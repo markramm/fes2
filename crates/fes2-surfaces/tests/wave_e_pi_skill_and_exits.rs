@@ -326,7 +326,7 @@ fn config_toml_read_only_mount_blocks_cli_mutations() {
     std::fs::write(
         &cfg_path,
         format!(
-            "default_library = \"ro-lib\"\n[libraries.ro-lib]\nres = {{ path = \"{}\", read_only = true }}\n",
+            "default_library = \"ro-lib\"\n[libraries.ro-lib]\nres = {{ path = '{}', read_only = true }}\n",
             kb_dir.display()
         ),
     )

@@ -75,10 +75,10 @@ trusted_library_files = ["/existing/one/.fes2-library.toml"]
 flag = true
 
 [libraries.prod]
-existing = {{ path = "{}", retention_ttl_days = 30 }}
+existing = {{ path = '{}', retention_ttl_days = 30 }}
 
 [libraries.sibling]
-other = "{}"
+other = '{}'
 "#,
         kb_a.display(),
         kb_b.display()

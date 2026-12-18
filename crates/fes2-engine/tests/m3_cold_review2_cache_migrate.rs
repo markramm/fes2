@@ -93,7 +93,7 @@ fn migrate_and_pin_reject_escaping_library_toml_paths_and_out_symlinks() {
     let abs_outside = outside.to_string_lossy().replace('\\', "/");
     for bad_toml in [
         "library = \"evil\"\n\n[kbs.evil]\npath = \"../../pwn\"\n".to_owned(),
-        format!("library = \"evil\"\n\n[kbs.evil]\npath = \"{abs_outside}\"\n"),
+        format!("library = \"evil\"\n\n[kbs.evil]\npath = '{abs_outside}'\n"),
         "library = \"evil\"\n\n[kbs]\nevil = \"../../pwn\"\n".to_owned(),
         "library = \"evil\"\n\n[kbs.evil]\npath = \"/tmp/pwn\"\n".to_owned(),
     ] {

@@ -88,10 +88,10 @@ name = "fast"
 budget = 1200
 
 [libraries.main]
-alpha = "{}"
+alpha = '{}'
 
 [libraries.archive]
-alpha = "{}"
+alpha = '{}'
 "#,
         kb_a.display(),
         kb_b.display()
@@ -131,7 +131,7 @@ alpha = "{}"
     std::fs::write(
         &cfg_path,
         format!(
-            "[libraries.one]\nshared = \"{}\"\n[libraries.two]\nshared = \"{}\"\n",
+            "[libraries.one]\nshared = '{}'\n[libraries.two]\nshared = '{}'\n",
             kb_a.display(),
             kb_b.display()
         ),
@@ -183,7 +183,7 @@ fn discover_skips_invalid_hidden_template_existing_and_conflicting_kbs() {
     std::fs::write(
         &cfg_path,
         format!(
-            "default_library = \"main\"\n\n[libraries.main]\nexisting-kb = \"{}\"\nconflict-kb = \"{}\"\n",
+            "default_library = \"main\"\n\n[libraries.main]\nexisting-kb = '{}'\nconflict-kb = '{}'\n",
             canon_existing.display(),
             canon_outside.display()
         ),
