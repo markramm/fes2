@@ -16,7 +16,7 @@ fn radius_to_lat_deg(radius_km: f64) -> f64 {
     (radius_km / EARTH_RADIUS_KM).to_degrees() + RTREE_F32_PAD_DEG
 }
 
-fn scope_in_clause(scope: &ReadScope, col: &str) -> Option<(String, Vec<SqlValue>)> {
+pub(crate) fn scope_in_clause(scope: &ReadScope, col: &str) -> Option<(String, Vec<SqlValue>)> {
     let kbs = scope.kbs();
     if kbs.is_empty() {
         return None;
