@@ -1,12 +1,20 @@
 #![allow(clippy::unwrap_used)]
 
+#[cfg(unix)]
 use fes2_engine::Authorizer;
+#[cfg(unix)]
 use fes2_model::{Capability, Principal};
+#[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
 use serde_json::{json, Value};
-use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::io::Read;
+use std::io::Write;
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
+#[cfg(unix)]
 use std::sync::Arc;
 use tempfile::TempDir;
 
@@ -112,6 +120,7 @@ impl Fixture {
         self.run_json(&args, env)
     }
 
+    #[cfg(unix)]
     fn daemon(&self, tag: &str, authz: Option<Arc<dyn Authorizer>>) -> TestResult<DaemonHandle> {
         Ok(start_daemon(DaemonConfig {
             cwd: self.root.clone(),
@@ -125,7 +134,9 @@ impl Fixture {
     }
 }
 
+#[cfg(unix)]
 struct AlphaScratchAuthorizer;
+#[cfg(unix)]
 impl Authorizer for AlphaScratchAuthorizer {
     fn permits(&self, _p: &Principal, kb: &str, _c: Capability) -> bool {
         matches!(kb, "alpha" | "scratch")
@@ -139,6 +150,7 @@ fn str_list<'a>(val: &'a Value, key: &str) -> Vec<&'a str> {
         .unwrap_or_default()
 }
 
+#[cfg(unix)]
 fn http_req(
     daemon: &DaemonHandle,
     token: &str,
@@ -176,6 +188,7 @@ fn http_req(
     ))
 }
 
+#[cfg(unix)]
 fn run_mcp_batch(cwd: &Path, cache_dir: &Path, requests: &[Value]) -> TestResult<Vec<Value>> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_fes2"))
         .env("FES2_CACHE_DIR", cache_dir)
@@ -272,6 +285,7 @@ fn exclusions_work_across_lexical_facets_and_hash_semantic_hybrid() -> TestResul
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn transparency_reports_dropped_filters_truncation_and_text_sanitization() -> TestResult {
     let fx = Fixture::new()?;
@@ -430,6 +444,7 @@ fn cli_query_batch_merges_defaults_handles_plain_and_json_and_rejects_bad_input(
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn get_outline_works_across_cli_http_mcp_and_matches_section_spans() -> TestResult {
     let fx = Fixture::new()?;
@@ -516,6 +531,7 @@ fn get_outline_works_across_cli_http_mcp_and_matches_section_spans() -> TestResu
     Ok(())
 }
 
+#[cfg(unix)]
 fn assert_http_outline_and_schema(fx: &Fixture, expected_headings: &Value) -> TestResult {
     let daemon = fx.daemon("http", None)?;
     let tok = daemon.token().to_owned();
@@ -560,6 +576,7 @@ fn assert_http_outline_and_schema(fx: &Fixture, expected_headings: &Value) -> Te
     Ok(())
 }
 
+#[cfg(unix)]
 fn assert_mcp_outline_and_exclusions(fx: &Fixture, expected_headings: &Value) -> TestResult {
     let mcp = run_mcp_batch(
         &fx.root,

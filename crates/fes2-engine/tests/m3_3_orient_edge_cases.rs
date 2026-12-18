@@ -1,9 +1,11 @@
 #![allow(clippy::unwrap_used)]
 
 use fes2_engine::{Authorizer, Engine};
+#[cfg(unix)]
+use fes2_model::ErrorCode;
 use fes2_model::{
-    Capability, CreateRequest, ErrorCode, MetaAppendRequest, MetaKind, OrientRequest, Outcome,
-    Principal, Request,
+    Capability, CreateRequest, MetaAppendRequest, MetaKind, OrientRequest, Outcome, Principal,
+    Request,
 };
 use serde_json::json;
 use std::collections::BTreeMap;

@@ -1,14 +1,18 @@
+#[cfg(unix)]
 use fes2_engine::Engine;
+#[cfg(unix)]
+use fes2_model::{InitRequest, InitTemplate, Request};
 use fes2_model::{
-    InitRequest, InitTemplate, Request, HTTP_API_VERSION, INDEX_SCHEMA_VERSION,
-    KB_SCHEMA_VERSION_MAX, KB_SCHEMA_VERSION_MIN, MCP_PROTOCOL_VERSION, MCP_STATIC_TOOL_COUNT,
-    MCP_TOOL_CONTRACT_VERSION,
+    HTTP_API_VERSION, INDEX_SCHEMA_VERSION, KB_SCHEMA_VERSION_MAX, KB_SCHEMA_VERSION_MIN,
+    MCP_PROTOCOL_VERSION, MCP_STATIC_TOOL_COUNT, MCP_TOOL_CONTRACT_VERSION,
 };
 use serde_json::Value;
 use std::error::Error;
+#[cfg(unix)]
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::Command;
+#[cfg(unix)]
 use std::time::Duration;
 use tempfile::TempDir;
 

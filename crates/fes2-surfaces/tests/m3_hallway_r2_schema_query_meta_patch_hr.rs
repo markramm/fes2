@@ -1,9 +1,13 @@
 #![allow(clippy::unwrap_used)]
 
+#[cfg(unix)]
 use fes2_model::Principal;
+#[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig};
+#[cfg(unix)]
 use fes2_surfaces::mcp::handle_mcp_message;
 use serde_json::{json, Value};
+#[cfg(unix)]
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::Command;
@@ -29,6 +33,7 @@ fn run_fes(cwd: &Path, cache_dir: &Path, args: &[&str]) -> (i32, String, String)
     )
 }
 
+#[cfg(unix)]
 fn http_request(daemon: &fes2_surfaces::daemon::DaemonHandle, raw_req: &str) -> String {
     let mut stream = daemon.open_http_pair_stream().unwrap();
     stream.write_all(raw_req.as_bytes()).unwrap();
@@ -38,6 +43,7 @@ fn http_request(daemon: &fes2_surfaces::daemon::DaemonHandle, raw_req: &str) -> 
     body.to_owned()
 }
 
+#[cfg(unix)]
 fn post_rpc(daemon: &fes2_surfaces::daemon::DaemonHandle, payload: &Value) -> Value {
     let addr = daemon.http_addr();
     let tok = daemon.token();
@@ -147,6 +153,7 @@ fn compact_schema_collapses_large_enums_and_objects_vs_verbose_and_single_type()
     assert!(role_str.contains("role_descriptor_20"));
 }
 
+#[cfg(unix)]
 fn seed_meta_query_kb(kb_dir: &Path, cache_dir: &Path) {
     std::fs::create_dir_all(kb_dir).unwrap();
     assert_eq!(
@@ -195,6 +202,7 @@ fn seed_meta_query_kb(kb_dir: &Path, cache_dir: &Path) {
     }
 }
 
+#[cfg(unix)]
 fn assert_meta_query_mcp_and_rpc(tmp_path: &Path, kb_dir: &Path, cache_dir: &Path) {
     let eng = fes2_engine::Engine::new(kb_dir).with_cache_dir(cache_dir);
     let mut sess = eng.open_session().unwrap();
@@ -257,6 +265,7 @@ fn assert_meta_query_mcp_and_rpc(tmp_path: &Path, kb_dir: &Path, cache_dir: &Pat
     daemon.shutdown();
 }
 
+#[cfg(unix)]
 #[test]
 fn query_has_meta_and_meta_kind_across_cli_mcp_and_http_rpc() {
     let tmp = TempDir::new().unwrap();

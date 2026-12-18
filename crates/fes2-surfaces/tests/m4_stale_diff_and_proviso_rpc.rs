@@ -1,13 +1,26 @@
+#[cfg(unix)]
 use chrono::{Duration as ChronoDuration, Utc};
-use fes2_engine::{Authorizer, Engine};
-use fes2_model::{Capability, CreateRequest, InitRequest, InitTemplate, Principal, Request};
+#[cfg(unix)]
+use fes2_engine::Authorizer;
+#[cfg(unix)]
+use fes2_engine::Engine;
+#[cfg(unix)]
+use fes2_model::{Capability, Principal};
+#[cfg(unix)]
+use fes2_model::{CreateRequest, InitRequest, InitTemplate, Request};
+#[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
-use serde_json::{json, Value};
+#[cfg(unix)]
+use serde_json::json;
+use serde_json::Value;
 use std::collections::BTreeMap;
+#[cfg(unix)]
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
+#[cfg(unix)]
 use std::sync::Arc;
+#[cfg(unix)]
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -37,6 +50,7 @@ fn run_fes_json(cwd: &Path, args: &[&str]) -> TestResult<(i32, Value, String)> {
     Ok((code, val, stderr))
 }
 
+#[cfg(unix)]
 fn http_req(
     daemon: &DaemonHandle,
     method: &str,
@@ -73,10 +87,12 @@ fn http_req(
     ))
 }
 
+#[cfg(unix)]
 fn post_rpc(daemon: &DaemonHandle, token: &str, req: &Value) -> TestResult<(u16, Value)> {
     http_req(daemon, "POST", "/api/v2/rpc", token, Some(req))
 }
 
+#[cfg(unix)]
 fn start_test_daemon(
     cwd: &Path,
     token_file: &Path,
@@ -252,6 +268,7 @@ fn stale_diff_cli_covers_block_field_heading_entry_and_removed_anchor() -> TestR
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn stale_diff_http_rpc_discovery_schema_and_mcp_15_tools() -> TestResult {
     let tmp = TempDir::new()?;
@@ -311,6 +328,7 @@ fn stale_diff_http_rpc_discovery_schema_and_mcp_15_tools() -> TestResult {
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn http_rpc_meta_ingest_proviso_verify_parity_and_sse() -> TestResult {
     let tmp = TempDir::new()?;
@@ -408,6 +426,7 @@ fn http_rpc_meta_ingest_proviso_verify_parity_and_sse() -> TestResult {
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn http_rpc_meta_ingest_proviso_sweep_parity() -> TestResult {
     let tmp = TempDir::new()?;
@@ -460,8 +479,10 @@ fn http_rpc_meta_ingest_proviso_sweep_parity() -> TestResult {
     Ok(())
 }
 
+#[cfg(unix)]
 struct MultiRoleAuthorizer;
 
+#[cfg(unix)]
 impl Authorizer for MultiRoleAuthorizer {
     fn permits(&self, principal: &Principal, kb: &str, cap: Capability) -> bool {
         match principal.actor.as_str() {
@@ -476,6 +497,7 @@ impl Authorizer for MultiRoleAuthorizer {
     }
 }
 
+#[cfg(unix)]
 fn seed_authz_library(root: &Path) -> TestResult {
     let bootstrap = Engine::new(root).with_cache_dir(root.join("cache"));
     for name in ["public", "secret", "ro-mount", "ro-schema"] {
@@ -514,6 +536,7 @@ fn seed_authz_library(root: &Path) -> TestResult {
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn http_rpc_enforces_authorizer_read_scope_and_read_only_mounts_and_schemas() -> TestResult {
     let tmp = TempDir::new()?;

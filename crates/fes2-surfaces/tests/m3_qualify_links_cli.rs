@@ -1,10 +1,14 @@
 #![allow(clippy::unwrap_used)]
 
+#[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig};
 use serde_json::{json, Value};
-use std::io::{Read, Write};
+#[cfg(unix)]
+use std::io::Read;
+use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
+#[cfg(unix)]
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -227,6 +231,7 @@ fn mcp_exposes_lint_summary_and_15_tools() {
     assert!(!mcp_text.contains("[ERROR]"), "{mcp_text}");
 }
 
+#[cfg(unix)]
 #[test]
 fn http_discovery_and_rpc_expose_lint_summary() {
     let tmp = TempDir::new().unwrap();

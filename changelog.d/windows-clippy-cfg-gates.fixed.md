@@ -1,0 +1,1 @@
+Windows CI: gate Unix-only imports, helpers and daemon-driven tests behind `cfg(unix)` so `cargo clippy --no-default-features -D warnings` passes on `windows-latest`. The daemon stays Unix-only (token generation, the HTTP test stream and the Unix socket), so tests that start it run on Unix only.

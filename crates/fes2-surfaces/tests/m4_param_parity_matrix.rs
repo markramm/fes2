@@ -1,3 +1,6 @@
+// The harness drives the daemon over `DaemonHandle::open_http_pair_stream`,
+// which is Unix-only.
+#![cfg(unix)]
 #![allow(clippy::unwrap_used)]
 use fes2_model::param_bounds::{
     MAX_BUDGET_WORDS, MAX_LEASE_TTL_SECS, MAX_NEIGHBOR_DEPTH, MAX_QUERY_LIMIT, MAX_QUERY_OFFSET,

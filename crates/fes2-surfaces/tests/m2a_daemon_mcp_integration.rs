@@ -1,10 +1,18 @@
+#[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
 use serde_json::{json, Value};
-use std::io::{BufRead, BufReader, Read, Write};
+#[cfg(unix)]
+use std::io::BufRead;
+#[cfg(unix)]
+use std::io::BufReader;
+#[cfg(unix)]
+use std::io::Read;
+use std::io::Write;
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Command, Stdio};
+#[cfg(unix)]
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -47,6 +55,7 @@ fn run_fes(
     Ok((code, parsed, stderr))
 }
 
+#[cfg(unix)]
 fn http_exchange(daemon: &DaemonHandle, req_raw: &str) -> Result<(u16, String, String), String> {
     let mut stream = daemon
         .open_http_pair_stream()
@@ -393,6 +402,7 @@ fn mcp_stdio_lists_15_tools_and_enforces_write_validation() {
     assert_eq!(lines[4]["result"]["structuredContent"]["total"], 1);
 }
 
+#[cfg(unix)]
 #[test]
 fn serve_daemon_enforces_loopback_guards_and_token_auth() {
     let tmp = TempDir::new().unwrap();
@@ -473,6 +483,7 @@ fn serve_daemon_enforces_loopback_guards_and_token_auth() {
     daemon.shutdown();
 }
 
+#[cfg(unix)]
 #[test]
 fn serve_daemon_streams_sse_mcp_and_routes_cli_with_wal_fallback() {
     let tmp = TempDir::new().unwrap();

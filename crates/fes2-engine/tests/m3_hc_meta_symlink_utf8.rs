@@ -1,9 +1,11 @@
 use fes2_engine::Engine;
 use fes2_model::{
     CreateRequest, EpistemicState, ErrorCode, FesError, GetRequest, InitRequest, InitTemplate,
-    LintRequest, MetaAppendRequest, MetaKind, MetaListRequest, MetaOutcome, OrientRequest, Outcome,
-    PatchOp, PatchRequest, QueryRequest, Request, VerificationStatus,
+    LintRequest, MetaAppendRequest, MetaKind, MetaOutcome, Outcome, PatchOp, PatchRequest,
+    QueryRequest, Request, VerificationStatus,
 };
+#[cfg(unix)]
+use fes2_model::{MetaListRequest, OrientRequest};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::Path;
