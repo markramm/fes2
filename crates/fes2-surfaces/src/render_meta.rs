@@ -1,5 +1,8 @@
-use crate::render::{epistemic_badge, RenderView};
+use crate::render::{epistemic_badge, RenderOptions, RenderView};
 use crate::render_markdown::esc_cell;
+use crate::render_sanitize::{
+    is_id_or_ref_value, sanitize_terminal_inline as s_in, sanitize_terminal_multiline as s_ml,
+};
 use fes2_model::{
     MetaInlineOutcome, MetaKind, MetaOutcome, MetaStaleDiffOutcome, NeighborsOutcome,
     StaleAnchorDiff, VerificationStatus,
@@ -14,43 +17,66 @@ pub(crate) fn truncate_utf8_single_line(raw: &str, max_chars: usize) -> String {
     let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut chars = collapsed.chars();
     let prefix: String = chars.by_ref().take(max_chars).collect();
+    let clean = s_in(&prefix);
     if chars.next().is_some() {
-        format!("{prefix}...")
+        format!("{clean}...")
     } else {
-        prefix
+        clean
     }
 }
 
-fn format_compact_field_value(val: &Value) -> String {
+fn format_untruncated_field_value(val: &Value) -> String {
     match val {
         Value::Null => "null".to_owned(),
         Value::Bool(b) => b.to_string(),
         Value::Number(n) => n.to_string(),
-        Value::String(s) => truncate_utf8_single_line(s, MAX_QUERY_FIELD_CHARS),
+        Value::String(s) => s_in(s),
+        Value::Array(items) => {
+            let parts: Vec<String> = items.iter().map(format_untruncated_field_value).collect();
+            format!("[{}]", parts.join(", "))
+        }
+        Value::Object(_) => s_in(&serde_json::to_string(val).unwrap_or_else(|_| "{}".to_owned())),
+    }
+}
+
+fn format_compact_field_value(key: &str, val: &Value, terminal: RenderOptions) -> String {
+    if terminal.is_wide_non_tty() && is_id_or_ref_value(key, val) {
+        return format_untruncated_field_value(val);
+    }
+    let field_max = terminal.compact_field_budget(MAX_QUERY_FIELD_CHARS);
+    let item_max = terminal.compact_field_budget(40);
+    match val {
+        Value::Null => "null".to_owned(),
+        Value::Bool(b) => b.to_string(),
+        Value::Number(n) => n.to_string(),
+        Value::String(s) => truncate_utf8_single_line(s, field_max),
         Value::Array(items) => {
             let parts: Vec<String> = items
                 .iter()
                 .map(|item| match item {
-                    Value::String(s) => truncate_utf8_single_line(s, 40),
+                    Value::String(s) => truncate_utf8_single_line(s, item_max),
                     Value::Null => "null".to_owned(),
                     Value::Bool(b) => b.to_string(),
                     Value::Number(n) => n.to_string(),
                     Value::Array(_) | Value::Object(_) => {
                         let raw = serde_json::to_string(item).unwrap_or_else(|_| "{}".to_owned());
-                        truncate_utf8_single_line(&raw, 40)
+                        truncate_utf8_single_line(&raw, item_max)
                     }
                 })
                 .collect();
-            truncate_utf8_single_line(&format!("[{}]", parts.join(", ")), MAX_QUERY_FIELD_CHARS)
+            truncate_utf8_single_line(&format!("[{}]", parts.join(", ")), field_max)
         }
         Value::Object(_) => {
             let raw = serde_json::to_string(val).unwrap_or_else(|_| "{}".to_owned());
-            truncate_utf8_single_line(&raw, MAX_QUERY_FIELD_CHARS)
+            truncate_utf8_single_line(&raw, field_max)
         }
     }
 }
 
-pub(crate) fn format_query_hit_fields(fields: &BTreeMap<String, Value>) -> Option<String> {
+pub(crate) fn format_query_hit_fields(
+    fields: &BTreeMap<String, Value>,
+    terminal: RenderOptions,
+) -> Option<String> {
     if fields.is_empty() {
         return None;
     }
@@ -60,7 +86,7 @@ pub(crate) fn format_query_hit_fields(fields: &BTreeMap<String, Value>) -> Optio
     let parts: Vec<String> = fields
         .iter()
         .filter(|(k, _)| !has_non_base || !matches!(k.as_str(), "id" | "title" | "type"))
-        .map(|(k, v)| format!("{k}={}", format_compact_field_value(v)))
+        .map(|(k, v)| format!("{}={}", s_in(k), format_compact_field_value(k, v, terminal)))
         .collect();
     (!parts.is_empty()).then(|| parts.join(", "))
 }
@@ -169,18 +195,18 @@ fn format_meta_record_line(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map_or_else(String::new, |v| format!(" verdict={v}"));
+        .map_or_else(String::new, |v| format!(" verdict={}", s_in(v)));
     let note_text = if compact {
         truncate_utf8_single_line(&rec.note, MAX_COMPACT_META_NOTE_CHARS)
     } else {
-        rec.note.clone()
+        s_ml(&rec.note)
     };
     format!(
         "  - {} {} {} ({}){}{}: {}",
-        rec.id,
+        s_in(&rec.id),
         rec.kind.as_str(),
-        rec.target,
-        rec.author,
+        s_in(&rec.target),
+        s_in(&rec.author),
         verdict_label,
         status_label,
         note_text
@@ -382,13 +408,21 @@ pub(crate) fn render_neighbors_text(n: &NeighborsOutcome) -> String {
     for e in &n.edges {
         let ep_str = crate::render::format_neighbor_status(e);
         let hop_tag = if e.hop > 1 {
-            format!(" [hop={} via={}]", e.hop, e.via.as_deref().unwrap_or("-"))
+            format!(
+                " [hop={} via={}]",
+                e.hop,
+                s_in(e.via.as_deref().unwrap_or("-"))
+            )
         } else {
             String::new()
         };
         lines.push(format!(
             "  {} --{}--> {}:{} [{}]{hop_tag}",
-            e.direction, e.relation, e.kb, e.id, ep_str
+            e.direction,
+            s_in(&e.relation),
+            s_in(&e.kb),
+            s_in(&e.id),
+            s_in(&ep_str)
         ));
     }
     lines.join("\n")

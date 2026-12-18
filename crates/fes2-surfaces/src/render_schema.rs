@@ -1,3 +1,6 @@
+use crate::render_sanitize::{
+    sanitize_terminal_inline as s_in, sanitize_terminal_multiline as s_ml,
+};
 use crate::render_schema_compact::compact_field_desc;
 use fes2_model::{LintOutcome, LintSeverity, MigrateOutcome, SchemaOutcome};
 
@@ -78,13 +81,13 @@ pub(crate) fn render_migrate_text(m: &MigrateOutcome) -> String {
     append_migrate_field_stats(m, &mut lines);
     for diff in &m.diffs {
         lines.push(String::new());
-        lines.push(diff.trim_end().to_owned());
+        lines.push(s_ml(diff.trim_end()));
     }
     for w in &m.warnings {
-        lines.push(format!("  warning: {w}"));
+        lines.push(format!("  warning: {}", s_in(w)));
     }
     for s in &m.skipped {
-        lines.push(format!("  skipped: {s}"));
+        lines.push(format!("  skipped: {}", s_in(s)));
     }
     lines.join("\n")
 }
@@ -167,14 +170,14 @@ pub(crate) fn render_lint_text(l: &LintOutcome) -> String {
             .map_or_else(String::new, |c| format!(" [{}]", c.as_str()));
         lines.push(format!(
             "  [{sev}] {}:{} ({}) [{}]{cls_tag}: {}",
-            f.kb,
-            f.path,
-            f.id.as_deref().unwrap_or("-"),
-            f.rule,
-            f.message
+            s_in(&f.kb),
+            s_in(&f.path),
+            s_in(f.id.as_deref().unwrap_or("-")),
+            s_in(&f.rule),
+            s_in(&f.message)
         ));
         if let Some(hint) = &f.hint {
-            lines.push(format!("    hint: {hint}"));
+            lines.push(format!("    hint: {}", s_in(hint)));
         }
     }
     if l.truncated {
@@ -187,9 +190,9 @@ pub(crate) fn render_schema_text(s: &SchemaOutcome, compact: bool) -> String {
     let mut lines = vec![format!("library: {}", s.library)];
     let mut any_collapsed = false;
     for kb in &s.kbs {
-        lines.push(format!("kb: {}", kb.kb));
+        lines.push(format!("kb: {}", s_in(&kb.kb)));
         if let Some(desc) = &kb.description {
-            lines.push(format!("  description: {desc}"));
+            lines.push(format!("  description: {}", s_in(desc)));
         }
         lines.push("  types:".to_owned());
         for (tname, tsum) in &kb.types {
@@ -266,7 +269,7 @@ fn render_type_summary(
         } else {
             fv.clone()
         };
-        let entry = format!("{fk}:{rendered_val}");
+        let entry = format!("{}:{}", s_in(fk), s_in(&rendered_val));
         if is_priority_schema_field(fk, fv, tsum) {
             priority_fields.push(entry);
         } else {
@@ -331,7 +334,7 @@ fn render_type_summary(
                             .map(str::trim)
                             .filter(|m| !m.is_empty())
                         {
-                            Some(msg) => format!("{base} — {msg}"),
+                            Some(msg) => format!("{base} — {}", s_in(msg)),
                             None => base,
                         }
                     })

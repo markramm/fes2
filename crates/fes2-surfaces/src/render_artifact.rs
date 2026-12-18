@@ -1,3 +1,6 @@
+use crate::render_sanitize::{
+    sanitize_terminal_inline as s_in, sanitize_terminal_multiline as s_ml,
+};
 use fes2_model::{ArtifactAttachOutcome, ArtifactSliceOutcome, ArtifactVerifyOutcome};
 
 pub(crate) fn render_artifact_attach_text(a: &ArtifactAttachOutcome) -> String {
@@ -57,14 +60,14 @@ pub(crate) fn render_artifact_verify_text(v: &ArtifactVerifyOutcome) -> String {
         let entry_tag = issue
             .entry_id
             .as_deref()
-            .map(|id| format!(" ({id})"))
+            .map(|id| format!(" ({})", s_in(id)))
             .unwrap_or_default();
         lines.push(format!(
             "  [ERROR] {}:{} [{}]{entry_tag}: {}",
-            issue.kb,
-            issue.path,
+            s_in(&issue.kb),
+            s_in(&issue.path),
             issue.kind.as_str(),
-            issue.message
+            s_in(&issue.message)
         ));
     }
     lines.join("\n")
@@ -82,15 +85,15 @@ pub(crate) fn render_artifact_slice_text(s: &ArtifactSliceOutcome) -> String {
         .unwrap_or_default();
     format!(
         "[{}] kb={} {} ({}, L{}..L{}/{}, slice_sha256={}){layer_tag}{vtl_tag}\n{}",
-        s.library,
-        s.kb,
-        s.source_hash,
-        s.locator,
+        s_in(&s.library),
+        s_in(&s.kb),
+        s_in(&s.source_hash),
+        s_in(&s.locator),
         s.start_line,
         s.end_line,
         s.total_lines,
-        s.slice_sha256,
-        s.content
+        s_in(&s.slice_sha256),
+        s_ml(&s.content)
     )
 }
 
@@ -137,10 +140,10 @@ pub(crate) fn render_artifact_verify_markdown(v: &ArtifactVerifyOutcome) -> Stri
         for issue in &v.issues {
             lines.push(format!(
                 "| `{}` | `{}` | `{}` | {} |",
-                issue.kb,
+                s_in(&issue.kb),
                 issue.kind.as_str(),
-                issue.path,
-                issue.message.replace('|', "\\|")
+                s_in(&issue.path),
+                s_in(&issue.message.replace('|', "\\|"))
             ));
         }
     }
@@ -150,13 +153,13 @@ pub(crate) fn render_artifact_verify_markdown(v: &ArtifactVerifyOutcome) -> Stri
 pub(crate) fn render_artifact_slice_markdown(s: &ArtifactSliceOutcome) -> String {
     format!(
         "## Artifact Slice `{}` (`{}`)\n\n- Lines: {}..{} / {}\n- `slice_sha256`: `{}`\n\n```text\n{}\n```",
-        s.layer_hash.as_deref().unwrap_or(&s.source_hash),
-        s.locator,
+        s_in(s.layer_hash.as_deref().unwrap_or(&s.source_hash)),
+        s_in(&s.locator),
         s.start_line,
         s.end_line,
         s.total_lines,
-        s.slice_sha256,
-        s.content
+        s_in(&s.slice_sha256),
+        s_ml(&s.content)
     )
 }
 

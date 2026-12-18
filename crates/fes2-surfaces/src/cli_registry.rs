@@ -1,6 +1,9 @@
 use crate::cli_args::{KbSubcommand, LibrarySubcommand, OutputFormat};
 use crate::render::render_error;
 use crate::render_markdown::esc_cell;
+use crate::render_sanitize::{
+    sanitize_terminal_inline as s_in, sanitize_terminal_multiline as s_ml,
+};
 use fes2_engine::{
     add_registered_kb, discover_and_register_kbs, import_v1_registry, list_registered_kbs,
     remove_registered_kb, trust_library_file,
@@ -75,8 +78,8 @@ fn render_registry_outcome(outcome: &RegistryOutcome, format: OutputFormat) -> S
         OutputFormat::Jsonl => render_registry_jsonl(outcome),
         OutputFormat::Yaml => serde_yaml::to_string(outcome).unwrap_or_else(|_| "---\n".to_owned()),
         OutputFormat::Ids => render_registry_ids(outcome),
-        OutputFormat::Text => render_registry_text(outcome),
-        OutputFormat::Markdown => render_registry_markdown(outcome),
+        OutputFormat::Text => s_ml(&render_registry_text(outcome)),
+        OutputFormat::Markdown => s_ml(&render_registry_markdown(outcome)),
     }
 }
 
@@ -223,10 +226,10 @@ fn render_import_v1_text(imp: &KbImportV1Outcome) -> String {
             notes.push("read_only".to_owned());
         }
         if let Some(desc) = &item.description {
-            notes.push(desc.clone());
+            notes.push(s_in(desc));
         }
         if let Some(reason) = &item.reason {
-            notes.push(reason.clone());
+            notes.push(s_in(reason));
         }
         let suffix = if notes.is_empty() {
             String::new()
@@ -235,7 +238,10 @@ fn render_import_v1_text(imp: &KbImportV1Outcome) -> String {
         };
         lines.push(format!(
             "  {} [{}] -> {}{}",
-            item.kb, item.action, item.path, suffix
+            s_in(&item.kb),
+            s_in(&item.action),
+            s_in(&item.path),
+            suffix
         ));
     }
     lines.join("\n")

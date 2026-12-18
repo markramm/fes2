@@ -6,6 +6,7 @@ use crate::render_artifact::{
 use crate::render_meta::{
     render_meta_inline_markdown, render_meta_markdown, render_meta_stale_diff_markdown,
 };
+use crate::render_sanitize::sanitize_terminal_inline as s_in;
 use fes2_model::{
     EntryProjection, EpistemicState, LintOutcome, LintSeverity, NeighborsOutcome, OrientOutcome,
     Outcome, QueryOutcome, SchemaOutcome,
@@ -49,11 +50,11 @@ pub(crate) fn render_markdown_outcome(outcome: &Outcome, view: RenderView) -> St
             let dry_tag = if w.dry_run { " (dry-run)" } else { "" };
             let mut out = format!(
                 "- **{}** (`{}`) [{}]{dry_tag} changed=`{}` hash=`{}`",
-                w.entry_ref,
-                w.path,
+                s_in(&w.entry_ref),
+                s_in(&w.path),
                 ep_badge(w.epistemic_state),
                 w.changed,
-                w.content_hash
+                s_in(&w.content_hash)
             );
             if let Some(diff) = &w.diff {
                 out.push_str("\n\n```diff\n");
@@ -61,7 +62,7 @@ pub(crate) fn render_markdown_outcome(outcome: &Outcome, view: RenderView) -> St
                 out.push_str("\n```");
             }
             for warn in &w.warnings {
-                out.push_str(&format!("\n- Warning: {warn}"));
+                out.push_str(&format!("\n- Warning: {}", s_in(warn)));
             }
             out
         }
@@ -100,7 +101,7 @@ pub(crate) fn render_markdown_outcome(outcome: &Outcome, view: RenderView) -> St
         | Outcome::QueuePullNext(_)
         | Outcome::QueueReview(_)
         | Outcome::Lease(_)
-        | Outcome::QueuePulse(_) => render_queue_markdown(outcome),
+        | Outcome::QueuePulse(_) => render_queue_markdown(outcome, view),
     }
 }
 
@@ -285,34 +286,37 @@ fn render_entry_markdown(e: &EntryProjection, hide_fields: bool) -> String {
         ""
     };
     let mut lines = vec![
-        format!("# {} (`{}`)", e.title, e.entry_ref),
+        format!("# {} (`{}`)", s_in(&e.title), s_in(&e.entry_ref)),
         String::new(),
         format!(
             "- KB: `{}` | Type: `{}` | Epistemic: `{}` | Path: `{}`{index_tag}",
-            e.kb,
-            e.entry_type,
+            s_in(&e.kb),
+            s_in(&e.entry_type),
             ep_badge(e.epistemic.state),
-            e.path
+            s_in(&e.path)
         ),
-        format!("- Hash: `{}`", e.content_hash),
+        format!("- Hash: `{}`", s_in(&e.content_hash)),
     ];
     if !hide_fields && !e.fields.is_empty() {
         let domain_fields: Vec<String> = e
             .fields
             .iter()
             .filter(|(k, _)| !matches!(k.as_str(), "id" | "title" | "type"))
-            .map(|(k, v)| format!("`{k}={v}`"))
+            .map(|(k, v)| format!("`{}={}`", s_in(k), s_in(&v.to_string())))
             .collect();
         if !domain_fields.is_empty() {
             lines.push(format!("- Fields: {}", domain_fields.join(", ")));
         }
     }
     if let Some(mf) = e.meta_fields.as_ref().filter(|m| !m.is_empty()) {
-        let pairs: Vec<String> = mf.iter().map(|(k, v)| format!("`{k}={v}`")).collect();
+        let pairs: Vec<String> = mf
+            .iter()
+            .map(|(k, v)| format!("`{}={}`", s_in(k), s_in(&v.to_string())))
+            .collect();
         lines.push(format!("- Meta fields: {}", pairs.join(", ")));
     }
     for warn in &e.warnings {
-        lines.push(format!("- Warning: {warn}"));
+        lines.push(format!("- Warning: {}", s_in(warn)));
     }
     lines.push(String::new());
     lines.push(e.body.trim_end().to_owned());
@@ -448,9 +452,9 @@ fn render_lint_markdown(l: &LintOutcome) -> String {
             let cls = f.classification.map_or("-", |c| c.as_str());
             lines.push(format!(
                 "| {sev} | `{}` | `{}` | `{}` | `{cls}` | {} |",
-                f.id.as_deref().unwrap_or("-"),
+                esc_cell(f.id.as_deref().unwrap_or("-")),
                 esc_cell(&f.path),
-                f.rule,
+                esc_cell(&f.rule),
                 esc_cell(&f.message)
             ));
         }
@@ -483,7 +487,7 @@ fn render_schema_markdown(s: &SchemaOutcome) -> String {
     lines.join("\n")
 }
 
-fn render_queue_markdown(outcome: &Outcome) -> String {
+fn render_queue_markdown(outcome: &Outcome, view: RenderView) -> String {
     match outcome {
         Outcome::QueueBoard(b) => {
             let mut lines = vec![format!("## Queue Board (`{}`)", b.library), String::new()];
@@ -560,14 +564,16 @@ fn render_queue_markdown(outcome: &Outcome) -> String {
         | Outcome::Migrate(_)
         | Outcome::CacheGc(_)
         | Outcome::Sync(_)
-        | Outcome::Health(_)) => {
-            crate::render::render_outcome(other, crate::cli_args::OutputFormat::Text)
-        }
+        | Outcome::Health(_)) => crate::render::render_outcome_with_view(
+            other,
+            crate::cli_args::OutputFormat::Text,
+            view,
+        ),
     }
 }
 
 pub(crate) fn esc_cell(raw: &str) -> String {
-    raw.replace('|', "\\|").replace('\n', " ")
+    s_in(&raw.replace('|', "\\|").replace('\n', " "))
 }
 
 fn ep_badge(state: EpistemicState) -> &'static str {

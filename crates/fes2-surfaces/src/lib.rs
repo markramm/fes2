@@ -48,6 +48,7 @@ mod render_markdown;
 mod render_meta;
 mod render_orient;
 pub mod render_queue;
+pub mod render_sanitize;
 pub mod render_schema;
 mod render_schema_compact;
 pub mod setup_skill;
@@ -105,7 +106,8 @@ where
         None => match std::env::current_dir() {
             Ok(d) => d,
             Err(err) => {
-                eprintln!("error: failed resolving current directory: {err}");
+                let msg = render_sanitize::sanitize_terminal_inline(&err.to_string());
+                eprintln!("error: failed resolving current directory: {msg}");
                 return 3;
             }
         },
@@ -166,6 +168,7 @@ fn render_view_for_command(cmd: &Commands) -> RenderView {
                 ..
             }
         ),
+        terminal: render_sanitize::RenderOptions::detect(),
     }
 }
 
@@ -197,7 +200,13 @@ fn render_and_exit_outcome(outcome: Outcome, format: OutputFormat, view: RenderV
 fn format_unreadable_kbs_warning(unreadable: &[fes2_model::UnreadableKb]) -> String {
     let names: Vec<String> = unreadable
         .iter()
-        .map(|u| format!("{} ({})", u.kb, u.error_code.as_str()))
+        .map(|u| {
+            format!(
+                "{} ({})",
+                render_sanitize::sanitize_terminal_inline(&u.kb),
+                u.error_code.as_str()
+            )
+        })
         .collect();
     format!(
         "warning: skipped {} unreadable KB(s): {}",
