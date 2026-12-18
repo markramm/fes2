@@ -79,20 +79,6 @@ pub struct InitRequest {
     pub template: InitTemplate,
 }
 
-/// Strategy for deriving pinned IDs when running `fes migrate --pin-ids`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum PinIdStrategy {
-    /// Filename stem (with KB-relative path fallback on collision).
-    #[default]
-    Stem,
-    /// ADR-0042 KB-relative path without `.md` extension (e.g. `notes/sub/item`).
-    Path,
-    /// Legacy Pyrite v1 title-slug algorithm (slugified `title` / H1 heading, fallback to stem).
-    #[serde(alias = "title_slug")]
-    TitleSlug,
-}
-
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 pub struct MigrateRequest {
     pub source: std::path::PathBuf,
@@ -109,27 +95,9 @@ pub struct MigrateRequest {
     /// Override target KB name during migration.
     #[serde(default)]
     pub kb_name: Option<String>,
-    /// Pre-flight ID pinning mode: insert missing `id:` lines while preserving existing IDs and bodies.
-    #[serde(default)]
-    pub pin_ids: bool,
-    /// ID derivation strategy for `--pin-ids` (`stem`, `path`, or `title-slug`).
-    #[serde(default)]
-    pub id_strategy: PinIdStrategy,
-    /// Normalize legacy `type:` spelling drift into canonical kebab-case schema type names.
-    #[serde(default)]
-    pub normalize_types: bool,
-    /// Optional YAML/JSON mapping file of explicit legacy-to-canonical type overrides.
-    #[serde(default)]
-    pub type_map: Option<std::path::PathBuf>,
-    /// Rewrite unambiguous bare `[[slug]]` cross-KB wikilinks to `[[target-kb:slug]]`.
-    #[serde(default)]
-    pub qualify_cross_kb_links: bool,
     /// Inverse mode: inline declared `.kb/meta/` fields/sub-keys back into entry frontmatter.
     #[serde(default)]
     pub inline: bool,
-    /// Explicit opt-in for legacy v1 hardcoded-key heuristic migration (default is false: move only declared `meta_fields`).
-    #[serde(default)]
-    pub legacy_v1_move: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

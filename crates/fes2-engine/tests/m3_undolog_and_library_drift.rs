@@ -242,13 +242,7 @@ fn migrate_out_rolls_back_partial_tree_on_midway_failure() {
         in_place: false,
         dry_run: false,
         force: false,
-        pin_ids: false,
-        id_strategy: fes2_model::PinIdStrategy::Stem,
         inline: false,
-        legacy_v1_move: false,
-        normalize_types: false,
-        type_map: Default::default(),
-        qualify_cross_kb_links: false,
         max_entries: None,
         kb_name: None,
     };

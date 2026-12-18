@@ -37,7 +37,7 @@ Every knowledge base is anchored by a `kb.yaml` (`version: 2`) at its root.
 (For CLI flags on the `fes schema` subcommand itself — `-k`, `-t`, `--verbose` — run `fes schema --help`.)
 
 1. TOP-LEVEL KEYS
-  version: 2                      # Active schema version (supported range: 1..=2; use `fes migrate` for v1)
+  version: 2                      # Active schema version (supported range: 1..=2; Format-1 opens in place)
   name: my-kb                     # Safe identifier [a-z0-9_-]
   description: \"...\"              # Shown in `fes orient` and `fes schema`
   read_only: false                # Optional KB-level write lock

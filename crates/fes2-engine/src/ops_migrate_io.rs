@@ -1,5 +1,4 @@
-use crate::ops_migrate::PreparedKb;
-use crate::ops_migrate_transform::TransformedEntry;
+use crate::ops_migrate::{PreparedEntry, PreparedKb};
 use crate::undo_log::UndoLog;
 use fes2_model::{EntryId, ErrorCode, FesError, MetaRecord, MigrateOutcome};
 use fes2_patch::{encode_meta_jsonl_line, parse_meta_jsonl};
@@ -169,7 +168,7 @@ pub(crate) fn copy_skipped_entries_to_out(
 /// preserving all existing records (including hand-added records) and avoiding duplicates.
 pub(crate) fn write_meta_file_merged(
     prep: &PreparedKb,
-    entry: &TransformedEntry,
+    entry: &PreparedEntry,
     outcome: &mut MigrateOutcome,
     undo: &mut UndoLog,
 ) -> Result<usize, FesError> {
@@ -519,7 +518,7 @@ pub(crate) fn write_library_toml_entries(
 
 pub(crate) fn filter_unencodable_meta_entries(
     kb_name: &str,
-    entries: &mut Vec<(PathBuf, TransformedEntry)>,
+    entries: &mut Vec<(PathBuf, PreparedEntry)>,
     skipped_paths: &mut Vec<PathBuf>,
     outcome: &mut MigrateOutcome,
     migrated_ids: &mut BTreeSet<(String, String)>,
@@ -546,15 +545,6 @@ pub(crate) fn filter_unencodable_meta_entries(
                 outcome.meta_records_written = outcome
                     .meta_records_written
                     .saturating_sub(entry.meta_records.len());
-                outcome.tier3_downgrades = outcome
-                    .tier3_downgrades
-                    .saturating_sub(entry.tier3_downgrades);
-                outcome.yaml_aliases_resolved = outcome
-                    .yaml_aliases_resolved
-                    .saturating_sub(entry.yaml_aliases_resolved);
-                outcome.relations_normalized = outcome
-                    .relations_normalized
-                    .saturating_sub(entry.relations_normalized);
                 migrated_ids.remove(&(kb_name.to_owned(), entry.id));
                 skipped_paths.push(rel_path);
                 continue;

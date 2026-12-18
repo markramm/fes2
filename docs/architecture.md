@@ -68,7 +68,7 @@ Dependencies flow strictly upward from leaf models to thin transport surfaces, e
 
 ## 3. Byte-Preserving CAS Patcher (`fes2-patch`)
 
-FeS2 never deserializes an existing `.md` file into a struct and re-emits YAML. Every mutation (`patch`, `link`, `queue transition|submit|review|park`, `migrate --pin-ids`):
+FeS2 never deserializes an existing `.md` file into a struct and re-emits YAML. Every mutation (`patch`, `link`, `queue transition|submit|review|park`, `migrate` declared `meta_fields:` extract & `--inline`):
 
 - Acquires a per-KB advisory lock (`flock`) and validates whole-file `blake3` `content_hash` (`--expect-hash`), refusing concurrent edits with retryable `CONFLICT`.
 - Preserves untouched lines, blank lines, key order, indentation (0/2/4+ spaces), and inline/header/trailing YAML comments byte-for-byte.

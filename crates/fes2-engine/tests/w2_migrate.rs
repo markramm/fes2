@@ -3,13 +3,13 @@
 use fes2_engine::Engine;
 use fes2_model::{
     EpistemicState, ErrorCode, GetRequest, LintRequest, MigrateRequest, NeighborsRequest, Outcome,
-    QueueReadyRequest, Request,
+    Request,
 };
 use std::path::Path;
 use std::process::Command;
 use tempfile::TempDir;
 
-fn write_v1_fixture(src: &Path) {
+fn write_declared_fixture(src: &Path) {
     let kb_a = src.join("alpha-kb");
     let kb_b = src.join("beta-kb");
     std::fs::create_dir_all(kb_a.join("claims")).unwrap();
@@ -18,18 +18,60 @@ fn write_v1_fixture(src: &Path) {
 
     std::fs::write(
         kb_a.join("kb.yaml"),
-        "name: alpha-kb\ndescription: Legacy v1 alpha KB\ntypes:\n  claim:\n    subdirectory: claims\n    fields:\n      review_stage:\n        type: select\n        values: [draft, verified]\n",
+        concat!(
+            "version: 1\n",
+            "name: alpha-kb\n",
+            "description: Declared meta alpha KB\n",
+            "types:\n",
+            "  claim:\n",
+            "    dir: claims\n",
+            "    meta_fields:\n",
+            "      - claims[].read\n",
+            "      - claims[].outcome\n",
+            "      - updates\n",
+            "    fields:\n",
+            "      review_stage:\n",
+            "        type: select\n",
+            "        options: [draft, verified]\n",
+            "  task:\n",
+            "    dir: tasks\n",
+            "    meta_fields:\n",
+            "      - work_log\n",
+        ),
     )
     .unwrap();
     std::fs::write(
         kb_b.join("kb.yaml"),
-        "name: beta-kb\ndescription: Legacy v1 beta KB\n",
+        "version: 1\nname: beta-kb\ndescription: Beta KB\n",
     )
     .unwrap();
 
     let body_a = "\r\n# Exact Claim Body\r\n\r\nFederal award 70CMSD26C00000006 obligated $13M in July 2026.\r\n";
     let entry_a = format!(
-        "---\nid: claim-one\ntitle: Claim One\ntype: claim\nsummary: Award 70CMSD26C00000006 obligated $13M.\nreview_stage: verified\nverification: source-verified\nlast_verified: 2026-08-01\nsource_template: &src_tpl\n  source_kind: primary\n  url: https://www.usaspending.gov/award/123\nclaims:\n  - id: c1\n    type: amount\n    value: \"Federal award 70CMSD26C00000006 obligated $13M in July 2026.\"\n    source_kind: primary\n    url: https://www.usaspending.gov/award/123\n    read: fetched\n  - id: c2\n    type: comment\n    value: \"Tier 3 blog commentary\"\n    source_kind: commentary\n    url: https://example.com/blog\n    read: fetched\nlinks:\n  - kb: beta-kb\n    target: beta-note\n    relation: supports\n    note: Primary record supports beta overview\n  - kb: gamma-kb\n    target: missing-ext\n    relation: related\nupdates:\n  - date: 2026-08-01\n    heading: Initial verification\n---{body_a}"
+        concat!(
+            "---\n",
+            "id: claim-one\n",
+            "title: Claim One\n",
+            "type: claim\n",
+            "summary: Award 70CMSD26C00000006 obligated $13M.\n",
+            "review_stage: verified\n",
+            "claims:\n",
+            "  - id: c1\n",
+            "    value: \"Federal award 70CMSD26C00000006 obligated $13M in July 2026.\"\n",
+            "    url: https://www.usaspending.gov/award/123\n",
+            "    read: fetched\n",
+            "    outcome: verified\n",
+            "links:\n",
+            "  - kb: beta-kb\n",
+            "    target: beta-note\n",
+            "    relation: supports\n",
+            "updates:\n",
+            "  - date: 2026-08-01\n",
+            "    heading: Initial verification\n",
+            "---",
+            "{}"
+        ),
+        body_a
     );
     std::fs::write(kb_a.join("claims/claim-one.md"), entry_a).unwrap();
 
@@ -41,11 +83,12 @@ fn write_v1_fixture(src: &Path) {
 }
 
 #[test]
-fn migrate_dry_run_and_out_preserve_bodies_shrink_fm_and_pass_sync_lint_queue() {
+fn migrate_dry_run_out_and_inline_roundtrip_preserve_bodies_and_pass_sync_lint() {
     let tmp = TempDir::new().unwrap();
-    let src = tmp.path().join("v1-src");
-    let out = tmp.path().join("v2-out");
-    write_v1_fixture(&src);
+    let src = tmp.path().join("src-ws");
+    let out = tmp.path().join("extracted-ws");
+    let inlined = tmp.path().join("inlined-ws");
+    write_declared_fixture(&src);
 
     let engine = Engine::new(&src);
     let Outcome::Migrate(dry) = engine
@@ -53,7 +96,6 @@ fn migrate_dry_run_and_out_preserve_bodies_shrink_fm_and_pass_sync_lint_queue() 
             source: src.clone(),
             out: Some(out.clone()),
             dry_run: true,
-            legacy_v1_move: true,
             ..MigrateRequest::default()
         }))
         .unwrap()
@@ -62,16 +104,13 @@ fn migrate_dry_run_and_out_preserve_bodies_shrink_fm_and_pass_sync_lint_queue() 
     };
     assert!(dry.dry_run);
     assert_eq!(dry.entries_migrated, 3);
-    assert_eq!(dry.tier3_downgrades, 1);
-    assert_eq!(dry.yaml_aliases_resolved, 1);
-    assert_eq!(dry.out_of_scope_links, 1);
+    assert!(!dry.diffs.is_empty());
     assert!(!out.exists(), "dry-run must not write output directory");
 
     let Outcome::Migrate(res) = engine
         .execute(Request::Migrate(MigrateRequest {
             source: src.clone(),
             out: Some(out.clone()),
-            legacy_v1_move: true,
             ..MigrateRequest::default()
         }))
         .unwrap()
@@ -81,17 +120,18 @@ fn migrate_dry_run_and_out_preserve_bodies_shrink_fm_and_pass_sync_lint_queue() 
     assert!(!res.dry_run);
     assert_eq!(res.kbs_migrated, vec!["alpha-kb", "beta-kb"]);
     assert!(res.frontmatter_bytes_after < res.frontmatter_bytes_before);
-    assert!(res.meta_records_written >= 4);
+    assert_eq!(res.meta_records_written, 3);
     assert!(out.join(".fes2-library.toml").is_file());
 
-    // Verify Markdown body bytes preserved byte-for-byte (including CRLF)
+    // Verify Markdown body bytes preserved byte-for-byte (including CRLF) and declared fields moved
     let migrated_a = std::fs::read_to_string(out.join("alpha-kb/claims/claim-one.md")).unwrap();
-    assert!(
-        migrated_a.ends_with("\r\n# Exact Claim Body\r\n\r\nFederal award 70CMSD26C00000006 obligated $13M in July 2026.\r\n")
-    );
-    assert!(!migrated_a.contains("claims:"));
+    assert!(migrated_a.ends_with(
+        "\r\n# Exact Claim Body\r\n\r\nFederal award 70CMSD26C00000006 obligated $13M in July 2026.\r\n"
+    ));
+    assert!(!migrated_a.contains("updates:"));
+    assert!(migrated_a.contains("claims:"));
 
-    // Open migrated library with Engine and verify sync, get, neighbors, lint, and queue ready
+    // Open extracted library with Engine and verify sync, get, neighbors, and lint
     let mig_engine = Engine::new(&out).with_cache_dir(tmp.path().join("cache"));
     let Outcome::Entry(got) = mig_engine
         .execute(Request::Get(GetRequest {
@@ -137,27 +177,29 @@ fn migrate_dry_run_and_out_preserve_bodies_shrink_fm_and_pass_sync_lint_queue() 
         "unexpected schema errors: {schema_errors:?}"
     );
 
-    let Outcome::QueueReady(ready) = mig_engine
-        .execute(Request::QueueReady(QueueReadyRequest {
-            kb: Some("alpha-kb".into()),
-            limit: 10,
-            ..QueueReadyRequest::default()
+    // Inverse `--inline` restores declared fields cleanly
+    let Outcome::Migrate(inl) = Engine::new(&out)
+        .execute(Request::Migrate(MigrateRequest {
+            source: out,
+            out: Some(inlined.clone()),
+            inline: true,
+            ..MigrateRequest::default()
         }))
         .unwrap()
     else {
-        panic!("expected QueueReady");
+        panic!("expected Migrate inline outcome");
     };
-    assert!(ready
-        .items
-        .iter()
-        .any(|it| it.id == "task-one" && it.priority.as_deref() == Some("critical")));
+    assert_eq!(inl.entries_migrated, 2);
+    let restored_task =
+        std::fs::read_to_string(inlined.join("alpha-kb/tasks/task-one.md")).unwrap();
+    assert!(restored_task.contains("work_log: checked docket"));
 }
 
 #[test]
 fn migrate_guards_dirty_in_place_and_non_empty_out_unless_forced() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("git-kb");
-    write_v1_fixture(&repo);
+    write_declared_fixture(&repo);
     let single_kb = repo.join("alpha-kb");
 
     assert!(Command::new("git")
@@ -191,7 +233,6 @@ fn migrate_guards_dirty_in_place_and_non_empty_out_unless_forced() {
         .unwrap_err();
     assert_eq!(err_out.code, ErrorCode::Conflict);
 
-    // Passing --force overrides both guards cleanly
     let Outcome::Migrate(forced) = engine
         .execute(Request::Migrate(MigrateRequest {
             source: single_kb,

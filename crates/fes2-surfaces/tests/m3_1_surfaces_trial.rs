@@ -21,56 +21,6 @@ fn run_fes_env(cwd: &Path, envs: &[(&str, &str)], args: &[&str]) -> (i32, String
 }
 
 #[test]
-fn cli_migrate_pin_ids_and_editorial_workflow_end_to_end() {
-    let tmp = TempDir::new().unwrap();
-    let src = tmp.path().join("raw-kb");
-    let pinned_out = tmp.path().join("pinned-kb");
-    std::fs::create_dir_all(src.join("drafts")).unwrap();
-    std::fs::write(
-        src.join("drafts/story.md"),
-        "---\ntitle: Municipal Budget Story\ntype: draft\n---\n\nLead paragraph.\n",
-    )
-    .unwrap();
-
-    // Text preview prints unified diff
-    let (dry_code, dry_txt, dry_err) = run_fes_env(
-        tmp.path(),
-        &[],
-        &[
-            "migrate",
-            src.to_str().unwrap(),
-            "--pin-ids",
-            "--dry-run",
-            "--format",
-            "text",
-        ],
-    );
-    assert_eq!(dry_code, 0, "stderr: {dry_err}");
-    assert!(dry_txt.contains("pin_ids=true"), "text: {dry_txt}");
-    assert!(dry_txt.contains("+id: story"), "diff missing: {dry_txt}");
-
-    // JSON --out captures diffs=empty and counts
-    let (out_code, out_json_s, out_err) = run_fes_env(
-        tmp.path(),
-        &[],
-        &[
-            "migrate",
-            src.to_str().unwrap(),
-            "--pin-ids",
-            "--out",
-            pinned_out.to_str().unwrap(),
-            "--format",
-            "json",
-        ],
-    );
-    assert_eq!(out_code, 0, "stderr: {out_err}");
-    let out_json: Value = serde_json::from_str(&out_json_s).unwrap();
-    assert_eq!(out_json["pin_ids"], true);
-    assert_eq!(out_json["ids_pinned"], 1);
-    assert_eq!(out_json["ids_preserved"], 0);
-}
-
-#[test]
 fn cli_editorial_init_pass_log_and_orient_work_end_to_end() {
     let tmp = TempDir::new().unwrap();
     let ed_kb = tmp.path().join("ed-kb");
@@ -172,7 +122,8 @@ fn cli_skill_install_all_targets_and_mcp_setup_have_zero_legacy_refs() {
             "editorial-reviser",
             "editorial-fact-checker",
             "pass-log",
-            "--pin-ids",
+            "fes migrate",
+            "--inline",
             "--source-tier",
             "fes commit",
             "orient_profiles",
@@ -324,75 +275,6 @@ fn cli_shadow_trial_smoke_via_fes2_config_and_fes2_library() {
         serde_json::from_str::<Value>(&b_err).unwrap()["error"]["code"],
         "SCHEMA_MISMATCH"
     );
-}
-
-#[test]
-fn cli_migrate_pin_ids_preserves_bom_crlf_and_second_run_is_idempotent() {
-    let tmp = TempDir::new().unwrap();
-    let src = tmp.path().join("bom-cli-src");
-    let out = tmp.path().join("bom-cli-out");
-    std::fs::create_dir_all(src.join("notes")).unwrap();
-
-    std::fs::write(
-        src.join("notes/null-bom.md"),
-        b"\xEF\xBB\xBF---\r\nid: null\r\ntitle: Null BOM\r\ntype: note\r\n---\r\n\r\nCRLF body.\r\n",
-    )
-    .unwrap();
-    std::fs::write(
-        src.join("notes/plain-bom.md"),
-        b"\xEF\xBB\xBF# Plain BOM\r\n\r\nNo frontmatter.\r\n",
-    )
-    .unwrap();
-
-    let (code1, out1_s, err1) = run_fes_env(
-        tmp.path(),
-        &[],
-        &[
-            "migrate",
-            src.to_str().unwrap(),
-            "--pin-ids",
-            "--out",
-            out.to_str().unwrap(),
-            "--format",
-            "json",
-        ],
-    );
-    assert_eq!(code1, 0, "stderr: {err1}");
-    let json1: Value = serde_json::from_str(&out1_s).unwrap();
-    assert_eq!(json1["pin_ids"], true);
-    assert_eq!(json1["ids_pinned"], 2);
-    assert_eq!(json1["ids_preserved"], 0);
-
-    for (rel, expected_id) in [
-        ("notes/null-bom.md", "null-bom"),
-        ("notes/plain-bom.md", "plain-bom"),
-    ] {
-        let raw = std::fs::read(out.join(rel)).unwrap();
-        assert!(raw.starts_with(&[0xEF, 0xBB, 0xBF]), "{rel} missing BOM");
-        let text = std::str::from_utf8(&raw[3..]).unwrap();
-        assert!(text.contains(&format!("id: {expected_id}\r\n")));
-        assert!(!text.replace("\r\n", "").contains('\n'));
-    }
-
-    let (code2, out2_s, err2) = run_fes_env(
-        tmp.path(),
-        &[],
-        &[
-            "migrate",
-            out.to_str().unwrap(),
-            "--pin-ids",
-            "--dry-run",
-            "--format",
-            "json",
-        ],
-    );
-    assert_eq!(code2, 0, "stderr: {err2}");
-    let json2: Value = serde_json::from_str(&out2_s).unwrap();
-    assert_eq!(json2["pin_ids"], true);
-    assert_eq!(json2["ids_pinned"], 0);
-    assert_eq!(json2["ids_preserved"], 2);
-    assert_eq!(json2["entries_migrated"], 0);
-    assert!(json2.get("diffs").is_none());
 }
 
 #[test]

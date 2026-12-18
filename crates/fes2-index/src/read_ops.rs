@@ -1,5 +1,5 @@
 use crate::schema_sql::SqliteIndex;
-use fes2_model::{EntryId, ErrorCode, FesError, KbSchema, ReadScope};
+use fes2_model::{ErrorCode, FesError, KbSchema, ReadScope};
 use fes2_protocols::LintIndexLookup;
 use rusqlite::params;
 use std::collections::{BTreeMap, BTreeSet};
@@ -137,55 +137,6 @@ impl SqliteIndex {
                 |r| r.get(0),
             )
             .ok()
-    }
-
-    /// Resolves a link target (`id`, `subdir/id`, `subdir/stem.md`, or `rel_path`) to its indexed entry `id`.
-    pub fn resolve_link_target(&self, kb: &str, raw_id: &str) -> Option<String> {
-        let clean = raw_id.strip_suffix(".md").unwrap_or(raw_id).trim();
-        if clean.is_empty() {
-            return None;
-        }
-        if self.entry_exists(kb, clean) {
-            return Some(clean.to_owned());
-        }
-        let rel_with_md = format!("{clean}.md");
-        if let Ok(found_id) = self.conn.query_row(
-            "SELECT id FROM idx_entry WHERE kb = ?1 AND (rel_path = ?2 OR rel_path = ?3)",
-            params![kb, rel_with_md, clean],
-            |r| r.get::<_, String>(0),
-        ) {
-            return Some(found_id);
-        }
-        if let Some((_, base)) = clean.rsplit_once('/') {
-            if self.entry_exists(kb, base) {
-                return Some(base.to_owned());
-            }
-            let slug = EntryId::slugify(base);
-            if slug != base && self.entry_exists(kb, &slug) {
-                return Some(slug);
-            }
-        }
-        None
-    }
-
-    /// Resolves a bare link target across all readable KBs in `scope` excluding `source_kb`,
-    /// returning sorted `(kb, resolved_id)` pairs for every matching KB.
-    pub fn resolve_link_target_across_scope(
-        &self,
-        source_kb: &str,
-        raw_id: &str,
-        scope: &ReadScope,
-    ) -> Vec<(String, String)> {
-        let mut matches = Vec::new();
-        for kb in scope.kbs() {
-            if kb == source_kb {
-                continue;
-            }
-            if let Some(resolved_id) = self.resolve_link_target(&kb, raw_id) {
-                matches.push((kb, resolved_id));
-            }
-        }
-        matches
     }
 
     pub fn scalar_field_value(&self, kb: &str, id: &str, field: &str) -> Option<String> {
@@ -407,18 +358,22 @@ impl SqliteIndex {
         if !scope.contains(kb) {
             return Ok(Vec::new());
         }
-        let rel_stem = self
-            .entry_rel_path(kb, id)
-            .map(|p| p.strip_suffix(".md").unwrap_or(&p).to_owned());
+        let rel_path = self.entry_rel_path(kb, id);
+        let rel_stem = rel_path
+            .as_deref()
+            .map(|p| p.strip_suffix(".md").unwrap_or(p).to_owned());
+        let id_with_md = format!("{id}.md");
         let suffix_pattern = format!("%/{}", escape_like_literal(id));
         let mut stmt = self
             .conn
             .prepare(
                 "SELECT DISTINCT relation, src_kb, src_id, via_kb FROM idx_edge
                  WHERE dst_kb = ?1 AND (
-                     dst_id = ?2
-                     OR (?3 IS NOT NULL AND dst_id = ?3)
-                     OR (source_kind = 'wikilink' AND dst_id LIKE ?4 ESCAPE '\\')
+                     LOWER(dst_id) = LOWER(?2)
+                     OR LOWER(dst_id) = LOWER(?3)
+                     OR (?4 IS NOT NULL AND LOWER(dst_id) = LOWER(?4))
+                     OR (?5 IS NOT NULL AND LOWER(dst_id) = LOWER(?5))
+                     OR (source_kind = 'wikilink' AND dst_id LIKE ?6 ESCAPE '\\')
                  )
                  ORDER BY relation, src_kb, src_id",
             )
@@ -426,14 +381,17 @@ impl SqliteIndex {
         let mut seen = BTreeSet::new();
         let mut out = Vec::new();
         for (rel, src_kb, src_id, _) in stmt
-            .query_map(params![kb, id, rel_stem, suffix_pattern], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                ))
-            })
+            .query_map(
+                params![kb, id, id_with_md, rel_stem, rel_path, suffix_pattern],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, Option<String>>(3)?,
+                    ))
+                },
+            )
             .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?
             .filter_map(Result::ok)
             .filter(|(_, src_kb, _, via_kb)| {

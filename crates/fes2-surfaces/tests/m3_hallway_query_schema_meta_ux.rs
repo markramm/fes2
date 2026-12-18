@@ -279,7 +279,10 @@ fn seed_migrated_meta_kb(tmp: &TempDir, cache: &Path) -> TestResult<std::path::P
     let v1_dir = tmp.path().join("v1-meta");
     let v2_dir = tmp.path().join("v2-meta");
     std::fs::create_dir_all(v1_dir.join("claims"))?;
-    std::fs::write(v1_dir.join("kb.yaml"), "name: mkb\n")?;
+    std::fs::write(
+        v1_dir.join("kb.yaml"),
+        "version: 1\nname: mkb\ntypes:\n  claim:\n    dir: claims\n    meta_fields:\n      - claims[].read\n      - claims[].outcome\n",
+    )?;
     let huge_blob = "歴史的データ詳細_".repeat(40);
     std::fs::write(
         v1_dir.join("claims/hist-1.md"),
@@ -288,7 +291,6 @@ fn seed_migrated_meta_kb(tmp: &TempDir, cache: &Path) -> TestResult<std::path::P
 id: hist-1
 title: Historical Entry
 type: claim
-verification: source-verified
 claims:
   - id: c1
     type: fact
@@ -296,18 +298,14 @@ claims:
     url: https://example.org/s1
     tier: 1A
     read: fetched
+    outcome: verified
   - id: c2
     type: fact
     value: "Claim two {huge_blob}"
     url: https://example.org/s2
     tier: 1A
     read: fetched
-  - id: c3
-    type: fact
-    value: "Claim three {huge_blob}"
-    url: https://example.org/s3
-    tier: 1B
-    read: fetched
+    outcome: verified
 ---
 
 Body text.
@@ -319,9 +317,27 @@ Body text.
         .execute(fes2_model::Request::Migrate(fes2_model::MigrateRequest {
             source: v1_dir,
             out: Some(v2_dir.clone()),
-            legacy_v1_move: true,
             ..fes2_model::MigrateRequest::default()
         }))?;
+    fes2_engine::Engine::new(&v2_dir)
+        .with_cache_dir(cache)
+        .execute(fes2_model::Request::MetaAppend(
+            fes2_model::MetaAppendRequest {
+                kb: None,
+                id: "hist-1".into(),
+                author: "reviewer".into(),
+                kind: fes2_model::MetaKind::Verification,
+                target: "entry".into(),
+                quote: None,
+                source_ref: Some("https://example.org/s3".into()),
+                scope: None,
+                verdict: Some("verified".into()),
+                resolved: false,
+                supersedes: None,
+                data: std::collections::BTreeMap::new(),
+                note: format!("Claim three {huge_blob}"),
+            },
+        ))?;
     Ok(v2_dir)
 }
 
