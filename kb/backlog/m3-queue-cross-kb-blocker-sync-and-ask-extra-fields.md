@@ -7,7 +7,7 @@ kind: feature
 milestone: M3
 priority: low
 rank: 30
-status: proposed
+status: done
 tags:
   - m3
   - queue

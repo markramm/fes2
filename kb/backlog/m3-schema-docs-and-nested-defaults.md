@@ -7,7 +7,7 @@ kind: docs
 milestone: M3
 priority: low
 rank: 35
-status: proposed
+status: done
 tags:
   - m3
   - schema

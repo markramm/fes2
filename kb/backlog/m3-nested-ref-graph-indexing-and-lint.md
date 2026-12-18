@@ -7,7 +7,7 @@ kind: feature
 milestone: M3
 priority: medium
 rank: 29
-status: proposed
+status: done
 tags:
   - m3
   - schema
