@@ -42,12 +42,27 @@ EXAMPLES:
   fes init ./desk --template editorial
   fes help schema                                 # Learn kb.yaml fields, protocols, and orient_profiles";
 
+pub(crate) const EXAMPLES_SCHEMA: &str = "\
+EXAMPLES:
+  fes schema                                      # Compact summary of types, fields, state machines, and relations
+  fes schema --verbose                            # Expand full select[...] options and nested Object{...} properties
+  fes schema -t pitch                             # Detailed schema for one declared type (including state_requirements & unique_while_open)
+  fes help schema                                 # Built-in kb.yaml v2 reference (object.properties, list.items, state_requirements)";
+
 pub(crate) const EXAMPLES_CREATE: &str = "\
 EXAMPLES:
   fes create -t note --title \"Initial summary\" --tag draft --body \"First observations.\"
   fes create -t claim --id claim-01 --title \"Q4 revenue\" -f status=open -f amount=\"4200 USD\" --body-file claim.md
+  fes create -t pitch --title \"Story\" -f 'schedule={\"due_date\":\"2026-12-20\"}' -f 'verdicts=[{\"pass\":\"fact_check\",\"verdict\":\"holds\"}]'
   fes create -k research -t person --title \"Alex Rivera\" -f role=director --body-file - < bio.md
   fes create -t task --title \"Audit cache\" --dry-run";
+
+pub(crate) const EXAMPLES_PATCH: &str = "\
+EXAMPLES:
+  fes patch claim-01 --set status=verified --reason \"Primary filing confirmed\"
+  fes patch pitch-01 --set 'schedule={\"due_date\":\"2026-12-22\"}' --append 'verdicts={\"pass\":\"copy_edit\",\"verdict\":\"holds\"}'
+  fes patch claim-01 --expect-hash blake3:... --replace-section Summary --content-file - < summary.md
+  fes patch claim-01 --replace-block ^b1 --content \"Updated paragraph text.\" --dry-run";
 
 pub(crate) const EXAMPLES_QUERY: &str = "\
 EXAMPLES:

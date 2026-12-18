@@ -177,6 +177,7 @@ pub enum Commands {
     },
 
     /// Inspect effective KB schemas: types, fields, enums, state machines, relations, and orient profiles
+    #[command(after_long_help = crate::cli_help_topics::EXAMPLES_SCHEMA)]
     Schema {
         /// Optional knowledge base name filter
         #[arg(short = 'k', long = "kb")]
@@ -275,6 +276,7 @@ pub enum Commands {
     Create(CreateArgs),
 
     /// Surgically patch frontmatter fields, headings, or `^blocks` without reformatting untouched bytes
+    #[command(after_long_help = crate::cli_help_topics::EXAMPLES_PATCH)]
     Patch(PatchArgs),
 
     /// Move an entry to a new relative `.md` path inside its KB
