@@ -5,7 +5,7 @@ type: backlog_item
 effort: S
 kind: feature
 milestone: M3
-priority: high
+priority: medium
 rank: 0
 status: proposed
 touches:
@@ -21,6 +21,9 @@ tags:
 ## Problem
 
 `claimable` guarantees atomic, idempotent claims only within one lease store. Ordinary (ephemeral) leases live in the local SQLite cache, so two machines working the same KB through Git (for example a workstation and a cloud agent session) each have their own lease table and can both claim the same task. Nothing in the output says so. [[m3-queue-claim-validation-lease-ownership-and-cache-split-brain]] closed the same problem across two caches on one machine; this item is the cross-machine case, which remains until [[m2b-6-remote-daemon-client-and-retention-lint]] provides a shared coordinator.
+## Scope
+
+Claims are for coordinating agents that share one fes2 instance: a local swarm on one host, or a team on one shared daemon. They are good enough for reversible agent work, where a rare duplicate claim wastes effort but does no harm. They are not meant to govern one-way doors; anything that must happen exactly once belongs in a dedicated queue or behind a human gate. This item makes that boundary visible rather than extending claims across machines.
 
 ## Measured (main @ f7c6fb2, scratch KB with a `claimable` type)
 
@@ -45,13 +48,13 @@ Also: leases are the only non-derived state in the otherwise disposable cache, s
 ## Proposal
 
 1. **Say where the lease lives.** `claim`, `pull-next`, `orient --claim` and `queue board` report the lease scope, for example `lease: local cache (host <h>)` or `lease: on disk (durable)`, in text and JSON.
-2. **Warn when the scope is narrower than the KB's sharing.** When the KB is in a Git repository with a remote and the type's leases are ephemeral (`write_through: false`), `queue` warns once per run that other machines cannot see these leases, naming `write_through: true` / `--durable` and the daemon as the fixes.
+2. **Warn when the scope is narrower than the KB's sharing.** When the KB is in a Git repository with a remote and the type's leases are ephemeral (`write_through: false`), `queue` warns once per run that other machines cannot see these leases, and names the options: one shared daemon (once [[m2b-6-remote-daemon-client-and-retention-lint]] ships), or `write_through: true` / `--durable`, which coordinate only after a Git sync.
 3. **Protect leases from cache maintenance.** `fes cache gc` and rebuilds keep or refuse to drop active leases, or warn with a count.
-4. **Docs.** `docs/kb-yaml-reference.md` §6 and the queue skill state that ephemeral leases coordinate one host, and recommend `write_through: true` for KBs worked from more than one machine until a shared daemon exists.
+4. **Docs.** `docs/kb-yaml-reference.md` §6 and the queue skill state the scope above: ephemeral leases coordinate one host or one shared daemon. They also warn against sharing a KB's cache over a network filesystem (NFS, SMB): SQLite WAL is not safe there, so the lease table can corrupt or double-claim. For a team on an office network, the supported shape is one shared daemon.
 
 ## Open question for the maintainer
 
-Should `write_through` default to `true` when the KB has a Git remote, or stay opt-in with the warning?
+Decided by the maintainer: **no**. `write_through` stays opt-in. Defaulting it on for KBs with a Git remote would turn every claim into a file write and a commit, a high cost for multi-machine coordination that is outside the intended scope. The warning in item 2 is enough.
 
 ## Acceptance
 
@@ -59,3 +62,5 @@ Should `write_through` default to `true` when the KB has a Git remote, or stay o
 - The warning fires for an ephemeral-lease KB with a Git remote, and not for durable or remote-less KBs.
 - Cache maintenance cannot silently drop active leases.
 - A test covers two lease stores over one KB: ephemeral leases double-claim with the warning shown; durable leases refuse.
+- Docs state the scope (one host or one shared daemon; not for one-way doors) and warn against sharing the cache over a network filesystem.
+
