@@ -41,15 +41,17 @@ fn read_query_tools() -> Vec<Value> {
     vec![
         tool_def(
             "kb_orient",
-            "Inspect KB schemas, types, relations, epistemic counts, role-profiled item context, or atomically claim a focal item.",
+            "Inspect KB schemas (pass schema_only=true or entry_type for full SchemaOutcome including orient_profile_details), types, relations, epistemic counts, or role-profiled item context; strictly read-only unless claim_worker is passed to atomically acquire a WAL lease.",
             json!({
                 "type": "object",
                 "properties": {
                     "kb": { "type": "string", "description": "Optional knowledge base name filter or disambiguator." },
+                    "schema_only": { "type": "boolean", "description": "Return full schema details (types, fields, state machines, protocols, and orient_profile_details) instead of an orient brief (read-only)." },
+                    "entry_type": { "type": "string", "description": "Filter schema inspection to one declared entry type or alias (implies schema_only=true; read-only)." },
                     "profile": { "type": "string", "description": "Declared orient_profile name from kb.yaml (e.g. 'dev', 'reviewer')." },
                     "id": { "type": "string", "description": "Focal entry ID or 'kb:id' handle to orient around." },
                     "budget_words": { "type": "integer", "minimum": MIN_BUDGET_WORDS, "maximum": MAX_BUDGET_WORDS, "description": "Override word budget cap from the orient profile." },
-                    "claim_worker": { "type": "string", "description": "Atomically acquire a WAL TTL lease on the focal entry for this worker ID (mutates WAL lease state)." },
+                    "claim_worker": { "type": "string", "description": "Atomically acquire a WAL TTL lease on the focal entry for this worker ID (only mutating parameter on kb_orient)." },
                     "claim_ttl_secs": { "type": "integer", "minimum": MIN_LEASE_TTL_SECS, "maximum": MAX_LEASE_TTL_SECS, "description": "Lease TTL in seconds when 'claim_worker' is passed (defaults to kb.yaml default_ttl_secs or 1800)." },
                     "claim_durable": { "type": "boolean", "description": "Persist the 'claim_worker' claim durably on disk (status/assignee + .kb/meta/) so it survives cache rebuilds." },
                     "cold_copy": { "type": "boolean", "description": "Blind-review prose mode: strips frontmatter (except subtitle), meta_tail, linked sections, HTML comments, and default internal headings (Work Log, Revision Log, Fact-Check Log, Open Items); defaults to uncapped prose unless budget_words is set, and redacts internal identifiers." },
@@ -92,6 +94,7 @@ fn kb_query_tool() -> Value {
         json!({
             "type": "object",
             "properties": {
+                "kb": { "type": "string", "description": "Restrict search to a single knowledge base name (merges with 'kbs')." },
                 "kbs": { "type": "array", "items": { "type": "string" }, "description": "Restrict search to specific knowledge base names." },
                 "exclude_kbs": { "type": "array", "items": { "type": "string" }, "description": "Exclude specific knowledge base names from search." },
                 "text": { "type": "string", "description": "Search query text (omit for pure structured/epistemic filtering)." },
@@ -202,7 +205,7 @@ fn read_graph_tools() -> Vec<Value> {
         ),
         tool_def(
             "kb_meta_list",
-            "List companion .kb/meta/ records and live verification freshness for an entry.",
+            "List companion .kb/meta/ records and live verification freshness for an entry, filter to stale records (stale_only=true), or compute prior-vs-current stale verification diffs (stale_diff=true).",
             json!({
                 "type": "object",
                 "required": ["id"],
@@ -212,7 +215,19 @@ fn read_graph_tools() -> Vec<Value> {
                     "kind": {
                         "type": "string",
                         "enum": MetaKind::ALL_NAMES,
-                        "description": "Optional filter by meta record kind."
+                        "description": "Optional filter by meta record kind (cannot be combined with stale_diff=true)."
+                    },
+                    "stale_only": {
+                        "type": "boolean",
+                        "description": "Filter returned meta records to stale verifications only (defaults to false; cannot be combined with stale_diff=true)."
+                    },
+                    "stale_diff": {
+                        "type": "boolean",
+                        "description": "Compute structured prior-vs-current anchor diffs for stale verifications instead of listing raw records (defaults to false)."
+                    },
+                    "record_id": {
+                        "type": "string",
+                        "description": "For stale_diff=true: restrict stale anchor diff output to one specific verification record ID ('m-...')."
                     }
                 },
                 "additionalProperties": false

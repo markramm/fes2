@@ -1,17 +1,23 @@
-use crate::mcp_tools::{opt_bool, opt_str, opt_str_list, opt_u64, reject_unknown, req_str, Obj};
-use fes2_model::param_bounds::{
-    invalid_enum_error, parse_review_verdict, validate_lease_ttl_secs, VALID_QUEUE_ACT_ACTIONS,
+use crate::mcp_args::{
+    opt_bool, opt_str, opt_str_list, reject_unknown, reject_unknown_for_action, req_str, Obj,
 };
 use fes2_model::{
     CreateRequest, DeleteRequest, ErrorCode, FeedbackRequest, FesError, MetaAppendRequest,
-    MetaKind, MetaResolveRequest, MoveRequest, PatchOp, PatchRequest, QueueAbsorbRequest,
-    QueueClaimRequest, QueueHeartbeatRequest, QueueParkRequest, QueuePullNextRequest,
-    QueueReleaseRequest, QueueReviewRequest, QueueSubmitRequest, QueueTransitionRequest,
-    QueueUnparkRequest, Request,
+    MetaIngestProvisoRequest, MetaKind, MetaResolveRequest, MoveRequest, PatchOp, PatchRequest,
+    ProvisoIngestMode, Request,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+const PROMOTED_META_DATA_KEYS: &[&str] = &[
+    "source_tier",
+    "source_hash",
+    "layer_hash",
+    "source_locator",
+    "source_excerpt",
+    "as_of",
+];
 
 pub(crate) fn build_create(obj: &Obj) -> Result<Request, FesError> {
     reject_unknown(
@@ -250,26 +256,13 @@ pub(crate) fn build_delete(obj: &Obj) -> Result<Request, FesError> {
 }
 
 pub(crate) fn build_meta_append(obj: &Obj) -> Result<Request, FesError> {
-    reject_unknown(
-        obj,
-        &[
-            "kb",
-            "id",
-            "kind",
-            "author",
-            "target",
-            "quote",
-            "source_ref",
-            "scope",
-            "verdict",
-            "resolved",
-            "supersedes",
-            "challenge_id",
-            "data",
-            "note",
-        ],
-    )?;
     if let Some(cid) = opt_str(obj, "challenge_id")? {
+        reject_unknown_for_action(
+            obj,
+            "kb_meta_append",
+            "resolve",
+            &["kb", "id", "challenge_id", "author", "note"],
+        )?;
         return Ok(Request::MetaResolve(MetaResolveRequest {
             kb: opt_str(obj, "kb")?,
             id: req_str(obj, "id")?,
@@ -278,22 +271,18 @@ pub(crate) fn build_meta_append(obj: &Obj) -> Result<Request, FesError> {
             note: req_str(obj, "note")?,
         }));
     }
+    let mut data = parse_meta_data_object(obj)?;
+    if let Some(payload) = obj.get("from_proviso").filter(|v| !v.is_null()) {
+        return build_meta_from_proviso(obj, payload.clone(), &data);
+    }
     let kind_raw = opt_str(obj, "kind")?.unwrap_or_else(|| "comment".to_owned());
-    let data = match obj.get("data") {
-        None | Some(Value::Null) => BTreeMap::new(),
-        Some(Value::Object(m)) => m.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-        Some(_) => {
-            return Err(FesError::new(
-                ErrorCode::InvalidArgument,
-                "'data' must be a JSON object",
-            ))
-        }
-    };
+    let kind = parse_meta_kind(&kind_raw)?;
+    merge_promoted_meta_fields(obj, kind, &mut data)?;
     Ok(Request::MetaAppend(MetaAppendRequest {
         kb: opt_str(obj, "kb")?,
         id: req_str(obj, "id")?,
         author: opt_str(obj, "author")?.unwrap_or_default(),
-        kind: parse_meta_kind(&kind_raw)?,
+        kind,
         target: opt_str(obj, "target")?.unwrap_or_else(|| "entry".to_owned()),
         quote: opt_str(obj, "quote")?,
         source_ref: opt_str(obj, "source_ref")?,
@@ -306,142 +295,263 @@ pub(crate) fn build_meta_append(obj: &Obj) -> Result<Request, FesError> {
     }))
 }
 
-pub(crate) fn build_queue_act(obj: &Obj) -> Result<Request, FesError> {
-    let action = req_str(obj, "action")?;
-    let kb = opt_str(obj, "kb")?;
-    let ttl_opt = opt_u64(obj, "ttl_secs")?
-        .map(validate_lease_ttl_secs)
-        .transpose()?;
-    let durable = opt_bool(obj, "durable")?.unwrap_or(false);
-    let force = opt_bool(obj, "force")?.unwrap_or(false);
-    if action == "pull_next" {
-        return Ok(Request::QueuePullNext(QueuePullNextRequest {
-            kb,
-            worker_id: opt_str(obj, "worker_id")?,
-            run_id: opt_str(obj, "run_id")?,
-            ttl_secs: ttl_opt,
-            durable,
-            exclude_prefixes: opt_str_list(obj, "exclude_prefixes")?,
-            leaf_only: opt_bool(obj, "leaf_only")?.unwrap_or(false),
-        }));
-    }
-    let id = req_str(obj, "id")?;
-    match action.as_str() {
-        "claim" => Ok(Request::QueueClaim(QueueClaimRequest {
-            kb,
-            id,
-            worker_id: req_str(obj, "worker_id")?,
-            run_id: opt_str(obj, "run_id")?,
-            ttl_secs: ttl_opt,
-            durable,
-        })),
-        "heartbeat" => Ok(Request::QueueHeartbeat(QueueHeartbeatRequest {
-            kb,
-            id,
-            worker_id: req_str(obj, "worker_id")?,
-            ttl_secs: ttl_opt,
-        })),
-        "release" => Ok(Request::QueueRelease(QueueReleaseRequest {
-            kb,
-            id,
-            worker_id: opt_str(obj, "worker_id")?,
-            force,
-        })),
-        "submit" | "review" | "park" | "unpark" | "absorb" | "transition" => {
-            build_queue_workflow_act(&action, obj, kb, id, force)
-        }
-        _ => Err(invalid_enum_error(
-            "queue_act action",
-            &action,
-            VALID_QUEUE_ACT_ACTIONS,
+fn parse_meta_data_object(obj: &Obj) -> Result<BTreeMap<String, Value>, FesError> {
+    match obj.get("data") {
+        None | Some(Value::Null) => Ok(BTreeMap::new()),
+        Some(Value::Object(m)) => Ok(m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()),
+        Some(_) => Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "'data' must be a JSON object",
         )),
     }
 }
 
-fn build_queue_workflow_act(
-    action: &str,
+fn merge_promoted_meta_fields(
     obj: &Obj,
-    kb: Option<String>,
-    id: String,
-    force: bool,
-) -> Result<Request, FesError> {
-    match action {
-        "submit" => {
-            let note = match opt_str(obj, "note")? {
-                Some(n) => Some(n),
-                None => opt_str(obj, "reason")?,
+    kind: MetaKind,
+    data: &mut BTreeMap<String, Value>,
+) -> Result<(), FesError> {
+    for &key in PROMOTED_META_DATA_KEYS {
+        let Some(top_val) = opt_str(obj, key)? else {
+            continue;
+        };
+        let allowed_kind =
+            kind == MetaKind::Verification || (key == "as_of" && kind == MetaKind::Sweep);
+        if !allowed_kind {
+            let suggested = if key == "as_of" {
+                vec!["verification".to_owned(), "sweep".to_owned()]
+            } else {
+                vec!["verification".to_owned()]
             };
-            Ok(Request::QueueSubmit(QueueSubmitRequest {
-                kb,
-                id,
-                worker_id: opt_str(obj, "worker_id")?,
-                note,
-                expect_hash: opt_str(obj, "expect_hash")?,
-                force,
-            }))
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!(
+                    "verification argument '{key}' is not valid for kb_meta_append kind '{}'; pass kind='verification'",
+                    kind.as_str()
+                ),
+            )
+            .with_did_you_mean(suggested));
         }
-        "review" => build_queue_review_act(obj, kb, id, force),
-        "park" => Ok(Request::QueuePark(QueueParkRequest {
-            kb,
-            id,
-            worker_id: opt_str(obj, "worker_id")?,
-            awaiting: req_str(obj, "awaiting")?,
-            retest_after: opt_str(obj, "retest_after")?,
-            expect_hash: opt_str(obj, "expect_hash")?,
-            force,
-        })),
-        "unpark" => Ok(Request::QueueUnpark(QueueUnparkRequest {
-            kb,
-            id,
-            worker_id: opt_str(obj, "worker_id")?,
-            expect_hash: opt_str(obj, "expect_hash")?,
-            dry_run: opt_bool(obj, "dry_run")?.unwrap_or(false),
-            force,
-        })),
-        "absorb" => Ok(Request::QueueAbsorb(QueueAbsorbRequest {
-            kb,
-            id,
-            worker_id: opt_str(obj, "worker_id")?,
-            note: req_str(obj, "note")?,
-        })),
-        _ => Ok(Request::QueueTransition(QueueTransitionRequest {
-            kb,
-            id,
-            to_status: req_str(obj, "to_status")?,
-            worker_id: opt_str(obj, "worker_id")?,
-            reason: opt_str(obj, "reason")?,
-            expect_hash: opt_str(obj, "expect_hash")?,
-            release_lease: opt_bool(obj, "release_lease")?.unwrap_or(true),
-            force,
-        })),
+        if let Some(existing) = data.get(key).filter(|v| !v.is_null()) {
+            let Some(existing_str) = existing.as_str() else {
+                return Err(FesError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("meta data field '{key}' must be a string"),
+                ));
+            };
+            if existing_str != top_val.as_str() {
+                return Err(FesError::new(
+                    ErrorCode::InvalidArgument,
+                    format!(
+                        "conflicting values for '{key}' at top level and inside 'data'; specify only one"
+                    ),
+                ));
+            }
+        }
+        data.insert(key.to_owned(), Value::String(top_val));
+    }
+    Ok(())
+}
+
+fn resolve_proviso_str_field(
+    obj: &Obj,
+    data: &BTreeMap<String, Value>,
+    key: &str,
+) -> Result<Option<String>, FesError> {
+    let top = opt_str(obj, key)?;
+    let from_data = match data.get(key) {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(_) => {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!("meta data field '{key}' must be a string"),
+            ))
+        }
+    };
+    match (top, from_data) {
+        (Some(t), Some(d)) if t != d => Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!(
+                "conflicting values for '{key}' at top level and inside 'data'; specify only one"
+            ),
+        )),
+        (Some(t), _) => Ok(Some(t)),
+        (None, d) => Ok(d),
     }
 }
 
-fn build_queue_review_act(
+fn validate_proviso_data_keys(
+    mode: ProvisoIngestMode,
+    data: &BTreeMap<String, Value>,
+) -> Result<(), FesError> {
+    let (label, allowed): (&str, &[&str]) = match mode {
+        ProvisoIngestMode::Verify => (
+            "from_proviso(verification)",
+            &[
+                "source_tier",
+                "source_hash",
+                "layer_hash",
+                "source_locator",
+                "source_excerpt",
+                "as_of",
+                "retest_after",
+            ],
+        ),
+        ProvisoIngestMode::Sweep => ("from_proviso(sweep)", &["retest_after"]),
+    };
+    for (key, val) in data {
+        if val.is_null() {
+            continue;
+        }
+        if !allowed.iter().any(|a| a == key) {
+            let (best, ranked) = fes2_model::param_bounds::rank_suggestions(key, allowed);
+            let msg = match best {
+                Some(ref closest) => format!(
+                    "meta data field '{key}' is not supported for kb_meta_append {label}; did you mean '{closest}'?"
+                ),
+                None => format!(
+                    "meta data field '{key}' is not supported for kb_meta_append {label}"
+                ),
+            };
+            return Err(FesError::new(ErrorCode::InvalidArgument, msg).with_did_you_mean(ranked));
+        }
+    }
+    Ok(())
+}
+
+fn validate_proviso_top_keys(mode: ProvisoIngestMode, obj: &Obj) -> Result<(), FesError> {
+    match mode {
+        ProvisoIngestMode::Verify => reject_unknown_for_action(
+            obj,
+            "kb_meta_append",
+            "from_proviso(verification)",
+            &[
+                "kb",
+                "id",
+                "kind",
+                "author",
+                "target",
+                "quote",
+                "source_ref",
+                "source_tier",
+                "source_hash",
+                "layer_hash",
+                "source_locator",
+                "source_excerpt",
+                "as_of",
+                "from_proviso",
+                "verdict",
+                "supersedes",
+                "data",
+                "note",
+            ],
+        ),
+        ProvisoIngestMode::Sweep => reject_unknown_for_action(
+            obj,
+            "kb_meta_append",
+            "from_proviso(sweep)",
+            &[
+                "kb",
+                "id",
+                "kind",
+                "author",
+                "target",
+                "quote",
+                "from_proviso",
+                "scope",
+                "verdict",
+                "data",
+                "note",
+            ],
+        ),
+    }
+}
+
+fn build_meta_from_proviso(
     obj: &Obj,
-    kb: Option<String>,
-    id: String,
-    force: bool,
+    payload: Value,
+    data: &BTreeMap<String, Value>,
 ) -> Result<Request, FesError> {
-    let verdict_raw = req_str(obj, "verdict")?;
-    let verdict = parse_review_verdict(&verdict_raw)?;
-    let reviewer = match opt_str(obj, "reviewer")? {
-        Some(r) => Some(r),
-        None => opt_str(obj, "worker_id")?,
+    if !payload.is_object() {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "argument 'from_proviso' must be a JSON object",
+        ));
+    }
+    let mode = match opt_str(obj, "kind")? {
+        Some(raw) => match parse_meta_kind(&raw)? {
+            MetaKind::Verification => ProvisoIngestMode::Verify,
+            MetaKind::Sweep => ProvisoIngestMode::Sweep,
+            other @ (MetaKind::Challenge
+            | MetaKind::WorkLog
+            | MetaKind::PassLog
+            | MetaKind::Review
+            | MetaKind::Absorption
+            | MetaKind::Comment) => {
+                return Err(FesError::new(
+                    ErrorCode::InvalidArgument,
+                    format!(
+                    "'from_proviso' is only supported for kind 'verification' or 'sweep', got '{}'",
+                    other.as_str()
+                ),
+                )
+                .with_did_you_mean(vec!["verification".to_owned(), "sweep".to_owned()]))
+            }
+        },
+        None => infer_proviso_mode(&payload),
     };
-    let reason = match opt_str(obj, "reason")? {
-        Some(r) => Some(r),
-        None => opt_str(obj, "note")?,
+    validate_proviso_top_keys(mode, obj)?;
+    validate_proviso_data_keys(mode, data)?;
+    let retest_after = match data.get("retest_after") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(_) => {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                "meta data field 'retest_after' must be a string",
+            ))
+        }
     };
-    Ok(Request::QueueReview(QueueReviewRequest {
-        kb,
-        id,
-        verdict,
-        reviewer,
-        reason,
-        expect_hash: opt_str(obj, "expect_hash")?,
-        force,
+    Ok(Request::MetaIngestProviso(MetaIngestProvisoRequest {
+        kb: opt_str(obj, "kb")?,
+        id: req_str(obj, "id")?,
+        mode,
+        payload,
+        target: opt_str(obj, "target")?,
+        quote: opt_str(obj, "quote")?,
+        source_ref: opt_str(obj, "source_ref")?,
+        source_tier: resolve_proviso_str_field(obj, data, "source_tier")?,
+        source_hash: resolve_proviso_str_field(obj, data, "source_hash")?,
+        layer_hash: resolve_proviso_str_field(obj, data, "layer_hash")?,
+        locator: resolve_proviso_str_field(obj, data, "source_locator")?,
+        excerpt: resolve_proviso_str_field(obj, data, "source_excerpt")?,
+        verdict: opt_str(obj, "verdict")?,
+        as_of: resolve_proviso_str_field(obj, data, "as_of")?,
+        supersedes: opt_str(obj, "supersedes")?,
+        author: opt_str(obj, "author")?,
+        note: opt_str(obj, "note")?,
+        scope: opt_str(obj, "scope")?,
+        retest_after,
     }))
+}
+
+fn infer_proviso_mode(payload: &Value) -> ProvisoIngestMode {
+    let outcome = payload
+        .get("outcome")
+        .or_else(|| payload.get("status"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let normalized: String = outcome
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    if normalized == "verifiedabsence" {
+        ProvisoIngestMode::Sweep
+    } else {
+        ProvisoIngestMode::Verify
+    }
 }
 
 pub(crate) fn build_feedback(obj: &Obj, cwd: &Path) -> Result<Request, FesError> {

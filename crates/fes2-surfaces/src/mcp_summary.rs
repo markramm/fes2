@@ -1,12 +1,35 @@
+//! Rich, token-compact `content[0].text` projections for MCP tool responses.
+
+use crate::mcp_summary_detail::{
+    summarize_lint, summarize_meta, summarize_meta_stale_diff, summarize_neighbors,
+    summarize_queue_outcome, summarize_schema,
+};
 use crate::render_artifact::{
     summarize_artifact_attach_mcp, summarize_artifact_slice_mcp, summarize_artifact_verify_mcp,
 };
+use crate::render_json::{entry_fields_hide_mask, EntryFieldsHideMask};
+use crate::render_outline::{append_query_transparency_text, render_entry_outline_text};
 use fes2_model::{
-    EntryProjection, EpistemicState, LintOutcome, LintSeverity, MetaOutcome, MigrateOutcome,
-    NeighborsOutcome, OrientOutcome, Outcome, QueryOutcome, SchemaOutcome, SyncOutcome,
+    CommitOutcome, EntryProjection, EpistemicState, MigrateOutcome, OrientOutcome, Outcome,
+    QueryOutcome, Request, SyncOutcome, VerificationStatus, WriteOutcome,
 };
+use serde_json::Value;
+use std::collections::BTreeMap;
 
+#[cfg(test)]
 pub(crate) fn summarize_outcome_for_mcp(outcome: &Outcome) -> String {
+    summarize_outcome_with_mask(outcome, None)
+}
+
+pub(crate) fn summarize_outcome_for_mcp_for_request(req: &Request, outcome: &Outcome) -> String {
+    let mask = entry_fields_hide_mask(req);
+    summarize_outcome_with_mask(outcome, mask.as_ref())
+}
+
+fn summarize_outcome_with_mask(
+    outcome: &Outcome,
+    hide_mask: Option<&EntryFieldsHideMask>,
+) -> String {
     match outcome {
         Outcome::Init(i) => format!(
             "[{}] initialized KB '{}' at {} (template={:?}, types=[{}])",
@@ -18,34 +41,22 @@ pub(crate) fn summarize_outcome_for_mcp(outcome: &Outcome) -> String {
         ),
         Outcome::Orient(o) => summarize_orient(o),
         Outcome::Query(q) => summarize_query(q),
-        Outcome::Entry(e) => summarize_entry(e),
-        Outcome::Entries(list) => summarize_entries(list),
-        Outcome::Section(s) => {
-            let preview = first_line_preview(&s.content, 100);
-            format!(
-                "[{}] {} {} (L{}..L{}, value_hash={})\n{}",
-                s.library, s.entry_ref, s.selector, s.start_line, s.end_line, s.value_hash, preview
-            )
-        }
-        Outcome::Write(w) => format!(
-            "[{}] {} -> {} [{}] changed={} dry_run={} hash={}",
-            w.library,
-            w.entry_ref,
-            w.path,
-            ep_label(w.epistemic_state),
-            w.changed,
-            w.dry_run,
-            w.content_hash
+        Outcome::Entry(e) => summarize_entry(e, hide_mask.is_some_and(|m| m.hides(0))),
+        Outcome::Entries(list) => summarize_entries(list, hide_mask),
+        Outcome::Section(s) => format!(
+            "[{}] {} {} (L{}..L{}, value_hash={}, content_hash={})\n{}",
+            s.library,
+            s.entry_ref,
+            s.selector,
+            s.start_line,
+            s.end_line,
+            s.value_hash,
+            s.content_hash,
+            s.content.trim_end()
         ),
+        Outcome::Write(w) => summarize_write(w),
         Outcome::Meta(m) => summarize_meta(m),
-        Outcome::MetaStaleDiff(m) => format!(
-            "[{}] {}:{} [{}] stale_diffs={}",
-            m.library,
-            m.kb,
-            m.id,
-            ep_label(m.epistemic.state),
-            m.stale_count
-        ),
+        Outcome::MetaStaleDiff(m) => summarize_meta_stale_diff(m),
         Outcome::MetaInline(m) => format!(
             "[{}] meta inline (dry_run={}): scanned={}, updated={}",
             m.library, m.dry_run, m.entries_scanned, m.entries_updated
@@ -65,14 +76,7 @@ pub(crate) fn summarize_outcome_for_mcp(outcome: &Outcome) -> String {
         | Outcome::QueueReview(_)
         | Outcome::Lease(_)
         | Outcome::QueuePulse(_) => summarize_queue_outcome(outcome),
-        Outcome::Commit(c) => format!(
-            "[{}] commit {} ({} paths)",
-            c.library,
-            c.commit_sha
-                .as_deref()
-                .unwrap_or(if c.dry_run { "dry-run" } else { "noop" }),
-            c.committed_paths.len()
-        ),
+        Outcome::Commit(c) => summarize_commit(c),
         Outcome::ArtifactAttach(a) => summarize_artifact_attach_mcp(a),
         Outcome::ArtifactVerify(v) => summarize_artifact_verify_mcp(v),
         Outcome::ArtifactSlice(s) => summarize_artifact_slice_mcp(s),
@@ -90,6 +94,48 @@ pub(crate) fn summarize_outcome_for_mcp(outcome: &Outcome) -> String {
             h.cache_db_path
         ),
     }
+}
+
+fn summarize_write(w: &WriteOutcome) -> String {
+    let mut out = format!(
+        "[{}] {} -> {} [{}] changed={} dry_run={} hash={}",
+        w.library,
+        w.entry_ref,
+        w.path,
+        ep_label(w.epistemic_state),
+        w.changed,
+        w.dry_run,
+        w.content_hash
+    );
+    if let Some(diff) = &w.diff {
+        out.push('\n');
+        out.push_str(diff.trim_end());
+    }
+    for warn in &w.warnings {
+        out.push_str(&format!("\nwarning: {warn}"));
+    }
+    out
+}
+
+fn summarize_commit(c: &CommitOutcome) -> String {
+    let label = c
+        .commit_sha
+        .as_deref()
+        .unwrap_or(if c.dry_run { "dry-run" } else { "noop" });
+    let mut lines = vec![format!(
+        "[{}] commit {} ({} paths, repo={})",
+        c.library,
+        label,
+        c.committed_paths.len(),
+        c.repo_root
+    )];
+    if !c.committed_kbs.is_empty() {
+        lines.push(format!("  kbs: [{}]", c.committed_kbs.join(", ")));
+    }
+    for path in &c.committed_paths {
+        lines.push(format!("  - {path}"));
+    }
+    lines.join("\n")
 }
 
 fn summarize_migrate(m: &MigrateOutcome) -> String {
@@ -118,7 +164,8 @@ fn summarize_migrate(m: &MigrateOutcome) -> String {
 }
 
 fn summarize_sync(s: &SyncOutcome) -> String {
-    let mut out = if s.entries_embedded > 0
+    let mut lines = Vec::new();
+    let header = if s.entries_embedded > 0
         || s.chunks_embedded > 0
         || s.chunks_skipped > 0
         || s.chunks_pruned > 0
@@ -143,127 +190,9 @@ fn summarize_sync(s: &SyncOutcome) -> String {
             s.files_removed
         )
     };
-    if !s.warnings.is_empty() {
-        out.push_str(&format!(" ({} warning(s))", s.warnings.len()));
-    }
-    out
-}
-
-fn summarize_queue_outcome(outcome: &Outcome) -> String {
-    match outcome {
-        Outcome::QueueBoard(b) => format!(
-            "[{}] queue board: ready={} proposed={} active_leases={} lanes={}",
-            b.library,
-            b.ready_count,
-            b.proposed_count,
-            b.active_leases.len(),
-            b.lanes.len()
-        ),
-        Outcome::QueueReady(r) => summarize_queue_ready(r),
-        Outcome::QueueCheckReady(c) => format!(
-            "[{}] {} ready={} (status={}, reasons={})",
-            c.library,
-            c.entry_ref,
-            c.ready,
-            c.status,
-            c.reasons.len()
-        ),
-        Outcome::QueueReviewQueue(r) => format!(
-            "[{}] review_queue={} showing={}",
-            r.library,
-            r.total,
-            r.items.len()
-        ),
-        Outcome::QueueOldest(o) => format!(
-            "[{}] oldest_ready={} showing={}",
-            o.library,
-            o.total_ready,
-            o.items.len()
-        ),
-        Outcome::QueueRetestDue(r) => format!(
-            "[{}] retest_due={} showing={}",
-            r.library,
-            r.total,
-            r.items.len()
-        ),
-        Outcome::QueueAsks(a) => {
-            format!("[{}] asks={} showing={}", a.library, a.total, a.items.len())
-        }
-        Outcome::QueuePullNext(p) => match (&p.item, &p.lease) {
-            (Some(item), Some(lease)) => format!(
-                "[{}] pulled {} worker={} expires={}",
-                p.library, item.entry_ref, lease.worker_id, lease.expires_at
-            ),
-            _ => format!("[{}] pull_next: queue empty (0 ready items)", p.library),
-        },
-        Outcome::QueueReview(r) => format!(
-            "[{}] {}:{} reviewed verdict={} ({} -> {}, meta={})",
-            r.library,
-            r.kb,
-            r.id,
-            r.verdict.as_str(),
-            r.from_status,
-            r.to_status,
-            r.review_id
-        ),
-        Outcome::Lease(l) => match &l.lease {
-            Some(rec) => format!(
-                "[{}] {}:{} {} worker={} expires={}",
-                l.library, l.kb, l.id, l.action, rec.worker_id, rec.expires_at
-            ),
-            None => format!("[{}] {}:{} {}", l.library, l.kb, l.id, l.action),
-        },
-        Outcome::QueuePulse(p) => format!(
-            "[{}] pulse: active_leases={} proposed={} recent_meta={}",
-            p.library,
-            p.active_leases.len(),
-            p.proposed.len(),
-            p.recent_meta.len()
-        ),
-        Outcome::Init(_)
-        | Outcome::Orient(_)
-        | Outcome::Query(_)
-        | Outcome::Entry(_)
-        | Outcome::Entries(_)
-        | Outcome::Section(_)
-        | Outcome::Write(_)
-        | Outcome::Meta(_)
-        | Outcome::MetaStaleDiff(_)
-        | Outcome::MetaInline(_)
-        | Outcome::Neighbors(_)
-        | Outcome::Schema(_)
-        | Outcome::Lint(_)
-        | Outcome::Feedback(_)
-        | Outcome::Commit(_)
-        | Outcome::ArtifactAttach(_)
-        | Outcome::ArtifactVerify(_)
-        | Outcome::ArtifactSlice(_)
-        | Outcome::Migrate(_)
-        | Outcome::CacheGc(_)
-        | Outcome::Sync(_)
-        | Outcome::Health(_) => String::new(),
-    }
-}
-
-fn summarize_queue_ready(r: &fes2_model::QueueReadyOutcome) -> String {
-    let mut lines = vec![format!(
-        "[{}] ready={} showing={}",
-        r.library,
-        r.total_ready,
-        r.items.len()
-    )];
-    for item in r.items.iter().take(4) {
-        let prio = item.priority.as_deref().unwrap_or("-");
-        lines.push(format!(
-            "  {} (prio={prio}, status={}) — {}",
-            item.entry_ref, item.disk_status, item.title
-        ));
-    }
-    if r.items.len() > 4 {
-        lines.push(format!(
-            "  ... ({} more in structuredContent)",
-            r.items.len() - 4
-        ));
+    lines.push(header);
+    for warn in &s.warnings {
+        lines.push(format!("  warning: {warn}"));
     }
     lines.join("\n")
 }
@@ -298,19 +227,14 @@ fn summarize_orient(o: &OrientOutcome) -> String {
         o.kbs.len(),
         o.sections.len()
     ));
-    if let Some(focal) = &o.focal_entry {
-        lines.push(format!(
-            "  focal: {} [{}] ({}) — {}",
-            focal.entry_ref,
-            ep_label(focal.epistemic.state),
-            focal.entry_type,
-            focal.title
-        ));
+    if !o.unreadable_kbs.is_empty() {
+        let names: Vec<&str> = o.unreadable_kbs.iter().map(|u| u.kb.as_str()).collect();
+        lines.push(format!("  unreadable_kbs: {}", names.join(", ")));
     }
     if let Some(lease) = &o.lease {
         lines.push(format!(
-            "  lease: worker={} expires={}",
-            lease.worker_id, lease.expires_at
+            "  lease: {}:{} worker={} expires={}",
+            lease.kb, lease.id, lease.worker_id, lease.expires_at
         ));
     }
     if !o.epistemic_counts.is_empty() {
@@ -321,269 +245,332 @@ fn summarize_orient(o: &OrientOutcome) -> String {
             .collect();
         lines.push(format!("  epistemic: {}", ep.join(", ")));
     }
-    for kb in o.kbs.iter().take(6usize.saturating_sub(lines.len())) {
-        lines.push(format!("  kb {}: {} entries", kb.kb, kb.total_entries));
+    for kb in &o.kbs {
+        append_orient_kb_summary(kb, &mut lines);
     }
-    lines.truncate(6);
+    append_orient_focal_and_sections(o, &mut lines);
+    if !o.left_out.is_empty() {
+        lines.push(format!("left_out ({}):", o.left_out.len()));
+        for item in &o.left_out {
+            lines.push(format!(
+                "  - [{}] {}: {}",
+                item.section, item.id, item.reason
+            ));
+        }
+    }
     lines.join("\n")
 }
 
+fn append_orient_kb_summary(kb: &fes2_model::KbOrientSummary, lines: &mut Vec<String>) {
+    lines.push(format!("kb {} ({} entries):", kb.kb, kb.total_entries));
+    if let Some(desc) = &kb.description {
+        lines.push(format!("  description: {desc}"));
+    }
+    for (tname, tsum) in &kb.types {
+        let cnt = kb.type_counts.get(tname).copied().unwrap_or(0);
+        let fkeys: Vec<&str> = tsum.fields.keys().map(String::as_str).collect();
+        let fields_desc = if fkeys.is_empty() {
+            "(base fields only)".to_owned()
+        } else {
+            fkeys.join(", ")
+        };
+        lines.push(format!("  - {tname} ({cnt}): {fields_desc}"));
+        if let Some(cl) = tsum.protocols.as_ref().and_then(|p| p.claimable.as_ref()) {
+            lines.push(crate::render_schema_protocols::format_orient_claimable_line(cl));
+        }
+    }
+    if !kb.relations.is_empty() {
+        let rels: Vec<String> = kb
+            .relations
+            .iter()
+            .map(|(k, v)| format!("{k} ({v})"))
+            .collect();
+        lines.push(format!("  relations: {}", rels.join(", ")));
+    }
+    if !kb.epistemic_counts.is_empty() {
+        let ep: Vec<String> = kb
+            .epistemic_counts
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect();
+        lines.push(format!("  epistemic: {}", ep.join(", ")));
+    }
+    if !kb.orient_profiles.is_empty() {
+        lines.push(format!(
+            "  orient_profiles: {}",
+            kb.orient_profiles.join(", ")
+        ));
+    }
+}
+
+fn append_orient_focal_and_sections(o: &OrientOutcome, lines: &mut Vec<String>) {
+    if let Some(focal) = &o.focal_entry {
+        let idx_tag = if focal.from_index {
+            " [from_index]"
+        } else {
+            ""
+        };
+        lines.push(format!(
+            "=== Focal: {} [{}] ({}, type={}){} ===",
+            focal.entry_ref,
+            ep_label(focal.epistemic.state),
+            focal.path,
+            focal.entry_type,
+            idx_tag
+        ));
+        lines.push(format_entry_hashes_line(focal));
+        if let Some(fline) = format_domain_fields_inline(&focal.fields) {
+            lines.push(format!("fields: {fline}"));
+        }
+        if !focal.body.trim().is_empty() {
+            lines.push(focal.body.trim_end().to_owned());
+        }
+        if focal.body_truncated {
+            let notice = match crate::render_orient::extract_truncated_budget_words(o, focal) {
+                Some(words) => format!(
+                    "[body truncated at {words} words — increase budget_words for full body]"
+                ),
+                None => "[body truncated — increase budget_words for full body]".to_owned(),
+            };
+            lines.push(notice);
+        }
+        append_orient_meta_tail(&focal.meta_tail, &focal.meta_tail_omitted, lines);
+    }
+    for (sec_name, hits) in &o.sections {
+        lines.push(format!("--- {sec_name} ({}) ---", hits.len()));
+        for h in hits {
+            lines.push(format!(
+                "  - {} [{}] ({}) [hash={}] — {}",
+                h.entry_ref,
+                ep_label(h.epistemic_state),
+                h.entry_type,
+                h.content_hash,
+                h.title
+            ));
+            if let Some(fline) = format_domain_fields_inline(&h.fields) {
+                lines.push(format!("    fields: {fline}"));
+            }
+            if let Some(snip) = &h.snippet {
+                let single = snip.split_whitespace().collect::<Vec<_>>().join(" ");
+                if !single.is_empty() {
+                    lines.push(format!("    {single}"));
+                }
+            }
+        }
+    }
+}
+
+fn append_orient_meta_tail(
+    meta_tail: &[fes2_model::MetaRecordWithStatus],
+    omitted: &BTreeMap<String, usize>,
+    lines: &mut Vec<String>,
+) {
+    if meta_tail.is_empty() && omitted.is_empty() {
+        return;
+    }
+    lines.push(format!("--- meta_tail ({}) ---", meta_tail.len()));
+    for item in meta_tail {
+        let status = match &item.verification_status {
+            Some(VerificationStatus::Fresh) => " [FRESH]".to_owned(),
+            Some(VerificationStatus::Stale { .. }) => " [STALE]".to_owned(),
+            Some(VerificationStatus::Superseded { superseded_by }) => {
+                format!(" [SUPERSEDED by {superseded_by}]")
+            }
+            None => String::new(),
+        };
+        let verdict = item
+            .record
+            .verdict
+            .as_deref()
+            .filter(|v| !v.is_empty())
+            .map(|v| format!(" verdict={v}"))
+            .unwrap_or_default();
+        lines.push(format!(
+            "  - {} {} {} ({}){}{}: {}",
+            item.record.id,
+            item.record.kind.as_str(),
+            item.record.target,
+            item.record.author,
+            verdict,
+            status,
+            item.record.note
+        ));
+    }
+    if !omitted.is_empty() {
+        let parts: Vec<String> = omitted.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        lines.push(format!("  omitted_older: {}", parts.join(", ")));
+    }
+}
+
 fn summarize_query(q: &QueryOutcome) -> String {
-    let mut lines = vec![format!(
+    let mut header = format!(
         "[{}] match={:?} total={} showing={} searched=[{}]",
         q.library,
         q.match_verdict,
         q.total,
         q.hits.len(),
         q.searched.join(", ")
-    )];
-    let max_hits = if q.hits.len() > 4 || q.total > q.hits.len() {
-        4
-    } else {
-        5
-    };
-    for h in q.hits.iter().take(max_hits) {
+    );
+    if !q.not_searched.is_empty() {
+        header.push_str(&format!(" not_searched=[{}]", q.not_searched.join(", ")));
+    }
+    if !q.unreadable_kbs.is_empty() {
+        let names: Vec<&str> = q.unreadable_kbs.iter().map(|u| u.kb.as_str()).collect();
+        header.push_str(&format!(" unreadable=[{}]", names.join(", ")));
+    }
+    let mut lines = vec![header];
+    for h in &q.hits {
+        let score_tag = h
+            .score
+            .map(|s| format!(" score={s:.3}"))
+            .unwrap_or_default();
         lines.push(format!(
-            "  {} [{}] ({}) — {}",
+            "  {} [{}] ({}) [hash={}]{score_tag} — {}",
             h.entry_ref,
             ep_label(h.epistemic_state),
             h.entry_type,
+            h.content_hash,
             h.title
         ));
-    }
-    if q.total > max_hits && q.hits.len() >= max_hits {
-        lines.push(format!(
-            "  ... ({} total; full hits in structuredContent)",
-            q.total
-        ));
+        if let Some(fline) = format_domain_fields_inline(&h.fields) {
+            lines.push(format!("    fields: {fline}"));
+        }
+        if let Some(mf) = h.meta_fields.as_ref().filter(|m| !m.is_empty()) {
+            lines.push(format!("    meta_fields: {}", format_all_fields_inline(mf)));
+        }
+        if let Some(snip) = &h.snippet {
+            let clean = snip.split_whitespace().collect::<Vec<_>>().join(" ");
+            if !clean.is_empty() {
+                lines.push(format!("    {clean}"));
+            }
+        }
     }
     for (field, buckets) in &q.facets {
         let parts: Vec<String> = buckets
             .iter()
-            .take(4)
             .map(|b| format!("{}={}", b.value, b.count))
             .collect();
-        let extra = if buckets.len() > 4 { ", ..." } else { "" };
-        lines.push(format!("facets[{field}]: {}{extra}", parts.join(", ")));
+        lines.push(format!("facets[{field}]: {}", parts.join(", ")));
     }
-    for (key, agg) in q.aggregations.iter().take(5) {
+    for (key, agg) in &q.aggregations {
         lines.push(format!(
             "agg[{key}]: sum={:.2} avg={:.2} min={:.2} max={:.2} (n={}, entries={})",
             agg.sum, agg.avg, agg.min, agg.max, agg.count, agg.entry_count
         ));
     }
-    if q.aggregations.len() > 5 {
-        lines.push(format!(
-            "  ... (+{} more aggregations in structuredContent)",
-            q.aggregations.len() - 5
-        ));
-    }
+    append_query_transparency_text(&mut lines, q);
     lines.join("\n")
 }
 
-fn summarize_entry(e: &EntryProjection) -> String {
+fn summarize_entry(e: &EntryProjection, hide_fields: bool) -> String {
     let trunc = if e.body_truncated { " [truncated]" } else { "" };
     let idx_tag = if e.from_index { " [from_index]" } else { "" };
-    let preview = match &e.outline {
-        Some(o) => format!(
-            "outline: {} headings, {} block anchors ({} lines, {} bytes)",
-            o.headings.len(),
-            o.block_anchors.len(),
-            o.total_lines,
-            o.total_bytes
+    let mut lines = vec![
+        format!(
+            "[{}] {} ({}, type={}) [{}]{trunc}{idx_tag}",
+            e.library,
+            e.entry_ref,
+            e.path,
+            e.entry_type,
+            ep_label(e.epistemic.state)
         ),
-        None => first_line_preview(&e.body, 100),
-    };
-    let mut out = format!(
-        "[{}] {} ({}, type={}) [{}]{trunc}{idx_tag}\ntitle: {} | hash: {}\n{}",
-        e.library,
-        e.entry_ref,
-        e.path,
-        e.entry_type,
-        ep_label(e.epistemic.state),
-        e.title,
-        e.content_hash,
-        preview
-    );
-    if let Some(mf) = &e.meta_fields {
-        let keys: Vec<&str> = mf.keys().map(String::as_str).collect();
-        out.push_str(&format!("\nmeta_fields: [{}]", keys.join(", ")));
+        format_entry_hashes_line(e),
+    ];
+    if !hide_fields {
+        if let Some(fline) = format_domain_fields_inline(&e.fields) {
+            lines.push(format!("fields: {fline}"));
+        }
+    }
+    if let Some(mf) = e.meta_fields.as_ref().filter(|m| !m.is_empty()) {
+        lines.push(format!("meta_fields: {}", format_all_fields_inline(mf)));
+    }
+    for comp in &e.epistemic.compromised_premises {
+        lines.push(format!(
+            "compromised_premise: {}:{} ({:?}): {}",
+            comp.kb, comp.id, comp.state, comp.reason
+        ));
+    }
+    if !e.epistemic.contradicted_by.is_empty() {
+        lines.push(format!(
+            "contradicted_by: {}",
+            e.epistemic.contradicted_by.join(", ")
+        ));
     }
     for warn in &e.warnings {
-        out.push_str(&format!("\nwarning: {warn}"));
+        lines.push(format!("warning: {warn}"));
     }
-    out
-}
-
-fn summarize_entries(list: &[EntryProjection]) -> String {
-    let mut lines = vec![format!("entries: {} returned", list.len())];
-    let max_rows = if list.len() > 5 { 4 } else { 5 };
-    for e in list.iter().take(max_rows) {
-        let index_tag = if e.from_index { " [from_index]" } else { "" };
-        lines.push(format!(
-            "  {} [{}] ({}){} — {}",
-            e.entry_ref,
-            ep_label(e.epistemic.state),
-            e.entry_type,
-            index_tag,
-            e.title
-        ));
-    }
-    if list.len() > 5 {
-        lines.push(format!(
-            "  ... ({} more in structuredContent)",
-            list.len() - max_rows
-        ));
-    }
-    lines.join("\n")
-}
-
-fn summarize_meta(m: &MetaOutcome) -> String {
-    let mut lines = vec![format!(
-        "[{}] {}:{} [{}] records={}",
-        m.library,
-        m.kb,
-        m.id,
-        ep_label(m.epistemic.state),
-        m.records.len()
-    )];
-    let max_rows = if m.records.len() > 5 { 4 } else { 5 };
-    for r in m.records.iter().rev().take(max_rows) {
-        lines.push(format!(
-            "  {} {} ({}): {}",
-            r.record.kind.as_str(),
-            r.record.target,
-            r.record.author,
-            first_line_preview(&r.record.note, 80)
-        ));
-    }
-    if m.records.len() > 5 {
-        lines.push(format!(
-            "  ... ({} older records in structuredContent)",
-            m.records.len() - max_rows
-        ));
-    }
-    lines.join("\n")
-}
-
-fn summarize_neighbors(n: &NeighborsOutcome) -> String {
-    let mut lines = vec![format!(
-        "[{}] {}:{} edges={}",
-        n.library,
-        n.kb,
-        n.id,
-        n.edges.len()
-    )];
-    let max_rows = if n.edges.len() > 5 { 4 } else { 5 };
-    for e in n.edges.iter().take(max_rows) {
-        let status = match e.epistemic_state {
-            Some(state) => ep_label(state).to_owned(),
-            None if !e.resolved && !e.candidate_kbs.is_empty() => format!(
-                "missing in {}; exists in {}",
-                e.kb,
-                e.candidate_kbs.join(", ")
-            ),
-            None => "missing".to_owned(),
-        };
-        lines.push(format!(
-            "  {} --{}--> {}:{} [{status}]",
-            e.direction, e.relation, e.kb, e.id
-        ));
-    }
-    if n.edges.len() > 5 {
-        lines.push(format!(
-            "  ... ({} more edges in structuredContent)",
-            n.edges.len() - max_rows
-        ));
-    }
-    lines.join("\n")
-}
-
-fn summarize_schema(s: &SchemaOutcome) -> String {
-    let mut lines = vec![format!("[{}] schema kbs={}", s.library, s.kbs.len())];
-    let max_rows = if s.kbs.len() > 5 { 4 } else { 5 };
-    for kb in s.kbs.iter().take(max_rows) {
-        let tnames: Vec<&str> = kb.types.keys().map(String::as_str).collect();
-        lines.push(format!("  {}: types=[{}]", kb.kb, tnames.join(", ")));
-    }
-    if s.kbs.len() > 5 {
-        lines.push(format!(
-            "  ... ({} more KBs in structuredContent)",
-            s.kbs.len() - max_rows
-        ));
-    }
-    lines.join("\n")
-}
-
-fn summarize_lint(l: &LintOutcome) -> String {
-    let mut lines = vec![format!(
-        "[{}] lint checked={} errors={} warnings={}",
-        l.library, l.checked_entries, l.error_count, l.warning_count
-    )];
-    if l.broken_links.total > 0 || l.summary {
-        lines.push(format!(
-            "  broken_links: total={} (missing={}, unqualified_cross_kb={}, ambiguous_cross_kb={})",
-            l.broken_links.total,
-            l.broken_links.missing,
-            l.broken_links.unqualified_cross_kb,
-            l.broken_links.ambiguous_cross_kb
-        ));
-    }
-    if l.summary {
-        for (kb_name, kb_sum) in l.per_kb.iter().take(6) {
-            lines.push(format!(
-                "  kb {kb_name}: checked={} errors={} warnings={} broken_links={}",
-                kb_sum.checked_entries,
-                kb_sum.error_count,
-                kb_sum.warning_count,
-                kb_sum.broken_links.total
-            ));
+    if let Some(outline) = &e.outline {
+        render_entry_outline_text(&mut lines, outline);
+    } else if !e.body.trim().is_empty() {
+        lines.push(e.body.trim().to_owned());
+        if e.body_truncated {
+            lines.push("[body truncated — omit max_body_lines for full body]".to_owned());
         }
-        if l.per_kb.len() > 6 {
-            lines.push(format!(
-                "  ... (+{} more KBs in structuredContent)",
-                l.per_kb.len() - 6
-            ));
-        }
-        return lines.join("\n");
-    }
-    let max_rows = if l.findings.len() > 5 { 4 } else { 5 };
-    for f in l.findings.iter().take(max_rows) {
-        let sev = match f.severity {
-            LintSeverity::Error => "ERROR",
-            LintSeverity::Warning => "WARN",
-        };
-        let cls_tag = f
-            .classification
-            .map_or_else(String::new, |c| format!(" [{}]", c.as_str()));
-        lines.push(format!(
-            "  [{sev}] {} [{}]{cls_tag}: {}",
-            f.path, f.rule, f.message
-        ));
-    }
-    if l.findings.len() > 5 {
-        lines.push(format!(
-            "  ... ({} more findings in structuredContent)",
-            l.findings.len() - max_rows
-        ));
     }
     lines.join("\n")
 }
 
-fn first_line_preview(raw: &str, max_chars: usize) -> String {
-    let line = raw
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .unwrap_or("(empty)");
-    let mut out: String = line.chars().take(max_chars).collect();
-    if line.chars().count() > max_chars {
-        out.push_str("...");
+fn summarize_entries(list: &[EntryProjection], hide_mask: Option<&EntryFieldsHideMask>) -> String {
+    if list.is_empty() {
+        return "entries: 0 returned".to_owned();
     }
-    out
+    list.iter()
+        .enumerate()
+        .map(|(idx, e)| summarize_entry(e, hide_mask.is_some_and(|m| m.hides(idx))))
+        .collect::<Vec<_>>()
+        .join("\n---\n")
 }
 
-fn ep_label(state: EpistemicState) -> &'static str {
+fn format_entry_hashes_line(e: &EntryProjection) -> String {
+    let mut parts = vec![
+        format!("title: {}", e.title),
+        format!("hash: {}", e.content_hash),
+    ];
+    if !e.frontmatter_hash.is_empty() {
+        parts.push(format!("fm_hash: {}", e.frontmatter_hash));
+    }
+    if !e.body_hash.is_empty() {
+        parts.push(format!("body_hash: {}", e.body_hash));
+    }
+    parts.join(" | ")
+}
+
+fn format_domain_fields_inline(fields: &BTreeMap<String, Value>) -> Option<String> {
+    let pairs: Vec<String> = fields
+        .iter()
+        .filter(|(k, _)| !matches!(k.as_str(), "id" | "title" | "type"))
+        .map(|(k, v)| format!("{k}={}", format_compact_val(v)))
+        .collect();
+    (!pairs.is_empty()).then(|| pairs.join(", "))
+}
+
+fn format_all_fields_inline(fields: &BTreeMap<String, Value>) -> String {
+    fields
+        .iter()
+        .map(|(k, v)| format!("{k}={}", format_compact_val(v)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn format_compact_val(val: &Value) -> String {
+    match val {
+        Value::String(s) => s
+            .replace("\r\n", " ")
+            .replace(['\r', '\n'], " ")
+            .trim()
+            .to_owned(),
+        Value::Number(n) => n.to_string(),
+        Value::Bool(b) => b.to_string(),
+        Value::Null => "null".to_owned(),
+        Value::Array(items) => {
+            let parts: Vec<String> = items.iter().map(format_compact_val).collect();
+            format!("[{}]", parts.join(", "))
+        }
+        Value::Object(_) => val.to_string(),
+    }
+}
+
+pub(crate) fn ep_label(state: EpistemicState) -> &'static str {
     match state {
         EpistemicState::Verified => "verified",
         EpistemicState::Supported => "supported",

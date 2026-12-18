@@ -316,6 +316,7 @@ fn queue_transition_records_work_log_when_reason_present() {
             kb: None,
             id: "t-log".into(),
             kind: Some(MetaKind::WorkLog),
+            stale_only: false,
         }))
         .unwrap()
     else {

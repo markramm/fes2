@@ -231,6 +231,7 @@ fn assert_durable_on_disk(eng: &Engine) {
             kb: None,
             id: "dur-1".into(),
             kind: Some(MetaKind::WorkLog),
+            stale_only: false,
         }))
         .unwrap()
     {
@@ -390,6 +391,7 @@ fn assert_durable_released_on_disk(eng: &Engine, id: &str, expected_forced: bool
             kb: None,
             id: id.into(),
             kind: Some(MetaKind::WorkLog),
+            stale_only: false,
         }))
         .unwrap()
     {

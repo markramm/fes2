@@ -71,6 +71,8 @@ pub const VALID_QUEUE_ACT_ACTIONS: &[&str] = &[
     "park",
     "unpark",
     "absorb",
+    "commit",
+    "sync",
 ];
 
 pub fn validate_query_limit(limit: usize, allow_zero: bool) -> Result<usize, FesError> {
@@ -375,8 +377,10 @@ pub fn parse_epistemic_state(raw: &str) -> Result<EpistemicState, FesError> {
 
 pub fn parse_review_verdict(raw: &str) -> Result<ReviewVerdict, FesError> {
     match raw.trim().to_ascii_lowercase().as_str() {
-        "approved" => Ok(ReviewVerdict::Approved),
-        "changes_requested" => Ok(ReviewVerdict::ChangesRequested),
+        "approved" | "approve" => Ok(ReviewVerdict::Approved),
+        "changes_requested" | "request_changes" | "request-changes" => {
+            Ok(ReviewVerdict::ChangesRequested)
+        }
         _ => Err(invalid_enum_error(
             "review verdict",
             raw,

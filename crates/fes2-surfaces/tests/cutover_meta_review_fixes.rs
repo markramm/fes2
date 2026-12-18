@@ -139,6 +139,7 @@ fn duplicate_url_sources_with_explicit_ids_extract_rebuild_patch_and_verify() {
             kb: None,
             id: "r1".into(),
             kind: None,
+            stale_only: false,
         }))
         .unwrap()
     else {

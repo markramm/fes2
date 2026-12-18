@@ -456,6 +456,14 @@ pub fn exec_meta_list(
     if let Some(filter_kind) = req.kind {
         records.retain(|r| r.record.kind == filter_kind);
     }
+    if req.stale_only {
+        records.retain(|r| {
+            matches!(
+                r.verification_status,
+                Some(fes2_model::VerificationStatus::Stale { .. })
+            )
+        });
+    }
     let scope = scoped.read_scope();
     let epistemic = compute_epistemic_summary(index, handle.name(), &clean_id, &scope)?;
     Ok(MetaOutcome {

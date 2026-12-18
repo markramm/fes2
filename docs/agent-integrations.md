@@ -165,12 +165,13 @@ Cursor supports **Project Rules (`.cursor/rules/fes2.mdc`)** for CLI/workflow gu
 
 Pi excels at **CLI-first `bash` workflows** with zero MCP tool-schema overhead.
 
-1. **Install the FeS2 `SKILL.md` for Pi:** `fes skill install` currently supports `--target claude|codex|cursor|antigravity`, and the `SKILL.md` body is identical across Markdown skill targets. Materialize it into Pi's skills directory (or project `.pi/skills/fes2/SKILL.md`):
+1. **Install the FeS2 `SKILL.md` for Pi** (all 5 targets share the unified core workflow — exit-code table, non-TTY auto-JSON rule, `--outline` -> `section` -> `--replace-block`, disjoint CAS hashes, `fes lint --summary --json`, and Proviso handoffs — while Pi stays CLI-first without MCP bloat):
    ```bash
-   fes skill install --target codex --dir /tmp/fes2-pi-stage
-   mkdir -p ~/.pi/agent/skills/fes2
-   cp /tmp/fes2-pi-stage/.agents/skills/fes2/SKILL.md ~/.pi/agent/skills/fes2/SKILL.md
-   rm -rf /tmp/fes2-pi-stage
+   # Project-local (.pi/skills/fes2/SKILL.md)
+   fes skill install --target pi
+
+   # Or user-global (~/.pi/agent/skills/fes2/SKILL.md)
+   fes skill install --target pi --global
    ```
 2. **Drive FeS2 directly from Pi's shell tool** using `--json`, `--jsonl`, `--ids`, and `fes batch` (below). Because `fes` automatically emits JSON whenever stdout is piped, Pi scripts compose cleanly with `jq` and `xargs` without extra boilerplate.
 
@@ -178,25 +179,25 @@ Pi excels at **CLI-first `bash` workflows** with zero MCP tool-schema overhead.
 
 ## 3. Static 15-Tool MCP Reference
 
-Both `fes2 mcp` (stdio) and `fes2 serve` (`POST /mcp`) expose the exact same static 15-tool surface (`ADR-0003`; see [`docs/json-contracts.md`](json-contracts.md) §5 for full parameter rules):
+Both `fes2 mcp` (stdio) and `fes2 serve` (`POST /mcp`) expose the exact same static 15-tool surface (`ADR-0003`; see [`docs/json-contracts.md`](json-contracts.md) §5 for full parameter rules). Every tool returns both structured JSON (`structuredContent`) and complete, token-compact Text/Markdown projections in `content[0].text` (untruncated entry bodies/outlines, full section spans, budgeted orient briefs, all query hits up to `limit` with hashes/snippets, full schemas, stale diffs, and commit/sync summaries):
 
 | Tool | Hints | Purpose |
 | :--- | :--- | :--- |
-| `kb_orient` | `readOnlyHint: false` *(can `--claim`)* | Schema overview, role-profiled budgeted context, `--cold-copy`, optional atomic WAL/durable claim |
-| `kb_query` | `readOnlyHint: true` | Lexical FTS5 / semantic / hybrid RRF search, optional `--rerank`, dotted `where` + `graph.*`, facets |
-| `kb_get` | `readOnlyHint: true` | Read single (`id`) or batch (`ids`) entries with `content_hash`, spans, and `EpistemicSummary` |
-| `kb_section` | `readOnlyHint: true` | Read heading subtree or `^block-id` span with `value_hash` for verification anchoring |
+| `kb_orient` | `readOnlyHint: false` *(strictly read-only unless `claim_worker` is passed)* | Schema overview, full `SchemaOutcome` with `orient_profile_details` via `schema_only: true` / `entry_type`, role-profiled budgeted context, `cold_copy`, optional atomic WAL/durable claim |
+| `kb_query` | `readOnlyHint: true` | Lexical FTS5 / semantic / hybrid RRF search, optional `rerank`, `kb`/`kbs` filtering, dotted `where` + `graph.*`, facets |
+| `kb_get` | `readOnlyHint: true` | Read single (`id`) or batch (`ids`) entries with `content_hash`, `frontmatter_hash`, `body_hash`, `outline`, spans, and `EpistemicSummary` |
+| `kb_section` | `readOnlyHint: true` | Read full heading subtree or `^block-id` span with `value_hash` and `content_hash` for verification anchoring |
 | `kb_neighbors` | `readOnlyHint: true` | Incoming/outgoing typed graph edges (`depth`, `direction`, `relations`) with neighbor epistemic states |
-| `kb_meta_list` | `readOnlyHint: true` | List companion `.kb/meta/` records and live verification freshness |
-| `kb_lint` | `readOnlyHint: true` | Schema, path, link, topology, gate, and epistemic staleness checks (`--summary`) |
-| `queue_inspect` | `readOnlyHint: true` | `board`, `ready`, `check_ready`, `review_queue`, `oldest`, `retest_due`, `asks`, `pulse` |
+| `kb_meta_list` | `readOnlyHint: true` | List companion `.kb/meta/` records and live verification freshness, filter to stale records (`stale_only: true`), or inspect structured prior-vs-current stale diffs (`stale_diff: true`, optional `record_id`) |
+| `kb_lint` | `readOnlyHint: true` | Schema, path, link, topology, gate, and epistemic staleness checks (`summary: true`) |
+| `queue_inspect` | `readOnlyHint: true` | `board`, `ready`, `check_ready`, `review_queue`, `oldest`, `retest_due`, `asks`, `pulse` (with strict per-action parameter validation) |
 | `kb_create` | write | Create schema-validated `.md` entry (`dry_run` supported) |
-| `kb_patch` | write | Byte-preserving frontmatter/section/block patch with `expect_hash` CAS and `dry_run` |
+| `kb_patch` | write | Byte-preserving frontmatter/section/block patch with `expect_hash` / `expect_body_hash` / `expect_frontmatter_hash` CAS and `dry_run` |
 | `kb_move` | write | Move an entry to a new relative `.md` path inside its KB |
 | `kb_delete` | `destructiveHint: true` | Delete entry (retains `.kb/meta/` with tombstone unless `purge_meta: true`) |
-| `kb_meta_append` | write | Append `verification`, `sweep`, `challenge`, `work_log`, `pass_log`, `review`, `absorption`, `comment`, or resolve a challenge |
-| `queue_act` | write | `pull_next`, `claim`, `heartbeat`, `release`, `submit`, `review`, `park`, `absorb`, `transition` |
-| `kb_feedback` | write | Record usability friction reports (`ADR-0005`) |
+| `kb_meta_append` | write | Append `verification` (with typed `source_tier`, `source_hash`, `layer_hash`, `source_locator`, `source_excerpt`, `as_of`), `sweep`, `challenge`, `work_log`, `pass_log`, `review`, `absorption`, `comment`, ingest Proviso JSON payloads (`from_proviso`), or resolve a challenge (`challenge_id`) |
+| `queue_act` | write | `pull_next`, `claim`, `heartbeat`, `release`, `submit`, `review` (`approved`/`changes_requested`, aliases `approve`/`request_changes`), `park`, `unpark`, `absorb`, `transition`, path-scoped Git `commit` (`ids`/`id`, `message`, `dry_run`), and index `sync` (`kb`, `embed`) with strict per-action parameter validation |
+| `kb_feedback` | write *(local stdio only)* | Record usability friction reports (`ADR-0005`; rejected with `PERMISSION_DENIED` over HTTP token auth) |
 
 ---
 

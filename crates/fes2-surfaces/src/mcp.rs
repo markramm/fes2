@@ -1,6 +1,6 @@
 use crate::daemon::{event_for_request, DaemonEvent};
 use crate::mcp_schemas::tool_definitions;
-use crate::mcp_summary::summarize_outcome_for_mcp;
+use crate::mcp_summary::summarize_outcome_for_mcp_for_request;
 use crate::mcp_tools::build_mcp_request;
 use fes2_engine::{Engine, EngineSession};
 use fes2_model::{ErrorCode, FesError, Outcome, Principal, Request};
@@ -119,7 +119,7 @@ where
     match outcome_res {
         Ok((req_done, outcome)) => {
             let event = event_for_request(&req_done, &outcome);
-            let text = summarize_outcome_for_mcp(&outcome);
+            let text = summarize_outcome_for_mcp_for_request(&req_done, &outcome);
             let structured =
                 crate::render_json::outcome_to_json_value_for_request(&req_done, &outcome);
             McpDispatchResult {
@@ -191,8 +191,41 @@ fn clean_cli_flags(raw: &str) -> String {
     .replace("--expect-hash", "'expect_hash'")
     .replace(
         "Pass --source-tier 1A|1B|2 with --source <primary-ref>.",
-        "Pass data.source_tier ('1A'|'1B'|'2') with 'source_ref'.",
+        "Pass 'source_tier' ('1A'|'1B'|'2') with 'source_ref'.",
     )
+    .replace(
+        "fes meta log <id> --kind work-log --note \"...\"",
+        "kb_meta_append(kind='work_log', note='...')",
+    )
+    .replace(
+        "fes meta log <id> --kind review",
+        "kb_meta_append(kind='review')",
+    )
+    .replace(
+        "fes meta log --kind review",
+        "kb_meta_append(kind='review')",
+    )
+    .replace(
+        "fes meta sweep <id> --from-proviso <path|->",
+        "kb_meta_append(kind='sweep', from_proviso={...})",
+    )
+    .replace("--from-proviso <path|->", "'from_proviso'")
+    .replace("--from-proviso", "'from_proviso'")
+    .replace("--source-tier", "'source_tier'")
+    .replace("--source-hash", "'source_hash'")
+    .replace("--layer-hash", "'layer_hash'")
+    .replace("--source <primary-ref>", "'source_ref'")
+    .replace("--source <external-ref>", "'source_ref'")
+    .replace("--source <ref>", "'source_ref'")
+    .replace("--source", "'source_ref'")
+    .replace("--as-of", "'as_of'")
+    .replace("--supersedes", "'supersedes'")
+    .replace("--from-index", "'from_index'")
+    .replace("--note <text>", "'note'")
+    .replace("--note", "'note'")
+    .replace("-m <MESSAGE>", "'message'")
+    .replace("fes sync", "queue_act(action='sync')")
+    .replace("--embed", "'embed'")
     .replace("--mode lexical", "'mode': 'lexical'")
     .replace("--rerank", "'rerank'")
 }
