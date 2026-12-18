@@ -119,6 +119,12 @@ fn append_body_patch_ops(p: &PatchArgs, ops: &mut Vec<PatchOp>) -> Result<(), Fe
         .map(Path::new);
     let has_section_or_block =
         p.replace_section.is_some() || p.append_section.is_some() || p.replace_block.is_some();
+    if replace_body_bare && has_section_or_block {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "cannot combine bare `--replace-body` with `--replace-section`, `--append-section`, or `--replace-block`",
+        ));
+    }
     if replace_body_file.is_some()
         && !has_section_or_block
         && (p.content.is_some() || p.content_file.is_some())

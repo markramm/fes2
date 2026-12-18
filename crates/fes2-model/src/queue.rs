@@ -563,5 +563,8 @@ mod tests {
         assert!(req.since.is_some());
 
         assert!(QueuePulseRequest::parse_since("yesterday").is_err());
+        assert!(QueuePulseRequest::parse_since("0m").is_err());
+        assert!(QueuePulseRequest::parse_since("-5m").is_err());
+        assert!(QueuePulseRequest::parse_since("9999999d").is_err());
     }
 }

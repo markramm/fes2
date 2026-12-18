@@ -260,7 +260,7 @@ fn queue_inspect_tool() -> Value {
                 "lane": { "type": "string", "description": "For 'board': filter to a single lane name (case-insensitive)." },
                 "summary": { "type": "boolean", "description": "For 'board': return lane counts only without individual item rows." },
                 "include_settled": { "type": "boolean", "description": "For 'board': include settled lanes/items (excluded by default)." },
-                "since": { "type": "string", "description": "RFC3339 timestamp filter for 'pulse' recent_meta events." },
+                "since": { "type": "string", "description": "ISO date (YYYY-MM-DD), RFC3339 timestamp, or relative duration (e.g. 15m, 1h, 7d) filter for 'pulse' recent_meta events." },
                 "undated": { "type": "boolean", "description": "For 'retest_due': return items parked with 'parked_awaiting' and no 'retest_after' date." },
                 "include_future_retest": { "type": "boolean", "description": "For 'ready': include open items whose 'retest_after' date is strictly in the future." },
                 "exclude_prefixes": { "type": "array", "items": { "type": "string" }, "description": "For 'ready': exclude entries whose ID starts with any of these prefixes (case-insensitive)." },

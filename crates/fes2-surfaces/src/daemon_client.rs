@@ -68,6 +68,18 @@ fn execute_over_unix_socket(
     let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
 
+    write_wire_request(&stream, sock_path, cwd, principal, request)?;
+    read_wire_response(stream, sock_path)
+}
+
+#[cfg(unix)]
+fn write_wire_request(
+    stream: &UnixStream,
+    sock_path: &Path,
+    cwd: &Path,
+    principal: &Principal,
+    request: &Request,
+) -> Result<(), FesError> {
     let library_override = std::env::var("FES2_LIBRARY")
         .ok()
         .map(|s| s.trim().to_owned())
@@ -93,15 +105,21 @@ fn execute_over_unix_socket(
             ),
         )
     })?;
-    if let Err(e) = writeln!(writer, "{line}").and_then(|()| writer.flush()) {
-        return Err(FesError::new(
-            ErrorCode::IoError,
-            format!(
-                "failed writing request to FES2_DAEMON_SOCKET '{}': {e}",
-                sock_path.display()
-            ),
-        ));
-    }
+    writeln!(writer, "{line}")
+        .and_then(|()| writer.flush())
+        .map_err(|e| {
+            FesError::new(
+                ErrorCode::IoError,
+                format!(
+                    "failed writing request to FES2_DAEMON_SOCKET '{}': {e}",
+                    sock_path.display()
+                ),
+            )
+        })
+}
+
+#[cfg(unix)]
+fn read_wire_response(stream: UnixStream, sock_path: &Path) -> Result<Option<Outcome>, FesError> {
     let mut reader = BufReader::new(stream);
     let mut resp_line = String::new();
     if let Err(e) = reader.read_line(&mut resp_line) {
@@ -131,7 +149,16 @@ fn execute_over_unix_socket(
             return Ok(None);
         }
     }
-    let env = RpcEnvelope::from_json_str(&resp_line)?;
+    let env = RpcEnvelope::from_json_str(&resp_line).map_err(|err| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!(
+                "invalid response from FES2_DAEMON_SOCKET '{}': {}",
+                sock_path.display(),
+                err.message
+            ),
+        )
+    })?;
     if env.ok {
         let outcome = env.result.ok_or_else(|| {
             FesError::new(

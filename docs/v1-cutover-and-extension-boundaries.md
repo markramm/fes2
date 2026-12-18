@@ -73,7 +73,7 @@ Update all consumers against `FES2_LIBRARY=shadow` before switching production:
 2. **External operator UIs & automation scripts:**
    - Migrate read/write calls to `fes2 serve` (`POST /api/v2/rpc`, `GET /api/v2/events?kb=<name>`, `POST /mcp`) or single-session `fes batch` / `fes --jsonl`.
    - For browser UIs, authenticate by exchanging the `0600` bearer token via `POST /auth/session` for an ephemeral `HttpOnly; SameSite=Strict` `fes2_session` cookie (never passing `?token=` query strings or raw master tokens as cookies; see `docs/json-contracts.md` §6).
-   - Verify refusal handling on `FesError` (`{"error": {"code": "...", "retryable": ...}}`) and CLI exit codes (`0` success/empty/noop, `1` domain refusal, `2` usage error, `3` operational error, `4` `LEASE_HELD`).
+   - Verify refusal handling on `FesError` (`{"error": {"code": "...", "retryable": ...}}`) and CLI exit codes (`0` success/empty/noop, `1` domain refusal, `2` usage error, `3` operational error, `4` `LEASE_HELD`, `5` lint/artifact findings).
 
 ### Phase 3: Production Promotion
 1. Ensure every target KB repository has a clean Git working tree (`git status` clean) and a tagged pre-cutover baseline commit (e.g., `git tag pre-fes2-cutover`).

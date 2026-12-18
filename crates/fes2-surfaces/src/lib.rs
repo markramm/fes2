@@ -92,17 +92,25 @@ where
         Err(clap_err) => return cli_clap_error::handle_clap_parse_error(&raw_args, clap_err),
     };
 
+    let stdout_is_tty = std::io::stdout().is_terminal();
     let explicit_format = match cli.explicit_format_flag() {
         Ok(f) => f,
         Err(err) => {
-            emit_error(&err, OutputFormat::Text);
+            let env_format = std::env::var("FES2_FORMAT").ok();
+            let err_fmt = cli_clap_error::resolve_clap_error_format(
+                &raw_args,
+                stdout_is_tty,
+                env_format.as_deref(),
+            );
+            emit_error(&err, err_fmt);
             return err.code.exit_category().exit_code();
         }
     };
-    let format = match cli.resolve_format(std::io::stdout().is_terminal()) {
+    let format = match cli.resolve_format(stdout_is_tty) {
         Ok(f) => f,
         Err(err) => {
-            emit_error(&err, OutputFormat::Text);
+            let err_fmt = cli_clap_error::resolve_clap_error_format(&raw_args, stdout_is_tty, None);
+            emit_error(&err, err_fmt);
             return err.code.exit_category().exit_code();
         }
     };

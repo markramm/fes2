@@ -503,14 +503,29 @@ fn resolve_kb_from_map(
     requested_kb: Option<&str>,
     untrusted_contain_root: Option<&Path>,
 ) -> Option<KbHandle> {
-    let (kb_name, cfg) = match requested_kb {
-        Some(req) => (req, kb_map.get(req)?),
-        None if kb_map.len() == 1 => {
-            let (k, v) = kb_map.iter().next()?;
-            (k.as_str(), v)
-        }
-        None => return None,
-    };
+    if let Some(req) = requested_kb {
+        let cfg = kb_map.get(req)?;
+        return load_verified_kb_handle(req, cfg, base_dir, untrusted_contain_root);
+    }
+    if kb_map.len() == 1 {
+        let (kb_name, cfg) = kb_map.iter().next()?;
+        return load_verified_kb_handle(kb_name, cfg, base_dir, untrusted_contain_root);
+    }
+    let mut writable = kb_map.iter().filter_map(|(kb_name, cfg)| {
+        load_verified_kb_handle(kb_name, cfg, base_dir, untrusted_contain_root)
+            .filter(|h| !h.is_read_only())
+    });
+    let first = writable.next()?;
+    writable.next().is_none().then_some(first)
+}
+
+fn load_verified_kb_handle(
+    kb_name: &str,
+    cfg: &KbPathConfig,
+    base_dir: Option<&Path>,
+    untrusted_contain_root: Option<&Path>,
+) -> Option<KbHandle> {
+    let mount = cfg.resolved_mount_options().ok()?;
     let joined = resolve_config_kb_path(base_dir, cfg.as_path_str());
     let resolved = std::fs::canonicalize(&joined).ok()?;
     if let Some(contain_root) = untrusted_contain_root {
@@ -518,5 +533,5 @@ fn resolve_kb_from_map(
             return None;
         }
     }
-    load_kb_handle(Some(kb_name), &resolved, KbMountOptions::default()).ok()
+    load_kb_handle(Some(kb_name), &resolved, mount).ok()
 }

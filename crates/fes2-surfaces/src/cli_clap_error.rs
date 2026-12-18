@@ -43,10 +43,10 @@ pub(crate) fn normalize_query_has_meta_args(raw_args: &[OsString]) -> Vec<OsStri
         return raw_args.to_vec();
     }
 
-    let end_of_opts = raw_args
-        .iter()
-        .position(|a| a.to_string_lossy() == "--")
-        .unwrap_or(raw_args.len());
+    let end_of_opts = find_query_double_dash(raw_args, subcmd_idx + 1);
+    if has_query_flag(raw_args, subcmd_idx + 1, end_of_opts, "--batch") {
+        return raw_args.to_vec();
+    }
 
     let Some(has_meta_idx) = find_bare_has_meta_index(raw_args, subcmd_idx + 1, end_of_opts) else {
         return raw_args.to_vec();
@@ -58,7 +58,11 @@ pub(crate) fn normalize_query_has_meta_args(raw_args: &[OsString]) -> Vec<OsStri
         return raw_args.to_vec();
     }
     let next = next_os.to_string_lossy();
-    if next.starts_with('-') || next.eq_ignore_ascii_case("any") || MetaKind::parse(&next).is_ok() {
+    if next.trim().is_empty()
+        || next.starts_with('-')
+        || next.eq_ignore_ascii_case("any")
+        || MetaKind::parse(&next).is_ok()
+    {
         return raw_args.to_vec();
     }
     if has_other_positional_text(raw_args, subcmd_idx + 1, has_meta_idx + 1, end_of_opts) {
@@ -68,6 +72,38 @@ pub(crate) fn normalize_query_has_meta_args(raw_args: &[OsString]) -> Vec<OsStri
     let mut out = raw_args.to_vec();
     out[has_meta_idx] = OsString::from("--has-meta=any");
     out
+}
+
+fn find_query_double_dash(raw_args: &[OsString], start: usize) -> usize {
+    let mut i = start;
+    while i < raw_args.len() {
+        let s = raw_args[i].to_string_lossy();
+        if s == "--" {
+            return i;
+        }
+        if QUERY_VALUE_FLAGS.contains(&s.as_ref()) {
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    raw_args.len()
+}
+
+fn has_query_flag(raw_args: &[OsString], start: usize, end: usize, target: &str) -> bool {
+    let mut i = start;
+    while i < end {
+        let s = raw_args[i].to_string_lossy();
+        if s == target {
+            return true;
+        }
+        if QUERY_VALUE_FLAGS.contains(&s.as_ref()) {
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    false
 }
 
 fn find_subcommand_index(raw_args: &[OsString]) -> Option<usize> {
@@ -159,34 +195,53 @@ pub(crate) fn resolve_clap_error_format(
     stdout_is_tty: bool,
     env_format: Option<&str>,
 ) -> OutputFormat {
-    let mut explicit: Option<OutputFormat> = None;
+    let mut saw_json = false;
+    let mut saw_jsonl = false;
+    let mut last_human: Option<OutputFormat> = None;
     let mut i = 1usize;
     while i < raw_args.len() {
         let s = raw_args[i].to_string_lossy();
         if s == "--" {
             break;
         }
-        if s == "-j" || s == "--json" {
-            explicit = Some(OutputFormat::Json);
+        let detected = if s == "-j" || s == "--json" {
+            Some(OutputFormat::Json)
         } else if s == "--jsonl" {
-            explicit = Some(OutputFormat::Jsonl);
+            Some(OutputFormat::Jsonl)
         } else if s == "--ids" {
-            explicit = Some(OutputFormat::Ids);
+            Some(OutputFormat::Ids)
         } else if let Some(val) = s.strip_prefix("--format=") {
-            if let Some(parsed) = parse_format_str(val) {
-                explicit = Some(parsed);
-            }
+            parse_format_str(val)
         } else if s == "--format" {
-            if let Some(next) = raw_args.get(i + 1).and_then(|v| v.to_str()) {
-                if let Some(parsed) = parse_format_str(next) {
-                    explicit = Some(parsed);
+            raw_args
+                .get(i + 1)
+                .and_then(|v| v.to_str())
+                .and_then(parse_format_str)
+                .inspect(|_| {
                     i += 1;
-                }
+                })
+        } else {
+            None
+        };
+        if let Some(fmt) = detected {
+            match fmt {
+                OutputFormat::Json => saw_json = true,
+                OutputFormat::Jsonl => saw_jsonl = true,
+                OutputFormat::Text
+                | OutputFormat::Ids
+                | OutputFormat::Yaml
+                | OutputFormat::Markdown => last_human = Some(fmt),
             }
         }
         i += 1;
     }
-    if let Some(fmt) = explicit {
+    if saw_json {
+        return OutputFormat::Json;
+    }
+    if saw_jsonl {
+        return OutputFormat::Jsonl;
+    }
+    if let Some(fmt) = last_human {
         return fmt;
     }
     if let Some(fmt) = env_format.and_then(parse_format_str) {
@@ -305,6 +360,14 @@ mod tests {
             ),
             OutputFormat::Json
         );
+        assert_eq!(
+            resolve_clap_error_format(
+                &os_vec(&["fes", "query", "--json", "--format", "text"]),
+                false,
+                None
+            ),
+            OutputFormat::Json
+        );
     }
 
     #[test]
@@ -320,6 +383,31 @@ mod tests {
         assert_eq!(
             normalize_query_has_meta_args(&os_vec(&["fes", "query", "--has-meta", "Pass"])),
             os_vec(&["fes", "query", "--has-meta=any", "Pass"])
+        );
+        assert_eq!(
+            normalize_query_has_meta_args(&os_vec(&["fes", "query", "--has-meta", ""])),
+            os_vec(&["fes", "query", "--has-meta", ""])
+        );
+        assert_eq!(
+            normalize_query_has_meta_args(&os_vec(&[
+                "fes",
+                "query",
+                "--batch",
+                "--has-meta",
+                "not-a-kind"
+            ])),
+            os_vec(&["fes", "query", "--batch", "--has-meta", "not-a-kind"])
+        );
+        assert_eq!(
+            normalize_query_has_meta_args(&os_vec(&[
+                "fes",
+                "query",
+                "--where",
+                "--",
+                "--has-meta",
+                "Pass"
+            ])),
+            os_vec(&["fes", "query", "--where", "--", "--has-meta=any", "Pass"])
         );
         assert_eq!(
             normalize_query_has_meta_args(&os_vec(&[
