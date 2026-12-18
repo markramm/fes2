@@ -1,6 +1,6 @@
 use crate::daemon::DaemonState;
 use crate::daemon_events::DaemonEvent;
-use notify::event::ModifyKind;
+use notify::event::{CreateKind, ModifyKind};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -191,7 +191,9 @@ fn match_event_to_kbs(roots: &[WatchedKbRoot], event: &Event) -> Vec<String> {
     }
     let allow_dir_event = matches!(
         event.kind,
-        EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
+        EventKind::Create(CreateKind::Folder | CreateKind::Any)
+            | EventKind::Remove(_)
+            | EventKind::Modify(ModifyKind::Name(_))
     );
     let mut out = BTreeSet::new();
     for raw_path in &event.paths {
@@ -487,5 +489,28 @@ mod tests {
         let link_dir = root.join("linked-dir");
         symlink(&outside, &link_dir).unwrap();
         assert!(!is_relevant_kb_path(&root, &link_dir.join("secret.md")));
+    }
+
+    #[test]
+    fn dir_create_triggers_sync_for_kb_subdirs_and_ignores_hidden_or_cache_dirs() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join("secret");
+        std::fs::create_dir_all(&root).unwrap();
+        let canon = std::fs::canonicalize(&root).unwrap();
+        let roots = vec![super::WatchedKbRoot {
+            kb: "secret".into(),
+            canon_root: canon.clone(),
+        }];
+        let ev_dir = |rel: &str| {
+            notify::Event::new(notify::EventKind::Create(notify::event::CreateKind::Folder))
+                .add_path(canon.join(rel))
+        };
+        assert_eq!(
+            super::match_event_to_kbs(&roots, &ev_dir("notes")),
+            vec!["secret".to_owned()]
+        );
+        assert!(super::match_event_to_kbs(&roots, &ev_dir(".git/refs")).is_empty());
+        assert!(super::match_event_to_kbs(&roots, &ev_dir(".kb/cache")).is_empty());
+        assert!(super::match_event_to_kbs(&roots, &ev_dir("_templates")).is_empty());
     }
 }

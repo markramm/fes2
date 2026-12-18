@@ -200,7 +200,10 @@ fn migrate_propagates_malformed_meta_jsonl_and_escapes_special_toml_keys_and_pat
     // Special-char TOML keys and paths must round-trip as valid TOML!
     let multi_src = tmp.path().join("multi-src");
     let multi_out = tmp.path().join("multi-out");
-    let kb1_rel = "sub/dir \"quoted\"";
+    #[cfg(unix)]
+    let (kb1_rel, kb1_toml) = ("sub/dir \"quoted\"", "sub/dir \\\"quoted\\\"");
+    #[cfg(not(unix))]
+    let (kb1_rel, kb1_toml) = ("sub/dir 'quoted'", "sub/dir 'quoted'");
     let kb2_rel = "second kb";
     std::fs::create_dir_all(multi_src.join(kb1_rel)).unwrap();
     std::fs::create_dir_all(multi_src.join(kb2_rel)).unwrap();
@@ -218,7 +221,9 @@ fn migrate_propagates_malformed_meta_jsonl_and_escapes_special_toml_keys_and_pat
     }
     std::fs::write(
         multi_src.join(".fes2-library.toml"),
-        "library = \"my \\\"lib\\\"\"\n\n[kbs.\"my.kb\"]\npath = \"sub/dir \\\"quoted\\\"\"\n\n[kbs.\"second kb\"]\npath = \"second kb\"\n",
+        format!(
+            "library = \"my \\\"lib\\\"\"\n\n[kbs.\"my.kb\"]\npath = \"{kb1_toml}\"\n\n[kbs.\"second kb\"]\npath = \"second kb\"\n"
+        ),
     )
     .unwrap();
     Engine::new(&multi_src)

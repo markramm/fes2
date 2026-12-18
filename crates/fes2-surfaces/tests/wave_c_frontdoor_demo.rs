@@ -66,10 +66,14 @@ fn assert_guided_commands_succeed(
             .map(|v| v.as_str().unwrap())
             .collect()
     };
-    // `fes edit` opens $EDITOR; `true` is a no-op editor so the step runs non-interactively.
+    // `fes edit` opens $EDITOR; use a cross-platform no-op editor so the step runs non-interactively.
+    #[cfg(windows)]
+    let noop_editor = "cmd /C rem";
+    #[cfg(not(windows))]
+    let noop_editor = "true";
     let mut env_vars = env_vars.to_vec();
-    env_vars.push(("EDITOR", "true"));
-    env_vars.push(("VISUAL", "true"));
+    env_vars.push(("EDITOR", noop_editor));
+    env_vars.push(("VISUAL", noop_editor));
     let env_vars = env_vars.as_slice();
 
     let (c0, o0, e0) = run_fes_with_env(cwd, env_vars, &argv_for(0))?;
