@@ -7,6 +7,7 @@ use crate::mcp_queue_tools::{build_queue_act, build_queue_inspect};
 use crate::mcp_read_builders::{build_get, build_meta_list};
 use crate::mcp_write_tools::{
     build_create, build_delete, build_feedback, build_meta_append, build_move, build_patch,
+    parse_meta_kind,
 };
 use fes2_model::param_bounds::{
     parse_epistemic_state, parse_search_mode, validate_budget_words, validate_lease_ttl_secs,

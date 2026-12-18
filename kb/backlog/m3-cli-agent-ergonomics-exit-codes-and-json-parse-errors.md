@@ -8,7 +8,7 @@ kind: feature
 milestone: M3
 priority: medium
 rank: 3
-status: proposed
+status: done
 subtask_of: m3-migration-and-production-cutover
 touches:
   - fes2-surfaces

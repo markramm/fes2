@@ -512,6 +512,9 @@ fn summarize_entry(e: &EntryProjection, hide_fields: bool) -> String {
             lines.push("[body truncated — omit max_body_lines for full body]".to_owned());
         }
     }
+    if !e.meta_tail.is_empty() {
+        crate::render_claims::render_entry_meta_tail_text(&e.meta_tail, &mut lines);
+    }
     lines.join("\n")
 }
 

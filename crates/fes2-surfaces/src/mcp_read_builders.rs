@@ -116,7 +116,14 @@ pub(crate) fn build_meta_list(obj: &Obj) -> Result<Request, FesError> {
                 obj,
                 "kb_meta_list",
                 "claims",
-                &["kb", "id", "view", "claim_outcome", "claim_read", "claim_type"],
+                &[
+                    "kb",
+                    "id",
+                    "view",
+                    "claim_outcome",
+                    "claim_read",
+                    "claim_type",
+                ],
             )?;
             Ok(Request::Claims(ClaimsRequest {
                 kb,

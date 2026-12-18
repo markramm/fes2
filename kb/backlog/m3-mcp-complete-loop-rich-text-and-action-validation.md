@@ -8,7 +8,7 @@ kind: feature
 milestone: M3
 priority: high
 rank: 2
-status: proposed
+status: done
 subtask_of: m3-migration-and-production-cutover
 touches:
   - fes2-model

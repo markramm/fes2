@@ -468,7 +468,11 @@ fn build_file_hit(
         f
     };
     if keep.is_empty() && parsed.frontmatter_lines.0 > 0 {
-        fields = parsed.fields;
+        fields = parsed
+            .fields
+            .into_iter()
+            .filter(|(k, _)| !fes2_model::is_detail_field(Some(handle.schema()), &entry_type, k))
+            .collect();
     }
 
     Ok(FileHitOutcome::Hit(Box::new(EntryHit {

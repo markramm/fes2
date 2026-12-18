@@ -7,7 +7,7 @@ kind: feature
 milestone: M3
 priority: medium
 rank: 0
-status: proposed
+status: done
 touches:
   - fes2-model
   - fes2-engine

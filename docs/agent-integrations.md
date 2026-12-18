@@ -29,7 +29,7 @@ fes2 serve --bind 127.0.0.1:8787 --socket "${XDG_RUNTIME_DIR:-/tmp}/fes2.sock"
 ```
 
 - Bearer token is created with `0600` permissions at `$XDG_STATE_HOME/fes2/serve.token` (override with `--token-file`).
-- Point shell agents at the warm socket: `export FES2_DAEMON_SOCKET="${XDG_RUNTIME_DIR:-/tmp}/fes2.sock"` (if the daemon stops, `fes` falls back cleanly to direct SQLite WAL access).
+- Point shell agents at the warm socket: `export FES2_DAEMON_SOCKET="${XDG_RUNTIME_DIR:-/tmp}/fes2.sock"` (if the daemon stops or the socket is unreachable, `fes` fails loudly with `IO_ERROR` [exit `3`]; unset `FES2_DAEMON_SOCKET` or pass `FES2_NO_DAEMON=1` to use direct local SQLite WAL access).
 - Point Streamable HTTP MCP clients at `http://127.0.0.1:8787/mcp` with headers `Authorization: Bearer <token>` and `Content-Type: application/json`.
 
 ---
