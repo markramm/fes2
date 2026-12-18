@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""Serialize heavy local runs across git worktrees using a kernel-released flock.
+
+Usage:
+    scripts/heavy_lock [--timeout <secs>] [--non-blocking] [--lock-path <path>] -- <cmd> [args...]
+
+Lock path resolution (first non-empty wins):
+    1. --lock-path <path>
+    2. FES2_HEAVY_LOCK_PATH
+    3. $XDG_CACHE_HOME/fes2/heavy.lock
+    4. ~/.cache/fes2/heavy.lock
+
+Exit codes:
+    - Forwards the child command's exact exit code (128 + signal if terminated by signal).
+    - 124 if --timeout expires before the lock is acquired.
+    - 1 if --non-blocking is set and the lock is currently held.
+    - 127 if the target command executable is not found.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import pathlib
+import shlex
+import signal
+import subprocess
+import sys
+import time
+from typing import Any
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None  # type: ignore[assignment]
+
+
+def resolve_lock_path(cli_path: pathlib.Path | None) -> pathlib.Path:
+    if cli_path is not None:
+        return cli_path.expanduser()
+    env_override = os.environ.get("FES2_HEAVY_LOCK_PATH", "").strip()
+    if env_override:
+        return pathlib.Path(env_override).expanduser()
+    xdg_cache = os.environ.get("XDG_CACHE_HOME", "").strip()
+    if xdg_cache:
+        return pathlib.Path(xdg_cache).expanduser() / "fes2" / "heavy.lock"
+    return pathlib.Path.home() / ".cache" / "fes2" / "heavy.lock"
+
+
+def read_holder_summary(fd: int) -> str:
+    try:
+        os.lseek(fd, 0, os.SEEK_SET)
+        raw = os.read(fd, 4096).decode("utf-8", errors="replace").strip()
+    except OSError:
+        return "holder info unavailable"
+    if not raw:
+        return "holder initializing"
+    try:
+        meta = json.loads(raw)
+        if isinstance(meta, dict):
+            pid = meta.get("pid", "?")
+            cmd = meta.get("command", "?")
+            started = meta.get("started_at", "?")
+            return f"pid={pid}, started={started}, cmd={cmd}"
+    except json.JSONDecodeError:
+        pass
+    first_line = raw.splitlines()[0][:160]
+    return first_line
+
+
+def write_holder_metadata(fd: int, cmd: list[str]) -> None:
+    payload = {
+        "pid": os.getpid(),
+        "started_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "cwd": os.getcwd(),
+        "command": shlex.join(cmd),
+    }
+    encoded = (json.dumps(payload, sort_keys=True) + "\n").encode("utf-8")
+    os.lseek(fd, 0, os.SEEK_SET)
+    os.ftruncate(fd, 0)
+    os.write(fd, encoded)
+
+
+def parse_args(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
+    # Split explicitly on `--` if present so child flags (including --help) are passed untouched.
+    if "--" in argv:
+        sep_idx = argv.index("--")
+        own_argv = argv[:sep_idx]
+        cmd_argv = argv[sep_idx + 1 :]
+    else:
+        own_argv = argv
+        cmd_argv = []
+
+    parser = argparse.ArgumentParser(
+        prog="heavy_lock",
+        description="Acquire an exclusive kernel-released flock across worktrees before running a heavy command.",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=None,
+        help="Fail cleanly with exit code 124 if the lock is not acquired within <secs> seconds.",
+    )
+    parser.add_argument(
+        "--non-blocking",
+        action="store_true",
+        help="Fail immediately (exit code 1) if the lock is currently held by another process.",
+    )
+    parser.add_argument(
+        "--lock-path",
+        type=pathlib.Path,
+        default=None,
+        help="Explicit lock file path (overrides FES2_HEAVY_LOCK_PATH and XDG_CACHE_HOME).",
+    )
+
+    if cmd_argv:
+        args = parser.parse_args(own_argv)
+        return args, cmd_argv
+
+    args, remainder = parser.parse_known_args(own_argv)
+    return args, remainder
+
+
+def acquire_lock(
+    fd: int,
+    lock_path: pathlib.Path,
+    *,
+    non_blocking: bool,
+    timeout: float | None,
+) -> int | None:
+    """Acquire exclusive flock. Returns None on success or an exit code on failure."""
+    assert fcntl is not None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return None
+    except BlockingIOError:
+        pass
+
+    holder = read_holder_summary(fd)
+    if non_blocking:
+        print(
+            f"[heavy_lock] lock busy at {lock_path} ({holder}); --non-blocking set",
+            file=sys.stderr,
+            flush=True,
+        )
+        return 1
+
+    print(
+        f"[heavy_lock] waiting for {lock_path} ({holder})...",
+        file=sys.stderr,
+        flush=True,
+    )
+
+    if timeout is None:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        return None
+
+    deadline = time.monotonic() + max(0.0, timeout)
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            holder_now = read_holder_summary(fd)
+            print(
+                f"[heavy_lock] timed out after {timeout}s waiting for {lock_path} ({holder_now})",
+                file=sys.stderr,
+                flush=True,
+            )
+            return 124
+        time.sleep(min(0.05, remaining))
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return None
+        except BlockingIOError:
+            continue
+
+
+def main(argv: list[str] | None = None) -> int:
+    args, cmd = parse_args(argv if argv is not None else sys.argv[1:])
+    if not cmd:
+        print("ERROR: heavy_lock requires a command (e.g. scripts/heavy_lock -- cargo test --workspace)", file=sys.stderr)
+        return 2
+    if args.timeout is not None and args.timeout < 0:
+        print("ERROR: --timeout must be >= 0", file=sys.stderr)
+        return 2
+    if fcntl is None:
+        print("ERROR: scripts/heavy_lock requires POSIX fcntl.flock", file=sys.stderr)
+        return 2
+
+    lock_path = resolve_lock_path(args.lock_path)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
+
+    try:
+        fail_code = acquire_lock(
+            fd,
+            lock_path,
+            non_blocking=args.non_blocking,
+            timeout=args.timeout,
+        )
+        if fail_code is not None:
+            return fail_code
+
+        write_holder_metadata(fd, cmd)
+
+        child: subprocess.Popen[Any] | None = None
+
+        def _forward_signal(signum: int, _frame: Any) -> None:
+            if child is not None and child.poll() is None:
+                try:
+                    child.send_signal(signum)
+                except OSError:
+                    pass
+
+        prev_sigterm = signal.signal(signal.SIGTERM, _forward_signal)
+        prev_sigint = signal.signal(signal.SIGINT, _forward_signal)
+        try:
+            child = subprocess.Popen(cmd, close_fds=True)
+            rc = child.wait()
+        except FileNotFoundError:
+            print(f"[heavy_lock] command not found: {cmd[0]}", file=sys.stderr)
+            return 127
+        finally:
+            signal.signal(signal.SIGTERM, prev_sigterm)
+            signal.signal(signal.SIGINT, prev_sigint)
+
+        if rc < 0:
+            return 128 + (-rc)
+        return rc
+    finally:
+        # Never unlink the lock file; closing fd releases the kernel flock safely.
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

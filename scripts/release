@@ -1,0 +1,613 @@
+#!/usr/bin/env python3
+"""FeS2 dry-run-first release rehearsal and release-cut tool.
+
+Default mode is --dry-run (strictly read-only; never mutates files or git tags).
+Pass --execute to write CHANGELOG.md, remove consumed changelog.d/ fragments,
+and create an annotated v<semver> git tag after all preconditions pass.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+import tomllib
+from typing import Any
+
+SEMVER_RE = re.compile(
+    r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
+    r"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
+)
+
+CATEGORY_ORDER = ("added", "changed", "fixed", "security", "docs", "removed")
+CATEGORY_TITLES = {
+    "added": "Added",
+    "changed": "Changed",
+    "fixed": "Fixed",
+    "security": "Security",
+    "docs": "Documentation",
+    "removed": "Removed",
+}
+FRAGMENT_RE = re.compile(r"^([a-zA-Z0-9][a-zA-Z0-9_-]*)\.([a-z]+)\.md$")
+
+
+def run_cmd(
+    cmd: list[str],
+    *,
+    cwd: pathlib.Path,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        cmd,
+        cwd=str(cwd),
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+
+def read_workspace_version(repo_root: pathlib.Path) -> str | None:
+    cargo_toml = repo_root / "Cargo.toml"
+    if not cargo_toml.is_file():
+        return None
+    data = tomllib.loads(cargo_toml.read_text(encoding="utf-8"))
+    ws_pkg = (data.get("workspace") or {}).get("package") or {}
+    if isinstance(ws_pkg.get("version"), str):
+        return ws_pkg["version"]
+    pkg = data.get("package") or {}
+    if isinstance(pkg.get("version"), str):
+        return pkg["version"]
+    return None
+
+
+def check_git_worktree(
+    repo_root: pathlib.Path,
+    version: str,
+    *,
+    execute: bool,
+    allow_dirty: bool,
+) -> list[dict[str, Any]]:
+    checks: list[dict[str, Any]] = []
+    res = run_cmd(["git", "status", "--porcelain"], cwd=repo_root)
+    if res.returncode != 0:
+        checks.append(
+            {
+                "name": "git_worktree",
+                "status": "fail",
+                "detail": f"git status failed: {res.stderr.strip() or 'not a git repository'}",
+            }
+        )
+        return checks
+
+    dirty_lines = [line for line in res.stdout.splitlines() if line.strip()]
+    if not dirty_lines:
+        checks.append({"name": "git_worktree", "status": "pass", "detail": "git worktree is clean"})
+    elif not execute and allow_dirty:
+        checks.append(
+            {
+                "name": "git_worktree",
+                "status": "warn",
+                "detail": f"git worktree has {len(dirty_lines)} dirty path(s) (allowed in --dry-run via --allow-dirty)",
+            }
+        )
+    else:
+        checks.append(
+            {
+                "name": "git_worktree",
+                "status": "fail",
+                "detail": (
+                    f"git worktree has {len(dirty_lines)} dirty path(s); "
+                    + ("commit/stash before --execute" if execute else "commit/stash or pass --allow-dirty for dry-run")
+                ),
+            }
+        )
+
+    tag_name = f"v{version}"
+    tag_res = run_cmd(["git", "rev-parse", "--verify", "--quiet", f"refs/tags/{tag_name}"], cwd=repo_root)
+    if tag_res.returncode == 0:
+        checks.append(
+            {
+                "name": "git_tag_available",
+                "status": "fail" if execute else "warn",
+                "detail": f"git tag '{tag_name}' already exists",
+            }
+        )
+    else:
+        checks.append(
+            {
+                "name": "git_tag_available",
+                "status": "pass",
+                "detail": f"git tag '{tag_name}' does not exist yet",
+            }
+        )
+
+    return checks
+
+
+def check_version_alignment(repo_root: pathlib.Path, target_version: str) -> dict[str, Any]:
+    mismatches: list[str] = []
+    verified: list[str] = []
+
+    ws_version = read_workspace_version(repo_root)
+    if ws_version is None:
+        mismatches.append("Cargo.toml: missing workspace/package version")
+    elif ws_version != target_version:
+        mismatches.append(f"Cargo.toml: version '{ws_version}' != target '{target_version}'")
+    else:
+        verified.append(f"Cargo.toml={ws_version}")
+
+    # Verify workspace crate manifests either inherit workspace version or match target_version
+    crates_dir = repo_root / "crates"
+    if crates_dir.is_dir():
+        for manifest in sorted(crates_dir.glob("*/Cargo.toml")):
+            data = tomllib.loads(manifest.read_text(encoding="utf-8"))
+            pkg_ver = (data.get("package") or {}).get("version")
+            rel = manifest.relative_to(repo_root).as_posix()
+            if isinstance(pkg_ver, dict) and pkg_ver.get("workspace") is True:
+                continue
+            if pkg_ver != target_version:
+                mismatches.append(f"{rel}: package.version {pkg_ver!r} != target '{target_version}'")
+
+    # package.json (optional)
+    pkg_json = repo_root / "package.json"
+    if pkg_json.is_file():
+        try:
+            pkg_data = json.loads(pkg_json.read_text(encoding="utf-8"))
+            pkg_ver = pkg_data.get("version")
+            if pkg_ver != target_version:
+                mismatches.append(f"package.json: version '{pkg_ver}' != target '{target_version}'")
+            else:
+                verified.append(f"package.json={pkg_ver}")
+        except json.JSONDecodeError as exc:
+            mismatches.append(f"package.json: invalid JSON ({exc})")
+
+    # docs/api-versioning.md (optional)
+    api_doc = repo_root / "docs" / "api-versioning.md"
+    if api_doc.is_file():
+        doc_text = api_doc.read_text(encoding="utf-8")
+        bin_ver_matches = re.findall(r'"binary_version"\s*:\s*"([^"]+)"', doc_text)
+        banner_matches = re.findall(r"\bfes2\s+([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)\s*\(", doc_text)
+        doc_bad = [v for v in bin_ver_matches + banner_matches if v != target_version]
+        if doc_bad:
+            mismatches.append(
+                f"docs/api-versioning.md: version example(s) {sorted(set(doc_bad))} != target '{target_version}'"
+            )
+        elif bin_ver_matches or banner_matches:
+            verified.append(f"docs/api-versioning.md={target_version}")
+
+    # CLI version constant (optional)
+    cli_ver_rs = repo_root / "crates" / "fes2-surfaces" / "src" / "cli_version.rs"
+    if cli_ver_rs.is_file():
+        cli_text = cli_ver_rs.read_text(encoding="utf-8")
+        if 'env!("CARGO_PKG_VERSION")' in cli_text:
+            verified.append("cli_version.rs=CARGO_PKG_VERSION")
+        else:
+            mismatches.append('crates/fes2-surfaces/src/cli_version.rs: expected env!("CARGO_PKG_VERSION")')
+
+    if mismatches:
+        return {
+            "name": "version_alignment",
+            "status": "fail",
+            "detail": "; ".join(mismatches),
+        }
+    return {
+        "name": "version_alignment",
+        "status": "pass",
+        "detail": ", ".join(verified) if verified else f"aligned at {target_version}",
+    }
+
+
+def load_changelog_fragments(
+    repo_root: pathlib.Path,
+    version: str,
+    release_date: str,
+) -> tuple[dict[str, Any], list[dict[str, str]], str]:
+    changelog_dir = repo_root / "changelog.d"
+    if not changelog_dir.is_dir():
+        return (
+            {
+                "name": "changelog_fragments",
+                "status": "fail",
+                "detail": "changelog.d/ directory not found",
+            },
+            [],
+            "",
+        )
+
+    errors: list[str] = []
+    fragments: list[dict[str, str]] = []
+    grouped: dict[str, list[tuple[str, str]]] = {cat: [] for cat in CATEGORY_ORDER}
+
+    for entry in sorted(changelog_dir.iterdir()):
+        if not entry.is_file():
+            continue
+        if entry.name in ("README.md", ".gitkeep"):
+            continue
+        if not entry.name.endswith(".md"):
+            errors.append(f"unexpected non-markdown file in changelog.d/: {entry.name}")
+            continue
+        match = FRAGMENT_RE.match(entry.name)
+        if not match:
+            errors.append(f"invalid fragment filename '{entry.name}' (expected <slug>.<category>.md)")
+            continue
+        slug, category = match.group(1), match.group(2)
+        if category not in CATEGORY_TITLES:
+            errors.append(
+                f"invalid category '{category}' in '{entry.name}' (allowed: {', '.join(CATEGORY_ORDER)})"
+            )
+            continue
+        body = entry.read_text(encoding="utf-8").strip()
+        if not body:
+            errors.append(f"empty changelog fragment: {entry.name}")
+            continue
+        fragments.append({"file": entry.name, "slug": slug, "category": category, "body": body})
+        grouped[category].append((slug, body))
+
+    if errors:
+        return (
+            {
+                "name": "changelog_fragments",
+                "status": "fail",
+                "detail": "; ".join(errors),
+            },
+            fragments,
+            "",
+        )
+
+    lines = [f"## [{version}] - {release_date}", ""]
+    if not fragments:
+        lines.append("_No unreleased changelog fragments found in `changelog.d/`._")
+        lines.append("")
+    else:
+        for cat in CATEGORY_ORDER:
+            items = grouped[cat]
+            if not items:
+                continue
+            lines.append(f"### {CATEGORY_TITLES[cat]}")
+            lines.append("")
+            for _slug, body in sorted(items, key=lambda pair: pair[0]):
+                body_lines = [ln.rstrip() for ln in body.splitlines() if ln.strip()]
+                first = body_lines[0].lstrip()
+                if first.startswith(("- ", "* ")):
+                    lines.append(f"- {first[2:].strip()}")
+                else:
+                    lines.append(f"- {first}")
+                for cont in body_lines[1:]:
+                    lines.append(f"  {cont.strip()}")
+            lines.append("")
+
+    preview = "\n".join(lines).rstrip() + "\n"
+    if not fragments:
+        return (
+            {
+                "name": "changelog_fragments",
+                "status": "warn",
+                "detail": "0 fragments found in changelog.d/",
+            },
+            fragments,
+            preview,
+        )
+    return (
+        {
+            "name": "changelog_fragments",
+            "status": "pass",
+            "detail": f"{len(fragments)} fragment(s) validated and assembled",
+        },
+        fragments,
+        preview,
+    )
+
+
+def run_repo_gate(repo_root: pathlib.Path, name: str, script_rel: str, extra_args: list[str]) -> dict[str, Any]:
+    script_path = repo_root / script_rel
+    if not script_path.is_file():
+        return {"name": name, "status": "skip", "detail": f"{script_rel} not present"}
+    res = run_cmd([sys.executable, str(script_path), *extra_args], cwd=repo_root)
+    if res.returncode == 0:
+        out = (res.stdout.strip().splitlines() or ["OK"])[-1]
+        return {"name": name, "status": "pass", "detail": out}
+    err = (res.stderr.strip() or res.stdout.strip() or f"exited with code {res.returncode}").splitlines()[-1]
+    return {"name": name, "status": "fail", "detail": err}
+
+
+def run_binary_smoke(
+    repo_root: pathlib.Path,
+    fes_bin: pathlib.Path | None,
+    target_version: str,
+    *,
+    execute: bool,
+    explicit_bin: bool,
+) -> dict[str, Any]:
+    if fes_bin is None:
+        return {
+            "name": "binary_smoke",
+            "status": "fail" if execute else "skip",
+            "detail": (
+                "no fes binary found (pass --fes-bin or build target/release/fes)"
+                + (" — required for --execute" if execute else "")
+            ),
+        }
+
+    if not fes_bin.is_file() or not os.access(fes_bin, os.X_OK):
+        return {
+            "name": "binary_smoke",
+            "status": "fail",
+            "detail": f"fes binary is missing or not executable: {fes_bin}",
+        }
+
+    with tempfile.TemporaryDirectory(prefix="fes2-release-smoke-") as tmp:
+        tmp_path = pathlib.Path(tmp)
+        kb_dir = tmp_path / "smoke-kb"
+        cache_dir = tmp_path / "cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+
+        env = os.environ.copy()
+        env["FES2_DENY_DEFAULT_CACHE"] = "1"
+        env["FES2_CACHE_DIR"] = str(cache_dir)
+
+        steps: list[tuple[str, list[str]]] = [
+            ("--version", [str(fes_bin), "--version"]),
+            ("version --format json", [str(fes_bin), "version", "--format", "json"]),
+            ("init", [str(fes_bin), "init", str(kb_dir), "--name", "smoke", "--template", "notes"]),
+            (
+                "create",
+                [
+                    str(fes_bin),
+                    "-C",
+                    str(kb_dir),
+                    "create",
+                    "-t",
+                    "note",
+                    "--id",
+                    "smoke-1",
+                    "--title",
+                    "Release Smoke",
+                    "--body",
+                    "Verified by scripts/release.",
+                ],
+            ),
+            ("get", [str(fes_bin), "-C", str(kb_dir), "get", "smoke-1", "--format", "json"]),
+            ("lint", [str(fes_bin), "-C", str(kb_dir), "lint", "--summary"]),
+        ]
+
+        for label, cmd in steps:
+            res = run_cmd(cmd, cwd=tmp_path, env=env)
+            if res.returncode != 0:
+                msg = res.stderr.strip() or res.stdout.strip() or f"exit code {res.returncode}"
+                return {
+                    "name": "binary_smoke",
+                    "status": "fail",
+                    "detail": f"smoke step '{label}' failed: {msg}",
+                }
+            if label == "--version" and target_version not in res.stdout:
+                return {
+                    "name": "binary_smoke",
+                    "status": "fail",
+                    "detail": f"--version output '{res.stdout.strip()}' does not contain '{target_version}'",
+                }
+            if label == "version --format json":
+                try:
+                    ver_json = json.loads(res.stdout)
+                except json.JSONDecodeError as exc:
+                    return {
+                        "name": "binary_smoke",
+                        "status": "fail",
+                        "detail": f"version --format json returned invalid JSON: {exc}",
+                    }
+                reported = ver_json.get("binary_version")
+                if reported != target_version:
+                    return {
+                        "name": "binary_smoke",
+                        "status": "fail",
+                        "detail": f"binary reported binary_version='{reported}' != target '{target_version}'",
+                    }
+            if label == "get":
+                try:
+                    json.loads(res.stdout)
+                except json.JSONDecodeError as exc:
+                    return {
+                        "name": "binary_smoke",
+                        "status": "fail",
+                        "detail": f"get --format json returned invalid JSON: {exc}",
+                    }
+
+    src_label = str(fes_bin) if explicit_bin else fes_bin.relative_to(repo_root).as_posix()
+    return {
+        "name": "binary_smoke",
+        "status": "pass",
+        "detail": f"6 smoke steps passed with isolated FES2_DENY_DEFAULT_CACHE=1 ({src_label})",
+    }
+
+
+def apply_release_execution(
+    repo_root: pathlib.Path,
+    version: str,
+    fragments: list[dict[str, str]],
+    changelog_section: str,
+) -> list[str]:
+    actions: list[str] = []
+    changelog_path = repo_root / "CHANGELOG.md"
+    header = "# Changelog\n\nAll notable changes to FeS2 are documented in this file.\n\n"
+    if changelog_path.is_file():
+        existing = changelog_path.read_text(encoding="utf-8")
+        if existing.startswith("# Changelog"):
+            parts = existing.split("\n## ", 1)
+            if len(parts) == 2:
+                new_content = parts[0].rstrip() + "\n\n" + changelog_section + "\n## " + parts[1]
+            else:
+                new_content = existing.rstrip() + "\n\n" + changelog_section
+        else:
+            new_content = header + changelog_section + "\n" + existing
+    else:
+        new_content = header + changelog_section
+
+    changelog_path.write_text(new_content, encoding="utf-8")
+    actions.append(f"updated {changelog_path.relative_to(repo_root).as_posix()}")
+
+    for frag in fragments:
+        frag_path = repo_root / "changelog.d" / frag["file"]
+        if frag_path.is_file():
+            frag_path.unlink()
+            actions.append(f"removed changelog.d/{frag['file']}")
+
+    tag_name = f"v{version}"
+    res = run_cmd(["git", "tag", "-a", tag_name, "-m", f"Release {tag_name}"], cwd=repo_root)
+    if res.returncode != 0:
+        raise RuntimeError(f"failed to create git tag '{tag_name}': {res.stderr.strip()}")
+    actions.append(f"created annotated git tag {tag_name}")
+    return actions
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="FeS2 dry-run-first release rehearsal and release-cut script."
+    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Validate preconditions and preview CHANGELOG assembly without mutating files or tags (default).",
+    )
+    mode.add_argument(
+        "--execute",
+        action="store_true",
+        help="Write CHANGELOG.md, remove consumed changelog.d/ fragments, and create annotated v<version> tag.",
+    )
+    parser.add_argument(
+        "--version",
+        help="Target SemVer release version (defaults to workspace Cargo.toml version).",
+    )
+    parser.add_argument(
+        "--allow-dirty",
+        action="store_true",
+        help="In --dry-run mode, downgrade dirty git worktree from fail to warn.",
+    )
+    parser.add_argument(
+        "--fes-bin",
+        type=pathlib.Path,
+        help="Path to built fes binary for clean-install smoke checks (auto-uses target/release/fes if present).",
+    )
+    parser.add_argument(
+        "--repo-root",
+        type=pathlib.Path,
+        default=pathlib.Path(__file__).resolve().parent.parent,
+        help="Repository root directory (default: parent of scripts/).",
+    )
+    parser.add_argument(
+        "--format",
+        choices=("text", "json"),
+        default="text",
+        help="Output format (default: text).",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv if argv is not None else sys.argv[1:])
+    repo_root = args.repo_root.resolve()
+    execute = bool(args.execute)
+
+    if execute and args.allow_dirty:
+        print("ERROR: --allow-dirty cannot be combined with --execute", file=sys.stderr)
+        return 2
+
+    raw_version = args.version or read_workspace_version(repo_root)
+    if not raw_version:
+        print("ERROR: unable to determine release version from Cargo.toml; pass --version", file=sys.stderr)
+        return 1
+    version = raw_version[1:] if raw_version.startswith("v") else raw_version
+
+    checks: list[dict[str, Any]] = []
+    if SEMVER_RE.match(version):
+        checks.append({"name": "semver", "status": "pass", "detail": f"valid SemVer ({version})"})
+    else:
+        checks.append({"name": "semver", "status": "fail", "detail": f"invalid SemVer: '{version}'"})
+
+    checks.extend(check_git_worktree(repo_root, version, execute=execute, allow_dirty=args.allow_dirty))
+    checks.append(check_version_alignment(repo_root, version))
+
+    today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
+    frag_check, fragments, preview = load_changelog_fragments(repo_root, version, today)
+    checks.append(frag_check)
+
+    checks.append(run_repo_gate(repo_root, "code_health", "scripts/check-code-health", []))
+    checks.append(
+        run_repo_gate(
+            repo_root,
+            "protected_pins",
+            "scripts/check-protected-pins.py",
+            ["--verify-manifest", "--repo-root", str(repo_root)],
+        )
+    )
+
+    explicit_bin = args.fes_bin is not None
+    if explicit_bin:
+        fes_bin: pathlib.Path | None = args.fes_bin.resolve()
+    else:
+        default_release_bin = repo_root / "target" / "release" / "fes"
+        fes_bin = default_release_bin if default_release_bin.is_file() else None
+
+    checks.append(
+        run_binary_smoke(
+            repo_root,
+            fes_bin,
+            version,
+            execute=execute,
+            explicit_bin=explicit_bin,
+        )
+    )
+
+    failed = [c for c in checks if c["status"] == "fail"]
+    ok = len(failed) == 0
+    executed_actions: list[str] = []
+
+    if execute and ok:
+        try:
+            executed_actions = apply_release_execution(repo_root, version, fragments, preview)
+        except Exception as exc:  # noqa: BLE001
+            ok = False
+            checks.append({"name": "execute", "status": "fail", "detail": str(exc)})
+
+    report = {
+        "ok": ok,
+        "mode": "execute" if execute else "dry-run",
+        "version": version,
+        "tag": f"v{version}",
+        "checks": checks,
+        "fragments": [f["file"] for f in fragments],
+        "changelog_preview": preview,
+        "executed_actions": executed_actions,
+    }
+
+    if args.format == "json":
+        print(json.dumps(report, indent=2))
+    else:
+        mode_label = "EXECUTE" if execute else "DRY-RUN"
+        print(f"FeS2 Release Rehearsal [{mode_label}] — target v{version}")
+        print("-" * 60)
+        badges = {"pass": "PASS", "warn": "WARN", "skip": "SKIP", "fail": "FAIL"}
+        for chk in checks:
+            print(f"[{badges[chk['status']]}] {chk['name']}: {chk['detail']}")
+        if preview:
+            print("\n--- Changelog Preview ---")
+            print(preview.rstrip())
+        if executed_actions:
+            print("\n--- Executed Actions ---")
+            for act in executed_actions:
+                print(f"- {act}")
+        print("-" * 60)
+        print(f"Summary: {'READY' if ok else 'BLOCKED'} ({len(checks) - len(failed)}/{len(checks)} non-failing)")
+
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
