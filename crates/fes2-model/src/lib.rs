@@ -98,8 +98,9 @@ pub use queue_workflows::{
 };
 pub use registry::{
     DiscoveredKbEntry, ImportedKbEntry, KbDiscoverOutcome, KbImportV1Outcome, KbListOutcome,
-    KbRegistryWriteOutcome, LibraryDiffOutcome, LibraryKbDrift, LibraryKbInfo, LibraryTrustOutcome,
-    LibraryWhichOutcome, RegisteredKbEntry, RegistryOutcome, ShadowedLibraryConfig,
+    KbRegistryWriteOutcome, LibraryDiffOutcome, LibraryKbDrift, LibraryKbInfo, LibraryListOutcome,
+    LibraryTrustOutcome, LibraryUntrustOutcome, LibraryWhichOutcome, RegisteredKbEntry,
+    RegisteredLibrarySummary, RegistryOutcome, ShadowedLibraryConfig, TrustedLibraryFileInfo,
 };
 pub use request::{
     CacheGcRequest, CreateRequest, DeleteRequest, FeedbackRequest, GetRequest, InitRequest,

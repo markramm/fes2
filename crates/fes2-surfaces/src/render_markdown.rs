@@ -5,7 +5,14 @@ use crate::render_artifact::{
 };
 use crate::render_markdown_ops::{
     render_lint_markdown, render_migrate_markdown, render_neighbors_markdown,
-    render_queue_markdown, render_schema_markdown, render_sync_markdown, render_tags_markdown,
+    render_schema_markdown, render_sync_markdown, render_tags_markdown,
+};
+use crate::render_markdown_queue::{
+    format_lease_bullet, render_lease_markdown, render_queue_asks_markdown,
+    render_queue_board_markdown, render_queue_check_ready_markdown, render_queue_oldest_markdown,
+    render_queue_pull_next_markdown, render_queue_pulse_markdown, render_queue_ready_markdown,
+    render_queue_retest_due_markdown, render_queue_review_markdown,
+    render_queue_review_queue_markdown,
 };
 use crate::render_meta::{
     render_meta_inline_markdown, render_meta_markdown, render_meta_stale_diff_markdown,
@@ -14,7 +21,13 @@ use crate::render_outline::{append_query_transparency_markdown, render_entry_out
 use crate::render_sanitize::{
     sanitize_terminal_inline as s_in, sanitize_terminal_multiline as s_ml,
 };
-use fes2_model::{EntryProjection, EpistemicState, OrientOutcome, Outcome, QueryOutcome};
+use fes2_model::{
+    EntryProjection, EpistemicState, LeftOutItem, MetaRecordWithStatus, OrientOutcome, Outcome,
+    QueryOutcome, VerificationStatus,
+};
+use std::collections::BTreeMap;
+
+const MAX_LEFT_OUT_MARKDOWN_ITEMS: usize = 15;
 
 pub(crate) fn render_markdown_outcome(outcome: &Outcome, view: RenderView) -> String {
     let hide_entry_fields = view.hide_entry_fields;
@@ -97,17 +110,17 @@ pub(crate) fn render_markdown_outcome(outcome: &Outcome, view: RenderView) -> St
             c.removed_files,
             c.reclaimed_bytes
         ),
-        Outcome::QueueBoard(_)
-        | Outcome::QueueReady(_)
-        | Outcome::QueueCheckReady(_)
-        | Outcome::QueueReviewQueue(_)
-        | Outcome::QueueOldest(_)
-        | Outcome::QueueRetestDue(_)
-        | Outcome::QueueAsks(_)
-        | Outcome::QueuePullNext(_)
-        | Outcome::QueueReview(_)
-        | Outcome::Lease(_)
-        | Outcome::QueuePulse(_) => render_queue_markdown(outcome, view),
+        Outcome::QueueBoard(b) => render_queue_board_markdown(b),
+        Outcome::QueueReady(r) => render_queue_ready_markdown(r),
+        Outcome::QueueCheckReady(c) => render_queue_check_ready_markdown(c),
+        Outcome::QueueReviewQueue(r) => render_queue_review_queue_markdown(r),
+        Outcome::QueueOldest(o) => render_queue_oldest_markdown(o),
+        Outcome::QueueRetestDue(r) => render_queue_retest_due_markdown(r),
+        Outcome::QueueAsks(a) => render_queue_asks_markdown(a),
+        Outcome::QueuePullNext(p) => render_queue_pull_next_markdown(p),
+        Outcome::QueueReview(r) => render_queue_review_markdown(r),
+        Outcome::Lease(l) => render_lease_markdown(l),
+        Outcome::QueuePulse(p) => render_queue_pulse_markdown(p),
     }
 }
 
@@ -216,6 +229,14 @@ fn render_query_markdown(q: &QueryOutcome) -> String {
 }
 
 fn render_entry_markdown(e: &EntryProjection, hide_fields: bool) -> String {
+    render_entry_markdown_with_truncation(e, hide_fields, None)
+}
+
+fn render_entry_markdown_with_truncation(
+    e: &EntryProjection,
+    hide_fields: bool,
+    truncation_notice: Option<String>,
+) -> String {
     let index_tag = if e.from_index {
         " | Source: `index`"
     } else {
@@ -251,6 +272,24 @@ fn render_entry_markdown(e: &EntryProjection, hide_fields: bool) -> String {
             .collect();
         lines.push(format!("- Meta fields: {}", pairs.join(", ")));
     }
+    for comp in &e.epistemic.compromised_premises {
+        lines.push(format!(
+            "- **Compromised premise** `{}:{}` (`{}`): {}",
+            s_in(&comp.kb),
+            s_in(&comp.id),
+            ep_badge(comp.state),
+            s_in(&comp.reason)
+        ));
+    }
+    if !e.epistemic.contradicted_by.is_empty() {
+        let contra: Vec<String> = e
+            .epistemic
+            .contradicted_by
+            .iter()
+            .map(|s| format!("`{}`", s_in(s)))
+            .collect();
+        lines.push(format!("- **Contradicted by:** {}", contra.join(", ")));
+    }
     for warn in &e.warnings {
         lines.push(format!("- Warning: {}", s_in(warn)));
     }
@@ -259,8 +298,88 @@ fn render_entry_markdown(e: &EntryProjection, hide_fields: bool) -> String {
     } else {
         lines.push(String::new());
         lines.push(s_ml(e.body.trim_end()));
+        if e.body_truncated {
+            lines.push(String::new());
+            lines.push(truncation_notice.unwrap_or_else(|| {
+                "_[body truncated — omit `--max-lines` for full body]_".to_owned()
+            }));
+        }
+    }
+    if !e.meta_tail.is_empty() || !e.meta_tail_omitted.is_empty() {
+        render_meta_tail_markdown(&e.meta_tail, &e.meta_tail_omitted, &mut lines);
     }
     lines.join("\n")
+}
+
+fn render_meta_tail_markdown(
+    meta_tail: &[MetaRecordWithStatus],
+    omitted: &BTreeMap<String, usize>,
+    lines: &mut Vec<String>,
+) {
+    lines.push(String::new());
+    lines.push(format!("### Meta Tail ({})", meta_tail.len()));
+    if !meta_tail.is_empty() {
+        lines.push(String::new());
+        lines.push("| Kind | Target | Author | Verdict | Status | Note |".to_owned());
+        lines.push("| --- | --- | --- | --- | --- | --- |".to_owned());
+        for item in meta_tail {
+            let status_label = match &item.verification_status {
+                Some(VerificationStatus::Fresh) => "FRESH".to_owned(),
+                Some(VerificationStatus::Stale { .. }) => "STALE".to_owned(),
+                Some(VerificationStatus::Superseded { superseded_by }) => {
+                    format!("SUPERSEDED by {superseded_by}")
+                }
+                None => "-".to_owned(),
+            };
+            let verdict = item
+                .record
+                .verdict
+                .as_deref()
+                .filter(|v| !v.is_empty())
+                .unwrap_or("-");
+            lines.push(format!(
+                "| `{}` | `{}` | {} | {} | {} | {} |",
+                item.record.kind.as_str(),
+                esc_cell(&item.record.target),
+                esc_cell(&item.record.author),
+                esc_cell(verdict),
+                esc_cell(&status_label),
+                esc_cell(&item.record.note)
+            ));
+        }
+    }
+    if !omitted.is_empty() {
+        let summary: Vec<String> = omitted
+            .iter()
+            .map(|(k, v)| format!("`{}`={v}", s_in(k)))
+            .collect();
+        lines.push(String::new());
+        lines.push(format!("- Omitted older: {}", summary.join(", ")));
+    }
+}
+
+fn render_left_out_markdown(left_out: &[LeftOutItem], lines: &mut Vec<String>) {
+    if left_out.is_empty() {
+        return;
+    }
+    lines.push(String::new());
+    lines.push(format!("## Left Out ({})", left_out.len()));
+    lines.push(String::new());
+    lines.push("| Section | ID | Reason |".to_owned());
+    lines.push("| --- | --- | --- |".to_owned());
+    for item in left_out.iter().take(MAX_LEFT_OUT_MARKDOWN_ITEMS) {
+        lines.push(format!(
+            "| {} | `{}` | {} |",
+            esc_cell(&item.section),
+            esc_cell(&item.id),
+            esc_cell(&item.reason)
+        ));
+    }
+    if left_out.len() > MAX_LEFT_OUT_MARKDOWN_ITEMS {
+        let more = left_out.len() - MAX_LEFT_OUT_MARKDOWN_ITEMS;
+        lines.push(String::new());
+        lines.push(format!("_... (+{more} more)_"));
+    }
 }
 
 fn render_orient_markdown(o: &OrientOutcome) -> String {
@@ -284,8 +403,27 @@ fn render_orient_markdown(o: &OrientOutcome) -> String {
     if o.from_index {
         lines.push("- Source: `index`".to_owned());
     }
+    if !o.unreadable_kbs.is_empty() {
+        let names: Vec<String> = o
+            .unreadable_kbs
+            .iter()
+            .map(|u| format!("`{}`", s_in(&u.kb)))
+            .collect();
+        lines.push(format!("- Unreadable KBs: {}", names.join(", ")));
+    }
     if let Some(prof) = &o.profile {
         lines.push(format!("- Profile: `{}`", s_in(prof)));
+    }
+    if let Some(lease) = &o.lease {
+        lines.push(format!("- {}", format_lease_bullet(lease)));
+    }
+    if !o.epistemic_counts.is_empty() {
+        let ep: Vec<String> = o
+            .epistemic_counts
+            .iter()
+            .map(|(k, v)| format!("`{}`={v}", s_in(k)))
+            .collect();
+        lines.push(format!("- Epistemic counts: {}", ep.join(", ")));
     }
     if !o.kbs.is_empty() {
         lines.push(String::new());
@@ -302,8 +440,17 @@ fn render_orient_markdown(o: &OrientOutcome) -> String {
         }
     }
     if let Some(focal) = &o.focal_entry {
+        let notice =
+            focal.body_truncated.then(
+                || match crate::render_orient::extract_truncated_budget_words(o, focal) {
+                    Some(words) => format!(
+                        "_[body truncated at {words} words — increase `--budget` for full body]_"
+                    ),
+                    None => "_[body truncated — increase `--budget` for full body]_".to_owned(),
+                },
+            );
         lines.push(String::new());
-        lines.push(render_entry_markdown(focal, false));
+        lines.push(render_entry_markdown_with_truncation(focal, false, notice));
     }
     for (sec_name, hits) in &o.sections {
         lines.push(String::new());
@@ -321,6 +468,7 @@ fn render_orient_markdown(o: &OrientOutcome) -> String {
             ));
         }
     }
+    render_left_out_markdown(&o.left_out, &mut lines);
     lines.join("\n")
 }
 

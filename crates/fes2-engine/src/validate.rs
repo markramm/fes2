@@ -311,7 +311,7 @@ fn check_item_ref_target_types(
     }
 }
 
-fn check_ref_values_against_targets(
+pub(crate) fn check_ref_values_against_targets(
     ctx: &LintValidationContext<'_>,
     fname: &str,
     target_types: &[String],

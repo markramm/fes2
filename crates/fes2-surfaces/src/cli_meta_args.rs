@@ -322,8 +322,8 @@ pub enum KbSubcommand {
         /// Target library name in config (defaults to `default_library`, single library, or `default`)
         #[arg(long = "library")]
         library: Option<String>,
-        /// Replace an existing unparseable/corrupt host `config.toml` instead of refusing
-        #[arg(long)]
+        /// Overwrite an existing KB path, allow a duplicate path alias, or replace an unparseable/corrupt host `config.toml`
+        #[arg(long, visible_alias = "replace")]
         force: bool,
     },
     /// Remove a knowledge base entry from user config atomically
@@ -360,8 +360,15 @@ pub enum KbSubcommand {
 
 #[derive(Debug, Subcommand)]
 pub enum LibrarySubcommand {
+    /// List configured `[libraries.*]` groups and `trusted_library_files` from user config
+    List,
     /// Add a canonical `.fes2-library.toml` path to `trusted_library_files` in user config
     Trust {
+        /// Path to `.fes2-library.toml` or its containing directory (defaults to nearest ancestor from cwd)
+        path: Option<PathBuf>,
+    },
+    /// Remove a `.fes2-library.toml` path from `trusted_library_files` in user config
+    Untrust {
         /// Path to `.fes2-library.toml` or its containing directory (defaults to nearest ancestor from cwd)
         path: Option<PathBuf>,
     },

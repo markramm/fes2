@@ -222,6 +222,7 @@ pub(crate) fn extract_scoped_kbs(req: &Request) -> Option<Vec<String>> {
         Request::Sync { kb, .. } => kb.as_ref().map(|k| vec![k.clone()]),
         Request::Section(s) => single(&s.kb, &s.id),
         Request::Create(c) => c.kb.as_ref().map(|k| vec![k.clone()]),
+        Request::Patch(p) if p.validate_link_targets && !p.force => None,
         Request::Patch(p) => single(&p.kb, &p.id),
         Request::Move(m) => single(&m.kb, &m.id),
         Request::Delete(d) => single(&d.kb, &d.id),

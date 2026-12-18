@@ -91,11 +91,13 @@ EXAMPLES:
 
 pub(crate) const EXAMPLES_LIBRARY: &str = "\
 EXAMPLES:
+  fes library list                                # List configured libraries and trusted .fes2-library.toml files
   fes library which                               # Show active library source, precedence, and shadowed configs
   fes library diff                                # Compare active library against highest-priority shadowed config
   fes library diff --other ./config.toml          # Compare active library against an explicit competing config
   fes library trust                               # Trust nearest ancestor .fes2-library.toml from cwd
   fes library trust ./workspace/.fes2-library.toml
+  fes library untrust ./workspace/.fes2-library.toml
   fes help libraries-and-trust                    # Containment rules, read_only mounts, and $PROVISO_ARCHIVE";
 
 pub(crate) const EXAMPLES_MIGRATE: &str = "\

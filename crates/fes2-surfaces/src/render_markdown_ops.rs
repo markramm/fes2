@@ -1,11 +1,10 @@
 //! Markdown renderers for operational, graph, schema, lint, and queue outcomes.
 
-use crate::render::RenderView;
 use crate::render_markdown::esc_cell;
 use crate::render_sanitize::sanitize_terminal_inline as s_in;
 use fes2_model::{
-    LintOutcome, LintSeverity, MigrateOutcome, NeighborsOutcome, Outcome, QueryOutcome,
-    SchemaOutcome, SyncOutcome,
+    LintOutcome, LintSeverity, MigrateOutcome, NeighborsOutcome, QueryOutcome, SchemaOutcome,
+    SyncOutcome,
 };
 
 pub(crate) fn render_migrate_markdown(m: &MigrateOutcome) -> String {
@@ -227,96 +226,4 @@ pub(crate) fn render_schema_markdown(s: &SchemaOutcome) -> String {
         }
     }
     lines.join("\n")
-}
-
-pub(crate) fn render_queue_markdown(outcome: &Outcome, view: RenderView) -> String {
-    match outcome {
-        Outcome::QueueBoard(b) => {
-            let mut lines = vec![
-                format!("## Queue Board (`{}`)", s_in(&b.library)),
-                String::new(),
-            ];
-            if b.summary {
-                lines.push("| Lane | Count |".to_owned());
-                lines.push("| --- | ---: |".to_owned());
-                for (lane, items) in b.ordered_lanes() {
-                    let total = b.lane_totals.get(lane).copied().unwrap_or(items.len());
-                    lines.push(format!("| {} | {} |", esc_cell(lane), total));
-                }
-                return lines.join("\n");
-            }
-            lines.push("| Lane | Ref | Priority | Status | Title |".to_owned());
-            lines.push("| --- | --- | --- | --- | --- |".to_owned());
-            for (lane, items) in b.ordered_lanes() {
-                for item in items {
-                    lines.push(format!(
-                        "| {} | `{}` | {} | {} | {} |",
-                        esc_cell(lane),
-                        esc_cell(&item.entry_ref),
-                        esc_cell(item.priority.as_deref().unwrap_or("-")),
-                        esc_cell(&item.disk_status),
-                        esc_cell(&item.title)
-                    ));
-                }
-            }
-            lines.join("\n")
-        }
-        Outcome::QueueReady(r) => {
-            let mut lines = vec![
-                format!(
-                    "## Ready Queue (`{}`, total={})",
-                    s_in(&r.library),
-                    r.total_ready
-                ),
-                String::new(),
-                "| Ref | Priority | Status | Title |".to_owned(),
-                "| --- | --- | --- | --- |".to_owned(),
-            ];
-            for item in &r.items {
-                lines.push(format!(
-                    "| `{}` | {} | {} | {} |",
-                    esc_cell(&item.entry_ref),
-                    esc_cell(item.priority.as_deref().unwrap_or("-")),
-                    esc_cell(&item.disk_status),
-                    esc_cell(&item.title)
-                ));
-            }
-            lines.join("\n")
-        }
-        other @ (Outcome::Init(_)
-        | Outcome::Orient(_)
-        | Outcome::Query(_)
-        | Outcome::Entry(_)
-        | Outcome::Entries(_)
-        | Outcome::Section(_)
-        | Outcome::Write(_)
-        | Outcome::Meta(_)
-        | Outcome::MetaStaleDiff(_)
-        | Outcome::MetaInline(_)
-        | Outcome::Neighbors(_)
-        | Outcome::Schema(_)
-        | Outcome::Lint(_)
-        | Outcome::Feedback(_)
-        | Outcome::QueueCheckReady(_)
-        | Outcome::QueueReviewQueue(_)
-        | Outcome::QueueOldest(_)
-        | Outcome::QueueRetestDue(_)
-        | Outcome::QueueAsks(_)
-        | Outcome::QueuePullNext(_)
-        | Outcome::QueueReview(_)
-        | Outcome::Lease(_)
-        | Outcome::QueuePulse(_)
-        | Outcome::Commit(_)
-        | Outcome::ArtifactAttach(_)
-        | Outcome::ArtifactVerify(_)
-        | Outcome::ArtifactSlice(_)
-        | Outcome::Migrate(_)
-        | Outcome::CacheGc(_)
-        | Outcome::Sync(_)
-        | Outcome::Health(_)) => crate::render::render_outcome_with_view(
-            other,
-            crate::cli_args::OutputFormat::Text,
-            view,
-        ),
-    }
 }

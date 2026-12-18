@@ -92,6 +92,46 @@ pub struct LibraryTrustOutcome {
     pub already_trusted: bool,
 }
 
+/// Summary of a configured `[libraries.<name>]` table in operator config (`fes library list`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegisteredLibrarySummary {
+    pub name: String,
+    pub is_default: bool,
+    pub kb_count: usize,
+    pub kbs: Vec<String>,
+}
+
+/// Status of one entry in `trusted_library_files` (`fes library list`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrustedLibraryFileInfo {
+    pub path: String,
+    pub resolved_path: String,
+    pub exists: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library_name: Option<String>,
+}
+
+/// Outcome returned by `fes library list`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryListOutcome {
+    pub config_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_library: Option<String>,
+    pub libraries: Vec<RegisteredLibrarySummary>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trusted_library_files: Vec<TrustedLibraryFileInfo>,
+}
+
+/// Outcome returned by `fes library untrust`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryUntrustOutcome {
+    pub config_path: String,
+    pub untrusted_file: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library: Option<String>,
+    pub removed_count: usize,
+}
+
 /// One resolved KB entry in a library definition (`fes library which` / `diff`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LibraryKbInfo {
@@ -171,6 +211,8 @@ pub enum RegistryOutcome {
     Discover(KbDiscoverOutcome),
     ImportV1(KbImportV1Outcome),
     Trust(LibraryTrustOutcome),
+    Untrust(LibraryUntrustOutcome),
+    LibraryList(LibraryListOutcome),
     Which(LibraryWhichOutcome),
     Diff(LibraryDiffOutcome),
 }
