@@ -22,13 +22,19 @@ tags:
 
 ## Suspected mechanism (not timed here)
 
-With no `kb.yaml` found, discovery falls back to treating the directory as a schema-less Format-1 KB (`crates/fes2-engine/src/library_schemaless.rs`), so lint walks the whole tree. Discovery also walks up: in this cloud container a stray `/kb.yaml` made `fes lint` in an unrelated empty directory resolve KB `default` at `/` and try to scan the filesystem (it stopped at once on a `/proc` permission error, reported as `unreadable=[default]` with exit 0). Because of that stray file the no-`kb.yaml` timing could not be measured here.
+Not timed here (see the last paragraph). Reading `resolve_discovery_plan` in `crates/fes2-engine/src/library_discover.rs`, with no `kb.yaml` or `.fes2-library.toml` at or above the directory, discovery has two fallbacks that can each make lint slow:
+
+1. **The default library.** If the user config sets `default_library` (the documented operator setup), `resolve_default_library_plan` resolves it, and `fes lint` in an unrelated directory lints every KB in that library, with nothing saying it did. On a workstation with large KBs this alone could take about 15 s. This is the most likely cause.
+2. **Schema-less detection, then an unbounded lint.** `dir_contains_kb_markdown_files` is bounded (depth 4, 500 entries), but once it finds a single Markdown file that is not a standard repo doc, the directory becomes a schema-less KB and lint then walks the whole tree with no bound.
+
+Walking up also has no ceiling: any `kb.yaml` in an ancestor wins. In this cloud container a stray `/kb.yaml` made `fes lint` in an unrelated empty directory resolve KB `default` at `/` (it stopped at once on a `/proc` permission error and exited 0), which is also why timing could not be measured here.
 
 ## Acceptance
 
-- Lint (and other read verbs) in a directory with no KB markers either refuses quickly with a clear error naming what it looked for, or bounds the schema-less scan (`MAX_SCAN_DEPTH` / `MAX_SCAN_ENTRIES` already exist for detection) and says it did.
-- A KB resolved by walking up to a filesystem root or home directory is reported, not silently scanned.
-- A test times lint on a large non-KB tree.
+- When a read verb resolves its scope through the default library or schema-less detection rather than a `kb.yaml` the user is in, it says so in one line (library name or directory, and why).
+- Lint in a directory with no KB markers either refuses quickly with a clear error naming what it looked for, or bounds the schema-less scan and reports that it did.
+- A KB found by walking up to a filesystem root or the home directory is reported, not silently scanned; consider a walk-up ceiling (`FES2_CEILING_DIRS`, as Git does).
+- A test times lint on a large non-KB tree, with and without a default library configured.
 
 ## Source
 
