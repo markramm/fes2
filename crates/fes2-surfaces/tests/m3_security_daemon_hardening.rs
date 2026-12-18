@@ -1,3 +1,6 @@
+// Every test here starts the daemon, which is Unix-only (token generation,
+// the HTTP test stream and the Unix socket).
+#![cfg(unix)]
 use fes2_engine::{Authorizer, Engine};
 use fes2_model::{
     Capability, CreateRequest, ErrorCode, InitRequest, InitTemplate, Principal, Request,

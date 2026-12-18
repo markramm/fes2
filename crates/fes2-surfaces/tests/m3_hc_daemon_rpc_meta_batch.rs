@@ -1,12 +1,17 @@
 use fes2_engine::Engine;
 use fes2_model::{InitRequest, InitTemplate, KbSchema, Request};
+#[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig};
 use serde_json::Value;
+#[cfg(unix)]
 use std::collections::BTreeSet;
 use std::error::Error;
-use std::io::{Read, Write};
+#[cfg(unix)]
+use std::io::Read;
+use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
+#[cfg(unix)]
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -217,6 +222,7 @@ fn meta_text_output_shows_ids_verdicts_open_and_resolved() -> TestResult {
     Ok(())
 }
 
+#[cfg(unix)]
 fn sample_every_request_json() -> &'static [&'static str] {
     &[
         r#"{"op":"init","params":{}}"#,

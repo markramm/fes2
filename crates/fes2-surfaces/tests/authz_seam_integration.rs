@@ -4,12 +4,17 @@ use fes2_model::{
     LintRequest, MetaAppendRequest, MetaKind, NeighborsRequest, OrientRequest, Outcome, Principal,
     QueryRequest, Request, RetentionPolicy, SchemaRequest, StorageKind,
 };
+#[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig};
-use serde_json::{json, Value};
+use serde_json::json;
+#[cfg(unix)]
+use serde_json::Value;
 use std::collections::BTreeMap;
+#[cfg(unix)]
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::sync::Arc;
+#[cfg(unix)]
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -278,6 +283,7 @@ fn scoped_authorizer_allows_meta_append_blocks_writes_and_filters_lint() {
     assert_eq!(lint.error_count, 0);
 }
 
+#[cfg(unix)]
 #[test]
 fn sse_events_filter_by_subscriber_principal_and_sqlite_backend_is_gated() {
     let tmp = TempDir::new().unwrap();

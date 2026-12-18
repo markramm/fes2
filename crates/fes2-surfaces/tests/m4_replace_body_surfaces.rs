@@ -1,10 +1,14 @@
 #![allow(clippy::unwrap_used)]
 
+#[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig};
 use serde_json::{json, Value};
-use std::io::{Read, Write};
+#[cfg(unix)]
+use std::io::Read;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+#[cfg(unix)]
 use std::time::Duration;
 use tempfile::TempDir;
 

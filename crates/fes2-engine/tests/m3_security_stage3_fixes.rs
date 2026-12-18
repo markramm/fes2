@@ -1,9 +1,12 @@
 use fes2_engine::{Authorizer, Engine};
 use fes2_model::{
-    Capability, CreateRequest, ErrorCode, InitRequest, InitTemplate, Outcome, PatchOp,
-    PatchRequest, Principal, QueryRequest, Request,
+    Capability, InitRequest, InitTemplate, Outcome, Principal, QueryRequest, Request,
 };
+#[cfg(unix)]
+use fes2_model::{CreateRequest, ErrorCode, PatchOp, PatchRequest};
+#[cfg(unix)]
 use serde_json::json;
+#[cfg(unix)]
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;

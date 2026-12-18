@@ -1,10 +1,14 @@
+#[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
 use serde_json::{json, Value};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::Write;
+#[cfg(unix)]
+use std::io::{BufRead, BufReader, Read};
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Command, Stdio};
+#[cfg(unix)]
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -15,13 +19,14 @@ fn run_fes(
     stdin_data: Option<&str>,
 ) -> Result<(i32, Value, String), String> {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fes"));
-    let cache = cwd.parent().unwrap_or(cwd).join("cache");
-    cmd.env("FES2_CACHE_DIR", cache).arg("-C").arg(cwd);
-    cmd.args(args).env("FES2_FORMAT", "json");
-    for (k, v) in extra_env {
-        cmd.env(k, v);
-    }
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.env("FES2_CACHE_DIR", cwd.parent().unwrap_or(cwd).join("cache"))
+        .args(["-C"])
+        .arg(cwd)
+        .args(args)
+        .env("FES2_FORMAT", "json")
+        .envs(extra_env.iter().copied())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     if stdin_data.is_some() {
         cmd.stdin(Stdio::piped());
     }
@@ -47,6 +52,7 @@ fn run_fes(
     Ok((code, parsed, stderr))
 }
 
+#[cfg(unix)]
 fn http_exchange(daemon: &DaemonHandle, req_raw: &str) -> Result<(u16, String, String), String> {
     let mut stream = daemon
         .open_http_pair_stream()
@@ -393,6 +399,7 @@ fn mcp_stdio_lists_15_tools_and_enforces_write_validation() {
     assert_eq!(lines[4]["result"]["structuredContent"]["total"], 1);
 }
 
+#[cfg(unix)]
 #[test]
 fn serve_daemon_enforces_loopback_guards_and_token_auth() {
     let tmp = TempDir::new().unwrap();
@@ -473,6 +480,7 @@ fn serve_daemon_enforces_loopback_guards_and_token_auth() {
     daemon.shutdown();
 }
 
+#[cfg(unix)]
 #[test]
 fn serve_daemon_streams_sse_mcp_and_routes_cli_with_wal_fallback() {
     let tmp = TempDir::new().unwrap();
@@ -545,27 +553,18 @@ fn serve_daemon_streams_sse_mcp_and_routes_cli_with_wal_fallback() {
         .contains("d-1"));
     drop(sse_reader);
 
-    let sock_str = sock_file.to_str().unwrap();
-    let (q1, vq1, _) = run_fes(
-        &kb_dir,
-        &[("FES2_DAEMON_SOCKET", sock_str)],
-        &["get", "d-1"],
-        None,
-    )
-    .unwrap();
-    assert_eq!(q1, 0);
-    assert_eq!(vq1["fields"]["summary"], "Patched via HTTP MCP");
-
+    let sock_env = [("FES2_DAEMON_SOCKET", sock_file.to_str().unwrap())];
+    let (q1, vq1, _) = run_fes(&kb_dir, &sock_env, &["get", "d-1"], None).unwrap();
+    assert_eq!(
+        (q1, &vq1["fields"]["summary"]),
+        (0, &json!("Patched via HTTP MCP"))
+    );
     daemon.shutdown();
-    let (q2, vq2, _) = run_fes(
-        &kb_dir,
-        &[("FES2_DAEMON_SOCKET", sock_str)],
-        &["get", "d-1"],
-        None,
-    )
-    .unwrap();
-    assert_eq!(q2, 0);
-    assert_eq!(vq2["fields"]["summary"], "Patched via HTTP MCP");
+    let (q2, vq2, _) = run_fes(&kb_dir, &sock_env, &["get", "d-1"], None).unwrap();
+    assert_eq!(
+        (q2, &vq2["fields"]["summary"]),
+        (0, &json!("Patched via HTTP MCP"))
+    );
 }
 
 #[test]
@@ -573,26 +572,18 @@ fn mcp_setup_and_skill_install_generate_expected_files() {
     let tmp = TempDir::new().unwrap();
     let kb_dir = tmp.path().join("setup-kb");
     std::fs::create_dir_all(&kb_dir).unwrap();
-    std::fs::write(
-        kb_dir.join(".mcp.json"),
-        r#"{"mcpServers":{"other":{"command":"echo"}}}"#,
-    )
-    .unwrap();
+    let seed = r#"{"mcpServers":{"other":{"command":"echo"}}}"#;
+    std::fs::write(kb_dir.join(".mcp.json"), seed).unwrap();
 
     let (c1, _, _) = run_fes(&kb_dir, &[], &["mcp-setup", "--project"], None).unwrap();
     assert_eq!(c1, 0);
-    let mcp_json: Value =
-        serde_json::from_str(&std::fs::read_to_string(kb_dir.join(".mcp.json")).unwrap()).unwrap();
+    let raw = std::fs::read_to_string(kb_dir.join(".mcp.json")).unwrap();
+    let mcp_json: Value = serde_json::from_str(&raw).unwrap();
     assert_eq!(mcp_json["mcpServers"]["other"]["command"], "echo");
     assert_eq!(mcp_json["mcpServers"]["fes2"]["command"], "fes2");
 
-    let (c2, _, _) = run_fes(
-        &kb_dir,
-        &[],
-        &["skill", "install", "--target", "claude"],
-        None,
-    )
-    .unwrap();
+    let skill_args = ["skill", "install", "--target", "claude"];
+    let (c2, _, _) = run_fes(&kb_dir, &[], &skill_args, None).unwrap();
     assert_eq!(c2, 0);
     let skill_md = std::fs::read_to_string(kb_dir.join(".claude/skills/fes2/SKILL.md")).unwrap();
     assert!(skill_md.contains("--source-tier") && skill_md.contains("fes commit"));

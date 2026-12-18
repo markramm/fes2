@@ -3,13 +3,20 @@
 mod common;
 
 use common::TestCache;
-use fes2_model::{MetaKind, MetaRecord, Principal};
+#[cfg(unix)]
+use fes2_model::Principal;
+use fes2_model::{MetaKind, MetaRecord};
+#[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonHandle};
+#[cfg(unix)]
 use fes2_surfaces::mcp::handle_mcp_message;
 use serde_json::{json, Value};
-use std::io::{Read, Write};
+#[cfg(unix)]
+use std::io::Read;
+use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
+#[cfg(unix)]
 use std::time::Duration;
 use tempfile::TempDir;
 

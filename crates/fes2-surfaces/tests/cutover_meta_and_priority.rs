@@ -5,11 +5,18 @@
 //! - `get --with-meta-fields` & `query --with-meta-fields` across CLI, HTTP RPC, `/api/v2/schema.json`, and MCP (15 static tools)
 //! - Bounded-read writeback preservation, hash-changed stale warning, `META_ITEM_UNMATCHED`, and item-level `--remove` escape hatch
 
+#[cfg(unix)]
 use fes2_engine::Engine;
+#[cfg(unix)]
 use fes2_model::{Principal, MCP_STATIC_TOOL_COUNT};
+#[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
+#[cfg(unix)]
 use fes2_surfaces::mcp::handle_mcp_message;
-use serde_json::{json, Value};
+#[cfg(unix)]
+use serde_json::json;
+use serde_json::Value;
+#[cfg(unix)]
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -44,6 +51,7 @@ fn run_fes_json(cwd: &Path, cache_dir: &Path, args: &[&str]) -> TestResult<(i32,
     Ok((code, val, stderr))
 }
 
+#[cfg(unix)]
 fn http_req(
     daemon: &DaemonHandle,
     method: &str,
@@ -181,6 +189,7 @@ fn migrate_without_meta_fields_moves_zero_keeps_numeric_priority_and_reports_rar
     Ok(())
 }
 
+#[cfg(unix)]
 const EDITORIAL_KB_YAML: &str = r#"version: 1
 meta_format_version: 1
 name: editorial
@@ -210,6 +219,7 @@ types:
         type: string
 "#;
 
+#[cfg(unix)]
 const EDITORIAL_ENTRY_RAW: &str = r#"---
 id: r1
 type: report
@@ -243,6 +253,7 @@ provenance:
 Quarterly report body.
 "#;
 
+#[cfg(unix)]
 #[test]
 fn declared_meta_fields_migrate_inline_and_with_meta_fields_across_cli_http_and_mcp() -> TestResult
 {
@@ -299,6 +310,7 @@ fn declared_meta_fields_migrate_inline_and_with_meta_fields_across_cli_http_and_
     Ok(())
 }
 
+#[cfg(unix)]
 fn verify_cli_with_meta_fields(dst: &Path, cache_dir: &Path) -> TestResult {
     let (gc, got, gerr) = run_fes_json(dst, cache_dir, &["get", "r1", "--with-meta-fields"])?;
     assert_eq!(gc, 0, "get stderr: {gerr}");
@@ -324,6 +336,7 @@ fn verify_cli_with_meta_fields(dst: &Path, cache_dir: &Path) -> TestResult {
     Ok(())
 }
 
+#[cfg(unix)]
 fn verify_http_with_meta_fields(tmp_root: &Path, dst: &Path, cache_dir: &Path) -> TestResult {
     let token_file = tmp_root.join("token");
     std::fs::write(&token_file, "test-secret-token\n")?;
@@ -363,6 +376,7 @@ fn verify_http_with_meta_fields(tmp_root: &Path, dst: &Path, cache_dir: &Path) -
     Ok(())
 }
 
+#[cfg(unix)]
 fn verify_mcp_with_meta_fields(dst: &Path, cache_dir: &Path) -> TestResult {
     let engine = Engine::new(dst).with_cache_dir(cache_dir);
     let mut session = engine.open_session()?;
@@ -405,6 +419,7 @@ fn verify_mcp_with_meta_fields(dst: &Path, cache_dir: &Path) -> TestResult {
     Ok(())
 }
 
+#[cfg(unix)]
 fn verify_meta_inline_roundtrip(dst: &Path, cache_dir: &Path, entry_raw: &str) -> TestResult {
     let (ic, inl, ierr) = run_fes_json(dst, cache_dir, &["meta", "inline"])?;
     assert_eq!(ic, 0, "meta inline failed: {ierr}");

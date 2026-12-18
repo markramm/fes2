@@ -1,12 +1,16 @@
 #![allow(clippy::unwrap_used)]
 
 use fes2_engine::Engine;
-use fes2_model::{
-    CreateRequest, ErrorCode, GetRequest, InitRequest, InitTemplate, LintRequest, OrientRequest,
-    Outcome, QueryRequest, Request,
-};
+#[cfg(unix)]
+use fes2_model::{CreateRequest, InitRequest, InitTemplate};
+use fes2_model::{ErrorCode, Request};
+#[cfg(unix)]
+use fes2_model::{GetRequest, LintRequest, OrientRequest, Outcome, QueryRequest};
+#[cfg(unix)]
 use serde_json::json;
+#[cfg(unix)]
 use std::collections::BTreeMap;
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
@@ -41,6 +45,7 @@ impl Drop for ChmodRestoreGuard {
     }
 }
 
+#[cfg(unix)]
 fn seed_two_kb_workspace(root: &Path, cache_dir: &Path) -> Engine {
     let alpha = root.join("alpha");
     let beta = root.join("beta");

@@ -378,6 +378,8 @@ fn move_followed_by_fresh_engine_commit_stages_old_removal_and_new_addition_with
 
 #[test]
 fn commit_fails_closed_on_mid_merge_mid_rebase_and_symlink_escape() {
+    // `tmp` is read only by the Unix symlink-escape check below.
+    #[cfg_attr(not(unix), allow(unused_variables))]
     let (tmp, repo, kb_dir, cache_dir) = setup_git_kb(InitTemplate::Notes).unwrap();
     let engine = Engine::new(&kb_dir).with_cache_dir(&cache_dir);
     create_note(&engine, "guard-1", "Guard Note", "Initial.").unwrap();

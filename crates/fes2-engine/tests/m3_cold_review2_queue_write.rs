@@ -2,11 +2,13 @@
 
 use fes2_engine::Engine;
 use fes2_model::{
-    CreateRequest, DeleteRequest, EpistemicState, ErrorCode, GetRequest, InitRequest, InitTemplate,
+    CreateRequest, DeleteRequest, EpistemicState, ErrorCode, InitRequest, InitTemplate,
     LintRequest, MetaAppendRequest, MetaKind, MetaListRequest, Outcome, PatchOp, PatchRequest,
-    QueueCheckReadyRequest, QueueClaimRequest, QueueHeartbeatRequest, QueuePullNextRequest,
-    QueueReadyRequest, QueueReviewRequest, QueueTransitionRequest, Request, ReviewVerdict,
+    QueueCheckReadyRequest, QueueClaimRequest, QueueHeartbeatRequest, QueueReviewRequest,
+    QueueTransitionRequest, Request, ReviewVerdict,
 };
+#[cfg(unix)]
+use fes2_model::{GetRequest, QueuePullNextRequest, QueueReadyRequest};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::Path;

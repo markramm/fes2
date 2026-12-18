@@ -1,8 +1,12 @@
 #![allow(clippy::unwrap_used)]
 
+#[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig};
 use serde_json::{json, Value};
-use std::io::{Read, Write};
+#[cfg(unix)]
+use std::io::Read;
+#[cfg(unix)]
+use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use tempfile::TempDir;
@@ -38,6 +42,7 @@ fn run_fes_json(cwd: &Path, cache: &Path, args: &[&str]) -> TestResult<(i32, Val
     Ok((code, val, stderr))
 }
 
+#[cfg(unix)]
 fn http_request(
     daemon: &fes2_surfaces::daemon::DaemonHandle,
     token: &str,
@@ -72,6 +77,7 @@ fn http_request(
     ))
 }
 
+#[cfg(unix)]
 fn mcp_stdio_batch(cwd: &Path, cache: &Path, reqs: &[Value]) -> TestResult<Vec<Value>> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_fes2"))
         .env("FES2_CACHE_DIR", cache)
@@ -276,6 +282,7 @@ types:
     Ok(())
 }
 
+#[cfg(unix)]
 fn seed_claimable_surface_entries(kb_dir: &Path, cache: &Path) -> TestResult {
     let items: &[&[&str]] = &[
         &["create", "-t", "note", "--id", "n-1", "--title", "Plain"],
@@ -400,6 +407,7 @@ fn cli_schema_and_orient_expose_protocols_claimable() -> TestResult {
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn cli_rpc_mcp_unpark_and_claim_guards() -> TestResult {
     let tmp = TempDir::new()?;
@@ -474,6 +482,7 @@ fn cli_rpc_mcp_unpark_and_claim_guards() -> TestResult {
     assert_mcp_unpark_and_claim_guards(&kb_dir, &cache)
 }
 
+#[cfg(unix)]
 fn assert_mcp_unpark_and_claim_guards(kb_dir: &Path, cache: &Path) -> TestResult {
     // 3. MCP `queue_act` action=`unpark` AND strict 15-tool invariant
     assert_eq!(

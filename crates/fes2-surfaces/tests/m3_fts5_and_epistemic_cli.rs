@@ -1,17 +1,31 @@
-use fes2_engine::{Authorizer, Engine};
-use fes2_model::{Capability, CreateRequest, Principal, Request};
+#[cfg(unix)]
+use fes2_engine::Authorizer;
+#[cfg(unix)]
+use fes2_engine::Engine;
+#[cfg(unix)]
+use fes2_model::{Capability, Principal};
+#[cfg(unix)]
+use fes2_model::{CreateRequest, Request};
+#[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
-use serde_json::{json, Value};
+#[cfg(unix)]
+use serde_json::json;
+use serde_json::Value;
+#[cfg(unix)]
 use std::collections::BTreeMap;
+#[cfg(unix)]
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
+#[cfg(unix)]
 use std::sync::Arc;
+#[cfg(unix)]
 use std::time::Duration;
 use tempfile::TempDir;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
+#[cfg(unix)]
 const REDACTED: &str = "<restricted>";
 
 fn run_fes(cwd: &Path, args: &[&str]) -> Result<(i32, Value, String), Box<dyn std::error::Error>> {
@@ -36,6 +50,7 @@ fn run_fes(cwd: &Path, args: &[&str]) -> Result<(i32, Value, String), Box<dyn st
     Ok((code, val, stderr))
 }
 
+#[cfg(unix)]
 fn http_rpc_as(
     daemon: &DaemonHandle,
     token: &str,
@@ -384,8 +399,10 @@ fn cli_epistemic_policy_enforces_status_refuted_edges_empty_prov_and_primary_tie
     Ok(())
 }
 
+#[cfg(unix)]
 struct ScopedDaemonAuthorizer;
 
+#[cfg(unix)]
 impl Authorizer for ScopedDaemonAuthorizer {
     fn permits(&self, principal: &Principal, kb: &str, cap: Capability) -> bool {
         match principal.actor.as_str() {
@@ -396,6 +413,7 @@ impl Authorizer for ScopedDaemonAuthorizer {
     }
 }
 
+#[cfg(unix)]
 fn seed_scoped_daemon_library(root: &Path) -> TestResult {
     let pub_dir = root.join("pub_kb");
     let sec_dir = root.join("sec_kb");
@@ -468,6 +486,8 @@ fn seed_scoped_daemon_library(root: &Path) -> TestResult {
     Ok(())
 }
 
+// The daemon's HTTP test stream is Unix-only.
+#[cfg(unix)]
 #[test]
 fn daemon_http_rpc_redacts_restricted_cross_kb_epistemics_across_get_query_orient_meta_list(
 ) -> TestResult {
