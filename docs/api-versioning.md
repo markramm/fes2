@@ -26,7 +26,7 @@ Authenticated clients can inspect `GET /api/v2` at startup to verify compatibili
   "supported_api_versions": ["v2"],
   "binary_version": "0.1.0",
   "kb_schema_version_range": { "min": 1, "max": 2 },
-  "index_schema_version": 301,
+  "index_schema_version": 303,
   "mcp_protocol_version": "2024-11-05",
   "mcp_tool_contract_version": "1",
   "mcp_tool_count": 15,
@@ -73,7 +73,7 @@ When a route, RPC operation, or field is scheduled for removal in a future major
 
 ### Derived SQLite Index (`PRAGMA user_version`)
 
-- The SQLite index cache is strictly derived from Markdown + `.kb/meta/*.jsonl` and tracked via `PRAGMA user_version` (`INDEX_SCHEMA_VERSION = 301` with R-Tree enabled; `300` without R-Tree).
+- The SQLite index cache is strictly derived from Markdown + `.kb/meta/*.jsonl` and tracked via `PRAGMA user_version` (`INDEX_SCHEMA_VERSION = 303` with R-Tree enabled; `302` without R-Tree).
 - **Older cache DBs (`< current`):** Upgraded in place automatically on open without touching source Markdown files.
 - **Future cache DBs (`> current`):** Fails closed with `SCHEMA_MISMATCH` instead of silently truncating or emitting raw SQL errors. Resolve by upgrading `fes2` or deleting the derived SQLite cache file (or pointing `FES2_CACHE_DIR` to a fresh directory) and running `fes sync`.
 
@@ -85,7 +85,7 @@ When a route, RPC operation, or field is scheduled for removal in a future major
 
 - Short banner (`fes --version` / `fes -V`):
   ```text
-  fes2 0.1.0 (<git_sha>, api=v2, schema=v2, index=v301)
+  fes2 0.1.0 (<git_sha>, api=v2, schema=v2, index=v303)
   ```
 - Machine-readable metadata (`fes version --format json|yaml|text|markdown`):
   Returns `binary_version`, `git_sha`, `build_target`, `api_version`, `supported_api_versions`, `mcp_protocol_version`, `mcp_tool_contract_version`, `mcp_tool_count`, `kb_schema_version_min`, `kb_schema_version_max`, `index_schema_version`, and compiled `features`.

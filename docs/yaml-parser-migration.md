@@ -34,7 +34,7 @@ Auditing `crates/*` shows that **entry emission is already 100% independent of `
    - `KbSchema::parse_yaml`: Deserializes `kb.yaml` via `serde::Deserialize`.
    - `jcs.rs` (`yaml_value_to_jcs_json`): Converts YAML values to RFC 8785 JCS JSON (rejecting non-finite floats and non-string mapping keys).
 3. **`fes2-protocols` & `fes2-engine`:**
-   - `kb.yaml` synthesis during `fes migrate` and protocol binding parsing (narrowing to strongly typed `ProtocolBindings` in `fes2-model` so `serde_yaml::Value` never crosses internal crate APIs).
+   - Protocol binding parsing now uses typed `ProtocolBindings` (`schema_protocols.rs` and `ops_queue_helpers.rs` no longer use `serde_yaml::Value`), though passthrough `extra`/`unknown` maps on schema structs and `kb.yaml` compatibility helpers (`protocol_bindings.rs`, `schema.rs`, `schema_compat.rs`, `version.rs`, `meta_decl.rs`) still hold `serde_yaml::Value` pending Phase 2.
 4. **`fes2-surfaces`:**
    - Read-only `--format yaml` CLI output rendering (~11 `serde_yaml::to_string` calls on `Serialize` outcomes).
 
@@ -72,7 +72,8 @@ Although `yaml-rust2 = "0.9.0"` is already in `Cargo.lock`, promoting it to the 
 
 - [x] **Eliminate JSON/YAML library dependence from frontmatter emission (`yaml_emit.rs`):** All scalar, nested `object`, and `list`-of-`object` edits emit deterministic, YAML 1.1/1.2 hazard-quoted block YAML directly without `serde_yaml::to_string` or `serde_json::to_string`.
 - [x] **`O(1)` frontmatter decoding seam (`fes2-patch`):** `apply_patch_ops` isolates YAML decoding behind `document::parse_frontmatter_values(&str) -> Result<BTreeMap<String, serde_json::Value>, FesError>` (eliminating `N + 2` per-op full-document re-parses while preserving the post-patch verification oracle) and exposes only `serde_json::Value` on `ParsedEntry` and `LazyParsedEntry`.
-- [ ] **Remove `serde_yaml::Value` from cross-crate domain structs (tracked in `m4-unify-field-hash-and-typed-protocol-bindings`):** Replace remaining `serde_yaml::Value` / `Mapping` uses in `schema_protocols.rs`, `schema_compat.rs`, `version.rs`, and `ops_queue_helpers.rs` with typed `ProtocolBindings` and RFC 8785 JCS `sha256:` hashing over `serde_json::Value`.
+- [x] **Typed `ProtocolBindings` & JCS `sha256:` field hashing (`m4-unify-field-hash-and-typed-protocol-bindings`):** Replaced untyped `TypeSpec.protocols` maps with typed `ProtocolBindings` and converged `field:<name>` anchors onto RFC 8785 JCS `sha256:` hashing over `serde_json::Value` (`schema_protocols.rs` and `ops_queue_helpers.rs` no longer depend on `serde_yaml::Value`).
+- [ ] **Remove remaining `serde_yaml::Value` passthrough maps:** Convert remaining public `extra`/`unknown` passthrough maps in `protocol_bindings.rs`, `schema.rs`, `schema_compat.rs`, `version.rs`, and `meta_decl.rs` to `serde_json::Value` during Phase 2.
 
 ### Phase 2: Online `Cargo.lock` Cutover to `serde-saphyr`
 
@@ -86,7 +87,7 @@ Execute in a dedicated dependency PR with network access to crates.io:
      - `legacy_octal_numbers = false`: leading-zero unquoted tokens (`0123`, `06037` FIPS codes) parse under YAML 1.2 rules rather than silent YAML 1.1 base-8 conversion.
      - Bounded alias budget as defense-in-depth behind `check_unsafe_yaml_constructs` (and covering `kb.yaml` parsing).
 2. **Replace the 3 internal `fes2-patch` sites:**
-   - Replace `serde_yaml::from_str` in `document::parse_frontmatter_values` and `patcher_list::try_surgical_block_list_remove` with `serde_saphyr::from_str_with_options`.
+   - Replace `serde_yaml::from_str` in `document::parse_frontmatter_values` and `patcher_list::verify_single_list_field_yaml` with `serde_saphyr::from_str_with_options`.
    - Replace `serde_yaml::from_str::<String>(key_raw)` in `frontmatter_scan::split_top_level_key_colon` with a ~30-line pure-Rust YAML double-quoted escape decoder (`\"`, `\\`, `\n`, `\r`, `\t`, `\0`, `\xNN`, `\uNNNN`, `\UNNNNNNNN`).
 3. **Replace `fes2-model` & `fes2-surfaces` adapters:**
    - Switch `KbSchema::parse_yaml` to `serde_saphyr::from_str_with_options`, mapping duplicate-key or syntax errors to `ErrorCode::ValidationFailed` / `ErrorCode::SchemaMismatch`.

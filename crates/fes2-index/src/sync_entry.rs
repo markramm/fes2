@@ -1,8 +1,8 @@
 use crate::fs_scan::DiskFileStat;
 use crate::protocol_store::{delete_entry_protocol_rows, insert_protocol_projections};
 use fes2_model::{
-    EntryId, EpistemicPolicySpec, EpistemicRole, ErrorCode, FesError, FieldSpec, FieldType,
-    KbSchema, MetaKind, MetaRecord, SupersededLayerIndex, VerificationStatus,
+    EpistemicPolicySpec, EpistemicRole, ErrorCode, FesError, FieldSpec, FieldType, KbSchema,
+    MetaKind, MetaRecord, SupersededLayerIndex, VerificationStatus,
 };
 use fes2_patch::{evaluate_verification_with_superseded_layers, ParsedEntry};
 use fes2_protocols::{
@@ -105,7 +105,7 @@ pub(crate) fn index_single_md_file(
         }
     };
     if !src.schema.has_unsupported_meta_format() && eid.uses_hashed_meta_filename() {
-        reconcile_hashed_meta_owner(tx, src.kb_name, &eid)?;
+        crate::durable_claim_store::reconcile_hashed_meta_owner(tx, src.kb_name, &eid)?;
     }
     if crate::sync_links::has_earlier_indexed_path(tx, src.kb_name, eid.as_str(), &f.rel_path) {
         return Ok(Some(eid.as_str().to_owned()));
@@ -414,6 +414,7 @@ fn index_declared_nested_object_fields(
     tx: &Transaction<'_>,
     (kb_name, entry_id): (&str, &str),
     (prefix, depth): (&str, usize),
+    top_fields: &BTreeMap<String, serde_json::Value>,
     properties: &BTreeMap<String, FieldSpec>,
     obj: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<(), FesError> {
@@ -425,6 +426,11 @@ fn index_declared_nested_object_fields(
             continue;
         };
         let dotted = format!("{prefix}.{prop_name}");
+        // Literal top-level dotted keys win everywhere (matching `anchor::resolve_doc_field_value`)
+        // and must not collide with nested object projections on `idx_field_scalar` PK or mix list rows.
+        if top_fields.contains_key(&dotted) {
+            continue;
+        }
         match prop_val {
             serde_json::Value::Object(sub_obj)
                 if prop_spec.field_type == FieldType::Object
@@ -434,6 +440,7 @@ fn index_declared_nested_object_fields(
                     tx,
                     (kb_name, entry_id),
                     (&dotted, depth + 1),
+                    top_fields,
                     &prop_spec.properties,
                     sub_obj,
                 )?;
@@ -479,6 +486,7 @@ fn index_facets_and_links(
                             tx,
                             (kb_name, entry_id),
                             (field, 0),
+                            &parsed.fields,
                             &fs.properties,
                             obj,
                         )?;
@@ -565,49 +573,4 @@ fn extract_list_strings(fields: &BTreeMap<String, serde_json::Value>, key: &str)
                 .collect()
         })
         .unwrap_or_default()
-}
-
-fn reconcile_hashed_meta_owner(
-    tx: &Transaction<'_>,
-    kb: &str,
-    eid: &EntryId,
-) -> Result<(), FesError> {
-    let meta_rel = format!(".kb/meta/{}", eid.encoded_meta_filename());
-    let prev_id: Option<String> = tx
-        .query_row(
-            "SELECT entry_id FROM idx_file_stat WHERE kb = ?1 AND rel_path = ?2 AND kind IN ('meta', 'corrupt_meta')",
-            params![kb, &meta_rel],
-            |r| r.get(0),
-        )
-        .ok();
-    let Some(old_id) = prev_id.filter(|old| old != eid.as_str()) else {
-        return Ok(());
-    };
-    let (id, rel) = (eid.as_str(), meta_rel.as_str());
-    tx.execute(
-        "UPDATE idx_file_stat SET entry_id = ?1 WHERE kb = ?2 AND rel_path = ?3",
-        params![id, kb, rel],
-    )
-    .map_err(sql_err)?;
-    tx.execute(
-        "DELETE FROM idx_meta_record WHERE kb = ?1 AND id = ?2",
-        params![kb, id],
-    )
-    .map_err(sql_err)?;
-    tx.execute(
-        "UPDATE idx_meta_record SET id = ?1 WHERE kb = ?2 AND id = ?3",
-        params![id, kb, &old_id],
-    )
-    .map_err(sql_err)?;
-    tx.execute(
-        "DELETE FROM idx_durable_claim WHERE kb = ?1 AND id = ?2",
-        params![kb, id],
-    )
-    .map_err(sql_err)?;
-    tx.execute(
-        "UPDATE idx_durable_claim SET id = ?1 WHERE kb = ?2 AND id = ?3",
-        params![id, kb, &old_id],
-    )
-    .map_err(sql_err)?;
-    Ok(())
 }

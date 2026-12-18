@@ -3,7 +3,7 @@
 use crate::schema_sql::SqliteIndex;
 use crate::sync_entry::{dt_to_sortable_ns, sql_err};
 use chrono::{DateTime, Utc};
-use fes2_model::{FesError, MetaKind, MetaRecord};
+use fes2_model::{EntryId, FesError, MetaKind, MetaRecord};
 use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -201,6 +201,51 @@ pub(crate) fn backfill_durable_claims_from_meta_records(conn: &Connection) -> Re
     for (kb, id, records) in &grouped {
         upsert_durable_claim_for_entry(conn, kb, id, records)?;
     }
+    Ok(())
+}
+
+pub(crate) fn reconcile_hashed_meta_owner(
+    tx: &rusqlite::Transaction<'_>,
+    kb: &str,
+    eid: &EntryId,
+) -> Result<(), FesError> {
+    let meta_rel = format!(".kb/meta/{}", eid.encoded_meta_filename());
+    let prev_id: Option<String> = tx
+        .query_row(
+            "SELECT entry_id FROM idx_file_stat WHERE kb = ?1 AND rel_path = ?2 AND kind IN ('meta', 'corrupt_meta')",
+            params![kb, &meta_rel],
+            |r| r.get(0),
+        )
+        .ok();
+    let Some(old_id) = prev_id.filter(|old| old != eid.as_str()) else {
+        return Ok(());
+    };
+    let (id, rel) = (eid.as_str(), meta_rel.as_str());
+    tx.execute(
+        "UPDATE idx_file_stat SET entry_id = ?1 WHERE kb = ?2 AND rel_path = ?3",
+        params![id, kb, rel],
+    )
+    .map_err(sql_err)?;
+    tx.execute(
+        "DELETE FROM idx_meta_record WHERE kb = ?1 AND id = ?2",
+        params![kb, id],
+    )
+    .map_err(sql_err)?;
+    tx.execute(
+        "UPDATE idx_meta_record SET id = ?1 WHERE kb = ?2 AND id = ?3",
+        params![id, kb, &old_id],
+    )
+    .map_err(sql_err)?;
+    tx.execute(
+        "DELETE FROM idx_durable_claim WHERE kb = ?1 AND id = ?2",
+        params![kb, id],
+    )
+    .map_err(sql_err)?;
+    tx.execute(
+        "UPDATE idx_durable_claim SET id = ?1 WHERE kb = ?2 AND id = ?3",
+        params![id, kb, &old_id],
+    )
+    .map_err(sql_err)?;
     Ok(())
 }
 

@@ -415,3 +415,80 @@ fn multi_kb_schemaless_in_list_and_protocol_named_nested_object_roots() {
     let num_list_ids: Vec<&str> = q_num_list.hits.iter().map(|h| h.id.as_str()).collect();
     assert_eq!(num_list_ids, vec!["a-1", "a-2"]);
 }
+
+#[test]
+fn literal_dotted_top_level_key_wins_over_nested_object_property_without_pk_abort() {
+    let tmp = TempDir::new().unwrap();
+    let kb_dir = tmp.path().join("kb");
+    std::fs::create_dir_all(&kb_dir).unwrap();
+    let yaml = r#"version: 2
+name: citykb
+types:
+  place:
+    fields:
+      address:
+        type: object
+        properties:
+          city: { type: text }
+"#;
+    std::fs::write(kb_dir.join("kb.yaml"), yaml).unwrap();
+    std::fs::write(
+        kb_dir.join("p-1.md"),
+        "---\nid: p-1\ntitle: Dual City\ntype: place\naddress:\n  city: Paris\n\"address.city\": London\n---\nBody.\n",
+    )
+    .unwrap();
+    let eng = Engine::new(&kb_dir).with_cache_dir(tmp.path().join("cache"));
+
+    // Must sync cleanly without SQLite PK collision and let the literal top-level key win.
+    let q_london = run_query(
+        &eng,
+        QueryRequest {
+            where_clauses: vec![WhereClause::parse_expr("address.city=London").unwrap()],
+            limit: 10,
+            ..QueryRequest::default()
+        },
+    );
+    assert_eq!(q_london.hits.len(), 1);
+    assert_eq!(q_london.hits[0].id, "p-1");
+
+    let q_paris = run_query(
+        &eng,
+        QueryRequest {
+            where_clauses: vec![WhereClause::parse_expr("address.city=Paris").unwrap()],
+            limit: 10,
+            ..QueryRequest::default()
+        },
+    );
+    assert!(q_paris.hits.is_empty());
+
+    // Field anchor verification must agree with the literal top-level key ("London").
+    let out = eng
+        .execute(Request::MetaAppend(MetaAppendRequest {
+            kb: None,
+            id: "p-1".into(),
+            author: "auditor".into(),
+            kind: MetaKind::Verification,
+            target: "field:address.city".into(),
+            quote: None,
+            source_ref: Some("https://example.org/city-registry".into()),
+            scope: None,
+            verdict: Some("verified".into()),
+            resolved: false,
+            supersedes: None,
+            data: BTreeMap::from([("source_tier".into(), json!("1A"))]),
+            note: "Confirmed literal address.city=London".into(),
+        }))
+        .unwrap();
+    let Outcome::Meta(meta) = out else {
+        panic!("expected Outcome::Meta");
+    };
+    assert_eq!(meta.epistemic.state, fes2_model::EpistemicState::Verified);
+    assert_eq!(
+        meta.records[0].record.value_hash.as_deref(),
+        Some(
+            fes2_model::jcs::canonical_json_sha256(&json!("London"))
+                .unwrap()
+                .as_str()
+        )
+    );
+}
