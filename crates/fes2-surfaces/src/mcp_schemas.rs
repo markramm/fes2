@@ -58,7 +58,7 @@ pub(crate) fn alias(mut prop: Value) -> Value {
     prop
 }
 
-fn is_alias(prop: &Value) -> bool {
+pub(crate) fn is_alias(prop: &Value) -> bool {
     prop.get(ALIAS_MARKER).and_then(Value::as_bool) == Some(true)
 }
 

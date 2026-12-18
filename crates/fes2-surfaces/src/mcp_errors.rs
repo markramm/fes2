@@ -97,6 +97,7 @@ const QUEUE_INSPECT_SUBS: &[&str] = &[
 
 /// Host-side commands with no MCP equivalent (setup, registry, daemon control).
 const HOST_COMMANDS: &[&str] = &[
+    "artifact",
     "init",
     "kb",
     "library",
@@ -118,12 +119,16 @@ const HOST_COMMANDS: &[&str] = &[
     "doctor",
 ];
 
+/// Host commands that take a named subcommand word (e.g. `artifact ingest`, `kb list`).
+const MULTI_WORD_HOST_COMMANDS: &[&str] = &["artifact", "kb", "library", "daemon", "registry"];
+
 /// CLI flags whose MCP parameter is not simply the snake_case flag name.
 const FLAG_PARAMS: &[(&str, &str)] = &[
     ("force", "force=true"),
     ("keep-lease", "release_lease=false"),
     ("no-fields", "include_fields=false"),
     ("source", "'source_ref'"),
+    ("strip-section", "'strip_sections'"),
     ("worker", "'worker_id'"),
     ("max-lines", "'max_body_lines'"),
 ];
@@ -155,7 +160,10 @@ fn boundary_before(bytes: &[u8], i: usize) -> bool {
 
 fn word_end(s: &str, from: usize) -> usize {
     let bytes = s.as_bytes();
-    let mut j = from;
+    if !bytes.get(from).is_some_and(u8::is_ascii_lowercase) {
+        return from;
+    }
+    let mut j = from + 1;
     while j < bytes.len()
         && (bytes[j].is_ascii_lowercase() || bytes[j].is_ascii_digit() || bytes[j] == b'-')
     {
@@ -190,8 +198,15 @@ fn rewrite_long_flags(s: &str) -> String {
             out.push_str(&param);
             i = end;
             if !param.contains('=') && s[i..].starts_with(" <") {
-                if let Some(close) = s[i..].find('>') {
-                    i += close + 1;
+                if let Some(close) = s[i + 2..].find('>') {
+                    let inner = &s[i + 2..i + 2 + close];
+                    if !inner.is_empty()
+                        && !inner.bytes().any(|b| {
+                            b.is_ascii_whitespace() || b == b'\'' || b == b'"' || b == b'`'
+                        })
+                    {
+                        i += 2 + close + 1;
+                    }
                 }
             }
             continue;
@@ -237,8 +252,10 @@ fn command_replacement(rest: &str) -> Option<(String, usize)> {
         ("meta", _) => Some(("kb_meta_append".to_owned(), w1_end)),
         (cmd, sub) if HOST_COMMANDS.contains(&cmd) => {
             let (shown, used) = match sub {
-                Some(s) => (format!("{cmd} {s}"), with_w2(s)),
-                None => (cmd.to_owned(), w1_end),
+                Some(s) if MULTI_WORD_HOST_COMMANDS.contains(&cmd) => {
+                    (format!("{cmd} {s}"), with_w2(s))
+                }
+                _ => (cmd.to_owned(), w1_end),
             };
             Some((format!("the host command '{shown}'"), used))
         }
@@ -264,12 +281,9 @@ fn rewrite_fes_commands(s: &str) -> String {
                 && bytes
                     .get(i + prog_len + 1)
                     .is_some_and(u8::is_ascii_alphanumeric));
-        if prog_len > 0 && boundary_before(bytes, i) && !glued {
+        if prog_len > 0 && boundary_before(bytes, i) && !glued && after == Some(b' ') {
             let rest_start = i + prog_len;
-            let command = (after == Some(b' '))
-                .then(|| command_replacement(&s[rest_start + 1..]))
-                .flatten();
-            match command {
+            match command_replacement(&s[rest_start + 1..]) {
                 Some((text, used)) => {
                     out.push_str(&text);
                     i = rest_start + 1 + used;
@@ -338,5 +352,27 @@ mod tests {
         assert!(t.contains("Upgrade FeS2 to match"), "{t}");
         assert!(t.contains("the host command 'library trust'"), "{t}");
         assert!(t.contains("kb--h0abc.jsonl"), "{t}");
+    }
+
+    #[test]
+    fn preserves_fes_handles_and_bounds_subcommand_capture() {
+        assert_eq!(
+            sanitize_mcp_text("entry 'fes:task-1' in KB 'fes' not found"),
+            "entry 'fes:task-1' in KB 'fes' not found"
+        );
+        let art = sanitize_mcp_text("before running `fes artifact ingest`");
+        assert!(art.contains("the host command 'artifact ingest'"), "{art}");
+        let init = sanitize_mcp_text("Run fes init to create a KB");
+        assert_eq!(init, "Run the host command 'init' to create a KB");
+        let qhelp = sanitize_mcp_text("fes queue --help");
+        assert!(
+            !qhelp.contains("__help") && !mcp_text_leaks_cli(&qhelp),
+            "{qhelp}"
+        );
+        let strip = sanitize_mcp_text("orient --strip-section requires --cold-copy");
+        assert!(
+            strip.contains("'strip_sections'") && strip.contains("'cold_copy'"),
+            "{strip}"
+        );
     }
 }

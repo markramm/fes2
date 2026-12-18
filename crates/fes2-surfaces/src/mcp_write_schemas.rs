@@ -102,7 +102,12 @@ fn patch_op(op: &str, extra: Value, required: &[&str]) -> Value {
     }
     let mut req = vec!["op"];
     req.extend_from_slice(required);
-    json!({ "required": req, "properties": props })
+    json!({
+        "type": "object",
+        "required": req,
+        "properties": props,
+        "additionalProperties": false
+    })
 }
 
 fn patch_op_item_schema() -> Value {
@@ -144,18 +149,18 @@ fn kb_meta_append_tool() -> Value {
                 "id": str_prop("Entry ID or 'kb:id'."),
                 "kind": { "type": "string", "enum": MetaKind::ALL_NAMES, "description": "Default 'comment' (or from from_proviso)." },
                 "author": str_prop("Actor (default: caller)."),
-                "target": str_prop("'entry' (default), 'field:<name>', '^block-id', '#heading' or 'quote'."),
+                "target": str_prop("'entry' (default), 'field:<k>', '^block', '#heading', 'quote'."),
                 "quote": str_prop("Exact phrase for target='quote'."),
-                "source_ref": str_prop("Source citation, path, URL or docket."),
-                "source_tier": { "type": "string", "enum": VALID_SOURCE_TIERS, "description": "1A archived primary, 1B live record, 2 secondary, 3 commentary (cannot verify)." },
+                "source_ref": str_prop("Citation, path, URL, or docket."),
+                "source_tier": { "type": "string", "enum": VALID_SOURCE_TIERS, "description": "1A primary, 1B live, 2 secondary, 3 commentary." },
                 "source_hash": str_prop("Source hash ('sha256:...'/'blake3:...')."),
-                "layer_hash": str_prop("Hash of the extracted text layer."),
-                "source_locator": str_prop("Pinpoint locator ('page:4,line:12')."),
+                "layer_hash": str_prop("Extracted text layer hash."),
+                "source_locator": str_prop("Locator ('page:4,line:12')."),
                 "source_excerpt": str_prop("Verbatim excerpt."),
                 "as_of": str_prop("Date checked (YYYY-MM-DD/RFC3339)."),
                 "from_proviso": { "type": "object", "description": "Proviso payload (Hit; VerifiedAbsence for sweep)." },
-                "scope": str_prop("Sweep scope searched."),
-                "verdict": str_prop("verification: verified|wrong|overstated|understated|unconfirmed; sweep: negative|supports_absence|contradicts|corroborates; challenge: contested."),
+                "scope": str_prop("Sweep scope."),
+                "verdict": str_prop("verified|wrong|overstated|understated|unconfirmed; sweep: negative|supports_absence|contradicts|corroborates; challenge: contested."),
                 "resolved": bool_prop("Mark resolved."),
                 "supersedes": str_prop("Verification ID ('m-...') superseded."),
                 "challenge_id": str_prop("Challenge ID ('m-...') to resolve."),
@@ -172,20 +177,20 @@ fn kb_meta_append_tool() -> Value {
 fn queue_act_tool() -> Value {
     tool_def(
         "queue_act",
-        "Queue mutations: leases (claim, heartbeat, release, pull_next), workflow (submit, review, park, unpark, transition), absorb, commit, sync.",
+        "Queue mutations: leases, workflow transitions, absorb, commit, sync.",
         json!({
             "type": "object",
             "required": ["action"],
             "properties": {
-                "action": { "type": "string", "enum": VALID_QUEUE_ACT_ACTIONS, "description": "pull_next claims the top ready item; absorb appends meta only." },
-                "kb": str_prop("KB name filter."),
-                "id": str_prop("Entry ID or 'kb:id' (not for pull_next, sync, commit-with-ids)."),
-                "ids": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "commit: entry IDs (not with 'id')." },
+                "action": { "type": "string", "enum": VALID_QUEUE_ACT_ACTIONS, "description": "Queue/commit/sync action." },
+                "kb": str_prop("KB filter."),
+                "id": str_prop("Entry ID or 'kb:id'."),
+                "ids": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "commit: entry IDs." },
                 "message": str_prop("commit: Git message."),
-                "embed": bool_prop("sync: also build embeddings."),
-                "worker_id": str_prop("Required for claim/heartbeat; optional for transition, park, unpark, submit, review, absorb, release, pull_next."),
-                "run_id": str_prop("Run/session ID for claim/pull_next."),
-                "ttl_secs": { "type": "integer", "minimum": MIN_LEASE_TTL_SECS, "maximum": MAX_LEASE_TTL_SECS, "description": "Lease TTL seconds (default 1800)." },
+                "embed": bool_prop("sync: build embeddings."),
+                "worker_id": str_prop("Worker ID (required: claim/heartbeat)."),
+                "run_id": str_prop("Run ID (claim/pull_next)."),
+                "ttl_secs": { "type": "integer", "minimum": MIN_LEASE_TTL_SECS, "maximum": MAX_LEASE_TTL_SECS, "description": "Lease TTL secs (default 1800)." },
                 "to_status": str_prop("transition: target status."),
                 "reason": str_prop("Reason for guarded transitions/change requests."),
                 "note": str_prop("absorb: required; submit/review: optional."),

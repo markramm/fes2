@@ -185,7 +185,7 @@ Pi excels at **CLI-first `bash` workflows** with zero MCP tool-schema overhead.
 
 ## 3. Static 15-Tool MCP Reference
 
-Both `fes2 mcp` (stdio) and `fes2 serve` (`POST /mcp`) expose the exact same static 15-tool surface (`ADR-0003`; see [`docs/json-contracts.md`](json-contracts.md) §5 for full parameter rules). Every tool returns both structured JSON (`structuredContent`) and complete, token-compact Text/Markdown projections in `content[0].text` (untruncated entry bodies/outlines, full section spans, budgeted orient briefs, all query hits up to `limit` with hashes/snippets, full schemas, stale diffs, and commit/sync summaries):
+Both `fes2 mcp` (stdio) and `fes2 serve` (`POST /mcp`) expose the exact same static 15-tool surface (`ADR-0003`; see [`docs/json-contracts.md`](json-contracts.md) §5 for full parameter rules). Every tool returns both structured JSON (`structuredContent`) and complete, token-compact Text/Markdown projections in `content[0].text` (untruncated entry bodies/outlines, full section spans, budgeted orient briefs, all query hits up to `limit` with snippets while keeping `content_hash` in `structuredContent`, full schemas, stale diffs, and commit/sync summaries):
 
 | Tool | Hints | Purpose |
 | :--- | :--- | :--- |

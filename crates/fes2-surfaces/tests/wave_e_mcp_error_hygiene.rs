@@ -375,10 +375,19 @@ fn tools_list_is_on_a_schema_diet_with_read_only_orient() {
         ("kb_query", "entry_type"),
         ("kb_query", "meta_kind"),
         ("queue_inspect", "tag"),
+        ("queue_inspect", "entry_type"),
         ("kb_orient", "claim_worker"),
     ] {
         let props = &find(tool)["inputSchema"]["properties"];
         assert!(props[hidden].is_null(), "{tool}.{hidden} advertised");
+    }
+    let patch_ops = find("kb_patch")["inputSchema"]["properties"]["ops"]["items"]["oneOf"]
+        .as_array()
+        .unwrap();
+    assert_eq!(patch_ops.len(), 8);
+    for branch in patch_ops {
+        assert_eq!(branch["type"], "object", "{branch}");
+        assert_eq!(branch["additionalProperties"], false, "{branch}");
     }
     for (tool, kept) in [
         ("kb_get", "ids"),
@@ -437,6 +446,17 @@ fn hidden_aliases_remain_accepted_and_outline_drops_duplicate_spans() {
     let sc = &outline["result"]["structuredContent"];
     assert!(sc["outline"].is_object(), "{outline}");
     assert!(sc.get("spans").is_none(), "{outline}");
+
+    let batch_outline = call(
+        &mut sess,
+        &kb_dir,
+        &who,
+        "kb_get",
+        json!({"ids": ["n-1"], "outline": true}),
+    );
+    let bsc = &batch_outline["result"]["structuredContent"];
+    assert!(bsc[0]["outline"].is_object(), "{batch_outline}");
+    assert!(bsc[0].get("spans").is_none(), "{batch_outline}");
 
     let query = call(&mut sess, &kb_dir, &who, "kb_query", json!({"kb": "proj"}));
     let text = query["result"]["content"][0]["text"].as_str().unwrap();
