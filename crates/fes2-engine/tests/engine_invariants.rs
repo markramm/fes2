@@ -34,14 +34,17 @@ fn move_rejects_absolute_parent_and_symlink_escapes_and_enforced_paths() {
         }))
         .unwrap();
 
+    // Symlink creation needs privileges on Windows, so the symlink escape is Unix-only.
     #[cfg(unix)]
     std::os::unix::fs::symlink(&outside, kb_dir.join("escape-link")).unwrap();
 
-    for bad_dest in [
+    let bad_dests: &[&str] = &[
         "/tmp/escape.md",
         "../outside/escape.md",
+        #[cfg(unix)]
         "escape-link/evil.md",
-    ] {
+    ];
+    for &bad_dest in bad_dests {
         let err = engine
             .execute(Request::Move(MoveRequest {
                 kb: None,

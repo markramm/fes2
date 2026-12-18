@@ -1,9 +1,12 @@
 #![allow(clippy::unwrap_used)]
 
+#[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
-use std::io::{Read, Write};
+#[cfg(unix)]
+use std::io::Read;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Barrier};
@@ -80,6 +83,7 @@ fn seed_item(kb_dir: &Path, cache_dir: &Path, id: &str, status: &str, prio: &str
     assert_eq!(c, 0, "create {id} failed: {err}");
 }
 
+#[cfg(unix)]
 fn http_exchange(daemon: &DaemonHandle, req_raw: &str) -> (u16, String) {
     let mut stream = daemon.open_http_pair_stream().unwrap();
     stream
@@ -438,6 +442,7 @@ fn verify_cli_asks_and_absorb(kb_dir: &Path, cache_dir: &Path) {
 
 #[test]
 fn rpc_and_mcp_15_tool_contract_cover_new_queue_verbs() {
+    #[cfg_attr(not(unix), allow(unused_variables))]
     let (tmp, kb_dir, cache_dir) = setup_software_kb();
     seed_item(
         &kb_dir,
@@ -449,10 +454,13 @@ fn rpc_and_mcp_15_tool_contract_cover_new_queue_verbs() {
     );
     seed_item(&kb_dir, &cache_dir, "mcp-q", "accepted", "high", &[]);
 
+    // The daemon's HTTP test stream is Unix-only.
+    #[cfg(unix)]
     verify_http_rpc(&tmp, &kb_dir);
     verify_mcp_queue_contract(&kb_dir, &cache_dir);
 }
 
+#[cfg(unix)]
 fn verify_http_rpc(tmp: &TempDir, kb_dir: &Path) {
     let daemon = start_daemon(DaemonConfig {
         cwd: kb_dir.to_path_buf(),

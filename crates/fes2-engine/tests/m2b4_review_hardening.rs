@@ -4,10 +4,11 @@ use fes2_engine::{Authorizer, Engine};
 use fes2_model::{
     compute_superseded_layers, parse_artifact_manifest_jsonl, ArtifactAttachLayerRequest,
     ArtifactAttachRequest, ArtifactIngestProvisoRequest, ArtifactLayerKind, ArtifactLayerRecord,
-    ArtifactRecordKind, ArtifactSliceRequest, ArtifactStorageLocation, ArtifactVerifyIssueKind,
-    ArtifactVerifyRequest, Capability, CreateRequest, ErrorCode, InitRequest, InitTemplate,
-    MetaAppendRequest, MetaKind, Outcome, Principal, Request,
+    ArtifactRecordKind, ArtifactSliceRequest, ArtifactStorageLocation, Capability, CreateRequest,
+    ErrorCode, InitRequest, InitTemplate, MetaAppendRequest, MetaKind, Outcome, Principal, Request,
 };
+#[cfg(unix)]
+use fes2_model::{ArtifactVerifyIssueKind, ArtifactVerifyRequest};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::Path;

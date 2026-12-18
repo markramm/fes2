@@ -1,4 +1,5 @@
 use crate::ops_migrate::{PreparedEntry, PreparedKb};
+use crate::ops_migrate_util::rel_display;
 use crate::undo_log::UndoLog;
 use fes2_model::{EntryId, ErrorCode, FesError, MetaRecord, MigrateOutcome};
 use fes2_patch::{encode_meta_jsonl_line, parse_meta_jsonl};
@@ -517,10 +518,10 @@ pub(crate) fn filter_unencodable_meta_entries(
             if let Err(err) = EntryId::parse_lenient(&entry.id) {
                 outcome
                     .skipped
-                    .push(format!("{kb_name}:{}", rel_path.display()));
+                    .push(format!("{kb_name}:{}", rel_display(&rel_path)));
                 outcome.warnings.push(format!(
                     "skipped '{kb_name}:{}': cannot encode meta ledger for id '{}': {}",
-                    rel_path.display(),
+                    rel_display(&rel_path),
                     entry.id,
                     err.message
                 ));

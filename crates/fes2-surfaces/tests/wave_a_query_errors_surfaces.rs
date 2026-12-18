@@ -1,3 +1,5 @@
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
+#[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -98,6 +100,7 @@ impl SurfaceFixture {
         Ok((code, parsed))
     }
 
+    #[cfg(unix)]
     fn http_rpc(&self, daemon: &DaemonHandle, body_json: &Value) -> TestResult<(u16, Value)> {
         let token = daemon.token();
         let addr = daemon.http_addr();
@@ -152,6 +155,7 @@ impl SurfaceFixture {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn cli_http_and_mcp_return_consistent_invalid_argument_and_did_you_mean() -> TestResult {
     let fx = SurfaceFixture::new()?;
@@ -217,6 +221,7 @@ fn cli_http_and_mcp_return_consistent_invalid_argument_and_did_you_mean() -> Tes
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn quoted_in_values_unbalanced_quotes_and_partial_scope_work_across_surfaces() -> TestResult {
     let fx = SurfaceFixture::new()?;

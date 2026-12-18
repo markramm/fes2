@@ -1,11 +1,17 @@
 use fes2_model::{LeaseOutcome, Outcome, QueueReleaseRequest, Request};
 use fes2_surfaces::cli_args::OutputFormat;
-use fes2_surfaces::daemon::{event_for_request, start_daemon, DaemonConfig, DaemonHandle};
+use fes2_surfaces::daemon::event_for_request;
+#[cfg(unix)]
+use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
 use fes2_surfaces::render::render_outcome;
-use serde_json::{json, Value};
+#[cfg(unix)]
+use serde_json::json;
+use serde_json::Value;
+#[cfg(unix)]
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
+#[cfg(unix)]
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -29,6 +35,7 @@ fn run_fes(cwd: &Path, args: &[&str]) -> Result<(i32, String, String), String> {
     ))
 }
 
+#[cfg(unix)]
 fn http_exchange(daemon: &DaemonHandle, req_raw: &str) -> Result<(u16, String, String), String> {
     let mut stream = daemon
         .open_http_pair_stream()
@@ -52,6 +59,7 @@ fn http_exchange(daemon: &DaemonHandle, req_raw: &str) -> Result<(u16, String, S
     Ok((status, hdrs.to_owned(), body.to_owned()))
 }
 
+#[cfg(unix)]
 fn http_post_rpc(daemon: &DaemonHandle, body: &Value) -> Result<(u16, Value), String> {
     let json_body = serde_json::to_string(body).map_err(|e| e.to_string())?;
     let req_raw = format!(
@@ -256,6 +264,7 @@ fn cli_meta_verify_supersedes_flow() -> TestResult {
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn daemon_rpc_defaults_discovery_and_noop_sse_suppression() -> TestResult {
     let tmp = TempDir::new()?;

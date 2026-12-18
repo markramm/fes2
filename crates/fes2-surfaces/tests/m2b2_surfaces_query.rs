@@ -1,3 +1,6 @@
+// Every test here starts the daemon, which is Unix-only (token generation,
+// the HTTP test stream and the Unix socket).
+#![cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};

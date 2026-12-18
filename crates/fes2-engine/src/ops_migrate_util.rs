@@ -7,6 +7,17 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+/// Renders a KB-relative path with `/` separators on every platform, so migrate
+/// reports (`skipped`, warnings) are identical on Windows and Unix.
+pub(crate) fn rel_display(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    if cfg!(windows) {
+        raw.replace('\\', "/")
+    } else {
+        raw.into_owned()
+    }
+}
+
 pub(crate) struct KbMigrateConfig {
     pub(crate) ignore_globs: Vec<String>,
     pub(crate) raw_yaml: Option<String>,
@@ -216,7 +227,7 @@ pub(crate) fn parse_yaml_frontmatter_jcs(
     let mut yaml_val: serde_yaml::Value = serde_yaml::from_str(fm_str).map_err(|e| {
         FesError::new(
             ErrorCode::ValidationFailed,
-            format!("YAML syntax error in '{}': {e}", rel_path.display()),
+            format!("YAML syntax error in '{}': {e}", rel_display(rel_path)),
         )
     })?;
     let _ = yaml_val.apply_merge();
@@ -226,7 +237,10 @@ pub(crate) fn parse_yaml_frontmatter_jcs(
         Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => {
             Err(FesError::new(
                 ErrorCode::ValidationFailed,
-                format!("frontmatter in '{}' is not a mapping", rel_path.display()),
+                format!(
+                    "frontmatter in '{}' is not a mapping",
+                    rel_display(rel_path)
+                ),
             ))
         }
     }

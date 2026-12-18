@@ -1,10 +1,12 @@
 use fes2_engine::sha256::sha256_bytes_hex;
 use fes2_engine::Engine;
 use fes2_index::{KbDiskSource, SqliteIndex};
+#[cfg(unix)]
+use fes2_model::GetRequest;
 use fes2_model::{
     parse_artifact_manifest_jsonl, ArtifactAttachRequest, ArtifactIngestProvisoRequest,
-    ArtifactVerifyIssueKind, ArtifactVerifyRequest, CreateRequest, ErrorCode, GetRequest,
-    InitRequest, InitTemplate, KbSchema, MetaAppendRequest, MetaKind, Outcome, Request,
+    ArtifactVerifyIssueKind, ArtifactVerifyRequest, CreateRequest, ErrorCode, InitRequest,
+    InitTemplate, KbSchema, MetaAppendRequest, MetaKind, Outcome, Request,
 };
 use serde_json::json;
 use std::collections::BTreeMap;

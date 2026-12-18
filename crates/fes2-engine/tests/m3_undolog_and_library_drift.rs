@@ -7,7 +7,9 @@ use fes2_engine::{
     add_registered_kb, add_registered_kb_with_force, library_diff, library_which, save_user_config,
     UndoLog,
 };
-use fes2_model::{ErrorCode, FesError, InitRequest, InitTemplate, MigrateRequest, Request};
+#[cfg(unix)]
+use fes2_model::MigrateRequest;
+use fes2_model::{ErrorCode, FesError, InitRequest, InitTemplate, Request};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use tempfile::TempDir;

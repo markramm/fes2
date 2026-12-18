@@ -2,11 +2,12 @@
 
 use chrono::{Duration, Utc};
 use fes2_engine::Engine;
+#[cfg(unix)]
+use fes2_model::LintRequest;
 use fes2_model::{
-    CreateRequest, ErrorCode, LintRequest, MetaAppendRequest, MetaKind, OrientOutcome,
-    OrientRequest, Outcome, QueueAsksOutcome, QueueAsksRequest, QueueBoardOutcome,
-    QueueBoardRequest, QueueClaimRequest, QueueReadyOutcome, QueueReadyRequest, Request,
-    WhereClause,
+    CreateRequest, ErrorCode, MetaAppendRequest, MetaKind, OrientOutcome, OrientRequest, Outcome,
+    QueueAsksOutcome, QueueAsksRequest, QueueBoardOutcome, QueueBoardRequest, QueueClaimRequest,
+    QueueReadyOutcome, QueueReadyRequest, Request, WhereClause,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;

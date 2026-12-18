@@ -1,9 +1,11 @@
 #![allow(clippy::unwrap_used)]
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
 use fes2_engine::{Authorizer, Engine};
 use fes2_model::{
     Capability, InitRequest, InitTemplate, Principal, Request, MCP_STATIC_TOOL_COUNT,
 };
+#[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
 use fes2_surfaces::mcp::handle_mcp_message;
 use serde_json::{json, Value};
@@ -251,6 +253,7 @@ impl Authorizer for ReaderOnlyAuthorizer {
     }
 }
 
+#[cfg(unix)]
 fn post_http_json(daemon: &DaemonHandle, path: &str, token: &str, body: &Value) -> Value {
     let mut stream = daemon.open_http_pair_stream().unwrap();
     stream
@@ -270,10 +273,12 @@ fn post_http_json(daemon: &DaemonHandle, path: &str, token: &str, body: &Value) 
     serde_json::from_str(body_str).unwrap()
 }
 
+#[cfg(unix)]
 fn post_mcp_http(daemon: &DaemonHandle, token: &str, body: &Value) -> Value {
     post_http_json(daemon, "/mcp", token, body)
 }
 
+#[cfg(unix)]
 #[test]
 fn http_mcp_keeps_15_tools_and_enforces_auth_boundaries_on_commit_sync_and_feedback() {
     let tmp = TempDir::new().unwrap();
@@ -366,6 +371,7 @@ fn http_mcp_keeps_15_tools_and_enforces_auth_boundaries_on_commit_sync_and_feedb
     daemon.shutdown();
 }
 
+#[cfg(unix)]
 #[test]
 fn http_rpc_meta_list_stale_only_filters_non_stale_records() {
     let tmp = TempDir::new().unwrap();

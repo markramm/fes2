@@ -1,5 +1,7 @@
 #![allow(clippy::unwrap_used)]
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
+#[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -153,6 +155,7 @@ impl Fixture {
             .collect())
     }
 
+    #[cfg(unix)]
     fn daemon_with_socket(&self, socket: Option<PathBuf>) -> TestResult<DaemonHandle> {
         Ok(start_daemon(DaemonConfig {
             cwd: self.root.clone(),
@@ -165,11 +168,13 @@ impl Fixture {
         })?)
     }
 
+    #[cfg(unix)]
     fn daemon(&self) -> TestResult<DaemonHandle> {
         self.daemon_with_socket(None)
     }
 }
 
+#[cfg(unix)]
 fn post_rpc_path(daemon: &DaemonHandle, path: &str, req: &Value) -> TestResult<(u16, Value)> {
     let mut stream = daemon.open_http_pair_stream()?;
     let host = daemon.http_addr();
@@ -375,6 +380,7 @@ fn get_no_fields_omits_fields_for_stdin_get_many_and_batch() -> TestResult {
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn get_no_fields_omits_fields_across_mcp_and_http_rpc() -> TestResult {
     let fx = Fixture::new()?;
@@ -449,6 +455,7 @@ fn get_no_fields_omits_fields_across_mcp_and_http_rpc() -> TestResult {
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn get_no_fields_omits_fields_in_http_rpc_batch_and_reversed_mixed_get_many() -> TestResult {
     let fx = Fixture::new()?;

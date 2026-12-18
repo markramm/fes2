@@ -1,9 +1,11 @@
 #![allow(clippy::unwrap_used)]
 
 use fes2_engine::Engine;
+#[cfg(unix)]
+use fes2_model::MigrateRequest;
 use fes2_model::{
     CreateRequest, ErrorCode, GetRequest, InitRequest, InitTemplate, LintRequest, MetaListRequest,
-    MigrateRequest, Outcome, QueryRequest, QueueReadyRequest, Request,
+    Outcome, QueryRequest, QueueReadyRequest, Request,
 };
 use serde_json::json;
 use std::collections::BTreeMap;

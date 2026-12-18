@@ -3,7 +3,9 @@ use crate::daemon_events::DaemonEvent;
 use crate::daemon_http_cors::append_cors_headers;
 use crate::daemon_replay::{ReplayPlan, SseReplayBuffer, DEFAULT_SSE_REPLAY_CAPACITY};
 use fes2_engine::Authorizer;
-use fes2_model::{Capability, ErrorCode, FesError, Principal, RpcEnvelope};
+use fes2_model::{Capability, Principal};
+#[cfg(unix)]
+use fes2_model::{ErrorCode, FesError, RpcEnvelope};
 use serde_json::json;
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};

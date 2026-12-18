@@ -1,9 +1,9 @@
 use fes2_engine::{Authorizer, Engine};
 use fes2_model::{
     ArtifactAttachLayerRequest, ArtifactAttachRequest, ArtifactLayerKind, Capability,
-    CreateRequest, EpistemicState, ErrorCode, GetRequest, InitRequest, InitTemplate, LintRequest,
-    MetaAppendRequest, MetaKind, MetaListRequest, Outcome, Principal, QueueClaimRequest,
-    QueueReviewRequest, QueueSubmitRequest, QueueTransitionRequest, Request, ReviewVerdict,
+    CreateRequest, EpistemicState, ErrorCode, GetRequest, InitRequest, InitTemplate,
+    MetaAppendRequest, MetaKind, Outcome, Principal, QueueClaimRequest, QueueReviewRequest,
+    QueueSubmitRequest, QueueTransitionRequest, Request, ReviewVerdict,
 };
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -413,6 +413,7 @@ fn wave_d_scaling_direct_queue_blocker_lookups_respect_scope_and_custom_settled(
 #[cfg(unix)]
 #[test]
 fn wave_d_scaling_fast_meta_scan_keeps_symlink_containment_airtight() -> TestResult {
+    use fes2_model::{LintRequest, MetaListRequest};
     use std::os::unix::fs::symlink;
 
     let tmp = TempDir::new()?;

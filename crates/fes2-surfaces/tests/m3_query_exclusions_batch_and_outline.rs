@@ -1,12 +1,20 @@
 #![allow(clippy::unwrap_used)]
 
+#[cfg(unix)]
 use fes2_engine::Authorizer;
+#[cfg(unix)]
 use fes2_model::{Capability, Principal};
+#[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
 use serde_json::{json, Value};
-use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::io::Read;
+use std::io::Write;
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
+#[cfg(unix)]
 use std::sync::Arc;
 use tempfile::TempDir;
 
@@ -108,12 +116,12 @@ impl Fixture {
         cmdline: &str,
         env: &[(&str, &str)],
     ) -> TestResult<(i32, Value, String)> {
-        let args: Vec<&str> = cmdline.split_whitespace().collect();
-        self.run_json(&args, env)
+        self.run_json(&cmdline.split_whitespace().collect::<Vec<_>>(), env)
     }
 
+    #[cfg(unix)]
     fn daemon(&self, tag: &str, authz: Option<Arc<dyn Authorizer>>) -> TestResult<DaemonHandle> {
-        Ok(start_daemon(DaemonConfig {
+        let cfg = DaemonConfig {
             cwd: self.root.clone(),
             cache_dir: Some(self.cache_dir.clone()),
             bind: "127.0.0.1:0".into(),
@@ -121,11 +129,14 @@ impl Fixture {
             token_file: Some(self.root.join(format!("{tag}.token"))),
             sync_interval_ms: 60_000,
             authorizer: authz,
-        })?)
+        };
+        Ok(start_daemon(cfg)?)
     }
 }
 
+#[cfg(unix)]
 struct AlphaScratchAuthorizer;
+#[cfg(unix)]
 impl Authorizer for AlphaScratchAuthorizer {
     fn permits(&self, _p: &Principal, kb: &str, _c: Capability) -> bool {
         matches!(kb, "alpha" | "scratch")
@@ -139,6 +150,7 @@ fn str_list<'a>(val: &'a Value, key: &str) -> Vec<&'a str> {
         .unwrap_or_default()
 }
 
+#[cfg(unix)]
 fn http_req(
     daemon: &DaemonHandle,
     token: &str,
@@ -146,20 +158,17 @@ fn http_req(
     path: &str,
     body: Option<&Value>,
 ) -> TestResult<(u16, Value)> {
-    let mut stream = daemon.open_http_pair_stream()?;
-    let host = daemon.http_addr();
-    let raw = match body {
-        Some(p) => {
-            let s = p.to_string();
-            format!(
-                "{method} {path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{s}",
-                s.len()
-            )
-        }
-        None => format!(
-            "{method} {path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
-        ),
+    let (mut stream, host) = (daemon.open_http_pair_stream()?, daemon.http_addr());
+    let s = body.map(Value::to_string).unwrap_or_default();
+    let hdr = if body.is_some() {
+        format!(
+            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+            s.len()
+        )
+    } else {
+        String::new()
     };
+    let raw = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n{hdr}Connection: close\r\n\r\n{s}");
     stream.write_all(raw.as_bytes())?;
     let mut resp = String::new();
     stream.read_to_string(&mut resp)?;
@@ -168,7 +177,7 @@ fn http_req(
         .lines()
         .next()
         .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|s| s.parse().ok())
+        .and_then(|v| v.parse().ok())
         .ok_or("missing status")?;
     Ok((
         status,
@@ -176,6 +185,7 @@ fn http_req(
     ))
 }
 
+#[cfg(unix)]
 fn run_mcp_batch(cwd: &Path, cache_dir: &Path, requests: &[Value]) -> TestResult<Vec<Value>> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_fes2"))
         .env("FES2_CACHE_DIR", cache_dir)
@@ -272,6 +282,7 @@ fn exclusions_work_across_lexical_facets_and_hash_semantic_hybrid() -> TestResul
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn transparency_reports_dropped_filters_truncation_and_text_sanitization() -> TestResult {
     let fx = Fixture::new()?;
@@ -430,6 +441,7 @@ fn cli_query_batch_merges_defaults_handles_plain_and_json_and_rejects_bad_input(
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn get_outline_works_across_cli_http_mcp_and_matches_section_spans() -> TestResult {
     let fx = Fixture::new()?;
@@ -516,6 +528,7 @@ fn get_outline_works_across_cli_http_mcp_and_matches_section_spans() -> TestResu
     Ok(())
 }
 
+#[cfg(unix)]
 fn assert_http_outline_and_schema(fx: &Fixture, expected_headings: &Value) -> TestResult {
     let daemon = fx.daemon("http", None)?;
     let tok = daemon.token().to_owned();
@@ -543,15 +556,9 @@ fn assert_http_outline_and_schema(fx: &Fixture, expected_headings: &Value) -> Te
     assert!(defs["QueryRequest"]["properties"]
         .get("exclude_types")
         .is_some());
-    assert!(defs["QueryOutcome"]["properties"]
-        .get("filters_applied")
-        .is_some());
-    assert!(defs["QueryOutcome"]["properties"]
-        .get("filters_dropped")
-        .is_some());
-    assert!(defs["QueryOutcome"]["properties"]
-        .get("truncated_by")
-        .is_some());
+    for prop in ["filters_applied", "filters_dropped", "truncated_by"] {
+        assert!(defs["QueryOutcome"]["properties"].get(prop).is_some());
+    }
     assert!(
         defs["GetRequest"]["properties"].get("outline").is_some()
             && defs.get("EntryOutline").is_some()
@@ -560,6 +567,7 @@ fn assert_http_outline_and_schema(fx: &Fixture, expected_headings: &Value) -> Te
     Ok(())
 }
 
+#[cfg(unix)]
 fn assert_mcp_outline_and_exclusions(fx: &Fixture, expected_headings: &Value) -> TestResult {
     let mcp = run_mcp_batch(
         &fx.root,
@@ -585,9 +593,7 @@ fn assert_mcp_outline_and_exclusions(fx: &Fixture, expected_headings: &Value) ->
         "note-long"
     );
     assert_eq!(mcp[3]["result"]["isError"], true);
-    assert!(mcp[3]["result"]["content"][0]["text"]
-        .as_str()
-        .unwrap()
-        .contains("INVALID_ARGUMENT"));
+    let err_txt = mcp[3]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(err_txt.contains("INVALID_ARGUMENT"));
     Ok(())
 }

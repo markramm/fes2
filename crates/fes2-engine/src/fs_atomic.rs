@@ -370,7 +370,9 @@ pub(crate) fn create_unique_tmp_file(tmp_dir: &Path) -> Result<(PathBuf, File), 
 
 #[cfg(test)]
 mod tests {
-    use super::{atomic_write_bytes, create_unique_tmp_file, open_exclusive_tmp};
+    #[cfg(unix)]
+    use super::open_exclusive_tmp;
+    use super::{atomic_write_bytes, create_unique_tmp_file};
     use fes2_model::ErrorCode;
     use tempfile::TempDir;
 
