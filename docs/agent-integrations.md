@@ -2,10 +2,13 @@
 
 Copy-pasteable setup and workflow recipes for connecting **Claude Code**, **Claude Desktop**, **Antigravity IDE / CLI (`agy`)**, **OpenAI Codex**, **Cursor**, and **Pi** to FeS2 (`fes2` / `fes`).
 
-All commands below assume `fes2` and `fes` are installed on `PATH`:
+All commands below assume `fes2` and `fes` are installed on `PATH` (see [`README.md`](../README.md#install-v010-alpha) for prebuilt `curl | sh`, `cargo-binstall`, or source builds):
 
 ```bash
-cargo install --path crates/fes2-surfaces
+# Prebuilt binary install (macOS & Linux):
+curl -fsSL https://raw.githubusercontent.com/markramm/fes2/main/scripts/install.sh | sh
+# Or build from source:
+# cargo install --path crates/fes2-surfaces
 which fes fes2 && fes --version
 ```
 
@@ -165,13 +168,16 @@ Cursor supports **Project Rules (`.cursor/rules/fes2.mdc`)** for CLI/workflow gu
 
 Pi excels at **CLI-first `bash` workflows** with zero MCP tool-schema overhead.
 
-1. **Install the FeS2 `SKILL.md` for Pi** (all 5 targets share the unified core workflow — exit-code table, non-TTY auto-JSON rule, `--outline` -> `section` -> `--replace-block`, disjoint CAS hashes, `fes lint --summary --json`, and Proviso handoffs — while Pi stays CLI-first without MCP bloat):
+1. **Install the native FeS2 skill for Pi** (or install the zero-dependency Pi skill package directly via `package.json`; all 5 targets share the unified core workflow — exit-code table, non-TTY auto-JSON rule, `--outline` -> `section` -> `--replace-block`, disjoint CAS hashes, `fes lint --summary --json`, and Proviso handoffs — while Pi stays CLI-first without MCP bloat):
    ```bash
    # Project-local (.pi/skills/fes2/SKILL.md)
    fes skill install --target pi
 
    # Or user-global (~/.pi/agent/skills/fes2/SKILL.md)
    fes skill install --target pi --global
+
+   # Or install directly as a Pi package from GitHub:
+   pi install https://github.com/markramm/fes2
    ```
 2. **Drive FeS2 directly from Pi's shell tool** using `--json`, `--jsonl`, `--ids`, and `fes batch` (below). Because `fes` automatically emits JSON whenever stdout is piped, Pi scripts compose cleanly with `jq` and `xargs` without extra boilerplate.
 

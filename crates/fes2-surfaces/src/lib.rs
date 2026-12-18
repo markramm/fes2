@@ -7,6 +7,7 @@ pub mod cli_artifact_args;
 mod cli_clap_error;
 pub mod cli_completions;
 pub mod cli_convert;
+pub mod cli_demo;
 pub mod cli_help_guides;
 mod cli_help_topics;
 mod cli_library_drift;
@@ -261,6 +262,7 @@ fn dispatch_transport_command(
 ) -> Option<i32> {
     match cmd {
         Commands::Batch => Some(run_batch_stdin(cwd, explicit_cwd)),
+        Commands::Demo { dir } => Some(cli_demo::run_demo_command(dir.as_deref(), cwd, format)),
         Commands::Mcp => Some(mcp::run_mcp_stdio(cwd, &cli_convert::resolve_actor(None))),
         Commands::Version => Some(cli_version::run_version_command(format)),
         Commands::Guide { topic } => Some(cli_help_guides::run_guide_command(

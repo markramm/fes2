@@ -8,7 +8,7 @@ Task-oriented map of FeS2 (`fes2` / `fes`) documentation across user guides, wir
 
 | Document | Audience | What It Covers |
 | :--- | :--- | :--- |
-| [`README.md`](../README.md) | New users & evaluators | Positioning, Pyrite lineage, 60-second quickstart, shipped capabilities vs. roadmap |
+| [`README.md`](../README.md) | New users & evaluators | Alpha pitch, `v0.1.0` install (`curl \| sh`, Homebrew, `cargo-binstall`), 15-second `fes demo`, 3-rung onboarding ladder, shipped capabilities vs. roadmap |
 | [`docs/how-fes2-edits-your-files.md`](how-fes2-edits-your-files.md) | KB authors & engineers | Surgical byte-preserving patching, YAML 1.1/1.2 quoting, whole-file & layer CAS guards, and `.kb/meta/` separation |
 | [`docs/kb-yaml-reference.md`](kb-yaml-reference.md) | KB authors & schema designers | Complete `kb.yaml` v2 reference: field types, nested `object.properties` & `list.items`, `relations:` topologies, `state_machine` & `state_requirements` (`any_item_matches`), `unique_while_open`, `protocols`, `orient_profiles`, `ignore_globs`, and CLI nested-value authoring |
 | [`docs/architecture.md`](architecture.md) | Engineers & integrators | 6-crate DAG, 3-tier storage, byte-preserving CAS patcher, epistemic lattice, `ReadScope`/authz seams, daemon/MCP/CLI surfaces |

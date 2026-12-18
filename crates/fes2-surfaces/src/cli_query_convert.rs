@@ -301,7 +301,7 @@ pub(crate) fn build_migrate_request(m: MigrateArgs, base_cwd: &Path) -> Result<R
             "`--pin-ids` / `--id-strategy` moved out of `fes migrate` into the standalone legacy tool",
         )
         .with_suggestion(
-            "Run `python3 scripts/fes2-legacy-tools.py pin-ids <source> --dry-run` (or `--out <dir>` / `--in-place`).",
+            "From a FeS2 source checkout, run `python3 scripts/fes2-legacy-tools.py pin-ids <source> --dry-run` (or `--out <dir>` / `--in-place`).",
         ));
     }
     if m.legacy_qualify_cross_kb_links {
@@ -310,7 +310,7 @@ pub(crate) fn build_migrate_request(m: MigrateArgs, base_cwd: &Path) -> Result<R
             "`--qualify-cross-kb-links` moved out of `fes migrate` into the standalone legacy tool",
         )
         .with_suggestion(
-            "Run `python3 scripts/fes2-legacy-tools.py qualify-cross-kb-links <library-root> --dry-run` (or `--in-place`).",
+            "From a FeS2 source checkout, run `python3 scripts/fes2-legacy-tools.py qualify-cross-kb-links <library-root> --dry-run` (or `--in-place`).",
         ));
     }
     if m.legacy_normalize_types || m.legacy_type_map.is_some() {
@@ -319,7 +319,7 @@ pub(crate) fn build_migrate_request(m: MigrateArgs, base_cwd: &Path) -> Result<R
             "`--normalize-types` / `--type-map` were retired from `fes migrate`; FeS2 opens Format-1 KBs in place with native `aliases:` support in `kb.yaml`",
         )
         .with_suggestion(
-            "Declare `aliases:` on types in `kb.yaml` or inspect corpus fields with `python3 scripts/fes2-legacy-tools.py propose-meta-fields <kb-dir>`.",
+            "Declare `aliases:` on types in `kb.yaml`, or inspect corpus fields from a FeS2 source checkout with `python3 scripts/fes2-legacy-tools.py propose-meta-fields <kb-dir>`.",
         ));
     }
     let resolve = |p: PathBuf| if p.is_absolute() { p } else { base_cwd.join(p) };

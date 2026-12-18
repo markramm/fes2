@@ -63,7 +63,7 @@ Run against `FES2_LIBRARY=shadow`:
 ### Phase 2: Downstream Consumer Lockstep Update & Test Plan
 Update all consumers against `FES2_LIBRARY=shadow` before switching production:
 1. **Agent skill suites & prompt harnesses:**
-   - Install bundled FeS2 skills (`fes skill install --target claude|codex|cursor|antigravity`) and generate `.mcp.json` (`fes mcp-setup --project` or `--no-cwd`).
+   - Install bundled FeS2 skills (`fes skill install --target claude|codex|cursor|antigravity|pi`) and generate `.mcp.json` (`fes mcp-setup --project` or `--no-cwd`).
    - Replace legacy CLI wrappers with native `fes` commands (`--json`, `--jsonl`, `--ids`, `fes batch`) and static 15-tool MCP calls (`kb_orient`, `kb_query`, `kb_get`, `kb_section`, `kb_neighbors`, `kb_meta_list`, `kb_lint`, `queue_inspect`; `kb_create`, `kb_patch`, `kb_move`, `kb_delete`, `kb_meta_append`, `queue_act`, `kb_feedback`).
    - Run an end-to-end smoke suite per workflow role:
      - *Read/search:* `fes query`, `fes get --max-lines`, `fes section`, `fes neighbors`.

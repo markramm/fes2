@@ -1,101 +1,167 @@
 # FeS2 (`fes2` / `fes`)
 
-> **Experimental.** FeS2 is an experimental rewrite based on the ideas of [Pyrite](https://github.com/pyrite-wiki/pyrite). It is not ready for use, its file format is not stable, and it has no support. Pyrite is the project; use Pyrite.
+> **Alpha (`v0.1.0`) — Ready for early adopters & coding-agent workflows.**
+> FeS2 is an open-source, Rust-native knowledge engine inspired by [**Pyrite**](https://github.com/pyrite-wiki/pyrite). Plain Markdown files stay canonical in Git; a single static binary adds surgical conflict-safe edits, sub-5ms SQLite queries, WAL pull-kanban leases, and hash-anchored epistemic verification.
 
-**A local-first, truth-functional knowledge substrate over plain Markdown files in Git.**
-
-FeS2 ($\text{FeS}_2$ — iron disulfide; *Pyrite, distilled in Rust*) is a clean-sheet Rust rethink inspired by [**Pyrite**](https://github.com/pyrite-wiki/pyrite). While Pyrite continues as a living project, FeS2 distills the lessons of running multi-agent knowledge bases into a single headless binary (`fes2`, with the 3-keystroke interactive CLI alias `fes`) that keeps your knowledge human-readable on disk while making it fast to query, schema-validated, surgically patchable, and epistemically verifiable for both humans and AI agents.
+**Git-native typed Markdown memory & multi-agent coordination.**
 
 ```text
-  Upstream Ingest & Primary Sources (e.g. Proviso, importers, scripts)
-          │   typed Markdown entries + SHA-256 archive digests
-          ▼
-  ┌────────────────────────────────────────────────────────────────┐
-  │                             FeS2                               │
-  │  .md entries + .kb/meta/<id>.jsonl + SQLite WAL (FTS5/R*Tree)  │
-  │  surgical blake3 CAS patcher · compiled protocols · WAL leases │
-  └────────────────────────────────────────────────────────────────┘
-          │   sub-5ms CLI · TTY-aware JSON/JSONL/ids · stdin batch
-          │   fes2 serve (HTTP/SSE + /mcp) · static 15-tool stdio MCP
-          ▼
-  Downstream Actors (AI coding/research agents, editors, team UIs)
+  Plain .md + optional kb.yaml (Git)     Primary Sources (Proviso / archives)
+                  │                                      │
+                  ▼                                      ▼
+  ┌─────────────────────────────────────────────────────────────────────────┐
+  │                              FeS2 (`fes` / `fes2`)                      │
+  │  • Surgical blake3 CAS patcher (zero YAML corruption, flock-serialized) │
+  │  • Disposable SQLite WAL index (<5ms FTS5, R*Tree, graph, vectors)      │
+  │  • Role-budgeted `orient --claim` & ephemeral WAL pull-kanban leases    │
+  │  • Opt-in `.kb/meta/<id>.jsonl` hash-anchored verifications & sweeps    │
+  └─────────────────────────────────────────────────────────────────────────┘
+                  │
+                  ▼
+    Sub-5ms CLI (auto-JSON when piped) · 15-tool MCP · HTTP/SSE daemon
 ```
 
 ---
 
-## Why FeS2?
+## Why Coding Agents & Knowledge Engineers Use FeS2
 
-1. **Plain `.md` files remain canonical.** Every entry is standard Markdown with slim YAML frontmatter in Git. Delete `fes2` anytime and keep 100% of your prose, links, and history.
-2. **Surgical, conflict-safe writes.** Updates use whole-file `blake3` CAS (`--expect-hash`) under per-KB advisory locks (`flock`), preserving unrelated comments, key order, indentation, and formatting while quoting YAML 1.1/1.2 hazards safely.
-3. **Declarative `kb.yaml` v2 schemas & compiled protocols.** Zero in-process code plugins: `kb.yaml` declares types, fields, enums, directed state machines, conditional `state_requirements`, `orient_profiles`, and compiled protocol projections (`temporal`, `locatable` R\*Tree, `quantifiable`, `identifiable`, `claimable`, `verifiable`, `connective`, `synthesizing`) over one unified `idx_edge` graph.
-4. **Agent-native ergonomics.** Sub-5ms non-semantic CLI with automatic JSON output when piped (and `--json`, `--jsonl`, `--ids`, `--format markdown`, stdin `fes batch`), role-profiled `orient` (`--budget`, `--claim`, `--cold-copy`), ephemeral SQLite WAL pull-kanban leases that never dirty Git trees, path-scoped `fes commit`, lazy local hybrid semantic search (`fes sync --embed`, `--mode hybrid`, `--rerank`), and a static 15-tool MCP surface (stdio and Streamable HTTP `/mcp`).
-5. **Truth-functional epistemics & Proviso composition.** Hash-anchored verifications, negative sweeps, challenges, and work logs append to per-entry `.kb/meta/<encoded-id>.jsonl` ledgers (an early architectural design actively undergoing real-world daily-use validation). Editing verified text marks only affected anchors `stale`, and failures propagate across `depends_on` (`refuted > contested > stale > compromised > verified > supported > unverified`). Pair with [**Proviso**](https://github.com/pyrite-wiki/proviso) for verifiable primary-source retrieval and typed epistemic outcomes (see [`docs/proviso-integration.md`](docs/proviso-integration.md)).
+1. **Zero YAML corruption, conflict-safe writes.** `fes patch` uses whole-file or layer `blake3` CAS (`--expect-hash`, `--expect-body-hash`, `--expect-frontmatter-hash`) under per-KB `flock`. Comments, key order, indentation, and untouched prose survive byte-for-byte while YAML 1.1/1.2 hazards (`"yes"`, `"no"`, `"0005"`) are quoted safely.
+2. **Sub-5ms local queries over plain files.** Derived SQLite WAL indexes live outside Git (`$XDG_CACHE_HOME/fes2`) with FTS5 lexical search, optional local ONNX hybrid semantic + cross-encoder rerank (`fes sync --embed`, `--mode hybrid --rerank`), R\*Tree geospatial predicates, unit-partitioned aggregations, and unified `idx_edge` graph topologies (`tree`/`dag`/`network`/`symmetric`).
+3. **Budgeted context & multi-agent coordination without Git churn.** `fes orient <profile> <id> --claim <worker> --budget 800` atomically acquires an ephemeral SQLite WAL TTL lease (zero `.md` diffs on worker crash) and returns a deterministic, word-budgeted context brief with multi-hop neighbors and `left_out` accounting.
+4. **Hash-verified freshness.** Opt-in `.kb/meta/<encoded-id>.jsonl` ledgers anchor verifications (`1A`/`1B`/`2`/`3` source tiers), negative sweeps, and challenges to `entry`, `field:<name>`, `^block-id`, `#heading`, or `quote`. Editing verified prose automatically flags only affected anchors `stale` (`fes meta stale-diff`), and compromises propagate across `depends_on` (`refuted > contested > stale > compromised > verified > supported > unverified`).
+5. **Dual human + agent ergonomics.** Concise text on interactive TTYs, automatic JSON when piped (plus `--json`, `--jsonl`, `--ids`, `--format markdown`, single-session `fes batch`), static 15-tool stdio & Streamable HTTP `/mcp`, and a loopback HTTP + debounced `notify` SSE daemon (`fes2 serve`).
 
-FeS2 already dogfoods itself in [`kb/`](kb/) — coordinating its own ADRs, component specs, coding standards, pull-kanban queue, and `fes lint` gates across multi-agent development.
+FeS2 dogfoods itself in [`kb/`](kb/) to coordinate its own ADRs, component specs, coding standards, pull-kanban queue, and `fes lint` gates.
 
 ---
 
-## 60-Second Quickstart
+## Install (`v0.1.0` Alpha)
 
-Requires **Rust 1.89+** (`cargo` and a C toolchain for bundled SQLite).
+Both `fes` (3-keystroke interactive/agent CLI) and `fes2` (canonical binary for scripts, `fes2 serve`, and `fes2 mcp`) are installed together:
 
 <!-- doc-test: skip -->
 ```bash
-# Build and install both `fes2` and `fes` binaries onto PATH
-# (add `--no-default-features` for a lean lexical-only build without ONNX)
-cargo install --path crates/fes2-surfaces
+# 1. Prebuilt macOS / Linux binaries (SHA-256 verified against GitHub Releases)
+curl -fsSL https://raw.githubusercontent.com/markramm/fes2/main/scripts/install.sh | sh
+# (Add `-- --variant lexical` for a smaller lexical-only binary without ONNX weights)
+
+# 2. Or via cargo-binstall (prebuilt binary without compiling)
+cargo binstall fes2-surfaces
+
+# 3. Or via Homebrew (builds HEAD from GitHub; requires Rust)
+brew tap markramm/fes2 https://github.com/markramm/fes2
+brew install --HEAD fes2
+
+# 4. Or build from source (requires Rust 1.89+ and a C toolchain for bundled SQLite)
+cargo install --locked --git https://github.com/markramm/fes2 fes2-surfaces
 ```
 
-<!-- doc-test: expect-exit=0 expect-text="widget-latency-stayed-under-5ms" output-keys=checked_entries,error_count -->
+Manual release archives and `SHA256SUMS.txt` are published at [`github.com/markramm/fes2/releases`](https://github.com/markramm/fes2/releases). See [`docs/api-versioning.md`](docs/api-versioning.md#upgrading-fes2--fes) for upgrade verification steps.
+
+---
+
+## 15-Second Tryout: `fes demo`
+
+Run `fes demo` anywhere to seed a self-contained sample KB in a fresh scratch directory (**zero host config mutation** — `FES2_CONFIG` and `~/.config/fes2` are never touched) and get a 3-command walkthrough covering ready-queue filtering, budgeted `orient --claim`, and `meta stale-diff`:
+
+<!-- doc-test: reset-env expect-exit=0 expect-text="task-1" output-keys=stale_count -->
 ```bash
-# Initialize a KB (templates: notes, research, editorial, software, empty)
-fes init ./my-kb --template research
-cd my-kb
+fes demo --dir ./demo-kb
+fes -C ./demo-kb queue ready
+fes -C ./demo-kb orient dev task-1 --claim demo-agent --budget 400
+fes -C ./demo-kb meta stale-diff adr-0001
+```
 
-# Inspect declared types, fields, enums, relations, state machines, and profiles
-fes orient
-fes schema
+---
 
-# Create entries and query them (auto-JSON when piped; --ids pipes directly into get)
-fes create -t claim --title "Widget latency stayed under 5ms" \
+## Progressive 3-Rung Onboarding
+
+Adopt FeS2 one layer at a time — start on an existing Markdown folder with zero config, add schemas and agent coordination when ready, and opt into hash-anchored verification only where truth tracking matters.
+
+### Rung 1: Instant Zero-Schema Search & Lint on Any Markdown Folder
+
+Point `fes` at any existing directory of `.md` files (`-C <dir>`). No `kb.yaml`, no migration, and no frontmatter rewrite required:
+
+<!-- doc-test: reset-env cwd=plain-notes expect-exit=0 expect-text="deploy-notes" output-keys=checked_entries,error_count -->
+```bash
+cat <<'EOF' > deploy-notes.md
+---
+title: Canary Rollback Checklist
+tags: [ops, release]
+---
+Always verify database connection pools before shifting traffic back. See [[runbook]].
+EOF
+
+cat <<'EOF' > runbook.md
+# Production Runbook
+
+Keep rollback latency under 60 seconds.
+EOF
+
+fes query "rollback"
+fes tags
+fes lint --summary
+```
+
+### Rung 2: Structured KB, Agent Skill, `orient --claim` & `fes commit`
+
+Initialize a typed `kb.yaml` (templates: `notes`, `research`, `editorial`, `software`, `vibecheck`, `empty`), install your coding agent's bundled `SKILL.md` (`claude`, `codex`, `cursor`, `antigravity`, `pi`), claim work via WAL leases, patch safely with `blake3` CAS, and commit only the entry + its `.kb/meta/`:
+
+<!-- doc-test: reset-env expect-exit=0 expect-text="task-01" output-keys=lease.worker_id -->
+```bash
+fes init ./eng-kb --template software
+cd eng-kb
+
+# Create a ready backlog item and verify the queue
+fes create -t backlog_item --id task-01 --title "Add CAS guard to patcher" \
+  -f kind=feature -f status=accepted -f priority=high \
+  --body $'## Acceptance Criteria\n\nRefuse stale writes with CONFLICT.'
+
+fes queue ready
+fes orient dev task-01 --claim worker-a --budget 500
+```
+
+<!-- doc-test: skip -->
+```bash
+# Install bundled agent skill (CLI-first) and optional .mcp.json
+fes skill install --target claude --dir ~    # or --target pi | codex | cursor | antigravity
+fes mcp-setup --project
+
+# Surgically patch using content_hash CAS, submit for review, and commit only this entry
+HASH="$(fes get task-01 --json | jq -r '.content_hash')"
+fes patch task-01 --expect-hash "$HASH" --append tags=verified
+fes queue submit task-01 --worker worker-a --note "CAS guard tested"
+fes commit task-01 -m "Add CAS guard to patcher"
+```
+
+### Rung 3: Opt-In `.kb/meta/` Hash-Anchored Verification & Proviso Sweeps
+
+Anchor claims to exact `^block-id` spans, headings, fields, or quotes (`--source-tier 1A|1B|2|3`). If someone edits verified text in any editor, FeS2 marks only that anchor `stale` and shows the exact prior-vs-current diff:
+
+<!-- doc-test: reset-env expect-exit=0 expect-text="3.8ms p99" output-keys=stale_count -->
+```bash
+fes init ./res-kb --template research
+cd res-kb
+
+fes create -t claim --id claim-latency --title "Widget latency stayed under 5ms" \
   --body $'## Evidence\n\nBenchmarked at 3.8ms p99. ^bench1'
 
-fes query "latency"
-fes query "latency" --ids | fes get -
-
-# Anchor a primary-source verification to ^bench1, then check KB health
-fes meta verify widget-latency-stayed-under-5ms \
+fes meta verify claim-latency \
   --target ^bench1 \
   --source-tier 1A \
   --source "bench-log-2026-12" \
   --note "Confirmed p99=3.8ms in raw benchmark trace"
-fes lint --summary
+
+# Simulate an out-of-band edit to the verified span -> automatically flips to stale
+fes patch claim-latency --replace-block ^bench1 \
+  --content "Benchmarked at 4.4ms p99 after follow-up run. ^bench1"
+
+fes meta stale-diff claim-latency
 ```
 
-### Hybrid Semantic Search, Pull-Kanban Queues & Daemon
+Pair with [**Proviso**](https://github.com/pyrite-wiki/proviso) for verifiable primary-source retrieval, archive digests (`fes artifact attach|ingest|verify|slice`), and clean absence sweeps (`fes meta sweep <id> --from-proviso ...`; see [`docs/proviso-integration.md`](docs/proviso-integration.md)).
 
-<!-- doc-test: skip -->
-```bash
-# Optional: incrementally compute local passage embeddings and run hybrid RRF search
-fes sync --embed
-fes query "response time ceiling" --mode hybrid
-
-# Multi-agent pull-kanban queue (ephemeral SQLite WAL leases; zero Git churn)
-fes queue ready
-fes orient research-worker <id> --claim worker-a --ttl 1800
-
-# Blind-review cold copy (prose only, strips frontmatter/meta/links within word budget)
-fes orient research-worker <id> --cold-copy --budget 800
-
-# Start persistent loopback daemon (HTTP /api/v2/rpc + SSE + Streamable HTTP /mcp)
-fes2 serve --bind 127.0.0.1:8787
-
-# Install bundled agent skills and generate .mcp.json for AI coding clients
-fes skill install --target claude --dir ~
-fes mcp-setup --project
-```
-
-You can also inspect FeS2's own dogfooded knowledge base right in this repository:
+### Inspect FeS2's Own Dogfooded Knowledge Base
 
 <!-- doc-test: repo-root expect-exit=0 expect-text="backlog_item" -->
 ```bash
@@ -110,15 +176,16 @@ fes -C kb lint --summary --format text
 
 | Capability | Status | Details |
 | :--- | :--- | :--- |
-| Three-tier storage & surgical CAS patcher | **Shipped** | `.md` + `.kb/meta/*.jsonl` + derived SQLite WAL outside Git (`$XDG_CACHE_HOME/fes2`); `blake3` `--expect-hash`, `--dry-run`, full multi-line `^block-id` spans, YAML comment/indent preservation |
-| Declarative `kb.yaml` v2 schemas, state machines & lint | **Shipped** | `state_requirements`, nested `object` sub-schemas, `dedupe_key`, `ignore_globs`, `read_only`, path/link/topology/epistemic lint rules |
+| Three-tier storage & surgical CAS patcher | **Shipped** | `.md` + `.kb/meta/*.jsonl` + derived SQLite WAL outside Git (`$XDG_CACHE_HOME/fes2`); `blake3` `--expect-hash` / `--expect-body-hash` / `--expect-frontmatter-hash`, `--dry-run`, full multi-line `^block-id` spans, YAML comment/indent preservation |
+| Declarative `kb.yaml` v1/v2 schemas, state machines & lint | **Shipped** | Opens Format-1 & schema-less KBs in place (`version: 1..=2`), `state_requirements`, nested `object.properties` & `list.items`, `unique_while_open`, `ignore_globs`, `read_only`, path/link/topology/epistemic lint rules |
 | Compiled protocol projections & unified graph (`idx_edge`) | **Shipped** | `temporal`, `locatable` (+ SQLite `R*Tree` Haversine), `quantifiable`/`financial` unit-partitioned aggregations, `identifiable`/`aliases`, `synthesizing`, `verifiable`; dotted `WhereClause` algebra; `tree`/`dag`/`network`/`symmetric` topologies & `graph.*` predicates |
-| Truth-functional epistemics & Proviso sweep ingest | **Shipped** | 7-state lattice, `depends_on` compromise propagation, `source_tier` (`1A`/`1B`/`2`/`3`) & anti-laundering enforcement, `ReadScope` `<restricted>` redaction, `meta verify|sweep|challenge|resolve|log`, `meta sweep --from-proviso` |
-| Persistent loopback daemon (`fes2 serve`) & 15-tool MCP | **Shipped** | Loopback HTTP `/api/v2/rpc` + `/api/v2/events?kb=` SSE + Streamable HTTP `/mcp` + `POST /auth/session` ephemeral cookies + Unix socket `FES2_DAEMON_SOCKET` + static 15-tool stdio `fes2 mcp` |
-| Pull-kanban queues, role `orient`, path-scoped `commit` | **Shipped** | Ephemeral WAL TTL leases (`--durable` opt-in), `queue board|ready|pull-next|claim|heartbeat|release|submit|review|park|retest-due|asks|pulse`, role `orient` (`--claim`, `--cold-copy`, `siblings`/`hubs`/`file`), `fes commit` (`git commit --only`) |
-| Hybrid semantic search & cross-encoder rerank | **Shipped** | Default-enabled `semantic` feature: `fes sync --embed`, `--mode semantic|hybrid`, `--rerank` over SQLite `idx_vec_chunk` BLOBs (lazy ONNX via `fastembed`; `--no-default-features` for lexical-only) |
-| Lossless v1->v2 migration, registry & agent skills | **Shipped** | `fes migrate` (`--pin-ids`, `--normalize-types`, `--type-map`, `--qualify-cross-kb-links`, fail-closed `--in-place`), `fes kb list|add|remove|discover|import-v1`, `fes library trust`, `fes skill install`, `fes mcp-setup` |
-| Layered artifacts, pluggable stores & remote daemon | **Planned** | `fes artifact attach|attach-layer|ingest|verify` (`proviso_manifest` `$PROVISO_ARCHIVE`), `sqlite`/`log_stream` backends, `FES2_URL` remote client, OS `notify` daemon watcher |
+| Truth-functional epistemics & Proviso sweep ingest | **Shipped** | 7-state lattice, `depends_on` compromise propagation, `source_tier` (`1A`/`1B`/`2`/`3`) & anti-laundering enforcement, `ReadScope` `<restricted>` redaction, `meta verify|sweep|challenge|resolve|stale-diff|log`, `meta sweep --from-proviso` |
+| Layered artifacts & zero-copy archive digests | **Shipped** | `fes artifact attach|attach-layer|ingest|verify|slice`, `proviso_manifest` (`$PROVISO_ARCHIVE`), SHA-256 raw + derived text/OCR/table layers, layer supersession staleness |
+| Persistent loopback daemon (`fes2 serve`), `notify` watcher, `SqliteReadPool` & 15-tool MCP | **Shipped** | Loopback HTTP `/api/v2/rpc` + debounced OS `notify` watcher + `SqliteReadPool` concurrent read-only WAL sessions + `/api/v2/events?kb=` SSE (with replay) + Streamable HTTP `/mcp` + `POST /auth/session` ephemeral cookies + Unix socket `FES2_DAEMON_SOCKET` + static 15-tool stdio `fes2 mcp` |
+| Pull-kanban queues, role `orient`, path-scoped `commit`, `fes demo` | **Shipped** | Ephemeral WAL TTL leases (`--durable` opt-in), `queue board|ready|pull-next|claim|heartbeat|release|submit|review|park|unpark|retest-due|asks|pulse`, role `orient` (`--claim`, `--cold-copy`, `siblings`/`hubs`/`file`), `fes commit` (`git commit --only`), `fes demo` |
+| Hybrid semantic search & cross-encoder rerank | **Shipped** | Default-enabled `semantic` feature: `fes sync --embed`, `--mode semantic|hybrid`, `--rerank` over SQLite `idx_vec_chunk` BLOBs (lazy ONNX via `fastembed`; `--no-default-features` or `--variant lexical` for lexical-only) |
+| Lossless `meta_fields:` migration, registry & agent skills | **Shipped** | `fes migrate` (`--out`, `--in-place`, `--inline`, `meta_fields:` extraction), `fes kb list|add|remove|discover|import-v1`, `fes library list|which|diff|trust|untrust`, `fes skill install` (`claude`/`codex`/`cursor`/`antigravity`/`pi`), `fes mcp-setup` |
+| Pluggable `CollectionStore` backends & remote daemon client | **Planned** | `sqlite`/`log_stream` storage backends, `FES2_URL` remote client |
 | Declarative collection ACLs, LSP & static site generator | **Planned** | Config-driven `PolicyAuthorizer` + verb-scoped token CLI + ephemeral TTL GC (`Authorizer` / `ReadScope` seams already enforced in core), `fes2 lsp`, static site publishing |
 
 ---
@@ -127,10 +194,11 @@ fes -C kb lint --summary --format text
 
 Browse the full task-oriented index in [`docs/README.md`](docs/README.md):
 
-- **Architecture & 6-Crate DAG:** [`docs/architecture.md`](docs/architecture.md) · [`kb/design.md`](kb/design.md) · [`kb/adrs/`](kb/adrs/) (ADR-0001 through ADR-0010)
-- **AI Agent Integrations:** [`docs/agent-integrations.md`](docs/agent-integrations.md) (Claude Code, Claude Desktop, Antigravity IDE/CLI, Codex, Cursor, Pi)
+- **AI Agent Integrations:** [`docs/agent-integrations.md`](docs/agent-integrations.md) (Claude Code, Claude Desktop, Antigravity IDE/CLI, Codex, Cursor, Pi; CLI vs. 15-tool MCP vs. `fes2 serve`)
+- **`kb.yaml` Schema & File-Editing Guarantees:** [`docs/kb-yaml-reference.md`](docs/kb-yaml-reference.md) · [`docs/how-fes2-edits-your-files.md`](docs/how-fes2-edits-your-files.md)
 - **Proviso Integration:** [`docs/proviso-integration.md`](docs/proviso-integration.md) (verifiable primary-source retrieval, `meta sweep --from-proviso`, `pipefail` idiom)
-- **JSON Wire & Security Contracts:** [`docs/json-contracts.md`](docs/json-contracts.md)
+- **Architecture & 6-Crate DAG:** [`docs/architecture.md`](docs/architecture.md) · [`kb/design.md`](kb/design.md) · [`kb/adrs/`](kb/adrs/) (ADR-0001 through ADR-0010)
+- **Wire Contracts, Security & Versioning:** [`docs/json-contracts.md`](docs/json-contracts.md) · [`docs/api-versioning.md`](docs/api-versioning.md) · [`docs/meta-format.md`](docs/meta-format.md)
 - **Migration & Shadow-Trial Guides:** [`docs/shadow-trial.md`](docs/shadow-trial.md) · [`docs/v1-cutover-and-extension-boundaries.md`](docs/v1-cutover-and-extension-boundaries.md)
 - **Contributing & Community:** [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`AGENTS.md`](AGENTS.md) · [`SECURITY.md`](SECURITY.md) · [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)
 

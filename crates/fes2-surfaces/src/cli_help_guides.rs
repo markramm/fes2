@@ -33,11 +33,11 @@ const GUIDE_SCHEMA: &str = "\
 TOPIC: schema — Declarative kb.yaml v2 Schema Reference
 =======================================================
 
-Every knowledge base is anchored by a `kb.yaml` (`version: 2`) at its root.
+Every knowledge base is anchored by a `kb.yaml` (`version: 1` or `2`) at its root.
 (For CLI flags on the `fes schema` subcommand itself — `-k`, `-t`, `--verbose` — run `fes schema --help`.)
 
 1. TOP-LEVEL KEYS
-  version: 2                      # Active schema version (supported range: 1..=2; Format-1 opens in place)
+  version: 2                      # Schema format version (1..=2; `fes init` writes `1`, Format-1 opens in place)
   name: my-kb                     # Safe identifier [a-z0-9_-]
   description: \"...\"              # Shown in `fes orient` and `fes schema`
   read_only: false                # Optional KB-level write lock
@@ -209,7 +209,7 @@ paired with declarative `kb.yaml` `state_machine` rules.
   fes queue park <id> --awaiting <who/what> --retest-after 2026-06-15
   fes queue unpark <id> [--dry-run] [--expect-hash blake3:...]
   fes queue absorb <id> --note \"Absorbed into sibling item\"
-  fes queue transition <id> --to <state> --reason \"...\"";
+  fes queue transition <id> <to_status> [--reason \"...\"]  # (or --to <state>)";
 
 const GUIDE_LIBRARIES_AND_TRUST: &str = "\
 TOPIC: libraries-and-trust — Multi-KB Libraries, Config, and Containment

@@ -2,6 +2,7 @@
 
 pub(crate) const ROOT_AFTER_LONG_HELP: &str = "\
 EXAMPLES:
+  fes demo                                        # Seed a scratch KB and print a 15-second walkthrough
   fes init ./my-kb --template research
   fes orient                                      # KB schema overview (text on TTY, JSON when piped)
   fes schema                                      # Inspect declared types, fields, relations, states
@@ -123,7 +124,8 @@ EXAMPLES:
   fes migrate ./my-kb --inline --dry-run             # Preview inverse inlining of .kb/meta/ back into frontmatter
 
 NOTE: One-off legacy v1 utilities (pin-ids, qualify-cross-kb-links, propose-meta-fields) live in
-`scripts/fes2-legacy-tools.py`; FeS2 opens Format-1 and schema-less KBs in place with zero migration.";
+`scripts/fes2-legacy-tools.py` in the FeS2 source repository (not bundled with installed binaries;
+see `docs/shadow-trial.md`). FeS2 opens Format-1 and schema-less KBs in place with zero migration.";
 
 pub(crate) const EXAMPLES_MCP_SETUP: &str = "\
 EXAMPLES:

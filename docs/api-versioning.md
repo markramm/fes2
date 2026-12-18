@@ -67,8 +67,8 @@ When a route, RPC operation, or field is scheduled for removal in a future major
 
 ### `kb.yaml` Schema Versions (`1..=2`)
 
-- **Active version (`v2`):** All live operations require `version: 2`.
-- **Legacy migration (`v1`):** Older v1 knowledge bases are migrated forward via `fes migrate <source> --out <dest>` (see [`docs/shadow-trial.md`](shadow-trial.md)).
+- **Supported versions (`1..=2`):** FeS2 opens both `version: 1` (Format-1, including schemas omitting `version:`) and `version: 2` knowledge bases natively in place. Freshly initialized KBs (`fes init`) emit `version: 1` with `strict_fields: true` for seamless Format-1 interoperability.
+- **Declared `meta_fields:` extraction:** Move declared frontmatter metadata fields out of `.md` files into `.kb/meta/` via `fes migrate <source> --out <dest>` without bumping `kb.yaml` `version:` (see [`docs/shadow-trial.md`](shadow-trial.md) and [`docs/meta-format.md`](meta-format.md)).
 - **Future versions (`> 2`):** Opening a `kb.yaml` declaring `version` or `schema_version` greater than `2` fails closed with `SCHEMA_MISMATCH`, stating the detected version, supported range (`1..=2`), current binary version, and upgrade/downgrade guidance.
 
 ### Derived SQLite Index (`PRAGMA user_version`)

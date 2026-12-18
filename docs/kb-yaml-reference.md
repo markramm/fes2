@@ -1,13 +1,13 @@
-# `kb.yaml` v2 Schema Reference
+# `kb.yaml` Schema Reference (`version: 1` & `2`)
 
-Cold-start reference for FeS2 declarative knowledge base schemas (`version: 2`). Every KB directory contains one `kb.yaml` at its root; run `fes schema` to inspect the resolved schema and `fes lint` to validate entries against it.
+Cold-start reference for FeS2 declarative knowledge base schemas (`version: 1` and `version: 2`, supported range `1..=2`). Every KB directory contains one `kb.yaml` at its root; `fes init` writes `version: 1` with `strict_fields: true`, Format-1 KBs open in place with zero migration, and `version: 2` is equally supported. Run `fes schema` to inspect the resolved schema and `fes lint` to validate entries against it.
 
 ---
 
 ## 1. Top-Level Structure
 
 ```yaml
-version: 2                      # Required. Must be 2.
+version: 2                      # Optional (defaults to 1; supported: 1..=2; `fes init` writes 1).
 name: my-kb                     # Required. Safe KB identifier (no '/', '\', '..', or control chars).
 description: "Research KB."     # Optional human/agent summary shown by `fes orient` and `fes schema`.
 read_only: false                # Optional (default: false). Refuses all mutating writes with PERMISSION_DENIED.
