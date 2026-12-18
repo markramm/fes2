@@ -69,6 +69,7 @@ pub const VALID_QUEUE_ACT_ACTIONS: &[&str] = &[
     "submit",
     "review",
     "park",
+    "unpark",
     "absorb",
 ];
 

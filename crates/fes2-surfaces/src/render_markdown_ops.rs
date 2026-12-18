@@ -225,6 +225,7 @@ pub(crate) fn render_schema_markdown(s: &SchemaOutcome) -> String {
                 esc_cell(&fields.join(", "))
             ));
         }
+        crate::render_schema_protocols::append_claimable_schema_markdown(&mut lines, kb);
     }
     lines.join("\n")
 }
@@ -249,12 +250,17 @@ pub(crate) fn render_queue_markdown(outcome: &Outcome, view: RenderView) -> Stri
             lines.push("| --- | --- | --- | --- | --- |".to_owned());
             for (lane, items) in b.ordered_lanes() {
                 for item in items {
+                    let status = if item.parked || item.parked_awaiting.is_some() {
+                        format!("{} [parked]", item.disk_status)
+                    } else {
+                        item.disk_status.clone()
+                    };
                     lines.push(format!(
                         "| {} | `{}` | {} | {} | {} |",
                         esc_cell(lane),
                         esc_cell(&item.entry_ref),
                         esc_cell(item.priority.as_deref().unwrap_or("-")),
-                        esc_cell(&item.disk_status),
+                        esc_cell(&status),
                         esc_cell(&item.title)
                     ));
                 }

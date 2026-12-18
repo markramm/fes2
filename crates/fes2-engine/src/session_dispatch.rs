@@ -4,11 +4,10 @@ use crate::ops_sync::{exec_sync, SyncDispatchMeta};
 use crate::{
     fs_lock, ops_artifact, ops_cache, ops_commit, ops_lint, ops_meta, ops_meta_inline,
     ops_meta_proviso, ops_migrate, ops_orient, ops_queue, ops_queue_durable, ops_queue_inspect,
-    ops_queue_workflows, ops_read, ops_schema, ops_write,
+    ops_queue_unpark, ops_queue_workflows, ops_read, ops_schema, ops_write,
 };
 use fes2_index::{SemanticQueryContext, SqliteIndex, SqliteReadPool};
-use fes2_model::{split_entry_ref, Capability, ErrorCode, FesError, Outcome, Principal, Request};
-use std::collections::BTreeSet;
+use fes2_model::{Capability, ErrorCode, FesError, Outcome, Principal, Request};
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
@@ -52,6 +51,7 @@ pub fn is_read_only_request(request: &Request) -> bool {
         | Request::QueueSubmit(_)
         | Request::QueueReview(_)
         | Request::QueuePark(_)
+        | Request::QueueUnpark(_)
         | Request::QueueAbsorb(_)
         | Request::QueueTransition(_)
         | Request::Commit(_)
@@ -211,77 +211,6 @@ pub(crate) fn build_semantic_ctx<'a>() -> SemanticQueryContext<'a> {
     SemanticQueryContext::default()
 }
 
-fn scope_from_kb_or_id(kb: &Option<String>, raw_id: &str) -> Option<String> {
-    let (prefix, _) = split_entry_ref(raw_id);
-    prefix.map(str::to_owned).or_else(|| kb.clone())
-}
-
-pub(crate) fn extract_scoped_kbs(req: &Request) -> Option<Vec<String>> {
-    let single = |kb: &Option<String>, id: &str| scope_from_kb_or_id(kb, id).map(|k| vec![k]);
-    match req {
-        Request::Sync { kb, .. } => kb.as_ref().map(|k| vec![k.clone()]),
-        Request::Section(s) => single(&s.kb, &s.id),
-        Request::Create(c) => c.kb.as_ref().map(|k| vec![k.clone()]),
-        Request::Patch(p) => single(&p.kb, &p.id),
-        Request::Move(m) => single(&m.kb, &m.id),
-        Request::Delete(d) => single(&d.kb, &d.id),
-        Request::MetaAppend(m) => single(&m.kb, &m.id),
-        Request::MetaResolve(m) => single(&m.kb, &m.id),
-        Request::MetaIngestProviso(m) => single(&m.kb, &m.id),
-        Request::MetaInline(m) => {
-            m.id.as_deref()
-                .and_then(|id| single(&m.kb, id))
-                .or_else(|| m.kb.as_ref().map(|k| vec![k.clone()]))
-        }
-        Request::Schema(s) => s.kb.as_ref().map(|k| vec![k.clone()]),
-        Request::QueueReviewQueue(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
-        Request::QueueAsks(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
-        Request::QueueHeartbeat(q) => single(&q.kb, &q.id),
-        Request::QueueRelease(q) => single(&q.kb, &q.id),
-        Request::QueueSubmit(q) => single(&q.kb, &q.id),
-        Request::QueueReview(q) => single(&q.kb, &q.id),
-        Request::QueuePark(q) => single(&q.kb, &q.id),
-        Request::QueueAbsorb(q) => single(&q.kb, &q.id),
-        Request::QueueTransition(q) => single(&q.kb, &q.id),
-        Request::QueuePulse(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
-        Request::ArtifactAttach(a) => a.kb.as_ref().map(|k| vec![k.clone()]),
-        Request::ArtifactAttachLayer(a) => a.kb.as_ref().map(|k| vec![k.clone()]),
-        Request::ArtifactIngestProviso(a) => a.kb.as_ref().map(|k| vec![k.clone()]),
-        Request::ArtifactVerify(a) => a.kb.as_ref().map(|k| vec![k.clone()]),
-        Request::ArtifactSlice(a) => a.kb.as_ref().map(|k| vec![k.clone()]),
-        Request::Commit(c) if !c.ids.is_empty() => {
-            let mut kbs = BTreeSet::new();
-            for id in &c.ids {
-                kbs.insert(scope_from_kb_or_id(&c.kb, id)?);
-            }
-            Some(kbs.into_iter().collect())
-        }
-        // Operations that evaluate cross-KB epistemic edges or cross-KB blockers sync all
-        // readable KBs (unchanged KBs take zero write locks via stat-only checks).
-        Request::Query(_)
-        | Request::Get(_)
-        | Request::GetMany(_)
-        | Request::MetaList(_)
-        | Request::MetaStaleDiff(_)
-        | Request::Neighbors(_)
-        | Request::Lint(_)
-        | Request::Orient(_)
-        | Request::QueueBoard(_)
-        | Request::QueueReady(_)
-        | Request::QueueOldest(_)
-        | Request::QueueRetestDue(_)
-        | Request::QueueCheckReady(_)
-        | Request::QueuePullNext(_)
-        | Request::QueueClaim(_)
-        | Request::Commit(_)
-        | Request::Init(_)
-        | Request::Feedback(_)
-        | Request::Migrate(_)
-        | Request::CacheGc(_)
-        | Request::Health => None,
-    }
-}
-
 pub(crate) fn dispatch_read_only(
     scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
@@ -359,6 +288,7 @@ pub(crate) fn dispatch_read_only(
         | Request::QueueSubmit(_)
         | Request::QueueReview(_)
         | Request::QueuePark(_)
+        | Request::QueueUnpark(_)
         | Request::QueueAbsorb(_)
         | Request::QueueTransition(_)
         | Request::Commit(_)
@@ -437,6 +367,7 @@ pub(crate) fn dispatch_with_index(
         | Request::QueueSubmit(_)
         | Request::QueueReview(_)
         | Request::QueuePark(_)
+        | Request::QueueUnpark(_)
         | Request::QueueAbsorb(_)
         | Request::QueueTransition(_)
         | Request::QueuePulse(_)) => dispatch_queue_request(scoped, index, q),
@@ -551,6 +482,9 @@ fn dispatch_queue_request(
         }
         Request::QueuePark(req) => {
             ops_queue_workflows::exec_queue_park(scoped, index, &req).map(Outcome::Write)
+        }
+        Request::QueueUnpark(req) => {
+            ops_queue_unpark::exec_queue_unpark(scoped, index, &req).map(Outcome::Write)
         }
         Request::QueueAbsorb(req) => {
             ops_queue_workflows::exec_queue_absorb(scoped, index, &req).map(Outcome::Meta)

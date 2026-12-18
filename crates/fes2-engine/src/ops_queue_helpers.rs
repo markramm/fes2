@@ -30,8 +30,10 @@ pub(crate) struct ClaimableSlots {
     pub rank_field: String,
     pub parked_awaiting_field: String,
     pub retest_after_field: String,
+    pub ask_field: String,
     pub dispatchable_states: Vec<String>,
     pub effective_in_progress_state: String,
+    pub claimed_state: Option<String>,
     pub review_state: String,
     pub approved_state: String,
     pub ready_gates: Vec<String>,
@@ -70,6 +72,8 @@ pub(crate) fn claimable_slots_for(tspec: &TypeSpec) -> Option<ClaimableSlots> {
         proto_map
             .and_then(|m| m.get(serde_yaml::Value::String(key.to_owned())))
             .and_then(serde_yaml::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
             .unwrap_or(default_val)
             .to_owned()
     };
@@ -117,6 +121,10 @@ pub(crate) fn claimable_slots_for(tspec: &TypeSpec) -> Option<ClaimableSlots> {
         .is_some_and(|s| !s.is_empty() && !s.eq_ignore_ascii_case("assignee"));
     let settled = tspec.effective_settled_states();
     let policy = rules::parse_claimable_policy_config(proto_map);
+    let claimed_state = policy
+        .claimed_state
+        .as_deref()
+        .map(|st| rules::canonicalize_state_name(tspec, &state_field, st));
     let raw_in_progress = policy
         .claimed_state
         .unwrap_or_else(|| slot_str("effective_in_progress_state", "in_progress"));
@@ -135,8 +143,10 @@ pub(crate) fn claimable_slots_for(tspec: &TypeSpec) -> Option<ClaimableSlots> {
         rank_field: slot_str("rank", "rank"),
         parked_awaiting_field: slot_str("parked_awaiting", "parked_awaiting"),
         retest_after_field: slot_str("retest_after", "retest_after"),
+        ask_field: slot_str("ask", "ask"),
         dispatchable_states,
         effective_in_progress_state,
+        claimed_state,
         review_state: slot_str("review_state", "review"),
         approved_state: slot_str("approved_state", "done"),
         ready_gates,

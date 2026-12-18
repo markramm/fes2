@@ -18,6 +18,19 @@ impl ExcludeScalar {
         }
     }
 
+    pub(crate) fn to_json_value(&self) -> Value {
+        match self {
+            Self::Str(s) => Value::String(s.clone()),
+            Self::Bool(b) => Value::Bool(*b),
+            Self::Num(n, raw) => raw
+                .parse::<i64>()
+                .map(|i| Value::Number(i.into()))
+                .ok()
+                .or_else(|| serde_json::Number::from_f64(*n).map(Value::Number))
+                .unwrap_or_else(|| Value::String(raw.clone())),
+        }
+    }
+
     pub(crate) fn matches_json_scalar(&self, val: &Value) -> bool {
         match (self, val) {
             (Self::Str(r), Value::String(s)) => s.trim().eq_ignore_ascii_case(r.trim()),

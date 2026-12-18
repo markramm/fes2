@@ -176,6 +176,7 @@ pub(crate) fn summarize_kb_from_index(
                     states: Vec::new(),
                     state_machine: None,
                     unique_while_open: None,
+                    protocols: None,
                 },
             )
         })

@@ -268,6 +268,13 @@ pub fn event_for_request(req: &Request, outcome: &Outcome) -> Option<DaemonEvent
             }
         }
         Request::QueuePark(_) => single("entry.patched"),
+        Request::QueueUnpark(u) if !u.dry_run => {
+            if matches!(outcome, Outcome::Write(w) if w.changed) {
+                single("entry.patched")
+            } else {
+                None
+            }
+        }
         Request::QueueAbsorb(_) => single("meta.appended"),
         Request::QueueRelease(_) => {
             if matches!(outcome, Outcome::Lease(l) if l.action == "noop") {
@@ -313,6 +320,7 @@ pub fn event_for_request(req: &Request, outcome: &Outcome) -> Option<DaemonEvent
         | Request::QueueOldest(_)
         | Request::QueueRetestDue(_)
         | Request::QueueAsks(_)
+        | Request::QueueUnpark(_)
         | Request::QueuePulse(_)
         | Request::Commit(_)
         | Request::ArtifactVerify(_)
@@ -321,5 +329,55 @@ pub fn event_for_request(req: &Request, outcome: &Outcome) -> Option<DaemonEvent
         | Request::CacheGc(_)
         | Request::Sync { .. }
         | Request::Health => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::event_for_request;
+    use fes2_model::{EpistemicState, Outcome, QueueUnparkRequest, Request, WriteOutcome};
+
+    fn sample_write(changed: bool, dry_run: bool) -> Outcome {
+        Outcome::Write(WriteOutcome {
+            library: "lib".to_owned(),
+            entry_ref: "kb:t-1".to_owned(),
+            kb: "kb".to_owned(),
+            id: "t-1".to_owned(),
+            path: "tasks/t-1.md".to_owned(),
+            content_hash: "blake3:abc".to_owned(),
+            body_hash: String::new(),
+            frontmatter_hash: String::new(),
+            changed_layers: Vec::new(),
+            changed,
+            dry_run,
+            diff: None,
+            epistemic_state: EpistemicState::Unverified,
+            warnings: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn queue_unpark_event_suppresses_noop_and_dry_run() {
+        let live_req = Request::QueueUnpark(QueueUnparkRequest {
+            kb: Some("kb".to_owned()),
+            id: "t-1".to_owned(),
+            worker_id: None,
+            expect_hash: None,
+            dry_run: false,
+            force: false,
+        });
+        let ev = event_for_request(&live_req, &sample_write(true, false));
+        assert_eq!(ev.map(|e| e.name), Some("entry.patched"));
+        assert!(event_for_request(&live_req, &sample_write(false, false)).is_none());
+
+        let dry_req = Request::QueueUnpark(QueueUnparkRequest {
+            kb: Some("kb".to_owned()),
+            id: "t-1".to_owned(),
+            worker_id: None,
+            expect_hash: None,
+            dry_run: true,
+            force: false,
+        });
+        assert!(event_for_request(&dry_req, &sample_write(true, true)).is_none());
     }
 }

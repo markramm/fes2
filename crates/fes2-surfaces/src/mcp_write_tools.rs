@@ -6,7 +6,8 @@ use fes2_model::{
     CreateRequest, DeleteRequest, ErrorCode, FeedbackRequest, FesError, MetaAppendRequest,
     MetaKind, MetaResolveRequest, MoveRequest, PatchOp, PatchRequest, QueueAbsorbRequest,
     QueueClaimRequest, QueueHeartbeatRequest, QueueParkRequest, QueuePullNextRequest,
-    QueueReleaseRequest, QueueReviewRequest, QueueSubmitRequest, QueueTransitionRequest, Request,
+    QueueReleaseRequest, QueueReviewRequest, QueueSubmitRequest, QueueTransitionRequest,
+    QueueUnparkRequest, Request,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -345,7 +346,7 @@ pub(crate) fn build_queue_act(obj: &Obj) -> Result<Request, FesError> {
             worker_id: opt_str(obj, "worker_id")?,
             force,
         })),
-        "submit" | "review" | "park" | "absorb" | "transition" => {
+        "submit" | "review" | "park" | "unpark" | "absorb" | "transition" => {
             build_queue_workflow_act(&action, obj, kb, id, force)
         }
         _ => Err(invalid_enum_error(
@@ -386,6 +387,14 @@ fn build_queue_workflow_act(
             awaiting: req_str(obj, "awaiting")?,
             retest_after: opt_str(obj, "retest_after")?,
             expect_hash: opt_str(obj, "expect_hash")?,
+            force,
+        })),
+        "unpark" => Ok(Request::QueueUnpark(QueueUnparkRequest {
+            kb,
+            id,
+            worker_id: opt_str(obj, "worker_id")?,
+            expect_hash: opt_str(obj, "expect_hash")?,
+            dry_run: opt_bool(obj, "dry_run")?.unwrap_or(false),
             force,
         })),
         "absorb" => Ok(Request::QueueAbsorb(QueueAbsorbRequest {

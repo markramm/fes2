@@ -246,6 +246,26 @@ pub enum QueueSubcommand {
         #[arg(long)]
         force: bool,
     },
+    /// Clear `parked_awaiting` and `retest_after` fields to return a parked item to the queue
+    Unpark {
+        /// Entry ID or `<kb>:<id>` handle
+        id: String,
+        /// Optional knowledge base name
+        #[arg(short = 'k', long = "kb")]
+        kb: Option<String>,
+        /// Worker identifier unparking the item (checked against active lease)
+        #[arg(long)]
+        worker: Option<String>,
+        /// Whole-file `blake3:...` CAS guard hash
+        #[arg(long = "expect-hash")]
+        expect_hash: Option<String>,
+        /// Preview unified diff without modifying files on disk
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+        /// Override active lease ownership check
+        #[arg(long)]
+        force: bool,
+    },
     /// Record an absorption outcome in `.kb/meta/` without touching the entry `.md` file
     Absorb {
         /// Entry ID or `<kb>:<id>` handle

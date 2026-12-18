@@ -229,6 +229,9 @@ fn render_orient_kb_summary(kb: &fes2_model::KbOrientSummary, lines: &mut Vec<St
             s_in(tname),
             s_in(&fields_str)
         ));
+        if let Some(cl) = tsum.protocols.as_ref().and_then(|p| p.claimable.as_ref()) {
+            lines.push(crate::render_schema_protocols::format_orient_claimable_line(cl));
+        }
     }
     if !kb.relations.is_empty() {
         let rels: Vec<String> = kb

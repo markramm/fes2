@@ -150,6 +150,8 @@ pub struct KbTypeSummary {
     pub state_machine: Option<StateMachineSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unique_while_open: Option<DedupeSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocols: Option<crate::schema_protocols::TypeProtocolsSummary>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

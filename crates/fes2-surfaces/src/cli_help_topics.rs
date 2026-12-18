@@ -92,6 +92,7 @@ EXAMPLES:
   fes queue submit task-42 --worker worker-a --note \"Implemented and tested\"
   fes queue review task-42 --approve --reviewer reviewer-a
   fes queue park task-42 --awaiting external-review --retest-after 2026-06-01
+  fes queue unpark task-42                        # Clear parked_awaiting and retest_after
   fes queue release task-42 --worker worker-a
   fes help queues                                 # Full queue lifecycle & lease semantics";
 

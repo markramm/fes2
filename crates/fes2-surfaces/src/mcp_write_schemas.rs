@@ -225,7 +225,7 @@ pub(crate) fn write_coord_tools() -> Vec<Value> {
         ),
         tool_def(
             "queue_act",
-            "Act on the multi-agent queue via atomic pull ('pull_next'), WAL leases ('claim', 'heartbeat', 'release'), workflow transitions ('submit', 'review', 'park', 'transition'), or non-mutating meta absorption ('absorb').",
+            "Act on the multi-agent queue via atomic pull ('pull_next'), WAL leases ('claim', 'heartbeat', 'release'), workflow transitions ('submit', 'review', 'park', 'unpark', 'transition'), or non-mutating meta absorption ('absorb').",
             json!({
                 "type": "object",
                 "required": ["action"],
@@ -233,11 +233,11 @@ pub(crate) fn write_coord_tools() -> Vec<Value> {
                     "action": {
                         "type": "string",
                         "enum": VALID_QUEUE_ACT_ACTIONS,
-                        "description": "Queue action: 'pull_next' (atomically claim top ready item), 'claim', 'heartbeat', 'release', 'submit' (to review_state + work_log + release), 'review' (approve or request_changes), 'park' (set parked_awaiting/retest_after), 'absorb' (append absorption meta without touching .md), or 'transition'."
+                        "description": "Queue action: 'pull_next' (atomically claim top ready item), 'claim', 'heartbeat', 'release', 'submit' (to review_state + work_log + release), 'review' (approve or request_changes), 'park' (set parked_awaiting/retest_after), 'unpark' (clear parked_awaiting/retest_after), 'absorb' (append absorption meta without touching .md), or 'transition'."
                     },
                     "kb": { "type": "string", "description": "Optional knowledge base name filter or disambiguator." },
                     "id": { "type": "string", "description": "Claimable entry ID or 'kb:id' handle (required for all actions except 'pull_next')." },
-                    "worker_id": { "type": "string", "description": "Worker identifier (required for 'claim' and 'heartbeat'; optional for 'pull_next', 'release', 'transition', 'park', 'submit', 'absorb')." },
+                    "worker_id": { "type": "string", "description": "Worker identifier (required for 'claim' and 'heartbeat'; optional for 'pull_next', 'release', 'transition', 'park', 'unpark', 'submit', 'absorb')." },
                     "run_id": { "type": "string", "description": "Optional worker run or session identifier recorded on 'claim' or 'pull_next'." },
                     "ttl_secs": { "type": "integer", "minimum": MIN_LEASE_TTL_SECS, "maximum": MAX_LEASE_TTL_SECS, "description": "Lease time-to-live in seconds (defaults to kb.yaml default_ttl_secs or 1800)." },
                     "to_status": { "type": "string", "description": "Target status declared in kb.yaml state_machine (required for 'transition')." },
@@ -251,9 +251,10 @@ pub(crate) fn write_coord_tools() -> Vec<Value> {
                     "reviewer": { "type": "string", "description": "Reviewer identifier recorded on 'review' (defaults to principal)." },
                     "awaiting": { "type": "string", "description": "Who or what a parked item is awaiting (required for 'park')." },
                     "retest_after": { "type": "string", "description": "Optional YYYY-MM-DD retest date for 'park'." },
-                    "expect_hash": { "type": "string", "description": "Whole-file 'blake3:...' CAS guard hash for 'transition', 'submit', 'review', or 'park'." },
+                    "expect_hash": { "type": "string", "description": "Whole-file 'blake3:...' CAS guard hash for 'transition', 'submit', 'review', 'park', or 'unpark'." },
+                    "dry_run": { "type": "boolean", "description": "For 'unpark': preview unified diff without writing bytes to disk (defaults to false)." },
                     "release_lease": { "type": "boolean", "description": "Whether 'transition' releases the active WAL lease (defaults to true)." },
-                    "force": { "type": "boolean", "description": "Override active lease ownership checks for 'release', 'transition', 'submit', or 'park' (defaults to false)." },
+                    "force": { "type": "boolean", "description": "Override active lease ownership checks for 'release', 'transition', 'submit', 'park', or 'unpark' (defaults to false)." },
                     "durable": { "type": "boolean", "description": "Persist 'claim' or 'pull_next' durably on disk (status/assignee + .kb/meta/) so claims survive cache rebuilds (defaults to false)." },
                     "exclude_prefixes": { "type": "array", "items": { "type": "string" }, "description": "For 'pull_next': exclude entries whose ID starts with any of these prefixes (case-insensitive)." },
                     "leaf_only": { "type": "boolean", "description": "For 'pull_next': exclude container items (referenced via subtask_of/parent, epic-* IDs, or kind=epic/milestone)." }

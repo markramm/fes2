@@ -205,6 +205,7 @@ paired with declarative `kb.yaml` `state_machine` rules.
   fes queue review <id> --approve --reviewer rev-a --reason \"...\"
   fes queue review <id> --request-changes --reviewer rev-a --reason \"...\"
   fes queue park <id> --awaiting <who/what> --retest-after 2026-06-15
+  fes queue unpark <id> [--dry-run] [--expect-hash blake3:...]
   fes queue absorb <id> --note \"Absorbed into sibling item\"
   fes queue transition <id> --to <state> --reason \"...\"";
 
