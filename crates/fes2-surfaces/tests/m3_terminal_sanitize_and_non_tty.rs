@@ -57,6 +57,8 @@ fn assert_no_raw_terminal_controls(label: &str, text: &str) {
             | '\u{200E}'
             | '\u{200F}'
             | '\u{202A}'..='\u{202E}'
+            | '\u{2028}'
+            | '\u{2029}'
             | '\u{2066}'..='\u{2069}' => true,
             _ => false,
         };
@@ -247,6 +249,37 @@ fn cli_sanitizes_control_and_bidi_in_text_and_markdown_while_preserving_json() {
     assert_error_diagnostics_sanitized_in_text_only(&cache, &kb_dir);
 }
 
+fn create_backlog_item(
+    cache: &TestCache,
+    kb_dir: &Path,
+    id: &str,
+    title: &str,
+    extra_fields: &[&str],
+    body: &str,
+) {
+    let mut args = vec![
+        "create",
+        "-t",
+        "backlog_item",
+        "--id",
+        id,
+        "--title",
+        title,
+        "-f",
+        "kind=bug",
+        "-f",
+        "status=accepted",
+    ];
+    for f in extra_fields {
+        args.push("-f");
+        args.push(f);
+    }
+    args.push("-b");
+    args.push(body);
+    let (code, _, err) = run_fes(cache, kb_dir, &args, None);
+    assert_eq!(code, 0, "create {id} failed: {err}");
+}
+
 fn seed_long_id_kb(cache: &TestCache, kb_dir: &Path) {
     let (init_code, _, init_err) = run_fes(
         cache,
@@ -256,86 +289,40 @@ fn seed_long_id_kb(cache: &TestCache, kb_dir: &Path) {
     );
     assert_eq!(init_code, 0, "init failed: {init_err}");
 
-    let (c1, _, e1) = run_fes(
+    create_backlog_item(
         cache,
         kb_dir,
-        &[
-            "create",
-            "-t",
-            "backlog_item",
-            "--id",
-            LONG_ID,
-            "--title",
-            "Long Identifier Parent Ticket",
-            "-f",
-            "kind=bug",
-            "-f",
-            "status=accepted",
-            "-f",
-            "priority=high",
-            "-b",
-            "Parent ticket with a broken [[missing-long-link-target]] for lint coverage.",
-        ],
-        None,
+        LONG_ID,
+        "Long Identifier Parent Ticket",
+        &["priority=high"],
+        "Parent ticket with a broken [[missing-long-link-target]] for lint coverage.",
     );
-    assert_eq!(c1, 0, "create parent failed: {e1}");
 
     let depends_field = format!("depends_on=[\"long-kb:{LONG_ID}\"]");
     let blocked_field = format!("blocked_by=[\"long-kb:{LONG_ID}\"]");
     let child_body = format!("Links back to [[long-kb:{LONG_ID}]].");
-    let (c2, _, e2) = run_fes(
+    create_backlog_item(
         cache,
         kb_dir,
+        CHILD_ID,
+        "Long Identifier Child Ticket",
         &[
-            "create",
-            "-t",
-            "backlog_item",
-            "--id",
-            CHILD_ID,
-            "--title",
-            "Long Identifier Child Ticket",
-            "-f",
-            "kind=feature",
-            "-f",
-            "status=accepted",
-            "-f",
             "priority=medium",
-            "-f",
             &depends_field,
-            "-f",
             &blocked_field,
-            "-f",
             "ask={\"for\":\"human\",\"kind\":\"decision\",\"summary\":\"approve\"}",
-            "-b",
-            &child_body,
         ],
-        None,
+        &child_body,
     );
-    assert_eq!(c2, 0, "create child failed: {e2}");
 
-    let (c3, _, e3) = run_fes(
+    create_backlog_item(
         cache,
         kb_dir,
-        &[
-            "create",
-            "-t",
-            "backlog_item",
-            "--id",
-            PARKED_ID,
-            "--title",
-            "Long Identifier Parked Ticket",
-            "-f",
-            "kind=bug",
-            "-f",
-            "status=accepted",
-            "-f",
-            "priority=low",
-            "-b",
-            "Waiting for scheduled retest.",
-        ],
-        None,
+        PARKED_ID,
+        "Long Identifier Parked Ticket",
+        &["priority=low"],
+        "Waiting for scheduled retest.",
     );
-    assert_eq!(c3, 0, "create parked failed: {e3}");
 
     let (cpark, _, epark) = run_fes(
         cache,

@@ -144,6 +144,10 @@ fn render_jsonl_outcome(outcome: &Outcome, tags_only: bool) -> String {
     }
 }
 
+fn join_s_in(items: &[String]) -> String {
+    items.iter().map(|s| s_in(s)).collect::<Vec<_>>().join(", ")
+}
+
 fn render_ids_outcome(outcome: &Outcome, tags_only: bool) -> String {
     match outcome {
         Outcome::Query(q) if tags_only => q
@@ -152,70 +156,70 @@ fn render_ids_outcome(outcome: &Outcome, tags_only: bool) -> String {
             .into_iter()
             .flatten()
             .filter(|b| b.value != "(unset)")
-            .map(|b| b.value.clone())
+            .map(|b| s_in(&b.value))
             .collect::<Vec<_>>()
             .join("\n"),
         Outcome::Query(q) => q
             .hits
             .iter()
-            .map(|h| h.entry_ref.clone())
+            .map(|h| s_in(&h.entry_ref))
             .collect::<Vec<_>>()
             .join("\n"),
         Outcome::QueueReady(r) => r
             .items
             .iter()
-            .map(|i| i.entry_ref.clone())
+            .map(|i| s_in(&i.entry_ref))
             .collect::<Vec<_>>()
             .join("\n"),
         Outcome::QueueReviewQueue(r) => r
             .items
             .iter()
-            .map(|i| i.entry_ref.clone())
+            .map(|i| s_in(&i.entry_ref))
             .collect::<Vec<_>>()
             .join("\n"),
         Outcome::QueueOldest(o) => o
             .items
             .iter()
-            .map(|i| i.item.entry_ref.clone())
+            .map(|i| s_in(&i.item.entry_ref))
             .collect::<Vec<_>>()
             .join("\n"),
         Outcome::QueueRetestDue(r) => r
             .items
             .iter()
-            .map(|i| i.item.entry_ref.clone())
+            .map(|i| s_in(&i.item.entry_ref))
             .collect::<Vec<_>>()
             .join("\n"),
         Outcome::QueueAsks(a) => a
             .items
             .iter()
-            .map(|i| i.entry_ref.clone())
+            .map(|i| s_in(&i.entry_ref))
             .collect::<Vec<_>>()
             .join("\n"),
-        Outcome::QueueCheckReady(c) => c.entry_ref.clone(),
+        Outcome::QueueCheckReady(c) => s_in(&c.entry_ref),
         Outcome::QueuePullNext(p) => p
             .item
             .as_ref()
-            .map(|i| i.entry_ref.clone())
+            .map(|i| s_in(&i.entry_ref))
             .unwrap_or_default(),
-        Outcome::QueueReview(r) => format!("{}:{}", r.kb, r.id),
-        Outcome::Entry(e) => e.entry_ref.clone(),
+        Outcome::QueueReview(r) => format!("{}:{}", s_in(&r.kb), s_in(&r.id)),
+        Outcome::Entry(e) => s_in(&e.entry_ref),
         Outcome::Entries(list) => list
             .iter()
-            .map(|e| e.entry_ref.clone())
+            .map(|e| s_in(&e.entry_ref))
             .collect::<Vec<_>>()
             .join("\n"),
-        Outcome::Write(w) => w.entry_ref.clone(),
-        Outcome::Section(s) => s.entry_ref.clone(),
-        Outcome::Lease(l) => format!("{}:{}", l.kb, l.id),
+        Outcome::Write(w) => s_in(&w.entry_ref),
+        Outcome::Section(s) => s_in(&s.entry_ref),
+        Outcome::Lease(l) => format!("{}:{}", s_in(&l.kb), s_in(&l.id)),
         Outcome::Neighbors(n) => n
             .edges
             .iter()
-            .map(|e| format!("{}:{}", e.kb, e.id))
+            .map(|e| format!("{}:{}", s_in(&e.kb), s_in(&e.id)))
             .collect::<Vec<_>>()
             .join("\n"),
         Outcome::Orient(o) => {
             if let Some(f) = &o.focal_entry {
-                f.entry_ref.clone()
+                s_in(&f.entry_ref)
             } else {
                 String::new()
             }
@@ -257,11 +261,11 @@ fn render_text_outcome(outcome: &Outcome, view: RenderView) -> String {
     match outcome {
         Outcome::Init(i) => format!(
             "[{}] initialized KB '{}' at {} (template={:?}, types=[{}])",
-            i.library,
-            i.kb,
-            i.path,
+            s_in(&i.library),
+            s_in(&i.kb),
+            s_in(&i.path),
             i.template,
-            i.types.join(", ")
+            join_s_in(&i.types)
         ),
         Outcome::Orient(o) => render_orient_text(o, view.terminal),
         Outcome::Query(q) if view.tags_only => render_tags_text(q),
@@ -308,7 +312,7 @@ fn render_text_outcome(outcome: &Outcome, view: RenderView) -> String {
         Outcome::Neighbors(n) => render_neighbors_text(n),
         Outcome::Schema(s) => render_schema_text(s, view.schema_compact),
         Outcome::Lint(l) => render_lint_text(l),
-        Outcome::Feedback(f) => format!("feedback recorded: {} ({})", f.path, f.slug),
+        Outcome::Feedback(f) => format!("feedback recorded: {} ({})", s_in(&f.path), s_in(&f.slug)),
         Outcome::QueueBoard(b) => render_queue_board_text(b),
         Outcome::QueueReady(r) => render_queue_ready_text(r),
         Outcome::QueueCheckReady(c) => render_queue_check_ready_text(c),
@@ -331,15 +335,15 @@ fn render_text_outcome(outcome: &Outcome, view: RenderView) -> String {
             let unrd = if h.unreadable_kbs.is_empty() {
                 String::new()
             } else {
-                let names: Vec<&str> = h.unreadable_kbs.iter().map(|u| u.kb.as_str()).collect();
+                let names: Vec<String> = h.unreadable_kbs.iter().map(|u| s_in(&u.kb)).collect();
                 format!(" unreadable=[{}]", names.join(", "))
             };
             format!(
                 "[{}] KBs=[{}] entries={} cache={}{unrd}",
-                h.library,
-                h.kbs.join(", "),
+                s_in(&h.library),
+                join_s_in(&h.kbs),
                 h.total_entries,
-                h.cache_db_path
+                s_in(&h.cache_db_path)
             )
         }
     }
@@ -353,8 +357,8 @@ fn render_sync_text(s: &fes2_model::SyncOutcome) -> String {
     {
         format!(
             "[{}] synced [{}]: indexed={}, removed={}, embedded={} entries/{} chunks (skipped={}, pruned={})",
-            s.library,
-            s.kbs_synced.join(", "),
+            s_in(&s.library),
+            join_s_in(&s.kbs_synced),
             s.files_indexed,
             s.files_removed,
             s.entries_embedded,
@@ -365,8 +369,8 @@ fn render_sync_text(s: &fes2_model::SyncOutcome) -> String {
     } else {
         format!(
             "[{}] synced [{}]: indexed={}, removed={}",
-            s.library,
-            s.kbs_synced.join(", "),
+            s_in(&s.library),
+            join_s_in(&s.kbs_synced),
             s.files_indexed,
             s.files_removed
         )
@@ -381,14 +385,14 @@ fn render_tags_text(q: &QueryOutcome) -> String {
     let unrd = if q.unreadable_kbs.is_empty() {
         String::new()
     } else {
-        let names: Vec<&str> = q.unreadable_kbs.iter().map(|u| u.kb.as_str()).collect();
+        let names: Vec<String> = q.unreadable_kbs.iter().map(|u| s_in(&u.kb)).collect();
         format!(" unreadable=[{}]", names.join(", "))
     };
     let mut lines = vec![format!(
         "[{}] tags (entries={}, searched=[{}]){unrd}",
-        q.library,
+        s_in(&q.library),
         q.total,
-        q.searched.join(", ")
+        join_s_in(&q.searched)
     )];
     let buckets: Vec<_> = q
         .facets
@@ -554,8 +558,8 @@ pub(crate) fn format_neighbor_status(e: &fes2_model::NeighborEdge) -> String {
     if !e.resolved && !e.candidate_kbs.is_empty() {
         return format!(
             "missing in {}; exists in {}",
-            e.kb,
-            e.candidate_kbs.join(", ")
+            s_in(&e.kb),
+            join_s_in(&e.candidate_kbs)
         );
     }
     "missing".to_owned()

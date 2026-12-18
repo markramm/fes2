@@ -1,5 +1,6 @@
 use crate::cli_args::OutputFormat;
 use crate::render::render_error;
+use crate::render_sanitize::sanitize_terminal_inline as s_in;
 use clap::{Subcommand, ValueEnum};
 use fes2_model::{ErrorCode, FesError};
 use serde_json::json;
@@ -182,7 +183,10 @@ fn write_project_mcp_json(
         OutputFormat::Jsonl => serde_json::to_string(&doc).unwrap_or_default(),
         OutputFormat::Yaml => serde_yaml::to_string(snippet).unwrap_or_default(),
         OutputFormat::Ids | OutputFormat::Text | OutputFormat::Markdown => {
-            format!("Wrote MCP configuration to {}\n", target_path.display())
+            format!(
+                "Wrote MCP configuration to {}\n",
+                s_in(&target_path.display().to_string())
+            )
         }
     };
     let _ = crate::write_stdout_line(payload.trim_end());
@@ -263,7 +267,7 @@ pub fn run_skill_install(cwd: &Path, opts: SkillInstallOptions<'_>, format: Outp
             format!(
                 "Installed FeS2 skill ({}) to {}",
                 opts.target.as_str(),
-                dest.display()
+                s_in(&dest.display().to_string())
             )
         }
     };

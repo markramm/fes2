@@ -1,7 +1,8 @@
 use crate::render::{epistemic_badge, RenderOptions, RenderView};
 use crate::render_markdown::esc_cell;
 use crate::render_sanitize::{
-    is_id_or_ref_value, sanitize_terminal_inline as s_in, sanitize_terminal_multiline as s_ml,
+    is_id_or_ref_value, looks_like_entry_ref, sanitize_terminal_inline as s_in,
+    sanitize_terminal_multiline as s_ml,
 };
 use fes2_model::{
     MetaInlineOutcome, MetaKind, MetaOutcome, MetaStaleDiffOutcome, NeighborsOutcome,
@@ -51,9 +52,15 @@ fn format_compact_field_value(key: &str, val: &Value, terminal: RenderOptions) -
         Value::Number(n) => n.to_string(),
         Value::String(s) => truncate_utf8_single_line(s, field_max),
         Value::Array(items) => {
+            let wide_non_tty = terminal.is_wide_non_tty();
+            let has_ref_item = wide_non_tty
+                && items
+                    .iter()
+                    .any(|item| item.as_str().is_some_and(looks_like_entry_ref));
             let parts: Vec<String> = items
                 .iter()
                 .map(|item| match item {
+                    Value::String(s) if wide_non_tty && looks_like_entry_ref(s) => s_in(s),
                     Value::String(s) => truncate_utf8_single_line(s, item_max),
                     Value::Null => "null".to_owned(),
                     Value::Bool(b) => b.to_string(),
@@ -64,7 +71,12 @@ fn format_compact_field_value(key: &str, val: &Value, terminal: RenderOptions) -
                     }
                 })
                 .collect();
-            truncate_utf8_single_line(&format!("[{}]", parts.join(", ")), field_max)
+            let joined = format!("[{}]", parts.join(", "));
+            if has_ref_item {
+                joined
+            } else {
+                truncate_utf8_single_line(&joined, field_max)
+            }
         }
         Value::Object(_) => {
             let raw = serde_json::to_string(val).unwrap_or_else(|_| "{}".to_owned());
@@ -105,9 +117,9 @@ pub(crate) fn render_meta_text(m: &MetaOutcome, view: RenderView) -> String {
     let total = m.records.len();
     let mut lines = vec![format!(
         "[{}] {}:{} epistemic=[{}] records={total}",
-        m.library,
-        m.kb,
-        m.id,
+        s_in(&m.library),
+        s_in(&m.kb),
+        s_in(&m.id),
         epistemic_badge(m.epistemic.state),
     )];
     let resolved_ids: HashSet<&str> = m
@@ -130,7 +142,8 @@ pub(crate) fn render_meta_text(m: &MetaOutcome, view: RenderView) -> String {
             let prior = total - 1;
             lines.push(format!(
                 "  ({prior} earlier record(s) omitted; run 'fes meta list {}:{} --compact' to view history)",
-                m.kb, m.id
+                s_in(&m.kb),
+                s_in(&m.id)
             ));
         }
         return lines.join("\n");
@@ -179,7 +192,7 @@ fn format_meta_record_line(
         Some(VerificationStatus::Fresh) => " [FRESH]".to_owned(),
         Some(VerificationStatus::Stale { .. }) => " [STALE]".to_owned(),
         Some(VerificationStatus::Superseded { superseded_by }) => {
-            format!(" [SUPERSEDED by {superseded_by}]")
+            format!(" [SUPERSEDED by {}]", s_in(superseded_by))
         }
         None if rec.kind == MetaKind::Challenge || is_contradicting_sweep => {
             if rec.resolved || resolved_ids.contains(rec.id.as_str()) || open_challenges == 0 {
@@ -199,7 +212,7 @@ fn format_meta_record_line(
     let note_text = if compact {
         truncate_utf8_single_line(&rec.note, MAX_COMPACT_META_NOTE_CHARS)
     } else {
-        s_ml(&rec.note)
+        s_in(&rec.note)
     };
     format!(
         "  - {} {} {} ({}){}{}: {}",
@@ -218,8 +231,8 @@ pub(crate) fn render_meta_markdown(m: &MetaOutcome, view: RenderView) -> String 
     let mut lines = vec![
         format!(
             "## Meta Ledger: `{}:{}` [{}] ({total} records)",
-            m.kb,
-            m.id,
+            s_in(&m.kb),
+            s_in(&m.id),
             epistemic_badge(m.epistemic.state),
         ),
         String::new(),
@@ -247,7 +260,7 @@ pub(crate) fn render_meta_markdown(m: &MetaOutcome, view: RenderView) -> String 
             item.record.kind.as_str(),
             esc_cell(&item.record.target),
             esc_cell(&item.record.author),
-            item.record.verdict.as_deref().unwrap_or("-"),
+            esc_cell(item.record.verdict.as_deref().unwrap_or("-")),
             esc_cell(&note_text)
         ));
     }
@@ -256,7 +269,8 @@ pub(crate) fn render_meta_markdown(m: &MetaOutcome, view: RenderView) -> String 
         lines.push(String::new());
         lines.push(format!(
             "_({prior} earlier record(s) omitted; run `fes meta list {}:{} --compact` to view history)_",
-            m.kb, m.id
+            s_in(&m.kb),
+            s_in(&m.id)
         ));
     } else if let Some(lim) = view.meta_limit {
         if total > lim {
@@ -272,14 +286,15 @@ pub(crate) fn render_meta_markdown(m: &MetaOutcome, view: RenderView) -> String 
 fn append_stale_diff_lines(lines: &mut Vec<String>, diff: &StaleAnchorDiff, compact: bool) {
     lines.push(format!(
         "    stale_diff [reason={}] target={}",
-        diff.reason, diff.target
+        s_in(&diff.reason),
+        s_in(&diff.target)
     ));
     if compact {
         return;
     }
     if let Some(unified) = &diff.unified_diff {
         for line in unified.trim_end().lines() {
-            lines.push(format!("      {line}"));
+            lines.push(format!("      {}", s_ml(line)));
         }
         return;
     }
@@ -305,9 +320,9 @@ fn append_stale_diff_lines(lines: &mut Vec<String>, diff: &StaleAnchorDiff, comp
 pub(crate) fn render_meta_stale_diff_text(m: &MetaStaleDiffOutcome) -> String {
     let mut lines = vec![format!(
         "[{}] {}:{} epistemic=[{}] stale_diffs={}",
-        m.library,
-        m.kb,
-        m.id,
+        s_in(&m.library),
+        s_in(&m.kb),
+        s_in(&m.id),
         epistemic_badge(m.epistemic.state),
         m.stale_count,
     )];
@@ -318,15 +333,15 @@ pub(crate) fn render_meta_stale_diff_text(m: &MetaStaleDiffOutcome) -> String {
     for entry in &m.diffs {
         lines.push(format!(
             "  - {} {} ({}) [{}]: {}",
-            entry.record_id,
-            entry.target,
-            entry.author,
-            entry.diff.reason,
+            s_in(&entry.record_id),
+            s_in(&entry.target),
+            s_in(&entry.author),
+            s_in(&entry.diff.reason),
             truncate_utf8_single_line(&entry.note, MAX_COMPACT_META_NOTE_CHARS),
         ));
         if let Some(unified) = &entry.diff.unified_diff {
             for line in unified.trim_end().lines() {
-                lines.push(format!("    {line}"));
+                lines.push(format!("    {}", s_ml(line)));
             }
         } else if entry.diff.reason == "modified_beyond_excerpt" {
             lines.push(
@@ -355,8 +370,8 @@ pub(crate) fn render_meta_stale_diff_markdown(m: &MetaStaleDiffOutcome) -> Strin
     let mut lines = vec![
         format!(
             "## Stale Verification Diffs: `{}:{}` [{}] ({})",
-            m.kb,
-            m.id,
+            s_in(&m.kb),
+            s_in(&m.id),
             epistemic_badge(m.epistemic.state),
             m.stale_count,
         ),
@@ -369,27 +384,29 @@ pub(crate) fn render_meta_stale_diff_markdown(m: &MetaStaleDiffOutcome) -> Strin
     for entry in &m.diffs {
         lines.push(format!(
             "### `{}` on `{}` (`{}`)",
-            entry.record_id,
+            s_in(&entry.record_id),
             esc_cell(&entry.target),
-            entry.diff.reason
+            s_in(&entry.diff.reason)
         ));
         lines.push(String::new());
         if let Some(unified) = &entry.diff.unified_diff {
             lines.push("```diff".to_owned());
-            lines.push(unified.trim_end().to_owned());
+            lines.push(s_ml(unified.trim_end()));
             lines.push("```".to_owned());
         } else {
             lines.push(format!(
                 "- Prior: `{}`",
-                entry
-                    .diff
-                    .prior_excerpt
-                    .as_deref()
-                    .unwrap_or("<unavailable>")
+                s_ml(
+                    entry
+                        .diff
+                        .prior_excerpt
+                        .as_deref()
+                        .unwrap_or("<unavailable>")
+                )
             ));
             lines.push(format!(
                 "- Current: `{}`",
-                entry.diff.current_excerpt.as_deref().unwrap_or("<removed>")
+                s_ml(entry.diff.current_excerpt.as_deref().unwrap_or("<removed>"))
             ));
         }
         lines.push(String::new());
@@ -400,9 +417,9 @@ pub(crate) fn render_meta_stale_diff_markdown(m: &MetaStaleDiffOutcome) -> Strin
 pub(crate) fn render_neighbors_text(n: &NeighborsOutcome) -> String {
     let mut lines = vec![format!(
         "[{}] {}:{} ({} edges)",
-        n.library,
-        n.kb,
-        n.id,
+        s_in(&n.library),
+        s_in(&n.kb),
+        s_in(&n.id),
         n.edges.len()
     )];
     for e in &n.edges {
@@ -418,7 +435,7 @@ pub(crate) fn render_neighbors_text(n: &NeighborsOutcome) -> String {
         };
         lines.push(format!(
             "  {} --{}--> {}:{} [{}]{hop_tag}",
-            e.direction,
+            s_in(&e.direction.to_string()),
             s_in(&e.relation),
             s_in(&e.kb),
             s_in(&e.id),
@@ -429,66 +446,72 @@ pub(crate) fn render_neighbors_text(n: &NeighborsOutcome) -> String {
 }
 
 pub(crate) fn render_meta_inline_text(m: &MetaInlineOutcome) -> String {
+    let kbs: Vec<String> = m.kbs_processed.iter().map(|k| s_in(k)).collect();
     let mut lines = vec![format!(
         "[{}] meta inline (dry_run={}): scanned={} updated={} kbs=[{}]",
-        m.library,
+        s_in(&m.library),
         m.dry_run,
         m.entries_scanned,
         m.entries_updated,
-        m.kbs_processed.join(", ")
+        kbs.join(", ")
     )];
     if !m.inlined_fields.is_empty() {
         let pairs: Vec<String> = m
             .inlined_fields
             .iter()
-            .map(|(k, v)| format!("{k}={v}"))
+            .map(|(k, v)| format!("{}={v}", s_in(k)))
             .collect();
         lines.push(format!("  inlined_fields: {}", pairs.join(", ")));
     }
     for st in &m.stale_records {
         lines.push(format!(
             "  stale: {} ({}): {}",
-            st.record_id, st.field, st.reason
+            s_in(&st.record_id),
+            s_in(&st.field),
+            s_in(&st.reason)
         ));
     }
     for orph in &m.orphaned_records {
         lines.push(format!(
             "  orphaned: {} ({}): {}",
-            orph.record_id, orph.field, orph.reason
+            s_in(&orph.record_id),
+            s_in(&orph.field),
+            s_in(&orph.reason)
         ));
     }
     for diff in &m.diffs {
         lines.push(String::new());
-        lines.push(diff.trim_end().to_owned());
+        lines.push(s_ml(diff.trim_end()));
     }
     for warn in &m.warnings {
-        lines.push(format!("  warning: {warn}"));
+        lines.push(format!("  warning: {}", s_in(warn)));
     }
     lines.join("\n")
 }
 
 pub(crate) fn render_meta_inline_markdown(m: &MetaInlineOutcome) -> String {
+    let kbs: Vec<String> = m.kbs_processed.iter().map(|k| s_in(k)).collect();
     let mut lines = vec![
-        format!("## Meta Inline (`{}`)", m.library),
+        format!("## Meta Inline (`{}`)", s_in(&m.library)),
         String::new(),
         format!(
             "- Dry run: `{}` | Scanned: {} | Updated: {} | KBs: `{}`",
             m.dry_run,
             m.entries_scanned,
             m.entries_updated,
-            m.kbs_processed.join("`, `")
+            kbs.join("`, `")
         ),
     ];
     if !m.inlined_fields.is_empty() {
         let pairs: Vec<String> = m
             .inlined_fields
             .iter()
-            .map(|(k, v)| format!("`{k}`={v}"))
+            .map(|(k, v)| format!("`{}`={v}", s_in(k)))
             .collect();
         lines.push(format!("- Inlined fields: {}", pairs.join(", ")));
     }
     for warn in &m.warnings {
-        lines.push(format!("- Warning: {warn}"));
+        lines.push(format!("- Warning: {}", s_in(warn)));
     }
     lines.join("\n")
 }

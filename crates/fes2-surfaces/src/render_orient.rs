@@ -64,21 +64,42 @@ pub(crate) fn render_orient_text(o: &OrientOutcome, terminal: RenderOptions) -> 
 }
 
 pub(crate) fn format_cold_copy_prose(focal: &EntryProjection) -> String {
-    let title = focal.title.trim();
-    let body_norm = focal.body.replace("\r\n", "\n");
-    let body = body_norm.trim();
+    format_cold_copy_prose_inner(focal, false)
+}
+
+pub(crate) fn format_cold_copy_prose_sanitized(focal: &EntryProjection) -> String {
+    format_cold_copy_prose_inner(focal, true)
+}
+
+fn format_cold_copy_prose_inner(focal: &EntryProjection, sanitize: bool) -> String {
+    let raw_title = focal.title.trim();
+    let title = if sanitize {
+        s_in(raw_title)
+    } else {
+        raw_title.to_owned()
+    };
+    let body_norm = if sanitize {
+        s_ml(focal.body.trim())
+    } else {
+        focal.body.replace("\r\n", "\n").trim().to_owned()
+    };
+    let body = body_norm.as_str();
     let subtitle = focal
         .fields
         .get("subtitle")
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|s| !s.is_empty());
+        .filter(|s| !s.is_empty())
+        .map(|s| if sanitize { s_in(s) } else { s.to_owned() });
 
-    if !title.is_empty() && body_starts_with_title_heading(body, title) {
+    if !title.is_empty() && body_starts_with_title_heading(body, &title) {
         let mut split = body.splitn(2, '\n');
         let first_line = split.next().unwrap_or("").trim_end_matches('\r');
         let rest = split.next().unwrap_or("").trim_start();
-        if let Some(sub) = subtitle.filter(|sub| !starts_with_subtitle_line(rest, sub)) {
+        if let Some(sub) = subtitle
+            .as_deref()
+            .filter(|sub| !starts_with_subtitle_line(rest, sub))
+        {
             if rest.is_empty() {
                 format!("{first_line}\n{sub}")
             } else {
@@ -91,10 +112,13 @@ pub(crate) fn format_cold_copy_prose(focal: &EntryProjection) -> String {
         let mut buf = String::new();
         if !title.is_empty() {
             buf.push_str("# ");
-            buf.push_str(title);
+            buf.push_str(&title);
             buf.push('\n');
         }
-        if let Some(sub) = subtitle.filter(|sub| !starts_with_subtitle_line(body, sub)) {
+        if let Some(sub) = subtitle
+            .as_deref()
+            .filter(|sub| !starts_with_subtitle_line(body, sub))
+        {
             buf.push_str(sub);
             buf.push('\n');
         }
@@ -142,7 +166,7 @@ fn format_body_truncated_text_hint(o: &OrientOutcome, focal: &EntryProjection) -
 }
 
 fn render_cold_copy_text(o: &OrientOutcome, focal: &EntryProjection) -> String {
-    let mut out = s_ml(&format_cold_copy_prose(focal));
+    let mut out = format_cold_copy_prose_sanitized(focal);
     if focal.body_truncated {
         out.push('\n');
         out.push_str(&format_body_truncated_text_hint(o, focal));
@@ -252,7 +276,11 @@ fn render_orient_focal_and_sections(
         if !focal.fields.is_empty() {
             lines.push("fields:".to_owned());
             for (k, v) in &focal.fields {
-                lines.push(format!("  {}={}", s_in(k), format_field_value(v)));
+                lines.push(format!(
+                    "  {}={}",
+                    s_in(k),
+                    s_in(&format_field_value_raw(v))
+                ));
             }
             if !focal.body.trim().is_empty() {
                 lines.push(String::new());
@@ -282,11 +310,11 @@ fn render_orient_focal_and_sections(
                 .iter()
                 .filter(|(k, _)| !matches!(k.as_str(), "id" | "title" | "type"))
                 .map(|(k, v)| {
-                    let formatted = format_field_value(v);
+                    let raw = format_field_value_raw(v);
                     let rendered = if terminal.is_wide_non_tty() && is_id_or_ref_value(k, v) {
-                        formatted
+                        s_in(&raw)
                     } else {
-                        truncate_compact_value(&formatted, linked_budget)
+                        truncate_compact_value(&raw, linked_budget)
                     };
                     format!("{}={rendered}", s_in(k))
                 })
@@ -322,26 +350,33 @@ fn render_left_out_text(left_out: &[LeftOutItem], lines: &mut Vec<String>) {
     }
 }
 
-fn format_field_value(val: &Value) -> String {
+fn format_field_value_raw(val: &Value) -> String {
     match val {
-        Value::String(s) => s_in(s.replace(['\r', '\n'], " ").trim()),
+        Value::String(s) => s
+            .replace("\r\n", " ")
+            .replace(['\r', '\n'], " ")
+            .trim()
+            .to_owned(),
         Value::Number(n) => n.to_string(),
         Value::Bool(b) => b.to_string(),
         Value::Null => "null".to_owned(),
         Value::Array(items) => {
-            let parts: Vec<String> = items.iter().map(format_field_value).collect();
+            let parts: Vec<String> = items.iter().map(format_field_value_raw).collect();
             format!("[{}]", parts.join(", "))
         }
-        Value::Object(_) => s_in(&val.to_string()),
+        Value::Object(_) => val.to_string(),
     }
 }
 
 fn truncate_compact_value(raw: &str, max_chars: usize) -> String {
-    if raw.chars().count() <= max_chars {
-        return raw.to_owned();
+    let mut chars = raw.chars();
+    let prefix: String = chars.by_ref().take(max_chars).collect();
+    let clean = s_in(&prefix);
+    if chars.next().is_some() {
+        format!("{clean}...")
+    } else {
+        clean
     }
-    let prefix: String = raw.chars().take(max_chars).collect();
-    format!("{prefix}...")
 }
 
 fn render_focal_meta_tail(
@@ -377,7 +412,10 @@ fn render_focal_meta_tail(
         ));
     }
     if !omitted.is_empty() {
-        let summary: Vec<String> = omitted.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        let summary: Vec<String> = omitted
+            .iter()
+            .map(|(k, v)| format!("{}={v}", s_in(k)))
+            .collect();
         lines.push(format!("  omitted older: {}", summary.join(", ")));
     }
 }

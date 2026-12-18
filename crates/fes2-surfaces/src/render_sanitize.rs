@@ -6,7 +6,7 @@
 //! remain byte-faithful.
 
 use crate::cli_args::OutputFormat;
-use fes2_model::FesError;
+use fes2_model::{EntryId, FesError};
 use serde_json::{json, Value};
 use std::fmt::Write as _;
 use std::io::IsTerminal;
@@ -66,6 +66,11 @@ pub fn is_bidi_control(ch: char) -> bool {
     )
 }
 
+/// Returns true for Unicode Line Separator (`U+2028`) and Paragraph Separator (`U+2029`).
+pub fn is_unicode_line_separator(ch: char) -> bool {
+    matches!(ch, '\u{2028}' | '\u{2029}')
+}
+
 fn push_escaped_control(out: &mut String, ch: char) {
     match ch {
         '\n' => out.push_str("\\n"),
@@ -83,7 +88,8 @@ fn push_escaped_control(out: &mut String, ch: char) {
 }
 
 /// Escapes all C0 controls (including `\n`, `\r`, `\t`, `\x1b` ESC, BEL, BS, NUL), DEL (`0x7F`),
-/// C1 controls (`U+0080..=U+009F`), and Unicode BiDi controls for single-line terminal fields.
+/// C1 controls (`U+0080..=U+009F`), Unicode BiDi controls, and Unicode line/paragraph separators
+/// (`U+2028`, `U+2029`) for single-line terminal fields.
 ///
 /// Escaping `\x1b` and C1 controls neutralizes CSI/OSC/SGR/hyperlink/title injection while
 /// preserving normal UTF-8 prose and keeping payloads visibly inspectable.
@@ -93,6 +99,7 @@ pub fn sanitize_terminal_inline(s: &str) -> String {
         if matches!(ch, '\u{0000}'..='\u{001F}' | '\u{007F}')
             || is_c1_control(ch)
             || is_bidi_control(ch)
+            || is_unicode_line_separator(ch)
         {
             push_escaped_control(&mut out, ch);
         } else {
@@ -106,7 +113,8 @@ pub fn sanitize_terminal_inline(s: &str) -> String {
 ///
 /// Preserves benign `\n` and `\t` and normalizes `\r\n` to `\n`, while escaping lone `\r`
 /// (preventing carriage-return line-overwrite spoofing), all other C0 controls (`\x1b`, BEL, BS,
-/// NUL, etc.), DEL (`0x7F`), C1 controls (`U+0080..=U+009F`), and Unicode BiDi controls.
+/// NUL, etc.), DEL (`0x7F`), C1 controls (`U+0080..=U+009F`), Unicode BiDi controls, and
+/// Unicode line/paragraph separators (`U+2028`, `U+2029`).
 pub fn sanitize_terminal_multiline(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
@@ -122,7 +130,11 @@ pub fn sanitize_terminal_multiline(s: &str) -> String {
                 }
             }
             '\u{0000}'..='\u{001F}' | '\u{007F}' => push_escaped_control(&mut out, ch),
-            other if is_c1_control(other) || is_bidi_control(other) => {
+            other
+                if is_c1_control(other)
+                    || is_bidi_control(other)
+                    || is_unicode_line_separator(other) =>
+            {
                 push_escaped_control(&mut out, other);
             }
             other => out.push(other),
@@ -138,17 +150,25 @@ pub(crate) fn is_id_or_ref_field_name(key: &str) -> bool {
             | "ref"
             | "target"
             | "subtask_of"
+            | "subtasks"
             | "blocked_by"
+            | "blocks"
             | "depends_on"
+            | "depended_on_by"
             | "tracks"
             | "relates_to"
+            | "related_to"
+            | "supports"
+            | "supported_by"
+            | "contradicts"
+            | "contradicted_by"
             | "supersedes"
             | "parent"
-            | "blocks"
             | "children"
             | "entry_id"
             | "source_id"
             | "target_id"
+            | "source_ref"
     )
 }
 
@@ -160,14 +180,18 @@ pub(crate) fn looks_like_entry_ref(s: &str) -> bool {
     let Some((kb, id)) = trimmed.split_once(':') else {
         return false;
     };
-    if kb.is_empty() || id.is_empty() || id.contains(':') || id.starts_with("//") {
+    if kb.is_empty()
+        || id.is_empty()
+        || id.contains(':')
+        || id.starts_with("//")
+        || id.contains("//")
+    {
         return false;
     }
-    let valid_slug = |part: &str| {
-        part.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-    };
-    valid_slug(kb) && valid_slug(id)
+    let valid_kb = kb
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    valid_kb && EntryId::parse_lenient(id).is_ok()
 }
 
 pub(crate) fn is_id_or_ref_value(key: &str, val: &Value) -> bool {
@@ -291,30 +315,35 @@ mod tests {
             "a\\x00b\\x07c\\x08d\\re\\nf\\tg\\x7fh"
         );
 
-        let bidi = "safe \u{202E}txt.exe\u{202C} \u{2066}iso\u{2069} \u{200E}\u{200F}\u{061C}";
+        let bidi =
+            "safe \u{202E}txt.exe\u{202C} \u{2066}iso\u{2069} \u{200E}\u{200F}\u{061C}\u{2028}\u{2029}";
         let bidi_out = sanitize_terminal_inline(bidi);
         assert_eq!(
             bidi_out,
-            "safe \\u{202e}txt.exe\\u{202c} \\u{2066}iso\\u{2069} \\u{200e}\\u{200f}\\u{061c}"
+            "safe \\u{202e}txt.exe\\u{202c} \\u{2066}iso\\u{2069} \\u{200e}\\u{200f}\\u{061c}\\u{2028}\\u{2029}"
         );
         assert!(!bidi_out.contains('\u{202E}'));
         assert!(!bidi_out.contains('\u{2066}'));
         assert!(!bidi_out.contains('\u{2069}'));
+        assert!(!bidi_out.contains('\u{2028}'));
+        assert!(!bidi_out.contains('\u{2029}'));
     }
 
     #[test]
     fn multiline_preserves_benign_newlines_tabs_and_utf8_while_escaping_lone_cr_and_controls() {
         let prose =
-            "Café 日本語 — 🔬\r\n\tindented line\nnormal\roverwrite\x1b[2J\u{009B}K\u{202E}rlo";
+            "Café 日本語 — 🔬\r\n\tindented line\nnormal\roverwrite\x1b[2J\u{009B}K\u{202E}rlo\u{2028}\u{2029}";
         let out = sanitize_terminal_multiline(prose);
         assert_eq!(
             out,
-            "Café 日本語 — 🔬\n\tindented line\nnormal\\roverwrite\\x1b[2J\\u{009b}K\\u{202e}rlo"
+            "Café 日本語 — 🔬\n\tindented line\nnormal\\roverwrite\\x1b[2J\\u{009b}K\\u{202e}rlo\\u{2028}\\u{2029}"
         );
         assert!(!out.contains('\r'));
         assert!(!out.contains('\x1b'));
         assert!(!out.contains('\u{009B}'));
         assert!(!out.contains('\u{202E}'));
+        assert!(!out.contains('\u{2028}'));
+        assert!(!out.contains('\u{2029}'));
         // Idempotency: re-sanitizing produces identical output.
         assert_eq!(sanitize_terminal_multiline(&out), out);
     }
@@ -342,12 +371,22 @@ mod tests {
         assert!(looks_like_entry_ref(
             "kb:very-long-kb-entry-identifier-that-must-never-be-truncated-001"
         ));
+        assert!(looks_like_entry_ref(
+            "kb:nested/dir/very-long-kb-entry-identifier-002"
+        ));
         assert!(!looks_like_entry_ref("https://example.com/a/b"));
+        assert!(!looks_like_entry_ref("http://example.com/a/b"));
+        assert!(!looks_like_entry_ref("kb:bad//path"));
+        assert!(!looks_like_entry_ref("kb:../escape"));
         assert!(!looks_like_entry_ref("日本語の長い説明 — αβγδε"));
         assert!(is_id_or_ref_value("subtask_of", &json!("some-long-id")));
+        assert!(is_id_or_ref_value("related_to", &json!("some-long-id")));
+        assert!(is_id_or_ref_value("supports", &json!("some-long-id")));
+        assert!(is_id_or_ref_value("contradicts", &json!("some-long-id")));
+        assert!(is_id_or_ref_value("source_ref", &json!("some-long-id")));
         assert!(is_id_or_ref_value(
             "custom_rel",
-            &json!(["kb:long-target-1", "kb:long-target-2"])
+            &json!(["kb:long-target-1", "kb:nested/long-target-2"])
         ));
         assert!(!is_id_or_ref_value(
             "repo_path",

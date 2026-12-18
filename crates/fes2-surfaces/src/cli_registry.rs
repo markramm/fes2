@@ -114,24 +114,24 @@ fn render_registry_ids(outcome: &RegistryOutcome) -> String {
         RegistryOutcome::List(l) => l
             .kbs
             .iter()
-            .map(|k| format!("{}:{}", k.library, k.kb))
+            .map(|k| format!("{}:{}", s_in(&k.library), s_in(&k.kb)))
             .collect::<Vec<_>>()
             .join("\n"),
-        RegistryOutcome::Write(w) => format!("{}:{}", w.library, w.kb),
+        RegistryOutcome::Write(w) => format!("{}:{}", s_in(&w.library), s_in(&w.kb)),
         RegistryOutcome::Discover(d) => d
             .discovered
             .iter()
-            .map(|item| format!("{}:{}", d.library, item.kb))
+            .map(|item| format!("{}:{}", s_in(&d.library), s_in(&item.kb)))
             .collect::<Vec<_>>()
             .join("\n"),
         RegistryOutcome::ImportV1(imp) => imp
             .entries
             .iter()
             .filter(|item| item.action != "skipped")
-            .map(|item| format!("{}:{}", imp.library, item.kb))
+            .map(|item| format!("{}:{}", s_in(&imp.library), s_in(&item.kb)))
             .collect::<Vec<_>>()
             .join("\n"),
-        RegistryOutcome::Trust(t) => t.trusted_file.clone(),
+        RegistryOutcome::Trust(t) => s_in(&t.trusted_file),
     }
 }
 
@@ -146,9 +146,9 @@ fn render_registry_text(outcome: &RegistryOutcome) -> String {
 }
 
 fn render_list_text(l: &KbListOutcome) -> String {
-    let mut lines = vec![format!("config: {}", l.config_path)];
+    let mut lines = vec![format!("config: {}", s_in(&l.config_path))];
     if let Some(def) = &l.default_library {
-        lines.push(format!("default_library: {def}"));
+        lines.push(format!("default_library: {}", s_in(def)));
     }
     if l.kbs.is_empty() {
         lines.push("kbs: (none)".to_owned());
@@ -162,14 +162,16 @@ fn render_list_text(l: &KbListOutcome) -> String {
             let status_tag = if k.exists { "" } else { " [missing]" };
             lines.push(format!(
                 "  {}:{}{def_tag}{status_tag} -> {}",
-                k.library, k.kb, k.resolved_path
+                s_in(&k.library),
+                s_in(&k.kb),
+                s_in(&k.resolved_path)
             ));
         }
     }
     if !l.trusted_library_files.is_empty() {
         lines.push("trusted_library_files:".to_owned());
         for tf in &l.trusted_library_files {
-            lines.push(format!("  - {tf}"));
+            lines.push(format!("  - {}", s_in(tf)));
         }
     }
     lines.join("\n")
@@ -178,7 +180,11 @@ fn render_list_text(l: &KbListOutcome) -> String {
 fn render_write_text(w: &KbRegistryWriteOutcome) -> String {
     format!(
         "[{}] {} KB '{}' ({}) in {}",
-        w.library, w.action, w.kb, w.path, w.config_path
+        s_in(&w.library),
+        s_in(&w.action),
+        s_in(&w.kb),
+        s_in(&w.path),
+        s_in(&w.config_path)
     )
 }
 
@@ -195,14 +201,19 @@ fn render_discover_text(d: &KbDiscoverOutcome) -> String {
     };
     let mut lines = vec![format!(
         "[{}] discovered {} KB(s) under {} (added={}, existing={}{conflict_part})",
-        d.library,
+        s_in(&d.library),
         d.discovered.len(),
-        d.root,
+        s_in(&d.root),
         d.added_count,
         d.existing_count
     )];
     for item in &d.discovered {
-        lines.push(format!("  {} [{}] -> {}", item.kb, item.action, item.path));
+        lines.push(format!(
+            "  {} [{}] -> {}",
+            s_in(&item.kb),
+            s_in(&item.action),
+            s_in(&item.path)
+        ));
     }
     lines.join("\n")
 }
@@ -211,10 +222,10 @@ fn render_import_v1_text(imp: &KbImportV1Outcome) -> String {
     let dry_tag = if imp.dry_run { " [dry-run]" } else { "" };
     let mut lines = vec![format!(
         "[{}] imported v1 config {}{} -> {} (added={}, existing={}, conflicts={}, skipped={})",
-        imp.library,
-        imp.source_config,
+        s_in(&imp.library),
+        s_in(&imp.source_config),
         dry_tag,
-        imp.config_path,
+        s_in(&imp.config_path),
         imp.added_count,
         imp.existing_count,
         imp.conflict_count,
@@ -255,7 +266,9 @@ fn render_trust_text(t: &LibraryTrustOutcome) -> String {
     };
     format!(
         "{tag} library '{}' ({}) in {}",
-        t.library, t.trusted_file, t.config_path
+        s_in(&t.library),
+        s_in(&t.trusted_file),
+        s_in(&t.config_path)
     )
 }
 
@@ -265,10 +278,10 @@ fn render_registry_markdown(outcome: &RegistryOutcome) -> String {
             let mut lines = vec![
                 "## Registered Knowledge Bases".to_owned(),
                 String::new(),
-                format!("- Config: `{}`", l.config_path),
+                format!("- Config: `{}`", s_in(&l.config_path)),
             ];
             if let Some(def) = &l.default_library {
-                lines.push(format!("- Default library: `{def}`"));
+                lines.push(format!("- Default library: `{}`", s_in(def)));
             }
             lines.push(String::new());
             if l.kbs.is_empty() {
@@ -291,7 +304,11 @@ fn render_registry_markdown(outcome: &RegistryOutcome) -> String {
         }
         RegistryOutcome::Write(w) => format!(
             "- **{}** `{}:{}` (`{}`) in `{}`",
-            w.action, w.library, w.kb, w.path, w.config_path
+            s_in(&w.action),
+            s_in(&w.library),
+            s_in(&w.kb),
+            s_in(&w.path),
+            s_in(&w.config_path)
         ),
         RegistryOutcome::Discover(d) => {
             let conflicts = d
@@ -324,7 +341,7 @@ fn render_registry_markdown(outcome: &RegistryOutcome) -> String {
                     lines.push(format!(
                         "| `{}` | {} | `{}` |",
                         esc_cell(&item.kb),
-                        item.action,
+                        esc_cell(&item.action),
                         esc_cell(&item.path)
                     ));
                 }
@@ -339,9 +356,9 @@ fn render_registry_markdown(outcome: &RegistryOutcome) -> String {
             } else {
                 "trusted"
             },
-            t.library,
-            t.trusted_file,
-            t.config_path
+            s_in(&t.library),
+            s_in(&t.trusted_file),
+            s_in(&t.config_path)
         ),
     }
 }
@@ -381,7 +398,7 @@ fn render_import_v1_markdown(imp: &KbImportV1Outcome) -> String {
             lines.push(format!(
                 "| `{}` | {} | `{}` | {} |",
                 esc_cell(&item.kb),
-                item.action,
+                esc_cell(&item.action),
                 esc_cell(&item.path),
                 esc_cell(&notes.join("; "))
             ));

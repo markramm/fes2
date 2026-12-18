@@ -2,7 +2,11 @@ use crate::render_sanitize::{
     sanitize_terminal_inline as s_in, sanitize_terminal_multiline as s_ml,
 };
 use crate::render_schema_compact::compact_field_desc;
-use fes2_model::{LintOutcome, LintSeverity, MigrateOutcome, SchemaOutcome};
+use fes2_model::{LintOutcome, LintSeverity, MigrateOutcome, SchemaOutcome, StateMachineSpec};
+
+fn join_s_in(items: &[String]) -> String {
+    items.iter().map(|s| s_in(s)).collect::<Vec<_>>().join(", ")
+}
 
 pub(crate) fn render_migrate_text(m: &MigrateOutcome) -> String {
     let dest = m.output_dir.as_deref().unwrap_or(if m.in_place {
@@ -20,14 +24,18 @@ pub(crate) fn render_migrate_text(m: &MigrateOutcome) -> String {
     let mut lines = vec![
         format!(
             "migrate {} -> {} (dry_run={}, in_place={}{})",
-            m.source, dest, m.dry_run, m.in_place, mode_flags
+            s_in(&m.source),
+            s_in(dest),
+            m.dry_run,
+            m.in_place,
+            mode_flags
         ),
         format!(
             "  scanned={} migrated={} meta_records={} kbs=[{}]",
             m.files_scanned,
             m.entries_migrated,
             m.meta_records_written,
-            m.kbs_migrated.join(", ")
+            join_s_in(&m.kbs_migrated)
         ),
     ];
     if m.pin_ids || m.ids_pinned > 0 || m.ids_preserved > 0 {
@@ -39,7 +47,10 @@ pub(crate) fn render_migrate_text(m: &MigrateOutcome) -> String {
     for ch in &m.id_changes {
         lines.push(format!(
             "  id_change: {}:{} ({} -> {})",
-            ch.kb, ch.path, ch.derived_id, ch.pinned_id
+            s_in(&ch.kb),
+            s_in(&ch.path),
+            s_in(&ch.derived_id),
+            s_in(&ch.pinned_id)
         ));
     }
     if m.types_normalized > 0 {
@@ -58,7 +69,11 @@ pub(crate) fn render_migrate_text(m: &MigrateOutcome) -> String {
             for q in &m.qualified_links {
                 lines.push(format!(
                     "  qualified: {}:{} (L{}) [[{}]] -> [[{}]]",
-                    q.kb, q.path, q.line, q.from, q.to
+                    s_in(&q.kb),
+                    s_in(&q.path),
+                    q.line,
+                    s_in(&q.from),
+                    s_in(&q.to)
                 ));
             }
         }
@@ -97,19 +112,34 @@ fn append_migrate_field_stats(m: &MigrateOutcome, lines: &mut Vec<String>) {
         let pairs: Vec<String> = m
             .moved_fields
             .iter()
-            .map(|(k, v)| format!("{k}={v}"))
+            .map(|(k, v)| format!("{}={v}", s_in(k)))
             .collect();
         lines.push(format!("  moved_fields: {}", pairs.join(", ")));
     }
     for (kb, fields) in &m.per_kb_moved_fields {
-        let pairs: Vec<String> = fields.iter().map(|(k, v)| format!("{k}={v}")).collect();
-        lines.push(format!("  moved_fields[{kb}]: {}", pairs.join(", ")));
+        let pairs: Vec<String> = fields
+            .iter()
+            .map(|(k, v)| format!("{}={v}", s_in(k)))
+            .collect();
+        lines.push(format!(
+            "  moved_fields[{}]: {}",
+            s_in(kb),
+            pairs.join(", ")
+        ));
     }
     if !m.rare_fields.is_empty() {
         let items: Vec<String> = m
             .rare_fields
             .iter()
-            .map(|r| format!("{}:{}.{}({})", r.kb, r.entry_type, r.field, r.count))
+            .map(|r| {
+                format!(
+                    "{}:{}.{}({})",
+                    s_in(&r.kb),
+                    s_in(&r.entry_type),
+                    s_in(&r.field),
+                    r.count
+                )
+            })
             .collect();
         lines.push(format!("  rare_fields: {}", items.join(", ")));
     }
@@ -119,12 +149,15 @@ pub(crate) fn render_lint_text(l: &LintOutcome) -> String {
     let unrd = if l.unreadable_kbs.is_empty() {
         String::new()
     } else {
-        let names: Vec<&str> = l.unreadable_kbs.iter().map(|u| u.kb.as_str()).collect();
+        let names: Vec<String> = l.unreadable_kbs.iter().map(|u| s_in(&u.kb)).collect();
         format!(" unreadable=[{}]", names.join(", "))
     };
     let mut lines = vec![format!(
         "[{}] checked={} errors={} warnings={}{unrd}",
-        l.library, l.checked_entries, l.error_count, l.warning_count
+        s_in(&l.library),
+        l.checked_entries,
+        l.error_count,
+        l.warning_count
     )];
     if l.summary || l.broken_links.total > 0 || l.truncated {
         if l.broken_links.total > 0 || l.summary {
@@ -139,7 +172,8 @@ pub(crate) fn render_lint_text(l: &LintOutcome) -> String {
         for (kb_name, kb_sum) in &l.per_kb {
             if l.summary || kb_sum.broken_links.total > 0 || l.truncated {
                 lines.push(format!(
-                    "  kb {kb_name}: checked={} errors={} warnings={} broken_links(total={}, missing={}, unqualified_cross_kb={}, ambiguous_cross_kb={})",
+                    "  kb {}: checked={} errors={} warnings={} broken_links(total={}, missing={}, unqualified_cross_kb={}, ambiguous_cross_kb={})",
+                    s_in(kb_name),
                     kb_sum.checked_entries,
                     kb_sum.error_count,
                     kb_sum.warning_count,
@@ -187,7 +221,7 @@ pub(crate) fn render_lint_text(l: &LintOutcome) -> String {
 }
 
 pub(crate) fn render_schema_text(s: &SchemaOutcome, compact: bool) -> String {
-    let mut lines = vec![format!("library: {}", s.library)];
+    let mut lines = vec![format!("library: {}", s_in(&s.library))];
     let mut any_collapsed = false;
     for kb in &s.kbs {
         lines.push(format!("kb: {}", s_in(&kb.kb)));
@@ -204,16 +238,17 @@ pub(crate) fn render_schema_text(s: &SchemaOutcome, compact: bool) -> String {
             let rels: Vec<String> = kb
                 .relations
                 .iter()
-                .map(|(k, v)| format!("{k} ({v})"))
+                .map(|(k, v)| format!("{} ({})", s_in(k), s_in(v)))
                 .collect();
             lines.push(format!("  relations: {}", rels.join(", ")));
         }
         if !kb.orient_profile_details.is_empty() {
             lines.push("  orient_profiles:".to_owned());
             for (pname, pspec) in &kb.orient_profile_details {
-                let sec_names: Vec<&str> = pspec.sections.iter().map(|s| s.name.as_str()).collect();
+                let sec_names: Vec<String> = pspec.sections.iter().map(|s| s_in(&s.name)).collect();
                 lines.push(format!(
-                    "    - {pname}: budget={} words, sections=[{}]",
+                    "    - {}: budget={} words, sections=[{}]",
+                    s_in(pname),
                     pspec.budget_words,
                     sec_names.join(", ")
                 ));
@@ -221,14 +256,14 @@ pub(crate) fn render_schema_text(s: &SchemaOutcome, compact: bool) -> String {
         } else if !kb.orient_profiles.is_empty() {
             lines.push(format!(
                 "  orient_profiles: {}",
-                kb.orient_profiles.join(", ")
+                join_s_in(&kb.orient_profiles)
             ));
         }
         if !kb.context.is_empty() {
             let ctxs: Vec<String> = kb
                 .context
                 .iter()
-                .map(|(p, c)| format!("{p}: {c}"))
+                .map(|(p, c)| format!("{}: {}", s_in(p), s_in(c)))
                 .collect();
             lines.push(format!("  context: {}", ctxs.join("; ")));
         }
@@ -250,6 +285,55 @@ fn is_priority_schema_field(fname: &str, fdesc: &str, tsum: &fes2_model::KbTypeS
     let is_required = fdesc.ends_with(" (required)") || fdesc.contains(" (required) (protocol:");
     let is_protocol = fdesc.contains("(protocol:");
     is_sm_field || is_required || is_protocol
+}
+
+fn render_state_machine_summary(lines: &mut Vec<String>, sm: &StateMachineSpec) {
+    if !sm.settled.is_empty() {
+        lines.push(format!("      settled: [{}]", join_s_in(&sm.settled)));
+    }
+    if !sm.transitions.is_empty() {
+        lines.push("      transitions:".to_owned());
+        for tr in &sm.transitions {
+            let mut rule = format!("        {} -> [{}]", s_in(&tr.from), join_s_in(&tr.to));
+            if tr.reason_required {
+                rule.push_str(" (reason required)");
+            }
+            lines.push(rule);
+        }
+    }
+    if !sm.state_requirements.is_empty() {
+        lines.push("      state_requirements:".to_owned());
+        for (state, reqs) in &sm.state_requirements {
+            let desc: Vec<String> = reqs
+                .iter()
+                .map(|r| {
+                    let path = s_in(&r.path);
+                    let base = if !r.any_item_matches.is_empty() {
+                        let pairs: Vec<String> = r
+                            .any_item_matches
+                            .iter()
+                            .map(|(k, v)| format!("{}={}", s_in(k), s_in(&v.to_string())))
+                            .collect();
+                        format!("{path}[any: {}]", pairs.join(", "))
+                    } else if r.non_empty {
+                        format!("{path} (non-empty)")
+                    } else {
+                        format!("{path} (present)")
+                    };
+                    match r
+                        .message
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|m| !m.is_empty())
+                    {
+                        Some(msg) => format!("{base} — {}", s_in(msg)),
+                        None => base,
+                    }
+                })
+                .collect();
+            lines.push(format!("        {}: [{}]", s_in(state), desc.join(", ")));
+        }
+    }
 }
 
 fn render_type_summary(
@@ -276,11 +360,12 @@ fn render_type_summary(
             optional_fields.push(entry);
         }
     }
+    let clean_tname = s_in(tname);
     let total_fields = priority_fields.len() + optional_fields.len();
     if total_fields == 0 {
-        lines.push(format!("    - {tname}: (base fields only)"));
+        lines.push(format!("    - {clean_tname}: (base fields only)"));
     } else if !priority_fields.is_empty() && !optional_fields.is_empty() && total_fields > 6 {
-        lines.push(format!("    - {tname}:"));
+        lines.push(format!("    - {clean_tname}:"));
         lines.push(format!(
             "      required/protocol: {}",
             priority_fields.join(", ")
@@ -288,70 +373,29 @@ fn render_type_summary(
         lines.push(format!("      optional: {}", optional_fields.join(", ")));
     } else {
         priority_fields.extend(optional_fields);
-        lines.push(format!("    - {tname}: {}", priority_fields.join(", ")));
+        lines.push(format!(
+            "    - {clean_tname}: {}",
+            priority_fields.join(", ")
+        ));
     }
     if !tsum.aliases.is_empty() {
-        lines.push(format!("      aliases: [{}]", tsum.aliases.join(", ")));
+        lines.push(format!("      aliases: [{}]", join_s_in(&tsum.aliases)));
     }
     if !tsum.states.is_empty() {
-        lines.push(format!("      states: [{}]", tsum.states.join(", ")));
+        lines.push(format!("      states: [{}]", join_s_in(&tsum.states)));
     }
     if let Some(sm) = &tsum.state_machine {
-        if !sm.settled.is_empty() {
-            lines.push(format!("      settled: [{}]", sm.settled.join(", ")));
-        }
-        if !sm.transitions.is_empty() {
-            lines.push("      transitions:".to_owned());
-            for tr in &sm.transitions {
-                let mut rule = format!("        {} -> [{}]", tr.from, tr.to.join(", "));
-                if tr.reason_required {
-                    rule.push_str(" (reason required)");
-                }
-                lines.push(rule);
-            }
-        }
-        if !sm.state_requirements.is_empty() {
-            lines.push("      state_requirements:".to_owned());
-            for (state, reqs) in &sm.state_requirements {
-                let desc: Vec<String> = reqs
-                    .iter()
-                    .map(|r| {
-                        let base = if !r.any_item_matches.is_empty() {
-                            let pairs: Vec<String> = r
-                                .any_item_matches
-                                .iter()
-                                .map(|(k, v)| format!("{k}={v}"))
-                                .collect();
-                            format!("{}[any: {}]", r.path, pairs.join(", "))
-                        } else if r.non_empty {
-                            format!("{} (non-empty)", r.path)
-                        } else {
-                            format!("{} (present)", r.path)
-                        };
-                        match r
-                            .message
-                            .as_deref()
-                            .map(str::trim)
-                            .filter(|m| !m.is_empty())
-                        {
-                            Some(msg) => format!("{base} — {}", s_in(msg)),
-                            None => base,
-                        }
-                    })
-                    .collect();
-                lines.push(format!("        {state}: [{}]", desc.join(", ")));
-            }
-        }
+        render_state_machine_summary(lines, sm);
     }
     if let Some(dedupe) = &tsum.unique_while_open {
         let settled = dedupe.effective_settled_states(tsum.state_machine.as_ref());
+        let path = s_in(&dedupe.path);
         if settled.is_empty() {
-            lines.push(format!("      unique_while_open: {}", dedupe.path));
+            lines.push(format!("      unique_while_open: {path}"));
         } else {
             lines.push(format!(
-                "      unique_while_open: {} (settled: [{}])",
-                dedupe.path,
-                settled.join(", ")
+                "      unique_while_open: {path} (settled: [{}])",
+                join_s_in(settled)
             ));
         }
     }
@@ -363,14 +407,19 @@ pub(crate) fn render_cache_gc_text(c: &fes2_model::CacheGcOutcome) -> String {
     let verb = if c.dry_run { "would remove" } else { "removed" };
     let mut lines = vec![format!(
         "cache gc{mode}: {} — scanned={} kept={} {verb}={} ({} files, {} bytes)",
-        c.cache_dir, c.scanned_dbs, c.kept_dbs, c.removed_dbs, c.removed_files, c.reclaimed_bytes
+        s_in(&c.cache_dir),
+        c.scanned_dbs,
+        c.kept_dbs,
+        c.removed_dbs,
+        c.removed_files,
+        c.reclaimed_bytes
     )];
     for item in &c.removed {
         lines.push(format!(
             "  - {} ({} bytes; missing roots: {})",
-            item.path,
+            s_in(&item.path),
             item.bytes,
-            item.missing_roots.join(", ")
+            join_s_in(&item.missing_roots)
         ));
     }
     lines.join("\n")

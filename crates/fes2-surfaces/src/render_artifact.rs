@@ -1,3 +1,4 @@
+use crate::render_markdown::esc_cell;
 use crate::render_sanitize::{
     sanitize_terminal_inline as s_in, sanitize_terminal_multiline as s_ml,
 };
@@ -8,13 +9,13 @@ pub(crate) fn render_artifact_attach_text(a: &ArtifactAttachOutcome) -> String {
     let layer_tag = a
         .layer_hash
         .as_deref()
-        .map(|h| format!(" layer={h}"))
+        .map(|h| format!(" layer={}", s_in(h)))
         .unwrap_or_default();
     let mut lines = vec![format!(
         "[{}] kb={} artifact {} ({mode}, records={}, created_blobs={}){layer_tag}",
-        a.library,
-        a.kb,
-        a.source_hash,
+        s_in(&a.library),
+        s_in(&a.kb),
+        s_in(&a.source_hash),
         a.records.len(),
         a.created_blobs
     )];
@@ -28,30 +29,27 @@ pub(crate) fn render_artifact_attach_text(a: &ArtifactAttachOutcome) -> String {
             .unwrap_or_default();
         lines.push(format!(
             "  - {kind_str}: {} ({} bytes){vtl_tag}",
-            rec.content_hash(),
+            s_in(rec.content_hash()),
             rec.size_bytes
         ));
     }
     if !a.superseded_layers.is_empty() {
-        lines.push(format!(
-            "  ! superseded layer(s): {}",
-            a.superseded_layers.join(", ")
-        ));
+        let sup: Vec<String> = a.superseded_layers.iter().map(|s| s_in(s)).collect();
+        lines.push(format!("  ! superseded layer(s): {}", sup.join(", ")));
     }
     if !a.stale_entries.is_empty() {
-        lines.push(format!(
-            "  ! flagged stale entries: {}",
-            a.stale_entries.join(", ")
-        ));
+        let stale: Vec<String> = a.stale_entries.iter().map(|s| s_in(s)).collect();
+        lines.push(format!("  ! flagged stale entries: {}", stale.join(", ")));
     }
     lines.join("\n")
 }
 
 pub(crate) fn render_artifact_verify_text(v: &ArtifactVerifyOutcome) -> String {
+    let kbs: Vec<String> = v.checked_kbs.iter().map(|k| s_in(k)).collect();
     let mut lines = vec![format!(
         "[{}] artifact verify kbs=[{}] checked={} verified={} errors={}",
-        v.library,
-        v.checked_kbs.join(", "),
+        s_in(&v.library),
+        kbs.join(", "),
         v.checked_artifacts,
         v.verified_count,
         v.error_count
@@ -77,7 +75,7 @@ pub(crate) fn render_artifact_slice_text(s: &ArtifactSliceOutcome) -> String {
     let layer_tag = s
         .layer_hash
         .as_deref()
-        .map(|h| format!(" layer={h}"))
+        .map(|h| format!(" layer={}", s_in(h)))
         .unwrap_or_default();
     let vtl_tag = s
         .verbatim_text_layer
@@ -99,27 +97,29 @@ pub(crate) fn render_artifact_slice_text(s: &ArtifactSliceOutcome) -> String {
 
 pub(crate) fn render_artifact_attach_markdown(a: &ArtifactAttachOutcome) -> String {
     let mut lines = vec![
-        format!("## Artifact Attached (`{}` / `{}`)", a.library, a.kb),
+        format!(
+            "## Artifact Attached (`{}` / `{}`)",
+            s_in(&a.library),
+            s_in(&a.kb)
+        ),
         String::new(),
         format!(
             "- `source_hash`: `{}` | zero_copy=`{}` | created_blobs={}",
-            a.source_hash, a.zero_copy, a.created_blobs
+            s_in(&a.source_hash),
+            a.zero_copy,
+            a.created_blobs
         ),
     ];
     if let Some(lh) = &a.layer_hash {
-        lines.push(format!("- `layer_hash`: `{lh}`"));
+        lines.push(format!("- `layer_hash`: `{}`", s_in(lh)));
     }
     if !a.superseded_layers.is_empty() {
-        lines.push(format!(
-            "- Superseded layers: `{}`",
-            a.superseded_layers.join("`, `")
-        ));
+        let sup: Vec<String> = a.superseded_layers.iter().map(|s| s_in(s)).collect();
+        lines.push(format!("- Superseded layers: `{}`", sup.join("`, `")));
     }
     if !a.stale_entries.is_empty() {
-        lines.push(format!(
-            "- Flagged stale entries: `{}`",
-            a.stale_entries.join("`, `")
-        ));
+        let stale: Vec<String> = a.stale_entries.iter().map(|s| s_in(s)).collect();
+        lines.push(format!("- Flagged stale entries: `{}`", stale.join("`, `")));
     }
     lines.join("\n")
 }
@@ -128,7 +128,10 @@ pub(crate) fn render_artifact_verify_markdown(v: &ArtifactVerifyOutcome) -> Stri
     let mut lines = vec![
         format!(
             "## Artifact Verify (`{}`): checked={}, verified={}, errors={}",
-            v.library, v.checked_artifacts, v.verified_count, v.error_count
+            s_in(&v.library),
+            v.checked_artifacts,
+            v.verified_count,
+            v.error_count
         ),
         String::new(),
     ];
@@ -140,10 +143,10 @@ pub(crate) fn render_artifact_verify_markdown(v: &ArtifactVerifyOutcome) -> Stri
         for issue in &v.issues {
             lines.push(format!(
                 "| `{}` | `{}` | `{}` | {} |",
-                s_in(&issue.kb),
+                esc_cell(&issue.kb),
                 issue.kind.as_str(),
-                s_in(&issue.path),
-                s_in(&issue.message.replace('|', "\\|"))
+                esc_cell(&issue.path),
+                esc_cell(&issue.message)
             ));
         }
     }
