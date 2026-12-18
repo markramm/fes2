@@ -4,10 +4,12 @@ use crate::fs_scan::{
 };
 use crate::protocol_store::purge_kb_protocol_rows;
 use crate::schema_sql::SqliteIndex;
-use crate::sync_entry::{delete_entry_rows, dt_to_sortable_ns, index_single_md_file, sql_err};
-use crate::sync_links::{collect_supported_meta_files, compute_schema_hash, stats_with_warnings};
+use crate::sync_entry::{delete_entry_rows, index_single_md_file, sql_err};
+use crate::sync_links::{
+    collect_supported_meta_files, compute_schema_hash, insert_meta_records,
+    resolve_hashed_meta_entry_id, stats_with_warnings,
+};
 use fes2_model::{EntryId, ErrorCode, FesError, KbSchema, SupersededLayerIndex};
-use fes2_patch::parse_meta_jsonl;
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -431,21 +433,23 @@ fn sync_meta_files(
             params![kb, &eid_str],
         )
         .map_err(sql_err)?;
-        let kind = match crate::fs_scan::read_file_nofollow_to_string(&mf.abs_path) {
-            Ok(raw) => match parse_meta_jsonl(&raw) {
-                Ok(records) => {
-                    let active = fes2_model::active_records_after_delete(&records);
-                    insert_meta_records(tx, kb, &eid_str, active)?;
-                    "meta"
-                }
-                Err(err) => {
+        let kind = match crate::fs_scan::read_file_nofollow_to_bytes(&mf.abs_path) {
+            Ok(raw) => {
+                let ledger = fes2_model::parse_meta_jsonl_bytes_tolerant(&raw);
+                insert_meta_records(tx, kb, &eid_str, &ledger.active_records)?;
+                if let Some(first) = ledger.skipped_lines.first() {
                     warnings.push(format!(
-                        "{kb}:{}: corrupt meta ledger: {}",
-                        mf.rel_path, err.message
+                        "{kb}:{}: corrupt meta ledger ({} malformed line(s); first at line {}: {})",
+                        mf.rel_path,
+                        ledger.skipped_lines.len(),
+                        first.line_number,
+                        first.error
                     ));
                     "corrupt_meta"
+                } else {
+                    "meta"
                 }
-            },
+            }
             Err(err) => {
                 warnings.push(format!(
                     "{kb}:{}: unreadable meta ledger: {err}",
@@ -455,51 +459,6 @@ fn sync_meta_files(
             }
         };
         upsert_file_stat(tx, kb, mf, kind, &eid_str)?;
-    }
-    Ok(())
-}
-
-fn resolve_hashed_meta_entry_id(tx: &Transaction<'_>, kb: &str, fname: &str) -> Option<String> {
-    let mut stmt = tx
-        .prepare_cached(
-            "SELECT id FROM idx_entry WHERE kb = ?1 AND (length(id) > 180 OR instr(id, '/') > 0 OR instr(id, '%') > 0)",
-        )
-        .ok()?;
-    let found = stmt
-        .query_map(params![kb], |r| r.get::<_, String>(0))
-        .ok()?
-        .flatten()
-        .find(|id| {
-            EntryId::parse_lenient(id).is_ok_and(|eid| eid.encoded_meta_filename() == fname)
-        });
-    drop(stmt);
-    found
-}
-
-fn insert_meta_records(
-    tx: &Transaction<'_>,
-    kb: &str,
-    eid: &str,
-    records: &[fes2_model::MetaRecord],
-) -> Result<(), FesError> {
-    let mut stmt = tx
-        .prepare_cached(
-            "INSERT INTO idx_meta_record (kb, id, seq, record_id, ts_ns, kind, record_json)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        )
-        .map_err(sql_err)?;
-    for (seq, rec) in records.iter().enumerate() {
-        let json = serde_json::to_string(rec).unwrap_or_else(|_| "{}".to_owned());
-        stmt.execute(params![
-            kb,
-            eid,
-            i64::try_from(seq).unwrap_or(0),
-            rec.id,
-            dt_to_sortable_ns(rec.ts),
-            rec.kind.as_str(),
-            json,
-        ])
-        .map_err(sql_err)?;
     }
     Ok(())
 }

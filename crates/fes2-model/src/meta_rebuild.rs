@@ -3,30 +3,16 @@
 
 use crate::error::FesError;
 use crate::jcs::{compute_item_value_hash, jcs_sha256_value_hash};
-use crate::meta::{MetaKind, MetaRecord};
+use crate::meta::MetaRecord;
 use crate::meta_decl::MetaFieldDecl;
+pub use crate::meta_ledger::{
+    active_records_after_delete, is_delete_boundary_record, parse_meta_jsonl_bytes_tolerant,
+    parse_meta_jsonl_tolerant, ParsedMetaLedger, SkippedMetaLine,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
-
-/// One skipped malformed line from tolerant `.kb/meta/` JSONL parsing.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct SkippedMetaLine {
-    pub line_number: usize,
-    pub error: String,
-}
-
-/// Result of tolerant `.kb/meta/<encoded>.jsonl` parsing with delete-boundary slicing.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ParsedMetaLedger {
-    /// All valid records parsed from the file (including before any `deleted` boundary).
-    pub all_records: Vec<MetaRecord>,
-    /// Active records strictly AFTER the latest `work_log` record with `verdict == "deleted"`.
-    pub active_records: Vec<MetaRecord>,
-    /// Malformed non-blank JSON lines skipped during tolerant parsing.
-    pub skipped_lines: Vec<SkippedMetaLine>,
-}
 
 /// Diagnostic entry for a stale or orphaned meta record encountered during rebuild.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -46,51 +32,6 @@ pub struct RebuiltMetaFields {
     pub stale_records: Vec<MetaRebuildDiagnostic>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub orphaned_records: Vec<MetaRebuildDiagnostic>,
-}
-
-/// Returns `true` when `record` marks a deletion boundary (`work_log` with `verdict: "deleted"` or `data.tombstone: true`).
-pub fn is_delete_boundary_record(record: &MetaRecord) -> bool {
-    record.kind == MetaKind::WorkLog
-        && (record
-            .verdict
-            .as_deref()
-            .is_some_and(|v| v.eq_ignore_ascii_case("deleted"))
-            || record.data.get("tombstone") == Some(&Value::Bool(true)))
-}
-
-/// Slices `records` to only those strictly AFTER the latest delete boundary, so a re-created
-/// entry with the same ID never reads historical records from before deletion.
-pub fn active_records_after_delete(records: &[MetaRecord]) -> &[MetaRecord] {
-    match records.iter().rposition(is_delete_boundary_record) {
-        Some(idx) => &records[idx + 1..],
-        None => records,
-    }
-}
-
-/// Tolerantly parses `.kb/meta/<encoded>.jsonl`: skips blank lines and malformed lines (recording
-/// them in `skipped_lines`) and slices `active_records` after the latest `deleted` boundary.
-pub fn parse_meta_jsonl_tolerant(raw: &str) -> ParsedMetaLedger {
-    let mut all_records = Vec::new();
-    let mut skipped_lines = Vec::new();
-    for (idx, line) in raw.lines().enumerate() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        match serde_json::from_str::<MetaRecord>(trimmed) {
-            Ok(rec) => all_records.push(rec),
-            Err(err) => skipped_lines.push(SkippedMetaLine {
-                line_number: idx + 1,
-                error: err.to_string(),
-            }),
-        }
-    }
-    let active_records = active_records_after_delete(&all_records).to_vec();
-    ParsedMetaLedger {
-        all_records,
-        active_records,
-        skipped_lines,
-    }
 }
 
 /// Extracts a trimmed non-empty string key from a JSON scalar (`String` or `Number`).

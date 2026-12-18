@@ -122,6 +122,9 @@ pub(crate) fn render_meta_text(m: &MetaOutcome, view: RenderView) -> String {
         s_in(&m.id),
         epistemic_badge(m.epistemic.state),
     )];
+    for warn in &m.warnings {
+        lines.push(format!("  warning: {}", s_in(warn)));
+    }
     let resolved_ids: HashSet<&str> = m
         .records
         .iter()

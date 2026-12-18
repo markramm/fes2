@@ -228,32 +228,20 @@ fn load_existing_meta_records(
     entry_id: &str,
     outcome: &mut MigrateOutcome,
 ) -> Result<(Option<String>, Vec<MetaRecord>), FesError> {
-    let raw = std::fs::read_to_string(path).map_err(|e| {
+    let raw_bytes = std::fs::read(path).map_err(|e| {
         FesError::new(
             ErrorCode::IoError,
             format!("failed reading '{}': {e}", path.display()),
         )
     })?;
-    match parse_meta_jsonl(&raw) {
-        Ok(records) => Ok((Some(raw), records)),
-        Err(err) => {
-            outcome.warnings.push(format!(
-                "existing meta ledger '{}:{}' had invalid JSONL ({}); preserving valid lines",
-                prep.name, entry_id, err.message
-            ));
-            let mut valid = Vec::new();
-            for line in raw.lines() {
-                let trimmed = line.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-                if let Ok(rec) = serde_json::from_str::<MetaRecord>(trimmed) {
-                    valid.push(rec);
-                }
-            }
-            Ok((Some(raw), valid))
-        }
+    let ledger = fes2_model::parse_meta_jsonl_bytes_tolerant(&raw_bytes);
+    if let Some(first) = ledger.skipped_lines.first() {
+        outcome.warnings.push(format!(
+            "existing meta ledger '{}:{}' had invalid JSONL (line {}: {}); preserving valid lines",
+            prep.name, entry_id, first.line_number, first.error
+        ));
     }
+    Ok((String::from_utf8(raw_bytes).ok(), ledger.all_records))
 }
 
 fn merge_meta_records(existing: &mut Vec<MetaRecord>, incoming: &[MetaRecord]) -> (usize, bool) {

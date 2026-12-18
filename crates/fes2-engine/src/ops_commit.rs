@@ -6,11 +6,9 @@ use crate::ops_commit_git::{
     run_git_ro, run_git_rw, KbGitScope, UnbornCommitLock, DEFAULT_LOCK_RETRY_BUDGET,
 };
 use crate::ops_commit_path::ensure_path_within_kb;
-use crate::ops_meta::is_delete_tombstone;
 use crate::ops_read::locate_entry;
 use fes2_index::SqliteIndex;
 use fes2_model::{Capability, CommitOutcome, CommitRequest, EntryId, ErrorCode, FesError};
-use fes2_patch::parse_meta_jsonl;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -93,13 +91,10 @@ fn kb_repo_layout(handle: &KbHandle) -> Result<(PathBuf, PathBuf, PathBuf), FesE
 }
 
 fn meta_file_has_delete_tombstone(abs_path: &Path) -> bool {
-    let Ok(raw) = std::fs::read_to_string(abs_path) else {
+    let Ok(bytes) = std::fs::read(abs_path) else {
         return false;
     };
-    let Ok(records) = parse_meta_jsonl(&raw) else {
-        return false;
-    };
-    records.last().is_some_and(is_delete_tombstone)
+    fes2_model::parse_meta_jsonl_bytes_tolerant(&bytes).ended_at_delete_boundary
 }
 
 fn collect_live_entry_paths(

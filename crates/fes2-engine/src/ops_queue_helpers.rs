@@ -14,7 +14,7 @@ use fes2_model::{
     is_default_settled_status, split_entry_ref, Capability, EntryId, FesError, LeaseRecord,
     MetaKind, MetaRecord, QueueItem, TypeSpec,
 };
-use fes2_patch::{parse_entry_lenient, parse_meta_jsonl};
+use fes2_patch::parse_entry_lenient;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -311,10 +311,8 @@ pub(crate) fn missing_board_gates(
         .iter()
         .any(|g| g.starts_with("has_meta:"))
         .then(|| {
-            EntryId::parse_lenient(id)
-                .ok()
-                .and_then(|eid| handle.read_meta_raw(&eid).ok().flatten())
-                .and_then(|m| parse_meta_jsonl(&m).ok())
+            handle
+                .read_active_meta_records_by_id(id)
                 .unwrap_or_default()
         });
     let mut missing = Vec::new();

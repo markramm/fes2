@@ -2,9 +2,8 @@ use crate::fs_atomic::{atomic_write_bytes, ensure_self_ignored_dir, sync_dir};
 use crate::fs_lock::KbWriteLock;
 use crate::library::KbHandle;
 use crate::ops_meta::append_meta_record_line;
-use crate::ops_write_paths::{read_meta_file_safe, resolve_contained_md_path};
+use crate::ops_write_paths::{read_meta_file_bytes_safe, resolve_contained_md_path};
 use fes2_model::{EntryId, ErrorCode, FesError, MetaRecord};
-use fes2_patch::parse_meta_jsonl;
 use serde::{Deserialize, Serialize};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -226,17 +225,20 @@ fn apply_pending_delete_record(
         }
     } else if !record.purge_meta && !handle.schema().has_unsupported_meta_format() {
         if let Some(tombstone) = &record.tombstone {
-            let existing_raw = read_meta_file_safe(handle, &eid)?;
-            let already_recorded = match existing_raw.as_deref() {
-                Some(raw) => parse_meta_jsonl(raw)?.iter().any(|r| r.id == tombstone.id),
+            let existing_bytes = read_meta_file_bytes_safe(handle, &eid)?;
+            let already_recorded = match existing_bytes.as_deref() {
+                Some(bytes) => fes2_model::parse_meta_jsonl_bytes_tolerant(bytes)
+                    .all_records
+                    .iter()
+                    .any(|r| r.id == tombstone.id),
                 None => false,
             };
             if !already_recorded {
-                if let Some(raw) = existing_raw.as_deref() {
-                    if !raw.is_empty() && !raw.ends_with('\n') {
-                        let mut normalized = raw.to_owned();
-                        normalized.push('\n');
-                        atomic_write_bytes(&meta_path, normalized.as_bytes())?;
+                if let Some(bytes) = existing_bytes.as_deref() {
+                    if !bytes.is_empty() && !bytes.ends_with(b"\n") {
+                        let mut normalized = bytes.to_vec();
+                        normalized.push(b'\n');
+                        atomic_write_bytes(&meta_path, &normalized)?;
                     }
                 }
                 append_meta_record_line(handle, &eid, tombstone)?;

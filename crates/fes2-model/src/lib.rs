@@ -13,6 +13,7 @@ pub mod jcs;
 pub mod json_schema;
 pub mod meta;
 pub mod meta_decl;
+pub mod meta_ledger;
 pub mod meta_rebuild;
 pub mod outcome;
 mod outcome_lint;
@@ -71,8 +72,9 @@ pub use meta_rebuild::{
     active_records_after_delete, compute_object_split_value_hash, extract_item_id,
     extract_list_item_key, extract_record_item_key, extract_source_ref,
     filter_list_items_for_remove, get_nested_key, insert_nested_key, is_delete_boundary_record,
-    is_internal_meta_record, parse_meta_jsonl_tolerant, rebuild_meta_fields, remove_nested_key,
-    value_as_key_str, MetaRebuildDiagnostic, ParsedMetaLedger, RebuiltMetaFields, SkippedMetaLine,
+    is_internal_meta_record, parse_meta_jsonl_bytes_tolerant, parse_meta_jsonl_tolerant,
+    rebuild_meta_fields, remove_nested_key, value_as_key_str, MetaRebuildDiagnostic,
+    ParsedMetaLedger, RebuiltMetaFields, SkippedMetaLine,
 };
 pub use outcome::{
     BrokenLinkBreakdown, BrokenLinkClassification, CacheGcEntry, CacheGcOutcome, EntryHit,

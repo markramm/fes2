@@ -3,7 +3,7 @@ use crate::ops_queue_gates::{
     effective_worker, ensure_lease_owner_or_force, require_claimable_entry, LeaseOwnerCheck,
 };
 use crate::ops_read::locate_entry;
-use crate::ops_write::exec_patch;
+use crate::ops_write_lock::exec_patch_for_expected_id;
 use fes2_index::SqliteIndex;
 use fes2_model::{Capability, FesError, PatchOp, PatchRequest, QueueUnparkRequest, WriteOutcome};
 
@@ -41,16 +41,18 @@ pub fn exec_queue_unpark(
         });
     }
 
-    exec_patch(
+    let (_, raw_id_or_path) = fes2_model::split_entry_ref(&req.id);
+    exec_patch_for_expected_id(
         scoped,
         index,
         &PatchRequest {
             kb: Some(handle.name().to_owned()),
-            id: rel_path,
+            id: raw_id_or_path.to_owned(),
             expect_hash: req.expect_hash.clone(),
             ops,
             dry_run: req.dry_run,
             ..PatchRequest::default()
         },
+        &clean_id,
     )
 }

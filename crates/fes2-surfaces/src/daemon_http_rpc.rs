@@ -142,7 +142,7 @@ fn parse_batch_array(body: &[u8]) -> Result<Vec<Value>, FesError> {
 }
 
 const HTTP_CAS_SUGGESTION: &str =
-    "Fetch the entry with 'get' or 'orient' first and supply its content_hash as expect_hash.";
+    "Fetch the full entry with 'get' (without max_body_lines; or 'orient' when body_truncated is false) first and supply its untruncated content_hash as expect_hash.";
 
 fn has_non_empty_hash(hash: Option<&str>) -> bool {
     hash.is_some_and(|s| !s.trim().is_empty())

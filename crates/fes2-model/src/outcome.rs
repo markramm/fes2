@@ -254,6 +254,8 @@ pub struct MetaOutcome {
     pub id: String,
     pub records: Vec<MetaRecordWithStatus>,
     pub epistemic: EpistemicSummary,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

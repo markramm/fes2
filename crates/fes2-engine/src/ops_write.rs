@@ -5,10 +5,12 @@ use crate::ops_delete_journal::{
     build_delete_tombstone, execute_durable_delete, reconcile_pending_deletes_locked,
     unlink_duplicate_entry_only,
 };
-use crate::ops_read::locate_entry;
 use crate::ops_write_cas::{
     compute_changed_layers, compute_entry_hashes, verify_delete_cas, verify_move_cas,
     verify_patch_cas, EntryLayerHashes,
+};
+use crate::ops_write_lock::{
+    acquire_locked_entry_target, coerce_patch_ops, resolve_patch_target_type, LockedEntryTarget,
 };
 use crate::ops_write_meta::{
     append_patch_stale_records, reconcile_patch_split_meta, simulate_dry_run_epistemic,
@@ -18,8 +20,8 @@ use crate::ops_write_paths::{
     validate_move_destination,
 };
 use crate::validate::{
-    coerce_fields_for_type, ensure_unique_entry_id, prepare_new_entry, validate_entry_fields,
-    validate_patch_fields, validate_state_transition, PatchValidationInput,
+    ensure_unique_entry_id, prepare_new_entry, validate_entry_fields, validate_patch_fields,
+    validate_state_transition, PatchValidationInput,
 };
 use crate::validate_state_rules::check_unique_while_open;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
@@ -142,19 +144,18 @@ pub fn exec_patch(
     index: &mut SqliteIndex,
     req: &PatchRequest,
 ) -> Result<WriteOutcome, FesError> {
-    let (handle, clean_id, rel_path) =
-        locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Write)?;
-    let guard = KbWriteLock::acquire(handle)?;
+    let locked =
+        acquire_locked_entry_target(scoped, index, req.kb.as_deref(), &req.id, Capability::Write)?;
     exec_patch_locked(
         scoped,
         index,
         &LockedPatchTarget {
-            handle,
-            clean_id: &clean_id,
-            rel_path: &rel_path,
+            handle: locked.handle,
+            clean_id: &locked.clean_id,
+            rel_path: &locked.rel_path,
         },
         req,
-        &guard,
+        &locked.guard,
     )
 }
 
@@ -173,7 +174,7 @@ pub(crate) fn exec_patch_locked(
     let abs_path = resolve_contained_md_path(handle, rel_path, "patch")?;
     let current_raw = handle.read_entry_raw(rel_path)?;
     let before_hashes = compute_entry_hashes(&current_raw);
-    verify_patch_cas(clean_id, &before_hashes, req)?;
+    verify_patch_cas(handle.name(), clean_id, &before_hashes, req)?;
 
     let before_parsed = parse_entry_lenient(&current_raw, clean_id)?;
     let before_type = before_parsed
@@ -379,70 +380,27 @@ fn transitions_into_settled(
     before_val != Some(after_val) && tspec.is_status_settled(after_val)
 }
 
-fn resolve_patch_target_type<'a>(before_type: &'a str, ops: &'a [PatchOp]) -> &'a str {
-    ops.iter()
-        .rev()
-        .find_map(|op| match op {
-            PatchOp::Set { field, value } if field == "type" => value.as_str(),
-            PatchOp::Set { .. }
-            | PatchOp::Append { .. }
-            | PatchOp::Remove { .. }
-            | PatchOp::Unset { .. }
-            | PatchOp::ReplaceSection { .. }
-            | PatchOp::AppendSection { .. }
-            | PatchOp::ReplaceBlock { .. }
-            | PatchOp::ReplaceBody { .. } => None,
-        })
-        .unwrap_or(before_type)
-}
-
-fn coerce_patch_ops(handle: &KbHandle, entry_type: &str, ops: &[PatchOp]) -> Vec<PatchOp> {
-    let tspec_opt = handle.schema().get_type_spec(entry_type);
-    ops.iter()
-        .map(|op| match op {
-            PatchOp::Set { field, value } => {
-                let coerced_val = if let Some(tspec) = tspec_opt {
-                    let mut tmp = std::collections::BTreeMap::new();
-                    tmp.insert(field.clone(), value.clone());
-                    let mut coerced = coerce_fields_for_type(tspec, &tmp);
-                    coerced.remove(field).unwrap_or_else(|| value.clone())
-                } else if matches!(field.as_str(), "tags" | "aliases")
-                    && !value.is_array()
-                    && !value.is_null()
-                {
-                    serde_json::Value::Array(vec![value.clone()])
-                } else {
-                    value.clone()
-                };
-                PatchOp::Set {
-                    field: field.clone(),
-                    value: coerced_val,
-                }
-            }
-            other @ (PatchOp::Append { .. }
-            | PatchOp::Remove { .. }
-            | PatchOp::Unset { .. }
-            | PatchOp::ReplaceSection { .. }
-            | PatchOp::AppendSection { .. }
-            | PatchOp::ReplaceBlock { .. }
-            | PatchOp::ReplaceBody { .. }) => other.clone(),
-        })
-        .collect()
-}
-
 pub fn exec_move(
     scoped: &ScopedLibrary<'_>,
     index: &mut SqliteIndex,
     req: &MoveRequest,
 ) -> Result<WriteOutcome, FesError> {
-    let (handle, clean_id, old_rel) =
-        locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Write)?;
-    let _guard = KbWriteLock::acquire(handle)?;
-    reconcile_pending_deletes_locked(handle)?;
+    let LockedEntryTarget {
+        handle,
+        guard: _guard,
+        clean_id,
+        rel_path: old_rel,
+    } = acquire_locked_entry_target(scoped, index, req.kb.as_deref(), &req.id, Capability::Write)?;
     let old_abs = resolve_contained_md_path(handle, &old_rel, "source")?;
     let source_raw = handle.read_entry_raw(&old_rel)?;
     let hashes = compute_entry_hashes(&source_raw);
-    verify_move_cas(&clean_id, &hashes, req.expect_hash.as_deref(), req.force)?;
+    verify_move_cas(
+        handle.name(),
+        &clean_id,
+        &hashes,
+        req.expect_hash.as_deref(),
+        req.force,
+    )?;
     let new_abs = validate_move_destination(handle, &clean_id, &source_raw, &req.new_rel_path)?;
     if std::fs::symlink_metadata(&new_abs).is_ok() {
         return Err(FesError::new(
@@ -511,16 +469,24 @@ pub fn exec_delete(
     index: &mut SqliteIndex,
     req: &DeleteRequest,
 ) -> Result<WriteOutcome, FesError> {
-    let (handle, clean_id, rel_path) =
-        locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Admin)?;
-    let _guard = KbWriteLock::acquire(handle)?;
-    reconcile_pending_deletes_locked(handle)?;
+    let LockedEntryTarget {
+        handle,
+        guard: _guard,
+        clean_id,
+        rel_path,
+    } = acquire_locked_entry_target(scoped, index, req.kb.as_deref(), &req.id, Capability::Admin)?;
     if req.purge_meta {
         crate::ops_meta::require_supported_meta_format_for_write(handle)?;
     }
     let raw = handle.read_entry_raw(&rel_path)?;
     let hashes = compute_entry_hashes(&raw);
-    verify_delete_cas(&clean_id, &hashes, req.expect_hash.as_deref(), req.force)?;
+    verify_delete_cas(
+        handle.name(),
+        &clean_id,
+        &hashes,
+        req.expect_hash.as_deref(),
+        req.force,
+    )?;
     if req.dry_run {
         let scope = scoped.read_scope();
         let ep_state = compute_epistemic_summary(index, handle.name(), &clean_id, &scope)

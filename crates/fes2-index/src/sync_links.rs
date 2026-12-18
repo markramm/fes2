@@ -372,3 +372,52 @@ pub(crate) fn index_format1_links(
     }
     Ok(())
 }
+
+pub(crate) fn resolve_hashed_meta_entry_id(
+    tx: &Transaction<'_>,
+    kb: &str,
+    fname: &str,
+) -> Option<String> {
+    let mut stmt = tx
+        .prepare_cached(
+            "SELECT id FROM idx_entry WHERE kb = ?1 AND (length(id) > 180 OR instr(id, '/') > 0 OR instr(id, '%') > 0)",
+        )
+        .ok()?;
+    let found = stmt
+        .query_map(params![kb], |r| r.get::<_, String>(0))
+        .ok()?
+        .flatten()
+        .find(|id| {
+            EntryId::parse_lenient(id).is_ok_and(|eid| eid.encoded_meta_filename() == fname)
+        });
+    drop(stmt);
+    found
+}
+
+pub(crate) fn insert_meta_records(
+    tx: &Transaction<'_>,
+    kb: &str,
+    eid: &str,
+    records: &[fes2_model::MetaRecord],
+) -> Result<(), FesError> {
+    let mut stmt = tx
+        .prepare_cached(
+            "INSERT INTO idx_meta_record (kb, id, seq, record_id, ts_ns, kind, record_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        )
+        .map_err(sql_err)?;
+    for (seq, rec) in records.iter().enumerate() {
+        let json = serde_json::to_string(rec).unwrap_or_else(|_| "{}".to_owned());
+        stmt.execute(params![
+            kb,
+            eid,
+            i64::try_from(seq).unwrap_or(0),
+            rec.id,
+            crate::sync_entry::dt_to_sortable_ns(rec.ts),
+            rec.kind.as_str(),
+            json,
+        ])
+        .map_err(sql_err)?;
+    }
+    Ok(())
+}

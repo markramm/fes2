@@ -3,12 +3,11 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use fes2_model::{
-    parse_meta_jsonl_tolerant, rebuild_meta_fields, Capability, EntryHit, EntryId, EntryProjection,
-    FesError, MetaRecordWithStatus,
+    rebuild_meta_fields, Capability, EntryHit, EntryId, EntryProjection, FesError,
+    MetaRecordWithStatus, SkippedMetaLine,
 };
 use fes2_patch::{
     compute_stale_anchor_diff, evaluate_verification_with_superseded_layers, parse_entry_lenient,
-    parse_meta_jsonl,
 };
 use std::collections::BTreeMap;
 
@@ -24,6 +23,26 @@ pub(crate) fn truncate_body_lines(
         (all_lines[..max_l].join("\n"), true)
     } else {
         (full_body.to_owned(), false)
+    }
+}
+
+pub(crate) fn format_skipped_meta_warning(
+    eid: &EntryId,
+    skipped: &[SkippedMetaLine],
+) -> Option<String> {
+    let first = skipped.first()?;
+    Some(format!(
+        ".kb/meta/{}: skipped {} malformed line(s) (first at line {}: {})",
+        eid.encoded_meta_filename(),
+        skipped.len(),
+        first.line_number,
+        first.error
+    ))
+}
+
+fn push_unique_warning(warnings: &mut Vec<String>, warn: String) {
+    if !warnings.contains(&warn) {
+        warnings.push(warn);
     }
 }
 
@@ -45,21 +64,11 @@ pub(crate) fn hydrate_entry_meta_fields(
         proj.meta_fields = Some(BTreeMap::new());
         return Ok(());
     }
-    let records = match handle.read_meta_raw(eid)? {
-        Some(raw) => {
-            let ledger = parse_meta_jsonl_tolerant(&raw);
-            for skipped in ledger.skipped_lines {
-                proj.warnings.push(format!(
-                    ".kb/meta/{}: skipped malformed line {}: {}",
-                    eid.encoded_meta_filename(),
-                    skipped.line_number,
-                    skipped.error
-                ));
-            }
-            ledger.active_records
-        }
-        None => Vec::new(),
-    };
+    let ledger = handle.read_meta_ledger(eid)?;
+    if let Some(warn) = format_skipped_meta_warning(eid, &ledger.skipped_lines) {
+        push_unique_warning(&mut proj.warnings, warn);
+    }
+    let records = ledger.active_records;
     let rebuilt = rebuild_meta_fields(&proj.fields, &records, &declared);
     for st in &rebuilt.stale_records {
         proj.warnings.push(format!(
@@ -155,10 +164,7 @@ pub(crate) fn hydrate_query_hits_meta_fields(
             },
             Err(_) => hit.fields.clone(),
         };
-        let records = match handle.read_meta_raw(&eid)? {
-            Some(raw) => parse_meta_jsonl_tolerant(&raw).active_records,
-            None => Vec::new(),
-        };
+        let records = handle.read_active_meta_records(&eid)?;
         let rebuilt = rebuild_meta_fields(&fm_fields, &records, &declared);
         hit.meta_fields = Some(rebuilt.fields);
     }
@@ -171,16 +177,23 @@ pub(crate) fn read_meta_with_status(
     parsed: &fes2_patch::ParsedEntry,
     known_kbs: &[String],
 ) -> Result<Vec<MetaRecordWithStatus>, FesError> {
-    let Some(raw) = handle.read_meta_raw(eid)? else {
-        return Ok(Vec::new());
-    };
-    let raw_recs = parse_meta_jsonl(&raw).map_err(|err| {
-        FesError::new(
-            err.code,
-            format!(".kb/meta/{}: {}", eid.encoded_meta_filename(), err.message),
-        )
-    })?;
-    let recs = fes2_model::active_records_after_delete(&raw_recs).to_vec();
+    Ok(read_meta_with_status_and_warnings(handle, eid, parsed, known_kbs)?.0)
+}
+
+pub(crate) fn read_meta_with_status_and_warnings(
+    handle: &KbHandle,
+    eid: &EntryId,
+    parsed: &fes2_patch::ParsedEntry,
+    known_kbs: &[String],
+) -> Result<(Vec<MetaRecordWithStatus>, Vec<String>), FesError> {
+    let ledger = handle.read_meta_ledger(eid)?;
+    if ledger.all_records.is_empty() && ledger.skipped_lines.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let warnings = format_skipped_meta_warning(eid, &ledger.skipped_lines)
+        .into_iter()
+        .collect();
+    let recs = ledger.active_records;
     let mut superseded_by: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
     let policy = &handle.schema().epistemic;
@@ -221,7 +234,7 @@ pub(crate) fn read_meta_with_status(
         }
     }
     let superseded_layers = crate::ops_artifact_store::load_kb_superseded_layers(handle)?;
-    Ok(recs
+    let records_with_status = recs
         .into_iter()
         .map(|record| {
             let verification_status = (record.kind == fes2_model::MetaKind::Verification)
@@ -251,5 +264,6 @@ pub(crate) fn read_meta_with_status(
                 stale_diff,
             }
         })
-        .collect())
+        .collect();
+    Ok((records_with_status, warnings))
 }

@@ -58,6 +58,7 @@ mod ops_schema;
 mod ops_sync;
 mod ops_write;
 mod ops_write_cas;
+mod ops_write_lock;
 mod ops_write_meta;
 mod ops_write_paths;
 pub mod registry;

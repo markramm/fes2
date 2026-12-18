@@ -224,13 +224,16 @@ fn load_entry_projection_with_opts(
 
     let eid = EntryId::parse_lenient(id)?;
     let known_kbs = scoped.all_library_kb_names();
-    let meta_tail = read_meta_with_status(handle, &eid, &parsed, &known_kbs)?;
-    let warnings = handle
+    let (meta_tail, meta_warnings) = crate::ops_read_meta::read_meta_with_status_and_warnings(
+        handle, &eid, &parsed, &known_kbs,
+    )?;
+    let mut warnings: Vec<String> = handle
         .schema()
         .unsupported_meta_format_warning(handle.name())
         .into_iter()
         .collect();
-    Ok(EntryProjection {
+    warnings.extend(meta_warnings);
+    let mut proj = EntryProjection {
         library: scoped.library_name().to_owned(),
         entry_ref: format!("{}:{id}", handle.name()),
         kb: handle.name().to_owned(),
@@ -256,7 +259,9 @@ fn load_entry_projection_with_opts(
         meta_tail_omitted: std::collections::BTreeMap::new(),
         from_index: false,
         warnings,
-    })
+    };
+    mark_projection_hashes_truncated(&mut proj);
+    Ok(proj)
 }
 
 pub(crate) fn load_entry_projection_from_index(
@@ -317,7 +322,7 @@ fn load_entry_projection_from_index_with_opts(
         .and_then(|h| h.schema().unsupported_meta_format_warning(h.name()))
         .into_iter()
         .collect();
-    Ok(EntryProjection {
+    let mut proj = EntryProjection {
         library: scoped.library_name().to_owned(),
         entry_ref: format!("{kb}:{id}"),
         kb: kb.to_owned(),
@@ -343,7 +348,25 @@ fn load_entry_projection_from_index_with_opts(
         meta_tail_omitted: std::collections::BTreeMap::new(),
         from_index: true,
         warnings,
-    })
+    };
+    mark_projection_hashes_truncated(&mut proj);
+    Ok(proj)
+}
+
+fn mark_hash_truncated(hash: &mut String) {
+    if !hash.is_empty() && !hash.starts_with("truncated:") {
+        *hash = format!("truncated:{hash}");
+    }
+}
+
+/// Prefixes non-empty `content_hash` and `body_hash` with `"truncated:"` whenever
+/// `proj.body_truncated` is `true`, leaving `frontmatter_hash` real on live reads for
+/// disjoint frontmatter-only CAS patches (`expect_frontmatter_hash`).
+pub(crate) fn mark_projection_hashes_truncated(proj: &mut EntryProjection) {
+    if proj.body_truncated {
+        mark_hash_truncated(&mut proj.content_hash);
+        mark_hash_truncated(&mut proj.body_hash);
+    }
 }
 
 pub fn exec_section(
@@ -427,7 +450,9 @@ pub fn exec_meta_list(
     let parsed = parse_entry_lenient(&raw, &clean_id)?;
     let eid = EntryId::parse_lenient(&clean_id)?;
     let known_kbs = scoped.all_library_kb_names();
-    let mut records = read_meta_with_status(handle, &eid, &parsed, &known_kbs)?;
+    let (mut records, warnings) = crate::ops_read_meta::read_meta_with_status_and_warnings(
+        handle, &eid, &parsed, &known_kbs,
+    )?;
     if let Some(filter_kind) = req.kind {
         records.retain(|r| r.record.kind == filter_kind);
     }
@@ -439,6 +464,7 @@ pub fn exec_meta_list(
         id: clean_id,
         records,
         epistemic,
+        warnings,
     })
 }
 
