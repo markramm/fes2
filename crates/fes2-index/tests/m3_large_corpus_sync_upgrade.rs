@@ -183,7 +183,11 @@ fn legacy_db_user_version_zero_upgrades_cleanly_on_read_and_sync() -> TestResult
     let ver: i64 = idx
         .connection()
         .query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    let expected_ver = if idx.has_rtree_support() { 301 } else { 300 };
+    let expected_ver = if idx.has_rtree_support() {
+        fes2_index::INDEX_SCHEMA_VERSION
+    } else {
+        fes2_index::INDEX_SCHEMA_VERSION_BASE
+    };
     assert_eq!(ver, expected_ver);
 
     // Read BEFORE sync_kb works cleanly via newly added columns & idx_meta_record table.

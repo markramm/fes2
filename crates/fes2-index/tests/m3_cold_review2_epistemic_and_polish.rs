@@ -283,20 +283,23 @@ fn rtree_upgrade_300_to_301_backfills_and_empty_date_sorts_last() -> TestResult 
     let tmp = TempDir::new()?;
     let db_path = seed_geo_dates_db(tmp.path())?;
 
-    // Downgrade to user_version = 300 without idx_location_rtree.
+    // Downgrade to base user_version without idx_location_rtree.
     {
         let raw = rusqlite::Connection::open(&db_path)?;
-        raw.execute_batch("DROP TABLE IF EXISTS idx_location_rtree; PRAGMA user_version = 300;")?;
+        raw.execute_batch(&format!(
+            "DROP TABLE IF EXISTS idx_location_rtree; PRAGMA user_version = {};",
+            fes2_index::INDEX_SCHEMA_VERSION_BASE
+        ))?;
     }
 
-    // Reopen with RTREE support: upgrade 300 -> 301 immediately backfills idx_location_rtree.
+    // Reopen with RTREE support: upgrade BASE -> RTREE immediately backfills idx_location_rtree.
     let idx = SqliteIndex::open(&db_path)?;
     let scope = ReadScope::from_kbs(["geo_dates"]);
     if idx.has_rtree_support() {
         let ver: i64 = idx
             .connection()
             .query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        assert_eq!(ver, 301);
+        assert_eq!(ver, fes2_index::INDEX_SCHEMA_VERSION);
         let rtree_cnt: i64 =
             idx.connection()
                 .query_row("SELECT COUNT(*) FROM idx_location_rtree", [], |r| r.get(0))?;

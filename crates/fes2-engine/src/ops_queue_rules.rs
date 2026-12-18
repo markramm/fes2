@@ -6,20 +6,20 @@ mod exclusions;
 pub(crate) use asks_rules::{parse_ask_or_fallback, AskExtractInput};
 pub(crate) use exclusions::{
     claimable_exclusion_reasons, is_excluded_for_retest_due, parse_claimable_exclusions,
-    wildcard_matches_ci, yaml_non_empty_strings, ClaimableExclusions,
+    wildcard_matches_ci, ClaimableExclusions,
 };
 
 use crate::library::KbHandle;
 use crate::ops_queue_durable::{
-    active_durable_claim_holder, inspect_disk_claim_state, latest_durable_claim_released_after,
-    DiskClaimQuery, DiskClaimState, DurableHolderQuery,
+    inspect_indexed_claim_state, latest_indexed_claim_released_after, DiskClaimState,
+    IndexedClaimQuery,
 };
 use crate::ops_queue_helpers::{BoardLaneSpec, ClaimableSlots};
 use chrono::{DateTime, NaiveDate, Utc};
-use fes2_index::{QueueEntryRow, SqliteIndex};
+use fes2_index::{IndexedDurableClaim, QueueEntryRow, SqliteIndex};
 use fes2_model::{
-    is_default_settled_status, ErrorCode, FesError, FieldType, LeaseRecord, QueueItem, ReadScope,
-    TypeSpec,
+    is_default_settled_status, ClaimableBinding, ErrorCode, FesError, FieldType, LeaseRecord,
+    QueueItem, ReadScope, TypeSpec,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -50,38 +50,19 @@ pub(crate) fn canonicalize_state_name(tspec: &TypeSpec, state_field: &str, raw: 
     raw.to_owned()
 }
 
-pub(crate) fn parse_claimable_policy_config(
-    proto_map: Option<&serde_yaml::Mapping>,
-) -> ClaimablePolicyConfig {
-    let Some(map) = proto_map else {
-        return ClaimablePolicyConfig::default();
-    };
-    let opt_str = |key: &str| -> Option<String> {
-        map.get(serde_yaml::Value::String(key.to_owned()))
-            .and_then(serde_yaml::Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-    };
-    let opt_bool = |key: &str| -> bool {
-        map.get(serde_yaml::Value::String(key.to_owned()))
-            .and_then(serde_yaml::Value::as_bool)
-            .unwrap_or(false)
-    };
-    let default_ttl_secs = map
-        .get(serde_yaml::Value::String("default_ttl_secs".to_owned()))
-        .and_then(serde_yaml::Value::as_u64);
-    let claimable_states: Vec<String> = yaml_non_empty_strings(map, "claimable_states")
-        .into_iter()
+pub(crate) fn parse_claimable_policy_config(claimable: &ClaimableBinding) -> ClaimablePolicyConfig {
+    let claimable_states = claimable
+        .claimable_states
+        .iter()
         .map(|s| s.to_ascii_lowercase())
         .collect();
     ClaimablePolicyConfig {
-        write_through: opt_bool("write_through"),
-        claimed_state: opt_str("claimed_state"),
-        release_state: opt_str("release_state"),
-        default_ttl_secs,
+        write_through: claimable.write_through,
+        claimed_state: claimable.claimed_state.clone(),
+        release_state: claimable.release_state.clone(),
+        default_ttl_secs: claimable.default_ttl_secs,
         claimable_states,
-        allow_reclaim_in_progress: opt_bool("allow_reclaim_in_progress"),
+        allow_reclaim_in_progress: claimable.allow_reclaim_in_progress,
     }
 }
 
@@ -129,40 +110,21 @@ impl ClaimableAskSlots {
     }
 }
 
-pub(crate) fn parse_claimable_ask_slots(
-    proto_map: Option<&serde_yaml::Mapping>,
-) -> ClaimableAskSlots {
-    let Some(map) = proto_map else {
-        return ClaimableAskSlots::default();
-    };
-    let opt_str = |m: &serde_yaml::Mapping, key: &str| -> Option<String> {
-        m.get(serde_yaml::Value::String(key.to_owned()))
-            .and_then(serde_yaml::Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-    };
-    let ask_fields = map
-        .get(serde_yaml::Value::String("ask_fields".to_owned()))
-        .and_then(serde_yaml::Value::as_mapping);
-    let mut raw_ask_fields = BTreeMap::new();
-    if let Some(af) = ask_fields {
-        for (k, v) in af {
-            if let (Some(ks), Some(vs)) = (
-                k.as_str().map(str::trim).filter(|s| !s.is_empty()),
-                v.as_str().map(str::trim).filter(|s| !s.is_empty()),
-            ) {
-                raw_ask_fields.insert(ks.to_owned(), vs.to_owned());
-            }
-        }
-    }
-    let ask_for_field =
-        opt_str(map, "ask_for").or_else(|| ask_fields.and_then(|af| opt_str(af, "for")));
-    let ask_kind_field =
-        opt_str(map, "ask_kind").or_else(|| ask_fields.and_then(|af| opt_str(af, "kind")));
-    let park_until_field = opt_str(map, "park_until")
-        .or_else(|| ask_fields.and_then(|af| opt_str(af, "park_until")))
-        .or_else(|| ask_fields.and_then(|af| opt_str(af, "expires")));
+pub(crate) fn parse_claimable_ask_slots(claimable: &ClaimableBinding) -> ClaimableAskSlots {
+    let raw_ask_fields = claimable.ask_fields.clone();
+    let ask_for_field = claimable
+        .ask_for
+        .clone()
+        .or_else(|| raw_ask_fields.get("for").cloned());
+    let ask_kind_field = claimable
+        .ask_kind
+        .clone()
+        .or_else(|| raw_ask_fields.get("kind").cloned());
+    let park_until_field = claimable
+        .park_until
+        .clone()
+        .or_else(|| raw_ask_fields.get("park_until").cloned())
+        .or_else(|| raw_ask_fields.get("expires").cloned());
     ClaimableAskSlots {
         ask_for_field,
         ask_kind_field,
@@ -212,13 +174,13 @@ pub(crate) struct BuiltQueueRow {
     pub exclusion_reasons: Vec<String>,
 }
 
-fn reconcile_row_lease_with_disk(
+fn reconcile_row_lease_with_indexed_claim(
     handle: &KbHandle,
     row: &QueueEntryRow,
     disk_status: &str,
     fields: &serde_json::Map<String, Value>,
     slots: &ClaimableSlots,
-    lease: Option<LeaseRecord>,
+    (lease, indexed_claim): (Option<LeaseRecord>, Option<&IndexedDurableClaim>),
 ) -> (Option<LeaseRecord>, String) {
     let current_assignee = fields
         .get(&slots.assignee_field)
@@ -228,14 +190,13 @@ fn reconcile_row_lease_with_disk(
     let tspec_opt = handle.schema().get_type_spec(&row.entry_type);
     if slots.write_through {
         if let Some(tspec) = tspec_opt {
-            let disk_state = inspect_disk_claim_state(&DiskClaimQuery {
-                handle,
+            let disk_state = inspect_indexed_claim_state(&IndexedClaimQuery {
                 tspec,
                 slots,
-                clean_id: &row.id,
                 disk_status,
                 current_assignee,
                 enforce_frontmatter_holder: true,
+                indexed_claim,
             });
             return match disk_state {
                 DiskClaimState::Active { holder, .. } => {
@@ -248,18 +209,18 @@ fn reconcile_row_lease_with_disk(
             };
         }
     }
-    let lease =
-        lease.filter(|l| !latest_durable_claim_released_after(handle, &row.id, l.claimed_at));
+    let lease = lease.filter(|l| !latest_indexed_claim_released_after(indexed_claim, l.claimed_at));
     let durable_claimed = lease.is_none()
         && tspec_opt.is_some_and(|tspec| {
-            active_durable_claim_holder(&DurableHolderQuery {
-                handle,
+            inspect_indexed_claim_state(&IndexedClaimQuery {
                 tspec,
                 slots,
-                clean_id: &row.id,
                 disk_status,
                 current_assignee,
+                enforce_frontmatter_holder: false,
+                indexed_claim,
             })
+            .active_holder()
             .is_some()
         });
     let effective_status = if lease.is_some() || durable_claimed {
@@ -275,6 +236,7 @@ pub(crate) fn build_queue_item_from_row(
     row: QueueEntryRow,
     slots: &ClaimableSlots,
     lease: Option<LeaseRecord>,
+    indexed_claim: Option<&IndexedDurableClaim>,
 ) -> BuiltQueueRow {
     let kb_name = handle.name();
     let fields: serde_json::Map<String, Value> =
@@ -285,8 +247,14 @@ pub(crate) fn build_queue_item_from_row(
         .or_else(|| fields.get("status").and_then(Value::as_str))
         .unwrap_or("open")
         .to_owned();
-    let (lease, effective_status) =
-        reconcile_row_lease_with_disk(handle, &row, &disk_status, &fields, slots, lease);
+    let (lease, effective_status) = reconcile_row_lease_with_indexed_claim(
+        handle,
+        &row,
+        &disk_status,
+        &fields,
+        slots,
+        (lease, indexed_claim),
+    );
     let priority = fields
         .get(&slots.priority_field)
         .and_then(fes2_model::value_as_key_str);

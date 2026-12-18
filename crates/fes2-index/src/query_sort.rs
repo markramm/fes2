@@ -1,9 +1,13 @@
 use crate::query_facets::load_scalar_sort_map;
 use crate::query_protocol::ProtocolWherePlan;
 use crate::query_protocol_agg::{parse_protocol_sort, sort_by_protocol, ProtocolSortTarget};
+use crate::query_validate_protocol::{
+    any_searched_kb_binds_protocol, is_declared_nested_object_path, protocol_sort_target_table,
+};
 use crate::schema_sql::SqliteIndex;
-use fes2_model::{ErrorCode, FesError};
+use fes2_model::{ErrorCode, FesError, KbSchema};
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 
 #[derive(Clone)]
 pub(crate) struct CandidateRow {
@@ -38,13 +42,73 @@ pub(crate) enum SortSpec {
         target: ProtocolSortTarget,
         desc: bool,
     },
+    ScalarField {
+        field: String,
+        desc: bool,
+    },
 }
 
-pub(crate) fn parse_sort_spec(raw: Option<&str>) -> Result<SortSpec, FesError> {
+fn parse_dotted_scalar_sort(s: &str) -> Option<(String, bool)> {
+    let (base, desc) = if let Some(rest) = s.strip_prefix('-') {
+        (rest.trim(), true)
+    } else if let Some(rest) = s.strip_prefix("desc:") {
+        (rest.trim(), true)
+    } else if let Some(rest) = s.strip_prefix("asc:") {
+        (rest.trim(), false)
+    } else if let Some((head, dir)) = s.rsplit_once(':') {
+        if dir.eq_ignore_ascii_case("desc") {
+            (head.trim(), true)
+        } else if dir.eq_ignore_ascii_case("asc") {
+            (head.trim(), false)
+        } else {
+            return None;
+        }
+    } else {
+        (s, false)
+    };
+    if !base.contains('.') {
+        return None;
+    }
+    let valid = base.split('.').all(|seg| {
+        !seg.is_empty()
+            && seg
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    });
+    valid.then(|| (base.to_owned(), desc))
+}
+
+pub(crate) fn parse_sort_spec_with_schemas(
+    raw: Option<&str>,
+    searched: &[String],
+    schemas: Option<&BTreeMap<&str, &KbSchema>>,
+) -> Result<SortSpec, FesError> {
     let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(SortSpec::ScoreDesc);
     };
+    let dotted_candidate = parse_dotted_scalar_sort(s);
     if let Some(proto) = parse_protocol_sort(s) {
+        if let Some((ref field, desc)) = dotted_candidate {
+            if is_declared_nested_object_path(searched, schemas, field) {
+                match &proto {
+                    Ok((target, _)) => {
+                        let table = protocol_sort_target_table(target);
+                        if !any_searched_kb_binds_protocol(searched, schemas, table) {
+                            return Ok(SortSpec::ScalarField {
+                                field: field.clone(),
+                                desc,
+                            });
+                        }
+                    }
+                    Err(_) => {
+                        return Ok(SortSpec::ScalarField {
+                            field: field.clone(),
+                            desc,
+                        });
+                    }
+                }
+            }
+        }
         return proto.map(|(target, desc)| SortSpec::Protocol { target, desc });
     }
     match s.to_ascii_lowercase().as_str() {
@@ -63,12 +127,17 @@ pub(crate) fn parse_sort_spec(raw: Option<&str>) -> Result<SortSpec, FesError> {
         "title:desc" | "-title" | "desc:title" => Ok(SortSpec::TitleDesc),
         "id" | "id:asc" | "asc:id" => Ok(SortSpec::IdAsc),
         "id:desc" | "-id" | "desc:id" => Ok(SortSpec::IdDesc),
-        _ => Err(FesError::new(
-            ErrorCode::InvalidArgument,
-            format!(
-                "unsupported sort '{s}'; expected score, date[:asc|:desc], mtime[:asc|:desc], updated[:asc|:desc], importance[:asc|:desc], title[:asc|:desc], or id[:asc|:desc] (also -field, asc:field, desc:field)"
-            ),
-        )),
+        _ => {
+            if let Some((field, desc)) = parse_dotted_scalar_sort(s) {
+                return Ok(SortSpec::ScalarField { field, desc });
+            }
+            Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!(
+                    "unsupported sort '{s}'; expected score, date[:asc|:desc], mtime[:asc|:desc], updated[:asc|:desc], importance[:asc|:desc], title[:asc|:desc], or id[:asc|:desc] (also -field, asc:field, desc:field)"
+                ),
+            ))
+        }
     }
 }
 
@@ -155,7 +224,43 @@ pub(crate) fn sort_filtered_candidates(
         SortSpec::Protocol { target, desc } => {
             sort_by_protocol(index, searched, plan, &target, desc, filtered)
         }
+        SortSpec::ScalarField { field, desc } => {
+            sort_by_scalar_field(index, searched, &field, desc, filtered)
+        }
     }
+}
+
+fn sort_by_scalar_field(
+    index: &SqliteIndex,
+    searched: &[String],
+    field: &str,
+    desc: bool,
+    filtered: &mut [(CandidateRow, Option<fes2_model::EpistemicState>)],
+) -> Result<(), FesError> {
+    let map = load_scalar_sort_map(index, searched, field)?;
+    filtered.sort_by(|(a, _), (b, _)| {
+        let va = map
+            .get(&(a.kb.clone(), a.id.clone()))
+            .filter(|(t, n)| n.is_some() || !t.trim().is_empty());
+        let vb = map
+            .get(&(b.kb.clone(), b.id.clone()))
+            .filter(|(t, n)| n.is_some() || !t.trim().is_empty());
+        let ord = match (va, vb) {
+            (Some((_, Some(na))), Some((_, Some(nb)))) => {
+                cmp_opt_ord(Some(OrdF64(*na)), Some(OrdF64(*nb)), desc)
+            }
+            (Some((ta, _)), Some((tb, _))) => cmp_opt_ord(
+                (!ta.trim().is_empty()).then_some(ta.as_str()),
+                (!tb.trim().is_empty()).then_some(tb.as_str()),
+                desc,
+            ),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        };
+        ord.then_with(|| cmp_tie_break(a, b))
+    });
+    Ok(())
 }
 
 #[derive(Clone, Copy)]

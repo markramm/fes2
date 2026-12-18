@@ -1,9 +1,132 @@
 use crate::query_protocol::ProtoTable;
 use crate::query_protocol_agg::ProtocolSortTarget;
 use crate::query_sort::SortSpec;
-use crate::query_validate::{format_scope_label, rank_close_suggestions};
-use fes2_model::{ErrorCode, FesError, KbSchema};
+use crate::query_validate::{
+    format_scope_label, rank_close_suggestions, resolve_declared_field_spec,
+};
+use fes2_model::{ErrorCode, FesError, KbSchema, WhereOperator};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Returns `true` if `target` (a dotted path like `financial.budget`) is declared as a nested
+/// `object.properties` field in any searched KB schema.
+pub(crate) fn is_declared_nested_object_path(
+    searched: &[String],
+    schemas: Option<&BTreeMap<&str, &KbSchema>>,
+    target: &str,
+) -> bool {
+    let trimmed = target.trim();
+    if !trimmed.contains('.') {
+        return false;
+    }
+    let Some(schemas) = schemas else {
+        return false;
+    };
+    searched.iter().any(|kb| {
+        schemas.get(kb.as_str()).is_some_and(|schema| {
+            schema
+                .types
+                .values()
+                .any(|ts| resolve_declared_field_spec(&ts.fields, trimmed).is_some())
+        })
+    })
+}
+
+/// Returns `true` if any searched KB binds protocol `table`.
+pub(crate) fn any_searched_kb_binds_protocol(
+    searched: &[String],
+    schemas: Option<&BTreeMap<&str, &KbSchema>>,
+    table: ProtoTable,
+) -> bool {
+    let Some(schemas) = schemas else {
+        return true;
+    };
+    searched.iter().any(|kb| {
+        schemas
+            .get(kb.as_str())
+            .is_some_and(|s| schema_binds_protocol(s, table))
+    })
+}
+
+pub(crate) fn is_valid_graph_target(target: &str) -> bool {
+    let Some((_, rest)) = target.trim().split_once('.') else {
+        return false;
+    };
+    rest.eq_ignore_ascii_case("max_depth")
+        || rest.eq_ignore_ascii_case("via.temporal.overlaps")
+        || rest.eq_ignore_ascii_case("via.verifiable.state")
+        || rest.contains('(')
+}
+
+pub(crate) fn scoped_schema_kbs(
+    scope: &fes2_model::ReadScope,
+    schemas: Option<&BTreeMap<&str, &KbSchema>>,
+) -> Vec<String> {
+    schemas
+        .map(|s| {
+            s.keys()
+                .filter(|kb| scope.contains(kb))
+                .map(|kb| (*kb).to_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub(crate) fn should_route_proto_col_to_plain(
+    searched: &[String],
+    schemas: Option<&BTreeMap<&str, &KbSchema>>,
+    table: ProtoTable,
+    col: &str,
+    op: WhereOperator,
+) -> bool {
+    !is_valid_protocol_where_col(table, col, op)
+        || (!matches!(table, ProtoTable::Alias | ProtoTable::Verification)
+            && !any_searched_kb_binds_protocol(searched, schemas, table))
+}
+
+pub(crate) fn is_valid_protocol_where_col(table: ProtoTable, col: &str, op: WhereOperator) -> bool {
+    match table {
+        ProtoTable::Quantity => matches!(
+            col,
+            "slot"
+                | "as_of"
+                | "period"
+                | "denominator"
+                | "unit"
+                | "kind"
+                | "summable"
+                | "value"
+                | "value_micros"
+        ),
+        ProtoTable::Temporal => {
+            op == WhereOperator::Overlaps
+                || matches!(
+                    col,
+                    "overlaps" | "slot" | "precision" | "end_open" | "start" | "end"
+                )
+        }
+        ProtoTable::Location => {
+            op == WhereOperator::Within
+                || matches!(
+                    col,
+                    "within"
+                        | "address"
+                        | "country"
+                        | "region"
+                        | "subregion"
+                        | "code"
+                        | "precision"
+                        | "slot"
+                )
+        }
+        ProtoTable::Identifier => true,
+        ProtoTable::Alias => matches!(col, "alias" | "value"),
+        ProtoTable::HubSpoke => matches!(col, "spoke" | "spoke_kb" | "spoke_id" | "role"),
+        ProtoTable::Verification => matches!(
+            col,
+            "state" | "verdict" | "target" | "source_tier" | "source_ref" | "as_of"
+        ),
+    }
+}
 
 const VALID_PROTOCOL_SORTS: &[&str] = &[
     "quantifiable.value",
@@ -50,6 +173,45 @@ pub(crate) fn unsupported_protocol_group_by_error(field: &str) -> FesError {
         None => format!("unsupported protocol group_by target '{field}'"),
     };
     FesError::new(ErrorCode::InvalidArgument, msg).with_did_you_mean(ranked)
+}
+
+pub(crate) fn parse_protocol_group_by_table_with_schemas(
+    field: &str,
+    searched: &[String],
+    schemas: Option<&BTreeMap<&str, &KbSchema>>,
+) -> Result<Option<(ProtoTable, &'static str)>, FesError> {
+    let declared_nested = is_declared_nested_object_path(searched, schemas, field);
+    match parse_protocol_group_by_table(field) {
+        Ok(Some((table, label))) => {
+            if declared_nested
+                && !matches!(table, ProtoTable::Alias | ProtoTable::Verification)
+                && !any_searched_kb_binds_protocol(searched, schemas, table)
+            {
+                return Ok(None);
+            }
+            Ok(Some((table, label)))
+        }
+        Ok(None) => Ok(None),
+        Err(err) => {
+            if declared_nested {
+                Ok(None)
+            } else {
+                Err(err)
+            }
+        }
+    }
+}
+
+pub(crate) fn protocol_sort_target_table(target: &ProtocolSortTarget) -> ProtoTable {
+    match target {
+        ProtocolSortTarget::QuantityValue { .. } => ProtoTable::Quantity,
+        ProtocolSortTarget::TemporalStart { .. } | ProtocolSortTarget::TemporalEnd { .. } => {
+            ProtoTable::Temporal
+        }
+        ProtocolSortTarget::LocationDistance | ProtocolSortTarget::LocationField(_) => {
+            ProtoTable::Location
+        }
+    }
 }
 
 pub(crate) fn parse_protocol_group_by_table(
@@ -210,18 +372,18 @@ pub(crate) fn schema_binds_protocol(schema: &KbSchema, table: ProtoTable) -> boo
         ProtoTable::Temporal => schema
             .types
             .values()
-            .any(|ts| ts.binds_protocol_mapping("temporal")),
+            .any(|ts| ts.binds_protocol_present("temporal")),
         ProtoTable::Location => schema
             .types
             .values()
-            .any(|ts| ts.binds_protocol_mapping("locatable")),
+            .any(|ts| ts.binds_protocol_present("locatable")),
         ProtoTable::Quantity => schema.types.values().any(|ts| {
-            ts.binds_protocol_mapping("quantifiable") || ts.binds_protocol_mapping("financial")
+            ts.binds_protocol_present("quantifiable") || ts.binds_protocol_present("financial")
         }),
         ProtoTable::Identifier => schema
             .types
             .values()
-            .any(|ts| ts.binds_protocol_mapping("identifiable")),
+            .any(|ts| ts.binds_protocol_present("identifiable")),
         ProtoTable::HubSpoke => schema
             .types
             .values()

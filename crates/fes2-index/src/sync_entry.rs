@@ -1,8 +1,8 @@
 use crate::fs_scan::DiskFileStat;
 use crate::protocol_store::{delete_entry_protocol_rows, insert_protocol_projections};
 use fes2_model::{
-    EntryId, EpistemicPolicySpec, EpistemicRole, ErrorCode, FesError, KbSchema, MetaKind,
-    MetaRecord, SupersededLayerIndex, VerificationStatus,
+    EntryId, EpistemicPolicySpec, EpistemicRole, ErrorCode, FesError, FieldSpec, FieldType,
+    KbSchema, MetaKind, MetaRecord, SupersededLayerIndex, VerificationStatus,
 };
 use fes2_patch::{evaluate_verification_with_superseded_layers, ParsedEntry};
 use fes2_protocols::{
@@ -364,6 +364,92 @@ fn tally_meta_signals(
     (verified, stale, sweeps, corr_sweeps, challenges)
 }
 
+const MAX_NESTED_OBJECT_DEPTH: usize = 32;
+
+fn insert_scalar_or_list_field(
+    tx: &Transaction<'_>,
+    kb_name: &str,
+    entry_id: &str,
+    field: &str,
+    val: &serde_json::Value,
+    ignore_scalar_conflict: bool,
+) -> Result<(), FesError> {
+    let scalar_sql = if ignore_scalar_conflict {
+        "INSERT OR IGNORE INTO idx_field_scalar (kb, id, field, val_text, val_num) VALUES (?1, ?2, ?3, ?4, ?5)"
+    } else {
+        "INSERT INTO idx_field_scalar (kb, id, field, val_text, val_num) VALUES (?1, ?2, ?3, ?4, ?5)"
+    };
+    let scalar = match val {
+        serde_json::Value::String(s) => Some((s.clone(), None)),
+        serde_json::Value::Number(n) => Some((n.to_string(), n.as_f64())),
+        serde_json::Value::Bool(b) => Some((b.to_string(), None)),
+        serde_json::Value::Array(items) => {
+            for item in items {
+                let s = match item {
+                    serde_json::Value::String(s) => s.clone(),
+                    serde_json::Value::Number(n) => n.to_string(),
+                    serde_json::Value::Bool(b) => b.to_string(),
+                    serde_json::Value::Null
+                    | serde_json::Value::Array(_)
+                    | serde_json::Value::Object(_) => continue,
+                };
+                tx.execute(
+                    "INSERT INTO idx_field_list (kb, id, field, item_text) VALUES (?1, ?2, ?3, ?4)",
+                    params![kb_name, entry_id, field, s],
+                )
+                .map_err(sql_err)?;
+            }
+            None
+        }
+        serde_json::Value::Null | serde_json::Value::Object(_) => None,
+    };
+    if let Some((text, num)) = scalar {
+        tx.execute(scalar_sql, params![kb_name, entry_id, field, text, num])
+            .map_err(sql_err)?;
+    }
+    Ok(())
+}
+
+fn index_declared_nested_object_fields(
+    tx: &Transaction<'_>,
+    (kb_name, entry_id): (&str, &str),
+    (prefix, depth): (&str, usize),
+    properties: &BTreeMap<String, FieldSpec>,
+    obj: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(), FesError> {
+    if depth >= MAX_NESTED_OBJECT_DEPTH {
+        return Ok(());
+    }
+    for (prop_name, prop_spec) in properties {
+        let Some(prop_val) = obj.get(prop_name) else {
+            continue;
+        };
+        let dotted = format!("{prefix}.{prop_name}");
+        match prop_val {
+            serde_json::Value::Object(sub_obj)
+                if prop_spec.field_type == FieldType::Object
+                    && !prop_spec.properties.is_empty() =>
+            {
+                index_declared_nested_object_fields(
+                    tx,
+                    (kb_name, entry_id),
+                    (&dotted, depth + 1),
+                    &prop_spec.properties,
+                    sub_obj,
+                )?;
+            }
+            serde_json::Value::String(_)
+            | serde_json::Value::Number(_)
+            | serde_json::Value::Bool(_)
+            | serde_json::Value::Array(_) => {
+                insert_scalar_or_list_field(tx, kb_name, entry_id, &dotted, prop_val, true)?;
+            }
+            serde_json::Value::Null | serde_json::Value::Object(_) => {}
+        }
+    }
+    Ok(())
+}
+
 fn index_facets_and_links(
     tx: &Transaction<'_>,
     kb_name: &str,
@@ -383,44 +469,21 @@ fn index_facets_and_links(
         if matches!(field.as_str(), "id" | "title" | "summary") {
             continue;
         }
-        match val {
-            serde_json::Value::String(s) => {
-                tx.execute(
-                    "INSERT INTO idx_field_scalar (kb, id, field, val_text, val_num) VALUES (?1, ?2, ?3, ?4, NULL)",
-                    params![kb_name, entry_id, field, s],
-                )
-                .map_err(sql_err)?;
-            }
-            serde_json::Value::Number(n) => {
-                tx.execute(
-                    "INSERT INTO idx_field_scalar (kb, id, field, val_text, val_num) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![kb_name, entry_id, field, n.to_string(), n.as_f64()],
-                )
-                .map_err(sql_err)?;
-            }
-            serde_json::Value::Bool(b) => {
-                tx.execute(
-                    "INSERT INTO idx_field_scalar (kb, id, field, val_text, val_num) VALUES (?1, ?2, ?3, ?4, NULL)",
-                    params![kb_name, entry_id, field, b.to_string()],
-                )
-                .map_err(sql_err)?;
-            }
-            serde_json::Value::Array(items) => {
-                for item in items {
-                    if let Some(s) = item.as_str() {
-                        tx.execute(
-                            "INSERT INTO idx_field_list (kb, id, field, item_text) VALUES (?1, ?2, ?3, ?4)",
-                            params![kb_name, entry_id, field, s],
-                        )
-                        .map_err(sql_err)?;
-                    }
-                }
-            }
-            serde_json::Value::Null | serde_json::Value::Object(_) => {}
-        }
+        insert_scalar_or_list_field(tx, kb_name, entry_id, field, val, false)?;
 
         match type_spec.and_then(|ts| ts.fields.get(field)) {
             Some(fs) => {
+                if fs.field_type == FieldType::Object && !fs.properties.is_empty() {
+                    if let Some(obj) = val.as_object() {
+                        index_declared_nested_object_fields(
+                            tx,
+                            (kb_name, entry_id),
+                            (field, 0),
+                            &fs.properties,
+                            obj,
+                        )?;
+                    }
+                }
                 crate::sync_links::index_field_ref_edges(tx, &mut edge_state, field, fs, val)?;
             }
             None if schema.relations.contains_key(field) => {
@@ -533,6 +596,16 @@ fn reconcile_hashed_meta_owner(
     .map_err(sql_err)?;
     tx.execute(
         "UPDATE idx_meta_record SET id = ?1 WHERE kb = ?2 AND id = ?3",
+        params![id, kb, &old_id],
+    )
+    .map_err(sql_err)?;
+    tx.execute(
+        "DELETE FROM idx_durable_claim WHERE kb = ?1 AND id = ?2",
+        params![kb, id],
+    )
+    .map_err(sql_err)?;
+    tx.execute(
+        "UPDATE idx_durable_claim SET id = ?1 WHERE kb = ?2 AND id = ?3",
         params![id, kb, &old_id],
     )
     .map_err(sql_err)?;

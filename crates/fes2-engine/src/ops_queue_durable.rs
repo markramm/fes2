@@ -1,3 +1,11 @@
+#[path = "ops_queue_durable_index.rs"]
+mod indexed;
+
+pub(crate) use indexed::{
+    active_durable_claim_holder_from_index, inspect_indexed_claim_state,
+    item_status_and_claim_ready, latest_indexed_claim_released_after, IndexedClaimQuery,
+};
+
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::ops_queue_helpers::{
@@ -5,9 +13,7 @@ use crate::ops_queue_helpers::{
 };
 use chrono::{DateTime, SecondsFormat, Utc};
 use fes2_index::SqliteIndex;
-use fes2_model::{
-    Capability, FesError, FieldType, MetaKind, MetaRecord, PatchOp, QueueItem, TypeSpec,
-};
+use fes2_model::{Capability, FesError, FieldType, MetaKind, MetaRecord, PatchOp, TypeSpec};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -87,7 +93,7 @@ fn read_meta_records(handle: &KbHandle, clean_id: &str) -> Option<Vec<MetaRecord
     handle.read_active_meta_records_by_id(clean_id)
 }
 
-fn parse_rfc3339_utc(raw: &str) -> Option<DateTime<Utc>> {
+pub(crate) fn parse_rfc3339_utc(raw: &str) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(raw.trim())
         .ok()
         .map(|dt| dt.with_timezone(&Utc))
@@ -146,6 +152,26 @@ pub(crate) fn latest_durable_claim_meta_holder(
         .map(str::to_owned)
 }
 
+pub(crate) fn frontmatter_fallback_claim_state(
+    slots: &ClaimableSlots,
+    in_claimed_state: bool,
+    current_assignee: Option<&str>,
+    enforce_frontmatter_holder: bool,
+) -> DiskClaimState {
+    let check_frontmatter =
+        enforce_frontmatter_holder || slots.write_through || slots.allows_in_progress_reclaim();
+    if check_frontmatter && in_claimed_state {
+        if let Some(holder) = current_assignee.map(str::trim).filter(|s| !s.is_empty()) {
+            return DiskClaimState::Active {
+                holder: holder.to_owned(),
+                from_meta: false,
+                run_id: None,
+            };
+        }
+    }
+    DiskClaimState::Unclaimed
+}
+
 /// Inspects on-disk claim state across `.kb/meta/` (`durable_claim` records with TTL expiry)
 /// and live frontmatter (`status == claimed_state` + non-empty `assignee`) so workers with
 /// separate `FES2_CACHE_DIR` directories or legacy v1 tools never double-claim.
@@ -168,19 +194,12 @@ pub(crate) fn inspect_disk_claim_state(q: &DiskClaimQuery<'_>) -> DiskClaimState
             return meta_state;
         }
     }
-    let check_frontmatter = q.enforce_frontmatter_holder
-        || q.slots.write_through
-        || q.slots.allows_in_progress_reclaim();
-    if check_frontmatter && in_claimed_state {
-        if let Some(holder) = q.current_assignee.map(str::trim).filter(|s| !s.is_empty()) {
-            return DiskClaimState::Active {
-                holder: holder.to_owned(),
-                from_meta: false,
-                run_id: None,
-            };
-        }
-    }
-    DiskClaimState::Unclaimed
+    frontmatter_fallback_claim_state(
+        q.slots,
+        in_claimed_state,
+        q.current_assignee,
+        q.enforce_frontmatter_holder,
+    )
 }
 
 fn scan_meta_claim_records(
@@ -269,32 +288,6 @@ pub(crate) fn is_disk_status_claimable_for(
         }
         DiskClaimState::Unclaimed => slots.is_state_claimable(disk_status),
     }
-}
-
-/// Returns `true` if `item` is eligible to be dispatched given its disk status and on-disk claim state.
-pub(crate) fn item_status_and_claim_ready(
-    scoped: &ScopedLibrary<'_>,
-    index: &SqliteIndex,
-    item: &QueueItem,
-    slots: &ClaimableSlots,
-) -> bool {
-    let mut disk_state = DiskClaimState::Unclaimed;
-    if let Ok(handle) = scoped.resolve_kb_for(Some(&item.kb), Capability::Read) {
-        if let Some(tspec) = handle.schema().get_type_spec(&item.entry_type) {
-            let current_assignee =
-                index.scalar_field_value(&item.kb, &item.id, &slots.assignee_field);
-            disk_state = inspect_disk_claim_state(&DiskClaimQuery {
-                handle,
-                tspec,
-                slots,
-                clean_id: &item.id,
-                disk_status: &item.disk_status,
-                current_assignee: current_assignee.as_deref(),
-                enforce_frontmatter_holder: false,
-            });
-        }
-    }
-    is_disk_status_claimable_for(slots, &item.disk_status, &disk_state)
 }
 
 pub(crate) fn build_claim_meta_record(

@@ -1,5 +1,5 @@
 use crate::ops_queue_helpers::ClaimableSlots;
-use fes2_model::QueueItem;
+use fes2_model::{ClaimableBinding, ExcludeScalarValue, QueueItem};
 use serde_json::Value;
 
 #[derive(Debug, Clone)]
@@ -116,83 +116,28 @@ pub(crate) fn value_is_present_for_exclusion(val: &Value) -> bool {
     }
 }
 
-pub(crate) fn yaml_non_empty_strings(map: &serde_yaml::Mapping, key: &str) -> Vec<String> {
-    map.get(serde_yaml::Value::String(key.to_owned()))
-        .and_then(serde_yaml::Value::as_sequence)
-        .map(|seq| {
-            seq.iter()
-                .filter_map(serde_yaml::Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .collect()
+pub(crate) fn parse_claimable_exclusions(claimable: &ClaimableBinding) -> ClaimableExclusions {
+    let exclude_fields = claimable
+        .exclude_fields
+        .iter()
+        .map(|(field, vals)| {
+            let mapped = vals
+                .iter()
+                .map(|v| match v {
+                    ExcludeScalarValue::Str(s) => ExcludeScalar::Str(s.clone()),
+                    ExcludeScalarValue::Bool(b) => ExcludeScalar::Bool(*b),
+                    ExcludeScalarValue::Num(f, raw) => ExcludeScalar::Num(*f, raw.clone()),
+                })
+                .collect();
+            (field.clone(), mapped)
         })
-        .unwrap_or_default()
-}
-
-fn yaml_to_exclude_scalar(v: &serde_yaml::Value) -> Option<ExcludeScalar> {
-    match v {
-        serde_yaml::Value::String(s) => {
-            let trimmed = s.trim();
-            (!trimmed.is_empty()).then(|| ExcludeScalar::Str(trimmed.to_owned()))
-        }
-        serde_yaml::Value::Bool(b) => Some(ExcludeScalar::Bool(*b)),
-        serde_yaml::Value::Number(n) => {
-            let raw = n.to_string();
-            n.as_f64().map(|f| ExcludeScalar::Num(f, raw))
-        }
-        serde_yaml::Value::Null
-        | serde_yaml::Value::Sequence(_)
-        | serde_yaml::Value::Mapping(_)
-        | serde_yaml::Value::Tagged(_) => None,
-    }
-}
-
-pub(crate) fn parse_claimable_exclusions(
-    proto_map: Option<&serde_yaml::Mapping>,
-) -> ClaimableExclusions {
-    let Some(map) = proto_map else {
-        return ClaimableExclusions::default();
-    };
-    let exclude_id_prefixes = yaml_non_empty_strings(map, "exclude_id_prefixes");
-    let exclude_types = yaml_non_empty_strings(map, "exclude_types");
-    let exclude_assignees = yaml_non_empty_strings(map, "exclude_assignees");
-    let exclude_if_present = yaml_non_empty_strings(map, "exclude_if_present");
-    let exclude_blocked = map
-        .get(serde_yaml::Value::String("exclude_blocked".to_owned()))
-        .and_then(serde_yaml::Value::as_bool)
-        .unwrap_or(true);
-    let mut exclude_fields = Vec::new();
-    if let Some(ef_map) = map
-        .get(serde_yaml::Value::String("exclude_fields".to_owned()))
-        .and_then(serde_yaml::Value::as_mapping)
-    {
-        for (k, v) in ef_map {
-            let Some(field) = k.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
-                continue;
-            };
-            let vals: Vec<ExcludeScalar> = match v {
-                serde_yaml::Value::Sequence(seq) => {
-                    seq.iter().filter_map(yaml_to_exclude_scalar).collect()
-                }
-                serde_yaml::Value::String(_)
-                | serde_yaml::Value::Bool(_)
-                | serde_yaml::Value::Number(_) => yaml_to_exclude_scalar(v).into_iter().collect(),
-                serde_yaml::Value::Null
-                | serde_yaml::Value::Mapping(_)
-                | serde_yaml::Value::Tagged(_) => Vec::new(),
-            };
-            if !vals.is_empty() {
-                exclude_fields.push((field.to_owned(), vals));
-            }
-        }
-    }
+        .collect();
     ClaimableExclusions {
-        exclude_id_prefixes,
-        exclude_types,
-        exclude_assignees,
-        exclude_if_present,
-        exclude_blocked,
+        exclude_id_prefixes: claimable.exclude_id_prefixes.clone(),
+        exclude_types: claimable.exclude_types.clone(),
+        exclude_assignees: claimable.exclude_assignees.clone(),
+        exclude_if_present: claimable.exclude_if_present.clone(),
+        exclude_blocked: claimable.exclude_blocked,
         exclude_fields,
     }
 }

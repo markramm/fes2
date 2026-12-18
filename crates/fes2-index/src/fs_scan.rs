@@ -396,6 +396,7 @@ pub fn canonical_index_dump(index: &SqliteIndex) -> Result<String, FesError> {
     {
         lines.push(item.map_err(sql_err)?);
     }
+    crate::durable_claim_store::append_durable_claim_dump_lines(conn, &mut lines)?;
     Ok(lines.join("\n"))
 }
 

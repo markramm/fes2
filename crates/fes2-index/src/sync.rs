@@ -7,8 +7,7 @@ use crate::schema_sql::SqliteIndex;
 use crate::sync_entry::{delete_entry_rows, index_single_md_file, sql_err, MdSyncContext};
 use crate::sync_links::{
     begin_immediate_sync_tx, collect_prev_md_ids, collect_supported_meta_files,
-    compute_changed_paths, compute_schema_hash, insert_meta_records, resolve_hashed_meta_entry_id,
-    stats_with_warnings,
+    compute_changed_paths, compute_schema_hash, resolve_hashed_meta_entry_id, stats_with_warnings,
 };
 use fes2_model::{EntryId, FesError, KbSchema, MetaRecord};
 use rusqlite::{params, Connection, Transaction};
@@ -359,6 +358,11 @@ fn remove_deleted_files(
                     params![kb, st.entry_id],
                 )
                 .map_err(sql_err)?;
+                tx.execute(
+                    "DELETE FROM idx_durable_claim WHERE kb = ?1 AND id = ?2",
+                    params![kb, st.entry_id],
+                )
+                .map_err(sql_err)?;
                 dirty_entry_ids.insert(st.entry_id.clone());
             }
         }
@@ -383,84 +387,63 @@ fn sync_meta_files(
         if unchanged {
             continue;
         }
-        let Some(fname) = mf.abs_path.file_name().and_then(|n| n.to_str()) else {
-            warnings.push(format!(
-                "{kb}:{}: skipped meta file with non-UTF-8 name",
-                mf.rel_path
-            ));
-            upsert_file_stat(tx, kb, mf, "corrupt_meta", "")?;
+        let Some(eid_str) = resolve_meta_file_entry_id(tx, kb, mf, stored_stats, warnings)? else {
             continue;
         };
-        let eid_str = if let Some(stored_id) = stored_stats
-            .get(&mf.rel_path)
-            .map(|st| st.entry_id.as_str())
-            .filter(|id| {
-                !id.is_empty()
-                    && EntryId::parse_lenient(id)
-                        .is_ok_and(|parsed| parsed.encoded_meta_filename() == fname)
-            }) {
-            stored_id.to_owned()
-        } else if EntryId::is_hashed_meta_filename(fname) {
-            if let Some(matched) = resolve_hashed_meta_entry_id(tx, kb, fname) {
-                matched
-            } else if let Ok(eid) = EntryId::from_encoded_meta_filename(fname) {
-                eid.as_str().to_owned()
-            } else {
-                warnings.push(format!(
-                    "{kb}:{}: skipped meta file with invalid encoded entry id",
-                    mf.rel_path
-                ));
-                upsert_file_stat(tx, kb, mf, "corrupt_meta", "")?;
-                continue;
-            }
-        } else {
-            let Ok(eid) = EntryId::from_encoded_meta_filename(fname) else {
-                warnings.push(format!(
-                    "{kb}:{}: skipped meta file with invalid encoded entry id",
-                    mf.rel_path
-                ));
-                upsert_file_stat(tx, kb, mf, "corrupt_meta", "")?;
-                continue;
-            };
-            eid.as_str().to_owned()
-        };
         dirty_entry_ids.insert(eid_str.clone());
-        tx.execute(
-            "DELETE FROM idx_meta_record WHERE kb = ?1 AND id = ?2",
-            params![kb, &eid_str],
-        )
-        .map_err(sql_err)?;
-        let kind = match crate::fs_scan::read_file_nofollow_to_bytes(&mf.abs_path) {
-            Ok(raw) => {
-                let ledger = fes2_model::parse_meta_jsonl_bytes_tolerant(&raw);
-                insert_meta_records(tx, kb, &eid_str, &ledger.active_records)?;
-                let kind_label = if let Some(first) = ledger.skipped_lines.first() {
-                    warnings.push(format!(
-                        "{kb}:{}: corrupt meta ledger ({} malformed line(s); first at line {}: {})",
-                        mf.rel_path,
-                        ledger.skipped_lines.len(),
-                        first.line_number,
-                        first.error
-                    ));
-                    "corrupt_meta"
-                } else {
-                    "meta"
-                };
-                parsed_by_fname.insert(fname.to_owned(), ledger.active_records);
-                kind_label
-            }
-            Err(err) => {
-                warnings.push(format!(
-                    "{kb}:{}: unreadable meta ledger: {err}",
-                    mf.rel_path
-                ));
-                parsed_by_fname.insert(fname.to_owned(), Vec::new());
-                "corrupt_meta"
-            }
-        };
+        let (kind, active_records) =
+            crate::durable_claim_store::replace_entry_meta_and_durable_claim(
+                tx, kb, mf, &eid_str, warnings,
+            )?;
+        if let Some(fname) = mf.abs_path.file_name().and_then(|n| n.to_str()) {
+            parsed_by_fname.insert(fname.to_owned(), active_records);
+        }
         upsert_file_stat(tx, kb, mf, kind, &eid_str)?;
     }
     Ok(parsed_by_fname)
+}
+
+fn resolve_meta_file_entry_id(
+    tx: &Transaction<'_>,
+    kb: &str,
+    mf: &DiskFileStat,
+    stored_stats: &BTreeMap<String, StoredFileStat>,
+    warnings: &mut Vec<String>,
+) -> Result<Option<String>, FesError> {
+    let Some(fname) = mf.abs_path.file_name().and_then(|n| n.to_str()) else {
+        warnings.push(format!(
+            "{kb}:{}: skipped meta file with non-UTF-8 name",
+            mf.rel_path
+        ));
+        upsert_file_stat(tx, kb, mf, "corrupt_meta", "")?;
+        return Ok(None);
+    };
+    if let Some(stored_id) = stored_stats
+        .get(&mf.rel_path)
+        .map(|st| st.entry_id.as_str())
+        .filter(|id| {
+            !id.is_empty()
+                && EntryId::parse_lenient(id).is_ok_and(|p| p.encoded_meta_filename() == fname)
+        })
+    {
+        return Ok(Some(stored_id.to_owned()));
+    }
+    if EntryId::is_hashed_meta_filename(fname) {
+        if let Some(matched) = resolve_hashed_meta_entry_id(tx, kb, fname) {
+            return Ok(Some(matched));
+        }
+    }
+    match EntryId::from_encoded_meta_filename(fname) {
+        Ok(eid) => Ok(Some(eid.as_str().to_owned())),
+        Err(_) => {
+            warnings.push(format!(
+                "{kb}:{}: skipped meta file with invalid encoded entry id",
+                mf.rel_path
+            ));
+            upsert_file_stat(tx, kb, mf, "corrupt_meta", "")?;
+            Ok(None)
+        }
+    }
 }
 
 fn sync_relation_meta(tx: &Transaction<'_>, kb: &str, schema: &KbSchema) -> Result<(), FesError> {
@@ -493,6 +476,7 @@ fn purge_kb_derived_rows(tx: &Transaction<'_>, kb: &str, has_rtree: bool) -> Res
         "DELETE FROM idx_relation_meta WHERE kb = ?1",
         "DELETE FROM idx_span WHERE kb = ?1",
         "DELETE FROM idx_meta_record WHERE kb = ?1",
+        "DELETE FROM idx_durable_claim WHERE kb = ?1",
     ] {
         tx.execute(sql, params![kb]).map_err(sql_err)?;
     }

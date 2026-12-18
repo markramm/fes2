@@ -70,7 +70,9 @@ pub(crate) fn collect_queue(
 ) -> Result<CollectedQueue, FesError> {
     let handles = target_handles(scoped, kb_opt)?;
     let kb_roots: Vec<(&str, &str)> = handles.iter().map(|h| (h.root_key(), h.name())).collect();
+    let kb_names: Vec<&str> = handles.iter().map(|h| h.name()).collect();
     let active_leases = index.list_active_leases_for_roots(&kb_roots)?;
+    let durable_claims = index.list_durable_claims_for_kbs(&kb_names)?;
     let lease_map: HashMap<(String, String), LeaseRecord> = active_leases
         .iter()
         .map(|l| ((l.kb.clone(), l.id.clone()), l.clone()))
@@ -97,7 +99,8 @@ pub(crate) fn collect_queue(
                 let eid = row.id.clone();
                 let etype = row.entry_type.clone();
                 let lease = lease_map.get(&(h.name().to_owned(), eid.clone())).cloned();
-                let built = build_queue_item_from_row(h, row, slots, lease);
+                let indexed_claim = durable_claims.get(&(h.name().to_owned(), eid.clone()));
+                let built = build_queue_item_from_row(h, row, slots, lease, indexed_claim);
                 if built.item.lease.is_some() {
                     valid_leases.insert((h.name().to_owned(), eid.clone()));
                 }
@@ -146,6 +149,7 @@ pub(crate) fn collect_queue(
         parked_by_ref,
         excluded_by_ref,
         active_leases,
+        durable_claims,
     };
     let blocked_flags: Vec<bool> = collected
         .items

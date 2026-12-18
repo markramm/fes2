@@ -5,6 +5,10 @@ use crate::query_protocol_sql::{
     parse_overlap_interval, parse_within_circle, push_bool_pred, push_num_pred, push_text_pred,
     push_text_pred_norm, unknown_proto_col, unsupported_op,
 };
+use crate::query_validate_protocol::{
+    is_declared_nested_object_path, is_valid_graph_target, scoped_schema_kbs,
+    should_route_proto_col_to_plain,
+};
 use crate::schema_sql::SqliteIndex;
 use crate::sync_entry::sql_err;
 use fes2_model::{ErrorCode, FesError, KbSchema, ReadScope, WhereClause, WhereOperator};
@@ -131,15 +135,37 @@ pub(crate) fn partition_where_clauses(
     let mut graph_clauses = Vec::new();
     let mut plan = ProtocolWherePlan::default();
 
+    let searched_kbs = scoped_schema_kbs(scope, schemas);
+
     for clause in clauses {
+        let declared_nested =
+            is_declared_nested_object_path(&searched_kbs, schemas, &clause.target);
         if is_graph_target(&clause.target) {
+            if declared_nested && !is_valid_graph_target(&clause.target) {
+                plain.push(clause.clone());
+                continue;
+            }
             graph_clauses.push(clause);
             continue;
         }
-        let Some((table, slot, col)) = parse_protocol_target(clause)? else {
+        let parsed_proto = match parse_protocol_target(clause) {
+            Ok(v) => v,
+            Err(_) if declared_nested => {
+                plain.push(clause.clone());
+                continue;
+            }
+            Err(err) => return Err(err),
+        };
+        let Some((table, slot, col)) = parsed_proto else {
             plain.push(clause.clone());
             continue;
         };
+        if declared_nested
+            && should_route_proto_col_to_plain(&searched_kbs, schemas, table, &col, clause.op)
+        {
+            plain.push(clause.clone());
+            continue;
+        }
         if clause
             .target
             .trim()

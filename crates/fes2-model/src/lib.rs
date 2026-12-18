@@ -21,6 +21,9 @@ mod outcome_lint;
 mod outcome_write;
 pub mod param_bounds;
 mod param_validate;
+pub mod protocol_bindings;
+mod protocol_bindings_claimable;
+mod protocol_bindings_parse;
 pub mod queue;
 pub mod queue_workflows;
 pub mod registry;
@@ -58,8 +61,8 @@ pub use id::{
     split_entry_ref, EntryId,
 };
 pub use jcs::{
-    compute_item_value_hash, jcs_serialize, jcs_sha256_value_hash, strip_closed_split_keys,
-    yaml_value_to_jcs_json,
+    canonical_json_sha256, compute_item_value_hash, jcs_serialize, jcs_sha256_value_hash,
+    strip_closed_split_keys, yaml_value_to_jcs_json,
 };
 pub use meta::{
     MetaAnchorTarget, MetaIngestProvisoRequest, MetaInlineOutcome, MetaInlineRequest, MetaKind,
@@ -88,6 +91,12 @@ pub use outcome::{
     NeighborsOutcome, OrientOutcome, Outcome, OutlineBlockAnchor, OutlineHeading, PinIdChange,
     QualifiedLinkDetail, QuantityAggregation, QueryOutcome, RareFieldReport, SchemaKbDetail,
     SchemaOutcome, SectionOutcome, SyncOutcome, UnreadableKb, WriteOutcome, KNOWN_LINT_RULES,
+};
+pub use protocol_bindings::{
+    BoardBinding, BoardGatesBinding, BoardLaneBinding, ClaimableBinding, ClaimableParseError,
+    ConnectiveBinding, ConnectiveEndpoint, ExcludeScalarValue, IdentifiableBinding,
+    LocatableBinding, ProtocolBindings, QuantifiableBinding, QuantitySlotBinding,
+    SynthesizingBinding, TemporalBinding, VerifiableBinding,
 };
 pub use queue::{
     AuthMode, CommitOutcome, CommitRequest, LeaseOutcome, LeaseRecord, Principal, PulseEvent,

@@ -25,6 +25,12 @@ pub fn jcs_sha256_value_hash(value: &Value) -> Result<String, FesError> {
     Ok(format!("sha256:{}", sha256_bytes_hex(canonical.as_bytes())))
 }
 
+/// Canonical alias for [`jcs_sha256_value_hash`]: computes `sha256:<lowercase-hex>`
+/// over the RFC 8785 (JCS) canonical JSON encoding of `value`.
+pub fn canonical_json_sha256(value: &Value) -> Result<String, FesError> {
+    jcs_sha256_value_hash(value)
+}
+
 /// Strips the closed split-list keys for `parent_field` (`sources` or `claims`) from `item`
 /// when `item` is a JSON object. Editing `kb.yaml`'s `meta_fields` never changes the hash.
 pub fn strip_closed_split_keys(parent_field: &str, item: &Value) -> Value {

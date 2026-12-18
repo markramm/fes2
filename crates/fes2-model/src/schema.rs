@@ -1,4 +1,5 @@
 use crate::error::{ErrorCode, FesError};
+use crate::protocol_bindings::ProtocolBindings;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -262,7 +263,7 @@ impl DedupeSpec {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct TypeSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -278,8 +279,8 @@ pub struct TypeSpec {
     pub strict_fields: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_undeclared_fields: Option<bool>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub protocols: BTreeMap<String, serde_yaml::Value>,
+    #[serde(default, skip_serializing_if = "ProtocolBindings::is_empty")]
+    pub protocols: ProtocolBindings,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state_machine: Option<StateMachineSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -1,8 +1,8 @@
-//! Compiled Rust `Protocol` trait seam and declarative slot-binding validators (ADR-0002).
+//! Declarative protocol slot-binding validators and entry projection engines (ADR-0002).
 
 use fes2_model::{
-    ErrorCode, FesError, KbSchema, LintFinding, LintSeverity, TypeSpec, UNIVERSAL_OPTIONAL_FIELDS,
-    UNIVERSAL_REQUIRED_FIELDS,
+    param_bounds::rank_suggestions, ErrorCode, FesError, FieldType, KbSchema, LintFinding,
+    LintSeverity, TypeSpec, UNIVERSAL_OPTIONAL_FIELDS, UNIVERSAL_REQUIRED_FIELDS,
 };
 use fes2_patch::ParsedEntry;
 
@@ -38,98 +38,187 @@ pub trait LintIndexLookup {
     fn scalar_field_value(&self, kb: &str, id: &str, field: &str) -> Option<String>;
 }
 
-/// Context passed to `Protocol::lint_entry` (`ADR-0006` <=6-arg struct pattern).
-pub struct ProtocolLintContext<'a> {
-    pub index: &'a dyn LintIndexLookup,
-    pub kb: &'a str,
-    pub id: &'a str,
-    pub rel_path: &'a str,
-    pub type_spec: &'a TypeSpec,
-    pub parsed: &'a ParsedEntry,
-}
-
-/// Four-seam Protocol contract (ADR-0002 §2).
-pub trait Protocol {
-    fn name(&self) -> &'static str;
-    fn validate_binding(
-        &self,
-        type_name: &str,
-        type_spec: &TypeSpec,
-        binding: &serde_yaml::Value,
-    ) -> Result<(), FesError>;
-    fn lint_entry(
-        &self,
-        ctx: &ProtocolLintContext<'_>,
-        binding: &serde_yaml::Value,
-    ) -> Vec<LintFinding>;
-}
-
 pub fn validate_schema_protocols(schema: &KbSchema) -> Result<(), FesError> {
     for (type_name, tspec) in &schema.types {
-        for (proto_name, binding) in &tspec.protocols {
-            if !KNOWN_PROTOCOLS.contains(&proto_name.as_str()) {
-                return Err(FesError::new(
-                    ErrorCode::SchemaMismatch,
-                    format!(
-                        "type '{type_name}' binds unknown protocol '{proto_name}'; known protocols: {}",
-                        KNOWN_PROTOCOLS.join(", ")
-                    ),
-                ));
-            }
-            validate_slot_references(type_name, tspec, proto_name, binding)?;
+        if let Some(unknown_name) = tspec.protocols.unknown.keys().next() {
+            let (best, ranked) = rank_suggestions(unknown_name, KNOWN_PROTOCOLS);
+            let hint = best
+                .map(|c| format!("; did you mean '{c}'?"))
+                .unwrap_or_default();
+            return Err(FesError::new(
+                ErrorCode::SchemaMismatch,
+                format!(
+                    "type '{type_name}' binds unknown protocol '{unknown_name}'{hint}; known protocols: {}",
+                    KNOWN_PROTOCOLS.join(", ")
+                ),
+            )
+            .with_did_you_mean(ranked));
+        }
+        validate_typed_slot_references(type_name, tspec)?;
+    }
+    Ok(())
+}
+
+fn check_slot_declared(
+    type_name: &str,
+    tspec: &TypeSpec,
+    proto_name: &str,
+    slot: &str,
+    field: &str,
+) -> Result<(), FesError> {
+    let declared = tspec.fields.contains_key(field)
+        || UNIVERSAL_REQUIRED_FIELDS.contains(&field)
+        || UNIVERSAL_OPTIONAL_FIELDS.contains(&field);
+    if !declared {
+        return Err(FesError::new(
+            ErrorCode::SchemaMismatch,
+            format!(
+                "type '{type_name}' protocol '{proto_name}' slot '{slot}' binds undeclared field '{field}'"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn check_each_field_shape(
+    type_name: &str,
+    tspec: &TypeSpec,
+    proto_name: &str,
+    field: &str,
+) -> Result<(), FesError> {
+    if let Some(fspec) = tspec.fields.get(field) {
+        if !matches!(fspec.field_type, FieldType::List | FieldType::Any) {
+            return Err(FesError::new(
+                ErrorCode::SchemaMismatch,
+                format!(
+                    "type '{type_name}' protocol '{proto_name}' slot 'each' requires a list field, but '{field}' is declared as {:?}",
+                    fspec.field_type
+                ),
+            ));
         }
     }
     Ok(())
 }
 
-fn validate_slot_references(
+fn check_scalar_slot_shape(
     type_name: &str,
     tspec: &TypeSpec,
     proto_name: &str,
-    binding: &serde_yaml::Value,
+    slot: &str,
+    field: &str,
 ) -> Result<(), FesError> {
-    let Some(map) = binding.as_mapping() else {
-        return Ok(());
-    };
-    let field_slots: &[&str] = match proto_name {
-        "temporal" => &["point", "start", "end"],
-        "locatable" => &[
-            "lat",
-            "lon",
-            "place",
-            "country",
-            "region",
-            "subregion",
-            "code",
-            "state",
-            "fips",
-            "address",
-        ],
-        "claimable" => &[
-            "state",
-            "assignee",
-            "priority",
-            "rank",
-            "blocked_by",
-            "parked_awaiting",
-            "retest_after",
-        ],
-        _ => &[],
-    };
-    for slot in field_slots {
-        let key = serde_yaml::Value::String((*slot).to_owned());
-        if let Some(val) = map.get(&key).and_then(serde_yaml::Value::as_str) {
-            let declared = tspec.fields.contains_key(val)
-                || UNIVERSAL_REQUIRED_FIELDS.contains(&val)
-                || UNIVERSAL_OPTIONAL_FIELDS.contains(&val);
-            if !declared {
-                return Err(FesError::new(
-                    ErrorCode::SchemaMismatch,
-                    format!(
-                        "type '{type_name}' protocol '{proto_name}' slot '{slot}' binds undeclared field '{val}'"
-                    ),
-                ));
+    if let Some(fspec) = tspec.fields.get(field) {
+        if matches!(fspec.field_type, FieldType::List | FieldType::RefList) {
+            return Err(FesError::new(
+                ErrorCode::SchemaMismatch,
+                format!(
+                    "type '{type_name}' protocol '{proto_name}' scalar slot '{slot}' cannot bind list field '{field}' without 'each'"
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_typed_slot_references(type_name: &str, tspec: &TypeSpec) -> Result<(), FesError> {
+    if let Some(t) = tspec.protocols.temporal.as_ref().filter(|b| b.is_mapping) {
+        if let Some(each_field) = t.each.as_deref() {
+            check_slot_declared(type_name, tspec, "temporal", "each", each_field)?;
+            check_each_field_shape(type_name, tspec, "temporal", each_field)?;
+        } else {
+            for (slot, val) in [
+                ("point", t.point.as_deref()),
+                ("start", t.start.as_deref()),
+                ("end", t.end.as_deref()),
+            ] {
+                if let Some(field) = val {
+                    check_slot_declared(type_name, tspec, "temporal", slot, field)?;
+                    check_scalar_slot_shape(type_name, tspec, "temporal", slot, field)?;
+                }
             }
+        }
+    }
+    if let Some(l) = tspec.protocols.locatable.as_ref().filter(|b| b.is_mapping) {
+        for (slot, val) in [
+            ("lat", l.lat.as_deref()),
+            ("lon", l.lon.as_deref()),
+            ("place", l.place.as_deref()),
+            ("country", l.country.as_deref()),
+            ("region", l.region.as_deref()),
+            ("subregion", l.subregion.as_deref()),
+            ("code", l.code.as_deref()),
+            ("state", l.state.as_deref()),
+            ("fips", l.fips.as_deref()),
+            ("address", l.address.as_deref()),
+        ] {
+            if let Some(field) = val {
+                check_slot_declared(type_name, tspec, "locatable", slot, field)?;
+                check_scalar_slot_shape(type_name, tspec, "locatable", slot, field)?;
+            }
+        }
+    }
+    validate_quantity_and_claimable_slots(type_name, tspec)
+}
+
+fn validate_quantity_and_claimable_slots(
+    type_name: &str,
+    tspec: &TypeSpec,
+) -> Result<(), FesError> {
+    for (proto_name, qb_opt) in [
+        ("quantifiable", &tspec.protocols.quantifiable),
+        ("financial", &tspec.protocols.financial),
+    ] {
+        if let Some(qb) = qb_opt.as_ref().filter(|b| b.is_mapping) {
+            for s in qb.inline.iter().chain(qb.entries.iter()) {
+                if let Some(each_field) = s.each.as_deref() {
+                    check_slot_declared(type_name, tspec, proto_name, "each", each_field)?;
+                    check_each_field_shape(type_name, tspec, proto_name, each_field)?;
+                } else {
+                    for (slot, val) in [
+                        ("value", s.value.as_deref()),
+                        ("amount", s.amount.as_deref()),
+                        ("unit", s.unit.as_deref()),
+                        ("currency", s.currency.as_deref()),
+                        ("kind", s.kind.as_deref()),
+                        ("as_of", s.as_of.as_deref()),
+                        ("period", s.period.as_deref()),
+                        ("fiscal_year", s.fiscal_year.as_deref()),
+                        ("denominator", s.denominator.as_deref()),
+                    ] {
+                        if let Some(field) = val {
+                            check_scalar_slot_shape(type_name, tspec, proto_name, slot, field)?;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(c) = tspec.protocols.claimable.as_ref().filter(|b| b.is_mapping) {
+        for (slot, val) in [
+            ("state", c.state.as_deref()),
+            ("assignee", c.assignee.as_deref()),
+            ("priority", c.priority.as_deref()),
+            ("rank", c.rank.as_deref()),
+            ("blocked_by", c.blocked_by.as_deref()),
+            ("parked_awaiting", c.parked_awaiting.as_deref()),
+            ("retest_after", c.retest_after.as_deref()),
+            ("ask", c.ask.as_deref()),
+            ("ask_for", c.ask_for.as_deref()),
+            ("ask_kind", c.ask_kind.as_deref()),
+            ("park_until", c.park_until.as_deref()),
+        ] {
+            if let Some(field) = val {
+                check_slot_declared(type_name, tspec, "claimable", slot, field)?;
+            }
+        }
+        for (ask_key, field) in &c.ask_fields {
+            check_slot_declared(
+                type_name,
+                tspec,
+                "claimable",
+                &format!("ask_fields.{ask_key}"),
+                field,
+            )?;
         }
     }
     Ok(())
@@ -145,67 +234,55 @@ pub fn lint_protocol_gates(
     parsed: &ParsedEntry,
 ) -> Vec<LintFinding> {
     let mut findings = Vec::new();
-    let Some(claimable) = tspec
-        .protocols
-        .get("claimable")
-        .and_then(serde_yaml::Value::as_mapping)
-    else {
+    let Some(claimable) = tspec.protocols.claimable.as_ref().filter(|c| c.is_mapping) else {
         return findings;
     };
-    let state_field = claimable
-        .get(serde_yaml::Value::String("state".into()))
-        .and_then(serde_yaml::Value::as_str)
-        .unwrap_or("status");
+    let state_field = claimable.state.as_deref().unwrap_or("status");
     let current_state = parsed
         .fields
         .get(state_field)
         .and_then(serde_json::Value::as_str)
         .unwrap_or("");
-    let dispatchable: Vec<&str> = claimable
-        .get(serde_yaml::Value::String("dispatchable_states".into()))
-        .and_then(serde_yaml::Value::as_sequence)
-        .map(|seq| seq.iter().filter_map(serde_yaml::Value::as_str).collect())
-        .unwrap_or_else(|| vec!["accepted"]);
+    let dispatchable: Vec<&str> = if claimable.dispatchable_states.is_empty() {
+        vec!["accepted"]
+    } else {
+        claimable
+            .dispatchable_states
+            .iter()
+            .map(String::as_str)
+            .collect()
+    };
 
     if !dispatchable.contains(&current_state) {
         return findings;
     }
 
-    let gates = claimable
-        .get(serde_yaml::Value::String("board".into()))
-        .and_then(serde_yaml::Value::as_mapping)
-        .and_then(|b| b.get(serde_yaml::Value::String("gates".into())))
-        .and_then(serde_yaml::Value::as_mapping)
-        .and_then(|g| g.get(serde_yaml::Value::String("ready".into())))
-        .and_then(serde_yaml::Value::as_sequence);
+    let Some(ready_gates) = claimable.board.as_ref().map(|b| &b.gates.ready) else {
+        return findings;
+    };
 
-    if let Some(ready_gates) = gates {
-        for gate_val in ready_gates {
-            let Some(gate_str) = gate_val.as_str() else {
-                continue;
-            };
-            if gate_str == "no_unresolved_blockers" {
-                findings.extend(check_unresolved_blockers(
-                    index, kb, id, rel_path, tspec, parsed,
+    for gate_str in ready_gates {
+        if gate_str == "no_unresolved_blockers" {
+            findings.extend(check_unresolved_blockers(
+                index, kb, id, rel_path, tspec, parsed,
+            ));
+        } else if let Some(req_heading) = gate_str.strip_prefix("has_section:") {
+            let slug = fes2_model::EntryId::slugify(req_heading);
+            let has_heading = parsed
+                .headings
+                .iter()
+                .any(|h| h.slug == slug || h.title.eq_ignore_ascii_case(req_heading));
+            if !has_heading {
+                findings.push(LintFinding::new(
+                    kb,
+                    Some(id.to_owned()),
+                    rel_path,
+                    LintSeverity::Error,
+                    "claimable_ready_gate",
+                    format!(
+                        "dispatchable item (status='{current_state}') is missing required section '## {req_heading}'"
+                    ),
                 ));
-            } else if let Some(req_heading) = gate_str.strip_prefix("has_section:") {
-                let slug = fes2_model::EntryId::slugify(req_heading);
-                let has_heading = parsed
-                    .headings
-                    .iter()
-                    .any(|h| h.slug == slug || h.title.eq_ignore_ascii_case(req_heading));
-                if !has_heading {
-                    findings.push(LintFinding::new(
-                        kb,
-                        Some(id.to_owned()),
-                        rel_path,
-                        LintSeverity::Error,
-                        "claimable_ready_gate",
-                        format!(
-                            "dispatchable item (status='{current_state}') is missing required section '## {req_heading}'"
-                        ),
-                    ));
-                }
             }
         }
     }
@@ -221,21 +298,16 @@ fn check_unresolved_blockers(
     parsed: &ParsedEntry,
 ) -> Vec<LintFinding> {
     let mut out = Vec::new();
-    let claimable = tspec
-        .protocols
-        .get("claimable")
-        .and_then(serde_yaml::Value::as_mapping);
+    let claimable = tspec.protocols.claimable.as_ref().filter(|c| c.is_mapping);
     let default_state = tspec
         .state_machine
         .as_ref()
         .map_or("status", |sm| sm.field.as_str());
     let state_field = claimable
-        .and_then(|c| c.get(serde_yaml::Value::String("state".into())))
-        .and_then(serde_yaml::Value::as_str)
+        .and_then(|c| c.state.as_deref())
         .unwrap_or(default_state);
     let blocked_by_field = claimable
-        .and_then(|c| c.get(serde_yaml::Value::String("blocked_by".into())))
-        .and_then(serde_yaml::Value::as_str)
+        .and_then(|c| c.blocked_by.as_deref())
         .unwrap_or("blocked_by");
 
     let blockers = parsed

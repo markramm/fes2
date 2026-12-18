@@ -419,10 +419,13 @@ pub fn exec_queue_asks(
     req: &QueueAsksRequest,
 ) -> Result<QueueAsksOutcome, FesError> {
     let handles = target_handles(scoped, req.kb.as_deref())?;
+    let kb_names: Vec<&str> = handles.iter().map(|h| h.name()).collect();
+    let durable_claims = index.list_durable_claims_for_kbs(&kb_names)?;
     let mut items = Vec::new();
     for handle in handles {
         for (eid, etype, _) in index.list_kb_entries_with_paths(handle.name())? {
-            if let Some(item) = extract_ask_item(handle, index, &eid, &etype, req) {
+            let claim = durable_claims.get(&(handle.name().to_owned(), eid.clone()));
+            if let Some(item) = extract_ask_item(handle, index, &eid, &etype, req, claim) {
                 items.push(item);
             }
         }
@@ -445,6 +448,7 @@ fn extract_ask_item(
     eid: &str,
     etype: &str,
     req: &QueueAsksRequest,
+    indexed_claim: Option<&fes2_index::IndexedDurableClaim>,
 ) -> Option<QueueAskItem> {
     let summary = index.get_entry_summary(handle.name(), eid)?;
     let fields: serde_json::Map<String, Value> =
@@ -485,16 +489,15 @@ fn extract_ask_item(
         .filter(|s| !s.is_empty());
     let filter_kind = req.kind.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let (ask, from_fallback, effective_retest) = parse_ask_or_fallback(&AskExtractInput {
-        handle,
         tspec,
         slots: slots.as_ref(),
-        clean_id: eid,
         disk_status: &status,
         fields: &fields,
         parked_awaiting: parked_awaiting.as_deref(),
         retest_after: retest_after.as_deref(),
         filter_for,
         filter_kind,
+        indexed_claim,
     })?;
     if let Some(expected_for) = filter_for {
         if !ask

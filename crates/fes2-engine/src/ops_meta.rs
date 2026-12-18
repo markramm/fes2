@@ -13,9 +13,9 @@ use fes2_model::{
     MetaOutcome, MetaRecord, MetaResolveRequest, MetaStaleDiffOutcome, MetaStaleDiffRequest,
     StaleDiffRecord,
 };
+use fes2_patch::anchor::compute_target_hash_with_data;
 use fes2_patch::{
-    compute_target_hash, encode_meta_jsonl_line, extract_target_excerpt, parse_entry_lenient,
-    ParsedEntry,
+    encode_meta_jsonl_line, extract_target_excerpt, parse_entry_lenient, ParsedEntry,
 };
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -103,8 +103,13 @@ pub fn exec_meta_append(
     let eid = EntryId::parse_lenient(&clean_id)?;
 
     let parsed_target = MetaAnchorTarget::parse(&req.target)?;
-    let value_hash =
-        resolve_anchor_value_hash(&parsed, &parsed_target, req.kind, req.quote.as_deref())?;
+    let value_hash = resolve_anchor_value_hash(
+        &parsed,
+        &parsed_target,
+        req.kind,
+        req.quote.as_deref(),
+        &req.data,
+    )?;
     let (anchored_excerpt, anchored_excerpt_truncated) = if req.kind == MetaKind::Verification {
         let (excerpt, truncated) =
             extract_target_excerpt(&parsed, &parsed_target, req.quote.as_deref())?;
@@ -328,28 +333,22 @@ fn resolve_anchor_value_hash(
     parsed_target: &MetaAnchorTarget,
     kind: MetaKind,
     quote: Option<&str>,
+    data: &std::collections::BTreeMap<String, serde_json::Value>,
 ) -> Result<Option<String>, FesError> {
+    let hash = || compute_target_hash_with_data(parsed, parsed_target, quote, data);
     match kind {
-        MetaKind::Verification => compute_target_hash(parsed, parsed_target, quote).map(Some),
-        MetaKind::Challenge => {
-            if *parsed_target == MetaAnchorTarget::Entry {
-                Ok(None)
-            } else {
-                compute_target_hash(parsed, parsed_target, quote).map(Some)
-            }
-        }
+        MetaKind::Verification => hash().map(Some),
+        MetaKind::Challenge => (*parsed_target != MetaAnchorTarget::Entry)
+            .then(hash)
+            .transpose(),
         MetaKind::Sweep
         | MetaKind::WorkLog
         | MetaKind::PassLog
         | MetaKind::Review
         | MetaKind::Absorption
-        | MetaKind::Comment => {
-            if *parsed_target != MetaAnchorTarget::Entry {
-                Ok(compute_target_hash(parsed, parsed_target, quote).ok())
-            } else {
-                Ok(None)
-            }
-        }
+        | MetaKind::Comment => Ok((*parsed_target != MetaAnchorTarget::Entry)
+            .then(|| hash().ok())
+            .flatten()),
     }
 }
 

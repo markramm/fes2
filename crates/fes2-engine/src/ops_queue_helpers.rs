@@ -9,7 +9,7 @@ use crate::library::KbHandle;
 use crate::validate::validate_entry_fields;
 use crate::validate_state_rules::resolve_dotted_path;
 use chrono::{DateTime, Utc};
-use fes2_index::SqliteIndex;
+use fes2_index::{IndexedDurableClaim, SqliteIndex};
 use fes2_model::{
     is_default_settled_status, split_entry_ref, Capability, EntryId, FesError, LeaseRecord,
     MetaKind, MetaRecord, QueueItem, TypeSpec,
@@ -58,76 +58,57 @@ pub(crate) struct CollectedQueue {
     pub parked_by_ref: HashMap<(String, String), String>,
     pub excluded_by_ref: HashMap<(String, String), Vec<String>>,
     pub active_leases: Vec<LeaseRecord>,
+    pub durable_claims: HashMap<(String, String), IndexedDurableClaim>,
 }
 
 pub(crate) fn claimable_slots_for(tspec: &TypeSpec) -> Option<ClaimableSlots> {
-    if !tspec.protocols.contains_key("claimable") {
-        return None;
-    }
-    let proto_map = tspec
-        .protocols
-        .get("claimable")
-        .and_then(serde_yaml::Value::as_mapping);
-    let slot_str = |key: &str, default_val: &str| -> String {
-        proto_map
-            .and_then(|m| m.get(serde_yaml::Value::String(key.to_owned())))
-            .and_then(serde_yaml::Value::as_str)
-            .map(str::trim)
+    let claimable = tspec.protocols.claimable.as_ref()?;
+    let opt = |val: Option<&str>, default_val: &str| -> String {
+        val.map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or(default_val)
             .to_owned()
     };
-    let dispatchable_states: Vec<String> = proto_map
-        .and_then(|m| m.get(serde_yaml::Value::String("dispatchable_states".to_owned())))
-        .and_then(serde_yaml::Value::as_sequence)
-        .map(|seq| {
-            seq.iter()
-                .filter_map(serde_yaml::Value::as_str)
-                .map(|s| s.trim().to_ascii_lowercase())
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-        })
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| vec!["accepted".to_owned(), "open".to_owned(), "ready".to_owned()]);
-    let gates_map = proto_map
-        .and_then(|m| m.get(serde_yaml::Value::String("board".to_owned())))
-        .and_then(serde_yaml::Value::as_mapping)
-        .and_then(|b| b.get(serde_yaml::Value::String("gates".to_owned())))
-        .and_then(serde_yaml::Value::as_mapping);
-    let extract_gates = |key: &str| -> Vec<String> {
-        gates_map
-            .and_then(|g| g.get(serde_yaml::Value::String(key.to_owned())))
-            .and_then(serde_yaml::Value::as_sequence)
-            .map(|seq| {
-                seq.iter()
-                    .filter_map(serde_yaml::Value::as_str)
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default()
+    let dispatchable_states: Vec<String> = if claimable.dispatchable_states.is_empty() {
+        vec!["accepted".to_owned(), "open".to_owned(), "ready".to_owned()]
+    } else {
+        claimable
+            .dispatchable_states
+            .iter()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect()
     };
-    let ready_gates = extract_gates("ready");
-    let review_gates = extract_gates("review");
-    let done_gates = extract_gates("done");
+    let (ready_gates, review_gates, done_gates) = match &claimable.board {
+        Some(board) => (
+            board.gates.ready.clone(),
+            board.gates.review.clone(),
+            board.gates.done.clone(),
+        ),
+        None => (Vec::new(), Vec::new(), Vec::new()),
+    };
     let default_state = tspec
         .state_machine
         .as_ref()
         .map_or("status", |sm| sm.field.as_str());
-    let state_field = slot_str("state", default_state);
-    let has_explicit_assignee_slot = proto_map
-        .and_then(|m| m.get(serde_yaml::Value::String("assignee".to_owned())))
-        .and_then(serde_yaml::Value::as_str)
+    let state_field = opt(claimable.state.as_deref(), default_state);
+    let has_explicit_assignee_slot = claimable
+        .assignee
+        .as_deref()
         .map(str::trim)
         .is_some_and(|s| !s.is_empty() && !s.eq_ignore_ascii_case("assignee"));
     let settled = tspec.effective_settled_states();
-    let policy = rules::parse_claimable_policy_config(proto_map);
+    let policy = rules::parse_claimable_policy_config(claimable);
     let claimed_state = policy
         .claimed_state
         .as_deref()
         .map(|st| rules::canonicalize_state_name(tspec, &state_field, st));
-    let raw_in_progress = policy
-        .claimed_state
-        .unwrap_or_else(|| slot_str("effective_in_progress_state", "in_progress"));
+    let raw_in_progress = policy.claimed_state.unwrap_or_else(|| {
+        opt(
+            claimable.effective_in_progress_state.as_deref(),
+            "in_progress",
+        )
+    });
     let effective_in_progress_state =
         rules::canonicalize_state_name(tspec, &state_field, &raw_in_progress);
     let release_state = policy
@@ -136,19 +117,19 @@ pub(crate) fn claimable_slots_for(tspec: &TypeSpec) -> Option<ClaimableSlots> {
 
     Some(ClaimableSlots {
         state_field,
-        assignee_field: slot_str("assignee", "assignee"),
+        assignee_field: opt(claimable.assignee.as_deref(), "assignee"),
         has_explicit_assignee_slot,
-        blocked_by_field: slot_str("blocked_by", "blocked_by"),
-        priority_field: slot_str("priority", "priority"),
-        rank_field: slot_str("rank", "rank"),
-        parked_awaiting_field: slot_str("parked_awaiting", "parked_awaiting"),
-        retest_after_field: slot_str("retest_after", "retest_after"),
-        ask_field: slot_str("ask", "ask"),
+        blocked_by_field: opt(claimable.blocked_by.as_deref(), "blocked_by"),
+        priority_field: opt(claimable.priority.as_deref(), "priority"),
+        rank_field: opt(claimable.rank.as_deref(), "rank"),
+        parked_awaiting_field: opt(claimable.parked_awaiting.as_deref(), "parked_awaiting"),
+        retest_after_field: opt(claimable.retest_after.as_deref(), "retest_after"),
+        ask_field: opt(claimable.ask.as_deref(), "ask"),
         dispatchable_states,
         effective_in_progress_state,
         claimed_state,
-        review_state: slot_str("review_state", "review"),
-        approved_state: slot_str("approved_state", "done"),
+        review_state: opt(claimable.review_state.as_deref(), "review"),
+        approved_state: opt(claimable.approved_state.as_deref(), "done"),
         ready_gates,
         review_gates,
         done_gates,
@@ -158,8 +139,8 @@ pub(crate) fn claimable_slots_for(tspec: &TypeSpec) -> Option<ClaimableSlots> {
         default_ttl_secs: policy.default_ttl_secs,
         claimable_states: policy.claimable_states,
         allow_reclaim_in_progress: policy.allow_reclaim_in_progress,
-        exclusions: rules::parse_claimable_exclusions(proto_map),
-        ask_slots: rules::parse_claimable_ask_slots(proto_map),
+        exclusions: rules::parse_claimable_exclusions(claimable),
+        ask_slots: rules::parse_claimable_ask_slots(claimable),
     })
 }
 
@@ -391,7 +372,16 @@ pub(crate) fn is_item_ready(
     }
     match slots_opt {
         Some(slots) => {
-            if !crate::ops_queue_durable::item_status_and_claim_ready(scoped, index, item, slots) {
+            let indexed_claim = collected
+                .durable_claims
+                .get(&(item.kb.clone(), item.id.clone()));
+            if !crate::ops_queue_durable::item_status_and_claim_ready(
+                scoped,
+                index,
+                item,
+                slots,
+                indexed_claim,
+            ) {
                 return false;
             }
             missing_board_gates(scoped, index, &item.kb, &item.id, &slots.ready_gates).is_empty()
@@ -411,48 +401,15 @@ pub(crate) struct BoardLaneSpec {
 }
 
 pub(crate) fn board_lanes_for(tspec: &TypeSpec) -> Option<Vec<BoardLaneSpec>> {
-    let lanes_seq = tspec
-        .protocols
-        .get("claimable")?
-        .as_mapping()?
-        .get(serde_yaml::Value::String("board".to_owned()))?
-        .as_mapping()?
-        .get(serde_yaml::Value::String("lanes".to_owned()))?
-        .as_sequence()?;
-
-    let mut out = Vec::new();
-    for item in lanes_seq {
-        let Some(map) = item.as_mapping() else {
-            continue;
-        };
-        let Some(name) = map
-            .get(serde_yaml::Value::String("name".to_owned()))
-            .and_then(serde_yaml::Value::as_str)
-        else {
-            continue;
-        };
-        let states = map
-            .get(serde_yaml::Value::String("states".to_owned()))
-            .and_then(serde_yaml::Value::as_sequence)
-            .map(|seq| {
-                seq.iter()
-                    .filter_map(serde_yaml::Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default();
-        let include_active_leases = map
-            .get(serde_yaml::Value::String(
-                "include_active_leases".to_owned(),
-            ))
-            .and_then(serde_yaml::Value::as_bool)
-            .unwrap_or(false);
-        out.push(BoardLaneSpec {
-            name: name.to_owned(),
-            states,
-            include_active_leases,
-        });
-    }
+    let lanes = &tspec.protocols.claimable.as_ref()?.board.as_ref()?.lanes;
+    let out: Vec<BoardLaneSpec> = lanes
+        .iter()
+        .map(|l| BoardLaneSpec {
+            name: l.name.clone(),
+            states: l.states.clone(),
+            include_active_leases: l.include_active_leases,
+        })
+        .collect();
     (!out.is_empty()).then_some(out)
 }
 

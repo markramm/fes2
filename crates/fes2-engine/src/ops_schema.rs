@@ -86,71 +86,7 @@ fn summarize_field_spec(fspec: &FieldSpec) -> String {
 }
 
 fn collect_protocol_bound_fields(tspec: &TypeSpec) -> BTreeMap<String, Vec<String>> {
-    let mut by_field: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for (proto_name, proto_val) in &tspec.protocols {
-        match proto_val {
-            serde_yaml::Value::Mapping(map) => {
-                for (_, val) in map {
-                    if let Some(fname) = val.as_str() {
-                        if tspec.fields.contains_key(fname) {
-                            by_field
-                                .entry(fname.to_owned())
-                                .or_default()
-                                .insert(proto_name.clone());
-                        }
-                    } else if let Some(seq) = val.as_sequence() {
-                        for item in seq {
-                            if let Some(fname) = item.as_str() {
-                                if tspec.fields.contains_key(fname) {
-                                    by_field
-                                        .entry(fname.to_owned())
-                                        .or_default()
-                                        .insert(proto_name.clone());
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            serde_yaml::Value::Bool(true) => {
-                let defaults: &[&str] = match proto_name.as_str() {
-                    "claimable" => &[
-                        "status",
-                        "priority",
-                        "rank",
-                        "assignee",
-                        "blocked_by",
-                        "parked_awaiting",
-                        "retest_after",
-                        "ask",
-                    ],
-                    "temporal" => &["date", "start_date", "end_date"],
-                    "quantifiable" => &["value", "amount", "unit", "currency"],
-                    "locatable" => &["lat", "lon", "location", "address"],
-                    "identifiable" => &["canonical_id", "external_id"],
-                    _ => &[],
-                };
-                for &fname in defaults {
-                    if tspec.fields.contains_key(fname) {
-                        by_field
-                            .entry(fname.to_owned())
-                            .or_default()
-                            .insert(proto_name.clone());
-                    }
-                }
-            }
-            serde_yaml::Value::Null
-            | serde_yaml::Value::Bool(false)
-            | serde_yaml::Value::Number(_)
-            | serde_yaml::Value::String(_)
-            | serde_yaml::Value::Sequence(_)
-            | serde_yaml::Value::Tagged(_) => {}
-        }
-    }
-    by_field
-        .into_iter()
-        .map(|(k, v)| (k, v.into_iter().collect()))
-        .collect()
+    tspec.protocols.bound_field_names(&tspec.fields)
 }
 
 fn summarize_type_protocols(tspec: &TypeSpec) -> Option<TypeProtocolsSummary> {
