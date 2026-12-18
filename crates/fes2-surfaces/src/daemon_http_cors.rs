@@ -7,8 +7,9 @@ use std::io::Write;
 use std::net::SocketAddr;
 
 /// Validates an `--allow-origin` value, permitting only exact `http`/`https` loopback origins
-/// (`127.0.0.1`, `localhost`, `[::1]`, with optional non-zero port) and rejecting wildcards,
-/// paths, userinfo, and non-loopback hosts.
+/// (`127.0.0.1`, `localhost`, `[::1]`, `<label>.localhost`, with optional non-zero port) or
+/// explicit local desktop webview origins (`tauri://localhost`, `app://localhost`,
+/// `capacitor://localhost`), rejecting wildcards, paths, userinfo, and non-loopback hosts.
 pub fn validate_loopback_origin(raw: &str) -> Result<String, FesError> {
     let trimmed = raw.trim();
     if trimmed.is_empty()
@@ -22,6 +23,18 @@ pub fn validate_loopback_origin(raw: &str) -> Result<String, FesError> {
         ));
     }
     let lower = trimmed.to_ascii_lowercase();
+    for webview_scheme in ["tauri", "app", "capacitor"] {
+        let prefix = format!("{webview_scheme}://");
+        if let Some(rest) = lower.strip_prefix(&prefix) {
+            if rest == "localhost" {
+                return Ok(format!("{webview_scheme}://localhost"));
+            }
+            return Err(invalid_origin_err(
+                raw,
+                "local webview scheme origins must be exact '<scheme>://localhost' with no path or port",
+            ));
+        }
+    }
     let (scheme, rest) = if let Some(r) = lower.strip_prefix("http://") {
         ("http", r)
     } else if let Some(r) = lower.strip_prefix("https://") {
@@ -29,7 +42,7 @@ pub fn validate_loopback_origin(raw: &str) -> Result<String, FesError> {
     } else {
         return Err(invalid_origin_err(
             raw,
-            "origin must start with 'http://' or 'https://'",
+            "origin must start with 'http://', 'https://', or a local webview scheme ('tauri://localhost', 'app://localhost', 'capacitor://localhost')",
         ));
     };
 
@@ -43,7 +56,7 @@ pub fn validate_loopback_origin(raw: &str) -> Result<String, FesError> {
     if !is_strict_loopback_origin_authority(rest) {
         return Err(invalid_origin_err(
             raw,
-            "only loopback hosts ('127.0.0.1', 'localhost', '[::1]') with valid optional port are permitted",
+            "only loopback hosts ('127.0.0.1', 'localhost', '<app>.localhost', '[::1]') with valid optional port are permitted",
         ));
     }
 
@@ -68,12 +81,65 @@ fn is_strict_loopback_origin_authority(authority: &str) -> bool {
     }
     for prefix in ["localhost:", "127.0.0.1:", "[::1]:"] {
         if let Some(port_raw) = authority.strip_prefix(prefix) {
-            return !port_raw.is_empty()
-                && port_raw.bytes().all(|b| b.is_ascii_digit())
-                && port_raw.parse::<u16>().is_ok_and(|p| p > 0);
+            return is_nonzero_port(port_raw);
+        }
+    }
+    let (host, port_opt) = match authority.split_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (authority, None),
+    };
+    if let Some(label) = host.strip_suffix(".localhost") {
+        let valid_label = !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+        if valid_label {
+            return port_opt.is_none_or(is_nonzero_port);
         }
     }
     false
+}
+
+fn is_nonzero_port(port_raw: &str) -> bool {
+    !port_raw.is_empty()
+        && port_raw.bytes().all(|b| b.is_ascii_digit())
+        && port_raw.parse::<u16>().is_ok_and(|p| p > 0)
+}
+
+pub(crate) fn extract_authority_host(authority: &str) -> &str {
+    let trimmed = authority.trim();
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        if let Some(end) = rest.find(']') {
+            return &trimmed[..=end + 1];
+        }
+    }
+    trimmed.split(':').next().unwrap_or(trimmed)
+}
+
+pub(crate) fn extract_origin_host(origin: &str) -> Option<&str> {
+    let (_, rest) = origin.trim().split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    if authority.is_empty() {
+        return None;
+    }
+    Some(extract_authority_host(authority))
+}
+
+/// Returns an actionable browser cookie warning when a validated `Origin` uses a different
+/// loopback hostname than the daemon's `Host` header (e.g. `localhost` vs `127.0.0.1`), where
+/// browsers treat requests as cross-site and withhold `SameSite=Strict` cookies.
+pub(crate) fn same_site_cookie_mismatch_note(origin: &str, host_header: &str) -> Option<String> {
+    let origin_host = extract_origin_host(origin)?;
+    let daemon_host = extract_authority_host(host_header);
+    if origin_host.eq_ignore_ascii_case(daemon_host) {
+        return None;
+    }
+    Some(format!(
+        "Origin host '{origin_host}' differs from daemon Host '{daemon_host}'; browsers withhold SameSite=Strict session cookies across localhost <-> 127.0.0.1. Align both URLs on the same loopback host (e.g. --bind {origin_host}:<port>) or pass Authorization: Bearer / X-Fes2-Token headers."
+    ))
 }
 
 fn invalid_origin_err(raw: &str, detail: &str) -> FesError {
@@ -104,6 +170,11 @@ pub(crate) fn check_loopback_guards(
     if let Some(origin) = headers.get("origin") {
         let trimmed = origin.trim();
         if !is_allowed_origin(trimmed, bound_addr, allowed_origins) {
+            if validate_loopback_origin(trimmed).is_ok() {
+                return Err(format!(
+                    "unpermitted Origin '{origin}' rejected (expected 'http://{bound_addr}'; open http://{bound_addr}/ directly or pass --allow-origin {trimmed} — note SameSite=Strict cookies require matching localhost vs 127.0.0.1 hostnames)"
+                ));
+            }
             return Err(format!(
                 "unpermitted Origin '{origin}' rejected (expected 'http://{bound_addr}')"
             ));
@@ -134,7 +205,7 @@ pub(crate) fn write_cors_preflight<W: Write>(stream: &mut W, validated_origin: O
     }
     hdr.push_str(
         "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n\
-         Access-Control-Allow-Headers: Authorization, Content-Type, Last-Event-ID\r\n\
+         Access-Control-Allow-Headers: Authorization, Content-Type, Last-Event-ID, X-Fes2-Token\r\n\
          Access-Control-Max-Age: 600\r\n\
          Vary: Origin\r\n\
          Content-Length: 0\r\n\
@@ -168,6 +239,22 @@ mod tests {
             "http://localhost"
         );
         assert_eq!(
+            validate_loopback_origin("tauri://localhost").unwrap(),
+            "tauri://localhost"
+        );
+        assert_eq!(
+            validate_loopback_origin("http://tauri.localhost:1420").unwrap(),
+            "http://tauri.localhost:1420"
+        );
+        assert_eq!(
+            validate_loopback_origin("app://localhost").unwrap(),
+            "app://localhost"
+        );
+        assert_eq!(
+            validate_loopback_origin("capacitor://localhost").unwrap(),
+            "capacitor://localhost"
+        );
+        assert_eq!(
             validate_allowed_origins(&[
                 "http://localhost:5173".into(),
                 "HTTP://LOCALHOST:5173".into(),
@@ -193,6 +280,11 @@ mod tests {
             "http://localhost:0",
             "http://localhost:99999",
             "ws://localhost:5173",
+            "tauri://evil.com",
+            "tauri://localhost:5173",
+            "tauri://localhost/path",
+            "http://sub.tauri.localhost:5173",
+            "http://-bad.localhost:5173",
             "null",
             "",
         ] {

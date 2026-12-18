@@ -24,6 +24,7 @@ pub mod cli_version;
 mod cli_write_convert;
 pub mod daemon;
 mod daemon_auth;
+mod daemon_banner;
 mod daemon_client;
 mod daemon_events;
 mod daemon_http;
@@ -31,6 +32,8 @@ mod daemon_http_assets;
 mod daemon_http_assets_fs;
 pub mod daemon_http_cors;
 mod daemon_http_discovery;
+mod daemon_http_inspector;
+mod daemon_http_inspector_ui;
 mod daemon_http_rpc;
 mod daemon_http_sse;
 mod daemon_http_wire;
@@ -310,7 +313,7 @@ fn dispatch_transport_command(
             explicit_cwd,
             format,
         )),
-        Commands::Serve(serve) => Some(daemon::run_serve_with_origins(
+        Commands::Serve(serve) => Some(daemon::run_serve_with_options(
             daemon::DaemonConfig {
                 cwd: cwd.to_path_buf(),
                 cache_dir: None,
@@ -320,8 +323,11 @@ fn dispatch_transport_command(
                 sync_interval_ms: daemon_watch::DEFAULT_FALLBACK_SYNC_INTERVAL_MS,
                 authorizer: None,
             },
-            &serve.allow_origin,
-            matches!(format, OutputFormat::Jsonl),
+            &daemon::ServeRunOptions {
+                allow_origins: serve.allow_origin.clone(),
+                format,
+                open_browser: serve.open,
+            },
         )),
         Commands::Init { .. }
         | Commands::Orient { .. }

@@ -335,11 +335,9 @@ fn assets_enforce_authz_and_read_only_mount_and_schema() -> TestResult {
         ),
     ] {
         let (st, _, raw) = req_http_bytes(&daemon, req_line, &reader_h, body)?;
-        assert_eq!(st, 403, "expected 403 for {req_line}");
-        assert_eq!(
-            serde_json::from_slice::<Value>(&raw)?["code"],
-            "PERMISSION_DENIED"
-        );
+        let v: Value = serde_json::from_slice(&raw)?;
+        assert_eq!((st, v["ok"].as_bool()), (403, Some(false)));
+        assert_eq!(v["error"]["code"], "PERMISSION_DENIED");
     }
 
     for (kb, expected) in [
@@ -359,11 +357,10 @@ fn assets_enforce_authz_and_read_only_mount_and_schema() -> TestResult {
             &admin_h,
             Some(b"blocked"),
         )?;
-        assert_eq!(st_p, 403, "expected 403 READ_ONLY on {kb}");
-        assert_eq!(
-            serde_json::from_slice::<Value>(&raw_p)?["code"],
-            "READ_ONLY"
-        );
+        let v: Value = serde_json::from_slice(&raw_p)?;
+        assert_eq!((st_p, v["ok"].as_bool()), (403, Some(false)));
+        assert_eq!(v["error"]["code"], "PERMISSION_DENIED");
+        assert!(v.to_string().contains("read_only"));
         assert!(!tmp.path().join(kb).join("assets/new.txt").exists());
     }
 

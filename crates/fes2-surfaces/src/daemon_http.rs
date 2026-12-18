@@ -3,17 +3,22 @@ use crate::daemon_auth::{
     extract_header_token, extract_session_cookies, is_json_content_type, DaemonAuthStore,
     SESSION_TTL_SECS,
 };
-use crate::daemon_http_assets::{handle_asset_get, handle_asset_post};
-use crate::daemon_http_cors::{check_loopback_guards, write_cors_preflight};
+use crate::daemon_http_assets::{
+    handle_asset_get, handle_asset_post, write_asset_method_not_allowed,
+};
+use crate::daemon_http_cors::{
+    check_loopback_guards, same_site_cookie_mismatch_note, write_cors_preflight,
+};
 use crate::daemon_http_discovery::{handle_api_discovery, handle_api_schema};
+use crate::daemon_http_inspector::handle_inspector_root;
 use crate::daemon_http_rpc::{handle_mcp_http, handle_rpc, handle_rpc_batch};
 use crate::daemon_http_sse::handle_sse;
 use crate::daemon_http_wire::{
-    read_http_head, write_bearer_unauthorized, write_json_response, write_method_not_allowed,
-    write_rpc_envelope, write_unauthorized, write_unsupported_media_type, HttpRequest, HttpStream,
-    MAX_BODY_BYTES,
+    parse_query_params, read_http_head, write_bearer_unauthorized, write_json_response,
+    write_method_not_allowed, write_rpc_envelope, write_unauthorized, write_unsupported_media_type,
+    HttpRequest, HttpStream, MAX_BODY_BYTES,
 };
-use fes2_model::{Principal, Request, RpcEnvelope};
+use fes2_model::{ErrorCode, FesError, Principal, Request, RpcEnvelope};
 use serde_json::{json, Value};
 use std::io::{BufReader, Read};
 use std::net::TcpStream;
@@ -43,12 +48,21 @@ fn handle_http_io(mut stream: HttpStream, state: Arc<DaemonState>) {
         .map(|g| g.clone())
         .unwrap_or_default();
 
-    let (req, validated_origin) =
-        match read_guarded_http_request(&mut stream, state.http_addr, &allowed_origins) {
-            GuardOutcome::Ready(req, origin) => (req, origin),
-            GuardOutcome::Handled => return,
-        };
+    let (req, validated_origin) = match read_guarded_http_request(
+        &mut stream,
+        state.http_addr,
+        &allowed_origins,
+        &state.auth,
+    ) {
+        GuardOutcome::Ready(req, origin) => (req, origin),
+        GuardOutcome::Handled => return,
+    };
     let origin = validated_origin.as_deref();
+
+    if req.path == "/" {
+        handle_inspector_root(&mut stream, &req, &state, origin);
+        return;
+    }
 
     if req.path == "/auth/session" {
         if req.method == "POST" {
@@ -90,7 +104,7 @@ fn dispatch_authenticated_route(
             ),
             origin,
         ),
-        ("GET", "/api/v2") => handle_api_discovery(stream, origin),
+        ("GET", "/api/v2") => handle_api_discovery(stream, state, &principal, origin),
         ("GET", "/api/v2/whoami") => handle_whoami(stream, state, &principal, origin),
         ("GET", "/api/v2/health") => {
             let env = match state.execute_and_broadcast(&principal, Request::Health) {
@@ -110,15 +124,7 @@ fn dispatch_authenticated_route(
             handle_asset_post(stream, req, state, &principal, origin)
         }
         (_, p) if p == "/api/v2/assets" || p.starts_with("/api/v2/assets/") => {
-            write_method_not_allowed(
-                stream,
-                "GET, POST",
-                &format!(
-                    "{} {} is not allowed; use GET or POST /api/v2/assets/<kb>/<rel_path>",
-                    req.method, req.path
-                ),
-                origin,
-            )
+            write_asset_method_not_allowed(stream, &req.method, &req.path, origin)
         }
         ("POST", "/mcp") => handle_mcp_http(stream, req, state, &principal, origin),
         _ => write_json_response(
@@ -137,10 +143,32 @@ enum GuardOutcome {
     Handled,
 }
 
+fn is_asset_route(path: &str) -> bool {
+    path == "/api/v2/assets" || path.starts_with("/api/v2/assets/")
+}
+
+fn write_wire_err(
+    stream: &mut HttpStream,
+    use_asset_envelope: bool,
+    status: u16,
+    reason: &str,
+    msg: String,
+    origin: Option<&str>,
+) {
+    let payload = if use_asset_envelope {
+        let env = RpcEnvelope::failure(FesError::new(ErrorCode::InvalidArgument, msg));
+        serde_json::to_value(&env).unwrap_or(Value::Null)
+    } else {
+        json!({ "error": msg })
+    };
+    write_json_response(stream, status, reason, &payload, None, origin);
+}
+
 fn read_guarded_http_request(
     stream: &mut HttpStream,
     bound_addr: std::net::SocketAddr,
     allowed_origins: &[String],
+    auth: &DaemonAuthStore,
 ) -> GuardOutcome {
     let mut reader = BufReader::new(stream);
     let head = match read_http_head(&mut reader) {
@@ -181,14 +209,33 @@ fn read_guarded_http_request(
         return GuardOutcome::Handled;
     }
 
+    // Only use the canonical asset FesError envelope once the caller is authenticated,
+    // so unauthenticated wire errors never reveal route topology.
+    let asset_env =
+        is_asset_route(&head.path) && authenticate_headers(&head.headers, auth).is_some();
+
+    let query = match parse_query_params(head.raw_query.as_deref()) {
+        Ok(q) => q,
+        Err(msg) => {
+            write_wire_err(
+                reader.into_inner(),
+                asset_env,
+                400,
+                "Bad Request",
+                msg,
+                validated_origin.as_deref(),
+            );
+            return GuardOutcome::Handled;
+        }
+    };
+
     if head.content_len > MAX_BODY_BYTES {
-        let raw_stream = reader.into_inner();
-        write_json_response(
-            raw_stream,
+        write_wire_err(
+            reader.into_inner(),
+            asset_env,
             413,
             "Payload Too Large",
-            &json!({ "error": "HTTP body exceeds 4 MiB limit" }),
-            None,
+            "HTTP body exceeds 4 MiB limit".to_owned(),
             validated_origin.as_deref(),
         );
         return GuardOutcome::Handled;
@@ -197,13 +244,12 @@ fn read_guarded_http_request(
     let mut body = vec![0u8; head.content_len];
     if head.content_len > 0 {
         if let Err(err) = reader.read_exact(&mut body) {
-            let raw_stream = reader.into_inner();
-            write_json_response(
-                raw_stream,
+            write_wire_err(
+                reader.into_inner(),
+                asset_env,
                 400,
                 "Bad Request",
-                &json!({ "error": format!("incomplete HTTP body: {err}") }),
-                None,
+                format!("incomplete HTTP body: {err}"),
                 validated_origin.as_deref(),
             );
             return GuardOutcome::Handled;
@@ -214,7 +260,7 @@ fn read_guarded_http_request(
         HttpRequest {
             method: head.method,
             path: head.path,
-            query: head.query,
+            query,
             headers: head.headers,
             body,
         },
@@ -318,25 +364,39 @@ fn handle_auth_session(
     let cookie = format!(
         "fes2_session={session_id}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_TTL_SECS}"
     );
-    write_json_response(
-        stream,
-        200,
-        "OK",
-        &json!({ "ok": true, "expires_in_secs": SESSION_TTL_SECS }),
-        Some(&cookie),
-        origin,
-    );
+    let cookie_warning = origin
+        .zip(req.headers.get("host").map(String::as_str))
+        .and_then(|(orig, host_hdr)| same_site_cookie_mismatch_note(orig, host_hdr));
+    let payload = match cookie_warning {
+        Some(warn) => json!({
+            "ok": true,
+            "expires_in_secs": SESSION_TTL_SECS,
+            "cookie_warning": warn,
+        }),
+        None => json!({
+            "ok": true,
+            "expires_in_secs": SESSION_TTL_SECS,
+        }),
+    };
+    write_json_response(stream, 200, "OK", &payload, Some(&cookie), origin);
 }
 
-fn authenticate_request(req: &HttpRequest, auth: &DaemonAuthStore) -> Option<Principal> {
-    if req.headers.contains_key("authorization") || req.headers.contains_key("x-fes2-token") {
-        let tok = extract_header_token(&req.headers)?;
+fn authenticate_headers(
+    headers: &std::collections::BTreeMap<String, String>,
+    auth: &DaemonAuthStore,
+) -> Option<Principal> {
+    if headers.contains_key("authorization") || headers.contains_key("x-fes2-token") {
+        let tok = extract_header_token(headers)?;
         return auth.verify_bearer(tok);
     }
-    for sid in extract_session_cookies(&req.headers) {
+    for sid in extract_session_cookies(headers) {
         if let Some(principal) = auth.verify_session(sid) {
             return Some(principal);
         }
     }
     None
+}
+
+fn authenticate_request(req: &HttpRequest, auth: &DaemonAuthStore) -> Option<Principal> {
+    authenticate_headers(&req.headers, auth)
 }

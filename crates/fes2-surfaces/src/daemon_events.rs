@@ -222,22 +222,104 @@ fn sanitized_event_payload(outcome: &Outcome) -> Value {
     }
 }
 
-fn orient_claim_event(outcome: &Outcome) -> Option<DaemonEvent> {
-    let Outcome::Orient(oo) = outcome else {
-        return None;
-    };
-    let lease = oo.lease.as_ref()?;
-    let lease_payload = serde_json::json!({
-        "library": oo.library,
-        "kb": lease.kb,
-        "id": lease.id,
-        "action": "claim",
-        "lease": lease,
-    });
-    Some(
-        DaemonEvent::for_kb("lease.changed", lease.kb.clone(), lease_payload)
-            .with_id(Some(lease.id.clone())),
-    )
+fn lease_changed_event(outcome: &Outcome) -> Option<DaemonEvent> {
+    match outcome {
+        Outcome::Lease(l) => {
+            let worker_id = l.lease.as_ref().map(|rec| rec.worker_id.clone());
+            let payload = serde_json::json!({
+                "library": l.library,
+                "kb": l.kb,
+                "id": l.id,
+                "action": l.action,
+                "lease": l.lease,
+                "worker_id": worker_id,
+            });
+            Some(
+                DaemonEvent::for_kb("lease.changed", l.kb.clone(), payload)
+                    .with_id(Some(l.id.clone())),
+            )
+        }
+        Outcome::QueuePullNext(p) if p.claimed => {
+            let lease = p.lease.as_ref()?;
+            let payload = serde_json::json!({
+                "library": p.library,
+                "kb": lease.kb,
+                "id": lease.id,
+                "action": "claimed",
+                "lease": lease,
+                "worker_id": lease.worker_id,
+            });
+            Some(
+                DaemonEvent::for_kb("lease.changed", lease.kb.clone(), payload)
+                    .with_id(Some(lease.id.clone())),
+            )
+        }
+        Outcome::QueueReview(r) => {
+            let worker_id = r.lease.as_ref().map(|rec| rec.worker_id.clone());
+            let payload = serde_json::json!({
+                "library": r.library,
+                "kb": r.kb,
+                "id": r.id,
+                "action": format!("review:{}", r.verdict.as_str()),
+                "lease": r.lease,
+                "worker_id": worker_id,
+                "verdict": r.verdict,
+                "from_status": r.from_status,
+                "to_status": r.to_status,
+                "review_id": r.review_id,
+            });
+            Some(
+                DaemonEvent::for_kb("lease.changed", r.kb.clone(), payload)
+                    .with_id(Some(r.id.clone())),
+            )
+        }
+        Outcome::Orient(oo) => {
+            let lease = oo.lease.as_ref()?;
+            let payload = serde_json::json!({
+                "library": oo.library,
+                "kb": lease.kb,
+                "id": lease.id,
+                "action": "claim",
+                "lease": lease,
+                "worker_id": lease.worker_id,
+            });
+            Some(
+                DaemonEvent::for_kb("lease.changed", lease.kb.clone(), payload)
+                    .with_id(Some(lease.id.clone())),
+            )
+        }
+        Outcome::Init(_)
+        | Outcome::Query(_)
+        | Outcome::Entry(_)
+        | Outcome::Entries(_)
+        | Outcome::Section(_)
+        | Outcome::Write(_)
+        | Outcome::Meta(_)
+        | Outcome::MetaStaleDiff(_)
+        | Outcome::Claims(_)
+        | Outcome::MetaInline(_)
+        | Outcome::Neighbors(_)
+        | Outcome::Schema(_)
+        | Outcome::Lint(_)
+        | Outcome::Feedback(_)
+        | Outcome::QueueBoard(_)
+        | Outcome::QueueReady(_)
+        | Outcome::QueueCheckReady(_)
+        | Outcome::QueueReviewQueue(_)
+        | Outcome::QueueOldest(_)
+        | Outcome::QueueRetestDue(_)
+        | Outcome::QueueAsks(_)
+        | Outcome::QueuePullNext(_)
+        | Outcome::QueuePulse(_)
+        | Outcome::Commit(_)
+        | Outcome::ArtifactAttach(_)
+        | Outcome::ArtifactVerify(_)
+        | Outcome::ArtifactSlice(_)
+        | Outcome::Migrate(_)
+        | Outcome::CacheGc(_)
+        | Outcome::Sync(_)
+        | Outcome::Health(_) => None,
+    }
 }
 
 pub fn event_for_request(req: &Request, outcome: &Outcome) -> Option<DaemonEvent> {
@@ -263,14 +345,8 @@ pub fn event_for_request(req: &Request, outcome: &Outcome) -> Option<DaemonEvent
         | Request::QueueHeartbeat(_)
         | Request::QueueTransition(_)
         | Request::QueueSubmit(_)
-        | Request::QueueReview(_) => single("lease.changed"),
-        Request::QueuePullNext(_) => {
-            if matches!(outcome, Outcome::QueuePullNext(p) if p.claimed) {
-                single("lease.changed")
-            } else {
-                None
-            }
-        }
+        | Request::QueueReview(_)
+        | Request::QueuePullNext(_) => lease_changed_event(outcome),
         Request::QueuePark(_) => single("entry.patched"),
         Request::QueueUnpark(u) if !u.dry_run => {
             if matches!(outcome, Outcome::Write(w) if w.changed) {
@@ -284,10 +360,10 @@ pub fn event_for_request(req: &Request, outcome: &Outcome) -> Option<DaemonEvent
             if matches!(outcome, Outcome::Lease(l) if l.action == "noop") {
                 None
             } else {
-                single("lease.changed")
+                lease_changed_event(outcome)
             }
         }
-        Request::Orient(o) if o.claim_worker.is_some() => orient_claim_event(outcome),
+        Request::Orient(o) if o.claim_worker.is_some() => lease_changed_event(outcome),
         Request::Commit(c) if !c.dry_run => {
             if let Outcome::Commit(co) = outcome {
                 if co.commit_sha.is_some() {

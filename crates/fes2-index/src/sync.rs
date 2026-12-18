@@ -6,8 +6,8 @@ use crate::protocol_store::purge_kb_protocol_rows;
 use crate::schema_sql::SqliteIndex;
 use crate::sync_entry::{delete_entry_rows, index_single_md_file, sql_err};
 use crate::sync_links::{
-    collect_supported_meta_files, compute_schema_hash, insert_meta_records,
-    resolve_hashed_meta_entry_id, stats_with_warnings,
+    collect_prev_md_ids, collect_supported_meta_files, compute_changed_paths, compute_schema_hash,
+    insert_meta_records, resolve_hashed_meta_entry_id, stats_with_warnings,
 };
 use fes2_model::{EntryId, ErrorCode, FesError, KbSchema, SupersededLayerIndex};
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
@@ -25,6 +25,9 @@ pub struct KbDiskSource<'a> {
 pub struct KbSyncStats {
     pub files_indexed: usize,
     pub files_removed: usize,
+    pub changed_ids: Vec<String>,
+    pub removed_ids: Vec<String>,
+    pub changed_paths: Vec<String>,
     pub warnings: Vec<String>,
 }
 
@@ -69,24 +72,9 @@ impl SqliteIndex {
         let schema_hash = compute_schema_hash(src.schema_raw, &known_kbs);
         let prev_schema_hash = query_kb_schema_hash(&tx, src.kb_name);
         let force_full = prev_schema_hash.as_deref() != Some(schema_hash.as_str());
-        if force_full {
-            purge_kb_derived_rows(&tx, src.kb_name, has_rtree)?;
-            sync_relation_meta(&tx, src.kb_name, src.schema)?;
-            tx.execute(
-                "INSERT OR REPLACE INTO idx_kb_state (kb, root_path, schema_hash) VALUES (?1, ?2, ?3)",
-                params![src.kb_name, src.root_dir.to_string_lossy().as_ref(), schema_hash],
-            )
-            .map_err(sql_err)?;
-        }
-
-        let stored_stats = load_stored_file_stats(&tx, src.kb_name)?;
+        let prev_stats = load_stored_file_stats(&tx, src.kb_name)?;
         if !force_full
-            && is_kb_unchanged(
-                &md_files,
-                &meta_files,
-                manifest_stat.as_ref(),
-                &stored_stats,
-            )
+            && is_kb_unchanged(&md_files, &meta_files, manifest_stat.as_ref(), &prev_stats)
         {
             tx.commit().map_err(sql_err)?;
             return Ok(stats_with_warnings(
@@ -95,8 +83,25 @@ impl SqliteIndex {
                 meta_warning,
             ));
         }
+        let prev_md_ids = collect_prev_md_ids(&prev_stats);
+        let changed_paths = compute_changed_paths(
+            force_full && prev_schema_hash.is_some(),
+            &md_files,
+            &meta_files,
+            manifest_stat.as_ref(),
+            &prev_stats,
+        );
+        if force_full {
+            reset_kb_schema_state(&tx, src, &schema_hash, has_rtree)?;
+        }
+        let stored_stats = if force_full {
+            BTreeMap::new()
+        } else {
+            prev_stats
+        };
 
         let mut stats = stats_with_warnings(src.kb_name, manifest_warning, meta_warning);
+        stats.changed_paths = changed_paths;
         let mut dirty_entry_ids = BTreeSet::new();
         remove_deleted_files(
             &tx,
@@ -134,12 +139,32 @@ impl SqliteIndex {
             src,
             (has_rtree, force_full),
             (&md_files, &stored_stats, &known_kbs, &superseded_layers),
-            (&mut dirty_entry_ids, &mut stats),
+            (&prev_md_ids, &mut dirty_entry_ids, &mut stats),
         )?;
 
         tx.commit().map_err(sql_err)?;
         Ok(stats)
     }
+}
+
+fn reset_kb_schema_state(
+    tx: &Transaction<'_>,
+    src: &KbDiskSource<'_>,
+    schema_hash: &str,
+    has_rtree: bool,
+) -> Result<(), FesError> {
+    purge_kb_derived_rows(tx, src.kb_name, has_rtree)?;
+    sync_relation_meta(tx, src.kb_name, src.schema)?;
+    tx.execute(
+        "INSERT OR REPLACE INTO idx_kb_state (kb, root_path, schema_hash) VALUES (?1, ?2, ?3)",
+        params![
+            src.kb_name,
+            src.root_dir.to_string_lossy().as_ref(),
+            schema_hash
+        ],
+    )
+    .map_err(sql_err)?;
+    Ok(())
 }
 
 fn is_ro_snapshot_unchanged(
@@ -176,9 +201,14 @@ fn sync_markdown_files(
         &[String],
         &SupersededLayerIndex,
     ),
-    (dirty_entry_ids, stats): (&mut BTreeSet<String>, &mut KbSyncStats),
+    (prev_md_ids, dirty_entry_ids, stats): (
+        &BTreeSet<String>,
+        &mut BTreeSet<String>,
+        &mut KbSyncStats,
+    ),
 ) -> Result<(), FesError> {
     let mut deleted_ids = BTreeSet::new();
+    let mut reindexed_ids = BTreeSet::new();
     if !force_full {
         // Pass 1: collect all old entry_ids of changed files before deleting any rows,
         // so ID swaps (a: x->y, b: y->z) and duplicate-ID fixes never wipe surviving rows.
@@ -217,12 +247,23 @@ fn sync_markdown_files(
             (known_kbs, superseded_layers, &mut stats.warnings),
         )? {
             dirty_entry_ids.insert(indexed_id.clone());
+            reindexed_ids.insert(indexed_id.clone());
             upsert_file_stat(tx, src.kb_name, f, "md", &indexed_id)?;
             stats.files_indexed += 1;
         } else {
             upsert_file_stat(tx, src.kb_name, f, "corrupt", "")?;
         }
     }
+    stats.removed_ids = if force_full {
+        prev_md_ids.difference(&reindexed_ids).cloned().collect()
+    } else {
+        deleted_ids
+            .intersection(prev_md_ids)
+            .filter(|id| !reindexed_ids.contains(*id))
+            .cloned()
+            .collect()
+    };
+    stats.changed_ids = reindexed_ids.into_iter().collect();
     Ok(())
 }
 
@@ -500,11 +541,12 @@ fn purge_kb_derived_rows(tx: &Transaction<'_>, kb: &str, has_rtree: bool) -> Res
     Ok(())
 }
 
-struct StoredFileStat {
-    kind: String,
-    entry_id: String,
-    mtime_ns: i64,
-    size: i64,
+#[derive(Clone)]
+pub(crate) struct StoredFileStat {
+    pub(crate) kind: String,
+    pub(crate) entry_id: String,
+    pub(crate) mtime_ns: i64,
+    pub(crate) size: i64,
 }
 
 fn load_stored_file_stats(

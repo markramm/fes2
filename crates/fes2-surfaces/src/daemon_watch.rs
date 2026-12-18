@@ -329,7 +329,12 @@ fn sync_and_broadcast_kbs(state: &DaemonState, target_kbs: Option<&[String]>) {
     };
     if let Some(changes) = per_kb {
         for delta in changes {
-            if delta.files_indexed > 0 || delta.files_removed > 0 {
+            if delta.files_indexed > 0
+                || delta.files_removed > 0
+                || !delta.changed_ids.is_empty()
+                || !delta.removed_ids.is_empty()
+                || !delta.changed_paths.is_empty()
+            {
                 state.broadcast(DaemonEvent::for_kb(
                     "fs.synced",
                     delta.kb.clone(),
@@ -337,6 +342,9 @@ fn sync_and_broadcast_kbs(state: &DaemonState, target_kbs: Option<&[String]>) {
                         "kb": delta.kb,
                         "files_indexed": delta.files_indexed,
                         "files_removed": delta.files_removed,
+                        "changed_ids": delta.changed_ids,
+                        "removed_ids": delta.removed_ids,
+                        "changed_paths": delta.changed_paths,
                     }),
                 ));
             }

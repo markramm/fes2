@@ -90,6 +90,20 @@ pub struct AssetKbAccess {
     pub read_only: bool,
 }
 
+/// Summary of a mounted KB authorized for `Capability::Read` in HTTP API discovery.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct MountedKbSummary {
+    pub kb: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub read_only: bool,
+    pub storage: fes2_model::StorageKind,
+    pub retention: fes2_model::RetentionPolicy,
+    pub types: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub orient_profiles: Vec<String>,
+}
+
 impl EngineReadSession {
     pub(crate) fn from_parts(
         shared_ctx: Arc<RwLock<Arc<LibraryContext>>>,
@@ -137,6 +151,25 @@ impl EngineReadSession {
 
     pub fn pool_idle_count(&self) -> usize {
         self.read_pool.idle_count()
+    }
+
+    /// Returns metadata summaries for mounted KBs visible to `principal` under `Capability::Read`.
+    pub fn mounted_kbs_for(&self, principal: &Principal) -> Vec<MountedKbSummary> {
+        let ctx = self.ctx_snapshot();
+        let scoped = ScopedLibrary::new(&ctx, principal, self.authorizer.as_ref());
+        scoped
+            .authorized_handles(Capability::Read)
+            .into_iter()
+            .map(|h| MountedKbSummary {
+                kb: h.name().to_owned(),
+                description: h.schema().description.clone(),
+                read_only: h.is_read_only(),
+                storage: h.storage(),
+                retention: h.retention(),
+                types: h.schema().types.keys().cloned().collect(),
+                orient_profiles: h.schema().orient_profiles.keys().cloned().collect(),
+            })
+            .collect()
     }
 
     /// Resolves a KB's root directory and effective read-only state for `principal` under

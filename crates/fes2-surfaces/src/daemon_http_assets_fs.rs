@@ -1,6 +1,7 @@
 //! Contained filesystem read/write helpers for HTTP static asset routes.
 
 use crate::daemon_auth::generate_random_hex_token;
+use fes2_model::ErrorCode;
 use std::fs::{Metadata, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
@@ -11,7 +12,7 @@ static FALLBACK_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) enum AssetError {
     BadRequest(String),
-    Forbidden(&'static str, String),
+    Forbidden(ErrorCode, String),
     NotFound(String),
     Conflict(String),
     PayloadTooLarge(String),
@@ -157,7 +158,7 @@ fn ensure_real_asset_internal_dir(dir: &Path) -> Result<(), AssetError> {
         Ok(meta) => {
             if is_symlink_or_reparse(&meta) {
                 return Err(AssetError::Forbidden(
-                    "OUTSIDE_KB_ROOT",
+                    ErrorCode::OutsideKbRoot,
                     format!(
                         "refusing symlinked KB internal directory '{}'",
                         dir.display()
@@ -186,7 +187,7 @@ fn ensure_real_asset_internal_dir(dir: &Path) -> Result<(), AssetError> {
             })?;
             if is_symlink_or_reparse(&meta) || !meta.is_dir() {
                 return Err(AssetError::Forbidden(
-                    "OUTSIDE_KB_ROOT",
+                    ErrorCode::OutsideKbRoot,
                     format!("refusing invalid KB internal directory '{}'", dir.display()),
                 ));
             }
@@ -209,7 +210,7 @@ fn resolve_asset_tmp_dir(canon_root: &Path) -> Result<PathBuf, AssetError> {
         Ok(meta) => {
             if is_symlink_or_reparse(&meta) {
                 return Err(AssetError::Forbidden(
-                    "OUTSIDE_KB_ROOT",
+                    ErrorCode::OutsideKbRoot,
                     format!(
                         "refusing symlinked KB internal ignore file '{}'",
                         ignore_path.display()

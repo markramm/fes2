@@ -95,7 +95,9 @@ pub use registry::{
     trust_library_file, untrust_library_file,
 };
 pub use registry_import_v1::import_v1_registry;
-pub use session_dispatch::{is_read_only_request, AssetKbAccess, EngineReadSession};
+pub use session_dispatch::{
+    is_read_only_request, AssetKbAccess, EngineReadSession, MountedKbSummary,
+};
 pub use undo_log::{blake3_hex, read_regular_file_nofollow, LeftBehindItem, UndoEntry, UndoLog};
 
 use fes2_index::{SqliteIndex, SqliteReadPool};

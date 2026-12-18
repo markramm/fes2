@@ -1,4 +1,7 @@
+use crate::cli_args::OutputFormat;
 use crate::daemon_auth::{default_token_path, load_or_create_token, DaemonAuthStore};
+pub use crate::daemon_banner::ServeRunOptions;
+use crate::daemon_banner::{format_serve_startup_output, launch_browser_best_effort};
 pub use crate::daemon_events::{event_for_request, DaemonEvent};
 use crate::daemon_http::handle_http_connection;
 use crate::daemon_http_cors::{validate_allowed_origins, validate_loopback_origin};
@@ -17,7 +20,6 @@ use fes2_engine::{
 };
 use fes2_model::{ErrorCode, FesError, Outcome, Principal, Request};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use std::net::{SocketAddr, TcpListener};
 #[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -72,6 +74,7 @@ pub(crate) struct DaemonState {
     pub kb_roots: Vec<PathBuf>,
     pub cwd: PathBuf,
     pub http_addr: SocketAddr,
+    pub bind_host_is_localhost: bool,
     pub allowed_origins: Mutex<Vec<String>>,
     pub auth: DaemonAuthStore,
     pub concurrency: DaemonConcurrency,
@@ -131,6 +134,7 @@ impl DaemonState {
 
 pub struct DaemonHandle {
     http_addr: SocketAddr,
+    bind_host_is_localhost: bool,
     socket_path: Option<PathBuf>,
     token: String,
     token_file: PathBuf,
@@ -142,6 +146,14 @@ pub struct DaemonHandle {
 impl DaemonHandle {
     pub fn http_addr(&self) -> SocketAddr {
         self.http_addr
+    }
+
+    pub fn display_url(&self) -> String {
+        if self.bind_host_is_localhost {
+            format!("http://localhost:{}", self.http_addr.port())
+        } else {
+            format!("http://{}", self.http_addr)
+        }
     }
 
     pub fn socket_path(&self) -> Option<&Path> {
@@ -291,7 +303,12 @@ pub fn start_daemon_with_origins(
     cfg: DaemonConfig,
     raw_allowed_origins: &[String],
 ) -> Result<DaemonHandle, FesError> {
-    let validated_origins = validate_allowed_origins(raw_allowed_origins)?;
+    let mut validated_origins = validate_allowed_origins(raw_allowed_origins)?;
+    let bind_host_is_localhost = cfg
+        .bind
+        .trim()
+        .to_ascii_lowercase()
+        .starts_with("localhost:");
     let policy_auth = cfg.authorizer.is_some();
     let authorizer: Arc<dyn Authorizer> = cfg
         .authorizer
@@ -335,6 +352,12 @@ pub fn start_daemon_with_origins(
             ),
         ));
     }
+    if bind_host_is_localhost {
+        let localhost_origin = format!("http://localhost:{}", http_addr.port());
+        if !validated_origins.contains(&localhost_origin) {
+            validated_origins.push(localhost_origin);
+        }
+    }
 
     #[cfg(unix)]
     let (unix_listener, socket_path) = bind_unix_socket(cfg.socket)?;
@@ -350,6 +373,7 @@ pub fn start_daemon_with_origins(
         kb_roots,
         cwd: cfg.cwd,
         http_addr,
+        bind_host_is_localhost,
         allowed_origins: Mutex::new(validated_origins),
         auth: DaemonAuthStore::new(token.clone()),
         concurrency: DaemonConcurrency::new(),
@@ -376,6 +400,7 @@ pub fn start_daemon_with_origins(
 
     Ok(DaemonHandle {
         http_addr,
+        bind_host_is_localhost,
         socket_path,
         token,
         token_file,
@@ -398,30 +423,35 @@ pub fn run_serve_with_origins(
     allow_origins: &[String],
     compact_json: bool,
 ) -> i32 {
-    let handle = match start_daemon_with_origins(cfg, allow_origins) {
+    let format = if compact_json {
+        OutputFormat::Jsonl
+    } else {
+        OutputFormat::Json
+    };
+    run_serve_with_options(
+        cfg,
+        &ServeRunOptions {
+            allow_origins: allow_origins.to_vec(),
+            format,
+            open_browser: false,
+        },
+    )
+}
+
+pub fn run_serve_with_options(cfg: DaemonConfig, opts: &ServeRunOptions) -> i32 {
+    let handle = match start_daemon_with_origins(cfg, &opts.allow_origins) {
         Ok(h) => h,
         Err(err) => {
-            eprintln!(
-                "{}",
-                crate::render::render_error(&err, crate::cli_args::OutputFormat::Text)
-            );
+            eprintln!("{}", crate::render::render_error(&err, opts.format));
             return err.code.exit_category().exit_code();
         }
     };
-    let info = json!({
-        "ok": true,
-        "library": handle.library_name(),
-        "url": format!("http://{}", handle.http_addr()),
-        "socket": handle.socket_path().map(|p| p.display().to_string()),
-        "token_file": handle.token_file().display().to_string(),
-    });
-    let line = if compact_json {
-        serde_json::to_string(&info)
-    } else {
-        serde_json::to_string_pretty(&info)
+    let output = format_serve_startup_output(&handle, &opts.allow_origins, opts.format);
+    let _ = crate::write_stdout_line(&output);
+    if opts.open_browser {
+        let inspector_url = format!("{}/", handle.display_url());
+        launch_browser_best_effort(&inspector_url);
     }
-    .unwrap_or_default();
-    let _ = crate::write_stdout_line(&line);
     while !handle.state.is_shutting_down() {
         thread::sleep(Duration::from_millis(200));
     }
