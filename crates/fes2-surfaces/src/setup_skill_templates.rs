@@ -71,7 +71,7 @@ fn mcp_and_migration_appendix() -> &'static str {
     r#"## MCP Workflow & Safe Migration
 
 - **Full 15-tool MCP loop:** When operating via MCP (`fes2 mcp` or `POST /mcp`), inspect full schemas with `kb_orient(schema_only=true, entry_type=...)`, read outlines/sections with `kb_get(outline=true)` + `kb_section`, patch surgically with `kb_patch` (`expect_hash` / `expect_body_hash` / `expect_frontmatter_hash`), verify with typed `kb_meta_append` properties (`source_tier`, `source_hash`, `layer_hash`, `source_locator`, `source_excerpt`, `as_of`, `from_proviso`), inspect staleness with `kb_meta_list(stale_only=true | stale_diff=true)`, and sync/commit with `queue_act(action="sync" | "commit")`.
-- **Declared `meta_fields:` extraction & legacy cleanup:** FeS2 opens Format-1 and schema-less KBs in place with zero migration. Preview declared `meta_fields:` extraction via `fes migrate <kb-dir> --dry-run` (or `--inline --dry-run` for the inverse), and use `./scripts/fes2-legacy-tools.py` for one-off legacy ID pinning or cross-KB link qualification.
+- **Declared `meta_fields:` extraction & legacy cleanup:** FeS2 opens Format-1 and schema-less KBs in place with zero migration. Preview declared `meta_fields:` extraction via `fes migrate <kb-dir> --dry-run` (or `--inline --dry-run` for the inverse), and use `scripts/fes2-legacy-tools.py` (from a FeS2 source checkout) for one-off legacy ID pinning or cross-KB link qualification.
 - **Configure personal libraries:** Register multi-KB workspaces in `~/.config/fes2/config.toml` (`[libraries.<name>]`) or `$FES2_CONFIG`, select with `FES2_LIBRARY=<name>`, and configure MCP via `fes mcp-setup --project` (or `--no-cwd`).
 "#
 }

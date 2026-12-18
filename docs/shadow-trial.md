@@ -59,7 +59,7 @@ ignore_globs:
   - "datasets/**"
 ```
 
-FeS2 opens Format-1 and schema-less KBs in place with zero migration required. For optional one-off legacy cleanup (pinning missing `id:` fields + aligning mixed-case wikilinks, qualifying unambiguous bare cross-KB `[[slug]]` links, or proposing ADR-0055 `meta_fields:` declarations), use the standalone zero-dependency script `scripts/fes2-legacy-tools.py`; then use `fes migrate` to extract declared `meta_fields:` into `.kb/meta/*.jsonl` (or `--inline` as its inverse):
+FeS2 opens Format-1 and schema-less KBs in place with zero migration required. For optional one-off legacy cleanup (pinning missing `id:` fields + aligning mixed-case wikilinks, qualifying unambiguous bare cross-KB `[[slug]]` links, or proposing ADR-0055 `meta_fields:` declarations), run the standalone zero-dependency script `scripts/fes2-legacy-tools.py` from a FeS2 source repository checkout; then use `fes migrate` to extract declared `meta_fields:` into `.kb/meta/*.jsonl` (or `--inline` as its inverse):
 
 ```bash
 # 1. Optional one-off legacy v1 cleanup via standalone scripts/fes2-legacy-tools.py
@@ -92,11 +92,12 @@ Every untouched `.md` body, BOM/CRLF line ending, YAML comment, custom key order
 Install client-native FeS2 skills pointing directly at `fes` / `fes2`:
 
 ```bash
-# Pick the client(s) you use (writes to project or --dir ~):
+# Pick the client(s) you use (writes to project or --dir ~ / --global):
 fes skill install --target claude      --dir ~
 fes skill install --target codex       --dir ~
 fes skill install --target antigravity --dir ~
 fes skill install --target cursor      --dir ~/kb-shadow
+fes skill install --target pi          --global
 ```
 
 Generate or merge `.mcp.json`:

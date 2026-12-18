@@ -39,3 +39,8 @@ serde_yaml.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/fes2-v{ version }-{ target }-semantic.tar.gz"
+pkg-fmt = "tgz"
+bin-dir = "fes2-v{ version }-{ target }-semantic/{ bin }{ binary-ext }"

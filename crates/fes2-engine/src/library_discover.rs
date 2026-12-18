@@ -280,7 +280,7 @@ fn default_library_containing_kb(
     }
 }
 
-fn load_standalone_kb(
+pub(crate) fn load_standalone_kb(
     kb_dir: &Path,
     cache_dir_override: Option<&Path>,
 ) -> Result<LibraryContext, FesError> {

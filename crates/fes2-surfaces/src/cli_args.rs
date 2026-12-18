@@ -143,6 +143,13 @@ pub enum Commands {
         template: CliTemplate,
     },
 
+    /// Seed a self-contained sample KB and print a 15-second guided walkthrough (zero host config mutation)
+    Demo {
+        /// Target directory for the sample KB (defaults to a fresh scratch directory)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+
     /// Show KB schema, types, relations, and epistemic counts; or orient to `<ID>` or `<PROFILE> <ID>`
     #[command(after_long_help = crate::cli_help_topics::EXAMPLES_ORIENT)]
     Orient {
