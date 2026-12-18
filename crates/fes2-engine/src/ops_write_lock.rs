@@ -68,8 +68,23 @@ pub(crate) fn acquire_locked_entry_target_expected<'a>(
     };
     let guard = KbWriteLock::acquire(handle)?;
     reconcile_pending_deletes_locked(handle)?;
+    let prior_rel_path = locate_entry(scoped, index, locate_kb, raw_id, cap)
+        .ok()
+        .map(|(_, _, p)| p);
     index.sync_kb(&handle.as_disk_source())?;
-    let (_, clean_id, rel_path) = locate_entry(scoped, index, locate_kb, raw_id, cap)?;
+    let (_, clean_id, rel_path) = match locate_entry(scoped, index, locate_kb, raw_id, cap) {
+        Ok(found) => found,
+        Err(err) if err.code == ErrorCode::NotFound => {
+            if let Some(prev_rel) = prior_rel_path {
+                // If the previously indexed file or an ancestor dir was replaced by a symlink
+                // escaping the KB root, surface the containment refusal instead of masking it
+                // as NotFound after `sync_kb` pruned the symlinked path.
+                let _ = resolve_contained_md_path(handle, &prev_rel, "entry target")?;
+            }
+            return Err(err);
+        }
+        Err(err) => return Err(err),
+    };
     if let Some(exp_id) = expected_id {
         if clean_id != exp_id {
             return Err(FesError::new(

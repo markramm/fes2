@@ -343,19 +343,33 @@ fn symmetric_read_scope_isolation_and_empty_scope_fail_closed() -> TestResult {
         )?,
         Vec::<String>::new()
     );
+    // Out-of-scope anchors fail loud with identical InvalidArgument (no existence leak across KBs).
+    let out_of_scope_err = query_ids(
+        &idx,
+        &pub_scope,
+        &["graph.reachable(related_events)=sec_kb:s1"],
+    )
+    .expect_err("out-of-scope qualified anchor must fail loud");
     assert_eq!(
-        query_ids(
-            &idx,
-            &pub_scope,
-            &["graph.reachable(related_events)=sec_kb:s1"]
-        )?,
-        Vec::<String>::new()
+        out_of_scope_err.code,
+        fes2_model::ErrorCode::InvalidArgument
     );
-    // Unprefixed seed existing only in sec_kb returns empty under pub_scope.
-    assert_eq!(
-        query_ids(&idx, &pub_scope, &["graph.reachable(related_events)=s1"])?,
-        Vec::<String>::new()
-    );
+    assert!(out_of_scope_err
+        .message
+        .contains("not found in searched KBs"));
+    let missing_err = query_ids(
+        &idx,
+        &pub_scope,
+        &["graph.reachable(related_events)=sec_kb:does_not_exist"],
+    )
+    .expect_err("missing qualified anchor must fail loud");
+    assert_eq!(missing_err.code, fes2_model::ErrorCode::InvalidArgument);
+    assert!(missing_err.message.contains("not found in searched KBs"));
+    // Unprefixed seed existing only in sec_kb fails loud under pub_scope.
+    let unprefixed_err = query_ids(&idx, &pub_scope, &["graph.reachable(related_events)=s1"])
+        .expect_err("out-of-scope unprefixed anchor must fail loud");
+    assert_eq!(unprefixed_err.code, fes2_model::ErrorCode::InvalidArgument);
+    assert!(unprefixed_err.message.contains("not found in searched KBs"));
 
     let scoped_edges = list_relation_edges_in_scope(&idx, &pub_scope, "related_events")?;
     assert_eq!(scoped_edges.len(), 2);
