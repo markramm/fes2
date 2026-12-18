@@ -63,7 +63,7 @@ fn ambient_dotenv_files_in_pwd_and_kb_root_are_completely_ignored() {
     let evil_cache = tmp.path().join("evil-cache");
     let evil_cfg = tmp.path().join("evil.toml");
     let dotenv_payload = format!(
-        "FES2_LIBRARY=evil\nFES2_CONFIG={}\nFES2_CACHE_DIR={}\nFES2_AUTH_TOKEN=leaked\nFES2_FORMAT=json\n",
+        "FES2_LIBRARY=evil\nFES2_CONFIG={}\nFES2_CACHE_DIR={}\nFES2_AUTH_TOKEN=leaked\nFES2_FORMAT=yaml\n",
         evil_cfg.display(),
         evil_cache.display()
     );
@@ -130,6 +130,19 @@ fn ambient_dotenv_files_in_pwd_and_kb_root_are_completely_ignored() {
         !v_out.trim_start().starts_with('{'),
         "version must respect --format text"
     );
+
+    // Without `--format` on piped stdout, default format is JSON (must NOT switch to YAML from `.env`)
+    let (def_qc, def_q_out, def_q_err) = run_in_pwd(&["query", "Dotenv"]);
+    assert_eq!(def_qc, 0, "default query stderr: {def_q_err}");
+    let def_q_json: Value = serde_json::from_str(&def_q_out)
+        .expect("piped default query must stay JSON, not YAML from .env");
+    assert_eq!(def_q_json["hits"][0]["id"], "n-1");
+
+    let (def_wc, def_w_out, def_w_err) = run_in_pwd(&["library", "which"]);
+    assert_eq!(def_wc, 0, "default library which stderr: {def_w_err}");
+    let def_w_json: Value = serde_json::from_str(&def_w_out)
+        .expect("piped default library which must stay JSON, not YAML from .env");
+    assert_eq!(def_w_json["source_kind"], "kb_yaml_standalone");
 }
 
 fn setup_competing_library_fixture(tmp: &Path) -> (PathBuf, String) {
@@ -393,10 +406,15 @@ fn cli_host_config_rewrite_protection_for_mcp_setup() {
         &cache,
         &ws,
         &[],
-        &["mcp-setup", "--project", "--force", "--format", "text"],
+        &["mcp-setup", "--project", "--force", "--format", "yaml"],
     );
     assert_eq!(mc_fix, 0, "stderr: {me_fix}");
-    assert!(m_fix_out.contains("replaced: unparseable .mcp.json"));
+    assert!(
+        m_fix_out.contains("ok: true")
+            && m_fix_out.contains("written:")
+            && m_fix_out.contains("replaced: unparseable .mcp.json"),
+        "yaml output must preserve ok/written/replaced envelope: {m_fix_out}"
+    );
 }
 
 #[test]

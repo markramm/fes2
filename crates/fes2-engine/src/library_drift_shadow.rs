@@ -348,7 +348,10 @@ pub(crate) fn load_explicit_other_library(
             format!("invalid TOML in '{}': {err}", canon.display()),
         )
     })?;
-    if val.get("library").is_some() && val.get("libraries").is_none() {
+    let is_library_toml = fname.ends_with(".fes2-library.toml")
+        || (val.get("libraries").is_none()
+            && (val.get("library").is_some() || val.get("kbs").is_some()));
+    if is_library_toml {
         return load_library_toml_def(&canon, "explicit --other .fes2-library.toml");
     }
     let user_cfg = parse_user_config_file(&canon)?;

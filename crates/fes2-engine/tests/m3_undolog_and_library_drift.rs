@@ -468,4 +468,47 @@ fn library_diff_reports_clean_no_drift_and_no_competing_config() {
     assert!(no_drift.has_competing_config && !no_drift.has_drift);
     assert_eq!(no_drift.status, "no_drift");
     assert_eq!(no_drift.matching_count, 1);
+
+    // Schema-level `read_only: true` in `kb.yaml` must not false-positive read_only drift
+    let ro_kb = tmp.path().join("ro-kb");
+    std::fs::create_dir_all(&ro_kb).unwrap();
+    std::fs::write(
+        ro_kb.join("kb.yaml"),
+        "version: 2\nname: ro\nread_only: true\ntypes:\n  note:\n    fields:\n      topic: { type: string }\n",
+    )
+    .unwrap();
+    let ro_toml = tmp.path().join("ro.fes2-library.toml");
+    std::fs::write(
+        &ro_toml,
+        format!(
+            "library = \"ro-lib\"\n[kbs]\nro = \"{}\"\n",
+            ro_kb.display()
+        ),
+    )
+    .unwrap();
+    let ro_diff = library_diff(&ro_kb, false, Some(&ro_toml)).unwrap();
+    assert!(
+        !ro_diff.has_drift,
+        "schema read_only should match: {ro_diff:?}"
+    );
+    assert_eq!(ro_diff.status, "no_drift");
+}
+
+#[cfg(unix)]
+#[test]
+fn undolog_and_save_user_config_refuse_symlink_targets() {
+    let tmp = TempDir::new().unwrap();
+    let victim = tmp.path().join("victim.txt");
+    std::fs::write(&victim, b"untouched-secret").unwrap();
+    let sym = tmp.path().join("link.toml");
+    std::os::unix::fs::symlink(&victim, &sym).unwrap();
+
+    let mut undo = UndoLog::new();
+    let err = undo.write_file_atomic(&sym, b"overwrite").unwrap_err();
+    assert_eq!(err.code, ErrorCode::IoError);
+    assert_eq!(std::fs::read(&victim).unwrap(), b"untouched-secret");
+
+    let cfg_err = save_user_config(&sym, &toml::Table::new(), &[], &mut undo).unwrap_err();
+    assert_eq!(cfg_err.code, ErrorCode::IoError);
+    assert_eq!(std::fs::read(&victim).unwrap(), b"untouched-secret");
 }

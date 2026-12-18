@@ -101,7 +101,7 @@ pub use registry::{
 };
 pub use registry_import_v1::import_v1_registry;
 pub use session_dispatch::{is_read_only_request, AssetKbAccess, EngineReadSession};
-pub use undo_log::{blake3_hex, LeftBehindItem, UndoEntry, UndoLog};
+pub use undo_log::{blake3_hex, read_regular_file_nofollow, LeftBehindItem, UndoEntry, UndoLog};
 
 use fes2_index::{SqliteIndex, SqliteReadPool};
 use fes2_model::{FesError, Outcome, Principal, Request};

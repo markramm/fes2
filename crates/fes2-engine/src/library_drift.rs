@@ -15,7 +15,7 @@ use fes2_model::{
     LibraryWhichOutcome,
 };
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 #[derive(Debug, Clone)]
 pub(crate) struct ResolvedLibraryDef {
@@ -108,7 +108,50 @@ pub fn library_diff(
 }
 
 pub(crate) fn canonical_or_self(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    if let Ok(canon) = std::fs::canonicalize(path) {
+        return canon;
+    }
+    let cleaned = lexically_clean_path(path);
+    let mut suffix_parts = Vec::new();
+    let mut cur = cleaned.as_path();
+    while let Some(name) = cur.file_name() {
+        suffix_parts.push(name.to_os_string());
+        let Some(parent) = cur.parent() else {
+            break;
+        };
+        if !parent.as_os_str().is_empty() {
+            if let Ok(mut base) = std::fs::canonicalize(parent) {
+                for seg in suffix_parts.into_iter().rev() {
+                    base.push(seg);
+                }
+                return base;
+            }
+        }
+        cur = parent;
+    }
+    cleaned
+}
+
+fn lexically_clean_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
+                    out.pop();
+                } else {
+                    out.push(comp);
+                }
+            }
+            Component::Normal(_) | Component::RootDir | Component::Prefix(_) => out.push(comp),
+        }
+    }
+    if out.as_os_str().is_empty() {
+        PathBuf::from(".")
+    } else {
+        out
+    }
 }
 
 fn load_user_config_with_path(
@@ -275,6 +318,14 @@ fn user_library_def(
     }
 }
 
+fn kb_yaml_read_only(kb_dir: &Path) -> bool {
+    let yaml_path = kb_dir.join("kb.yaml");
+    let Ok(raw) = std::fs::read_to_string(&yaml_path) else {
+        return false;
+    };
+    KbSchema::parse_yaml(&raw).is_ok_and(|schema| schema.read_only)
+}
+
 pub(crate) fn map_kb_configs(
     kb_map: &BTreeMap<String, KbPathConfig>,
     base_dir: Option<&Path>,
@@ -285,10 +336,11 @@ pub(crate) fn map_kb_configs(
             let joined = resolve_config_kb_path(base_dir, cfg.as_path_str());
             let resolved = canonical_or_self(&joined);
             let exists = resolved.join("kb.yaml").is_file() || resolved.is_dir();
+            let effective_read_only = cfg.is_mount_read_only() || kb_yaml_read_only(&resolved);
             LibraryKbInfo {
                 kb: kb_name.clone(),
                 path: resolved.to_string_lossy().into_owned(),
-                read_only: cfg.is_mount_read_only(),
+                read_only: effective_read_only,
                 exists,
             }
         })

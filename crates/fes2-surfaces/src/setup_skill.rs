@@ -2,7 +2,7 @@ use crate::cli_args::OutputFormat;
 use crate::render::render_error;
 use crate::render_sanitize::sanitize_terminal_inline as s_in;
 use clap::{Subcommand, ValueEnum};
-use fes2_engine::{blake3_hex, UndoLog};
+use fes2_engine::{blake3_hex, read_regular_file_nofollow, UndoLog};
 use fes2_model::{ErrorCode, FesError};
 use serde_json::json;
 use std::io::ErrorKind;
@@ -132,16 +132,65 @@ pub fn run_mcp_setup(cwd: &Path, opts: McpSetupOptions<'_>, format: OutputFormat
     0
 }
 
+struct McpMergePlan {
+    rendered: String,
+    replaced: Option<String>,
+    unchanged: bool,
+}
+
+fn read_host_file_nofollow(path: &Path, label: &str) -> Result<Option<Vec<u8>>, FesError> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                return Err(FesError::new(
+                    ErrorCode::IoError,
+                    format!(
+                        "refusing symlink or non-regular {label} path '{}'",
+                        path.display()
+                    ),
+                ));
+            }
+        }
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(err) => {
+            return Err(FesError::new(
+                ErrorCode::IoError,
+                format!("failed inspecting '{}': {err}", path.display()),
+            ));
+        }
+    }
+    read_regular_file_nofollow(path).map(Some).map_err(|err| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed reading '{}': {err}", path.display()),
+        )
+    })
+}
+
 fn prepare_mcp_json_merge(
     target_path: &Path,
     entry: &serde_json::Value,
     force: bool,
-) -> Result<(String, Option<String>), FesError> {
+) -> Result<McpMergePlan, FesError> {
     let mut replaced: Option<String> = None;
-    let mut root_obj = match std::fs::read_to_string(target_path) {
-        Ok(existing) => {
+    let existing_bytes = read_host_file_nofollow(target_path, "host config")?;
+    let mut had_valid_root = false;
+    let mut root_obj = match existing_bytes {
+        Some(bytes) => {
+            let existing = String::from_utf8(bytes).map_err(|e| {
+                FesError::new(
+                    ErrorCode::Conflict,
+                    format!(
+                        "refusing lossy rewrite of non-UTF-8 host config '{}': {e}",
+                        target_path.display()
+                    ),
+                )
+            })?;
             match serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&existing) {
-                Ok(map) => map,
+                Ok(map) => {
+                    had_valid_root = true;
+                    map
+                }
                 Err(_e) if force => {
                     replaced = Some(format!(
                         "unparseable .mcp.json ({} bytes, {})",
@@ -164,17 +213,15 @@ fn prepare_mcp_json_merge(
                 }
             }
         }
-        Err(err) if err.kind() == ErrorKind::NotFound => serde_json::Map::new(),
-        Err(err) => {
-            return Err(FesError::new(
-                ErrorCode::IoError,
-                format!("failed reading '{}': {err}", target_path.display()),
-            ));
-        }
+        None => serde_json::Map::new(),
     };
 
+    let mut had_servers_object = false;
     let mut servers = match root_obj.get("mcpServers") {
-        Some(serde_json::Value::Object(map)) => map.clone(),
+        Some(serde_json::Value::Object(map)) => {
+            had_servers_object = true;
+            map.clone()
+        }
         Some(other) if force => {
             replaced = Some(format!("non-object 'mcpServers' ({other})"));
             serde_json::Map::new()
@@ -192,8 +239,11 @@ fn prepare_mcp_json_merge(
         None => serde_json::Map::new(),
     };
 
+    let mut unchanged = false;
     if let Some(prev) = servers.get("fes2") {
-        if prev != entry {
+        if prev == entry {
+            unchanged = had_valid_root && had_servers_object && replaced.is_none();
+        } else {
             if !force {
                 return Err(FesError::new(
                     ErrorCode::Conflict,
@@ -213,7 +263,11 @@ fn prepare_mcp_json_merge(
     let rendered = serde_json::to_string_pretty(&serde_json::Value::Object(root_obj))
         .map(|s| format!("{s}\n"))
         .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
-    Ok((rendered, replaced))
+    Ok(McpMergePlan {
+        rendered,
+        replaced,
+        unchanged,
+    })
 }
 
 fn write_project_mcp_json(
@@ -224,34 +278,36 @@ fn write_project_mcp_json(
     format: OutputFormat,
 ) -> i32 {
     let target_path = canonical.join(".mcp.json");
-    let (rendered, replaced) = match prepare_mcp_json_merge(&target_path, entry, force) {
+    let plan = match prepare_mcp_json_merge(&target_path, entry, force) {
         Ok(res) => res,
         Err(fe) => {
             eprintln!("{}", render_error(&fe, format));
             return fe.code.exit_category().exit_code();
         }
     };
-    let mut undo = UndoLog::new();
-    if let Err(err) = undo.write_file_atomic(&target_path, rendered.as_bytes()) {
-        let fe = undo.attach_rollback_to_error(err);
-        eprintln!("{}", render_error(&fe, format));
-        return fe.code.exit_category().exit_code();
+    if !plan.unchanged {
+        let mut undo = UndoLog::new();
+        if let Err(err) = undo.write_file_atomic(&target_path, plan.rendered.as_bytes()) {
+            let fe = undo.attach_rollback_to_error(err);
+            eprintln!("{}", render_error(&fe, format));
+            return fe.code.exit_category().exit_code();
+        }
+        undo.commit();
     }
-    undo.commit();
 
     let mut doc = json!({
         "ok": true,
         "written": target_path.display().to_string(),
         "config": snippet
     });
-    if let (Some(rep), Some(obj)) = (replaced.as_deref(), doc.as_object_mut()) {
+    if let (Some(rep), Some(obj)) = (plan.replaced.as_deref(), doc.as_object_mut()) {
         obj.insert("replaced".to_owned(), json!(rep));
     }
     let payload = match format {
         OutputFormat::Json => serde_json::to_string_pretty(&doc).unwrap_or_default(),
         OutputFormat::Jsonl => serde_json::to_string(&doc).unwrap_or_default(),
-        OutputFormat::Yaml => serde_yaml::to_string(snippet).unwrap_or_default(),
-        OutputFormat::Ids | OutputFormat::Text | OutputFormat::Markdown => match replaced {
+        OutputFormat::Yaml => serde_yaml::to_string(&doc).unwrap_or_default(),
+        OutputFormat::Ids | OutputFormat::Text | OutputFormat::Markdown => match plan.replaced {
             Some(rep) => format!(
                 "Wrote MCP configuration to {} (replaced: {})\n",
                 s_in(&target_path.display().to_string()),
@@ -298,58 +354,39 @@ fn resolve_skill_install_dest(
     Ok(base.join(opts.target.default_rel_path()))
 }
 
+enum SkillWriteAction {
+    Write { replaced: Option<String> },
+    Unchanged,
+}
+
 fn check_existing_skill_file(
     dest: &Path,
     desired: &[u8],
     force: bool,
-) -> Result<Option<String>, FesError> {
-    match std::fs::symlink_metadata(dest) {
-        Ok(meta) => {
-            if !meta.is_file() {
-                return Err(FesError::new(
-                    ErrorCode::IoError,
-                    format!(
-                        "skill destination '{}' exists and is not a regular file",
-                        dest.display()
-                    ),
-                ));
-            }
-            let existing = std::fs::read(dest).map_err(|err| {
-                FesError::new(
-                    ErrorCode::IoError,
-                    format!(
-                        "failed reading existing skill file '{}': {err}",
-                        dest.display()
-                    ),
-                )
-            })?;
-            if existing == desired {
-                return Ok(None);
-            }
-            if !force {
-                return Err(FesError::new(
-                    ErrorCode::Conflict,
-                    format!(
-                        "refusing to overwrite modified host skill file '{}' without --force",
-                        dest.display()
-                    ),
-                )
-                .with_suggestion(
-                    "Inspect the existing skill file or pass --force to replace it.",
-                ));
-            }
-            Ok(Some(format!(
-                "existing skill file ({} bytes, {})",
-                existing.len(),
-                blake3_hex(&existing)
-            )))
-        }
-        Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(FesError::new(
-            ErrorCode::IoError,
-            format!("failed inspecting '{}': {err}", dest.display()),
-        )),
+) -> Result<SkillWriteAction, FesError> {
+    let Some(existing) = read_host_file_nofollow(dest, "skill destination")? else {
+        return Ok(SkillWriteAction::Write { replaced: None });
+    };
+    if existing == desired {
+        return Ok(SkillWriteAction::Unchanged);
     }
+    if !force {
+        return Err(FesError::new(
+            ErrorCode::Conflict,
+            format!(
+                "refusing to overwrite modified host skill file '{}' without --force",
+                dest.display()
+            ),
+        )
+        .with_suggestion("Inspect the existing skill file or pass --force to replace it."));
+    }
+    Ok(SkillWriteAction::Write {
+        replaced: Some(format!(
+            "existing skill file ({} bytes, {})",
+            existing.len(),
+            blake3_hex(&existing)
+        )),
+    })
 }
 
 /// Writes the bundled FeS2 agent skill file to a target-specific path (project-local or `--global`).
@@ -363,19 +400,22 @@ pub fn run_skill_install(cwd: &Path, opts: SkillInstallOptions<'_>, format: Outp
     };
     let desired = bundled_skill_markdown(opts.target);
     let replaced = match check_existing_skill_file(&dest, desired.as_bytes(), opts.force) {
-        Ok(rep) => rep,
+        Ok(SkillWriteAction::Unchanged) => None,
+        Ok(SkillWriteAction::Write { replaced }) => {
+            let mut undo = UndoLog::new();
+            if let Err(err) = undo.write_file_atomic(&dest, desired.as_bytes()) {
+                let fe = undo.attach_rollback_to_error(err);
+                eprintln!("{}", render_error(&fe, format));
+                return fe.code.exit_category().exit_code();
+            }
+            undo.commit();
+            replaced
+        }
         Err(fe) => {
             eprintln!("{}", render_error(&fe, format));
             return fe.code.exit_category().exit_code();
         }
     };
-    let mut undo = UndoLog::new();
-    if let Err(err) = undo.write_file_atomic(&dest, desired.as_bytes()) {
-        let fe = undo.attach_rollback_to_error(err);
-        eprintln!("{}", render_error(&fe, format));
-        return fe.code.exit_category().exit_code();
-    }
-    undo.commit();
 
     let mut doc = json!({
         "ok": true,

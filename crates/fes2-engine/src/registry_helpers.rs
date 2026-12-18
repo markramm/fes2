@@ -1,5 +1,5 @@
 use crate::library::{expand_tilde, find_ancestor_file, resolve_user_config_path};
-use crate::undo_log::{blake3_hex, UndoLog};
+use crate::undo_log::{blake3_hex, read_regular_file_nofollow, UndoLog};
 use fes2_model::{ErrorCode, FesError, KbSchema};
 use std::collections::BTreeSet;
 use std::io::ErrorKind;
@@ -26,25 +26,20 @@ pub(crate) fn read_or_empty_config_table(config_path: &Path) -> Result<toml::Tab
     read_or_empty_config_table_for_write(config_path, false).map(|(tbl, _)| tbl)
 }
 
-pub(crate) fn read_or_empty_config_table_for_write(
-    config_path: &Path,
-    force_replace_corrupt: bool,
-) -> Result<(toml::Table, Option<String>), FesError> {
+fn read_host_config_utf8_nofollow(config_path: &Path) -> Result<Option<String>, FesError> {
     match std::fs::symlink_metadata(config_path) {
         Ok(meta) => {
-            if !meta.is_file() {
+            if meta.file_type().is_symlink() || !meta.is_file() {
                 return Err(FesError::new(
                     ErrorCode::IoError,
                     format!(
-                        "config path '{}' exists and is not a regular file",
+                        "refusing symlink or non-regular host config path '{}'",
                         config_path.display()
                     ),
                 ));
             }
         }
-        Err(err) if err.kind() == ErrorKind::NotFound => {
-            return Ok((toml::Table::new(), None));
-        }
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
         Err(err) => {
             return Err(FesError::new(
                 ErrorCode::IoError,
@@ -52,12 +47,30 @@ pub(crate) fn read_or_empty_config_table_for_write(
             ));
         }
     }
-    let raw = std::fs::read_to_string(config_path).map_err(|err| {
+    let bytes = read_regular_file_nofollow(config_path).map_err(|err| {
         FesError::new(
             ErrorCode::IoError,
             format!("failed reading '{}': {err}", config_path.display()),
         )
     })?;
+    String::from_utf8(bytes).map(Some).map_err(|err| {
+        FesError::new(
+            ErrorCode::SchemaMismatch,
+            format!(
+                "refusing lossy rewrite of non-UTF-8 config '{}': {err}",
+                config_path.display()
+            ),
+        )
+    })
+}
+
+pub(crate) fn read_or_empty_config_table_for_write(
+    config_path: &Path,
+    force_replace_corrupt: bool,
+) -> Result<(toml::Table, Option<String>), FesError> {
+    let Some(raw) = read_host_config_utf8_nofollow(config_path)? else {
+        return Ok((toml::Table::new(), None));
+    };
     match toml::from_str::<toml::Table>(&raw) {
         Ok(table) => Ok((table, None)),
         Err(_err) if force_replace_corrupt => {
@@ -129,31 +142,23 @@ pub(crate) fn save_user_config_inner(
     allow_corrupt_replace: bool,
     undo: &mut UndoLog,
 ) -> Result<(), FesError> {
-    if config_path.exists() {
-        let existing_tbl = match std::fs::read_to_string(config_path) {
-            Ok(raw) => match toml::from_str::<toml::Table>(&raw) {
-                Ok(tbl) => Some(tbl),
-                Err(err) if allow_corrupt_replace => {
-                    let _ = err;
-                    None
-                }
-                Err(err) => {
-                    return Err(FesError::new(
-                        ErrorCode::SchemaMismatch,
-                        format!(
-                            "refusing lossy rewrite of unparseable config '{}': {err}",
-                            config_path.display()
-                        ),
-                    )
-                    .with_suggestion(
-                        "Fix the TOML syntax manually or pass --force to replace the unparseable config file.",
-                    ));
-                }
-            },
+    if let Some(raw) = read_host_config_utf8_nofollow(config_path)? {
+        let existing_tbl = match toml::from_str::<toml::Table>(&raw) {
+            Ok(tbl) => Some(tbl),
+            Err(err) if allow_corrupt_replace => {
+                let _ = err;
+                None
+            }
             Err(err) => {
                 return Err(FesError::new(
-                    ErrorCode::IoError,
-                    format!("failed reading '{}': {err}", config_path.display()),
+                    ErrorCode::SchemaMismatch,
+                    format!(
+                        "refusing lossy rewrite of unparseable config '{}': {err}",
+                        config_path.display()
+                    ),
+                )
+                .with_suggestion(
+                    "Fix the TOML syntax manually or pass --force to replace the unparseable config file.",
                 ));
             }
         };

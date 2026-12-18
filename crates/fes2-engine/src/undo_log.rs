@@ -12,14 +12,34 @@
 //! - Reports every resource that could not be safely unwound as a structured [`LeftBehindItem`].
 
 use crate::fs_atomic::{atomic_write_bytes_direct, sync_dir};
+use crate::ops_write_paths::{apply_nofollow, is_symlink_loop_io_error};
 use fes2_model::{ErrorCode, FesError};
 use std::fmt;
-use std::io::ErrorKind;
+use std::fs::OpenOptions;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
 /// Computes a prefixed lowercase hex `blake3` digest of `bytes`.
 pub fn blake3_hex(bytes: &[u8]) -> String {
     format!("blake3:{}", blake3::hash(bytes).to_hex())
+}
+
+/// Reads a regular file without following symlinks (`O_NOFOLLOW` on Unix) and rejects non-regular files.
+pub fn read_regular_file_nofollow(path: &Path) -> Result<Vec<u8>, std::io::Error> {
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    apply_nofollow(&mut opts);
+    let mut file = opts.open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(std::io::Error::new(
+            ErrorKind::InvalidInput,
+            "path is not a regular file",
+        ));
+    }
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf)?;
+    Ok(buf)
 }
 
 /// One filesystem resource left behind when [`UndoLog::rollback`] cannot safely unwind it.
@@ -123,7 +143,7 @@ impl UndoLog {
             }
             match std::fs::symlink_metadata(path) {
                 Ok(meta) => {
-                    if path == dir && !meta.is_dir() {
+                    if path == dir && !meta.file_type().is_dir() {
                         return Err(FesError::new(
                             ErrorCode::IoError,
                             format!(
@@ -153,11 +173,12 @@ impl UndoLog {
                     self.record_created_dir(to_create);
                 }
                 Err(err) if err.kind() == ErrorKind::AlreadyExists => {
-                    if !to_create.is_dir() {
+                    if !std::fs::symlink_metadata(&to_create).is_ok_and(|m| m.file_type().is_dir())
+                    {
                         return Err(FesError::new(
                             ErrorCode::IoError,
                             format!(
-                                "expected directory at '{}', found non-directory",
+                                "expected directory at '{}', found non-directory or symlink",
                                 to_create.display()
                             ),
                         ));
@@ -182,16 +203,16 @@ impl UndoLog {
         }
         let prior_bytes = match std::fs::symlink_metadata(dest) {
             Ok(meta) => {
-                if !meta.is_file() {
+                if meta.file_type().is_symlink() || !meta.is_file() {
                     return Err(FesError::new(
                         ErrorCode::IoError,
                         format!(
-                            "cannot write file '{}': destination exists and is not a regular file",
+                            "cannot write file '{}': destination exists and is a symlink or non-regular file",
                             dest.display()
                         ),
                     ));
                 }
-                let raw = std::fs::read(dest).map_err(|err| {
+                let raw = read_regular_file_nofollow(dest).map_err(|err| {
                     FesError::new(
                         ErrorCode::IoError,
                         format!("failed reading existing '{}': {err}", dest.display()),
@@ -310,8 +331,15 @@ fn rollback_created_file(path: PathBuf, written_blake3: &str) -> Option<LeftBehi
             reason: "path is no longer a regular file; preserved".to_owned(),
         });
     }
-    let current = match std::fs::read(&path) {
+    let current = match read_regular_file_nofollow(&path) {
         Ok(b) => b,
+        Err(err) if err.kind() == ErrorKind::NotFound => return None,
+        Err(err) if is_symlink_loop_io_error(&err) || err.kind() == ErrorKind::InvalidInput => {
+            return Some(LeftBehindItem {
+                path,
+                reason: "path is no longer a regular file; preserved".to_owned(),
+            });
+        }
         Err(err) => {
             return Some(LeftBehindItem {
                 path,
@@ -394,8 +422,21 @@ fn rollback_modified_file(
             reason: "path is no longer a regular file; preserved".to_owned(),
         });
     }
-    let current = match std::fs::read(&path) {
+    let current = match read_regular_file_nofollow(&path) {
         Ok(b) => b,
+        Err(err) if err.kind() == ErrorKind::NotFound => {
+            return Some(LeftBehindItem {
+                path,
+                reason: "modified file was removed externally; prior contents not restored"
+                    .to_owned(),
+            });
+        }
+        Err(err) if is_symlink_loop_io_error(&err) || err.kind() == ErrorKind::InvalidInput => {
+            return Some(LeftBehindItem {
+                path,
+                reason: "path is no longer a regular file; preserved".to_owned(),
+            });
+        }
         Err(err) => {
             return Some(LeftBehindItem {
                 path,
