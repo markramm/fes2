@@ -416,6 +416,7 @@ fn execute_head_commit(
     targets: &CommitTargets,
     message: &str,
 ) -> Result<CommitOutcome, FesError> {
+    let _commit_guard = UnbornCommitLock::acquire(&targets.root)?;
     stage_scoped_paths(&targets.root, &targets.candidate_paths)?;
     let staged_paths = list_staged_diff_paths(&targets.root, &targets.candidate_paths, true)?;
     if staged_paths.is_empty() {

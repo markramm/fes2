@@ -74,11 +74,11 @@ fn inline_table_libraries_container_adds_new_library_without_panicking() {
         .unwrap()
         .contains("# keep"));
 
-    // Case 2: populated inline table `libraries = { existing = { a = "..." } }`
+    // Case 2: populated inline table `libraries = { existing = { a = '...' } }`
     std::fs::write(
         &cfg_path,
         format!(
-            "# keep2\nlibraries = {{ existing = {{ a = \"{}\" }} }}\n",
+            "# keep2\nlibraries = {{ existing = {{ a = '{}' }} }}\n",
             kb_a.display()
         ),
     )
