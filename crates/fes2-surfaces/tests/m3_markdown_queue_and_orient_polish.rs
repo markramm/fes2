@@ -227,6 +227,7 @@ fn markdown_renders_queue_pull_review_lease_and_pulse_sanitized() {
             claimed: true,
             item: Some(item.clone()),
             lease: Some(lease.clone()),
+            orient: None,
         }),
         &["## Pull Next", "Claimed: `sw:t-1`", "Run: `run-42`"],
     );
@@ -237,6 +238,7 @@ fn markdown_renders_queue_pull_review_lease_and_pulse_sanitized() {
             claimed: false,
             item: None,
             lease: None,
+            orient: None,
         }),
         &["## Pull Next", "_Queue empty (0 ready items)._"],
     );

@@ -222,6 +222,7 @@ pub fn render_error(err: &FesError, format: OutputFormat) -> String {
         OutputFormat::Yaml => {
             serde_yaml::to_string(&json!({ "error": err })).unwrap_or_else(|_| err.to_string())
         }
+        OutputFormat::Agent => crate::render_agent::render_agent_error(err),
         OutputFormat::Text | OutputFormat::Ids | OutputFormat::Markdown => {
             let mut out = format!(
                 "error[{}]: {}",

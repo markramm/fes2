@@ -162,6 +162,8 @@ fn queue_lease_to_request(sub: QueueSubcommand) -> Result<Request, FesError> {
             durable,
             exclude_prefixes,
             leaf_only,
+            orient_profile,
+            budget_words,
         } => Ok(Request::QueuePullNext(QueuePullNextRequest {
             kb,
             worker_id: Some(resolve_actor(worker)),
@@ -170,6 +172,8 @@ fn queue_lease_to_request(sub: QueueSubcommand) -> Result<Request, FesError> {
             durable,
             exclude_prefixes: validate_non_empty_prefixes(exclude_prefixes)?,
             leaf_only,
+            orient_profile,
+            budget_words,
         })),
         QueueSubcommand::Claim {
             id,

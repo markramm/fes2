@@ -488,7 +488,7 @@ fn render_demo_outcome(outcome: &DemoOutcome, format: OutputFormat) -> String {
             .map(|s| s.trim_end().to_owned())
             .unwrap_or_else(|_| "---".to_owned()),
         OutputFormat::Ids => outcome.dir.clone(),
-        OutputFormat::Text => render_demo_text(outcome),
+        OutputFormat::Text | OutputFormat::Agent => render_demo_text(outcome),
         OutputFormat::Markdown => render_demo_markdown(outcome),
     }
 }

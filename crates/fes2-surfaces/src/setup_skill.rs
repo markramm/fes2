@@ -125,9 +125,11 @@ pub fn run_mcp_setup(cwd: &Path, opts: McpSetupOptions<'_>, format: OutputFormat
     let payload = match format {
         OutputFormat::Yaml => serde_yaml::to_string(&snippet).unwrap_or_default(),
         OutputFormat::Jsonl => serde_json::to_string(&snippet).unwrap_or_default(),
-        OutputFormat::Json | OutputFormat::Ids | OutputFormat::Text | OutputFormat::Markdown => {
-            serde_json::to_string_pretty(&snippet).unwrap_or_default()
-        }
+        OutputFormat::Json
+        | OutputFormat::Ids
+        | OutputFormat::Text
+        | OutputFormat::Markdown
+        | OutputFormat::Agent => serde_json::to_string_pretty(&snippet).unwrap_or_default(),
     };
     let _ = crate::write_stdout_line(&payload);
     0
@@ -308,17 +310,19 @@ fn write_project_mcp_json(
         OutputFormat::Json => serde_json::to_string_pretty(&doc).unwrap_or_default(),
         OutputFormat::Jsonl => serde_json::to_string(&doc).unwrap_or_default(),
         OutputFormat::Yaml => serde_yaml::to_string(&doc).unwrap_or_default(),
-        OutputFormat::Ids | OutputFormat::Text | OutputFormat::Markdown => match plan.replaced {
-            Some(rep) => format!(
-                "Wrote MCP configuration to {} (replaced: {})\n",
-                s_in(&target_path.display().to_string()),
-                s_in(&rep)
-            ),
-            None => format!(
-                "Wrote MCP configuration to {}\n",
-                s_in(&target_path.display().to_string())
-            ),
-        },
+        OutputFormat::Ids | OutputFormat::Text | OutputFormat::Markdown | OutputFormat::Agent => {
+            match plan.replaced {
+                Some(rep) => format!(
+                    "Wrote MCP configuration to {} (replaced: {})\n",
+                    s_in(&target_path.display().to_string()),
+                    s_in(&rep)
+                ),
+                None => format!(
+                    "Wrote MCP configuration to {}\n",
+                    s_in(&target_path.display().to_string())
+                ),
+            }
+        }
     };
     let _ = crate::write_stdout_line(payload.trim_end());
     0
@@ -430,19 +434,21 @@ pub fn run_skill_install(cwd: &Path, opts: SkillInstallOptions<'_>, format: Outp
         OutputFormat::Json => serde_json::to_string_pretty(&doc).unwrap_or_default(),
         OutputFormat::Jsonl => serde_json::to_string(&doc).unwrap_or_default(),
         OutputFormat::Yaml => serde_yaml::to_string(&doc).unwrap_or_default(),
-        OutputFormat::Ids | OutputFormat::Text | OutputFormat::Markdown => match replaced {
-            Some(rep) => format!(
-                "Installed FeS2 skill ({}) to {} (replaced: {})",
-                opts.target.as_str(),
-                s_in(&dest.display().to_string()),
-                s_in(&rep)
-            ),
-            None => format!(
-                "Installed FeS2 skill ({}) to {}",
-                opts.target.as_str(),
-                s_in(&dest.display().to_string())
-            ),
-        },
+        OutputFormat::Ids | OutputFormat::Text | OutputFormat::Markdown | OutputFormat::Agent => {
+            match replaced {
+                Some(rep) => format!(
+                    "Installed FeS2 skill ({}) to {} (replaced: {})",
+                    opts.target.as_str(),
+                    s_in(&dest.display().to_string()),
+                    s_in(&rep)
+                ),
+                None => format!(
+                    "Installed FeS2 skill ({}) to {}",
+                    opts.target.as_str(),
+                    s_in(&dest.display().to_string())
+                ),
+            }
+        }
     };
     let _ = crate::write_stdout_line(out.trim_end());
     0

@@ -125,6 +125,12 @@ pub enum QueueSubcommand {
         /// Exclude container items (referenced via `subtask_of`/`parent`, `epic-*` IDs, or `kind=epic`/`milestone`)
         #[arg(long = "leaf-only")]
         leaf_only: bool,
+        /// Immediately return role-profiled `orient` context for the claimed item (e.g. `--orient dev`)
+        #[arg(long = "orient")]
+        orient_profile: Option<String>,
+        /// Optional word budget cap when `--orient` is passed
+        #[arg(long = "budget")]
+        budget_words: Option<usize>,
     },
     /// Acquire or renew an ephemeral WAL TTL lease without dirtying `.md` files (use `--durable` or `write_through: true` for on-disk persistence)
     Claim {

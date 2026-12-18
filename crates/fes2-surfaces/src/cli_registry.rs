@@ -94,7 +94,7 @@ fn render_registry_outcome(outcome: &RegistryOutcome, format: OutputFormat) -> S
         OutputFormat::Jsonl => render_registry_jsonl(outcome),
         OutputFormat::Yaml => serde_yaml::to_string(outcome).unwrap_or_else(|_| "---\n".to_owned()),
         OutputFormat::Ids => render_registry_ids(outcome),
-        OutputFormat::Text => s_ml(&render_registry_text(outcome)),
+        OutputFormat::Text | OutputFormat::Agent => s_ml(&render_registry_text(outcome)),
         OutputFormat::Markdown => s_ml(&render_registry_markdown(outcome)),
     }
 }

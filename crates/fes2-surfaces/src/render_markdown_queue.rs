@@ -288,6 +288,13 @@ pub(crate) fn render_queue_pull_next_markdown(p: &QueuePullNextOutcome) -> Strin
                 s_in(&item.title)
             ));
             lines.push(format!("- {}", format_lease_bullet(lease)));
+            if let Some(orient) = p.orient.as_deref() {
+                lines.push(String::new());
+                lines.push(crate::render_orient::render_orient_text(
+                    orient,
+                    crate::render::RenderView::default(),
+                ));
+            }
         }
         _ => {
             lines.push("_Queue empty (0 ready items)._".to_owned());

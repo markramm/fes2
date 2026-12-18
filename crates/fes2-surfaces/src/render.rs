@@ -105,6 +105,7 @@ pub fn render_outcome_with_view(
             }
         }
         OutputFormat::Markdown => s_ml(&render_markdown_outcome(outcome, view)),
+        OutputFormat::Agent => crate::render_agent::render_agent_outcome(outcome, view),
     }
 }
 
@@ -226,7 +227,7 @@ pub(crate) fn epistemic_badge(state: EpistemicState) -> &'static str {
     }
 }
 
-fn render_text_outcome(outcome: &Outcome, view: RenderView) -> String {
+pub(crate) fn render_text_outcome(outcome: &Outcome, view: RenderView) -> String {
     match outcome {
         Outcome::Init(i) => format!(
             "[{}] initialized KB '{}' at {} (template={}, types=[{}])",

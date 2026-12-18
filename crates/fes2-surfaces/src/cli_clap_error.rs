@@ -230,7 +230,8 @@ pub(crate) fn resolve_clap_error_format(
                 OutputFormat::Text
                 | OutputFormat::Ids
                 | OutputFormat::Yaml
-                | OutputFormat::Markdown => last_human = Some(fmt),
+                | OutputFormat::Markdown
+                | OutputFormat::Agent => last_human = Some(fmt),
             }
         }
         i += 1;
@@ -262,6 +263,7 @@ fn parse_format_str(raw: &str) -> Option<OutputFormat> {
         "ids" => Some(OutputFormat::Ids),
         "yaml" => Some(OutputFormat::Yaml),
         "markdown" | "md" => Some(OutputFormat::Markdown),
+        "agent" => Some(OutputFormat::Agent),
         _ => None,
     }
 }

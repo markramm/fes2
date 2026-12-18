@@ -218,12 +218,7 @@ fn validate_queue_request_params(request: &Request) -> Result<(), FesError> {
             validate_queue_limit(req.limit, true)?;
             Ok(())
         }
-        Request::QueuePullNext(req) => {
-            if let Some(ttl) = req.ttl_secs {
-                validate_lease_ttl_secs(ttl)?;
-            }
-            Ok(())
-        }
+        Request::QueuePullNext(req) => validate_queue_pull_next(req),
         Request::QueueClaim(req) => {
             if let Some(ttl) = req.ttl_secs {
                 validate_lease_ttl_secs(ttl)?;
@@ -286,6 +281,24 @@ fn validate_queue_request_params(request: &Request) -> Result<(), FesError> {
         | Request::CacheGc(_)
         | Request::Health => Ok(()),
     }
+}
+
+fn validate_queue_pull_next(req: &crate::QueuePullNextRequest) -> Result<(), FesError> {
+    if let Some(ttl) = req.ttl_secs {
+        validate_lease_ttl_secs(ttl)?;
+    }
+    if let Some(profile) = req.orient_profile.as_deref() {
+        if profile.trim().is_empty() {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                "orient_profile must be a non-empty profile name",
+            ));
+        }
+    }
+    if let Some(budget) = req.budget_words {
+        validate_budget_words(budget)?;
+    }
+    Ok(())
 }
 
 fn validate_query_request(req: &QueryRequest) -> Result<(), FesError> {

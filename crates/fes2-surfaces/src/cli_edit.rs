@@ -425,6 +425,7 @@ fn render_edit_report(r: &EditReport, format: OutputFormat, color: bool) -> Stri
             .unwrap_or_else(|_| "---".to_owned()),
         OutputFormat::Ids => s_in(&r.entry_ref),
         OutputFormat::Markdown => s_ml(&render_edit_markdown(r)),
+        OutputFormat::Agent => s_ml(&render_edit_text(r, false)),
         OutputFormat::Text => {
             let out = render_edit_text(r, color);
             if color {

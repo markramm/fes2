@@ -222,6 +222,10 @@ pub struct QueuePullNextRequest {
     pub exclude_prefixes: Vec<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub leaf_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orient_profile: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_words: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -232,6 +236,8 @@ pub struct QueuePullNextOutcome {
     pub item: Option<QueueItem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lease: Option<LeaseRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orient: Option<Box<crate::OrientOutcome>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

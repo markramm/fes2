@@ -155,14 +155,24 @@ pub fn render_queue_asks_text(a: &QueueAsksOutcome) -> String {
 
 pub fn render_queue_pull_next_text(p: &QueuePullNextOutcome) -> String {
     match (&p.item, &p.lease) {
-        (Some(item), Some(lease)) => format!(
-            "[{}] pulled {} (worker={}, {}) — {}",
-            s_in(&p.library),
-            s_in(&item.entry_ref),
-            s_in(&lease.worker_id),
-            format_lease_expiry(lease.expires_at),
-            s_in(&item.title)
-        ),
+        (Some(item), Some(lease)) => {
+            let mut out = format!(
+                "[{}] pulled {} (worker={}, {}) — {}",
+                s_in(&p.library),
+                s_in(&item.entry_ref),
+                s_in(&lease.worker_id),
+                format_lease_expiry(lease.expires_at),
+                s_in(&item.title)
+            );
+            if let Some(orient) = p.orient.as_deref() {
+                out.push_str("\n\n");
+                out.push_str(&crate::render_orient::render_orient_text(
+                    orient,
+                    crate::render::RenderView::default(),
+                ));
+            }
+            out
+        }
         _ => format!(
             "[{}] pull-next: queue empty (0 ready items)",
             s_in(&p.library)

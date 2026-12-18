@@ -79,7 +79,7 @@ pub fn render_version_info(info: &VersionInfo, format: OutputFormat) -> String {
         OutputFormat::Jsonl => serde_json::to_string(info).unwrap_or_else(|_| "{}".to_owned()),
         OutputFormat::Yaml => serde_yaml::to_string(info).unwrap_or_else(|_| "---\n".to_owned()),
         OutputFormat::Ids => info.binary_version.to_owned(),
-        OutputFormat::Text => render_version_text(info),
+        OutputFormat::Text | OutputFormat::Agent => render_version_text(info),
         OutputFormat::Markdown => render_version_markdown(info),
     }
 }

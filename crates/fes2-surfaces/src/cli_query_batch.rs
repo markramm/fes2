@@ -345,7 +345,7 @@ fn render_batch_items(items: &[BatchQueryItem], format: OutputFormat, view: Rend
             .map(|h| s_in(&h.entry_ref))
             .collect::<Vec<_>>()
             .join("\n"),
-        OutputFormat::Text => render_batch_text(items, view),
+        OutputFormat::Text | OutputFormat::Agent => render_batch_text(items, view),
         OutputFormat::Markdown => render_batch_markdown(items, view),
     }
 }

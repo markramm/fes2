@@ -24,6 +24,7 @@ pub(crate) fn render_status_report(r: &StatusReport, format: OutputFormat, color
             .collect::<Vec<_>>()
             .join("\n"),
         OutputFormat::Markdown => s_ml(&render_status_markdown(r)),
+        OutputFormat::Agent => s_ml(&render_status_text(r, false)),
         OutputFormat::Text => {
             let out = render_status_text(r, color);
             if color {

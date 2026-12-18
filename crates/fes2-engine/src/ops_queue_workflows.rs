@@ -1,3 +1,6 @@
+#[path = "ops_queue_pull_orient.rs"]
+mod pull_orient;
+
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::ops_queue::{collect_queue, sort_queue_items};
@@ -92,6 +95,7 @@ pub fn exec_queue_pull_next(
             claimed: false,
             item: None,
             lease: None,
+            orient: None,
         });
     }
 
@@ -100,6 +104,7 @@ pub fn exec_queue_pull_next(
 
     for mut cand in candidates {
         let handle = scoped.resolve_kb_for(Some(&cand.kb), Capability::Claim)?;
+        pull_orient::validate_pull_orient_ready(scoped, handle, req)?;
         let slots_opt = collected
             .slots_by_type
             .get(&(cand.kb.clone(), cand.entry_type.clone()));
@@ -145,11 +150,14 @@ pub fn exec_queue_pull_next(
                 }
                 cand.effective_status = claimed_state;
                 cand.lease = Some(lease.clone());
+                let orient =
+                    pull_orient::load_pull_orient(scoped, index, &cand.kb, &cand.id, &lease, req)?;
                 return Ok(QueuePullNextOutcome {
                     library: scoped.library_name().to_owned(),
                     claimed: true,
                     item: Some(cand),
                     lease: Some(lease),
+                    orient,
                 });
             }
             Err(err) if matches!(err.code, ErrorCode::LeaseHeld | ErrorCode::Conflict) => {

@@ -18,6 +18,8 @@ mod cli_help_topics;
 mod cli_library_drift;
 pub mod cli_meta_args;
 mod cli_meta_convert;
+pub mod cli_pulse;
+mod cli_pulse_render;
 pub mod cli_query_args;
 mod cli_query_batch;
 mod cli_query_convert;
@@ -63,6 +65,7 @@ mod mcp_write_schemas;
 mod mcp_write_tools;
 mod proviso_common;
 pub mod render;
+mod render_agent;
 mod render_artifact;
 mod render_claims;
 mod render_json;
@@ -267,7 +270,12 @@ fn render_view_for_command(cmd: &Commands, verbose: bool, color: bool) -> Render
 
 fn render_and_exit_outcome(outcome: Outcome, format: OutputFormat, view: RenderView) -> i32 {
     let unreadable = outcome.unreadable_kbs();
-    if !unreadable.is_empty() && matches!(format, OutputFormat::Text | OutputFormat::Markdown) {
+    if !unreadable.is_empty()
+        && matches!(
+            format,
+            OutputFormat::Text | OutputFormat::Markdown | OutputFormat::Agent
+        )
+    {
         let summary = format_unreadable_kbs_warning(unreadable);
         let _ = writeln!(std::io::stderr().lock(), "{summary}");
     }
@@ -330,6 +338,15 @@ fn dispatch_transport_command(cmd: &Commands, ctx: &TransportCtx<'_>) -> Option<
             format: ctx.format,
             color: ctx.color,
             bin_name: ctx.bin_name,
+        })),
+        Commands::Pulse(args) => Some(cli_pulse::run_pulse_command(&cli_pulse::PulseCliCtx {
+            cwd: ctx.cwd,
+            explicit_cwd: ctx.explicit_cwd,
+            kb_filter: args.kb.as_deref(),
+            limit: args.limit,
+            oneline: args.oneline,
+            format: ctx.format,
+            color: ctx.color,
         })),
         Commands::Edit(args) => Some(cli_edit::run_edit_command(
             &cli_edit::EditCliCtx {
@@ -447,6 +464,7 @@ fn dispatch_setup_and_daemon(cmd: &Commands, ctx: &TransportCtx<'_>) -> Option<i
         )),
         Commands::Serve(serve) => Some(run_cli_serve_command(serve, cwd, format)),
         Commands::Status(_)
+        | Commands::Pulse(_)
         | Commands::Edit(_)
         | Commands::Complete(_)
         | Commands::Batch
@@ -520,6 +538,7 @@ fn emit_error(err: &FesError, format: OutputFormat) {
         | OutputFormat::Yaml
         | OutputFormat::Text
         | OutputFormat::Ids
-        | OutputFormat::Markdown => eprintln!("{rendered}"),
+        | OutputFormat::Markdown
+        | OutputFormat::Agent => eprintln!("{rendered}"),
     }
 }

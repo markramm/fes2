@@ -336,7 +336,9 @@ pub(crate) fn run_guide_command(topic: Option<&str>, explicit_format: Option<Out
         }))
         .unwrap_or_else(|_| "---\n".to_owned()),
         Some(OutputFormat::Ids) => HELP_TOPIC_NAMES.join("\n"),
-        Some(OutputFormat::Text | OutputFormat::Markdown) | None => content.to_owned(),
+        Some(OutputFormat::Text | OutputFormat::Markdown | OutputFormat::Agent) | None => {
+            content.to_owned()
+        }
     };
     let _ = crate::write_stdout_line(&output);
     0

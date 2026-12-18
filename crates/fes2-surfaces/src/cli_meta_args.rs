@@ -50,6 +50,8 @@ pub enum OutputFormat {
     /// Markdown table or document output
     #[value(alias = "md")]
     Markdown,
+    /// Compact text/Markdown with terse CAS/ref footer for CLI coding agents
+    Agent,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]

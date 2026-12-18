@@ -5,6 +5,7 @@ pub use crate::cli_meta_args::{
     CacheSubcommand, ClaimsArgs, CliEpistemic, CliMetaKind, CliTemplate, KbSubcommand,
     LibrarySubcommand, MetaSubcommand, OutputFormat,
 };
+pub use crate::cli_pulse::PulseArgs;
 pub use crate::cli_query_args::{
     CliLintSeverity, CliNeighborDirection, CreateArgs, LinkArgs, MigrateArgs, PatchArgs, QueryArgs,
     TagsArgs, TimelineArgs,
@@ -34,7 +35,7 @@ pub struct Cli {
     )]
     pub cwd: Option<PathBuf>,
 
-    /// Output format (text, json, jsonl, ids, yaml, markdown; defaults to text on TTY, json when piped, or FES2_FORMAT)
+    /// Output format (text, agent, json, jsonl, ids, yaml, markdown; defaults to text on TTY, json when piped, or FES2_FORMAT)
     #[arg(long = "format", global = true, help_heading = "Global Options")]
     pub format: Option<OutputFormat>,
 
@@ -129,10 +130,11 @@ fn parse_format_env(raw: &str) -> Result<OutputFormat, FesError> {
         "ids" => Ok(OutputFormat::Ids),
         "yaml" => Ok(OutputFormat::Yaml),
         "markdown" | "md" => Ok(OutputFormat::Markdown),
+        "agent" => Ok(OutputFormat::Agent),
         _ => Err(FesError::new(
             ErrorCode::InvalidArgument,
             format!(
-                "invalid FES2_FORMAT '{raw}'; expected text, json, jsonl, ids, yaml, or markdown"
+                "invalid FES2_FORMAT '{raw}'; expected text, agent, json, jsonl, ids, yaml, or markdown"
             ),
         )),
     }
@@ -196,6 +198,8 @@ pub enum Commands {
 
     /// Show scannable workspace overview: active library, KB counts, leases, stale anchors, and lint summary
     Status(StatusArgs),
+    /// Multi-KB Tier-1/Tier-2 triage pulse (asks, leases, lint, stale, ready, review)
+    Pulse(PulseArgs),
 
     /// Open an entry's `.md` file in `$VISUAL`/`$EDITOR`, then sync, validate, and report stale anchors
     Edit(EditArgs),

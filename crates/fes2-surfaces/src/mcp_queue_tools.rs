@@ -243,6 +243,8 @@ fn build_queue_pull_next(obj: &Obj, kb: Option<String>) -> Result<Request, FesEr
         durable: opt_bool(obj, "durable")?.unwrap_or(false),
         exclude_prefixes: opt_str_list(obj, "exclude_prefixes")?,
         leaf_only: opt_bool(obj, "leaf_only")?.unwrap_or(false),
+        orient_profile: None,
+        budget_words: None,
     }))
 }
 
