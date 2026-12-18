@@ -144,15 +144,15 @@ pub(crate) fn is_block_scalar_header(rhs: &str) -> bool {
 }
 
 #[derive(Debug, Default)]
-struct YamlContinuationState {
-    is_top_block_scalar: bool,
-    nested_bs_indent: Option<usize>,
-    flow_depth: usize,
-    open_quote: Option<u8>,
+pub(crate) struct YamlContinuationState {
+    pub(crate) is_top_block_scalar: bool,
+    pub(crate) nested_bs_indent: Option<usize>,
+    pub(crate) flow_depth: usize,
+    pub(crate) open_quote: Option<u8>,
 }
 
 impl YamlContinuationState {
-    fn from_top_rhs(after_colon: &str) -> Self {
+    pub(crate) fn from_top_rhs(after_colon: &str) -> Self {
         let mut st = Self {
             is_top_block_scalar: is_block_scalar_header(after_colon),
             nested_bs_indent: None,
@@ -168,11 +168,24 @@ impl YamlContinuationState {
         st
     }
 
-    fn in_multiline_structure(&self) -> bool {
+    pub(crate) fn in_multiline_structure(&self) -> bool {
         self.flow_depth > 0 || self.open_quote.is_some()
     }
 
-    fn scan_flow_and_quotes(&mut self, s: &str) {
+    pub(crate) fn observe_nested_line(&mut self, line_text: &str) {
+        if let Some((base_indent, rhs)) = detect_nested_rhs(line_text) {
+            if is_block_scalar_header(rhs) {
+                self.nested_bs_indent = Some(base_indent);
+            } else {
+                let rhs_trim = rhs.trim_start_matches([' ', '\t']);
+                if rhs_trim.starts_with(['[', '{', '"', '\'']) {
+                    self.scan_flow_and_quotes(rhs_trim);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn scan_flow_and_quotes(&mut self, s: &str) {
         let bytes = s.as_bytes();
         let mut i = 0usize;
         while i < bytes.len() {
@@ -337,16 +350,7 @@ fn scan_key_value_extent(
         if next_is_continuation {
             last_value_end = next.byte_end;
             if !state.is_top_block_scalar {
-                if let Some((base_indent, rhs)) = detect_nested_rhs(next.text) {
-                    if is_block_scalar_header(rhs) {
-                        state.nested_bs_indent = Some(base_indent);
-                    } else {
-                        let rhs_trim = rhs.trim_start_matches([' ', '\t']);
-                        if rhs_trim.starts_with(['[', '{', '"', '\'']) {
-                            state.scan_flow_and_quotes(rhs_trim);
-                        }
-                    }
-                }
+                state.observe_nested_line(next.text);
             }
             lookahead += 1;
         } else {
