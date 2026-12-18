@@ -7,6 +7,18 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 const MAX_GRAPH_VISITED: usize = 50_000;
 
+fn scope_in_clause(scope: &ReadScope, col: &str, args: &mut Vec<SqlValue>) -> Option<String> {
+    let kbs = scope.kbs();
+    if kbs.is_empty() {
+        return None;
+    }
+    let ph = vec!["?"; kbs.len()].join(", ");
+    for kb in kbs {
+        args.push(SqlValue::Text(kb));
+    }
+    Some(format!("{col} IN ({ph})"))
+}
+
 pub(crate) fn load_edges_with_via(
     index: &SqliteIndex,
     scope: &ReadScope,
@@ -14,10 +26,26 @@ pub(crate) fn load_edges_with_via(
     via_filter: &GraphViaFilter,
     force_exclude_wikilinks: bool,
 ) -> Result<Vec<ScopedEdge>, FesError> {
+    if scope.is_empty() {
+        return Ok(Vec::new());
+    }
     let conn = index.connection();
     let wants_wikilink = !force_exclude_wikilinks && relations.iter().any(|r| r == "wikilink");
     let mut conds = Vec::new();
     let mut args: Vec<SqlValue> = Vec::new();
+    if let Some(c) = scope_in_clause(scope, "src_kb", &mut args) {
+        conds.push(c);
+    }
+    if let Some(c) = scope_in_clause(scope, "dst_kb", &mut args) {
+        conds.push(c);
+    }
+    if via_filter.is_active() {
+        if let Some(c) = scope_in_clause(scope, "via_kb", &mut args) {
+            conds.push(format!("{c} AND via_id IS NOT NULL"));
+        }
+    } else if let Some(c) = scope_in_clause(scope, "via_kb", &mut args) {
+        conds.push(format!("(via_kb IS NULL OR {c})"));
+    }
     if !relations.is_empty() {
         let ph = vec!["?"; relations.len()].join(", ");
         conds.push(format!("relation IN ({ph})"));
@@ -28,20 +56,13 @@ pub(crate) fn load_edges_with_via(
     if !wants_wikilink {
         conds.push("source_kind != 'wikilink'".to_owned());
     }
-    let sql = if conds.is_empty() {
+    let sql = format!(
         "SELECT src_kb, src_id, relation, dst_kb, dst_id, via_kb, via_id, source_kind
          FROM idx_edge
-         ORDER BY src_kb, src_id, relation, dst_kb, dst_id"
-            .to_owned()
-    } else {
-        format!(
-            "SELECT src_kb, src_id, relation, dst_kb, dst_id, via_kb, via_id, source_kind
-             FROM idx_edge
-             WHERE {}
-             ORDER BY src_kb, src_id, relation, dst_kb, dst_id",
-            conds.join(" AND ")
-        )
-    };
+         WHERE {}
+         ORDER BY src_kb, src_id, relation, dst_kb, dst_id",
+        conds.join(" AND ")
+    );
     let mut stmt = conn.prepare(&sql).map_err(sql_err)?;
     let rows = stmt
         .query_map(params_from_iter(args), |r| {
@@ -62,14 +83,6 @@ pub(crate) fn load_edges_with_via(
     let mut via_cache: HashMap<(String, String), bool> = HashMap::new();
     for row in rows {
         let e = row.map_err(sql_err)?;
-        if !scope.contains(&e.src_kb) || !scope.contains(&e.dst_kb) {
-            continue;
-        }
-        if let Some(vkb) = &e.via_kb {
-            if !scope.contains(vkb) {
-                continue;
-            }
-        }
         if via_filter.is_active() {
             let (Some(vkb), Some(vid)) = (&e.via_kb, &e.via_id) else {
                 continue;
@@ -129,13 +142,17 @@ pub(crate) fn load_relation_parents(
     index: &SqliteIndex,
     scope: &ReadScope,
 ) -> Result<BTreeMap<(String, String), String>, FesError> {
+    let mut args = Vec::new();
+    let Some(kb_in) = scope_in_clause(scope, "kb", &mut args) else {
+        return Ok(BTreeMap::new());
+    };
+    let sql = format!(
+        "SELECT kb, relation, parent FROM idx_relation_meta WHERE parent IS NOT NULL AND {kb_in}"
+    );
     let mut out = BTreeMap::new();
-    let mut stmt = index
-        .connection()
-        .prepare("SELECT kb, relation, parent FROM idx_relation_meta WHERE parent IS NOT NULL")
-        .map_err(sql_err)?;
+    let mut stmt = index.connection().prepare(&sql).map_err(sql_err)?;
     let rows = stmt
-        .query_map([], |r| {
+        .query_map(params_from_iter(args), |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -145,9 +162,7 @@ pub(crate) fn load_relation_parents(
         .map_err(sql_err)?;
     for row in rows {
         let (kb, rel, parent) = row.map_err(sql_err)?;
-        if scope.contains(&kb) {
-            out.insert((kb, rel), parent);
-        }
+        out.insert((kb, rel), parent);
     }
     Ok(out)
 }
@@ -213,80 +228,77 @@ pub(crate) fn scope_has_relation_in_index(
     scope: &ReadScope,
     relation: &str,
 ) -> Result<bool, FesError> {
+    if scope.is_empty() {
+        return Ok(false);
+    }
     let conn = index.connection();
-    let mut meta_stmt = conn
-        .prepare("SELECT kb FROM idx_relation_meta WHERE relation = ?1")
+    let mut meta_args = vec![SqlValue::Text(relation.to_owned())];
+    let Some(kb_in) = scope_in_clause(scope, "kb", &mut meta_args) else {
+        return Ok(false);
+    };
+    let meta_sql =
+        format!("SELECT EXISTS(SELECT 1 FROM idx_relation_meta WHERE relation = ? AND {kb_in})");
+    let meta_hit: i64 = conn
+        .query_row(&meta_sql, params_from_iter(meta_args), |r| r.get(0))
         .map_err(sql_err)?;
-    let meta_rows = meta_stmt
-        .query_map(params![relation], |r| r.get::<_, String>(0))
-        .map_err(sql_err)?;
-    for row in meta_rows {
-        if scope.contains(&row.map_err(sql_err)?) {
-            return Ok(true);
-        }
+    if meta_hit != 0 {
+        return Ok(true);
     }
-    let mut edge_stmt = conn
-        .prepare("SELECT src_kb, dst_kb, via_kb FROM idx_edge WHERE relation = ?1")
+
+    let mut edge_args = vec![SqlValue::Text(relation.to_owned())];
+    let (Some(src_in), Some(dst_in), Some(via_in)) = (
+        scope_in_clause(scope, "src_kb", &mut edge_args),
+        scope_in_clause(scope, "dst_kb", &mut edge_args),
+        scope_in_clause(scope, "via_kb", &mut edge_args),
+    ) else {
+        return Ok(false);
+    };
+    let edge_sql = format!(
+        "SELECT EXISTS(SELECT 1 FROM idx_edge WHERE relation = ? AND {src_in} AND {dst_in} AND (via_kb IS NULL OR {via_in}))"
+    );
+    let edge_hit: i64 = conn
+        .query_row(&edge_sql, params_from_iter(edge_args), |r| r.get(0))
         .map_err(sql_err)?;
-    let edge_rows = edge_stmt
-        .query_map(params![relation], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, Option<String>>(2)?,
-            ))
-        })
-        .map_err(sql_err)?;
-    for row in edge_rows {
-        let (src_kb, dst_kb, via_kb) = row.map_err(sql_err)?;
-        if scope.contains(&src_kb)
-            && scope.contains(&dst_kb)
-            && via_kb.as_deref().is_none_or(|v| scope.contains(v))
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(edge_hit != 0)
 }
 
 pub(crate) fn load_distinct_scope_relations(
     index: &SqliteIndex,
     scope: &ReadScope,
 ) -> Result<BTreeSet<String>, FesError> {
+    if scope.is_empty() {
+        return Ok(BTreeSet::new());
+    }
     let conn = index.connection();
     let mut out = BTreeSet::new();
-    let mut meta_stmt = conn
-        .prepare("SELECT kb, relation FROM idx_relation_meta")
-        .map_err(sql_err)?;
-    let meta_rows = meta_stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-        .map_err(sql_err)?;
-    for row in meta_rows {
-        let (kb, rel) = row.map_err(sql_err)?;
-        if scope.contains(&kb) {
-            out.insert(rel);
+
+    let mut meta_args = Vec::new();
+    if let Some(kb_in) = scope_in_clause(scope, "kb", &mut meta_args) {
+        let meta_sql = format!("SELECT DISTINCT relation FROM idx_relation_meta WHERE {kb_in}");
+        let mut meta_stmt = conn.prepare(&meta_sql).map_err(sql_err)?;
+        let meta_rows = meta_stmt
+            .query_map(params_from_iter(meta_args), |r| r.get::<_, String>(0))
+            .map_err(sql_err)?;
+        for row in meta_rows {
+            out.insert(row.map_err(sql_err)?);
         }
     }
-    let mut edge_stmt = conn
-        .prepare("SELECT DISTINCT relation, src_kb, dst_kb, via_kb FROM idx_edge")
-        .map_err(sql_err)?;
-    let edge_rows = edge_stmt
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, Option<String>>(3)?,
-            ))
-        })
-        .map_err(sql_err)?;
-    for row in edge_rows {
-        let (rel, src_kb, dst_kb, via_kb) = row.map_err(sql_err)?;
-        if scope.contains(&src_kb)
-            && scope.contains(&dst_kb)
-            && via_kb.as_deref().is_none_or(|v| scope.contains(v))
-        {
-            out.insert(rel);
+
+    let mut edge_args = Vec::new();
+    if let (Some(src_in), Some(dst_in), Some(via_in)) = (
+        scope_in_clause(scope, "src_kb", &mut edge_args),
+        scope_in_clause(scope, "dst_kb", &mut edge_args),
+        scope_in_clause(scope, "via_kb", &mut edge_args),
+    ) {
+        let edge_sql = format!(
+            "SELECT DISTINCT relation FROM idx_edge WHERE {src_in} AND {dst_in} AND (via_kb IS NULL OR {via_in})"
+        );
+        let mut edge_stmt = conn.prepare(&edge_sql).map_err(sql_err)?;
+        let edge_rows = edge_stmt
+            .query_map(params_from_iter(edge_args), |r| r.get::<_, String>(0))
+            .map_err(sql_err)?;
+        for row in edge_rows {
+            out.insert(row.map_err(sql_err)?);
         }
     }
     Ok(out)
@@ -316,19 +328,18 @@ pub(crate) fn resolve_seeds(
         }
         return Ok(vec![(kb.to_owned(), id.to_owned())]);
     }
-    let mut stmt = index
-        .connection()
-        .prepare("SELECT kb FROM idx_entry WHERE id = ?1 ORDER BY kb")
-        .map_err(sql_err)?;
+    let mut args = vec![SqlValue::Text(id.to_owned())];
+    let Some(kb_in) = scope_in_clause(scope, "kb", &mut args) else {
+        return Err(not_found());
+    };
+    let sql = format!("SELECT kb FROM idx_entry WHERE id = ? AND {kb_in} ORDER BY kb");
+    let mut stmt = index.connection().prepare(&sql).map_err(sql_err)?;
     let rows = stmt
-        .query_map(params![id], |r| r.get::<_, String>(0))
+        .query_map(params_from_iter(args), |r| r.get::<_, String>(0))
         .map_err(sql_err)?;
     let mut out = Vec::new();
     for row in rows {
-        let kb = row.map_err(sql_err)?;
-        if scope.contains(&kb) {
-            out.push((kb, id.to_owned()));
-        }
+        out.push((row.map_err(sql_err)?, id.to_owned()));
     }
     if out.is_empty() {
         return Err(not_found());

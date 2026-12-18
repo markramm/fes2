@@ -1,5 +1,10 @@
 use crate::query_protocol::{ProtoTable, ProtocolWherePlan};
 use crate::query_semantic::SemanticQueryContext;
+use crate::query_sort::SortSpec;
+use crate::query_validate_protocol::{
+    add_protocol_prefix_candidates, parse_protocol_group_by_table, sort_spec_protocol_table,
+    validate_protocol_bound,
+};
 use crate::query_where::{CompiledWhere, WhereOp};
 use crate::schema_sql::SqliteIndex;
 use crate::sync_entry::sql_err;
@@ -10,7 +15,7 @@ use fes2_model::{
 use rusqlite::{params, params_from_iter, types::Value as SqlValue};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Universal frontmatter and built-in entry fields always accepted as `--where` targets.
+/// Universal frontmatter fields and built-in `idx_entry` columns always accepted in `--where`.
 pub(crate) const UNIVERSAL_WHERE_FIELDS: &[&str] = &[
     "id",
     "title",
@@ -19,14 +24,6 @@ pub(crate) const UNIVERSAL_WHERE_FIELDS: &[&str] = &[
     "summary",
     "tags",
     "aliases",
-    "date",
-    "updated",
-    "updated_at",
-    "created",
-    "status",
-    "importance",
-    "epistemic_state",
-    "has_meta",
     "kb",
     "path",
 ];
@@ -44,16 +41,21 @@ pub(crate) struct WhereValidationCtx<'a> {
     pub index: &'a SqliteIndex,
     pub searched: &'a [String],
     pub req: &'a QueryRequest,
+    pub sort_spec: &'a SortSpec,
     pub compiled_where: &'a [CompiledWhere],
     pub protocol_plan: &'a ProtocolWherePlan,
     pub schemas: Option<&'a BTreeMap<&'a str, &'a KbSchema>>,
 }
 
-/// Validates plain `--where` fields, declared numeric operands, and protocol bindings against
-/// searched KB schemas and the dynamic field index. Returns partial-scope notes for `filters_dropped`.
+/// Validates `--where` fields, declared numeric operands, and protocol bindings across `--where`,
+/// `--group-by`, and `--sort`. Returns partial-scope notes for `filters_dropped`.
 pub(crate) fn validate_query_where_targets(
     ctx: &WhereValidationCtx<'_>,
 ) -> Result<Vec<String>, FesError> {
+    let group_proto = match ctx.req.group_by.as_deref() {
+        Some(field) if !field.trim().is_empty() => parse_protocol_group_by_table(field)?,
+        _ => None,
+    };
     let Some(schemas) = ctx.schemas else {
         return Ok(Vec::new());
     };
@@ -68,10 +70,27 @@ pub(crate) fn validate_query_where_targets(
         )?;
         validate_numeric_field_operand(ctx.searched, schemas, ctx.req, compiled)?;
     }
-    for table in ctx.protocol_plan.used_tables() {
-        validate_protocol_bound(ctx.searched, schemas, table, &mut partial_notes)?;
+
+    let mut used_protocols = ctx.protocol_plan.used_tables();
+    if let Some(gp) = group_proto {
+        push_unique_protocol(&mut used_protocols, gp);
+    }
+    if let Some(sp) = sort_spec_protocol_table(ctx.sort_spec, ctx.req.sort.as_deref()) {
+        push_unique_protocol(&mut used_protocols, sp);
+    }
+    for (table, label) in used_protocols {
+        validate_protocol_bound(ctx.searched, schemas, table, label, &mut partial_notes)?;
     }
     Ok(partial_notes)
+}
+
+fn push_unique_protocol(
+    list: &mut Vec<(ProtoTable, &'static str)>,
+    item: (ProtoTable, &'static str),
+) {
+    if !list.iter().any(|(t, _)| *t == item.0) {
+        list.push(item);
+    }
 }
 
 /// Ranks near-match candidate names by edit distance (plus substring matches for queries >= 3 chars).
@@ -80,7 +99,8 @@ pub(crate) fn rank_close_suggestions(
     candidates: &[&str],
 ) -> (Option<String>, Vec<String>) {
     let q = input.trim().to_ascii_lowercase();
-    let threshold = (q.chars().count() / 2).clamp(1, 3);
+    let q_chars = q.chars().count();
+    let threshold = (q_chars / 2).clamp(1, 3);
     let mut seen = BTreeSet::new();
     let mut scored: Vec<(usize, String)> = Vec::new();
     for &cand in candidates {
@@ -89,7 +109,7 @@ pub(crate) fn rank_close_suggestions(
         }
         let c_low = cand.to_ascii_lowercase();
         let dist = levenshtein_distance(&q, &c_low);
-        let is_substr = q.len() >= 3 && (c_low.contains(&q) || q.contains(&c_low));
+        let is_substr = q_chars >= 3 && (c_low.contains(&q) || q.contains(&c_low));
         if dist <= threshold || is_substr {
             scored.push((dist, cand.to_owned()));
         }
@@ -183,10 +203,9 @@ fn validate_plain_field_known(
     let mut known_kbs = Vec::new();
     let mut missing_kbs = Vec::new();
     for kb in searched {
-        let schema_opt = schemas.get(kb.as_str()).copied();
-        let known_in_schema = schema_opt.is_some_and(|s| {
-            s.is_schemaless || s.types.values().any(|ts| ts.fields.contains_key(field))
-        });
+        let known_in_schema = schemas
+            .get(kb.as_str())
+            .is_some_and(|s| s.types.values().any(|ts| ts.fields.contains_key(field)));
         let known_in_kb = known_in_schema || kb_has_dynamic_field(index, kb, field)?;
         if known_in_kb {
             known_kbs.push(kb.as_str());
@@ -195,6 +214,15 @@ fn validate_plain_field_known(
         }
     }
     if known_kbs.is_empty() {
+        let all_empty_schemaless = !searched.is_empty()
+            && searched.iter().all(|kb| {
+                schemas
+                    .get(kb.as_str())
+                    .is_some_and(|s| s.is_schemaless && !kb_has_any_entries(index, kb))
+            });
+        if all_empty_schemaless {
+            return Ok(());
+        }
         return Err(unknown_where_field_error(index, searched, schemas, field)?);
     }
     if !missing_kbs.is_empty() {
@@ -231,6 +259,9 @@ fn unknown_where_field_error(
     for dyn_field in distinct_dynamic_fields(index, searched)? {
         pool.insert(dyn_field);
     }
+    if let Some((_, rest)) = unknown.split_once('.') {
+        add_protocol_prefix_candidates(searched, schemas, rest, &mut pool);
+    }
     let refs: Vec<&str> = pool.iter().map(String::as_str).collect();
     let (best, ranked) = rank_close_suggestions(unknown, &refs);
     let scope_label = format_scope_label(searched);
@@ -244,7 +275,16 @@ fn unknown_where_field_error(
     if !ranked.is_empty() {
         err = err.with_did_you_mean(ranked);
     }
-    Ok(err.with_suggestion("Inspect declared fields in the KB schema."))
+    let suggestion = match unknown.to_ascii_lowercase().as_str() {
+        "epistemic_state" | "epistemic" => {
+            "Use the top-level epistemic filter (`--epistemic <state>` / `epistemic` parameter) instead of a `where` field."
+        }
+        "has_meta" => {
+            "Use the top-level `has_meta` filter (`--has-meta` / `has_meta: true`) instead of a `where` field."
+        }
+        _ => "Inspect declared fields in the KB schema.",
+    };
+    Ok(err.with_suggestion(suggestion))
 }
 
 fn validate_numeric_field_operand(
@@ -353,87 +393,21 @@ fn non_numeric_operand_error(field: &str, raw_val: &str) -> FesError {
     )
 }
 
-fn validate_protocol_bound(
-    searched: &[String],
-    schemas: &BTreeMap<&str, &KbSchema>,
-    table: ProtoTable,
-    partial_notes: &mut Vec<String>,
-) -> Result<(), FesError> {
-    let proto_name = match table {
-        ProtoTable::Temporal => "temporal",
-        ProtoTable::Location => "locatable",
-        ProtoTable::Quantity => "quantifiable",
-        ProtoTable::Identifier => "identifiable",
-        ProtoTable::HubSpoke => "synthesizing",
-        ProtoTable::Alias | ProtoTable::Verification => return Ok(()),
-    };
-    let mut bound_kbs = Vec::new();
-    let mut unbound_kbs = Vec::new();
-    for kb in searched {
-        let is_bound = schemas
-            .get(kb.as_str())
-            .is_some_and(|schema| schema_binds_protocol(schema, table));
-        if is_bound {
-            bound_kbs.push(kb.as_str());
-        } else {
-            unbound_kbs.push(kb.as_str());
-        }
-    }
-    if bound_kbs.is_empty() {
-        let scope_label = format_scope_label(searched);
-        let suggestion = if table == ProtoTable::Temporal {
-            "Bind `protocols: { temporal: { point: date } }` (or `{ start: ..., end: ... }`) in kb.yaml, or filter with `since`/`until` or `date>=...`.".to_owned()
-        } else {
-            format!(
-                "Declare `protocols: {{ {proto_name}: ... }}` on a type in kb.yaml, or inspect bound protocols in the KB schema."
-            )
-        };
-        return Err(FesError::new(
-            ErrorCode::InvalidArgument,
-            format!("no type in {scope_label} binds the '{proto_name}' protocol"),
+fn kb_has_any_entries(index: &SqliteIndex, kb: &str) -> bool {
+    index
+        .connection()
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM idx_entry WHERE kb = ?1)",
+            params![kb],
+            |r| r.get::<_, i64>(0),
         )
-        .with_suggestion(suggestion));
-    }
-    if !unbound_kbs.is_empty() {
-        let note = format!(
-            "protocol:{proto_name} (not bound in KB(s): {})",
-            unbound_kbs.join(", ")
-        );
-        if !partial_notes.contains(&note) {
-            partial_notes.push(note);
-        }
-    }
-    Ok(())
-}
-
-fn schema_binds_protocol(schema: &KbSchema, table: ProtoTable) -> bool {
-    match table {
-        ProtoTable::Temporal => schema
-            .types
-            .values()
-            .any(|ts| ts.binds_protocol_mapping("temporal")),
-        ProtoTable::Location => schema
-            .types
-            .values()
-            .any(|ts| ts.binds_protocol_mapping("locatable")),
-        ProtoTable::Quantity => schema.types.values().any(|ts| {
-            ts.binds_protocol_mapping("quantifiable") || ts.binds_protocol_mapping("financial")
-        }),
-        ProtoTable::Identifier => schema
-            .types
-            .values()
-            .any(|ts| ts.binds_protocol_mapping("identifiable")),
-        ProtoTable::HubSpoke => schema
-            .types
-            .values()
-            .any(|ts| ts.binds_protocol_present("synthesizing")),
-        ProtoTable::Alias | ProtoTable::Verification => true,
-    }
+        .unwrap_or(0)
+        != 0
 }
 
 fn kb_has_dynamic_field(index: &SqliteIndex, kb: &str, field: &str) -> Result<bool, FesError> {
-    let conn = index.connection();
-    let hit: i64 = conn
+    let hit: i64 = index
+        .connection()
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM idx_field_scalar WHERE kb = ?1 AND field = ?2)
              OR EXISTS(SELECT 1 FROM idx_field_list WHERE kb = ?1 AND field = ?2)",
@@ -475,7 +449,7 @@ fn distinct_dynamic_fields(
     Ok(out)
 }
 
-fn format_scope_label(searched: &[String]) -> String {
+pub(crate) fn format_scope_label(searched: &[String]) -> String {
     if searched.len() == 1 {
         format!("KB '{}'", searched[0])
     } else {

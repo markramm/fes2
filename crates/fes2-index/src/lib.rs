@@ -25,6 +25,7 @@ mod query_sort;
 mod query_sql;
 mod query_transparency;
 mod query_validate;
+mod query_validate_protocol;
 mod query_where;
 pub mod read_ops;
 pub mod read_pool;

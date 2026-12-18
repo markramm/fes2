@@ -379,41 +379,111 @@ fn quoted_in_list_handles_commas_escapes_and_rejects_unbalanced_quotes() -> Test
 }
 
 #[test]
-fn schemaless_kb_skips_strict_undeclared_field_error() -> TestResult {
+fn schemaless_kb_validates_populated_dynamic_fields_and_mixed_libraries() -> TestResult {
+    let fx = TestFixture::new()?;
     let tmp = TempDir::new()?;
-    let kb_dir = tmp.path().join("loose");
-    std::fs::create_dir_all(&kb_dir)?;
+    let loose_dir = tmp.path().join("loose");
+    let empty_dir = tmp.path().join("empty_loose");
+    std::fs::create_dir_all(&loose_dir)?;
+    std::fs::create_dir_all(&empty_dir)?;
     std::fs::write(
-        kb_dir.join("n1.md"),
-        "---\nid: n1\ntitle: Loose Note\ntype: note\n---\n\nBody.\n",
+        loose_dir.join("n1.md"),
+        "---\nid: n1\ntitle: Loose Note\ntype: note\ncustom_tag: alpha\n---\n\nBody.\n",
     )?;
-    let mut schema = KbSchema::parse_yaml("version: 2\nname: loose\ntypes: {}\n")?;
-    schema.is_schemaless = true;
+    let mut loose_schema = KbSchema::parse_yaml("version: 2\nname: loose\ntypes: {}\n")?;
+    loose_schema.is_schemaless = true;
+    let mut empty_schema = KbSchema::parse_yaml("version: 2\nname: empty_loose\ntypes: {}\n")?;
+    empty_schema.is_schemaless = true;
+
     let mut idx = SqliteIndex::open_in_memory()?;
     idx.sync_kb(&KbDiskSource {
         kb_name: "loose",
-        root_dir: &kb_dir,
-        schema: &schema,
+        root_dir: &loose_dir,
+        schema: &loose_schema,
         schema_raw: "",
     })?;
-    let mut schemas = BTreeMap::new();
-    schemas.insert("loose", &schema);
-    let scope = ReadScope::from_kbs(["loose"]);
+    idx.sync_kb(&KbDiskSource {
+        kb_name: "empty_loose",
+        root_dir: &empty_dir,
+        schema: &empty_schema,
+        schema_raw: "",
+    })?;
+
+    // 1. Populated schema-less KB allows observed dynamic field and rejects typo with did_you_mean
+    let mut loose_schemas = BTreeMap::new();
+    loose_schemas.insert("loose", &loose_schema);
+    let loose_scope = ReadScope::from_kbs(["loose"]);
     let sem = SemanticQueryContext::default();
-    let ctx = QueryExecCtx {
+    let loose_ctx = QueryExecCtx {
         index: &idx,
         library_name: "loose-lib",
-        scope: &scope,
+        scope: &loose_scope,
         semantic_ctx: &sem,
-        schemas: Some(&schemas),
+        schemas: Some(&loose_schemas),
     };
-    let out = QueryPlanner::default().execute(
-        &ctx,
+    let ok = QueryPlanner::default().execute(
+        &loose_ctx,
+        &QueryRequest {
+            where_clauses: vec![WhereClause::parse_expr("custom_tag=alpha")?],
+            ..QueryRequest::default()
+        },
+    )?;
+    assert_eq!(ok.total, 1);
+
+    let typo = QueryPlanner::default()
+        .execute(
+            &loose_ctx,
+            &QueryRequest {
+                where_clauses: vec![WhereClause::parse_expr("custom_tga=alpha")?],
+                ..QueryRequest::default()
+            },
+        )
+        .unwrap_err();
+    assert_eq!(typo.code, ErrorCode::InvalidArgument);
+    assert_eq!(typo.did_you_mean(), &["custom_tag".to_owned()]);
+
+    // 2. Empty 0-entry schema-less KB does not crash on undeclared fields
+    let mut empty_schemas = BTreeMap::new();
+    empty_schemas.insert("empty_loose", &empty_schema);
+    let empty_scope = ReadScope::from_kbs(["empty_loose"]);
+    let empty_ctx = QueryExecCtx {
+        index: &idx,
+        library_name: "empty-lib",
+        scope: &empty_scope,
+        semantic_ctx: &sem,
+        schemas: Some(&empty_schemas),
+    };
+    let empty_out = QueryPlanner::default().execute(
+        &empty_ctx,
         &QueryRequest {
             where_clauses: vec![WhereClause::parse_expr("custom_undeclared=foo")?],
             ..QueryRequest::default()
         },
     )?;
-    assert_eq!(out.total, 0);
+    assert_eq!(empty_out.total, 0);
+
+    // 3. Mixed [pt, empty_loose] still rejects `importnce>=9` (empty schemaless never masks typos!)
+    let mut mixed_schemas = BTreeMap::new();
+    mixed_schemas.insert("pt", &fx.pt_schema);
+    mixed_schemas.insert("empty_loose", &empty_schema);
+    let mixed_scope = ReadScope::from_kbs(["pt", "empty_loose"]);
+    let mixed_ctx = QueryExecCtx {
+        index: &fx.idx,
+        library_name: "mixed-lib",
+        scope: &mixed_scope,
+        semantic_ctx: &sem,
+        schemas: Some(&mixed_schemas),
+    };
+    let mixed_err = QueryPlanner::default()
+        .execute(
+            &mixed_ctx,
+            &QueryRequest {
+                where_clauses: vec![WhereClause::parse_expr("importnce>=9")?],
+                ..QueryRequest::default()
+            },
+        )
+        .unwrap_err();
+    assert_eq!(mixed_err.code, ErrorCode::InvalidArgument);
+    assert_eq!(mixed_err.did_you_mean(), &["importance".to_owned()]);
     Ok(())
 }

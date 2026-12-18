@@ -213,6 +213,23 @@ fn cli_http_and_mcp_return_consistent_invalid_argument_and_did_you_mean() -> Tes
         }
     }
 
+    daemon.shutdown();
+    Ok(())
+}
+
+#[test]
+fn quoted_in_values_unbalanced_quotes_and_partial_scope_work_across_surfaces() -> TestResult {
+    let fx = SurfaceFixture::new()?;
+    let daemon = start_daemon(DaemonConfig {
+        cwd: fx.root.clone(),
+        cache_dir: Some(fx.cache_dir.clone()),
+        bind: "127.0.0.1:0".into(),
+        socket: None,
+        token_file: Some(fx.root.join("serve-in.token")),
+        sync_interval_ms: 150,
+        authorizer: None,
+    })?;
+
     // Quoted IN with commas works identically across CLI, HTTP, and MCP
     let quoted_expr = r#"locatable.address IN "washington, dc","washington d.c""#;
     let (q_code, q_cli) = fx.run_cli_json(&["query", "-k", "geo", "--where", quoted_expr])?;
@@ -244,7 +261,7 @@ fn cli_http_and_mcp_return_consistent_invalid_argument_and_did_you_mean() -> Tes
     assert_eq!(u_code, 2, "unbalanced quote: {u_cli}");
     assert_eq!(u_cli["error"]["code"], "INVALID_ARGUMENT");
 
-    // Multi-KB partial scope (region_code only in geo, temporal only in geo) succeeds & reports filters_dropped
+    // Multi-KB partial scope (region_code only in geo) succeeds & reports filters_dropped
     let (p_code, p_cli) = fx.run_cli_json(&["query", "--where", "region_code=DC"])?;
     assert_eq!(p_code, 0, "partial field failed: {p_cli}");
     assert_eq!(p_cli["total"], 2);

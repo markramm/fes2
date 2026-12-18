@@ -146,6 +146,7 @@ impl<B: SearchBackend> QueryPlanner<B> {
             index,
             searched: &searched,
             req,
+            sort_spec: &sort_spec,
             compiled_where: &compiled_where,
             protocol_plan: &protocol_plan,
             schemas: exec_ctx.schemas,

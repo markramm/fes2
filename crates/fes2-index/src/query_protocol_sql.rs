@@ -204,7 +204,7 @@ pub(crate) fn unknown_proto_col(proto: &str, col: &str) -> FesError {
             "precision",
             "slot",
         ],
-        "quantifiable" => &[
+        "quantifiable" | "financial" => &[
             "value",
             "value_micros",
             "unit",

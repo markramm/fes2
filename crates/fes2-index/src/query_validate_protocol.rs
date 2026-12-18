@@ -1,0 +1,231 @@
+use crate::query_protocol::ProtoTable;
+use crate::query_protocol_agg::ProtocolSortTarget;
+use crate::query_sort::SortSpec;
+use crate::query_validate::{format_scope_label, rank_close_suggestions};
+use fes2_model::{ErrorCode, FesError, KbSchema};
+use std::collections::{BTreeMap, BTreeSet};
+
+const VALID_PROTOCOL_SORTS: &[&str] = &[
+    "quantifiable.value",
+    "financial.value",
+    "temporal.start",
+    "temporal.end",
+    "locatable.distance",
+    "locatable.address",
+    "locatable.country",
+    "locatable.region",
+];
+
+const VALID_PROTOCOL_GROUPS: &[&str] = &[
+    "locatable.address",
+    "locatable.country",
+    "locatable.region",
+    "locatable.precision",
+    "quantifiable.unit",
+    "quantifiable.kind",
+    "financial.unit",
+    "financial.kind",
+    "temporal.precision",
+    "verifiable.state",
+    "verifiable.source_tier",
+];
+
+pub(crate) fn unsupported_protocol_sort_error(raw: &str, base: &str) -> FesError {
+    let (best, ranked) = rank_close_suggestions(base, VALID_PROTOCOL_SORTS);
+    let msg = match best {
+        Some(ref closest) => {
+            format!("unsupported protocol sort target '{raw}'; did you mean '{closest}'?")
+        }
+        None => format!("unsupported protocol sort target '{raw}'"),
+    };
+    FesError::new(ErrorCode::InvalidArgument, msg).with_did_you_mean(ranked)
+}
+
+pub(crate) fn unsupported_protocol_group_by_error(field: &str) -> FesError {
+    let (best, ranked) = rank_close_suggestions(field, VALID_PROTOCOL_GROUPS);
+    let msg = match best {
+        Some(ref closest) => {
+            format!("unsupported protocol group_by target '{field}'; did you mean '{closest}'?")
+        }
+        None => format!("unsupported protocol group_by target '{field}'"),
+    };
+    FesError::new(ErrorCode::InvalidArgument, msg).with_did_you_mean(ranked)
+}
+
+pub(crate) fn parse_protocol_group_by_table(
+    field: &str,
+) -> Result<Option<(ProtoTable, &'static str)>, FesError> {
+    let trimmed = field.trim();
+    match trimmed.to_ascii_lowercase().as_str() {
+        "locatable.address" | "locatable.country" | "locatable.region" | "locatable.precision" => {
+            Ok(Some((ProtoTable::Location, "locatable")))
+        }
+        "quantifiable.unit" | "quantifiable.kind" => {
+            Ok(Some((ProtoTable::Quantity, "quantifiable")))
+        }
+        "financial.unit" | "financial.kind" => Ok(Some((ProtoTable::Quantity, "financial"))),
+        "temporal.precision" => Ok(Some((ProtoTable::Temporal, "temporal"))),
+        "verifiable.state"
+        | "verification.state"
+        | "verifiable.source_tier"
+        | "verification.source_tier" => Ok(Some((ProtoTable::Verification, "verifiable"))),
+        _ => {
+            let is_proto = trimmed.split_once('.').is_some_and(|(proto, _)| {
+                matches!(
+                    proto.to_ascii_lowercase().as_str(),
+                    "locatable"
+                        | "quantifiable"
+                        | "financial"
+                        | "temporal"
+                        | "identifiable"
+                        | "alias"
+                        | "aliases"
+                        | "synthesizing"
+                        | "verifiable"
+                        | "verification"
+                )
+            });
+            if is_proto {
+                return Err(unsupported_protocol_group_by_error(field));
+            }
+            Ok(None)
+        }
+    }
+}
+
+pub(crate) fn sort_spec_protocol_table(
+    spec: &SortSpec,
+    raw_sort: Option<&str>,
+) -> Option<(ProtoTable, &'static str)> {
+    let SortSpec::Protocol { target, .. } = spec else {
+        return None;
+    };
+    Some(match target {
+        ProtocolSortTarget::QuantityValue { .. } => {
+            let is_fin = raw_sort.is_some_and(|raw| {
+                let s = raw
+                    .trim()
+                    .trim_start_matches('-')
+                    .trim_start_matches("asc:")
+                    .trim_start_matches("desc:")
+                    .trim();
+                s.split_once('.')
+                    .is_some_and(|(h, _)| h.eq_ignore_ascii_case("financial"))
+            });
+            (
+                ProtoTable::Quantity,
+                if is_fin { "financial" } else { "quantifiable" },
+            )
+        }
+        ProtocolSortTarget::TemporalStart { .. } | ProtocolSortTarget::TemporalEnd { .. } => {
+            (ProtoTable::Temporal, "temporal")
+        }
+        ProtocolSortTarget::LocationDistance | ProtocolSortTarget::LocationField(_) => {
+            (ProtoTable::Location, "locatable")
+        }
+    })
+}
+
+pub(crate) fn add_protocol_prefix_candidates(
+    searched: &[String],
+    schemas: &BTreeMap<&str, &KbSchema>,
+    rest: &str,
+    pool: &mut BTreeSet<String>,
+) {
+    let candidate_tables = [
+        (ProtoTable::Temporal, "temporal"),
+        (ProtoTable::Location, "locatable"),
+        (ProtoTable::Quantity, "quantifiable"),
+        (ProtoTable::Quantity, "financial"),
+        (ProtoTable::Identifier, "identifiable"),
+        (ProtoTable::HubSpoke, "synthesizing"),
+        (ProtoTable::Verification, "verifiable"),
+        (ProtoTable::Alias, "alias"),
+    ];
+    for (table, prefix) in candidate_tables {
+        let available = matches!(table, ProtoTable::Verification | ProtoTable::Alias)
+            || searched.iter().any(|kb| {
+                schemas
+                    .get(kb.as_str())
+                    .is_some_and(|s| schema_binds_protocol(s, table))
+            });
+        if available && !rest.is_empty() {
+            pool.insert(format!("{prefix}.{rest}"));
+        }
+    }
+}
+
+pub(crate) fn validate_protocol_bound(
+    searched: &[String],
+    schemas: &BTreeMap<&str, &KbSchema>,
+    table: ProtoTable,
+    label: &str,
+    partial_notes: &mut Vec<String>,
+) -> Result<(), FesError> {
+    if matches!(table, ProtoTable::Alias | ProtoTable::Verification) {
+        return Ok(());
+    }
+    let mut bound_kbs = Vec::new();
+    let mut unbound_kbs = Vec::new();
+    for kb in searched {
+        let is_bound = schemas
+            .get(kb.as_str())
+            .is_some_and(|schema| schema_binds_protocol(schema, table));
+        if is_bound {
+            bound_kbs.push(kb.as_str());
+        } else {
+            unbound_kbs.push(kb.as_str());
+        }
+    }
+    if bound_kbs.is_empty() {
+        let scope_label = format_scope_label(searched);
+        let suggestion = match table {
+            ProtoTable::Temporal => "Bind `protocols: { temporal: { point: date } }` (or `{ start: ..., end: ... }`) in kb.yaml, or filter with `since`/`until` or `date>=...`.".to_owned(),
+            ProtoTable::Quantity => "Declare `protocols: { quantifiable: ... }` (or `financial`) on a type in kb.yaml, or inspect bound protocols in the KB schema.".to_owned(),
+            ProtoTable::Location | ProtoTable::Identifier | ProtoTable::HubSpoke => format!(
+                "Declare `protocols: {{ {label}: ... }}` on a type in kb.yaml, or inspect bound protocols in the KB schema."
+            ),
+            ProtoTable::Alias | ProtoTable::Verification => String::new(),
+        };
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("no type in {scope_label} binds the '{label}' protocol"),
+        )
+        .with_suggestion(suggestion));
+    }
+    if !unbound_kbs.is_empty() {
+        let note = format!(
+            "protocol:{label} (not bound in KB(s): {})",
+            unbound_kbs.join(", ")
+        );
+        if !partial_notes.contains(&note) {
+            partial_notes.push(note);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn schema_binds_protocol(schema: &KbSchema, table: ProtoTable) -> bool {
+    match table {
+        ProtoTable::Temporal => schema
+            .types
+            .values()
+            .any(|ts| ts.binds_protocol_mapping("temporal")),
+        ProtoTable::Location => schema
+            .types
+            .values()
+            .any(|ts| ts.binds_protocol_mapping("locatable")),
+        ProtoTable::Quantity => schema.types.values().any(|ts| {
+            ts.binds_protocol_mapping("quantifiable") || ts.binds_protocol_mapping("financial")
+        }),
+        ProtoTable::Identifier => schema
+            .types
+            .values()
+            .any(|ts| ts.binds_protocol_mapping("identifiable")),
+        ProtoTable::HubSpoke => schema
+            .types
+            .values()
+            .any(|ts| ts.binds_protocol_present("synthesizing")),
+        ProtoTable::Alias | ProtoTable::Verification => true,
+    }
+}

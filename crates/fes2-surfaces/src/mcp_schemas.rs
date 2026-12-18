@@ -120,7 +120,7 @@ fn kb_query_tool() -> Value {
                             }
                         ]
                     },
-                    "description": "Structured frontmatter, dotted protocol, or graph traversal predicates (e.g., 'quantifiable.value>=1000', 'temporal.overlaps=2025', 'locatable.within=lat,lon,50km', 'graph.descendants_of(parent_org)=kb:id', 'graph.ancestors_of(rel)=kb:id', 'graph.downstream_of(rel)=kb:id', 'graph.upstream_of(rel)=kb:id', 'graph.reachable(rel)=kb:id' [excludes wikilink unless named], 'graph.cycles(rel)=true', 'graph.max_depth=16', 'graph.via.temporal.overlaps=2025', 'graph.via.verifiable.state=fresh', or {target, op, value} objects)."
+                    "description": "Structured frontmatter, dotted protocol, or graph traversal predicates (e.g., 'quantifiable.value>=1000', 'temporal.overlaps=2025', 'locatable.within=lat,lon,50km', 'FIELD IN \"a, b\",\"c\"', 'graph.descendants_of(parent_org)=kb:id', 'graph.ancestors_of(rel)=kb:id', 'graph.downstream_of(rel)=kb:id', 'graph.upstream_of(rel)=kb:id', 'graph.reachable(rel)=kb:id' [excludes wikilink unless named], 'graph.cycles(rel)=true', 'graph.max_depth=16', 'graph.via.temporal.overlaps=2025', 'graph.via.verifiable.state=fresh', or {target, op, value} objects)."
                 },
                 "epistemic": {
                     "type": "string",

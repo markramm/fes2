@@ -77,12 +77,7 @@ fn compile_plain_clause(clause: &WhereClause) -> Result<CompiledWhere, FesError>
 }
 
 pub(crate) fn parse_in_list(target: &str, raw_list: &str) -> Result<Vec<WhereVal>, FesError> {
-    let mut s = raw_list.trim();
-    if ((s.starts_with('(') && s.ends_with(')')) || (s.starts_with('[') && s.ends_with(']')))
-        && s.len() >= 2
-    {
-        s = s[1..s.len() - 1].trim();
-    }
+    let s = strip_matching_outer_delims(raw_list.trim()).trim();
     if s.is_empty() {
         return Err(FesError::new(
             ErrorCode::InvalidArgument,
@@ -96,11 +91,52 @@ pub(crate) fn parse_in_list(target: &str, raw_list: &str) -> Result<Vec<WhereVal
         .collect())
 }
 
+fn strip_matching_outer_delims(s: &str) -> &str {
+    let bytes = s.as_bytes();
+    let (open, close) = match (bytes.first().copied(), bytes.last().copied()) {
+        (Some(b'('), Some(b')')) if s.len() >= 2 => ('(', ')'),
+        (Some(b'['), Some(b']')) if s.len() >= 2 => ('[', ']'),
+        _ => return s,
+    };
+    let mut depth = 0usize;
+    let mut in_quote: Option<char> = None;
+    let mut escaped = false;
+    for (idx, ch) in s.char_indices() {
+        if let Some(q) = in_quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                in_quote = None;
+            }
+            continue;
+        }
+        if ch == '"' || ch == '\'' {
+            in_quote = Some(ch);
+            continue;
+        }
+        if ch == open {
+            depth += 1;
+        } else if ch == close {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return if idx + ch.len_utf8() == s.len() {
+                    &s[1..s.len() - 1]
+                } else {
+                    s
+                };
+            }
+        }
+    }
+    s
+}
+
 fn split_in_items(target: &str, s: &str) -> Result<Vec<String>, FesError> {
     let mut chars = s.chars().peekable();
     let mut out = Vec::new();
     loop {
-        while chars.peek().is_some_and(char::is_ascii_whitespace) {
+        while chars.peek().is_some_and(|c| c.is_whitespace()) {
             chars.next();
         }
         let Some(&first) = chars.peek() else {
@@ -112,7 +148,7 @@ fn split_in_items(target: &str, s: &str) -> Result<Vec<String>, FesError> {
         if first == '"' || first == '\'' {
             let item = parse_quoted_in_item(target, &mut chars, first)?;
             out.push(item);
-            while chars.peek().is_some_and(char::is_ascii_whitespace) {
+            while chars.peek().is_some_and(|c| c.is_whitespace()) {
                 chars.next();
             }
             match chars.next() {
@@ -184,7 +220,7 @@ fn parse_unquoted_in_item(
             has_more = true;
             break;
         }
-        if ch == '"' {
+        if ch == '"' || ch == '\'' {
             return Err(FesError::new(
                 ErrorCode::InvalidArgument,
                 format!("unbalanced quote in IN list for where target '{target}'"),
@@ -214,7 +250,9 @@ pub(crate) fn builtin_entry_col(field: &str) -> Option<&'static str> {
         "kb" => Some("e.kb"),
         "id" => Some("e.id"),
         "title" => Some("e.title"),
-        "entry_type" => Some("e.entry_type"),
+        "type" | "entry_type" => Some("e.entry_type"),
+        "summary" => Some("e.summary"),
+        "path" => Some("e.rel_path"),
         _ => None,
     }
 }
