@@ -1,7 +1,8 @@
-use crate::fs_lock::atomic_write_str;
 use crate::library::{expand_tilde, find_ancestor_file, resolve_user_config_path};
+use crate::undo_log::{blake3_hex, UndoLog};
 use fes2_model::{ErrorCode, FesError, KbSchema};
 use std::collections::BTreeSet;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 pub(crate) fn require_config_path() -> Result<PathBuf, FesError> {
@@ -22,10 +23,59 @@ pub(crate) fn require_config_path_in(cwd: &Path) -> Result<PathBuf, FesError> {
 }
 
 pub(crate) fn read_or_empty_config_table(config_path: &Path) -> Result<toml::Table, FesError> {
-    if !config_path.is_file() {
-        return Ok(toml::Table::new());
+    read_or_empty_config_table_for_write(config_path, false).map(|(tbl, _)| tbl)
+}
+
+pub(crate) fn read_or_empty_config_table_for_write(
+    config_path: &Path,
+    force_replace_corrupt: bool,
+) -> Result<(toml::Table, Option<String>), FesError> {
+    match std::fs::symlink_metadata(config_path) {
+        Ok(meta) => {
+            if !meta.is_file() {
+                return Err(FesError::new(
+                    ErrorCode::IoError,
+                    format!(
+                        "config path '{}' exists and is not a regular file",
+                        config_path.display()
+                    ),
+                ));
+            }
+        }
+        Err(err) if err.kind() == ErrorKind::NotFound => {
+            return Ok((toml::Table::new(), None));
+        }
+        Err(err) => {
+            return Err(FesError::new(
+                ErrorCode::IoError,
+                format!("failed inspecting '{}': {err}", config_path.display()),
+            ));
+        }
     }
-    read_config_table(config_path)
+    let raw = std::fs::read_to_string(config_path).map_err(|err| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed reading '{}': {err}", config_path.display()),
+        )
+    })?;
+    match toml::from_str::<toml::Table>(&raw) {
+        Ok(table) => Ok((table, None)),
+        Err(_err) if force_replace_corrupt => {
+            let digest = blake3_hex(raw.as_bytes());
+            let summary = format!("unparseable host config ({} bytes, {})", raw.len(), digest);
+            Ok((toml::Table::new(), Some(summary)))
+        }
+        Err(err) => Err(FesError::new(
+            ErrorCode::SchemaMismatch,
+            format!(
+                "refusing lossy rewrite of unparseable config '{}': {err}",
+                config_path.display()
+            ),
+        )
+        .with_suggestion(
+            "Fix the TOML syntax manually or pass --force to replace the unparseable config file.",
+        )),
+    }
 }
 
 pub(crate) fn read_config_table(config_path: &Path) -> Result<toml::Table, FesError> {
@@ -43,17 +93,102 @@ pub(crate) fn read_config_table(config_path: &Path) -> Result<toml::Table, FesEr
     })
 }
 
-pub(crate) fn write_config_table_atomic(
+fn collect_registered_kb_pairs(root: &toml::Table) -> BTreeSet<(String, String)> {
+    let mut pairs = BTreeSet::new();
+    let Some(libs) = root.get("libraries").and_then(toml::Value::as_table) else {
+        return pairs;
+    };
+    for (lib_name, lib_val) in libs {
+        let Some(kb_tbl) = lib_val.as_table() else {
+            continue;
+        };
+        for (kb_name, kb_val) in kb_tbl {
+            if extract_kb_path_str(kb_val).is_some() {
+                pairs.insert((lib_name.clone(), kb_name.clone()));
+            }
+        }
+    }
+    pairs
+}
+
+/// Saves `new_root` to `config_path` via `undo`, refusing any save that would silently drop
+/// previously registered KBs not explicitly listed in `allowed_removals`.
+pub fn save_user_config(
     config_path: &Path,
-    root: &toml::Table,
+    new_root: &toml::Table,
+    allowed_removals: &[(String, String)],
+    undo: &mut UndoLog,
 ) -> Result<(), FesError> {
-    let rendered = toml::to_string_pretty(root).map_err(|err| {
+    save_user_config_inner(config_path, new_root, allowed_removals, false, undo)
+}
+
+pub(crate) fn save_user_config_inner(
+    config_path: &Path,
+    new_root: &toml::Table,
+    allowed_removals: &[(String, String)],
+    allow_corrupt_replace: bool,
+    undo: &mut UndoLog,
+) -> Result<(), FesError> {
+    if config_path.exists() {
+        let existing_tbl = match std::fs::read_to_string(config_path) {
+            Ok(raw) => match toml::from_str::<toml::Table>(&raw) {
+                Ok(tbl) => Some(tbl),
+                Err(err) if allow_corrupt_replace => {
+                    let _ = err;
+                    None
+                }
+                Err(err) => {
+                    return Err(FesError::new(
+                        ErrorCode::SchemaMismatch,
+                        format!(
+                            "refusing lossy rewrite of unparseable config '{}': {err}",
+                            config_path.display()
+                        ),
+                    )
+                    .with_suggestion(
+                        "Fix the TOML syntax manually or pass --force to replace the unparseable config file.",
+                    ));
+                }
+            },
+            Err(err) => {
+                return Err(FesError::new(
+                    ErrorCode::IoError,
+                    format!("failed reading '{}': {err}", config_path.display()),
+                ));
+            }
+        };
+        if let Some(prev) = existing_tbl {
+            let prev_pairs = collect_registered_kb_pairs(&prev);
+            let next_pairs = collect_registered_kb_pairs(new_root);
+            let allowed: BTreeSet<(String, String)> = allowed_removals.iter().cloned().collect();
+            let dropped: Vec<String> = prev_pairs
+                .difference(&next_pairs)
+                .filter(|pair| !allowed.contains(*pair))
+                .map(|(lib, kb)| format!("{lib}:{kb}"))
+                .collect();
+            if !dropped.is_empty() {
+                return Err(FesError::new(
+                    ErrorCode::Conflict,
+                    format!(
+                        "refusing to save '{}': operation would silently drop registered KB(s): {}",
+                        config_path.display(),
+                        dropped.join(", ")
+                    ),
+                )
+                .with_suggestion(
+                    "Use `fes kb remove <kb> --library <lib>` for explicit removals, or preserve existing [libraries] entries before saving.",
+                ));
+            }
+        }
+    }
+
+    let rendered = toml::to_string_pretty(new_root).map_err(|err| {
         FesError::new(
             ErrorCode::IoError,
             format!("failed serializing config TOML: {err}"),
         )
     })?;
-    atomic_write_str(config_path, &rendered)
+    undo.write_file_atomic(config_path, rendered.as_bytes())
 }
 
 pub(crate) fn ensure_table_field<'a>(

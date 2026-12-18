@@ -1,6 +1,6 @@
-use crate::fs_lock::{atomic_write_bytes, atomic_write_str};
 use crate::ops_migrate::PreparedKb;
 use crate::ops_migrate_transform::TransformedEntry;
+use crate::undo_log::UndoLog;
 use fes2_model::{EntryId, ErrorCode, FesError, MetaRecord, MigrateOutcome};
 use fes2_patch::{encode_meta_jsonl_line, parse_meta_jsonl};
 use std::collections::{BTreeMap, BTreeSet};
@@ -61,18 +61,17 @@ pub(crate) fn check_git_worktree_state(dir: &Path) -> GitWorktreeState {
     }
 }
 
-pub(crate) fn copy_existing_meta_files(source_dir: &Path, dest_dir: &Path) -> Result<(), FesError> {
+pub(crate) fn copy_existing_meta_files(
+    source_dir: &Path,
+    dest_dir: &Path,
+    undo: &mut UndoLog,
+) -> Result<(), FesError> {
     let src_meta_dir = source_dir.join(".kb").join("meta");
     if !src_meta_dir.is_dir() {
         return Ok(());
     }
     let dst_meta_dir = dest_dir.join(".kb").join("meta");
-    std::fs::create_dir_all(&dst_meta_dir).map_err(|e| {
-        FesError::new(
-            ErrorCode::IoError,
-            format!("failed creating '{}': {e}", dst_meta_dir.display()),
-        )
-    })?;
+    undo.create_dir_all_tracked(&dst_meta_dir)?;
     let rd = std::fs::read_dir(&src_meta_dir).map_err(|e| {
         FesError::new(
             ErrorCode::IoError,
@@ -90,24 +89,19 @@ pub(crate) fn copy_existing_meta_files(source_dir: &Path, dest_dir: &Path) -> Re
         }
         let target = dst_meta_dir.join(fname);
         if !target.exists() {
-            std::fs::copy(&path, &target).map_err(|e| {
-                FesError::new(
-                    ErrorCode::IoError,
-                    format!(
-                        "failed copying '{}' to '{}': {e}",
-                        path.display(),
-                        target.display()
-                    ),
-                )
-            })?;
+            undo.copy_file_tracked(&path, &target)?;
         } else {
-            merge_meta_file_paths(&path, &target)?;
+            merge_meta_file_paths(&path, &target, undo)?;
         }
     }
     Ok(())
 }
 
-fn merge_meta_file_paths(src_path: &Path, dst_path: &Path) -> Result<(), FesError> {
+fn merge_meta_file_paths(
+    src_path: &Path,
+    dst_path: &Path,
+    undo: &mut UndoLog,
+) -> Result<(), FesError> {
     let src_raw = std::fs::read_to_string(src_path).map_err(|e| {
         FesError::new(
             ErrorCode::IoError,
@@ -149,7 +143,7 @@ fn merge_meta_file_paths(src_path: &Path, dst_path: &Path) -> Result<(), FesErro
         buf.push_str(&encode_meta_jsonl_line(rec)?);
     }
     if buf != dst_raw {
-        atomic_write_bytes(dst_path, buf.as_bytes())?;
+        undo.write_file_atomic(dst_path, buf.as_bytes())?;
     }
     Ok(())
 }
@@ -158,6 +152,7 @@ pub(crate) fn copy_skipped_entries_to_out(
     source_dir: &Path,
     dest_dir: &Path,
     skipped_rel_paths: &[PathBuf],
+    undo: &mut UndoLog,
 ) -> Result<(), FesError> {
     for rel in skipped_rel_paths {
         let src = source_dir.join(rel);
@@ -165,24 +160,7 @@ pub(crate) fn copy_skipped_entries_to_out(
             continue;
         }
         let dst = dest_dir.join(rel);
-        if let Some(parent) = dst.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| {
-                FesError::new(
-                    ErrorCode::IoError,
-                    format!("failed creating '{}': {e}", parent.display()),
-                )
-            })?;
-        }
-        std::fs::copy(&src, &dst).map_err(|e| {
-            FesError::new(
-                ErrorCode::IoError,
-                format!(
-                    "failed copying skipped file '{}' to '{}': {e}",
-                    src.display(),
-                    dst.display()
-                ),
-            )
-        })?;
+        undo.copy_file_tracked(&src, &dst)?;
     }
     Ok(())
 }
@@ -193,6 +171,7 @@ pub(crate) fn write_meta_file_merged(
     prep: &PreparedKb,
     entry: &TransformedEntry,
     outcome: &mut MigrateOutcome,
+    undo: &mut UndoLog,
 ) -> Result<usize, FesError> {
     let eid = EntryId::parse_lenient(&entry.id).map_err(|e| {
         FesError::new(
@@ -240,7 +219,7 @@ pub(crate) fn write_meta_file_merged(
     if existing_raw.as_deref() == Some(buf.as_str()) && dest_meta_path.is_file() {
         return Ok(0);
     }
-    atomic_write_bytes(&dest_meta_path, buf.as_bytes())?;
+    undo.write_file_atomic(&dest_meta_path, buf.as_bytes())?;
     Ok(total_added)
 }
 
@@ -512,6 +491,7 @@ pub(crate) fn write_library_toml_entries(
     source_root: &Path,
     out_root: &Path,
     kbs: &[(&str, &Path)],
+    undo: &mut UndoLog,
 ) -> Result<(), FesError> {
     let lib_name = resolve_migrated_library_name(source_root, out_root);
     let mut root = toml::map::Map::new();
@@ -534,7 +514,7 @@ pub(crate) fn write_library_toml_entries(
             format!("failed serializing .fes2-library.toml: {e}"),
         )
     })?;
-    atomic_write_str(&out_root.join(".fes2-library.toml"), &out)
+    undo.write_file_atomic(&out_root.join(".fes2-library.toml"), out.as_bytes())
 }
 
 pub(crate) fn filter_unencodable_meta_entries(

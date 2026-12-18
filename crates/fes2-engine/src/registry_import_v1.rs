@@ -3,8 +3,9 @@ use crate::library::expand_tilde;
 use crate::registry::resolve_target_library_for_write;
 use crate::registry_helpers::{
     ensure_table_field, extract_kb_path_str, read_or_empty_config_table, require_config_path_in,
-    resolve_input_path, validate_kb_name, write_config_table_atomic,
+    resolve_input_path, save_user_config, validate_kb_name,
 };
+use crate::undo_log::UndoLog;
 use fes2_model::{ErrorCode, FesError, ImportedKbEntry, KbImportV1Outcome, KbSchema};
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -93,7 +94,11 @@ pub fn import_v1_registry(
                 toml::Value::String(target_lib.clone()),
             );
         }
-        write_config_table_atomic(&config_path, &cfg_root)?;
+        let mut undo = UndoLog::new();
+        if let Err(err) = save_user_config(&config_path, &cfg_root, &[], &mut undo) {
+            return Err(undo.attach_rollback_to_error(err));
+        }
+        undo.commit();
     }
 
     Ok(KbImportV1Outcome {

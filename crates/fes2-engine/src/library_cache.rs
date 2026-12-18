@@ -74,14 +74,18 @@ pub(crate) fn resolve_config_kb_path(base_dir: Option<&Path>, raw: &str) -> Path
     }
 }
 
+pub(crate) fn default_user_config_path() -> Option<PathBuf> {
+    if let Some(xdg) = env_non_empty("XDG_CONFIG_HOME") {
+        return Some(expand_tilde(&xdg).join("fes2").join("config.toml"));
+    }
+    home_dir().map(|h| h.join(".config").join("fes2").join("config.toml"))
+}
+
 pub(crate) fn resolve_user_config_path() -> Option<(PathBuf, bool)> {
     if let Some(raw) = env_non_empty("FES2_CONFIG") {
         return Some((expand_tilde(&raw), true));
     }
-    if let Some(xdg) = env_non_empty("XDG_CONFIG_HOME") {
-        return Some((expand_tilde(&xdg).join("fes2").join("config.toml"), false));
-    }
-    home_dir().map(|h| (h.join(".config").join("fes2").join("config.toml"), false))
+    default_user_config_path().map(|p| (p, false))
 }
 
 pub(crate) fn active_config_path_hint() -> String {

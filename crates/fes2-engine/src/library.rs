@@ -275,6 +275,13 @@ impl KbPathConfig {
         }
     }
 
+    pub(crate) fn is_mount_read_only(&self) -> bool {
+        match self {
+            Self::Simple(_) => false,
+            Self::Table { read_only, .. } => *read_only,
+        }
+    }
+
     pub(crate) fn resolved_mount_options(&self) -> Result<KbMountOptions, FesError> {
         let (storage, ttl, mount_read_only) = match self {
             Self::Simple(_) => (StorageKind::MarkdownDir, None, false),

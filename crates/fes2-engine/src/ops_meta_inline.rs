@@ -3,7 +3,7 @@
 //! extract -> inline round-trips every entry to an equal parsed YAML value (ADR-0055).
 
 use crate::authz::ScopedLibrary;
-use crate::fs_lock::{atomic_write_bytes, atomic_write_str, copy_non_entry_files, KbWriteLock};
+use crate::fs_lock::{atomic_write_str, copy_non_entry_files, KbWriteLock};
 use crate::library::KbHandle;
 use crate::ops_meta::require_supported_meta_format_for_write;
 use crate::ops_migrate::DiscoveredKb;
@@ -14,6 +14,7 @@ use crate::ops_migrate_pin::diff_label;
 use crate::ops_migrate_types::collect_markdown_files;
 use crate::ops_read::locate_entry;
 use crate::ops_write_paths::resolve_contained_md_path;
+use crate::undo_log::UndoLog;
 use fes2_index::SqliteIndex;
 use fes2_model::{
     parse_meta_jsonl_tolerant, rebuild_meta_fields, Capability, EntryId, ErrorCode, FesError,
@@ -224,9 +225,32 @@ pub(crate) fn exec_migrate_inline(
         ..MigrateOutcome::default()
     };
 
+    let mut undo = UndoLog::new();
+    let res = exec_migrate_inline_tracked(req, kbs, multi_kb, &mut outcome, &mut undo);
+    match res {
+        Ok(()) => {
+            undo.commit();
+            Ok(outcome)
+        }
+        Err(err) => Err(undo.attach_rollback_to_error(err)),
+    }
+}
+
+fn exec_migrate_inline_tracked(
+    req: &MigrateRequest,
+    kbs: &[DiscoveredKb],
+    multi_kb: bool,
+    outcome: &mut MigrateOutcome,
+    undo: &mut UndoLog,
+) -> Result<(), FesError> {
+    if !req.dry_run {
+        if let Some(out_root) = &req.out {
+            undo.create_dir_all_tracked(out_root)?;
+        }
+    }
     let mut written_kbs: Vec<(String, std::path::PathBuf)> = Vec::new();
     for kb in kbs {
-        if inline_one_migrate_kb(req, kb, multi_kb, &mut outcome)? {
+        if inline_one_migrate_kb(req, kb, multi_kb, outcome, undo)? {
             written_kbs.push((kb.name.clone(), kb.rel_dir.clone()));
         }
     }
@@ -237,10 +261,10 @@ pub(crate) fn exec_migrate_inline(
                 .iter()
                 .map(|(n, p)| (n.as_str(), p.as_path()))
                 .collect();
-            write_library_toml_entries(&req.source, out_root, &refs)?;
+            write_library_toml_entries(&req.source, out_root, &refs, undo)?;
         }
     }
-    Ok(outcome)
+    Ok(())
 }
 
 fn inline_one_migrate_kb(
@@ -248,6 +272,7 @@ fn inline_one_migrate_kb(
     kb: &DiscoveredKb,
     multi_kb: bool,
     outcome: &mut MigrateOutcome,
+    undo: &mut UndoLog,
 ) -> Result<bool, FesError> {
     let kb_yaml_path = kb.source_dir.join("kb.yaml");
     let schema = if kb_yaml_path.is_file() {
@@ -278,13 +303,20 @@ fn inline_one_migrate_kb(
     )?;
     md_files.sort();
     if !req.dry_run && !req.in_place {
+        undo.create_dir_all_tracked(&dest_dir)?;
         let canon = std::fs::canonicalize(&kb.source_dir).unwrap_or_else(|_| kb.source_dir.clone());
-        copy_non_entry_files(&canon, &kb.source_dir, &dest_dir, &schema.ignore_globs)?;
-        copy_existing_meta_files(&kb.source_dir, &dest_dir)?;
+        copy_non_entry_files(
+            &canon,
+            &kb.source_dir,
+            &dest_dir,
+            &schema.ignore_globs,
+            Some(undo),
+        )?;
+        copy_existing_meta_files(&kb.source_dir, &dest_dir, undo)?;
         if kb_yaml_path.is_file() {
             let raw_yaml = std::fs::read(&kb_yaml_path)
                 .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
-            atomic_write_bytes(&dest_dir.join("kb.yaml"), &raw_yaml)?;
+            undo.write_file_atomic(&dest_dir.join("kb.yaml"), &raw_yaml)?;
         }
     }
     let mut kb_inlined: BTreeMap<String, usize> = BTreeMap::new();
@@ -295,7 +327,7 @@ fn inline_one_migrate_kb(
             &schema,
             &dest_dir,
             (&rel_pb, multi_kb),
-            (&mut kb_inlined, outcome),
+            (&mut kb_inlined, outcome, undo),
         )?;
     }
     if !kb_inlined.is_empty() {
@@ -313,7 +345,11 @@ fn inline_one_migrate_entry(
     schema: &KbSchema,
     dest_dir: &Path,
     (rel_pb, multi_kb): (&Path, bool),
-    (kb_inlined, outcome): (&mut BTreeMap<String, usize>, &mut MigrateOutcome),
+    (kb_inlined, outcome, undo): (
+        &mut BTreeMap<String, usize>,
+        &mut MigrateOutcome,
+        &mut UndoLog,
+    ),
 ) -> Result<(), FesError> {
     outcome.files_scanned += 1;
     let full = kb.source_dir.join(rel_pb);
@@ -374,7 +410,7 @@ fn inline_one_migrate_entry(
         }
     }
     if !req.dry_run && (!req.in_place || res.changed) {
-        atomic_write_str(&dest_dir.join(rel_pb), &res.content)?;
+        undo.write_file_atomic(&dest_dir.join(rel_pb), res.content.as_bytes())?;
     }
     Ok(())
 }

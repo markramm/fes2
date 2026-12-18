@@ -1,6 +1,4 @@
-use crate::fs_lock::{
-    atomic_write_bytes, atomic_write_str, copy_non_entry_files, ensure_kb_gitignore_entries,
-};
+use crate::fs_lock::{copy_non_entry_files, ensure_kb_gitignore_entries_tracked};
 use crate::ops_migrate_io::{
     check_ancestors_contained, check_git_worktree_state, copy_existing_meta_files,
     copy_skipped_entries_to_out, filter_unencodable_meta_entries, infer_single_kb_name,
@@ -15,6 +13,7 @@ use crate::ops_migrate_transform::{
 use crate::ops_migrate_types::{
     coerce_mixed_scalars_for_schema, collect_markdown_files, load_kb_migrate_config, TypeNormalizer,
 };
+use crate::undo_log::UndoLog;
 use fes2_model::{ErrorCode, FesError, MigrateOutcome, MigrateRequest};
 use fes2_patch::render_unified_diff;
 use std::collections::BTreeSet;
@@ -517,9 +516,30 @@ fn write_migrated_kbs(
     prepared: &[PreparedKb],
     outcome: &mut MigrateOutcome,
 ) -> Result<(), FesError> {
+    let mut undo = UndoLog::new();
+    match write_migrated_kbs_tracked(req, multi_kb, prepared, outcome, &mut undo) {
+        Ok(()) => {
+            undo.commit();
+            Ok(())
+        }
+        Err(err) => Err(undo.attach_rollback_to_error(err)),
+    }
+}
+
+fn write_migrated_kbs_tracked(
+    req: &MigrateRequest,
+    multi_kb: bool,
+    prepared: &[PreparedKb],
+    outcome: &mut MigrateOutcome,
+    undo: &mut UndoLog,
+) -> Result<(), FesError> {
+    if let Some(out_root) = &req.out {
+        undo.create_dir_all_tracked(out_root)?;
+    }
     let mut written_meta_total = 0usize;
     for prep in prepared {
         if !req.in_place {
+            undo.create_dir_all_tracked(&prep.dest_dir)?;
             let canon_root =
                 std::fs::canonicalize(&prep.source_dir).unwrap_or_else(|_| prep.source_dir.clone());
             copy_non_entry_files(
@@ -527,32 +547,32 @@ fn write_migrated_kbs(
                 &prep.source_dir,
                 &prep.dest_dir,
                 &prep.ignore_globs,
+                Some(undo),
             )?;
-            copy_existing_meta_files(&prep.source_dir, &prep.dest_dir)?;
-            copy_skipped_entries_to_out(&prep.source_dir, &prep.dest_dir, &prep.skipped_paths)?;
+            copy_existing_meta_files(&prep.source_dir, &prep.dest_dir, undo)?;
+            copy_skipped_entries_to_out(
+                &prep.source_dir,
+                &prep.dest_dir,
+                &prep.skipped_paths,
+                undo,
+            )?;
         }
-        let has_any_meta = prep.entries.iter().any(|(_, e)| !e.meta_records.is_empty());
-        if has_any_meta {
-            std::fs::create_dir_all(prep.dest_dir.join(".kb").join("meta")).map_err(|e| {
-                FesError::new(
-                    ErrorCode::IoError,
-                    format!("failed creating '{}': {e}", prep.dest_dir.display()),
-                )
-            })?;
+        if prep.entries.iter().any(|(_, e)| !e.meta_records.is_empty()) {
+            undo.create_dir_all_tracked(&prep.dest_dir.join(".kb").join("meta"))?;
         }
         for (rel_path, entry) in &prep.entries {
             if !entry.meta_records.is_empty() {
-                written_meta_total += write_meta_file_merged(prep, entry, outcome)?;
+                written_meta_total += write_meta_file_merged(prep, entry, outcome, undo)?;
             }
             let dest_md = prep.dest_dir.join(rel_path);
             if !req.in_place || entry.cleaned_bytes != entry.raw_bytes {
-                atomic_write_bytes(&dest_md, &entry.cleaned_bytes)?;
+                undo.write_file_atomic(&dest_md, &entry.cleaned_bytes)?;
             }
         }
         if !req.in_place || !prep.kb_yaml_unchanged {
-            atomic_write_str(&prep.dest_dir.join("kb.yaml"), &prep.kb_yaml)?;
+            undo.write_file_atomic(&prep.dest_dir.join("kb.yaml"), prep.kb_yaml.as_bytes())?;
         }
-        ensure_kb_gitignore_entries(&prep.dest_dir)?;
+        ensure_kb_gitignore_entries_tracked(&prep.dest_dir, undo)?;
     }
     outcome.meta_records_written = written_meta_total;
 
@@ -562,7 +582,7 @@ fn write_migrated_kbs(
                 .iter()
                 .map(|p| (p.name.as_str(), p.rel_dir.as_path()))
                 .collect();
-            write_library_toml_entries(&req.source, out_root, &refs)?;
+            write_library_toml_entries(&req.source, out_root, &refs, undo)?;
         }
     }
     Ok(())

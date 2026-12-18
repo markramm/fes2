@@ -1,4 +1,4 @@
-use crate::fs_lock::{atomic_write_bytes, copy_kb_tree_safe, validate_out_not_nested_in_source};
+use crate::fs_lock::{copy_kb_tree_safe, validate_out_not_nested_in_source};
 use crate::ops_migrate::DiscoveredKb;
 use crate::ops_migrate_io::{resolve_contained_dest_dir, write_library_toml_entries};
 use crate::ops_migrate_pin_id::allocate_pin_id;
@@ -8,6 +8,7 @@ use crate::ops_migrate_types::{
     TypeNormalizer,
 };
 use crate::ops_migrate_yaml::{parse_yaml_frontmatter, split_frontmatter_bytes};
+use crate::undo_log::UndoLog;
 use fes2_model::{
     EntryId, ErrorCode, FesError, KbSchema, MigrateOutcome, MigrateRequest, PinIdChange,
     PinIdStrategy,
@@ -525,15 +526,34 @@ fn write_pinned_kbs(
     multi_kb: bool,
     prepared: &[PreparedPinKb],
 ) -> Result<(), FesError> {
+    let mut undo = UndoLog::new();
+    match write_pinned_kbs_tracked(req, multi_kb, prepared, &mut undo) {
+        Ok(()) => {
+            undo.commit();
+            Ok(())
+        }
+        Err(err) => Err(undo.attach_rollback_to_error(err)),
+    }
+}
+
+fn write_pinned_kbs_tracked(
+    req: &MigrateRequest,
+    multi_kb: bool,
+    prepared: &[PreparedPinKb],
+    undo: &mut UndoLog,
+) -> Result<(), FesError> {
+    if let Some(out_root) = &req.out {
+        undo.create_dir_all_tracked(out_root)?;
+    }
     for prep in prepared {
         if req.out.is_some() {
             let canon_root =
                 std::fs::canonicalize(&prep.source_dir).unwrap_or_else(|_| prep.source_dir.clone());
-            copy_kb_tree_safe(&canon_root, &prep.source_dir, &prep.dest_dir)?;
+            copy_kb_tree_safe(&canon_root, &prep.source_dir, &prep.dest_dir, Some(undo))?;
         }
         for (rel_path, bytes) in &prep.changed_files {
             let dest_md = prep.dest_dir.join(rel_path);
-            atomic_write_bytes(&dest_md, bytes)?;
+            undo.write_file_atomic(&dest_md, bytes)?;
         }
     }
     if multi_kb {
@@ -542,7 +562,7 @@ fn write_pinned_kbs(
                 .iter()
                 .map(|p| (p.name.as_str(), p.rel_dir.as_path()))
                 .collect();
-            write_library_toml_entries(&req.source, out_root, &refs)?;
+            write_library_toml_entries(&req.source, out_root, &refs, undo)?;
         }
     }
     Ok(())

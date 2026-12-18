@@ -1,11 +1,13 @@
 use crate::fs_lock::ConfigWriteLock;
 use crate::library::{resolve_config_kb_path, LocalLibraryToml};
+pub use crate::registry_helpers::save_user_config;
 use crate::registry_helpers::{
     collect_kb_dirs_recursive, ensure_table_field, extract_kb_path_str, extract_string_array,
-    read_config_table, read_or_empty_config_table, require_config_path, require_config_path_in,
-    resolve_and_validate_kb_dir, resolve_input_path, resolve_library_toml_target, upsert_kb_entry,
-    validate_kb_name, write_config_table_atomic,
+    read_config_table, read_or_empty_config_table, read_or_empty_config_table_for_write,
+    require_config_path, require_config_path_in, resolve_and_validate_kb_dir, resolve_input_path,
+    resolve_library_toml_target, save_user_config_inner, upsert_kb_entry, validate_kb_name,
 };
+use crate::undo_log::UndoLog;
 use fes2_model::{
     DiscoveredKbEntry, ErrorCode, FesError, KbDiscoverOutcome, KbListOutcome,
     KbRegistryWriteOutcome, LibraryTrustOutcome, RegisteredKbEntry,
@@ -93,12 +95,24 @@ pub fn add_registered_kb(
     path: &Path,
     library: Option<&str>,
 ) -> Result<KbRegistryWriteOutcome, FesError> {
+    add_registered_kb_with_force(cwd, name, path, library, false)
+}
+
+/// Registers or updates a KB path under `[libraries.<library>]` atomically, refusing lossy
+/// rewrites of unparseable host `config.toml` files unless `force` is true.
+pub fn add_registered_kb_with_force(
+    cwd: &Path,
+    name: &str,
+    path: &Path,
+    library: Option<&str>,
+    force: bool,
+) -> Result<KbRegistryWriteOutcome, FesError> {
     validate_kb_name(name)?;
     let canon_kb = resolve_and_validate_kb_dir(cwd, path)?;
     let canon_str = canon_kb.to_string_lossy().into_owned();
     let config_path = require_config_path_in(cwd)?;
     let _lock = ConfigWriteLock::acquire(&config_path)?;
-    let mut root = read_or_empty_config_table(&config_path)?;
+    let (mut root, replaced) = read_or_empty_config_table_for_write(&config_path, force)?;
     let target_lib = resolve_target_library_for_write(&root, library)?;
 
     let had_no_libraries = root
@@ -121,13 +135,20 @@ pub fn add_registered_kb(
         );
     }
 
-    write_config_table_atomic(&config_path, &root)?;
+    let mut undo = UndoLog::new();
+    if let Err(err) =
+        save_user_config_inner(&config_path, &root, &[], replaced.is_some(), &mut undo)
+    {
+        return Err(undo.attach_rollback_to_error(err));
+    }
+    undo.commit();
     Ok(KbRegistryWriteOutcome {
         action: action.to_owned(),
         config_path: config_path.to_string_lossy().into_owned(),
         library: target_lib,
         kb: name.to_owned(),
         path: canon_str,
+        replaced,
     })
 }
 
@@ -169,13 +190,19 @@ pub fn remove_registered_kb(
     })?;
     let removed_path = extract_kb_path_str(&removed).unwrap_or_default().to_owned();
 
-    write_config_table_atomic(&config_path, &root)?;
+    let allowed = [(target_lib.clone(), name.to_owned())];
+    let mut undo = UndoLog::new();
+    if let Err(err) = save_user_config(&config_path, &root, &allowed, &mut undo) {
+        return Err(undo.attach_rollback_to_error(err));
+    }
+    undo.commit();
     Ok(KbRegistryWriteOutcome {
         action: "removed".to_owned(),
         config_path: config_path.to_string_lossy().into_owned(),
         library: target_lib,
         kb: name.to_owned(),
         path: removed_path,
+        replaced: None,
     })
 }
 
@@ -267,7 +294,11 @@ pub fn discover_and_register_kbs(
                 toml::Value::String(target_lib.clone()),
             );
         }
-        write_config_table_atomic(&config_path, &cfg_root)?;
+        let mut undo = UndoLog::new();
+        if let Err(err) = save_user_config(&config_path, &cfg_root, &[], &mut undo) {
+            return Err(undo.attach_rollback_to_error(err));
+        }
+        undo.commit();
     }
 
     Ok(KbDiscoverOutcome {
@@ -350,7 +381,11 @@ pub fn trust_library_file(
     };
 
     if !already_trusted {
-        write_config_table_atomic(&config_path, &root)?;
+        let mut undo = UndoLog::new();
+        if let Err(err) = save_user_config(&config_path, &root, &[], &mut undo) {
+            return Err(undo.attach_rollback_to_error(err));
+        }
+        undo.commit();
     }
 
     Ok(LibraryTrustOutcome {
