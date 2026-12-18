@@ -394,6 +394,10 @@ fn http_rpc_and_mcp_15_tool_invariant_for_get_and_claims() -> TestResult {
             "name": "kb_meta_list",
             "arguments": {"id": "ev-1", "view": "meta", "claim_outcome": "verified"}
         }}),
+        json!({"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {
+            "name": "kb_meta_list",
+            "arguments": {"id": "ev-1", "view": "claims", "kind": "verification"}
+        }}),
     ])?;
 
     let tools = resps[0]["result"]["tools"].as_array().unwrap();
@@ -432,5 +436,11 @@ fn http_rpc_and_mcp_15_tool_invariant_for_get_and_claims() -> TestResult {
     let err7: Value =
         serde_json::from_str(resps[6]["result"]["content"][0]["text"].as_str().unwrap())?;
     assert_eq!(err7["code"], "INVALID_ARGUMENT");
+
+    // #8: kind with view="claims" rejected
+    assert_eq!(resps[7]["result"]["isError"], true);
+    let err8: Value =
+        serde_json::from_str(resps[7]["result"]["content"][0]["text"].as_str().unwrap())?;
+    assert_eq!(err8["code"], "INVALID_ARGUMENT");
     Ok(())
 }

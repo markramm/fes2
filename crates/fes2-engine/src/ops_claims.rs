@@ -7,11 +7,12 @@
 use crate::authz::ScopedLibrary;
 use crate::ops_read::locate_entry;
 use crate::ops_read_meta::format_skipped_meta_warning;
+use fes2_index::epistemic::is_migrated_meta_record;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
     compute_item_value_hash, extract_item_id, extract_record_item_key, is_internal_meta_record,
     Capability, ClaimItem, ClaimVerificationState, ClaimsOutcome, ClaimsRequest, EntryId, FesError,
-    MetaRecord,
+    MetaKind, MetaRecord,
 };
 use fes2_patch::parse_entry_lenient;
 use serde_json::Value;
@@ -46,13 +47,20 @@ pub fn exec_claims(
 
     let raw_items = match parsed.fields.get("claims") {
         Some(Value::Array(items)) => items.as_slice(),
-        _ => &[],
+        None | Some(Value::Null) => &[],
+        Some(_) => {
+            warnings.push(
+                "frontmatter 'claims' field is not a list; ignoring non-list value".to_owned(),
+            );
+            &[]
+        }
     };
+    let duplicate_ids = collect_duplicate_claim_ids(raw_items, &mut warnings);
     let total_claims = raw_items.len();
 
     let mut claims = Vec::with_capacity(total_claims);
     for (index_pos, item) in raw_items.iter().enumerate() {
-        let claim_item = build_claim_item(index_pos, item, &records_by_item);
+        let claim_item = build_claim_item(index_pos, item, &records_by_item, &duplicate_ids);
         if matches_filters(&claim_item, req) {
             claims.push(claim_item);
         }
@@ -73,6 +81,25 @@ pub fn exec_claims(
         epistemic,
         warnings,
     })
+}
+
+fn collect_duplicate_claim_ids(items: &[Value], warnings: &mut Vec<String>) -> BTreeSet<String> {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for item in items {
+        if let Some(cid) = extract_item_id(item) {
+            *counts.entry(cid).or_insert(0) += 1;
+        }
+    }
+    let mut dupes = BTreeSet::new();
+    for (cid, count) in counts {
+        if count > 1 {
+            warnings.push(format!(
+                "ambiguous duplicate claim id '{cid}' in 'claims'; skipping .kb/meta/ join for duplicate items"
+            ));
+            dupes.insert(cid);
+        }
+    }
+    dupes
 }
 
 fn record_source_key(rec: &MetaRecord) -> Option<&str> {
@@ -118,18 +145,20 @@ fn build_claim_item(
     index: usize,
     item: &Value,
     records_by_item: &BTreeMap<String, Vec<MetaRecord>>,
+    duplicate_ids: &BTreeSet<String>,
 ) -> ClaimItem {
     let item_id = extract_item_id(item);
     let obj = item.as_object();
     let claim_type = obj.and_then(|o| o.get("type")).and_then(value_as_string);
     let current_hash = compute_item_value_hash("claims", item).ok();
 
-    let mut state = ClaimVerificationState::default();
-    if let Some(recs) = item_id.as_deref().and_then(|k| records_by_item.get(k)) {
-        for rec in recs {
-            apply_meta_record_to_state(rec, current_hash.as_deref(), &mut state);
-        }
-    }
+    let mut state = match item_id.as_deref() {
+        Some(k) if !duplicate_ids.contains(k) => records_by_item
+            .get(k)
+            .map(|recs| resolve_claim_meta_state(recs, current_hash.as_deref()))
+            .unwrap_or_default(),
+        _ => ClaimVerificationState::default(),
+    };
 
     if let Some(map) = obj {
         if state.outcome.is_none() {
@@ -158,51 +187,123 @@ fn build_claim_item(
     }
 }
 
-fn apply_meta_record_to_state(
-    rec: &MetaRecord,
+/// Resolves active `.kb/meta/` records for one claim item by partitioning fresh vs stale
+/// records so a stale `outcome`/`verifier` from an outdated `value_hash` never bleeds into
+/// `stale: false` when followed by a non-outcome or unhashed record (e.g. `read` or `Comment`).
+fn resolve_claim_meta_state(
+    recs: &[MetaRecord],
     current_hash: Option<&str>,
-    state: &mut ClaimVerificationState,
-) {
-    let is_stale = rec
-        .value_hash
-        .as_deref()
-        .is_some_and(|vh| current_hash != Some(vh));
-    state.record_id = Some(rec.id.clone());
-    state.verified_at = Some(rec.ts);
-    state.stale = is_stale;
+) -> ClaimVerificationState {
+    let mut fresh_recs = Vec::new();
+    let mut stale_recs = Vec::new();
+    for rec in recs {
+        let is_stale = rec
+            .value_hash
+            .as_deref()
+            .is_some_and(|vh| current_hash != Some(vh));
+        if is_stale {
+            stale_recs.push(rec);
+        } else {
+            fresh_recs.push(rec);
+        }
+    }
 
-    if let Some(out) = rec
+    let mut fresh_state = ClaimVerificationState::default();
+    for rec in &fresh_recs {
+        apply_meta_record_fields(rec, &mut fresh_state);
+    }
+
+    if stale_recs.is_empty() || fresh_state.outcome.is_some() {
+        return fresh_state;
+    }
+
+    let mut stale_state = ClaimVerificationState::default();
+    for rec in &stale_recs {
+        apply_meta_record_fields(rec, &mut stale_state);
+    }
+    let has_stale_verification = stale_state.outcome.is_some()
+        || stale_recs
+            .iter()
+            .any(|r| r.kind == MetaKind::Verification && !r.resolved);
+
+    if !has_stale_verification && fresh_state.record_id.is_some() {
+        return fresh_state;
+    }
+
+    ClaimVerificationState {
+        outcome: stale_state.outcome,
+        read: fresh_state.read.or(stale_state.read),
+        checked: fresh_state.checked.or(stale_state.checked),
+        verifier: stale_state.verifier.or(fresh_state.verifier),
+        found_by: fresh_state.found_by.or(stale_state.found_by),
+        stale: true,
+        record_id: stale_state.record_id.or(fresh_state.record_id),
+        verified_at: stale_state.verified_at.or(fresh_state.verified_at),
+        source_ref: stale_state.source_ref.or(fresh_state.source_ref),
+        note: stale_state.note.or(fresh_state.note),
+    }
+}
+
+fn apply_meta_record_fields(rec: &MetaRecord, state: &mut ClaimVerificationState) {
+    let migrated = is_migrated_meta_record(rec);
+    let allow_verif_fallback = !migrated && rec.kind == MetaKind::Verification && !rec.resolved;
+
+    let outcome_opt = rec
         .data
         .get("outcome")
         .and_then(value_as_string)
         .or_else(|| {
-            rec.verdict
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-        })
-    {
-        state.outcome = Some(out);
-    }
-    if let Some(read) = rec.data.get("read").and_then(value_as_string) {
-        state.read = Some(read);
-    }
-    if let Some(checked) = rec.data.get("checked").and_then(value_as_string) {
-        state.checked = Some(checked);
-    }
-    if let Some(verifier) = rec
+            allow_verif_fallback
+                .then(|| {
+                    rec.verdict
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                })
+                .flatten()
+        });
+    let read_opt = rec.data.get("read").and_then(value_as_string);
+    let checked_opt = rec.data.get("checked").and_then(value_as_string);
+    let verifier_opt = rec
         .data
         .get("verified_by")
         .and_then(value_as_string)
         .or_else(|| {
-            let trimmed = rec.author.trim();
-            (!trimmed.is_empty()).then(|| trimmed.to_owned())
-        })
-    {
+            allow_verif_fallback
+                .then(|| {
+                    let trimmed = rec.author.trim();
+                    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+                })
+                .flatten()
+        });
+    let found_by_opt = rec.data.get("found_by").and_then(value_as_string);
+
+    let sets_any = outcome_opt.is_some()
+        || read_opt.is_some()
+        || checked_opt.is_some()
+        || verifier_opt.is_some()
+        || found_by_opt.is_some()
+        || allow_verif_fallback;
+    if !sets_any {
+        return;
+    }
+
+    state.record_id = Some(rec.id.clone());
+    state.verified_at = Some(rec.ts);
+    if let Some(out) = outcome_opt {
+        state.outcome = Some(out);
+    }
+    if let Some(read) = read_opt {
+        state.read = Some(read);
+    }
+    if let Some(checked) = checked_opt {
+        state.checked = Some(checked);
+    }
+    if let Some(verifier) = verifier_opt {
         state.verifier = Some(verifier);
     }
-    if let Some(found_by) = rec.data.get("found_by").and_then(value_as_string) {
+    if let Some(found_by) = found_by_opt {
         state.found_by = Some(found_by);
     }
     if let Some(sref) = rec
@@ -231,16 +332,19 @@ fn matches_filters(item: &ClaimItem, req: &ClaimsRequest) -> bool {
                     .is_some_and(|o| o.eq_ignore_ascii_case("stale"))
         } else if matches!(f.as_str(), "unverified" | "unchecked" | "none" | "unset") {
             item.verification.outcome.is_none()
-                || item
+                || (!item.verification.stale
+                    && item
+                        .verification
+                        .outcome
+                        .as_deref()
+                        .is_some_and(|o| o.eq_ignore_ascii_case(&f)))
+        } else {
+            !item.verification.stale
+                && item
                     .verification
                     .outcome
                     .as_deref()
                     .is_some_and(|o| o.eq_ignore_ascii_case(&f))
-        } else {
-            item.verification
-                .outcome
-                .as_deref()
-                .is_some_and(|o| o.eq_ignore_ascii_case(&f))
         };
         if !matched {
             return false;

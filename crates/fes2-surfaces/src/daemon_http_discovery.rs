@@ -81,8 +81,8 @@ pub(crate) fn build_rpc_ops_discovery() -> Value {
     const HINTS_JSON: &str = r#"{
         "orient": { "params": { "kb": "optional", "profile": "optional", "id": "optional", "budget_words": "optional", "claim_worker": "optional", "claim_ttl_secs": "optional (default: kb default_ttl_secs or 1800)", "claim_durable": false, "cold_copy": false, "strip_sections": [], "from_index": false } },
         "query": { "params": { "text": "optional", "mode": "lexical|semantic|hybrid", "rerank": false, "entry_type": "optional", "exclude_types": [], "exclude_tags": [], "exclude_kbs": [], "where_clauses": "optional (WhereClause {target, op, value} | expr)", "has_meta": false, "meta_kinds": [], "with_meta_fields": false, "sort": "optional", "group_by": "optional", "limit": 25 } },
-        "get": { "params": { "id": "required", "kb": "optional", "max_body_lines": "optional", "include_fields": true, "with_meta_fields": false, "from_index": false, "outline": false } },
-        "get_many": { "params": [{ "id": "required", "kb": "optional", "max_body_lines": "optional", "include_fields": true, "with_meta_fields": false, "from_index": false, "outline": false }] },
+        "get": { "params": { "id": "required", "kb": "optional", "max_body_lines": "optional", "include_fields": true, "with_meta_fields": false, "from_index": false, "outline": false, "include": [], "fields": [] } },
+        "get_many": { "params": [{ "id": "required", "kb": "optional", "max_body_lines": "optional", "include_fields": true, "with_meta_fields": false, "from_index": false, "outline": false, "include": [], "fields": [] }] },
         "section": { "params": { "id": "required", "kb": "optional", "heading": "optional", "block": "optional" } },
         "create": { "params": { "title": "required", "entry_type": "note", "kb": "optional", "tags": [], "fields": {}, "body": "", "dry_run": false } },
         "patch": { "params": { "id": "required", "ops": "required[]", "expect_hash": "optional (required for replace_body/replace_section unless expect_body_hash)", "expect_body_hash": "optional", "expect_frontmatter_hash": "optional", "reason": "optional", "dry_run": false } },
@@ -91,6 +91,7 @@ pub(crate) fn build_rpc_ops_discovery() -> Value {
         "meta_append": { "params": { "id": "required", "kind": "required", "note": "required", "target": "entry", "supersedes": "optional" } },
         "meta_resolve": { "params": { "id": "required", "challenge_id": "required", "note": "required", "kb": "optional", "author": "optional" } },
         "meta_list": { "params": { "id": "required", "kind": "optional", "kb": "optional" } },
+        "claims": { "params": { "id": "required", "kb": "optional", "outcome": "optional", "read": "optional", "claim_type": "optional" } },
         "meta_stale_diff": { "params": { "id": "required", "kb": "optional", "record_id": "optional" } },
         "meta_ingest_proviso": { "params": { "id": "required", "mode": "verify|sweep", "payload": "required", "kb": "optional", "target": "optional", "source_tier": "optional", "note": "optional" } },
         "meta_inline": { "params": { "kb": "optional", "id": "optional", "dry_run": false } },

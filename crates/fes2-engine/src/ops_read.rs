@@ -9,8 +9,9 @@ use fes2_index::{
 };
 use fes2_model::{
     is_detail_field, Capability, EntryId, EntryProjection, ErrorCode, FesError, GetRequest,
-    KbSchema, MetaAnchorTarget, MetaListRequest, MetaOutcome, NeighborsOutcome, NeighborsRequest,
-    QueryOutcome, QueryRequest, ReadScope, SectionOutcome, SectionRequest,
+    KbSchema, MetaAnchorTarget, MetaListRequest, MetaOutcome, MetaRecordWithStatus,
+    NeighborsOutcome, NeighborsRequest, QueryOutcome, QueryRequest, ReadScope, SectionOutcome,
+    SectionRequest,
 };
 use fes2_patch::{
     build_outline_from_body, compute_blake3_hex, compute_layer_hashes, compute_target_hash,
@@ -165,6 +166,8 @@ fn apply_get_projection(proj: &mut EntryProjection, schema: Option<&KbSchema>, r
             include_meta = true;
         } else if token.eq_ignore_ascii_case("meta") || token.eq_ignore_ascii_case("meta_tail") {
             include_meta = true;
+        } else if token.eq_ignore_ascii_case("claims") {
+            included_fields.insert("claims");
         } else if !token.is_empty() {
             included_fields.insert(token);
         }
@@ -366,12 +369,25 @@ fn load_entry_projection_from_index_with_opts(
             crate::ops_read_meta::truncate_body_lines(&rec.body_text, opts.max_body_lines);
         (None, b, trunc)
     };
-    let warnings = scoped
-        .resolve_kb_for(Some(kb), Capability::Read)
-        .ok()
+    let handle_opt = scoped.resolve_kb_for(Some(kb), Capability::Read).ok();
+    let unsupported_meta = handle_opt.is_some_and(|h| h.schema().has_unsupported_meta_format());
+    let warnings = handle_opt
         .and_then(|h| h.schema().unsupported_meta_format_warning(h.name()))
         .into_iter()
         .collect();
+    let meta_tail = if unsupported_meta {
+        Vec::new()
+    } else {
+        index
+            .list_meta_records_for_entry(kb, id)?
+            .into_iter()
+            .map(|record| MetaRecordWithStatus {
+                record,
+                verification_status: None,
+                stale_diff: None,
+            })
+            .collect()
+    };
     let mut proj = EntryProjection {
         library: scoped.library_name().to_owned(),
         entry_ref: format!("{kb}:{id}"),
@@ -394,7 +410,7 @@ fn load_entry_projection_from_index_with_opts(
         outline,
         body,
         body_truncated,
-        meta_tail: Vec::new(),
+        meta_tail,
         meta_tail_omitted: std::collections::BTreeMap::new(),
         omitted: Vec::new(),
         from_index: true,

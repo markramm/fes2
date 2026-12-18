@@ -102,7 +102,9 @@ types:
 | `object` | YAML mapping | `properties` (nested map of `FieldSpec`), `required`, `default` |
 | `ref` | Single entry ID or `<kb>:<id>` handle | `target_types` (local type or `"<kb>:<type>"`), `inverse` (must match `relations:` on top-level fields), `required` |
 | `ref_list` | List of entry IDs or `<kb>:<id>` handles | `target_types`, `inverse`, `required` |
-| `any` | Any valid JSON/YAML value | `required`, `default`, `detail` |
+| `any` | Any valid JSON/YAML value | `required`, `default` |
+
+Every field type above also accepts `detail: true` (default `false`) to mark heavy frontmatter fields as opt-in on default reads.
 
 ### Opt-In Detail Fields (`detail: true`)
 

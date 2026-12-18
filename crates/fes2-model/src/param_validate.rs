@@ -100,6 +100,18 @@ fn validate_get_request(req: &GetRequest) -> Result<(), FesError> {
             "get 'include' entries must be non-empty strings",
         ));
     }
+    if !req.include_fields {
+        let has_field_include = req.include.iter().any(|s| {
+            let t = s.trim();
+            !t.eq_ignore_ascii_case("meta") && !t.eq_ignore_ascii_case("meta_tail")
+        });
+        if has_field_include {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                "cannot combine --no-fields (include_fields: false) with field includes (only --include meta is allowed with --no-fields)",
+            ));
+        }
+    }
     if req.fields.iter().any(|s| s.trim().is_empty()) {
         return Err(FesError::new(
             ErrorCode::InvalidArgument,

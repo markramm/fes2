@@ -152,10 +152,13 @@ pub(crate) fn summarize_claims_mcp(c: &ClaimsOutcome) -> String {
         "[{}] {} [{}] claims={}/{}",
         c.library,
         c.entry_ref,
-        epistemic_badge(c.epistemic.state),
+        ep_label(c.epistemic.state),
         c.matched_claims,
         c.total_claims,
     )];
+    for warn in &c.warnings {
+        lines.push(format!("warning: {warn}"));
+    }
     let max_rows = if c.claims.len() > 5 { 4 } else { 5 };
     for item in c.claims.iter().take(max_rows) {
         lines.push(format_claim_line(item));
