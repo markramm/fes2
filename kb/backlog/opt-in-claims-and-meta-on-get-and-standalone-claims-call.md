@@ -48,3 +48,14 @@ Should `detail` fields also be left out of `orient` budgets entirely, or counted
 - A standalone claims call returns an entry's claims with their verification state, filterable by outcome and type.
 - `detail: true` in `kb.yaml` makes any field opt-in the same way.
 - Docs: `docs/kb-yaml-reference.md`, `docs/json-contracts.md`.
+## Later: filtering entries by their claims and meta (not in scope)
+
+Claims and meta records are typed, so entries could be filtered by them, not only the claims within one entry (which the standalone call's filters already cover). Do not design general claim/meta query syntax yet. First ship the claims call, then use hallway feedback to see which entry-level questions agents keep answering by hand (`grep` over `.kb/meta/`, or pulling claims and filtering them in a script), and build in only those predicates. `query --has-meta=<kind>` and `graph.via.verifiable.state` are the existing starting points.
+
+Candidate questions, most likely first:
+
+- **Fact-check queue:** entries with any claim whose `read` is not `fetched`, or any primary-source claim not yet `checked`. Maps directly onto how research workers already pull work.
+- **Staleness after edits:** entries whose verifications went `stale` because anchored text changed.
+- **Editorial gates:** drafts with no fact-check pass since their last revision, or whose latest review verdict was "revise" (the `pass_log` search a hallway tester did by hand in `feedback/2026-12-17-m3-hallway-r2-editorial-triage.md`).
+- **Coverage reporting:** the share of events in a date range resting only on secondary sources.
+
