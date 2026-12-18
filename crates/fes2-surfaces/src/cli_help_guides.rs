@@ -45,7 +45,7 @@ Every knowledge base is anchored by a `kb.yaml` (`version: 1` or `2`) at its roo
   context: { \"/\": \"...\" }         # Directory guidance surfaced by `fes orient`
   relations: { ... }              # Typed graph edges + topologies
   types: { ... }                  # Declared entry types, fields, protocols, state machines
-  orient_profiles: { ... }        # Budgeted role context bundles (`fes orient <profile> <id>`)
+  orient_profiles: { ... }        # Budgeted role context bundles (`fes orient <profile> [<id>]`)
   archives: { ... }               # In-KB artifact archive roots (put external roots in .fes2-library.toml)
 
 2. FIELD TYPES (universal base fields: required id, title, type; optional summary, tags, aliases)
@@ -99,7 +99,7 @@ Every knowledge base is anchored by a `kb.yaml` (`version: 1` or `2`) at its roo
       sections:
         - { name: design, source: entry, id: design-overview, cap_words: 400 }
         - { name: deps, source: refs, follow: [tracks, depends_on], max: 5, cap_words: 400 }
-  Run `fes schema` to inspect your active KB schema or `fes orient <profile> <id>` to render one.";
+  Run `fes schema` to inspect your active KB schema or `fes orient <profile> [<id>]` to render one (`<id>` is optional when every section is static).";
 
 const GUIDE_QUERY_SYNTAX: &str = "\
 TOPIC: query-syntax — Search, Predicates, Sorting, and Facets

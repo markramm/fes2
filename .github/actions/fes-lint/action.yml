@@ -1,0 +1,141 @@
+name: "FeS2 lint"
+description: >-
+  Zero-config `fes lint` for a folder of Markdown files or a FeS2 knowledge base. Annotates broken
+  links, schema errors and stale verified claims on pull requests and fails the check on errors.
+author: "FeS2 contributors"
+branding:
+  icon: check-circle
+  color: green
+
+inputs:
+  kb-path:
+    description: "Directory to lint (passed to `fes -C`). A plain Markdown folder needs no kb.yaml."
+    required: false
+    default: "."
+  fail-on:
+    description: "Lowest severity that fails the check: `error` (default), `warning`, or `never`."
+    required: false
+    default: "error"
+  version:
+    description: "Release tag to install when install-method is `release`."
+    required: false
+    default: "v0.1.0"
+  variant:
+    description: "Release build variant: `lexical` (small, default for CI) or `semantic`."
+    required: false
+    default: "lexical"
+  install-method:
+    description: "`release` downloads a prebuilt, SHA-256 verified binary; `source` builds this action's checkout with cargo."
+    required: false
+    default: "release"
+
+outputs:
+  error-count:
+    description: "Number of lint errors."
+    value: ${{ steps.lint.outputs.error-count }}
+  warning-count:
+    description: "Number of lint warnings (including stale verified claims)."
+    value: ${{ steps.lint.outputs.warning-count }}
+  report:
+    description: "Path to the raw lint JSON report."
+    value: ${{ steps.lint.outputs.report }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install fes
+      shell: bash
+      env:
+        FES_VERSION: ${{ inputs.version }}
+        FES_VARIANT: ${{ inputs.variant }}
+        FES_METHOD: ${{ inputs.install-method }}
+        ACTION_ROOT: ${{ github.action_path }}/../../..
+      run: |
+        set -euo pipefail
+        case "${RUNNER_OS}" in
+          Linux|macOS) ;;
+          *) echo "::error title=fes-lint::unsupported runner OS '${RUNNER_OS}' (Linux and macOS only)"; exit 1 ;;
+        esac
+        PREFIX="${RUNNER_TEMP}/fes-lint-install"
+        case "${FES_METHOD}" in
+          release)
+            sh "${ACTION_ROOT}/scripts/install.sh" --version "${FES_VERSION}" --variant "${FES_VARIANT}" --prefix "${PREFIX}"
+            ;;
+          source)
+            EXTRA=()
+            if [[ "${FES_VARIANT}" == "lexical" ]]; then EXTRA+=(--no-default-features); fi
+            cargo install --locked --path "${ACTION_ROOT}/crates/fes2-surfaces" --root "${PREFIX}" "${EXTRA[@]}"
+            ;;
+          *)
+            echo "::error title=fes-lint::install-method must be 'release' or 'source'"; exit 1 ;;
+        esac
+        echo "${PREFIX}/bin" >> "${GITHUB_PATH}"
+
+    - name: Run fes lint
+      id: lint
+      shell: bash
+      env:
+        KB_PATH: ${{ inputs.kb-path }}
+        FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        set -uo pipefail
+        case "${FAIL_ON}" in error|warning|never) ;; *) echo "::error title=fes-lint::fail-on must be error, warning or never"; exit 1 ;; esac
+        REPORT="${RUNNER_TEMP}/fes-lint-report.json"
+        # `fes lint` exits non-zero when it finds errors but still prints the full JSON report.
+        FES2_NO_DAEMON=1 fes -C "${KB_PATH}" lint --format json > "${REPORT}"
+        LINT_EXIT=$?
+        if [[ ! -s "${REPORT}" ]]; then
+          echo "::error title=fes-lint::fes lint produced no report (exit ${LINT_EXIT}); is '${KB_PATH}' a readable directory?"
+          exit 1
+        fi
+        python3 - "${REPORT}" "${KB_PATH}" "${FAIL_ON}" "${LINT_EXIT}" <<'PY'
+        import json, os, posixpath, sys
+
+        report_path, kb_path, fail_on, lint_exit = sys.argv[1:5]
+        with open(report_path, encoding="utf-8") as fh:
+            report = json.load(fh)
+
+        def esc(text, prop=False):
+            text = str(text).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+            return text.replace(":", "%3A").replace(",", "%2C") if prop else text
+
+        errors = report.get("error_count", 0)
+        warnings = report.get("warning_count", 0)
+        rows = []
+        for f in report.get("findings", []):
+            level = "error" if f.get("severity") == "error" else "warning"
+            rel = f.get("path") or ""
+            loc = posixpath.normpath(posixpath.join(kb_path, rel)) if rel else ""
+            workspace = os.environ.get("GITHUB_WORKSPACE")
+            if loc and workspace and posixpath.isabs(loc):
+                loc = os.path.relpath(loc, workspace).replace(os.sep, "/")
+            props = f"title={esc('fes lint: ' + f.get('rule', 'finding'), True)}"
+            if loc:
+                props = f"file={esc(loc, True)},{props}"
+            print(f"::{level} {props}::{esc(f.get('message', ''))}")
+            rows.append((level, f.get("rule", ""), loc or f.get("kb", ""), f.get("message", "")))
+
+        for u in report.get("unreadable_kbs", []):
+            print(f"::warning title=fes lint%3A unreadable KB::{esc('KB ' + str(u.get('kb', '?')) + ' was skipped: ' + str(u.get('reason', 'unreadable')))}")
+            warnings += 1
+
+        summary = os.environ.get("GITHUB_STEP_SUMMARY")
+        if summary:
+            with open(summary, "a", encoding="utf-8") as out:
+                out.write(f"### fes lint: {errors} error(s), {warnings} warning(s) in {report.get('checked_entries', 0)} entries\n\n")
+                if rows:
+                    out.write("| Severity | Rule | Location | Message |\n| --- | --- | --- | --- |\n")
+                    for level, rule, loc, msg in rows:
+                        cell = lambda s: str(s).replace("|", "\\|").replace("\n", " ")
+                        out.write(f"| {level} | `{cell(rule)}` | `{cell(loc)}` | {cell(msg)} |\n")
+                else:
+                    out.write("No findings.\n")
+
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+            out.write(f"error-count={errors}\nwarning-count={warnings}\nreport={report_path}\n")
+
+        # A non-zero `fes lint` exit with no counted errors means fes itself failed: never go green.
+        crashed = lint_exit != "0" and errors == 0 and not report.get("findings")
+        failed = fail_on != "never" and (crashed or errors > 0 or (fail_on == "warning" and warnings > 0))
+        sys.exit(1 if failed else 0)
+        PY

@@ -1,5 +1,7 @@
 #[path = "ops_orient_cold.rs"]
 pub(crate) mod cold;
+#[path = "ops_orient_static.rs"]
+pub(crate) mod static_profile;
 
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
@@ -93,6 +95,10 @@ fn exec_orient_inner(
         return exec_profile_orient(scoped, &mut index, req, profile_name, focal_id);
     }
     if let (Some(single_arg), None) = (&req.profile, &req.id) {
+        if let Some(out) = static_profile::try_exec_static_profile(scoped, &index, req, single_arg)
+        {
+            return out;
+        }
         return exec_single_arg_orient(scoped, &mut index, req, single_arg);
     }
     if let (None, Some(focal_id)) = (&req.profile, &req.id) {

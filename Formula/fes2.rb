@@ -2,7 +2,9 @@ class Fes2 < Formula
   desc "Git-native typed Markdown memory and multi-agent coordination engine"
   homepage "https://github.com/markramm/fes2"
   license any_of: ["MIT", "Apache-2.0"]
-  # Tagged release `url` and `sha256` will be populated on the v0.1.0 release cut.
+  # Release cut: `scripts/render-homebrew-formula.py --tag v0.1.0 --sums SHA256SUMS.txt > Formula/fes2.rb`
+  # rewrites this file to install the prebuilt release binaries (no Rust toolchain needed) and keeps
+  # `--HEAD` building from source. Until then, `brew install --HEAD fes2` compiles from source.
   head "https://github.com/markramm/fes2.git", branch: "main"
 
   depends_on "rust" => :build

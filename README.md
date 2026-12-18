@@ -1,37 +1,57 @@
 # FeS2 (`fes2` / `fes`)
 
-> **Alpha (`v0.1.0`) — Ready for early adopters & coding-agent workflows.**
-> FeS2 is an open-source, Rust-native knowledge engine inspired by [**Pyrite**](https://github.com/pyrite-wiki/pyrite). Plain Markdown files stay canonical in Git; a single static binary adds surgical conflict-safe edits, sub-5ms SQLite queries, WAL pull-kanban leases, and hash-anchored epistemic verification.
+> **Alpha (`v0.1.0`) — ready for early adopters & coding-agent workflows.** FeS2 is an open-source, Rust-native knowledge engine inspired by [**Pyrite**](https://github.com/pyrite-wiki/pyrite). One static binary, no server, no migration.
 
-**Git-native typed Markdown memory & multi-agent coordination.**
+**A folder of Markdown files, plus three primitives coding agents miss:**
 
-```text
-  Plain .md + optional kb.yaml (Git)     Primary Sources (Proviso / archives)
-                  │                                      │
-                  ▼                                      ▼
-  ┌─────────────────────────────────────────────────────────────────────────┐
-  │                              FeS2 (`fes` / `fes2`)                      │
-  │  • Surgical blake3 CAS patcher (zero YAML corruption, flock-serialized) │
-  │  • Disposable SQLite WAL index (<5ms FTS5, R*Tree, graph, vectors)      │
-  │  • Role-budgeted `orient --claim` & ephemeral WAL pull-kanban leases    │
-  │  • Opt-in `.kb/meta/<id>.jsonl` hash-anchored verifications & sweeps    │
-  └─────────────────────────────────────────────────────────────────────────┘
-                  │
-                  ▼
-    Sub-5ms CLI (auto-JSON when piped) · 15-tool MCP · HTTP/SSE daemon
-```
+1. **Structured queries + graph links.** Sub-5ms ranked search, tags, `[[wikilinks]]` and backlinks over the files you already have, instead of `grep` and re-reading whole files.
+2. **Epistemic staleness on claims.** Anchor a claim to a line or heading; when anyone edits it, FeS2 flags exactly that claim `stale` and shows the before/after diff.
+3. **Crash-safe pull-kanban leases.** Agents claim work with a TTL lease that lives outside Git, so a crashed agent never leaves a dirty diff or a stuck ticket.
+
+Your `.md` files stay canonical in Git. Everything else is optional and additive.
 
 ---
 
-## Why Coding Agents & Knowledge Engineers Use FeS2
+## 30 Seconds, Before & After
 
-1. **Zero YAML corruption, conflict-safe writes.** `fes patch` uses whole-file or layer `blake3` CAS (`--expect-hash`, `--expect-body-hash`, `--expect-frontmatter-hash`) under per-KB `flock`. Comments, key order, indentation, and untouched prose survive byte-for-byte while YAML 1.1/1.2 hazards (`"yes"`, `"no"`, `"0005"`) are quoted safely.
-2. **Sub-5ms local queries over plain files.** Derived SQLite WAL indexes live outside Git (`$XDG_CACHE_HOME/fes2`) with FTS5 lexical search, optional local ONNX hybrid semantic + cross-encoder rerank (`fes sync --embed`, `--mode hybrid --rerank`), R\*Tree geospatial predicates, unit-partitioned aggregations, and unified `idx_edge` graph topologies (`tree`/`dag`/`network`/`symmetric`).
-3. **Budgeted context & multi-agent coordination without Git churn.** `fes orient <profile> <id> --claim <worker> --budget 800` atomically acquires an ephemeral SQLite WAL TTL lease (zero `.md` diffs on worker crash) and returns a deterministic, word-budgeted context brief with multi-hop neighbors and `left_out` accounting.
-4. **Hash-verified freshness.** Opt-in `.kb/meta/<encoded-id>.jsonl` ledgers anchor verifications (`1A`/`1B`/`2`/`3` source tiers), negative sweeps, and challenges to `entry`, `field:<name>`, `^block-id`, `#heading`, or `quote`. Editing verified prose automatically flags only affected anchors `stale` (`fes meta stale-diff`), and compromises propagate across `depends_on` (`refuted > contested > stale > compromised > verified > supported > unverified`).
-5. **Dual human + agent ergonomics.** Concise text on interactive TTYs, automatic JSON when piped (plus `--json`, `--jsonl`, `--ids`, `--format markdown`, single-session `fes batch`), static 15-tool stdio & Streamable HTTP `/mcp`, and a loopback HTTP + debounced `notify` SSE daemon (`fes2 serve`).
+Same two files, no config, no migration. **Before:** the loop a coding agent runs today. **After:** the same folder with FeS2 (output is JSON when piped, plain text on a terminal):
 
-FeS2 dogfoods itself in [`kb/`](kb/) to coordinate its own ADRs, component specs, coding standards, pull-kanban queue, and `fes lint` gates.
+<!-- doc-test: reset-env cwd=notes expect-exit=0 expect-text="under 90 seconds" output-keys=stale_count -->
+```bash
+cat > deploy-notes.md <<'EOF'
+---
+title: Canary Rollback Checklist
+tags: [ops, release]
+---
+Verify database connection pools before shifting traffic back. See [[runbook]].
+EOF
+cat > runbook.md <<'EOF'
+# Production Runbook
+
+Keep rollback latency under 60 seconds. ^sla
+EOF
+
+# BEFORE: grep finds files, not meaning. No ranking, no links, no idea what is still true.
+grep -ril rollback .
+
+# AFTER, pillar 1: ranked query + who links here
+fes query rollback --format text
+fes links runbook --format text
+
+# Pillar 2: anchor the claim to its line, then let someone edit it in any editor...
+fes meta verify runbook --target ^sla --source-tier 1A --source load-test-2026-12 \
+  --note "Measured p99 41s"
+cat > runbook.md <<'EOF'
+# Production Runbook
+
+Keep rollback latency under 90 seconds. ^sla
+EOF
+
+# ...FeS2 flags just that claim stale and shows exactly what changed
+fes meta stale-diff runbook
+```
+
+Pillar 3 (leases) needs a few typed fields, so it lives in the guided demo below. Everything above worked on bare Markdown: the optional `kb.yaml` schema, JSON envelopes and `.kb/meta/` verification ledgers only show up once you want them (see [Progressive Onboarding](#progressive-3-rung-onboarding)).
 
 ---
 
@@ -61,17 +81,52 @@ Manual release archives and `SHA256SUMS.txt` are published at [`github.com/markr
 
 ---
 
-## 15-Second Tryout: `fes demo`
+## Guided Tour: `fes demo`
 
-Run `fes demo` anywhere to seed a self-contained sample KB in a fresh scratch directory (**zero host config mutation** — `FES2_CONFIG` and `~/.config/fes2` are never touched) and get a 3-command walkthrough covering ready-queue filtering, budgeted `orient --claim`, and `meta stale-diff`:
+Run `fes demo` anywhere to seed a self-contained sample KB in a fresh scratch directory (**zero host config mutation** — `FES2_CONFIG` and `~/.config/fes2` are never touched). It prints a 6-step, 30-second walkthrough of the daily loop: `status` (workspace at a glance), `query`, ready-queue filtering, budgeted `orient --claim` (the lease), `meta stale-diff` (a verified claim that was edited, so it is stale), and `edit` (opens `$EDITOR`, then re-syncs and re-checks claims):
 
 <!-- doc-test: reset-env expect-exit=0 expect-text="task-1" output-keys=stale_count -->
 ```bash
 fes demo --dir ./demo-kb
+fes -C ./demo-kb status
+fes -C ./demo-kb query blake3
 fes -C ./demo-kb queue ready
 fes -C ./demo-kb orient dev task-1 --claim demo-agent --budget 400
 fes -C ./demo-kb meta stale-diff adr-0001
 ```
+
+<!-- doc-test: skip -->
+```bash
+fes -C ./demo-kb edit task-1    # opens $VISUAL / $EDITOR; EDITOR=true to skip the editor
+```
+
+---
+
+## Under the Hood
+
+```text
+  Plain .md + optional kb.yaml (Git)     Primary Sources (Proviso / archives)
+                  │                                      │
+                  ▼                                      ▼
+  ┌─────────────────────────────────────────────────────────────────────────┐
+  │                              FeS2 (`fes` / `fes2`)                      │
+  │  • Surgical blake3 CAS patcher (zero YAML corruption, flock-serialized) │
+  │  • Disposable SQLite WAL index (<5ms FTS5, R*Tree, graph, vectors)      │
+  │  • Role-budgeted `orient --claim` & ephemeral WAL pull-kanban leases    │
+  │  • Opt-in `.kb/meta/<id>.jsonl` hash-anchored verifications & sweeps    │
+  └─────────────────────────────────────────────────────────────────────────┘
+                  │
+                  ▼
+    Sub-5ms CLI (auto-JSON when piped) · 15-tool MCP · HTTP/SSE daemon
+```
+
+1. **Zero YAML corruption, conflict-safe writes.** `fes patch` uses whole-file or layer `blake3` CAS (`--expect-hash`, `--expect-body-hash`, `--expect-frontmatter-hash`) under per-KB `flock`. Comments, key order, indentation, and untouched prose survive byte-for-byte while YAML 1.1/1.2 hazards (`"yes"`, `"no"`, `"0005"`) are quoted safely.
+2. **Sub-5ms local queries over plain files.** Derived SQLite WAL indexes live outside Git (`$XDG_CACHE_HOME/fes2`) with FTS5 lexical search, optional local ONNX hybrid semantic + cross-encoder rerank (`fes sync --embed`, `--mode hybrid --rerank`), R\*Tree geospatial predicates, unit-partitioned aggregations, and unified `idx_edge` graph topologies (`tree`/`dag`/`network`/`symmetric`).
+3. **Budgeted context & multi-agent coordination without Git churn.** `fes orient <profile> <id> --claim <worker> --budget 800` atomically acquires an ephemeral SQLite WAL TTL lease (zero `.md` diffs on worker crash) and returns a deterministic, word-budgeted context brief with multi-hop neighbors and `left_out` accounting.
+4. **Hash-verified freshness.** Opt-in `.kb/meta/<encoded-id>.jsonl` ledgers anchor verifications (`1A`/`1B`/`2`/`3` source tiers), negative sweeps, and challenges to `entry`, `field:<name>`, `^block-id`, `#heading`, or `quote`. Editing verified prose automatically flags only affected anchors `stale` (`fes meta stale-diff`), and compromises propagate across `depends_on` (`refuted > contested > stale > compromised > verified > supported > unverified`).
+5. **Dual human + agent ergonomics.** Concise text on interactive TTYs, automatic JSON when piped (plus `--json`, `--jsonl`, `--ids`, `--format markdown`, single-session `fes batch`), static 15-tool stdio & Streamable HTTP `/mcp`, and a loopback HTTP + debounced `notify` SSE daemon (`fes2 serve`).
+
+FeS2 dogfoods itself in [`kb/`](kb/) to coordinate its own ADRs, component specs, coding standards, pull-kanban queue, and `fes lint` gates.
 
 ---
 
@@ -170,6 +225,28 @@ fes -C kb orient --format text
 fes -C kb queue ready --format text
 fes -C kb lint --summary --format text
 ```
+
+---
+
+## Lint in CI: Reusable GitHub Action
+
+Gate pull requests on broken `[[wikilinks]]`, schema errors, and stale verified claims with one step (no `kb.yaml` required for a plain Markdown folder). Findings show up as inline annotations plus a job summary table; errors fail the check:
+
+```yaml
+# .github/workflows/kb-lint.yml
+on: pull_request
+jobs:
+  fes-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: markramm/fes2/.github/actions/fes-lint@v0.1.0
+        with:
+          kb-path: docs        # any folder of Markdown or a FeS2 KB (default: .)
+          fail-on: error       # error | warning (also fail on stale claims) | never
+```
+
+Inputs, outputs and the `install-method: source` fallback are in [`docs/fes-lint-action.md`](docs/fes-lint-action.md).
 
 ---
 
