@@ -49,8 +49,15 @@ Every knowledge base is anchored by a `kb.yaml` (`version: 2`) at its root.
   archives: { ... }               # External artifact/Proviso archive roots
 
 2. FIELD TYPES (universal base fields: required id, title, type; optional summary, tags, aliases)
-  text, select (options: [...]), number, boolean, date, timestamp, sequence, ref, ref_list, list, object (properties: {...})
-  Common attributes: required, default, options, target_types, inverse, items, properties.
+  text, select (options: [...]), number, boolean, date, timestamp, sequence, ref, ref_list, list, object, any
+  Common attributes: required, default (top-level fields), options, target_types, inverse, items, properties.
+  Nested schemas:
+    object.properties: Closed sub-schema when non-empty (omit/empty for open object).
+    list.items:        Typed list items (`{ type, options, target_types, properties, items }`), incl. list-of-object.
+    Nested refs:       `ref`/`ref_list` inside `object.properties` or `list.items` index into `idx_edge` under dotted
+                       paths (e.g. `owner_ref.lead`, `verdicts.reviewer`) for `broken_link`, `relation_topology`, and `neighbors`.
+  CLI authoring:       Pass nested values as JSON (`-f 'obj={\"k\":\"v\"}'`, `--set 'obj={\"k\":\"v\"}'`, `--append 'items={\"k\":\"v\"}'`).
+                       Nested defaults/coercion stay explicit; dotted `-f obj.prop=val` shorthands are not used.
 
 3. PROTOCOLS (attached to a type via YAML mapping `protocols: { ... }`)
   temporal      Indexes date/range intervals (`temporal.overlaps=2025`, `fes timeline`)
@@ -67,7 +74,10 @@ Every knowledge base is anchored by a `kb.yaml` (`version: 2`) at its root.
     related_to: { inverse: related_to, topology: symmetric }
   Topologies: tree (requires parent: dst|src), dag, network (default), symmetric.
 
-5. STATE MACHINES (for workflow / queue types)
+5. STATE MACHINES & OPEN-ENTRY DEDUPLICATION (for workflow / queue types)
+  unique_while_open:
+    path: ask.dedupe                # Top-level or dotted path; unique across non-settled entries (`duplicate_dedupe_key` lint)
+    settled_states: [done, closed]  # Optional; defaults to `state_machine.settled`
   state_machine:
     field: status
     initial: proposed
@@ -77,7 +87,9 @@ Every knowledge base is anchored by a `kb.yaml` (`version: 2`) at its root.
       - { from: accepted, to: in_progress }
     state_requirements:
       in_review:
-        - { path: summary }
+        - { path: summary, non_empty: true, message: \"Summary required\" }
+        - { path: schedule.due_date }
+        - { path: verdicts, any_item_matches: { pass: fact_check, verdict: holds } }
 
 6. ORIENT PROFILES
   orient_profiles:

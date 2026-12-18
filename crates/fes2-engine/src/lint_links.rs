@@ -3,9 +3,11 @@ use fes2_index::SqliteIndex;
 use fes2_model::{split_entry_ref, BrokenLinkClassification, LintFinding, LintSeverity, ReadScope};
 use fes2_patch::ParsedEntry;
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
+
+const MAX_BARE_LINK_DEPTH: usize = 32;
 
 pub(crate) fn classify_broken_link(
     handle: &KbHandle,
@@ -82,22 +84,100 @@ fn is_bare_link(
             wl.kb.is_none() && wl.target_id.strip_suffix(".md").unwrap_or(&wl.target_id) == dst_id
         });
     }
+    let links_bare = || {
+        parsed
+            .fields
+            .get("links")
+            .and_then(Value::as_array)
+            .is_some_and(|arr| links_array_contains_bare_ref(arr, rel, dst_id))
+    };
     if let Some(val) = parsed.fields.get(rel) {
-        if value_contains_bare_ref(val, dst_id) {
-            return true;
+        return value_contains_bare_ref(val, dst_id, 0) || links_bare();
+    }
+    if rel.contains('.') {
+        if let Some(is_bare) = dotted_field_contains_bare_ref(&parsed.fields, rel, dst_id) {
+            return is_bare || links_bare();
         }
     }
-    if let Some(links_arr) = parsed.fields.get("links").and_then(Value::as_array) {
-        if links_array_contains_bare_ref(links_arr, rel, dst_id) {
-            return true;
-        }
+    if links_bare() {
+        return true;
     }
     parsed.fields.iter().any(|(key, val)| {
         !matches!(
             key.as_str(),
             "id" | "title" | "type" | "summary" | "tags" | "aliases" | "links"
-        ) && value_contains_bare_ref(val, dst_id)
+        ) && value_contains_bare_ref(val, dst_id, 0)
     })
+}
+
+fn dotted_field_contains_bare_ref(
+    fields: &BTreeMap<String, Value>,
+    rel: &str,
+    dst_id: &str,
+) -> Option<bool> {
+    let segments: Vec<&str> = rel.split('.').collect();
+    if segments.len() < 2 {
+        return fields
+            .get(rel)
+            .map(|val| value_contains_bare_ref(val, dst_id, 0));
+    }
+    let mut matched_root = false;
+    for prefix_len in (1..segments.len()).rev() {
+        let root_val = if prefix_len == 1 {
+            fields.get(segments[0])
+        } else {
+            let compound = segments[..prefix_len].join(".");
+            fields.get(compound.as_str())
+        };
+        if let Some(val) = root_val {
+            matched_root = true;
+            if nested_path_contains_bare_ref(val, &segments[prefix_len..], dst_id, 0) {
+                return Some(true);
+            }
+        }
+    }
+    matched_root.then_some(false)
+}
+
+fn nested_path_contains_bare_ref(
+    val: &Value,
+    segments: &[&str],
+    dst_id: &str,
+    depth: usize,
+) -> bool {
+    if depth > MAX_BARE_LINK_DEPTH {
+        return false;
+    }
+    if segments.is_empty() {
+        return value_contains_bare_ref(val, dst_id, 0);
+    }
+    match val {
+        Value::Array(arr) => arr
+            .iter()
+            .any(|item| nested_path_contains_bare_ref(item, segments, dst_id, depth + 1)),
+        Value::Object(map) => {
+            for split_len in 1..=segments.len() {
+                let child = if split_len == 1 {
+                    map.get(segments[0])
+                } else {
+                    let compound = segments[..split_len].join(".");
+                    map.get(compound.as_str())
+                };
+                if let Some(next) = child {
+                    if nested_path_contains_bare_ref(
+                        next,
+                        &segments[split_len..],
+                        dst_id,
+                        depth + 1,
+                    ) {
+                        return true;
+                    }
+                }
+            }
+            false
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => false,
+    }
 }
 
 fn links_array_contains_bare_ref(items: &[Value], rel: &str, dst_id: &str) -> bool {
@@ -132,15 +212,22 @@ fn links_array_contains_bare_ref(items: &[Value], rel: &str, dst_id: &str) -> bo
     })
 }
 
-fn value_contains_bare_ref(val: &Value, dst_id: &str) -> bool {
+fn value_contains_bare_ref(val: &Value, dst_id: &str, depth: usize) -> bool {
+    if depth > MAX_BARE_LINK_DEPTH {
+        return false;
+    }
     let clean_dst = dst_id.strip_suffix(".md").unwrap_or(dst_id);
     match val {
         Value::String(s) => {
             let (opt_kb, bare_id) = split_entry_ref(s);
             opt_kb.is_none() && bare_id.strip_suffix(".md").unwrap_or(bare_id) == clean_dst
         }
-        Value::Array(arr) => arr.iter().any(|item| value_contains_bare_ref(item, dst_id)),
-        Value::Object(obj) => obj.values().any(|v| value_contains_bare_ref(v, dst_id)),
+        Value::Array(arr) => arr
+            .iter()
+            .any(|item| value_contains_bare_ref(item, dst_id, depth + 1)),
+        Value::Object(obj) => obj
+            .values()
+            .any(|v| value_contains_bare_ref(v, dst_id, depth + 1)),
         Value::Null | Value::Bool(_) | Value::Number(_) => false,
     }
 }
@@ -302,4 +389,69 @@ fn check_asset_embed_path(
         return check_single_candidate(kb_root, canon_root, &sibling_rel);
     }
     AssetResolveStatus::Missing
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_bare_link, MAX_BARE_LINK_DEPTH};
+    use fes2_patch::parse_entry_lenient;
+
+    #[test]
+    fn is_bare_link_short_circuits_top_level_and_handles_compound_and_depth_32_refs() {
+        let md = concat!(
+            "---\n",
+            "id: p1\n",
+            "title: P1\n",
+            "type: pitch\n",
+            "notes: doc-1\n",
+            "depends_on: [\"alpha:doc-1\"]\n",
+            "\"meta.v1\":\n",
+            "  \"ref.bare\": doc-1\n",
+            "  \"ref.qual\": \"alpha:doc-1\"\n",
+            "---\n\nBody.\n"
+        );
+        let parsed = parse_entry_lenient(md, "p1").unwrap_or_else(|e| panic!("{}", e.message));
+        assert!(!is_bare_link(
+            "alpha",
+            &parsed,
+            "depends_on",
+            "alpha",
+            "doc-1"
+        ));
+        assert!(is_bare_link(
+            "alpha",
+            &parsed,
+            "meta.v1.ref.bare",
+            "alpha",
+            "doc-1"
+        ));
+        assert!(!is_bare_link(
+            "alpha",
+            &parsed,
+            "meta.v1.ref.qual",
+            "alpha",
+            "doc-1"
+        ));
+
+        let mut deep_md = String::from("---\nid: d1\ntitle: D1\ntype: node\n");
+        let mut path_parts = Vec::with_capacity(MAX_BARE_LINK_DEPTH);
+        for level in 0..MAX_BARE_LINK_DEPTH {
+            let pad = "  ".repeat(level);
+            deep_md.push_str(&format!("{pad}n{level}:\n"));
+            path_parts.push(format!("n{level}"));
+        }
+        let leaf_pad = "  ".repeat(MAX_BARE_LINK_DEPTH);
+        deep_md.push_str(&format!("{leaf_pad}refs: [doc-1]\n---\n\nDeep.\n"));
+        path_parts.push("refs".to_owned());
+        let deep_rel = path_parts.join(".");
+        let deep_parsed =
+            parse_entry_lenient(&deep_md, "d1").unwrap_or_else(|e| panic!("{}", e.message));
+        assert!(is_bare_link(
+            "alpha",
+            &deep_parsed,
+            &deep_rel,
+            "alpha",
+            "doc-1"
+        ));
+    }
 }

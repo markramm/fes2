@@ -1,8 +1,8 @@
 use crate::fs_scan::DiskFileStat;
 use crate::protocol_store::{delete_entry_protocol_rows, insert_protocol_projections};
 use fes2_model::{
-    split_entry_ref, EntryId, EpistemicPolicySpec, EpistemicRole, ErrorCode, FesError, FieldType,
-    KbSchema, MetaKind, MetaRecord, SupersededLayerIndex, VerificationStatus,
+    EntryId, EpistemicPolicySpec, EpistemicRole, ErrorCode, FesError, KbSchema, MetaKind,
+    MetaRecord, SupersededLayerIndex, VerificationStatus,
 };
 use fes2_patch::{evaluate_verification_with_superseded_layers, ParsedEntry};
 use fes2_protocols::{
@@ -348,7 +348,12 @@ fn index_facets_and_links(
     parsed: &ParsedEntry,
 ) -> Result<(), FesError> {
     let type_spec = schema.get_type_spec(entry_type);
-    let mut seen_typed_edges: BTreeSet<(String, String, String)> = BTreeSet::new();
+    let mut edge_state = crate::sync_links::EdgeIndexState {
+        kb_name,
+        schema,
+        entry_id,
+        seen_typed_edges: BTreeSet::new(),
+    };
     for (field, val) in &parsed.fields {
         if matches!(field.as_str(), "id" | "title" | "summary") {
             continue;
@@ -389,31 +394,14 @@ fn index_facets_and_links(
             serde_json::Value::Null | serde_json::Value::Object(_) => {}
         }
 
-        let is_ref_field = match type_spec.and_then(|ts| ts.fields.get(field)) {
-            Some(fs) => matches!(fs.field_type, FieldType::Ref | FieldType::RefList),
-            None => schema.relations.contains_key(field),
-        };
-        if is_ref_field {
-            let role_str = schema
-                .relations
-                .get(field)
-                .and_then(|rel| rel.effective_epistemic_role(field))
-                .map(epistemic_role_str);
-            for target_raw in extract_ref_strings(val) {
-                let (dst_kb_opt, dst_id) = split_entry_ref(&target_raw);
-                let dst_kb = dst_kb_opt.unwrap_or(kb_name);
-                if !seen_typed_edges.insert((field.clone(), dst_kb.to_owned(), dst_id.to_owned())) {
-                    continue;
-                }
-                tx.execute(
-                    "INSERT INTO idx_edge (
-                        src_kb, src_id, relation, dst_kb, dst_id, via_kb, via_id,
-                        src_role, dst_role, weight, epistemic_role, source_kind
-                     ) VALUES (?1, ?2, ?3, ?4, ?5, NULL, NULL, NULL, NULL, NULL, ?6, 'ref')",
-                    params![kb_name, entry_id, field, dst_kb, dst_id, role_str],
-                )
-                .map_err(sql_err)?;
+        match type_spec.and_then(|ts| ts.fields.get(field)) {
+            Some(fs) => {
+                crate::sync_links::index_field_ref_edges(tx, &mut edge_state, field, fs, val)?;
             }
+            None if schema.relations.contains_key(field) => {
+                crate::sync_links::insert_ref_value_edges(tx, &mut edge_state, field, val)?;
+            }
+            None => {}
         }
     }
 
@@ -423,7 +411,7 @@ fn index_facets_and_links(
         schema,
         entry_id,
         parsed,
-        &mut seen_typed_edges,
+        &mut edge_state.seen_typed_edges,
     )?;
 
     index_wikilinks_and_spans(tx, kb_name, entry_id, parsed)
@@ -489,21 +477,6 @@ fn extract_list_strings(fields: &BTreeMap<String, serde_json::Value>, key: &str)
                 .collect()
         })
         .unwrap_or_default()
-}
-
-fn extract_ref_strings(val: &serde_json::Value) -> Vec<String> {
-    match val {
-        serde_json::Value::String(s) => vec![s.clone()],
-        serde_json::Value::Array(arr) => arr
-            .iter()
-            .filter_map(serde_json::Value::as_str)
-            .map(str::to_owned)
-            .collect(),
-        serde_json::Value::Null
-        | serde_json::Value::Bool(_)
-        | serde_json::Value::Number(_)
-        | serde_json::Value::Object(_) => Vec::new(),
-    }
 }
 
 fn reconcile_hashed_meta_owner(

@@ -94,14 +94,86 @@ types:
 | `text` | String | `required`, `default` |
 | `number` | Integer or float | `required`, `default` |
 | `boolean` | `true` / `false` | `required`, `default` |
-| `date` | ISO date string (`YYYY-MM-DD`, `YYYY-MM`, or `YYYY`) | `required`, `default` |
+| `date` | ISO-8601 `YYYY-MM-DD` or RFC 3339 date-time string | `required`, `default` (supports `"today"` on top-level `date` fields) |
 | `timestamp` | RFC 3339 / ISO-8601 date-time string | `required`, `default` |
 | `select` | String matching one of `options` | `options` (required, non-empty), `required`, `default` |
-| `sequence` | Auto-incrementing integer/formatted counter | `format` (e.g. `"{:04}"`), `required` |
-| `list` | YAML array | `items` (`{ type, options, target_types, properties, items }`), `required`, `default` |
+| `sequence` | Auto-incrementing formatted string counter (e.g. `"0001"`) | `format` (e.g. `"{:04}"`), `required` |
+| `list` | YAML array | `items` (`{ type, options, target_types, properties, items }`) or `options` (multi-select), `required`, `default` |
 | `object` | YAML mapping | `properties` (nested map of `FieldSpec`), `required`, `default` |
-| `ref` | Single entry ID or `<kb>:<id>` handle | `target_types` (local type or `"<kb>:<type>"`), `inverse` (must match `relations:`), `required` |
+| `ref` | Single entry ID or `<kb>:<id>` handle | `target_types` (local type or `"<kb>:<type>"`), `inverse` (must match `relations:` on top-level fields), `required` |
 | `ref_list` | List of entry IDs or `<kb>:<id>` handles | `target_types`, `inverse`, `required` |
+| `any` | Any valid JSON/YAML value | `required`, `default` |
+
+### Nested `object.properties` & `list.items` Sub-Schemas
+
+FeS2 validates nested `object` and `list` structures recursively on `fes create`, `fes patch` (for touched root fields), and `fes lint`:
+
+- **Closed vs. open `object` fields:**
+  - When `properties:` is omitted or empty (e.g., `extra_meta: { type: object }`), the object is **open**—any YAML mapping is accepted while non-mapping values fail validation.
+  - When `properties:` is declared, the object is **closed** by default: undeclared nested keys fail validation (unless `fes lint --permissive`), nested `required: true` properties are enforced whenever the parent object is present, and every nested property is validated recursively using the same `FieldSpec` rules.
+  - `properties:` is valid **only** on `type: object` (`SCHEMA_MISMATCH` otherwise).
+- **Typed `list.items` and multi-select lists:**
+  - `items:` is valid **only** on `type: list` (`SCHEMA_MISMATCH` on `ref_list` or scalar types).
+  - `items:` accepts `{ type, options, target_types, properties, items }`, enabling typed scalar lists, `select` lists, `list`-of-`ref`, `list`-of-`object` (`items: { type: object, properties: { ... } }`), and arbitrarily nested `object -> list -> object` structures.
+  - A `list` field without `items:` that declares `options: [...]` validates as a multi-select list of strings drawn from `options`.
+- **Nested `ref` & `ref_list` graph indexing and linting:**
+  - Nested `ref` and `ref_list` subfields inside `object.properties` and `list.items` validate `target_types` during `fes lint --rule schema_validation` (supporting both local types and cross-KB `"<kb>:<type>"` constraints).
+  - During `fes sync`, nested `ref` and `ref_list` values are recursively indexed into SQLite `idx_edge` (`source_kind = 'ref'`) under their dotted schema path without array indices—for example `owner_ref.lead`, `verdicts.reviewer`, `verdicts.evidence`, or `audit.passes.approver` (and the top-level field name for a `list` of bare `ref` items).
+  - Because they live in `idx_edge`, `fes lint --rule broken_link` (including `UnqualifiedCrossKb` hints), `fes lint --rule relation_topology` (when the dotted relation name is declared under top-level `relations:`), and `fes neighbors` (incoming, outgoing, `--relation`, and custom `inverse` names) traverse nested references seamlessly.
+
+### Open-Entry Deduplication (`unique_while_open:`)
+
+Attach `unique_while_open` to a `TypeSpec` to prevent duplicate active entries sharing the same key while allowing reuse once prior entries settle:
+
+```yaml
+types:
+  ask:
+    unique_while_open:
+      path: ask.dedupe              # Required: top-level field or dotted path into an object
+      settled_states: [done, closed] # Optional: overrides `state_machine.settled`
+    state_machine:
+      field: status
+      initial: open
+      settled: [done, closed]
+      states: [open, waiting, done, closed]
+    fields:
+      status: { type: select, options: [open, waiting, done, closed], default: open, required: true }
+      ask:
+        type: object
+        required: true
+        properties:
+          dedupe: { type: text, required: true }
+```
+
+- **`path`** (required): Top-level field name or dotted path through declared `object` properties (or into an open `object`).
+- **`settled_states`** (optional): Defaults to `state_machine.settled` when omitted. Every explicitly listed state must be declared in `state_machine.states` (or `fields.status.options` when no `state_machine` exists). State matching is ASCII case-insensitive against `state_machine.field` (or `status`).
+- **Scope & enforcement:** Entries in a settled state—or whose key is missing, `null`, whitespace-only, `[]`, or `{}`—are excluded. On `fes create` and `fes patch` (including reopening a settled entry), FeS2 checks uniqueness under the KB write lock and returns `CONFLICT` (`retryable: false`) with a `FieldViolation` on `path` and a suggestion naming the conflicting entry. On disk, `fes lint --rule duplicate_dedupe_key` flags any pre-existing collisions (including across type aliases).
+
+### Authoring Nested Values via CLI / MCP & Design Decisions
+
+Pass structured `object` and `list`-of-`object` values as JSON strings on CLI `-f` / `--field`, `--set`, `--append`, and `--remove` (MCP `kb_create`/`kb_patch` and HTTP `/api/v2/rpc` take native JSON objects/arrays directly):
+
+```bash
+# Create an entry with nested object and list-of-object fields
+fes create -t experiment --title "Ablation 4" \
+  -f kind=ablation -f run_date=2026-12-20 \
+  -f 'schedule={"due_date":"2026-12-22","dedupe_key":"exp:ablation-4"}' \
+  -f 'metrics=[{"name":"f1","value":0.91}]'
+
+# Replace a nested object or append an object item to a list
+fes patch exp-0004 \
+  --set 'schedule={"due_date":"2026-12-23","dedupe_key":"exp:ablation-4"}' \
+  --append 'metrics={"name":"recall","value":0.89}'
+```
+
+#### Evaluated Design Decisions: Nested Defaults, Coercion, and Dotted CLI Flags
+
+1. **Nested property defaults and coercion — kept explicit (not materialized recursively):**
+   - `default:` (including `default: today` on `date` fields), `sequence` allocation, and single-scalar CLI coercions (`-f tags=x` -> `["x"]`, integer/boolean -> string for text/select/date) apply **only to top-level fields**.
+   - *Why:* Automatically materializing nested `default:` values inside an absent optional `object` would fabricate the parent mapping unexpectedly and defeat optionality and `state_requirements` presence checks; materializing them only when the parent object exists creates asymmetry between absent vs. `{}` objects and between `create` vs. `patch`. Likewise, silent scalar coercion inside structured JSON payloads obscures schema mistakes that are better surfaced as exact `FieldViolation` paths (`verdicts[0].evidence`). Callers wanting a default nested payload can declare a top-level `default:` on the `object`/`list` field itself or pass explicit typed JSON values.
+2. **Dotted `-f obj.prop=val` / `--set obj.prop=val` CLI shorthands — deferred in favor of JSON values:**
+   - Canonical CLI syntax remains `-f 'obj={"prop":"val"}'`, `--set 'obj={"prop":"val"}'`, and `--append 'items={"k":"v"}'`.
+   - *Why:* FeS2's byte-preserving YAML patcher (`fes2-patch`) operates at top-level frontmatter key boundaries so untouched keys, comments, and formatting stay intact byte-for-byte. Dotted partial-key writes would require a deep YAML AST merge engine to avoid clobbering sibling nested comments/anchors, would be ambiguous with literal dots in Format-1 keys and list element indices (`verdicts[0].verdict`), and would introduce a CLI-only mini-DSL that diverges from MCP and HTTP JSON contracts.
 
 ---
 
@@ -119,7 +191,7 @@ relations:
   related:     { inverse: related } # `inverse == relation_name` defaults to `topology: symmetric`
 ```
 
-- **`inverse`** (required): Name emitted on incoming edges in `fes neighbors`. Any top-level `ref` / `ref_list` field declaring `inverse:` must match the top-level `relations:` entry for that field name.
+- **`inverse`** (required): Name emitted on incoming edges in `fes neighbors`. Any top-level `ref` / `ref_list` field declaring `inverse:` must match the top-level `relations:` entry for that field name. Nested `ref`/`ref_list` relations may also be declared under `relations:` using their dotted path (e.g. `schedule.parent: { inverse: child_schedules, topology: tree, parent: dst }`) to attach custom inverse names, epistemic roles, or topology enforcement.
 - **`epistemic_role`** (optional): `supports`, `contradicts`, `depends_on`, or `supersedes`. Standard names (`supports`/`corroborates`/`evidences`, `contradicts`/`refutes`/`challenges`, `depends_on`/`rests_on`/`premises`, `supersedes`) infer their role automatically when omitted.
 - **`topology`** (optional):
   - `tree`: Strict rooted forest with zero cycles; **requires `parent: dst`** (child points to parent, out-degree `<= 1`, e.g. `subtask_of`) or **`parent: src`** (parent points to children, in-degree `<= 1`).
@@ -150,13 +222,20 @@ state_machine:
     review:
       - path: verification_notes
         message: "Add verification notes before entering review"
+      - path: schedule.due_date
+      - path: checks
+        non_empty: false
       - path: checks
         any_item_matches: { pass: fact_check, verdict: holds }
 ```
 
 - **`transitions`**: When non-empty, `fes patch` and `fes queue transition` reject unlisted `(from -> to)` edges with `TRANSITION_DENIED` and enforce `--reason` when `reason_required: true`.
 - **`settled`**: Terminal states excluded from open-work queues, blocker checks, and `unique_while_open` collisions.
-- **`state_requirements`**: Per-state field assertions checked when creating or transitioning into a state (`path` supports dot-paths; `non_empty` defaults to `true`; `any_item_matches` matches a non-empty subset of properties on at least one object item in a list).
+- **`state_requirements`**: Per-state field assertions keyed by declared state names and enforced on `fes create`, `fes patch` (evaluated when the state field changes, the entry is retyped, or a requirement's root field is touched), `fes queue transition`, and `fes lint`. Each rule accepts only four keys (`deny_unknown_fields`):
+  - `path` (required): Top-level field or dotted path through declared `object` properties (or into an open `object`; cannot descend into non-object or universal fields).
+  - `non_empty` (optional, default `true`): When `true`, rejects missing, `null`, whitespace-only strings, empty lists `[]`, and empty objects `{}` (booleans including `false` and numbers including `0` count as non-empty). When `false`, requires only that the key be present and non-`null` (e.g. `checks: []` passes).
+  - `message` (optional): Custom error message emitted in `FieldViolation` and `fes lint`.
+  - `any_item_matches` (optional): Non-empty mapping of `{ property: expected_json_value }` exact-equality criteria evaluated against object elements in the list at `path`. Passes if **at least one** list item satisfies **all** listed key-value pairs simultaneously (rejected at schema parse time if empty, if `path` is not a list of objects / open object, or if any key is undeclared in `items.properties`).
 
 ---
 
