@@ -105,7 +105,42 @@ pub(crate) fn format_tty_serve_banner(handle: &DaemonHandle, allow_origins: &[St
             }
         }
     }
+    // Last on purpose: the line you copy sits right above the prompt (and the leading lines keep their order).
+    lines.push(token_hint_line(&token_path));
     lines.join("\n")
+}
+
+/// Single-quotes `path` for POSIX shells (`'` becomes `'\\''`).
+fn posix_single_quote(path: &str) -> String {
+    format!("'{}'", path.replace('\'', "'\\''"))
+}
+
+/// `copy token:` where a clipboard tool is built in (macOS, Windows); elsewhere `cat` only prints
+/// the file, so the line says `show token:` instead of promising a copy.
+fn token_hint_line(token_path: &str) -> String {
+    let label = if matches!(std::env::consts::OS, "macos" | "windows") {
+        "copy token:"
+    } else {
+        "show token:"
+    };
+    format!("  {label}   {}", token_copy_command(token_path))
+}
+
+/// Copy-paste shell one-liner that puts the token *file's contents* on the clipboard (or stdout).
+/// The banner only ever names the token file; the raw secret is never printed by `fes serve`.
+pub(crate) fn token_copy_command(token_path: &str) -> String {
+    token_copy_command_for(token_path, std::env::consts::OS)
+}
+
+fn token_copy_command_for(token_path: &str, os: &str) -> String {
+    match os {
+        "macos" => format!("pbcopy < {}", posix_single_quote(token_path)),
+        "windows" => format!(
+            "Get-Content -Raw '{}' | Set-Clipboard",
+            token_path.replace('\'', "''")
+        ),
+        _ => format!("cat {}", posix_single_quote(token_path)),
+    }
 }
 
 pub(crate) fn browser_open_command(url: &str) -> (&'static str, Vec<&str>) {
@@ -152,7 +187,22 @@ pub(crate) fn launch_browser_best_effort(url: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::browser_open_command;
+    use super::{browser_open_command, token_copy_command_for};
+
+    #[test]
+    fn token_copy_command_names_the_file_never_the_secret_and_quotes_paths() {
+        let mac = token_copy_command_for("/tmp/fes2 dir/it's.token", "macos");
+        assert_eq!(mac, "pbcopy < '/tmp/fes2 dir/it'\\''s.token'");
+        assert_eq!(
+            token_copy_command_for("/run/fes.token", "linux"),
+            "cat '/run/fes.token'"
+        );
+        let win = token_copy_command_for("C:\\Users\\a b\\t.token", "windows");
+        assert_eq!(
+            win,
+            "Get-Content -Raw 'C:\\Users\\a b\\t.token' | Set-Clipboard"
+        );
+    }
 
     #[test]
     fn browser_open_command_uses_direct_os_launcher_without_shell() {

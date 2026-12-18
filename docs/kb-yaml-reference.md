@@ -26,8 +26,18 @@ context:                        # Optional directory-scoped guidance surfaced by
 
 relations: { ... }              # Optional typed graph relation declarations (inverse, epistemic_role, topology).
 types: { ... }                  # Entry type definitions (fields, state_machine, protocols, paths).
-orient_profiles: { ... }        # Optional budgeted role profiles for `fes orient <profile> <id>`.
+orient_profiles: { ... }        # Optional budgeted role profiles for `fes orient <profile> [<id>]`.
+
+pack:                           # Optional reference-pack provenance (never an `unknown_schema_key` warning).
+  name: seam-reference          # Optional non-empty string/number: pack identifier.
+  version: 1.4.0                # Optional: the pack's own version (read as text; quote "1.10" so YAML keeps the zero).
+  covers_version: "2.1"         # Optional: version of the upstream thing the pack documents.
+  freshness_days: 90            # Optional positive integer: how long the pack is considered current.
+                                # Other sub-keys are preserved untouched.
 ```
+
+`pack:` must be a mapping; a scalar/list `pack`, a non-positive or non-integer `freshness_days`, or a
+non-scalar `name`/`version`/`covers_version` fails `kb.yaml` validation with `SCHEMA_MISMATCH`.
 
 ---
 
@@ -363,7 +373,7 @@ protocols:
 
 ## 7. Role-Scoped Orientation Profiles (`orient_profiles:`)
 
-Profiles configure `fes orient <profile> <id>` to assemble a word-budgeted context packet with deterministic section ordering and meta tails:
+Profiles configure `fes orient <profile> [<id>]` to assemble a word-budgeted context packet with deterministic section ordering and meta tails:
 
 ```yaml
 orient_profiles:
@@ -398,6 +408,12 @@ orient_profiles:
         section: "Invariants"         # Optional heading filter (alias: `heading`).
         cap_words: 600
 ```
+
+**Parameterless profiles.** `fes orient <profile>` (no `<id>`) works when every section is static: `source: entry`
+with a literal `id:` (no `{...}`) or `source: file` with a literal `path:` / `fallback_glob:` / `section:`. The result has
+no `focal_entry` and no lease (`--claim` and `--cold-copy` still need an entry ID). A profile with any section that
+interpolates `{id}` / `{field}` or walks from the focal entry (`refs`, `siblings`, `hubs`) keeps failing with
+`INVALID_ARGUMENT` ("requires an entry ID") naming the section. An entry whose ID equals the profile name wins.
 
 Valid `meta_tail` and `priority_kinds` names: `verification`, `sweep`, `challenge`, `work_log`, `pass_log`, `review`, `absorption`, `comment`.
 

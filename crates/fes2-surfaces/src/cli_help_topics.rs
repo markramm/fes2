@@ -2,7 +2,7 @@
 
 pub(crate) const ROOT_AFTER_LONG_HELP: &str = "\
 EXAMPLES:
-  fes demo                                        # Seed a scratch KB and print a 15-second walkthrough
+  fes demo                                        # Seed a scratch KB and print a 30-second walkthrough
   fes init ./my-kb --template research
   fes orient                                      # KB schema overview (text on TTY, JSON when piped)
   fes schema                                      # Inspect declared types, fields, relations, states

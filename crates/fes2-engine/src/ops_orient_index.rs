@@ -82,13 +82,18 @@ pub(crate) fn single_arg_fallback_error(
                 continue;
             }
         }
-        if h.schema().orient_profiles.contains_key(single_arg) {
-            return FesError::new(
-                ErrorCode::InvalidArgument,
-                format!(
-                    "orient profile '{single_arg}' requires an entry ID: 'fes orient {single_arg} <id>'"
+        if let Some(prof) = h.schema().orient_profiles.get(single_arg) {
+            return match crate::ops_orient::static_profile::focal_dependent_section(prof) {
+                Some(sec) => {
+                    crate::ops_orient::static_profile::requires_entry_error(single_arg, sec)
+                }
+                None => FesError::new(
+                    ErrorCode::InvalidArgument,
+                    format!(
+                        "orient profile '{single_arg}' requires an entry ID: 'fes orient {single_arg} <id>'"
+                    ),
                 ),
-            );
+            };
         }
     }
     let mut err = FesError::new(

@@ -1,0 +1,93 @@
+"""Consistency checks across v0.1.0 packaging metadata (installer, binstall, release workflow,
+Homebrew formula renderer, and the reusable `fes-lint` GitHub Action)."""
+
+from __future__ import annotations
+
+import importlib.util
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
+RELEASE_YML = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+INSTALL_SH = (REPO_ROOT / "scripts" / "install.sh").read_text(encoding="utf-8")
+ACTION_YML = (REPO_ROOT / ".github" / "actions" / "fes-lint" / "action.yml").read_text(encoding="utf-8")
+FORMULA = (REPO_ROOT / "Formula" / "fes2.rb").read_text(encoding="utf-8")
+SURFACES_TOML = (REPO_ROOT / "crates" / "fes2-surfaces" / "Cargo.toml").read_text(encoding="utf-8")
+RENDERER = REPO_ROOT / "scripts" / "render-homebrew-formula.py"
+
+
+def load_renderer():
+    spec = importlib.util.spec_from_file_location("render_homebrew_formula", RENDERER)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class TestPackagingConsistency(unittest.TestCase):
+    def test_installer_targets_are_all_built_by_release_workflow(self) -> None:
+        built = set(re.findall(r"- target: (\S+)", RELEASE_YML))
+        wanted = set(re.findall(r'TARGET="([a-z0-9_]+-[a-z]+-[a-z]+(?:-[a-z]+)?)"', INSTALL_SH))
+        self.assertTrue(wanted, "install.sh declares no targets")
+        self.assertLessEqual(wanted, built, f"install.sh targets not built by release.yml: {wanted - built}")
+
+    def test_archive_naming_matches_across_installer_binstall_and_workflow(self) -> None:
+        self.assertIn('ARCHIVE_STEM="fes2-${VERSION}-${TARGET}-${VARIANT}"', RELEASE_YML)
+        self.assertIn('STEM="fes2-${VERSION}-${TARGET}-${VARIANT}"', INSTALL_SH)
+        self.assertIn("fes2-v{ version }-{ target }-semantic.tar.gz", SURFACES_TOML)
+        self.assertIn("fes2-v{ version }-{ target }-semantic/{ bin }{ binary-ext }", SURFACES_TOML)
+
+    def test_formula_repo_matches_installer_repo_and_keeps_head_build(self) -> None:
+        repo = re.search(r'REPO="([^"]+)"', INSTALL_SH).group(1)
+        self.assertIn(f"https://github.com/{repo}", FORMULA)
+        self.assertIn("head ", FORMULA)
+
+    def test_action_default_version_matches_installer_default(self) -> None:
+        installer = re.search(r'DEFAULT_VERSION="([^"]+)"', INSTALL_SH).group(1)
+        m = re.search(r"version:\n\s+description:[^\n]*\n\s+required: false\n\s+default: \"([^\"]+)\"", ACTION_YML)
+        self.assertIsNotNone(m)
+        self.assertEqual(m.group(1), installer)
+
+    def test_renderer_emits_prebuilt_formula_with_matching_urls_and_checksums(self) -> None:
+        mod = load_renderer()
+        sums = {mod.archive_name("v0.1.0", t, "semantic"): f"{i:064x}" for i, t in enumerate(mod.TARGETS.values())}
+        out = mod.render("v0.1.0", "semantic", sums)
+        for target in mod.TARGETS.values():
+            self.assertIn(f"releases/download/v0.1.0/fes2-v0.1.0-{target}-semantic.tar.gz", out)
+        for digest in sums.values():
+            self.assertIn(f'sha256 "{digest}"', out)
+        self.assertIn('bin.install "fes", "fes2"', out)
+        self.assertIn('version "0.1.0"', out)
+
+    def test_renderer_rejects_missing_checksum_and_bad_tag(self) -> None:
+        mod = load_renderer()
+        with self.assertRaises(ValueError):
+            mod.render("v0.1.0", "semantic", {})
+        with self.assertRaises(ValueError):
+            mod.render("main", "semantic", {})
+
+    def test_renderer_cli_reads_sums_file(self) -> None:
+        mod = load_renderer()
+        lines = "".join(
+            f"{i:064x}  {mod.archive_name('v0.1.0', t, 'semantic')}\n" for i, t in enumerate(mod.TARGETS.values())
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            sums = pathlib.Path(tmp) / "SHA256SUMS.txt"
+            sums.write_text(lines, encoding="utf-8")
+            res = subprocess.run(
+                [sys.executable, str(RENDERER), "--tag", "v0.1.0", "--sums", str(sums)],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        self.assertTrue(res.stdout.startswith("class Fes2 < Formula"))
+
+
+if __name__ == "__main__":
+    unittest.main()

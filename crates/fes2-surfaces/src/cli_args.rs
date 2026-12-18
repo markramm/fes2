@@ -154,19 +154,19 @@ pub enum Commands {
         template: CliTemplate,
     },
 
-    /// Seed a self-contained sample KB and print a 15-second guided walkthrough (zero host config mutation)
+    /// Seed a self-contained sample KB and print a 30-second guided walkthrough (zero host config mutation)
     Demo {
         /// Target directory for the sample KB (defaults to a fresh scratch directory)
         #[arg(long)]
         dir: Option<PathBuf>,
     },
 
-    /// Show KB schema, types, relations, and epistemic counts; or orient to `<ID>` or `<PROFILE> <ID>`
+    /// Show KB schema, types, relations, and epistemic counts; or orient to `<ID>`, `<PROFILE> <ID>`, or a static `<PROFILE>`
     #[command(after_long_help = crate::cli_help_topics::EXAMPLES_ORIENT)]
     Orient {
-        /// Optional entry ID (or `kb:id`) for a default item brief, or role profile name when `<ID>` is also given
+        /// Optional entry ID (or `kb:id`) for a default item brief, or role profile name (`<ID>` is optional when every profile section is static)
         profile_or_id: Option<String>,
-        /// Focal entry ID (or `kb:id`) when `<PROFILE_OR_ID>` names a declared `orient_profile`
+        /// Focal entry ID (or `kb:id`); required when `<PROFILE_OR_ID>` names a profile with `{id}`-dependent sections
         id: Option<String>,
         /// Filter or disambiguate knowledge base name
         #[arg(short = 'k', long = "kb")]

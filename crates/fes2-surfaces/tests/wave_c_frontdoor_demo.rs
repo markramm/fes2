@@ -48,7 +48,15 @@ fn assert_guided_commands_succeed(
     env_vars: &[(&str, &str)],
     commands: &[Value],
 ) -> TestResult {
-    assert_eq!(commands.len(), 3);
+    assert_eq!(commands.len(), 6);
+    let subcommands: Vec<&str> = commands
+        .iter()
+        .map(|c| c["argv"][3].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        subcommands,
+        vec!["status", "query", "queue", "orient", "meta", "edit"]
+    );
     let argv_for = |idx: usize| -> Vec<&str> {
         commands[idx]["argv"]
             .as_array()
@@ -58,8 +66,25 @@ fn assert_guided_commands_succeed(
             .map(|v| v.as_str().unwrap())
             .collect()
     };
+    // `fes edit` opens $EDITOR; `true` is a no-op editor so the step runs non-interactively.
+    let mut env_vars = env_vars.to_vec();
+    env_vars.push(("EDITOR", "true"));
+    env_vars.push(("VISUAL", "true"));
+    let env_vars = env_vars.as_slice();
 
-    let (c1, o1, e1) = run_fes_with_env(cwd, env_vars, &argv_for(0))?;
+    let (c0, o0, e0) = run_fes_with_env(cwd, env_vars, &argv_for(0))?;
+    assert_eq!(c0, 0, "status step failed: {e0}");
+    let v0: Value = serde_json::from_str(&o0)?;
+    assert_eq!(v0["total_entries"], 4, "v0={v0}");
+
+    let (cq, oq, eq) = run_fes_with_env(cwd, env_vars, &argv_for(1))?;
+    assert_eq!(cq, 0, "query step failed: {eq}");
+    assert!(
+        oq.contains("adr-0001"),
+        "query should surface the ADR: {oq}"
+    );
+
+    let (c1, o1, e1) = run_fes_with_env(cwd, env_vars, &argv_for(2))?;
     assert_eq!(c1, 0, "step 1 failed: {e1}");
     let v1: Value = serde_json::from_str(&o1)?;
     let ready_ids: Vec<&str> = v1["items"]
@@ -70,13 +95,13 @@ fn assert_guided_commands_succeed(
         .collect();
     assert_eq!(ready_ids, vec!["task-1"], "v1={v1}");
 
-    let (c2, o2, e2) = run_fes_with_env(cwd, env_vars, &argv_for(1))?;
+    let (c2, o2, e2) = run_fes_with_env(cwd, env_vars, &argv_for(3))?;
     assert_eq!(c2, 0, "step 2 failed: {e2}");
     let v2: Value = serde_json::from_str(&o2)?;
     assert_eq!(v2["lease"]["worker_id"], "demo-agent", "v2={v2}");
     assert_eq!(v2["focal_entry"]["id"], "task-1", "v2={v2}");
 
-    let (c3, o3, e3) = run_fes_with_env(cwd, env_vars, &argv_for(2))?;
+    let (c3, o3, e3) = run_fes_with_env(cwd, env_vars, &argv_for(4))?;
     assert_eq!(c3, 0, "step 3 failed: {e3}");
     let v3: Value = serde_json::from_str(&o3)?;
     assert!(
@@ -88,6 +113,12 @@ fn assert_guided_commands_succeed(
         diff_str.contains("3.8ms") && diff_str.contains("4.4ms"),
         "expected prior/current diff values in {v3}"
     );
+
+    let (c5, o5, e5) = run_fes_with_env(cwd, env_vars, &argv_for(5))?;
+    assert_eq!(c5, 0, "edit step failed: {e5}");
+    let v5: Value = serde_json::from_str(&o5)?;
+    assert_eq!(v5["id"], "task-1", "v5={v5}");
+    assert_eq!(v5["changed"], false, "v5={v5}");
     Ok(())
 }
 
@@ -114,6 +145,9 @@ fn fes_demo_seeds_isolated_kb_and_all_guided_commands_succeed() -> TestResult {
     let (txt_code, txt_out, txt_err) =
         run_fes_with_env(tmp.path(), &env_vars, &["--format", "text", "demo"])?;
     assert_eq!(txt_code, 0, "demo text failed: {txt_err}");
+    assert!(txt_out.contains(" status"), "{txt_out}");
+    assert!(txt_out.contains(" query blake3"), "{txt_out}");
+    assert!(txt_out.contains(" edit task-1"), "{txt_out}");
     assert!(txt_out.contains("queue ready"), "{txt_out}");
     assert!(
         txt_out.contains("orient dev task-1 --claim demo-agent --budget 400"),

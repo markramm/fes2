@@ -1,4 +1,4 @@
-//! 15-second self-contained `fes demo` walkthrough seeder.
+//! 30-second self-contained `fes demo` walkthrough seeder.
 
 use crate::cli_args::OutputFormat;
 use crate::cli_convert::resolve_actor;
@@ -37,7 +37,7 @@ pub struct DemoOutcome {
     pub commands: Vec<DemoStep>,
 }
 
-/// Seeds a self-contained demo KB and prints a 3-command guided walkthrough.
+/// Seeds a self-contained demo KB and prints a 6-step guided walkthrough.
 pub(crate) fn run_demo_command(dir: Option<&Path>, cwd: &Path, format: OutputFormat) -> i32 {
     match seed_and_build_outcome(dir, cwd) {
         Ok(outcome) => {
@@ -64,52 +64,7 @@ fn seed_and_build_outcome(dir: Option<&Path>, cwd: &Path) -> Result<DemoOutcome,
         }
     };
     let dir_str = canon_dir.to_string_lossy().into_owned();
-    let quoted = shell_quote(&dir_str);
-
-    let commands = vec![
-        DemoStep {
-            step: 1,
-            title: "Inspect dependency-filtered ready work (task-2 is blocked by task-1)",
-            command: format!("fes -C {quoted} queue ready"),
-            argv: vec![
-                "fes".to_owned(),
-                "-C".to_owned(),
-                dir_str.clone(),
-                "queue".to_owned(),
-                "ready".to_owned(),
-            ],
-        },
-        DemoStep {
-            step: 2,
-            title: "Atomically claim WAL lease and load budgeted dev context",
-            command: format!("fes -C {quoted} orient dev task-1 --claim demo-agent --budget 400"),
-            argv: vec![
-                "fes".to_owned(),
-                "-C".to_owned(),
-                dir_str.clone(),
-                "orient".to_owned(),
-                "dev".to_owned(),
-                "task-1".to_owned(),
-                "--claim".to_owned(),
-                "demo-agent".to_owned(),
-                "--budget".to_owned(),
-                "400".to_owned(),
-            ],
-        },
-        DemoStep {
-            step: 3,
-            title: "Inspect prior-vs-current stale verification diff after an edit",
-            command: format!("fes -C {quoted} meta stale-diff adr-0001"),
-            argv: vec![
-                "fes".to_owned(),
-                "-C".to_owned(),
-                dir_str.clone(),
-                "meta".to_owned(),
-                "stale-diff".to_owned(),
-                "adr-0001".to_owned(),
-            ],
-        },
-    ];
+    let commands = build_demo_steps(&dir_str);
 
     Ok(DemoOutcome {
         ok: true,
@@ -122,6 +77,61 @@ fn seed_and_build_outcome(dir: Option<&Path>, cwd: &Path) -> Result<DemoOutcome,
         stale_entry: "adr-0001",
         commands,
     })
+}
+
+/// The guided daily loop: `status` -> `query` -> ready queue -> claim + orient -> stale
+/// verification diff -> `edit`. Every step is `fes -C <dir> <args...>`; `edit` opens `$EDITOR`.
+fn build_demo_steps(dir_str: &str) -> Vec<DemoStep> {
+    const STEPS: [(&str, &[&str]); 6] = [
+        (
+            "See the workspace at a glance: KBs, leases, stale claims, lint, next commands",
+            &["status"],
+        ),
+        (
+            "Search plain Markdown with sub-5ms structured queries",
+            &["query", "blake3"],
+        ),
+        (
+            "Inspect dependency-filtered ready work (task-2 is blocked by task-1)",
+            &["queue", "ready"],
+        ),
+        (
+            "Atomically claim WAL lease and load budgeted dev context",
+            &[
+                "orient",
+                "dev",
+                "task-1",
+                "--claim",
+                "demo-agent",
+                "--budget",
+                "400",
+            ],
+        ),
+        (
+            "Inspect prior-vs-current stale verification diff after an edit (meta verify -> stale)",
+            &["meta", "stale-diff", "adr-0001"],
+        ),
+        (
+            "Edit an entry in $EDITOR; FeS2 syncs, validates, and flags newly stale claims",
+            &["edit", "task-1"],
+        ),
+    ];
+    let quoted = shell_quote(dir_str);
+    STEPS
+        .iter()
+        .enumerate()
+        .map(|(i, (title, args))| {
+            let rendered: Vec<String> = args.iter().map(|a| shell_quote(a)).collect();
+            let mut argv = vec!["fes".to_owned(), "-C".to_owned(), dir_str.to_owned()];
+            argv.extend(args.iter().map(|a| (*a).to_owned()));
+            DemoStep {
+                step: i + 1,
+                title,
+                command: format!("fes -C {quoted} {}", rendered.join(" ")),
+                argv,
+            }
+        })
+        .collect()
 }
 
 fn resolve_or_create_demo_dir(dir: Option<&Path>, cwd: &Path) -> Result<(PathBuf, bool), FesError> {
@@ -520,7 +530,7 @@ fn render_demo_text(outcome: &DemoOutcome) -> String {
         "  - task-1        Ready high-priority backlog item touching comp-patcher & tracking adr-0001".to_owned(),
         "  - task-2        Accepted backlog item blocked by task-1 (filtered out of `queue ready`)".to_owned(),
         String::new(),
-        "Try the 3-command 15-second walkthrough:".to_owned(),
+        "Try the 6-step 30-second walkthrough (`edit` opens $EDITOR; set EDITOR=true to skip):".to_owned(),
     ]);
     for step in &outcome.commands {
         lines.push(format!("  {}. {}", step.step, step.title));
@@ -564,7 +574,7 @@ fn render_demo_markdown(outcome: &DemoOutcome) -> String {
         "- `task-1` — Ready high-priority backlog item touching `comp-patcher` & tracking `adr-0001`".to_owned(),
         "- `task-2` — Accepted backlog item blocked by `task-1`".to_owned(),
         String::new(),
-        "### 15-Second Walkthrough".to_owned(),
+        "### 30-Second Walkthrough".to_owned(),
         String::new(),
         "```bash".to_owned(),
     ]);

@@ -32,6 +32,7 @@ mod request_types;
 pub mod schema;
 pub mod schema_archive;
 pub mod schema_compat;
+pub mod schema_pack;
 pub mod schema_protocols;
 mod schema_validate;
 mod schema_validate_claimable;
@@ -132,6 +133,7 @@ pub use schema::{
 };
 pub use schema_archive::{validate_archive_roots, ArchiveRootKind, ArchiveRootSpec};
 pub use schema_compat::{default_epistemic_role, parse_known_field_type, UnknownFieldType};
+pub use schema_pack::PackMetadata;
 pub use schema_protocols::{ClaimableProtocolSummary, TypeProtocolsSummary};
 pub use schema_validate_orient::validate_safe_name;
 pub use templates::render_init_kb_yaml;
