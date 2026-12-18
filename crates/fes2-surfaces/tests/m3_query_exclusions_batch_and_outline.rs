@@ -116,13 +116,12 @@ impl Fixture {
         cmdline: &str,
         env: &[(&str, &str)],
     ) -> TestResult<(i32, Value, String)> {
-        let args: Vec<&str> = cmdline.split_whitespace().collect();
-        self.run_json(&args, env)
+        self.run_json(&cmdline.split_whitespace().collect::<Vec<_>>(), env)
     }
 
     #[cfg(unix)]
     fn daemon(&self, tag: &str, authz: Option<Arc<dyn Authorizer>>) -> TestResult<DaemonHandle> {
-        Ok(start_daemon(DaemonConfig {
+        let cfg = DaemonConfig {
             cwd: self.root.clone(),
             cache_dir: Some(self.cache_dir.clone()),
             bind: "127.0.0.1:0".into(),
@@ -130,7 +129,8 @@ impl Fixture {
             token_file: Some(self.root.join(format!("{tag}.token"))),
             sync_interval_ms: 60_000,
             authorizer: authz,
-        })?)
+        };
+        Ok(start_daemon(cfg)?)
     }
 }
 
@@ -158,20 +158,17 @@ fn http_req(
     path: &str,
     body: Option<&Value>,
 ) -> TestResult<(u16, Value)> {
-    let mut stream = daemon.open_http_pair_stream()?;
-    let host = daemon.http_addr();
-    let raw = match body {
-        Some(p) => {
-            let s = p.to_string();
-            format!(
-                "{method} {path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{s}",
-                s.len()
-            )
-        }
-        None => format!(
-            "{method} {path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
-        ),
+    let (mut stream, host) = (daemon.open_http_pair_stream()?, daemon.http_addr());
+    let s = body.map(Value::to_string).unwrap_or_default();
+    let hdr = if body.is_some() {
+        format!(
+            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+            s.len()
+        )
+    } else {
+        String::new()
     };
+    let raw = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n{hdr}Connection: close\r\n\r\n{s}");
     stream.write_all(raw.as_bytes())?;
     let mut resp = String::new();
     stream.read_to_string(&mut resp)?;
@@ -180,7 +177,7 @@ fn http_req(
         .lines()
         .next()
         .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|s| s.parse().ok())
+        .and_then(|v| v.parse().ok())
         .ok_or("missing status")?;
     Ok((
         status,
@@ -559,15 +556,9 @@ fn assert_http_outline_and_schema(fx: &Fixture, expected_headings: &Value) -> Te
     assert!(defs["QueryRequest"]["properties"]
         .get("exclude_types")
         .is_some());
-    assert!(defs["QueryOutcome"]["properties"]
-        .get("filters_applied")
-        .is_some());
-    assert!(defs["QueryOutcome"]["properties"]
-        .get("filters_dropped")
-        .is_some());
-    assert!(defs["QueryOutcome"]["properties"]
-        .get("truncated_by")
-        .is_some());
+    for prop in ["filters_applied", "filters_dropped", "truncated_by"] {
+        assert!(defs["QueryOutcome"]["properties"].get(prop).is_some());
+    }
     assert!(
         defs["GetRequest"]["properties"].get("outline").is_some()
             && defs.get("EntryOutline").is_some()
@@ -602,9 +593,7 @@ fn assert_mcp_outline_and_exclusions(fx: &Fixture, expected_headings: &Value) ->
         "note-long"
     );
     assert_eq!(mcp[3]["result"]["isError"], true);
-    assert!(mcp[3]["result"]["content"][0]["text"]
-        .as_str()
-        .unwrap()
-        .contains("INVALID_ARGUMENT"));
+    let err_txt = mcp[3]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(err_txt.contains("INVALID_ARGUMENT"));
     Ok(())
 }

@@ -1,6 +1,4 @@
-// The harness drives the daemon over `DaemonHandle::open_http_pair_stream`,
-// which is Unix-only.
-#![cfg(unix)]
+#![cfg(unix)] // DaemonHandle::open_http_pair_stream is Unix-only.
 #![allow(clippy::unwrap_used)]
 use fes2_model::param_bounds::{
     MAX_BUDGET_WORDS, MAX_LEASE_TTL_SECS, MAX_NEIGHBOR_DEPTH, MAX_QUERY_LIMIT, MAX_QUERY_OFFSET,
@@ -28,38 +26,32 @@ impl Harness {
         let kb_dir = tmp.path().join("proj");
         let cache_dir = tmp.path().join("cache");
         let token_file = tmp.path().join("daemon.token");
-        let (c1, _, e1) = run_fes_raw(
-            tmp.path(),
-            &cache_dir,
-            &[
-                "init",
-                kb_dir.to_str().unwrap(),
-                "--name",
-                "proj",
-                "--template",
-                "software",
-            ],
-        )?;
+        let init_args = [
+            "init",
+            kb_dir.to_str().unwrap(),
+            "--name",
+            "proj",
+            "--template",
+            "software",
+        ];
+        let (c1, _, e1) = run_fes_raw(tmp.path(), &cache_dir, &init_args)?;
         assert_eq!(c1, 0, "init failed: {e1}");
-        let (c2, _, e2) = run_fes_raw(
-            &kb_dir,
-            &cache_dir,
-            &[
-                "create",
-                "-t",
-                "backlog_item",
-                "--id",
-                "task-1",
-                "--title",
-                "Initial Task",
-                "-f",
-                "kind=feature",
-                "-f",
-                "status=accepted",
-                "--body",
-                "Body text.",
-            ],
-        )?;
+        let create_args = [
+            "create",
+            "-t",
+            "backlog_item",
+            "--id",
+            "task-1",
+            "--title",
+            "Initial Task",
+            "-f",
+            "kind=feature",
+            "-f",
+            "status=accepted",
+            "--body",
+            "Body text.",
+        ];
+        let (c2, _, e2) = run_fes_raw(&kb_dir, &cache_dir, &create_args)?;
         assert_eq!(c2, 0, "create failed: {e2}");
         let daemon = start_daemon(DaemonConfig {
             cwd: kb_dir.clone(),
