@@ -121,7 +121,7 @@ where
             let event = event_for_request(&req_done, &outcome);
             let text = summarize_outcome_for_mcp(&outcome);
             let structured =
-                crate::render_outline::outcome_to_json_value_for_request(&req_done, &outcome);
+                crate::render_json::outcome_to_json_value_for_request(&req_done, &outcome);
             McpDispatchResult {
                 response: Some(json_rpc_ok(
                     req_id,

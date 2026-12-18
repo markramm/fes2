@@ -2,6 +2,7 @@ use crate::cli_args::OutputFormat;
 use crate::render_artifact::{
     render_artifact_attach_text, render_artifact_slice_text, render_artifact_verify_text,
 };
+use crate::render_json::{outcome_value_for_render, render_jsonl_outcome};
 use crate::render_markdown::render_markdown_outcome;
 use crate::render_meta::{
     format_query_hit_fields, render_meta_inline_text, render_meta_stale_diff_text,
@@ -9,8 +10,7 @@ use crate::render_meta::{
 };
 use crate::render_orient::render_orient_text;
 use crate::render_outline::{
-    append_query_transparency_text, hit_model_truncation_tag, outcome_value_for_render,
-    render_entry_outline_text, render_jsonl_outcome,
+    append_query_transparency_text, hit_model_truncation_tag, render_entry_outline_text,
 };
 use crate::render_queue::{
     render_commit_text, render_lease_text, render_queue_asks_text, render_queue_board_text,

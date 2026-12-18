@@ -7,7 +7,7 @@ use crate::daemon_http_wire::{
     write_json_response, write_unsupported_media_type, HttpRequest, HttpStream,
 };
 use crate::mcp::handle_mcp_message_with;
-use crate::render_outline::{entry_fields_hide_mask, rpc_envelope_to_json_value_with_mask};
+use crate::render_json::{entry_fields_hide_mask, rpc_envelope_to_json_value_with_mask};
 use fes2_model::{ErrorCode, FesError, PatchOp, Principal, Request, RpcEnvelope};
 use serde_json::{json, Value};
 use std::io::Write;
@@ -26,7 +26,7 @@ fn execute_rpc_to_envelope_value(
         Ok(out) => RpcEnvelope::success(out),
         Err(err) => RpcEnvelope::failure(err),
     };
-    rpc_envelope_to_json_value_with_mask(&env, hide_mask.as_deref())
+    rpc_envelope_to_json_value_with_mask(&env, hide_mask.as_ref())
 }
 
 pub(crate) fn handle_rpc(

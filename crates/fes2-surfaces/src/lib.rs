@@ -46,6 +46,7 @@ mod mcp_write_tools;
 mod proviso_common;
 pub mod render;
 mod render_artifact;
+mod render_json;
 mod render_markdown;
 mod render_markdown_ops;
 mod render_markdown_queue;
@@ -234,8 +235,7 @@ fn format_unreadable_kbs_warning(unreadable: &[fes2_model::UnreadableKb]) -> Str
 }
 
 fn should_hide_entry_fields(request: &Request) -> bool {
-    render_outline::entry_fields_hide_mask(request)
-        .is_some_and(|mask| mask.first().copied().unwrap_or(false))
+    render_json::entry_fields_hide_mask(request).is_some_and(|mask| mask.hides_first())
 }
 
 fn dispatch_transport_command(
@@ -397,7 +397,7 @@ fn run_batch_stdin(cwd: &Path) -> i32 {
         match exec_batch_step(cwd, &engine, &mut session, full_argv) {
             Ok((hide_mask, outcome)) => {
                 let result_val =
-                    render_outline::outcome_to_json_value_with_mask(&outcome, hide_mask.as_deref());
+                    render_json::outcome_to_json_value_with_mask(&outcome, hide_mask.as_ref());
                 let line_json = serde_json::to_string(
                     &json!({ "ok": true, "step": idx, "result": result_val }),
                 )
@@ -427,12 +427,12 @@ fn exec_batch_step(
     engine: &Engine,
     session: &mut Option<fes2_engine::EngineSession>,
     full_argv: Vec<String>,
-) -> Result<(Option<Vec<bool>>, Outcome), FesError> {
+) -> Result<(Option<render_json::EntryFieldsHideMask>, Outcome), FesError> {
     let principal = fes2_model::Principal::local(cli_convert::resolve_actor(None));
     let sub_cli = Cli::try_parse_from(full_argv)
         .map_err(|ce| FesError::new(ErrorCode::InvalidArgument, ce.to_string()))?;
     let req = into_engine_request(sub_cli.command, cwd)?;
-    let hide_mask = render_outline::entry_fields_hide_mask(&req);
+    let hide_mask = render_json::entry_fields_hide_mask(&req);
     let outcome = match req {
         Request::Init(_) | Request::Feedback(_) | Request::Migrate(_) | Request::CacheGc(_) => {
             engine.execute_as(&principal, req)?

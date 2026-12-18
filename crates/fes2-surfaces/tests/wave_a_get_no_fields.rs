@@ -153,25 +153,29 @@ impl Fixture {
             .collect())
     }
 
-    fn daemon(&self) -> TestResult<DaemonHandle> {
+    fn daemon_with_socket(&self, socket: Option<PathBuf>) -> TestResult<DaemonHandle> {
         Ok(start_daemon(DaemonConfig {
             cwd: self.root.clone(),
             cache_dir: Some(self.cache_dir.clone()),
             bind: "127.0.0.1:0".into(),
-            socket: None,
+            socket,
             token_file: Some(self.root.join("serve.token")),
             sync_interval_ms: 60_000,
             authorizer: None,
         })?)
     }
+
+    fn daemon(&self) -> TestResult<DaemonHandle> {
+        self.daemon_with_socket(None)
+    }
 }
 
-fn post_rpc(daemon: &DaemonHandle, req: &Value) -> TestResult<(u16, Value)> {
+fn post_rpc_path(daemon: &DaemonHandle, path: &str, req: &Value) -> TestResult<(u16, Value)> {
     let mut stream = daemon.open_http_pair_stream()?;
     let host = daemon.http_addr();
     let payload = req.to_string();
     let raw = format!(
-        "POST /api/v2/rpc HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+        "POST {path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
         daemon.token(),
         payload.len()
     );
@@ -188,6 +192,13 @@ fn post_rpc(daemon: &DaemonHandle, req: &Value) -> TestResult<(u16, Value)> {
         .and_then(|s| s.parse().ok())
         .ok_or("missing status")?;
     Ok((status, serde_json::from_str(body)?))
+}
+
+fn assert_no_fields(val: &Value, ctx: &str) {
+    assert!(
+        val.as_object().and_then(|o| o.get("fields")).is_none(),
+        "expected 'fields' omitted ({ctx}): {val}"
+    );
 }
 
 #[test]
@@ -208,17 +219,13 @@ fn get_no_fields_omits_fields_for_single_entry_formats() -> TestResult {
         let (jc, jout, jerr) = fx.run_cli(&json_args, None)?;
         assert_eq!(jc, 0, "json failed: {jerr}");
         let jval: Value = serde_json::from_str(&jout)?;
-        assert!(
-            jval.as_object().unwrap().get("fields").is_none(),
-            "expected 'fields' omitted in json ({extra:?}): {jval}"
-        );
+        assert_no_fields(&jval, "json");
         assert!(jval["body"]
             .as_str()
             .unwrap()
             .contains("First body paragraph."));
     }
 
-    // `--no-fields` + `--with-meta-fields` omits `fields` while preserving `meta_fields`
     let (mfc, mfout, mferr) = fx.run_cli(
         &[
             "--format",
@@ -232,16 +239,9 @@ fn get_no_fields_omits_fields_for_single_entry_formats() -> TestResult {
     )?;
     assert_eq!(mfc, 0, "with-meta-fields failed: {mferr}");
     let mfval: Value = serde_json::from_str(&mfout)?;
-    assert!(
-        mfval.as_object().unwrap().get("fields").is_none(),
-        "{mfval}"
-    );
-    assert!(
-        mfval.as_object().unwrap().get("meta_fields").is_some(),
-        "{mfval}"
-    );
+    assert_no_fields(&mfval, "with-meta-fields");
+    assert!(mfval.get("meta_fields").is_some(), "{mfval}");
 
-    // `--no-fields` + `--outline` omits `fields` while preserving `outline`
     let (oc, oout, oerr) = fx.run_cli(
         &[
             "--format",
@@ -255,20 +255,15 @@ fn get_no_fields_omits_fields_for_single_entry_formats() -> TestResult {
     )?;
     assert_eq!(oc, 0, "outline failed: {oerr}");
     let oval: Value = serde_json::from_str(&oout)?;
-    assert!(oval.as_object().unwrap().get("fields").is_none(), "{oval}");
+    assert_no_fields(&oval, "outline");
     assert_eq!(oval["outline"]["headings"][0]["text"], "Heading One");
 
-    // JSONL, YAML, Markdown, Text single entry
     let (jlc, jlout, jlerr) = fx.run_cli(
         &["--format", "jsonl", "get", "alpha:c-1", "--no-fields"],
         None,
     )?;
     assert_eq!(jlc, 0, "jsonl failed: {jlerr}");
-    let jlval: Value = serde_json::from_str(jlout.trim())?;
-    assert!(
-        jlval.as_object().unwrap().get("fields").is_none(),
-        "{jlval}"
-    );
+    assert_no_fields(&serde_json::from_str(jlout.trim())?, "jsonl");
 
     let (yc, yout, yerr) = fx.run_cli(
         &["--format", "yaml", "get", "alpha:c-1", "--no-fields"],
@@ -313,10 +308,7 @@ fn get_no_fields_omits_fields_for_stdin_get_many_and_batch() -> TestResult {
     let items = bjarr.as_array().unwrap();
     assert_eq!(items.len(), 2);
     for item in items {
-        assert!(
-            item.as_object().unwrap().get("fields").is_none(),
-            "expected 'fields' omitted on get - json item: {item}"
-        );
+        assert_no_fields(item, "get - json");
     }
 
     let (bjlc, bjlout, bjlerr) = fx.run_cli(
@@ -331,10 +323,7 @@ fn get_no_fields_omits_fields_for_stdin_get_many_and_batch() -> TestResult {
         .collect();
     assert_eq!(jlines.len(), 2);
     for line in &jlines {
-        assert!(
-            line.as_object().unwrap().get("fields").is_none(),
-            "expected 'fields' omitted on get - jsonl line: {line}"
-        );
+        assert_no_fields(line, "get - jsonl");
     }
 
     let (byc, byout, byerr) = fx.run_cli(
@@ -378,13 +367,9 @@ fn get_no_fields_omits_fields_for_stdin_get_many_and_batch() -> TestResult {
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
     assert_eq!(b_lines.len(), 2);
-    assert!(b_lines[0]["result"]
-        .as_object()
-        .unwrap()
-        .get("fields")
-        .is_none());
+    assert_no_fields(&b_lines[0]["result"], "batch[0]");
     for entry in b_lines[1]["result"].as_array().unwrap() {
-        assert!(entry.as_object().unwrap().get("fields").is_none());
+        assert_no_fields(entry, "batch[1]");
     }
 
     Ok(())
@@ -416,44 +401,36 @@ fn get_no_fields_omits_fields_across_mcp_and_http_rpc() -> TestResult {
     );
 
     assert_eq!(resps[2]["result"]["isError"], false);
-    let single_sc = resps[2]["result"]["structuredContent"].as_object().unwrap();
-    assert!(
-        single_sc.get("fields").is_none(),
-        "MCP kb_get include_fields:false must omit 'fields': {:?}",
-        resps[2]
-    );
+    assert_no_fields(&resps[2]["result"]["structuredContent"], "MCP single");
 
     assert_eq!(resps[3]["result"]["isError"], false);
     let batch_sc = resps[3]["result"]["structuredContent"].as_array().unwrap();
     assert_eq!(batch_sc.len(), 2);
     for item in batch_sc {
-        assert!(
-            item.as_object().unwrap().get("fields").is_none(),
-            "MCP kb_get ids + include_fields:false must omit 'fields': {item}"
-        );
+        assert_no_fields(item, "MCP batch");
     }
 
     // 2. HTTP RPC `/api/v2/rpc` (`get` + `get_many`, including mixed `include_fields`)
     let daemon = fx.daemon()?;
-    let (s_def, r_def) = post_rpc(
+    let (s_def, r_def) = post_rpc_path(
         &daemon,
+        "/api/v2/rpc",
         &json!({"op": "get", "params": {"kb": "alpha", "id": "c-1"}}),
     )?;
     assert_eq!(s_def, 200);
     assert_eq!(r_def["result"]["fields"]["priority"], 7);
 
-    let (s_no, r_no) = post_rpc(
+    let (s_no, r_no) = post_rpc_path(
         &daemon,
+        "/api/v2/rpc",
         &json!({"op": "get", "params": {"kb": "alpha", "id": "c-1", "include_fields": false}}),
     )?;
     assert_eq!(s_no, 200);
-    assert!(
-        r_no["result"].as_object().unwrap().get("fields").is_none(),
-        "HTTP RPC get include_fields:false must omit 'fields': {r_no}"
-    );
+    assert_no_fields(&r_no["result"], "HTTP RPC get");
 
-    let (s_many, r_many) = post_rpc(
+    let (s_many, r_many) = post_rpc_path(
         &daemon,
+        "/api/v2/rpc",
         &json!({
             "op": "get_many",
             "params": [
@@ -465,12 +442,108 @@ fn get_no_fields_omits_fields_across_mcp_and_http_rpc() -> TestResult {
     assert_eq!(s_many, 200);
     let many_arr = r_many["result"].as_array().unwrap();
     assert_eq!(many_arr.len(), 2);
-    assert!(
-        many_arr[0].as_object().unwrap().get("fields").is_none(),
-        "HTTP RPC get_many[0] include_fields:false must omit 'fields': {}",
-        many_arr[0]
-    );
+    assert_no_fields(&many_arr[0], "HTTP RPC get_many[0]");
     assert_eq!(many_arr[1]["fields"]["priority"], 3);
+
+    daemon.shutdown();
+    Ok(())
+}
+
+#[test]
+fn get_no_fields_omits_fields_in_http_rpc_batch_and_reversed_mixed_get_many() -> TestResult {
+    let fx = Fixture::new()?;
+    let daemon = fx.daemon()?;
+
+    let (status, batch_val) = post_rpc_path(
+        &daemon,
+        "/api/v2/rpc/batch",
+        &json!([
+            {"op": "get", "params": {"kb": "alpha", "id": "c-1", "include_fields": false}},
+            {"op": "get", "params": {"kb": "alpha", "id": "c-1", "include_fields": true}},
+            {
+                "op": "get_many",
+                "params": [
+                    {"kb": "alpha", "id": "c-1", "include_fields": true},
+                    {"kb": "alpha", "id": "c-2", "include_fields": false}
+                ]
+            }
+        ]),
+    )?;
+    assert_eq!(status, 200);
+    let items = batch_val.as_array().unwrap();
+    assert_eq!(items.len(), 3);
+    assert!(
+        items[0]["result"]
+            .as_object()
+            .unwrap()
+            .get("fields")
+            .is_none(),
+        "batch[0] must omit fields: {}",
+        items[0]
+    );
+    assert_eq!(items[1]["result"]["fields"]["priority"], 7);
+
+    let mixed = items[2]["result"].as_array().unwrap();
+    assert_eq!(mixed.len(), 2);
+    assert_eq!(mixed[0]["fields"]["priority"], 7);
+    assert!(
+        mixed[1].as_object().unwrap().get("fields").is_none(),
+        "batch[2][1] reversed mixed get_many must omit fields: {}",
+        mixed[1]
+    );
+
+    daemon.shutdown();
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn get_no_fields_unix_socket_and_rpc_envelope_roundtrip_without_fields() -> TestResult {
+    use fes2_model::{Outcome, RpcEnvelope};
+    use std::io::{BufRead, BufReader};
+
+    let fx = Fixture::new()?;
+    let daemon = fx.daemon()?;
+
+    // 1. Unix RPC wire request with `include_fields: false` omits `"fields"` and round-trips via `RpcEnvelope::from_json_str`
+    let wire_req = json!({
+        "cwd": fx.root,
+        "request": {
+            "op": "get",
+            "params": { "kb": "alpha", "id": "c-1", "include_fields": false }
+        }
+    });
+    let mut sock = daemon.open_unix_pair_stream()?;
+    writeln!(sock, "{wire_req}")?;
+    sock.flush()?;
+    let mut raw_line = String::new();
+    BufReader::new(sock).read_line(&mut raw_line)?;
+    let raw_val: Value = serde_json::from_str(&raw_line)?;
+    assert_eq!(raw_val["ok"], true);
+    assert_no_fields(&raw_val["result"], "Unix socket get");
+
+    let parsed_env = RpcEnvelope::from_json_str(&raw_line)?;
+    assert!(parsed_env.ok);
+    let Some(Outcome::Entry(entry)) = parsed_env.result else {
+        panic!("expected Outcome::Entry");
+    };
+    assert!(entry.fields.is_empty());
+
+    // 2. Unmasked Unix RPC (`include_fields: true`) preserves `"fields"`
+    let wire_default = json!({
+        "cwd": fx.root,
+        "request": {
+            "op": "get",
+            "params": { "kb": "alpha", "id": "c-1", "include_fields": true }
+        }
+    });
+    let mut sock_def = daemon.open_unix_pair_stream()?;
+    writeln!(sock_def, "{wire_default}")?;
+    sock_def.flush()?;
+    let mut def_line = String::new();
+    BufReader::new(sock_def).read_line(&mut def_line)?;
+    let def_val: Value = serde_json::from_str(&def_line)?;
+    assert_eq!(def_val["result"]["fields"]["priority"], 7);
 
     daemon.shutdown();
     Ok(())
