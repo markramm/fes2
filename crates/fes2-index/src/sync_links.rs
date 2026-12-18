@@ -94,9 +94,9 @@ pub(crate) fn has_earlier_indexed_path(
 
 pub(crate) fn collect_supported_meta_files(
     src: &KbDiskSource<'_>,
-) -> Result<Vec<DiskFileStat>, FesError> {
+) -> Result<(Vec<DiskFileStat>, bool), FesError> {
     if src.schema.has_unsupported_meta_format() {
-        Ok(Vec::new())
+        Ok((Vec::new(), false))
     } else {
         collect_meta_files(src.root_dir)
     }

@@ -1,13 +1,17 @@
+#[path = "vec_search.rs"]
+mod vec_search;
+
+pub(crate) use vec_search::search_cosine_chunks_with_plan;
+
 use crate::schema_sql::SqliteIndex;
 use crate::semantic_embed::Embedder;
 use crate::sync_entry::sql_err;
 use crate::vec_chunker::{
-    chunk_entry_passages, dot_product_le_bytes, f32_slice_to_le_bytes, l2_normalize,
-    DEFAULT_CHUNK_MAX_CHARS, DEFAULT_CHUNK_OVERLAP_CHARS,
+    chunk_entry_passages, f32_slice_to_le_bytes, l2_normalize, DEFAULT_CHUNK_MAX_CHARS,
+    DEFAULT_CHUNK_OVERLAP_CHARS,
 };
 use fes2_model::{ErrorCode, FesError};
 use rusqlite::{params, TransactionBehavior};
-use std::collections::HashMap;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct VecSyncStats {
@@ -368,88 +372,7 @@ pub fn search_cosine_chunks(
     model_id: &str,
     query_vec: &[f32],
 ) -> Result<Vec<SemanticEntryHit>, FesError> {
-    if searched_kbs.is_empty() || query_vec.is_empty() {
-        return Ok(Vec::new());
-    }
-    verify_stored_vector_dimensions(index, searched_kbs, model_id, query_vec.len())?;
-    let mut placeholders = Vec::with_capacity(searched_kbs.len());
-    for i in 0..searched_kbs.len() {
-        placeholders.push(format!("?{}", i + 2));
-    }
-    let sql = format!(
-        "SELECT e.entry_rowid, v.char_start, v.char_end, v.vec_blob, v.dim, e.kb
-         FROM idx_vec_chunk v
-         JOIN idx_entry e
-           ON e.kb = v.kb AND e.id = v.id AND e.content_hash = v.content_hash
-         WHERE v.model_id = ?1 AND e.kb IN ({})",
-        placeholders.join(", ")
-    );
-    let conn = index.connection();
-    let mut stmt = conn.prepare(&sql).map_err(sql_err)?;
-    let mut params_vec: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(1 + searched_kbs.len());
-    params_vec.push(&model_id);
-    for kb in searched_kbs {
-        params_vec.push(kb);
-    }
-
-    let rows = stmt
-        .query_map(rusqlite::params_from_iter(params_vec), |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, Vec<u8>>(3)?,
-                r.get::<_, i64>(4)?,
-                r.get::<_, String>(5)?,
-            ))
-        })
-        .map_err(sql_err)?;
-
-    let mut best_by_entry: HashMap<i64, SemanticEntryHit> = HashMap::new();
-    for row in rows {
-        let (entry_rowid, c_start, c_end, blob, stored_dim, kb) = row.map_err(sql_err)?;
-        let Some(cos_sim) = dot_product_le_bytes(query_vec, &blob) else {
-            return Err(FesError::new(
-                ErrorCode::SchemaMismatch,
-                format!(
-                    "vector blob length mismatch in KB '{kb}': stored dim={stored_dim} ({} bytes) != expected dim={} ({} bytes) for model '{model_id}'",
-                    blob.len(),
-                    query_vec.len(),
-                    query_vec.len() * 4
-                ),
-            )
-            .with_suggestion(
-                "Rebuild cached embeddings with `fes sync --embed` to regenerate vectors for the active model.",
-            ));
-        };
-        let char_start = usize::try_from(c_start).unwrap_or(0);
-        let char_end = usize::try_from(c_end).unwrap_or(0);
-        best_by_entry
-            .entry(entry_rowid)
-            .and_modify(|cur| {
-                cur.chunk_count += 1;
-                if cos_sim > cur.cos_sim {
-                    cur.cos_sim = cos_sim;
-                    cur.char_start = char_start;
-                    cur.char_end = char_end;
-                }
-            })
-            .or_insert(SemanticEntryHit {
-                entry_rowid,
-                cos_sim,
-                char_start,
-                char_end,
-                chunk_count: 1,
-            });
-    }
-
-    let mut ranked: Vec<SemanticEntryHit> = best_by_entry.into_values().collect();
-    ranked.sort_by(|a, b| {
-        b.cos_sim
-            .total_cmp(&a.cos_sim)
-            .then_with(|| a.entry_rowid.cmp(&b.entry_rowid))
-    });
-    Ok(ranked)
+    Ok(search_cosine_chunks_with_plan(index, searched_kbs, None, model_id, query_vec)?.0)
 }
 
 #[cfg(test)]

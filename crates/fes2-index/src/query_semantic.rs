@@ -1,5 +1,6 @@
 use crate::query::{LexicalCandidate, SearchBackend};
 use crate::query_sort::{CandidateRow, SortSpec};
+use crate::query_sql::SqlFilterPlan;
 use crate::schema_sql::SqliteIndex;
 #[cfg(feature = "semantic")]
 use crate::semantic_embed::{default_embedder, default_reranker};
@@ -14,7 +15,7 @@ use crate::vec_chunker::{
 use crate::vec_store::SemanticEntryHit;
 #[cfg(feature = "semantic")]
 use crate::vec_store::{
-    find_unembedded_kbs, has_any_embedded_chunks, search_cosine_chunks,
+    find_unembedded_kbs, has_any_embedded_chunks, search_cosine_chunks_with_plan,
     verify_stored_vector_dimensions,
 };
 #[cfg(not(feature = "semantic"))]
@@ -68,14 +69,14 @@ pub(crate) fn ensure_semantic_feature_available(req: &QueryRequest) -> Result<()
 pub(crate) fn fetch_candidates_for_text<B: SearchBackend>(
     backend: &B,
     index: &SqliteIndex,
-    searched_kbs: &[String],
+    (searched_kbs, qraw): (&[String], &str),
     req: &QueryRequest,
-    qraw: &str,
+    sql_plan: &SqlFilterPlan,
     ctx: &SemanticQueryContext<'_>,
 ) -> Result<SemanticFetchOutput, FesError> {
     ensure_semantic_feature_available(req)?;
     #[cfg(not(feature = "semantic"))]
-    let _ = ctx;
+    let _ = (sql_plan, ctx);
     match req.mode {
         SearchMode::Lexical => {
             let lex = backend.search_lexical(index, searched_kbs, qraw)?;
@@ -95,9 +96,9 @@ pub(crate) fn fetch_candidates_for_text<B: SearchBackend>(
             })
         }
         #[cfg(feature = "semantic")]
-        SearchMode::Semantic => fetch_semantic_only(index, searched_kbs, qraw, ctx),
+        SearchMode::Semantic => fetch_semantic_only(index, searched_kbs, qraw, sql_plan, ctx),
         #[cfg(feature = "semantic")]
-        SearchMode::Hybrid => fetch_hybrid(backend, index, searched_kbs, qraw, ctx),
+        SearchMode::Hybrid => fetch_hybrid(backend, index, (searched_kbs, qraw), sql_plan, ctx),
         #[cfg(not(feature = "semantic"))]
         SearchMode::Semantic | SearchMode::Hybrid => Err(FesError::new(
             ErrorCode::InvalidArgument,
@@ -111,6 +112,7 @@ fn fetch_semantic_only(
     index: &SqliteIndex,
     searched_kbs: &[String],
     qraw: &str,
+    sql_plan: &SqlFilterPlan,
     ctx: &SemanticQueryContext<'_>,
 ) -> Result<SemanticFetchOutput, FesError> {
     let owned_emb;
@@ -130,7 +132,14 @@ fn fetch_semantic_only(
     let sem_ranked = if has_any_embedded {
         let mut q_vec = embedder.embed_query(qraw)?;
         l2_normalize(&mut q_vec);
-        search_cosine_chunks(index, searched_kbs, embedder.model_id(), &q_vec)?
+        search_cosine_chunks_with_plan(
+            index,
+            searched_kbs,
+            Some(sql_plan),
+            embedder.model_id(),
+            &q_vec,
+        )?
+        .0
     } else {
         Vec::new()
     };
@@ -164,8 +173,8 @@ fn fetch_semantic_only(
 fn fetch_hybrid<B: SearchBackend>(
     backend: &B,
     index: &SqliteIndex,
-    searched_kbs: &[String],
-    qraw: &str,
+    (searched_kbs, qraw): (&[String], &str),
+    sql_plan: &SqlFilterPlan,
     ctx: &SemanticQueryContext<'_>,
 ) -> Result<SemanticFetchOutput, FesError> {
     let lex = backend.search_lexical(index, searched_kbs, qraw)?;
@@ -186,7 +195,14 @@ fn fetch_hybrid<B: SearchBackend>(
     let sem_ranked = if has_any_embedded {
         let mut q_vec = embedder.embed_query(qraw)?;
         l2_normalize(&mut q_vec);
-        search_cosine_chunks(index, searched_kbs, embedder.model_id(), &q_vec)?
+        search_cosine_chunks_with_plan(
+            index,
+            searched_kbs,
+            Some(sql_plan),
+            embedder.model_id(),
+            &q_vec,
+        )?
+        .0
     } else {
         Vec::new()
     };

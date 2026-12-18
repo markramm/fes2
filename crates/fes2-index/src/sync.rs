@@ -1,19 +1,20 @@
-use crate::fs_scan::{
-    collect_artifact_manifest_stat, collect_markdown_files, load_artifact_superseded_layers,
-    DiskFileStat,
-};
+#[path = "sync_artifact.rs"]
+mod sync_artifact;
+
+use crate::fs_scan::{collect_artifact_manifest_stat, collect_markdown_files, DiskFileStat};
 use crate::protocol_store::purge_kb_protocol_rows;
 use crate::schema_sql::SqliteIndex;
-use crate::sync_entry::{delete_entry_rows, index_single_md_file, sql_err};
+use crate::sync_entry::{delete_entry_rows, index_single_md_file, sql_err, MdSyncContext};
 use crate::sync_links::{
     begin_immediate_sync_tx, collect_prev_md_ids, collect_supported_meta_files,
     compute_changed_paths, compute_schema_hash, insert_meta_records, resolve_hashed_meta_entry_id,
     stats_with_warnings,
 };
-use fes2_model::{EntryId, FesError, KbSchema, SupersededLayerIndex};
+use fes2_model::{EntryId, FesError, KbSchema, MetaRecord};
 use rusqlite::{params, Connection, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use sync_artifact::sync_and_load_artifact_manifest;
 
 pub struct KbDiskSource<'a> {
     pub kb_name: &'a str,
@@ -40,7 +41,7 @@ impl SqliteIndex {
         let has_rtree = self.has_rtree_support();
         let meta_warning = src.schema.unsupported_meta_format_warning(src.kb_name);
         let md_files = collect_markdown_files(src.root_dir, src.schema)?;
-        let meta_files = collect_supported_meta_files(src)?;
+        let (meta_files, meta_dir_verified) = collect_supported_meta_files(src)?;
         let (manifest_stat, manifest_warning) = collect_artifact_manifest_stat(src.root_dir)?;
         let pre_registered_kbs = self.known_library_kbs.clone();
 
@@ -98,7 +99,7 @@ impl SqliteIndex {
             &stored_stats,
             (&mut stats, &mut dirty_entry_ids),
         )?;
-        sync_meta_files(
+        let dirty_meta_by_fname = sync_meta_files(
             &tx,
             src.kb_name,
             force_full,
@@ -106,24 +107,27 @@ impl SqliteIndex {
             &stored_stats,
             (&mut dirty_entry_ids, &mut stats.warnings),
         )?;
-        sync_artifact_manifest_stat(
+        let superseded_layers = sync_and_load_artifact_manifest(
             &tx,
             src.kb_name,
             force_full,
             manifest_stat.as_ref(),
             &stored_stats,
-            &mut dirty_entry_ids,
+            (&mut dirty_entry_ids, &mut stats.warnings),
         )?;
-        let superseded_layers = load_artifact_superseded_layers(
-            src.kb_name,
-            manifest_stat.as_ref(),
-            &mut stats.warnings,
-        );
+        let known_meta_fnames_lower = collect_meta_fnames_lower(&meta_files);
+        let md_ctx = MdSyncContext {
+            known_kbs: &known_kbs,
+            superseded_layers: &superseded_layers,
+            dirty_meta_by_fname: &dirty_meta_by_fname,
+            known_meta_fnames_lower: &known_meta_fnames_lower,
+            meta_dir_verified,
+        };
         sync_markdown_files(
             &tx,
             src,
             (has_rtree, force_full),
-            (&md_files, &stored_stats, &known_kbs, &superseded_layers),
+            (&md_files, &stored_stats, &md_ctx),
             (&prev_md_ids, &mut dirty_entry_ids, &mut stats),
         )?;
         tx.commit().map_err(sql_err)?;
@@ -179,11 +183,10 @@ fn sync_markdown_files(
     tx: &Transaction<'_>,
     src: &KbDiskSource<'_>,
     (has_rtree, force_full): (bool, bool),
-    (md_files, stored_stats, known_kbs, superseded_layers): (
+    (md_files, stored_stats, md_ctx): (
         &[DiskFileStat],
         &BTreeMap<String, StoredFileStat>,
-        &[String],
-        &SupersededLayerIndex,
+        &MdSyncContext<'_>,
     ),
     (prev_md_ids, dirty_entry_ids, stats): (
         &BTreeSet<String>,
@@ -228,7 +231,7 @@ fn sync_markdown_files(
             f,
             &mut deleted_ids,
             has_rtree,
-            (known_kbs, superseded_layers, &mut stats.warnings),
+            (md_ctx, &mut stats.warnings),
         )? {
             dirty_entry_ids.insert(indexed_id.clone());
             reindexed_ids.insert(indexed_id.clone());
@@ -313,44 +316,12 @@ fn is_kb_unchanged(
         })
 }
 
-fn sync_artifact_manifest_stat(
-    tx: &Transaction<'_>,
-    kb: &str,
-    force_full: bool,
-    manifest_stat: Option<&DiskFileStat>,
-    stored_stats: &BTreeMap<String, StoredFileStat>,
-    dirty_entry_ids: &mut BTreeSet<String>,
-) -> Result<(), FesError> {
-    const MANIFEST_REL: &str = ".kb/artifacts/manifest.jsonl";
-    let changed = match (manifest_stat, stored_stats.get(MANIFEST_REL)) {
-        (Some(ms), Some(st)) => force_full || st.mtime_ns != ms.mtime_ns || st.size != ms.size,
-        (Some(_), None) | (None, Some(_)) => true,
-        (None, None) => false,
-    };
-    if !changed {
-        return Ok(());
-    }
-    if let Some(ms) = manifest_stat {
-        upsert_file_stat(tx, kb, ms, "artifact_manifest", "")?;
-    } else {
-        tx.execute(
-            "DELETE FROM idx_file_stat WHERE kb = ?1 AND rel_path = ?2",
-            params![kb, MANIFEST_REL],
-        )
-        .map_err(sql_err)?;
-    }
-    if !force_full {
-        let mut stmt = tx
-            .prepare("SELECT DISTINCT id FROM idx_meta_record WHERE kb = ?1")
-            .map_err(sql_err)?;
-        let rows = stmt
-            .query_map(params![kb], |r| r.get::<_, String>(0))
-            .map_err(sql_err)?;
-        for row in rows {
-            dirty_entry_ids.insert(row.map_err(sql_err)?);
-        }
-    }
-    Ok(())
+fn collect_meta_fnames_lower(meta_files: &[DiskFileStat]) -> BTreeSet<String> {
+    meta_files
+        .iter()
+        .filter_map(|mf| mf.abs_path.file_name().and_then(|n| n.to_str()))
+        .map(str::to_ascii_lowercase)
+        .collect()
 }
 
 fn remove_deleted_files(
@@ -402,7 +373,8 @@ fn sync_meta_files(
     meta_files: &[DiskFileStat],
     stored_stats: &BTreeMap<String, StoredFileStat>,
     (dirty_entry_ids, warnings): (&mut BTreeSet<String>, &mut Vec<String>),
-) -> Result<(), FesError> {
+) -> Result<BTreeMap<String, Vec<MetaRecord>>, FesError> {
+    let mut parsed_by_fname = BTreeMap::new();
     for mf in meta_files {
         let unchanged = !force_full
             && stored_stats
@@ -462,7 +434,7 @@ fn sync_meta_files(
             Ok(raw) => {
                 let ledger = fes2_model::parse_meta_jsonl_bytes_tolerant(&raw);
                 insert_meta_records(tx, kb, &eid_str, &ledger.active_records)?;
-                if let Some(first) = ledger.skipped_lines.first() {
+                let kind_label = if let Some(first) = ledger.skipped_lines.first() {
                     warnings.push(format!(
                         "{kb}:{}: corrupt meta ledger ({} malformed line(s); first at line {}: {})",
                         mf.rel_path,
@@ -473,19 +445,22 @@ fn sync_meta_files(
                     "corrupt_meta"
                 } else {
                     "meta"
-                }
+                };
+                parsed_by_fname.insert(fname.to_owned(), ledger.active_records);
+                kind_label
             }
             Err(err) => {
                 warnings.push(format!(
                     "{kb}:{}: unreadable meta ledger: {err}",
                     mf.rel_path
                 ));
+                parsed_by_fname.insert(fname.to_owned(), Vec::new());
                 "corrupt_meta"
             }
         };
         upsert_file_stat(tx, kb, mf, kind, &eid_str)?;
     }
-    Ok(())
+    Ok(parsed_by_fname)
 }
 
 fn sync_relation_meta(tx: &Transaction<'_>, kb: &str, schema: &KbSchema) -> Result<(), FesError> {
@@ -561,7 +536,7 @@ fn load_stored_file_stats(
     Ok(out)
 }
 
-fn upsert_file_stat(
+pub(crate) fn upsert_file_stat(
     tx: &Transaction<'_>,
     kb: &str,
     stat: &DiskFileStat,

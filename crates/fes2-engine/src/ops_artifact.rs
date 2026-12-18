@@ -322,6 +322,12 @@ pub(crate) fn compute_staleness_delta(
     if newly_superseded_pairs.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
+    let affected_sources: Vec<String> = newly_superseded_pairs
+        .iter()
+        .map(|(src, _)| src.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
     let newly_superseded: Vec<String> = newly_superseded_pairs
         .iter()
         .map(|(_, layer)| layer.clone())
@@ -333,7 +339,11 @@ pub(crate) fn compute_staleness_delta(
     let policy = &handle.schema().epistemic;
     let mut stale_entries = Vec::new();
 
-    for (id, _, rel_path) in index.list_kb_entries_with_paths(handle.name())? {
+    for (id, rel_path) in index.list_verification_entries_by_hashes(
+        handle.name(),
+        &affected_sources,
+        &newly_superseded,
+    )? {
         let Ok(eid) = EntryId::parse_lenient(&id) else {
             continue;
         };

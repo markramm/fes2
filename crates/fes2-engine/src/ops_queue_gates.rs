@@ -1,21 +1,21 @@
+#[path = "ops_queue_blockers.rs"]
+mod blockers;
+
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
-use crate::ops_queue::collect_queue;
 use crate::ops_queue_durable::{
     active_durable_claim_holder, inspect_disk_claim_state, is_disk_status_claimable_for,
     latest_durable_claim_released_after, DiskClaimQuery, DiskClaimState, DurableHolderQuery,
 };
 use crate::ops_queue_helpers::rules::check_claim_retest_and_exclusions;
-use crate::ops_queue_helpers::{
-    blocker_is_settled, dep_is_settled_or_absent, extract_blocked_by, missing_board_gates,
-    ClaimableSlots,
-};
+use crate::ops_queue_helpers::{missing_board_gates, ClaimableSlots};
 use crate::ops_queue_inspect::latest_submitter_for_review;
 pub(crate) use crate::ops_queue_write_through::require_claimable_entry;
 use crate::ops_queue_write_through::{claim_write_through_locked, WriteThroughClaimParams};
+use blockers::collect_unresolved_blockers;
 use chrono::SecondsFormat;
 use fes2_index::{ClaimLeaseOutcome, SqliteIndex};
-use fes2_model::{split_entry_ref, Capability, ErrorCode, FesError, TypeSpec};
+use fes2_model::{Capability, ErrorCode, FesError, TypeSpec};
 use serde_json::Value;
 
 pub(crate) struct ClaimableEntryInfo<'a> {
@@ -432,41 +432,6 @@ fn check_blockers_and_gates(
         )));
     }
     Ok(())
-}
-
-fn collect_unresolved_blockers(
-    scoped: &ScopedLibrary<'_>,
-    index: &SqliteIndex,
-    kb: &str,
-    info: &ClaimableEntryInfo<'_>,
-    include_depends_on: bool,
-) -> Result<Vec<String>, FesError> {
-    let blocked_by_refs = extract_blocked_by(&info.fields, &info.slots.blocked_by_field);
-    let depends_on_refs = if include_depends_on {
-        extract_blocked_by(&info.fields, "depends_on")
-    } else {
-        Vec::new()
-    };
-    if blocked_by_refs.is_empty() && depends_on_refs.is_empty() {
-        return Ok(Vec::new());
-    }
-    let collected = collect_queue(scoped, index, None)?;
-    let mut unresolved = Vec::new();
-    for raw in blocked_by_refs {
-        let (kb_opt, bid) = split_entry_ref(&raw);
-        let bkb = kb_opt.unwrap_or(kb);
-        if !blocker_is_settled(scoped, index, &collected, bkb, bid) {
-            unresolved.push(format!("blocked_by '{raw}'"));
-        }
-    }
-    for raw in depends_on_refs {
-        let (kb_opt, did) = split_entry_ref(&raw);
-        let dkb = kb_opt.unwrap_or(kb);
-        if !dep_is_settled_or_absent(scoped, index, &collected, dkb, did) {
-            unresolved.push(format!("depends_on '{raw}'"));
-        }
-    }
-    Ok(unresolved)
 }
 
 pub(crate) fn enforce_submit_gates(

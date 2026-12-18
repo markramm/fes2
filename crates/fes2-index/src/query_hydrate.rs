@@ -1,13 +1,17 @@
-use crate::epistemic::compute_epistemic_summary;
+#[path = "epistemic_batch.rs"]
+mod epistemic_batch;
+
 use crate::fts_backend::fix_snippet_brackets;
 use crate::query_protocol::ProtocolWherePlan;
 use crate::query_semantic::load_semantic_snippet;
 use crate::query_sort::CandidateRow;
 use crate::schema_sql::SqliteIndex;
+use crate::sync_entry::sql_err;
 use crate::vec_chunker::DEFAULT_CHUNK_MAX_CHARS;
 use crate::vec_store::SemanticEntryHit;
+use epistemic_batch::batch_resolve_epistemic_states;
 use fes2_model::{EntryHit, EpistemicState, FesError, QueryRequest, ReadScope, SearchMode};
-use rusqlite::params;
+use rusqlite::{params, params_from_iter, types::Value as SqlValue};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub(crate) struct HydrateOpts<'a> {
@@ -85,17 +89,41 @@ pub(crate) fn materialize_hits_slice(
     req: &QueryRequest,
     opts: &HydrateOpts<'_>,
 ) -> Result<Vec<EntryHit>, FesError> {
+    if page.is_empty() {
+        return Ok(Vec::new());
+    }
     let want_fields = req.include_fields || !req.fields.is_empty();
     let requested_keys: BTreeSet<&str> = req.fields.iter().map(|s| s.trim()).collect();
+    let missing_ep_keys: Vec<(String, String)> = page
+        .iter()
+        .filter(|(_, ep_opt)| ep_opt.is_none())
+        .map(|(cand, _)| (cand.kb.clone(), cand.id.clone()))
+        .collect();
+    let batched_ep = batch_resolve_epistemic_states(index, &missing_ep_keys, scope)?;
+    let batched_fields = if want_fields {
+        batch_load_fields_json(index, &page)?
+    } else {
+        HashMap::new()
+    };
+
     let mut paged_hits = Vec::with_capacity(page.len());
     for (cand, ep_opt) in page {
-        let ep_state = match ep_opt {
-            Some(s) => s,
-            None => compute_epistemic_summary(index, &cand.kb, &cand.id, scope)?.state,
-        };
+        let ep_state = ep_opt.unwrap_or_else(|| {
+            batched_ep
+                .get(&(cand.kb.clone(), cand.id.clone()))
+                .copied()
+                .unwrap_or(EpistemicState::Unverified)
+        });
         let sem_hit = opts.sem_hits.get(&cand.entry_rowid);
-        let (fields, snippet) =
-            load_paged_fields_and_snippet(index, &cand, want_fields, &requested_keys, sem_hit)?;
+        let fields = if want_fields {
+            parse_filtered_fields(
+                batched_fields.get(&cand.entry_rowid).map(String::as_str),
+                &requested_keys,
+            )
+        } else {
+            BTreeMap::new()
+        };
+        let snippet = load_paged_snippet(index, &cand, sem_hit);
         let body_truncated_by_model = if opts.check_model_truncation {
             is_hit_body_truncated_by_model(index, &cand, sem_hit)
         } else {
@@ -154,33 +182,54 @@ fn is_hit_body_truncated_by_model(
     body_text.trim().chars().count() > body_budget
 }
 
-fn load_paged_fields_and_snippet(
+fn batch_load_fields_json(
+    index: &SqliteIndex,
+    page: &[(CandidateRow, Option<EpistemicState>)],
+) -> Result<HashMap<i64, String>, FesError> {
+    let conn = index.connection();
+    let mut out = HashMap::with_capacity(page.len());
+    for chunk in page.chunks(400) {
+        let ph = vec!["?"; chunk.len()].join(", ");
+        let sql =
+            format!("SELECT entry_rowid, fields_json FROM idx_entry WHERE entry_rowid IN ({ph})");
+        let args: Vec<SqlValue> = chunk
+            .iter()
+            .map(|(c, _)| SqlValue::Integer(c.entry_rowid))
+            .collect();
+        let mut stmt = conn.prepare(&sql).map_err(sql_err)?;
+        let rows = stmt
+            .query_map(params_from_iter(args), |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })
+            .map_err(sql_err)?;
+        for item in rows {
+            let (rowid, raw) = item.map_err(sql_err)?;
+            out.insert(rowid, raw);
+        }
+    }
+    Ok(out)
+}
+
+fn parse_filtered_fields(
+    fields_json: Option<&str>,
+    requested_keys: &BTreeSet<&str>,
+) -> BTreeMap<String, serde_json::Value> {
+    let mut parsed: BTreeMap<String, serde_json::Value> = fields_json
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or_default();
+    if !requested_keys.is_empty() {
+        parsed.retain(|k, _| requested_keys.contains(k.as_str()));
+    }
+    parsed
+}
+
+fn load_paged_snippet(
     index: &SqliteIndex,
     cand: &CandidateRow,
-    want_fields: bool,
-    requested_keys: &BTreeSet<&str>,
     sem_hit: Option<&SemanticEntryHit>,
-) -> Result<(BTreeMap<String, serde_json::Value>, Option<String>), FesError> {
+) -> Option<String> {
     let conn = index.connection();
     let entry_rowid = cand.entry_rowid;
-    let fields = if want_fields {
-        let fields_json: String = conn
-            .query_row(
-                "SELECT fields_json FROM idx_entry WHERE entry_rowid = ?1",
-                params![entry_rowid],
-                |r| r.get(0),
-            )
-            .unwrap_or_else(|_| "{}".to_owned());
-        let mut parsed: BTreeMap<String, serde_json::Value> =
-            serde_json::from_str(&fields_json).unwrap_or_default();
-        if !requested_keys.is_empty() {
-            parsed.retain(|k, _| requested_keys.contains(k.as_str()));
-        }
-        parsed
-    } else {
-        BTreeMap::new()
-    };
-
     let fts_snippet = cand.fts_expr.as_deref().filter(|e| !e.is_empty()).and_then(|expr| {
         conn.query_row(
             "SELECT snippet(idx_fts, 5, '[', ']', ' ... ', 18) FROM idx_fts WHERE idx_fts MATCH ?1 AND rowid = ?2",
@@ -190,7 +239,7 @@ fn load_paged_fields_and_snippet(
         .ok()
         .map(|s| fix_snippet_brackets(&s))
     });
-    let snippet = fts_snippet
+    fts_snippet
         .or_else(|| load_semantic_snippet(index, entry_rowid, sem_hit))
         .or_else(|| {
             if sem_hit.is_some() {
@@ -198,6 +247,5 @@ fn load_paged_fields_and_snippet(
             } else {
                 None
             }
-        });
-    Ok((fields, snippet))
+        })
 }
