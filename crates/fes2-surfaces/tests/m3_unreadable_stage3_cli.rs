@@ -1,3 +1,5 @@
+// Every test here exercises Unix file permissions.
+#![cfg(unix)]
 #![allow(clippy::unwrap_used)]
 
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig};

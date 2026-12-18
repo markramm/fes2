@@ -1,6 +1,8 @@
 #![allow(clippy::unwrap_used)]
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
 use fes2_model::MCP_STATIC_TOOL_COUNT;
+#[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -128,6 +130,7 @@ impl Fixture {
             .collect())
     }
 
+    #[cfg(unix)]
     fn daemon(&self) -> TestResult<DaemonHandle> {
         Ok(start_daemon(DaemonConfig {
             cwd: self.kb_dir.clone(),
@@ -141,6 +144,7 @@ impl Fixture {
     }
 }
 
+#[cfg(unix)]
 fn post_rpc(daemon: &DaemonHandle, req: &Value) -> TestResult<(u16, Value)> {
     let mut stream = daemon.open_http_pair_stream()?;
     let host = daemon.http_addr();
@@ -322,6 +326,7 @@ fn cli_claims_subcommand_filters_and_renders_formats() -> TestResult {
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn http_rpc_and_mcp_15_tool_invariant_for_get_and_claims() -> TestResult {
     let fx = Fixture::new()?;

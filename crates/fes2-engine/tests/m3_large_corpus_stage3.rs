@@ -1,6 +1,6 @@
-use fes2_engine::{
-    discover_and_register_kbs, discover_library, discover_library_roots, trust_library_file, Engine,
-};
+#[cfg(unix)]
+use fes2_engine::discover_library_roots;
+use fes2_engine::{discover_and_register_kbs, discover_library, trust_library_file, Engine};
 use fes2_model::{ErrorCode, InitRequest, InitTemplate, Request};
 use std::error::Error;
 use std::ffi::OsString;

@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
+#[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig};
 use serde_json::Value;
 use std::io::Write;

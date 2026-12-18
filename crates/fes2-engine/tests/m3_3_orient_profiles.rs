@@ -249,16 +249,21 @@ fn orient_file_source_blocks_traversal_and_symlink_escapes_with_outside_kb_root(
         .unwrap();
     }
 
-    let cases = vec![
+    #[allow(unused_mut)]
+    let mut cases = vec![
         ("dotdot", "../outside/secret.md", None),
         ("nested_dotdot", "notes/../../outside/secret.md", None),
         ("abs_path", "/etc/passwd", None),
+        ("glob_dotdot", "notes/missing.md", Some("../outside/*.md")),
+    ];
+    // The symlink fixtures above only exist on Unix.
+    #[cfg(unix)]
+    cases.extend([
         ("symlink_file", "notes/escape-file.md", None),
         ("symlink_dir", "notes/escape-dir/secret.md", None),
         ("broken_symlink", "notes/broken-escape.md", None),
-        ("glob_dotdot", "notes/missing.md", Some("../outside/*.md")),
         ("glob_symlink", "notes/missing.md", Some("notes/*.md")),
-    ];
+    ]);
 
     let init_yaml = "version: 2\nname: sec\ntypes:\n  note:\n    fields: {}\n";
     std::fs::write(kb_dir.join("kb.yaml"), init_yaml).unwrap();

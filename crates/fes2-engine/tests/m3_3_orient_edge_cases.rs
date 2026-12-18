@@ -1,9 +1,11 @@
 #![allow(clippy::unwrap_used)]
 
 use fes2_engine::{Authorizer, Engine};
+#[cfg(unix)]
+use fes2_model::ErrorCode;
 use fes2_model::{
-    Capability, CreateRequest, ErrorCode, MetaAppendRequest, MetaKind, OrientRequest, Outcome,
-    Principal, Request,
+    Capability, CreateRequest, MetaAppendRequest, MetaKind, OrientRequest, Outcome, Principal,
+    Request,
 };
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -166,6 +168,8 @@ orient_profiles:
         |l| l.section == "fallback_bounded" && l.reason.contains("exceeded 1-item section max")
     ));
     assert!(!out.sections.contains_key("missing_heading"));
+    // The in-KB symlink fixture is only created on Unix.
+    #[cfg(unix)]
     assert_eq!(out.sections["in_kb_symlink"].len(), 1);
 
     #[cfg(unix)]

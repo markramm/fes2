@@ -19,6 +19,7 @@ use fes2_engine::{
     is_read_only_request, AllowAllAuthorizer, Authorizer, Engine, EngineReadSession, EngineSession,
 };
 use fes2_model::{ErrorCode, FesError, Outcome, Principal, Request};
+#[cfg(unix)]
 use serde::{Deserialize, Serialize};
 use std::net::{SocketAddr, TcpListener};
 #[cfg(unix)]
@@ -55,6 +56,7 @@ impl SseEvent {
     }
 }
 
+#[cfg(unix)]
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct RpcWireRequest {
     pub cwd: PathBuf,
@@ -69,8 +71,11 @@ pub(crate) struct DaemonState {
     pub session: Mutex<EngineSession>,
     pub read_session: EngineReadSession,
     pub authorizer: Arc<dyn Authorizer>,
+    // Read only by the Unix-socket RPC path.
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub policy_auth: bool,
     pub library_name: String,
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub kb_roots: Vec<PathBuf>,
     pub cwd: PathBuf,
     pub http_addr: SocketAddr,

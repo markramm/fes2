@@ -1,7 +1,13 @@
 use fes2_engine::sha256::sha256_bytes_hex;
+#[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig};
-use serde_json::{json, Value};
-use std::io::{Read, Write};
+#[cfg(unix)]
+use serde_json::json;
+use serde_json::Value;
+#[cfg(unix)]
+use std::io::Read;
+use std::io::Write;
+#[cfg(unix)]
 use std::net::TcpStream;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -61,6 +67,7 @@ fn run_fes_text(cwd: &Path, args: &[&str]) -> Result<(i32, String, String), Stri
     ))
 }
 
+#[cfg(unix)]
 fn raw_http_json(
     addr: std::net::SocketAddr,
     token: &str,
@@ -331,6 +338,7 @@ fn cli_zero_copy_proviso_ingest_from_stdin_and_verify() -> TestResult {
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn daemon_rpc_artifact_ops_and_mcp_15_tool_invariant() -> TestResult {
     let tmp = TempDir::new()?;

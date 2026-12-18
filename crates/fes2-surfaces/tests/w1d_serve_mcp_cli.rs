@@ -2,12 +2,20 @@ use clap::Parser;
 use fes2_model::{OrientOutcome, Outcome, Request};
 use fes2_surfaces::cli_args::Cli;
 use fes2_surfaces::cli_convert::into_engine_request;
+#[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
 use fes2_surfaces::render::render_outcome;
 use serde_json::{json, Value};
-use std::io::{BufRead, BufReader, Read, Write};
+#[cfg(unix)]
+use std::io::BufRead;
+#[cfg(unix)]
+use std::io::BufReader;
+#[cfg(unix)]
+use std::io::Read;
+use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
+#[cfg(unix)]
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -44,6 +52,7 @@ fn run_fes(
     ))
 }
 
+#[cfg(unix)]
 fn http_exchange(daemon: &DaemonHandle, req_raw: &str) -> Result<(u16, String, String), String> {
     let mut stream = daemon
         .open_http_pair_stream()
@@ -112,6 +121,7 @@ fn init_two_kb_library(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn serve_auth_before_404_api_v2_discovery_and_help() {
     let tmp = TempDir::new().unwrap();

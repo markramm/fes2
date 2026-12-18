@@ -1,3 +1,6 @@
+// The test drives the daemon over `DaemonHandle::open_http_pair_stream`,
+// which is Unix-only.
+#![cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};

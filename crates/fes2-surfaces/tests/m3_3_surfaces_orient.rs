@@ -1,9 +1,11 @@
 #![allow(clippy::unwrap_used)]
 
 use fes2_model::{OrientRequest, Request, RpcEnvelope};
+#[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig};
 use fes2_surfaces::mcp::handle_mcp_message;
 use serde_json::{json, Value};
+#[cfg(unix)]
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::Command;
@@ -292,6 +294,7 @@ fn cli_orient_file_traversal_returns_outside_kb_root_error_json() {
     assert_eq!(v["error"]["code"], "OUTSIDE_KB_ROOT");
 }
 
+#[cfg(unix)]
 const COLD_COPY_FORBIDDEN: &[&str] = &[
     "hidden-name",
     "author_secret",
@@ -310,6 +313,7 @@ const COLD_COPY_FORBIDDEN: &[&str] = &[
     "contested",
 ];
 
+#[cfg(unix)]
 fn assert_cold_copy_json_zero_leak(result_val: &Value, context: &str) {
     assert_eq!(result_val["cold_copy"], true, "{context}");
     assert!(result_val.get("sections").is_none(), "{context}");
@@ -342,6 +346,7 @@ fn assert_cold_copy_json_zero_leak(result_val: &Value, context: &str) {
     }
 }
 
+#[cfg(unix)]
 fn http_request(daemon: &fes2_surfaces::daemon::DaemonHandle, raw_req: &str) -> String {
     let mut stream = daemon.open_http_pair_stream().unwrap();
     stream.write_all(raw_req.as_bytes()).unwrap();
@@ -351,6 +356,7 @@ fn http_request(daemon: &fes2_surfaces::daemon::DaemonHandle, raw_req: &str) -> 
     body.to_owned()
 }
 
+#[cfg(unix)]
 fn assert_http_rpc_cold_copy(tmp_path: &Path, kb_dir: &Path) {
     let daemon = start_daemon(DaemonConfig {
         cwd: kb_dir.to_path_buf(),
@@ -398,6 +404,7 @@ fn assert_http_rpc_cold_copy(tmp_path: &Path, kb_dir: &Path) {
     assert_cold_copy_json_zero_leak(&rpc_json["result"], "HTTP /api/v2/rpc");
 }
 
+#[cfg(unix)]
 #[test]
 fn cold_copy_zero_leak_across_cli_mcp_and_http_rpc() {
     let tmp = TempDir::new().unwrap();

@@ -11,7 +11,7 @@ use crate::ops_migrate_schema_synth::{
     raw_yaml_declares_meta_fields, synthesize_or_augment_kb_yaml, DeclaredSchemaObservation,
 };
 use crate::ops_migrate_util::{
-    collect_markdown_files, load_kb_migrate_config, parse_yaml_frontmatter_jcs,
+    collect_markdown_files, load_kb_migrate_config, parse_yaml_frontmatter_jcs, rel_display,
     split_frontmatter_bytes, value_as_trimmed_string,
 };
 use fes2_model::{ErrorCode, FesError, KbSchema, MigrateOutcome, MigrateRequest};
@@ -39,11 +39,11 @@ pub(crate) fn prepare_kb_declared(
             for rel in excluded {
                 outcome
                     .skipped
-                    .push(format!("{}:{}", kb.name, rel.display()));
+                    .push(format!("{}:{}", kb.name, rel_display(&rel)));
                 outcome.warnings.push(format!(
                     "skipped '{}:{}': excluded by --max-entries={limit}",
                     kb.name,
-                    rel.display()
+                    rel_display(&rel)
                 ));
             }
         }
@@ -160,11 +160,11 @@ fn process_declared_file(
         Err(e) => {
             outcome
                 .skipped
-                .push(format!("{}:{}", kb.name, rel_path.display()));
+                .push(format!("{}:{}", kb.name, rel_display(&rel_path)));
             outcome.warnings.push(format!(
                 "skipped '{}:{}': read error: {e}",
                 kb.name,
-                rel_path.display()
+                rel_display(&rel_path)
             ));
             return;
         }
@@ -202,11 +202,11 @@ fn process_declared_file(
         Err(err) => {
             outcome
                 .skipped
-                .push(format!("{}:{}", kb.name, rel_path.display()));
+                .push(format!("{}:{}", kb.name, rel_display(&rel_path)));
             outcome.warnings.push(format!(
                 "skipped '{}:{}': {}",
                 kb.name,
-                rel_path.display(),
+                rel_display(&rel_path),
                 err.message
             ));
             skipped_paths.push(rel_path);
@@ -222,14 +222,14 @@ fn extract_declared_for_file(
     let raw_str = std::str::from_utf8(raw).map_err(|e| {
         FesError::new(
             ErrorCode::ValidationFailed,
-            format!("non-UTF-8 entry bytes in '{}': {e}", rel_path.display()),
+            format!("non-UTF-8 entry bytes in '{}': {e}", rel_display(rel_path)),
         )
     })?;
     let (fm_inner, _, _, fm_bytes_before) = split_frontmatter_bytes(raw);
     let fm_str = std::str::from_utf8(fm_inner).map_err(|e| {
         FesError::new(
             ErrorCode::ValidationFailed,
-            format!("non-UTF-8 frontmatter in '{}': {e}", rel_path.display()),
+            format!("non-UTF-8 frontmatter in '{}': {e}", rel_display(rel_path)),
         )
     })?;
     let fm_map = parse_yaml_frontmatter_jcs(fm_str, rel_path)?;

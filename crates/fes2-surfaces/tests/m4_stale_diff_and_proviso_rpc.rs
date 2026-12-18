@@ -1,13 +1,22 @@
+#[cfg(unix)]
 use chrono::{Duration as ChronoDuration, Utc};
+#[cfg(unix)]
 use fes2_engine::{Authorizer, Engine};
+#[cfg(unix)]
 use fes2_model::{Capability, CreateRequest, InitRequest, InitTemplate, Principal, Request};
+#[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
-use serde_json::{json, Value};
+#[cfg(unix)]
+use serde_json::json;
+use serde_json::Value;
 use std::collections::BTreeMap;
+#[cfg(unix)]
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
+#[cfg(unix)]
 use std::sync::Arc;
+#[cfg(unix)]
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -19,24 +28,23 @@ fn run_fes(cwd: &Path, fmt: &str, args: &[&str]) -> TestResult<(i32, String, Str
         .env("FES2_CACHE_DIR", cwd.parent().unwrap_or(cwd).join("cache"))
         .args(["-C", cwd_str, "--format", fmt])
         .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
         .output()?;
     Ok((
         out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).to_string(),
-        String::from_utf8_lossy(&out.stderr).to_string(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
     ))
 }
 
 fn run_fes_json(cwd: &Path, args: &[&str]) -> TestResult<(i32, Value, String)> {
     let (code, stdout, stderr) = run_fes(cwd, "json", args)?;
-    let val = serde_json::from_str::<Value>(&stdout)
-        .or_else(|_| serde_json::from_str::<Value>(&stderr))
+    let val = serde_json::from_str(&stdout)
+        .or_else(|_| serde_json::from_str(&stderr))
         .unwrap_or(Value::Null);
     Ok((code, val, stderr))
 }
 
+#[cfg(unix)]
 fn http_req(
     daemon: &DaemonHandle,
     method: &str,
@@ -44,19 +52,17 @@ fn http_req(
     token: &str,
     body: Option<&Value>,
 ) -> TestResult<(u16, Value)> {
-    let mut stream = daemon.open_http_pair_stream()?;
-    let host = daemon.http_addr();
+    let (mut stream, host) = (daemon.open_http_pair_stream()?, daemon.http_addr());
     let payload = body.map(Value::to_string).unwrap_or_default();
-    let raw = if body.is_some() {
+    let hdr = if body.is_some() {
         format!(
-            "{method} {path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+            "Content-Type: application/json\r\nContent-Length: {}\r\n",
             payload.len()
         )
     } else {
-        format!(
-            "{method} {path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
-        )
+        String::new()
     };
+    let raw = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n{hdr}Connection: close\r\n\r\n{payload}");
     stream.write_all(raw.as_bytes())?;
     let mut resp = String::new();
     stream.read_to_string(&mut resp)?;
@@ -73,10 +79,12 @@ fn http_req(
     ))
 }
 
+#[cfg(unix)]
 fn post_rpc(daemon: &DaemonHandle, token: &str, req: &Value) -> TestResult<(u16, Value)> {
     http_req(daemon, "POST", "/api/v2/rpc", token, Some(req))
 }
 
+#[cfg(unix)]
 fn start_test_daemon(
     cwd: &Path,
     token_file: &Path,
@@ -252,6 +260,7 @@ fn stale_diff_cli_covers_block_field_heading_entry_and_removed_anchor() -> TestR
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn stale_diff_http_rpc_discovery_schema_and_mcp_15_tools() -> TestResult {
     let tmp = TempDir::new()?;
@@ -311,6 +320,7 @@ fn stale_diff_http_rpc_discovery_schema_and_mcp_15_tools() -> TestResult {
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn http_rpc_meta_ingest_proviso_verify_parity_and_sse() -> TestResult {
     let tmp = TempDir::new()?;
@@ -408,6 +418,7 @@ fn http_rpc_meta_ingest_proviso_verify_parity_and_sse() -> TestResult {
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn http_rpc_meta_ingest_proviso_sweep_parity() -> TestResult {
     let tmp = TempDir::new()?;
@@ -460,8 +471,10 @@ fn http_rpc_meta_ingest_proviso_sweep_parity() -> TestResult {
     Ok(())
 }
 
+#[cfg(unix)]
 struct MultiRoleAuthorizer;
 
+#[cfg(unix)]
 impl Authorizer for MultiRoleAuthorizer {
     fn permits(&self, principal: &Principal, kb: &str, cap: Capability) -> bool {
         match principal.actor.as_str() {
@@ -476,6 +489,7 @@ impl Authorizer for MultiRoleAuthorizer {
     }
 }
 
+#[cfg(unix)]
 fn seed_authz_library(root: &Path) -> TestResult {
     let bootstrap = Engine::new(root).with_cache_dir(root.join("cache"));
     for name in ["public", "secret", "ro-mount", "ro-schema"] {
@@ -514,6 +528,7 @@ fn seed_authz_library(root: &Path) -> TestResult {
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn http_rpc_enforces_authorizer_read_scope_and_read_only_mounts_and_schemas() -> TestResult {
     let tmp = TempDir::new()?;
@@ -537,54 +552,35 @@ fn http_rpc_enforces_authorizer_read_scope_and_read_only_mounts_and_schemas() ->
         assert_eq!(env["ok"], false, "env={env}");
         assert_eq!(env["error"]["code"], "PERMISSION_DENIED", "env={env}");
     };
-    let (st1, e1) = post_rpc(
-        &daemon,
-        &meta_tok,
-        &json!({"op": "meta_stale_diff", "params": {"kb": "secret", "id": "s-1"}}),
-    )?;
+    let stale = |tok: &str, kb: &str, id: &str| {
+        post_rpc(
+            &daemon,
+            tok,
+            &json!({"op": "meta_stale_diff", "params": {"kb": kb, "id": id}}),
+        )
+    };
+    let ingest = |tok: &str, kb: &str, id: &str| {
+        let req = json!({"op": "meta_ingest_proviso", "params": {"kb": kb, "id": id, "mode": "sweep", "payload": sweep}});
+        post_rpc(&daemon, tok, &req)
+    };
+    let (st1, e1) = stale(&meta_tok, "secret", "s-1")?;
     assert_denied(st1, &e1);
-    let (st2, e2) = post_rpc(
-        &daemon,
-        &meta_tok,
-        &json!({"op": "meta_ingest_proviso", "params": {"kb": "secret", "id": "s-1", "mode": "sweep", "payload": sweep}}),
-    )?;
+    let (st2, e2) = ingest(&meta_tok, "secret", "s-1")?;
     assert_denied(st2, &e2);
 
     for (kb, id) in [("ro-mount", "rm-1"), ("ro-schema", "rs-1")] {
-        let (st_i, e_i) = post_rpc(
-            &daemon,
-            &meta_tok,
-            &json!({"op": "meta_ingest_proviso", "params": {"kb": kb, "id": id, "mode": "sweep", "payload": sweep}}),
-        )?;
+        let (st_i, e_i) = ingest(&meta_tok, kb, id)?;
         assert_denied(st_i, &e_i);
-        let (st_s, e_s) = post_rpc(
-            &daemon,
-            &meta_tok,
-            &json!({"op": "meta_stale_diff", "params": {"kb": kb, "id": id}}),
-        )?;
-        assert_eq!(st_s, 200, "kb={kb} env={e_s}");
-        assert_eq!(e_s["ok"], true);
+        let (st_s, e_s) = stale(&meta_tok, kb, id)?;
+        assert_eq!((st_s, &e_s["ok"]), (200, &json!(true)), "kb={kb} env={e_s}");
     }
 
-    let (st_ro_i, e_ro_i) = post_rpc(
-        &daemon,
-        &ro_tok,
-        &json!({"op": "meta_ingest_proviso", "params": {"kb": "public", "id": "p-1", "mode": "sweep", "payload": sweep}}),
-    )?;
+    let (st_ro_i, e_ro_i) = ingest(&ro_tok, "public", "p-1")?;
     assert_denied(st_ro_i, &e_ro_i);
-    let (st_ro_s, e_ro_s) = post_rpc(
-        &daemon,
-        &ro_tok,
-        &json!({"op": "meta_stale_diff", "params": {"kb": "public", "id": "p-1"}}),
-    )?;
-    assert_eq!(st_ro_s, 200);
-    assert_eq!(e_ro_s["ok"], true);
+    let (st_ro_s, e_ro_s) = stale(&ro_tok, "public", "p-1")?;
+    assert_eq!((st_ro_s, &e_ro_s["ok"]), (200, &json!(true)));
 
-    let (st_ok, e_ok) = post_rpc(
-        &daemon,
-        &meta_tok,
-        &json!({"op": "meta_ingest_proviso", "params": {"kb": "public", "id": "p-1", "mode": "sweep", "payload": sweep}}),
-    )?;
+    let (st_ok, e_ok) = ingest(&meta_tok, "public", "p-1")?;
     assert_eq!(st_ok, 200, "env={e_ok}");
     assert_eq!(
         e_ok["result"]["records"][0]["record"]["author"],

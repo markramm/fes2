@@ -38,6 +38,7 @@ fn run_fes(
     ))
 }
 
+#[cfg(unix)]
 #[cfg(feature = "semantic")]
 fn http_exchange(daemon: &DaemonHandle, req_raw: &str) -> Result<(u16, String), String> {
     let mut stream = daemon
@@ -127,6 +128,7 @@ fn cli_without_semantic_feature_allows_lexical_and_refuses_semantic_embed() {
     assert_eq!(emb_code, 2, "expected InvalidArgument exit 2: {emb_err}");
 }
 
+#[cfg(unix)]
 #[cfg(feature = "semantic")]
 #[test]
 fn cli_http_and_mcp_parity_for_sync_embed_semantic_hybrid_and_rerank() {
@@ -190,6 +192,7 @@ fn verify_cli_semantic_parity(kb_dir: &Path, cache_dir: &Path) {
     assert!(basis.iter().any(|v| v == "cross_encoder_rerank"));
 }
 
+#[cfg(unix)]
 #[cfg(feature = "semantic")]
 fn verify_http_semantic_parity(tmp_root: &Path, kb_dir: &Path) {
     let daemon = start_daemon(DaemonConfig {

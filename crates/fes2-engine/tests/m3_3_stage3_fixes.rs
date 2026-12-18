@@ -7,6 +7,7 @@ use fes2_model::{
 };
 use serde_json::json;
 use std::collections::BTreeMap;
+#[cfg(unix)]
 use std::path::Path;
 use tempfile::TempDir;
 
@@ -46,6 +47,7 @@ fn append_comment(engine: &Engine, id: &str, note: &str) {
         .unwrap();
 }
 
+#[cfg(unix)]
 fn write_file_profile_kb(kb_dir: &Path, fallback_glob: &str) {
     let yaml = format!(
         r#"version: 2

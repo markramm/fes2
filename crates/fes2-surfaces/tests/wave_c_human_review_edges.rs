@@ -1,7 +1,9 @@
 #![allow(clippy::unwrap_used)]
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
 use fes2_engine::{Authorizer, CompleteKind, CompleteQuery, Engine};
 use fes2_model::{Capability, CreateRequest, InitRequest, InitTemplate, Principal, Request};
+#[cfg(unix)]
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -12,6 +14,7 @@ use tempfile::TempDir;
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
+#[cfg(unix)]
 fn fes_bin() -> &'static str {
     env!("CARGO_BIN_EXE_fes")
 }
@@ -24,6 +27,7 @@ impl Authorizer for AllowSingleKb {
     }
 }
 
+#[cfg(unix)]
 fn run_bin(
     cwd: &Path,
     cache_dir: &Path,
