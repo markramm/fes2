@@ -436,7 +436,12 @@ pub(crate) fn resolve_contained_dest_dir(
             format!("{label} contains non-UTF-8 path"),
         )
     })?;
-    let clean_rel = validate_contained_rel_dir(rel_str, &label)?;
+    let rel_norm = if cfg!(windows) {
+        rel_str.replace('\\', "/")
+    } else {
+        rel_str.to_owned()
+    };
+    let clean_rel = validate_contained_rel_dir(&rel_norm, &label)?;
     let dest_dir = if clean_rel.as_os_str().is_empty() {
         out_root.to_path_buf()
     } else {
