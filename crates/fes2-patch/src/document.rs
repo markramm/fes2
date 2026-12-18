@@ -2,7 +2,29 @@ use crate::frontmatter_scan::{check_unsafe_yaml_constructs, scan_frontmatter_key
 use crate::markdown_embeds::AssetEmbedRef;
 use crate::markdown_scan::scan_markdown_body;
 use fes2_model::{EntryOutline, ErrorCode, FesError, OutlineBlockAnchor, OutlineHeading, SpanInfo};
+use std::cell::Cell;
 use std::collections::BTreeMap;
+
+thread_local! {
+    static THREAD_FM_YAML_PARSES: Cell<usize> = const { Cell::new(0) };
+    static THREAD_BODY_SCANS: Cell<usize> = const { Cell::new(0) };
+}
+
+pub(crate) fn record_fm_yaml_parse() {
+    THREAD_FM_YAML_PARSES.with(|c| c.set(c.get().saturating_add(1)));
+}
+
+pub(crate) fn record_body_scan() {
+    THREAD_BODY_SCANS.with(|c| c.set(c.get().saturating_add(1)));
+}
+
+/// Returns `(frontmatter_yaml_parses, markdown_body_scans)` executed on the current thread.
+#[doc(hidden)]
+pub fn thread_parse_counters() -> (usize, usize) {
+    let fm = THREAD_FM_YAML_PARSES.with(Cell::get);
+    let body = THREAD_BODY_SCANS.with(Cell::get);
+    (fm, body)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FrontmatterKeySpan {
@@ -73,34 +95,7 @@ impl ParsedEntry {
     }
 
     pub fn find_unique_block(&self, block_id: &str) -> Result<&BlockSpan, FesError> {
-        let clean_id = block_id.trim_start_matches('^');
-        let matches: Vec<&BlockSpan> = self.blocks.iter().filter(|b| b.id == clean_id).collect();
-        match matches.as_slice() {
-            [] => Err(FesError::new(
-                ErrorCode::NotFound,
-                format!("block '^{clean_id}' not found in entry"),
-            )),
-            [only] => Ok(*only),
-            many => {
-                let lines: Vec<String> = many
-                    .iter()
-                    .map(|b| {
-                        if b.start_line == b.end_line {
-                            format!("line {}", b.start_line)
-                        } else {
-                            format!("lines {}-{}", b.start_line, b.end_line)
-                        }
-                    })
-                    .collect();
-                Err(FesError::new(
-                    ErrorCode::ValidationFailed,
-                    format!(
-                        "ambiguous duplicate block id '^{clean_id}' appears at {}",
-                        lines.join(", ")
-                    ),
-                ))
-            }
-        }
+        find_unique_block_in_slice(&self.blocks, block_id)
     }
 
     pub fn span_infos(&self) -> Vec<SpanInfo> {
@@ -206,6 +201,40 @@ fn truncate_outline_preview(text: &str, max_chars: usize) -> String {
     out
 }
 
+pub(crate) fn find_unique_block_in_slice<'a>(
+    blocks: &'a [BlockSpan],
+    block_id: &str,
+) -> Result<&'a BlockSpan, FesError> {
+    let clean_id = block_id.trim_start_matches('^');
+    let matches: Vec<&BlockSpan> = blocks.iter().filter(|b| b.id == clean_id).collect();
+    match matches.as_slice() {
+        [] => Err(FesError::new(
+            ErrorCode::NotFound,
+            format!("block '^{clean_id}' not found in entry"),
+        )),
+        [only] => Ok(*only),
+        many => {
+            let lines: Vec<String> = many
+                .iter()
+                .map(|b| {
+                    if b.start_line == b.end_line {
+                        format!("line {}", b.start_line)
+                    } else {
+                        format!("lines {}-{}", b.start_line, b.end_line)
+                    }
+                })
+                .collect();
+            Err(FesError::new(
+                ErrorCode::ValidationFailed,
+                format!(
+                    "ambiguous duplicate block id '^{clean_id}' appears at {}",
+                    lines.join(", ")
+                ),
+            ))
+        }
+    }
+}
+
 pub(crate) struct RawLine<'a> {
     pub(crate) text: &'a str,
     pub(crate) byte_start: usize,
@@ -214,17 +243,25 @@ pub(crate) struct RawLine<'a> {
 }
 
 pub(crate) fn split_lines_with_offsets(raw: &str) -> Vec<RawLine<'_>> {
+    split_lines_with_offsets_at(raw, 0, 1)
+}
+
+pub(crate) fn split_lines_with_offsets_at(
+    raw: &str,
+    base_byte_offset: usize,
+    start_line_no: usize,
+) -> Vec<RawLine<'_>> {
     let mut out = Vec::new();
     let mut offset = 0usize;
-    let mut line_no = 1usize;
+    let mut line_no = start_line_no;
     for chunk in raw.split_inclusive('\n') {
         let end = offset + chunk.len();
         let trimmed = chunk.strip_suffix('\n').unwrap_or(chunk);
         let text = trimmed.strip_suffix('\r').unwrap_or(trimmed);
         out.push(RawLine {
             text,
-            byte_start: offset,
-            byte_end: end,
+            byte_start: base_byte_offset + offset,
+            byte_end: base_byte_offset + end,
             line_no,
         });
         offset = end;
@@ -235,12 +272,36 @@ pub(crate) fn split_lines_with_offsets(raw: &str) -> Vec<RawLine<'_>> {
         let text = rest.strip_suffix('\r').unwrap_or(rest);
         out.push(RawLine {
             text,
-            byte_start: offset,
-            byte_end: raw.len(),
+            byte_start: base_byte_offset + offset,
+            byte_end: base_byte_offset + raw.len(),
             line_no,
         });
     }
     out
+}
+
+fn scan_frontmatter_lines(raw: &str) -> (Vec<RawLine<'_>>, Option<usize>) {
+    let mut out = Vec::new();
+    let mut offset = 0usize;
+    let mut close_idx = None;
+    for (line_no, chunk) in (1usize..).zip(raw.split_inclusive('\n')) {
+        let end = offset + chunk.len();
+        let trimmed = chunk.strip_suffix('\n').unwrap_or(chunk);
+        let text = trimmed.strip_suffix('\r').unwrap_or(trimmed);
+        let idx = out.len();
+        out.push(RawLine {
+            text,
+            byte_start: offset,
+            byte_end: end,
+            line_no,
+        });
+        offset = end;
+        if idx >= 1 && text.trim_end() == "---" {
+            close_idx = Some(idx);
+            break;
+        }
+    }
+    (out, close_idx)
 }
 
 /// Returns `(fm_hash_end, body_start)`:
@@ -252,7 +313,7 @@ pub(crate) fn split_lines_with_offsets(raw: &str) -> Vec<RawLine<'_>> {
 pub(crate) fn frontmatter_layer_offsets(raw: &str) -> (usize, usize) {
     let has_bom = raw.starts_with('\u{feff}');
     let bom_len = if has_bom { '\u{feff}'.len_utf8() } else { 0 };
-    let lines = split_lines_with_offsets(raw);
+    let (lines, close_idx) = scan_frontmatter_lines(raw);
     let Some(first) = lines.first() else {
         return (0, 0);
     };
@@ -264,10 +325,9 @@ pub(crate) fn frontmatter_layer_offsets(raw: &str) -> (usize, usize) {
     if first_clean.trim_end() != "---" {
         return (bom_len, bom_len);
     }
-    for line in lines.iter().skip(1) {
-        if line.text.trim_end() == "---" {
-            return (line.byte_start + line.text.len(), line.byte_end);
-        }
+    if let Some(close_i) = close_idx {
+        let line = &lines[close_i];
+        return (line.byte_start + line.text.len(), line.byte_end);
     }
     (bom_len, bom_len)
 }
@@ -282,12 +342,25 @@ pub fn compute_layer_hashes(raw: &str) -> (String, String) {
     (fm_hash, body_hash)
 }
 
-pub fn parse_entry(raw: &str) -> Result<ParsedEntry, FesError> {
+pub(crate) struct ParsedFrontmatter {
+    pub(crate) has_bom: bool,
+    pub(crate) newline: &'static str,
+    pub(crate) fm_content_start: usize,
+    pub(crate) fm_content_end: usize,
+    pub(crate) body_byte_start: usize,
+    pub(crate) close_line_no: usize,
+    pub(crate) key_spans: Vec<FrontmatterKeySpan>,
+    pub(crate) fields: BTreeMap<String, serde_json::Value>,
+}
+
+/// Parses and validates ONLY the YAML frontmatter envelope of `raw` without splitting or scanning
+/// the Markdown body.
+pub(crate) fn parse_frontmatter_only(raw: &str) -> Result<ParsedFrontmatter, FesError> {
     let has_bom = raw.starts_with('\u{feff}');
     let bom_len = if has_bom { '\u{feff}'.len_utf8() } else { 0 };
     let newline = if raw.contains("\r\n") { "\r\n" } else { "\n" };
 
-    let lines = split_lines_with_offsets(raw);
+    let (lines, close_idx) = scan_frontmatter_lines(raw);
     let Some(first) = lines.first() else {
         return Err(FesError::new(
             ErrorCode::ValidationFailed,
@@ -305,14 +378,6 @@ pub fn parse_entry(raw: &str) -> Result<ParsedEntry, FesError> {
             "entry must begin with '---' YAML frontmatter delimiter",
         ));
     }
-
-    let mut close_idx = None;
-    for (idx, line) in lines.iter().enumerate().skip(1) {
-        if line.text.trim_end() == "---" {
-            close_idx = Some(idx);
-            break;
-        }
-    }
     let Some(close_i) = close_idx else {
         return Err(FesError::new(
             ErrorCode::ValidationFailed,
@@ -323,35 +388,61 @@ pub fn parse_entry(raw: &str) -> Result<ParsedEntry, FesError> {
     let fm_content_start = first.byte_end;
     let fm_content_end = lines[close_i].byte_start;
     let body_byte_start = lines[close_i].byte_end;
+    let close_line_no = lines[close_i].line_no;
     let fm_slice = &raw[fm_content_start..fm_content_end];
 
     check_unsafe_yaml_constructs(&lines[1..close_i])?;
     let key_spans = scan_frontmatter_key_spans(&lines[1..close_i])?;
     let fields = parse_frontmatter_values(fm_slice)?;
 
-    let total_lines = lines.last().map_or(close_i + 1, |l| l.line_no);
-    let frontmatter_lines = (1, lines[close_i].line_no);
-    let body_start_line = (lines[close_i].line_no + 1).min(total_lines.max(lines[close_i].line_no));
-    let body_lines = (body_start_line, total_lines);
-
-    let scanned = scan_markdown_body(&lines[(close_i + 1)..], raw.len());
-
-    Ok(ParsedEntry {
-        raw: raw.to_owned(),
+    Ok(ParsedFrontmatter {
         has_bom,
         newline,
         fm_content_start,
         fm_content_end,
         body_byte_start,
-        frontmatter_lines,
-        body_lines,
+        close_line_no,
         key_spans,
         fields,
+    })
+}
+
+pub(crate) fn assemble_parsed_entry_from_frontmatter(
+    raw: String,
+    fm: ParsedFrontmatter,
+) -> ParsedEntry {
+    let body_slice = &raw[fm.body_byte_start..];
+    let body_raw_lines =
+        split_lines_with_offsets_at(body_slice, fm.body_byte_start, fm.close_line_no + 1);
+    let total_lines = body_raw_lines
+        .last()
+        .map_or(fm.close_line_no, |l| l.line_no);
+    let frontmatter_lines = (1, fm.close_line_no);
+    let body_start_line = (fm.close_line_no + 1).min(total_lines.max(fm.close_line_no));
+    let body_lines = (body_start_line, total_lines);
+    let scanned = scan_markdown_body(&body_raw_lines, raw.len());
+
+    ParsedEntry {
+        raw,
+        has_bom: fm.has_bom,
+        newline: fm.newline,
+        fm_content_start: fm.fm_content_start,
+        fm_content_end: fm.fm_content_end,
+        body_byte_start: fm.body_byte_start,
+        frontmatter_lines,
+        body_lines,
+        key_spans: fm.key_spans,
+        fields: fm.fields,
         headings: scanned.headings,
         blocks: scanned.blocks,
         wikilinks: scanned.wikilinks,
         asset_embeds: scanned.asset_embeds,
-    })
+    }
+}
+
+pub fn parse_entry(raw: &str) -> Result<ParsedEntry, FesError> {
+    let fm = parse_frontmatter_only(raw)?;
+    Ok(assemble_parsed_entry_from_frontmatter(raw.to_owned(), fm))
 }
 
 /// Parses an entry with YAML frontmatter OR a Stage-0 plain Markdown file (inferring fallback `id`/`title`/`type`).
@@ -430,6 +521,7 @@ pub fn parse_entry_lenient(raw: &str, fallback_id: &str) -> Result<ParsedEntry, 
 fn parse_frontmatter_values(
     fm_slice: &str,
 ) -> Result<BTreeMap<String, serde_json::Value>, FesError> {
+    record_fm_yaml_parse();
     if fm_slice.trim().is_empty() {
         return Ok(BTreeMap::new());
     }

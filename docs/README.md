@@ -34,6 +34,7 @@ Task-oriented map of FeS2 (`fes2` / `fes`) documentation across user guides, wir
 | [`docs/api-versioning.md`](api-versioning.md) | API clients & operators | `/api/v2` additive vs. `/api/v3` breaking policy, deprecation headers, `GET /api/v2` capability discovery, MCP 15-tool contract versioning, `kb.yaml` & SQLite index compatibility, and checksummed release upgrades |
 | [`docs/shadow-trial.md`](shadow-trial.md) | Migrating v1 operators | Installing `fes2`/`fes`, multi-KB `~/.config/fes2/config.toml`, declared `meta_fields:` extraction & `--inline`, standalone `scripts/fes2-legacy-tools.py` cleanup helpers, hybrid search, and zero-regression smoke checklist |
 | [`docs/v1-cutover-and-extension-boundaries.md`](v1-cutover-and-extension-boundaries.md) | Production teams | Settled native cutover strategy (no v1 shim), phased cutover + rollback checklist, and external adapter boundaries for legacy imperative v1 plugin hooks |
+| [`docs/yaml-parser-migration.md`](yaml-parser-migration.md) | Maintainers & contributors | Technical evaluation and two-phase migration plan off archived `serde_yaml 0.9` (`unsafe-libyaml`) to pure-Rust `serde-saphyr` while preserving offline builds and differential `yaml-rust2` oracles |
 
 ---
 

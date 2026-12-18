@@ -8,6 +8,9 @@ mod frontmatter_scan;
 mod markdown_embeds;
 mod markdown_scan;
 pub mod patcher;
+mod patcher_body;
+mod patcher_list;
+mod patcher_wikilinks;
 pub mod yaml_emit;
 
 pub use anchor::{
@@ -17,14 +20,14 @@ pub use anchor::{
     MAX_ANCHORED_EXCERPT_BYTES,
 };
 pub use document::{
-    build_outline_from_body, compute_layer_hashes, parse_entry, parse_entry_lenient, BlockSpan,
-    FrontmatterKeySpan, HeadingSpan, ParsedEntry, WikilinkRef,
+    build_outline_from_body, compute_layer_hashes, parse_entry, parse_entry_lenient,
+    thread_parse_counters, BlockSpan, FrontmatterKeySpan, HeadingSpan, ParsedEntry, WikilinkRef,
 };
 pub use markdown_embeds::AssetEmbedRef;
 pub use patcher::{
     apply_patch_ops, qualify_bare_wikilinks, render_unified_diff,
-    verify_untouched_frontmatter_keys, PatchedDocument, RewrittenWikilinks, WikilinkResolution,
-    WikilinkRewrite,
+    verify_untouched_frontmatter_keys, LazyParsedEntry, PatchedDocument, RewrittenWikilinks,
+    WikilinkResolution, WikilinkRewrite,
 };
 pub use yaml_emit::{
     create_entry_markdown, format_yaml_key, format_yaml_scalar, format_yaml_top_level_field,

@@ -145,57 +145,145 @@ pub fn format_yaml_top_level_field(
     newline: &str,
     inline_comment: Option<&str>,
 ) -> String {
-    let rendered_key = format_yaml_key(key);
-    let comment = inline_comment.unwrap_or("");
+    let mut out = String::new();
+    write_yaml_map_entry(&mut out, "", key, value, newline, inline_comment);
+    out
+}
+
+/// Formats a single block-sequence item (`{item_indent}- ...{newline}`) as readable block YAML,
+/// recursively indenting nested objects and arrays without single-line JSON blobs.
+pub(crate) fn format_yaml_block_list_item(
+    value: &serde_json::Value,
+    item_indent: &str,
+    newline: &str,
+) -> String {
+    let mut out = String::new();
+    write_yaml_block_list_item(&mut out, value, item_indent, newline);
+    out
+}
+
+fn is_inline_yaml_value(value: &serde_json::Value) -> bool {
     match value {
-        serde_json::Value::Null => format!("{rendered_key}: null{comment}{newline}"),
-        serde_json::Value::Bool(b) => format!("{rendered_key}: {b}{comment}{newline}"),
-        serde_json::Value::Number(n) => format!("{rendered_key}: {n}{comment}{newline}"),
-        serde_json::Value::String(s) => {
-            format!(
-                "{rendered_key}: {}{comment}{newline}",
-                format_yaml_scalar(s)
-            )
-        }
-        serde_json::Value::Array(items) => {
-            if items.is_empty() {
-                format!("{rendered_key}: []{comment}{newline}")
-            } else {
-                let mut out = format!("{rendered_key}:{newline}");
-                for item in items {
-                    let rendered = format_yaml_inline_value(item);
-                    out.push_str(&format!("  - {rendered}{newline}"));
-                }
-                out
-            }
-        }
-        serde_json::Value::Object(map) => {
-            if map.is_empty() {
-                format!("{rendered_key}: {{}}{comment}{newline}")
-            } else {
-                let mut out = format!("{rendered_key}:{newline}");
-                for (k, v) in map {
-                    out.push_str(&format!(
-                        "  {}: {}{newline}",
-                        format_yaml_key(k),
-                        format_yaml_inline_value(v)
-                    ));
-                }
-                out
-            }
-        }
+        serde_json::Value::Null
+        | serde_json::Value::Bool(_)
+        | serde_json::Value::Number(_)
+        | serde_json::Value::String(_) => true,
+        serde_json::Value::Array(items) => items.is_empty(),
+        serde_json::Value::Object(map) => map.is_empty(),
     }
 }
 
-pub(crate) fn format_yaml_inline_value(value: &serde_json::Value) -> String {
+fn format_inline_yaml_leaf(value: &serde_json::Value) -> String {
     match value {
         serde_json::Value::Null => "null".to_owned(),
         serde_json::Value::Bool(b) => b.to_string(),
         serde_json::Value::Number(n) => n.to_string(),
         serde_json::Value::String(s) => format_yaml_scalar(s),
-        serde_json::Value::Array(_) | serde_json::Value::Object(_) => {
-            serde_json::to_string(value).unwrap_or_else(|_| "null".to_owned())
+        serde_json::Value::Array(_) => "[]".to_owned(),
+        serde_json::Value::Object(_) => "{}".to_owned(),
+    }
+}
+
+fn sorted_object_entries(
+    map: &serde_json::Map<String, serde_json::Value>,
+) -> Vec<(&str, &serde_json::Value)> {
+    let mut entries: Vec<(&str, &serde_json::Value)> =
+        map.iter().map(|(k, v)| (k.as_str(), v)).collect();
+    entries.sort_by_key(|(a, _)| *a);
+    entries
+}
+
+fn write_yaml_map_entry(
+    out: &mut String,
+    indent: &str,
+    key: &str,
+    value: &serde_json::Value,
+    newline: &str,
+    inline_comment: Option<&str>,
+) {
+    let rendered_key = format_yaml_key(key);
+    let comment = inline_comment.unwrap_or("");
+    if is_inline_yaml_value(value) {
+        let leaf = format_inline_yaml_leaf(value);
+        out.push_str(&format!("{indent}{rendered_key}: {leaf}{comment}{newline}"));
+        return;
+    }
+    out.push_str(&format!("{indent}{rendered_key}:{comment}{newline}"));
+    let child_indent = format!("{indent}  ");
+    match value {
+        serde_json::Value::Array(items) => {
+            for item in items {
+                write_yaml_block_list_item(out, item, &child_indent, newline);
+            }
         }
+        serde_json::Value::Object(map) => {
+            for (k, v) in sorted_object_entries(map) {
+                write_yaml_map_entry(out, &child_indent, k, v, newline, None);
+            }
+        }
+        serde_json::Value::Null
+        | serde_json::Value::Bool(_)
+        | serde_json::Value::Number(_)
+        | serde_json::Value::String(_) => {}
+    }
+}
+
+fn write_yaml_block_list_item(
+    out: &mut String,
+    value: &serde_json::Value,
+    item_indent: &str,
+    newline: &str,
+) {
+    if is_inline_yaml_value(value) {
+        let leaf = format_inline_yaml_leaf(value);
+        out.push_str(&format!("{item_indent}- {leaf}{newline}"));
+        return;
+    }
+    let child_indent = format!("{item_indent}  ");
+    match value {
+        serde_json::Value::Object(map) => {
+            let entries = sorted_object_entries(map);
+            let mut iter = entries.into_iter();
+            if let Some((k0, v0)) = iter.next() {
+                let rk0 = format_yaml_key(k0);
+                if is_inline_yaml_value(v0) {
+                    let leaf0 = format_inline_yaml_leaf(v0);
+                    out.push_str(&format!("{item_indent}- {rk0}: {leaf0}{newline}"));
+                } else {
+                    out.push_str(&format!("{item_indent}- {rk0}:{newline}"));
+                    let nested_indent = format!("{child_indent}  ");
+                    match v0 {
+                        serde_json::Value::Array(sub_items) => {
+                            for sub in sub_items {
+                                write_yaml_block_list_item(out, sub, &nested_indent, newline);
+                            }
+                        }
+                        serde_json::Value::Object(sub_map) => {
+                            for (sk, sv) in sorted_object_entries(sub_map) {
+                                write_yaml_map_entry(out, &nested_indent, sk, sv, newline, None);
+                            }
+                        }
+                        serde_json::Value::Null
+                        | serde_json::Value::Bool(_)
+                        | serde_json::Value::Number(_)
+                        | serde_json::Value::String(_) => {}
+                    }
+                }
+            }
+            for (ki, vi) in iter {
+                write_yaml_map_entry(out, &child_indent, ki, vi, newline, None);
+            }
+        }
+        serde_json::Value::Array(sub_items) => {
+            out.push_str(&format!("{item_indent}-{newline}"));
+            for sub in sub_items {
+                write_yaml_block_list_item(out, sub, &child_indent, newline);
+            }
+        }
+        serde_json::Value::Null
+        | serde_json::Value::Bool(_)
+        | serde_json::Value::Number(_)
+        | serde_json::Value::String(_) => {}
     }
 }
 
