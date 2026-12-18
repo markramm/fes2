@@ -1,12 +1,16 @@
 use crate::cli_args::{KbSubcommand, LibrarySubcommand, OutputFormat};
+use crate::cli_library_drift::{
+    render_diff_ids, render_diff_markdown, render_diff_text, render_which_ids,
+    render_which_markdown, render_which_text,
+};
 use crate::render::render_error;
 use crate::render_markdown::esc_cell;
 use crate::render_sanitize::{
     sanitize_terminal_inline as s_in, sanitize_terminal_multiline as s_ml,
 };
 use fes2_engine::{
-    add_registered_kb, discover_and_register_kbs, import_v1_registry, list_registered_kbs,
-    remove_registered_kb, trust_library_file,
+    add_registered_kb_with_force, discover_and_register_kbs, import_v1_registry, library_diff,
+    library_which, list_registered_kbs, remove_registered_kb, trust_library_file,
 };
 use fes2_model::{
     FesError, KbDiscoverOutcome, KbImportV1Outcome, KbListOutcome, KbRegistryWriteOutcome,
@@ -23,7 +27,9 @@ pub(crate) fn run_kb_command(action: &KbSubcommand, cwd: &Path, format: OutputFo
             name,
             path,
             library,
-        } => add_registered_kb(cwd, name, path, library.as_deref()).map(RegistryOutcome::Write),
+            force,
+        } => add_registered_kb_with_force(cwd, name, path, library.as_deref(), *force)
+            .map(RegistryOutcome::Write),
         KbSubcommand::Remove { name, library } => {
             remove_registered_kb(name, library.as_deref()).map(RegistryOutcome::Write)
         }
@@ -44,11 +50,16 @@ pub(crate) fn run_kb_command(action: &KbSubcommand, cwd: &Path, format: OutputFo
 pub(crate) fn run_library_command(
     action: &LibrarySubcommand,
     cwd: &Path,
+    explicit_cwd: bool,
     format: OutputFormat,
 ) -> i32 {
     let result = match action {
         LibrarySubcommand::Trust { path } => {
             trust_library_file(cwd, path.as_deref()).map(RegistryOutcome::Trust)
+        }
+        LibrarySubcommand::Which => library_which(cwd, explicit_cwd).map(RegistryOutcome::Which),
+        LibrarySubcommand::Diff { other } => {
+            library_diff(cwd, explicit_cwd, other.as_deref()).map(RegistryOutcome::Diff)
         }
     };
     emit_registry_result(result, format)
@@ -103,7 +114,10 @@ fn render_registry_jsonl(outcome: &RegistryOutcome) -> String {
             .filter_map(|item| serde_json::to_string(item).ok())
             .collect::<Vec<_>>()
             .join("\n"),
-        other @ (RegistryOutcome::Write(_) | RegistryOutcome::Trust(_)) => {
+        other @ (RegistryOutcome::Write(_)
+        | RegistryOutcome::Trust(_)
+        | RegistryOutcome::Which(_)
+        | RegistryOutcome::Diff(_)) => {
             serde_json::to_string(other).unwrap_or_else(|_| "{}".to_owned())
         }
     }
@@ -132,6 +146,8 @@ fn render_registry_ids(outcome: &RegistryOutcome) -> String {
             .collect::<Vec<_>>()
             .join("\n"),
         RegistryOutcome::Trust(t) => s_in(&t.trusted_file),
+        RegistryOutcome::Which(w) => render_which_ids(w),
+        RegistryOutcome::Diff(d) => render_diff_ids(d),
     }
 }
 
@@ -142,6 +158,8 @@ fn render_registry_text(outcome: &RegistryOutcome) -> String {
         RegistryOutcome::Discover(d) => render_discover_text(d),
         RegistryOutcome::ImportV1(imp) => render_import_v1_text(imp),
         RegistryOutcome::Trust(t) => render_trust_text(t),
+        RegistryOutcome::Which(w) => render_which_text(w),
+        RegistryOutcome::Diff(d) => render_diff_text(d),
     }
 }
 
@@ -178,14 +196,18 @@ fn render_list_text(l: &KbListOutcome) -> String {
 }
 
 fn render_write_text(w: &KbRegistryWriteOutcome) -> String {
-    format!(
+    let base = format!(
         "[{}] {} KB '{}' ({}) in {}",
         s_in(&w.library),
         s_in(&w.action),
         s_in(&w.kb),
         s_in(&w.path),
         s_in(&w.config_path)
-    )
+    );
+    match &w.replaced {
+        Some(rep) => format!("{base} (replaced: {})", s_in(rep)),
+        None => base,
+    }
 }
 
 fn render_discover_text(d: &KbDiscoverOutcome) -> String {
@@ -302,14 +324,20 @@ fn render_registry_markdown(outcome: &RegistryOutcome) -> String {
             }
             lines.join("\n")
         }
-        RegistryOutcome::Write(w) => format!(
-            "- **{}** `{}:{}` (`{}`) in `{}`",
-            s_in(&w.action),
-            s_in(&w.library),
-            s_in(&w.kb),
-            s_in(&w.path),
-            s_in(&w.config_path)
-        ),
+        RegistryOutcome::Write(w) => {
+            let base = format!(
+                "- **{}** `{}:{}` (`{}`) in `{}`",
+                s_in(&w.action),
+                s_in(&w.library),
+                s_in(&w.kb),
+                s_in(&w.path),
+                s_in(&w.config_path)
+            );
+            match &w.replaced {
+                Some(rep) => format!("{base} _(replaced: {})_", s_in(rep)),
+                None => base,
+            }
+        }
         RegistryOutcome::Discover(d) => {
             let conflicts = d
                 .discovered
@@ -360,6 +388,8 @@ fn render_registry_markdown(outcome: &RegistryOutcome) -> String {
             s_in(&t.trusted_file),
             s_in(&t.config_path)
         ),
+        RegistryOutcome::Which(w) => render_which_markdown(w),
+        RegistryOutcome::Diff(d) => render_diff_markdown(d),
     }
 }
 

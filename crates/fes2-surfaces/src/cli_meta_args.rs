@@ -322,6 +322,9 @@ pub enum KbSubcommand {
         /// Target library name in config (defaults to `default_library`, single library, or `default`)
         #[arg(long = "library")]
         library: Option<String>,
+        /// Replace an existing unparseable/corrupt host `config.toml` instead of refusing
+        #[arg(long)]
+        force: bool,
     },
     /// Remove a knowledge base entry from user config atomically
     Remove {
@@ -361,6 +364,14 @@ pub enum LibrarySubcommand {
     Trust {
         /// Path to `.fes2-library.toml` or its containing directory (defaults to nearest ancestor from cwd)
         path: Option<PathBuf>,
+    },
+    /// Show the active library resolution, config source, precedence reason, and shadowed configs
+    Which,
+    /// Compare the active library definition against a competing or shadowed library config
+    Diff {
+        /// Optional path to a competing `.fes2-library.toml`, `config.toml`, `kb.yaml`, or directory
+        #[arg(long = "other")]
+        other: Option<PathBuf>,
     },
 }
 

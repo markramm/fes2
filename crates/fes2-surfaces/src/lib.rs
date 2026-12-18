@@ -8,6 +8,7 @@ pub mod cli_completions;
 pub mod cli_convert;
 pub mod cli_help_guides;
 mod cli_help_topics;
+mod cli_library_drift;
 pub mod cli_meta_args;
 mod cli_meta_convert;
 pub mod cli_query_args;
@@ -116,7 +117,13 @@ where
         },
     };
 
-    if let Some(code) = dispatch_transport_command(&cli.command, &cwd, format, explicit_format) {
+    if let Some(code) = dispatch_transport_command(
+        &cli.command,
+        &cwd,
+        has_explicit_cwd,
+        format,
+        explicit_format,
+    ) {
         return code;
     }
 
@@ -279,6 +286,7 @@ fn should_hide_entry_fields(request: &Request) -> bool {
 fn dispatch_transport_command(
     cmd: &Commands,
     cwd: &Path,
+    explicit_cwd: bool,
     format: OutputFormat,
     explicit_format: Option<OutputFormat>,
 ) -> Option<i32> {
@@ -295,8 +303,16 @@ fn dispatch_transport_command(
             project,
             command,
             no_cwd,
+            force,
         } => Some(setup_skill::run_mcp_setup(
-            cwd, *project, command, *no_cwd, format,
+            cwd,
+            setup_skill::McpSetupOptions {
+                project: *project,
+                command,
+                no_cwd: *no_cwd,
+                force: *force,
+            },
+            format,
         )),
         Commands::Skill {
             action:
@@ -305,6 +321,7 @@ fn dispatch_transport_command(
                     dir,
                     project,
                     global,
+                    force,
                 },
         } => Some(setup_skill::run_skill_install(
             cwd,
@@ -313,13 +330,17 @@ fn dispatch_transport_command(
                 dir: dir.as_deref(),
                 project: *project,
                 global: *global,
+                force: *force,
             },
             format,
         )),
         Commands::Kb { action } => Some(cli_registry::run_kb_command(action, cwd, format)),
-        Commands::Library { action } => {
-            Some(cli_registry::run_library_command(action, cwd, format))
-        }
+        Commands::Library { action } => Some(cli_registry::run_library_command(
+            action,
+            cwd,
+            explicit_cwd,
+            format,
+        )),
         Commands::Serve(serve) => Some(daemon::run_serve_with_origins(
             daemon::DaemonConfig {
                 cwd: cwd.to_path_buf(),

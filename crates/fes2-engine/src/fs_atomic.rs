@@ -42,6 +42,30 @@ pub(crate) fn atomic_write_bytes(dest: &Path, content: &[u8]) -> Result<(), FesE
     }
 }
 
+/// Atomically writes `content` to `dest` using a temp file directly in `dest`'s parent directory,
+/// without creating any `.kb/.tmp/` side-effect directory. Used by `UndoLog` so rollback unwinds
+/// cleanly without untracked internal directories.
+pub(crate) fn atomic_write_bytes_direct(dest: &Path, content: &[u8]) -> Result<(), FesError> {
+    let Some(parent) = dest.parent() else {
+        return Err(FesError::new(
+            ErrorCode::IoError,
+            "invalid file destination",
+        ));
+    };
+    let target_parent = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        std::fs::create_dir_all(parent).map_err(|e| {
+            FesError::new(
+                ErrorCode::IoError,
+                format!("failed creating directory '{}': {e}", parent.display()),
+            )
+        })?;
+        parent
+    };
+    write_and_rename(dest, target_parent, target_parent, content).map_err(|(err, _)| err)
+}
+
 fn write_and_rename(
     dest: &Path,
     target_parent: &Path,

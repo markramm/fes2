@@ -30,6 +30,8 @@ pub struct KbRegistryWriteOutcome {
     pub library: String,
     pub kb: String,
     pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced: Option<String>,
 }
 
 /// One discovered KB found by `fes kb discover`.
@@ -90,6 +92,76 @@ pub struct LibraryTrustOutcome {
     pub already_trusted: bool,
 }
 
+/// One resolved KB entry in a library definition (`fes library which` / `diff`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryKbInfo {
+    pub kb: String,
+    pub path: String,
+    pub read_only: bool,
+    pub exists: bool,
+}
+
+/// A competing or shadowed library configuration discovered during resolution.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShadowedLibraryConfig {
+    pub source_kind: String,
+    pub config_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library_name: Option<String>,
+    pub reason: String,
+    #[serde(default)]
+    pub kb_count: usize,
+}
+
+/// Outcome returned by `fes library which`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryWhichOutcome {
+    pub library_name: String,
+    pub source_kind: String,
+    pub active_config_path: String,
+    pub precedence_reason: String,
+    pub kbs: Vec<LibraryKbInfo>,
+    #[serde(default)]
+    pub shadowed_configs: Vec<ShadowedLibraryConfig>,
+}
+
+/// A KB present in both active and competing library definitions with differing settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryKbDrift {
+    pub kb: String,
+    pub active_path: String,
+    pub other_path: String,
+    pub path_differs: bool,
+    pub active_read_only: bool,
+    pub other_read_only: bool,
+    pub read_only_differs: bool,
+}
+
+/// Outcome returned by `fes library diff`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryDiffOutcome {
+    pub active_library: String,
+    pub active_source_kind: String,
+    pub active_config_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_library: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_source_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_config_path: Option<String>,
+    pub has_competing_config: bool,
+    pub has_drift: bool,
+    pub status: String,
+    #[serde(default)]
+    pub only_in_active: Vec<LibraryKbInfo>,
+    #[serde(default)]
+    pub only_in_other: Vec<LibraryKbInfo>,
+    #[serde(default)]
+    pub drifted: Vec<LibraryKbDrift>,
+    #[serde(default)]
+    pub matching_count: usize,
+}
+
 /// Unified outcome wrapper for operator registry and trust CLI commands.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -99,4 +171,6 @@ pub enum RegistryOutcome {
     Discover(KbDiscoverOutcome),
     ImportV1(KbImportV1Outcome),
     Trust(LibraryTrustOutcome),
+    Which(LibraryWhichOutcome),
+    Diff(LibraryDiffOutcome),
 }

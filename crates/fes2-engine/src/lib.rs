@@ -9,6 +9,8 @@ pub mod library_archives;
 mod library_archives_parse;
 mod library_cache;
 mod library_discover;
+pub mod library_drift;
+mod library_drift_shadow;
 mod library_schemaless;
 mod lint_links;
 mod lint_schema;
@@ -73,6 +75,7 @@ mod registry_helpers;
 pub mod registry_import_v1;
 mod session_dispatch;
 pub mod sha256;
+pub mod undo_log;
 mod validate;
 mod validate_patch;
 mod validate_state_rules;
@@ -89,14 +92,16 @@ pub use library_archives::{
     ProvisoLayerKind, ProvisoManifestArchive, ProvisoManifestEntry, ResolvedArchiveBlob,
 };
 pub use library_cache::KbSyncCounts;
+pub use library_drift::{library_diff, library_which};
 pub use ops_meta_inline::{inline_entry_markdown, InlineEntryResult};
 pub use ops_migrate_extract::{extract_declared_meta_from_markdown, DeclaredExtractResult};
 pub use registry::{
-    add_registered_kb, discover_and_register_kbs, list_registered_kbs, remove_registered_kb,
-    trust_library_file,
+    add_registered_kb, add_registered_kb_with_force, discover_and_register_kbs,
+    list_registered_kbs, remove_registered_kb, save_user_config, trust_library_file,
 };
 pub use registry_import_v1::import_v1_registry;
 pub use session_dispatch::{is_read_only_request, AssetKbAccess, EngineReadSession};
+pub use undo_log::{blake3_hex, read_regular_file_nofollow, LeftBehindItem, UndoEntry, UndoLog};
 
 use fes2_index::{SqliteIndex, SqliteReadPool};
 use fes2_model::{FesError, Outcome, Principal, Request};

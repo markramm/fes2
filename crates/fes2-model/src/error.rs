@@ -126,6 +126,8 @@ pub struct FesErrorDetails {
     pub current_body_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_frontmatter_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_behind: Vec<String>,
 }
 
 impl FesErrorDetails {
@@ -138,6 +140,7 @@ impl FesErrorDetails {
             && self.current_hash.is_none()
             && self.current_body_hash.is_none()
             && self.current_frontmatter_hash.is_none()
+            && self.left_behind.is_empty()
     }
 }
 
@@ -215,6 +218,12 @@ impl FesError {
             .and_then(|d| d.current_frontmatter_hash.as_deref())
     }
 
+    pub fn left_behind(&self) -> &[String] {
+        self.details
+            .as_deref()
+            .map_or(&[], |d| d.left_behind.as_slice())
+    }
+
     pub fn with_retryable(mut self, retryable: bool) -> Self {
         self.retryable = retryable;
         self
@@ -268,6 +277,13 @@ impl FesError {
         details.current_hash = Some(current_hash.into());
         details.current_body_hash = Some(current_body_hash.into());
         details.current_frontmatter_hash = Some(current_frontmatter_hash.into());
+        self
+    }
+
+    pub fn with_left_behind(mut self, items: Vec<String>) -> Self {
+        if !items.is_empty() {
+            self.details_mut().left_behind = items;
+        }
         self
     }
 }

@@ -2,6 +2,7 @@ pub(crate) use crate::fs_atomic::{
     atomic_write_bytes, atomic_write_str, create_unique_tmp_file, sync_dir,
 };
 use crate::library::KbHandle;
+use crate::undo_log::UndoLog;
 use chrono::Utc;
 use fes2_model::glob::{is_dir_ignored_by_globs, is_ignored_by_globs};
 use fes2_model::{
@@ -109,12 +110,18 @@ impl Drop for ConfigWriteLock {
 }
 
 pub fn exec_init(req: &InitRequest) -> Result<InitOutcome, FesError> {
-    std::fs::create_dir_all(&req.dir).map_err(|e| {
-        FesError::new(
-            ErrorCode::IoError,
-            format!("failed creating '{}': {e}", req.dir.display()),
-        )
-    })?;
+    let mut undo = UndoLog::new();
+    match exec_init_tracked(req, &mut undo) {
+        Ok(outcome) => {
+            undo.commit();
+            Ok(outcome)
+        }
+        Err(err) => Err(undo.attach_rollback_to_error(err)),
+    }
+}
+
+fn exec_init_tracked(req: &InitRequest, undo: &mut UndoLog) -> Result<InitOutcome, FesError> {
+    undo.create_dir_all_tracked(&req.dir)?;
     let kb_yaml_path = req.dir.join("kb.yaml");
     if kb_yaml_path.exists() {
         return Err(FesError::new(
@@ -132,10 +139,9 @@ pub fn exec_init(req: &InitRequest) -> Result<InitOutcome, FesError> {
     });
     let yaml = render_init_kb_yaml(&inferred_name, req.template);
     let schema = KbSchema::parse_yaml(&yaml)?;
-    atomic_write_str(&kb_yaml_path, &yaml)?;
-    std::fs::create_dir_all(req.dir.join(".kb").join("meta"))
-        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
-    ensure_kb_gitignore_entries(&req.dir)?;
+    undo.write_file_atomic(&kb_yaml_path, yaml.as_bytes())?;
+    undo.create_dir_all_tracked(&req.dir.join(".kb").join("meta"))?;
+    ensure_kb_gitignore_entries_tracked(&req.dir, undo)?;
     Ok(InitOutcome {
         library: format!("local-{inferred_name}"),
         kb: inferred_name,
@@ -145,46 +151,74 @@ pub fn exec_init(req: &InitRequest) -> Result<InitOutcome, FesError> {
     })
 }
 
+const KB_GITIGNORE_ENTRIES: [&str; 5] = [
+    ".kb/.write.lock",
+    ".kb/.tmp/",
+    ".kb/.pending-delete/",
+    ".fes2-tmp-*",
+    ".fes2-asset-tmp-*",
+];
+
 /// Ensures standard FeS2 lock/temp/journal ignore patterns exist in `<kb_dir>/.gitignore`.
 pub fn ensure_kb_gitignore_entries(kb_dir: &Path) -> Result<(), FesError> {
-    for entry in [
-        ".kb/.write.lock",
-        ".kb/.tmp/",
-        ".kb/.pending-delete/",
-        ".fes2-tmp-*",
-        ".fes2-asset-tmp-*",
-    ] {
-        ensure_gitignore_entry(kb_dir, entry)?;
+    if let Some((gitignore_path, updated)) = build_updated_gitignore(kb_dir)? {
+        atomic_write_str(&gitignore_path, &updated)?;
     }
     Ok(())
 }
 
-pub(crate) fn ensure_gitignore_entry(kb_dir: &Path, entry: &str) -> Result<(), FesError> {
-    let gitignore_path = kb_dir.join(".gitignore");
-    let existing = if gitignore_path.exists() {
-        std::fs::read_to_string(&gitignore_path).map_err(|e| {
-            FesError::new(
-                ErrorCode::IoError,
-                format!("failed reading '{}': {e}", gitignore_path.display()),
-            )
-        })?
-    } else {
-        String::new()
-    };
-    let already_present = existing
-        .lines()
-        .any(|line| line.trim() == entry || line.trim().trim_start_matches('/') == entry);
-    if already_present {
-        return Ok(());
+pub(crate) fn ensure_kb_gitignore_entries_tracked(
+    kb_dir: &Path,
+    undo: &mut UndoLog,
+) -> Result<(), FesError> {
+    if let Some((gitignore_path, updated)) = build_updated_gitignore(kb_dir)? {
+        undo.write_file_atomic(&gitignore_path, updated.as_bytes())?;
     }
-    let updated = if existing.is_empty() {
-        format!("{entry}\n")
-    } else if existing.ends_with('\n') {
-        format!("{existing}{entry}\n")
-    } else {
-        format!("{existing}\n{entry}\n")
+    Ok(())
+}
+
+fn build_updated_gitignore(kb_dir: &Path) -> Result<Option<(PathBuf, String)>, FesError> {
+    let gitignore_path = kb_dir.join(".gitignore");
+    let existing = match std::fs::symlink_metadata(&gitignore_path) {
+        Ok(meta) => {
+            if !meta.is_file() {
+                return Err(FesError::new(
+                    ErrorCode::IoError,
+                    format!("expected regular file at '{}'", gitignore_path.display()),
+                ));
+            }
+            std::fs::read_to_string(&gitignore_path).map_err(|e| {
+                FesError::new(
+                    ErrorCode::IoError,
+                    format!("failed reading '{}': {e}", gitignore_path.display()),
+                )
+            })?
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(err) => {
+            return Err(FesError::new(
+                ErrorCode::IoError,
+                format!("failed inspecting '{}': {err}", gitignore_path.display()),
+            ));
+        }
     };
-    atomic_write_str(&gitignore_path, &updated)
+    let mut updated = existing.clone();
+    let mut changed = false;
+    for entry in KB_GITIGNORE_ENTRIES {
+        let already_present = updated
+            .lines()
+            .any(|line| line.trim() == entry || line.trim().trim_start_matches('/') == entry);
+        if already_present {
+            continue;
+        }
+        if !updated.is_empty() && !updated.ends_with('\n') {
+            updated.push('\n');
+        }
+        updated.push_str(entry);
+        updated.push('\n');
+        changed = true;
+    }
+    Ok(changed.then_some((gitignore_path, updated)))
 }
 
 pub fn exec_feedback(req: &FeedbackRequest) -> Result<FeedbackOutcome, FesError> {
@@ -233,13 +267,23 @@ pub(crate) fn validate_out_not_nested_in_source(source: &Path, out: &Path) -> Re
     Ok(())
 }
 
-pub(crate) fn copy_kb_tree_safe(kb_root: &Path, src: &Path, dst: &Path) -> Result<(), FesError> {
-    std::fs::create_dir_all(dst).map_err(|e| {
-        FesError::new(
-            ErrorCode::IoError,
-            format!("failed creating '{}': {e}", dst.display()),
-        )
-    })?;
+pub(crate) fn copy_kb_tree_safe(
+    kb_root: &Path,
+    src: &Path,
+    dst: &Path,
+    undo: Option<&mut UndoLog>,
+) -> Result<(), FesError> {
+    let mut undo = undo;
+    if let Some(log) = undo.as_deref_mut() {
+        log.create_dir_all_tracked(dst)?;
+    } else {
+        std::fs::create_dir_all(dst).map_err(|e| {
+            FesError::new(
+                ErrorCode::IoError,
+                format!("failed creating '{}': {e}", dst.display()),
+            )
+        })?;
+    }
     let rd = std::fs::read_dir(src).map_err(|e| {
         FesError::new(
             ErrorCode::IoError,
@@ -285,18 +329,22 @@ pub(crate) fn copy_kb_tree_safe(kb_root: &Path, src: &Path, dst: &Path) -> Resul
         }
         let target = dst.join(fname);
         if meta.is_dir() {
-            copy_kb_tree_safe(kb_root, &path, &target)?;
+            copy_kb_tree_safe(kb_root, &path, &target, undo.as_deref_mut())?;
         } else if meta.is_file() {
-            std::fs::copy(&path, &target).map_err(|e| {
-                FesError::new(
-                    ErrorCode::IoError,
-                    format!(
-                        "failed copying '{}' to '{}': {e}",
-                        path.display(),
-                        target.display()
-                    ),
-                )
-            })?;
+            if let Some(log) = undo.as_deref_mut() {
+                log.copy_file_tracked(&path, &target)?;
+            } else {
+                std::fs::copy(&path, &target).map_err(|e| {
+                    FesError::new(
+                        ErrorCode::IoError,
+                        format!(
+                            "failed copying '{}' to '{}': {e}",
+                            path.display(),
+                            target.display()
+                        ),
+                    )
+                })?;
+            }
         }
     }
     Ok(())
@@ -313,19 +361,21 @@ pub(crate) fn copy_non_entry_files(
     src_root: &Path,
     dst_root: &Path,
     ignore_globs: &[String],
+    undo: Option<&mut UndoLog>,
 ) -> Result<(), FesError> {
     let ctx = NonEntryCopyCtx {
         kb_root,
         src_root,
         ignore_globs,
     };
-    copy_non_entry_inner(&ctx, src_root, dst_root)
+    copy_non_entry_inner(&ctx, src_root, dst_root, undo)
 }
 
 fn copy_non_entry_inner(
     ctx: &NonEntryCopyCtx<'_>,
     cur_src: &Path,
     cur_dst: &Path,
+    mut undo: Option<&mut UndoLog>,
 ) -> Result<(), FesError> {
     let rd = std::fs::read_dir(cur_src).map_err(|e| {
         FesError::new(
@@ -371,9 +421,9 @@ fn copy_non_entry_inner(
             if fname.eq_ignore_ascii_case("_templates")
                 || is_dir_ignored_by_globs(ctx.ignore_globs, &rel_str)
             {
-                copy_kb_tree_safe(ctx.kb_root, &path, &target)?;
+                copy_kb_tree_safe(ctx.kb_root, &path, &target, undo.as_deref_mut())?;
             } else {
-                copy_non_entry_inner(ctx, &path, &target)?;
+                copy_non_entry_inner(ctx, &path, &target, undo.as_deref_mut())?;
             }
         } else if meta.is_file() {
             if rel == Path::new("kb.yaml") {
@@ -385,24 +435,28 @@ fn copy_non_entry_inner(
             let copy_md = (cur_src == ctx.src_root && fname.eq_ignore_ascii_case("README.md"))
                 || is_ignored_by_globs(ctx.ignore_globs, &rel_str);
             if !is_md || copy_md {
-                if let Some(parent) = target.parent() {
-                    std::fs::create_dir_all(parent).map_err(|e| {
+                if let Some(log) = undo.as_deref_mut() {
+                    log.copy_file_tracked(&path, &target)?;
+                } else {
+                    if let Some(parent) = target.parent() {
+                        std::fs::create_dir_all(parent).map_err(|e| {
+                            FesError::new(
+                                ErrorCode::IoError,
+                                format!("failed creating '{}': {e}", parent.display()),
+                            )
+                        })?;
+                    }
+                    std::fs::copy(&path, &target).map_err(|e| {
                         FesError::new(
                             ErrorCode::IoError,
-                            format!("failed creating '{}': {e}", parent.display()),
+                            format!(
+                                "failed copying '{}' to '{}': {e}",
+                                path.display(),
+                                target.display()
+                            ),
                         )
                     })?;
                 }
-                std::fs::copy(&path, &target).map_err(|e| {
-                    FesError::new(
-                        ErrorCode::IoError,
-                        format!(
-                            "failed copying '{}' to '{}': {e}",
-                            path.display(),
-                            target.display()
-                        ),
-                    )
-                })?;
             }
         }
     }
