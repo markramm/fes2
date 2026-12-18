@@ -549,7 +549,7 @@ fn verify_mcp_queue_contract(kb_dir: &Path, cache_dir: &Path) {
             .iter()
             .filter(|t| t["annotations"]["readOnlyHint"] == true)
             .count(),
-        7
+        8, // kb_orient is read-only over MCP (claims moved to queue_act)
     );
     assert_eq!(lines[1]["result"]["structuredContent"]["ready"], true);
     assert_eq!(

@@ -52,6 +52,7 @@ mod daemon_unix;
 pub mod daemon_watch;
 pub mod mcp;
 mod mcp_args;
+mod mcp_errors;
 mod mcp_queue_tools;
 mod mcp_read_builders;
 mod mcp_schemas;

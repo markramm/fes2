@@ -185,11 +185,11 @@ Pi excels at **CLI-first `bash` workflows** with zero MCP tool-schema overhead.
 
 ## 3. Static 15-Tool MCP Reference
 
-Both `fes2 mcp` (stdio) and `fes2 serve` (`POST /mcp`) expose the exact same static 15-tool surface (`ADR-0003`; see [`docs/json-contracts.md`](json-contracts.md) §5 for full parameter rules). Every tool returns both structured JSON (`structuredContent`) and complete, token-compact Text/Markdown projections in `content[0].text` (untruncated entry bodies/outlines, full section spans, budgeted orient briefs, all query hits up to `limit` with hashes/snippets, full schemas, stale diffs, and commit/sync summaries):
+Both `fes2 mcp` (stdio) and `fes2 serve` (`POST /mcp`) expose the exact same static 15-tool surface (`ADR-0003`; see [`docs/json-contracts.md`](json-contracts.md) §5 for full parameter rules). Every tool returns both structured JSON (`structuredContent`) and complete, token-compact Text/Markdown projections in `content[0].text` (untruncated entry bodies/outlines, full section spans, budgeted orient briefs, all query hits up to `limit` with snippets while keeping `content_hash` in `structuredContent`, full schemas, stale diffs, and commit/sync summaries):
 
 | Tool | Hints | Purpose |
 | :--- | :--- | :--- |
-| `kb_orient` | `readOnlyHint: false` *(strictly read-only unless `claim_worker` is passed)* | Schema overview, full `SchemaOutcome` with `orient_profile_details` via `schema_only: true` / `entry_type`, role-profiled budgeted context, `cold_copy`, optional atomic WAL/durable claim |
+| `kb_orient` | `readOnlyHint: true` *(never writes or leases over MCP; claim via `queue_act(action='claim')`)* | Schema overview, full `SchemaOutcome` with `orient_profile_details` via `schema_only: true` / `entry_type`, role-profiled budgeted context, `cold_copy` |
 | `kb_query` | `readOnlyHint: true` | Lexical FTS5 / semantic / hybrid RRF search, optional `rerank`, `kb`/`kbs` filtering, dotted `where` + `graph.*`, facets |
 | `kb_get` | `readOnlyHint: true` | Read single (`id`) or batch (`ids`) entries with `content_hash`, `frontmatter_hash`, `body_hash`, `outline`, spans, and `EpistemicSummary` |
 | `kb_section` | `readOnlyHint: true` | Read full heading subtree or `^block-id` span with `value_hash` and `content_hash` for verification anchoring |

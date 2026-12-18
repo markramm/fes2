@@ -273,7 +273,7 @@ fn assert_rich_read_orient_and_query_text(
             "kb_query content[0].text missing hit note-{i}:\n{query_txt}"
         );
     }
-    assert!(query_txt.contains("hash=blake3:"), "{query_txt}");
+    assert!(!query_txt.contains("hash="), "{query_txt}");
 }
 
 fn assert_meta_verify_and_proviso(sess: &mut EngineSession, kb_dir: &Path, principal: &Principal) {
