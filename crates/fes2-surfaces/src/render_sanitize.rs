@@ -270,6 +270,14 @@ pub fn render_error(err: &FesError, format: OutputFormat) -> String {
                     .collect();
                 out.push_str(&format!("\n  candidate paths: {}", paths.join(", ")));
             }
+            if !err.left_behind().is_empty() {
+                let items: Vec<String> = err
+                    .left_behind()
+                    .iter()
+                    .map(|s| sanitize_terminal_inline(s))
+                    .collect();
+                out.push_str(&format!("\n  left behind: {}", items.join("; ")));
+            }
             out
         }
     }

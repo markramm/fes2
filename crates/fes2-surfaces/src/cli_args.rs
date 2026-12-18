@@ -410,6 +410,9 @@ pub enum Commands {
         /// Omit `-C <cwd>` args so `fes2 mcp` resolves via user config (`~/.config/fes2/config.toml`) or client cwd
         #[arg(long = "no-cwd")]
         no_cwd: bool,
+        /// Replace a differing existing `mcpServers.fes2` entry or unparseable `.mcp.json`
+        #[arg(long)]
+        force: bool,
     },
 
     /// Install bundled FeS2 agent skill files for coding agents
