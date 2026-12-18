@@ -8,7 +8,7 @@ kind: chore
 milestone: M4
 priority: medium
 rank: 10
-status: proposed
+status: accepted
 subtask_of: m4-api-ui-readiness-and-public-launch
 touches:
   - fes2-surfaces

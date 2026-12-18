@@ -8,7 +8,7 @@ kind: bug
 milestone: M3
 priority: medium
 rank: 27
-status: proposed
+status: accepted
 subtask_of: m3-migration-and-production-cutover
 touches:
   - fes2-surfaces
