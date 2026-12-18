@@ -22,7 +22,7 @@ use fes2_model::{
     TypeSpec,
 };
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ClaimablePolicyConfig {
@@ -118,6 +118,7 @@ pub(crate) struct ClaimableAskSlots {
     pub ask_for_field: Option<String>,
     pub ask_kind_field: Option<String>,
     pub park_until_field: Option<String>,
+    pub raw_ask_fields: BTreeMap<String, String>,
 }
 
 impl ClaimableAskSlots {
@@ -144,6 +145,17 @@ pub(crate) fn parse_claimable_ask_slots(
     let ask_fields = map
         .get(serde_yaml::Value::String("ask_fields".to_owned()))
         .and_then(serde_yaml::Value::as_mapping);
+    let mut raw_ask_fields = BTreeMap::new();
+    if let Some(af) = ask_fields {
+        for (k, v) in af {
+            if let (Some(ks), Some(vs)) = (
+                k.as_str().map(str::trim).filter(|s| !s.is_empty()),
+                v.as_str().map(str::trim).filter(|s| !s.is_empty()),
+            ) {
+                raw_ask_fields.insert(ks.to_owned(), vs.to_owned());
+            }
+        }
+    }
     let ask_for_field =
         opt_str(map, "ask_for").or_else(|| ask_fields.and_then(|af| opt_str(af, "for")));
     let ask_kind_field =
@@ -155,6 +167,7 @@ pub(crate) fn parse_claimable_ask_slots(
         ask_for_field,
         ask_kind_field,
         park_until_field,
+        raw_ask_fields,
     }
 }
 

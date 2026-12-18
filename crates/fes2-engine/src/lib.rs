@@ -59,6 +59,7 @@ mod ops_queue_durable;
 mod ops_queue_gates;
 mod ops_queue_helpers;
 mod ops_queue_inspect;
+mod ops_queue_unpark;
 mod ops_queue_workflows;
 mod ops_queue_write_through;
 mod ops_read;
@@ -74,6 +75,7 @@ pub mod registry;
 mod registry_helpers;
 pub mod registry_import_v1;
 mod session_dispatch;
+mod session_scope;
 pub mod sha256;
 pub mod undo_log;
 mod validate;
@@ -107,7 +109,8 @@ use fes2_index::{SqliteIndex, SqliteReadPool};
 use fes2_model::{FesError, Outcome, Principal, Request};
 use library_cache::{sync_all_kbs, sync_specific_kbs};
 use ops_sync::SyncDispatchMeta;
-use session_dispatch::{build_semantic_ctx, dispatch_with_index, extract_scoped_kbs};
+use session_dispatch::{build_semantic_ctx, dispatch_with_index};
+use session_scope::extract_scoped_kbs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
@@ -283,6 +286,7 @@ impl Engine {
             | Request::QueueSubmit(_)
             | Request::QueueReview(_)
             | Request::QueuePark(_)
+            | Request::QueueUnpark(_)
             | Request::QueueAbsorb(_)
             | Request::QueueTransition(_)
             | Request::QueuePulse(_)

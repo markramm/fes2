@@ -1,6 +1,7 @@
 use crate::queue::{LeaseRecord, QueueItem};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 fn default_queue_limit() -> usize {
     25
@@ -173,6 +174,8 @@ pub struct QueueAskSpec {
     pub expires: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dedupe: Option<String>,
+    #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -303,6 +306,21 @@ pub struct QueueParkRequest {
     pub retest_after: Option<String>,
     #[serde(default)]
     pub expect_hash: Option<String>,
+    #[serde(default)]
+    pub force: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct QueueUnparkRequest {
+    #[serde(default)]
+    pub kb: Option<String>,
+    pub id: String,
+    #[serde(default)]
+    pub worker_id: Option<String>,
+    #[serde(default)]
+    pub expect_hash: Option<String>,
+    #[serde(default)]
+    pub dry_run: bool,
     #[serde(default)]
     pub force: bool,
 }

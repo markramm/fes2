@@ -27,6 +27,7 @@ const ALLOWED_CLAIMABLE_KEYS: &[&str] = &[
     "exclude_if_present",
     "exclude_blocked",
     "exclude_fields",
+    "ask",
     "ask_for",
     "ask_kind",
     "park_until",
@@ -358,7 +359,7 @@ fn validate_claimable_ask_slots(
     type_name: &str,
     claimable: &serde_yaml::Mapping,
 ) -> Result<(), FesError> {
-    for key in ["ask_for", "ask_kind", "park_until"] {
+    for key in ["ask", "ask_for", "ask_kind", "park_until"] {
         validate_optional_non_empty_str(type_name, claimable, key)?;
     }
     let Some(af_val) = claimable.get(serde_yaml::Value::String("ask_fields".to_owned())) else {

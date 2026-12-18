@@ -1,9 +1,11 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
+use crate::ops_queue_helpers::claimable_slots_for;
 use fes2_index::SqliteIndex;
 use fes2_model::{
-    Capability, ErrorCode, FesError, FieldItemSpec, FieldSpec, FieldType, HealthOutcome,
-    KbTypeSummary, SchemaKbDetail, SchemaOutcome, SchemaRequest, TypeSpec,
+    Capability, ClaimableProtocolSummary, ErrorCode, FesError, FieldItemSpec, FieldSpec, FieldType,
+    HealthOutcome, KbTypeSummary, SchemaKbDetail, SchemaOutcome, SchemaRequest,
+    TypeProtocolsSummary, TypeSpec,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -122,6 +124,7 @@ fn collect_protocol_bound_fields(tspec: &TypeSpec) -> BTreeMap<String, Vec<Strin
                         "blocked_by",
                         "parked_awaiting",
                         "retest_after",
+                        "ask",
                     ],
                     "temporal" => &["date", "start_date", "end_date"],
                     "quantifiable" => &["value", "amount", "unit", "currency"],
@@ -150,6 +153,49 @@ fn collect_protocol_bound_fields(tspec: &TypeSpec) -> BTreeMap<String, Vec<Strin
         .into_iter()
         .map(|(k, v)| (k, v.into_iter().collect()))
         .collect()
+}
+
+fn summarize_type_protocols(tspec: &TypeSpec) -> Option<TypeProtocolsSummary> {
+    let slots = claimable_slots_for(tspec)?;
+    let exclude_fields = slots
+        .exclusions
+        .exclude_fields
+        .into_iter()
+        .map(|(field, vals)| (field, vals.into_iter().map(|v| v.to_json_value()).collect()))
+        .collect();
+    let claimable = ClaimableProtocolSummary {
+        state: slots.state_field,
+        assignee: slots.assignee_field,
+        priority: slots.priority_field,
+        rank: slots.rank_field,
+        blocked_by: slots.blocked_by_field,
+        parked_awaiting: slots.parked_awaiting_field,
+        retest_after: slots.retest_after_field,
+        ask: slots.ask_field,
+        dispatchable_states: slots.dispatchable_states,
+        effective_in_progress_state: slots.effective_in_progress_state,
+        review_state: slots.review_state,
+        approved_state: slots.approved_state,
+        write_through: slots.write_through,
+        claimed_state: slots.claimed_state,
+        release_state: slots.release_state,
+        default_ttl_secs: slots.default_ttl_secs,
+        claimable_states: slots.claimable_states,
+        allow_reclaim_in_progress: slots.allow_reclaim_in_progress,
+        ask_for: slots.ask_slots.ask_for_field,
+        ask_kind: slots.ask_slots.ask_kind_field,
+        park_until: slots.ask_slots.park_until_field,
+        ask_fields: slots.ask_slots.raw_ask_fields,
+        exclude_id_prefixes: slots.exclusions.exclude_id_prefixes,
+        exclude_types: slots.exclusions.exclude_types,
+        exclude_assignees: slots.exclusions.exclude_assignees,
+        exclude_if_present: slots.exclusions.exclude_if_present,
+        exclude_blocked: slots.exclusions.exclude_blocked,
+        exclude_fields,
+    };
+    Some(TypeProtocolsSummary {
+        claimable: Some(claimable),
+    })
 }
 
 pub(crate) fn summarize_schema_types(handle: &KbHandle) -> BTreeMap<String, KbTypeSummary> {
@@ -184,6 +230,7 @@ pub(crate) fn summarize_schema_types(handle: &KbHandle) -> BTreeMap<String, KbTy
                     states,
                     state_machine: tspec.state_machine.clone(),
                     unique_while_open: tspec.unique_while_open.clone(),
+                    protocols: summarize_type_protocols(tspec),
                 },
             )
         })

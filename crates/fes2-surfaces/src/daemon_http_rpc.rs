@@ -229,6 +229,7 @@ fn validate_http_destructive_cas(req: &Request) -> Result<(), FesError> {
         | Request::QueueSubmit(_)
         | Request::QueueReview(_)
         | Request::QueuePark(_)
+        | Request::QueueUnpark(_)
         | Request::QueueAbsorb(_)
         | Request::QueueTransition(_)
         | Request::QueuePulse(_)

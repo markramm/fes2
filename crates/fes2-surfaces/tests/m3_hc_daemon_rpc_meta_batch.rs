@@ -253,6 +253,7 @@ fn sample_every_request_json() -> &'static [&'static str] {
         r#"{"op":"queue_submit","params":{"id":"a"}}"#,
         r#"{"op":"queue_review","params":{"id":"a","verdict":"approved"}}"#,
         r#"{"op":"queue_park","params":{"id":"a","awaiting":"human"}}"#,
+        r#"{"op":"queue_unpark","params":{"id":"a"}}"#,
         r#"{"op":"queue_absorb","params":{"id":"a","note":"n"}}"#,
         r#"{"op":"queue_transition","params":{"id":"a","to_status":"done"}}"#,
         r#"{"op":"queue_pulse","params":{}}"#,

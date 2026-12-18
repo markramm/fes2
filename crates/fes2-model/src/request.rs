@@ -11,7 +11,7 @@ use crate::queue::{
 use crate::queue_workflows::{
     QueueAbsorbRequest, QueueAsksRequest, QueueCheckReadyRequest, QueueOldestRequest,
     QueueParkRequest, QueuePullNextRequest, QueueRetestDueRequest, QueueReviewQueueRequest,
-    QueueReviewRequest, QueueSubmitRequest,
+    QueueReviewRequest, QueueSubmitRequest, QueueUnparkRequest,
 };
 pub use crate::request_types::{
     CacheGcRequest, FeedbackRequest, InitRequest, InitTemplate, MigrateRequest, PatchOp,
@@ -449,6 +449,7 @@ define_request_enum! {
         QueueSubmit(QueueSubmitRequest) => "queue_submit",
         QueueReview(QueueReviewRequest) => "queue_review",
         QueuePark(QueueParkRequest) => "queue_park",
+        QueueUnpark(QueueUnparkRequest) => "queue_unpark",
         QueueAbsorb(QueueAbsorbRequest) => "queue_absorb",
         QueueTransition(QueueTransitionRequest) => "queue_transition",
         QueuePulse(QueuePulseRequest) => "queue_pulse",

@@ -55,6 +55,7 @@ pub mod render_queue;
 pub mod render_sanitize;
 pub mod render_schema;
 mod render_schema_compact;
+mod render_schema_protocols;
 pub mod setup_skill;
 
 use clap::Parser;
@@ -267,6 +268,7 @@ fn should_hide_entry_fields(request: &Request) -> bool {
         | Request::QueueSubmit(_)
         | Request::QueueReview(_)
         | Request::QueuePark(_)
+        | Request::QueueUnpark(_)
         | Request::QueueAbsorb(_)
         | Request::QueueTransition(_)
         | Request::QueuePulse(_)
@@ -510,6 +512,7 @@ fn exec_batch_step(
         | Request::QueueSubmit(_)
         | Request::QueueReview(_)
         | Request::QueuePark(_)
+        | Request::QueueUnpark(_)
         | Request::QueueAbsorb(_)
         | Request::QueueTransition(_)
         | Request::QueuePulse(_)

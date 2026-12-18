@@ -268,6 +268,7 @@ pub fn event_for_request(req: &Request, outcome: &Outcome) -> Option<DaemonEvent
             }
         }
         Request::QueuePark(_) => single("entry.patched"),
+        Request::QueueUnpark(u) if !u.dry_run => single("entry.patched"),
         Request::QueueAbsorb(_) => single("meta.appended"),
         Request::QueueRelease(_) => {
             if matches!(outcome, Outcome::Lease(l) if l.action == "noop") {
@@ -313,6 +314,7 @@ pub fn event_for_request(req: &Request, outcome: &Outcome) -> Option<DaemonEvent
         | Request::QueueOldest(_)
         | Request::QueueRetestDue(_)
         | Request::QueueAsks(_)
+        | Request::QueueUnpark(_)
         | Request::QueuePulse(_)
         | Request::Commit(_)
         | Request::ArtifactVerify(_)

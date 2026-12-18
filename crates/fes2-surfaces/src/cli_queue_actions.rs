@@ -5,7 +5,8 @@ use fes2_model::{
     QueueCheckReadyRequest, QueueClaimRequest, QueueHeartbeatRequest, QueueOldestRequest,
     QueueParkRequest, QueuePullNextRequest, QueuePulseRequest, QueueReadyRequest,
     QueueReleaseRequest, QueueRetestDueRequest, QueueReviewQueueRequest, QueueReviewRequest,
-    QueueSubmitRequest, QueueTransitionRequest, Request, ReviewVerdict, WhereClause,
+    QueueSubmitRequest, QueueTransitionRequest, QueueUnparkRequest, Request, ReviewVerdict,
+    WhereClause,
 };
 
 pub(crate) fn queue_subcommand_to_request(sub: QueueSubcommand) -> Result<Request, FesError> {
@@ -26,6 +27,7 @@ pub(crate) fn queue_subcommand_to_request(sub: QueueSubcommand) -> Result<Reques
         QueueSubcommand::Submit { .. }
         | QueueSubcommand::Review { .. }
         | QueueSubcommand::Park { .. }
+        | QueueSubcommand::Unpark { .. }
         | QueueSubcommand::Absorb { .. } => queue_workflow_to_request(sub),
     }
 }
@@ -141,6 +143,7 @@ fn queue_inspect_to_request(sub: QueueSubcommand) -> Result<Request, FesError> {
         | QueueSubcommand::Submit { .. }
         | QueueSubcommand::Review { .. }
         | QueueSubcommand::Park { .. }
+        | QueueSubcommand::Unpark { .. }
         | QueueSubcommand::Absorb { .. }
         | QueueSubcommand::Transition { .. } => Err(FesError::new(
             ErrorCode::InvalidArgument,
@@ -235,9 +238,28 @@ fn queue_lease_to_request(sub: QueueSubcommand) -> Result<Request, FesError> {
         | QueueSubcommand::Submit { .. }
         | QueueSubcommand::Review { .. }
         | QueueSubcommand::Park { .. }
+        | QueueSubcommand::Unpark { .. }
         | QueueSubcommand::Absorb { .. } => Err(FesError::new(
             ErrorCode::InvalidArgument,
             "unexpected non-lease subcommand",
+        )),
+    }
+}
+
+fn parse_review_verdict_flags(
+    approve: bool,
+    request_changes: bool,
+) -> Result<ReviewVerdict, FesError> {
+    match (approve, request_changes) {
+        (true, false) => Ok(ReviewVerdict::Approved),
+        (false, true) => Ok(ReviewVerdict::ChangesRequested),
+        (false, false) => Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "queue review requires either --approve or --request-changes",
+        )),
+        (true, true) => Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "specify either --approve or --request-changes, not both",
         )),
     }
 }
@@ -269,33 +291,15 @@ fn queue_workflow_to_request(sub: QueueSubcommand) -> Result<Request, FesError> 
             reason,
             expect_hash,
             force,
-        } => {
-            let verdict = match (approve, request_changes) {
-                (true, false) => ReviewVerdict::Approved,
-                (false, true) => ReviewVerdict::ChangesRequested,
-                (false, false) => {
-                    return Err(FesError::new(
-                        ErrorCode::InvalidArgument,
-                        "queue review requires either --approve or --request-changes",
-                    ));
-                }
-                (true, true) => {
-                    return Err(FesError::new(
-                        ErrorCode::InvalidArgument,
-                        "specify either --approve or --request-changes, not both",
-                    ));
-                }
-            };
-            Ok(Request::QueueReview(QueueReviewRequest {
-                kb,
-                id,
-                verdict,
-                reviewer: Some(resolve_actor(reviewer)),
-                reason,
-                expect_hash,
-                force,
-            }))
-        }
+        } => Ok(Request::QueueReview(QueueReviewRequest {
+            kb,
+            id,
+            verdict: parse_review_verdict_flags(approve, request_changes)?,
+            reviewer: Some(resolve_actor(reviewer)),
+            reason,
+            expect_hash,
+            force,
+        })),
         QueueSubcommand::Park {
             id,
             kb,
@@ -311,6 +315,21 @@ fn queue_workflow_to_request(sub: QueueSubcommand) -> Result<Request, FesError> 
             awaiting,
             retest_after,
             expect_hash,
+            force,
+        })),
+        QueueSubcommand::Unpark {
+            id,
+            kb,
+            worker,
+            expect_hash,
+            dry_run,
+            force,
+        } => Ok(Request::QueueUnpark(QueueUnparkRequest {
+            kb,
+            id,
+            worker_id: worker,
+            expect_hash,
+            dry_run,
             force,
         })),
         QueueSubcommand::Absorb {

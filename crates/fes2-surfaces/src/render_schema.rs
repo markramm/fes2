@@ -387,6 +387,9 @@ fn render_type_summary(
     if let Some(sm) = &tsum.state_machine {
         render_state_machine_summary(lines, sm);
     }
+    if let Some(cl) = tsum.protocols.as_ref().and_then(|p| p.claimable.as_ref()) {
+        crate::render_schema_protocols::render_claimable_protocol_summary(lines, cl);
+    }
     if let Some(dedupe) = &tsum.unique_while_open {
         let settled = dedupe.effective_settled_states(tsum.state_machine.as_ref());
         let path = s_in(&dedupe.path);
@@ -494,6 +497,7 @@ mod tests {
                 path: "ask.dedupe".into(),
                 settled_states: Vec::new(),
             }),
+            protocols: None,
         };
         let note_tsum = KbTypeSummary {
             description: None,
@@ -505,6 +509,7 @@ mod tests {
                 path: "note.dedupe".into(),
                 settled_states: Vec::new(),
             }),
+            protocols: None,
         };
         SchemaOutcome {
             library: "lib".into(),

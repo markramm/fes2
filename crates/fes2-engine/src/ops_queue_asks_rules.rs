@@ -4,6 +4,7 @@ use crate::ops_queue_durable::{active_durable_claim_holder, DurableHolderQuery};
 use crate::ops_queue_helpers::ClaimableSlots;
 use fes2_model::{QueueAskSpec, TypeSpec};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 pub(crate) struct AskExtractInput<'a> {
     pub handle: &'a KbHandle,
@@ -47,7 +48,8 @@ fn scalar_or_first_str<'a>(
 pub(crate) fn parse_ask_or_fallback(
     input: &AskExtractInput<'_>,
 ) -> Option<(QueueAskSpec, bool, Option<String>)> {
-    if let Some(obj) = input.fields.get("ask").and_then(Value::as_object) {
+    let ask_field = input.slots.map_or("ask", |s| s.ask_field.as_str());
+    if let Some(obj) = input.fields.get(ask_field).and_then(Value::as_object) {
         let unblocks = match obj.get("unblocks") {
             Some(Value::Array(arr)) => arr
                 .iter()
@@ -64,20 +66,35 @@ pub(crate) fn parse_ask_or_fallback(
                 | Value::Object(_),
             ) => Vec::new(),
         };
+        let mut extra = BTreeMap::new();
+        for (key, val) in obj {
+            if matches!(
+                key.as_str(),
+                "for" | "for_actor" | "kind" | "unblocks" | "cost" | "expires" | "dedupe"
+            ) || val.is_null()
+            {
+                continue;
+            }
+            extra.insert(key.clone(), val.clone());
+        }
         let spec = QueueAskSpec {
-            for_actor: scalar_str(obj, "for").map(str::to_owned),
+            for_actor: scalar_str(obj, "for")
+                .or_else(|| scalar_str(obj, "for_actor"))
+                .map(str::to_owned),
             kind: scalar_str(obj, "kind").map(str::to_owned),
             unblocks,
             cost: obj.get("cost").cloned().filter(|v| !v.is_null()),
             expires: scalar_str(obj, "expires").map(str::to_owned),
             dedupe: scalar_str(obj, "dedupe").map(str::to_owned),
+            extra,
         };
         let has_any = spec.for_actor.is_some()
             || spec.kind.is_some()
             || !spec.unblocks.is_empty()
             || spec.cost.is_some()
             || spec.expires.is_some()
-            || spec.dedupe.is_some();
+            || spec.dedupe.is_some()
+            || !spec.extra.is_empty();
         if has_any {
             return Some((spec, false, input.retest_after.map(str::to_owned)));
         }
@@ -91,6 +108,7 @@ pub(crate) fn parse_ask_or_fallback(
                 cost: None,
                 expires: None,
                 dedupe: None,
+                extra: BTreeMap::new(),
             },
             true,
             input.retest_after.map(str::to_owned),
@@ -184,6 +202,7 @@ fn parse_flat_ask_fallback(
             cost: None,
             expires: effective_retest.map(str::to_owned),
             dedupe: None,
+            extra: BTreeMap::new(),
         },
         true,
         effective_retest.map(str::to_owned),
