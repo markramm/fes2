@@ -370,7 +370,7 @@ pub enum Commands {
         summary: bool,
     },
 
-    /// Migrate a v1 knowledge base or legacy `.fes2` archive to v2 `kb.yaml`
+    /// Extract declared `meta_fields:` into `.kb/meta/` ledgers or `--inline` them back into frontmatter (ADR-0055)
     #[command(after_long_help = crate::cli_help_topics::EXAMPLES_MIGRATE)]
     Migrate(MigrateArgs),
 

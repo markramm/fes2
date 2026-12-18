@@ -207,62 +207,29 @@ fn idless_nested_files_take_path_derived_ids_and_pin_strategies_report_changes()
     ids.sort_unstable();
     assert_eq!(ids, vec!["other/foo", "root-note", "sub/foo"]);
 
-    // --pin-ids --id-strategy title-slug reproduces legacy Pyrite IDs and reports id_changes
-    let td_val = run_fes_ok(
+    // Legacy `--pin-ids` flag returns clean INVALID_ARGUMENT pointing to scripts/fes2-legacy-tools.py
+    let (pin_code, pin_val, pin_err) = run_fes(
         tmp.path(),
         &cache,
         &[
             "migrate",
             idless_src.to_str().unwrap(),
             "--pin-ids",
-            "--id-strategy",
-            "title-slug",
             "--dry-run",
         ],
     )?;
-    assert_eq!(td_val["ids_pinned"], 3);
-    let changes = td_val["id_changes"].as_array().unwrap();
-    assert_eq!(changes.len(), 2, "expected 2 id_changes: {changes:?}");
-    assert!(changes
-        .iter()
-        .any(|c| c["derived_id"] == "sub/foo" && c["pinned_id"] == "alpha-research-note"));
-    assert!(changes
-        .iter()
-        .any(|c| c["derived_id"] == "other/foo" && c["pinned_id"] == "beta-analysis-memo"));
-
-    let (txt_code, txt_out, txt_err) = run_fes_text(
-        tmp.path(),
-        &cache,
-        &[
-            "migrate",
-            idless_src.to_str().unwrap(),
-            "--pin-ids",
-            "--id-strategy",
-            "title-slug",
-            "--dry-run",
-        ],
-    )?;
-    assert_eq!(txt_code, 0, "text pin dry-run failed: {txt_err}");
-    assert!(txt_out.contains("sub/foo -> alpha-research-note"));
-
-    // --pin-ids --id-strategy path produces zero id_changes vs ADR-0042 path-derived IDs
-    let path_out = tmp.path().join("idless-pinned-path");
-    let po_val = run_fes_ok(
-        tmp.path(),
-        &cache,
-        &[
-            "migrate",
-            idless_src.to_str().unwrap(),
-            "--pin-ids",
-            "--id-strategy",
-            "path",
-            "--out",
-            path_out.to_str().unwrap(),
-        ],
-    )?;
-    assert_eq!(po_val["ids_pinned"], 3);
-    assert!(po_val.get("id_changes").is_none(), "unexpected: {po_val}");
-    assert!(std::fs::read_to_string(path_out.join("sub/foo.md"))?.contains("id: sub/foo"));
+    assert_eq!(
+        pin_code, 2,
+        "expected exit 2 for retired --pin-ids: {pin_err}"
+    );
+    assert_eq!(pin_val["error"]["code"], "INVALID_ARGUMENT");
+    assert!(
+        pin_val["error"]["suggestion"]
+            .as_str()
+            .unwrap_or("")
+            .contains("scripts/fes2-legacy-tools.py"),
+        "expected relocation hint: {pin_val}"
+    );
     Ok(())
 }
 

@@ -37,7 +37,7 @@ Every knowledge base is anchored by a `kb.yaml` (`version: 2`) at its root.
 (For CLI flags on the `fes schema` subcommand itself — `-k`, `-t`, `--verbose` — run `fes schema --help`.)
 
 1. TOP-LEVEL KEYS
-  version: 2                      # Active schema version (supported range: 1..=2; use `fes migrate` for v1)
+  version: 2                      # Active schema version (supported range: 1..=2; Format-1 opens in place)
   name: my-kb                     # Safe identifier [a-z0-9_-]
   description: \"...\"              # Shown in `fes orient` and `fes schema`
   read_only: false                # Optional KB-level write lock
@@ -46,7 +46,7 @@ Every knowledge base is anchored by a `kb.yaml` (`version: 2`) at its root.
   relations: { ... }              # Typed graph edges + topologies
   types: { ... }                  # Declared entry types, fields, protocols, state machines
   orient_profiles: { ... }        # Budgeted role context bundles (`fes orient <profile> <id>`)
-  archives: { ... }               # External artifact/Proviso archive roots
+  archives: { ... }               # In-KB artifact archive roots (put external roots in .fes2-library.toml)
 
 2. FIELD TYPES (universal base fields: required id, title, type; optional summary, tags, aliases)
   text, select (options: [...]), number, boolean, date, timestamp, sequence, ref, ref_list, list, object, any

@@ -232,7 +232,7 @@ fn parse_header_layout(comment: &str) -> Option<HeaderLayout> {
         stored_name: find(&["stored_name", "stored-name", "filename", "file", "name"])?,
         sha256: find(&["sha256", "hash", "digest"])?,
         size_bytes: find(&["bytes", "size", "size_bytes"]),
-        method: find(&["method", "source", "kind"])?,
+        method: find(&["method", "source", "kind", "role"])?,
         url: find(&["url", "target", "uri"])?,
         extra: find(&["content_type", "mime", "note", "status", "extra"]),
     })
@@ -364,9 +364,14 @@ fn parse_method_capture(method: &str) -> (Option<String>, ProvisoLayerKind) {
         Some((b, id)) if !id.trim().is_empty() => (b, Some(id.trim().to_owned())),
         _ => (method, None),
     };
-    let kind = if base.ends_with(":extracted") {
+    let lower = base.trim().to_ascii_lowercase();
+    let kind = if lower.ends_with(":extracted")
+        || lower.ends_with(":text")
+        || lower.ends_with(":extracted_text")
+        || matches!(lower.as_str(), "extracted" | "text" | "extracted_text")
+    {
         ProvisoLayerKind::Extracted
-    } else if base.ends_with(":screenshot") {
+    } else if lower.ends_with(":screenshot") || lower == "screenshot" {
         ProvisoLayerKind::Screenshot
     } else {
         ProvisoLayerKind::Raw
@@ -388,6 +393,7 @@ pub(crate) fn resolve_archive_roots_for_toml(
             expand_archive_path(contain_root, &spec.path);
         if !is_trusted && path_escapes_root(&resolved, contain_root, uses_env_or_tilde) {
             let cfg_hint = crate::library_cache::active_config_path_hint();
+            let quoted_toml = shell_single_quote(&canonical_toml.to_string_lossy());
             return Err(FesError::new(
                 ErrorCode::LibraryTrustViolation,
                 format!(
@@ -398,8 +404,7 @@ pub(crate) fn resolve_archive_roots_for_toml(
                 ),
             )
             .with_suggestion(format!(
-                "Run `fes library trust '{}'` (updates trusted_library_files in {cfg_hint}) before using external archive roots.",
-                canonical_toml.display()
+                "Run `fes library trust {quoted_toml}` (updates trusted_library_files in {cfg_hint}), or set `FES2_TRUSTED_LIBRARY_FILES={quoted_toml}` for CI/ephemeral runs before using external archive roots."
             )));
         }
         out.insert(
@@ -437,9 +442,11 @@ pub(crate) fn resolve_archive_roots_for_kb(
                     canon_kb.display()
                 ),
             )
-            .with_suggestion(
-                "Declare external archive roots in a trusted .fes2-library.toml or keep archive paths inside the KB.",
-            ));
+            .with_suggestion(format!(
+                "Declare external archive roots in `.fes2-library.toml` using TOML (`[archives.{name}]\\npath = \"{}\"\\nkind = \"{}\"`), then run `fes library trust`; `kb.yaml` `archives:` paths must stay inside the KB root.",
+                toml_basic_string_escape(&spec.path),
+                spec.kind.as_str()
+            )));
         }
         out.insert(
             name.clone(),
@@ -533,7 +540,17 @@ fn is_valid_env_name(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-fn lexically_clean_path(path: &Path) -> PathBuf {
+/// Quotes `raw` safely for POSIX single-quoted shell arguments (`'` -> `'\''`).
+pub(crate) fn shell_single_quote(raw: &str) -> String {
+    format!("'{}'", raw.replace('\'', "'\\''"))
+}
+
+/// Escapes backslashes and double quotes for TOML basic strings.
+pub(crate) fn toml_basic_string_escape(raw: &str) -> String {
+    raw.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+pub(crate) fn lexically_clean_path(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for comp in path.components() {
         match comp {

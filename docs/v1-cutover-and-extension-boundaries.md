@@ -42,17 +42,19 @@ Execute cutover in four discrete phases on a clean Git working tree so every ste
    fes kb import-v1 path/to/config.yaml --library shadow --dry-run
    ```
 3. For each KB, declare any non-entry auxiliary files (`**/README*.md`, generated datasets, sidecar docs) in `ignore_globs` so `sync`, `lint`, `orient`, and `migrate` treat them consistently.
-4. Preview migration diffs without modifying source files, then materialize into a shadow copy:
+4. Preview one-off legacy cleanup or declared `meta_fields:` extraction diffs without modifying source files, then materialize into a shadow copy:
    ```bash
-   fes migrate /path/to/src-kb --pin-ids --normalize-types --type-map type-map.yaml --dry-run
-   fes migrate /path/to/src-kb --pin-ids --normalize-types --type-map type-map.yaml --out /path/to/shadow-kb
+   python3 scripts/fes2-legacy-tools.py pin-ids /path/to/src-kb --dry-run
+   python3 scripts/fes2-legacy-tools.py propose-meta-fields /path/to/src-kb
+   fes migrate /path/to/src-kb --out /path/to/shadow-kb --dry-run
+   fes migrate /path/to/src-kb --out /path/to/shadow-kb
    ```
-   For multi-KB libraries with bare cross-KB `[[wikilink]]` references, run `--qualify-cross-kb-links --dry-run` before materializing `--out`.
+   For multi-KB libraries with bare cross-KB `[[wikilink]]` references, run `python3 scripts/fes2-legacy-tools.py qualify-cross-kb-links /path/to/library --dry-run` before materializing `--out` or `--in-place`. (FeS2 opens Format-1 and schema-less KBs in place with zero migration required; declare `aliases:` on types in `kb.yaml` instead of rewriting legacy type spellings.)
 5. Register shadow KB paths under `[libraries.shadow]` (or `fes kb add <kb> <path> --library shadow`) and mark reference/archive KBs `read_only: true` in `kb.yaml`.
 
 ### Phase 1: Schema, Data & Retrieval Parity Checks
 Run against `FES2_LIBRARY=shadow`:
-1. **Zero-loss & meta ledger audit:** Confirm `fes migrate` reports zero unexpected `skipped` entries, all historical pass/revision/editorial logs moved cleanly into `.kb/meta/<encoded-id>.jsonl`, and untouched `.md` bodies/comments/line endings match byte-for-byte.
+1. **Zero-loss & meta ledger audit:** Confirm `fes migrate` reports zero unexpected `skipped` entries, all declared `meta_fields:` moved cleanly into `.kb/meta/<encoded-id>.jsonl` (and round-trip cleanly via `fes migrate --inline`), and untouched `.md` bodies/comments/line endings match byte-for-byte.
 2. **Health & schema:** `FES2_LIBRARY=shadow fes health` and `FES2_LIBRARY=shadow fes orient` confirm every expected KB, type, protocol, and `orient_profile` loads cleanly (`unreadable_kbs: []`).
 3. **Lint cleanliness:** `FES2_LIBRARY=shadow fes lint` exits `0` with `0` `schema_validation`, `corrupt_meta`, `duplicate_id`, and `relation_topology` errors; inspect `fes lint --rule broken_link --summary` for any remaining unqualified or missing links.
 4. **Queue & query parity:** Compare `fes queue ready --json`, `fes queue board --json`, and core filtered `fes query --where ... --json` hit sets against pre-cutover baseline snapshots; verify latency and exact `total` counts.

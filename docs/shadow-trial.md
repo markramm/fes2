@@ -59,31 +59,31 @@ ignore_globs:
   - "datasets/**"
 ```
 
-Before migrating a legacy v1 KB—or before running v1 and v2 side by side—pin missing `id:` fields cleanly, optionally collapse legacy `type:` spelling drift (`--normalize-types` for separator/case drift into canonical kebab-case schema names, and `--type-map <file>` for explicit YAML/JSON legacy-to-canonical overrides), and for multi-KB libraries optionally rewrite unambiguous bare `[[slug]]` cross-KB wikilinks (`--qualify-cross-kb-links`, leaving ambiguous/missing targets, `ignore_globs`, code fences/spans, and frontmatter untouched):
+FeS2 opens Format-1 and schema-less KBs in place with zero migration required. For optional one-off legacy cleanup (pinning missing `id:` fields + aligning mixed-case wikilinks, qualifying unambiguous bare cross-KB `[[slug]]` links, or proposing ADR-0055 `meta_fields:` declarations), use the standalone zero-dependency script `scripts/fes2-legacy-tools.py`; then use `fes migrate` to extract declared `meta_fields:` into `.kb/meta/*.jsonl` (or `--inline` as its inverse):
 
 ```bash
-# 1. Preview deterministic unified diffs without writing any bytes
-fes migrate ~/kb/drafts --pin-ids --normalize-types --type-map type-map.yaml --dry-run
-fes migrate ~/kb-library --pin-ids --normalize-types --qualify-cross-kb-links --dry-run
+# 1. Optional one-off legacy v1 cleanup via standalone scripts/fes2-legacy-tools.py
+python3 scripts/fes2-legacy-tools.py pin-ids ~/kb/drafts --dry-run
+python3 scripts/fes2-legacy-tools.py qualify-cross-kb-links ~/kb-library --dry-run
+python3 scripts/fes2-legacy-tools.py propose-meta-fields ~/kb/research
 
-# 2. Materialize pinned/normalized/qualified copies into a safe shadow workspace first
-fes migrate ~/kb/drafts --pin-ids --normalize-types --out /tmp/shadow-pin-drafts
-fes migrate ~/kb-library --qualify-cross-kb-links --out /tmp/shadow-qualified
+# 2. Preview deterministic unified diffs for declared `meta_fields:` extraction
+fes migrate ~/kb/research --dry-run
+fes migrate ~/kb/research --out ~/kb-shadow/research
 
-# 3. Full v1 -> v2 shadow migration (synthesizes kb.yaml v2 preserving ignore_globs,
-#    extracts frontmatter revision_log/fact_check_log/drafter_log/editorial_notes -> .kb/meta/*.jsonl)
-fes migrate ~/kb/research --normalize-types --out ~/kb-shadow/research
-fes migrate /tmp/shadow-pin-drafts --out ~/kb-shadow/drafts
+# 3. Inverse round-trip: inline declared `.kb/meta/` fields back into frontmatter
+fes migrate ~/kb-shadow/research --inline --dry-run
 ```
 
 Wait until you are satisfied with diff review on a clean Git checkout before running `--in-place`:
 
 ```bash
-fes migrate ~/kb/drafts --pin-ids --normalize-types --in-place
-fes migrate ~/kb-library --qualify-cross-kb-links --in-place
+python3 scripts/fes2-legacy-tools.py pin-ids ~/kb/drafts --in-place
+python3 scripts/fes2-legacy-tools.py qualify-cross-kb-links ~/kb-library --in-place
+fes migrate ~/kb/research --in-place
 ```
 
-Every untouched `.md` body, BOM/CRLF line ending, YAML comment, custom key order, and existing `id:` is preserved verbatim; re-running `--pin-ids`, `--normalize-types` / `--type-map`, and `--qualify-cross-kb-links` is a clean idempotent no-op (`ids_pinned=0`, `types_normalized=0`, `links_qualified=0`).
+Every untouched `.md` body, BOM/CRLF line ending, YAML comment, custom key order, and existing `id:` is preserved verbatim; re-running both `scripts/fes2-legacy-tools.py` and `fes migrate` is a clean idempotent no-op.
 
 ---
 

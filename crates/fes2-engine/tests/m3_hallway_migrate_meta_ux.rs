@@ -4,7 +4,6 @@ use fes2_model::{
     MetaListRequest, MigrateRequest, MoveRequest, Outcome, QueryRequest, Request, SchemaRequest,
     VerificationStatus,
 };
-use serde_json::json;
 use std::collections::BTreeMap;
 use tempfile::TempDir;
 
@@ -150,14 +149,16 @@ fn seed_migrated_multi_claim_kb(tmp: &TempDir) -> TestResult<Engine> {
     let v1_dir = tmp.path().join("v1-claims");
     let out_dir = tmp.path().join("v2-claims");
     std::fs::create_dir_all(v1_dir.join("claims"))?;
-    std::fs::write(v1_dir.join("kb.yaml"), "name: research\n")?;
+    std::fs::write(
+        v1_dir.join("kb.yaml"),
+        "version: 1\nname: research\ntypes:\n  claim:\n    dir: claims\n    meta_fields:\n      - claims[].read\n      - claims[].outcome\n      - sources[].verified\n",
+    )?;
     std::fs::write(
         v1_dir.join("claims/multi-claim.md"),
         r#"---
 id: multi-claim
 title: Multi Claim Entry
 type: claim
-verification: source-verified
 claims:
   - id: c1
     type: metric
@@ -165,25 +166,30 @@ claims:
     url: https://sec.gov/filing-1
     tier: 1A
     read: fetched
+    outcome: verified
   - id: c2
     type: metric
     value: "Second distinct claim"
     url: https://sec.gov/filing-2
     tier: 1A
     read: fetched
+    outcome: verified
   - id: c3
     type: metric
     value: "Third distinct claim"
     url: https://sec.gov/filing-3
     tier: 1B
     read: fetched
+    outcome: verified
 sources:
   - title: Annual Report 2024
     url: https://sec.gov/ar-2024
     tier: 1A
+    verified: true
   - title: Quarterly Report Q1
     url: https://sec.gov/qr-q1
     tier: 1B
+    verified: true
 ---
 
 Body prose for multi-claim verification entry.
@@ -193,7 +199,6 @@ Body prose for multi-claim verification entry.
     let Outcome::Migrate(mig) = mig_engine.execute(Request::Migrate(MigrateRequest {
         source: v1_dir,
         out: Some(out_dir.clone()),
-        legacy_v1_move: true,
         ..MigrateRequest::default()
     }))?
     else {
@@ -421,90 +426,5 @@ fn move_dry_run_validates_without_touching_disk() -> TestResult {
     assert!(!real.dry_run);
     assert!(!kb_dir.join("notes/n-move.md").exists());
     assert!(kb_dir.join("archive/nested/n-move.md").is_file());
-    Ok(())
-}
-
-#[test]
-fn migrate_review_7_and_10_prevalidates_coerced_meta_ids_and_warns_unsafe_paths() -> TestResult {
-    let tmp = TempDir::new()?;
-    let v1_dir = tmp.path().join("v1-review");
-    let out_dir = tmp.path().join("v2-review");
-    std::fs::create_dir_all(v1_dir.join("items"))?;
-
-    // Review #10: unsafe default_path, subdirectory, and file_pattern in v1 kb.yaml
-    std::fs::write(
-        v1_dir.join("kb.yaml"),
-        r#"name: review-kb
-types:
-  item:
-    default_path: "../outside/{id}.md"
-    subdirectory: "../../escape"
-    file_pattern: "..\\bad.md"
-"#,
-    )?;
-
-    // Valid item establishes `meta_box` as Object (because one item has an Object, another has a scalar)
-    std::fs::write(
-        v1_dir.join("items/good-item.md"),
-        "---\nid: good-item\ntitle: Good Item\ntype: item\nmeta_box:\n  key: val\n---\n\nGood body.\n",
-    )?;
-    // Review #7: Entry with invalid EntryId (`bad:id/slash`) starts with NO meta_records,
-    // then `coerce_mixed_scalars_for_schema` coerces scalar `meta_box: "plain"` into Object
-    // and appends a displaced-value MetaRecord! Must be skipped BEFORE write_migrated_kbs, never crash!
-    std::fs::write(
-        v1_dir.join("items/bad-id.md"),
-        "---\nid: \"bad:id/slash\"\ntitle: Bad ID Item\ntype: item\nmeta_box: \"plain\"\n---\n\nBad body.\n",
-    )?;
-
-    let engine = Engine::new(tmp.path()).with_cache_dir(tmp.path().join("cache"));
-    let Outcome::Migrate(mig) = engine.execute(Request::Migrate(MigrateRequest {
-        source: v1_dir,
-        out: Some(out_dir.clone()),
-        legacy_v1_move: true,
-        ..MigrateRequest::default()
-    }))?
-    else {
-        return Err("expected Migrate".into());
-    };
-
-    // Review #7 assertions: migration succeeded without mid-write crash; bad entry skipped + warned
-    assert_eq!(mig.entries_migrated, 1, "good-item should migrate cleanly");
-    assert!(
-        mig.skipped.iter().any(|s| s.contains("bad-id.md")),
-        "expected bad-id.md in skipped: {:?}",
-        mig.skipped
-    );
-    assert!(
-        mig.warnings
-            .iter()
-            .any(|w| w.contains("bad-id.md") && w.contains("cannot encode meta ledger")),
-        "expected meta ledger encoding warning: {:?}",
-        mig.warnings
-    );
-    assert!(out_dir.join("items/good-item.md").is_file());
-    assert!(
-        out_dir.join("items/bad-id.md").is_file(),
-        "skipped file should be preserved untouched in --out"
-    );
-
-    // Review #10 assertions: all three unsafe path overrides emitted warnings and fell back to `{id}.md`
-    for expected in [
-        "rejected unsafe default_path",
-        "rejected unsafe subdirectory",
-        "rejected unsafe file_pattern",
-    ] {
-        assert!(
-            mig.warnings.iter().any(|w| w.contains(expected)),
-            "missing warning '{expected}' in {:?}",
-            mig.warnings
-        );
-    }
-    let kb_yaml = std::fs::read_to_string(out_dir.join("kb.yaml"))?;
-    assert!(
-        kb_yaml.contains("default_path: '{id}.md'")
-            || kb_yaml.contains("default_path: \"{id}.md\""),
-        "expected safe fallback default_path in kb.yaml:\n{kb_yaml}"
-    );
-    let _ = json!({}); // keep serde_json import clean if needed
     Ok(())
 }

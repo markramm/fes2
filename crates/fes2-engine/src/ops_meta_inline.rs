@@ -10,8 +10,7 @@ use crate::ops_migrate::DiscoveredKb;
 use crate::ops_migrate_io::{
     copy_existing_meta_files, resolve_contained_dest_dir, write_library_toml_entries,
 };
-use crate::ops_migrate_pin::diff_label;
-use crate::ops_migrate_types::collect_markdown_files;
+use crate::ops_migrate_util::{collect_markdown_files, diff_label};
 use crate::ops_read::locate_entry;
 use crate::ops_write_paths::resolve_contained_md_path;
 use crate::undo_log::UndoLog;

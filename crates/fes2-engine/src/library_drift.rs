@@ -250,7 +250,9 @@ fn resolve_active_library(
         return Err(err);
     }
 
-    if crate::library_schemaless::dir_contains_kb_markdown_files(canonical_cwd) {
+    if !crate::library_schemaless::is_code_repo_root(canonical_cwd)
+        && crate::library_schemaless::dir_contains_kb_markdown_files(canonical_cwd)
+    {
         return resolve_for_kb_dir(canonical_cwd, user_cfg, cfg_path, true);
     }
 

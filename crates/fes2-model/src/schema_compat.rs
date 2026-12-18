@@ -220,6 +220,25 @@ fn collect_item_unknowns(
     }
 }
 
+/// Default directory ignore globs applied to schema-less KBs (no `kb.yaml`) so non-KB build,
+/// dependency, and VCS trees are never walked or indexed.
+pub const DEFAULT_SCHEMALESS_IGNORE_GLOBS: &[&str] = &[
+    "**/target/**",
+    "**/node_modules/**",
+    "**/.venv/**",
+    "**/venv/**",
+    "**/dist/**",
+    "**/build/**",
+    "**/__pycache__/**",
+    "**/.git/**",
+    "**/.hg/**",
+    "**/.svn/**",
+    "**/.next/**",
+    "**/.nuxt/**",
+    "**/.cargo/**",
+    "**/vendor/**",
+];
+
 impl KbSchema {
     /// Constructs an implicit empty Format-1 schema for a directory with no `kb.yaml`.
     pub fn schemaless(name: impl Into<String>) -> Self {
@@ -233,7 +252,10 @@ impl KbSchema {
             read_only: false,
             strict_fields: None,
             allow_undeclared_fields: None,
-            ignore_globs: Vec::new(),
+            ignore_globs: DEFAULT_SCHEMALESS_IGNORE_GLOBS
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
             epistemic: crate::schema::EpistemicPolicySpec::default(),
             context: BTreeMap::new(),
             relations: BTreeMap::new(),

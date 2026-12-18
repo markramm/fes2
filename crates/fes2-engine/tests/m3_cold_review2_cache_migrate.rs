@@ -5,7 +5,7 @@ use fes2_model::{ErrorCode, MigrateRequest, Request};
 use std::path::Path;
 use tempfile::TempDir;
 
-fn make_migrate_req(source: &Path, out: Option<&Path>, pin_ids: bool, force: bool) -> Request {
+fn make_migrate_req(source: &Path, out: Option<&Path>, inline: bool, force: bool) -> Request {
     Request::Migrate(MigrateRequest {
         source: source.to_path_buf(),
         out: out.map(Path::to_path_buf),
@@ -14,11 +14,7 @@ fn make_migrate_req(source: &Path, out: Option<&Path>, pin_ids: bool, force: boo
         kb_name: None,
         max_entries: None,
         force,
-        pin_ids,
-        qualify_cross_kb_links: false,
-        type_map: None,
-        normalize_types: false,
-        ..MigrateRequest::default()
+        inline,
     })
 }
 
@@ -102,15 +98,15 @@ fn migrate_and_pin_reject_escaping_library_toml_paths_and_out_symlinks() {
         "library = \"evil\"\n\n[kbs.evil]\npath = \"/tmp/pwn\"\n".to_owned(),
     ] {
         std::fs::write(src.join(".fes2-library.toml"), &bad_toml).unwrap();
-        for pin_ids in [false, true] {
-            let out_dir = tmp.path().join(format!("out-{pin_ids}-{}", bad_toml.len()));
+        for inline in [false, true] {
+            let out_dir = tmp.path().join(format!("out-{inline}-{}", bad_toml.len()));
             let err = eng
-                .execute(make_migrate_req(&src, Some(&out_dir), pin_ids, false))
+                .execute(make_migrate_req(&src, Some(&out_dir), inline, false))
                 .unwrap_err();
             assert_eq!(
                 err.code,
                 ErrorCode::OutsideKbRoot,
-                "pin_ids={pin_ids}, toml={bad_toml}, err={err:?}"
+                "inline={inline}, toml={bad_toml}, err={err:?}"
             );
             assert!(!out_dir.exists(), "must fail before creating out_dir");
         }
@@ -126,10 +122,10 @@ fn migrate_and_pin_reject_escaping_library_toml_paths_and_out_symlinks() {
             "library = \"evil\"\n\n[kbs.sym]\npath = \"sym_kb\"\n",
         )
         .unwrap();
-        for pin_ids in [false, true] {
-            let out_dir = tmp.path().join(format!("out-src-sym-{pin_ids}"));
+        for inline in [false, true] {
+            let out_dir = tmp.path().join(format!("out-src-sym-{inline}"));
             let err = eng
-                .execute(make_migrate_req(&src, Some(&out_dir), pin_ids, false))
+                .execute(make_migrate_req(&src, Some(&out_dir), inline, false))
                 .unwrap_err();
             assert_eq!(err.code, ErrorCode::OutsideKbRoot);
         }
@@ -143,14 +139,14 @@ fn migrate_and_pin_reject_escaping_library_toml_paths_and_out_symlinks() {
         .unwrap();
         let victim = tmp.path().join("victim");
         std::fs::create_dir_all(&victim).unwrap();
-        for pin_ids in [false, true] {
-            let out_dir = tmp.path().join(format!("out-dst-sym-{pin_ids}"));
+        for inline in [false, true] {
+            let out_dir = tmp.path().join(format!("out-dst-sym-{inline}"));
             std::fs::create_dir_all(&out_dir).unwrap();
             std::os::unix::fs::symlink(&victim, out_dir.join("alpha")).unwrap();
             let err = eng
-                .execute(make_migrate_req(&src, Some(&out_dir), pin_ids, true))
+                .execute(make_migrate_req(&src, Some(&out_dir), inline, true))
                 .unwrap_err();
-            assert_eq!(err.code, ErrorCode::OutsideKbRoot, "pin_ids={pin_ids}");
+            assert_eq!(err.code, ErrorCode::OutsideKbRoot, "inline={inline}");
             assert!(
                 std::fs::read_dir(&victim).unwrap().next().is_none(),
                 "victim dir must remain untouched"

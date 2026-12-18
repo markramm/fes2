@@ -4,10 +4,7 @@ use fes2_engine::Engine;
 use fes2_model::glob::{
     glob_matches, is_dir_ignored_by_globs, is_ignored_by_globs, validate_ignore_globs,
 };
-use fes2_model::{
-    CreateRequest, ErrorCode, KbSchema, LintRequest, MigrateRequest, OrientRequest, Outcome,
-    Request,
-};
+use fes2_model::{CreateRequest, ErrorCode, MigrateRequest, OrientRequest, Outcome, Request};
 use std::collections::BTreeMap;
 use tempfile::TempDir;
 
@@ -75,57 +72,6 @@ fn full_migrate_out_preserves_ignored_and_non_md_files_verbatim_even_with_max_en
 }
 
 #[test]
-fn task_normalized_and_mapped_types_synthesize_required_fields_and_lint_clean() {
-    let tmp = TempDir::new().unwrap();
-    let src = tmp.path().join("src");
-    let out = tmp.path().join("out");
-    let cache = tmp.path().join("cache");
-    let map_path = tmp.path().join("type-map.yaml");
-    std::fs::create_dir_all(src.join("tasks")).unwrap();
-    std::fs::write(&map_path, "todo: task\n").unwrap();
-
-    // Missing status/priority on `Task` and numeric priority on `todo` -> must synthesize defaults!
-    std::fs::write(
-        src.join("tasks/t1.md"),
-        "---\nid: t1\ntitle: Capital Task\ntype: Task\n---\n\nDo work.\n",
-    )
-    .unwrap();
-    std::fs::write(
-        src.join("tasks/t2.md"),
-        "---\nid: t2\ntitle: Mapped Todo\ntype: todo\npriority: 1\n---\n\nMapped work.\n",
-    )
-    .unwrap();
-
-    let Outcome::Migrate(res) = Engine::new(&src)
-        .with_cache_dir(tmp.path().join("cache"))
-        .execute(Request::Migrate(MigrateRequest {
-            source: src,
-            out: Some(out.clone()),
-            normalize_types: true,
-            type_map: Some(map_path),
-            ..MigrateRequest::default()
-        }))
-        .unwrap()
-    else {
-        panic!("expected Migrate");
-    };
-    assert_eq!(res.types_normalized, 2);
-
-    let Outcome::Lint(lint) = Engine::new(&out)
-        .with_cache_dir(&cache)
-        .execute(Request::Lint(LintRequest {
-            kb: None,
-            rules: Vec::new(),
-            ..LintRequest::default()
-        }))
-        .unwrap()
-    else {
-        panic!("expected Lint");
-    };
-    assert_eq!(lint.error_count, 0, "findings: {:?}", lint.findings);
-}
-
-#[test]
 fn explicit_orient_file_path_honors_ignore_globs_and_falls_back() {
     let tmp = TempDir::new().unwrap();
     let kb_dir = tmp.path().join("kb");
@@ -188,46 +134,6 @@ orient_profiles:
     let hits = &out.sections["guide"];
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].path, "docs/fallback.md");
-}
-
-#[test]
-fn v1_kb_yaml_snake_case_types_normalize_under_normalize_types() {
-    let tmp = TempDir::new().unwrap();
-    let src = tmp.path().join("src");
-    let out = tmp.path().join("out");
-    std::fs::create_dir_all(src.join("notes")).unwrap();
-    std::fs::write(
-        src.join("kb.yaml"),
-        "name: v1drift\ntypes:\n  research_note:\n    description: Legacy research note\n",
-    )
-    .unwrap();
-    std::fs::write(
-        src.join("notes/r1.md"),
-        "---\nid: r1\ntitle: Drift\ntype: research_note\n---\n\nBody.\n",
-    )
-    .unwrap();
-
-    let Outcome::Migrate(res) = Engine::new(&src)
-        .with_cache_dir(tmp.path().join("cache"))
-        .execute(Request::Migrate(MigrateRequest {
-            source: src,
-            out: Some(out.clone()),
-            normalize_types: true,
-            ..MigrateRequest::default()
-        }))
-        .unwrap()
-    else {
-        panic!("expected Migrate");
-    };
-    assert_eq!(res.types_normalized, 1);
-
-    let parsed =
-        KbSchema::parse_yaml(&std::fs::read_to_string(out.join("kb.yaml")).unwrap()).unwrap();
-    assert!(parsed.types.contains_key("research-note"));
-    assert_eq!(
-        parsed.types["research-note"].description.as_deref(),
-        Some("Legacy research note")
-    );
 }
 
 #[test]

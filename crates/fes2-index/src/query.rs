@@ -57,6 +57,7 @@ pub trait SearchBackend {
 #[derive(Debug, Clone, Copy)]
 pub struct QueryPlanner<B: SearchBackend = FtsSearchBackend> {
     backend: B,
+    now_s: Option<i64>,
 }
 
 impl Default for QueryPlanner<FtsSearchBackend> {
@@ -67,7 +68,17 @@ impl Default for QueryPlanner<FtsSearchBackend> {
 
 impl<B: SearchBackend> QueryPlanner<B> {
     pub fn new(backend: B) -> Self {
-        Self { backend }
+        Self {
+            backend,
+            now_s: None,
+        }
+    }
+
+    /// Overrides the reference UTC epoch timestamp used to evaluate relative `--since`/`--until`
+    /// bounds (primarily for deterministic clock-boundary testing).
+    pub const fn with_now_s(mut self, now_s: i64) -> Self {
+        self.now_s = Some(now_s);
+        self
     }
 
     pub fn execute_query(
@@ -113,8 +124,15 @@ impl<B: SearchBackend> QueryPlanner<B> {
         let (plain_clauses, protocol_plan) =
             partition_where_clauses(&req.where_clauses, index, &searched_scope)?;
         let compiled_where = compile_where_clauses(&plain_clauses)?;
-        let sql_plan =
-            SqlFilterPlan::build(scope, &searched, req, &compiled_where, &protocol_plan)?;
+        let now_s = self.now_s.unwrap_or_else(|| chrono::Utc::now().timestamp());
+        let sql_plan = SqlFilterPlan::build_at_now(
+            scope,
+            &searched,
+            req,
+            &compiled_where,
+            &protocol_plan,
+            now_s,
+        )?;
 
         if !has_text {
             if let Some(outcome) = try_execute_fast_paged_query(

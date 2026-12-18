@@ -28,7 +28,7 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
         Commands::Meta(m) => build_meta_request(m, base_cwd),
         Commands::Artifact(a) => build_artifact_request(a, base_cwd),
         Commands::Queue(q) => q.into_request(),
-        Commands::Migrate(m) => Ok(build_migrate_request(m, base_cwd)),
+        Commands::Migrate(m) => build_migrate_request(m, base_cwd),
         Commands::Sync { kb, embed } => Ok(Request::Sync { kb, embed }),
         Commands::Health => Ok(Request::Health),
         Commands::Cache {

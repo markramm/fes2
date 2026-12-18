@@ -145,7 +145,12 @@ fn walk_dir_md(
             continue;
         }
         if meta.is_dir() {
-            if name_str.eq_ignore_ascii_case("_templates") || schema.is_ignored_dir(&rel_str) {
+            if name_str.eq_ignore_ascii_case("_templates")
+                || schema.is_ignored_dir(&rel_str)
+                || (schema.is_schemaless
+                    && (path.join("kb.yaml").is_file()
+                        || path.join(".fes2-library.toml").is_file()))
+            {
                 continue;
             }
             walk_dir_md(base, &path, schema, out)?;

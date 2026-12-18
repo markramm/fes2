@@ -38,7 +38,7 @@ pub(crate) fn classify_broken_link(
         [(target_kb, resolved_id)] => {
             let hint = if rel == "wikilink" {
                 format!(
-                    "qualify as [[{target_kb}:{resolved_id}]] or run `fes migrate . --qualify-cross-kb-links --dry-run`"
+                    "qualify as [[{target_kb}:{resolved_id}]] or run `python3 scripts/fes2-legacy-tools.py qualify-cross-kb-links . --dry-run`"
                 )
             } else {
                 format!("qualify {rel} reference as '{target_kb}:{resolved_id}'")

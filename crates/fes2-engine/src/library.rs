@@ -5,10 +5,10 @@ use crate::library_cache::{
 pub(crate) use crate::library_cache::{
     expand_tilde, resolve_config_kb_path, resolve_user_config_path,
 };
+pub(crate) use crate::library_discover::find_ancestor_file;
 pub use crate::library_discover::{
     discover_library, discover_library_roots, discover_library_with_explicit_cwd,
 };
-pub(crate) use crate::library_discover::{find_ancestor_file, load_from_library_toml};
 use fes2_index::{KbDiskSource, LeaseKey};
 use fes2_model::{
     ArchiveRootSpec, EntryId, ErrorCode, FesError, KbSchema, RetentionPolicy, StorageKind,
