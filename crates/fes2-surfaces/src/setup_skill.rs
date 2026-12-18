@@ -1,6 +1,7 @@
 use crate::cli_args::OutputFormat;
 use crate::render::render_error;
 use crate::render_sanitize::sanitize_terminal_inline as s_in;
+use crate::setup_skill_templates::bundled_skill_markdown;
 use clap::{Subcommand, ValueEnum};
 use fes2_engine::{blake3_hex, read_regular_file_nofollow, UndoLog};
 use fes2_model::{ErrorCode, FesError};
@@ -445,83 +446,4 @@ pub fn run_skill_install(cwd: &Path, opts: SkillInstallOptions<'_>, format: Outp
     };
     let _ = crate::write_stdout_line(out.trim_end());
     0
-}
-
-fn bundled_skill_markdown(target: SkillTarget) -> String {
-    match target {
-        SkillTarget::Pi => bundled_pi_skill_markdown().to_owned(),
-        SkillTarget::Cursor => format!(
-            "---\ndescription: Operate FeS2 (fes2 / fes) knowledge bases directly via CLI/MCP with truth-functional verification, WAL leases, and safe commits.\nalwaysApply: false\n---\n\n{}",
-            bundled_skill_body()
-        ),
-        SkillTarget::Claude | SkillTarget::Codex | SkillTarget::Antigravity => format!(
-            "---\nname: fes2\ndescription: Operate FeS2 (fes2 / fes) knowledge bases directly via CLI/MCP with truth-functional verification, WAL leases, and safe commits.\n---\n\n{}",
-            bundled_skill_body()
-        ),
-    }
-}
-
-fn bundled_pi_skill_markdown() -> &'static str {
-    r#"---
-name: fes2
-description: Operate FeS2 (fes2 / fes) knowledge bases directly via CLI with truth-functional verification, WAL leases, and safe commits.
----
-
-# FeS2 CLI Workflow (Pi)
-
-Use `fes` (or `fes2`) directly from the shell. Output defaults to JSON when piped and text on a TTY (`--json`, `--jsonl`, `--ids`, `--format markdown`).
-
-1. **Orient first:** Run `fes orient` to inspect KBs, declared types, `orient_profiles`, state machines, and epistemic counts. Use `fes kb list` / `fes kb add` / `fes kb discover` to manage registered KBs.
-2. **Pull work atomically:** Run `fes queue ready`, then `fes orient <profile> <id> --claim <worker> --ttl 1800` (or `fes queue claim <id> --worker <worker>`). Exit code `4` (`LEASE_HELD`) means another worker holds the active WAL lease.
-3. **Search and read with hashes:** Use `fes query "<terms>" --where status=open`, `fes get <id>`, and `fes section <id> ^block` to obtain `content_hash` or `value_hash` before editing.
-4. **Surgical writes:** Use `fes patch <id> --expect-hash <hash> ...` (preview with `--dry-run`) rather than rewriting whole files. Commit entry Markdown and `.kb/meta/` atomically with `fes commit <id> -m "..."`.
-5. **Lint and inspect findings:** Run `fes lint --json || true` to inspect structured findings without aborting a shell step (`fes lint` exits `1` when `error_count > 0`, and `0` when clean or warning-only).
-6. **Truth-functional verification & Proviso handoffs:**
-   - Positive verification: pass `--source-tier 1A|1B|2` and an external `--source <primary-ref>` to `fes meta verify <id> --target <anchor> ...` (never cite `kb:*` alone or Tier `3` as `verified`).
-   - Lockstep `proviso` sweeps: invoke `proviso` with `--exit-zero` (or `PROVISO_EXIT_ZERO=1`) and `--out <path>`, then import clean `VerifiedAbsence` or `Hit` records with `fes meta sweep <id> --from-proviso <path>` (or `--from-proviso -` from stdin).
-   - Operational blockers (`AccessBlocker`, `RateLimited`, `AwaitingHuman`, `Held`) are rejected as sweeps; record them with `fes meta log <id> --kind work-log --note "..."`.
-
-## Exit Codes
-
-- `0`: Healthy success (including zero-hit `fes query` and warning-only `fes lint`).
-- `1`: Domain refusal (`NOT_FOUND`, `CONFLICT`, `PERMISSION_DENIED`, `VALIDATION_FAILED`) or `fes lint` with `error_count > 0` (use `fes lint --json || true` to inspect findings).
-- `2`: Usage or invalid argument error.
-- `3`: Operational I/O or index error.
-- `4`: `LEASE_HELD` (claim race lost; pick another ready item).
-
-## Skill Placement
-
-- Project-local: `fes skill install --target pi` (writes `.pi/skills/fes2/SKILL.md`).
-- User-global: `fes skill install --target pi --global` (writes `~/.pi/agent/skills/fes2/SKILL.md`).
-"#
-}
-
-fn bundled_skill_body() -> &'static str {
-    r#"# FeS2 Workflow
-
-1. **Orient first:** Run `fes orient` (or call `kb_orient`) to inspect KBs, declared types, `orient_profiles`, state machines, and epistemic counts.
-2. **Pull work atomically:** Run `fes queue ready`, then `fes orient <profile> <id> --claim <worker> --ttl 1800` (exit code `4` means another worker holds the lease).
-3. **Read with hashes:** Always inspect `content_hash` (`fes get <id>`) or section `value_hash` (`fes section <id> ^block`) before writing.
-4. **Surgical writes:** Use `fes patch <id> --expect-hash <hash> ...` (or `kb_patch`) rather than rewriting whole files, and preview with `--dry-run`.
-5. **Truth-functional verification:** Never cite `kb:*` alone or Tier `3` commentary as `verified`. Pass `--source-tier 1A|1B|2` and `--source <primary-ref>` to `fes meta verify`, or import clean `VerifiedAbsence` results via `fes meta sweep --from-proviso -`.
-6. **Commit scoped paths cleanly:** Run `fes commit <id> -m "..."` so only the entry Markdown and `.kb/meta/` files are committed.
-
-## Research & Editorial Role Profiles
-
-- **Research worker:** `fes orient research-worker <id> --claim <worker>` loads the focal target, verification/sweep/challenge/work-log tails, and 1-hop supporting/contradicting evidence within `budget_words`.
-- **Editorial reviser:** `fes orient editorial-reviser <id>` loads the draft prose, recent `pass_log`/`review`/`comment`/`challenge` ledger records, and linked sources. Record revision passes via `fes meta log <id> --kind pass-log --verdict <outcome> --note "..."`.
-- **Editorial fact-checker:** `fes orient editorial-fact-checker <id>` loads draft anchors alongside verification, challenge, sweep, and pass-log tails. Raise discrepancies with `fes meta challenge <id> --target <anchor> --note "..."` and clear them with `fes meta resolve <id> --challenge <rec-id> --note "..."`.
-
-## Safe Migration & Setup
-
-- **Declared `meta_fields:` extraction & legacy cleanup:** FeS2 opens Format-1 and schema-less KBs in place with zero migration. Preview declared `meta_fields:` extraction via `fes migrate <kb-dir> --dry-run` (or `--inline --dry-run` for the inverse), and use `./scripts/fes2-legacy-tools.py` for one-off legacy ID pinning or cross-KB link qualification.
-- **Configure personal libraries:** Register multi-KB workspaces in `~/.config/fes2/config.toml` (`[libraries.<name>]`) or `$FES2_CONFIG`, select with `FES2_LIBRARY=<name>`, and configure MCP via `fes mcp-setup --project` (or `--no-cwd`).
-
-## `kb.yaml` v2 Tips & Anchors
-
-- **`orient_profiles.<name>.budget_words`:** Cap per-session context words (`fes orient <profile> <id> --budget <N>` overrides at runtime), using `sections[].cap_words` and `meta_tail` to bound noisy ledgers.
-- **`protocols.claimable`:** Mark work-item types queue-dispatchable by mapping `state`, `dispatchable_states`, `effective_in_progress_state`, `review_state`, `approved_state`, `priority`, and `blocked_by`.
-- **`state_machine`:** Declare `field`, `initial`, `settled`, `states`, and directed `transitions` (with optional `reason_required: true`) so invalid transitions fail with `CONFLICT`/`VALIDATION_FAILED`.
-- **`.kb/meta/` anchors:** Anchor verifications and challenges precisely to `entry`, `field:<name>`, `^block-id` (`block:^id`), `#heading` (`heading:slug`), or `quote` (with `--quote "..."`) so edits outside an anchor never false-stale unrelated claims.
-"#
 }

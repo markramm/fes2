@@ -1,6 +1,7 @@
 use crate::mcp_schemas::tool_def;
 use fes2_model::param_bounds::{
     MAX_LEASE_TTL_SECS, MIN_LEASE_TTL_SECS, VALID_QUEUE_ACT_ACTIONS, VALID_REVIEW_VERDICTS,
+    VALID_SOURCE_TIERS,
 };
 use fes2_model::MetaKind;
 use serde_json::{json, Value};
@@ -188,100 +189,122 @@ fn patch_op_item_schema() -> Value {
 }
 
 pub(crate) fn write_coord_tools() -> Vec<Value> {
-    vec![
-        tool_def(
-            "kb_meta_append",
-            "Append an epistemic meta record (verification, sweep, challenge, work_log, review, comment) or resolve an open challenge.",
-            json!({
-                "type": "object",
-                "required": ["id", "note"],
-                "properties": {
-                    "kb": { "type": "string", "description": "Optional knowledge base name when 'id' is unqualified." },
-                    "id": { "type": "string", "description": "Entry ID or 'kb:id' handle." },
-                    "kind": {
-                        "type": "string",
-                        "enum": MetaKind::ALL_NAMES,
-                        "description": "Meta record kind (defaults to 'comment'; ignored when 'challenge_id' resolves an open challenge)."
-                    },
-                    "author": { "type": "string", "description": "Actor name recording the event (defaults to caller principal)." },
-                    "target": { "type": "string", "description": "Anchor target ('entry', 'field:<name>', '^block-id', '#heading', or 'quote'; defaults to 'entry')." },
-                    "quote": { "type": "string", "description": "Exact quoted phrase from body when target is 'quote'." },
-                    "source_ref": { "type": "string", "description": "Primary source citation, file path, URL, or docket reference." },
-                    "scope": { "type": "string", "description": "Archive, database, or query scope searched (for 'sweep' records)." },
-                    "verdict": {
-                        "type": "string",
-                        "description": "Record verdict: for 'verification' ('verified'|'wrong'|'overstated'|'understated'|'unconfirmed'); for 'sweep' ('negative'|'supports_absence'|'contradicts'|'corroborates'); for 'challenge' ('contested')."
-                    },
-                    "resolved": { "type": "boolean", "description": "Marks a challenge/record resolved when appending." },
-                    "supersedes": { "type": "string", "description": "Existing verification ID ('m-...') to supersede when re-verifying a changed quote or anchor." },
-                    "challenge_id": { "type": "string", "description": "Existing challenge/contradicting-sweep ID ('m-...') to resolve." },
-                    "data": { "type": "object", "description": "Structured metadata (e.g., source_tier '1A'|'1B'|'2', source_hash, layer_hash, source_locator, source_excerpt, as_of, or Proviso coverage)." },
-                    "note": { "type": "string", "description": "Human-readable verification, sweep, challenge, or log note." }
+    vec![kb_meta_append_tool(), queue_act_tool(), kb_feedback_tool()]
+}
+
+fn kb_meta_append_tool() -> Value {
+    tool_def(
+        "kb_meta_append",
+        "Append an epistemic meta record (verification, sweep, challenge, work_log, pass_log, review, absorption, comment), ingest a Proviso JSON payload (from_proviso), or resolve an open challenge (challenge_id).",
+        json!({
+            "type": "object",
+            "required": ["id"],
+            "properties": {
+                "kb": { "type": "string", "description": "Optional knowledge base name when 'id' is unqualified." },
+                "id": { "type": "string", "description": "Entry ID or 'kb:id' handle." },
+                "kind": {
+                    "type": "string",
+                    "enum": MetaKind::ALL_NAMES,
+                    "description": "Meta record kind (defaults to 'comment', or inferred from 'from_proviso' outcome; ignored when 'challenge_id' resolves an open challenge)."
                 },
-                "additionalProperties": false
-            }),
-            false,
-            false,
-        ),
-        tool_def(
-            "queue_act",
-            "Act on the multi-agent queue via atomic pull ('pull_next'), WAL leases ('claim', 'heartbeat', 'release'), workflow transitions ('submit', 'review', 'park', 'unpark', 'transition'), or non-mutating meta absorption ('absorb').",
-            json!({
-                "type": "object",
-                "required": ["action"],
-                "properties": {
-                    "action": {
-                        "type": "string",
-                        "enum": VALID_QUEUE_ACT_ACTIONS,
-                        "description": "Queue action: 'pull_next' (atomically claim top ready item), 'claim', 'heartbeat', 'release', 'submit' (to review_state + work_log + release), 'review' (approve or request_changes), 'park' (set parked_awaiting/retest_after), 'unpark' (clear parked_awaiting/retest_after), 'absorb' (append absorption meta without touching .md), or 'transition'."
-                    },
-                    "kb": { "type": "string", "description": "Optional knowledge base name filter or disambiguator." },
-                    "id": { "type": "string", "description": "Claimable entry ID or 'kb:id' handle (required for all actions except 'pull_next')." },
-                    "worker_id": { "type": "string", "description": "Worker identifier (required for 'claim' and 'heartbeat'; optional for 'pull_next', 'release', 'transition', 'park', 'unpark', 'submit', 'absorb')." },
-                    "run_id": { "type": "string", "description": "Optional worker run or session identifier recorded on 'claim' or 'pull_next'." },
-                    "ttl_secs": { "type": "integer", "minimum": MIN_LEASE_TTL_SECS, "maximum": MAX_LEASE_TTL_SECS, "description": "Lease time-to-live in seconds (defaults to kb.yaml default_ttl_secs or 1800)." },
-                    "to_status": { "type": "string", "description": "Target status declared in kb.yaml state_machine (required for 'transition')." },
-                    "reason": { "type": "string", "description": "Explanation required for guarded state transitions and 'review' change requests." },
-                    "note": { "type": "string", "description": "Work summary or absorption note (required for 'absorb', optional for 'submit')." },
-                    "verdict": {
-                        "type": "string",
-                        "enum": VALID_REVIEW_VERDICTS,
-                        "description": "Review verdict (required for 'review')."
-                    },
-                    "reviewer": { "type": "string", "description": "Reviewer identifier recorded on 'review' (defaults to principal)." },
-                    "awaiting": { "type": "string", "description": "Who or what a parked item is awaiting (required for 'park')." },
-                    "retest_after": { "type": "string", "description": "Optional YYYY-MM-DD retest date for 'park'." },
-                    "expect_hash": { "type": "string", "description": "Whole-file 'blake3:...' CAS guard hash for 'transition', 'submit', 'review', 'park', or 'unpark'." },
-                    "dry_run": { "type": "boolean", "description": "For 'unpark': preview unified diff without writing bytes to disk (defaults to false)." },
-                    "release_lease": { "type": "boolean", "description": "Whether 'transition' releases the active WAL lease (defaults to true)." },
-                    "force": { "type": "boolean", "description": "Override active lease ownership checks for 'release', 'transition', 'submit', 'park', or 'unpark' (defaults to false)." },
-                    "durable": { "type": "boolean", "description": "Persist 'claim' or 'pull_next' durably on disk (status/assignee + .kb/meta/) so claims survive cache rebuilds (defaults to false)." },
-                    "exclude_prefixes": { "type": "array", "items": { "type": "string" }, "description": "For 'pull_next': exclude entries whose ID starts with any of these prefixes (case-insensitive)." },
-                    "leaf_only": { "type": "boolean", "description": "For 'pull_next': exclude container items (referenced via subtask_of/parent, epic-* IDs, or kind=epic/milestone)." }
+                "author": { "type": "string", "description": "Actor name recording the event (defaults to caller principal)." },
+                "target": { "type": "string", "description": "Anchor target ('entry', 'field:<name>', '^block-id', '#heading', or 'quote'; defaults to 'entry')." },
+                "quote": { "type": "string", "description": "Exact quoted phrase from body when target is 'quote'." },
+                "source_ref": { "type": "string", "description": "Primary source citation, file path, URL, or docket reference." },
+                "source_tier": {
+                    "type": "string",
+                    "enum": VALID_SOURCE_TIERS,
+                    "description": "Source authority tier for 'verification' records: '1A' (archived primary), '1B' (live system of record), '2' (established secondary), or '3' (commentary; cannot promote to verified)."
                 },
-                "additionalProperties": false
-            }),
-            false,
-            false,
-        ),
-        tool_def(
-            "kb_feedback",
-            "Record an agent or human tool usability friction report (ADR-0005).",
-            json!({
-                "type": "object",
-                "required": ["slug", "friction"],
-                "properties": {
-                    "slug": { "type": "string", "description": "Short kebab-case topic slug for YYYY-MM-DD-<slug>.md." },
-                    "persona": { "type": "string", "description": "Reporter persona ('agent', 'worker', 'reviewer', 'human'; defaults to 'agent')." },
-                    "context": { "type": "string", "description": "Task or tool context being attempted (defaults to 'mcp')." },
-                    "friction": { "type": "string", "description": "Friction points, failed expectations, or confusing outputs observed." },
-                    "worked_well": { "type": "string", "description": "Workflows or outputs that worked smoothly." },
-                    "dir": { "type": "string", "description": "Target feedback directory (defaults to '<cwd>/feedback')." }
+                "source_hash": { "type": "string", "description": "Content hash of the primary source artifact (e.g. 'sha256:...' or 'blake3:...')." },
+                "layer_hash": { "type": "string", "description": "Content hash of the derived/extracted text layer used for verification." },
+                "source_locator": { "type": "string", "description": "Pinpoint locator within the primary source (e.g. 'page:4,line:12' or section citation)." },
+                "source_excerpt": { "type": "string", "description": "Short verbatim excerpt from the primary source supporting this verification." },
+                "as_of": { "type": "string", "description": "Observation date or timestamp (YYYY-MM-DD or RFC3339) when the source was checked." },
+                "from_proviso": { "type": "object", "description": "Structured Proviso JSON payload object (Hit for 'verification' or VerifiedAbsence/Hit for 'sweep') to ingest into .kb/meta/." },
+                "scope": { "type": "string", "description": "Archive, database, or query scope searched (for 'sweep' records)." },
+                "verdict": {
+                    "type": "string",
+                    "description": "Record verdict: for 'verification' ('verified'|'wrong'|'overstated'|'understated'|'unconfirmed'); for 'sweep' ('negative'|'supports_absence'|'contradicts'|'corroborates'); for 'challenge' ('contested')."
                 },
-                "additionalProperties": false
-            }),
-            false,
-            false,
-        ),
-    ]
+                "resolved": { "type": "boolean", "description": "Marks a challenge/record resolved when appending." },
+                "supersedes": { "type": "string", "description": "Existing verification ID ('m-...') to supersede when re-verifying a changed quote or anchor." },
+                "challenge_id": { "type": "string", "description": "Existing challenge/contradicting-sweep ID ('m-...') to resolve." },
+                "data": { "type": "object", "description": "Additional structured metadata merged with typed verification properties (backwards-compatible with source_tier/source_hash/layer_hash/source_locator/source_excerpt/as_of/retest_after)." },
+                "note": { "type": "string", "description": "Human-readable verification, sweep, challenge, or log note (required unless 'from_proviso' is provided)." }
+            },
+            "additionalProperties": false
+        }),
+        false,
+        false,
+    )
+}
+
+fn queue_act_tool() -> Value {
+    tool_def(
+        "queue_act",
+        "Act on the multi-agent queue via atomic pull ('pull_next'), WAL leases ('claim', 'heartbeat', 'release'), workflow transitions ('submit', 'review', 'park', 'unpark', 'transition'), non-mutating meta absorption ('absorb'), path-scoped Git commits ('commit'), or index sync ('sync').",
+        json!({
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": VALID_QUEUE_ACT_ACTIONS,
+                    "description": "Action: 'pull_next' (atomically claim top ready item), 'claim', 'heartbeat', 'release', 'submit' (to review_state + work_log + release), 'review' ('approved' or 'changes_requested'; also accepts 'approve'/'request_changes'), 'park' (set parked_awaiting/retest_after), 'unpark' (clear parked_awaiting/retest_after), 'absorb' (append absorption meta without touching .md), 'transition', 'commit' (path-scoped Git commit for entry + .kb/meta/), or 'sync' (refresh SQLite index)."
+                },
+                "kb": { "type": "string", "description": "Optional knowledge base name filter or disambiguator." },
+                "id": { "type": "string", "description": "Entry ID or 'kb:id' handle (required for all actions except 'pull_next', 'sync', and 'commit' when 'ids' is provided)." },
+                "ids": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "For 'commit': one or more entry IDs or 'kb:id' handles to path-scoped commit (mutually exclusive with single 'id')." },
+                "message": { "type": "string", "description": "For 'commit': non-empty Git commit message." },
+                "embed": { "type": "boolean", "description": "For 'sync': also generate semantic vector embeddings (requires the 'semantic' Cargo feature; defaults to false)." },
+                "worker_id": { "type": "string", "description": "Worker identifier (required for 'claim' and 'heartbeat'; optional for 'pull_next', 'release', 'transition', 'park', 'unpark', 'submit', 'review', 'absorb')." },
+                "run_id": { "type": "string", "description": "Optional worker run or session identifier recorded on 'claim' or 'pull_next'." },
+                "ttl_secs": { "type": "integer", "minimum": MIN_LEASE_TTL_SECS, "maximum": MAX_LEASE_TTL_SECS, "description": "Lease time-to-live in seconds (defaults to kb.yaml default_ttl_secs or 1800)." },
+                "to_status": { "type": "string", "description": "Target status declared in kb.yaml state_machine (required for 'transition')." },
+                "reason": { "type": "string", "description": "Explanation required for guarded state transitions and 'review' change requests (also accepted as fallback note on 'submit')." },
+                "note": { "type": "string", "description": "Work summary or absorption note (required for 'absorb', optional for 'submit' and 'review')." },
+                "verdict": {
+                    "type": "string",
+                    "enum": VALID_REVIEW_VERDICTS,
+                    "description": "Review verdict for 'review' ('approved' or 'changes_requested'; also accepts 'approve' and 'request_changes')."
+                },
+                "reviewer": { "type": "string", "description": "Reviewer identifier recorded on 'review' (defaults to principal)." },
+                "awaiting": { "type": "string", "description": "Who or what a parked item is awaiting (required for 'park')." },
+                "retest_after": { "type": "string", "description": "Optional YYYY-MM-DD retest date for 'park'." },
+                "expect_hash": { "type": "string", "description": "Whole-file 'blake3:...' CAS guard hash for 'transition', 'submit', 'review', 'park', or 'unpark'." },
+                "dry_run": { "type": "boolean", "description": "For 'unpark' or 'commit': preview diff/paths without mutating disk or Git (defaults to false)." },
+                "release_lease": { "type": "boolean", "description": "Whether 'transition' releases the active WAL lease (defaults to true)." },
+                "force": { "type": "boolean", "description": "Override active lease ownership checks for 'release', 'transition', 'submit', 'review', 'park', or 'unpark' (defaults to false)." },
+                "durable": { "type": "boolean", "description": "Persist 'claim' or 'pull_next' durably on disk (status/assignee + .kb/meta/) so claims survive cache rebuilds (defaults to false)." },
+                "exclude_prefixes": { "type": "array", "items": { "type": "string" }, "description": "For 'pull_next': exclude entries whose ID starts with any of these prefixes (case-insensitive)." },
+                "leaf_only": { "type": "boolean", "description": "For 'pull_next': exclude container items (referenced via subtask_of/parent, epic-* IDs, or kind=epic/milestone)." }
+            },
+            "additionalProperties": false
+        }),
+        false,
+        false,
+    )
+}
+
+fn kb_feedback_tool() -> Value {
+    tool_def(
+        "kb_feedback",
+        "Record an agent or human tool usability friction report (ADR-0005; local stdio callers only — rejected with PERMISSION_DENIED over HTTP token auth).",
+        json!({
+            "type": "object",
+            "required": ["slug", "friction"],
+            "properties": {
+                "slug": { "type": "string", "description": "Short kebab-case topic slug for YYYY-MM-DD-<slug>.md." },
+                "persona": { "type": "string", "description": "Reporter persona ('agent', 'worker', 'reviewer', 'human'; defaults to 'agent')." },
+                "context": { "type": "string", "description": "Task or tool context being attempted (defaults to 'mcp')." },
+                "friction": { "type": "string", "description": "Friction points, failed expectations, or confusing outputs observed." },
+                "worked_well": { "type": "string", "description": "Workflows or outputs that worked smoothly." },
+                "dir": { "type": "string", "description": "Target feedback directory (defaults to '<cwd>/feedback')." }
+            },
+            "additionalProperties": false
+        }),
+        false,
+        false,
+    )
 }

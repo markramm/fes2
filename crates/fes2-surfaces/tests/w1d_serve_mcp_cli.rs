@@ -344,19 +344,26 @@ fn mcp_schemas_have_property_descriptions_compact_text_and_clean_errors() {
         .expect("kb_patch.ops.items.oneOf must be documented");
     assert_eq!(ops_one_of.len(), 8);
 
-    // 2. Compact 1-6 line content[0].text without duplicating JSON dump
+    // 2. Compact content[0].text without duplicating JSON dump (kb_get idx=3 renders full body)
     for idx in [1usize, 3, 8, 9, 10] {
         assert_eq!(resps[idx]["result"]["isError"], false);
         assert!(resps[idx]["result"]["structuredContent"].is_object());
         let txt = resps[idx]["result"]["content"][0]["text"].as_str().unwrap();
-        let line_count = txt.lines().count();
-        assert!(
-            (1..=6).contains(&line_count),
-            "MCP response idx={idx} text should be 1..=6 lines, got {line_count}:\n{txt}"
-        );
+        if idx == 3 {
+            assert!(
+                txt.contains("Line one\nLine two\nLine three") && txt.contains("hash: blake3:"),
+                "MCP kb_get text should include full body and hashes:\n{txt}"
+            );
+        } else {
+            let line_count = txt.lines().count();
+            assert!(
+                (1..=6).contains(&line_count),
+                "idx={idx} lines={line_count}:\n{txt}"
+            );
+        }
         assert!(
             !txt.trim_start().starts_with('{'),
-            "MCP content[0].text should be compact summary, not JSON dump:\n{txt}"
+            "idx={idx} JSON dump:\n{txt}"
         );
     }
 

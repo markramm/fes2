@@ -1,9 +1,9 @@
 use crate::daemon::{event_for_request, DaemonEvent};
 use crate::mcp_schemas::tool_definitions;
-use crate::mcp_summary::summarize_outcome_for_mcp;
+use crate::mcp_summary::summarize_outcome_for_mcp_for_request;
 use crate::mcp_tools::build_mcp_request;
 use fes2_engine::{Engine, EngineSession};
-use fes2_model::{ErrorCode, FesError, Outcome, Principal, Request};
+use fes2_model::{ErrorCode, FesError, Outcome, Principal, Request, VerificationStatus};
 use serde_json::{json, Value};
 use std::io::BufRead;
 use std::path::Path;
@@ -117,9 +117,10 @@ where
     });
 
     match outcome_res {
-        Ok((req_done, outcome)) => {
+        Ok((req_done, mut outcome)) => {
+            apply_mcp_post_filters(name, &args, &mut outcome);
             let event = event_for_request(&req_done, &outcome);
-            let text = summarize_outcome_for_mcp(&outcome);
+            let text = summarize_outcome_for_mcp_for_request(&req_done, &outcome);
             let structured =
                 crate::render_json::outcome_to_json_value_for_request(&req_done, &outcome);
             McpDispatchResult {
@@ -191,10 +192,38 @@ fn clean_cli_flags(raw: &str) -> String {
     .replace("--expect-hash", "'expect_hash'")
     .replace(
         "Pass --source-tier 1A|1B|2 with --source <primary-ref>.",
-        "Pass data.source_tier ('1A'|'1B'|'2') with 'source_ref'.",
+        "Pass 'source_tier' ('1A'|'1B'|'2') with 'source_ref'.",
     )
+    .replace("--source-tier", "'source_tier'")
+    .replace("--source-hash", "'source_hash'")
+    .replace("--source <primary-ref>", "'source_ref'")
+    .replace("--source <external-ref>", "'source_ref'")
+    .replace("--source <ref>", "'source_ref'")
+    .replace("--source", "'source_ref'")
+    .replace("--as-of", "'as_of'")
+    .replace("--supersedes", "'supersedes'")
+    .replace("--from-index", "'from_index'")
+    .replace("-m <MESSAGE>", "'message'")
+    .replace("fes sync", "queue_act(action='sync')")
+    .replace("--embed", "'embed'")
     .replace("--mode lexical", "'mode': 'lexical'")
     .replace("--rerank", "'rerank'")
+}
+
+fn apply_mcp_post_filters(name: &str, args: &Value, outcome: &mut Outcome) {
+    if name == "kb_meta_list"
+        && args.get("stale_only") == Some(&Value::Bool(true))
+        && args.get("stale_diff") != Some(&Value::Bool(true))
+    {
+        if let Outcome::Meta(meta) = outcome {
+            meta.records.retain(|rec| {
+                matches!(
+                    rec.verification_status,
+                    Some(VerificationStatus::Stale { .. })
+                )
+            });
+        }
+    }
 }
 
 pub fn run_mcp_stdio(cwd: &Path, actor: &str) -> i32 {
