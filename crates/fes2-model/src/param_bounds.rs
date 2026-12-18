@@ -296,7 +296,14 @@ pub fn parse_relative_duration_secs(raw: &str) -> Option<i64> {
     if trimmed.len() < 2 {
         return None;
     }
-    let unit = *trimmed.as_bytes().last()?;
+    let mult: i64 = match trimmed.as_bytes().last()?.to_ascii_lowercase() {
+        b's' => 1,
+        b'm' => 60,
+        b'h' => 3_600,
+        b'd' => 86_400,
+        b'w' => 7 * 86_400,
+        _ => return None,
+    };
     let digits = &trimmed[..trimmed.len() - 1];
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -305,14 +312,6 @@ pub fn parse_relative_duration_secs(raw: &str) -> Option<i64> {
     if count <= 0 {
         return None;
     }
-    let mult: i64 = match unit.to_ascii_lowercase() {
-        b's' => 1,
-        b'm' => 60,
-        b'h' => 3_600,
-        b'd' => 86_400,
-        b'w' => 7 * 86_400,
-        _ => return None,
-    };
     let secs = count.checked_mul(mult)?;
     (secs <= MAX_RELATIVE_DURATION_SECS).then_some(secs)
 }
@@ -539,7 +538,13 @@ mod tests {
         assert_eq!(parse_relative_duration_secs("0m"), None);
         assert_eq!(parse_relative_duration_secs("-5m"), None);
         assert_eq!(parse_relative_duration_secs("yesterday"), None);
+        assert_eq!(parse_relative_duration_secs("1é"), None);
+        assert_eq!(parse_relative_duration_secs("7🚀"), None);
+        assert_eq!(parse_relative_duration_secs("é"), None);
         assert!(validate_query_date_bound("0m", "since").is_err());
+        assert!(validate_query_date_bound("1é", "since").is_err());
+        assert!(validate_query_date_bound("7🚀", "since").is_err());
+        assert!(validate_query_date_bound("é", "since").is_err());
         assert!(validate_query_date_bound("2026-13", "since").is_err());
         assert!(validate_query_date_bound("yesterday", "since").is_err());
 

@@ -170,12 +170,27 @@ fn select_proviso_archive_root<'a>(
             }
         }
     }
-    ordered.into_iter().next().ok_or_else(|| {
-        FesError::new(
+    if let Some(first) = ordered.into_iter().next() {
+        return Ok(first);
+    }
+    if let Some((root_name, var)) = archives
+        .values()
+        .find_map(|r| r.unset_env_var.as_deref().map(|v| (r.name.as_str(), v)))
+    {
+        return Err(FesError::new(
             ErrorCode::NotFound,
-            "no configured accessible external archive root available",
+            format!(
+                "configured archive root '{root_name}' requires environment variable '{var}' which is not set"
+            ),
         )
-    })
+        .with_suggestion(format!(
+            "Export `{var}=/path/to/archive` in your environment before running `fes artifact ingest`."
+        )));
+    }
+    Err(FesError::new(
+        ErrorCode::NotFound,
+        "no configured accessible external archive root available",
+    ))
 }
 
 struct ProvisoLayerCtx<'a> {
@@ -348,12 +363,12 @@ fn append_proviso_derived_layers(
             {
                 extracted_hex = Some(inline_hex);
             } else {
-                let kind = text_layer_kind(parsed.verbatim_text_layer);
+                let kind = text_layer_kind(parsed.extracted_verbatim_text_layer);
                 let (rec, created) = build_inline_text_layer_record(
                     lctx,
                     inline_text,
                     kind,
-                    parsed.verbatim_text_layer,
+                    parsed.extracted_verbatim_text_layer,
                     supersedes_override,
                 )?;
                 if created {
@@ -370,13 +385,13 @@ fn append_proviso_derived_layers(
     }
 
     if let Some(ext_hex) = extracted_hex {
-        let kind = text_layer_kind(parsed.verbatim_text_layer);
+        let kind = text_layer_kind(parsed.extracted_verbatim_text_layer);
         let rec = build_archive_layer_record(
             lctx,
             &ext_hex,
             kind,
             lctx.processor,
-            parsed.verbatim_text_layer,
+            parsed.extracted_verbatim_text_layer,
             supersedes_override,
         )?;
         seen.insert((ext_hex, kind));
@@ -389,23 +404,8 @@ fn append_proviso_derived_layers(
         out.push(rec);
     }
     for extra in &parsed.extra_layers {
-        let is_text_layer = matches!(
-            extra.kind,
-            ArtifactLayerKind::ExtractedText
-                | ArtifactLayerKind::OcrText
-                | ArtifactLayerKind::Transcript
-        );
-        let effective_vtl = extra.verbatim_text_layer.or_else(|| {
-            is_text_layer
-                .then_some(parsed.verbatim_text_layer)
-                .flatten()
-        });
-        let effective_kind =
-            if extra.kind == ArtifactLayerKind::ExtractedText && effective_vtl == Some(false) {
-                ArtifactLayerKind::OcrText
-            } else {
-                extra.kind
-            };
+        let (effective_kind, effective_vtl) =
+            resolve_extra_layer_kind_and_vtl(extra, parsed.payload_verbatim_text_layer);
         if !seen.insert((extra.sha256.clone(), effective_kind)) {
             continue;
         }
@@ -420,6 +420,35 @@ fn append_proviso_derived_layers(
         out.push(rec);
     }
     Ok(created_blobs)
+}
+
+fn resolve_extra_layer_kind_and_vtl(
+    extra: &crate::ops_artifact_proviso_parse::ProvisoExtraLayer,
+    payload_vtl: Option<bool>,
+) -> (ArtifactLayerKind, Option<bool>) {
+    let effective_vtl = match (extra.verbatim_text_layer, extra.kind) {
+        (Some(v), _) => Some(v),
+        (None, ArtifactLayerKind::OcrText) => payload_vtl.filter(|v| !*v),
+        (None, ArtifactLayerKind::ExtractedText) if extra.explicit_extracted_text => {
+            payload_vtl.filter(|v| *v)
+        }
+        (None, ArtifactLayerKind::ExtractedText | ArtifactLayerKind::Transcript) => payload_vtl,
+        (
+            None,
+            ArtifactLayerKind::TableCsv
+            | ArtifactLayerKind::StructuredJson
+            | ArtifactLayerKind::Screenshot,
+        ) => None,
+    };
+    let effective_kind = if extra.kind == ArtifactLayerKind::ExtractedText
+        && !extra.explicit_extracted_text
+        && effective_vtl == Some(false)
+    {
+        ArtifactLayerKind::OcrText
+    } else {
+        extra.kind
+    };
+    (effective_kind, effective_vtl)
 }
 
 const fn text_layer_kind(verbatim_text_layer: Option<bool>) -> ArtifactLayerKind {
@@ -437,13 +466,14 @@ fn build_inline_text_layer_record(
     verbatim_text_layer: Option<bool>,
     supersedes_layer_hash: Option<&str>,
 ) -> Result<(ArtifactLayerRecord, bool), FesError> {
-    let stored = store_local_blob_from_bytes(lctx.handle, inline_text.as_bytes())?;
-    if supersedes_layer_hash.is_some_and(|sup| same_sha256_ref(sup, &stored.sha256_ref)) {
+    let inline_ref = format!("sha256:{}", sha256_bytes_hex(inline_text.as_bytes()));
+    if supersedes_layer_hash.is_some_and(|sup| same_sha256_ref(sup, &inline_ref)) {
         return Err(FesError::new(
             ErrorCode::InvalidArgument,
-            format!("layer '{}' cannot supersede itself", stored.sha256_ref),
+            format!("layer '{inline_ref}' cannot supersede itself"),
         ));
     }
+    let stored = store_local_blob_from_bytes(lctx.handle, inline_text.as_bytes())?;
     let rec = ArtifactLayerRecord {
         record_kind: ArtifactRecordKind::Layer,
         source_hash: lctx.source_hash.to_owned(),

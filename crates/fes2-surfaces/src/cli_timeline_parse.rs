@@ -38,6 +38,10 @@ pub(crate) fn parse_timeline_range(
         }
         return Ok((since, until));
     }
+    if parse_relative_duration_secs(trimmed).is_some() {
+        let s = parse_timeline_bound(trimmed, false)?;
+        return Ok((Some(s), None));
+    }
     let s = parse_timeline_bound(trimmed, false)?;
     let u = parse_timeline_bound(trimmed, true)?;
     Ok((Some(s), Some(u)))

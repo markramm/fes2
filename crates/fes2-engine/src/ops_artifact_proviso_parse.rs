@@ -12,13 +12,19 @@ pub(crate) struct ParsedProvisoIngest {
     pub(crate) capture_id: Option<String>,
     pub(crate) source_ref: Option<String>,
     pub(crate) processor: Option<String>,
-    pub(crate) verbatim_text_layer: Option<bool>,
+    /// `verbatim_text_layer` for the primary extracted text layer (layer-level or payload-level).
+    pub(crate) extracted_verbatim_text_layer: Option<bool>,
+    /// Payload-level `provenance.verbatim_text_layer` / top-level `verbatim_text_layer` only
+    /// (never populated from `archived.text`/`archived.extracted` so it cannot bleed onto `layers[]`).
+    pub(crate) payload_verbatim_text_layer: Option<bool>,
     pub(crate) extra_layers: Vec<ProvisoExtraLayer>,
 }
 
 pub(crate) struct ProvisoExtraLayer {
     pub(crate) sha256: String,
     pub(crate) kind: ArtifactLayerKind,
+    /// `true` when the layer explicitly declared `extracted_text` (not generic `"text"` or omitted).
+    pub(crate) explicit_extracted_text: bool,
     pub(crate) processor: Option<String>,
     pub(crate) verbatim_text_layer: Option<bool>,
     pub(crate) supersedes_layer_hash: Option<String>,
@@ -81,13 +87,13 @@ pub(crate) fn parse_proviso_ingest_payload(root: &Value) -> Result<ParsedProviso
             .and_then(|r| pick_str(r, &["url"]))
     });
     let prov = root.get("provenance");
-    let verbatim_text_layer = text_hint
-        .verbatim_text_layer
-        .or_else(|| {
-            prov.and_then(|p| p.get("verbatim_text_layer"))
-                .and_then(Value::as_bool)
-        })
+    let payload_verbatim_text_layer = prov
+        .and_then(|p| p.get("verbatim_text_layer"))
+        .and_then(Value::as_bool)
         .or_else(|| root.get("verbatim_text_layer").and_then(Value::as_bool));
+    let extracted_verbatim_text_layer = text_hint
+        .verbatim_text_layer
+        .or(payload_verbatim_text_layer);
     let processor = text_hint
         .processor
         .or_else(|| prov.and_then(|p| pick_str(p, &["extractor", "processor"])))
@@ -102,7 +108,8 @@ pub(crate) fn parse_proviso_ingest_payload(root: &Value) -> Result<ParsedProviso
         capture_id,
         source_ref,
         processor,
-        verbatim_text_layer,
+        extracted_verbatim_text_layer,
+        payload_verbatim_text_layer,
         extra_layers,
     })
 }
@@ -172,11 +179,20 @@ fn parse_extra_layers(root: &Value) -> Result<Vec<ProvisoExtraLayer>, FesError> 
             continue;
         };
         let sha256 = normalize_sha256_hex(&sha_raw)?;
-        let kind_raw = pick_str(item, &["kind", "layer_kind", "role"])
-            .unwrap_or_else(|| "extracted_text".to_owned());
+        let kind_opt = pick_str(item, &["kind", "layer_kind", "role"]);
+        let explicit_extracted_text = kind_opt.as_deref().is_some_and(|k| {
+            matches!(
+                k.trim().to_ascii_lowercase().replace('-', "_").as_str(),
+                "extracted_text"
+            )
+        });
+        let kind_raw = kind_opt.unwrap_or_else(|| "extracted_text".to_owned());
         let vtl = pick_vtl_from_obj(item);
         let mut kind = ArtifactLayerKind::parse(&kind_raw)?;
-        if kind == ArtifactLayerKind::ExtractedText && vtl == Some(false) {
+        if kind == ArtifactLayerKind::ExtractedText
+            && !explicit_extracted_text
+            && vtl == Some(false)
+        {
             kind = ArtifactLayerKind::OcrText;
         }
         let sup = pick_str(item, &["supersedes_layer_hash", "supersedes"])
@@ -185,6 +201,7 @@ fn parse_extra_layers(root: &Value) -> Result<Vec<ProvisoExtraLayer>, FesError> 
         extra_layers.push(ProvisoExtraLayer {
             sha256,
             kind,
+            explicit_extracted_text,
             processor: pick_processor_from_obj(item),
             verbatim_text_layer: vtl,
             supersedes_layer_hash: sup,

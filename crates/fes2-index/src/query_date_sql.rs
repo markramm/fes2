@@ -46,7 +46,8 @@ pub(crate) fn push_date_range_filter(
     }
 
     let parsed_since = since.map(|s| parse_since_bound(s, now_s)).transpose()?;
-    let until_end_excl = until.map(|u| parse_until_bound(u, now_s)).transpose()?;
+    let parsed_until = until.map(|u| parse_until_bound(u, now_s)).transpose()?;
+    let until_end_excl = parsed_until.map(|(end_excl, _)| end_excl);
 
     if let (Some(ps), Some(u_end_excl)) = (parsed_since, until_end_excl) {
         if ps.start_s() >= u_end_excl {
@@ -55,19 +56,22 @@ pub(crate) fn push_date_range_filter(
         }
     }
 
-    match (parsed_since, until_end_excl) {
-        (Some(ParsedSince::SubDayRelative(cutoff_s)), until_opt) => {
-            push_subday_relative_filter(where_parts, args, cutoff_s, until_opt);
+    match (parsed_since, parsed_until) {
+        (Some(ParsedSince::SubDayRelative(cutoff_s)), _) => {
+            push_subday_relative_filter(where_parts, args, cutoff_s, until_end_excl);
         }
         (Some(ParsedSince::SubDayTimestamp(s_start)), None) => {
-            push_subday_timestamp_open_filter(where_parts, args, s_start);
+            push_subday_timestamp_filter(where_parts, args, s_start, None);
         }
-        (since_opt, until_opt) => {
+        (Some(ParsedSince::SubDayTimestamp(s_start)), Some((u_end_excl, true))) => {
+            push_subday_timestamp_filter(where_parts, args, s_start, Some(u_end_excl));
+        }
+        (since_opt, _) => {
             push_calendar_overlap_filter(
                 where_parts,
                 args,
                 since_opt.map(ParsedSince::start_s),
-                until_opt,
+                until_end_excl,
             );
         }
     }
@@ -97,12 +101,17 @@ fn parse_since_bound(raw: &str, now_s: i64) -> Result<ParsedSince, FesError> {
     }
 }
 
-fn parse_until_bound(raw: &str, now_s: i64) -> Result<i64, FesError> {
+/// Returns `(end_excl_s, is_subday_bound)` for `--until`.
+fn parse_until_bound(raw: &str, now_s: i64) -> Result<(i64, bool), FesError> {
     if let Some(dur_secs) = parse_relative_duration_secs(raw) {
-        return Ok(now_s.saturating_sub(dur_secs).saturating_add(1));
+        return Ok((
+            now_s.saturating_sub(dur_secs).saturating_add(1),
+            dur_secs < SECS_PER_DAY,
+        ));
     }
     match parse_temporal_bounds(raw) {
-        Some((_, end_excl, _)) => Ok(end_excl),
+        Some((start, end_excl, "timestamp")) => Ok((end_excl, start.rem_euclid(SECS_PER_DAY) != 0)),
+        Some((_, end_excl, _)) => Ok((end_excl, false)),
         None => Err(FesError::new(
             ErrorCode::InvalidArgument,
             format!(
@@ -165,61 +174,89 @@ fn push_subday_relative_filter(
     where_parts.push(format!("({})", branches.join(" OR ")));
 }
 
-/// Filters an open-ended sub-day RFC3339 `--since <timestamp>` (non-midnight UTC, no `--until`)
-/// so date-only `YYYY-MM-DD` entries do not falsely match across a UTC midnight boundary unless
-/// backed by a qualifying `updated` RFC3339 timestamp or recent file `mtime_ns`.
-fn push_subday_timestamp_open_filter(
+/// Filters a sub-day RFC3339 `--since <timestamp>` (open-ended or paired with a sub-day
+/// `--until`) so date-only `YYYY-MM-DD` entries do not falsely match across a UTC midnight
+/// boundary unless backed by a qualifying `updated` RFC3339 timestamp or file `mtime_ns`.
+fn push_subday_timestamp_filter(
     where_parts: &mut Vec<String>,
     args: &mut Vec<SqlValue>,
     s_start: i64,
+    until_end_excl: Option<i64>,
 ) {
     let s_plus_day = s_start.saturating_add(SECS_PER_DAY);
     let s_ns = s_start.saturating_mul(NS_PER_SEC);
+    let u_ns = until_end_excl.map(|u| u.saturating_mul(NS_PER_SEC));
     let mut branches = Vec::with_capacity(5);
 
     // 1. Timestamp-precision `date`.
-    branches.push(
-        "(e.date_start_s IS NOT NULL AND e.date_end_excl_s IS NOT NULL \
-         AND (e.date_end_excl_s - e.date_start_s) = 1 AND e.date_start_s >= ?)"
-            .to_owned(),
-    );
+    let mut b1 = "(e.date_start_s IS NOT NULL AND e.date_end_excl_s IS NOT NULL \
+         AND (e.date_end_excl_s - e.date_start_s) = 1 AND e.date_start_s >= ?"
+        .to_owned();
     args.push(SqlValue::Integer(s_start));
+    if let Some(u) = until_end_excl {
+        b1.push_str(" AND e.date_start_s < ?");
+        args.push(SqlValue::Integer(u));
+    }
+    b1.push(')');
+    branches.push(b1);
 
-    // 2. Date-only `YYYY-MM-DD` (width == 86400): strictly later day (>24h after cutoff) OR recent mtime.
-    branches.push(
-        "(e.date_start_s IS NOT NULL AND e.date_end_excl_s IS NOT NULL \
-         AND (e.date_end_excl_s - e.date_start_s) = 86400 \
-         AND (e.date_start_s >= ? OR e.mtime_ns >= ?))"
-            .to_owned(),
-    );
-    args.push(SqlValue::Integer(s_plus_day));
-    args.push(SqlValue::Integer(s_ns));
+    // 2. Date-only `YYYY-MM-DD` (width == 86400): strictly later day (>24h after cutoff) OR mtime in range.
+    if let (Some(u), Some(u_ns_val)) = (until_end_excl, u_ns) {
+        branches.push(
+            "(e.date_start_s IS NOT NULL AND e.date_end_excl_s IS NOT NULL \
+             AND (e.date_end_excl_s - e.date_start_s) = 86400 \
+             AND ((e.date_start_s >= ? AND e.date_start_s < ?) \
+                  OR (e.mtime_ns >= ? AND e.mtime_ns < ?)))"
+                .to_owned(),
+        );
+        args.push(SqlValue::Integer(s_plus_day));
+        args.push(SqlValue::Integer(u));
+        args.push(SqlValue::Integer(s_ns));
+        args.push(SqlValue::Integer(u_ns_val));
+    } else {
+        branches.push(
+            "(e.date_start_s IS NOT NULL AND e.date_end_excl_s IS NOT NULL \
+             AND (e.date_end_excl_s - e.date_start_s) = 86400 \
+             AND (e.date_start_s >= ? OR e.mtime_ns >= ?))"
+                .to_owned(),
+        );
+        args.push(SqlValue::Integer(s_plus_day));
+        args.push(SqlValue::Integer(s_ns));
+    }
 
     // 3. Coarser month/year `date` (width > 86400): preserve interval overlap.
-    branches.push(
-        "(e.date_start_s IS NOT NULL AND e.date_end_excl_s IS NOT NULL \
-         AND (e.date_end_excl_s - e.date_start_s) > 86400 AND e.date_end_excl_s > ?)"
-            .to_owned(),
-    );
+    let mut b3 = "(e.date_start_s IS NOT NULL AND e.date_end_excl_s IS NOT NULL \
+         AND (e.date_end_excl_s - e.date_start_s) > 86400 AND e.date_end_excl_s > ?"
+        .to_owned();
     args.push(SqlValue::Integer(s_start));
+    if let Some(u) = until_end_excl {
+        b3.push_str(" AND e.date_start_s < ?");
+        args.push(SqlValue::Integer(u));
+    }
+    b3.push(')');
+    branches.push(b3);
 
     // 4. Timestamp-precision `updated` / `updated_at` scalar field.
-    branches.push(build_updated_ts_clause(args, s_start, None));
+    branches.push(build_updated_ts_clause(args, s_start, until_end_excl));
 
     // 5. `idx_temporal` fallback when scalar `date` is absent.
+    let u_cap = until_end_excl.unwrap_or(i64::MAX);
     branches.push(
         "(e.date_start_s IS NULL \
          AND NOT EXISTS (SELECT 1 FROM idx_field_scalar ds WHERE ds.kb = e.kb AND ds.id = e.id AND ds.field = 'date' AND TRIM(ds.val_text) != '') \
          AND EXISTS (SELECT 1 FROM idx_temporal t WHERE t.kb = e.kb AND t.id = e.id AND (\
-             (t.precision = 'timestamp' AND t.start_s >= ?) \
-             OR (t.precision = 'day' AND t.start_s >= ?) \
-             OR (t.precision NOT IN ('timestamp', 'day') AND t.end_excl_s > ?)\
+             (t.precision = 'timestamp' AND t.start_s >= ? AND t.start_s < ?) \
+             OR (t.precision = 'day' AND t.start_s >= ? AND t.start_s < ?) \
+             OR (t.precision NOT IN ('timestamp', 'day') AND t.end_excl_s > ? AND t.start_s < ?)\
          )))"
             .to_owned(),
     );
     args.push(SqlValue::Integer(s_start));
+    args.push(SqlValue::Integer(u_cap));
     args.push(SqlValue::Integer(s_plus_day));
+    args.push(SqlValue::Integer(u_cap));
     args.push(SqlValue::Integer(s_start));
+    args.push(SqlValue::Integer(u_cap));
 
     where_parts.push(format!("({})", branches.join(" OR ")));
 }

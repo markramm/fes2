@@ -2,7 +2,7 @@ use crate::library::{
     load_kb_handle, try_insert_kb_handle, KbMountOptions, KbPathConfig, LibraryContext,
     LocalLibraryToml, UserConfigToml,
 };
-use crate::library_archives_parse::lexically_clean_path;
+use crate::library_archives_parse::{lexically_clean_path, shell_single_quote};
 use crate::library_cache::{
     active_config_path_hint, compute_cache_db_path, env_non_empty, io_kind_to_error_code,
     load_user_config, resolve_config_kb_path,
@@ -521,6 +521,8 @@ fn collect_user_library_roots(
 fn trust_violation_error(canonical_toml: &Path, resolved: &Path, kb_name: &str) -> FesError {
     let cfg_hint = active_config_path_hint();
     let toml_disp = canonical_toml.display();
+    let quoted_toml = shell_single_quote(&canonical_toml.to_string_lossy());
+    let quoted_resolved = shell_single_quote(&resolved.to_string_lossy());
     FesError::new(
         ErrorCode::LibraryTrustViolation,
         format!(
@@ -529,8 +531,7 @@ fn trust_violation_error(canonical_toml: &Path, resolved: &Path, kb_name: &str) 
         ),
     )
     .with_suggestion(format!(
-        "Run `fes library trust '{toml_disp}'` (updates trusted_library_files in {cfg_hint}), or set `FES2_TRUSTED_LIBRARY_FILES='{toml_disp}'` for CI/ephemeral runs, or run from inside '{}'.",
-        resolved.display()
+        "Run `fes library trust {quoted_toml}` (updates trusted_library_files in {cfg_hint}), or set `FES2_TRUSTED_LIBRARY_FILES={quoted_toml}` for CI/ephemeral runs, or run from inside {quoted_resolved}."
     ))
 }
 

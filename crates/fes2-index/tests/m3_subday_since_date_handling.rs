@@ -130,6 +130,10 @@ fn date_only_entries_do_not_falsely_match_subday_since_around_utc_midnight() -> 
         query_ids(Some("2026-12-17T23:50:00Z"), None)?,
         expected_recent
     );
+    assert_eq!(
+        query_ids(Some("2026-12-17T23:50:00Z"), Some("2026-12-18T00:05:00Z"))?,
+        expected_recent
+    );
 
     assert_eq!(
         query_ids(Some("2026-12-18"), None)?,

@@ -123,10 +123,10 @@ pub struct QueryArgs {
     /// Sort hits (`score`, `date[:asc|:desc]`, `mtime[:asc|:desc]`, `updated[:asc|:desc]`, `importance`, `title`, `id`, or protocol column like `-quantifiable.value`, `temporal.start:asc`, `locatable.distance`)
     #[arg(long = "sort", allow_hyphen_values = true)]
     pub sort: Option<String>,
-    /// Include entries at or after ISO date / RFC3339 timestamp
+    /// Include entries at or after ISO date (`YYYY-MM-DD`), RFC3339 timestamp, or relative duration (`15m`, `1h`, `7d`; sub-day windows match RFC3339 timestamps/`mtime`, not date-only `YYYY-MM-DD`)
     #[arg(long = "since")]
     pub since: Option<String>,
-    /// Include entries at or before ISO date / RFC3339 timestamp
+    /// Include entries at or before ISO date (`YYYY-MM-DD`), RFC3339 timestamp, or relative duration (`15m`, `1h`, `7d`)
     #[arg(long = "until")]
     pub until: Option<String>,
     /// Include frontmatter `fields` map on each query hit
@@ -305,17 +305,17 @@ pub struct TagsArgs {
     /// Filter by frontmatter field or protocol predicate (repeatable)
     #[arg(short = 'w', long = "where")]
     pub where_clauses: Vec<String>,
-    /// Include entries at or after ISO date / RFC3339 timestamp
+    /// Include entries at or after ISO date (`YYYY-MM-DD`), RFC3339 timestamp, or relative duration (`15m`, `1h`, `7d`; sub-day windows match RFC3339 timestamps/`mtime`, not date-only `YYYY-MM-DD`)
     #[arg(long = "since")]
     pub since: Option<String>,
-    /// Include entries at or before ISO date / RFC3339 timestamp
+    /// Include entries at or before ISO date (`YYYY-MM-DD`), RFC3339 timestamp, or relative duration (`15m`, `1h`, `7d`)
     #[arg(long = "until")]
     pub until: Option<String>,
 }
 
 #[derive(Debug, Args)]
 pub struct TimelineArgs {
-    /// Optional date/temporal range (`YYYY`, `YYYY-MM`, or `START..END`)
+    /// Optional date/temporal range (`YYYY`, `YYYY-MM`, `START..END`, or relative duration like `7d`, `15m`)
     pub range: Option<String>,
     /// Restrict search to specific KB(s)
     #[arg(short = 'k', long = "kb")]
@@ -332,10 +332,10 @@ pub struct TimelineArgs {
     /// Filter by computed truth-functional epistemic state (`compromised`, `stale`, `contested`, `verified`, etc.)
     #[arg(long = "epistemic", value_enum)]
     pub epistemic: Option<CliEpistemic>,
-    /// Include entries at or after ISO date / RFC3339 timestamp
+    /// Include entries at or after ISO date (`YYYY-MM-DD`), RFC3339 timestamp, or relative duration (`15m`, `1h`, `7d`; sub-day windows match RFC3339 timestamps/`mtime`, not date-only `YYYY-MM-DD`)
     #[arg(long = "since")]
     pub since: Option<String>,
-    /// Include entries at or before ISO date / RFC3339 timestamp
+    /// Include entries at or before ISO date (`YYYY-MM-DD`), RFC3339 timestamp, or relative duration (`15m`, `1h`, `7d`)
     #[arg(long = "until")]
     pub until: Option<String>,
     /// Sort hits (defaults to `date:asc`; supports `date:desc`, `-date`, `mtime`, `-mtime`, etc.)

@@ -33,6 +33,12 @@ pub(crate) fn render_artifact_attach_text(a: &ArtifactAttachOutcome) -> String {
             rec.size_bytes
         ));
     }
+    if a.zero_copy && a.layer_hash.is_none() {
+        lines.push(format!(
+            "  note: no text layer attached; run `fes artifact attach-layer {} --file <text_file> --kind extracted_text` to attach one",
+            s_in(&a.source_hash)
+        ));
+    }
     if !a.superseded_layers.is_empty() {
         let sup: Vec<String> = a.superseded_layers.iter().map(|s| s_in(s)).collect();
         lines.push(format!("  ! superseded layer(s): {}", sup.join(", ")));
@@ -112,6 +118,11 @@ pub(crate) fn render_artifact_attach_markdown(a: &ArtifactAttachOutcome) -> Stri
     ];
     if let Some(lh) = &a.layer_hash {
         lines.push(format!("- `layer_hash`: `{}`", s_in(lh)));
+    } else if a.zero_copy {
+        lines.push(format!(
+            "- Note: no text layer attached; run `fes artifact attach-layer {} --file <text_file> --kind extracted_text` to attach one",
+            s_in(&a.source_hash)
+        ));
     }
     if !a.superseded_layers.is_empty() {
         let sup: Vec<String> = a.superseded_layers.iter().map(|s| s_in(s)).collect();
