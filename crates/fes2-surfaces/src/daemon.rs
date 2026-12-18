@@ -299,42 +299,15 @@ pub fn start_daemon(cfg: DaemonConfig) -> Result<DaemonHandle, FesError> {
     start_daemon_with_origins(cfg, &[])
 }
 
-pub fn start_daemon_with_origins(
-    cfg: DaemonConfig,
-    raw_allowed_origins: &[String],
-) -> Result<DaemonHandle, FesError> {
-    let mut validated_origins = validate_allowed_origins(raw_allowed_origins)?;
-    let bind_host_is_localhost = cfg
-        .bind
-        .trim()
-        .to_ascii_lowercase()
-        .starts_with("localhost:");
-    let policy_auth = cfg.authorizer.is_some();
-    let authorizer: Arc<dyn Authorizer> = cfg
-        .authorizer
-        .unwrap_or_else(|| Arc::new(AllowAllAuthorizer));
-    let mut engine = Engine::new(&cfg.cwd).with_authorizer(Arc::clone(&authorizer));
-    if let Some(cache_dir) = &cfg.cache_dir {
-        engine = engine.with_cache_dir(cache_dir);
-    }
-    let session = engine.open_session()?;
-    let read_session = session.open_read_session()?;
-    let kb_root_map = session.kb_root_map();
-    let mut kb_roots = session.kb_roots();
-    kb_roots.sort();
-    kb_roots.dedup();
-    let armed_watcher = arm_kb_watcher(&kb_root_map);
-    let library_name = session.library_name().to_owned();
-    let token_file = match cfg.token_file {
-        Some(path) => path,
-        None => default_token_path()?,
-    };
-    let token = load_or_create_token(&token_file)?;
-
-    let listener = TcpListener::bind(&cfg.bind).map_err(|e| {
+fn bind_loopback_http_listener(
+    bind: &str,
+    validated_origins: &mut Vec<String>,
+) -> Result<(TcpListener, SocketAddr, bool), FesError> {
+    let bind_host_is_localhost = bind.trim().to_ascii_lowercase().starts_with("localhost:");
+    let listener = TcpListener::bind(bind).map_err(|e| {
         FesError::new(
             ErrorCode::IoError,
-            format!("failed binding HTTP listener on '{}': {e}", cfg.bind),
+            format!("failed binding HTTP listener on '{bind}': {e}"),
         )
     })?;
     listener
@@ -358,6 +331,36 @@ pub fn start_daemon_with_origins(
             validated_origins.push(localhost_origin);
         }
     }
+    Ok((listener, http_addr, bind_host_is_localhost))
+}
+
+pub fn start_daemon_with_origins(
+    cfg: DaemonConfig,
+    raw_allowed_origins: &[String],
+) -> Result<DaemonHandle, FesError> {
+    let mut validated_origins = validate_allowed_origins(raw_allowed_origins)?;
+    let policy_auth = cfg.authorizer.is_some();
+    let authorizer: Arc<dyn Authorizer> = cfg
+        .authorizer
+        .unwrap_or_else(|| Arc::new(AllowAllAuthorizer));
+    let mut engine = Engine::new(&cfg.cwd).with_authorizer(Arc::clone(&authorizer));
+    if let Some(cache_dir) = &cfg.cache_dir {
+        engine = engine.with_cache_dir(cache_dir);
+    }
+    let session = engine.open_session()?;
+    let read_session = session.open_read_session()?;
+    let armed_watcher = arm_kb_watcher(&session.kb_root_map());
+    let mut kb_roots = session.kb_roots();
+    kb_roots.sort();
+    kb_roots.dedup();
+    let library_name = session.library_name().to_owned();
+    let token_file = match cfg.token_file {
+        Some(path) => path,
+        None => default_token_path()?,
+    };
+    let token = load_or_create_token(&token_file)?;
+    let (listener, http_addr, bind_host_is_localhost) =
+        bind_loopback_http_listener(&cfg.bind, &mut validated_origins)?;
 
     #[cfg(unix)]
     let (unix_listener, socket_path) = bind_unix_socket(cfg.socket)?;
@@ -380,18 +383,16 @@ pub fn start_daemon_with_origins(
         shutdown: AtomicBool::new(false),
     });
 
-    let mut threads = Vec::new();
+    let mut threads = Vec::with_capacity(3);
     let http_state = Arc::clone(&state);
     threads.push(thread::spawn(move || {
         accept_http_loop(listener, http_state)
     }));
-
     #[cfg(unix)]
     if let Some(ul) = unix_listener {
         let unix_state = Arc::clone(&state);
         threads.push(thread::spawn(move || accept_unix_loop(ul, unix_state)));
     }
-
     let sync_state = Arc::clone(&state);
     let fallback_ms = cfg.sync_interval_ms;
     threads.push(thread::spawn(move || {

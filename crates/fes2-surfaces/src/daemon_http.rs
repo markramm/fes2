@@ -164,6 +164,40 @@ fn write_wire_err(
     write_json_response(stream, status, reason, &payload, None, origin);
 }
 
+fn read_bounded_http_body(
+    mut reader: BufReader<&mut HttpStream>,
+    content_len: usize,
+    asset_env: bool,
+    origin: Option<&str>,
+) -> Option<Vec<u8>> {
+    if content_len > MAX_BODY_BYTES {
+        write_wire_err(
+            reader.into_inner(),
+            asset_env,
+            413,
+            "Payload Too Large",
+            "HTTP body exceeds 4 MiB limit".to_owned(),
+            origin,
+        );
+        return None;
+    }
+    let mut body = vec![0u8; content_len];
+    if content_len > 0 {
+        if let Err(err) = reader.read_exact(&mut body) {
+            write_wire_err(
+                reader.into_inner(),
+                asset_env,
+                400,
+                "Bad Request",
+                format!("incomplete HTTP body: {err}"),
+                origin,
+            );
+            return None;
+        }
+    }
+    Some(body)
+}
+
 fn read_guarded_http_request(
     stream: &mut HttpStream,
     bound_addr: std::net::SocketAddr,
@@ -174,9 +208,8 @@ fn read_guarded_http_request(
     let head = match read_http_head(&mut reader) {
         Ok(h) => h,
         Err((status, reason, msg)) => {
-            let raw_stream = reader.into_inner();
             write_json_response(
-                raw_stream,
+                reader.into_inner(),
                 status,
                 reason,
                 &json!({ "error": msg }),
@@ -186,13 +219,11 @@ fn read_guarded_http_request(
             return GuardOutcome::Handled;
         }
     };
-
     let validated_origin = match check_loopback_guards(&head.headers, bound_addr, allowed_origins) {
         Ok(origin) => origin,
         Err(msg) => {
-            let raw_stream = reader.into_inner();
             write_json_response(
-                raw_stream,
+                reader.into_inner(),
                 403,
                 "Forbidden",
                 &json!({ "error": msg }),
@@ -202,10 +233,8 @@ fn read_guarded_http_request(
             return GuardOutcome::Handled;
         }
     };
-
     if head.method == "OPTIONS" {
-        let raw_stream = reader.into_inner();
-        write_cors_preflight(raw_stream, validated_origin.as_deref());
+        write_cors_preflight(reader.into_inner(), validated_origin.as_deref());
         return GuardOutcome::Handled;
     }
 
@@ -213,7 +242,6 @@ fn read_guarded_http_request(
     // so unauthenticated wire errors never reveal route topology.
     let asset_env =
         is_asset_route(&head.path) && authenticate_headers(&head.headers, auth).is_some();
-
     let query = match parse_query_params(head.raw_query.as_deref()) {
         Ok(q) => q,
         Err(msg) => {
@@ -228,34 +256,14 @@ fn read_guarded_http_request(
             return GuardOutcome::Handled;
         }
     };
-
-    if head.content_len > MAX_BODY_BYTES {
-        write_wire_err(
-            reader.into_inner(),
-            asset_env,
-            413,
-            "Payload Too Large",
-            "HTTP body exceeds 4 MiB limit".to_owned(),
-            validated_origin.as_deref(),
-        );
+    let Some(body) = read_bounded_http_body(
+        reader,
+        head.content_len,
+        asset_env,
+        validated_origin.as_deref(),
+    ) else {
         return GuardOutcome::Handled;
-    }
-
-    let mut body = vec![0u8; head.content_len];
-    if head.content_len > 0 {
-        if let Err(err) = reader.read_exact(&mut body) {
-            write_wire_err(
-                reader.into_inner(),
-                asset_env,
-                400,
-                "Bad Request",
-                format!("incomplete HTTP body: {err}"),
-                validated_origin.as_deref(),
-            );
-            return GuardOutcome::Handled;
-        }
-    }
-
+    };
     GuardOutcome::Ready(
         HttpRequest {
             method: head.method,

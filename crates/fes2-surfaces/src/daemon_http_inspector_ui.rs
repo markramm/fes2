@@ -66,6 +66,8 @@ button.tab-active { border-color: var(--accent); color: var(--accent); }
 }
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .toolbar input { flex: 1; min-width: 150px; }
+.query-meta { margin-bottom: 8px; }
+.section-label { margin: 12px 0 4px; font-weight: 600; font-size: 12px; color: var(--muted); }
 .list { display: flex; flex-direction: column; gap: 6px; }
 .card {
   padding: 9px 10px; border-radius: 6px; background: var(--panel-alt);
@@ -102,6 +104,7 @@ pub(crate) const INSPECTOR_JS: &str = r#"
     kbs: [],
     selected: null,
     sse: null,
+    refreshTimer: null,
     boundOrigin: document.body.getAttribute("data-bound-origin") || ""
   };
 
@@ -128,43 +131,54 @@ pub(crate) const INSPECTOR_JS: &str = r#"
 
   function checkOriginHint(status, errText) {
     const box = byId("origin-banner");
-    const mismatch = state.boundOrigin && window.location.origin !== state.boundOrigin;
-    if (!mismatch && status !== 403) {
+    const mismatch = Boolean(state.boundOrigin && window.location.origin !== state.boundOrigin);
+    if (!mismatch && status !== 403 && !errText) {
       box.classList.add("hidden");
       return;
     }
     clear(box);
-    box.appendChild(mk("span", "", "Loopback host mismatch (" + window.location.origin + " vs " + state.boundOrigin + "): browsers block SameSite=Strict cookies and cross-origin POSTs across localhost <-> 127.0.0.1. "));
-    if (state.boundOrigin.startsWith("http://")) {
-      const link = mk("a", "", "Open " + state.boundOrigin + "/");
-      link.setAttribute("href", state.boundOrigin + "/");
-      box.appendChild(link);
+    if (mismatch) {
+      box.appendChild(mk("span", "", "Loopback host mismatch (" + window.location.origin + " vs " + state.boundOrigin + "): browsers block SameSite=Strict cookies and cross-origin POSTs across localhost <-> 127.0.0.1. "));
+      if (state.boundOrigin.startsWith("http://")) {
+        const link = mk("a", "", "Open " + state.boundOrigin + "/");
+        link.setAttribute("href", state.boundOrigin + "/");
+        box.appendChild(link);
+      }
     }
-    if (errText) { box.appendChild(mk("div", "muted", errText)); }
+    if (errText) { box.appendChild(mk("div", mismatch ? "muted" : "", errText)); }
     box.classList.remove("hidden");
   }
 
   async function apiGet(path) {
-    const res = await fetch(path, { method: "GET", credentials: "same-origin" });
-    const data = await res.json().catch(function () { return {}; });
-    if (res.status === 403) { checkOriginHint(403, errMsg(data, "")); }
-    return { status: res.status, data: data };
+    try {
+      const res = await fetch(path, { method: "GET", credentials: "same-origin" });
+      const data = await res.json().catch(function () { return {}; });
+      if (res.status === 403) { checkOriginHint(403, errMsg(data, "")); }
+      return { status: res.status, data: data };
+    } catch (_) {
+      return { status: 0, data: { ok: false, error: "Unable to reach local FeS2 daemon." } };
+    }
   }
 
   async function rpc(op, params) {
-    const res = await fetch("/api/v2/rpc", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ op: op, params: params || {} })
-    });
-    const env = await res.json().catch(function () { return { ok: false }; });
-    if (res.status === 401) { showAuth("Session expired; paste bearer token to reconnect."); }
-    if (res.status === 403) { checkOriginHint(403, errMsg(env, "")); }
-    return env;
+    try {
+      const res = await fetch("/api/v2/rpc", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ op: op, params: params || {} })
+      });
+      const env = await res.json().catch(function () { return { ok: false }; });
+      if (res.status === 401) { showAuth("Session expired; paste bearer token to reconnect."); }
+      if (res.status === 403) { checkOriginHint(403, errMsg(env, "")); }
+      return env;
+    } catch (_) {
+      return { ok: false, error: { message: "Unable to reach local FeS2 daemon." } };
+    }
   }
 
   function showAuth(msg) {
+    if (state.refreshTimer) { clearTimeout(state.refreshTimer); state.refreshTimer = null; }
     if (state.sse) { state.sse.close(); state.sse = null; }
     byId("app-shell").classList.add("hidden");
     byId("auth-view").classList.remove("hidden");
@@ -177,12 +191,18 @@ pub(crate) const INSPECTOR_JS: &str = r#"
     const token = input.value.trim();
     input.value = "";
     if (!token) { byId("auth-err").textContent = "Paste the bearer token from serve.token."; return; }
-    const res = await fetch("/auth/session", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token: token })
-    });
+    let res;
+    try {
+      res = await fetch("/auth/session", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: token })
+      });
+    } catch (_) {
+      byId("auth-err").textContent = "Unable to reach local FeS2 daemon.";
+      return;
+    }
     const body = await res.json().catch(function () { return {}; });
     if (res.status === 403) {
       checkOriginHint(403, errMsg(body, ""));
@@ -198,7 +218,9 @@ pub(crate) const INSPECTOR_JS: &str = r#"
   }
 
   async function handleLogout() {
-    await fetch("/auth/logout", { method: "POST", credentials: "same-origin" });
+    try {
+      await fetch("/auth/logout", { method: "POST", credentials: "same-origin" });
+    } catch (_) {}
     state.selected = null;
     showAuth("");
   }
@@ -231,6 +253,14 @@ pub(crate) const INSPECTOR_JS: &str = r#"
     });
   }
 
+  function scheduleRefreshActiveTab() {
+    if (state.refreshTimer) { return; }
+    state.refreshTimer = setTimeout(function () {
+      state.refreshTimer = null;
+      refreshActiveTab();
+    }, 150);
+  }
+
   function connectSse() {
     if (state.sse) { state.sse.close(); }
     const pill = byId("sse-pill");
@@ -238,7 +268,16 @@ pub(crate) const INSPECTOR_JS: &str = r#"
     const es = new EventSource("/api/v2/events");
     state.sse = es;
     es.onopen = function () { pill.textContent = "SSE: live"; };
-    es.onerror = function () { pill.textContent = "SSE: reconnecting"; };
+    es.onerror = function () {
+      if (es.readyState === 2) {
+        apiGet("/api/v2/whoami").then(function (w) {
+          if (w.status === 401) { showAuth("Session expired; paste bearer token to reconnect."); }
+          else { pill.textContent = "SSE: closed"; }
+        });
+      } else {
+        pill.textContent = "SSE: reconnecting";
+      }
+    };
     function onMutated(ev) {
       let d = {};
       try { d = JSON.parse(ev.data || "{}"); } catch (_) {}
@@ -248,14 +287,14 @@ pub(crate) const INSPECTOR_JS: &str = r#"
         const chg = Array.isArray(d.changed_ids) ? d.changed_ids : [];
         if (rem.indexOf(state.selected.id) !== -1) {
           renderRemovedDetail(state.selected.kb, state.selected.id);
-        } else if (chg.indexOf(state.selected.id) !== -1) {
+        } else if (d.truncated || chg.indexOf(state.selected.id) !== -1) {
           loadEntryDetail(state.selected.kb, state.selected.id);
         }
       } else if (state.selected && d.kb === state.selected.kb && d.id === state.selected.id) {
         if (ev.type === "entry.deleted") { renderRemovedDetail(d.kb, d.id); }
         else { loadEntryDetail(d.kb, d.id); }
       }
-      refreshActiveTab();
+      scheduleRefreshActiveTab();
     }
     [
       "fs.synced", "entry.created", "entry.patched", "entry.moved",
@@ -263,6 +302,22 @@ pub(crate) const INSPECTOR_JS: &str = r#"
     ].forEach(function (evtName) { es.addEventListener(evtName, onMutated); });
   }
 
+  function appendFieldsGrid(pane, label, obj) {
+    if (!obj || typeof obj !== "object") { return; }
+    const keys = Object.keys(obj).filter(function (k) {
+      return Object.prototype.hasOwnProperty.call(obj, k);
+    }).sort();
+    if (keys.length === 0) { return; }
+    pane.appendChild(mk("div", "section-label", label));
+    const grid = mk("div", "kv-grid");
+    keys.forEach(function (k) {
+      grid.appendChild(mk("div", "kv-key", k));
+      const raw = obj[k];
+      const formatted = (typeof raw === "string") ? raw : JSON.stringify(raw);
+      grid.appendChild(mk("div", "kv-val", formatted));
+    });
+    pane.appendChild(grid);
+  }
   function renderRemovedDetail(kb, id) {
     const pane = byId("detail-pane");
     clear(pane);
@@ -298,18 +353,8 @@ pub(crate) const INSPECTOR_JS: &str = r#"
     pane.appendChild(mk("h2", "", e.title || e.id));
     pane.appendChild(mk("div", "muted", (e.path || "") + "  •  " + (e.content_hash || "")));
 
-    const fields = Object.assign({}, e.fields || {}, e.meta_fields || {});
-    const keys = Object.keys(fields).sort();
-    if (keys.length > 0) {
-      const grid = mk("div", "kv-grid");
-      keys.forEach(function (k) {
-        grid.appendChild(mk("div", "kv-key", k));
-        const raw = fields[k];
-        const formatted = (typeof raw === "string") ? raw : JSON.stringify(raw);
-        grid.appendChild(mk("div", "kv-val", formatted));
-      });
-      pane.appendChild(grid);
-    }
+    appendFieldsGrid(pane, "Frontmatter Fields", e.fields);
+    appendFieldsGrid(pane, "Meta Fields", e.meta_fields);
     pane.appendChild(mk("pre", "entry-body", e.body || ""));
   }
 
@@ -452,6 +497,7 @@ pub(crate) const INSPECTOR_JS: &str = r#"
   }
 
   function setTab(tab) {
+    if (state.refreshTimer) { clearTimeout(state.refreshTimer); state.refreshTimer = null; }
     state.tab = tab;
     ["entries", "queue", "lint"].forEach(function (t) {
       byId("tab-btn-" + t).classList.toggle("tab-active", t === tab);

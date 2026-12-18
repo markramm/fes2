@@ -313,22 +313,7 @@ fn dispatch_transport_command(
             explicit_cwd,
             format,
         )),
-        Commands::Serve(serve) => Some(daemon::run_serve_with_options(
-            daemon::DaemonConfig {
-                cwd: cwd.to_path_buf(),
-                cache_dir: None,
-                bind: serve.bind.clone(),
-                socket: serve.socket.clone(),
-                token_file: serve.token_file.clone(),
-                sync_interval_ms: daemon_watch::DEFAULT_FALLBACK_SYNC_INTERVAL_MS,
-                authorizer: None,
-            },
-            &daemon::ServeRunOptions {
-                allow_origins: serve.allow_origin.clone(),
-                format,
-                open_browser: serve.open,
-            },
-        )),
+        Commands::Serve(serve) => Some(run_cli_serve_command(serve, cwd, format)),
         Commands::Init { .. }
         | Commands::Orient { .. }
         | Commands::Schema { .. }
@@ -355,6 +340,25 @@ fn dispatch_transport_command(
         | Commands::Cache { .. }
         | Commands::Feedback { .. } => None,
     }
+}
+
+fn run_cli_serve_command(serve: &cli_args::ServeArgs, cwd: &Path, format: OutputFormat) -> i32 {
+    daemon::run_serve_with_options(
+        daemon::DaemonConfig {
+            cwd: cwd.to_path_buf(),
+            cache_dir: None,
+            bind: serve.bind.clone(),
+            socket: serve.socket.clone(),
+            token_file: serve.token_file.clone(),
+            sync_interval_ms: daemon_watch::DEFAULT_FALLBACK_SYNC_INTERVAL_MS,
+            authorizer: None,
+        },
+        &daemon::ServeRunOptions {
+            allow_origins: serve.allow_origin.clone(),
+            format,
+            open_browser: serve.open,
+        },
+    )
 }
 
 /// BrokenPipe-safe stdout writer so `fes query ... | head -n 1` exits 0 cleanly without panicking.

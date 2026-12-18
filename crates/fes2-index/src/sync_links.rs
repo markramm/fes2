@@ -4,11 +4,11 @@ use crate::fs_scan::{collect_meta_files, DiskFileStat};
 use crate::sync::{KbDiskSource, KbSyncStats, StoredFileStat};
 use crate::sync_entry::{epistemic_role_str, sql_err};
 use fes2_model::{
-    default_epistemic_role, split_entry_ref, EntryId, FesError, FieldItemSpec, FieldSpec,
-    FieldType, KbSchema,
+    default_epistemic_role, split_entry_ref, EntryId, ErrorCode, FesError, FieldItemSpec,
+    FieldSpec, FieldType, KbSchema,
 };
 use fes2_patch::{compute_blake3_hex, parse_entry_lenient, ParsedEntry};
-use rusqlite::{params, Transaction};
+use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Upper bound on schema/value recursion depth while extracting nested `ref` / `ref_list` edges.
@@ -420,6 +420,16 @@ pub(crate) fn insert_meta_records(
         .map_err(sql_err)?;
     }
     Ok(())
+}
+
+pub(crate) fn begin_immediate_sync_tx(conn: &mut Connection) -> Result<Transaction<'_>, FesError> {
+    conn.transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|err| {
+            FesError::new(
+                ErrorCode::IndexError,
+                format!("failed to begin sync tx: {err}"),
+            )
+        })
 }
 
 pub(crate) fn collect_prev_md_ids(

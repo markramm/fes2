@@ -128,11 +128,19 @@ pub(crate) fn extract_origin_host(origin: &str) -> Option<&str> {
     Some(extract_authority_host(authority))
 }
 
-/// Returns an actionable browser cookie warning when a validated `Origin` uses a different
-/// loopback hostname than the daemon's `Host` header (e.g. `localhost` vs `127.0.0.1`), where
-/// browsers treat requests as cross-site and withhold `SameSite=Strict` cookies.
+/// Returns an actionable browser cookie warning when a validated `Origin` uses a custom desktop
+/// webview scheme (`tauri://`, `app://`, `capacitor://`) or a different loopback hostname than
+/// the daemon's `Host` header (e.g. `localhost` vs `127.0.0.1`), where browsers withhold
+/// `SameSite=Strict` cookies.
 pub(crate) fn same_site_cookie_mismatch_note(origin: &str, host_header: &str) -> Option<String> {
-    let origin_host = extract_origin_host(origin)?;
+    let trimmed = origin.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if !lower.starts_with("http://") && !lower.starts_with("https://") {
+        return Some(format!(
+            "Webview Origin '{trimmed}' uses a non-HTTP scheme and is always cross-site against HTTP loopback; browsers withhold SameSite=Strict session cookies, so authenticate requests directly with Authorization: Bearer <token> or X-Fes2-Token: <token>."
+        ));
+    }
+    let origin_host = extract_origin_host(trimmed)?;
     let daemon_host = extract_authority_host(host_header);
     if origin_host.eq_ignore_ascii_case(daemon_host) {
         return None;
@@ -188,7 +196,10 @@ pub(crate) fn check_loopback_guards(
 pub(crate) fn append_cors_headers(hdr: &mut String, validated_origin: Option<&str>) {
     if let Some(origin) = validated_origin {
         hdr.push_str(&format!(
-            "Access-Control-Allow-Origin: {origin}\r\nAccess-Control-Allow-Credentials: true\r\nVary: Origin\r\n"
+            "Access-Control-Allow-Origin: {origin}\r\n\
+             Access-Control-Allow-Credentials: true\r\n\
+             Access-Control-Expose-Headers: X-Fes2-Api-Version, Retry-After\r\n\
+             Vary: Origin\r\n"
         ));
     } else {
         hdr.push_str("Vary: Origin\r\n");

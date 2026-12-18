@@ -222,72 +222,86 @@ fn sanitized_event_payload(outcome: &Outcome) -> Value {
     }
 }
 
+fn make_lease_event(kb: String, id: String, payload: Value) -> DaemonEvent {
+    DaemonEvent::for_kb("lease.changed", kb, payload).with_id(Some(id))
+}
+
+fn build_lease_outcome_event(l: &fes2_model::LeaseOutcome) -> DaemonEvent {
+    let worker_id = l.lease.as_ref().map(|rec| rec.worker_id.clone());
+    make_lease_event(
+        l.kb.clone(),
+        l.id.clone(),
+        serde_json::json!({
+            "library": l.library,
+            "kb": l.kb,
+            "id": l.id,
+            "action": l.action,
+            "lease": l.lease,
+            "worker_id": worker_id,
+        }),
+    )
+}
+
+fn build_pull_next_lease_event(p: &fes2_model::QueuePullNextOutcome) -> Option<DaemonEvent> {
+    let lease = p.lease.as_ref()?;
+    Some(make_lease_event(
+        lease.kb.clone(),
+        lease.id.clone(),
+        serde_json::json!({
+            "library": p.library,
+            "kb": lease.kb,
+            "id": lease.id,
+            "action": "claimed",
+            "claimed": true,
+            "item": p.item,
+            "lease": lease,
+            "worker_id": lease.worker_id,
+        }),
+    ))
+}
+
+fn build_review_lease_event(r: &fes2_model::QueueReviewOutcome) -> DaemonEvent {
+    let worker_id = r.lease.as_ref().map(|rec| rec.worker_id.clone());
+    make_lease_event(
+        r.kb.clone(),
+        r.id.clone(),
+        serde_json::json!({
+            "library": r.library,
+            "kb": r.kb,
+            "id": r.id,
+            "action": format!("review:{}", r.verdict.as_str()),
+            "lease": r.lease,
+            "worker_id": worker_id,
+            "verdict": r.verdict,
+            "from_status": r.from_status,
+            "to_status": r.to_status,
+            "review_id": r.review_id,
+        }),
+    )
+}
+
+fn build_orient_lease_event(oo: &fes2_model::OrientOutcome) -> Option<DaemonEvent> {
+    let lease = oo.lease.as_ref()?;
+    Some(make_lease_event(
+        lease.kb.clone(),
+        lease.id.clone(),
+        serde_json::json!({
+            "library": oo.library,
+            "kb": lease.kb,
+            "id": lease.id,
+            "action": "claim",
+            "lease": lease,
+            "worker_id": lease.worker_id,
+        }),
+    ))
+}
+
 fn lease_changed_event(outcome: &Outcome) -> Option<DaemonEvent> {
     match outcome {
-        Outcome::Lease(l) => {
-            let worker_id = l.lease.as_ref().map(|rec| rec.worker_id.clone());
-            let payload = serde_json::json!({
-                "library": l.library,
-                "kb": l.kb,
-                "id": l.id,
-                "action": l.action,
-                "lease": l.lease,
-                "worker_id": worker_id,
-            });
-            Some(
-                DaemonEvent::for_kb("lease.changed", l.kb.clone(), payload)
-                    .with_id(Some(l.id.clone())),
-            )
-        }
-        Outcome::QueuePullNext(p) if p.claimed => {
-            let lease = p.lease.as_ref()?;
-            let payload = serde_json::json!({
-                "library": p.library,
-                "kb": lease.kb,
-                "id": lease.id,
-                "action": "claimed",
-                "lease": lease,
-                "worker_id": lease.worker_id,
-            });
-            Some(
-                DaemonEvent::for_kb("lease.changed", lease.kb.clone(), payload)
-                    .with_id(Some(lease.id.clone())),
-            )
-        }
-        Outcome::QueueReview(r) => {
-            let worker_id = r.lease.as_ref().map(|rec| rec.worker_id.clone());
-            let payload = serde_json::json!({
-                "library": r.library,
-                "kb": r.kb,
-                "id": r.id,
-                "action": format!("review:{}", r.verdict.as_str()),
-                "lease": r.lease,
-                "worker_id": worker_id,
-                "verdict": r.verdict,
-                "from_status": r.from_status,
-                "to_status": r.to_status,
-                "review_id": r.review_id,
-            });
-            Some(
-                DaemonEvent::for_kb("lease.changed", r.kb.clone(), payload)
-                    .with_id(Some(r.id.clone())),
-            )
-        }
-        Outcome::Orient(oo) => {
-            let lease = oo.lease.as_ref()?;
-            let payload = serde_json::json!({
-                "library": oo.library,
-                "kb": lease.kb,
-                "id": lease.id,
-                "action": "claim",
-                "lease": lease,
-                "worker_id": lease.worker_id,
-            });
-            Some(
-                DaemonEvent::for_kb("lease.changed", lease.kb.clone(), payload)
-                    .with_id(Some(lease.id.clone())),
-            )
-        }
+        Outcome::Lease(l) => Some(build_lease_outcome_event(l)),
+        Outcome::QueuePullNext(p) if p.claimed => build_pull_next_lease_event(p),
+        Outcome::QueueReview(r) => Some(build_review_lease_event(r)),
+        Outcome::Orient(oo) => build_orient_lease_event(oo),
         Outcome::Init(_)
         | Outcome::Query(_)
         | Outcome::Entry(_)

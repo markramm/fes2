@@ -227,8 +227,8 @@ fn hex_nibble(b: u8) -> Option<u8> {
     }
 }
 
-/// Parses and RFC 3986 percent-decodes query string key/value pairs, rejecting malformed
-/// `%XX` escapes, non-UTF-8 byte sequences, and NUL (`%00`) bytes.
+/// Parses and RFC 3986 percent-decodes query string key/value pairs, rejecting duplicate keys,
+/// malformed `%XX` escapes, non-UTF-8 byte sequences, and NUL (`%00`) bytes.
 pub(crate) fn parse_query_params(raw_qs: Option<&str>) -> Result<BTreeMap<String, String>, String> {
     let mut query = BTreeMap::new();
     let Some(qs) = raw_qs else {
@@ -247,6 +247,9 @@ pub(crate) fn parse_query_params(raw_qs: Option<&str>) -> Result<BTreeMap<String
         let val = percent_decode_utf8(raw_v, "query parameter value")?;
         if key.contains('\0') || val.contains('\0') {
             return Err("NUL byte in query string is forbidden".to_owned());
+        }
+        if query.contains_key(&key) {
+            return Err(format!("duplicate query parameter '{key}' rejected"));
         }
         query.insert(key, val);
     }

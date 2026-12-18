@@ -317,6 +317,40 @@ fn has_symlink_component(kb_root: &Path, components: &[String]) -> bool {
     false
 }
 
+/// Maximum number of per-KB `changed_ids`, `removed_ids`, or `changed_paths` entries serialized
+/// into a single `fs.synced` SSE frame before capping and setting `"truncated": true`.
+pub const MAX_FS_SYNC_DELTA_ITEMS: usize = 500;
+
+fn truncate_delta_list(items: &mut Vec<String>) -> bool {
+    if items.len() > MAX_FS_SYNC_DELTA_ITEMS {
+        items.truncate(MAX_FS_SYNC_DELTA_ITEMS);
+        true
+    } else {
+        false
+    }
+}
+
+pub(crate) fn build_fs_synced_payload(mut delta: fes2_engine::KbSyncCounts) -> serde_json::Value {
+    let c_trunc = truncate_delta_list(&mut delta.changed_ids);
+    let r_trunc = truncate_delta_list(&mut delta.removed_ids);
+    let p_trunc = truncate_delta_list(&mut delta.changed_paths);
+    let truncated = c_trunc || r_trunc || p_trunc;
+    let mut payload = json!({
+        "kb": delta.kb,
+        "files_indexed": delta.files_indexed,
+        "files_removed": delta.files_removed,
+        "changed_ids": delta.changed_ids,
+        "removed_ids": delta.removed_ids,
+        "changed_paths": delta.changed_paths,
+    });
+    if truncated {
+        if let Some(obj) = payload.as_object_mut() {
+            obj.insert("truncated".to_owned(), json!(true));
+        }
+    }
+    payload
+}
+
 fn sync_and_broadcast_kbs(state: &DaemonState, target_kbs: Option<&[String]>) {
     let per_kb = {
         let Ok(mut sess) = state.session.lock() else {
@@ -335,18 +369,9 @@ fn sync_and_broadcast_kbs(state: &DaemonState, target_kbs: Option<&[String]>) {
                 || !delta.removed_ids.is_empty()
                 || !delta.changed_paths.is_empty()
             {
-                state.broadcast(DaemonEvent::for_kb(
-                    "fs.synced",
-                    delta.kb.clone(),
-                    json!({
-                        "kb": delta.kb,
-                        "files_indexed": delta.files_indexed,
-                        "files_removed": delta.files_removed,
-                        "changed_ids": delta.changed_ids,
-                        "removed_ids": delta.removed_ids,
-                        "changed_paths": delta.changed_paths,
-                    }),
-                ));
+                let kb = delta.kb.clone();
+                let payload = build_fs_synced_payload(delta);
+                state.broadcast(DaemonEvent::for_kb("fs.synced", kb, payload));
             }
         }
     }
@@ -354,8 +379,42 @@ fn sync_and_broadcast_kbs(state: &DaemonState, target_kbs: Option<&[String]>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_relevant_kb_path, is_watchable_directory_event};
+    use super::{
+        build_fs_synced_payload, is_relevant_kb_path, is_watchable_directory_event,
+        MAX_FS_SYNC_DELTA_ITEMS,
+    };
+    use fes2_engine::KbSyncCounts;
     use tempfile::TempDir;
+
+    #[test]
+    fn fs_synced_payload_caps_large_deltas_and_marks_truncated() {
+        let small = build_fs_synced_payload(KbSyncCounts {
+            kb: "pub".into(),
+            files_indexed: 1,
+            files_removed: 0,
+            changed_ids: vec!["a".into()],
+            removed_ids: Vec::new(),
+            changed_paths: vec!["a.md".into()],
+        });
+        assert!(small.get("truncated").is_none());
+
+        let big_ids: Vec<String> = (0..=MAX_FS_SYNC_DELTA_ITEMS + 5)
+            .map(|i| format!("id-{i}"))
+            .collect();
+        let capped = build_fs_synced_payload(KbSyncCounts {
+            kb: "pub".into(),
+            files_indexed: big_ids.len(),
+            files_removed: 0,
+            changed_ids: big_ids,
+            removed_ids: Vec::new(),
+            changed_paths: vec!["kb.yaml".into()],
+        });
+        assert_eq!(capped["truncated"], true);
+        assert_eq!(
+            capped["changed_ids"].as_array().map(Vec::len),
+            Some(MAX_FS_SYNC_DELTA_ITEMS)
+        );
+    }
 
     #[test]
     fn filters_relevant_and_ignored_kb_paths() {

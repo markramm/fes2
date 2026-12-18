@@ -66,6 +66,8 @@ pub(crate) fn handle_inspector_root(
          Content-Security-Policy: {csp}\r\n\
          X-Content-Type-Options: nosniff\r\n\
          X-Frame-Options: DENY\r\n\
+         Cross-Origin-Opener-Policy: same-origin\r\n\
+         Cross-Origin-Resource-Policy: same-origin\r\n\
          Referrer-Policy: no-referrer\r\n\
          Cache-Control: no-store\r\n\
          {HTTP_API_VERSION_HEADER}: {HTTP_API_VERSION}\r\n",
@@ -149,7 +151,7 @@ pub(crate) fn render_inspector_html(nonce: &str, bound_origin: &str) -> String {
             </select>
             <button id="search-btn" type="button" class="primary">Search</button>
           </div>
-          <div id="query-meta" class="muted" style="margin-bottom:8px"></div>
+          <div id="query-meta" class="muted query-meta"></div>
           <div id="entries-list" class="list"></div>
         </div>
 
@@ -194,6 +196,7 @@ mod tests {
         assert!(html.contains("<style nonce=\"a1b2c3d4e5f6\">"));
         assert!(html.contains("<script nonce=\"a1b2c3d4e5f6\">"));
         assert!(!html.contains("https://"));
+        assert!(!html.contains("style="));
         assert!(!html.contains("innerHTML"));
         assert!(!html.contains("outerHTML"));
         assert!(!html.contains("insertAdjacentHTML"));

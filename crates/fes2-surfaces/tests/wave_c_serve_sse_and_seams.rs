@@ -374,9 +374,11 @@ fn lease_changed_schema_is_normalized_across_queue_and_orient_ops() -> TestResul
     assert_eq!(
         (
             leases[6]["action"].as_str(),
-            leases[6]["worker_id"].as_str()
+            leases[6]["worker_id"].as_str(),
+            leases[6]["claimed"].as_bool(),
+            leases[6]["item"]["id"].as_str(),
         ),
-        (Some("claimed"), Some("w-2"))
+        (Some("claimed"), Some("w-2"), Some(true), Some("task-1"))
     );
     for payload in leases {
         assert_eq!(payload["library"], "wave-c-sse");

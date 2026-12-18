@@ -6,11 +6,12 @@ use crate::protocol_store::purge_kb_protocol_rows;
 use crate::schema_sql::SqliteIndex;
 use crate::sync_entry::{delete_entry_rows, index_single_md_file, sql_err};
 use crate::sync_links::{
-    collect_prev_md_ids, collect_supported_meta_files, compute_changed_paths, compute_schema_hash,
-    insert_meta_records, resolve_hashed_meta_entry_id, stats_with_warnings,
+    begin_immediate_sync_tx, collect_prev_md_ids, collect_supported_meta_files,
+    compute_changed_paths, compute_schema_hash, insert_meta_records, resolve_hashed_meta_entry_id,
+    stats_with_warnings,
 };
-use fes2_model::{EntryId, ErrorCode, FesError, KbSchema, SupersededLayerIndex};
-use rusqlite::{params, Connection, Transaction, TransactionBehavior};
+use fes2_model::{EntryId, FesError, KbSchema, SupersededLayerIndex};
+use rusqlite::{params, Connection, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -58,16 +59,7 @@ impl SqliteIndex {
         }
 
         self.record_write_tx();
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|err| {
-                FesError::new(
-                    ErrorCode::IndexError,
-                    format!("failed to begin sync tx: {err}"),
-                )
-            })?;
-
+        let tx = begin_immediate_sync_tx(&mut self.conn)?;
         let known_kbs = collect_known_kbs(&tx, &pre_registered_kbs, src.kb_name)?;
         let schema_hash = compute_schema_hash(src.schema_raw, &known_kbs);
         let prev_schema_hash = query_kb_schema_hash(&tx, src.kb_name);
@@ -84,24 +76,20 @@ impl SqliteIndex {
             ));
         }
         let prev_md_ids = collect_prev_md_ids(&prev_stats);
-        let changed_paths = compute_changed_paths(
+        let mut stats = stats_with_warnings(src.kb_name, manifest_warning, meta_warning);
+        stats.changed_paths = compute_changed_paths(
             force_full && prev_schema_hash.is_some(),
             &md_files,
             &meta_files,
             manifest_stat.as_ref(),
             &prev_stats,
         );
-        if force_full {
-            reset_kb_schema_state(&tx, src, &schema_hash, has_rtree)?;
-        }
         let stored_stats = if force_full {
+            reset_kb_schema_state(&tx, src, &schema_hash, has_rtree)?;
             BTreeMap::new()
         } else {
             prev_stats
         };
-
-        let mut stats = stats_with_warnings(src.kb_name, manifest_warning, meta_warning);
-        stats.changed_paths = changed_paths;
         let mut dirty_entry_ids = BTreeSet::new();
         remove_deleted_files(
             &tx,
@@ -110,7 +98,6 @@ impl SqliteIndex {
             &stored_stats,
             (&mut stats, &mut dirty_entry_ids),
         )?;
-
         sync_meta_files(
             &tx,
             src.kb_name,
@@ -119,7 +106,6 @@ impl SqliteIndex {
             &stored_stats,
             (&mut dirty_entry_ids, &mut stats.warnings),
         )?;
-
         sync_artifact_manifest_stat(
             &tx,
             src.kb_name,
@@ -133,7 +119,6 @@ impl SqliteIndex {
             manifest_stat.as_ref(),
             &mut stats.warnings,
         );
-
         sync_markdown_files(
             &tx,
             src,
@@ -141,7 +126,6 @@ impl SqliteIndex {
             (&md_files, &stored_stats, &known_kbs, &superseded_layers),
             (&prev_md_ids, &mut dirty_entry_ids, &mut stats),
         )?;
-
         tx.commit().map_err(sql_err)?;
         Ok(stats)
     }
