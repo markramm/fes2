@@ -12,7 +12,7 @@ use tempfile::TempDir;
 
 #[cfg(unix)]
 #[test]
-fn migrate_blocks_escaping_symlinks_across_pin_ids_and_full_migrate_and_nested_out() {
+fn migrate_blocks_escaping_symlinks_across_extract_inline_and_nested_out() {
     let tmp = TempDir::new().unwrap();
     let outside_dir = tmp.path().join("outside");
     let kb_dir = tmp.path().join("kb-src");
@@ -31,7 +31,7 @@ fn migrate_blocks_escaping_symlinks_across_pin_ids_and_full_migrate_and_nested_o
     std::os::unix::fs::symlink(&victim_md, kb_dir.join("notes/escape.md")).unwrap();
 
     let eng = Engine::new(&kb_dir).with_cache_dir(tmp.path().join("cache"));
-    let pin_err = eng
+    let inline_err = eng
         .execute(Request::Migrate(MigrateRequest {
             source: kb_dir.clone(),
             out: None,
@@ -40,11 +40,10 @@ fn migrate_blocks_escaping_symlinks_across_pin_ids_and_full_migrate_and_nested_o
             dry_run: false,
             max_entries: None,
             kb_name: Some("testkb".into()),
-            pin_ids: true,
-            ..MigrateRequest::default()
+            inline: true,
         }))
         .unwrap_err();
-    assert_eq!(pin_err.code, ErrorCode::ValidationFailed);
+    assert_eq!(inline_err.code, ErrorCode::ValidationFailed);
     assert_eq!(std::fs::read_to_string(&victim_md).unwrap(), victim_before);
 
     let full_err = eng
@@ -56,8 +55,7 @@ fn migrate_blocks_escaping_symlinks_across_pin_ids_and_full_migrate_and_nested_o
             dry_run: false,
             max_entries: None,
             kb_name: Some("testkb".into()),
-            pin_ids: false,
-            ..MigrateRequest::default()
+            inline: false,
         }))
         .unwrap_err();
     assert_eq!(full_err.code, ErrorCode::ValidationFailed);
@@ -72,8 +70,7 @@ fn migrate_blocks_escaping_symlinks_across_pin_ids_and_full_migrate_and_nested_o
             dry_run: false,
             max_entries: None,
             kb_name: Some("testkb".into()),
-            pin_ids: false,
-            ..MigrateRequest::default()
+            inline: false,
         }))
         .unwrap_err();
     assert_eq!(nested_err.code, ErrorCode::InvalidArgument);

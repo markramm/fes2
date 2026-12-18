@@ -107,7 +107,7 @@ pub use request::{
     CacheGcRequest, CreateRequest, DeleteRequest, FeedbackRequest, GetRequest, InitRequest,
     InitTemplate, LintRequest, MetaAppendRequest, MetaListRequest, MetaResolveRequest,
     MigrateRequest, MoveRequest, NeighborsRequest, OrientRequest, PatchOp, PatchRequest,
-    PinIdStrategy, QueryRequest, Request, SchemaRequest, SearchMode, SectionRequest,
+    QueryRequest, Request, SchemaRequest, SearchMode, SectionRequest,
 };
 pub use schema::{
     is_default_settled_status, DedupeSpec, EpistemicPolicySpec, EpistemicRole, FieldItemSpec,

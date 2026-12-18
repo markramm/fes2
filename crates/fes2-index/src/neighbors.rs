@@ -267,6 +267,78 @@ pub fn traverse_neighbors(
 }
 
 impl SqliteIndex {
+    /// Resolves a link target (`id`, `subdir/id`, `subdir/stem.md`, `rel_path`, or case-folded match) to its indexed entry `id`.
+    pub fn resolve_link_target(&self, kb: &str, raw_id: &str) -> Option<String> {
+        let trimmed = raw_id.trim();
+        let clean = if trimmed.len() > 3 && trimmed[trimmed.len() - 3..].eq_ignore_ascii_case(".md")
+        {
+            &trimmed[..trimmed.len() - 3]
+        } else {
+            trimmed
+        };
+        if clean.is_empty() {
+            return None;
+        }
+        if self.entry_exists(kb, clean) {
+            return Some(clean.to_owned());
+        }
+        let rel_with_md = format!("{clean}.md");
+        if let Ok(found_id) = self.conn.query_row(
+            "SELECT id FROM idx_entry WHERE kb = ?1 AND (rel_path = ?2 OR rel_path = ?3)",
+            rusqlite::params![kb, rel_with_md, clean],
+            |r| r.get::<_, String>(0),
+        ) {
+            return Some(found_id);
+        }
+        if let Ok(found_id) = self.conn.query_row(
+            "SELECT id FROM idx_entry
+             WHERE kb = ?1
+               AND (LOWER(id) = LOWER(?2) OR LOWER(rel_path) = LOWER(?3) OR LOWER(rel_path) = LOWER(?2))
+             ORDER BY id LIMIT 1",
+            rusqlite::params![kb, clean, rel_with_md],
+            |r| r.get::<_, String>(0),
+        ) {
+            return Some(found_id);
+        }
+        if let Some((_, base)) = clean.rsplit_once('/') {
+            if self.entry_exists(kb, base) {
+                return Some(base.to_owned());
+            }
+            if let Ok(found_id) = self.conn.query_row(
+                "SELECT id FROM idx_entry WHERE kb = ?1 AND LOWER(id) = LOWER(?2) ORDER BY id LIMIT 1",
+                rusqlite::params![kb, base],
+                |r| r.get::<_, String>(0),
+            ) {
+                return Some(found_id);
+            }
+            let slug = fes2_model::EntryId::slugify(base);
+            if slug != base && self.entry_exists(kb, &slug) {
+                return Some(slug);
+            }
+        }
+        None
+    }
+
+    /// Resolves a bare link target across all readable KBs in `scope` excluding `source_kb`,
+    /// returning sorted `(kb, resolved_id)` pairs for every matching KB.
+    pub fn resolve_link_target_across_scope(
+        &self,
+        source_kb: &str,
+        raw_id: &str,
+        scope: &ReadScope,
+    ) -> Vec<(String, String)> {
+        let mut matches = Vec::new();
+        for kb in scope.kbs() {
+            if kb == source_kb {
+                continue;
+            }
+            if let Some(resolved_id) = self.resolve_link_target(&kb, raw_id) {
+                matches.push((kb, resolved_id));
+            }
+        }
+        matches
+    }
+
     /// Returns `(kb, id)` pairs of entries referenced as parents via `subtask_of` or `parent`
     /// (in `idx_edge`, `idx_field_scalar`, or `idx_field_list`) within `scope`.
     pub fn referenced_parent_targets_in_scope(

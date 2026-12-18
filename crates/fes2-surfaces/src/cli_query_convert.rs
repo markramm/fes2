@@ -372,9 +372,36 @@ pub(crate) fn build_patch_request(p: PatchArgs) -> Result<Request, FesError> {
     }))
 }
 
-pub(crate) fn build_migrate_request(m: MigrateArgs, base_cwd: &Path) -> Request {
+pub(crate) fn build_migrate_request(m: MigrateArgs, base_cwd: &Path) -> Result<Request, FesError> {
+    if m.legacy_pin_ids || m.legacy_id_strategy.is_some() {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "`--pin-ids` / `--id-strategy` moved out of `fes migrate` into the standalone legacy tool",
+        )
+        .with_suggestion(
+            "Run `python3 scripts/fes2-legacy-tools.py pin-ids <source> --dry-run` (or `--out <dir>` / `--in-place`).",
+        ));
+    }
+    if m.legacy_qualify_cross_kb_links {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "`--qualify-cross-kb-links` moved out of `fes migrate` into the standalone legacy tool",
+        )
+        .with_suggestion(
+            "Run `python3 scripts/fes2-legacy-tools.py qualify-cross-kb-links <library-root> --dry-run` (or `--in-place`).",
+        ));
+    }
+    if m.legacy_normalize_types || m.legacy_type_map.is_some() {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "`--normalize-types` / `--type-map` were retired from `fes migrate`; FeS2 opens Format-1 KBs in place with native `aliases:` support in `kb.yaml`",
+        )
+        .with_suggestion(
+            "Declare `aliases:` on types in `kb.yaml` or inspect corpus fields with `python3 scripts/fes2-legacy-tools.py propose-meta-fields <kb-dir>`.",
+        ));
+    }
     let resolve = |p: PathBuf| if p.is_absolute() { p } else { base_cwd.join(p) };
-    Request::Migrate(MigrateRequest {
+    Ok(Request::Migrate(MigrateRequest {
         source: resolve(m.source),
         out: m.out.map(resolve),
         in_place: m.in_place,
@@ -382,14 +409,8 @@ pub(crate) fn build_migrate_request(m: MigrateArgs, base_cwd: &Path) -> Request 
         dry_run: m.dry_run,
         max_entries: m.max_entries,
         kb_name: m.name,
-        pin_ids: m.pin_ids,
-        id_strategy: m.id_strategy.into(),
-        normalize_types: m.normalize_types,
-        type_map: m.type_map.map(resolve),
-        qualify_cross_kb_links: m.qualify_cross_kb_links,
         inline: m.inline,
-        legacy_v1_move: false,
-    })
+    }))
 }
 
 fn append_body_patch_ops(p: &PatchArgs, ops: &mut Vec<PatchOp>) -> Result<(), FesError> {

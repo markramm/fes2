@@ -514,7 +514,7 @@ fn bundled_skill_body() -> &'static str {
 
 ## Safe Migration & Setup
 
-- **Pin IDs before migrating:** Preview non-destructively with `fes migrate <kb-dir> --pin-ids --dry-run` before running `--out <dir>` or `--in-place` on a clean Git checkout.
+- **Declared `meta_fields:` extraction & legacy cleanup:** FeS2 opens Format-1 and schema-less KBs in place with zero migration. Preview declared `meta_fields:` extraction via `fes migrate <kb-dir> --dry-run` (or `--inline --dry-run` for the inverse), and use `./scripts/fes2-legacy-tools.py` for one-off legacy ID pinning or cross-KB link qualification.
 - **Configure personal libraries:** Register multi-KB workspaces in `~/.config/fes2/config.toml` (`[libraries.<name>]`) or `$FES2_CONFIG`, select with `FES2_LIBRARY=<name>`, and configure MCP via `fes mcp-setup --project` (or `--no-cwd`).
 
 ## `kb.yaml` v2 Tips & Anchors

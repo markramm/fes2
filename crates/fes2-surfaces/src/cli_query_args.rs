@@ -1,6 +1,6 @@
 use crate::cli_meta_args::CliEpistemic;
 use clap::{Args, ValueEnum};
-use fes2_model::{PinIdStrategy, SearchMode};
+use fes2_model::SearchMode;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, Default, ValueEnum)]
@@ -17,24 +17,6 @@ impl From<CliSearchMode> for SearchMode {
             CliSearchMode::Lexical => Self::Lexical,
             CliSearchMode::Semantic => Self::Semantic,
             CliSearchMode::Hybrid => Self::Hybrid,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, ValueEnum)]
-pub enum CliPinIdStrategy {
-    #[default]
-    Stem,
-    Path,
-    TitleSlug,
-}
-
-impl From<CliPinIdStrategy> for PinIdStrategy {
-    fn from(s: CliPinIdStrategy) -> Self {
-        match s {
-            CliPinIdStrategy::Stem => Self::Stem,
-            CliPinIdStrategy::Path => Self::Path,
-            CliPinIdStrategy::TitleSlug => Self::TitleSlug,
         }
     }
 }
@@ -254,44 +236,39 @@ pub struct PatchArgs {
 
 #[derive(Debug, Args)]
 pub struct MigrateArgs {
-    /// Source v1 KB directory, v2 KB/library root (e.g. `.`), or `.fes2` legacy archive to migrate
+    /// Source KB directory or multi-KB library root (e.g. `.`)
     pub source: PathBuf,
-    /// Output directory for migrated v2 KB (omit when using `--in-place`)
+    /// Output directory for non-destructive copy (omit when using `--in-place`)
     #[arg(long = "out")]
     pub out: Option<PathBuf>,
-    /// Migrate files in place inside `<SOURCE>`
+    /// Apply declared `meta_fields:` extraction or `--inline` in place inside `<SOURCE>`
     #[arg(long = "in-place")]
     pub in_place: bool,
     /// Overwrite non-empty `--out` directory or bypass clean-git guard
     #[arg(long)]
     pub force: bool,
-    /// Preview migration counts and warnings without writing files
+    /// Preview extraction/inline counts, unified diffs, and warnings without writing files
     #[arg(long = "dry-run")]
     pub dry_run: bool,
-    /// Maximum number of entries to migrate (useful for bounded pilot runs)
+    /// Maximum number of entries to process (useful for bounded pilot runs)
     #[arg(long = "max-entries")]
     pub max_entries: Option<usize>,
-    /// Override target KB name in generated `kb.yaml`
+    /// Override target KB name in synthesized `kb.yaml`
     #[arg(long)]
     pub name: Option<String>,
-    /// Pin missing `id:` frontmatter fields cleanly without modifying existing IDs or bodies
-    #[arg(long = "pin-ids")]
-    pub pin_ids: bool,
-    /// ID derivation strategy for `--pin-ids` (`stem`, `path`, or `title-slug`)
-    #[arg(long = "id-strategy", value_enum, default_value_t = CliPinIdStrategy::Stem)]
-    pub id_strategy: CliPinIdStrategy,
-    /// Normalize legacy `type:` spelling drift (underscores, spaces, casing) into canonical kebab-case schema names
-    #[arg(long = "normalize-types")]
-    pub normalize_types: bool,
-    /// Path to a YAML or JSON mapping file of explicit legacy-to-canonical type overrides
-    #[arg(long = "type-map")]
-    pub type_map: Option<PathBuf>,
-    /// Rewrite unambiguous bare `[[slug]]` cross-KB wikilinks to `[[target-kb:slug]]`
-    #[arg(long = "qualify-cross-kb-links")]
-    pub qualify_cross_kb_links: bool,
     /// Inverse mode: inline declared `.kb/meta/` fields/sub-keys back into entry frontmatter
     #[arg(long = "inline")]
     pub inline: bool,
+    #[arg(long = "pin-ids", hide = true)]
+    pub legacy_pin_ids: bool,
+    #[arg(long = "id-strategy", hide = true)]
+    pub legacy_id_strategy: Option<String>,
+    #[arg(long = "normalize-types", hide = true)]
+    pub legacy_normalize_types: bool,
+    #[arg(long = "type-map", hide = true)]
+    pub legacy_type_map: Option<PathBuf>,
+    #[arg(long = "qualify-cross-kb-links", hide = true)]
+    pub legacy_qualify_cross_kb_links: bool,
 }
 
 #[derive(Debug, Args)]

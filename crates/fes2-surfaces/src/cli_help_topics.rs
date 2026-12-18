@@ -118,9 +118,12 @@ EXAMPLES:
 
 pub(crate) const EXAMPLES_MIGRATE: &str = "\
 EXAMPLES:
-  fes migrate ./legacy-kb --out ./v2-kb --dry-run # Preview migration plan without writing files
-  fes migrate ./legacy-kb --out ./v2-kb --pin-ids --normalize-types
-  fes migrate ./legacy-ws --out ./v2-ws --qualify-cross-kb-links";
+  fes migrate ./my-kb --out ./extracted-kb --dry-run # Preview declared meta_fields extraction
+  fes migrate ./my-kb --in-place                     # Extract declared meta_fields on a clean git checkout
+  fes migrate ./my-kb --inline --dry-run             # Preview inverse inlining of .kb/meta/ back into frontmatter
+
+NOTE: One-off legacy v1 utilities (pin-ids, qualify-cross-kb-links, propose-meta-fields) live in
+`scripts/fes2-legacy-tools.py`; FeS2 opens Format-1 and schema-less KBs in place with zero migration.";
 
 pub(crate) const EXAMPLES_MCP_SETUP: &str = "\
 EXAMPLES:

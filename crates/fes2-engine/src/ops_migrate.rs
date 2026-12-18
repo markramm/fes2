@@ -1,20 +1,14 @@
+//! ADR-0055 declared `meta_fields:` extract and `--inline` orchestrator for `fes migrate`.
+
 use crate::fs_lock::{copy_non_entry_files, ensure_kb_gitignore_entries_tracked};
 use crate::ops_migrate_io::{
     check_ancestors_contained, check_git_worktree_state, copy_existing_meta_files,
-    copy_skipped_entries_to_out, filter_unencodable_meta_entries, infer_single_kb_name,
-    resolve_contained_dest_dir, resolve_contained_source_dir, write_library_toml_entries,
-    write_meta_file_merged, GitWorktreeState,
+    copy_skipped_entries_to_out, infer_single_kb_name, resolve_contained_source_dir,
+    write_library_toml_entries, write_meta_file_merged, GitWorktreeState,
 };
-use crate::ops_migrate_pin::diff_label;
-use crate::ops_migrate_schema::{build_v2_kb_yaml, SchemaEntryInput};
-use crate::ops_migrate_transform::{
-    count_out_of_scope_links, transform_markdown_bytes, TransformedEntry,
-};
-use crate::ops_migrate_types::{
-    coerce_mixed_scalars_for_schema, collect_markdown_files, load_kb_migrate_config, TypeNormalizer,
-};
+use crate::ops_migrate_util::diff_label;
 use crate::undo_log::UndoLog;
-use fes2_model::{ErrorCode, FesError, MigrateOutcome, MigrateRequest};
+use fes2_model::{ErrorCode, FesError, MetaRecord, MigrateOutcome, MigrateRequest};
 use fes2_patch::render_unified_diff;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -23,6 +17,15 @@ pub(crate) struct DiscoveredKb {
     pub(crate) name: String,
     pub(crate) rel_dir: PathBuf,
     pub(crate) source_dir: PathBuf,
+}
+
+pub(crate) struct PreparedEntry {
+    pub(crate) id: String,
+    pub(crate) raw_bytes: Vec<u8>,
+    pub(crate) cleaned_bytes: Vec<u8>,
+    pub(crate) fm_bytes_before: usize,
+    pub(crate) fm_bytes_after: usize,
+    pub(crate) meta_records: Vec<MetaRecord>,
 }
 
 pub(crate) struct PreparedKb {
@@ -34,19 +37,12 @@ pub(crate) struct PreparedKb {
     pub(crate) kb_yaml: String,
     pub(crate) kb_yaml_unchanged: bool,
     pub(crate) is_valid_v2: bool,
-    pub(crate) entries: Vec<(PathBuf, TransformedEntry)>,
+    pub(crate) entries: Vec<(PathBuf, PreparedEntry)>,
     pub(crate) skipped_paths: Vec<PathBuf>,
-}
-
-struct PrepareKbCtx<'a> {
-    req: &'a MigrateRequest,
-    kb: &'a DiscoveredKb,
-    normalizer: &'a TypeNormalizer,
 }
 
 pub fn exec_migrate(req: &MigrateRequest) -> Result<MigrateOutcome, FesError> {
     validate_migrate_request(req)?;
-    let normalizer = TypeNormalizer::from_request(req)?;
     let kbs = discover_source_kbs(req)?;
     if kbs.is_empty() {
         return Err(FesError::new(
@@ -55,9 +51,6 @@ pub fn exec_migrate(req: &MigrateRequest) -> Result<MigrateOutcome, FesError> {
         ));
     }
     let multi_kb = kbs.len() > 1 || req.source.join(".fes2-library.toml").is_file();
-    if req.pin_ids {
-        return crate::ops_migrate_pin::exec_migrate_pin_ids(req, &kbs, multi_kb, &normalizer);
-    }
     if req.inline {
         return crate::ops_meta_inline::exec_migrate_inline(req, &kbs, multi_kb);
     }
@@ -67,7 +60,6 @@ pub fn exec_migrate(req: &MigrateRequest) -> Result<MigrateOutcome, FesError> {
         output_dir: req.out.as_ref().map(|p| p.to_string_lossy().into_owned()),
         dry_run: req.dry_run,
         in_place: req.in_place,
-        qualify_cross_kb_links: req.qualify_cross_kb_links,
         ..MigrateOutcome::default()
     };
 
@@ -75,36 +67,18 @@ pub fn exec_migrate(req: &MigrateRequest) -> Result<MigrateOutcome, FesError> {
     let mut migrated_ids: BTreeSet<(String, String)> = BTreeSet::new();
 
     for kb in &kbs {
-        let prep = if req.legacy_v1_move {
-            let ctx = PrepareKbCtx {
-                req,
-                kb,
-                normalizer: &normalizer,
-            };
-            prepare_kb(&ctx, &mut outcome, &mut migrated_ids)?
-        } else {
-            crate::ops_migrate_declared::prepare_kb_declared(
-                req,
-                kb,
-                &normalizer,
-                &mut outcome,
-                &mut migrated_ids,
-            )?
-        };
+        let prep = crate::ops_migrate_declared::prepare_kb_declared(
+            req,
+            kb,
+            &mut outcome,
+            &mut migrated_ids,
+        )?;
         outcome.kbs_migrated.push(kb.name.clone());
         prepared.push(prep);
     }
 
-    if req.qualify_cross_kb_links {
-        crate::ops_migrate_links::qualify_prepared_kbs(req, &mut prepared, &mut outcome)?;
-    }
-
     for prep in &prepared {
         record_migrate_entry_metrics(req, multi_kb, prep, &mut outcome);
-        for (_, entry) in &prep.entries {
-            outcome.out_of_scope_links +=
-                count_out_of_scope_links(&entry.link_targets, &prep.name, &migrated_ids);
-        }
     }
 
     if !req.dry_run {
@@ -314,176 +288,6 @@ fn discover_from_library_toml(
     Ok(out)
 }
 
-fn prepare_kb(
-    ctx: &PrepareKbCtx<'_>,
-    outcome: &mut MigrateOutcome,
-    migrated_ids: &mut BTreeSet<(String, String)>,
-) -> Result<PreparedKb, FesError> {
-    let req = ctx.req;
-    let kb = ctx.kb;
-    let kb_cfg = load_kb_migrate_config(&kb.source_dir)?;
-    let mut md_files = Vec::new();
-    collect_markdown_files(
-        &kb.source_dir,
-        &kb.source_dir,
-        &kb_cfg.ignore_globs,
-        &mut md_files,
-    )?;
-    md_files.sort();
-    if let Some(limit) = req.max_entries.filter(|&n| n > 0) {
-        if md_files.len() > limit {
-            let excluded = md_files.split_off(limit);
-            for rel in excluded {
-                outcome
-                    .skipped
-                    .push(format!("{}:{}", kb.name, rel.display()));
-                outcome.warnings.push(format!(
-                    "skipped '{}:{}': excluded by --max-entries={limit}",
-                    kb.name,
-                    rel.display()
-                ));
-            }
-        }
-    }
-
-    let scanned = scan_migrate_entries(
-        ctx,
-        &kb_cfg.schema_types,
-        kb_cfg.is_valid_v2,
-        md_files,
-        outcome,
-        migrated_ids,
-    );
-    let mut entries = scanned.entries;
-    let schema_inputs = scanned.schema_inputs;
-    let mut skipped_paths = scanned.skipped_paths;
-
-    let (kb_yaml, kb_yaml_unchanged) = if kb_cfg.is_valid_v2 {
-        (kb_cfg.raw_yaml.unwrap_or_default(), true)
-    } else {
-        let synthesized = build_v2_kb_yaml(
-            &kb.name,
-            kb_cfg.raw_yaml.as_deref(),
-            &kb_cfg.ignore_globs,
-            &schema_inputs,
-        )?;
-        outcome.warnings.extend(synthesized.warnings);
-        let fm_delta = coerce_mixed_scalars_for_schema(&mut entries, &synthesized.field_types)?;
-        if fm_delta >= 0 {
-            outcome.frontmatter_bytes_after += fm_delta as usize;
-        } else {
-            outcome.frontmatter_bytes_after = outcome
-                .frontmatter_bytes_after
-                .saturating_sub(fm_delta.unsigned_abs());
-        }
-        (synthesized.yaml, false)
-    };
-    filter_unencodable_meta_entries(
-        &kb.name,
-        &mut entries,
-        &mut skipped_paths,
-        outcome,
-        migrated_ids,
-    );
-
-    let dest_dir = match &req.out {
-        Some(out_root) => resolve_contained_dest_dir(out_root, &kb.rel_dir, &kb.name)?,
-        None => kb.source_dir.clone(),
-    };
-
-    Ok(PreparedKb {
-        name: kb.name.clone(),
-        rel_dir: kb.rel_dir.clone(),
-        source_dir: kb.source_dir.clone(),
-        dest_dir,
-        ignore_globs: kb_cfg.ignore_globs,
-        kb_yaml,
-        kb_yaml_unchanged,
-        is_valid_v2: kb_cfg.is_valid_v2,
-        entries,
-        skipped_paths,
-    })
-}
-
-struct ScannedKbEntries {
-    entries: Vec<(PathBuf, TransformedEntry)>,
-    schema_inputs: Vec<SchemaEntryInput>,
-    skipped_paths: Vec<PathBuf>,
-}
-
-fn scan_migrate_entries(
-    ctx: &PrepareKbCtx<'_>,
-    schema_types: &BTreeSet<String>,
-    is_valid_v2: bool,
-    md_files: Vec<PathBuf>,
-    outcome: &mut MigrateOutcome,
-    migrated_ids: &mut BTreeSet<(String, String)>,
-) -> ScannedKbEntries {
-    let kb = ctx.kb;
-    let mut entries = Vec::with_capacity(md_files.len());
-    let mut schema_inputs = Vec::new();
-    let mut skipped_paths = Vec::new();
-    for rel_path in md_files {
-        outcome.files_scanned += 1;
-        let full_path = kb.source_dir.join(&rel_path);
-        let raw = match std::fs::read(&full_path) {
-            Ok(bytes) => bytes,
-            Err(e) => {
-                outcome
-                    .skipped
-                    .push(format!("{}:{}", kb.name, rel_path.display()));
-                outcome.warnings.push(format!(
-                    "skipped '{}:{}': read error: {e}",
-                    kb.name,
-                    rel_path.display()
-                ));
-                continue;
-            }
-        };
-        match transform_markdown_bytes(
-            &kb.name,
-            &rel_path,
-            &raw,
-            ctx.normalizer,
-            schema_types,
-            is_valid_v2,
-        ) {
-            Ok(tr) => {
-                outcome.frontmatter_bytes_before += tr.fm_bytes_before;
-                outcome.frontmatter_bytes_after += tr.fm_bytes_after;
-                outcome.meta_records_written += tr.meta_records.len();
-                outcome.tier3_downgrades += tr.tier3_downgrades;
-                outcome.yaml_aliases_resolved += tr.yaml_aliases_resolved;
-                outcome.relations_normalized += tr.relations_normalized;
-                migrated_ids.insert((kb.name.clone(), tr.id.clone()));
-                schema_inputs.push(SchemaEntryInput {
-                    entry_type: tr.entry_type.clone(),
-                    fields: tr.clean_fields.clone(),
-                    emitted_relations: tr.emitted_relations.clone(),
-                });
-                entries.push((rel_path, tr));
-            }
-            Err(e) => {
-                outcome
-                    .skipped
-                    .push(format!("{}:{}", kb.name, rel_path.display()));
-                outcome.warnings.push(format!(
-                    "skipped '{}:{}': {}",
-                    kb.name,
-                    rel_path.display(),
-                    e.message
-                ));
-                skipped_paths.push(rel_path);
-            }
-        }
-    }
-    ScannedKbEntries {
-        entries,
-        schema_inputs,
-        skipped_paths,
-    }
-}
-
 fn record_migrate_entry_metrics(
     req: &MigrateRequest,
     multi_kb: bool,
@@ -492,9 +296,6 @@ fn record_migrate_entry_metrics(
 ) {
     for (rel_path, entry) in &prep.entries {
         let entry_changed = entry.cleaned_bytes != entry.raw_bytes;
-        if entry.type_normalized {
-            outcome.types_normalized += 1;
-        }
         if !prep.is_valid_v2 || req.out.is_some() || entry_changed || !entry.meta_records.is_empty()
         {
             outcome.entries_migrated += 1;

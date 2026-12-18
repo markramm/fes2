@@ -3,11 +3,10 @@
 //! Moves ONLY fields/sub-keys declared in `kb.yaml` `meta_fields:` into `.kb/meta/` records
 //! with RFC 8785 JCS `sha256:` `value_hash` and preserves all untouched entry bytes verbatim.
 
-use crate::ops_migrate_logs::{
-    disambiguate_record_ids, entry_default_ts, make_meta_record, object_timestamp, NewMetaSpec,
+use crate::ops_migrate_util::{
+    disambiguate_record_ids, entry_default_ts, make_meta_record, object_timestamp,
+    split_frontmatter_bytes, value_as_trimmed_string, NewMetaSpec,
 };
-use crate::ops_migrate_transform::value_as_trimmed_string;
-use crate::ops_migrate_yaml::split_frontmatter_bytes;
 use chrono::{DateTime, Utc};
 use fes2_model::{
     compute_item_value_hash, compute_object_split_value_hash, extract_item_id,
@@ -38,7 +37,6 @@ pub struct DeclaredExtractResult {
     pub meta_records: Vec<MetaRecord>,
     pub moved_counts: BTreeMap<String, usize>,
     pub warnings: Vec<String>,
-    pub type_normalized: bool,
 }
 
 /// Core reusable extractor: given entry markdown + parsed frontmatter + declared `meta_fields`,
@@ -137,7 +135,6 @@ pub fn extract_declared_meta_from_markdown(
         meta_records: records,
         moved_counts,
         warnings,
-        type_normalized: false,
     })
 }
 

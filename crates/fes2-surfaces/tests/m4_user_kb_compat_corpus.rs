@@ -152,7 +152,6 @@ fn corpus_bom_crlf_yaml11_preserves_bytes_comments_and_scalars_across_patch() ->
 fn corpus_idless_hand_authored_supports_sync_query_patch_lint_and_pin_ids() -> TestResult {
     let tmp = TempDir::new()?;
     let kb_dir = tmp.path().join("idless-hand-authored");
-    let pinned_out = tmp.path().join("idless-pinned");
     let cache = tmp.path().join("cache");
     let fixture = workspace_root().join("tests/fixtures/user-kbs/idless-hand-authored");
     copy_dir_recursive(&fixture, &kb_dir)?;
@@ -195,20 +194,27 @@ fn corpus_idless_hand_authored_supports_sync_query_patch_lint_and_pin_ids() -> T
     assert!(patched_raw.contains("tier: standard"));
     assert!(patched_raw.contains("^obs1"));
 
-    // Migrate --pin-ids inserts explicit id: while preserving comments & nested metadata
-    let (mc, m_val, me) = run_fes(
-        tmp.path(),
-        &cache,
-        &[
-            "migrate",
+    // Standalone legacy helper `scripts/fes2-legacy-tools.py pin-ids` inserts explicit id: while preserving comments & nested metadata
+    let pinned_out = tmp.path().join("idless-pinned");
+    let script = workspace_root().join("scripts/fes2-legacy-tools.py");
+    let pin_out = Command::new("python3")
+        .arg(&script)
+        .args([
+            "pin-ids",
             kb_dir.to_str().unwrap(),
-            "--pin-ids",
             "--out",
             pinned_out.to_str().unwrap(),
-        ],
-    )?;
-    assert_eq!(mc, 0, "migrate --pin-ids failed: {me}");
-    assert!(m_val["entries_migrated"].as_u64().unwrap_or(0) >= 2);
+            "--json",
+        ])
+        .output()?;
+    assert_eq!(
+        pin_out.status.code(),
+        Some(0),
+        "fes2-legacy-tools.py pin-ids failed: {}",
+        String::from_utf8_lossy(&pin_out.stderr)
+    );
+    let pin_val: Value = serde_json::from_slice(&pin_out.stdout)?;
+    assert_eq!(pin_val["ids_pinned"], 2);
     let pinned_raw = std::fs::read_to_string(pinned_out.join("notes/field-guide.md"))?;
     assert!(pinned_raw.contains("id: field-guide"));
     assert!(pinned_raw.contains("# Hand-authored note without explicit id"));

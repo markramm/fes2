@@ -1,8 +1,8 @@
 use fes2_engine::Engine;
 use fes2_model::{
     CreateRequest, EpistemicState, ErrorCode, InitRequest, InitTemplate, LintRequest,
-    MetaAppendRequest, MetaKind, MetaListRequest, MigrateRequest, NeighborsRequest, OrientRequest,
-    Outcome, QueueBoardRequest, QueueClaimRequest, QueueReadyRequest, Request, SchemaRequest,
+    MetaAppendRequest, MetaKind, MetaListRequest, NeighborsRequest, OrientRequest, Outcome,
+    QueueBoardRequest, QueueClaimRequest, QueueReadyRequest, Request, SchemaRequest,
     VerificationStatus,
 };
 use serde_json::json;
@@ -379,69 +379,5 @@ fn queue_board_dedup_blockers_orient_newlines_and_schema_details() -> TestResult
         .as_ref()
         .is_some_and(|sm| !sm.transitions.is_empty()));
     assert!(!schema.kbs[0].orient_profile_details.is_empty());
-    Ok(())
-}
-
-#[test]
-fn migrate_coerces_mixed_scalars_for_inferred_text_fields() -> TestResult {
-    let tmp = TempDir::new()?;
-    let v1_dir = tmp.path().join("v1-mixed");
-    let out_dir = tmp.path().join("v2-out");
-    std::fs::create_dir_all(v1_dir.join("actors"))?;
-    std::fs::write(
-        v1_dir.join("kb.yaml"),
-        "name: mixed-kb\ndescription: Mixed scalars\n",
-    )?;
-    std::fs::write(
-        v1_dir.join("actors/a-int.md"),
-        "---\nid: a-int\ntitle: Int Era\ntype: actor\nera: 2025\nanswers: Q1\nverification: source-verified\nsources:\n  - title: Primary Doc\n    url: https://sec.gov/doc1\n    tier: 1A\n---\n\nBody int.\n",
-    )?;
-    std::fs::write(
-        v1_dir.join("actors/a-str.md"),
-        "---\nid: a-str\ntitle: Str Era\ntype: actor\nera: 2025-q1\nanswers: [Q1, Q2]\n---\n\nBody str.\n",
-    )?;
-
-    let engine = Engine::new(tmp.path()).with_cache_dir(tmp.path().join("cache"));
-    let Outcome::Migrate(mig) = engine.execute(Request::Migrate(MigrateRequest {
-        source: v1_dir,
-        out: Some(out_dir.clone()),
-        in_place: false,
-        force: false,
-        dry_run: false,
-        max_entries: None,
-        kb_name: None,
-        pin_ids: false,
-        legacy_v1_move: true,
-        ..MigrateRequest::default()
-    }))?
-    else {
-        return Err("expected Migrate".into());
-    };
-    assert_eq!(mig.entries_migrated, 2);
-
-    let out_engine = Engine::new(&out_dir).with_cache_dir(tmp.path().join("cache2"));
-    let Outcome::Lint(lint) = out_engine.execute(Request::Lint(LintRequest {
-        rules: vec!["schema_validation".into()],
-        ..Default::default()
-    }))?
-    else {
-        return Err("expected Lint".into());
-    };
-    assert_eq!(
-        lint.error_count, 0,
-        "unexpected schema_validation findings: {:?}",
-        lint.findings
-    );
-
-    let Outcome::Entry(ent) = out_engine.execute(Request::Get(fes2_model::GetRequest {
-        id: "a-int".into(),
-        ..Default::default()
-    }))?
-    else {
-        return Err("expected Entry".into());
-    };
-    assert_eq!(ent.fields.get("era"), Some(&json!("2025")));
-    assert_eq!(ent.fields.get("answers"), Some(&json!(["Q1"])));
-    assert_eq!(ent.epistemic.state, EpistemicState::Verified);
     Ok(())
 }

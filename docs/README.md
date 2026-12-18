@@ -32,7 +32,7 @@ Task-oriented map of FeS2 (`fes2` / `fes`) documentation across user guides, wir
 | :--- | :--- | :--- |
 | [`docs/json-contracts.md`](json-contracts.md) | Tool & UI developers | Canonical `FesError` envelope & exit codes, HTTP `/api/v2/rpc` + SSE + session cookie security, `QueryOutcome`, `SectionOutcome`/`Patch`, 15-tool MCP contracts, queue claim gates, and `EpistemicSummary` `ReadScope` redaction |
 | [`docs/api-versioning.md`](api-versioning.md) | API clients & operators | `/api/v2` additive vs. `/api/v3` breaking policy, deprecation headers, `GET /api/v2` capability discovery, MCP 15-tool contract versioning, `kb.yaml` & SQLite index compatibility, and checksummed release upgrades |
-| [`docs/shadow-trial.md`](shadow-trial.md) | Migrating v1 operators | Installing `fes2`/`fes`, multi-KB `~/.config/fes2/config.toml`, `--pin-ids`/`--normalize-types`/`--qualify-cross-kb-links` shadow migrations, hybrid search, and zero-regression smoke checklist |
+| [`docs/shadow-trial.md`](shadow-trial.md) | Migrating v1 operators | Installing `fes2`/`fes`, multi-KB `~/.config/fes2/config.toml`, declared `meta_fields:` extraction & `--inline`, standalone `scripts/fes2-legacy-tools.py` cleanup helpers, hybrid search, and zero-regression smoke checklist |
 | [`docs/v1-cutover-and-extension-boundaries.md`](v1-cutover-and-extension-boundaries.md) | Production teams | Settled native cutover strategy (no v1 shim), phased cutover + rollback checklist, and external adapter boundaries for legacy imperative v1 plugin hooks |
 
 ---
