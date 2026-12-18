@@ -7,7 +7,7 @@ use crate::query_protocol_sql::{
 };
 use crate::schema_sql::SqliteIndex;
 use crate::sync_entry::sql_err;
-use fes2_model::{ErrorCode, FesError, ReadScope, WhereClause, WhereOperator};
+use fes2_model::{ErrorCode, FesError, KbSchema, ReadScope, WhereClause, WhereOperator};
 use fes2_patch::collapse_ascii_whitespace;
 use fes2_protocols::{normalize_address, parse_temporal_bounds};
 use rusqlite::{params_from_iter, types::Value as SqlValue};
@@ -59,6 +59,7 @@ pub(crate) struct ProtocolWherePlan {
     groups: BTreeMap<(ProtoTable, Option<String>), ProtoGroup>,
     within_distances: Option<BTreeMap<(String, String), f64>>,
     graph: GraphWherePlan,
+    used_financial_alias: bool,
 }
 
 impl ProtocolWherePlan {
@@ -93,12 +94,38 @@ impl ProtocolWherePlan {
             || self.graph.has_predicates
             || self.groups.values().any(|g| !g.within.is_empty())
     }
+
+    pub(crate) fn used_tables(&self) -> Vec<(ProtoTable, &'static str)> {
+        let mut tables: Vec<ProtoTable> = self.groups.values().map(|g| g.table).collect();
+        if self.graph.uses_via_temporal {
+            tables.push(ProtoTable::Temporal);
+        }
+        tables.sort();
+        tables.dedup();
+        tables
+            .into_iter()
+            .map(|t| {
+                let label = match t {
+                    ProtoTable::Quantity if self.used_financial_alias => "financial",
+                    ProtoTable::Quantity => "quantifiable",
+                    ProtoTable::Temporal => "temporal",
+                    ProtoTable::Location => "locatable",
+                    ProtoTable::Identifier => "identifiable",
+                    ProtoTable::Alias => "alias",
+                    ProtoTable::HubSpoke => "synthesizing",
+                    ProtoTable::Verification => "verifiable",
+                };
+                (t, label)
+            })
+            .collect()
+    }
 }
 
 pub(crate) fn partition_where_clauses(
     clauses: &[WhereClause],
     index: &SqliteIndex,
     scope: &ReadScope,
+    schemas: Option<&BTreeMap<&str, &KbSchema>>,
 ) -> Result<(Vec<WhereClause>, ProtocolWherePlan), FesError> {
     let mut plain = Vec::new();
     let mut graph_clauses = Vec::new();
@@ -113,6 +140,14 @@ pub(crate) fn partition_where_clauses(
             plain.push(clause.clone());
             continue;
         };
+        if clause
+            .target
+            .trim()
+            .split_once('.')
+            .is_some_and(|(h, _)| h.eq_ignore_ascii_case("financial"))
+        {
+            plan.used_financial_alias = true;
+        }
         let key_discrim =
             if table == ProtoTable::Identifier && !matches!(col.as_str(), "scheme" | "value") {
                 Some(col.to_ascii_lowercase())
@@ -144,7 +179,7 @@ pub(crate) fn partition_where_clauses(
             &mut plan.within_distances,
         )?;
     }
-    plan.graph = build_graph_where_plan(&graph_clauses, index, scope)?;
+    plan.graph = build_graph_where_plan(&graph_clauses, index, scope, schemas)?;
     Ok((plain, plan))
 }
 
@@ -292,7 +327,15 @@ fn compile_quantity_pred(
                 )
             }
         }
-        _ => Err(unknown_proto_col("quantifiable", col)),
+        _ => {
+            let label = clause
+                .target
+                .trim()
+                .split_once('.')
+                .filter(|(h, _)| h.eq_ignore_ascii_case("financial"))
+                .map_or("quantifiable", |_| "financial");
+            Err(unknown_proto_col(label, col))
+        }
     }
 }
 

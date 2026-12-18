@@ -224,6 +224,84 @@ pub(crate) fn load_relation_meta(
     Ok(meta)
 }
 
+pub(crate) fn scope_has_relation_in_index(
+    index: &SqliteIndex,
+    scope: &ReadScope,
+    relation: &str,
+) -> Result<bool, FesError> {
+    let Some((kb_in, kb_args)) = scope_in_clause(scope, "kb") else {
+        return Ok(false);
+    };
+    let conn = index.connection();
+    let mut meta_args = vec![SqlValue::Text(relation.to_owned())];
+    meta_args.extend(kb_args);
+    let meta_sql =
+        format!("SELECT EXISTS(SELECT 1 FROM idx_relation_meta WHERE relation = ? AND {kb_in})");
+    let meta_hit: i64 = conn
+        .query_row(&meta_sql, params_from_iter(meta_args), |r| r.get(0))
+        .map_err(sql_err)?;
+    if meta_hit != 0 {
+        return Ok(true);
+    }
+    let (Some((src_in, src_args)), Some((dst_in, dst_args)), Some((via_in, via_args))) = (
+        scope_in_clause(scope, "src_kb"),
+        scope_in_clause(scope, "dst_kb"),
+        scope_in_clause(scope, "via_kb"),
+    ) else {
+        return Ok(false);
+    };
+    let mut edge_args = vec![SqlValue::Text(relation.to_owned())];
+    edge_args.extend(src_args);
+    edge_args.extend(dst_args);
+    edge_args.extend(via_args);
+    let edge_sql = format!(
+        "SELECT EXISTS(SELECT 1 FROM idx_edge WHERE relation = ? AND {src_in} AND {dst_in} AND (via_kb IS NULL OR {via_in}))"
+    );
+    let edge_hit: i64 = conn
+        .query_row(&edge_sql, params_from_iter(edge_args), |r| r.get(0))
+        .map_err(sql_err)?;
+    Ok(edge_hit != 0)
+}
+
+pub(crate) fn load_distinct_scope_relations(
+    index: &SqliteIndex,
+    scope: &ReadScope,
+) -> Result<BTreeSet<String>, FesError> {
+    let Some((kb_in, kb_args)) = scope_in_clause(scope, "kb") else {
+        return Ok(BTreeSet::new());
+    };
+    let conn = index.connection();
+    let mut out = BTreeSet::new();
+    let meta_sql = format!("SELECT DISTINCT relation FROM idx_relation_meta WHERE {kb_in}");
+    let mut meta_stmt = conn.prepare(&meta_sql).map_err(sql_err)?;
+    for row in meta_stmt
+        .query_map(params_from_iter(kb_args), |r| r.get::<_, String>(0))
+        .map_err(sql_err)?
+    {
+        out.insert(row.map_err(sql_err)?);
+    }
+    if let (Some((src_in, src_args)), Some((dst_in, dst_args)), Some((via_in, via_args))) = (
+        scope_in_clause(scope, "src_kb"),
+        scope_in_clause(scope, "dst_kb"),
+        scope_in_clause(scope, "via_kb"),
+    ) {
+        let mut edge_args = src_args;
+        edge_args.extend(dst_args);
+        edge_args.extend(via_args);
+        let edge_sql = format!(
+            "SELECT DISTINCT relation FROM idx_edge WHERE {src_in} AND {dst_in} AND (via_kb IS NULL OR {via_in})"
+        );
+        let mut edge_stmt = conn.prepare(&edge_sql).map_err(sql_err)?;
+        for row in edge_stmt
+            .query_map(params_from_iter(edge_args), |r| r.get::<_, String>(0))
+            .map_err(sql_err)?
+        {
+            out.insert(row.map_err(sql_err)?);
+        }
+    }
+    Ok(out)
+}
+
 pub(crate) fn resolve_seeds(
     index: &SqliteIndex,
     scope: &ReadScope,
@@ -236,18 +314,20 @@ pub(crate) fn resolve_seeds(
             "graph predicate target value cannot be empty",
         ));
     }
+    let not_found = || {
+        FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("graph anchor entry '{raw_seed}' not found in searched KBs"),
+        )
+    };
     if let Some(kb) = kb_opt {
-        if !scope.contains(kb) {
-            return Ok(Vec::new());
+        if !scope.contains(kb) || !index.entry_exists(kb, id) {
+            return Err(not_found());
         }
         return Ok(vec![(kb.to_owned(), id.to_owned())]);
     }
-    let scope_kbs = scope.kbs();
-    if scope_kbs.len() == 1 {
-        return Ok(vec![(scope_kbs[0].clone(), id.to_owned())]);
-    }
     let Some((kb_in, kb_args)) = scope_in_clause(scope, "kb") else {
-        return Ok(Vec::new());
+        return Err(not_found());
     };
     let mut args = vec![SqlValue::Text(id.to_owned())];
     args.extend(kb_args);
@@ -258,8 +338,10 @@ pub(crate) fn resolve_seeds(
         .map_err(sql_err)?;
     let mut out = Vec::new();
     for row in rows {
-        let kb = row.map_err(sql_err)?;
-        out.push((kb, id.to_owned()));
+        out.push((row.map_err(sql_err)?, id.to_owned()));
+    }
+    if out.is_empty() {
+        return Err(not_found());
     }
     Ok(out)
 }

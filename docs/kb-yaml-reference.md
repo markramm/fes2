@@ -317,6 +317,8 @@ protocols:
     lon: longitude
 ```
 
+- **Quoting comma-containing values in `IN` predicates:** For any field or protocol target (such as `locatable.address`), wrap list items containing commas in double or single quotes and escape embedded quotes with `\`, e.g. `--where 'locatable.address IN "washington, dc","washington d.c"'`. Unbalanced quotes fail with `INVALID_ARGUMENT`.
+
 ### `quantifiable` & `financial` (Fixed-Point Numeric Projections & Aggregations)
 
 Bind a single figure or a list under `entries` / `figures` / `slots`. Supports `value` (or `amount`), `unit` (or `currency`), `kind` (or `kind_literal`), `summable` (defaults to `false` for `rate`/`ratio`/`percent`/`pct`/`per_diem`, otherwise `true`), `as_of`, `period` (or `fiscal_year`), `denominator`, and `slot`:

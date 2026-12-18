@@ -1,5 +1,8 @@
 use crate::query_facets::{cmp_opt_ord, cmp_tie_break, CandidateRow, CustomFacetMap, OrdF64};
 use crate::query_protocol::{ProtoGroup, ProtocolWherePlan};
+use crate::query_validate_protocol::{
+    unsupported_protocol_group_by_error, unsupported_protocol_sort_error,
+};
 use crate::schema_sql::SqliteIndex;
 use crate::sync_entry::sql_err;
 use fes2_model::{EpistemicState, ErrorCode, FesError, QuantityAggregation};
@@ -83,10 +86,7 @@ pub(crate) fn parse_protocol_sort(
             (ProtocolSortTarget::LocationField(LocSortCol::Region), false)
         }
         _ => {
-            return Some(Err(FesError::new(
-                ErrorCode::InvalidArgument,
-                format!("unsupported protocol sort target '{raw}'"),
-            )));
+            return Some(Err(unsupported_protocol_sort_error(raw, field_raw)));
         }
     };
     Some(Ok((target, dir_override.unwrap_or(default_desc))))
@@ -337,10 +337,7 @@ pub(crate) fn load_protocol_facet_map(
                         | "verifiable"
                         | "verification"
                 ) {
-                    return Err(FesError::new(
-                        ErrorCode::InvalidArgument,
-                        format!("unsupported protocol group_by target '{field}'"),
-                    ));
+                    return Err(unsupported_protocol_group_by_error(field));
                 }
             }
             return Ok(None);

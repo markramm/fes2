@@ -1,11 +1,12 @@
 use crate::query_graph_algo::{
-    bfs_traverse, compute_tarjan_sccs, load_edges_with_via, load_relation_meta, resolve_seeds,
-    EdgeTraversal, RelationMetaMap,
+    bfs_traverse, compute_tarjan_sccs, load_distinct_scope_relations, load_edges_with_via,
+    load_relation_meta, resolve_seeds, scope_has_relation_in_index, EdgeTraversal, RelationMetaMap,
 };
 use crate::query_protocol_sql::parse_overlap_interval;
+use crate::query_validate::{collect_schema_relations, rank_close_suggestions};
 use crate::schema_sql::SqliteIndex;
-use fes2_model::{ErrorCode, FesError, ReadScope, WhereClause, WhereOperator};
-use std::collections::BTreeSet;
+use fes2_model::{ErrorCode, FesError, KbSchema, ReadScope, WhereClause, WhereOperator};
+use std::collections::{BTreeMap, BTreeSet};
 
 const DEFAULT_MAX_GRAPH_DEPTH: usize = 32;
 const MAX_GRAPH_DEPTH_CAP: usize = 128;
@@ -38,6 +39,7 @@ impl GraphViaFilter {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct GraphWherePlan {
     pub(crate) has_predicates: bool,
+    pub(crate) uses_via_temporal: bool,
     allowed_sets: Vec<BTreeSet<(String, String)>>,
     excluded_sets: Vec<BTreeSet<(String, String)>>,
 }
@@ -86,6 +88,19 @@ enum GraphPred {
     },
 }
 
+impl GraphPred {
+    fn relations(&self) -> &[String] {
+        match self {
+            Self::Reachable { relations, .. }
+            | Self::Descendants { relations, .. }
+            | Self::Ancestors { relations, .. }
+            | Self::Downstream { relations, .. }
+            | Self::Upstream { relations, .. }
+            | Self::Cycles { relations, .. } => relations,
+        }
+    }
+}
+
 /// Returns `true` when `clause` targets the `graph.*` query algebra namespace.
 pub(crate) fn is_graph_target(target: &str) -> bool {
     target
@@ -99,6 +114,7 @@ pub(crate) fn build_graph_where_plan(
     clauses: &[&WhereClause],
     index: &SqliteIndex,
     scope: &ReadScope,
+    schemas: Option<&BTreeMap<&str, &KbSchema>>,
 ) -> Result<GraphWherePlan, FesError> {
     if clauses.is_empty() {
         return Ok(GraphWherePlan::default());
@@ -138,8 +154,11 @@ pub(crate) fn build_graph_where_plan(
         return Ok(GraphWherePlan::default());
     }
 
+    validate_graph_pred_relations(&preds, index, scope, schemas)?;
+
     let mut plan = GraphWherePlan {
         has_predicates: true,
+        uses_via_temporal: via_filter.temporal_overlap.is_some(),
         allowed_sets: Vec::new(),
         excluded_sets: Vec::new(),
     };
@@ -155,6 +174,49 @@ pub(crate) fn build_graph_where_plan(
         eval_graph_pred(&mut plan, pred, &ctx)?;
     }
     Ok(plan)
+}
+
+fn validate_graph_pred_relations(
+    preds: &[GraphPred],
+    index: &SqliteIndex,
+    scope: &ReadScope,
+    schemas: Option<&BTreeMap<&str, &KbSchema>>,
+) -> Result<(), FesError> {
+    let mut schema_rels = BTreeSet::new();
+    if let Some(map) = schemas {
+        for kb in scope.kbs() {
+            if let Some(schema) = map.get(kb.as_str()) {
+                collect_schema_relations(schema, &mut schema_rels);
+            }
+        }
+    }
+    for pred in preds {
+        for rel in pred.relations() {
+            if rel == "wikilink"
+                || schema_rels.contains(rel)
+                || scope_has_relation_in_index(index, scope, rel)?
+            {
+                continue;
+            }
+            let mut known = load_distinct_scope_relations(index, scope)?;
+            known.extend(schema_rels.iter().cloned());
+            known.insert("wikilink".to_owned());
+            let refs: Vec<&str> = known.iter().map(String::as_str).collect();
+            let (best, ranked) = rank_close_suggestions(rel, &refs);
+            let msg = match best {
+                Some(ref closest) => {
+                    format!("unknown graph relation '{rel}'; did you mean '{closest}'?")
+                }
+                None => format!("unknown graph relation '{rel}'"),
+            };
+            let mut err = FesError::new(ErrorCode::InvalidArgument, msg);
+            if !ranked.is_empty() {
+                err = err.with_did_you_mean(ranked);
+            }
+            return Err(err);
+        }
+    }
+    Ok(())
 }
 
 struct GraphEvalCtx<'a> {
