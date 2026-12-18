@@ -1,7 +1,7 @@
 use fes2_engine::Engine;
 use fes2_model::{
-    BrokenLinkClassification, CreateRequest, LintRequest, NeighborsRequest, Outcome, PatchOp,
-    PatchRequest, Request,
+    BrokenLinkClassification, CreateRequest, EpistemicState, GetRequest, LintRequest,
+    MetaAppendRequest, MetaKind, NeighborsRequest, Outcome, PatchOp, PatchRequest, Request,
 };
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -14,7 +14,7 @@ name: editorial
 relations:
   owner_ref.lead: { inverse: leads_pitch }
   schedule.parent: { inverse: child_schedules, topology: tree, parent: dst }
-  checks.prereq: { inverse: unlocks_check, topology: dag }
+  checks.prereq: { inverse: unlocks_check, topology: dag, epistemic_role: depends_on }
   audit.passes.approver: { inverse: approved_pitches }
 types:
   person:
@@ -415,5 +415,57 @@ fn nested_refs_enforce_topology_target_types_and_update_on_patch() -> TestResult
         .findings
         .iter()
         .any(|f| f.id.as_deref() == Some("p-join")));
+    Ok(())
+}
+
+#[test]
+fn nested_depends_on_relation_propagates_compromised_epistemic_state() -> TestResult {
+    let (_tmp, engine) = setup_workspace()?;
+
+    create_entry(&engine, "editorial", "pitch", "p-premise", BTreeMap::new())?;
+    create_entry(
+        &engine,
+        "editorial",
+        "pitch",
+        "p-dependent",
+        BTreeMap::from([(
+            "checks".into(),
+            json!([{"pass": "fact_check", "prereq": ["p-premise"]}]),
+        )]),
+    )?;
+
+    engine.execute(Request::MetaAppend(MetaAppendRequest {
+        kb: Some("editorial".into()),
+        id: "p-premise".into(),
+        author: "reviewer".into(),
+        kind: MetaKind::Challenge,
+        target: "entry".into(),
+        quote: None,
+        source_ref: Some("https://example.org/correction".into()),
+        scope: None,
+        verdict: Some("wrong".into()),
+        resolved: false,
+        supersedes: None,
+        data: BTreeMap::new(),
+        note: "Underlying figure was retracted".into(),
+    }))?;
+
+    let Outcome::Entry(dep) = engine.execute(Request::Get(GetRequest {
+        kb: Some("editorial".into()),
+        id: "p-dependent".into(),
+        ..Default::default()
+    }))?
+    else {
+        return Err("expected Entry".into());
+    };
+    assert_eq!(dep.epistemic.state, EpistemicState::Compromised);
+    assert!(
+        dep.epistemic
+            .compromised_premises
+            .iter()
+            .any(|p| p.kb == "editorial" && p.id == "p-premise"),
+        "expected p-premise in compromised_premises: {:?}",
+        dep.epistemic.compromised_premises
+    );
     Ok(())
 }

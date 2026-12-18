@@ -151,7 +151,7 @@ types:
 
 ### Authoring Nested Values via CLI / MCP & Design Decisions
 
-Pass structured `object` and `list`-of-`object` values as JSON strings on CLI `-f` / `--field`, `--set`, `--append`, and `--remove` (MCP `fes_create`/`fes_patch` and HTTP `/api/v2/rpc` take native JSON objects/arrays directly):
+Pass structured `object` and `list`-of-`object` values as JSON strings on CLI `-f` / `--field`, `--set`, `--append`, and `--remove` (MCP `kb_create`/`kb_patch` and HTTP `/api/v2/rpc` take native JSON objects/arrays directly):
 
 ```bash
 # Create an entry with nested object and list-of-object fields
