@@ -7,7 +7,7 @@ kind: bug
 milestone: M3
 priority: medium
 rank: 0
-status: proposed
+status: done
 touches:
   - fes2-engine
 tags:

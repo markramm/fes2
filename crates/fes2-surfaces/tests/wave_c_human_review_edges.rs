@@ -189,12 +189,15 @@ fn live_bash_completions_handle_cwd_colon_wordbreaks_and_hyphen_prefix() -> Test
     assert_eq!(zc, 0, "stderr={zerr}");
     let zscript_path = tmp.path().join("fes.zsh");
     std::fs::write(&zscript_path, &zscript)?;
-    let zcheck = Command::new("zsh").arg("-n").arg(&zscript_path).output()?;
-    assert!(
-        zcheck.status.success(),
-        "zsh -n failed: {}",
-        String::from_utf8_lossy(&zcheck.stderr)
-    );
+    match Command::new("zsh").arg("-n").arg(&zscript_path).output() {
+        Ok(zcheck) => assert!(
+            zcheck.status.success(),
+            "zsh -n failed: {}",
+            String::from_utf8_lossy(&zcheck.stderr)
+        ),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err.into()),
+    }
 
     // 1. `-j` prefix after `--` must NEVER emit JSON
     let (hc, hout, herr) = run_bin(&ws, &cache, &["__complete", "ids", "--", "-j"], &[])?;

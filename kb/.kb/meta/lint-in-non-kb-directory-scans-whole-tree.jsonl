@@ -1,0 +1,1 @@
+{"id":"m-1797600403178-0","ts":"2026-12-18T13:26:43.178350Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"note":"Fixed in Wave 7B commit 0a88b50 (bounded schema-less scan + fast non-KB lint refusal + walk-up diagnostics in library_discover.rs / library_schemaless.rs / m3_upstream_friction_fixes.rs)."}

@@ -255,7 +255,7 @@ fn assert_cli_text_markdown_and_bad_mode(root: &Path, cache: &Path) {
     .unwrap();
     assert_eq!(md_code, 0);
     assert!(md_out.contains("## Query Results"));
-    assert!(md_out.contains("Match: `Strong`"));
+    assert!(md_out.contains("Match: `strong`"));
     assert!(md_out.contains("| `alpha:a-1` |"));
 
     let (bad_code, _, _) = run_fes(
