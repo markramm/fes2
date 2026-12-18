@@ -319,13 +319,13 @@ fn mcp_schemas_have_property_descriptions_compact_text_and_clean_errors() {
         .collect();
     assert_eq!(resps.len(), 11);
 
-    // 1. All 15 tools have descriptions on every inputSchema property + kb_orient readOnlyHint=false
+    // 1. All 15 tools have descriptions on every inputSchema property + kb_orient readOnlyHint=true
     let tools = resps[0]["result"]["tools"].as_array().unwrap();
     assert_eq!(tools.len(), 15);
     for tool in tools {
         let tname = tool["name"].as_str().unwrap();
         if tname == "kb_orient" {
-            assert_eq!(tool["annotations"]["readOnlyHint"], false);
+            assert_eq!(tool["annotations"]["readOnlyHint"], true);
         }
         let props = tool["inputSchema"]["properties"].as_object().unwrap();
         for (pname, pschema) in props {

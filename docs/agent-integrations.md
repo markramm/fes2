@@ -189,7 +189,7 @@ Both `fes2 mcp` (stdio) and `fes2 serve` (`POST /mcp`) expose the exact same sta
 
 | Tool | Hints | Purpose |
 | :--- | :--- | :--- |
-| `kb_orient` | `readOnlyHint: false` *(strictly read-only unless `claim_worker` is passed)* | Schema overview, full `SchemaOutcome` with `orient_profile_details` via `schema_only: true` / `entry_type`, role-profiled budgeted context, `cold_copy`, optional atomic WAL/durable claim |
+| `kb_orient` | `readOnlyHint: true` *(never writes or leases over MCP; claim via `queue_act(action='claim')`)* | Schema overview, full `SchemaOutcome` with `orient_profile_details` via `schema_only: true` / `entry_type`, role-profiled budgeted context, `cold_copy` |
 | `kb_query` | `readOnlyHint: true` | Lexical FTS5 / semantic / hybrid RRF search, optional `rerank`, `kb`/`kbs` filtering, dotted `where` + `graph.*`, facets |
 | `kb_get` | `readOnlyHint: true` | Read single (`id`) or batch (`ids`) entries with `content_hash`, `frontmatter_hash`, `body_hash`, `outline`, spans, and `EpistemicSummary` |
 | `kb_section` | `readOnlyHint: true` | Read full heading subtree or `^block-id` span with `value_hash` and `content_hash` for verification anchoring |

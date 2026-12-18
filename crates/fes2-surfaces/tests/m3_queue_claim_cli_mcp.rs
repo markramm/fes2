@@ -367,7 +367,7 @@ fn mcp_preserves_15_tools_and_supports_protocol_not_bound_force_and_durable() {
         let reqs = [
             json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
             json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"queue_act","arguments":{"action":"claim","id":"n-mcp","worker_id":"w1"}}}),
-            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"kb_orient","arguments":{"id":"t-mcp","claim_worker":"w1","claim_durable":true}}}),
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"queue_act","arguments":{"action":"claim","id":"t-mcp","worker_id":"w1","durable":true}}}),
             json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"queue_act","arguments":{"action":"release","id":"t-mcp","worker_id":"w2"}}}),
             json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"queue_act","arguments":{"action":"release","id":"t-mcp","worker_id":"w2","force":true}}}),
         ];
@@ -389,7 +389,9 @@ fn mcp_preserves_15_tools_and_supports_protocol_not_bound_force_and_durable() {
     assert!(queue_act["inputSchema"]["properties"]["force"].is_object());
     assert!(queue_act["inputSchema"]["properties"]["durable"].is_object());
     let kb_orient = tools.iter().find(|t| t["name"] == "kb_orient").unwrap();
-    assert!(kb_orient["inputSchema"]["properties"]["claim_durable"].is_object());
+    assert_eq!(kb_orient["annotations"]["readOnlyHint"], true);
+    assert!(kb_orient["inputSchema"]["properties"]["claim_durable"].is_null());
+    assert!(kb_orient["inputSchema"]["properties"]["claim_worker"].is_null());
 
     assert_eq!(lines[1]["result"]["isError"], true);
     assert!(lines[1]["result"]["content"][0]["text"]

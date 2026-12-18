@@ -1,4 +1,5 @@
 use crate::daemon::{event_for_request, DaemonEvent};
+use crate::mcp_errors::sanitize_mcp_error;
 use crate::mcp_schemas::tool_definitions;
 use crate::mcp_summary::summarize_outcome_for_mcp_for_request;
 use crate::mcp_tools::build_mcp_request;
@@ -120,8 +121,9 @@ where
         Ok((req_done, outcome)) => {
             let event = event_for_request(&req_done, &outcome);
             let text = summarize_outcome_for_mcp_for_request(&req_done, &outcome);
-            let structured =
+            let mut structured =
                 crate::render_json::outcome_to_json_value_for_request(&req_done, &outcome);
+            strip_redundant_outline_spans(&req_done, &mut structured);
             McpDispatchResult {
                 response: Some(json_rpc_ok(
                     req_id,
@@ -154,92 +156,30 @@ where
     }
 }
 
-fn sanitize_mcp_error(mut err: FesError) -> FesError {
-    err.message = clean_cli_flags(&err.message);
-    if let Some(sug) = err.suggestion().map(clean_cli_flags) {
-        err = err.with_suggestion(sug);
+/// `kb_get(outline=true)` already returns the heading/^block structure in `outline`;
+/// the flat `spans` array would repeat the same line ranges, so it is dropped from
+/// the MCP payload (CLI/HTTP JSON keep it).
+fn strip_redundant_outline_spans(req: &Request, structured: &mut Value) {
+    let outline = if let Request::Get(g) = req {
+        g.outline
+    } else if let Request::GetMany(gs) = req {
+        gs.iter().any(|g| g.outline)
+    } else {
+        false
+    };
+    if !outline {
+        return;
     }
-    err
-}
-
-fn clean_cli_flags(raw: &str) -> String {
-    raw.replace(
-        "specify a selector ('^block-id', '#heading', --heading <heading>, or --block <^id>)",
-        "specify 'heading' or 'block' argument",
-    )
-    .replace(
-        "disambiguate with -k <kb> or ",
-        "disambiguate with the 'kb' argument or ",
-    )
-    .replace(
-        "specify one with -k <kb>",
-        "specify one with the 'kb' argument",
-    )
-    .replace("-k <kb>", "'kb' argument")
-    .replace("--heading", "'heading'")
-    .replace("--block", "'block'")
-    .replace("fes2 get", "kb_get")
-    .replace("fes get", "kb_get")
-    .replace("fes orient", "kb_orient")
-    .replace("fes2 migrate", "migration")
-    .replace(", or pass --force on the CLI.", ".")
-    .replace(" (or --force on the CLI).", ".")
-    .replace("--expect-hash <hash>", "'expect_hash'")
-    .replace("--expect-body-hash <body_hash>", "'expect_body_hash'")
-    .replace("--expect-frontmatter-hash", "'expect_frontmatter_hash'")
-    .replace("--expect-body-hash", "'expect_body_hash'")
-    .replace("--expect-hash", "'expect_hash'")
-    .replace(
-        "Pass --source-tier 1A|1B|2 with --source <primary-ref>.",
-        "Pass 'source_tier' ('1A'|'1B'|'2') with 'source_ref'.",
-    )
-    .replace(
-        "fes meta log <id> --kind work-log --note \"...\"",
-        "kb_meta_append(kind='work_log', note='...')",
-    )
-    .replace(
-        "fes meta log <id> --kind review",
-        "kb_meta_append(kind='review')",
-    )
-    .replace(
-        "fes meta log --kind review",
-        "kb_meta_append(kind='review')",
-    )
-    .replace(
-        "fes meta sweep <id> --from-proviso <path|->",
-        "kb_meta_append(kind='sweep', from_proviso={...})",
-    )
-    .replace("--from-proviso <path|->", "'from_proviso'")
-    .replace("--from-proviso", "'from_proviso'")
-    .replace("--source-tier", "'source_tier'")
-    .replace("--source-hash", "'source_hash'")
-    .replace("--layer-hash", "'layer_hash'")
-    .replace("--source <primary-ref>", "'source_ref'")
-    .replace("--source <external-ref>", "'source_ref'")
-    .replace("--source <ref>", "'source_ref'")
-    .replace("--source", "'source_ref'")
-    .replace("--as-of", "'as_of'")
-    .replace("--supersedes", "'supersedes'")
-    .replace("--from-index", "'from_index'")
-    .replace("--note <text>", "'note'")
-    .replace("--note", "'note'")
-    .replace("-m <MESSAGE>", "'message'")
-    .replace("fes sync", "queue_act(action='sync')")
-    .replace(" --force`", "` with force=true")
-    .replace("`fes queue release ", "`queue_act(action='release') for ")
-    .replace("fes queue release", "queue_act(action='release')")
-    .replace("`--worker ", "`worker=")
-    .replace("--worker", "'worker'")
-    .replace("`--force`", "`force=true`")
-    .replace("--max-lines", "'max_body_lines'")
-    .replace(
-        "orient --durable requires --claim <worker>",
-        "kb_orient with 'durable=true' requires 'claim_worker'",
-    )
-    .replace("orient --claim", "kb_orient with 'claim_worker'")
-    .replace("--embed", "'embed'")
-    .replace("--mode lexical", "'mode': 'lexical'")
-    .replace("--rerank", "'rerank'")
+    let strip = |entry: &mut Value| {
+        if let Some(obj) = entry.as_object_mut() {
+            obj.remove("spans");
+        }
+    };
+    if let Some(entries) = structured.as_array_mut() {
+        entries.iter_mut().for_each(strip);
+    } else {
+        strip(structured);
+    }
 }
 
 pub fn run_mcp_stdio(cwd: &Path, actor: &str) -> i32 {
@@ -295,29 +235,4 @@ fn json_rpc_error(id: Value, code: i64, message: String) -> Value {
             "message": message
         }
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::clean_cli_flags;
-
-    #[test]
-    fn clean_cli_flags_scrubs_lease_and_truncation_cli_leaks() {
-        let lease = clean_cli_flags(
-            "Active lease is held by 'alice'. Pass `--worker alice` to renew as that worker, wait for expiry, or run `fes queue release kb:t1 --force` to take over.",
-        );
-        assert!(!lease.contains("--worker"), "{lease}");
-        assert!(!lease.contains("fes queue release"), "{lease}");
-        assert!(!lease.contains("--force"), "{lease}");
-        assert!(lease.contains("worker=alice"), "{lease}");
-        assert!(lease.contains("queue_act(action='release')"), "{lease}");
-
-        let trunc = clean_cli_flags(
-            "Re-read the full entry with 'fes get kb:t1' (without --max-lines) to obtain an untruncated content_hash.",
-        );
-        assert!(!trunc.contains("--max-lines"), "{trunc}");
-        assert!(!trunc.contains("fes get"), "{trunc}");
-        assert!(trunc.contains("kb_get"), "{trunc}");
-        assert!(trunc.contains("'max_body_lines'"), "{trunc}");
-    }
 }

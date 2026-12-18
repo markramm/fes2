@@ -1,7 +1,6 @@
 use crate::mcp_args::{
-    merge_single_and_list, opt_bool, opt_str, opt_str_list, opt_u64, opt_usize,
-    parse_mcp_where_clauses, reject_unknown_for_action, req_str, validate_mcp_args_against_schema,
-    Obj,
+    merge_single_and_list, opt_bool, opt_str, opt_str_list, opt_usize, parse_mcp_where_clauses,
+    reject_unknown_for_action, req_str, validate_mcp_args_against_schema, Obj,
 };
 use crate::mcp_queue_tools::{build_queue_act, build_queue_inspect};
 use crate::mcp_read_builders::{build_get, build_meta_list};
@@ -10,10 +9,9 @@ use crate::mcp_write_tools::{
     parse_meta_kind,
 };
 use fes2_model::param_bounds::{
-    parse_epistemic_state, parse_search_mode, validate_budget_words, validate_lease_ttl_secs,
-    validate_lint_limit, validate_lint_severity, validate_neighbor_depth,
-    validate_neighbor_direction, validate_neighbor_limit, validate_query_limit,
-    validate_query_offset,
+    parse_epistemic_state, parse_search_mode, validate_budget_words, validate_lint_limit,
+    validate_lint_severity, validate_neighbor_depth, validate_neighbor_direction,
+    validate_neighbor_limit, validate_query_limit, validate_query_offset,
 };
 use fes2_model::{
     ErrorCode, FesError, LintRequest, NeighborsRequest, OrientRequest, QueryRequest, Request,
@@ -34,6 +32,7 @@ pub fn build_mcp_request(name: &str, args: &Value, cwd: &Path) -> Result<Request
         }
     };
 
+    reject_orient_claim_args(name, &obj)?;
     validate_mcp_args_against_schema(name, &obj)?;
 
     match name {
@@ -57,6 +56,29 @@ pub fn build_mcp_request(name: &str, args: &Value, cwd: &Path) -> Result<Request
             format!("unknown MCP tool '{name}'"),
         )),
     }
+}
+
+/// `kb_orient` is read-only on MCP: lease acquisition lives exclusively in
+/// `queue_act(action='claim')`, so the legacy `claim_*` parameters are refused.
+fn reject_orient_claim_args(name: &str, obj: &Obj) -> Result<(), FesError> {
+    if name != "kb_orient" {
+        return Ok(());
+    }
+    for key in ["claim_worker", "claim_ttl_secs", "claim_durable"] {
+        if obj.get(key).is_some_and(|v| !v.is_null()) {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!(
+                    "kb_orient is read-only and does not accept '{key}'; use queue_act(action='claim') to acquire a lease"
+                ),
+            )
+            .with_suggestion(
+                "Call queue_act with action='claim', id, worker_id, and optional ttl_secs/durable.",
+            )
+            .with_did_you_mean(vec!["queue_act".to_owned()]));
+        }
+    }
+    Ok(())
 }
 
 fn build_orient(obj: &Obj) -> Result<Request, FesError> {
@@ -83,17 +105,14 @@ fn build_orient(obj: &Obj) -> Result<Request, FesError> {
     let budget_words = opt_usize(obj, "budget_words")?
         .map(validate_budget_words)
         .transpose()?;
-    let claim_ttl_secs = opt_u64(obj, "claim_ttl_secs")?
-        .map(validate_lease_ttl_secs)
-        .transpose()?;
     Ok(Request::Orient(OrientRequest {
         kb: opt_str(obj, "kb")?,
         profile: opt_str(obj, "profile")?,
         id: opt_str(obj, "id")?,
         budget_words,
-        claim_worker: opt_str(obj, "claim_worker")?,
-        claim_ttl_secs,
-        claim_durable: opt_bool(obj, "claim_durable")?.unwrap_or(false),
+        claim_worker: None,
+        claim_ttl_secs: None,
+        claim_durable: false,
         cold_copy: opt_bool(obj, "cold_copy")?.unwrap_or(false),
         strip_sections: opt_str_list(obj, "strip_sections")?,
         from_index: opt_bool(obj, "from_index")?.unwrap_or(false),
@@ -213,4 +232,40 @@ fn build_lint(obj: &Obj) -> Result<Request, FesError> {
         permissive: opt_bool(obj, "permissive")?.unwrap_or(false),
         summary: opt_bool(obj, "summary")?.unwrap_or(false),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_mcp_request;
+    use serde_json::json;
+
+    #[test]
+    fn kb_orient_rejects_claim_arguments_and_points_at_queue_act() {
+        for key in ["claim_worker", "claim_ttl_secs", "claim_durable"] {
+            let val = if key == "claim_worker" {
+                json!("w")
+            } else if key == "claim_durable" {
+                json!(true)
+            } else {
+                json!(60)
+            };
+            let err = build_mcp_request(
+                "kb_orient",
+                &json!({"id": "x", key: val}),
+                std::path::Path::new("."),
+            )
+            .unwrap_err();
+            assert_eq!(err.code, fes2_model::ErrorCode::InvalidArgument);
+            assert!(err.message.contains("queue_act"), "{}", err.message);
+        }
+        // A null value is still an unknown argument now that kb_orient has no claim_* schema.
+        let null_arg = build_mcp_request(
+            "kb_orient",
+            &json!({"id": "x", "claim_worker": null}),
+            std::path::Path::new("."),
+        );
+        assert!(null_arg.is_err());
+        let ok = build_mcp_request("kb_orient", &json!({"id": "x"}), std::path::Path::new("."));
+        assert!(ok.is_ok());
+    }
 }

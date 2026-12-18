@@ -427,11 +427,10 @@ fn summarize_query(q: &QueryOutcome) -> String {
             .map(|s| format!(" score={s:.3}"))
             .unwrap_or_default();
         lines.push(format!(
-            "  {} [{}] ({}) [hash={}]{score_tag} — {}",
+            "  {} [{}] ({}){score_tag} — {}",
             h.entry_ref,
             ep_label(h.epistemic_state),
             h.entry_type,
-            h.content_hash,
             h.title
         ));
         if let Some(fline) = format_domain_fields_inline(&h.fields) {

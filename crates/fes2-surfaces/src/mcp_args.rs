@@ -1,6 +1,6 @@
 //! Schema-driven JSON argument validation and typed extractors for MCP tool calls.
 
-use crate::mcp_schemas::tool_definitions;
+use crate::mcp_schemas::validation_definitions;
 use fes2_model::param_bounds::{rank_suggestions, unknown_argument_error};
 use fes2_model::{ErrorCode, FesError, WhereClause};
 use serde_json::{Map, Value};
@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 pub(crate) type Obj = Map<String, Value>;
 
 pub(crate) fn validate_mcp_args_against_schema(name: &str, obj: &Obj) -> Result<(), FesError> {
-    let defs = tool_definitions();
+    let defs = validation_definitions();
     let Some(tool) = defs
         .iter()
         .find(|t| t.get("name").and_then(Value::as_str) == Some(name))
