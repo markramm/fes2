@@ -59,32 +59,30 @@ fn summarize_item_spec(item: &FieldItemSpec) -> String {
 
 fn summarize_field_spec(fspec: &FieldSpec) -> String {
     let req = if fspec.required { " (required)" } else { "" };
-    if matches!(fspec.field_type, FieldType::Select) {
-        format!("select[{}]{req}", fspec.options.join("|"))
+    let det = if fspec.detail { " (detail)" } else { "" };
+    let base = if matches!(fspec.field_type, FieldType::Select) {
+        format!("select[{}]", fspec.options.join("|"))
     } else if !fspec.target_types.is_empty() {
-        format!(
-            "{:?}->[{}]{req}",
-            fspec.field_type,
-            fspec.target_types.join("|")
-        )
+        format!("{:?}->[{}]", fspec.field_type, fspec.target_types.join("|"))
     } else if matches!(fspec.field_type, FieldType::Object) && !fspec.properties.is_empty() {
         let props: Vec<String> = fspec
             .properties
             .iter()
             .map(|(pk, pv)| format!("{pk}:{}", summarize_field_spec(pv)))
             .collect();
-        format!("Object{{{}}}{req}", props.join(", "))
+        format!("Object{{{}}}", props.join(", "))
     } else if matches!(fspec.field_type, FieldType::List) {
         if let Some(item) = &fspec.items {
-            format!("List[{}]{req}", summarize_item_spec(item))
+            format!("List[{}]", summarize_item_spec(item))
         } else if !fspec.options.is_empty() {
-            format!("List[{}]{req}", fspec.options.join("|"))
+            format!("List[{}]", fspec.options.join("|"))
         } else {
-            format!("List{req}")
+            "List".to_owned()
         }
     } else {
-        format!("{:?}{req}", fspec.field_type)
-    }
+        format!("{:?}", fspec.field_type)
+    };
+    format!("{base}{req}{det}")
 }
 
 fn collect_protocol_bound_fields(tspec: &TypeSpec) -> BTreeMap<String, Vec<String>> {

@@ -121,6 +121,7 @@ fn park_normalizes_unpadded_retest_after_date_and_review_requires_review_state()
             from_index: false,
             with_meta_fields: false,
             outline: false,
+            ..Default::default()
         }))
         .unwrap()
     else {

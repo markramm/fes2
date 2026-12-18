@@ -1,6 +1,8 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
-use crate::ops_orient_budget::{enforce_focal_budget, push_budgeted_hit, FocalBudgetParams};
+use crate::ops_orient_budget::{
+    enforce_focal_budget, omit_orient_detail_fields, push_budgeted_hit, FocalBudgetParams,
+};
 use crate::ops_read::{locate_entry, locate_indexed_entry};
 use crate::ops_schema::{summarize_schema_relations, summarize_schema_types};
 use fes2_index::{compute_epistemic_summary, summarize_kb_counts, SqliteIndex};
@@ -208,6 +210,15 @@ pub(crate) fn finish_single_arg_orient(
         );
     }
     let mut left_out = Vec::new();
+    if !input.req.cold_copy {
+        omit_orient_detail_fields(
+            &mut input.focal,
+            input.schema_opt,
+            "focal_entry",
+            &[],
+            &mut left_out,
+        );
+    }
     let mut used_words = match input.req.budget_words {
         Some(budget) => enforce_focal_budget(
             &mut input.focal,
@@ -232,7 +243,9 @@ pub(crate) fn finish_single_arg_orient(
         for (_, dst_kb, dst_id) in
             index.outgoing_links_in_scope(input.kb_name, input.clean_id, input.scope)?
         {
-            if let Some(hit) = load_hit_for_orient(index, input.scope, &dst_kb, &dst_id) {
+            if let Some(hit) =
+                load_hit_for_orient(scoped, index, input.scope, (&dst_kb, &dst_id), &[])
+            {
                 push_budgeted_hit(
                     &mut sections,
                     &mut left_out,
@@ -246,7 +259,9 @@ pub(crate) fn finish_single_arg_orient(
         for (_, src_kb, src_id) in
             index.incoming_links_in_scope(input.kb_name, input.clean_id, input.scope)?
         {
-            if let Some(hit) = load_hit_for_orient(index, input.scope, &src_kb, &src_id) {
+            if let Some(hit) =
+                load_hit_for_orient(scoped, index, input.scope, (&src_kb, &src_id), &[])
+            {
                 push_budgeted_hit(
                     &mut sections,
                     &mut left_out,
@@ -285,14 +300,24 @@ pub(crate) fn finish_single_arg_orient(
 }
 
 pub(crate) fn load_hit_for_orient(
+    scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     scope: &ReadScope,
-    kb: &str,
-    id: &str,
+    (kb, id): (&str, &str),
+    allowed_fields: &[String],
 ) -> Option<EntryHit> {
     let summary_row = index.get_entry_summary(kb, id)?;
     let ep = compute_epistemic_summary(index, kb, id, scope).ok()?;
-    let fields = serde_json::from_str(&summary_row.fields_json).unwrap_or_default();
+    let mut fields: BTreeMap<String, serde_json::Value> =
+        serde_json::from_str(&summary_row.fields_json).unwrap_or_default();
+    let schema_opt = scoped
+        .resolve_kb_for(Some(kb), Capability::Read)
+        .ok()
+        .map(KbHandle::schema);
+    fields.retain(|k, _| {
+        !fes2_model::is_detail_field(schema_opt, &summary_row.entry_type, k)
+            || allowed_fields.iter().any(|allowed| allowed == k)
+    });
     Some(EntryHit {
         entry_ref: format!("{kb}:{id}"),
         kb: kb.to_owned(),

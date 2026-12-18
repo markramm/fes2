@@ -4,8 +4,9 @@ pub(crate) mod cold;
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::ops_orient_budget::{
-    apply_focal_section_filters, apply_section_caps_and_budget, effective_priority_kinds,
-    enforce_focal_budget, FocalBudgetParams, SectionBudgetTracker,
+    apply_focal_section_filters, apply_profile_meta_tail_filters, apply_section_caps_and_budget,
+    effective_priority_kinds, enforce_focal_budget, omit_orient_detail_fields, FocalBudgetParams,
+    SectionBudgetTracker,
 };
 use crate::ops_orient_file::{load_file_section_hits, FileSectionCtx};
 use crate::ops_orient_index::{
@@ -15,8 +16,8 @@ use crate::ops_orient_index::{
     SingleArgOrientInput,
 };
 use crate::ops_orient_sources::{
-    collect_hub_field_names, extract_direct_field_refs, filter_meta_tail_with_caps,
-    record_omitted_meta_left_out, resolve_entry_refs_from_template, resolve_sibling_refs,
+    collect_hub_field_names, extract_direct_field_refs, resolve_entry_refs_from_template,
+    resolve_sibling_refs,
 };
 use crate::ops_read::{
     load_entry_projection, load_entry_projection_from_index, locate_entry, locate_indexed_entry,
@@ -195,26 +196,32 @@ fn prepare_profile_focal(
     let focal_sec_name = focal_sec_opt.map_or("focal_entry", |s| s.name.as_str());
     let budget = req.budget_words.unwrap_or(prof.budget_words);
     let priority_kinds = effective_priority_kinds(prof, focal_sec_opt);
+    let mut pinned_keep_owned = prof.fields.clone();
+    if let Some(focal_sec) = focal_sec_opt {
+        for f in &focal_sec.keep {
+            if !pinned_keep_owned.contains(f) {
+                pinned_keep_owned.push(f.clone());
+            }
+        }
+    }
     if req.cold_copy {
         cold::strip_for_cold_copy(focal, Some(handle), &req.strip_sections);
         if req.budget_words.is_none() {
             left_out.clear();
             return focal.body.split_whitespace().count();
         }
-    } else if let Some(focal_sec) = focal_sec_opt {
-        apply_focal_section_filters(focal, prof, focal_sec, left_out);
-    } else if prof.meta_tail_cap_words.is_some() || !prof.priority_kinds.is_empty() {
-        let records = std::mem::take(&mut focal.meta_tail);
-        let (selected, omitted) = filter_meta_tail_with_caps(
-            records,
-            &BTreeMap::new(),
-            prof.meta_tail_cap_words,
-            &prof.priority_kinds,
+    } else {
+        omit_orient_detail_fields(
+            focal,
+            Some(handle.schema()),
+            focal_sec_name,
+            &pinned_keep_owned,
+            left_out,
         );
-        focal.meta_tail = selected;
-        if !omitted.is_empty() {
-            record_omitted_meta_left_out(&focal.kb, &focal.id, focal_sec_name, &omitted, left_out);
-            focal.meta_tail_omitted = omitted;
+        if let Some(focal_sec) = focal_sec_opt {
+            apply_focal_section_filters(focal, prof, focal_sec, left_out);
+        } else {
+            apply_profile_meta_tail_filters(focal, prof, focal_sec_name, left_out);
         }
     }
 
@@ -229,7 +236,6 @@ fn prepare_profile_focal(
             .and_then(|s| s.cap_words)
             .map_or(budget, |c| c.min(budget))
     };
-    let pinned_keep = focal_sec_opt.map_or(&[][..], |s| s.keep.as_slice());
     let used_words = enforce_focal_budget(
         focal,
         &FocalBudgetParams {
@@ -238,7 +244,7 @@ fn prepare_profile_focal(
             budget: focal_budget,
             profile_budget: budget,
             priority_kinds,
-            pinned_keep,
+            pinned_keep: &pinned_keep_owned,
             cold_copy: req.cold_copy,
         },
         left_out,
@@ -371,7 +377,7 @@ fn evaluate_profile_section(
             if !scope.contains(&tkb) {
                 continue;
             }
-            if let Some(hit) = load_hit_for_orient(index, scope, &tkb, &tid) {
+            if let Some(hit) = load_hit_for_orient(scoped, index, scope, (&tkb, &tid), &sec.keep) {
                 loaded.push(hit);
             }
         }

@@ -187,6 +187,7 @@ fn item_spec_as_field_spec(item: &FieldItemSpec) -> FieldSpec {
     FieldSpec {
         field_type: item.item_type,
         required: false,
+        detail: false,
         options: item.options.clone(),
         default: None,
         format: None,

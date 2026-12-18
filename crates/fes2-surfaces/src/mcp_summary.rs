@@ -7,6 +7,7 @@ use crate::mcp_summary_detail::{
 use crate::render_artifact::{
     summarize_artifact_attach_mcp, summarize_artifact_slice_mcp, summarize_artifact_verify_mcp,
 };
+use crate::render_claims::summarize_claims_mcp;
 use crate::render_json::{entry_fields_hide_mask, EntryFieldsHideMask};
 use crate::render_outline::{append_query_transparency_text, render_entry_outline_text};
 use fes2_model::{
@@ -56,6 +57,7 @@ fn summarize_outcome_with_mask(
         ),
         Outcome::Write(w) => summarize_write(w),
         Outcome::Meta(m) => summarize_meta(m),
+        Outcome::Claims(c) => summarize_claims_mcp(c),
         Outcome::MetaStaleDiff(m) => summarize_meta_stale_diff(m),
         Outcome::MetaInline(m) => format!(
             "[{}] meta inline (dry_run={}): scanned={}, updated={}",
@@ -483,6 +485,9 @@ fn summarize_entry(e: &EntryProjection, hide_fields: bool) -> String {
     }
     if let Some(mf) = e.meta_fields.as_ref().filter(|m| !m.is_empty()) {
         lines.push(format!("meta_fields: {}", format_all_fields_inline(mf)));
+    }
+    if !e.omitted.is_empty() {
+        lines.push(format!("omitted: {}", e.omitted.join(", ")));
     }
     for comp in &e.epistemic.compromised_premises {
         lines.push(format!(

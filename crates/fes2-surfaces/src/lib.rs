@@ -42,6 +42,7 @@ pub mod daemon_watch;
 pub mod mcp;
 mod mcp_args;
 mod mcp_queue_tools;
+mod mcp_read_builders;
 mod mcp_schemas;
 mod mcp_summary;
 mod mcp_summary_detail;
@@ -51,6 +52,7 @@ mod mcp_write_tools;
 mod proviso_common;
 pub mod render;
 mod render_artifact;
+mod render_claims;
 mod render_json;
 mod render_markdown;
 mod render_markdown_ops;
@@ -186,6 +188,7 @@ fn render_view_for_command(cmd: &Commands) -> RenderView {
         };
     RenderView {
         hide_entry_fields: false,
+        projected_fields: matches!(cmd, Commands::Get { fields, .. } if !fields.is_empty()),
         tags_only: matches!(cmd, Commands::Tags(_)),
         meta_latest_only: matches!(cmd, Commands::Meta(MetaSubcommand::Log { .. })),
         meta_compact,
@@ -335,6 +338,7 @@ fn dispatch_transport_command(
         | Commands::Move { .. }
         | Commands::Delete { .. }
         | Commands::Meta(_)
+        | Commands::Claims(_)
         | Commands::Artifact(_)
         | Commands::Queue(_)
         | Commands::Commit { .. }
@@ -464,6 +468,7 @@ fn exec_batch_step(
         | Request::MetaAppend(_)
         | Request::MetaResolve(_)
         | Request::MetaList(_)
+        | Request::Claims(_)
         | Request::MetaStaleDiff(_)
         | Request::MetaIngestProviso(_)
         | Request::MetaInline(_)

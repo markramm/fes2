@@ -77,7 +77,9 @@ fn read_query_tools() -> Vec<Value> {
                     "include_fields": { "type": "boolean", "description": "Include frontmatter 'fields' map in projection (defaults to true; set false for body-only)." },
                     "with_meta_fields": { "type": "boolean", "description": "Rebuild declared 'meta_fields' from .kb/meta/ under a separate 'meta_fields' key (never mixed into 'fields')." },
                     "from_index": { "type": "boolean", "description": "Read indexed entry metadata, body, and epistemic status from SQLite cache when the source KB folder is unreadable." },
-                    "outline": { "type": "boolean", "description": "Return heading hierarchy, line spans, and ^block-id anchors in 'outline' while omitting full 'body' text (defaults to false)." }
+                    "outline": { "type": "boolean", "description": "Return heading hierarchy, line spans, and ^block-id anchors in 'outline' while omitting full 'body' text (defaults to false)." },
+                    "include": { "type": "array", "items": { "type": "string" }, "description": "Opt-in detail fields or meta records to include (e.g. ['claims', 'meta'], ['all'], or a detail:true field name)." },
+                    "fields": { "type": "array", "items": { "type": "string" }, "description": "Specific frontmatter field names to project onto the entry (conflicts with include_fields=false)." }
                 },
                 "additionalProperties": false
             }),
@@ -205,30 +207,38 @@ fn read_graph_tools() -> Vec<Value> {
         ),
         tool_def(
             "kb_meta_list",
-            "List companion .kb/meta/ records and live verification freshness for an entry, filter to stale records (stale_only=true), or compute prior-vs-current stale verification diffs (stale_diff=true).",
+            "List companion .kb/meta/ records and live verification freshness for an entry, filter to stale records (stale_only=true), compute prior-vs-current stale verification diffs (stale_diff=true), or inspect joined entry claims via view='claims'.",
             json!({
                 "type": "object",
                 "required": ["id"],
                 "properties": {
                     "kb": { "type": "string", "description": "Optional knowledge base name when 'id' is unqualified." },
                     "id": { "type": "string", "description": "Entry ID or 'kb:id' handle." },
+                    "view": {
+                        "type": "string",
+                        "enum": crate::mcp_read_builders::VALID_META_LIST_VIEWS,
+                        "description": "View to return: 'meta' (default; .kb/meta/ records) or 'claims' (entry claims joined with active .kb/meta/ verification state)."
+                    },
                     "kind": {
                         "type": "string",
                         "enum": MetaKind::ALL_NAMES,
-                        "description": "Optional filter by meta record kind (cannot be combined with stale_diff=true)."
+                        "description": "Optional filter by meta record kind (valid when view='meta'; cannot be combined with stale_diff=true)."
                     },
                     "stale_only": {
                         "type": "boolean",
-                        "description": "Filter returned meta records to stale verifications only (defaults to false; cannot be combined with stale_diff=true)."
+                        "description": "Filter returned meta records to stale verifications only (valid when view='meta'; defaults to false; cannot be combined with stale_diff=true)."
                     },
                     "stale_diff": {
                         "type": "boolean",
-                        "description": "Compute structured prior-vs-current anchor diffs for stale verifications instead of listing raw records (defaults to false)."
+                        "description": "Compute structured prior-vs-current anchor diffs for stale verifications instead of listing raw records (valid when view='meta'; defaults to false)."
                     },
                     "record_id": {
                         "type": "string",
                         "description": "For stale_diff=true: restrict stale anchor diff output to one specific verification record ID ('m-...')."
-                    }
+                    },
+                    "claim_outcome": { "type": "string", "description": "For view='claims': filter claims by verification outcome (e.g. 'verified', 'supported', 'stale', 'unverified')." },
+                    "claim_read": { "type": "string", "description": "For view='claims': filter claims by read status (e.g. 'fetched', 'unread')." },
+                    "claim_type": { "type": "string", "description": "For view='claims': filter claims by claim type." }
                 },
                 "additionalProperties": false
             }),

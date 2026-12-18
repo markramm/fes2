@@ -433,6 +433,7 @@ fn plain_field_spec(field_type: FieldType) -> FieldSpec {
     FieldSpec {
         field_type,
         required: false,
+        detail: false,
         options: Vec::new(),
         default: None,
         format: None,

@@ -4,20 +4,19 @@ use crate::mcp_args::{
     Obj,
 };
 use crate::mcp_queue_tools::{build_queue_act, build_queue_inspect};
+use crate::mcp_read_builders::{build_get, build_meta_list};
 use crate::mcp_write_tools::{
     build_create, build_delete, build_feedback, build_meta_append, build_move, build_patch,
-    parse_meta_kind,
 };
 use fes2_model::param_bounds::{
     parse_epistemic_state, parse_search_mode, validate_budget_words, validate_lease_ttl_secs,
-    validate_lint_limit, validate_lint_severity, validate_max_body_lines, validate_neighbor_depth,
+    validate_lint_limit, validate_lint_severity, validate_neighbor_depth,
     validate_neighbor_direction, validate_neighbor_limit, validate_query_limit,
     validate_query_offset,
 };
 use fes2_model::{
-    ErrorCode, FesError, GetRequest, LintRequest, MetaListRequest, MetaStaleDiffRequest,
-    NeighborsRequest, OrientRequest, QueryRequest, Request, SchemaRequest, SearchMode,
-    SectionRequest,
+    ErrorCode, FesError, LintRequest, NeighborsRequest, OrientRequest, QueryRequest, Request,
+    SchemaRequest, SearchMode, SectionRequest,
 };
 use serde_json::{Map, Value};
 use std::path::Path;
@@ -157,56 +156,6 @@ fn build_query(obj: &Obj) -> Result<Request, FesError> {
     }))
 }
 
-fn build_get(obj: &Obj) -> Result<Request, FesError> {
-    let kb = opt_str(obj, "kb")?;
-    let max_body_lines = opt_usize(obj, "max_body_lines")?
-        .map(validate_max_body_lines)
-        .transpose()?;
-    let include_fields = opt_bool(obj, "include_fields")?.unwrap_or(true);
-    let with_meta_fields = opt_bool(obj, "with_meta_fields")?.unwrap_or(false);
-    let from_index = opt_bool(obj, "from_index")?.unwrap_or(false);
-    let outline = opt_bool(obj, "outline")?.unwrap_or(false);
-    let has_ids = obj.get("ids").is_some_and(|v| !v.is_null());
-    if has_ids {
-        if obj.get("id").is_some_and(|v| !v.is_null()) {
-            return Err(FesError::new(
-                ErrorCode::InvalidArgument,
-                "specify either 'id' or 'ids', not both",
-            ));
-        }
-        let ids = opt_str_list(obj, "ids")?;
-        if ids.is_empty() {
-            return Err(FesError::new(
-                ErrorCode::InvalidArgument,
-                "argument 'ids' must not be empty",
-            ));
-        }
-        return Ok(Request::GetMany(
-            ids.into_iter()
-                .map(|id| GetRequest {
-                    kb: kb.clone(),
-                    id,
-                    max_body_lines,
-                    include_fields,
-                    with_meta_fields,
-                    from_index,
-                    outline,
-                })
-                .collect(),
-        ));
-    }
-    let id = req_str(obj, "id")?;
-    Ok(Request::Get(GetRequest {
-        kb,
-        id,
-        max_body_lines,
-        include_fields,
-        with_meta_fields,
-        from_index,
-        outline,
-    }))
-}
-
 fn build_section(obj: &Obj) -> Result<Request, FesError> {
     let heading = opt_str(obj, "heading")?;
     let block = opt_str(obj, "block")?;
@@ -262,38 +211,5 @@ fn build_lint(obj: &Obj) -> Result<Request, FesError> {
         limit,
         permissive: opt_bool(obj, "permissive")?.unwrap_or(false),
         summary: opt_bool(obj, "summary")?.unwrap_or(false),
-    }))
-}
-
-fn build_meta_list(obj: &Obj) -> Result<Request, FesError> {
-    let stale_diff = opt_bool(obj, "stale_diff")?.unwrap_or(false);
-    if stale_diff {
-        reject_unknown_for_action(
-            obj,
-            "kb_meta_list",
-            "stale_diff",
-            &["kb", "id", "stale_diff", "record_id"],
-        )?;
-        return Ok(Request::MetaStaleDiff(MetaStaleDiffRequest {
-            kb: opt_str(obj, "kb")?,
-            id: req_str(obj, "id")?,
-            record_id: opt_str(obj, "record_id")?,
-        }));
-    }
-    reject_unknown_for_action(
-        obj,
-        "kb_meta_list",
-        "list",
-        &["kb", "id", "kind", "stale_only", "stale_diff"],
-    )?;
-    let kind = match opt_str(obj, "kind")? {
-        Some(raw) => Some(parse_meta_kind(&raw)?),
-        None => None,
-    };
-    Ok(Request::MetaList(MetaListRequest {
-        kb: opt_str(obj, "kb")?,
-        id: req_str(obj, "id")?,
-        kind,
-        stale_only: opt_bool(obj, "stale_only")?.unwrap_or(false),
     }))
 }

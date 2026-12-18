@@ -50,6 +50,14 @@ pub(crate) fn validate_orient_profile(
             format!("orient_profile '{prof_name}' meta_tail_cap_words must be >= 1"),
         ));
     }
+    for field in &prof.fields {
+        if field.trim().is_empty() {
+            return Err(FesError::new(
+                ErrorCode::SchemaMismatch,
+                format!("orient_profile '{prof_name}' fields entries must be non-empty strings"),
+            ));
+        }
+    }
     for kind in &prof.priority_kinds {
         validate_meta_kind_name(
             &format!("orient_profile '{prof_name}' priority_kinds"),

@@ -232,6 +232,7 @@ fn sample_every_request_json() -> &'static [&'static str] {
         r#"{"op":"meta_append","params":{"id":"a","kind":"comment","note":"n"}}"#,
         r#"{"op":"meta_resolve","params":{"id":"a","challenge_id":"m-1-0","note":"n"}}"#,
         r#"{"op":"meta_list","params":{"id":"a"}}"#,
+        r#"{"op":"claims","params":{"id":"a"}}"#,
         r#"{"op":"meta_stale_diff","params":{"id":"a"}}"#,
         r#"{"op":"meta_ingest_proviso","params":{"id":"a","mode":"sweep","payload":{}}}"#,
         r#"{"op":"meta_inline","params":{"dry_run":true}}"#,

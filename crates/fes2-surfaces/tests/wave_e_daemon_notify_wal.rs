@@ -170,6 +170,7 @@ fn build_worker_read_request(worker_idx: usize) -> Request {
             from_index: false,
             with_meta_fields: false,
             outline: false,
+            ..Default::default()
         }),
         3 => Request::Orient(OrientRequest {
             kb: Some("public".into()),
@@ -233,6 +234,7 @@ fn assert_concurrent_reader_worker(
             from_index: false,
             with_meta_fields: false,
             outline: false,
+            ..Default::default()
         }),
     )
     .map_err(|e| format!("secret get rpc transport: {e}"))?;
@@ -344,11 +346,8 @@ fn concurrent_daemon_reads_bypass_write_session_lock_and_preserve_authz() -> Tes
         &Request::Get(GetRequest {
             kb: Some("public".into()),
             id: "p-fresh".into(),
-            max_body_lines: None,
-            include_fields: true,
             from_index: true,
-            with_meta_fields: false,
-            outline: false,
+            ..Default::default()
         }),
     )?;
     assert_eq!(got["ok"], true);
@@ -434,6 +433,7 @@ fn notify_watcher_detects_external_md_edit_without_polling_and_shuts_down_cleanl
             from_index: true,
             with_meta_fields: false,
             outline: false,
+            ..Default::default()
         }),
     )?;
     assert_eq!(got["ok"], true);

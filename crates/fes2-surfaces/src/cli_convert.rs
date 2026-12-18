@@ -11,9 +11,9 @@ use fes2_model::param_bounds::{
     validate_neighbor_depth, validate_neighbor_limit,
 };
 use fes2_model::{
-    CacheGcRequest, CommitRequest, DeleteRequest, ErrorCode, FeedbackRequest, FesError, GetRequest,
-    InitRequest, LintRequest, MoveRequest, NeighborsRequest, OrientRequest, Request, SchemaRequest,
-    SectionRequest,
+    CacheGcRequest, ClaimsRequest, CommitRequest, DeleteRequest, ErrorCode, FeedbackRequest,
+    FesError, GetRequest, InitRequest, LintRequest, MoveRequest, NeighborsRequest, OrientRequest,
+    Request, SchemaRequest, SectionRequest,
 };
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -27,6 +27,13 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
         Commands::Create(c) => build_create_request(c, base_cwd),
         Commands::Patch(p) => build_patch_request(p),
         Commands::Meta(m) => build_meta_request(m, base_cwd),
+        Commands::Claims(c) => Ok(Request::Claims(ClaimsRequest {
+            kb: c.kb,
+            id: c.id,
+            outcome: c.outcome,
+            read: c.read,
+            claim_type: c.claim_type,
+        })),
         Commands::Artifact(a) => build_artifact_request(a, base_cwd),
         Commands::Queue(q) => q.into_request(),
         Commands::Migrate(m) => build_migrate_request(m, base_cwd),
@@ -110,27 +117,7 @@ fn into_core_request(cmd: Commands, base_cwd: &Path) -> Result<Request, FesError
             template,
         } => Ok(build_init_request(base_cwd, dir, name, template)),
         Commands::Orient { .. } => build_orient_request(cmd),
-        Commands::Get {
-            targets,
-            kb,
-            path,
-            max_lines,
-            no_fields,
-            with_meta_fields,
-            from_index,
-            outline,
-        } => build_get_request(
-            targets,
-            GetCliOptions {
-                kb,
-                path_override: path,
-                max_lines,
-                include_fields: !no_fields,
-                with_meta_fields,
-                from_index,
-                outline,
-            },
-        ),
+        Commands::Get { .. } => build_get_cmd(cmd),
         Commands::Section {
             id,
             selector,
@@ -178,6 +165,7 @@ fn into_core_request(cmd: Commands, base_cwd: &Path) -> Result<Request, FesError
         | Commands::Create(_)
         | Commands::Patch(_)
         | Commands::Meta(_)
+        | Commands::Claims(_)
         | Commands::Artifact(_)
         | Commands::Queue(_)
         | Commands::Migrate(_)
@@ -333,6 +321,43 @@ struct GetCliOptions {
     with_meta_fields: bool,
     from_index: bool,
     outline: bool,
+    include: Vec<String>,
+    fields: Vec<String>,
+}
+
+fn build_get_cmd(cmd: Commands) -> Result<Request, FesError> {
+    let Commands::Get {
+        targets,
+        kb,
+        path,
+        max_lines,
+        no_fields,
+        with_meta_fields,
+        from_index,
+        outline,
+        include,
+        fields,
+    } = cmd
+    else {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "unexpected command dispatched to build_get_cmd",
+        ));
+    };
+    build_get_request(
+        targets,
+        GetCliOptions {
+            kb,
+            path_override: path,
+            max_lines,
+            include_fields: !no_fields,
+            with_meta_fields,
+            from_index,
+            outline,
+            include,
+            fields,
+        },
+    )
 }
 
 fn build_get_request(raw_ids: Vec<String>, opts: GetCliOptions) -> Result<Request, FesError> {
@@ -344,9 +369,17 @@ fn build_get_request(raw_ids: Vec<String>, opts: GetCliOptions) -> Result<Reques
         with_meta_fields,
         from_index,
         outline,
+        include,
+        fields,
     } = opts;
     if let Some(lines) = max_lines {
         validate_max_body_lines(lines)?;
+    }
+    if !include_fields && !fields.is_empty() {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "cannot combine --no-fields (include_fields: false) with --fields",
+        ));
     }
     if let Some(raw_path) = path_override {
         let clean_path = raw_path.trim();
@@ -370,6 +403,8 @@ fn build_get_request(raw_ids: Vec<String>, opts: GetCliOptions) -> Result<Reques
             with_meta_fields,
             from_index,
             outline,
+            include,
+            fields,
         }));
     }
     let mut expanded = Vec::new();
@@ -404,6 +439,8 @@ fn build_get_request(raw_ids: Vec<String>, opts: GetCliOptions) -> Result<Reques
             with_meta_fields,
             from_index,
             outline,
+            include,
+            fields,
         }))
     } else {
         let reqs = expanded
@@ -416,6 +453,8 @@ fn build_get_request(raw_ids: Vec<String>, opts: GetCliOptions) -> Result<Reques
                 with_meta_fields,
                 from_index,
                 outline,
+                include: include.clone(),
+                fields: fields.clone(),
             })
             .collect();
         Ok(Request::GetMany(reqs))

@@ -52,6 +52,7 @@ pub(crate) fn extract_scoped_kbs(req: &Request) -> Option<Vec<String>> {
         | Request::Get(_)
         | Request::GetMany(_)
         | Request::MetaList(_)
+        | Request::Claims(_)
         | Request::MetaStaleDiff(_)
         | Request::Neighbors(_)
         | Request::Lint(_)

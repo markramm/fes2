@@ -2,6 +2,7 @@ use crate::artifact::{
     ArtifactAttachLayerRequest, ArtifactAttachRequest, ArtifactIngestProvisoRequest,
     ArtifactSliceRequest, ArtifactVerifyRequest,
 };
+use crate::claims::ClaimsRequest;
 use crate::epistemic::EpistemicState;
 use crate::meta::{MetaIngestProvisoRequest, MetaInlineRequest, MetaKind, MetaStaleDiffRequest};
 use crate::queue::{
@@ -154,6 +155,10 @@ pub struct GetRequest {
     pub from_index: bool,
     #[serde(default)]
     pub outline: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub include: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<String>,
 }
 
 impl Default for GetRequest {
@@ -166,6 +171,8 @@ impl Default for GetRequest {
             with_meta_fields: false,
             from_index: false,
             outline: false,
+            include: Vec::new(),
+            fields: Vec::new(),
         }
     }
 }
@@ -436,6 +443,7 @@ define_request_enum! {
         MetaAppend(MetaAppendRequest) => "meta_append",
         MetaResolve(MetaResolveRequest) => "meta_resolve",
         MetaList(MetaListRequest) => "meta_list",
+        Claims(ClaimsRequest) => "claims",
         MetaStaleDiff(MetaStaleDiffRequest) => "meta_stale_diff",
         MetaIngestProviso(MetaIngestProvisoRequest) => "meta_ingest_proviso",
         MetaInline(MetaInlineRequest) => "meta_inline",

@@ -122,7 +122,7 @@ fn tolerant_meta_reads_preserve_contested_and_verified_while_lint_flags_corrupt_
     })
     .unwrap();
 
-    let Outcome::Entry(got) = eng
+    let Outcome::Entry(got_default) = eng
         .execute(Request::Get(GetRequest {
             id: "claim-1".into(),
             ..GetRequest::default()
@@ -131,10 +131,28 @@ fn tolerant_meta_reads_preserve_contested_and_verified_while_lint_flags_corrupt_
     else {
         panic!("expected Entry");
     };
-    assert_eq!(got.epistemic.state, EpistemicState::Contested);
-    assert_eq!(got.epistemic.verified_anchors, 1);
-    assert_eq!(got.epistemic.open_challenges, 1);
+    assert_eq!(got_default.epistemic.state, EpistemicState::Contested);
+    assert_eq!(got_default.epistemic.verified_anchors, 1);
+    assert_eq!(got_default.epistemic.open_challenges, 1);
+    assert!(got_default.meta_tail.is_empty());
+    assert_eq!(got_default.omitted, vec!["meta_tail".to_owned()]);
+    assert!(got_default
+        .warnings
+        .iter()
+        .any(|w| w.contains("claim-1.jsonl")));
+
+    let Outcome::Entry(got) = eng
+        .execute(Request::Get(GetRequest {
+            id: "claim-1".into(),
+            include: vec!["meta".into()],
+            ..GetRequest::default()
+        }))
+        .unwrap()
+    else {
+        panic!("expected Entry");
+    };
     assert_eq!(got.meta_tail.len(), 2);
+    assert!(got.omitted.is_empty());
     assert!(got.warnings.iter().any(|w| w.contains("claim-1.jsonl")));
 
     let Outcome::Meta(listed) = eng

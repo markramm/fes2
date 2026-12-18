@@ -1,3 +1,4 @@
+use crate::claims::ClaimsRequest;
 use crate::error::{ErrorCode, FesError};
 use crate::meta::{MetaIngestProvisoRequest, MetaKind};
 use crate::param_bounds::{
@@ -8,7 +9,8 @@ use crate::param_bounds::{
     validate_strict_iso_date,
 };
 use crate::request::{
-    LintRequest, MetaAppendRequest, NeighborsRequest, PatchOp, PatchRequest, QueryRequest, Request,
+    GetRequest, LintRequest, MetaAppendRequest, NeighborsRequest, PatchOp, PatchRequest,
+    QueryRequest, Request,
 };
 
 /// Validates all shared numeric, enum, date, and title parameter bounds on a `Request` before dispatch.
@@ -24,20 +26,14 @@ pub fn validate_request_params(request: &Request) -> Result<(), FesError> {
             Ok(())
         }
         Request::Query(req) => validate_query_request(req),
-        Request::Get(req) => {
-            if let Some(lines) = req.max_body_lines {
-                validate_max_body_lines(lines)?;
-            }
-            Ok(())
-        }
+        Request::Get(req) => validate_get_request(req),
         Request::GetMany(reqs) => {
             for req in reqs {
-                if let Some(lines) = req.max_body_lines {
-                    validate_max_body_lines(lines)?;
-                }
+                validate_get_request(req)?;
             }
             Ok(())
         }
+        Request::Claims(req) => validate_claims_request(req),
         Request::Create(req) => {
             validate_non_empty_title(&req.title)?;
             Ok(())
@@ -86,6 +82,65 @@ pub fn validate_request_params(request: &Request) -> Result<(), FesError> {
         | Request::CacheGc(_)
         | Request::Health => Ok(()),
     }
+}
+
+fn validate_get_request(req: &GetRequest) -> Result<(), FesError> {
+    if let Some(lines) = req.max_body_lines {
+        validate_max_body_lines(lines)?;
+    }
+    if !req.include_fields && !req.fields.is_empty() {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "cannot combine --no-fields (include_fields: false) with --fields",
+        ));
+    }
+    if req.include.iter().any(|s| s.trim().is_empty()) {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "get 'include' entries must be non-empty strings",
+        ));
+    }
+    if !req.include_fields {
+        let has_field_include = req.include.iter().any(|s| {
+            let t = s.trim();
+            !t.eq_ignore_ascii_case("meta") && !t.eq_ignore_ascii_case("meta_tail")
+        });
+        if has_field_include {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                "cannot combine --no-fields (include_fields: false) with field includes (only --include meta is allowed with --no-fields)",
+            ));
+        }
+    }
+    if req.fields.iter().any(|s| s.trim().is_empty()) {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "get 'fields' entries must be non-empty strings",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_claims_request(req: &ClaimsRequest) -> Result<(), FesError> {
+    if req.id.trim().is_empty() {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "claims 'id' must not be empty",
+        ));
+    }
+    for (label, val) in [
+        ("outcome", req.outcome.as_deref()),
+        ("read", req.read.as_deref()),
+        ("claim_type", req.claim_type.as_deref()),
+    ] {
+        if val.is_some_and(|s| s.trim().is_empty()) {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!("claims '{label}' filter must not be empty"),
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn validate_neighbors_request(req: &NeighborsRequest) -> Result<(), FesError> {
@@ -207,6 +262,7 @@ fn validate_queue_request_params(request: &Request) -> Result<(), FesError> {
         | Request::MetaAppend(_)
         | Request::MetaResolve(_)
         | Request::MetaList(_)
+        | Request::Claims(_)
         | Request::MetaStaleDiff(_)
         | Request::MetaIngestProviso(_)
         | Request::MetaInline(_)

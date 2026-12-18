@@ -333,6 +333,7 @@ fn sample_entry_projection() -> EntryProjection {
             verification_status: Some(VerificationStatus::Fresh),
             stale_diff: None,
         }],
+        omitted: Vec::new(),
         meta_tail_omitted: BTreeMap::from([("work_log".into(), 4)]),
         from_index: false,
         warnings: Vec::new(),

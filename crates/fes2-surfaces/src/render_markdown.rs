@@ -3,6 +3,7 @@ use crate::render_artifact::{
     render_artifact_attach_markdown, render_artifact_slice_markdown,
     render_artifact_verify_markdown,
 };
+use crate::render_claims::render_claims_markdown;
 use crate::render_markdown_ops::{
     render_lint_markdown, render_migrate_markdown, render_neighbors_markdown,
     render_schema_markdown, render_sync_markdown, render_tags_markdown,
@@ -34,15 +35,16 @@ pub(crate) fn render_markdown_outcome(outcome: &Outcome, view: RenderView) -> St
     match outcome {
         Outcome::Query(q) if view.tags_only => render_tags_markdown(q),
         Outcome::Query(q) => render_query_markdown(q),
-        Outcome::Entry(e) => render_entry_markdown(e, hide_entry_fields),
+        Outcome::Entry(e) => render_entry_markdown(e, hide_entry_fields, view.projected_fields),
         Outcome::Entries(list) => list
             .iter()
-            .map(|e| render_entry_markdown(e, hide_entry_fields))
+            .map(|e| render_entry_markdown(e, hide_entry_fields, view.projected_fields))
             .collect::<Vec<_>>()
             .join("\n\n---\n\n"),
         Outcome::Orient(o) => render_orient_markdown(o),
         Outcome::Neighbors(n) => render_neighbors_markdown(n),
         Outcome::Meta(m) => render_meta_markdown(m, view),
+        Outcome::Claims(c) => render_claims_markdown(c),
         Outcome::MetaStaleDiff(m) => render_meta_stale_diff_markdown(m),
         Outcome::MetaInline(m) => render_meta_inline_markdown(m),
         Outcome::Lint(l) => render_lint_markdown(l),
@@ -254,13 +256,14 @@ fn render_query_markdown(q: &QueryOutcome) -> String {
     lines.join("\n")
 }
 
-fn render_entry_markdown(e: &EntryProjection, hide_fields: bool) -> String {
-    render_entry_markdown_with_truncation(e, hide_fields, None)
+fn render_entry_markdown(e: &EntryProjection, hide_fields: bool, projected_fields: bool) -> String {
+    render_entry_markdown_with_truncation(e, hide_fields, projected_fields, None)
 }
 
 fn render_entry_markdown_with_truncation(
     e: &EntryProjection,
     hide_fields: bool,
+    projected_fields: bool,
     truncation_notice: Option<String>,
 ) -> String {
     let index_tag = if e.from_index {
@@ -284,12 +287,16 @@ fn render_entry_markdown_with_truncation(
         let domain_fields: Vec<String> = e
             .fields
             .iter()
-            .filter(|(k, _)| !matches!(k.as_str(), "id" | "title" | "type"))
+            .filter(|(k, _)| projected_fields || !matches!(k.as_str(), "id" | "title" | "type"))
             .map(|(k, v)| format!("`{}={}`", s_in(k), s_in(&v.to_string())))
             .collect();
         if !domain_fields.is_empty() {
             lines.push(format!("- Fields: {}", domain_fields.join(", ")));
         }
+    }
+    if !e.omitted.is_empty() {
+        let omitted_items: Vec<String> = e.omitted.iter().map(|s| s_in(s)).collect();
+        lines.push(format!("- omitted: {}", omitted_items.join(", ")));
     }
     if let Some(mf) = e.meta_fields.as_ref().filter(|m| !m.is_empty()) {
         let pairs: Vec<String> = mf
@@ -476,7 +483,9 @@ fn render_orient_markdown(o: &OrientOutcome) -> String {
                 },
             );
         lines.push(String::new());
-        lines.push(render_entry_markdown_with_truncation(focal, false, notice));
+        lines.push(render_entry_markdown_with_truncation(
+            focal, false, false, notice,
+        ));
     }
     for (sec_name, hits) in &o.sections {
         lines.push(String::new());

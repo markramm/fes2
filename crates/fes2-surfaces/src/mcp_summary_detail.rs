@@ -278,6 +278,7 @@ pub(crate) fn summarize_queue_outcome(outcome: &Outcome) -> String {
         | Outcome::Section(_)
         | Outcome::Write(_)
         | Outcome::Meta(_)
+        | Outcome::Claims(_)
         | Outcome::MetaStaleDiff(_)
         | Outcome::MetaInline(_)
         | Outcome::Neighbors(_)

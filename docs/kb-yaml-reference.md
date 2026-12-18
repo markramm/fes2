@@ -104,6 +104,25 @@ types:
 | `ref_list` | List of entry IDs or `<kb>:<id>` handles | `target_types`, `inverse`, `required` |
 | `any` | Any valid JSON/YAML value | `required`, `default` |
 
+Every field type above also accepts `detail: true` (default `false`) to mark heavy frontmatter fields as opt-in on default reads.
+
+### Opt-In Detail Fields (`detail: true`)
+
+Any declared field on a type can set `detail: true` (default `false`) to mark heavy structured frontmatter (such as `claims`, `sources`, `updates`, or large audit tables) as opt-in on default reads:
+
+```yaml
+types:
+  event:
+    fields:
+      claims:  { type: list, detail: true }
+      sources: { type: list, detail: true }
+      updates: { type: list, detail: true }
+```
+
+- **Storage & indexing unchanged:** `detail: true` fields stay in Markdown frontmatter, remain indexed in SQLite, and continue to work in `fes query --where` and `fes query --fields`.
+- **Default `get`:** Omits `detail: true` fields (and `claims` by default) as well as `meta_tail` when `.kb/meta/` records exist, listing omitted names in `EntryProjection.omitted` (JSON) and an `omitted: ...` summary line (Text/Markdown). Pass `--include <field|claims|meta|all>` or `--fields <a,b>` to opt in.
+- **Default `orient`:** Omits `detail: true` fields (and `claims`) from focal frontmatter before budgeting and records them in `left_out`, unless explicitly listed in the orient profile's `fields:` (or the focal section's `keep:` / `fields:`).
+
 ### Nested `object.properties` & `list.items` Sub-Schemas
 
 FeS2 validates nested `object` and `list` structures recursively on `fes create`, `fes patch` (for touched root fields), and `fes lint`:
@@ -351,6 +370,7 @@ orient_profiles:
   dev:
     description: "Developer brief for one backlog item"
     budget_words: 5000                # Required, >= 1.
+    fields: [claims]                  # Optional: opt-in detail fields to keep on the focal entry.
     meta_tail_cap_words: 400          # Optional (alias: meta_tail_words), >= 1.
     priority_kinds: [challenge, review, work_log]
     sections:

@@ -26,6 +26,35 @@ pub(crate) fn effective_priority_kinds<'a>(
     &prof.priority_kinds
 }
 
+pub(crate) fn omit_orient_detail_fields(
+    focal: &mut EntryProjection,
+    schema: Option<&KbSchema>,
+    section_name: &str,
+    allowed_fields: &[String],
+    left_out: &mut Vec<LeftOutItem>,
+) {
+    let to_omit: Vec<String> = focal
+        .fields
+        .keys()
+        .filter(|k| {
+            fes2_model::is_detail_field(schema, &focal.entry_type, k)
+                && !allowed_fields.iter().any(|allowed| allowed == *k)
+        })
+        .cloned()
+        .collect();
+    for fname in to_omit {
+        focal.fields.remove(&fname);
+        if !focal.omitted.contains(&fname) {
+            focal.omitted.push(fname.clone());
+        }
+        left_out.push(LeftOutItem {
+            section: section_name.to_owned(),
+            id: format!("{}:{}", focal.kb, focal.id),
+            reason: format!("omitted detail field '{fname}' (opt-in)"),
+        });
+    }
+}
+
 pub(crate) fn apply_focal_section_filters(
     focal: &mut EntryProjection,
     prof: &OrientProfileSpec,
@@ -33,9 +62,10 @@ pub(crate) fn apply_focal_section_filters(
     left_out: &mut Vec<LeftOutItem>,
 ) {
     if !sec.keep.is_empty() {
-        focal
-            .fields
-            .retain(|k, _| sec.keep.iter().any(|allowed| allowed == k));
+        focal.fields.retain(|k, _| {
+            sec.keep.iter().any(|allowed| allowed == k)
+                || prof.fields.iter().any(|allowed| allowed == k)
+        });
     }
     let word_cap = sec.meta_tail_cap_words.or(prof.meta_tail_cap_words);
     let priority_kinds = effective_priority_kinds(prof, Some(sec));
@@ -46,6 +76,28 @@ pub(crate) fn apply_focal_section_filters(
         focal.meta_tail = selected;
         if !omitted.is_empty() {
             record_omitted_meta_left_out(&focal.kb, &focal.id, &sec.name, &omitted, left_out);
+            focal.meta_tail_omitted = omitted;
+        }
+    }
+}
+
+pub(crate) fn apply_profile_meta_tail_filters(
+    focal: &mut EntryProjection,
+    prof: &OrientProfileSpec,
+    focal_sec_name: &str,
+    left_out: &mut Vec<LeftOutItem>,
+) {
+    if prof.meta_tail_cap_words.is_some() || !prof.priority_kinds.is_empty() {
+        let records = std::mem::take(&mut focal.meta_tail);
+        let (selected, omitted) = filter_meta_tail_with_caps(
+            records,
+            &BTreeMap::new(),
+            prof.meta_tail_cap_words,
+            &prof.priority_kinds,
+        );
+        focal.meta_tail = selected;
+        if !omitted.is_empty() {
+            record_omitted_meta_left_out(&focal.kb, &focal.id, focal_sec_name, &omitted, left_out);
             focal.meta_tail_omitted = omitted;
         }
     }

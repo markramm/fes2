@@ -208,6 +208,7 @@ fn from_index_reads_cached_entries_and_orient_when_source_kb_is_unreadable() {
             from_index: true,
             with_meta_fields: false,
             outline: false,
+            ..Default::default()
         }))
         .unwrap()
     else {
@@ -231,6 +232,7 @@ fn from_index_reads_cached_entries_and_orient_when_source_kb_is_unreadable() {
             from_index: true,
             with_meta_fields: false,
             outline: false,
+            ..Default::default()
         }))
         .unwrap()
     else {

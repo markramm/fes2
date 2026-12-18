@@ -2,7 +2,7 @@ use crate::authz::{Authorizer, ScopedLibrary};
 use crate::library::LibraryContext;
 use crate::ops_sync::{exec_sync, SyncDispatchMeta};
 use crate::{
-    fs_lock, ops_artifact, ops_cache, ops_commit, ops_lint, ops_meta, ops_meta_inline,
+    fs_lock, ops_artifact, ops_cache, ops_claims, ops_commit, ops_lint, ops_meta, ops_meta_inline,
     ops_meta_proviso, ops_migrate, ops_orient, ops_queue, ops_queue_durable, ops_queue_inspect,
     ops_queue_unpark, ops_queue_workflows, ops_read, ops_schema, ops_write,
 };
@@ -23,6 +23,7 @@ pub fn is_read_only_request(request: &Request) -> bool {
         | Request::Query(_)
         | Request::Neighbors(_)
         | Request::MetaList(_)
+        | Request::Claims(_)
         | Request::MetaStaleDiff(_)
         | Request::Lint(_)
         | Request::QueueBoard(_)
@@ -236,6 +237,7 @@ pub(crate) fn dispatch_read_only(
             ops_read::exec_neighbors(scoped, index, &req).map(Outcome::Neighbors)
         }
         Request::MetaList(req) => ops_read::exec_meta_list(scoped, index, &req).map(Outcome::Meta),
+        Request::Claims(req) => ops_claims::exec_claims(scoped, index, &req).map(Outcome::Claims),
         Request::MetaStaleDiff(req) => {
             ops_meta::exec_meta_stale_diff(scoped, index, &req).map(Outcome::MetaStaleDiff)
         }
@@ -339,6 +341,7 @@ pub(crate) fn dispatch_with_index(
             ops_meta::exec_meta_resolve(scoped, index, &req).map(Outcome::Meta)
         }
         Request::MetaList(req) => ops_read::exec_meta_list(scoped, index, &req).map(Outcome::Meta),
+        Request::Claims(req) => ops_claims::exec_claims(scoped, index, &req).map(Outcome::Claims),
         Request::MetaStaleDiff(req) => {
             ops_meta::exec_meta_stale_diff(scoped, index, &req).map(Outcome::MetaStaleDiff)
         }
@@ -508,6 +511,7 @@ fn dispatch_queue_request(
         | Request::MetaAppend(_)
         | Request::MetaResolve(_)
         | Request::MetaList(_)
+        | Request::Claims(_)
         | Request::MetaStaleDiff(_)
         | Request::MetaIngestProviso(_)
         | Request::MetaInline(_)

@@ -5,6 +5,7 @@
 
 pub mod artifact;
 pub mod authz;
+pub mod claims;
 pub mod epistemic;
 pub mod error;
 pub mod glob;
@@ -47,6 +48,9 @@ pub use artifact::{
     SupersededLayerIndex,
 };
 pub use authz::{Capability, ReadScope, RetentionPolicy, StorageKind};
+pub use claims::{
+    is_detail_field, ClaimItem, ClaimVerificationState, ClaimsOutcome, ClaimsRequest,
+};
 pub use epistemic::{CompromisedDep, EpistemicState, EpistemicSummary, MatchVerdict, SpanInfo};
 pub use error::{ErrorCode, ExitCategory, FesError, FieldViolation};
 pub use id::{

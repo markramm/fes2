@@ -94,6 +94,8 @@ struct RawFieldSpec {
     raw_type: String,
     #[serde(default)]
     required: bool,
+    #[serde(default)]
+    detail: bool,
     #[serde(default, alias = "values")]
     options: Vec<String>,
     #[serde(default)]
@@ -125,6 +127,7 @@ impl<'de> Deserialize<'de> for FieldSpec {
         Ok(Self {
             field_type,
             required: raw.required,
+            detail: raw.detail,
             options: raw.options,
             default: raw.default,
             format: raw.format,
