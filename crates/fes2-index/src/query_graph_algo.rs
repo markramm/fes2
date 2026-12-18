@@ -1,20 +1,70 @@
+use crate::protocol_read::scope_in_clause;
 use crate::query_graph::{GraphViaFilter, ScopedEdge};
 use crate::schema_sql::SqliteIndex;
 use crate::sync_entry::sql_err;
 use fes2_model::{split_entry_ref, ErrorCode, FesError, ReadScope};
 use rusqlite::{params, params_from_iter, types::Value as SqlValue};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 const MAX_GRAPH_VISITED: usize = 50_000;
 
-pub(crate) fn load_edges_with_via(
-    index: &SqliteIndex,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EdgeTraversal {
+    Forward,
+    Reverse,
+    Descendants,
+    Ancestors,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct RelationMeta {
+    is_symmetric: bool,
+    parent_is_src: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RelationMetaMap {
+    by_kb: HashMap<String, HashMap<String, RelationMeta>>,
+}
+
+impl RelationMetaMap {
+    fn resolve_edge_meta(&self, edge: &ScopedEdge) -> RelationMeta {
+        let kbs = [
+            edge.via_kb.as_deref(),
+            Some(edge.src_kb.as_str()),
+            Some(edge.dst_kb.as_str()),
+        ];
+        for kb in kbs.into_iter().flatten() {
+            if let Some(meta) = self
+                .by_kb
+                .get(kb)
+                .and_then(|rels| rels.get(edge.relation.as_str()))
+            {
+                return *meta;
+            }
+        }
+        RelationMeta::default()
+    }
+
+    fn edge_uses_parent_src(&self, edge: &ScopedEdge) -> bool {
+        self.resolve_edge_meta(edge).parent_is_src
+    }
+
+    fn edge_is_symmetric(&self, edge: &ScopedEdge) -> bool {
+        self.resolve_edge_meta(edge).is_symmetric
+    }
+}
+
+fn build_edges_sql(
     scope: &ReadScope,
     relations: &[String],
-    via_filter: &GraphViaFilter,
+    via_filter_active: bool,
     force_exclude_wikilinks: bool,
-) -> Result<Vec<ScopedEdge>, FesError> {
-    let conn = index.connection();
+) -> Option<(String, Vec<SqlValue>)> {
+    let (src_in, src_args) = scope_in_clause(scope, "src_kb")?;
+    let (dst_in, dst_args) = scope_in_clause(scope, "dst_kb")?;
+    let (via_in, via_args) = scope_in_clause(scope, "via_kb")?;
+
     let wants_wikilink = !force_exclude_wikilinks && relations.iter().any(|r| r == "wikilink");
     let mut conds = Vec::new();
     let mut args: Vec<SqlValue> = Vec::new();
@@ -28,21 +78,45 @@ pub(crate) fn load_edges_with_via(
     if !wants_wikilink {
         conds.push("source_kind != 'wikilink'".to_owned());
     }
-    let sql = if conds.is_empty() {
+    conds.push(src_in);
+    args.extend(src_args);
+    conds.push(dst_in);
+    args.extend(dst_args);
+    if via_filter_active {
+        conds.push(via_in);
+        args.extend(via_args);
+        conds.push("via_id IS NOT NULL".to_owned());
+    } else {
+        conds.push(format!("(via_kb IS NULL OR {via_in})"));
+        args.extend(via_args);
+    }
+
+    let sql = format!(
         "SELECT src_kb, src_id, relation, dst_kb, dst_id, via_kb, via_id, source_kind
          FROM idx_edge
-         ORDER BY src_kb, src_id, relation, dst_kb, dst_id"
-            .to_owned()
-    } else {
-        format!(
-            "SELECT src_kb, src_id, relation, dst_kb, dst_id, via_kb, via_id, source_kind
-             FROM idx_edge
-             WHERE {}
-             ORDER BY src_kb, src_id, relation, dst_kb, dst_id",
-            conds.join(" AND ")
-        )
+         WHERE {}
+         ORDER BY src_kb, src_id, relation, dst_kb, dst_id",
+        conds.join(" AND ")
+    );
+    Some((sql, args))
+}
+
+pub(crate) fn load_edges_with_via(
+    index: &SqliteIndex,
+    scope: &ReadScope,
+    relations: &[String],
+    via_filter: &GraphViaFilter,
+    force_exclude_wikilinks: bool,
+) -> Result<Vec<ScopedEdge>, FesError> {
+    let Some((sql, args)) = build_edges_sql(
+        scope,
+        relations,
+        via_filter.is_active(),
+        force_exclude_wikilinks,
+    ) else {
+        return Ok(Vec::new());
     };
-    let mut stmt = conn.prepare(&sql).map_err(sql_err)?;
+    let mut stmt = index.connection().prepare(&sql).map_err(sql_err)?;
     let rows = stmt
         .query_map(params_from_iter(args), |r| {
             Ok(ScopedEdge {
@@ -62,14 +136,6 @@ pub(crate) fn load_edges_with_via(
     let mut via_cache: HashMap<(String, String), bool> = HashMap::new();
     for row in rows {
         let e = row.map_err(sql_err)?;
-        if !scope.contains(&e.src_kb) || !scope.contains(&e.dst_kb) {
-            continue;
-        }
-        if let Some(vkb) = &e.via_kb {
-            if !scope.contains(vkb) {
-                continue;
-            }
-        }
         if via_filter.is_active() {
             let (Some(vkb), Some(vid)) = (&e.via_kb, &e.via_id) else {
                 continue;
@@ -125,87 +191,37 @@ fn via_entry_matches(
     Ok(true)
 }
 
-pub(crate) fn load_relation_parents(
+pub(crate) fn load_relation_meta(
     index: &SqliteIndex,
     scope: &ReadScope,
-) -> Result<BTreeMap<(String, String), String>, FesError> {
-    let mut out = BTreeMap::new();
-    let mut stmt = index
-        .connection()
-        .prepare("SELECT kb, relation, parent FROM idx_relation_meta WHERE parent IS NOT NULL")
-        .map_err(sql_err)?;
+) -> Result<RelationMetaMap, FesError> {
+    let Some((kb_in, kb_args)) = scope_in_clause(scope, "kb") else {
+        return Ok(RelationMetaMap::default());
+    };
+    let sql = format!("SELECT kb, relation, topology, parent FROM idx_relation_meta WHERE {kb_in}");
+    let mut meta = RelationMetaMap::default();
+    let mut stmt = index.connection().prepare(&sql).map_err(sql_err)?;
     let rows = stmt
-        .query_map([], |r| {
+        .query_map(params_from_iter(kb_args), |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
+                r.get::<_, Option<String>>(3)?,
             ))
         })
         .map_err(sql_err)?;
     for row in rows {
-        let (kb, rel, parent) = row.map_err(sql_err)?;
-        if scope.contains(&kb) {
-            out.insert((kb, rel), parent);
-        }
+        let (kb, rel, topo, parent) = row.map_err(sql_err)?;
+        meta.by_kb.entry(kb).or_default().insert(
+            rel,
+            RelationMeta {
+                is_symmetric: topo == "symmetric",
+                parent_is_src: parent.as_deref() == Some("src"),
+            },
+        );
     }
-    Ok(out)
-}
-
-fn edge_uses_parent_src(
-    parent_meta: &BTreeMap<(String, String), String>,
-    src_kb: &str,
-    relation: &str,
-) -> bool {
-    if let Some(p) = parent_meta.get(&(src_kb.to_owned(), relation.to_owned())) {
-        return p == "src";
-    }
-    parent_meta
-        .iter()
-        .find(|((_, r), _)| r == relation)
-        .is_some_and(|(_, p)| p == "src")
-}
-
-pub(crate) fn bfs_descendants(
-    edges: &[ScopedEdge],
-    parent_meta: &BTreeMap<(String, String), String>,
-    seeds: &[(String, String)],
-    max_depth: usize,
-) -> BTreeSet<(String, String)> {
-    let mut adj: HashMap<(&str, &str), Vec<(&str, &str)>> = HashMap::new();
-    for e in edges {
-        if edge_uses_parent_src(parent_meta, &e.src_kb, &e.relation) {
-            adj.entry((&e.src_kb, &e.src_id))
-                .or_default()
-                .push((&e.dst_kb, &e.dst_id));
-        } else {
-            adj.entry((&e.dst_kb, &e.dst_id))
-                .or_default()
-                .push((&e.src_kb, &e.src_id));
-        }
-    }
-    run_bounded_bfs(&adj, seeds, max_depth)
-}
-
-pub(crate) fn bfs_ancestors(
-    edges: &[ScopedEdge],
-    parent_meta: &BTreeMap<(String, String), String>,
-    seeds: &[(String, String)],
-    max_depth: usize,
-) -> BTreeSet<(String, String)> {
-    let mut adj: HashMap<(&str, &str), Vec<(&str, &str)>> = HashMap::new();
-    for e in edges {
-        if edge_uses_parent_src(parent_meta, &e.src_kb, &e.relation) {
-            adj.entry((&e.dst_kb, &e.dst_id))
-                .or_default()
-                .push((&e.src_kb, &e.src_id));
-        } else {
-            adj.entry((&e.src_kb, &e.src_id))
-                .or_default()
-                .push((&e.dst_kb, &e.dst_id));
-        }
-    }
-    run_bounded_bfs(&adj, seeds, max_depth)
+    Ok(meta)
 }
 
 pub(crate) fn resolve_seeds(
@@ -230,47 +246,51 @@ pub(crate) fn resolve_seeds(
     if scope_kbs.len() == 1 {
         return Ok(vec![(scope_kbs[0].clone(), id.to_owned())]);
     }
-    let mut stmt = index
-        .connection()
-        .prepare("SELECT kb FROM idx_entry WHERE id = ?1 ORDER BY kb")
-        .map_err(sql_err)?;
+    let Some((kb_in, kb_args)) = scope_in_clause(scope, "kb") else {
+        return Ok(Vec::new());
+    };
+    let mut args = vec![SqlValue::Text(id.to_owned())];
+    args.extend(kb_args);
+    let sql = format!("SELECT kb FROM idx_entry WHERE id = ? AND {kb_in} ORDER BY kb");
+    let mut stmt = index.connection().prepare(&sql).map_err(sql_err)?;
     let rows = stmt
-        .query_map(params![id], |r| r.get::<_, String>(0))
+        .query_map(params_from_iter(args), |r| r.get::<_, String>(0))
         .map_err(sql_err)?;
     let mut out = Vec::new();
     for row in rows {
         let kb = row.map_err(sql_err)?;
-        if scope.contains(&kb) {
-            out.push((kb, id.to_owned()));
-        }
+        out.push((kb, id.to_owned()));
     }
     Ok(out)
 }
 
-pub(crate) fn bfs_forward(
+pub(crate) fn bfs_traverse(
     edges: &[ScopedEdge],
+    meta: &RelationMetaMap,
     seeds: &[(String, String)],
     max_depth: usize,
+    mode: EdgeTraversal,
 ) -> BTreeSet<(String, String)> {
     let mut adj: HashMap<(&str, &str), Vec<(&str, &str)>> = HashMap::new();
     for e in edges {
-        adj.entry((&e.src_kb, &e.src_id))
-            .or_default()
-            .push((&e.dst_kb, &e.dst_id));
-    }
-    run_bounded_bfs(&adj, seeds, max_depth)
-}
-
-pub(crate) fn bfs_reverse(
-    edges: &[ScopedEdge],
-    seeds: &[(String, String)],
-    max_depth: usize,
-) -> BTreeSet<(String, String)> {
-    let mut adj: HashMap<(&str, &str), Vec<(&str, &str)>> = HashMap::new();
-    for e in edges {
-        adj.entry((&e.dst_kb, &e.dst_id))
-            .or_default()
-            .push((&e.src_kb, &e.src_id));
+        let src = (e.src_kb.as_str(), e.src_id.as_str());
+        let dst = (e.dst_kb.as_str(), e.dst_id.as_str());
+        if meta.edge_is_symmetric(e) {
+            adj.entry(src).or_default().push(dst);
+            adj.entry(dst).or_default().push(src);
+            continue;
+        }
+        let forward_dir = match mode {
+            EdgeTraversal::Forward => true,
+            EdgeTraversal::Reverse => false,
+            EdgeTraversal::Descendants => meta.edge_uses_parent_src(e),
+            EdgeTraversal::Ancestors => !meta.edge_uses_parent_src(e),
+        };
+        if forward_dir {
+            adj.entry(src).or_default().push(dst);
+        } else {
+            adj.entry(dst).or_default().push(src);
+        }
     }
     run_bounded_bfs(&adj, seeds, max_depth)
 }
@@ -416,4 +436,43 @@ pub(crate) fn compute_tarjan_sccs(edges: &[ScopedEdge]) -> Vec<Vec<(String, Stri
     }
     sccs.sort();
     sccs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_edges_sql;
+    use fes2_model::ReadScope;
+    use rusqlite::types::Value as SqlValue;
+
+    #[test]
+    fn build_edges_sql_pushes_read_scope_and_fails_closed_when_empty() {
+        let empty = ReadScope::from_kbs::<[&str; 0], &str>([]);
+        assert!(build_edges_sql(&empty, &[], false, false).is_none());
+        assert!(build_edges_sql(&empty, &["related".to_owned()], true, true).is_none());
+
+        let scope = ReadScope::from_kbs(["alpha", "beta"]);
+        let (sql, args) = build_edges_sql(&scope, &["related".to_owned()], false, false)
+            .expect("non-empty scope builds SQL");
+        assert!(sql.contains("src_kb IN (?, ?)"));
+        assert!(sql.contains("dst_kb IN (?, ?)"));
+        assert!(sql.contains("(via_kb IS NULL OR via_kb IN (?, ?))"));
+        assert_eq!(
+            args,
+            vec![
+                SqlValue::Text("related".to_owned()),
+                SqlValue::Text("alpha".to_owned()),
+                SqlValue::Text("beta".to_owned()),
+                SqlValue::Text("alpha".to_owned()),
+                SqlValue::Text("beta".to_owned()),
+                SqlValue::Text("alpha".to_owned()),
+                SqlValue::Text("beta".to_owned()),
+            ]
+        );
+
+        let (via_sql, via_args) =
+            build_edges_sql(&scope, &[], true, false).expect("active via builds SQL");
+        assert!(via_sql.contains("via_kb IN (?, ?) AND via_id IS NOT NULL"));
+        assert!(!via_sql.contains("via_kb IS NULL OR"));
+        assert_eq!(via_args.len(), 6);
+    }
 }

@@ -1,11 +1,11 @@
 use crate::query_graph_algo::{
-    bfs_ancestors, bfs_descendants, bfs_forward, bfs_reverse, compute_tarjan_sccs,
-    load_edges_with_via, load_relation_parents, resolve_seeds,
+    bfs_traverse, compute_tarjan_sccs, load_edges_with_via, load_relation_meta, resolve_seeds,
+    EdgeTraversal, RelationMetaMap,
 };
 use crate::query_protocol_sql::parse_overlap_interval;
 use crate::schema_sql::SqliteIndex;
 use fes2_model::{ErrorCode, FesError, ReadScope, WhereClause, WhereOperator};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 const DEFAULT_MAX_GRAPH_DEPTH: usize = 32;
 const MAX_GRAPH_DEPTH_CAP: usize = 128;
@@ -143,13 +143,13 @@ pub(crate) fn build_graph_where_plan(
         allowed_sets: Vec::new(),
         excluded_sets: Vec::new(),
     };
-    let parent_meta = load_relation_parents(index, scope)?;
+    let rel_meta = load_relation_meta(index, scope)?;
     let ctx = GraphEvalCtx {
         index,
         scope,
         max_depth,
         via_filter: &via_filter,
-        parent_meta: &parent_meta,
+        rel_meta: &rel_meta,
     };
     for pred in preds {
         eval_graph_pred(&mut plan, pred, &ctx)?;
@@ -162,7 +162,7 @@ struct GraphEvalCtx<'a> {
     scope: &'a ReadScope,
     max_depth: usize,
     via_filter: &'a GraphViaFilter,
-    parent_meta: &'a BTreeMap<(String, String), String>,
+    rel_meta: &'a RelationMetaMap,
 }
 
 fn eval_graph_pred(
@@ -170,7 +170,7 @@ fn eval_graph_pred(
     pred: GraphPred,
     ctx: &GraphEvalCtx<'_>,
 ) -> Result<(), FesError> {
-    match pred {
+    let (relations, seed, negated, mode) = match pred {
         GraphPred::Reachable {
             relations,
             seed,
@@ -180,44 +180,22 @@ fn eval_graph_pred(
             relations,
             seed,
             negated,
-        } => {
-            let edges =
-                load_edges_with_via(ctx.index, ctx.scope, &relations, ctx.via_filter, false)?;
-            let seeds = resolve_seeds(ctx.index, ctx.scope, &seed)?;
-            push_node_set(plan, bfs_forward(&edges, &seeds, ctx.max_depth), negated);
-        }
+        } => (relations, seed, negated, EdgeTraversal::Forward),
         GraphPred::Upstream {
             relations,
             seed,
             negated,
-        } => {
-            let edges =
-                load_edges_with_via(ctx.index, ctx.scope, &relations, ctx.via_filter, false)?;
-            let seeds = resolve_seeds(ctx.index, ctx.scope, &seed)?;
-            push_node_set(plan, bfs_reverse(&edges, &seeds, ctx.max_depth), negated);
-        }
+        } => (relations, seed, negated, EdgeTraversal::Reverse),
         GraphPred::Descendants {
             relations,
             seed,
             negated,
-        } => {
-            let edges =
-                load_edges_with_via(ctx.index, ctx.scope, &relations, ctx.via_filter, false)?;
-            let seeds = resolve_seeds(ctx.index, ctx.scope, &seed)?;
-            let set = bfs_descendants(&edges, ctx.parent_meta, &seeds, ctx.max_depth);
-            push_node_set(plan, set, negated);
-        }
+        } => (relations, seed, negated, EdgeTraversal::Descendants),
         GraphPred::Ancestors {
             relations,
             seed,
             negated,
-        } => {
-            let edges =
-                load_edges_with_via(ctx.index, ctx.scope, &relations, ctx.via_filter, false)?;
-            let seeds = resolve_seeds(ctx.index, ctx.scope, &seed)?;
-            let set = bfs_ancestors(&edges, ctx.parent_meta, &seeds, ctx.max_depth);
-            push_node_set(plan, set, negated);
-        }
+        } => (relations, seed, negated, EdgeTraversal::Ancestors),
         GraphPred::Cycles {
             relations,
             want_cycles,
@@ -226,8 +204,13 @@ fn eval_graph_pred(
                 load_edges_with_via(ctx.index, ctx.scope, &relations, ctx.via_filter, false)?;
             let cycle_nodes = compute_tarjan_sccs(&edges).into_iter().flatten().collect();
             push_node_set(plan, cycle_nodes, !want_cycles);
+            return Ok(());
         }
-    }
+    };
+    let edges = load_edges_with_via(ctx.index, ctx.scope, &relations, ctx.via_filter, false)?;
+    let seeds = resolve_seeds(ctx.index, ctx.scope, &seed)?;
+    let set = bfs_traverse(&edges, ctx.rel_meta, &seeds, ctx.max_depth, mode);
+    push_node_set(plan, set, negated);
     Ok(())
 }
 
