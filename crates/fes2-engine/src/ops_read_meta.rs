@@ -26,39 +26,6 @@ pub(crate) fn truncate_body_lines(
     }
 }
 
-fn mark_hash_truncated(hash: &mut String) {
-    if !hash.is_empty() && !hash.starts_with("truncated:") {
-        *hash = format!("truncated:{hash}");
-    }
-}
-
-/// Prefixes non-empty `content_hash` and `body_hash` with `"truncated:"` whenever
-/// `proj.body_truncated` is `true`, leaving `frontmatter_hash` real for disjoint
-/// frontmatter-only CAS patches (`expect_frontmatter_hash`).
-pub(crate) fn mark_projection_hashes_truncated(proj: &mut EntryProjection) {
-    if proj.body_truncated {
-        mark_hash_truncated(&mut proj.content_hash);
-        mark_hash_truncated(&mut proj.body_hash);
-    }
-}
-
-pub(crate) fn is_resolvable_challenge_record(rec: &fes2_model::MetaRecord) -> bool {
-    use fes2_model::MetaKind;
-    rec.kind == MetaKind::Challenge
-        || (rec.kind == MetaKind::Sweep
-            && rec.verdict.as_deref().is_some_and(|v| {
-                matches!(
-                    v.to_ascii_lowercase().as_str(),
-                    "contradicts" | "falsifies" | "refutes"
-                )
-            }))
-        || (matches!(rec.kind, MetaKind::Verification | MetaKind::Review)
-            && rec
-                .verdict
-                .as_deref()
-                .is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "wrong" | "overstated")))
-}
-
 pub(crate) fn format_skipped_meta_warning(
     eid: &EntryId,
     skipped: &[SkippedMetaLine],

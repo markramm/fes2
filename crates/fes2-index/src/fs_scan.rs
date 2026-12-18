@@ -67,7 +67,7 @@ fn unix_o_nofollow_flag() -> Option<i32> {
     }
 }
 
-pub(crate) fn read_file_nofollow_to_string(path: &Path) -> std::io::Result<String> {
+pub(crate) fn read_file_nofollow_to_bytes(path: &Path) -> std::io::Result<Vec<u8>> {
     let mut opts = OpenOptions::new();
     opts.read(true);
     #[cfg(unix)]
@@ -78,9 +78,15 @@ pub(crate) fn read_file_nofollow_to_string(path: &Path) -> std::io::Result<Strin
         }
     }
     let mut file = opts.open(path)?;
-    let mut buf = String::new();
-    file.read_to_string(&mut buf)?;
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf)?;
     Ok(buf)
+}
+
+pub(crate) fn read_file_nofollow_to_string(path: &Path) -> std::io::Result<String> {
+    let bytes = read_file_nofollow_to_bytes(path)?;
+    String::from_utf8(bytes)
+        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))
 }
 
 pub(crate) struct DiskFileStat {
@@ -510,11 +516,11 @@ pub(crate) fn read_entry_meta_records(
     if !canon_meta.starts_with(&canon_root) {
         return Ok(Vec::new());
     }
-    let raw = read_file_nofollow_to_string(&meta_path).map_err(|err| {
+    let raw = read_file_nofollow_to_bytes(&meta_path).map_err(|err| {
         FesError::new(
             ErrorCode::IoError,
             format!("failed reading meta file '{}': {err}", meta_path.display()),
         )
     })?;
-    Ok(fes2_model::parse_meta_jsonl_tolerant(&raw).active_records)
+    Ok(fes2_model::parse_meta_jsonl_bytes_tolerant(&raw).active_records)
 }

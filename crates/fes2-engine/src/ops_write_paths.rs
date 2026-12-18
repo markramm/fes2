@@ -384,20 +384,20 @@ fn resolve_contained_meta_file(
     }
 }
 
-pub(crate) fn read_meta_file_safe(
+pub(crate) fn read_meta_file_bytes_safe(
     handle: &KbHandle,
     eid: &EntryId,
-) -> Result<Option<String>, FesError> {
+) -> Result<Option<Vec<u8>>, FesError> {
     if handle.schema().has_unsupported_meta_format() {
         return Ok(None);
     }
-    read_meta_filename_safe(handle, &eid.encoded_meta_filename())
+    read_meta_filename_bytes_safe(handle, &eid.encoded_meta_filename())
 }
 
-pub(crate) fn read_meta_rel_path_safe(
+pub(crate) fn read_meta_rel_path_bytes_safe(
     handle: &KbHandle,
     meta_rel: &str,
-) -> Result<Option<String>, FesError> {
+) -> Result<Option<Vec<u8>>, FesError> {
     let normalized = meta_rel.replace('\\', "/");
     let Some(filename) = normalized.strip_prefix(".kb/meta/") else {
         return Err(FesError::new(
@@ -405,13 +405,13 @@ pub(crate) fn read_meta_rel_path_safe(
             format!("meta path '{meta_rel}' is outside '.kb/meta/'"),
         ));
     };
-    read_meta_filename_safe(handle, filename)
+    read_meta_filename_bytes_safe(handle, filename)
 }
 
-pub(crate) fn read_meta_filename_safe(
+pub(crate) fn read_meta_filename_bytes_safe(
     handle: &KbHandle,
     filename: &str,
-) -> Result<Option<String>, FesError> {
+) -> Result<Option<Vec<u8>>, FesError> {
     let Some((_, meta_path)) = resolve_contained_meta_file(handle, filename, false)? else {
         return Ok(None);
     };
@@ -423,8 +423,8 @@ pub(crate) fn read_meta_filename_safe(
         Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(map_meta_io_error(&meta_path, &err)),
     };
-    let mut buf = String::new();
-    file.read_to_string(&mut buf)
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf)
         .map_err(|err| map_meta_io_error(&meta_path, &err))?;
     Ok(Some(buf))
 }

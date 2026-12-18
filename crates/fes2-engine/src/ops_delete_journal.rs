@@ -1,64 +1,14 @@
-use crate::authz::ScopedLibrary;
 use crate::fs_atomic::{atomic_write_bytes, ensure_self_ignored_dir, sync_dir};
 use crate::fs_lock::KbWriteLock;
 use crate::library::KbHandle;
 use crate::ops_meta::append_meta_record_line;
-use crate::ops_read::locate_entry;
-use crate::ops_write_paths::{read_meta_file_safe, resolve_contained_md_path};
-use fes2_index::SqliteIndex;
-use fes2_model::{Capability, EntryId, ErrorCode, FesError, MetaRecord};
+use crate::ops_write_paths::{read_meta_file_bytes_safe, resolve_contained_md_path};
+use fes2_model::{EntryId, ErrorCode, FesError, MetaRecord};
 use serde::{Deserialize, Serialize};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 const PENDING_DELETE_SUBDIR: &str = ".pending-delete";
-
-pub(crate) struct LockedEntryTarget<'a> {
-    pub handle: &'a KbHandle,
-    pub guard: KbWriteLock,
-    pub clean_id: String,
-    pub rel_path: String,
-}
-
-/// Acquires `KbWriteLock` on the target KB, reconciles pending delete journals, refreshes SQLite
-/// via `sync_kb`, and calls `locate_entry` strictly inside the write lock so concurrent `move`
-/// operations can never feed a stale `rel_path` into write paths.
-pub(crate) fn acquire_locked_entry_target<'a>(
-    scoped: &'a ScopedLibrary<'a>,
-    index: &mut SqliteIndex,
-    kb_opt: Option<&str>,
-    raw_id: &str,
-    cap: Capability,
-) -> Result<LockedEntryTarget<'a>, FesError> {
-    let (prefix_kb, _) = fes2_model::split_entry_ref(raw_id);
-    let effective_kb = prefix_kb.or(kb_opt);
-    let (handle, locate_kb) = if let Some(kb) = effective_kb {
-        let h = scoped.resolve_kb_for(Some(kb), Capability::Read)?;
-        scoped.require_capability(h.name(), cap)?;
-        (h, Some(h.name()))
-    } else {
-        let readable = scoped.authorized_handles(Capability::Read);
-        if readable.len() == 1
-            && scoped.unreadable_kbs().is_empty()
-            && scoped.require_capability(readable[0].name(), cap).is_ok()
-        {
-            (readable[0], None)
-        } else {
-            let (h, _, _) = locate_entry(scoped, index, None, raw_id, cap)?;
-            (h, Some(h.name()))
-        }
-    };
-    let guard = KbWriteLock::acquire(handle)?;
-    reconcile_pending_deletes_locked(handle)?;
-    index.sync_kb(&handle.as_disk_source())?;
-    let (_, clean_id, rel_path) = locate_entry(scoped, index, locate_kb, raw_id, cap)?;
-    Ok(LockedEntryTarget {
-        handle,
-        guard,
-        clean_id,
-        rel_path,
-    })
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct PendingDeleteRecord {
@@ -275,20 +225,20 @@ fn apply_pending_delete_record(
         }
     } else if !record.purge_meta && !handle.schema().has_unsupported_meta_format() {
         if let Some(tombstone) = &record.tombstone {
-            let existing_raw = read_meta_file_safe(handle, &eid)?;
-            let already_recorded = match existing_raw.as_deref() {
-                Some(raw) => fes2_model::parse_meta_jsonl_tolerant(raw)
+            let existing_bytes = read_meta_file_bytes_safe(handle, &eid)?;
+            let already_recorded = match existing_bytes.as_deref() {
+                Some(bytes) => fes2_model::parse_meta_jsonl_bytes_tolerant(bytes)
                     .all_records
                     .iter()
                     .any(|r| r.id == tombstone.id),
                 None => false,
             };
             if !already_recorded {
-                if let Some(raw) = existing_raw.as_deref() {
-                    if !raw.is_empty() && !raw.ends_with('\n') {
-                        let mut normalized = raw.to_owned();
-                        normalized.push('\n');
-                        atomic_write_bytes(&meta_path, normalized.as_bytes())?;
+                if let Some(bytes) = existing_bytes.as_deref() {
+                    if !bytes.is_empty() && !bytes.ends_with(b"\n") {
+                        let mut normalized = bytes.to_vec();
+                        normalized.push(b'\n');
+                        atomic_write_bytes(&meta_path, &normalized)?;
                     }
                 }
                 append_meta_record_line(handle, &eid, tombstone)?;

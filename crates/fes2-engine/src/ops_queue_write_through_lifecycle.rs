@@ -2,7 +2,6 @@ use super::{compute_planned_expiry, current_assignee_from_fields, load_live_entr
 use crate::authz::ScopedLibrary;
 use crate::fs_lock::{atomic_write_bytes, KbWriteLock};
 use crate::library::KbHandle;
-use crate::ops_delete_journal::reconcile_pending_deletes_locked;
 use crate::ops_queue_durable::{
     build_claim_meta_record, build_release_meta_record, durable_release_patch_ops,
     has_durable_claim_meta_record, inspect_disk_claim_state, latest_durable_claim_meta_holder,
@@ -10,7 +9,7 @@ use crate::ops_queue_durable::{
 };
 use crate::ops_queue_gates::{ensure_renewable_claim_state, ClaimableEntryInfo};
 use crate::ops_write::{exec_patch_locked, LockedPatchTarget};
-use crate::ops_write_paths::resolve_contained_md_path;
+use crate::ops_write_lock::resolve_locked_write_through_path;
 use fes2_index::SqliteIndex;
 use fes2_model::{Capability, EntryId, ErrorCode, FesError, LeaseRecord, PatchRequest};
 
@@ -80,21 +79,14 @@ pub(crate) fn release_disk_claim_locked(
     params: &WriteThroughReleaseParams<'_>,
 ) -> Result<bool, FesError> {
     let guard = KbWriteLock::acquire(params.handle)?;
-    reconcile_pending_deletes_locked(params.handle)?;
-    index.sync_kb(&params.handle.as_disk_source())?;
     let kb = params.handle.name();
-    let rel_path = params
-        .rel_path
-        .filter(|p| index.entry_id_by_rel_path(kb, p).as_deref() == Some(params.clean_id))
-        .map(str::to_owned)
-        .or_else(|| index.entry_rel_path(kb, params.clean_id))
-        .ok_or_else(|| {
-            FesError::new(
-                ErrorCode::NotFound,
-                format!("entry '{kb}:{}' not found in index", params.clean_id),
-            )
-        })?;
-    let abs_path = resolve_contained_md_path(params.handle, &rel_path, "release claim")?;
+    let (rel_path, abs_path) = resolve_locked_write_through_path(
+        index,
+        params.handle,
+        params.clean_id,
+        params.rel_path,
+        "release claim",
+    )?;
 
     let (orig_bytes, live_info) =
         load_live_entry_under_lock(params.handle, params.clean_id, &rel_path, &abs_path)?;
@@ -239,20 +231,16 @@ fn heartbeat_with_disk_lock(
     index: &mut SqliteIndex,
     params: &HeartbeatClaimParams<'_>,
 ) -> Result<LeaseRecord, FesError> {
+    let _guard = KbWriteLock::acquire(params.handle)?;
     let kb = params.handle.name();
     let key = params.handle.lease_key(params.clean_id);
-    let rel_path = match params.rel_path {
-        Some(p) => p.to_owned(),
-        None => index.entry_rel_path(kb, params.clean_id).ok_or_else(|| {
-            FesError::new(
-                ErrorCode::NotFound,
-                format!("entry '{kb}:{}' not found in index", params.clean_id),
-            )
-        })?,
-    };
-    let abs_path = resolve_contained_md_path(params.handle, &rel_path, "heartbeat claim")?;
-    let _guard = KbWriteLock::acquire(params.handle)?;
-    reconcile_pending_deletes_locked(params.handle)?;
+    let (rel_path, abs_path) = resolve_locked_write_through_path(
+        index,
+        params.handle,
+        params.clean_id,
+        params.rel_path,
+        "heartbeat claim",
+    )?;
 
     let (_, live_info) =
         load_live_entry_under_lock(params.handle, params.clean_id, &rel_path, &abs_path)?;

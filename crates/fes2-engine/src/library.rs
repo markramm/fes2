@@ -11,8 +11,8 @@ pub use crate::library_discover::{
 };
 use fes2_index::{KbDiskSource, LeaseKey};
 use fes2_model::{
-    parse_meta_jsonl_tolerant, ArchiveRootSpec, EntryId, ErrorCode, FesError, KbSchema, MetaRecord,
-    ParsedMetaLedger, RetentionPolicy, StorageKind, UnreadableKb,
+    parse_meta_jsonl_bytes_tolerant, ArchiveRootSpec, EntryId, ErrorCode, FesError, KbSchema,
+    MetaRecord, ParsedMetaLedger, RetentionPolicy, StorageKind, UnreadableKb,
 };
 use fes2_protocols::validate_schema_protocols;
 use serde::Deserialize;
@@ -79,16 +79,29 @@ impl KbHandle {
     }
 
     pub fn read_meta_raw(&self, eid: &EntryId) -> Result<Option<String>, FesError> {
-        crate::ops_write_paths::read_meta_file_safe(self, eid)
+        match crate::ops_write_paths::read_meta_file_bytes_safe(self, eid)? {
+            Some(bytes) => String::from_utf8(bytes).map(Some).map_err(|err| {
+                FesError::new(
+                    ErrorCode::IoError,
+                    format!(
+                        "failed reading '.kb/meta/{}': {err}",
+                        eid.encoded_meta_filename()
+                    ),
+                )
+            }),
+            None => Ok(None),
+        }
     }
 
-    /// Tolerantly parses `.kb/meta/<encoded-id>.jsonl` and slices `active_records` after the
-    /// latest `work_log` `verdict: "deleted"` tombstone boundary.
+    /// Tolerantly parses `.kb/meta/<encoded-id>.jsonl` as raw bytes (surviving torn multibyte
+    /// UTF-8 lines) and slices `active_records` after the latest `deleted` tombstone boundary.
     pub(crate) fn read_meta_ledger(&self, eid: &EntryId) -> Result<ParsedMetaLedger, FesError> {
-        Ok(match self.read_meta_raw(eid)? {
-            Some(raw) => parse_meta_jsonl_tolerant(&raw),
-            None => ParsedMetaLedger::default(),
-        })
+        Ok(
+            match crate::ops_write_paths::read_meta_file_bytes_safe(self, eid)? {
+                Some(bytes) => parse_meta_jsonl_bytes_tolerant(&bytes),
+                None => ParsedMetaLedger::default(),
+            },
+        )
     }
 
     /// Returns only active `.kb/meta/` records strictly after the latest delete boundary,

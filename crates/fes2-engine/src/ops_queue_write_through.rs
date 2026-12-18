@@ -9,7 +9,6 @@ pub(crate) use lifecycle::{
 use crate::authz::ScopedLibrary;
 use crate::fs_lock::{atomic_write_bytes, KbWriteLock};
 use crate::library::KbHandle;
-use crate::ops_delete_journal::reconcile_pending_deletes_locked;
 use crate::ops_queue_durable::{
     build_claim_meta_record, can_set_in_progress_state, inspect_disk_claim_state,
     latest_durable_claim_released_after, DiskClaimQuery, DiskClaimState,
@@ -19,6 +18,7 @@ use crate::ops_queue_gates::{
 };
 use crate::ops_queue_helpers::claimable_slots_for;
 use crate::ops_write::{exec_patch_locked, LockedPatchTarget};
+use crate::ops_write_lock::resolve_locked_write_through_path;
 use crate::ops_write_paths::resolve_contained_md_path;
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use fes2_index::{ClaimLeaseOutcome, SqliteIndex};
@@ -423,21 +423,14 @@ pub(crate) fn claim_write_through_locked(
 ) -> Result<ClaimLeaseOutcome, FesError> {
     scoped.require_capability(params.handle.name(), Capability::Write)?;
     let guard = KbWriteLock::acquire(params.handle)?;
-    reconcile_pending_deletes_locked(params.handle)?;
-    index.sync_kb(&params.handle.as_disk_source())?;
     let kb = params.handle.name();
-    let rel_path = params
-        .rel_path
-        .filter(|p| index.entry_id_by_rel_path(kb, p).as_deref() == Some(params.clean_id))
-        .map(str::to_owned)
-        .or_else(|| index.entry_rel_path(kb, params.clean_id))
-        .ok_or_else(|| {
-            FesError::new(
-                ErrorCode::NotFound,
-                format!("entry '{kb}:{}' not found in index", params.clean_id),
-            )
-        })?;
-    let abs_path = resolve_contained_md_path(params.handle, &rel_path, "write-through claim")?;
+    let (rel_path, abs_path) = resolve_locked_write_through_path(
+        index,
+        params.handle,
+        params.clean_id,
+        params.rel_path,
+        "write-through claim",
+    )?;
 
     let (orig_bytes, live_info) =
         load_live_entry_under_lock(params.handle, params.clean_id, &rel_path, &abs_path)?;

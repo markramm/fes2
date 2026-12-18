@@ -16,7 +16,7 @@ use crate::ops_queue_helpers::{
 use crate::ops_queue_write_through::{claim_write_through_locked, WriteThroughClaimParams};
 use crate::ops_read::locate_entry;
 use crate::ops_read_meta::read_meta_with_status_and_warnings;
-use crate::ops_write::exec_patch;
+use crate::ops_write_lock::exec_patch_for_expected_id;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
     Capability, EntryId, ErrorCode, FesError, LeaseOutcome, MetaKind, MetaOutcome, MetaRecord,
@@ -192,12 +192,13 @@ pub fn exec_queue_submit(
     let from_status = info.disk_status.clone();
     let review_state = info.slots.review_state.clone();
 
-    let write_out = exec_patch(
+    let (_, raw_id_or_path) = fes2_model::split_entry_ref(&req.id);
+    let write_out = exec_patch_for_expected_id(
         scoped,
         index,
         &PatchRequest {
             kb: Some(handle.name().to_owned()),
-            id: rel_path.clone(),
+            id: raw_id_or_path.to_owned(),
             expect_hash: req.expect_hash.clone(),
             reason: req.note.clone(),
             ops: vec![PatchOp::Set {
@@ -206,6 +207,7 @@ pub fn exec_queue_submit(
             }],
             ..PatchRequest::default()
         },
+        &clean_id,
     )?;
     if write_out.changed || from_status != review_state {
         append_transition_work_log(
@@ -248,14 +250,13 @@ pub fn exec_queue_review(
     let (handle, clean_id, rel_path) =
         locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Write)?;
     let info = require_claimable_entry(handle, index, &clean_id, Some(&rel_path))?;
-    let state_field = info.slots.state_field.clone();
     let from_status = info.disk_status.clone();
-    let expected_review = info.slots.review_state.as_str();
-    if !from_status.eq_ignore_ascii_case(expected_review) {
+    if !from_status.eq_ignore_ascii_case(&info.slots.review_state) {
         return Err(FesError::new(
             ErrorCode::TransitionDenied,
             format!(
-                "entry '{clean_id}' is in status '{from_status}', expected '{expected_review}' before review"
+                "entry '{clean_id}' is in status '{from_status}', expected '{}' before review",
+                info.slots.review_state
             ),
         )
         .with_suggestion(
@@ -265,23 +266,25 @@ pub fn exec_queue_review(
     let reviewer = effective_worker(req.reviewer.as_deref(), scoped);
     let target_status = match req.verdict {
         ReviewVerdict::Approved => {
-            let check = ReviewApproveGateCheck {
-                handle,
-                clean_id: &clean_id,
-                info: &info,
-                reviewer,
-                force: req.force,
-            };
-            enforce_review_approve_gates(scoped, index, &check)?;
+            enforce_review_approve_gates(
+                scoped,
+                index,
+                &ReviewApproveGateCheck {
+                    handle,
+                    clean_id: &clean_id,
+                    info: &info,
+                    reviewer,
+                    force: req.force,
+                },
+            )?;
             info.slots.approved_state.clone()
         }
         ReviewVerdict::ChangesRequested => {
             pick_changes_requested_target(Some(info.tspec), Some(&info.slots), &from_status)
         }
     };
-
     let mut ops = vec![PatchOp::Set {
-        field: state_field,
+        field: info.slots.state_field.clone(),
         value: Value::String(target_status.clone()),
     }];
     if req.verdict == ReviewVerdict::ChangesRequested
@@ -292,18 +295,15 @@ pub fn exec_queue_review(
             field: info.slots.assignee_field.clone(),
         });
     }
-    let write_out = exec_patch(
-        scoped,
-        index,
-        &PatchRequest {
-            kb: Some(handle.name().to_owned()),
-            id: rel_path.clone(),
-            expect_hash: req.expect_hash.clone(),
-            reason: req.reason.clone(),
-            ops,
-            ..PatchRequest::default()
-        },
-    )?;
+    let patch_req = PatchRequest {
+        kb: Some(handle.name().to_owned()),
+        id: fes2_model::split_entry_ref(&req.id).1.to_owned(),
+        expect_hash: req.expect_hash.clone(),
+        reason: req.reason.clone(),
+        ops,
+        ..PatchRequest::default()
+    };
+    let write_out = exec_patch_for_expected_id(scoped, index, &patch_req, &clean_id)?;
     let clean_reason = req
         .reason
         .as_deref()
@@ -419,17 +419,19 @@ pub fn exec_queue_park(
         }
     }
 
-    let write_out = exec_patch(
+    let (_, raw_id_or_path) = fes2_model::split_entry_ref(&req.id);
+    let write_out = exec_patch_for_expected_id(
         scoped,
         index,
         &PatchRequest {
             kb: Some(handle.name().to_owned()),
-            id: rel_path.clone(),
+            id: raw_id_or_path.to_owned(),
             expect_hash: req.expect_hash.clone(),
             reason: patch_reason,
             ops,
             ..PatchRequest::default()
         },
+        &clean_id,
     )?;
     release_after_workflow(
         handle,

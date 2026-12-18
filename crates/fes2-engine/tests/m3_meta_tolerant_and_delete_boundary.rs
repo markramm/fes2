@@ -102,7 +102,8 @@ fn seed_contested_claim_with_corrupt_tail(eng: &Engine, kb_dir: &Path) -> String
         .append(true)
         .open(kb_dir.join(".kb/meta/claim-1.jsonl"))
         .unwrap();
-    f.write_all(b"{\"id\":\"m-partial\",\"ts\":\"2026-12-18T00:00:00Z\",\"kind\":\"work_")
+    // Torn multibyte UTF-8 sequence (0xF0 0x9F half of a 4-byte emoji) without trailing '\n'.
+    f.write_all(b"{\"id\":\"m-partial\",\"note\":\"torn-emoji-\xf0\x9f")
         .unwrap();
     f.sync_all().unwrap();
     challenge_id
@@ -438,4 +439,140 @@ fn delete_boundary_prevents_resurrecting_durable_claim_verification_and_artifact
         &source_hash,
         l1_hash,
     );
+}
+
+fn create_verified_claim(eng: &Engine, id: &str) -> String {
+    let Outcome::Write(created) = eng
+        .execute(Request::Create(CreateRequest {
+            kb: None,
+            entry_type: "claim".into(),
+            id: Some(id.into()),
+            title: format!("Claim {id}"),
+            summary: None,
+            tags: Vec::new(),
+            fields: BTreeMap::from([("status".into(), json!("unverified"))]),
+            body: "Claim statement. ^b1\n".into(),
+            dry_run: false,
+        }))
+        .unwrap()
+    else {
+        panic!("expected Write");
+    };
+    eng.execute(Request::MetaAppend(MetaAppendRequest {
+        kb: None,
+        id: id.into(),
+        author: "auditor".into(),
+        kind: MetaKind::Verification,
+        target: "^b1".into(),
+        quote: None,
+        source_ref: Some("https://sec.gov/filing".into()),
+        scope: None,
+        verdict: Some("verified".into()),
+        resolved: false,
+        supersedes: None,
+        data: BTreeMap::from([("source_tier".into(), json!("1A"))]),
+        note: "Verified pre-delete.".into(),
+    }))
+    .unwrap();
+    created.content_hash
+}
+
+#[test]
+fn tombstoned_meta_with_torn_tail_skips_orphan_meta_and_corrupt_tombstone_blocks_resurrection() {
+    let tmp = TempDir::new().unwrap();
+    let kb_dir = tmp.path().join("kb");
+    let eng = Engine::new(&kb_dir).with_cache_dir(tmp.path().join("cache"));
+    eng.execute(Request::Init(InitRequest {
+        dir: kb_dir.clone(),
+        name: Some("res".into()),
+        template: InitTemplate::Research,
+    }))
+    .unwrap();
+
+    // 1. Delete `claim-del` cleanly, then append a torn trailing line to its tombstoned ledger.
+    let del_hash = create_verified_claim(&eng, "claim-del");
+    eng.execute(Request::Delete(DeleteRequest {
+        kb: None,
+        id: "claim-del".into(),
+        expect_hash: Some(del_hash),
+        force: false,
+        dry_run: false,
+        purge_meta: false,
+    }))
+    .unwrap();
+    let mut del_meta = OpenOptions::new()
+        .append(true)
+        .open(kb_dir.join(".kb/meta/claim-del.jsonl"))
+        .unwrap();
+    del_meta
+        .write_all(b"{\"id\":\"m-torn\",\"note\":\"torn-utf8-\xc3")
+        .unwrap();
+
+    // 2. Corrupt the tombstone line itself on `claim-corrupt-tomb`, then recreate the entry.
+    let _ = create_verified_claim(&eng, "claim-corrupt-tomb");
+    let mut tomb_meta = OpenOptions::new()
+        .append(true)
+        .open(kb_dir.join(".kb/meta/claim-corrupt-tomb.jsonl"))
+        .unwrap();
+    tomb_meta
+        .write_all(
+            b"{\"id\":\"m-del\",\"kind\":\"work_log\",\"verdict\":\"deleted\",\"note\":\"torn-\xf0\x9f\n",
+        )
+        .unwrap();
+    std::fs::write(
+        kb_dir.join("claims/claim-corrupt-tomb.md"),
+        "---\nid: claim-corrupt-tomb\ntitle: Recreated Claim\ntype: claim\nstatus: unverified\n---\n\nClaim statement. ^b1\n",
+    )
+    .unwrap();
+
+    eng.execute(Request::Sync {
+        kb: None,
+        embed: false,
+    })
+    .unwrap();
+
+    let Outcome::Lint(lint) = eng
+        .execute(Request::Lint(LintRequest {
+            kb: None,
+            rules: Vec::new(),
+            min_severity: None,
+            limit: None,
+            permissive: false,
+            summary: false,
+        }))
+        .unwrap()
+    else {
+        panic!("expected Lint");
+    };
+    assert!(
+        lint.findings
+            .iter()
+            .any(|f| f.rule == "corrupt_meta" && f.id.as_deref() == Some("claim-del")),
+        "{:?}",
+        lint.findings
+    );
+    assert!(
+        !lint
+            .findings
+            .iter()
+            .any(|f| f.rule == "orphan_meta" && f.id.as_deref() == Some("claim-del")),
+        "tombstoned ledger with torn tail must not trigger false orphan_meta: {:?}",
+        lint.findings
+    );
+
+    let Outcome::Entry(recreated) = eng
+        .execute(Request::Get(GetRequest {
+            id: "claim-corrupt-tomb".into(),
+            ..GetRequest::default()
+        }))
+        .unwrap()
+    else {
+        panic!("expected Entry");
+    };
+    assert_eq!(recreated.epistemic.state, EpistemicState::Unverified);
+    assert!(recreated.meta_tail.is_empty());
+    assert!(recreated
+        .warnings
+        .iter()
+        .any(|w| w.contains("claim-corrupt-tomb.jsonl")));
 }

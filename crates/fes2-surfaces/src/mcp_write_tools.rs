@@ -98,7 +98,7 @@ pub(crate) fn build_patch(obj: &Obj) -> Result<Request, FesError> {
             "kb_patch with 'replace_body' or 'replace_section' requires 'expect_hash' (or 'expect_body_hash')",
         )
         .with_suggestion(
-            "Call kb_get or kb_orient first to obtain content_hash (or body_hash) and pass it as expect_hash.",
+            "Call kb_get (without max_body_lines; or kb_orient when body_truncated is false) first to obtain an untruncated content_hash (or body_hash) and pass it as expect_hash.",
         ));
     }
     Ok(Request::Patch(PatchRequest {
@@ -214,7 +214,7 @@ pub(crate) fn build_move(obj: &Obj) -> Result<Request, FesError> {
             "kb_move requires 'expect_hash' CAS precondition",
         )
         .with_suggestion(
-            "Call kb_get or kb_orient first to obtain content_hash and pass it as expect_hash.",
+            "Call kb_get (without max_body_lines; or kb_orient when body_truncated is false) first to obtain an untruncated content_hash and pass it as expect_hash.",
         ));
     }
     Ok(Request::Move(MoveRequest {
@@ -236,7 +236,7 @@ pub(crate) fn build_delete(obj: &Obj) -> Result<Request, FesError> {
             "kb_delete requires 'expect_hash' CAS precondition",
         )
         .with_suggestion(
-            "Call kb_get or kb_orient first to obtain content_hash and pass it as expect_hash.",
+            "Call kb_get (without max_body_lines; or kb_orient when body_truncated is false) first to obtain an untruncated content_hash and pass it as expect_hash.",
         ));
     }
     Ok(Request::Delete(DeleteRequest {

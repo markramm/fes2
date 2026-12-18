@@ -1,10 +1,8 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
-use crate::ops_delete_journal::{acquire_locked_entry_target, LockedEntryTarget};
 use crate::ops_read::locate_entry;
-use crate::ops_read_meta::{
-    is_resolvable_challenge_record, read_meta_with_status, read_meta_with_status_and_warnings,
-};
+use crate::ops_read_meta::{read_meta_with_status, read_meta_with_status_and_warnings};
+use crate::ops_write_lock::{acquire_locked_entry_target, LockedEntryTarget};
 use chrono::Utc;
 use fes2_index::epistemic::{
     entry_level_supersede_key, is_migrated_meta_record, normalize_anchor_quote,
@@ -31,8 +29,20 @@ pub(crate) fn next_meta_record_id() -> (chrono::DateTime<Utc>, String) {
     (now, rec_id)
 }
 
-pub(crate) fn is_delete_tombstone(record: &MetaRecord) -> bool {
-    fes2_model::is_delete_boundary_record(record)
+fn is_resolvable_challenge_record(rec: &MetaRecord) -> bool {
+    rec.kind == MetaKind::Challenge
+        || (rec.kind == MetaKind::Sweep
+            && rec.verdict.as_deref().is_some_and(|v| {
+                matches!(
+                    v.to_ascii_lowercase().as_str(),
+                    "contradicts" | "falsifies" | "refutes"
+                )
+            }))
+        || (matches!(rec.kind, MetaKind::Verification | MetaKind::Review)
+            && rec
+                .verdict
+                .as_deref()
+                .is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "wrong" | "overstated")))
 }
 
 pub(crate) fn require_supported_meta_format_for_write(handle: &KbHandle) -> Result<(), FesError> {

@@ -16,9 +16,8 @@ use crate::ops_read::read_meta_with_status;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
     closed_split_keys_for_field, compute_item_value_hash, extract_item_id, extract_list_item_key,
-    extract_record_item_key, extract_source_ref, parse_meta_jsonl_tolerant, EntryId,
-    EpistemicState, ErrorCode, FesError, MetaFieldDecl, MetaKind, MetaRecord, PatchOp,
-    VerificationStatus,
+    extract_record_item_key, extract_source_ref, EntryId, EpistemicState, ErrorCode, FesError,
+    MetaFieldDecl, MetaKind, MetaRecord, PatchOp, VerificationStatus,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -53,10 +52,7 @@ pub(crate) fn reconcile_patch_split_meta(
     let active_records = if handle.schema().has_unsupported_meta_format() {
         Vec::new()
     } else if let Ok(eid) = EntryId::parse_lenient(clean_id) {
-        handle
-            .read_meta_raw(&eid)?
-            .map(|raw| parse_meta_jsonl_tolerant(&raw).active_records)
-            .unwrap_or_default()
+        handle.read_active_meta_records(&eid)?
     } else {
         Vec::new()
     };

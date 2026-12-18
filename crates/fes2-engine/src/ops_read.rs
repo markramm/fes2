@@ -244,7 +244,7 @@ fn load_entry_projection_with_opts(
         from_index: false,
         warnings,
     };
-    crate::ops_read_meta::mark_projection_hashes_truncated(&mut proj);
+    mark_projection_hashes_truncated(&mut proj);
     Ok(proj)
 }
 
@@ -333,8 +333,24 @@ fn load_entry_projection_from_index_with_opts(
         from_index: true,
         warnings,
     };
-    crate::ops_read_meta::mark_projection_hashes_truncated(&mut proj);
+    mark_projection_hashes_truncated(&mut proj);
     Ok(proj)
+}
+
+fn mark_hash_truncated(hash: &mut String) {
+    if !hash.is_empty() && !hash.starts_with("truncated:") {
+        *hash = format!("truncated:{hash}");
+    }
+}
+
+/// Prefixes non-empty `content_hash` and `body_hash` with `"truncated:"` whenever
+/// `proj.body_truncated` is `true`, leaving `frontmatter_hash` real on live reads for
+/// disjoint frontmatter-only CAS patches (`expect_frontmatter_hash`).
+pub(crate) fn mark_projection_hashes_truncated(proj: &mut EntryProjection) {
+    if proj.body_truncated {
+        mark_hash_truncated(&mut proj.content_hash);
+        mark_hash_truncated(&mut proj.body_hash);
+    }
 }
 
 pub fn exec_section(

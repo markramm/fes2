@@ -5,7 +5,7 @@ use crate::lint_links::{classify_broken_link, lint_asset_embeds};
 use crate::lint_schema::{lint_entry_schema_and_links, lint_kb_schema_compat};
 use crate::lint_topology::lint_kb_topology;
 use crate::ops_orient_file::lint_orient_profile_file_paths;
-use crate::ops_write_paths::{read_meta_rel_path_safe, validate_kb_meta_tree_no_symlinks};
+use crate::ops_write_paths::{read_meta_rel_path_bytes_safe, validate_kb_meta_tree_no_symlinks};
 use crate::validate::LintValidationContext;
 use crate::validate_state_rules::lint_kb_unique_while_open;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
@@ -250,10 +250,23 @@ fn lint_kb_index_hygiene(
     }
 
     for (meta_rel, entry_id) in index.list_corrupt_meta_files(handle.name())? {
-        let msg = match read_meta_rel_path_safe(handle, &meta_rel) {
-            Ok(Some(raw)) => match parse_meta_jsonl(&raw) {
-                Ok(_) => format!("corrupt meta ledger '{meta_rel}'"),
-                Err(err) => format!("{meta_rel}: {}", err.message),
+        let msg = match read_meta_rel_path_bytes_safe(handle, &meta_rel) {
+            Ok(Some(bytes)) => match String::from_utf8(bytes) {
+                Ok(raw) => match parse_meta_jsonl(&raw) {
+                    Ok(_) => format!("corrupt meta ledger '{meta_rel}'"),
+                    Err(err) => format!("{meta_rel}: {}", err.message),
+                },
+                Err(utf8_err) => {
+                    let raw_bytes = utf8_err.into_bytes();
+                    let ledger = fes2_model::parse_meta_jsonl_bytes_tolerant(&raw_bytes);
+                    match ledger.skipped_lines.first() {
+                        Some(first) => format!(
+                            "{meta_rel}: corrupt .kb/meta JSONL at line {}: {}",
+                            first.line_number, first.error
+                        ),
+                        None => format!("corrupt meta ledger '{meta_rel}'"),
+                    }
+                }
             },
             Ok(None) => format!("corrupt meta ledger '{meta_rel}'"),
             Err(err) if err.code == ErrorCode::OutsideKbRoot => return Err(err),
@@ -286,18 +299,13 @@ fn lint_kb_index_hygiene(
 }
 
 fn is_tombstoned_meta_file(handle: &KbHandle, meta_rel: &str) -> Result<bool, FesError> {
-    let raw = match read_meta_rel_path_safe(handle, meta_rel) {
-        Ok(Some(raw)) => raw,
+    let bytes = match read_meta_rel_path_bytes_safe(handle, meta_rel) {
+        Ok(Some(bytes)) => bytes,
         Ok(None) => return Ok(false),
         Err(err) if err.code == ErrorCode::OutsideKbRoot => return Err(err),
         Err(_) => return Ok(false),
     };
-    let Ok(records) = parse_meta_jsonl(&raw) else {
-        return Ok(false);
-    };
-    Ok(records
-        .last()
-        .is_some_and(crate::ops_meta::is_delete_tombstone))
+    Ok(fes2_model::parse_meta_jsonl_bytes_tolerant(&bytes).ended_at_delete_boundary)
 }
 
 fn lint_single_kb(

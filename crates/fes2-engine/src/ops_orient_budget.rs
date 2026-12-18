@@ -367,7 +367,7 @@ pub(crate) fn enforce_focal_budget(
             truncate_words_preserving_newlines(&focal.body, body_budget);
         focal.body = truncated_body;
         focal.body_truncated = true;
-        crate::ops_read_meta::mark_projection_hashes_truncated(focal);
+        crate::ops_read::mark_projection_hashes_truncated(focal);
         let reason = if budget < params.profile_budget {
             format!(
                 "truncated body from {body_words} to {kept_len} words (exceeded {budget}-word section cap; budget {} words)",

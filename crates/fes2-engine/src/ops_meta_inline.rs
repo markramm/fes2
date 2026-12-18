@@ -16,7 +16,7 @@ use crate::ops_write_paths::resolve_contained_md_path;
 use crate::undo_log::UndoLog;
 use fes2_index::SqliteIndex;
 use fes2_model::{
-    parse_meta_jsonl_tolerant, rebuild_meta_fields, Capability, EntryId, ErrorCode, FesError,
+    parse_meta_jsonl_bytes_tolerant, rebuild_meta_fields, Capability, EntryId, ErrorCode, FesError,
     KbSchema, MetaFieldDecl, MetaInlineOutcome, MetaInlineRequest, MetaRebuildDiagnostic,
     MetaRecord, MigrateOutcome, MigrateRequest, PatchOp,
 };
@@ -176,10 +176,10 @@ fn inline_single_entry(
         return Ok(());
     }
     let eid = EntryId::parse_lenient(clean_id)?;
-    let Some(meta_raw) = handle.read_meta_raw(&eid)? else {
+    let ledger = handle.read_meta_ledger(&eid)?;
+    if ledger.all_records.is_empty() && ledger.skipped_lines.is_empty() {
         return Ok(());
-    };
-    let ledger = parse_meta_jsonl_tolerant(&meta_raw);
+    }
     for skipped in ledger.skipped_lines {
         outcome.warnings.push(format!(
             "{}:{}: skipped malformed meta JSONL line {}: {}",
@@ -425,8 +425,8 @@ fn read_meta_ledger_for_dir(
         .join(".kb")
         .join("meta")
         .join(eid.encoded_meta_filename());
-    match std::fs::read_to_string(&meta_path) {
-        Ok(raw) => Ok(parse_meta_jsonl_tolerant(&raw)),
+    match std::fs::read(&meta_path) {
+        Ok(raw) => Ok(parse_meta_jsonl_bytes_tolerant(&raw)),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             Ok(fes2_model::ParsedMetaLedger::default())
         }

@@ -91,17 +91,35 @@ fn strip_truncated_cas_prefix(raw: &str) -> Option<&str> {
         .filter(|rest| rest.starts_with("blake3:") && rest.len() > "blake3:".len())
 }
 
-fn truncated_read_write_refused_error(clean_id: &str, label: &str) -> FesError {
-    FesError::new(
-        ErrorCode::TruncatedReadWriteRefused,
-        format!("write refused on '{clean_id}': {label} came from a truncated read"),
-    )
-    .with_suggestion(format!(
-        "Re-read the full entry with 'fes get {clean_id}' (without --max-lines) to obtain an untruncated content_hash/body_hash before mutating the body, or pass --expect-frontmatter-hash for frontmatter-only patches."
-    ))
+#[derive(Clone, Copy)]
+enum TruncatedRefusalKind<'a> {
+    Patch,
+    WholeEntry(&'a str),
 }
 
-fn validate_patch_cas_args(clean_id: &str, req: &PatchRequest) -> Result<(), FesError> {
+fn truncated_read_write_refused_error(
+    kb: &str,
+    clean_id: &str,
+    label: &str,
+    kind: TruncatedRefusalKind<'_>,
+) -> FesError {
+    let entry_ref = format!("{kb}:{clean_id}");
+    let suggestion = match kind {
+        TruncatedRefusalKind::Patch => format!(
+            "Re-read the full entry with 'fes get {entry_ref}' (without --max-lines) to obtain an untruncated content_hash/body_hash before mutating the body, or pass --expect-frontmatter-hash for frontmatter-only patches."
+        ),
+        TruncatedRefusalKind::WholeEntry(verb) => format!(
+            "Re-read the full entry with 'fes get {entry_ref}' (without --max-lines) to obtain an untruncated content_hash before running '{verb}'."
+        ),
+    };
+    FesError::new(
+        ErrorCode::TruncatedReadWriteRefused,
+        format!("write refused on '{entry_ref}': {label} came from a truncated read"),
+    )
+    .with_suggestion(suggestion)
+}
+
+fn validate_patch_cas_args(kb: &str, clean_id: &str, req: &PatchRequest) -> Result<(), FesError> {
     let touches = classify_patch_layers(&req.ops);
     for (label, hash_opt) in [
         ("expect_hash", req.expect_hash.as_deref()),
@@ -123,7 +141,12 @@ fn validate_patch_cas_args(clean_id: &str, req: &PatchRequest) -> Result<(), Fes
                     && !touches.body
                     && strip_truncated_cas_prefix(raw).is_some();
                 if !allow_fm_only_content_hash {
-                    return Err(truncated_read_write_refused_error(clean_id, label));
+                    return Err(truncated_read_write_refused_error(
+                        kb,
+                        clean_id,
+                        label,
+                        TruncatedRefusalKind::Patch,
+                    ));
                 }
             }
         }
@@ -141,11 +164,11 @@ fn validate_patch_cas_args(clean_id: &str, req: &PatchRequest) -> Result<(), Fes
                      (or expect_body_hash) CAS precondition"
                 ),
             )
-            .with_suggestion(
-                "Read the entry with 'fes get' (or 'fes orient') to obtain content_hash \
-                 and pass --expect-hash <hash> (or --expect-body-hash <body_hash>), \
-                 or pass --force on the CLI.",
-            ));
+            .with_suggestion(format!(
+                "Read the full entry with 'fes get {kb}:{clean_id}' (without --max-lines; or 'fes orient' when body_truncated is false) \
+                 to obtain content_hash and pass --expect-hash <hash> (or --expect-body-hash <body_hash>), \
+                 or pass --force on the CLI."
+            )));
         }
     }
 
@@ -194,11 +217,12 @@ fn validate_patch_cas_args(clean_id: &str, req: &PatchRequest) -> Result<(), Fes
 /// - Any CAS mismatch attaches structured `current_hash`, `current_body_hash`, and
 ///   `current_frontmatter_hash` metadata in `FesError` details for single-round-trip diffing.
 pub(crate) fn verify_patch_cas(
+    kb: &str,
     clean_id: &str,
     current: &EntryLayerHashes,
     req: &PatchRequest,
 ) -> Result<(), FesError> {
-    validate_patch_cas_args(clean_id, req)?;
+    validate_patch_cas_args(kb, clean_id, req)?;
 
     if let Some(expected_raw) = req.expect_hash.as_deref() {
         let expected = strip_truncated_cas_prefix(expected_raw).unwrap_or(expected_raw);
@@ -238,25 +262,28 @@ pub(crate) fn verify_patch_cas(
 }
 
 pub(crate) fn verify_move_cas(
+    kb: &str,
     clean_id: &str,
     current: &EntryLayerHashes,
     expect_hash: Option<&str>,
     force: bool,
 ) -> Result<(), FesError> {
-    verify_destructive_whole_file_cas("move", clean_id, current, expect_hash, force)
+    verify_destructive_whole_file_cas("move", kb, clean_id, current, expect_hash, force)
 }
 
 pub(crate) fn verify_delete_cas(
+    kb: &str,
     clean_id: &str,
     current: &EntryLayerHashes,
     expect_hash: Option<&str>,
     force: bool,
 ) -> Result<(), FesError> {
-    verify_destructive_whole_file_cas("delete", clean_id, current, expect_hash, force)
+    verify_destructive_whole_file_cas("delete", kb, clean_id, current, expect_hash, force)
 }
 
 fn verify_destructive_whole_file_cas(
     verb: &str,
+    kb: &str,
     clean_id: &str,
     current: &EntryLayerHashes,
     expect_hash: Option<&str>,
@@ -277,14 +304,19 @@ fn verify_destructive_whole_file_cas(
                 "destructive op '{verb}' on '{clean_id}' requires expect_hash CAS precondition"
             ),
         )
-        .with_suggestion(
-            "Read the entry with 'fes get' (or 'fes orient') to obtain content_hash \
-             and pass --expect-hash <hash> (or --force on the CLI).",
-        ));
+        .with_suggestion(format!(
+            "Read the full entry with 'fes get {kb}:{clean_id}' (without --max-lines; or 'fes orient' when body_truncated is false) \
+             to obtain content_hash and pass --expect-hash <hash> (or --force on the CLI)."
+        )));
     }
     if let Some(expected) = expect_hash {
         if is_truncated_cas_token(expected) {
-            return Err(truncated_read_write_refused_error(clean_id, "expect_hash"));
+            return Err(truncated_read_write_refused_error(
+                kb,
+                clean_id,
+                "expect_hash",
+                TruncatedRefusalKind::WholeEntry(verb),
+            ));
         }
         if expected != current.content_hash {
             return Err(build_cas_conflict(

@@ -17,7 +17,7 @@ use crate::ops_queue_write_through::{
     WriteThroughReleaseParams,
 };
 use crate::ops_read::locate_entry;
-use crate::ops_write::exec_patch;
+use crate::ops_write_lock::exec_patch_for_expected_id;
 use fes2_index::{list_entries_with_epistemic_by_types, QueryPlanner, SqliteIndex};
 use fes2_model::{
     is_default_settled_status, Capability, ErrorCode, FesError, LeaseOutcome, LeaseRecord, PatchOp,
@@ -509,12 +509,13 @@ pub fn exec_queue_transition(
     }
     let state_field = info.slots.state_field.clone();
     let from_status = info.disk_status.clone();
-    let write_out = exec_patch(
+    let (_, raw_id_or_path) = fes2_model::split_entry_ref(&req.id);
+    let write_out = exec_patch_for_expected_id(
         scoped,
         index,
         &PatchRequest {
             kb: Some(handle.name().to_owned()),
-            id: rel_path.clone(),
+            id: raw_id_or_path.to_owned(),
             expect_hash: req.expect_hash.clone(),
             reason: req.reason.clone(),
             ops: vec![PatchOp::Set {
@@ -523,6 +524,7 @@ pub fn exec_queue_transition(
             }],
             ..PatchRequest::default()
         },
+        &clean_id,
     )?;
     if write_out.changed || from_status != req.to_status {
         append_transition_work_log(
