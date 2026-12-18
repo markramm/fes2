@@ -186,10 +186,10 @@ fn dynamic_completions_and_shell_scripts_cover_ids_kbs_types_tags_profiles() -> 
         (
             "fish",
             &[
-                "fes __complete ids",
-                "fes2 __complete ids",
-                "fes __complete kbs",
-                "fes __complete profiles",
+                "__fes2_complete fes ids",
+                "__fes2_complete fes2 ids",
+                "__fes2_complete fes kbs",
+                "__fes2_complete fes profiles",
             ][..],
         ),
     ] {
@@ -393,4 +393,68 @@ fn tty_hides_hashes_unless_verbose_and_respects_color_toggle() {
         render_outcome_with_view(&sample_entry, OutputFormat::Text, RenderView::default());
     assert!(non_tty.contains("hash: blake3:"), "{non_tty}");
     assert!(!non_tty.contains('\x1b'), "{non_tty}");
+}
+
+#[test]
+fn tty_color_mode_escapes_untrusted_controls_while_preserving_sgr_badges() {
+    let poisoned = Outcome::Entry(Box::new(EntryProjection {
+        library: "eng".into(),
+        entry_ref: "eng:poison-1".into(),
+        kb: "eng".into(),
+        id: "poison-1".into(),
+        title: "Title \x1b]0;pwned\x07 end".into(),
+        entry_type: "note".into(),
+        path: "notes/poison-1.md".into(),
+        content_hash: "blake3:0".into(),
+        frontmatter_hash: "blake3:0".into(),
+        body_hash: "blake3:0".into(),
+        frontmatter_lines: (1, 3),
+        body_lines: (4, 5),
+        fields: BTreeMap::new(),
+        meta_fields: None,
+        meta_field_stale: Vec::new(),
+        meta_field_orphaned: Vec::new(),
+        omitted: Vec::new(),
+        body: "Body \x1b]0;pwned\x07 line.".into(),
+        body_truncated: false,
+        from_index: false,
+        outline: None,
+        epistemic: EpistemicSummary {
+            state: EpistemicState::Stale,
+            verified_anchors: 0,
+            stale_anchors: 1,
+            negative_sweeps: 0,
+            open_challenges: 0,
+            supported_by: Vec::new(),
+            contradicted_by: Vec::new(),
+            compromised_premises: Vec::new(),
+        },
+        meta_tail: Vec::new(),
+        meta_tail_omitted: BTreeMap::new(),
+        spans: Vec::new(),
+        warnings: Vec::new(),
+    }));
+    let out = render_outcome_with_view(
+        &poisoned,
+        OutputFormat::Text,
+        RenderView {
+            terminal: RenderOptions {
+                is_tty: true,
+                columns: Some(100),
+            },
+            color: true,
+            verbose: false,
+            ..RenderView::default()
+        },
+    );
+    assert!(
+        out.contains("\x1b[1;33mSTALE\x1b[0m"),
+        "missing SGR badge:\n{out}"
+    );
+    assert!(
+        out.contains("\\x1b]0;pwned\\x07"),
+        "untrusted OSC not escaped:\n{out}"
+    );
+    assert!(!out.contains("\x1b]0;pwned"), "raw OSC leaked:\n{out}");
+    assert!(!out.contains('\x07'), "raw BEL leaked:\n{out}");
 }

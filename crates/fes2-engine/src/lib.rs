@@ -221,6 +221,16 @@ impl Engine {
         ))
     }
 
+    /// Returns completion candidates for `kind` strictly scoped by this engine's `Authorizer`.
+    pub fn complete_candidates_as(
+        &self,
+        principal: &Principal,
+        kind: CompleteKind,
+        query: &CompleteQuery<'_>,
+    ) -> Result<Vec<CompleteCandidate>, FesError> {
+        ops_complete::complete_candidates_with_authz(self, principal, kind, query)
+    }
+
     /// Single request chokepoint shared across CLI, REST, MCP, and LSP surfaces (ADR-0006 §1).
     pub fn execute(&self, request: Request) -> Result<Outcome, FesError> {
         self.execute_as(&Principal::local_default(), request)
@@ -419,6 +429,11 @@ impl EngineSession {
     ) -> Result<PathBuf, FesError> {
         let handle = self.ctx.resolve_kb(Some(kb))?;
         ops_edit::validate_editable_path_for_handle(handle, rel_path)
+    }
+
+    /// Looks up the currently indexed entry ID for `(kb, rel_path)` after an incremental sync.
+    pub fn indexed_entry_id_for_path(&self, kb: &str, rel_path: &str) -> Option<String> {
+        self.index.entry_id_by_rel_path(kb, rel_path)
     }
 
     pub fn sync_all(&mut self) -> Result<(usize, usize), FesError> {

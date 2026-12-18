@@ -15,8 +15,8 @@ use fes2_engine::{
     blake3_hex, read_regular_file_nofollow, EditableEntryInfo, Engine, EngineSession,
 };
 use fes2_model::{
-    EpistemicState, ErrorCode, FesError, LintFinding, LintRequest, LintSeverity,
-    MetaStaleDiffRequest, Outcome, Principal, Request,
+    EpistemicState, ErrorCode, FesError, LintFinding, LintRequest, LintSeverity, MetaKind,
+    MetaListRequest, MetaStaleDiffRequest, Outcome, Principal, Request,
 };
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -52,6 +52,8 @@ pub struct EditReport {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub newly_stale_verifications: Vec<StaleVerificationSummary>,
     pub total_stale_verifications: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stale_diff_hint: Option<String>,
 }
@@ -146,6 +148,8 @@ fn edit_resolved_entry(
     bin_name: &str,
 ) -> Result<EditReport, FesError> {
     let before_stale = collect_stale_record_ids(session, principal, &info.kb, &info.id);
+    let had_prior_verifications =
+        entry_has_prior_verifications(session, principal, &info.kb, &info.id);
     launch_editor(editor_cmd, &info.abs_path)?;
 
     let validated_path = session.validate_editable_entry_path(&info.kb, &info.rel_path)?;
@@ -160,6 +164,11 @@ fn edit_resolved_entry(
 
     let sync_counts = session.sync_kbs_per_kb(std::slice::from_ref(&info.kb))?;
     let synced_files: usize = sync_counts.iter().map(|c| c.files_indexed).sum();
+
+    let effective_id = session
+        .indexed_entry_id_for_path(&info.kb, &info.rel_path)
+        .unwrap_or_else(|| info.id.clone());
+    let effective_ref = format!("{}:{effective_id}", info.kb);
 
     let lint_res = session.execute_as(
         principal,
@@ -177,7 +186,11 @@ fn edit_resolved_entry(
     let entry_findings: Vec<LintFinding> = lint
         .findings
         .into_iter()
-        .filter(|f| f.id.as_deref() == Some(info.id.as_str()) || f.path == info.rel_path)
+        .filter(|f| {
+            f.id.as_deref() == Some(effective_id.as_str())
+                || f.id.as_deref() == Some(info.id.as_str())
+                || f.path == info.rel_path
+        })
         .collect();
     let validation_errors = entry_findings
         .iter()
@@ -188,16 +201,24 @@ fn edit_resolved_entry(
         .filter(|f| f.severity == LintSeverity::Warning)
         .count();
 
+    let mut warnings = Vec::new();
+    if effective_id != info.id && had_prior_verifications {
+        warnings.push(format!(
+            "entry id changed from '{}' to '{}'; prior .kb/meta/ verification records remain keyed under '{}'",
+            info.id, effective_id, info.id
+        ));
+    }
+
     let (epistemic_state, total_stale, newly_stale) =
-        collect_post_edit_stale(session, principal, info, &before_stale);
+        collect_post_edit_stale(session, principal, &info.kb, &effective_id, &before_stale);
     let stale_diff_hint =
-        (total_stale > 0).then(|| format!("{bin_name} meta stale-diff {}", info.entry_ref));
+        (total_stale > 0).then(|| format!("{bin_name} meta stale-diff {effective_ref}"));
 
     Ok(EditReport {
         library: info.library.clone(),
-        entry_ref: info.entry_ref.clone(),
+        entry_ref: effective_ref,
         kb: info.kb.clone(),
-        id: info.id.clone(),
+        id: effective_id,
         path: info.rel_path.clone(),
         changed,
         content_hash: after_hash,
@@ -208,8 +229,29 @@ fn edit_resolved_entry(
         findings: entry_findings,
         newly_stale_verifications: newly_stale,
         total_stale_verifications: total_stale,
+        warnings,
         stale_diff_hint,
     })
+}
+
+fn entry_has_prior_verifications(
+    session: &mut EngineSession,
+    principal: &Principal,
+    kb: &str,
+    id: &str,
+) -> bool {
+    let Ok(Outcome::Meta(meta)) = session.execute_as(
+        principal,
+        Request::MetaList(MetaListRequest {
+            kb: Some(kb.to_owned()),
+            id: id.to_owned(),
+            kind: Some(MetaKind::Verification),
+            ..MetaListRequest::default()
+        }),
+    ) else {
+        return false;
+    };
+    !meta.records.is_empty()
 }
 
 fn collect_stale_record_ids(
@@ -234,14 +276,15 @@ fn collect_stale_record_ids(
 fn collect_post_edit_stale(
     session: &mut EngineSession,
     principal: &Principal,
-    info: &EditableEntryInfo,
+    kb: &str,
+    id: &str,
     before_stale: &BTreeSet<String>,
 ) -> (EpistemicState, usize, Vec<StaleVerificationSummary>) {
     let Ok(Outcome::MetaStaleDiff(diff)) = session.execute_as(
         principal,
         Request::MetaStaleDiff(MetaStaleDiffRequest {
-            kb: Some(info.kb.clone()),
-            id: info.id.clone(),
+            kb: Some(kb.to_owned()),
+            id: id.to_owned(),
             record_id: None,
         }),
     ) else {
@@ -432,6 +475,13 @@ fn render_edit_text(r: &EditReport, color: bool) -> String {
         }
     }
 
+    for warn in &r.warnings {
+        lines.push(format!(
+            "  {} {}",
+            style_yellow("warning:", color),
+            s_in(warn)
+        ));
+    }
     if !r.newly_stale_verifications.is_empty() {
         let targets: Vec<String> = r
             .newly_stale_verifications
@@ -476,6 +526,9 @@ fn render_edit_markdown(r: &EditReport) -> String {
             r.validation_errors, r.validation_warnings
         ),
     ];
+    for warn in &r.warnings {
+        lines.push(format!("- **Warning:** {}", s_in(warn)));
+    }
     if !r.newly_stale_verifications.is_empty() {
         let targets: Vec<String> = r
             .newly_stale_verifications

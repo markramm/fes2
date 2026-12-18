@@ -2,14 +2,9 @@
 //! stale verifications, lint summary, and next-command hints).
 
 use crate::cli_args::OutputFormat;
+use crate::cli_status_render::render_status_report;
+use crate::daemon_client::try_execute_via_daemon;
 use crate::render::render_error;
-use crate::render_markdown::esc_cell;
-use crate::render_sanitize::{
-    sanitize_terminal_inline as s_in, sanitize_terminal_multiline as s_ml,
-};
-use crate::render_style::{
-    format_lease_expiry, style_bold, style_cyan, style_dim, style_green, style_red, style_yellow,
-};
 use clap::Args;
 use fes2_engine::{library_which, Engine};
 use fes2_model::{
@@ -17,8 +12,11 @@ use fes2_model::{
     OrientRequest, Outcome, Principal, QueueBoardRequest, Request, UnreadableKb,
 };
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
+
+const MAX_GIT_CONFIG_BYTES: u64 = 256 * 1024;
 
 /// CLI arguments for `fes status`.
 #[derive(Debug, Args)]
@@ -117,60 +115,122 @@ pub fn collect_status_report_with_cache(
     kb_filter: Option<&str>,
     bin_name: &str,
 ) -> Result<StatusReport, FesError> {
-    let which = library_which(cwd, explicit_cwd)?;
     let principal = Principal::local(crate::cli_convert::resolve_actor(None));
+    let kb_opt = kb_filter.map(str::to_owned);
+    let orient_req = Request::Orient(OrientRequest {
+        kb: kb_opt.clone(),
+        ..OrientRequest::default()
+    });
+    let board_req = Request::QueueBoard(QueueBoardRequest {
+        kb: kb_opt.clone(),
+        summary: true,
+        ..QueueBoardRequest::default()
+    });
+    let lint_req = Request::Lint(LintRequest {
+        kb: kb_opt,
+        summary: true,
+        ..LintRequest::default()
+    });
+
+    let (orient, board, lint) = if cache_dir_override.is_none() {
+        if let Some(daemon_orient) = try_execute_via_daemon(cwd, &principal, &orient_req) {
+            let orient = expect_orient(daemon_orient?)?;
+            let board_res =
+                try_execute_via_daemon(cwd, &principal, &board_req).ok_or_else(|| {
+                    FesError::new(
+                        ErrorCode::IoError,
+                        "daemon routing unavailable for queue board during status",
+                    )
+                })??;
+            let lint_res =
+                try_execute_via_daemon(cwd, &principal, &lint_req).ok_or_else(|| {
+                    FesError::new(
+                        ErrorCode::IoError,
+                        "daemon routing unavailable for lint during status",
+                    )
+                })??;
+            (orient, expect_board(board_res)?, expect_lint(lint_res)?)
+        } else {
+            execute_status_local(
+                cwd,
+                explicit_cwd,
+                cache_dir_override,
+                &principal,
+                (orient_req, board_req, lint_req),
+            )?
+        }
+    } else {
+        execute_status_local(
+            cwd,
+            explicit_cwd,
+            cache_dir_override,
+            &principal,
+            (orient_req, board_req, lint_req),
+        )?
+    };
+
+    let which = library_which(cwd, explicit_cwd)?;
+    Ok(assemble_status_report(
+        which, orient, board, lint, kb_filter, bin_name,
+    ))
+}
+
+fn execute_status_local(
+    cwd: &Path,
+    explicit_cwd: bool,
+    cache_dir_override: Option<&Path>,
+    principal: &Principal,
+    reqs: (Request, Request, Request),
+) -> Result<
+    (
+        fes2_model::OrientOutcome,
+        fes2_model::QueueBoardOutcome,
+        fes2_model::LintOutcome,
+    ),
+    FesError,
+> {
     let mut engine = Engine::new(cwd).with_explicit_cwd(explicit_cwd);
     if let Some(dir) = cache_dir_override {
         engine = engine.with_cache_dir(dir);
     }
     let mut session = engine.open_session()?;
+    let orient = expect_orient(session.execute_as(principal, reqs.0)?)?;
+    let board = expect_board(session.execute_as(principal, reqs.1)?)?;
+    let lint = expect_lint(session.execute_as(principal, reqs.2)?)?;
+    Ok((orient, board, lint))
+}
 
-    let kb_opt = kb_filter.map(str::to_owned);
-    let orient_res = session.execute_as(
-        &principal,
-        Request::Orient(OrientRequest {
-            kb: kb_opt.clone(),
-            ..OrientRequest::default()
-        }),
-    )?;
-    let Outcome::Orient(orient) = orient_res else {
-        return Err(FesError::new(
+fn expect_orient(outcome: Outcome) -> Result<fes2_model::OrientOutcome, FesError> {
+    if let Outcome::Orient(o) = outcome {
+        Ok(*o)
+    } else {
+        Err(FesError::new(
             ErrorCode::IndexError,
             "unexpected outcome from orient during status",
-        ));
-    };
-    let board_res = session.execute_as(
-        &principal,
-        Request::QueueBoard(QueueBoardRequest {
-            kb: kb_opt.clone(),
-            summary: true,
-            ..QueueBoardRequest::default()
-        }),
-    )?;
-    let Outcome::QueueBoard(board) = board_res else {
-        return Err(FesError::new(
+        ))
+    }
+}
+
+fn expect_board(outcome: Outcome) -> Result<fes2_model::QueueBoardOutcome, FesError> {
+    if let Outcome::QueueBoard(b) = outcome {
+        Ok(b)
+    } else {
+        Err(FesError::new(
             ErrorCode::IndexError,
             "unexpected outcome from queue board during status",
-        ));
-    };
-    let lint_res = session.execute_as(
-        &principal,
-        Request::Lint(LintRequest {
-            kb: kb_opt,
-            summary: true,
-            ..LintRequest::default()
-        }),
-    )?;
-    let Outcome::Lint(lint) = lint_res else {
-        return Err(FesError::new(
+        ))
+    }
+}
+
+fn expect_lint(outcome: Outcome) -> Result<fes2_model::LintOutcome, FesError> {
+    if let Outcome::Lint(l) = outcome {
+        Ok(l)
+    } else {
+        Err(FesError::new(
             ErrorCode::IndexError,
             "unexpected outcome from lint during status",
-        ));
-    };
-
-    Ok(assemble_status_report(
-        which, *orient, board, lint, kb_filter, bin_name,
-    ))
+        ))
+    }
 }
 
 fn assemble_status_report(
@@ -183,6 +243,10 @@ fn assemble_status_report(
 ) -> StatusReport {
     let orient_by_kb: BTreeMap<String, &fes2_model::KbOrientSummary> =
         orient.kbs.iter().map(|k| (k.kb.clone(), k)).collect();
+    let mut visible_kbs: BTreeSet<&str> = orient.kbs.iter().map(|k| k.kb.as_str()).collect();
+    for u in &orient.unreadable_kbs {
+        visible_kbs.insert(u.kb.as_str());
+    }
 
     let mut kbs = Vec::new();
     let mut total_entries = 0usize;
@@ -192,6 +256,9 @@ fn assemble_status_report(
             if k.kb != filter {
                 continue;
             }
+        }
+        if !visible_kbs.contains(k.kb.as_str()) {
+            continue;
         }
         let entries = orient_by_kb.get(&k.kb).map_or(0, |o| o.total_entries);
         let stale_entries = orient_by_kb
@@ -234,7 +301,7 @@ fn assemble_status_report(
     );
 
     StatusReport {
-        library: which.library_name,
+        library: orient.library,
         source_kind: which.source_kind,
         active_config_path: which.active_config_path,
         precedence_reason: which.precedence_reason,
@@ -287,16 +354,25 @@ fn build_status_hints(
 /// Fast `<0.1ms` pure-filesystem check for whether `start_dir` sits inside a Git repository
 /// that configures at least one `[remote "..."]` section (supports standard `.git/` and worktrees).
 pub(crate) fn dir_has_git_remote(start_dir: &Path) -> bool {
-    let Some(git_dir) = find_git_dir(start_dir) else {
+    let start = std::fs::canonicalize(start_dir).unwrap_or_else(|_| start_dir.to_path_buf());
+    let Some(git_dir) = find_git_dir(&start) else {
         return false;
     };
     let config_path = resolve_git_config_path(&git_dir);
-    let Ok(raw) = std::fs::read_to_string(config_path) else {
+    let Ok(file) = std::fs::File::open(config_path) else {
         return false;
     };
+    let mut raw = String::new();
+    if file
+        .take(MAX_GIT_CONFIG_BYTES)
+        .read_to_string(&mut raw)
+        .is_err()
+    {
+        return false;
+    }
     raw.lines()
         .map(str::trim)
-        .any(|line| line.starts_with("[remote \"") && line.ends_with("\"]"))
+        .any(|line| line.starts_with("[remote \"") && line.contains("\"]"))
 }
 
 fn find_git_dir(start_dir: &Path) -> Option<PathBuf> {
@@ -344,235 +420,4 @@ fn resolve_git_config_path(git_dir: &Path) -> PathBuf {
         }
     }
     git_dir.join("config")
-}
-
-pub(crate) fn render_status_report(r: &StatusReport, format: OutputFormat, color: bool) -> String {
-    match format {
-        OutputFormat::Json => serde_json::to_string_pretty(r).unwrap_or_else(|_| "{}".to_owned()),
-        OutputFormat::Jsonl => serde_json::to_string(r).unwrap_or_else(|_| "{}".to_owned()),
-        OutputFormat::Yaml => serde_yaml::to_string(r)
-            .map(|s| s.trim_end_matches('\n').to_owned())
-            .unwrap_or_else(|_| "---".to_owned()),
-        OutputFormat::Ids => r
-            .kbs
-            .iter()
-            .map(|k| s_in(&k.kb))
-            .collect::<Vec<_>>()
-            .join("\n"),
-        OutputFormat::Markdown => s_ml(&render_status_markdown(r)),
-        OutputFormat::Text => {
-            let out = render_status_text(r, color);
-            if color {
-                out
-            } else {
-                s_ml(&out)
-            }
-        }
-    }
-}
-
-fn render_status_text(r: &StatusReport, color: bool) -> String {
-    let mut lines = Vec::new();
-    let lib_name = style_bold(&s_in(&r.library), color);
-    let src_tag = style_cyan(&s_in(&r.source_kind), color);
-    lines.push(format!(
-        "Library: {lib_name} [{src_tag}] — {}",
-        s_in(&r.precedence_reason)
-    ));
-    let shadow_note = if r.shadowed_count > 0 {
-        format!(
-            " ({})",
-            style_yellow(&format!("{} shadowed", r.shadowed_count), color)
-        )
-    } else {
-        String::new()
-    };
-    lines.push(format!(
-        "Config:  {}{shadow_note}",
-        style_dim(&s_in(&r.active_config_path), color)
-    ));
-    let kb_parts: Vec<String> = r
-        .kbs
-        .iter()
-        .map(|k| {
-            let mut tags = Vec::new();
-            if k.read_only {
-                tags.push("ro");
-            }
-            if !k.exists {
-                tags.push("missing");
-            }
-            let suffix = if tags.is_empty() {
-                String::new()
-            } else {
-                format!(", {}", tags.join(", "))
-            };
-            format!("{} ({}{suffix})", s_in(&k.kb), k.entries)
-        })
-        .collect();
-    let kbs_summary = if kb_parts.is_empty() {
-        "(none)".to_owned()
-    } else {
-        kb_parts.join(", ")
-    };
-    lines.push(format!(
-        "KBs:     {} total — {kbs_summary}",
-        r.total_entries
-    ));
-    if !r.unreadable_kbs.is_empty() {
-        let names: Vec<String> = r.unreadable_kbs.iter().map(|u| s_in(&u.kb)).collect();
-        lines.push(format!(
-            "Skipped: {} unreadable ({})",
-            r.unreadable_kbs.len(),
-            style_yellow(&names.join(", "), color)
-        ));
-    }
-
-    render_status_leases_line(r, color, &mut lines);
-    render_status_epistemic_and_lint(r, color, &mut lines);
-
-    if !r.hints.is_empty() {
-        let joined: Vec<String> = r
-            .hints
-            .iter()
-            .map(|h| style_cyan(&s_in(h), color))
-            .collect();
-        lines.push(format!("Next:    {}", joined.join("  |  ")));
-    }
-    lines.join("\n")
-}
-
-fn render_status_leases_line(r: &StatusReport, color: bool, lines: &mut Vec<String>) {
-    let remote_warn = if r.has_git_remote && !r.active_leases.is_empty() {
-        format!(
-            " {}",
-            style_yellow("[local cache only — not synced via Git remote]", color)
-        )
-    } else if r.has_git_remote {
-        format!(
-            " {}",
-            style_dim("(local cache only; Git remote detected)", color)
-        )
-    } else {
-        String::new()
-    };
-    if r.active_leases.is_empty() {
-        let ready_note = if r.ready_count > 0 {
-            format!(", {} ready", r.ready_count)
-        } else {
-            String::new()
-        };
-        lines.push(format!("Leases:  0 active{ready_note}{remote_warn}"));
-        return;
-    }
-    let shown: Vec<String> = r
-        .active_leases
-        .iter()
-        .take(3)
-        .map(|l| {
-            format!(
-                "{}:{} ({}, {})",
-                s_in(&l.kb),
-                s_in(&l.id),
-                s_in(&l.worker_id),
-                format_lease_expiry(l.expires_at)
-            )
-        })
-        .collect();
-    let more = if r.active_leases.len() > 3 {
-        format!(" +{} more", r.active_leases.len() - 3)
-    } else {
-        String::new()
-    };
-    lines.push(format!(
-        "Leases:  {} active{remote_warn} — {}{more}",
-        r.active_leases.len(),
-        shown.join("; ")
-    ));
-}
-
-fn render_status_epistemic_and_lint(r: &StatusReport, color: bool, lines: &mut Vec<String>) {
-    let stale_label = if r.stale_count > 0 {
-        style_yellow(&format!("{} stale", r.stale_count), color)
-    } else {
-        style_green("0 stale", color)
-    };
-    let extras: Vec<String> = r
-        .epistemic_counts
-        .iter()
-        .filter(|(k, v)| k.as_str() != "stale" && **v > 0)
-        .map(|(k, v)| format!("{v} {}", s_in(k)))
-        .collect();
-    if extras.is_empty() {
-        lines.push(format!("Stale:   {stale_label}"));
-    } else {
-        lines.push(format!("Stale:   {stale_label} ({})", extras.join(", ")));
-    }
-
-    let err_part = if r.lint.error_count > 0 {
-        style_red(&format!("{} errors", r.lint.error_count), color)
-    } else {
-        style_green("0 errors", color)
-    };
-    let warn_part = if r.lint.warning_count > 0 {
-        style_yellow(&format!("{} warnings", r.lint.warning_count), color)
-    } else {
-        "0 warnings".to_owned()
-    };
-    lines.push(format!(
-        "Lint:    {err_part}, {warn_part} ({} checked)",
-        r.lint.checked_entries
-    ));
-}
-
-fn render_status_markdown(r: &StatusReport) -> String {
-    let mut lines = vec![
-        format!("## FeS2 Status (`{}`)", esc_cell(&r.library)),
-        String::new(),
-        format!(
-            "- **Source:** `{}` ({})",
-            s_in(&r.source_kind),
-            s_in(&r.precedence_reason)
-        ),
-        format!("- **Config:** `{}`", s_in(&r.active_config_path)),
-        format!(
-            "- **Entries:** {} across {} KB(s)",
-            r.total_entries,
-            r.kbs.len()
-        ),
-        format!(
-            "- **Leases:** {} active (ready: {})",
-            r.active_leases.len(),
-            r.ready_count
-        ),
-        format!("- **Stale verifications:** {}", r.stale_count),
-        format!(
-            "- **Lint:** {} errors, {} warnings ({} checked)",
-            r.lint.error_count, r.lint.warning_count, r.lint.checked_entries
-        ),
-    ];
-    if let Some(warn) = &r.ephemeral_lease_warning {
-        lines.push(format!("- **Note:** {}", s_in(warn)));
-    }
-    if !r.kbs.is_empty() {
-        lines.push(String::new());
-        lines.push("| KB | Entries | Stale | Errors | Warnings |".to_owned());
-        lines.push("| --- | ---: | ---: | ---: | ---: |".to_owned());
-        for k in &r.kbs {
-            lines.push(format!(
-                "| `{}` | {} | {} | {} | {} |",
-                esc_cell(&k.kb),
-                k.entries,
-                k.stale_entries,
-                k.lint_errors,
-                k.lint_warnings
-            ));
-        }
-    }
-    if !r.hints.is_empty() {
-        lines.push(String::new());
-        let cmds: Vec<String> = r.hints.iter().map(|h| format!("`{}`", s_in(h))).collect();
-        lines.push(format!("**Next:** {}", cmds.join(" | ")));
-    }
-    lines.join("\n")
 }

@@ -29,6 +29,7 @@ pub(crate) fn maybe_confirm_destructive_command(
 ) -> Result<bool, FesError> {
     let interactive = std::io::stdin().is_terminal()
         && std::io::stdout().is_terminal()
+        && std::io::stderr().is_terminal()
         && matches!(format, OutputFormat::Text);
     if !interactive {
         return Ok(true);
@@ -113,19 +114,29 @@ fn fetch_current_entry(
     kb: Option<&str>,
     id: &str,
 ) -> Result<fes2_model::EntryProjection, FesError> {
-    let mut engine = Engine::new(ctx.cwd).with_explicit_cwd(ctx.explicit_cwd);
-    if let Some(dir) = ctx.cache_dir {
-        engine = engine.with_cache_dir(dir);
-    }
-    let outcome = engine.execute_as(
-        ctx.principal,
-        Request::Get(GetRequest {
-            kb: kb.map(str::to_owned),
-            id: id.to_owned(),
-            include_fields: false,
-            ..GetRequest::default()
-        }),
-    )?;
+    let req = Request::Get(GetRequest {
+        kb: kb.map(str::to_owned),
+        id: id.to_owned(),
+        include_fields: false,
+        ..GetRequest::default()
+    });
+    let outcome = if ctx.cache_dir.is_none() {
+        if let Some(daemon_res) =
+            crate::daemon_client::try_execute_via_daemon(ctx.cwd, ctx.principal, &req)
+        {
+            daemon_res?
+        } else {
+            Engine::new(ctx.cwd)
+                .with_explicit_cwd(ctx.explicit_cwd)
+                .execute_as(ctx.principal, req)?
+        }
+    } else {
+        let mut engine = Engine::new(ctx.cwd).with_explicit_cwd(ctx.explicit_cwd);
+        if let Some(dir) = ctx.cache_dir {
+            engine = engine.with_cache_dir(dir);
+        }
+        engine.execute_as(ctx.principal, req)?
+    };
     if let Outcome::Entry(entry) = outcome {
         Ok(*entry)
     } else {
