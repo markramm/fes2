@@ -312,7 +312,7 @@ fn cli_link_validation_errors_and_broken_target_lint() {
     );
 
     let (lc, l_out, _) = run_fes(&kb_dir, &envs, &["lint", "--rule", "broken_link", "--json"]);
-    assert_eq!(lc, 1);
+    assert_eq!(lc, 5);
     let l_json: Value = serde_json::from_str(&l_out).unwrap();
     assert!(l_json["findings"]
         .as_array()

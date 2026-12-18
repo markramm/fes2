@@ -87,7 +87,9 @@ pub(crate) fn ensure_lease_owner_or_force(
                     "cannot {} '{kb}:{}': durable claim held by '{holder}', not '{}'",
                     params.action_label, params.clean_id, params.caller
                 ),
-                "Pass --force to override another worker's active durable claim.",
+                format!(
+                    "Active durable claim is held by '{holder}'. Pass `--worker {holder}` if acting as that worker, or `--force` to override."
+                ),
             ));
         }
     }
@@ -105,7 +107,10 @@ pub(crate) fn ensure_lease_owner_or_force(
                         "cannot {} '{kb}:{}': lease held by '{}', not '{}'",
                         params.action_label, params.clean_id, lease.worker_id, params.caller
                     ),
-                    "Pass --force to override another worker's active lease.",
+                    format!(
+                        "Active lease is held by '{}'. Pass `--worker {}` if acting as that worker, or `--force` to override.",
+                        lease.worker_id, lease.worker_id
+                    ),
                 ));
             }
         }
@@ -298,8 +303,8 @@ fn try_renew_existing_claim(
                 ),
             )
             .with_suggestion(format!(
-                "Wait for lease expiry, or run `fes queue release {kb}:{} --force` to take over.",
-                params.clean_id
+                "Active lease is held by '{}'. Pass `--worker {}` to renew as that worker, wait for expiry, or run `fes queue release {kb}:{} --force` to take over.",
+                existing.worker_id, existing.worker_id, params.clean_id
             )));
         }
         ensure_renewable_claim_state(kb, params.clean_id, info, "claim")?;
@@ -317,7 +322,7 @@ fn try_renew_existing_claim(
                 ),
             )
             .with_suggestion(format!(
-                "Wait for '{holder}' to release, or run `fes queue release {kb}:{} --force` to take over.",
+                "Durable claim is held by '{holder}'. Pass `--worker {holder}` to resume as that worker, wait for release, or run `fes queue release {kb}:{} --force` to take over.",
                 params.clean_id
             )));
         }

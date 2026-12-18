@@ -189,7 +189,7 @@ paired with declarative `kb.yaml` `state_machine` rules.
   fes queue oldest                      # Age-ordered ready items to prevent starvation
   fes queue retest-due [--undated]      # Parked items whose retest_after date has arrived
   fes queue asks [--for <actor>]        # Open structured asks and parked_awaiting items
-  fes queue pulse [--since <iso>]       # Recent queue and meta activity stream
+  fes queue pulse [--since <15m|YYYY-MM-DD|iso>] # Recent queue and meta activity stream
 
 2. CLAIMING & EXECUTING WORK
   fes queue pull-next --worker worker-a # Atomically claim the top-ranked ready item

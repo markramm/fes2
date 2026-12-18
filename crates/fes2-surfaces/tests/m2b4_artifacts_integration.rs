@@ -236,7 +236,7 @@ fn cli_artifact_attach_layer_slice_staleness_and_lint_e2e() -> TestResult {
     assert_eq!(c_ml, 0);
     assert!(txt_ml.contains("[STALE]"), "expected [STALE] in:\n{txt_ml}");
 
-    // Tamper local raw blob -> `fes artifact verify` and `fes lint` both exit 1.
+    // Tamper local raw blob -> `fes artifact verify` and `fes lint` both exit 5.
     let raw_hex = src_hash.trim_start_matches("sha256:");
     let blob_path = kb_dir
         .join(".kb/artifacts/blobs")
@@ -245,12 +245,12 @@ fn cli_artifact_attach_layer_slice_staleness_and_lint_e2e() -> TestResult {
     std::fs::write(&blob_path, b"corrupted")?;
 
     let (c_av, v_av, _) = run_fes(&kb_dir, &["artifact", "verify"], None)?;
-    assert_eq!(c_av, 1);
+    assert_eq!(c_av, 5);
     assert_eq!(v_av["error_count"], 1);
     assert_eq!(v_av["issues"][0]["kind"], "hash_mismatch");
 
     let (c_lint, v_lint, _) = run_fes(&kb_dir, &["lint", "--rule", "artifact_integrity"], None)?;
-    assert_eq!(c_lint, 1);
+    assert_eq!(c_lint, 5);
     assert_eq!(v_lint["error_count"], 1);
     assert_eq!(v_lint["findings"][0]["rule"], "artifact_integrity");
     Ok(())

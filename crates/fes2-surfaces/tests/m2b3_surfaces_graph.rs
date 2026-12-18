@@ -161,7 +161,7 @@ fn cli_mcp_and_http_rpc_parity_for_graph_queries_and_topology_lint() -> TestResu
     assert_eq!(hits, vec!["div", "unit"]);
 
     let (lcode, lint_cli) = run_fes(&kb_dir, &["lint", "--rule", "relation_topology"])?;
-    assert_eq!(lcode, 1);
+    assert_eq!(lcode, 5);
     assert_eq!(lint_cli["error_count"].as_u64(), Some(2));
 
     // 2. MCP stdio kb_query

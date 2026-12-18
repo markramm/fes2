@@ -211,22 +211,26 @@ fn queue_lease_to_request(sub: QueueSubcommand) -> Result<Request, FesError> {
         QueueSubcommand::Transition {
             id,
             to_status,
+            to,
             kb,
             worker,
             reason,
             expect_hash,
             keep_lease,
             force,
-        } => Ok(Request::QueueTransition(QueueTransitionRequest {
-            kb,
-            id,
-            to_status,
-            worker_id: worker,
-            reason,
-            expect_hash,
-            release_lease: !keep_lease,
-            force,
-        })),
+        } => {
+            let resolved_to = resolve_transition_target(to_status, to)?;
+            Ok(Request::QueueTransition(QueueTransitionRequest {
+                kb,
+                id,
+                to_status: resolved_to,
+                worker_id: worker,
+                reason,
+                expect_hash,
+                release_lease: !keep_lease,
+                force,
+            }))
+        }
         QueueSubcommand::Board { .. }
         | QueueSubcommand::Ready { .. }
         | QueueSubcommand::CheckReady { .. }
@@ -244,6 +248,40 @@ fn queue_lease_to_request(sub: QueueSubcommand) -> Result<Request, FesError> {
             "unexpected non-lease subcommand",
         )),
     }
+}
+
+fn resolve_transition_target(
+    positional: Option<String>,
+    flag: Option<String>,
+) -> Result<String, FesError> {
+    let resolved = match (positional, flag) {
+        (None, None) => {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                "queue transition requires target status (<TO_STATUS> or --to <STATE>)",
+            ));
+        }
+        (Some(pos), Some(opt)) => {
+            if pos.trim() != opt.trim() {
+                return Err(FesError::new(
+                    ErrorCode::InvalidArgument,
+                    format!(
+                        "conflicting target statuses '{pos}' and '--to {opt}'; specify only one"
+                    ),
+                ));
+            }
+            pos
+        }
+        (Some(s), None) | (None, Some(s)) => s,
+    };
+    let trimmed = resolved.trim();
+    if trimmed.is_empty() {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "queue transition target status cannot be empty",
+        ));
+    }
+    Ok(trimmed.to_owned())
 }
 
 fn parse_review_verdict_flags(

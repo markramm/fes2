@@ -293,7 +293,7 @@ fn cli_exit_code_audit_for_pi_bash_tool() {
     assert_eq!(lw_json["error_count"], 0);
     assert_eq!(lw_json["warning_count"], 1);
 
-    // Real broken wikilink -> exit 1
+    // Real broken wikilink -> exit 5
     let (cb, _, eb) = run_fes_env(
         &kb_dir,
         &env_base,
@@ -311,7 +311,7 @@ fn cli_exit_code_audit_for_pi_bash_tool() {
     );
     assert_eq!(cb, 0, "create broken note stderr: {eb}");
     let (lb_code, lb_out, _) = run_fes_env(&kb_dir, &env_base, &["lint", "--json"]);
-    assert_eq!(lb_code, 1, "broken_link lint must exit 1");
+    assert_eq!(lb_code, 5, "broken_link lint must exit 5");
     let lb_json: Value = serde_json::from_str(&lb_out).unwrap();
     assert_eq!(lb_json["error_count"], 1);
 }

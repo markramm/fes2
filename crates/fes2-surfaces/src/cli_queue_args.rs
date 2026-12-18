@@ -108,7 +108,7 @@ pub enum QueueSubcommand {
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
         /// Worker identifier claiming the item (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
-        #[arg(long)]
+        #[arg(long, alias = "actor")]
         worker: Option<String>,
         /// Optional run or session identifier
         #[arg(long = "run-id")]
@@ -134,7 +134,7 @@ pub enum QueueSubcommand {
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
         /// Worker identifier claiming the item (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
-        #[arg(long)]
+        #[arg(long, alias = "actor")]
         worker: Option<String>,
         /// Optional run or session identifier
         #[arg(long = "run-id")]
@@ -154,7 +154,7 @@ pub enum QueueSubcommand {
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
         /// Worker identifier holding the lease (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
-        #[arg(long)]
+        #[arg(long, alias = "actor")]
         worker: Option<String>,
         /// Extended TTL in seconds (defaults to kb.yaml `default_ttl_secs` or 1800)
         #[arg(long = "ttl")]
@@ -168,7 +168,7 @@ pub enum QueueSubcommand {
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
         /// Worker identifier releasing the lease (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
-        #[arg(long)]
+        #[arg(long, alias = "actor")]
         worker: Option<String>,
         /// Override lease ownership check and forcibly release another worker's lease
         #[arg(long)]
@@ -182,7 +182,7 @@ pub enum QueueSubcommand {
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
         /// Worker identifier submitting the item (checked against active lease)
-        #[arg(long)]
+        #[arg(long, alias = "actor")]
         worker: Option<String>,
         /// Work summary note recorded in the transition work_log
         #[arg(long, conflicts_with = "reason")]
@@ -211,10 +211,10 @@ pub enum QueueSubcommand {
         #[arg(long = "request-changes", conflicts_with = "approve")]
         request_changes: bool,
         /// Reviewer identifier (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
-        #[arg(long)]
+        #[arg(long, alias = "actor")]
         reviewer: Option<String>,
         /// Review rationale (enforces `reason_required` transitions)
-        #[arg(long)]
+        #[arg(long, alias = "note")]
         reason: Option<String>,
         /// Whole-file `blake3:...` CAS guard hash
         #[arg(long = "expect-hash")]
@@ -231,7 +231,7 @@ pub enum QueueSubcommand {
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
         /// Worker identifier parking the item (checked against active lease)
-        #[arg(long)]
+        #[arg(long, alias = "actor")]
         worker: Option<String>,
         /// Who or what the item is awaiting
         #[arg(long)]
@@ -254,7 +254,7 @@ pub enum QueueSubcommand {
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
         /// Worker identifier unparking the item (checked against active lease)
-        #[arg(long)]
+        #[arg(long, alias = "actor")]
         worker: Option<String>,
         /// Whole-file `blake3:...` CAS guard hash
         #[arg(long = "expect-hash")]
@@ -274,26 +274,29 @@ pub enum QueueSubcommand {
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
         /// Worker identifier recording the absorption (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
-        #[arg(long)]
+        #[arg(long, alias = "actor")]
         worker: Option<String>,
         /// Absorption note recorded in `.kb/meta/`
-        #[arg(long)]
+        #[arg(long, alias = "reason")]
         note: String,
     },
     /// Transition a claimable item's disk status using its `kb.yaml` `state_machine`
     Transition {
         /// Entry ID or `<kb>:<id>` handle
         id: String,
-        /// Target status declared in `kb.yaml`
-        to_status: String,
+        /// Target status declared in `kb.yaml` (or pass `--to <STATE>`)
+        to_status: Option<String>,
+        /// Target status declared in `kb.yaml` (alternative to positional `<TO_STATUS>`)
+        #[arg(long = "to", value_name = "STATE")]
+        to: Option<String>,
         /// Optional knowledge base name
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
         /// Worker identifier performing the transition (checked against active lease)
-        #[arg(long)]
+        #[arg(long, alias = "actor")]
         worker: Option<String>,
         /// Explanation required by guarded state transitions
-        #[arg(long)]
+        #[arg(long, alias = "note")]
         reason: Option<String>,
         /// Whole-file `blake3:...` CAS guard hash
         #[arg(long = "expect-hash")]
@@ -310,7 +313,7 @@ pub enum QueueSubcommand {
         /// Optional knowledge base name filter
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
-        /// Only include `.kb/meta/` records at or after this date (`YYYY-MM-DD`) or RFC3339 timestamp
+        /// Only include `.kb/meta/` records at or after this date (`YYYY-MM-DD`), RFC3339 timestamp, or relative duration (`15m`, `1h`, `7d`)
         #[arg(long)]
         since: Option<String>,
         /// Maximum recent `.kb/meta/` events to return

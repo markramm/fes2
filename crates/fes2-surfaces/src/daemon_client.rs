@@ -39,10 +39,47 @@ pub fn try_execute_via_daemon(
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)?;
 
-    let stream = UnixStream::connect(&sock_path).ok()?;
+    match execute_over_unix_socket(&sock_path, cwd, principal, request) {
+        Ok(Some(outcome)) => Some(Ok(outcome)),
+        Ok(None) => None,
+        Err(err) => Some(Err(err)),
+    }
+}
+
+#[cfg(unix)]
+fn execute_over_unix_socket(
+    sock_path: &Path,
+    cwd: &Path,
+    principal: &Principal,
+    request: &Request,
+) -> Result<Option<Outcome>, FesError> {
+    let stream = UnixStream::connect(sock_path).map_err(|e| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!(
+                "failed connecting to FES2_DAEMON_SOCKET '{}': {e}",
+                sock_path.display()
+            ),
+        )
+        .with_suggestion(
+            "Ensure `fes serve --socket ...` is running, unset `FES2_DAEMON_SOCKET`, or pass `FES2_NO_DAEMON=1`.",
+        )
+    })?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
 
+    write_wire_request(&stream, sock_path, cwd, principal, request)?;
+    read_wire_response(stream, sock_path)
+}
+
+#[cfg(unix)]
+fn write_wire_request(
+    stream: &UnixStream,
+    sock_path: &Path,
+    cwd: &Path,
+    principal: &Principal,
+    request: &Request,
+) -> Result<(), FesError> {
     let library_override = std::env::var("FES2_LIBRARY")
         .ok()
         .map(|s| s.trim().to_owned())
@@ -53,23 +90,55 @@ pub fn try_execute_via_daemon(
         library_override,
         request: request.clone(),
     };
-    let line = match serde_json::to_string(&wire) {
-        Ok(s) => s,
-        Err(e) => {
-            return Some(Err(FesError::new(
-                ErrorCode::InvalidArgument,
-                format!("failed encoding daemon request: {e}"),
-            )))
-        }
-    };
-    let mut writer = stream.try_clone().ok()?;
-    if writeln!(writer, "{line}").is_err() || writer.flush().is_err() {
-        return None;
-    }
+    let line = serde_json::to_string(&wire).map_err(|e| {
+        FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("failed encoding daemon request: {e}"),
+        )
+    })?;
+    let mut writer = stream.try_clone().map_err(|e| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!(
+                "failed cloning daemon socket stream '{}': {e}",
+                sock_path.display()
+            ),
+        )
+    })?;
+    writeln!(writer, "{line}")
+        .and_then(|()| writer.flush())
+        .map_err(|e| {
+            FesError::new(
+                ErrorCode::IoError,
+                format!(
+                    "failed writing request to FES2_DAEMON_SOCKET '{}': {e}",
+                    sock_path.display()
+                ),
+            )
+        })
+}
+
+#[cfg(unix)]
+fn read_wire_response(stream: UnixStream, sock_path: &Path) -> Result<Option<Outcome>, FesError> {
     let mut reader = BufReader::new(stream);
     let mut resp_line = String::new();
-    if reader.read_line(&mut resp_line).is_err() || resp_line.trim().is_empty() {
-        return None;
+    if let Err(e) = reader.read_line(&mut resp_line) {
+        return Err(FesError::new(
+            ErrorCode::IoError,
+            format!(
+                "failed reading response from FES2_DAEMON_SOCKET '{}': {e}",
+                sock_path.display()
+            ),
+        ));
+    }
+    if resp_line.trim().is_empty() {
+        return Err(FesError::new(
+            ErrorCode::IoError,
+            format!(
+                "FES2_DAEMON_SOCKET '{}' closed connection without a response",
+                sock_path.display()
+            ),
+        ));
     }
     if let Ok(val) = serde_json::from_str::<serde_json::Value>(&resp_line) {
         if val
@@ -77,16 +146,34 @@ pub fn try_execute_via_daemon(
             .and_then(serde_json::Value::as_bool)
             == Some(true)
         {
-            return None;
+            return Ok(None);
         }
     }
-    let env = match RpcEnvelope::from_json_str(&resp_line) {
-        Ok(e) => e,
-        Err(err) => return Some(Err(err)),
-    };
+    let env = RpcEnvelope::from_json_str(&resp_line).map_err(|err| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!(
+                "invalid response from FES2_DAEMON_SOCKET '{}': {}",
+                sock_path.display(),
+                err.message
+            ),
+        )
+    })?;
     if env.ok {
-        env.result.map(Ok)
+        let outcome = env.result.ok_or_else(|| {
+            FesError::new(
+                ErrorCode::IoError,
+                "daemon response ok=true is missing result payload",
+            )
+        })?;
+        Ok(Some(outcome))
     } else {
-        env.error.map(Err)
+        let err = env.error.unwrap_or_else(|| {
+            FesError::new(
+                ErrorCode::IoError,
+                "daemon response ok=false is missing error payload",
+            )
+        });
+        Err(err)
     }
 }

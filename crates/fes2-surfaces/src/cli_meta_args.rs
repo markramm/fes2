@@ -176,10 +176,10 @@ pub struct MetaVerifyArgs {
     #[arg(long)]
     pub supersedes: Option<String>,
     /// Actor recording the verification (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
-    #[arg(long)]
+    #[arg(long, alias = "actor")]
     pub author: Option<String>,
     /// Verification notes (optional with --from-proviso)
-    #[arg(long, allow_hyphen_values = true)]
+    #[arg(long, alias = "reason", allow_hyphen_values = true)]
     pub note: Option<String>,
 }
 
@@ -231,10 +231,10 @@ pub enum MetaSubcommand {
         #[arg(long = "from-proviso")]
         from_proviso: Option<std::path::PathBuf>,
         /// Actor recording the sweep (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
-        #[arg(long)]
+        #[arg(long, alias = "actor")]
         author: Option<String>,
         /// Exact query run and negative/disconfirming observation (optional with --from-proviso)
-        #[arg(long, allow_hyphen_values = true)]
+        #[arg(long, alias = "reason", allow_hyphen_values = true)]
         note: Option<String>,
     },
     /// Raise an explicit counter-evidence challenge against an entry or anchor (marks `contested`)
@@ -253,10 +253,10 @@ pub enum MetaSubcommand {
         #[arg(long = "source")]
         source_ref: Option<String>,
         /// Actor raising the challenge (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
-        #[arg(long)]
+        #[arg(long, alias = "actor")]
         author: Option<String>,
         /// Explanation of the contradiction or flaw
-        #[arg(long, allow_hyphen_values = true)]
+        #[arg(long, alias = "reason", allow_hyphen_values = true)]
         note: String,
     },
     /// Resolve an open challenge or contradicting sweep (appends resolution record; clears `contested`)
@@ -269,10 +269,10 @@ pub enum MetaSubcommand {
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
         /// Actor recording the resolution (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
-        #[arg(long)]
+        #[arg(long, alias = "actor")]
         author: Option<String>,
         /// Explanation of how the challenge was addressed or superseded
-        #[arg(long, allow_hyphen_values = true)]
+        #[arg(long, alias = "reason", allow_hyphen_values = true)]
         note: String,
     },
     /// Inverse of declared `meta_fields` extraction: write declared `.kb/meta/` fields/sub-keys back into entry frontmatter
@@ -298,9 +298,9 @@ pub enum MetaSubcommand {
         #[arg(long)]
         verdict: Option<String>,
         /// Actor appending the log (defaults to FES2_ACTOR / FES2_AUTHOR / USER / "agent")
-        #[arg(long)]
+        #[arg(long, alias = "actor")]
         author: Option<String>,
-        #[arg(long, allow_hyphen_values = true)]
+        #[arg(long, alias = "reason", allow_hyphen_values = true)]
         note: String,
     },
 }

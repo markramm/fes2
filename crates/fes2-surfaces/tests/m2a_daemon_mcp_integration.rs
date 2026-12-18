@@ -546,24 +546,17 @@ fn serve_daemon_streams_sse_mcp_and_routes_cli_with_wal_fallback() {
     drop(sse_reader);
 
     let sock_str = sock_file.to_str().unwrap();
-    let (q1, vq1, _) = run_fes(
-        &kb_dir,
-        &[("FES2_DAEMON_SOCKET", sock_str)],
-        &["get", "d-1"],
-        None,
-    )
-    .unwrap();
-    assert_eq!(q1, 0);
+    let sock_env = [("FES2_DAEMON_SOCKET", sock_str)];
+    let no_daemon_env = [("FES2_DAEMON_SOCKET", sock_str), ("FES2_NO_DAEMON", "1")];
+    let (q1, vq1, e1) = run_fes(&kb_dir, &sock_env, &["get", "d-1"], None).unwrap();
+    assert_eq!(q1, 0, "vq1={vq1} e1={e1}");
     assert_eq!(vq1["fields"]["summary"], "Patched via HTTP MCP");
 
     daemon.shutdown();
-    let (q2, vq2, _) = run_fes(
-        &kb_dir,
-        &[("FES2_DAEMON_SOCKET", sock_str)],
-        &["get", "d-1"],
-        None,
-    )
-    .unwrap();
+    let (q_dead, v_dead, _) = run_fes(&kb_dir, &sock_env, &["get", "d-1"], None).unwrap();
+    assert_eq!(q_dead, 3, "expected IO_ERROR exit 3: {v_dead}");
+    assert_eq!(v_dead["error"]["code"], "IO_ERROR");
+    let (q2, vq2, _) = run_fes(&kb_dir, &no_daemon_env, &["get", "d-1"], None).unwrap();
     assert_eq!(q2, 0);
     assert_eq!(vq2["fields"]["summary"], "Patched via HTTP MCP");
 }

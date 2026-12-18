@@ -85,7 +85,7 @@ fn cli_lint_summary_flags_work_across_text_json_and_markdown() {
             "--json",
         ],
     );
-    assert_eq!(l_code, 1, "stderr: {l_err}");
+    assert_eq!(l_code, 5, "stderr: {l_err}");
     let l_json: Value = serde_json::from_str(&l_json_raw).unwrap();
     assert_eq!(l_json["truncated"], true);
     assert_eq!(l_json["summary"], true);
@@ -103,7 +103,7 @@ fn cli_lint_summary_flags_work_across_text_json_and_markdown() {
         &envs,
         &["lint", "--rule", "broken_link", "--format", "text"],
     );
-    assert_eq!(ld_code, 1);
+    assert_eq!(ld_code, 5);
     assert!(ld_out.contains("[unqualified_cross_kb]"), "{ld_out}");
     assert!(ld_out.contains("[ambiguous_cross_kb]"), "{ld_out}");
     assert!(ld_out.contains("[missing]"), "{ld_out}");
@@ -121,7 +121,7 @@ fn cli_lint_summary_flags_work_across_text_json_and_markdown() {
             "text",
         ],
     );
-    assert_eq!(lt_code, 1);
+    assert_eq!(lt_code, 5);
     assert!(
         lt_out.contains(
             "broken_links: total=3 (missing=1, unqualified_cross_kb=1, ambiguous_cross_kb=1)"
@@ -149,7 +149,7 @@ fn cli_lint_summary_flags_work_across_text_json_and_markdown() {
             "markdown",
         ],
     );
-    assert_eq!(lm_code, 1);
+    assert_eq!(lm_code, 5);
     assert!(
         lm_out.contains("| KB | Checked | Errors | Warnings | Broken Links | Missing | Unqualified Cross-KB | Ambiguous Cross-KB |"),
         "{lm_out}"

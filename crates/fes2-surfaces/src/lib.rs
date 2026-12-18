@@ -4,6 +4,7 @@
 
 pub mod cli_args;
 pub mod cli_artifact_args;
+mod cli_clap_error;
 pub mod cli_completions;
 pub mod cli_convert;
 pub mod cli_help_guides;
@@ -20,6 +21,7 @@ mod cli_registry;
 pub mod cli_serve_args;
 mod cli_timeline_parse;
 pub mod cli_version;
+mod cli_write_convert;
 pub mod daemon;
 mod daemon_auth;
 mod daemon_client;
@@ -84,26 +86,31 @@ where
         let _ = write_stdout_line(guide);
         return 0;
     }
-    let mut cli = match Cli::try_parse_from(&raw_args) {
+    let normalized_args = cli_clap_error::normalize_query_has_meta_args(&raw_args);
+    let mut cli = match Cli::try_parse_from(&normalized_args) {
         Ok(parsed) => parsed,
-        Err(clap_err) => {
-            let code = if clap_err.use_stderr() { 2 } else { 0 };
-            let _ = clap_err.print();
-            return code;
-        }
+        Err(clap_err) => return cli_clap_error::handle_clap_parse_error(&raw_args, clap_err),
     };
 
+    let stdout_is_tty = std::io::stdout().is_terminal();
     let explicit_format = match cli.explicit_format_flag() {
         Ok(f) => f,
         Err(err) => {
-            emit_error(&err, OutputFormat::Text);
+            let env_format = std::env::var("FES2_FORMAT").ok();
+            let err_fmt = cli_clap_error::resolve_clap_error_format(
+                &raw_args,
+                stdout_is_tty,
+                env_format.as_deref(),
+            );
+            emit_error(&err, err_fmt);
             return err.code.exit_category().exit_code();
         }
     };
-    let format = match cli.resolve_format(std::io::stdout().is_terminal()) {
+    let format = match cli.resolve_format(stdout_is_tty) {
         Ok(f) => f,
         Err(err) => {
-            emit_error(&err, OutputFormat::Text);
+            let err_fmt = cli_clap_error::resolve_clap_error_format(&raw_args, stdout_is_tty, None);
+            emit_error(&err, err_fmt);
             return err.code.exit_category().exit_code();
         }
     };
@@ -205,12 +212,12 @@ fn render_and_exit_outcome(outcome: Outcome, format: OutputFormat, view: RenderV
     }
     if let Outcome::Lint(lint) = &outcome {
         if lint.error_count > 0 {
-            return 1;
+            return 5;
         }
     }
     if let Outcome::ArtifactVerify(verify) = &outcome {
         if verify.error_count > 0 {
-            return 1;
+            return 5;
         }
     }
     0
@@ -246,7 +253,7 @@ fn dispatch_transport_command(
     explicit_format: Option<OutputFormat>,
 ) -> Option<i32> {
     match cmd {
-        Commands::Batch => Some(run_batch_stdin(cwd)),
+        Commands::Batch => Some(run_batch_stdin(cwd, explicit_cwd)),
         Commands::Mcp => Some(mcp::run_mcp_stdio(cwd, &cli_convert::resolve_actor(None))),
         Commands::Version => Some(cli_version::run_version_command(format)),
         Commands::Guide { topic } => Some(cli_help_guides::run_guide_command(
@@ -346,8 +353,8 @@ fn write_stdout_line(text: &str) -> bool {
     }
 }
 
-fn run_batch_stdin(cwd: &Path) -> i32 {
-    let engine = Engine::new(cwd);
+fn run_batch_stdin(cwd: &Path, explicit_cwd: bool) -> i32 {
+    let engine = Engine::new(cwd).with_explicit_cwd(explicit_cwd);
     let mut session: Option<fes2_engine::EngineSession> = None;
     let stdin = std::io::stdin();
     let mut exit_code = 0;
@@ -390,9 +397,9 @@ fn run_batch_stdin(cwd: &Path) -> i32 {
                 continue;
             }
         };
-        let mut full_argv = Vec::with_capacity(argv.len() + 1);
-        full_argv.push("fes2".to_owned());
-        full_argv.extend(argv);
+        let mut full_argv: Vec<std::ffi::OsString> = Vec::with_capacity(argv.len() + 1);
+        full_argv.push(std::ffi::OsString::from("fes2"));
+        full_argv.extend(argv.into_iter().map(std::ffi::OsString::from));
 
         match exec_batch_step(cwd, &engine, &mut session, full_argv) {
             Ok((hide_mask, outcome)) => {
@@ -426,13 +433,17 @@ fn exec_batch_step(
     cwd: &Path,
     engine: &Engine,
     session: &mut Option<fes2_engine::EngineSession>,
-    full_argv: Vec<String>,
+    full_argv: Vec<std::ffi::OsString>,
 ) -> Result<(Option<render_json::EntryFieldsHideMask>, Outcome), FesError> {
     let principal = fes2_model::Principal::local(cli_convert::resolve_actor(None));
-    let sub_cli = Cli::try_parse_from(full_argv)
-        .map_err(|ce| FesError::new(ErrorCode::InvalidArgument, ce.to_string()))?;
+    let normalized = cli_clap_error::normalize_query_has_meta_args(&full_argv);
+    let sub_cli = Cli::try_parse_from(&normalized)
+        .map_err(|ce| cli_clap_error::clap_error_to_fes_error(&ce))?;
     let req = into_engine_request(sub_cli.command, cwd)?;
     let hide_mask = render_json::entry_fields_hide_mask(&req);
+    if let Some(daemon_res) = daemon_client::try_execute_via_daemon(cwd, &principal, &req) {
+        return daemon_res.map(|outcome| (hide_mask, outcome));
+    }
     let outcome = match req {
         Request::Init(_) | Request::Feedback(_) | Request::Migrate(_) | Request::CacheGc(_) => {
             engine.execute_as(&principal, req)?
