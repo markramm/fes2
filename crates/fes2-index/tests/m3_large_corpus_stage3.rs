@@ -175,7 +175,9 @@ fn concurrent_init_conn_upgrade_and_stray_meta_regular_file_are_safe() -> TestRe
                 .connection()
                 .query_row("PRAGMA user_version", [], |r| r.get(0))
                 .map_err(|e| e.to_string())?;
-            if ver != 300 && ver != 301 {
+            if ver != fes2_index::INDEX_SCHEMA_VERSION_BASE
+                && ver != fes2_index::INDEX_SCHEMA_VERSION
+            {
                 return Err(format!("unexpected user_version {ver}"));
             }
             Ok(())

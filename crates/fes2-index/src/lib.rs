@@ -2,6 +2,7 @@
 
 mod cache_inspect;
 mod complete;
+mod durable_claim_store;
 pub mod epistemic;
 mod epistemic_sql;
 mod fs_scan;
@@ -40,6 +41,7 @@ pub mod vec_chunker;
 pub mod vec_store;
 
 pub use cache_inspect::inspect_cache_db_kb_roots;
+pub use durable_claim_store::IndexedDurableClaim;
 pub use epistemic::compute_epistemic_summary;
 pub use epistemic_sql::{
     list_entries_with_epistemic_by_types, summarize_kb_counts, KbIndexCounts, QueueEntryRow,

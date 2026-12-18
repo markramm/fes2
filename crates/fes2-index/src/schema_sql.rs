@@ -255,6 +255,21 @@ CREATE TABLE IF NOT EXISTS idx_meta_record (
 CREATE INDEX IF NOT EXISTS idx_meta_record_ts ON idx_meta_record (ts_ns DESC, kb, id);
 CREATE INDEX IF NOT EXISTS idx_meta_record_kb_ts ON idx_meta_record (kb, ts_ns DESC, id);
 
+CREATE TABLE IF NOT EXISTS idx_durable_claim (
+    kb TEXT NOT NULL,
+    id TEXT NOT NULL,
+    action TEXT NOT NULL,
+    worker_id TEXT,
+    run_id TEXT,
+    expires_at TEXT,
+    expires_at_ns INTEGER,
+    claimed_ts_ns INTEGER,
+    released_at_ns INTEGER,
+    post_claim_transitions TEXT,
+    PRIMARY KEY (kb, id)
+);
+CREATE INDEX IF NOT EXISTS idx_durable_claim_kb ON idx_durable_claim (kb, action, expires_at_ns);
+
 CREATE TABLE IF NOT EXISTS idx_vec_chunk (
     kb TEXT NOT NULL,
     id TEXT NOT NULL,

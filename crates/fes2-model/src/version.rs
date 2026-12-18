@@ -34,10 +34,10 @@ pub const KB_SCHEMA_VERSION_MAX: u32 = 2;
 pub const CURRENT_META_FORMAT_VERSION: u32 = 1;
 
 /// Derived SQLite index `PRAGMA user_version` without R-Tree support.
-pub const INDEX_SCHEMA_VERSION_BASE: i64 = 300;
+pub const INDEX_SCHEMA_VERSION_BASE: i64 = 302;
 
 /// Derived SQLite index `PRAGMA user_version` with R-Tree spatial index support.
-pub const INDEX_SCHEMA_VERSION: i64 = 301;
+pub const INDEX_SCHEMA_VERSION: i64 = 303;
 
 /// Shared SQLite WAL lease DB (`leases.db`) `PRAGMA user_version`.
 pub const LEASE_SCHEMA_VERSION: i64 = 1;

@@ -231,12 +231,9 @@ fn synthesize_fresh_v1_schema(
                 });
             }
         }
-        let mut protocols = BTreeMap::new();
+        let mut protocols = fes2_model::ProtocolBindings::default();
         if etype == "task" && fields.contains_key("status") {
-            protocols.insert(
-                "claimable".to_owned(),
-                minimal_task_claimable_binding(&fields),
-            );
+            protocols.claimable = Some(minimal_task_claimable_binding(&fields));
         }
         types.insert(
             etype.clone(),
@@ -413,20 +410,25 @@ fn is_date_like_field_name(fname: &str) -> bool {
     DATE_LIKE_FIELDS.contains(&fname) || fname.ends_with("_date")
 }
 
-fn minimal_task_claimable_binding(fields: &BTreeMap<String, FieldSpec>) -> serde_yaml::Value {
-    let mut claimable = serde_yaml::Mapping::new();
-    let s = |v: &str| serde_yaml::Value::String(v.to_owned());
-    claimable.insert(s("state"), s("status"));
-    claimable.insert(
-        s("dispatchable_states"),
-        serde_yaml::Value::Sequence(vec![s("open")]),
-    );
-    for opt in ["priority", "rank", "assignee", "blocked_by"] {
-        if fields.contains_key(opt) {
-            claimable.insert(s(opt), s(opt));
-        }
+fn minimal_task_claimable_binding(
+    fields: &BTreeMap<String, FieldSpec>,
+) -> fes2_model::ClaimableBinding {
+    fes2_model::ClaimableBinding {
+        state: Some("status".to_owned()),
+        dispatchable_states: vec!["open".to_owned()],
+        priority: fields
+            .contains_key("priority")
+            .then(|| "priority".to_owned()),
+        rank: fields.contains_key("rank").then(|| "rank".to_owned()),
+        assignee: fields
+            .contains_key("assignee")
+            .then(|| "assignee".to_owned()),
+        blocked_by: fields
+            .contains_key("blocked_by")
+            .then(|| "blocked_by".to_owned()),
+        is_mapping: true,
+        ..fes2_model::ClaimableBinding::default()
     }
-    serde_yaml::Value::Mapping(claimable)
 }
 
 fn plain_field_spec(field_type: FieldType) -> FieldSpec {

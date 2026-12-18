@@ -13,7 +13,7 @@ pub(crate) const CLI_VERSION_BANNER: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     " (",
     env!("FES2_GIT_SHA"),
-    ", api=v2, schema=v2, index=v301)"
+    ", api=v2, schema=v2, index=v303)"
 );
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

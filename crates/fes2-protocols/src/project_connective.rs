@@ -1,9 +1,6 @@
-use crate::project_helpers::{
-    field_as_f64, field_as_str, field_as_string_list, yaml_map_bool, yaml_map_str,
-};
-use fes2_model::split_entry_ref;
+use crate::project_helpers::{field_as_f64, field_as_str, field_as_string_list};
+use fes2_model::{split_entry_ref, ConnectiveBinding, ConnectiveEndpoint};
 use fes2_patch::ParsedEntry;
-use serde_yaml::{Mapping, Value as YamlValue};
 use std::collections::BTreeSet;
 
 /// Canonical edge row projected into SQLite `idx_edge` for `connective` hyperedges (`ADR-0007` §3).
@@ -23,12 +20,6 @@ pub struct EdgeRow {
     pub source_kind: String,
 }
 
-#[derive(Debug, Clone)]
-struct EndpointSpec {
-    field: String,
-    role: Option<String>,
-}
-
 struct ConnectiveMeta {
     kb: String,
     id: String,
@@ -43,27 +34,29 @@ struct ConnectiveMeta {
 pub(crate) fn project_connective(
     kb: &str,
     id: &str,
-    binding: &YamlValue,
+    binding: &ConnectiveBinding,
     parsed: &ParsedEntry,
     out: &mut Vec<EdgeRow>,
 ) {
-    let Some(map) = binding.as_mapping() else {
-        return;
-    };
     let default_rel = field_as_str(&parsed.fields, "type").unwrap_or_else(|| "connects".into());
-    let relation = yaml_map_str(map, "relation")
+    let relation = binding
+        .relation
+        .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .unwrap_or(default_rel);
-    let weight = yaml_map_str(map, "weight")
+    let weight = binding
+        .weight
+        .as_deref()
         .and_then(|wf| field_as_f64(&parsed.fields, wf))
         .filter(|w| w.is_finite());
-    let epistemic_role = yaml_map_str(map, "epistemic_role")
+    let epistemic_role = binding
+        .epistemic_role
+        .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
-    let symmetric = yaml_map_bool(map, "symmetric").unwrap_or(false);
 
     let meta = ConnectiveMeta {
         kb: kb.to_owned(),
@@ -71,57 +64,21 @@ pub(crate) fn project_connective(
         relation,
         weight,
         epistemic_role,
-        symmetric,
+        symmetric: binding.symmetric,
     };
 
-    let mut pairs: Vec<(EndpointSpec, EndpointSpec)> = Vec::new();
-    let src_spec = parse_slot_endpoint(map, "from").or_else(|| parse_slot_endpoint(map, "src"));
-    let dst_spec = parse_slot_endpoint(map, "to").or_else(|| parse_slot_endpoint(map, "dst"));
-    if let (Some(src), Some(dst)) = (src_spec, dst_spec) {
+    let mut pairs: Vec<(&ConnectiveEndpoint, &ConnectiveEndpoint)> = Vec::new();
+    if let (Some(src), Some(dst)) = (&binding.from, &binding.to) {
         pairs.push((src, dst));
     }
-
-    if let Some(seq) = map
-        .get(YamlValue::String("endpoints".to_owned()))
-        .and_then(YamlValue::as_sequence)
-    {
-        let eps: Vec<EndpointSpec> = seq.iter().filter_map(parse_endpoint_value).collect();
-        for i in 0..eps.len() {
-            for j in (i + 1)..eps.len() {
-                pairs.push((eps[i].clone(), eps[j].clone()));
-            }
+    let eps = &binding.endpoints;
+    for i in 0..eps.len() {
+        for j in (i + 1)..eps.len() {
+            pairs.push((&eps[i], &eps[j]));
         }
     }
 
     emit_edge_pairs(&meta, &pairs, parsed, out);
-}
-
-fn parse_slot_endpoint(map: &Mapping, key: &str) -> Option<EndpointSpec> {
-    map.get(YamlValue::String(key.to_owned()))
-        .and_then(parse_endpoint_value)
-}
-
-fn parse_endpoint_value(val: &YamlValue) -> Option<EndpointSpec> {
-    if let Some(field) = val.as_str() {
-        let f = field.trim();
-        return (!f.is_empty()).then(|| EndpointSpec {
-            field: f.to_owned(),
-            role: None,
-        });
-    }
-    let m = val.as_mapping()?;
-    let field = yaml_map_str(m, "field")?.trim();
-    if field.is_empty() {
-        return None;
-    }
-    let role = yaml_map_str(m, "role")
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
-    Some(EndpointSpec {
-        field: field.to_owned(),
-        role,
-    })
 }
 
 type EdgeDedupKey = (
@@ -136,7 +93,7 @@ type EdgeDedupKey = (
 
 fn emit_edge_pairs(
     meta: &ConnectiveMeta,
-    pairs: &[(EndpointSpec, EndpointSpec)],
+    pairs: &[(&ConnectiveEndpoint, &ConnectiveEndpoint)],
     parsed: &ParsedEntry,
     out: &mut Vec<EdgeRow>,
 ) {

@@ -44,8 +44,9 @@ pub fn collapse_ascii_whitespace(input: &str) -> String {
     out
 }
 
-/// Deterministic canonical JSON representation (sorted map keys, compact separators) for field hashing.
-fn canonical_json_string(value: &serde_json::Value) -> String {
+/// Legacy UTF-8 key-sorted JSON serializer retained ONLY for read-only verification of historical
+/// `blake3:` `field:<name>` meta records written prior to RFC 8785 JCS unification.
+fn legacy_blake3_canonical_json(value: &serde_json::Value) -> String {
     match value {
         serde_json::Value::Object(map) => {
             let mut keys: Vec<&String> = map.keys().collect();
@@ -54,13 +55,13 @@ fn canonical_json_string(value: &serde_json::Value) -> String {
             for k in keys {
                 if let Some(v) = map.get(k) {
                     let key_json = serde_json::to_string(k).unwrap_or_else(|_| format!("\"{k}\""));
-                    parts.push(format!("{key_json}:{}", canonical_json_string(v)));
+                    parts.push(format!("{key_json}:{}", legacy_blake3_canonical_json(v)));
                 }
             }
             format!("{{{}}}", parts.join(","))
         }
         serde_json::Value::Array(items) => {
-            let parts: Vec<String> = items.iter().map(canonical_json_string).collect();
+            let parts: Vec<String> = items.iter().map(legacy_blake3_canonical_json).collect();
             format!("[{}]", parts.join(","))
         }
         serde_json::Value::Null
@@ -113,8 +114,7 @@ pub fn compute_target_hash(
                     format!("cannot anchor to missing frontmatter field '{name}'"),
                 ));
             };
-            let canonical = canonical_json_string(val);
-            Ok(compute_blake3_hex(canonical.as_bytes()))
+            fes2_model::jcs::canonical_json_sha256(val)
         }
         MetaAnchorTarget::Block(id) => {
             let clean_id = id.trim_start_matches('^');
@@ -185,7 +185,9 @@ pub fn extract_target_excerpt(
                     .trim_end()
                     .to_owned()
             } else {
-                format!("{name}: {}", canonical_json_string(val))
+                let fallback = fes2_model::jcs_serialize(val)
+                    .unwrap_or_else(|_| legacy_blake3_canonical_json(val));
+                format!("{name}: {fallback}")
             };
             Ok(truncate_anchored_excerpt(&text, MAX_ANCHORED_EXCERPT_BYTES))
         }
@@ -269,11 +271,10 @@ pub fn compute_stale_anchor_diff(
     });
 
     let is_layer_superseded = status_reason.starts_with("anchored artifact layer_hash ")
-        && parsed_target
-            .as_ref()
-            .and_then(|t| compute_target_hash(doc, t, record.quote.as_deref()).ok())
-            .as_deref()
-            == record.value_hash.as_deref();
+        && matches!(
+            evaluate_verification(doc, record),
+            Some(VerificationStatus::Fresh)
+        );
     if is_layer_superseded {
         return Some(StaleAnchorDiff {
             target: record.target.clone(),
@@ -401,6 +402,30 @@ fn evaluate_sha256_field_verification(
     }
 }
 
+fn evaluate_legacy_blake3_field_verification(
+    doc: &ParsedEntry,
+    field: &str,
+    recorded_hash: &str,
+) -> VerificationStatus {
+    let Some(val) = doc.fields.get(field) else {
+        return VerificationStatus::Stale {
+            recorded_hash: recorded_hash.to_owned(),
+            current_hash: None,
+            reason: format!("frontmatter field '{field}' removed since verification"),
+        };
+    };
+    let current = compute_blake3_hex(legacy_blake3_canonical_json(val).as_bytes());
+    if current == recorded_hash {
+        VerificationStatus::Fresh
+    } else {
+        VerificationStatus::Stale {
+            recorded_hash: recorded_hash.to_owned(),
+            current_hash: Some(current),
+            reason: format!("content at 'field:{field}' changed since verification"),
+        }
+    }
+}
+
 /// Evaluates whether a `MetaRecord` verification is still `Fresh` or `Stale` against current `doc`.
 pub fn evaluate_verification(doc: &ParsedEntry, record: &MetaRecord) -> Option<VerificationStatus> {
     if record.kind != MetaKind::Verification {
@@ -416,12 +441,19 @@ pub fn evaluate_verification(doc: &ParsedEntry, record: &MetaRecord) -> Option<V
             reason: format!("malformed anchor target '{}'", record.target),
         });
     };
-    if recorded_hash.starts_with("sha256:") {
-        if let MetaAnchorTarget::Field(name) = &target {
+    if let MetaAnchorTarget::Field(name) = &target {
+        if recorded_hash.starts_with("sha256:") {
             return Some(evaluate_sha256_field_verification(
                 doc,
                 name,
                 record,
+                recorded_hash,
+            ));
+        }
+        if recorded_hash.starts_with("blake3:") {
+            return Some(evaluate_legacy_blake3_field_verification(
+                doc,
+                name,
                 recorded_hash,
             ));
         }
@@ -512,77 +544,5 @@ pub fn parse_meta_jsonl(raw: &str) -> Result<Vec<MetaRecord>, FesError> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{canonical_json_string, collapse_ascii_whitespace, parse_meta_jsonl};
-    use serde_json::json;
-
-    #[test]
-    fn collapses_ascii_whitespace_and_canonicalizes_json_keys() {
-        assert_eq!(collapse_ascii_whitespace("  a \n\t b\r\n c  "), "a b c");
-        let a = json!({"b": 1, "a": {"y": true, "x": "hi"}});
-        let b = json!({"a": {"x": "hi", "y": true}, "b": 1});
-        assert_eq!(canonical_json_string(&a), canonical_json_string(&b));
-    }
-
-    #[test]
-    fn rejects_corrupt_meta_jsonl_with_line_number() {
-        let err = parse_meta_jsonl("{\"not\": \"a meta record\"}\n").unwrap_err();
-        assert!(err.message.contains("line 1"));
-    }
-
-    #[test]
-    fn truncate_anchored_excerpt_respects_utf8_char_boundaries() {
-        let s = "abc🦀def";
-        let (cut, truncated) = super::truncate_anchored_excerpt(s, 5);
-        assert!(truncated);
-        assert_eq!(cut, "abc");
-        let (full, not_trunc) = super::truncate_anchored_excerpt(s, 32);
-        assert!(!not_trunc);
-        assert_eq!(full, s);
-    }
-
-    #[test]
-    fn stale_diff_handles_legacy_record_without_prior_excerpt_and_superseded_layer() {
-        let doc =
-            crate::parse_entry("---\nid: e1\ntitle: Test\ntype: claim\n---\nNew body.\n").unwrap();
-        let mut legacy = fes2_model::MetaRecord::simple(
-            "m-old".into(),
-            chrono::Utc::now(),
-            "auditor".into(),
-            fes2_model::MetaKind::Verification,
-            "verified".into(),
-        );
-        legacy.value_hash = Some("blake3:old".into());
-        let st = fes2_model::VerificationStatus::Stale {
-            recorded_hash: "blake3:old".into(),
-            current_hash: Some("blake3:new".into()),
-            reason: "content at 'entry' changed since verification".into(),
-        };
-        let diff = super::compute_stale_anchor_diff(&doc, &legacy, &st).unwrap();
-        assert_eq!(diff.reason, "prior_excerpt_unavailable");
-        assert_eq!(diff.prior_excerpt, None);
-        assert!(diff.current_excerpt.is_some());
-        assert_eq!(diff.unified_diff, None);
-
-        let mut layer_rec = fes2_model::MetaRecord::simple(
-            "m-layer".into(),
-            chrono::Utc::now(),
-            "auditor".into(),
-            fes2_model::MetaKind::Verification,
-            "verified".into(),
-        );
-        layer_rec.value_hash = Some(super::compute_blake3_hex(doc.raw.as_bytes()));
-        let layer_st = fes2_model::VerificationStatus::Stale {
-            recorded_hash: "sha256:oldlayer".into(),
-            current_hash: Some("sha256:newlayer".into()),
-            reason:
-                "anchored artifact layer_hash 'sha256:oldlayer' was superseded by 'sha256:newlayer'"
-                    .into(),
-        };
-        let ldiff = super::compute_stale_anchor_diff(&doc, &layer_rec, &layer_st).unwrap();
-        assert_eq!(ldiff.reason, "layer_superseded");
-        assert_eq!(ldiff.prior_hash, "sha256:oldlayer");
-        assert_eq!(ldiff.current_hash.as_deref(), Some("sha256:newlayer"));
-        assert_eq!(ldiff.unified_diff, None);
-    }
-}
+#[path = "anchor_tests.rs"]
+mod tests;

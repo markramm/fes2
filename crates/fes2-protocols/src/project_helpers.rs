@@ -3,8 +3,7 @@ use fes2_model::{
     split_entry_ref, EntryId, EpistemicPolicySpec, MetaKind, MetaRecord, VerificationStatus,
 };
 use fes2_patch::collapse_ascii_whitespace;
-use serde_json::Value as JsonValue;
-use serde_yaml::Value as YamlValue;
+use serde_json::{Map as JsonMap, Value as JsonValue};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Parses ISO dates (`YYYY`, `YYYY-MM`, `YYYY-MM-DD`) or RFC3339 timestamps into
@@ -73,14 +72,65 @@ pub fn normalize_address(raw: &str) -> String {
         .to_owned()
 }
 
-pub(crate) fn yaml_map_str<'a>(map: &'a serde_yaml::Mapping, key: &str) -> Option<&'a str> {
-    map.get(YamlValue::String(key.to_owned()))
-        .and_then(YamlValue::as_str)
+pub(crate) fn json_val_to_str(val: &JsonValue) -> Option<String> {
+    match val {
+        JsonValue::String(s) => {
+            let t = s.trim();
+            (!t.is_empty()).then(|| t.to_owned())
+        }
+        JsonValue::Number(n) => Some(n.to_string()),
+        JsonValue::Bool(b) => Some(b.to_string()),
+        JsonValue::Null | JsonValue::Array(_) | JsonValue::Object(_) => None,
+    }
 }
 
-pub(crate) fn yaml_map_bool(map: &serde_yaml::Mapping, key: &str) -> Option<bool> {
-    map.get(YamlValue::String(key.to_owned()))
-        .and_then(YamlValue::as_bool)
+pub(crate) fn each_item_slot(
+    list_field: &str,
+    obj: &JsonMap<String, JsonValue>,
+    idx: usize,
+) -> String {
+    if let Some(item_id) = obj
+        .get("id")
+        .and_then(JsonValue::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        format!("{list_field}[{item_id}]")
+    } else {
+        format!("{list_field}[{idx}]")
+    }
+}
+
+pub(crate) fn item_matches_when(
+    obj: &JsonMap<String, JsonValue>,
+    when: &BTreeMap<String, JsonValue>,
+) -> bool {
+    for (k, expected) in when {
+        let Some(actual) = obj.get(k) else {
+            return false;
+        };
+        let matched = match (expected, actual) {
+            (JsonValue::String(e), JsonValue::String(a)) => a.trim().eq_ignore_ascii_case(e.trim()),
+            (
+                JsonValue::Null
+                | JsonValue::Bool(_)
+                | JsonValue::Number(_)
+                | JsonValue::String(_)
+                | JsonValue::Array(_)
+                | JsonValue::Object(_),
+                JsonValue::Null
+                | JsonValue::Bool(_)
+                | JsonValue::Number(_)
+                | JsonValue::String(_)
+                | JsonValue::Array(_)
+                | JsonValue::Object(_),
+            ) => actual == expected,
+        };
+        if !matched {
+            return false;
+        }
+    }
+    true
 }
 
 pub(crate) fn field_as_str(fields: &BTreeMap<String, JsonValue>, key: &str) -> Option<String> {
@@ -131,22 +181,24 @@ pub(crate) fn field_as_string_list(fields: &BTreeMap<String, JsonValue>, key: &s
     }
 }
 
-pub(crate) fn resolve_slot_or_literal(
-    map: &serde_yaml::Mapping,
-    fields: &BTreeMap<String, JsonValue>,
-    slot: &str,
+pub(crate) fn resolve_slot_or_literal_opt<'a, F>(
+    spec_val: Option<&str>,
+    get: &F,
     default_lit: &str,
-) -> String {
-    let Some(spec_val) = yaml_map_str(map, slot) else {
+) -> String
+where
+    F: Fn(&str) -> Option<&'a JsonValue>,
+{
+    let Some(sv) = spec_val else {
         return default_lit.to_owned();
     };
-    if let Some(JsonValue::String(s)) = fields.get(spec_val) {
+    if let Some(JsonValue::String(s)) = get(sv) {
         let t = s.trim();
         if !t.is_empty() {
             return t.to_owned();
         }
     }
-    spec_val.trim().to_owned()
+    sv.trim().to_owned()
 }
 
 pub(crate) fn scale_to_micros(val: f64) -> i64 {

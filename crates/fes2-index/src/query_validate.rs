@@ -70,6 +70,9 @@ pub(crate) fn validate_query_where_targets(
         )?;
         validate_numeric_field_operand(ctx.searched, schemas, ctx.req, compiled)?;
     }
+    if let SortSpec::ScalarField { field, .. } = ctx.sort_spec {
+        validate_plain_field_known(ctx.index, ctx.searched, schemas, field, &mut partial_notes)?;
+    }
 
     let mut used_protocols = ctx.protocol_plan.used_tables();
     if let Some(gp) = group_proto {
@@ -190,6 +193,52 @@ fn collect_ref_paths_from_item(item: &FieldItemSpec, path: &str, out: &mut BTree
     }
 }
 
+const MAX_DECLARED_FIELD_DEPTH: usize = 32;
+
+/// Resolves a top-level or dotted `object.properties` field path against a type's declared fields.
+pub(crate) fn resolve_declared_field_spec<'a>(
+    fields: &'a BTreeMap<String, FieldSpec>,
+    path: &str,
+) -> Option<&'a FieldSpec> {
+    if !path.contains('.') {
+        return fields.get(path);
+    }
+    let mut parts = path.split('.');
+    let first = parts.next()?;
+    let mut cur = fields.get(first)?;
+    let mut depth = 0usize;
+    for seg in parts {
+        depth += 1;
+        if depth > MAX_DECLARED_FIELD_DEPTH || cur.field_type != FieldType::Object {
+            return None;
+        }
+        cur = cur.properties.get(seg)?;
+    }
+    Some(cur)
+}
+
+fn collect_declared_field_paths(
+    fields: &BTreeMap<String, FieldSpec>,
+    prefix: &str,
+    depth: usize,
+    out: &mut BTreeSet<String>,
+) {
+    if depth > MAX_DECLARED_FIELD_DEPTH {
+        return;
+    }
+    for (fname, fspec) in fields {
+        let path = if prefix.is_empty() {
+            fname.clone()
+        } else {
+            format!("{prefix}.{fname}")
+        };
+        out.insert(path.clone());
+        if fspec.field_type == FieldType::Object && !fspec.properties.is_empty() {
+            collect_declared_field_paths(&fspec.properties, &path, depth + 1, out);
+        }
+    }
+}
+
 fn validate_plain_field_known(
     index: &SqliteIndex,
     searched: &[String],
@@ -203,9 +252,11 @@ fn validate_plain_field_known(
     let mut known_kbs = Vec::new();
     let mut missing_kbs = Vec::new();
     for kb in searched {
-        let known_in_schema = schemas
-            .get(kb.as_str())
-            .is_some_and(|s| s.types.values().any(|ts| ts.fields.contains_key(field)));
+        let known_in_schema = schemas.get(kb.as_str()).is_some_and(|s| {
+            s.types
+                .values()
+                .any(|ts| resolve_declared_field_spec(&ts.fields, field).is_some())
+        });
         let known_in_kb = known_in_schema || kb_has_dynamic_field(index, kb, field)?;
         if known_in_kb {
             known_kbs.push(kb.as_str());
@@ -250,9 +301,7 @@ fn unknown_where_field_error(
     for kb in searched {
         if let Some(schema) = schemas.get(kb.as_str()) {
             for tspec in schema.types.values() {
-                for fname in tspec.fields.keys() {
-                    pool.insert(fname.clone());
-                }
+                collect_declared_field_paths(&tspec.fields, "", 0, &mut pool);
             }
         }
     }
@@ -347,7 +396,7 @@ fn is_strictly_declared_numeric(
                 for req_ty in &requested_types {
                     if let Some(fspec) = schema
                         .get_type_spec(req_ty)
-                        .and_then(|ts| ts.fields.get(field))
+                        .and_then(|ts| resolve_declared_field_spec(&ts.fields, field))
                     {
                         tally_field_type_numeric(fspec.field_type, &mut has_num, &mut has_non_num);
                     }
@@ -359,7 +408,7 @@ fn is_strictly_declared_numeric(
         for kb in searched {
             if let Some(schema) = schemas.get(kb.as_str()) {
                 for tspec in schema.types.values() {
-                    if let Some(fspec) = tspec.fields.get(field) {
+                    if let Some(fspec) = resolve_declared_field_spec(&tspec.fields, field) {
                         tally_field_type_numeric(fspec.field_type, &mut has_num, &mut has_non_num);
                     }
                 }

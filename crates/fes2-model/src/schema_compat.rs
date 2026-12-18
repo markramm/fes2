@@ -141,6 +141,65 @@ impl<'de> Deserialize<'de> for FieldSpec {
     }
 }
 
+#[derive(Deserialize)]
+struct RawTypeSpec {
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    aliases: Vec<String>,
+    #[serde(default)]
+    id_template: Option<String>,
+    #[serde(default)]
+    default_path: Option<String>,
+    #[serde(default)]
+    enforce_path: bool,
+    #[serde(default)]
+    strict_fields: Option<bool>,
+    #[serde(default)]
+    allow_undeclared_fields: Option<bool>,
+    #[serde(default)]
+    protocols: Option<serde_yaml::Value>,
+    #[serde(default)]
+    slots: Option<serde_yaml::Value>,
+    #[serde(default)]
+    state_machine: Option<crate::schema::StateMachineSpec>,
+    #[serde(default)]
+    unique_while_open: Option<crate::schema::DedupeSpec>,
+    #[serde(default)]
+    meta_fields: Option<crate::meta_decl::MetaFieldsConfig>,
+    #[serde(default)]
+    fields: BTreeMap<String, FieldSpec>,
+    #[serde(flatten, default)]
+    extra: BTreeMap<String, serde_yaml::Value>,
+}
+
+impl<'de> Deserialize<'de> for TypeSpec {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let raw = RawTypeSpec::deserialize(deserializer)?;
+        let protocols =
+            crate::protocol_bindings_parse::parse_protocol_bindings(raw.protocols, raw.slots)
+                .map_err(serde::de::Error::custom)?;
+        Ok(Self {
+            description: raw.description,
+            aliases: raw.aliases,
+            id_template: raw.id_template,
+            default_path: raw.default_path,
+            enforce_path: raw.enforce_path,
+            strict_fields: raw.strict_fields,
+            allow_undeclared_fields: raw.allow_undeclared_fields,
+            protocols,
+            state_machine: raw.state_machine,
+            unique_while_open: raw.unique_while_open,
+            meta_fields: raw.meta_fields,
+            fields: raw.fields,
+            extra: raw.extra,
+        })
+    }
+}
+
 /// Deserializes `types:` map while gracefully treating `types: null` or `null` / empty type
 /// blocks (`note:`) as empty maps / empty [`TypeSpec`] values.
 pub(crate) fn deserialize_types_map<'de, D>(
@@ -382,7 +441,7 @@ impl KbSchema {
     ) -> Vec<crate::meta_decl::MetaFieldDecl> {
         let tspec = entry_type.and_then(|t| self.types.get(t));
         let is_task_or_claimable = entry_type.is_some_and(|t| t.eq_ignore_ascii_case("task"))
-            || tspec.is_some_and(|t| t.protocols.contains_key("claimable"));
+            || tspec.is_some_and(|t| t.protocols.claimable.is_some());
         let chosen = tspec
             .and_then(|t| t.meta_fields.as_ref())
             .or(self.meta_fields.as_ref());

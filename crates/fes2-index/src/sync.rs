@@ -388,6 +388,11 @@ fn remove_deleted_files(
                     params![kb, st.entry_id],
                 )
                 .map_err(sql_err)?;
+                tx.execute(
+                    "DELETE FROM idx_durable_claim WHERE kb = ?1 AND id = ?2",
+                    params![kb, st.entry_id],
+                )
+                .map_err(sql_err)?;
                 dirty_entry_ids.insert(st.entry_id.clone());
             }
         }
@@ -458,10 +463,21 @@ fn sync_meta_files(
             params![kb, &eid_str],
         )
         .map_err(sql_err)?;
+        tx.execute(
+            "DELETE FROM idx_durable_claim WHERE kb = ?1 AND id = ?2",
+            params![kb, &eid_str],
+        )
+        .map_err(sql_err)?;
         let kind = match crate::fs_scan::read_file_nofollow_to_bytes(&mf.abs_path) {
             Ok(raw) => {
                 let ledger = fes2_model::parse_meta_jsonl_bytes_tolerant(&raw);
                 insert_meta_records(tx, kb, &eid_str, &ledger.active_records)?;
+                crate::durable_claim_store::upsert_durable_claim_for_entry(
+                    tx,
+                    kb,
+                    &eid_str,
+                    &ledger.active_records,
+                )?;
                 if let Some(first) = ledger.skipped_lines.first() {
                     warnings.push(format!(
                         "{kb}:{}: corrupt meta ledger ({} malformed line(s); first at line {}: {})",
@@ -518,6 +534,7 @@ fn purge_kb_derived_rows(tx: &Transaction<'_>, kb: &str, has_rtree: bool) -> Res
         "DELETE FROM idx_relation_meta WHERE kb = ?1",
         "DELETE FROM idx_span WHERE kb = ?1",
         "DELETE FROM idx_meta_record WHERE kb = ?1",
+        "DELETE FROM idx_durable_claim WHERE kb = ?1",
     ] {
         tx.execute(sql, params![kb]).map_err(sql_err)?;
     }

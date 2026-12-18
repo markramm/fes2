@@ -1,0 +1,117 @@
+use super::{
+    collapse_ascii_whitespace, compute_blake3_hex, compute_stale_anchor_diff, compute_target_hash,
+    evaluate_verification, legacy_blake3_canonical_json, parse_meta_jsonl,
+    truncate_anchored_excerpt,
+};
+use fes2_model::{MetaAnchorTarget, MetaKind, MetaRecord, VerificationStatus};
+use serde_json::json;
+
+#[test]
+fn field_hash_uses_jcs_sha256_and_verifies_legacy_blake3_readonly() {
+    assert_eq!(collapse_ascii_whitespace("  a \n\t b\r\n c  "), "a b c");
+    let md = "---\nid: e1\ntitle: Test\ntype: note\nmeta:\n  b: 1.0\n  a: { y: true, x: hi }\n---\nBody.\n";
+    let doc = crate::parse_entry(md).unwrap();
+    let target = MetaAnchorTarget::Field("meta".into());
+    let h = compute_target_hash(&doc, &target, None).unwrap();
+    assert!(h.starts_with("sha256:"), "got {h}");
+    assert_eq!(
+        h,
+        fes2_model::jcs::canonical_json_sha256(&doc.fields["meta"]).unwrap()
+    );
+    let mut rec = MetaRecord::simple(
+        "m1".into(),
+        chrono::Utc::now(),
+        "auditor".into(),
+        MetaKind::Verification,
+        "ok".into(),
+    );
+    rec.target = "field:meta".into();
+    rec.value_hash = Some(h);
+    assert_eq!(
+        evaluate_verification(&doc, &rec),
+        Some(VerificationStatus::Fresh)
+    );
+
+    // Historical blake3: record remains Fresh on unchanged field and Stale on mutation.
+    let leg = compute_blake3_hex(legacy_blake3_canonical_json(&doc.fields["meta"]).as_bytes());
+    rec.value_hash = Some(leg);
+    assert_eq!(
+        evaluate_verification(&doc, &rec),
+        Some(VerificationStatus::Fresh)
+    );
+    let edited = crate::parse_entry(&md.replace("x: hi", "x: bye")).unwrap();
+    assert!(matches!(
+        evaluate_verification(&edited, &rec),
+        Some(VerificationStatus::Stale { .. })
+    ));
+
+    // UTF-16 vs UTF-8 key sorting: new sha256: uses RFC 8785 JCS UTF-16 order.
+    let a = json!({"b": 1, "a": {"y": true, "x": "hi"}});
+    let b = json!({"a": {"x": "hi", "y": true}, "b": 1});
+    assert_eq!(
+        legacy_blake3_canonical_json(&a),
+        legacy_blake3_canonical_json(&b)
+    );
+}
+
+#[test]
+fn rejects_corrupt_meta_jsonl_with_line_number() {
+    let err = parse_meta_jsonl("{\"not\": \"a meta record\"}\n").unwrap_err();
+    assert!(err.message.contains("line 1"));
+}
+
+#[test]
+fn truncate_anchored_excerpt_respects_utf8_char_boundaries() {
+    let s = "abc🦀def";
+    let (cut, truncated) = truncate_anchored_excerpt(s, 5);
+    assert!(truncated);
+    assert_eq!(cut, "abc");
+    let (full, not_trunc) = truncate_anchored_excerpt(s, 32);
+    assert!(!not_trunc);
+    assert_eq!(full, s);
+}
+
+#[test]
+fn stale_diff_handles_legacy_record_without_prior_excerpt_and_superseded_layer() {
+    let doc =
+        crate::parse_entry("---\nid: e1\ntitle: Test\ntype: claim\n---\nNew body.\n").unwrap();
+    let mut legacy = MetaRecord::simple(
+        "m-old".into(),
+        chrono::Utc::now(),
+        "auditor".into(),
+        MetaKind::Verification,
+        "verified".into(),
+    );
+    legacy.value_hash = Some("blake3:old".into());
+    let st = VerificationStatus::Stale {
+        recorded_hash: "blake3:old".into(),
+        current_hash: Some("blake3:new".into()),
+        reason: "content at 'entry' changed since verification".into(),
+    };
+    let diff = compute_stale_anchor_diff(&doc, &legacy, &st).unwrap();
+    assert_eq!(diff.reason, "prior_excerpt_unavailable");
+    assert_eq!(diff.prior_excerpt, None);
+    assert!(diff.current_excerpt.is_some());
+    assert_eq!(diff.unified_diff, None);
+
+    let mut layer_rec = MetaRecord::simple(
+        "m-layer".into(),
+        chrono::Utc::now(),
+        "auditor".into(),
+        MetaKind::Verification,
+        "verified".into(),
+    );
+    layer_rec.value_hash = Some(compute_blake3_hex(doc.raw.as_bytes()));
+    let layer_st = VerificationStatus::Stale {
+        recorded_hash: "sha256:oldlayer".into(),
+        current_hash: Some("sha256:newlayer".into()),
+        reason:
+            "anchored artifact layer_hash 'sha256:oldlayer' was superseded by 'sha256:newlayer'"
+                .into(),
+    };
+    let ldiff = compute_stale_anchor_diff(&doc, &layer_rec, &layer_st).unwrap();
+    assert_eq!(ldiff.reason, "layer_superseded");
+    assert_eq!(ldiff.prior_hash, "sha256:oldlayer");
+    assert_eq!(ldiff.current_hash.as_deref(), Some("sha256:newlayer"));
+    assert_eq!(ldiff.unified_diff, None);
+}

@@ -118,6 +118,7 @@ pub(crate) fn apply_legacy_schema_upgrades(conn: &Connection) -> Result<(), FesE
     ensure_entry_date_bounds_upgraded(conn)?;
     ensure_fts_schema_upgraded(conn)?;
     ensure_vec_chunk_schema_upgraded(conn)?;
+    ensure_durable_claim_schema_upgraded(conn)?;
     Ok(())
 }
 
@@ -342,6 +343,50 @@ fn ensure_vec_chunk_schema_upgraded(conn: &Connection) -> Result<(), FesError> {
             FesError::new(
                 ErrorCode::IndexError,
                 format!("failed upgrading idx_vec_chunk table: {err}"),
+            )
+        })?;
+    }
+    Ok(())
+}
+
+fn ensure_durable_claim_schema_upgraded(conn: &Connection) -> Result<(), FesError> {
+    let cols = table_column_names(conn, "idx_durable_claim")?;
+    let required = [
+        "kb",
+        "id",
+        "action",
+        "worker_id",
+        "run_id",
+        "expires_at",
+        "expires_at_ns",
+        "claimed_ts_ns",
+        "released_at_ns",
+        "post_claim_transitions",
+    ];
+    let has_all = required.iter().all(|c| cols.iter().any(|col| col == c));
+    if !has_all {
+        conn.execute_batch(
+            "DROP TABLE IF EXISTS idx_durable_claim;
+             CREATE TABLE idx_durable_claim (
+                 kb TEXT NOT NULL,
+                 id TEXT NOT NULL,
+                 action TEXT NOT NULL,
+                 worker_id TEXT,
+                 run_id TEXT,
+                 expires_at TEXT,
+                 expires_at_ns INTEGER,
+                 claimed_ts_ns INTEGER,
+                 released_at_ns INTEGER,
+                 post_claim_transitions TEXT,
+                 PRIMARY KEY (kb, id)
+             );
+             CREATE INDEX IF NOT EXISTS idx_durable_claim_kb
+                 ON idx_durable_claim (kb, action, expires_at_ns);",
+        )
+        .map_err(|err| {
+            FesError::new(
+                ErrorCode::IndexError,
+                format!("failed upgrading idx_durable_claim table: {err}"),
             )
         })?;
     }

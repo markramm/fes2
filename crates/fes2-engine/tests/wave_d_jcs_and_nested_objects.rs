@@ -1,0 +1,271 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use chrono::Utc;
+use fes2_engine::Engine;
+use fes2_model::{
+    CreateRequest, ErrorCode, MetaAppendRequest, MetaKind, MetaListRequest, MetaRecord, Outcome,
+    PatchOp, PatchRequest, QueryRequest, Request, VerificationStatus, WhereClause,
+};
+use fes2_patch::{compute_blake3_hex, encode_meta_jsonl_line};
+use serde_json::json;
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::Path;
+use tempfile::TempDir;
+
+fn append_legacy_blake3_field_verif(kb_dir: &Path, id: &str, field: &str, legacy_canonical: &str) {
+    let legacy_hash = compute_blake3_hex(legacy_canonical.as_bytes());
+    let mut rec = MetaRecord::simple(
+        "m-legacy-b3".into(),
+        Utc::now(),
+        "old-auditor".into(),
+        MetaKind::Verification,
+        "Legacy blake3 verification".into(),
+    );
+    rec.target = format!("field:{field}");
+    rec.value_hash = Some(legacy_hash);
+    rec.source_ref = Some("https://example.org/legacy".into());
+    rec.verdict = Some("verified".into());
+    let meta_path = kb_dir.join(format!(".kb/meta/{id}.jsonl"));
+    let mut f = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&meta_path)
+        .unwrap();
+    f.write_all(encode_meta_jsonl_line(&rec).unwrap().as_bytes())
+        .unwrap();
+}
+
+fn list_verifications(eng: &Engine, id: &str) -> Vec<fes2_model::MetaRecordWithStatus> {
+    let Outcome::Meta(out) = eng
+        .execute(Request::MetaList(MetaListRequest {
+            kb: None,
+            id: id.into(),
+            kind: Some(MetaKind::Verification),
+            stale_only: false,
+        }))
+        .unwrap()
+    else {
+        panic!("expected MetaList");
+    };
+    out.records
+}
+
+#[test]
+fn jcs_field_hash_writes_sha256_and_preserves_legacy_blake3_verification() {
+    let tmp = TempDir::new().unwrap();
+    let kb_dir = tmp.path().join("kb");
+    let cache_dir = tmp.path().join("cache");
+    std::fs::create_dir_all(&kb_dir).unwrap();
+    let kb_yaml = "version: 2\nname: jcs_kb\ntypes:\n  record:\n    fields:\n      payload: { type: object }\n      legacy_payload: { type: object }\n";
+    std::fs::write(kb_dir.join("kb.yaml"), kb_yaml).unwrap();
+    let eng = Engine::new(&kb_dir).with_cache_dir(&cache_dir);
+
+    let payload = json!({ "\u{fb33}": "after", "\u{1f600}": "before", "amount": 1.0 });
+    eng.execute(Request::Create(CreateRequest {
+        kb: None,
+        entry_type: "record".into(),
+        id: Some("rec-1".into()),
+        title: "JCS Field Record".into(),
+        summary: None,
+        tags: Vec::new(),
+        fields: BTreeMap::from([
+            ("payload".into(), payload.clone()),
+            ("legacy_payload".into(), payload.clone()),
+        ]),
+        body: "Body text.".into(),
+        dry_run: false,
+    }))
+    .unwrap();
+
+    let Outcome::Meta(appended) = eng
+        .execute(Request::MetaAppend(MetaAppendRequest {
+            kb: None,
+            id: "rec-1".into(),
+            author: "auditor".into(),
+            kind: MetaKind::Verification,
+            target: "field:payload".into(),
+            quote: None,
+            source_ref: Some("https://example.org/source".into()),
+            scope: None,
+            verdict: Some("verified".into()),
+            resolved: false,
+            supersedes: None,
+            data: BTreeMap::new(),
+            note: "JCS verified".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected Meta outcome");
+    };
+    let stored_hash = appended.records[0].record.value_hash.clone().unwrap();
+    assert!(stored_hash.starts_with("sha256:"), "got {stored_hash}");
+    assert_eq!(
+        stored_hash,
+        fes2_model::jcs::canonical_json_sha256(&payload).unwrap()
+    );
+
+    let legacy_canonical = "{\"amount\":1.0,\"\u{fb33}\":\"after\",\"\u{1f600}\":\"before\"}";
+    append_legacy_blake3_field_verif(&kb_dir, "rec-1", "legacy_payload", legacy_canonical);
+
+    let listed = list_verifications(&eng, "rec-1");
+    assert_eq!(listed.len(), 2);
+    assert!(listed
+        .iter()
+        .all(|item| item.verification_status == Some(VerificationStatus::Fresh)));
+
+    eng.execute(Request::Patch(PatchRequest {
+        kb: None,
+        id: "rec-1".into(),
+        ops: vec![
+            PatchOp::Set {
+                field: "payload".into(),
+                value: json!({ "amount": 2.0 }),
+            },
+            PatchOp::Set {
+                field: "legacy_payload".into(),
+                value: json!({ "amount": 2.0 }),
+            },
+        ],
+        ..PatchRequest::default()
+    }))
+    .unwrap();
+
+    let after = list_verifications(&eng, "rec-1");
+    assert_eq!(after.len(), 2);
+    assert!(after.iter().all(|item| matches!(
+        item.verification_status,
+        Some(VerificationStatus::Stale { .. })
+    )));
+}
+
+fn seed_nested_object_kb(kb_dir: &Path, cache_dir: &Path) -> Engine {
+    std::fs::create_dir_all(kb_dir).unwrap();
+    let kb_yaml = r#"version: 2
+name: nested_kb
+types:
+  packet:
+    fields:
+      schedule:
+        type: object
+        properties:
+          due_date: { type: date }
+          priority_tier: { type: number }
+          meta:
+            type: object
+            properties:
+              owner: { type: text }
+      review:
+        type: object
+        properties:
+          tags: { type: list, items: { type: text } }
+"#;
+    std::fs::write(kb_dir.join("kb.yaml"), kb_yaml).unwrap();
+    let eng = Engine::new(kb_dir).with_cache_dir(cache_dir);
+    for (id, due, tier, owner, rtags) in [
+        ("p-early", "2026-02-01", 1, "alice", vec!["security", "api"]),
+        ("p-mid", "2026-06-15", 3, "bob", vec!["perf"]),
+        ("p-late", "2026-11-20", 2, "alice", vec!["security"]),
+    ] {
+        eng.execute(Request::Create(CreateRequest {
+            kb: None,
+            entry_type: "packet".into(),
+            id: Some(id.into()),
+            title: format!("Packet {id}"),
+            summary: None,
+            tags: Vec::new(),
+            fields: BTreeMap::from([
+                (
+                    "schedule".into(),
+                    json!({
+                        "due_date": due,
+                        "priority_tier": tier,
+                        "meta": { "owner": owner }
+                    }),
+                ),
+                ("review".into(), json!({ "tags": rtags })),
+            ]),
+            body: "Packet body.".into(),
+            dry_run: false,
+        }))
+        .unwrap();
+    }
+    eng
+}
+
+fn run_query(eng: &Engine, req: QueryRequest) -> fes2_model::QueryOutcome {
+    let Outcome::Query(q) = eng.execute(Request::Query(req)).unwrap() else {
+        panic!("expected Query");
+    };
+    *q
+}
+
+#[test]
+fn declared_nested_object_paths_support_where_sort_group_by_and_validation() {
+    let tmp = TempDir::new().unwrap();
+    let eng = seed_nested_object_kb(&tmp.path().join("kb"), &tmp.path().join("cache"));
+
+    let q_due = run_query(
+        &eng,
+        QueryRequest {
+            where_clauses: vec![WhereClause::parse_expr("schedule.due_date>=2026-06-01").unwrap()],
+            sort: Some("schedule.due_date:asc".into()),
+            limit: 10,
+            ..QueryRequest::default()
+        },
+    );
+    let ids: Vec<&str> = q_due.hits.iter().map(|h| h.id.as_str()).collect();
+    assert_eq!(ids, vec!["p-mid", "p-late"]);
+
+    let q_num = run_query(
+        &eng,
+        QueryRequest {
+            where_clauses: vec![WhereClause::parse_expr("schedule.priority_tier>=2").unwrap()],
+            sort: Some("-schedule.priority_tier".into()),
+            limit: 10,
+            ..QueryRequest::default()
+        },
+    );
+    let num_ids: Vec<&str> = q_num.hits.iter().map(|h| h.id.as_str()).collect();
+    assert_eq!(num_ids, vec!["p-mid", "p-late"]);
+
+    let bad_num = eng
+        .execute(Request::Query(QueryRequest {
+            where_clauses: vec![WhereClause::parse_expr("schedule.priority_tier>=high").unwrap()],
+            limit: 10,
+            ..QueryRequest::default()
+        }))
+        .unwrap_err();
+    assert_eq!(bad_num.code, ErrorCode::InvalidArgument);
+    assert!(bad_num.message.contains("numeric field"));
+
+    let q_list = run_query(
+        &eng,
+        QueryRequest {
+            where_clauses: vec![
+                WhereClause::parse_expr("review.tags=security").unwrap(),
+                WhereClause::parse_expr("schedule.meta.owner=alice").unwrap(),
+            ],
+            group_by: Some("schedule.meta.owner".into()),
+            sort: Some("id:asc".into()),
+            limit: 10,
+            ..QueryRequest::default()
+        },
+    );
+    let list_ids: Vec<&str> = q_list.hits.iter().map(|h| h.id.as_str()).collect();
+    assert_eq!(list_ids, vec!["p-early", "p-late"]);
+    assert_eq!(q_list.facets["schedule.meta.owner"][0].value, "alice");
+    assert_eq!(q_list.facets["schedule.meta.owner"][0].count, 2);
+
+    let unknown_err = eng
+        .execute(Request::Query(QueryRequest {
+            where_clauses: vec![WhereClause::parse_expr("schedule.due_dat=2026-01-01").unwrap()],
+            limit: 10,
+            ..QueryRequest::default()
+        }))
+        .unwrap_err();
+    assert_eq!(unknown_err.code, ErrorCode::InvalidArgument);
+    assert!(unknown_err
+        .did_you_mean()
+        .iter()
+        .any(|s| s == "schedule.due_date"));
+}

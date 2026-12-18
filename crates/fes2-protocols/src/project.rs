@@ -1,122 +1,25 @@
+#[path = "project_types.rs"]
+mod types;
+
+pub use types::{
+    AliasRow, EdgeRow, HubSpokeRow, IdentifierRow, LocationRow, ProtocolProjections, QuantityRow,
+    TemporalRow, VerificationEvalContext, VerificationRow,
+};
+
 use crate::project_connective::project_connective;
-pub use crate::project_connective::EdgeRow;
 use crate::project_helpers::{
-    eval_verification_state, field_as_f64, field_as_str, field_as_string_list,
-    is_promoting_verification_with_kbs, normalize_address, parse_temporal_bounds,
-    resolve_slot_or_literal, scale_to_micros, yaml_map_bool, yaml_map_str,
+    each_item_slot, eval_verification_state, field_as_f64, field_as_str, field_as_string_list,
+    is_promoting_verification_with_kbs, item_matches_when, json_val_to_str, normalize_address,
+    parse_temporal_bounds, resolve_slot_or_literal_opt, scale_to_micros,
 };
 use fes2_model::{
-    split_entry_ref, EpistemicPolicySpec, MetaKind, MetaRecord, SupersededLayerIndex, TypeSpec,
+    split_entry_ref, EpistemicPolicySpec, IdentifiableBinding, LocatableBinding, MetaKind,
+    MetaRecord, QuantifiableBinding, QuantitySlotBinding, SynthesizingBinding, TemporalBinding,
+    TypeSpec,
 };
 use fes2_patch::{collapse_ascii_whitespace, ParsedEntry};
-use serde_yaml::{Mapping, Value as YamlValue};
-use std::collections::{BTreeMap, BTreeSet};
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TemporalRow {
-    pub kb: String,
-    pub id: String,
-    pub slot: String,
-    pub start_s: i64,
-    pub end_excl_s: i64,
-    pub end_open: bool,
-    pub precision: String,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct LocationRow {
-    pub kb: String,
-    pub id: String,
-    pub slot: String,
-    pub precision: String,
-    pub country: Option<String>,
-    pub region: Option<String>,
-    pub subregion: Option<String>,
-    pub code: Option<String>,
-    pub normalized_address: Option<String>,
-    pub lat: Option<f64>,
-    pub lon: Option<f64>,
-    pub min_lat: Option<f64>,
-    pub max_lat: Option<f64>,
-    pub min_lon: Option<f64>,
-    pub max_lon: Option<f64>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct QuantityRow {
-    pub kb: String,
-    pub id: String,
-    pub slot: String,
-    pub value: f64,
-    pub value_micros: i64,
-    pub unit: String,
-    pub kind: String,
-    pub summable: bool,
-    pub as_of: Option<String>,
-    pub period: Option<String>,
-    pub denominator: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IdentifierRow {
-    pub kb: String,
-    pub id: String,
-    pub scheme: String,
-    pub value: String,
-    pub normalized: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AliasRow {
-    pub kb: String,
-    pub id: String,
-    pub alias: String,
-    pub normalized: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HubSpokeRow {
-    pub kb: String,
-    pub id: String,
-    pub spoke_kb: String,
-    pub spoke_id: String,
-    pub role: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VerificationRow {
-    pub kb: String,
-    pub id: String,
-    pub record_id: String,
-    pub target: String,
-    pub verdict: Option<String>,
-    pub source_tier: Option<String>,
-    pub source_ref: Option<String>,
-    pub source_hash: Option<String>,
-    pub layer_hash: Option<String>,
-    pub as_of: Option<String>,
-    pub state: String,
-}
-
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct ProtocolProjections {
-    pub temporal: Vec<TemporalRow>,
-    pub locations: Vec<LocationRow>,
-    pub quantities: Vec<QuantityRow>,
-    pub identifiers: Vec<IdentifierRow>,
-    pub aliases: Vec<AliasRow>,
-    pub hub_spokes: Vec<HubSpokeRow>,
-    pub verifications: Vec<VerificationRow>,
-    pub edges: Vec<EdgeRow>,
-}
-
-/// Policy and optional library KB name list used when evaluating verification records.
-#[derive(Debug, Clone, Copy)]
-pub struct VerificationEvalContext<'a> {
-    pub policy: &'a EpistemicPolicySpec,
-    pub known_kbs: Option<&'a [String]>,
-    pub superseded_layers: Option<&'a SupersededLayerIndex>,
-}
+use serde_json::Value as JsonValue;
+use std::collections::BTreeSet;
 
 /// Projects protocol bindings and verification records for one entry into canonical row structs (ADR-0007).
 pub fn project_entry_protocols(
@@ -175,36 +78,29 @@ pub fn project_entry_protocols_with_context(
 ) -> ProtocolProjections {
     let mut out = ProtocolProjections::default();
     if let Some(tspec) = type_spec {
-        if let Some(binding) = tspec
-            .protocols
-            .get("temporal")
-            .and_then(YamlValue::as_mapping)
-        {
+        if let Some(binding) = tspec.protocols.temporal.as_ref().filter(|b| b.is_mapping) {
             project_temporal(kb, id, binding, parsed, &mut out.temporal);
         }
-        if let Some(binding) = tspec
-            .protocols
-            .get("locatable")
-            .and_then(YamlValue::as_mapping)
-        {
+        if let Some(binding) = tspec.protocols.locatable.as_ref().filter(|b| b.is_mapping) {
             project_locatable(kb, id, binding, parsed, &mut out.locations);
         }
-        for key in ["quantifiable", "financial"] {
-            if let Some(binding) = tspec.protocols.get(key) {
+        for qb_opt in [&tspec.protocols.quantifiable, &tspec.protocols.financial] {
+            if let Some(binding) = qb_opt.as_ref().filter(|b| b.is_mapping) {
                 project_quantities(kb, id, binding, parsed, &mut out.quantities);
             }
         }
         if let Some(binding) = tspec
             .protocols
-            .get("identifiable")
-            .and_then(YamlValue::as_mapping)
+            .identifiable
+            .as_ref()
+            .filter(|b| b.is_mapping)
         {
             project_identifiable(kb, id, binding, parsed, &mut out.identifiers);
         }
-        if let Some(binding) = tspec.protocols.get("synthesizing") {
+        if let Some(binding) = &tspec.protocols.synthesizing {
             project_synthesizing(kb, id, binding, parsed, &mut out.hub_spokes);
         }
-        if let Some(binding) = tspec.protocols.get("connective") {
+        if let Some(binding) = tspec.protocols.connective.as_ref().filter(|b| b.is_mapping) {
             project_connective(kb, id, binding, parsed, &mut out.edges);
         }
     }
@@ -223,17 +119,46 @@ pub fn project_entry_protocols_with_context(
 fn project_temporal(
     kb: &str,
     id: &str,
-    map: &Mapping,
+    binding: &TemporalBinding,
     parsed: &ParsedEntry,
     out: &mut Vec<TemporalRow>,
 ) {
-    if let Some(point_field) = yaml_map_str(map, "point") {
-        if let Some(raw) = field_as_str(&parsed.fields, point_field) {
+    if let Some(list_field) = binding.each.as_deref() {
+        let Some(items) = parsed.fields.get(list_field).and_then(JsonValue::as_array) else {
+            return;
+        };
+        for (idx, item) in items.iter().enumerate() {
+            let Some(obj) = item.as_object() else {
+                continue;
+            };
+            if !item_matches_when(obj, &binding.when) {
+                continue;
+            }
+            let slot_name = each_item_slot(list_field, obj, idx);
+            push_temporal_from_lookup(kb, id, binding, Some(&slot_name), |k| obj.get(k), out);
+        }
+        return;
+    }
+    push_temporal_from_lookup(kb, id, binding, None, |k| parsed.fields.get(k), out);
+}
+
+fn push_temporal_from_lookup<'a, F>(
+    kb: &str,
+    id: &str,
+    binding: &TemporalBinding,
+    override_slot: Option<&str>,
+    get: F,
+    out: &mut Vec<TemporalRow>,
+) where
+    F: Fn(&str) -> Option<&'a JsonValue>,
+{
+    if let Some(point_field) = binding.point.as_deref() {
+        if let Some(raw) = get(point_field).and_then(json_val_to_str) {
             if let Some((start_s, end_excl_s, precision)) = parse_temporal_bounds(&raw) {
                 out.push(TemporalRow {
                     kb: kb.to_owned(),
                     id: id.to_owned(),
-                    slot: point_field.to_owned(),
+                    slot: override_slot.unwrap_or(point_field).to_owned(),
                     start_s,
                     end_excl_s,
                     end_open: false,
@@ -242,12 +167,13 @@ fn project_temporal(
             }
         }
     }
-    if let Some(start_field) = yaml_map_str(map, "start") {
-        if let Some(start_raw) = field_as_str(&parsed.fields, start_field) {
+    if let Some(start_field) = binding.start.as_deref() {
+        if let Some(start_raw) = get(start_field).and_then(json_val_to_str) {
             if let Some((start_s, _, start_prec)) = parse_temporal_bounds(&start_raw) {
-                let end_field = yaml_map_str(map, "end");
-                let end_parsed = end_field
-                    .and_then(|ef| field_as_str(&parsed.fields, ef))
+                let end_parsed = binding
+                    .end
+                    .as_deref()
+                    .and_then(|ef| get(ef).and_then(json_val_to_str))
                     .and_then(|er| parse_temporal_bounds(&er));
                 let (end_excl_s, end_open) = match end_parsed {
                     Some((_, e, _)) => (e.max(start_s.saturating_add(1)), false),
@@ -256,7 +182,7 @@ fn project_temporal(
                 out.push(TemporalRow {
                     kb: kb.to_owned(),
                     id: id.to_owned(),
-                    slot: start_field.to_owned(),
+                    slot: override_slot.unwrap_or(start_field).to_owned(),
                     start_s,
                     end_excl_s,
                     end_open,
@@ -270,24 +196,25 @@ fn project_temporal(
 fn project_locatable(
     kb: &str,
     id: &str,
-    map: &Mapping,
+    binding: &LocatableBinding,
     parsed: &ParsedEntry,
     out: &mut Vec<LocationRow>,
 ) {
     let fields = &parsed.fields;
-    let slot_val = |k: &str| yaml_map_str(map, k).and_then(|f| field_as_str(fields, f));
-    let country = slot_val("country");
-    let region = slot_val("region").or_else(|| slot_val("state"));
-    let subregion = slot_val("subregion");
-    let code = slot_val("code").or_else(|| slot_val("fips"));
-    let raw_addr = slot_val("address").or_else(|| slot_val("place"));
+    let slot_val = |f: Option<&str>| f.and_then(|name| field_as_str(fields, name));
+    let country = slot_val(binding.country.as_deref());
+    let region = slot_val(binding.region.as_deref()).or_else(|| slot_val(binding.state.as_deref()));
+    let subregion = slot_val(binding.subregion.as_deref());
+    let code = slot_val(binding.code.as_deref()).or_else(|| slot_val(binding.fips.as_deref()));
+    let raw_addr =
+        slot_val(binding.address.as_deref()).or_else(|| slot_val(binding.place.as_deref()));
     let normalized_address = raw_addr
         .as_deref()
         .map(normalize_address)
         .filter(|s| !s.is_empty());
 
-    let raw_lat = yaml_map_str(map, "lat").and_then(|f| field_as_f64(fields, f));
-    let raw_lon = yaml_map_str(map, "lon").and_then(|f| field_as_f64(fields, f));
+    let raw_lat = binding.lat.as_deref().and_then(|f| field_as_f64(fields, f));
+    let raw_lon = binding.lon.as_deref().and_then(|f| field_as_f64(fields, f));
     let (lat, lon) = match (raw_lat, raw_lon) {
         (Some(la), Some(lo))
             if la.is_finite()
@@ -318,7 +245,7 @@ fn project_locatable(
         "jurisdiction"
     };
 
-    let slot = yaml_map_str(map, "slot").unwrap_or("primary").to_owned();
+    let slot = binding.slot.as_deref().unwrap_or("primary").to_owned();
     out.push(LocationRow {
         kb: kb.to_owned(),
         id: id.to_owned(),
@@ -341,50 +268,74 @@ fn project_locatable(
 fn project_quantities(
     kb: &str,
     id: &str,
-    binding: &YamlValue,
+    binding: &QuantifiableBinding,
     parsed: &ParsedEntry,
     out: &mut Vec<QuantityRow>,
 ) {
-    let Some(map) = binding.as_mapping() else {
-        return;
-    };
-    for key in ["entries", "figures", "slots"] {
-        if let Some(seq) = map
-            .get(YamlValue::String(key.to_owned()))
-            .and_then(YamlValue::as_sequence)
-        {
-            for item in seq {
-                if let Some(sub) = item.as_mapping() {
-                    push_quantity_map(kb, id, sub, parsed, out);
-                }
-            }
-        }
+    for entry_slot in &binding.entries {
+        project_quantity_slot(kb, id, entry_slot, parsed, out);
     }
-    push_quantity_map(kb, id, map, parsed, out);
+    if let Some(inline) = &binding.inline {
+        project_quantity_slot(kb, id, inline, parsed, out);
+    }
 }
 
-fn push_quantity_map(
+fn project_quantity_slot(
     kb: &str,
     id: &str,
-    map: &Mapping,
+    slot_spec: &QuantitySlotBinding,
     parsed: &ParsedEntry,
     out: &mut Vec<QuantityRow>,
 ) {
-    let Some(val_field) = yaml_map_str(map, "value").or_else(|| yaml_map_str(map, "amount")) else {
+    if let Some(list_field) = slot_spec.each.as_deref() {
+        let Some(items) = parsed.fields.get(list_field).and_then(JsonValue::as_array) else {
+            return;
+        };
+        for (idx, item) in items.iter().enumerate() {
+            let Some(obj) = item.as_object() else {
+                continue;
+            };
+            if !item_matches_when(obj, &slot_spec.when) {
+                continue;
+            }
+            let slot_name = each_item_slot(list_field, obj, idx);
+            push_quantity_from_lookup(kb, id, slot_spec, Some(&slot_name), |k| obj.get(k), out);
+        }
+        return;
+    }
+    push_quantity_from_lookup(kb, id, slot_spec, None, |k| parsed.fields.get(k), out);
+}
+
+fn push_quantity_from_lookup<'a, F>(
+    kb: &str,
+    id: &str,
+    spec: &QuantitySlotBinding,
+    override_slot: Option<&str>,
+    get: F,
+    out: &mut Vec<QuantityRow>,
+) where
+    F: Fn(&str) -> Option<&'a JsonValue>,
+{
+    let Some(val_field) = spec.value.as_deref().or(spec.amount.as_deref()) else {
         return;
     };
-    let Some(val) = field_as_f64(&parsed.fields, val_field).filter(|v| v.is_finite()) else {
+    let Some(val) = get(val_field)
+        .and_then(|v| match v {
+            JsonValue::Number(n) => n.as_f64(),
+            JsonValue::String(s) => s.trim().parse::<f64>().ok(),
+            JsonValue::Null | JsonValue::Bool(_) | JsonValue::Array(_) | JsonValue::Object(_) => {
+                None
+            }
+        })
+        .filter(|v| v.is_finite())
+    else {
         return;
     };
-    let unit_slot = if yaml_map_str(map, "unit").is_some() {
-        "unit"
-    } else {
-        "currency"
-    };
-    let unit = resolve_slot_or_literal(map, &parsed.fields, unit_slot, "UNIT").to_ascii_uppercase();
-    let kind = if yaml_map_str(map, "kind").is_some() {
-        resolve_slot_or_literal(map, &parsed.fields, "kind", val_field)
-    } else if let Some(lit) = yaml_map_str(map, "kind_literal") {
+    let unit_spec = spec.unit.as_deref().or(spec.currency.as_deref());
+    let unit = resolve_slot_or_literal_opt(unit_spec, &get, "UNIT").to_ascii_uppercase();
+    let kind = if spec.kind.is_some() {
+        resolve_slot_or_literal_opt(spec.kind.as_deref(), &get, val_field)
+    } else if let Some(lit) = spec.kind_literal.as_deref() {
         lit.trim().to_owned()
     } else {
         val_field.to_owned()
@@ -393,18 +344,26 @@ fn push_quantity_map(
         kind.to_ascii_lowercase().as_str(),
         "per_diem" | "rate" | "ratio" | "percent" | "pct"
     );
-    let summable = yaml_map_bool(map, "summable").unwrap_or(default_summable);
-    let as_of = yaml_map_str(map, "as_of").and_then(|f| field_as_str(&parsed.fields, f));
-    let period = yaml_map_str(map, "period")
-        .or_else(|| yaml_map_str(map, "fiscal_year"))
-        .and_then(|f| field_as_str(&parsed.fields, f));
-    let denominator = if yaml_map_str(map, "denominator").is_some() {
-        let d = resolve_slot_or_literal(map, &parsed.fields, "denominator", "");
+    let summable = spec.summable.unwrap_or(default_summable);
+    let as_of = spec
+        .as_of
+        .as_deref()
+        .and_then(&get)
+        .and_then(json_val_to_str);
+    let period = spec
+        .period
+        .as_deref()
+        .or(spec.fiscal_year.as_deref())
+        .and_then(&get)
+        .and_then(json_val_to_str);
+    let denominator = spec.denominator.as_deref().and_then(|d_spec| {
+        let d = resolve_slot_or_literal_opt(Some(d_spec), &get, "");
         (!d.is_empty()).then_some(d)
-    } else {
-        None
-    };
-    let slot = yaml_map_str(map, "slot").unwrap_or(val_field).to_owned();
+    });
+    let slot = override_slot
+        .or(spec.slot.as_deref())
+        .unwrap_or(val_field)
+        .to_owned();
     out.push(QuantityRow {
         kb: kb.to_owned(),
         id: id.to_owned(),
@@ -423,33 +382,12 @@ fn push_quantity_map(
 fn project_identifiable(
     kb: &str,
     id: &str,
-    map: &Mapping,
+    binding: &IdentifiableBinding,
     parsed: &ParsedEntry,
     out: &mut Vec<IdentifierRow>,
 ) {
-    let mut pairs: BTreeMap<String, String> = BTreeMap::new();
-    if let Some(schemes) = map
-        .get(YamlValue::String("schemes".to_owned()))
-        .and_then(YamlValue::as_mapping)
-    {
-        for (k, v) in schemes {
-            if let (Some(sk), Some(fv)) = (k.as_str(), v.as_str()) {
-                pairs.insert(sk.to_owned(), fv.to_owned());
-            }
-        }
-    } else if let (Some(scheme), Some(field)) =
-        (yaml_map_str(map, "scheme"), yaml_map_str(map, "field"))
-    {
-        pairs.insert(scheme.to_owned(), field.to_owned());
-    } else {
-        for (k, v) in map {
-            if let (Some(sk), Some(fv)) = (k.as_str(), v.as_str()) {
-                pairs.insert(sk.to_owned(), fv.to_owned());
-            }
-        }
-    }
-    for (scheme, field) in pairs {
-        for val in field_as_string_list(&parsed.fields, &field) {
+    for (scheme, field) in &binding.schemes {
+        for val in field_as_string_list(&parsed.fields, field) {
             let norm = collapse_ascii_whitespace(&val).to_ascii_uppercase();
             if !norm.is_empty() {
                 out.push(IdentifierRow {
@@ -482,25 +420,27 @@ fn project_aliases(kb: &str, id: &str, parsed: &ParsedEntry, out: &mut Vec<Alias
 fn project_synthesizing(
     kb: &str,
     id: &str,
-    binding: &YamlValue,
+    binding: &SynthesizingBinding,
     parsed: &ParsedEntry,
     out: &mut Vec<HubSpokeRow>,
 ) {
-    let mut role_fields: Vec<(&str, String)> = Vec::new();
-    if let Some(map) = binding.as_mapping() {
-        for role in ["spokes", "sources", "inputs"] {
-            if let Some(field) = yaml_map_str(map, role) {
-                role_fields.push((role, field.to_owned()));
-            }
-        }
+    let mut role_fields: Vec<(&str, &str)> = Vec::new();
+    if let Some(f) = binding.spokes.as_deref() {
+        role_fields.push(("spokes", f));
+    }
+    if let Some(f) = binding.sources.as_deref() {
+        role_fields.push(("sources", f));
+    }
+    if let Some(f) = binding.inputs.as_deref() {
+        role_fields.push(("inputs", f));
     }
     if role_fields.is_empty() {
-        role_fields.push(("depends_on", "depends_on".to_owned()));
-        role_fields.push(("supports", "supports".to_owned()));
+        role_fields.push(("depends_on", "depends_on"));
+        role_fields.push(("supports", "supports"));
     }
     let mut seen = BTreeSet::new();
     for (role, field) in role_fields {
-        for raw_ref in field_as_string_list(&parsed.fields, &field) {
+        for raw_ref in field_as_string_list(&parsed.fields, field) {
             let (kb_opt, target_id) = split_entry_ref(&raw_ref);
             let spoke_kb = kb_opt.unwrap_or(kb).to_owned();
             let key = (spoke_kb.clone(), target_id.to_owned(), role.to_owned());
@@ -539,7 +479,7 @@ fn project_verifications(
         let data_str = |k: &str| {
             rec.data
                 .get(k)
-                .and_then(serde_json::Value::as_str)
+                .and_then(JsonValue::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
