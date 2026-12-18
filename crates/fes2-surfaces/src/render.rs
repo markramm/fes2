@@ -8,6 +8,9 @@ use crate::render_meta::{
     render_meta_text, render_neighbors_text, slice_meta_for_limit,
 };
 use crate::render_orient::render_orient_text;
+use crate::render_outline::{
+    append_query_transparency_text, hit_model_truncation_tag, render_entry_outline_text,
+};
 use crate::render_queue::{
     render_commit_text, render_lease_text, render_queue_asks_text, render_queue_board_text,
     render_queue_check_ready_text, render_queue_oldest_text, render_queue_pull_next_text,
@@ -443,11 +446,12 @@ fn render_query_text(q: &QueryOutcome, terminal: RenderOptions) -> String {
             .map(|d| format!(" [{}]", s_in(d)))
             .unwrap_or_default();
         lines.push(format!(
-            "  {} [{}] ({}){} — {}",
+            "  {} [{}] ({}){}{} — {}",
             s_in(&h.entry_ref),
             epistemic_badge(h.epistemic_state),
             s_in(&h.entry_type),
             date_suffix,
+            hit_model_truncation_tag(h),
             s_in(&h.title)
         ));
         if let Some(fields_line) = format_query_hit_fields(&h.fields, terminal) {
@@ -481,6 +485,7 @@ fn render_query_text(q: &QueryOutcome, terminal: RenderOptions) -> String {
             agg.entry_count
         ));
     }
+    append_query_transparency_text(&mut lines, q);
     lines.join("\n")
 }
 
@@ -543,10 +548,14 @@ fn render_entry_text(e: &EntryProjection, hide_fields: bool) -> String {
     for warn in &e.warnings {
         lines.push(format!("  warning: {}", s_in(warn)));
     }
-    lines.push(String::new());
-    lines.push(s_ml(e.body.trim_end()));
-    if e.body_truncated {
-        lines.push("[body truncated — omit --max-lines for full body]".to_owned());
+    if let Some(outline) = &e.outline {
+        render_entry_outline_text(&mut lines, outline);
+    } else {
+        lines.push(String::new());
+        lines.push(s_ml(e.body.trim_end()));
+        if e.body_truncated {
+            lines.push("[body truncated — omit --max-lines for full body]".to_owned());
+        }
     }
     lines.join("\n")
 }

@@ -256,6 +256,7 @@ fn mount_read_only_in_library_toml_enforces_permission_denied_while_author_stays
             include_fields: true,
             from_index: false,
             with_meta_fields: false,
+            outline: false,
         }))
         .is_ok());
     assert!(consumer_eng

@@ -49,7 +49,9 @@ impl SqlFilterPlan {
         };
         plan.push_kb_filter(searched_kbs);
         plan.push_type_filter(req);
+        plan.push_exclude_type_filter(req);
         plan.push_tag_filter(req);
+        plan.push_exclude_tag_filter(req);
         plan.push_meta_filter(req)?;
         plan.push_date_range_filter(req)?;
         for clause in compiled_where {
@@ -128,6 +130,29 @@ impl SqlFilterPlan {
         }
     }
 
+    fn push_exclude_type_filter(&mut self, req: &QueryRequest) {
+        let mut excluded = Vec::new();
+        for t in &req.exclude_types {
+            let trimmed = t.trim();
+            if !trimmed.is_empty() && !excluded.contains(&trimmed) {
+                excluded.push(trimmed);
+            }
+        }
+        if excluded.is_empty() {
+            return;
+        }
+        if excluded.len() == 1 {
+            self.where_parts.push("e.entry_type != ?".to_owned());
+            self.args.push(SqlValue::Text(excluded[0].to_owned()));
+        } else {
+            let ph = vec!["?"; excluded.len()].join(", ");
+            self.where_parts.push(format!("e.entry_type NOT IN ({ph})"));
+            for t in excluded {
+                self.args.push(SqlValue::Text(t.to_owned()));
+            }
+        }
+    }
+
     fn push_tag_filter(&mut self, req: &QueryRequest) {
         let mut wanted = Vec::new();
         if let Some(t) = req.tag.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -147,6 +172,26 @@ impl SqlFilterPlan {
             "EXISTS (SELECT 1 FROM idx_field_list fl WHERE fl.kb = e.kb AND fl.id = e.id AND fl.field = 'tags' AND fl.item_text IN ({ph}))"
         ));
         for tag in wanted {
+            self.args.push(SqlValue::Text(tag.to_owned()));
+        }
+    }
+
+    fn push_exclude_tag_filter(&mut self, req: &QueryRequest) {
+        let mut excluded = Vec::new();
+        for t in &req.exclude_tags {
+            let trimmed = t.trim();
+            if !trimmed.is_empty() && !excluded.contains(&trimmed) {
+                excluded.push(trimmed);
+            }
+        }
+        if excluded.is_empty() {
+            return;
+        }
+        let ph = vec!["?"; excluded.len()].join(", ");
+        self.where_parts.push(format!(
+            "NOT EXISTS (SELECT 1 FROM idx_field_list fl WHERE fl.kb = e.kb AND fl.id = e.id AND fl.field = 'tags' AND fl.item_text IN ({ph}))"
+        ));
+        for tag in excluded {
             self.args.push(SqlValue::Text(tag.to_owned()));
         }
     }

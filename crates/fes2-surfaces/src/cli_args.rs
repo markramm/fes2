@@ -226,6 +226,9 @@ pub enum Commands {
         /// Read indexed entry metadata, body, and epistemic status from SQLite cache when the source KB folder is unreadable
         #[arg(long = "from-index")]
         from_index: bool,
+        /// Return heading hierarchy, line spans, and `^block-id` anchors without emitting the full body
+        #[arg(long = "outline")]
+        outline: bool,
     },
 
     /// Read a specific heading subtree or `^block-id` span with its verification `value_hash`

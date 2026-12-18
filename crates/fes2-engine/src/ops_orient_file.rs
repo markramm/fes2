@@ -485,5 +485,6 @@ fn build_file_hit(
         snippet: Some(snippet),
         fields,
         meta_fields: None,
+        body_truncated_by_model: false,
     })))
 }

@@ -392,6 +392,7 @@ fn orient_text_caps_huge_left_out_list_at_fifteen_items() {
                 compromised_premises: Vec::new(),
             },
             spans: Vec::new(),
+            outline: None,
             body: "Body.".to_owned(),
             body_truncated: false,
             meta_tail: Vec::new(),

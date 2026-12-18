@@ -306,6 +306,7 @@ pub(crate) fn load_hit_for_orient(
         snippet: None,
         fields,
         meta_fields: None,
+        body_truncated_by_model: false,
     })
 }
 

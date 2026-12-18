@@ -23,6 +23,7 @@ pub struct SemanticEntryHit {
     pub cos_sim: f64,
     pub char_start: usize,
     pub char_end: usize,
+    pub chunk_count: usize,
 }
 
 struct PendingEntry {
@@ -426,6 +427,7 @@ pub fn search_cosine_chunks(
         best_by_entry
             .entry(entry_rowid)
             .and_modify(|cur| {
+                cur.chunk_count += 1;
                 if cos_sim > cur.cos_sim {
                     cur.cos_sim = cos_sim;
                     cur.char_start = char_start;
@@ -437,6 +439,7 @@ pub fn search_cosine_chunks(
                 cos_sim,
                 char_start,
                 char_end,
+                chunk_count: 1,
             });
     }
 

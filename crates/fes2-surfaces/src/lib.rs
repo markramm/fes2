@@ -11,6 +11,7 @@ mod cli_help_topics;
 pub mod cli_meta_args;
 mod cli_meta_convert;
 pub mod cli_query_args;
+mod cli_query_batch;
 mod cli_query_convert;
 mod cli_queue_actions;
 pub mod cli_queue_args;
@@ -48,6 +49,7 @@ mod render_markdown;
 mod render_markdown_ops;
 mod render_meta;
 mod render_orient;
+mod render_outline;
 pub mod render_queue;
 pub mod render_sanitize;
 pub mod render_schema;
@@ -78,7 +80,7 @@ where
         let _ = write_stdout_line(guide);
         return 0;
     }
-    let cli = match Cli::try_parse_from(&raw_args) {
+    let mut cli = match Cli::try_parse_from(&raw_args) {
         Ok(parsed) => parsed,
         Err(clap_err) => {
             let code = if clap_err.use_stderr() { 2 } else { 0 };
@@ -119,6 +121,12 @@ where
     }
 
     let mut view = render_view_for_command(&cli.command);
+    if let Commands::Query(q) = cli.command {
+        if q.batch {
+            return cli_query_batch::run_query_batch(q, &cwd, has_explicit_cwd, format, view);
+        }
+        cli.command = Commands::Query(q);
+    }
     let request = match into_engine_request(cli.command, &cwd) {
         Ok(req) => req,
         Err(err) => {

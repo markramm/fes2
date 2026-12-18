@@ -26,6 +26,22 @@ pub enum WhereOperator {
     Overlaps,
 }
 
+impl WhereOperator {
+    pub const fn as_symbol(self) -> &'static str {
+        match self {
+            Self::Eq => "=",
+            Self::Ne => "!=",
+            Self::Lt => "<",
+            Self::Lte => "<=",
+            Self::Gt => ">",
+            Self::Gte => ">=",
+            Self::In => " IN ",
+            Self::Within => " WITHIN ",
+            Self::Overlaps => " OVERLAPS ",
+        }
+    }
+}
+
 impl JsonSchema for WhereOperator {
     fn schema_name() -> Cow<'static, str> {
         Cow::Borrowed("WhereOperator")

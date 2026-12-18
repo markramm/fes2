@@ -117,6 +117,7 @@ fn into_core_request(cmd: Commands, base_cwd: &Path) -> Result<Request, FesError
             no_fields,
             with_meta_fields,
             from_index,
+            outline,
         } => build_get_request(
             targets,
             GetCliOptions {
@@ -126,6 +127,7 @@ fn into_core_request(cmd: Commands, base_cwd: &Path) -> Result<Request, FesError
                 include_fields: !no_fields,
                 with_meta_fields,
                 from_index,
+                outline,
             },
         ),
         Commands::Section {
@@ -329,6 +331,7 @@ struct GetCliOptions {
     include_fields: bool,
     with_meta_fields: bool,
     from_index: bool,
+    outline: bool,
 }
 
 fn build_get_request(raw_ids: Vec<String>, opts: GetCliOptions) -> Result<Request, FesError> {
@@ -339,6 +342,7 @@ fn build_get_request(raw_ids: Vec<String>, opts: GetCliOptions) -> Result<Reques
         include_fields,
         with_meta_fields,
         from_index,
+        outline,
     } = opts;
     if let Some(lines) = max_lines {
         validate_max_body_lines(lines)?;
@@ -364,6 +368,7 @@ fn build_get_request(raw_ids: Vec<String>, opts: GetCliOptions) -> Result<Reques
             include_fields,
             with_meta_fields,
             from_index,
+            outline,
         }));
     }
     let mut expanded = Vec::new();
@@ -397,6 +402,7 @@ fn build_get_request(raw_ids: Vec<String>, opts: GetCliOptions) -> Result<Reques
             include_fields,
             with_meta_fields,
             from_index,
+            outline,
         }))
     } else {
         let reqs = expanded
@@ -408,6 +414,7 @@ fn build_get_request(raw_ids: Vec<String>, opts: GetCliOptions) -> Result<Reques
                 include_fields,
                 with_meta_fields,
                 from_index,
+                outline,
             })
             .collect();
         Ok(Request::GetMany(reqs))

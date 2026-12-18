@@ -1,7 +1,7 @@
 use crate::frontmatter_scan::{check_unsafe_yaml_constructs, scan_frontmatter_key_spans};
 use crate::markdown_embeds::AssetEmbedRef;
 use crate::markdown_scan::scan_markdown_body;
-use fes2_model::{ErrorCode, FesError, SpanInfo};
+use fes2_model::{EntryOutline, ErrorCode, FesError, OutlineBlockAnchor, OutlineHeading, SpanInfo};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,6 +123,87 @@ impl ParsedEntry {
         }
         out
     }
+
+    /// Builds a compact outline of heading hierarchy and `^block-id` anchors matching `fes section` line spans.
+    pub fn build_outline(&self) -> EntryOutline {
+        build_outline_from_parts(
+            &self.raw,
+            &self.headings,
+            &self.blocks,
+            0,
+            self.body_lines.1,
+        )
+    }
+}
+
+/// Builds an [`EntryOutline`] directly from indexed body text, shifting line spans by `body_start_line - 1`.
+pub fn build_outline_from_body(
+    body_text: &str,
+    body_start_line: usize,
+    total_lines: usize,
+) -> EntryOutline {
+    let lines = split_lines_with_offsets(body_text);
+    let scanned = scan_markdown_body(&lines, body_text.len());
+    let line_offset = body_start_line.saturating_sub(1);
+    let computed_last = lines
+        .last()
+        .map_or(total_lines, |l| l.line_no + line_offset);
+    build_outline_from_parts(
+        body_text,
+        &scanned.headings,
+        &scanned.blocks,
+        line_offset,
+        total_lines.max(computed_last),
+    )
+}
+
+fn build_outline_from_parts(
+    raw: &str,
+    headings: &[HeadingSpan],
+    blocks: &[BlockSpan],
+    line_offset: usize,
+    total_lines: usize,
+) -> EntryOutline {
+    let outline_headings = headings
+        .iter()
+        .map(|h| OutlineHeading {
+            level: h.level,
+            text: h.title.clone(),
+            start_line: h.start_line + line_offset,
+            end_line: h.end_line + line_offset,
+            anchor: Some(h.slug.clone()),
+        })
+        .collect();
+    let block_anchors = blocks
+        .iter()
+        .map(|b| {
+            let raw_block = raw.get(b.byte_start..b.byte_end).unwrap_or("");
+            let clean = crate::anchor::strip_trailing_block_marker(raw_block, &b.id);
+            let normalized = crate::anchor::collapse_ascii_whitespace(clean);
+            let preview = truncate_outline_preview(&normalized, 100);
+            OutlineBlockAnchor {
+                block_id: b.id.clone(),
+                start_line: b.start_line + line_offset,
+                end_line: b.end_line + line_offset,
+                line: b.end_line + line_offset,
+                preview,
+            }
+        })
+        .collect();
+    EntryOutline {
+        headings: outline_headings,
+        block_anchors,
+        total_lines,
+        total_bytes: raw.len(),
+    }
+}
+
+fn truncate_outline_preview(text: &str, max_chars: usize) -> String {
+    let mut out: String = text.chars().take(max_chars).collect();
+    if text.chars().count() > max_chars {
+        out.push_str("...");
+    }
+    out
 }
 
 pub(crate) struct RawLine<'a> {

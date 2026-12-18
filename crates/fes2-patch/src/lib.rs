@@ -17,8 +17,8 @@ pub use anchor::{
     MAX_ANCHORED_EXCERPT_BYTES,
 };
 pub use document::{
-    compute_layer_hashes, parse_entry, parse_entry_lenient, BlockSpan, FrontmatterKeySpan,
-    HeadingSpan, ParsedEntry, WikilinkRef,
+    build_outline_from_body, compute_layer_hashes, parse_entry, parse_entry_lenient, BlockSpan,
+    FrontmatterKeySpan, HeadingSpan, ParsedEntry, WikilinkRef,
 };
 pub use markdown_embeds::AssetEmbedRef;
 pub use patcher::{

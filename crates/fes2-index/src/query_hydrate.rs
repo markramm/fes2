@@ -4,10 +4,16 @@ use crate::query_protocol::ProtocolWherePlan;
 use crate::query_semantic::load_semantic_snippet;
 use crate::query_sort::CandidateRow;
 use crate::schema_sql::SqliteIndex;
+use crate::vec_chunker::DEFAULT_CHUNK_MAX_CHARS;
 use crate::vec_store::SemanticEntryHit;
 use fes2_model::{EntryHit, EpistemicState, FesError, QueryRequest, ReadScope, SearchMode};
 use rusqlite::params;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+pub(crate) struct HydrateOpts<'a> {
+    pub sem_hits: &'a HashMap<i64, SemanticEntryHit>,
+    pub check_model_truncation: bool,
+}
 
 pub(crate) fn build_match_basis(
     req: &QueryRequest,
@@ -32,8 +38,10 @@ pub(crate) fn build_match_basis(
     }
     if req.entry_type.is_some()
         || !req.entry_types.is_empty()
+        || !req.exclude_types.is_empty()
         || req.tag.is_some()
         || !req.tags.is_empty()
+        || !req.exclude_tags.is_empty()
         || req.since.is_some()
         || req.until.is_some()
         || !plain_clauses.is_empty()
@@ -57,14 +65,17 @@ pub(crate) fn materialize_paged_hits(
     scope: &ReadScope,
     filtered: Vec<(CandidateRow, Option<EpistemicState>)>,
     req: &QueryRequest,
-    sem_hits: &HashMap<i64, SemanticEntryHit>,
+    opts: &HydrateOpts<'_>,
 ) -> Result<Vec<EntryHit>, FesError> {
+    if req.facets_only {
+        return Ok(Vec::new());
+    }
     let page: Vec<_> = filtered
         .into_iter()
         .skip(req.offset)
         .take(req.limit.max(1))
         .collect();
-    materialize_hits_slice(index, scope, page, req, sem_hits)
+    materialize_hits_slice(index, scope, page, req, opts)
 }
 
 pub(crate) fn materialize_hits_slice(
@@ -72,7 +83,7 @@ pub(crate) fn materialize_hits_slice(
     scope: &ReadScope,
     page: Vec<(CandidateRow, Option<EpistemicState>)>,
     req: &QueryRequest,
-    sem_hits: &HashMap<i64, SemanticEntryHit>,
+    opts: &HydrateOpts<'_>,
 ) -> Result<Vec<EntryHit>, FesError> {
     let want_fields = req.include_fields || !req.fields.is_empty();
     let requested_keys: BTreeSet<&str> = req.fields.iter().map(|s| s.trim()).collect();
@@ -82,13 +93,14 @@ pub(crate) fn materialize_hits_slice(
             Some(s) => s,
             None => compute_epistemic_summary(index, &cand.kb, &cand.id, scope)?.state,
         };
-        let (fields, snippet) = load_paged_fields_and_snippet(
-            index,
-            &cand,
-            want_fields,
-            &requested_keys,
-            sem_hits.get(&cand.entry_rowid),
-        )?;
+        let sem_hit = opts.sem_hits.get(&cand.entry_rowid);
+        let (fields, snippet) =
+            load_paged_fields_and_snippet(index, &cand, want_fields, &requested_keys, sem_hit)?;
+        let body_truncated_by_model = if opts.check_model_truncation {
+            is_hit_body_truncated_by_model(index, cand.entry_rowid, sem_hit)
+        } else {
+            false
+        };
         let entry_ref = format!("{}:{}", cand.kb, cand.id);
         paged_hits.push(EntryHit {
             entry_ref,
@@ -104,9 +116,29 @@ pub(crate) fn materialize_hits_slice(
             snippet,
             fields,
             meta_fields: None,
+            body_truncated_by_model,
         });
     }
     Ok(paged_hits)
+}
+
+fn is_hit_body_truncated_by_model(
+    index: &SqliteIndex,
+    entry_rowid: i64,
+    sem_hit: Option<&SemanticEntryHit>,
+) -> bool {
+    if sem_hit.is_some_and(|h| h.chunk_count > 1) {
+        return true;
+    }
+    let body_text: String = index
+        .connection()
+        .query_row(
+            "SELECT body_text FROM idx_fts WHERE rowid = ?1",
+            params![entry_rowid],
+            |r| r.get(0),
+        )
+        .unwrap_or_default();
+    body_text.trim().chars().count() > DEFAULT_CHUNK_MAX_CHARS
 }
 
 fn load_paged_fields_and_snippet(

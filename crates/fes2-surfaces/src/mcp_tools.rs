@@ -252,8 +252,11 @@ fn build_query(obj: &Obj) -> Result<Request, FesError> {
         rerank,
         entry_type,
         entry_types,
+        exclude_types: opt_str_list(obj, "exclude_types")?,
         tag,
         tags,
+        exclude_tags: opt_str_list(obj, "exclude_tags")?,
+        exclude_kbs: opt_str_list(obj, "exclude_kbs")?,
         where_clauses,
         epistemic_filter,
         has_meta,
@@ -279,6 +282,7 @@ fn build_get(obj: &Obj) -> Result<Request, FesError> {
     let include_fields = opt_bool(obj, "include_fields")?.unwrap_or(true);
     let with_meta_fields = opt_bool(obj, "with_meta_fields")?.unwrap_or(false);
     let from_index = opt_bool(obj, "from_index")?.unwrap_or(false);
+    let outline = opt_bool(obj, "outline")?.unwrap_or(false);
     let has_ids = obj.get("ids").is_some_and(|v| !v.is_null());
     if has_ids {
         if obj.get("id").is_some_and(|v| !v.is_null()) {
@@ -303,6 +307,7 @@ fn build_get(obj: &Obj) -> Result<Request, FesError> {
                     include_fields,
                     with_meta_fields,
                     from_index,
+                    outline,
                 })
                 .collect(),
         ));
@@ -315,6 +320,7 @@ fn build_get(obj: &Obj) -> Result<Request, FesError> {
         include_fields,
         with_meta_fields,
         from_index,
+        outline,
     }))
 }
 

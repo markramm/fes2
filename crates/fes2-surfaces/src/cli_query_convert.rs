@@ -12,6 +12,16 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 pub(crate) fn build_query_request(q: QueryArgs) -> Result<Request, FesError> {
+    if q.batch {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "query --batch cannot be nested inside 'fes batch'",
+        ));
+    }
+    build_query_request_inner(q).map(Request::Query)
+}
+
+pub(crate) fn build_query_request_inner(q: QueryArgs) -> Result<QueryRequest, FesError> {
     let has_group_by = q.group_by.as_deref().is_some_and(|g| !g.trim().is_empty());
     validate_query_limit(q.limit, has_group_by || q.facets_only)?;
     validate_query_offset(q.offset)?;
@@ -26,6 +36,10 @@ pub(crate) fn build_query_request(q: QueryArgs) -> Result<Request, FesError> {
         .filter(|s| !s.is_empty())
         .collect();
     let entry_type = (entry_types.len() == 1).then(|| entry_types[0].clone());
+
+    let exclude_types = parse_strict_exclusion_list(q.exclude_types, "--exclude-type")?;
+    let exclude_tags = parse_strict_exclusion_list(q.exclude_tags, "--exclude-tag")?;
+    let exclude_kbs = parse_strict_exclusion_list(q.exclude_kbs, "--exclude-kb")?;
 
     let tags: Vec<String> = q
         .tags
@@ -44,15 +58,18 @@ pub(crate) fn build_query_request(q: QueryArgs) -> Result<Request, FesError> {
 
     let (has_meta, meta_kinds) = parse_query_meta_filters(q.has_meta.as_deref(), &q.meta_kinds)?;
 
-    Ok(Request::Query(QueryRequest {
+    Ok(QueryRequest {
         kbs: q.kbs,
         text: q.text,
         mode: q.mode.into(),
         rerank: q.rerank,
         entry_type,
         entry_types,
+        exclude_types,
         tag,
         tags,
+        exclude_tags,
+        exclude_kbs,
         where_clauses,
         epistemic_filter: q.epistemic.map(Into::into),
         has_meta,
@@ -67,7 +84,22 @@ pub(crate) fn build_query_request(q: QueryArgs) -> Result<Request, FesError> {
         facets_only: q.facets_only,
         limit: q.limit,
         offset: q.offset,
-    }))
+    })
+}
+
+fn parse_strict_exclusion_list(items: Vec<String>, flag: &str) -> Result<Vec<String>, FesError> {
+    let mut out = Vec::with_capacity(items.len());
+    for raw in items {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!("query {flag} value cannot be empty"),
+            ));
+        }
+        out.push(trimmed.to_owned());
+    }
+    Ok(out)
 }
 
 fn parse_query_meta_filters(
@@ -123,8 +155,11 @@ pub(crate) fn build_tags_request(t: TagsArgs) -> Result<Request, FesError> {
         rerank: false,
         entry_type,
         entry_types,
+        exclude_types: Vec::new(),
         tag: None,
         tags: Vec::new(),
+        exclude_tags: Vec::new(),
+        exclude_kbs: Vec::new(),
         where_clauses,
         epistemic_filter: None,
         has_meta: false,
@@ -198,8 +233,11 @@ pub(crate) fn build_timeline_request(t: TimelineArgs) -> Result<Request, FesErro
         rerank: false,
         entry_type,
         entry_types,
+        exclude_types: Vec::new(),
         tag,
         tags,
+        exclude_tags: Vec::new(),
+        exclude_kbs: Vec::new(),
         where_clauses,
         epistemic_filter: t.epistemic.map(Into::into),
         has_meta: false,
