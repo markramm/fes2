@@ -4,7 +4,7 @@ use crate::schema_sql::SqliteIndex;
 use crate::sync_entry::sql_err;
 use fes2_model::{split_entry_ref, ErrorCode, FesError, ReadScope};
 use rusqlite::{params, params_from_iter, types::Value as SqlValue};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 const MAX_GRAPH_VISITED: usize = 50_000;
 
@@ -16,39 +16,42 @@ pub(crate) enum EdgeTraversal {
     Ancestors,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+struct RelationMeta {
+    is_symmetric: bool,
+    parent_is_src: bool,
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct RelationMetaMap {
-    parents: BTreeMap<(String, String), String>,
-    topologies: BTreeMap<(String, String), String>,
+    by_kb: HashMap<String, HashMap<String, RelationMeta>>,
 }
 
 impl RelationMetaMap {
-    fn edge_uses_parent_src(&self, src_kb: &str, relation: &str) -> bool {
-        if let Some(p) = self.parents.get(&(src_kb.to_owned(), relation.to_owned())) {
-            return p == "src";
-        }
-        self.parents
-            .iter()
-            .find(|((_, r), _)| r == relation)
-            .is_some_and(|(_, p)| p == "src")
-    }
-
-    fn edge_is_symmetric(&self, src_kb: &str, via_kb: Option<&str>, relation: &str) -> bool {
-        if let Some(vkb) = via_kb {
-            if let Some(t) = self.topologies.get(&(vkb.to_owned(), relation.to_owned())) {
-                return t == "symmetric";
+    fn resolve_edge_meta(&self, edge: &ScopedEdge) -> RelationMeta {
+        let kbs = [
+            edge.via_kb.as_deref(),
+            Some(edge.src_kb.as_str()),
+            Some(edge.dst_kb.as_str()),
+        ];
+        for kb in kbs.into_iter().flatten() {
+            if let Some(meta) = self
+                .by_kb
+                .get(kb)
+                .and_then(|rels| rels.get(edge.relation.as_str()))
+            {
+                return *meta;
             }
         }
-        if let Some(t) = self
-            .topologies
-            .get(&(src_kb.to_owned(), relation.to_owned()))
-        {
-            return t == "symmetric";
-        }
-        self.topologies
-            .iter()
-            .find(|((_, r), _)| r == relation)
-            .is_some_and(|(_, t)| t == "symmetric")
+        RelationMeta::default()
+    }
+
+    fn edge_uses_parent_src(&self, edge: &ScopedEdge) -> bool {
+        self.resolve_edge_meta(edge).parent_is_src
+    }
+
+    fn edge_is_symmetric(&self, edge: &ScopedEdge) -> bool {
+        self.resolve_edge_meta(edge).is_symmetric
     }
 }
 
@@ -210,10 +213,13 @@ pub(crate) fn load_relation_meta(
         .map_err(sql_err)?;
     for row in rows {
         let (kb, rel, topo, parent) = row.map_err(sql_err)?;
-        meta.topologies.insert((kb.clone(), rel.clone()), topo);
-        if let Some(p) = parent {
-            meta.parents.insert((kb, rel), p);
-        }
+        meta.by_kb.entry(kb).or_default().insert(
+            rel,
+            RelationMeta {
+                is_symmetric: topo == "symmetric",
+                parent_is_src: parent.as_deref() == Some("src"),
+            },
+        );
     }
     Ok(meta)
 }
@@ -237,9 +243,6 @@ pub(crate) fn resolve_seeds(
         return Ok(vec![(kb.to_owned(), id.to_owned())]);
     }
     let scope_kbs = scope.kbs();
-    if scope_kbs.is_empty() {
-        return Ok(Vec::new());
-    }
     if scope_kbs.len() == 1 {
         return Ok(vec![(scope_kbs[0].clone(), id.to_owned())]);
     }
@@ -272,7 +275,7 @@ pub(crate) fn bfs_traverse(
     for e in edges {
         let src = (e.src_kb.as_str(), e.src_id.as_str());
         let dst = (e.dst_kb.as_str(), e.dst_id.as_str());
-        if meta.edge_is_symmetric(&e.src_kb, e.via_kb.as_deref(), &e.relation) {
+        if meta.edge_is_symmetric(e) {
             adj.entry(src).or_default().push(dst);
             adj.entry(dst).or_default().push(src);
             continue;
@@ -280,8 +283,8 @@ pub(crate) fn bfs_traverse(
         let forward_dir = match mode {
             EdgeTraversal::Forward => true,
             EdgeTraversal::Reverse => false,
-            EdgeTraversal::Descendants => meta.edge_uses_parent_src(&e.src_kb, &e.relation),
-            EdgeTraversal::Ancestors => !meta.edge_uses_parent_src(&e.src_kb, &e.relation),
+            EdgeTraversal::Descendants => meta.edge_uses_parent_src(e),
+            EdgeTraversal::Ancestors => !meta.edge_uses_parent_src(e),
         };
         if forward_dir {
             adj.entry(src).or_default().push(dst);

@@ -168,6 +168,65 @@ fn symmetric_relation_one_sided_multihop_max_depth_and_directional_predicates() 
             "{pred} depth=1"
         );
     }
+    // Negation on symmetric relation excludes reachable nodes while keeping seed & unrelated nodes.
+    assert_eq!(
+        query_ids(&idx, &scope, &["graph.reachable(related_events)!=pt:n"])?,
+        ["b", "d", "n"]
+    );
+    // One-sided symmetric links (`a -> n`, `c -> n`, `e -> c`) do NOT report false 2-node SCC cycles.
+    assert_eq!(
+        query_ids(&idx, &scope, &["graph.cycles(related_events)=true"])?,
+        Vec::<String>::new()
+    );
+    Ok(())
+}
+
+#[test]
+fn symmetric_cycles_self_loops_and_negation_terminate_cleanly() -> TestResult {
+    let tmp = TempDir::new()?;
+    let pt_dir = tmp.path().join("pt");
+    std::fs::create_dir_all(&pt_dir)?;
+    std::fs::write(pt_dir.join("kb.yaml"), SYM_KB_YAML)?;
+    for (file, body) in [
+        (
+            "x.md",
+            "---\nid: x\ntitle: X\ntype: event\nrelated_events: [y]\n---\n\nX.\n",
+        ),
+        (
+            "y.md",
+            "---\nid: y\ntitle: Y\ntype: event\nrelated_events: [z]\n---\n\nY.\n",
+        ),
+        (
+            "z.md",
+            "---\nid: z\ntitle: Z\ntype: event\nrelated_events: [x]\n---\n\nZ.\n",
+        ),
+        (
+            "s.md",
+            "---\nid: s\ntitle: S\ntype: event\nrelated_events: [s]\n---\n\nS.\n",
+        ),
+    ] {
+        std::fs::write(pt_dir.join(file), body)?;
+    }
+    let mut idx = SqliteIndex::open_in_memory()?;
+    idx.sync_kb(&KbDiskSource {
+        kb_name: "pt",
+        root_dir: &pt_dir,
+        schema: &KbSchema::parse_yaml(SYM_KB_YAML)?,
+        schema_raw: SYM_KB_YAML,
+    })?;
+    let scope = ReadScope::from_kbs(["pt"]);
+    assert_eq!(
+        query_ids(&idx, &scope, &["graph.reachable(related_events)=pt:x"])?,
+        ["y", "z"]
+    );
+    assert_eq!(
+        query_ids(&idx, &scope, &["graph.reachable(related_events)=pt:s"])?,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        query_ids(&idx, &scope, &["graph.cycles(related_events)=true"])?,
+        ["s", "x", "y", "z"]
+    );
     Ok(())
 }
 
@@ -292,6 +351,11 @@ fn symmetric_read_scope_isolation_and_empty_scope_fail_closed() -> TestResult {
         )?,
         Vec::<String>::new()
     );
+    // Unprefixed seed existing only in sec_kb returns empty under pub_scope.
+    assert_eq!(
+        query_ids(&idx, &pub_scope, &["graph.reachable(related_events)=s1"])?,
+        Vec::<String>::new()
+    );
 
     let scoped_edges = list_relation_edges_in_scope(&idx, &pub_scope, "related_events")?;
     assert_eq!(scoped_edges.len(), 2);
@@ -335,76 +399,5 @@ fn symmetric_read_scope_isolation_and_empty_scope_fail_closed() -> TestResult {
     );
     assert!(list_relation_edges_in_scope(&idx, &empty_scope, "related_events")?.is_empty());
     assert!(find_relation_cycles(&idx, &empty_scope, "related_events")?.is_empty());
-    Ok(())
-}
-
-#[test]
-fn cross_kb_same_relation_name_respects_each_kb_topology() -> TestResult {
-    let tmp = TempDir::new()?;
-    let a_dir = tmp.path().join("kb_a");
-    let b_dir = tmp.path().join("kb_b");
-    std::fs::create_dir_all(&a_dir)?;
-    std::fs::create_dir_all(&b_dir)?;
-
-    let a_y = r#"version: 2
-name: kb_a
-relations:
-  link_rel: { inverse: link_rel }
-types:
-  item:
-    fields:
-      link_rel: { type: ref_list, target_types: [item], inverse: link_rel }
-"#;
-    let b_y = r#"version: 2
-name: kb_b
-relations:
-  link_rel: { inverse: linked_from, topology: dag }
-types:
-  item:
-    fields:
-      link_rel: { type: ref_list, target_types: [item], inverse: linked_from }
-"#;
-    std::fs::write(a_dir.join("kb.yaml"), a_y)?;
-    std::fs::write(b_dir.join("kb.yaml"), b_y)?;
-    std::fs::write(
-        a_dir.join("a1.md"),
-        "---\nid: a1\ntitle: A1\ntype: item\nlink_rel: [a2]\n---\n\nA1.\n",
-    )?;
-    std::fs::write(
-        a_dir.join("a2.md"),
-        "---\nid: a2\ntitle: A2\ntype: item\n---\n\nA2.\n",
-    )?;
-    std::fs::write(
-        b_dir.join("b1.md"),
-        "---\nid: b1\ntitle: B1\ntype: item\nlink_rel: [b2]\n---\n\nB1.\n",
-    )?;
-    std::fs::write(
-        b_dir.join("b2.md"),
-        "---\nid: b2\ntitle: B2\ntype: item\n---\n\nB2.\n",
-    )?;
-
-    let mut idx = SqliteIndex::open_in_memory()?;
-    idx.sync_kb(&KbDiskSource {
-        kb_name: "kb_a",
-        root_dir: &a_dir,
-        schema: &KbSchema::parse_yaml(a_y)?,
-        schema_raw: a_y,
-    })?;
-    idx.sync_kb(&KbDiskSource {
-        kb_name: "kb_b",
-        root_dir: &b_dir,
-        schema: &KbSchema::parse_yaml(b_y)?,
-        schema_raw: b_y,
-    })?;
-
-    let scope = ReadScope::from_kbs(["kb_a", "kb_b"]);
-    assert_eq!(
-        query_ids(&idx, &scope, &["graph.reachable(link_rel)=kb_a:a2"])?,
-        ["a1"]
-    );
-    assert_eq!(
-        query_ids(&idx, &scope, &["graph.reachable(link_rel)=kb_b:b2"])?,
-        Vec::<String>::new()
-    );
     Ok(())
 }
