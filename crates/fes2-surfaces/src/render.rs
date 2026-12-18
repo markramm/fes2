@@ -14,10 +14,10 @@ use crate::render_outline::{
     append_query_transparency_text, hit_model_truncation_tag, render_entry_outline_text,
 };
 use crate::render_queue::{
-    render_commit_text, render_lease_text, render_queue_asks_text, render_queue_board_text,
+    render_commit_text, render_lease_text, render_queue_asks_text, render_queue_board_text_styled,
     render_queue_check_ready_text, render_queue_oldest_text, render_queue_pull_next_text,
-    render_queue_pulse_text, render_queue_ready_text, render_queue_retest_due_text,
-    render_queue_review_queue_text, render_queue_review_text,
+    render_queue_pulse_text, render_queue_ready_text_styled, render_queue_retest_due_text,
+    render_queue_review_queue_text_styled, render_queue_review_text,
 };
 pub use crate::render_sanitize::{render_error, RenderOptions};
 use crate::render_sanitize::{
@@ -26,6 +26,7 @@ use crate::render_sanitize::{
 use crate::render_schema::{
     render_cache_gc_text, render_lint_text, render_migrate_text, render_schema_text,
 };
+use crate::render_style::{style_bold, style_dim, styled_epistemic_badge};
 use fes2_model::{EntryProjection, EpistemicState, Outcome, QueryOutcome};
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -37,6 +38,8 @@ pub struct RenderView {
     pub meta_compact: bool,
     pub meta_limit: Option<usize>,
     pub schema_compact: bool,
+    pub verbose: bool,
+    pub color: bool,
     pub terminal: RenderOptions,
 }
 
@@ -93,7 +96,14 @@ pub fn render_outcome_with_view(
             }
             serde_yaml::to_string(outcome).unwrap_or_else(|_| "---\n".to_owned())
         }
-        OutputFormat::Text => s_ml(&render_text_outcome(outcome, view)),
+        OutputFormat::Text => {
+            let rendered = render_text_outcome(outcome, view);
+            if view.color {
+                rendered
+            } else {
+                s_ml(&rendered)
+            }
+        }
         OutputFormat::Markdown => s_ml(&render_markdown_outcome(outcome, view)),
     }
 }
@@ -217,55 +227,26 @@ pub(crate) fn epistemic_badge(state: EpistemicState) -> &'static str {
 }
 
 fn render_text_outcome(outcome: &Outcome, view: RenderView) -> String {
-    let hide_entry_fields = view.hide_entry_fields;
     match outcome {
         Outcome::Init(i) => format!(
-            "[{}] initialized KB '{}' at {} (template={:?}, types=[{}])",
+            "[{}] initialized KB '{}' at {} (template={}, types=[{}])",
             s_in(&i.library),
             s_in(&i.kb),
             s_in(&i.path),
-            i.template,
+            i.template.as_str(),
             join_s_in(&i.types)
         ),
-        Outcome::Orient(o) => render_orient_text(o, view.terminal),
+        Outcome::Orient(o) => render_orient_text(o, view),
         Outcome::Query(q) if view.tags_only => render_tags_text(q),
-        Outcome::Query(q) => render_query_text(q, view.terminal),
-        Outcome::Entry(e) => render_entry_text(e, hide_entry_fields, view.projected_fields),
+        Outcome::Query(q) => render_query_text(q, view),
+        Outcome::Entry(e) => render_entry_text(e, view),
         Outcome::Entries(list) => list
             .iter()
-            .map(|e| render_entry_text(e, hide_entry_fields, view.projected_fields))
+            .map(|e| render_entry_text(e, view))
             .collect::<Vec<_>>()
             .join("\n\n---\n\n"),
-        Outcome::Section(s) => format!(
-            "[{}] {} ({}, lines {}..{}, value_hash={})\n{}",
-            s_in(&s.library),
-            s_in(&s.entry_ref),
-            s_in(&s.selector),
-            s.start_line,
-            s.end_line,
-            s_in(&s.value_hash),
-            s_ml(s.content.trim_end())
-        ),
-        Outcome::Write(w) => {
-            let dry_tag = if w.dry_run { " (dry-run)" } else { "" };
-            let mut out = format!(
-                "[{}] {} -> {} [{}]{dry_tag} (changed={}, hash={})",
-                s_in(&w.library),
-                s_in(&w.entry_ref),
-                s_in(&w.path),
-                epistemic_badge(w.epistemic_state),
-                w.changed,
-                s_in(&w.content_hash)
-            );
-            if let Some(diff) = &w.diff {
-                out.push('\n');
-                out.push_str(&s_ml(diff.trim_end()));
-            }
-            for warn in &w.warnings {
-                out.push_str(&format!("\n  warning: {}", s_in(warn)));
-            }
-            out
-        }
+        Outcome::Section(s) => render_section_text(s, view),
+        Outcome::Write(w) => render_write_text(w, view),
         Outcome::Meta(m) => render_meta_text(m, view),
         Outcome::Claims(c) => render_claims_text(c),
         Outcome::MetaStaleDiff(m) => render_meta_stale_diff_text(m),
@@ -274,10 +255,10 @@ fn render_text_outcome(outcome: &Outcome, view: RenderView) -> String {
         Outcome::Schema(s) => render_schema_text(s, view.schema_compact),
         Outcome::Lint(l) => render_lint_text(l),
         Outcome::Feedback(f) => format!("feedback recorded: {} ({})", s_in(&f.path), s_in(&f.slug)),
-        Outcome::QueueBoard(b) => render_queue_board_text(b),
-        Outcome::QueueReady(r) => render_queue_ready_text(r),
+        Outcome::QueueBoard(b) => render_queue_board_text_styled(b, view.color),
+        Outcome::QueueReady(r) => render_queue_ready_text_styled(r, view.color),
         Outcome::QueueCheckReady(c) => render_queue_check_ready_text(c),
-        Outcome::QueueReviewQueue(r) => render_queue_review_queue_text(r),
+        Outcome::QueueReviewQueue(r) => render_queue_review_queue_text_styled(r, view.color),
         Outcome::QueueOldest(o) => render_queue_oldest_text(o),
         Outcome::QueueRetestDue(r) => render_queue_retest_due_text(r),
         Outcome::QueueAsks(a) => render_queue_asks_text(a),
@@ -308,6 +289,60 @@ fn render_text_outcome(outcome: &Outcome, view: RenderView) -> String {
             )
         }
     }
+}
+
+fn render_section_text(s: &fes2_model::SectionOutcome, view: RenderView) -> String {
+    let show_meta = !view.terminal.is_tty || view.verbose;
+    let header = if show_meta {
+        format!(
+            "[{}] {} ({}, lines {}..{}, value_hash={})",
+            s_in(&s.library),
+            s_in(&s.entry_ref),
+            s_in(&s.selector),
+            s.start_line,
+            s.end_line,
+            s_in(&s.value_hash)
+        )
+    } else {
+        format!(
+            "{} ({})",
+            style_bold(&s_in(&s.entry_ref), view.color),
+            s_in(&s.selector)
+        )
+    };
+    format!("{header}\n{}", s_ml(s.content.trim_end()))
+}
+
+fn render_write_text(w: &fes2_model::WriteOutcome, view: RenderView) -> String {
+    let dry_tag = if w.dry_run { " (dry-run)" } else { "" };
+    let badge = styled_epistemic_badge(w.epistemic_state, view.color);
+    let show_hash = !view.terminal.is_tty || view.verbose;
+    let mut out = if show_hash {
+        format!(
+            "[{}] {} -> {} [{badge}]{dry_tag} (changed={}, hash={})",
+            s_in(&w.library),
+            s_in(&w.entry_ref),
+            s_in(&w.path),
+            w.changed,
+            s_in(&w.content_hash)
+        )
+    } else {
+        format!(
+            "[{}] {} -> {} [{badge}]{dry_tag} (changed={})",
+            s_in(&w.library),
+            style_bold(&s_in(&w.entry_ref), view.color),
+            s_in(&w.path),
+            w.changed
+        )
+    };
+    if let Some(diff) = &w.diff {
+        out.push('\n');
+        out.push_str(&s_ml(diff.trim_end()));
+    }
+    for warn in &w.warnings {
+        out.push_str(&format!("\n  warning: {}", s_in(warn)));
+    }
+    out
 }
 
 fn render_sync_text(s: &fes2_model::SyncOutcome) -> String {
@@ -372,7 +407,9 @@ fn render_tags_text(q: &QueryOutcome) -> String {
     lines.join("\n")
 }
 
-fn render_query_text(q: &QueryOutcome, terminal: RenderOptions) -> String {
+fn render_query_text(q: &QueryOutcome, view: RenderView) -> String {
+    let terminal = view.terminal;
+    let color = view.color;
     let unrd = if q.unreadable_kbs.is_empty() {
         String::new()
     } else {
@@ -386,9 +423,9 @@ fn render_query_text(q: &QueryOutcome, terminal: RenderOptions) -> String {
         format!(" not_searched=[{}]", ns.join(", "))
     };
     let mut lines = vec![format!(
-        "[{}] match={:?} total={} searched=[{}]{not_searched_tag}{unrd}",
+        "[{}] match={} total={} searched=[{}]{not_searched_tag}{unrd}",
         s_in(&q.library),
-        q.match_verdict,
+        q.match_verdict.as_str(),
         q.total,
         q.searched
             .iter()
@@ -405,8 +442,8 @@ fn render_query_text(q: &QueryOutcome, terminal: RenderOptions) -> String {
             .unwrap_or_default();
         lines.push(format!(
             "  {} [{}] ({}){}{} — {}",
-            s_in(&h.entry_ref),
-            epistemic_badge(h.epistemic_state),
+            style_bold(&s_in(&h.entry_ref), color),
+            styled_epistemic_badge(h.epistemic_state, color),
             s_in(&h.entry_type),
             date_suffix,
             hit_model_truncation_tag(h),
@@ -447,26 +484,47 @@ fn render_query_text(q: &QueryOutcome, terminal: RenderOptions) -> String {
     lines.join("\n")
 }
 
-fn render_entry_text(e: &EntryProjection, hide_fields: bool, projected_fields: bool) -> String {
+fn render_entry_text(e: &EntryProjection, view: RenderView) -> String {
+    let hide_fields = view.hide_entry_fields;
+    let projected_fields = view.projected_fields;
+    let color = view.color;
+    let show_hashes = !view.terminal.is_tty || view.verbose;
     let index_tag = if e.from_index { " [from_index]" } else { "" };
-    let mut lines = vec![
-        format!(
-            "[{}] {} ({}, type={}) [{}]{index_tag}",
+    let badge = styled_epistemic_badge(e.epistemic.state, color);
+    let mut lines = Vec::new();
+    if view.terminal.is_tty && !view.verbose {
+        let heading = if e.title.trim().is_empty() {
+            style_bold(&s_in(&e.entry_ref), color)
+        } else {
+            format!(
+                "{}  {}",
+                style_bold(&s_in(&e.title), color),
+                style_dim(&s_in(&e.entry_ref), color)
+            )
+        };
+        lines.push(format!(
+            "{heading} ({}) [{badge}]{index_tag}",
+            s_in(&e.entry_type)
+        ));
+    } else {
+        lines.push(format!(
+            "[{}] {} ({}, type={}) [{badge}]{index_tag}",
             s_in(&e.library),
             s_in(&e.entry_ref),
             s_in(&e.path),
             s_in(&e.entry_type),
-            epistemic_badge(e.epistemic.state)
-        ),
-        format!(
+        ));
+    }
+    if show_hashes {
+        lines.push(format!(
             "hash: {} | frontmatter: L{}..L{} | body: L{}..L{}",
             s_in(&e.content_hash),
             e.frontmatter_lines.0,
             e.frontmatter_lines.1,
             e.body_lines.0,
             e.body_lines.1
-        ),
-    ];
+        ));
+    }
     if !hide_fields && !e.fields.is_empty() {
         let domain_fields: Vec<String> = e
             .fields
@@ -490,10 +548,10 @@ fn render_entry_text(e: &EntryProjection, hide_fields: bool, projected_fields: b
     }
     for comp in &e.epistemic.compromised_premises {
         lines.push(format!(
-            "  ! compromised premise {}:{} ({:?}): {}",
+            "  ! compromised premise {}:{} ({}): {}",
             s_in(&comp.kb),
             s_in(&comp.id),
-            comp.state,
+            comp.state.as_str(),
             s_in(&comp.reason)
         ));
     }

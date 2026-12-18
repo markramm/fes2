@@ -224,8 +224,8 @@ pub fn render_error(err: &FesError, format: OutputFormat) -> String {
         }
         OutputFormat::Text | OutputFormat::Ids | OutputFormat::Markdown => {
             let mut out = format!(
-                "error[{:?}]: {}",
-                err.code,
+                "error[{}]: {}",
+                err.code.as_str(),
                 sanitize_terminal_inline(&err.message)
             );
             for v in err.violations() {

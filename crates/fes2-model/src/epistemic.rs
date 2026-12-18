@@ -75,6 +75,23 @@ pub enum MatchVerdict {
     Filtered,
 }
 
+impl MatchVerdict {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Strong => "strong",
+            Self::Weak => "weak",
+            Self::None => "none",
+            Self::Filtered => "filtered",
+        }
+    }
+}
+
+impl std::fmt::Display for MatchVerdict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SpanInfo {
     pub kind: String,

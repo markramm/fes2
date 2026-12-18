@@ -1,5 +1,6 @@
 pub use crate::cli_artifact_args::{ArtifactSubcommand, CliArtifactLayerKind};
-pub use crate::cli_completions::CompletionShell;
+pub use crate::cli_completions::{CliCompleteKind, CompleteArgs, CompletionShell};
+pub use crate::cli_edit::EditArgs;
 pub use crate::cli_meta_args::{
     CacheSubcommand, ClaimsArgs, CliEpistemic, CliMetaKind, CliTemplate, KbSubcommand,
     LibrarySubcommand, MetaSubcommand, OutputFormat,
@@ -10,6 +11,7 @@ pub use crate::cli_query_args::{
 };
 pub use crate::cli_queue_args::QueueSubcommand;
 pub use crate::cli_serve_args::ServeArgs;
+pub use crate::cli_status::StatusArgs;
 pub use crate::setup_skill::{SkillSubcommand, SkillTarget};
 use clap::{Parser, Subcommand};
 use fes2_model::{ErrorCode, FesError};
@@ -52,6 +54,15 @@ pub struct Cli {
     /// Shorthand for `--format ids` (bare `kb:id` handles, one per line)
     #[arg(long = "ids", global = true, help_heading = "Global Options")]
     pub ids: bool,
+
+    /// Show verbose details (hashes, line spans, and expanded schema definitions)
+    #[arg(
+        short = 'v',
+        long = "verbose",
+        global = true,
+        help_heading = "Global Options"
+    )]
+    pub verbose: bool,
 
     #[command(subcommand)]
     pub command: Commands,
@@ -183,6 +194,12 @@ pub enum Commands {
         from_index: bool,
     },
 
+    /// Show scannable workspace overview: active library, KB counts, leases, stale anchors, and lint summary
+    Status(StatusArgs),
+
+    /// Open an entry's `.md` file in `$VISUAL`/`$EDITOR`, then sync, validate, and report stale anchors
+    Edit(EditArgs),
+
     /// Inspect effective KB schemas: types, fields, enums, state machines, relations, and orient profiles
     #[command(after_long_help = crate::cli_help_topics::EXAMPLES_SCHEMA)]
     Schema {
@@ -192,9 +209,6 @@ pub enum Commands {
         /// Filter schema output to a single declared entry type
         #[arg(short = 't', long = "type")]
         entry_type: Option<String>,
-        /// Expand full `select[...]` enum options and nested `Object{...}` properties when `-t/--type` is omitted
-        #[arg(long)]
-        verbose: bool,
     },
 
     /// Search and filter entries with epistemic verdicts, `content_hash`, and facet counts
@@ -495,6 +509,10 @@ pub enum Commands {
         #[arg(value_enum)]
         shell: CompletionShell,
     },
+
+    /// Fast hidden dynamic tab-completion callback backed by the warm SQLite index
+    #[command(name = "__complete", hide = true)]
+    Complete(CompleteArgs),
 }
 
 #[cfg(test)]

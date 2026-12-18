@@ -3,6 +3,7 @@
 use crate::render_markdown::esc_cell;
 use crate::render_queue::format_epoch_ns_utc_date;
 use crate::render_sanitize::sanitize_terminal_inline as s_in;
+use crate::render_style::format_lease_expiry;
 use fes2_model::{
     LeaseOutcome, LeaseRecord, QueueAsksOutcome, QueueBoardOutcome, QueueCheckReadyOutcome,
     QueueItem, QueueOldestOutcome, QueuePullNextOutcome, QueuePulseOutcome, QueueReadyOutcome,
@@ -355,10 +356,10 @@ pub(crate) fn render_queue_pulse_markdown(p: &QueuePulseOutcome) -> String {
         for l in &p.active_leases {
             let entry = format!("{}:{}", l.kb, l.id);
             lines.push(format!(
-                "| `{}` | `{}` | `{}` |",
+                "| `{}` | `{}` | {} |",
                 esc_cell(&entry),
                 esc_cell(&l.worker_id),
-                l.expires_at
+                esc_cell(&format_lease_expiry(l.expires_at))
             ));
         }
     }
@@ -403,11 +404,11 @@ pub(crate) fn format_lease_bullet(lease: &LeaseRecord) -> String {
         .map(|r| format!(" | Run: `{}`", s_in(r)))
         .unwrap_or_default();
     format!(
-        "Lease: `{}:{}` | Worker: `{}`{run_part} | Expires: `{}`",
+        "Lease: `{}:{}` | Worker: `{}`{run_part} | {}",
         s_in(&lease.kb),
         s_in(&lease.id),
         s_in(&lease.worker_id),
-        lease.expires_at
+        format_lease_expiry(lease.expires_at)
     )
 }
 

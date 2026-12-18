@@ -170,6 +170,9 @@ pub struct CreateArgs {
     /// Preview unified diff without writing to disk
     #[arg(long = "dry-run")]
     pub dry_run: bool,
+    /// Open the newly created entry in `$VISUAL`/`$EDITOR` and sync/validate on save
+    #[arg(long = "edit")]
+    pub edit: bool,
 }
 
 #[derive(Debug, Args)]

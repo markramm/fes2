@@ -232,7 +232,7 @@ fn assert_cli_text_markdown_and_bad_mode(root: &Path, cache: &Path) {
     )
     .unwrap();
     assert_eq!(txt_code, 0);
-    assert!(txt_out.contains("match=Strong"));
+    assert!(txt_out.contains("match=strong"));
     assert!(txt_out.contains("alpha:a-1"));
     assert!(txt_out.contains("Tax-exempt municipal conduit bond"));
 

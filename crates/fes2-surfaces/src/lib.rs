@@ -4,11 +4,16 @@
 
 pub mod cli_args;
 pub mod cli_artifact_args;
+mod cli_batch;
 mod cli_clap_error;
 pub mod cli_completions;
+mod cli_completions_scripts;
+mod cli_confirm;
 pub mod cli_convert;
 pub mod cli_demo;
+pub mod cli_edit;
 pub mod cli_help_guides;
+pub mod cli_help_layout;
 mod cli_help_topics;
 mod cli_library_drift;
 pub mod cli_meta_args;
@@ -20,6 +25,8 @@ mod cli_queue_actions;
 pub mod cli_queue_args;
 mod cli_registry;
 pub mod cli_serve_args;
+pub mod cli_status;
+mod cli_status_render;
 mod cli_timeline_parse;
 pub mod cli_version;
 mod cli_write_convert;
@@ -66,17 +73,17 @@ pub mod render_sanitize;
 pub mod render_schema;
 mod render_schema_compact;
 mod render_schema_protocols;
+pub mod render_style;
 pub mod setup_skill;
 mod setup_skill_templates;
 
-use clap::Parser;
+use clap::FromArgMatches;
 use cli_args::{Cli, Commands, MetaSubcommand, OutputFormat, SkillSubcommand};
 use cli_convert::into_engine_request;
 use fes2_engine::Engine;
-use fes2_model::{ErrorCode, FesError, Outcome, Request};
+use fes2_model::{FesError, Outcome, Request};
 use render::{render_error, render_outcome_with_view, RenderView};
-use serde_json::json;
-use std::io::{BufRead, ErrorKind, IsTerminal, Write};
+use std::io::{ErrorKind, IsTerminal, Write};
 use std::path::Path;
 
 pub fn run_cli() -> i32 {
@@ -89,17 +96,24 @@ where
     T: Into<std::ffi::OsString> + Clone,
 {
     let raw_args: Vec<std::ffi::OsString> = args.into_iter().map(Into::into).collect();
+    let bin_name = render_style::invoked_bin_name(&raw_args);
     if let Some(guide) = cli_help_guides::try_intercept_help_topic(&raw_args) {
         let _ = write_stdout_line(guide);
         return 0;
     }
     let normalized_args = cli_clap_error::normalize_query_has_meta_args(&raw_args);
-    let mut cli = match Cli::try_parse_from(&normalized_args) {
+    let matches =
+        match cli_help_layout::build_cli_command(bin_name).try_get_matches_from(&normalized_args) {
+            Ok(m) => m,
+            Err(clap_err) => return cli_clap_error::handle_clap_parse_error(&raw_args, clap_err),
+        };
+    let cli = match Cli::from_arg_matches(&matches) {
         Ok(parsed) => parsed,
         Err(clap_err) => return cli_clap_error::handle_clap_parse_error(&raw_args, clap_err),
     };
 
     let stdout_is_tty = std::io::stdout().is_terminal();
+    let color = render_style::should_use_color(stdout_is_tty);
     let explicit_format = match cli.explicit_format_flag() {
         Ok(f) => f,
         Err(err) => {
@@ -134,53 +148,93 @@ where
         },
     };
 
-    if let Some(code) = dispatch_transport_command(
-        &cli.command,
-        &cwd,
-        has_explicit_cwd,
+    let transport = TransportCtx {
+        cwd: &cwd,
+        explicit_cwd: has_explicit_cwd,
         format,
         explicit_format,
-    ) {
+        color,
+        bin_name,
+    };
+    if let Some(code) = dispatch_transport_command(&cli.command, &transport) {
         return code;
     }
 
-    let mut view = render_view_for_command(&cli.command);
-    if let Commands::Query(q) = cli.command {
-        if q.batch {
-            return cli_query_batch::run_query_batch(q, &cwd, has_explicit_cwd, format, view);
+    execute_engine_command(cli.command, cli.verbose, &transport)
+}
+
+fn execute_engine_command(mut cmd: Commands, verbose: bool, ctx: &TransportCtx<'_>) -> i32 {
+    if let Commands::Create(c) = cmd {
+        if c.edit {
+            let edit_ctx = cli_edit::EditCliCtx {
+                cwd: ctx.cwd,
+                explicit_cwd: ctx.explicit_cwd,
+                format: ctx.format,
+                color: ctx.color,
+                bin_name: ctx.bin_name,
+            };
+            return cli_edit::run_create_with_edit(&edit_ctx, c);
         }
-        cli.command = Commands::Query(q);
+        cmd = Commands::Create(c);
     }
-    let request = match into_engine_request(cli.command, &cwd) {
+
+    let mut view = render_view_for_command(&cmd, verbose, ctx.color);
+    if let Commands::Query(q) = cmd {
+        if q.batch {
+            return cli_query_batch::run_query_batch(
+                q,
+                ctx.cwd,
+                ctx.explicit_cwd,
+                ctx.format,
+                view,
+            );
+        }
+        cmd = Commands::Query(q);
+    }
+    let principal = fes2_model::Principal::local(cli_convert::resolve_actor(None));
+    match cli_confirm::maybe_confirm_destructive_command(
+        &mut cmd,
+        ctx.cwd,
+        ctx.explicit_cwd,
+        ctx.format,
+        &principal,
+    ) {
+        Ok(true) => {}
+        Ok(false) => return 0,
+        Err(err) => {
+            emit_error(&err, ctx.format);
+            return err.code.exit_category().exit_code();
+        }
+    }
+    let request = match into_engine_request(cmd, ctx.cwd) {
         Ok(req) => req,
         Err(err) => {
-            emit_error(&err, format);
+            emit_error(&err, ctx.format);
             return err.code.exit_category().exit_code();
         }
     };
 
     view.hide_entry_fields = should_hide_entry_fields(&request);
 
-    let principal = fes2_model::Principal::local(cli_convert::resolve_actor(None));
     let exec_result = if let Some(daemon_res) =
-        daemon_client::try_execute_via_daemon(&cwd, &principal, &request)
+        daemon_client::try_execute_via_daemon(ctx.cwd, &principal, &request)
     {
         daemon_res
     } else {
-        Engine::new(&cwd)
-            .with_explicit_cwd(has_explicit_cwd)
+        Engine::new(ctx.cwd)
+            .with_explicit_cwd(ctx.explicit_cwd)
             .execute_as(&principal, request)
     };
     match exec_result {
-        Ok(outcome) => render_and_exit_outcome(outcome, format, view),
+        Ok(outcome) => render_and_exit_outcome(outcome, ctx.format, view),
         Err(err) => {
-            emit_error(&err, format);
+            emit_error(&err, ctx.format);
             err.code.exit_category().exit_code()
         }
     }
 }
 
-fn render_view_for_command(cmd: &Commands) -> RenderView {
+fn render_view_for_command(cmd: &Commands, verbose: bool, color: bool) -> RenderView {
     let (meta_compact, meta_limit) =
         if let Commands::Meta(MetaSubcommand::List { compact, limit, .. }) = cmd {
             (*compact, *limit)
@@ -198,10 +252,11 @@ fn render_view_for_command(cmd: &Commands) -> RenderView {
             cmd,
             Commands::Schema {
                 entry_type: None,
-                verbose: false,
                 ..
             }
-        ),
+        ) && !verbose,
+        verbose,
+        color,
         terminal: render_sanitize::RenderOptions::detect(),
     }
 }
@@ -253,23 +308,97 @@ fn should_hide_entry_fields(request: &Request) -> bool {
     render_json::entry_fields_hide_mask(request).is_some_and(|mask| mask.hides_first())
 }
 
-fn dispatch_transport_command(
-    cmd: &Commands,
-    cwd: &Path,
+struct TransportCtx<'a> {
+    cwd: &'a Path,
     explicit_cwd: bool,
     format: OutputFormat,
     explicit_format: Option<OutputFormat>,
-) -> Option<i32> {
+    color: bool,
+    bin_name: &'a str,
+}
+
+fn dispatch_transport_command(cmd: &Commands, ctx: &TransportCtx<'_>) -> Option<i32> {
     match cmd {
-        Commands::Batch => Some(run_batch_stdin(cwd, explicit_cwd)),
-        Commands::Demo { dir } => Some(cli_demo::run_demo_command(dir.as_deref(), cwd, format)),
-        Commands::Mcp => Some(mcp::run_mcp_stdio(cwd, &cli_convert::resolve_actor(None))),
-        Commands::Version => Some(cli_version::run_version_command(format)),
+        Commands::Status(args) => Some(cli_status::run_status_command(&cli_status::StatusCliCtx {
+            cwd: ctx.cwd,
+            explicit_cwd: ctx.explicit_cwd,
+            kb_filter: args.kb.as_deref(),
+            format: ctx.format,
+            color: ctx.color,
+            bin_name: ctx.bin_name,
+        })),
+        Commands::Edit(args) => Some(cli_edit::run_edit_command(
+            &cli_edit::EditCliCtx {
+                cwd: ctx.cwd,
+                explicit_cwd: ctx.explicit_cwd,
+                format: ctx.format,
+                color: ctx.color,
+                bin_name: ctx.bin_name,
+            },
+            &args.id,
+            args.kb.as_deref(),
+        )),
+        Commands::Complete(args) => Some(cli_completions::run_complete_command(
+            ctx.cwd,
+            ctx.explicit_cwd,
+            args.kind,
+            args.prefix.as_deref(),
+            args.kb.as_deref(),
+            ctx.explicit_format,
+        )),
+        Commands::Batch => Some(cli_batch::run_batch_stdin(ctx.cwd, ctx.explicit_cwd)),
+        Commands::Demo { dir } => Some(cli_demo::run_demo_command(
+            dir.as_deref(),
+            ctx.cwd,
+            ctx.format,
+        )),
+        Commands::Mcp => Some(mcp::run_mcp_stdio(
+            ctx.cwd,
+            &cli_convert::resolve_actor(None),
+        )),
+        Commands::Version => Some(cli_version::run_version_command(ctx.format)),
         Commands::Guide { topic } => Some(cli_help_guides::run_guide_command(
             topic.as_deref(),
-            explicit_format,
+            ctx.explicit_format,
         )),
         Commands::Completions { shell } => Some(cli_completions::run_completions_command(*shell)),
+        Commands::McpSetup { .. }
+        | Commands::Skill { .. }
+        | Commands::Kb { .. }
+        | Commands::Library { .. }
+        | Commands::Serve(_) => dispatch_setup_and_daemon(cmd, ctx),
+        Commands::Init { .. }
+        | Commands::Orient { .. }
+        | Commands::Schema { .. }
+        | Commands::Query(_)
+        | Commands::Tags(_)
+        | Commands::Timeline(_)
+        | Commands::Link(_)
+        | Commands::Get { .. }
+        | Commands::Section { .. }
+        | Commands::Neighbors { .. }
+        | Commands::Create(_)
+        | Commands::Patch(_)
+        | Commands::Move { .. }
+        | Commands::Delete { .. }
+        | Commands::Meta(_)
+        | Commands::Claims(_)
+        | Commands::Artifact(_)
+        | Commands::Queue(_)
+        | Commands::Commit { .. }
+        | Commands::Lint { .. }
+        | Commands::Migrate(_)
+        | Commands::Sync { .. }
+        | Commands::Health
+        | Commands::Cache { .. }
+        | Commands::Feedback { .. } => None,
+    }
+}
+
+fn dispatch_setup_and_daemon(cmd: &Commands, ctx: &TransportCtx<'_>) -> Option<i32> {
+    let cwd = ctx.cwd;
+    let format = ctx.format;
+    match cmd {
         Commands::McpSetup {
             project,
             command,
@@ -309,7 +438,7 @@ fn dispatch_transport_command(
         Commands::Library { action } => Some(cli_registry::run_library_command(
             action,
             cwd,
-            explicit_cwd,
+            ctx.explicit_cwd,
             format,
         )),
         Commands::Serve(serve) => Some(daemon::run_serve_with_origins(
@@ -325,7 +454,15 @@ fn dispatch_transport_command(
             &serve.allow_origin,
             matches!(format, OutputFormat::Jsonl),
         )),
-        Commands::Init { .. }
+        Commands::Status(_)
+        | Commands::Edit(_)
+        | Commands::Complete(_)
+        | Commands::Batch
+        | Commands::Mcp
+        | Commands::Version
+        | Commands::Guide { .. }
+        | Commands::Completions { .. }
+        | Commands::Init { .. }
         | Commands::Orient { .. }
         | Commands::Schema { .. }
         | Commands::Query(_)
@@ -361,168 +498,6 @@ fn write_stdout_line(text: &str) -> bool {
         Err(e) if e.kind() == ErrorKind::BrokenPipe => false,
         Err(_) => false,
     }
-}
-
-fn run_batch_stdin(cwd: &Path, explicit_cwd: bool) -> i32 {
-    let engine = Engine::new(cwd).with_explicit_cwd(explicit_cwd);
-    let mut session: Option<fes2_engine::EngineSession> = None;
-    let stdin = std::io::stdin();
-    let mut exit_code = 0;
-
-    for (idx, line_res) in stdin.lock().lines().enumerate() {
-        let line = match line_res {
-            Ok(l) => l,
-            Err(e) => {
-                let err = FesError::new(ErrorCode::IoError, format!("batch stdin error: {e}"));
-                let line_json =
-                    serde_json::to_string(&json!({ "ok": false, "step": idx, "error": err }))
-                        .unwrap_or_else(|_| "{\"ok\":false}".to_owned());
-                let _ = write_stdout_line(&line_json);
-                return 3;
-            }
-        };
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let argv: Vec<String> = match serde_json::from_str(trimmed) {
-            Ok(arr) => arr,
-            Err(e) => {
-                let err = FesError::new(
-                    ErrorCode::InvalidArgument,
-                    format!(
-                        "batch line {}: expected JSON string array (e.g. [\"query\", \"term\"]): {e}",
-                        idx + 1
-                    ),
-                );
-                let line_json =
-                    serde_json::to_string(&json!({ "ok": false, "step": idx, "error": err }))
-                        .unwrap_or_else(|_| "{\"ok\":false}".to_owned());
-                if !write_stdout_line(&line_json) {
-                    return 2;
-                }
-                if exit_code == 0 {
-                    exit_code = 2;
-                }
-                continue;
-            }
-        };
-        let mut full_argv: Vec<std::ffi::OsString> = Vec::with_capacity(argv.len() + 1);
-        full_argv.push(std::ffi::OsString::from("fes2"));
-        full_argv.extend(argv.into_iter().map(std::ffi::OsString::from));
-
-        match exec_batch_step(cwd, &engine, &mut session, full_argv) {
-            Ok((hide_mask, outcome)) => {
-                if exit_code == 0 {
-                    if let Outcome::Lint(lint) = &outcome {
-                        if lint.error_count > 0 {
-                            exit_code = 5;
-                        }
-                    } else if let Outcome::ArtifactVerify(v) = &outcome {
-                        if v.error_count > 0 {
-                            exit_code = 5;
-                        }
-                    }
-                }
-                let result_val =
-                    render_json::outcome_to_json_value_with_mask(&outcome, hide_mask.as_ref());
-                let line_json = serde_json::to_string(
-                    &json!({ "ok": true, "step": idx, "result": result_val }),
-                )
-                .unwrap_or_else(|_| "{\"ok\":true}".to_owned());
-                if !write_stdout_line(&line_json) {
-                    return 0;
-                }
-            }
-            Err(err) => {
-                if exit_code == 0 {
-                    exit_code = err.code.exit_category().exit_code();
-                }
-                let line_json =
-                    serde_json::to_string(&json!({ "ok": false, "step": idx, "error": err }))
-                        .unwrap_or_else(|_| "{\"ok\":false}".to_owned());
-                if !write_stdout_line(&line_json) {
-                    return exit_code;
-                }
-            }
-        }
-    }
-    exit_code
-}
-
-fn exec_batch_step(
-    cwd: &Path,
-    engine: &Engine,
-    session: &mut Option<fes2_engine::EngineSession>,
-    full_argv: Vec<std::ffi::OsString>,
-) -> Result<(Option<render_json::EntryFieldsHideMask>, Outcome), FesError> {
-    let principal = fes2_model::Principal::local(cli_convert::resolve_actor(None));
-    let normalized = cli_clap_error::normalize_query_has_meta_args(&full_argv);
-    let sub_cli = Cli::try_parse_from(&normalized)
-        .map_err(|ce| cli_clap_error::clap_error_to_fes_error(&ce))?;
-    let req = into_engine_request(sub_cli.command, cwd)?;
-    let hide_mask = render_json::entry_fields_hide_mask(&req);
-    if let Some(daemon_res) = daemon_client::try_execute_via_daemon(cwd, &principal, &req) {
-        return daemon_res.map(|outcome| (hide_mask, outcome));
-    }
-    let outcome = match req {
-        Request::Init(_) | Request::Feedback(_) | Request::Migrate(_) | Request::CacheGc(_) => {
-            engine.execute_as(&principal, req)?
-        }
-        other @ (Request::Orient(_)
-        | Request::Query(_)
-        | Request::Get(_)
-        | Request::GetMany(_)
-        | Request::Section(_)
-        | Request::Create(_)
-        | Request::Patch(_)
-        | Request::Move(_)
-        | Request::Delete(_)
-        | Request::MetaAppend(_)
-        | Request::MetaResolve(_)
-        | Request::MetaList(_)
-        | Request::Claims(_)
-        | Request::MetaStaleDiff(_)
-        | Request::MetaIngestProviso(_)
-        | Request::MetaInline(_)
-        | Request::Neighbors(_)
-        | Request::Schema(_)
-        | Request::Lint(_)
-        | Request::QueueBoard(_)
-        | Request::QueueReady(_)
-        | Request::QueueCheckReady(_)
-        | Request::QueueReviewQueue(_)
-        | Request::QueueOldest(_)
-        | Request::QueueRetestDue(_)
-        | Request::QueueAsks(_)
-        | Request::QueuePullNext(_)
-        | Request::QueueClaim(_)
-        | Request::QueueHeartbeat(_)
-        | Request::QueueRelease(_)
-        | Request::QueueSubmit(_)
-        | Request::QueueReview(_)
-        | Request::QueuePark(_)
-        | Request::QueueUnpark(_)
-        | Request::QueueAbsorb(_)
-        | Request::QueueTransition(_)
-        | Request::QueuePulse(_)
-        | Request::Commit(_)
-        | Request::ArtifactAttach(_)
-        | Request::ArtifactAttachLayer(_)
-        | Request::ArtifactIngestProviso(_)
-        | Request::ArtifactVerify(_)
-        | Request::ArtifactSlice(_)
-        | Request::Sync { .. }
-        | Request::Health) => {
-            let sess = match session {
-                Some(existing) => existing,
-                None => session.insert(engine.open_session()?),
-            };
-            sess.sync_for_request(&principal, &other)?;
-            sess.execute_as(&principal, other)?
-        }
-    };
-    Ok((hide_mask, outcome))
 }
 
 fn emit_error(err: &FesError, format: OutputFormat) {

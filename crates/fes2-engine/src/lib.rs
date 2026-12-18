@@ -26,7 +26,9 @@ mod ops_claims;
 mod ops_commit;
 mod ops_commit_git;
 mod ops_commit_path;
+pub mod ops_complete;
 mod ops_delete_journal;
+pub mod ops_edit;
 mod ops_lint;
 mod ops_meta;
 mod ops_meta_inline;
@@ -87,6 +89,8 @@ pub use library_archives::{
 };
 pub use library_cache::KbSyncCounts;
 pub use library_drift::{library_diff, library_which};
+pub use ops_complete::{complete_candidates, CompleteCandidate, CompleteKind, CompleteQuery};
+pub use ops_edit::EditableEntryInfo;
 pub use ops_meta_inline::{inline_entry_markdown, InlineEntryResult};
 pub use ops_migrate_extract::{extract_declared_meta_from_markdown, DeclaredExtractResult};
 pub use registry::{
@@ -227,6 +231,16 @@ impl Engine {
             #[cfg(feature = "semantic")]
             self.reranker.clone(),
         ))
+    }
+
+    /// Returns completion candidates for `kind` strictly scoped by this engine's `Authorizer`.
+    pub fn complete_candidates_as(
+        &self,
+        principal: &Principal,
+        kind: CompleteKind,
+        query: &CompleteQuery<'_>,
+    ) -> Result<Vec<CompleteCandidate>, FesError> {
+        ops_complete::complete_candidates_with_authz(self, principal, kind, query)
     }
 
     /// Single request chokepoint shared across CLI, REST, MCP, and LSP surfaces (ADR-0006 §1).
@@ -406,6 +420,32 @@ impl EngineSession {
 
     pub fn library_name(&self) -> &str {
         &self.ctx.library_name
+    }
+
+    /// Resolves and containment-checks an entry's `.md` path for interactive editing (`fes edit`).
+    pub fn resolve_editable_entry(
+        &self,
+        principal: &Principal,
+        kb: Option<&str>,
+        id: &str,
+    ) -> Result<EditableEntryInfo, FesError> {
+        let scoped = ScopedLibrary::new(&self.ctx, principal, self.authorizer.as_ref());
+        ops_edit::resolve_editable_entry_in_session(&scoped, &self.index, kb, id)
+    }
+
+    /// Re-validates containment and regular-file (non-symlink) safety for an edited entry path.
+    pub fn validate_editable_entry_path(
+        &self,
+        kb: &str,
+        rel_path: &str,
+    ) -> Result<PathBuf, FesError> {
+        let handle = self.ctx.resolve_kb(Some(kb))?;
+        ops_edit::validate_editable_path_for_handle(handle, rel_path)
+    }
+
+    /// Looks up the currently indexed entry ID for `(kb, rel_path)` after an incremental sync.
+    pub fn indexed_entry_id_for_path(&self, kb: &str, rel_path: &str) -> Option<String> {
+        self.index.entry_id_by_rel_path(kb, rel_path)
     }
 
     pub fn sync_all(&mut self) -> Result<(usize, usize), FesError> {
