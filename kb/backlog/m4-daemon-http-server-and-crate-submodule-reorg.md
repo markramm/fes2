@@ -1,0 +1,44 @@
+---
+id: m4-daemon-http-server-and-crate-submodule-reorg
+title: "M4: Replace hand-rolled HTTP/1.1 accept loop + global session Mutex, and group flat crates into submodules"
+type: backlog_item
+summary: "Replace the hand-rolled HTTP/1.1 parser, 15ms polling accept loop, and coarse global Mutex<EngineSession> in fes2-surfaces with proper HTTP/1.1 keep-alive/chunked framing and per-KB locking, and organize the flat 75+ file fes2-engine and fes2-surfaces crates into coherent submodules."
+effort: L
+kind: refactor
+milestone: M4
+priority: medium
+rank: 28
+status: proposed
+subtask_of: m4-api-ui-readiness-and-public-launch
+touches:
+  - fes2-engine
+  - fes2-surfaces
+tracks:
+  - adr-0006
+  - adr-0009
+tags:
+  - m4
+  - daemon
+  - architecture
+  - refactor
+  - neon-review
+---
+
+# M4: Replace hand-rolled HTTP/1.1 accept loop + global session `Mutex`, and group flat crates into submodules
+
+## Goal
+
+Address the two structural scalability and maintainability issues flagged by the Neon systems-architecture review:
+
+1. **Daemon HTTP server & concurrency model:**
+   - Replace the hand-rolled HTTP/1.1 request parser and `15ms` non-blocking polling accept loop in `fes2-surfaces` with event-driven I/O and proper HTTP/1.1 keep-alive + `Transfer-Encoding: chunked` support (evaluating `tiny_http` / `hyper` vs. minimal mio/epoll wake pipe so binary size and dependency footprint stay tight).
+   - Replace the coarse global `Mutex<EngineSession>` that serializes every read RPC behind slow semantic/write operations with concurrent SQLite WAL readers plus per-KB write serialization so SSE streams, `query`, and `orient` stay responsive during writes or syncs.
+2. **Coherent crate submodule organization:**
+   - Group the flat 75+ source files in `crates/fes2-engine/src/` and `crates/fes2-surfaces/src/` into logical subdirectories (`ops/`, `sync/`, `meta/`, `queue/` in `fes2-engine`; `cli/`, `daemon/`, `mcp/`, `render/` in `fes2-surfaces`) so new contributors can navigate the workspace in seconds without altering any public APIs or ADR-0006 file-size limits.
+
+## Acceptance Criteria
+
+- Daemon supports HTTP/1.1 persistent connections and chunked request bodies without busy-polling (`0` wakeups/sec when idle).
+- Concurrent read RPCs (`query`, `get`, `orient`) do not block behind an in-flight write or sync on a different KB.
+- `crates/fes2-engine/src/` and `crates/fes2-surfaces/src/` are organized into clear topic submodules with every file `<= 600` lines and `scripts/check-code-health` green.
+- All 11 socket-binding daemon integration suites and protected pins pass unchanged.

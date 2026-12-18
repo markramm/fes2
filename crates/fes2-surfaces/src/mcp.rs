@@ -225,6 +225,18 @@ fn clean_cli_flags(raw: &str) -> String {
     .replace("--note", "'note'")
     .replace("-m <MESSAGE>", "'message'")
     .replace("fes sync", "queue_act(action='sync')")
+    .replace(" --force`", "` with force=true")
+    .replace("`fes queue release ", "`queue_act(action='release') for ")
+    .replace("fes queue release", "queue_act(action='release')")
+    .replace("`--worker ", "`worker=")
+    .replace("--worker", "'worker'")
+    .replace("`--force`", "`force=true`")
+    .replace("--max-lines", "'max_body_lines'")
+    .replace(
+        "orient --durable requires --claim <worker>",
+        "kb_orient with 'durable=true' requires 'claim_worker'",
+    )
+    .replace("orient --claim", "kb_orient with 'claim_worker'")
     .replace("--embed", "'embed'")
     .replace("--mode lexical", "'mode': 'lexical'")
     .replace("--rerank", "'rerank'")
@@ -283,4 +295,29 @@ fn json_rpc_error(id: Value, code: i64, message: String) -> Value {
             "message": message
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clean_cli_flags;
+
+    #[test]
+    fn clean_cli_flags_scrubs_lease_and_truncation_cli_leaks() {
+        let lease = clean_cli_flags(
+            "Active lease is held by 'alice'. Pass `--worker alice` to renew as that worker, wait for expiry, or run `fes queue release kb:t1 --force` to take over.",
+        );
+        assert!(!lease.contains("--worker"), "{lease}");
+        assert!(!lease.contains("fes queue release"), "{lease}");
+        assert!(!lease.contains("--force"), "{lease}");
+        assert!(lease.contains("worker=alice"), "{lease}");
+        assert!(lease.contains("queue_act(action='release')"), "{lease}");
+
+        let trunc = clean_cli_flags(
+            "Re-read the full entry with 'fes get kb:t1' (without --max-lines) to obtain an untruncated content_hash.",
+        );
+        assert!(!trunc.contains("--max-lines"), "{trunc}");
+        assert!(!trunc.contains("fes get"), "{trunc}");
+        assert!(trunc.contains("kb_get"), "{trunc}");
+        assert!(trunc.contains("'max_body_lines'"), "{trunc}");
+    }
 }

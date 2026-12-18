@@ -878,6 +878,7 @@ dependencies = [
  "clap",
  "fes2-engine",
  "fes2-model",
+ "getrandom 0.4.4",
  "notify",
  "serde",
  "serde_json",

@@ -32,6 +32,7 @@ chrono.workspace = true
 clap.workspace = true
 fes2-engine.workspace = true
 fes2-model.workspace = true
+getrandom.workspace = true
 notify.workspace = true
 serde.workspace = true
 serde_json.workspace = true

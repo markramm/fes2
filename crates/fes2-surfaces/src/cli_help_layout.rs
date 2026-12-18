@@ -51,7 +51,7 @@ pub fn build_cli_command(bin_name: &'static str) -> Command {
     let mut cmd = Cli::command().bin_name(bin_name).name(bin_name);
     let grouped = format_grouped_subcommands(&cmd);
     let template = format!(
-        "{{before-help}}{{about-with-newline}}\n{{usage-heading}} {{usage}}\n\n{grouped}\n{{all-args}}{{after-help}}"
+        "{{before-help}}{{about-with-newline}}\n{{usage-heading}} {{usage}}\n\n{grouped}\nGlobal Options:\n{{options}}\n{{after-help}}"
     );
     cmd = cmd.help_template(template);
     cmd
@@ -174,6 +174,9 @@ mod tests {
         assert!(help.contains("Core:"), "{help}");
         assert!(help.contains("Workflows:"), "{help}");
         assert!(help.contains("Setup & Plumbing:"), "{help}");
+        assert!(help.contains("Global Options:"), "{help}");
+        assert_eq!(help.matches("Global Options:").count(), 1, "{help}");
+        assert!(!help.contains("\nCommands:\n"), "{help}");
         assert!(help.contains("status"), "{help}");
         assert!(help.contains("edit"), "{help}");
         assert!(!help.contains("__complete"), "{help}");

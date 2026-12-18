@@ -157,15 +157,8 @@ pub(crate) fn summarize_claims_mcp(c: &ClaimsOutcome) -> String {
     for warn in &c.warnings {
         lines.push(format!("warning: {warn}"));
     }
-    let max_rows = if c.claims.len() > 5 { 4 } else { 5 };
-    for item in c.claims.iter().take(max_rows) {
+    for item in &c.claims {
         lines.push(format_claim_line(item));
-    }
-    if c.claims.len() > 5 {
-        lines.push(format!(
-            "  ... ({} more claims in structuredContent)",
-            c.claims.len() - max_rows
-        ));
     }
     lines.join("\n")
 }
@@ -202,5 +195,56 @@ pub(crate) fn render_entry_meta_tail_text(
             status,
             truncate_utf8_single_line(&rec.note, MAX_CLAIM_PREVIEW_CHARS),
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::summarize_claims_mcp;
+    use fes2_model::{
+        ClaimItem, ClaimVerificationState, ClaimsOutcome, EpistemicState, EpistemicSummary,
+    };
+    use serde_json::json;
+
+    #[test]
+    fn summarize_claims_mcp_emits_all_matched_claims_without_4_row_cap() {
+        let claims: Vec<ClaimItem> = (1..=8)
+            .map(|i| ClaimItem {
+                index: i,
+                id: Some(format!("c{i}")),
+                claim_type: Some("fact".to_owned()),
+                claim: json!({ "assertion": format!("Claim number {i}.") }),
+                verification: ClaimVerificationState::default(),
+            })
+            .collect();
+        let outcome = ClaimsOutcome {
+            library: "lib".to_owned(),
+            kb: "kb".to_owned(),
+            id: "doc".to_owned(),
+            entry_ref: "kb:doc".to_owned(),
+            epistemic: EpistemicSummary {
+                state: EpistemicState::Unverified,
+                verified_anchors: 0,
+                stale_anchors: 0,
+                negative_sweeps: 0,
+                open_challenges: 0,
+                supported_by: Vec::new(),
+                contradicted_by: Vec::new(),
+                compromised_premises: Vec::new(),
+            },
+            total_claims: 8,
+            matched_claims: 8,
+            claims,
+            warnings: Vec::new(),
+        };
+        let rendered = summarize_claims_mcp(&outcome);
+        assert!(
+            rendered.contains("c1") && rendered.contains("c8"),
+            "{rendered}"
+        );
+        assert!(
+            !rendered.contains("more claims in structuredContent"),
+            "{rendered}"
+        );
     }
 }

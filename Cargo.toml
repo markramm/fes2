@@ -34,6 +34,7 @@ blake3 = "1.5"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4.5", features = ["derive"] }
 fastembed = { version = "8.0", default-features = false, features = ["onnx", "ort-download-binaries-native-tls", "hf-hub-native-tls", "onig"] }
+getrandom = "0.4"
 hf-hub = "0.5"
 notify = "6"
 proptest = "1.5"

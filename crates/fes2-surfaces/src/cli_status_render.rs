@@ -173,13 +173,23 @@ fn render_status_epistemic_and_lint(r: &StatusReport, color: bool, lines: &mut V
         lines.push(format!("Stale:   {stale_label} ({})", extras.join(", ")));
     }
 
+    let err_word = if r.lint.error_count == 1 {
+        "error"
+    } else {
+        "errors"
+    };
+    let warn_word = if r.lint.warning_count == 1 {
+        "warning"
+    } else {
+        "warnings"
+    };
     let err_part = if r.lint.error_count > 0 {
-        style_red(&format!("{} errors", r.lint.error_count), color)
+        style_red(&format!("{} {err_word}", r.lint.error_count), color)
     } else {
         style_green("0 errors", color)
     };
     let warn_part = if r.lint.warning_count > 0 {
-        style_yellow(&format!("{} warnings", r.lint.warning_count), color)
+        style_yellow(&format!("{} {warn_word}", r.lint.warning_count), color)
     } else {
         "0 warnings".to_owned()
     };

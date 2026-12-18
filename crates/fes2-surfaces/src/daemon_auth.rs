@@ -512,31 +512,10 @@ fn write_token_via_exclusive_temp(parent: &Path, dest: &Path, token: &str) -> Re
 }
 
 pub(crate) fn generate_random_hex_token() -> Result<String, FesError> {
-    #[cfg(unix)]
-    {
-        use std::io::Read;
-        let mut bytes = [0u8; 32];
-        let mut f = std::fs::File::open("/dev/urandom").map_err(|e| {
-            FesError::new(
-                ErrorCode::IoError,
-                format!("failed opening OS CSPRNG (/dev/urandom): {e}"),
-            )
-        })?;
-        f.read_exact(&mut bytes).map_err(|e| {
-            FesError::new(
-                ErrorCode::IoError,
-                format!("failed reading OS CSPRNG (/dev/urandom): {e}"),
-            )
-        })?;
-        Ok(hex_encode(&bytes))
-    }
-    #[cfg(not(unix))]
-    {
-        Err(FesError::new(
-            ErrorCode::IoError,
-            "OS CSPRNG unavailable on this platform",
-        ))
-    }
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes)
+        .map_err(|e| FesError::new(ErrorCode::IoError, format!("failed reading OS CSPRNG: {e}")))?;
+    Ok(hex_encode(&bytes))
 }
 
 #[cfg(unix)]
@@ -553,6 +532,23 @@ fn hex_encode(bytes: &[u8]) -> String {
         out.push(HEX[(b & 0x0f) as usize] as char);
     }
     out
+}
+
+#[cfg(test)]
+mod csprng_tests {
+    use super::generate_random_hex_token;
+    use fes2_model::FesError;
+
+    #[test]
+    fn generate_random_hex_token_returns_distinct_64_hex_chars() -> Result<(), FesError> {
+        let t1 = generate_random_hex_token()?;
+        let t2 = generate_random_hex_token()?;
+        assert_eq!(t1.len(), 64);
+        assert_eq!(t2.len(), 64);
+        assert!(t1.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_ne!(t1, t2);
+        Ok(())
+    }
 }
 
 #[cfg(all(test, unix))]

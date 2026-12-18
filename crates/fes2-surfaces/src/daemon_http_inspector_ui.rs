@@ -30,7 +30,7 @@ header {
 }
 .badge-verified, .badge-ok { border-color: var(--ok); color: var(--ok); }
 .badge-supported { border-color: var(--accent); color: var(--accent); }
-.badge-stale, .badge-warning, .badge-challenged { border-color: var(--warn); color: var(--warn); }
+.badge-stale, .badge-warning, .badge-contested, .badge-challenged { border-color: var(--warn); color: var(--warn); }
 .badge-compromised, .badge-refuted, .badge-error { border-color: var(--err); color: var(--err); }
 .badge-lease { border-color: var(--purple); color: var(--purple); }
 .spacer { flex: 1; }
@@ -59,7 +59,8 @@ button.tab-active { border-color: var(--accent); color: var(--accent); }
   display: grid; grid-template-columns: minmax(320px, 44%) 1fr;
   gap: 12px; padding: 12px 16px; min-height: calc(100vh - 58px);
 }
-@media (max-width: 900px) { .workspace { grid-template-columns: 1fr; } }
+.workspace.queue-mode { grid-template-columns: minmax(420px, 60%) 1fr; }
+@media (max-width: 900px) { .workspace, .workspace.queue-mode { grid-template-columns: 1fr; } }
 .pane {
   background: var(--panel); border: 1px solid var(--border);
   border-radius: 8px; padding: 12px; overflow: auto;
@@ -77,7 +78,7 @@ button.tab-active { border-color: var(--accent); color: var(--accent); }
 .card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 4px; }
 .card-title { font-weight: 600; }
 .muted { color: var(--muted); font-size: 12px; }
-.lanes { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+.lanes { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
 .lane { background: var(--panel-alt); border: 1px solid var(--border); border-radius: 6px; padding: 8px; }
 .lane h3 { margin: 0 0 8px; font-size: 13px; display: flex; justify-content: space-between; }
 .lane .card { background: var(--panel); margin-bottom: 6px; }
@@ -257,7 +258,9 @@ pub(crate) const INSPECTOR_JS: &str = r#"
     if (state.refreshTimer) { return; }
     state.refreshTimer = setTimeout(function () {
       state.refreshTimer = null;
-      refreshActiveTab();
+      const ws = document.querySelector(".workspace");
+    if (ws) { ws.classList.toggle("queue-mode", tab === "queue"); }
+    refreshActiveTab();
     }, 150);
   }
 
@@ -326,8 +329,16 @@ pub(crate) const INSPECTOR_JS: &str = r#"
     pane.appendChild(mk("p", "muted", "This entry was deleted on disk."));
   }
 
+  function syncSelectedCards() {
+    const target = state.selected ? (state.selected.kb + ":" + state.selected.id) : "";
+    document.querySelectorAll(".card[data-entry-ref]").forEach(function (el) {
+      el.classList.toggle("card-selected", el.getAttribute("data-entry-ref") === target);
+    });
+  }
+
   async function loadEntryDetail(kb, id) {
     state.selected = { kb: kb, id: id };
+    syncSelectedCards();
     const pane = byId("detail-pane");
     const env = await rpc("get", { kb: kb, id: id, include_fields: true, with_meta_fields: true });
     clear(pane);
@@ -384,6 +395,7 @@ pub(crate) const INSPECTOR_JS: &str = r#"
     hits.forEach(function (h) {
       const isSel = state.selected && state.selected.kb === h.kb && state.selected.id === h.id;
       const card = mk("div", "card" + (isSel ? " card-selected" : ""));
+      card.setAttribute("data-entry-ref", h.kb + ":" + h.id);
       const head = mk("div", "card-head");
       head.appendChild(mk("span", "pill", h.entry_ref || (h.kb + ":" + h.id)));
       head.appendChild(mk("span", "pill", h.entry_type));
@@ -428,7 +440,9 @@ pub(crate) const INSPECTOR_JS: &str = r#"
       h3.appendChild(mk("span", "pill", items.length));
       col.appendChild(h3);
       items.forEach(function (it) {
-        const card = mk("div", "card");
+        const isSel = state.selected && state.selected.kb === it.kb && state.selected.id === it.id;
+        const card = mk("div", "card" + (isSel ? " card-selected" : ""));
+        card.setAttribute("data-entry-ref", it.kb + ":" + it.id);
         const head = mk("div", "card-head");
         head.appendChild(mk("span", "pill", it.id));
         if (it.priority) { head.appendChild(mk("span", "pill", it.priority)); }
@@ -489,6 +503,11 @@ pub(crate) const INSPECTOR_JS: &str = r#"
       card.appendChild(mk("div", "", f.message));
       if (f.path) { card.appendChild(mk("div", "muted", f.path)); }
       if (f.kb && f.id) {
+        const refKey = f.kb + ":" + f.id;
+        card.setAttribute("data-entry-ref", refKey);
+        if (state.selected && state.selected.kb === f.kb && state.selected.id === f.id) {
+          card.classList.add("card-selected");
+        }
         card.addEventListener("click", function () { loadEntryDetail(f.kb, f.id); });
       }
       list.appendChild(card);
@@ -503,6 +522,8 @@ pub(crate) const INSPECTOR_JS: &str = r#"
       byId("tab-btn-" + t).classList.toggle("tab-active", t === tab);
       byId("tab-panel-" + t).classList.toggle("hidden", t !== tab);
     });
+    const ws = document.querySelector(".workspace");
+    if (ws) { ws.classList.toggle("queue-mode", tab === "queue"); }
     refreshActiveTab();
   }
 
@@ -525,6 +546,8 @@ pub(crate) const INSPECTOR_JS: &str = r#"
     byId("actor-pill").textContent = "actor: " + ((who.data.principal && who.data.principal.subject) || "local");
     if (disc.status === 200 && disc.data.ok) { populateKbAndTypes(disc.data); }
     connectSse();
+    const ws = document.querySelector(".workspace");
+    if (ws) { ws.classList.toggle("queue-mode", tab === "queue"); }
     refreshActiveTab();
   }
 

@@ -145,7 +145,7 @@ pub(crate) fn render_inspector_html(nonce: &str, bound_origin: &str) -> String {
               <option value="supported">supported</option>
               <option value="unverified">unverified</option>
               <option value="stale">stale</option>
-              <option value="challenged">challenged</option>
+              <option value="contested">contested</option>
               <option value="compromised">compromised</option>
               <option value="refuted">refuted</option>
             </select>
@@ -201,5 +201,9 @@ mod tests {
         assert!(!html.contains("outerHTML"));
         assert!(!html.contains("insertAdjacentHTML"));
         assert!(!html.contains("document.write"));
+        assert!(html.contains("value=\"contested\""));
+        assert!(!html.contains("value=\"challenged\""));
+        assert!(html.contains("syncSelectedCards"));
+        assert!(html.contains("queue-mode"));
     }
 }
