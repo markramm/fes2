@@ -3,10 +3,23 @@
 use crate::fs_scan::{collect_meta_files, DiskFileStat};
 use crate::sync::{KbDiskSource, KbSyncStats};
 use crate::sync_entry::{epistemic_role_str, sql_err};
-use fes2_model::{default_epistemic_role, split_entry_ref, EntryId, FesError, KbSchema};
+use fes2_model::{
+    default_epistemic_role, split_entry_ref, EntryId, FesError, FieldItemSpec, FieldSpec,
+    FieldType, KbSchema,
+};
 use fes2_patch::{compute_blake3_hex, parse_entry_lenient, ParsedEntry};
 use rusqlite::{params, Transaction};
 use std::collections::BTreeSet;
+
+/// Upper bound on schema/value recursion depth while extracting nested `ref` / `ref_list` edges.
+pub(crate) const MAX_NESTED_REF_DEPTH: usize = 32;
+
+pub(crate) struct EdgeIndexState<'a> {
+    pub(crate) kb_name: &'a str,
+    pub(crate) schema: &'a KbSchema,
+    pub(crate) entry_id: &'a str,
+    pub(crate) seen_typed_edges: BTreeSet<(String, String, String)>,
+}
 
 /// Reads and parses a single markdown file for indexing, returning `(raw_hash, parsed, eid)` or
 /// `Ok(None)` when skipped due to non-UTF-8 / corrupt frontmatter / invalid ID (appending a warning).
@@ -120,7 +133,176 @@ pub(crate) fn compute_schema_hash(schema_raw: &str, known_kbs: &[String]) -> Str
         .chars()
         .take(16)
         .collect();
-    format!("v4-fts3-meta1-links1:{schema_digest}:{short_kbs}")
+    format!("v4-fts3-meta1-links2:{schema_digest}:{short_kbs}")
+}
+
+/// Recursively indexes `ref` and `ref_list` edges declared on `fspec` (top-level or nested inside
+/// `object.properties` and `list.items`) into `idx_edge` with `source_kind = 'ref'`.
+pub(crate) fn index_field_ref_edges(
+    tx: &Transaction<'_>,
+    state: &mut EdgeIndexState<'_>,
+    rel_path: &str,
+    fspec: &FieldSpec,
+    val: &serde_json::Value,
+) -> Result<(), FesError> {
+    index_field_ref_edges_depth(tx, state, (rel_path, 0), fspec, val)
+}
+
+fn index_field_ref_edges_depth(
+    tx: &Transaction<'_>,
+    state: &mut EdgeIndexState<'_>,
+    (rel_path, depth): (&str, usize),
+    fspec: &FieldSpec,
+    val: &serde_json::Value,
+) -> Result<(), FesError> {
+    if depth > MAX_NESTED_REF_DEPTH {
+        return Ok(());
+    }
+    match fspec.field_type {
+        FieldType::Ref | FieldType::RefList => {
+            insert_ref_value_edges(tx, state, rel_path, val)?;
+        }
+        FieldType::Object if !fspec.properties.is_empty() => {
+            if let Some(obj) = val.as_object() {
+                for (prop_name, prop_spec) in &fspec.properties {
+                    if let Some(prop_val) = obj.get(prop_name) {
+                        let sub_path = format!("{rel_path}.{prop_name}");
+                        index_field_ref_edges_depth(
+                            tx,
+                            state,
+                            (&sub_path, depth + 1),
+                            prop_spec,
+                            prop_val,
+                        )?;
+                    }
+                }
+            }
+        }
+        FieldType::List => {
+            if let (Some(item_spec), Some(arr)) = (&fspec.items, val.as_array()) {
+                for item_val in arr {
+                    index_item_ref_edges(tx, state, (rel_path, depth + 1), item_spec, item_val)?;
+                }
+            }
+        }
+        FieldType::Text
+        | FieldType::Number
+        | FieldType::Boolean
+        | FieldType::Date
+        | FieldType::Timestamp
+        | FieldType::Select
+        | FieldType::Sequence
+        | FieldType::Object
+        | FieldType::Any => {}
+    }
+    Ok(())
+}
+
+fn index_item_ref_edges(
+    tx: &Transaction<'_>,
+    state: &mut EdgeIndexState<'_>,
+    (rel_path, depth): (&str, usize),
+    item_spec: &FieldItemSpec,
+    val: &serde_json::Value,
+) -> Result<(), FesError> {
+    if depth > MAX_NESTED_REF_DEPTH {
+        return Ok(());
+    }
+    match item_spec.item_type {
+        FieldType::Ref | FieldType::RefList => {
+            insert_ref_value_edges(tx, state, rel_path, val)?;
+        }
+        FieldType::Object if !item_spec.properties.is_empty() => {
+            if let Some(obj) = val.as_object() {
+                for (prop_name, prop_spec) in &item_spec.properties {
+                    if let Some(prop_val) = obj.get(prop_name) {
+                        let sub_path = format!("{rel_path}.{prop_name}");
+                        index_field_ref_edges_depth(
+                            tx,
+                            state,
+                            (&sub_path, depth + 1),
+                            prop_spec,
+                            prop_val,
+                        )?;
+                    }
+                }
+            }
+        }
+        FieldType::List => {
+            if let (Some(inner_spec), Some(arr)) = (&item_spec.items, val.as_array()) {
+                for inner_val in arr {
+                    index_item_ref_edges(tx, state, (rel_path, depth + 1), inner_spec, inner_val)?;
+                }
+            }
+        }
+        FieldType::Text
+        | FieldType::Number
+        | FieldType::Boolean
+        | FieldType::Date
+        | FieldType::Timestamp
+        | FieldType::Select
+        | FieldType::Sequence
+        | FieldType::Object
+        | FieldType::Any => {}
+    }
+    Ok(())
+}
+
+/// Inserts deduplicated `source_kind = 'ref'` edges for a `ref` string or `ref_list` string array.
+pub(crate) fn insert_ref_value_edges(
+    tx: &Transaction<'_>,
+    state: &mut EdgeIndexState<'_>,
+    relation: &str,
+    val: &serde_json::Value,
+) -> Result<(), FesError> {
+    let role_str = state
+        .schema
+        .relations
+        .get(relation)
+        .and_then(|rel| rel.effective_epistemic_role(relation))
+        .map(epistemic_role_str);
+    for target_raw in extract_ref_strings(val) {
+        let (dst_kb_opt, dst_id) = split_entry_ref(&target_raw);
+        let dst_kb = dst_kb_opt.unwrap_or(state.kb_name);
+        if !state.seen_typed_edges.insert((
+            relation.to_owned(),
+            dst_kb.to_owned(),
+            dst_id.to_owned(),
+        )) {
+            continue;
+        }
+        tx.execute(
+            "INSERT INTO idx_edge (
+                src_kb, src_id, relation, dst_kb, dst_id, via_kb, via_id,
+                src_role, dst_role, weight, epistemic_role, source_kind
+             ) VALUES (?1, ?2, ?3, ?4, ?5, NULL, NULL, NULL, NULL, NULL, ?6, 'ref')",
+            params![
+                state.kb_name,
+                state.entry_id,
+                relation,
+                dst_kb,
+                dst_id,
+                role_str
+            ],
+        )
+        .map_err(sql_err)?;
+    }
+    Ok(())
+}
+
+fn extract_ref_strings(val: &serde_json::Value) -> Vec<String> {
+    match val {
+        serde_json::Value::String(s) => vec![s.clone()],
+        serde_json::Value::Array(arr) => arr
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+        serde_json::Value::Null
+        | serde_json::Value::Bool(_)
+        | serde_json::Value::Number(_)
+        | serde_json::Value::Object(_) => Vec::new(),
+    }
 }
 
 /// Indexes Format-1 `links:` list-of-objects frontmatter entries directly into `idx_edge`
