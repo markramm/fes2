@@ -34,7 +34,7 @@ jobs:
         run: python3 scripts/check-protected-pins.py --verify-manifest
       - name: Check protected pins and ratchets over PR diff
         if: github.event_name == 'pull_request'
-        run: python3 scripts/check-protected-pins.py --diff "${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
+        run: python3 scripts/check-protected-pins.py --diff "${{ github.event.pull_request.base.sha }}..HEAD"
       - name: Run release hygiene and script unit tests
         run: python3 -m unittest discover -s scripts/tests -v
       - name: Public hygiene check (no local paths, keys, or conflict markers)

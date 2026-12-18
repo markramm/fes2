@@ -31,12 +31,17 @@
     "crates/fes2-surfaces/tests/cutover_write_safety.rs",
     "crates/fes2-surfaces/tests/cutover_sigkill_crash.rs",
     "crates/fes2-surfaces/tests/cutover_cache_gc.rs",
+    "crates/fes2-surfaces/tests/m3_cr2_daemon_sse_authz.rs",
     "crates/fes2-engine/tests/m3_security_containment_and_authz.rs",
-    "crates/fes2-patch/tests/patch_oracle.rs"
+    "crates/fes2-engine/tests/m3_security_stage3_fixes.rs",
+    "crates/fes2-index/tests/rebuild_oracle.rs",
+    "crates/fes2-patch/tests/patch_oracle.rs",
+    "crates/fes2-patch/tests/replace_body_proptest.rs"
   ],
   "goldens": [
     "tests/conformance/meta/**/*.json",
     "crates/fes2-surfaces/tests/meta_format_conformance.rs",
+    "crates/fes2-surfaces/tests/meta_format_conformance_convert/mod.rs",
     "crates/fes2-surfaces/tests/m4_param_parity_matrix.rs",
     "docs/json-contracts.md",
     "docs/meta-format.md"

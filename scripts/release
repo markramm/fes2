@@ -2,8 +2,9 @@
 """FeS2 dry-run-first release rehearsal and release-cut tool.
 
 Default mode is --dry-run (strictly read-only; never mutates files or git tags).
-Pass --execute to write CHANGELOG.md, remove consumed changelog.d/ fragments,
-and create an annotated v<semver> git tag after all preconditions pass.
+Pass --execute to update CHANGELOG.md, remove consumed changelog.d/ fragments,
+commit the release preparation, and create an annotated v<semver> git tag
+(unless --no-tag is passed) after all preconditions pass.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -36,6 +38,7 @@ CATEGORY_TITLES = {
     "removed": "Removed",
 }
 FRAGMENT_RE = re.compile(r"^([a-zA-Z0-9][a-zA-Z0-9_-]*)\.([a-z]+)\.md$")
+SMOKE_STRIP_ENV_VARS = ("FES2_CONFIG", "FES2_LIBRARY", "FES2_DAEMON_SOCKET", "FES2_FORMAT")
 
 
 def run_cmd(
@@ -43,6 +46,7 @@ def run_cmd(
     *,
     cwd: pathlib.Path,
     env: dict[str, str] | None = None,
+    timeout: float | None = None,
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         cmd,
@@ -51,6 +55,7 @@ def run_cmd(
         text=True,
         capture_output=True,
         check=False,
+        timeout=timeout,
     )
 
 
@@ -74,6 +79,7 @@ def check_git_worktree(
     *,
     execute: bool,
     allow_dirty: bool,
+    no_tag: bool,
 ) -> list[dict[str, Any]]:
     checks: list[dict[str, Any]] = []
     res = run_cmd(["git", "status", "--porcelain"], cwd=repo_root)
@@ -116,7 +122,7 @@ def check_git_worktree(
         checks.append(
             {
                 "name": "git_tag_available",
-                "status": "fail" if execute else "warn",
+                "status": "fail" if (execute and not no_tag) else "warn",
                 "detail": f"git tag '{tag_name}' already exists",
             }
         )
@@ -205,11 +211,30 @@ def check_version_alignment(repo_root: pathlib.Path, target_version: str) -> dic
     }
 
 
+def changelog_has_version(changelog_text: str, version: str) -> bool:
+    pattern = re.compile(rf"^##\s+\[{re.escape(version)}\](?:\s|$)", re.MULTILINE)
+    return bool(pattern.search(changelog_text))
+
+
 def load_changelog_fragments(
     repo_root: pathlib.Path,
     version: str,
     release_date: str,
 ) -> tuple[dict[str, Any], list[dict[str, str]], str]:
+    changelog_path = repo_root / "CHANGELOG.md"
+    if changelog_path.is_file():
+        existing_text = changelog_path.read_text(encoding="utf-8")
+        if changelog_has_version(existing_text, version):
+            return (
+                {
+                    "name": "changelog_fragments",
+                    "status": "fail",
+                    "detail": f"CHANGELOG.md already contains a section for '## [{version}]'",
+                },
+                [],
+                "",
+            )
+
     changelog_dir = repo_root / "changelog.d"
     if not changelog_dir.is_dir():
         return (
@@ -318,6 +343,95 @@ def run_repo_gate(repo_root: pathlib.Path, name: str, script_rel: str, extra_arg
     return {"name": name, "status": "fail", "detail": err}
 
 
+def check_ci_status(
+    repo_root: pathlib.Path,
+    *,
+    execute: bool,
+    skip_ci_check: bool,
+) -> dict[str, Any]:
+    if skip_ci_check:
+        return {
+            "name": "ci_status",
+            "status": "skip",
+            "detail": "skipped via --skip-ci-check",
+        }
+
+    gh_bin = shutil.which("gh")
+    if not gh_bin:
+        return {
+            "name": "ci_status",
+            "status": "fail" if execute else "warn",
+            "detail": "gh CLI not found; install gh or pass --skip-ci-check for offline rehearsal",
+        }
+
+    try:
+        res = run_cmd(
+            [
+                gh_bin,
+                "run",
+                "list",
+                "--branch",
+                "main",
+                "--limit",
+                "5",
+                "--json",
+                "conclusion,status,name,headSha",
+            ],
+            cwd=repo_root,
+            timeout=15.0,
+        )
+    except subprocess.TimeoutExpired:
+        return {
+            "name": "ci_status",
+            "status": "fail" if execute else "warn",
+            "detail": "gh run list timed out (pass --skip-ci-check for offline rehearsal)",
+        }
+
+    if res.returncode != 0:
+        err = (res.stderr.strip() or res.stdout.strip() or f"exit code {res.returncode}").splitlines()[0]
+        return {
+            "name": "ci_status",
+            "status": "fail" if execute else "warn",
+            "detail": f"unable to query GitHub Actions CI status ({err}); pass --skip-ci-check if offline",
+        }
+
+    try:
+        runs = json.loads(res.stdout)
+    except json.JSONDecodeError as exc:
+        return {
+            "name": "ci_status",
+            "status": "fail" if execute else "warn",
+            "detail": f"invalid JSON from gh run list: {exc}",
+        }
+
+    if not isinstance(runs, list) or not runs:
+        return {
+            "name": "ci_status",
+            "status": "fail" if execute else "warn",
+            "detail": "no recent CI workflow runs found on branch main",
+        }
+
+    ci_runs = [r for r in runs if isinstance(r, dict) and r.get("name") == "CI"]
+    latest = ci_runs[0] if ci_runs else runs[0]
+    run_name = latest.get("name", "CI")
+    status = latest.get("status", "unknown")
+    conclusion = latest.get("conclusion", "unknown")
+    head_sha = str(latest.get("headSha", ""))[:7]
+
+    if status == "completed" and conclusion == "success":
+        return {
+            "name": "ci_status",
+            "status": "pass",
+            "detail": f"latest '{run_name}' run on main ({head_sha}) succeeded",
+        }
+
+    return {
+        "name": "ci_status",
+        "status": "fail",
+        "detail": f"latest '{run_name}' run on main ({head_sha}) is not green (status={status}, conclusion={conclusion})",
+    }
+
+
 def run_binary_smoke(
     repo_root: pathlib.Path,
     fes_bin: pathlib.Path | None,
@@ -347,11 +461,19 @@ def run_binary_smoke(
         tmp_path = pathlib.Path(tmp)
         kb_dir = tmp_path / "smoke-kb"
         cache_dir = tmp_path / "cache"
-        cache_dir.mkdir(parents=True, exist_ok=True)
+        state_dir = tmp_path / "state"
+        config_dir = tmp_path / "config"
+        for d in (cache_dir, state_dir, config_dir):
+            d.mkdir(parents=True, exist_ok=True)
 
         env = os.environ.copy()
+        for var in SMOKE_STRIP_ENV_VARS:
+            env.pop(var, None)
         env["FES2_DENY_DEFAULT_CACHE"] = "1"
         env["FES2_CACHE_DIR"] = str(cache_dir)
+        env["FES2_NO_DAEMON"] = "1"
+        env["FES2_STATE_DIR"] = str(state_dir)
+        env["XDG_CONFIG_HOME"] = str(config_dir)
 
         steps: list[tuple[str, list[str]]] = [
             ("--version", [str(fes_bin), "--version"]),
@@ -423,8 +545,20 @@ def run_binary_smoke(
     return {
         "name": "binary_smoke",
         "status": "pass",
-        "detail": f"6 smoke steps passed with isolated FES2_DENY_DEFAULT_CACHE=1 ({src_label})",
+        "detail": f"6 smoke steps passed with isolated env + FES2_DENY_DEFAULT_CACHE=1 ({src_label})",
     }
+
+
+def render_updated_changelog(existing: str | None, changelog_section: str) -> str:
+    header = "# Changelog\n\nAll notable changes to FeS2 are documented in this file.\n\n"
+    if existing is None:
+        return header + changelog_section
+    if existing.startswith("# Changelog"):
+        parts = existing.split("\n## ", 1)
+        if len(parts) == 2:
+            return parts[0].rstrip() + "\n\n" + changelog_section + "\n## " + parts[1]
+        return existing.rstrip() + "\n\n" + changelog_section
+    return header + changelog_section + "\n" + existing
 
 
 def apply_release_execution(
@@ -432,38 +566,75 @@ def apply_release_execution(
     version: str,
     fragments: list[dict[str, str]],
     changelog_section: str,
+    *,
+    no_tag: bool = False,
 ) -> list[str]:
     actions: list[str] = []
     changelog_path = repo_root / "CHANGELOG.md"
-    header = "# Changelog\n\nAll notable changes to FeS2 are documented in this file.\n\n"
-    if changelog_path.is_file():
-        existing = changelog_path.read_text(encoding="utf-8")
-        if existing.startswith("# Changelog"):
-            parts = existing.split("\n## ", 1)
-            if len(parts) == 2:
-                new_content = parts[0].rstrip() + "\n\n" + changelog_section + "\n## " + parts[1]
-            else:
-                new_content = existing.rstrip() + "\n\n" + changelog_section
-        else:
-            new_content = header + changelog_section + "\n" + existing
-    else:
-        new_content = header + changelog_section
+    changelog_existed = changelog_path.is_file()
+    existing = changelog_path.read_text(encoding="utf-8") if changelog_existed else None
+    if existing is not None and changelog_has_version(existing, version):
+        raise RuntimeError(f"CHANGELOG.md already contains '## [{version}]'")
 
-    changelog_path.write_text(new_content, encoding="utf-8")
-    actions.append(f"updated {changelog_path.relative_to(repo_root).as_posix()}")
-
-    for frag in fragments:
-        frag_path = repo_root / "changelog.d" / frag["file"]
-        if frag_path.is_file():
-            frag_path.unlink()
-            actions.append(f"removed changelog.d/{frag['file']}")
+    head_res = run_cmd(["git", "rev-parse", "HEAD"], cwd=repo_root)
+    if head_res.returncode != 0 or not head_res.stdout.strip():
+        raise RuntimeError(f"unable to resolve HEAD before release commit: {head_res.stderr.strip()}")
+    orig_head = head_res.stdout.strip()
 
     tag_name = f"v{version}"
-    res = run_cmd(["git", "tag", "-a", tag_name, "-m", f"Release {tag_name}"], cwd=repo_root)
-    if res.returncode != 0:
-        raise RuntimeError(f"failed to create git tag '{tag_name}': {res.stderr.strip()}")
-    actions.append(f"created annotated git tag {tag_name}")
-    return actions
+    untracked_fragment_backups: dict[pathlib.Path, bytes] = {}
+    for frag in fragments:
+        frag_rel = f"changelog.d/{frag['file']}"
+        ls_res = run_cmd(["git", "ls-files", "--error-unmatch", "--", frag_rel], cwd=repo_root)
+        if ls_res.returncode != 0:
+            frag_path = repo_root / frag_rel
+            if frag_path.is_file():
+                untracked_fragment_backups[frag_path] = frag_path.read_bytes()
+
+    try:
+        new_content = render_updated_changelog(existing, changelog_section)
+        changelog_path.write_text(new_content, encoding="utf-8")
+        actions.append("updated CHANGELOG.md")
+
+        add_res = run_cmd(["git", "add", "--", "CHANGELOG.md"], cwd=repo_root)
+        if add_res.returncode != 0:
+            raise RuntimeError(f"git add CHANGELOG.md failed: {add_res.stderr.strip()}")
+
+        for frag in fragments:
+            frag_rel = f"changelog.d/{frag['file']}"
+            frag_path = repo_root / frag_rel
+            if frag_path in untracked_fragment_backups:
+                frag_path.unlink(missing_ok=True)
+            else:
+                rm_res = run_cmd(["git", "rm", "-q", "--", frag_rel], cwd=repo_root)
+                if rm_res.returncode != 0:
+                    raise RuntimeError(f"git rm {frag_rel} failed: {rm_res.stderr.strip()}")
+            actions.append(f"removed {frag_rel}")
+
+        commit_msg = f"chore(release): {tag_name}"
+        commit_res = run_cmd(["git", "commit", "-m", commit_msg], cwd=repo_root)
+        if commit_res.returncode != 0:
+            raise RuntimeError(
+                f"git commit failed: {commit_res.stderr.strip() or commit_res.stdout.strip()}"
+            )
+        actions.append(f"committed '{commit_msg}'")
+
+        if not no_tag:
+            tag_res = run_cmd(["git", "tag", "-a", tag_name, "-m", f"Release {tag_name}"], cwd=repo_root)
+            if tag_res.returncode != 0:
+                raise RuntimeError(f"failed to create git tag '{tag_name}': {tag_res.stderr.strip()}")
+            actions.append(f"created annotated git tag {tag_name}")
+
+        return actions
+    except Exception:
+        # Roll back git state and working tree cleanly on any failure
+        run_cmd(["git", "reset", "--hard", orig_head], cwd=repo_root)
+        if not changelog_existed and changelog_path.is_file():
+            changelog_path.unlink(missing_ok=True)
+        for path, raw in untracked_fragment_backups.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(raw)
+        raise
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -479,7 +650,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     mode.add_argument(
         "--execute",
         action="store_true",
-        help="Write CHANGELOG.md, remove consumed changelog.d/ fragments, and create annotated v<version> tag.",
+        help="Update CHANGELOG.md, remove consumed fragments, commit, and create annotated v<version> tag.",
     )
     parser.add_argument(
         "--version",
@@ -489,6 +660,16 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--allow-dirty",
         action="store_true",
         help="In --dry-run mode, downgrade dirty git worktree from fail to warn.",
+    )
+    parser.add_argument(
+        "--no-tag",
+        action="store_true",
+        help="In --execute mode, commit CHANGELOG.md and fragment removals without creating the git tag.",
+    )
+    parser.add_argument(
+        "--skip-ci-check",
+        action="store_true",
+        help="Skip querying GitHub Actions CI status via `gh` (useful for offline dry-runs or local tests).",
     )
     parser.add_argument(
         "--fes-bin",
@@ -531,7 +712,15 @@ def main(argv: list[str] | None = None) -> int:
     else:
         checks.append({"name": "semver", "status": "fail", "detail": f"invalid SemVer: '{version}'"})
 
-    checks.extend(check_git_worktree(repo_root, version, execute=execute, allow_dirty=args.allow_dirty))
+    checks.extend(
+        check_git_worktree(
+            repo_root,
+            version,
+            execute=execute,
+            allow_dirty=args.allow_dirty,
+            no_tag=args.no_tag,
+        )
+    )
     checks.append(check_version_alignment(repo_root, version))
 
     today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
@@ -547,6 +736,7 @@ def main(argv: list[str] | None = None) -> int:
             ["--verify-manifest", "--repo-root", str(repo_root)],
         )
     )
+    checks.append(check_ci_status(repo_root, execute=execute, skip_ci_check=args.skip_ci_check))
 
     explicit_bin = args.fes_bin is not None
     if explicit_bin:
@@ -571,7 +761,13 @@ def main(argv: list[str] | None = None) -> int:
 
     if execute and ok:
         try:
-            executed_actions = apply_release_execution(repo_root, version, fragments, preview)
+            executed_actions = apply_release_execution(
+                repo_root,
+                version,
+                fragments,
+                preview,
+                no_tag=args.no_tag,
+            )
         except Exception as exc:  # noqa: BLE001
             ok = False
             checks.append({"name": "execute", "status": "fail", "detail": str(exc)})

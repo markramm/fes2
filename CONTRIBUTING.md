@@ -115,7 +115,7 @@ scripts/release --dry-run --fes-bin target/release/fes --format json
 scripts/release --dry-run --allow-dirty
 ```
 
-`scripts/release` verifies SemVer formatting, clean git worktree, version alignment (`Cargo.toml`, workspace crates, `package.json`, `docs/api-versioning.md`, CLI `CARGO_PKG_VERSION`), `changelog.d/` fragment structure and assembled preview, `scripts/check-code-health`, `scripts/check-protected-pins.py --verify-manifest`, and isolated `FES2_DENY_DEFAULT_CACHE=1` binary smoke checks (`--version`, `version --format json`, `init`, `create`, `get`, `lint`). Passing `--execute` (only on a clean worktree with all gates green) writes `CHANGELOG.md`, removes consumed fragments, and creates the annotated `v<version>` git tag.
+`scripts/release` verifies SemVer formatting, clean git worktree, version alignment (`Cargo.toml`, workspace crates, `package.json`, `docs/api-versioning.md`, CLI `CARGO_PKG_VERSION`), `changelog.d/` fragment structure and assembled preview, `scripts/check-code-health`, `scripts/check-protected-pins.py --verify-manifest`, recent GitHub Actions `main` CI status (skippable offline via `--skip-ci-check`), and isolated `FES2_DENY_DEFAULT_CACHE=1` binary smoke checks (`--version`, `version --format json`, `init`, `create`, `get`, `lint`). Passing `--execute` (only on a clean worktree with all gates green) updates `CHANGELOG.md`, removes consumed fragments, commits `chore(release): v<version>`, and creates the annotated `v<version>` git tag (or skips tagging with `--no-tag`).
 
 ## Verification & PR Checklist
 

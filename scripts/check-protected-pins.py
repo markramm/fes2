@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import json
 import os
 import pathlib
@@ -17,11 +18,10 @@ PIN_KINDS = ("guards", "goldens", "contract_tests")
 ALL_POLICY_KINDS = ("guards", "goldens", "contract_tests", "ratchets")
 RATCHET_FORMATS = ("json_array", "json_object_keys", "lines")
 
-# Matches Rust test attributes (e.g. #[test], #[tokio::test], #[tokio::test(flavor = ...)])
-TEST_ATTR_RE = re.compile(r"#\[\s*(?:[A-Za-z0-9_]+::)*test\b")
-IGNORE_ATTR_RE = re.compile(r"#\[\s*ignore\b")
-FN_DEF_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(")
-ATTR_LINE_RE = re.compile(r"^\s*#\[")
+IDENT_START = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_")
+IDENT_CONT = IDENT_START | set("0123456789")
+FN_MODIFIERS = {"pub", "default", "const", "async", "unsafe", "extern"}
+IGNORE_CLAUSE_RE = re.compile(r"^(?:[A-Za-z_][A-Za-z0-9_]*::)*ignore\b")
 
 
 def run_git(repo_root: pathlib.Path, args: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -250,57 +250,337 @@ def verify_manifest(repo_root: pathlib.Path, manifest_path: pathlib.Path) -> dic
     }
 
 
+def _skip_line_comment(src: str, i: int) -> int:
+    nl = src.find("\n", i + 2)
+    return len(src) if nl == -1 else nl + 1
+
+
+def _skip_block_comment(src: str, i: int) -> int:
+    """Skip balanced/nested Rust /* ... */ block comments."""
+    n = len(src)
+    i += 2
+    depth = 1
+    while i < n and depth > 0:
+        if src[i : i + 2] == "/*":
+            depth += 1
+            i += 2
+        elif src[i : i + 2] == "*/":
+            depth -= 1
+            i += 2
+        else:
+            i += 1
+    return i
+
+
+def _skip_normal_string(src: str, i: int) -> int:
+    """Skip normal "..." string literal starting at opening quote."""
+    n = len(src)
+    i += 1
+    while i < n:
+        ch = src[i]
+        if ch == "\\":
+            i += 2
+        elif ch == '"':
+            return i + 1
+        else:
+            i += 1
+    return n
+
+
+def _try_skip_raw_string(src: str, i: int) -> int | None:
+    """If src[i:] begins a Rust raw string (r/br/cr + #* + "), return index past closing delimiter."""
+    n = len(src)
+    j = i
+    if src[j : j + 2] in ("br", "cr"):
+        j += 2
+    elif src[j] == "r":
+        j += 1
+    else:
+        return None
+    hashes = 0
+    while j < n and src[j] == "#":
+        hashes += 1
+        j += 1
+    if j >= n or src[j] != '"':
+        return None
+    j += 1
+    closer = '"' + ("#" * hashes)
+    end = src.find(closer, j)
+    return n if end == -1 else end + len(closer)
+
+
+def _try_skip_char_literal(src: str, i: int) -> int | None:
+    """Skip Rust char/byte literal ('a', '\\n', '\\u{...}') without mistaking lifetimes ('a)."""
+    n = len(src)
+    j = i
+    if src[j] == "b" and j + 1 < n and src[j + 1] == "'":
+        j += 1
+    if j >= n or src[j] != "'":
+        return None
+    if j + 1 >= n:
+        return None
+    if src[j + 1] == "\\":
+        k = j + 2
+        while k < n and src[k] != "'" and src[k] != "\n":
+            k += 1
+        if k < n and src[k] == "'":
+            return k + 1
+        return None
+    if j + 2 < n and src[j + 1] != "'" and src[j + 1] != "\n" and src[j + 2] == "'":
+        return j + 3
+    return None
+
+
+def _split_top_level_commas(text: str) -> list[str]:
+    parts: list[str] = []
+    cur: list[str] = []
+    depth = 0
+    for ch in text:
+        if ch in "([{":
+            depth += 1
+            cur.append(ch)
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+            cur.append(ch)
+        elif ch == "," and depth == 0:
+            parts.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+    tail = "".join(cur).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _classify_attribute(attr_code: str) -> tuple[bool, bool]:
+    """Classify sanitized (comment/string-free) outer attribute content as (is_test, is_ignore)."""
+    cleaned = attr_code.strip()
+    if not cleaned:
+        return False, False
+    # Leading attribute path before '(', '=', or whitespace
+    path_end = len(cleaned)
+    for sep in ("(", "="):
+        idx = cleaned.find(sep)
+        if idx != -1 and idx < path_end:
+            path_end = idx
+    path = "".join(cleaned[:path_end].split())
+
+    is_test = path == "test" or path.endswith("::test")
+    is_ignore = path == "ignore" or path.endswith("::ignore")
+
+    if path == "cfg_attr" or path.endswith("::cfg_attr"):
+        open_idx = cleaned.find("(")
+        close_idx = cleaned.rfind(")")
+        if open_idx != -1 and close_idx > open_idx:
+            args = _split_top_level_commas(cleaned[open_idx + 1 : close_idx])
+            # First argument is cfg predicate; remaining args are conditional attributes.
+            for clause in args[1:]:
+                if IGNORE_CLAUSE_RE.match(clause):
+                    is_ignore = True
+                clause_path = clause.split("(", 1)[0].split("=", 1)[0].strip()
+                if clause_path == "test" or clause_path.endswith("::test"):
+                    is_test = True
+
+    return is_test, is_ignore
+
+
+def _read_balanced_attribute(src: str, open_bracket: int) -> tuple[str, int]:
+    """Read Rust attribute body from '[' to matching ']', stripping comments and string contents."""
+    n = len(src)
+    i = open_bracket + 1
+    depth = 1
+    out: list[str] = []
+    while i < n and depth > 0:
+        ch = src[i]
+        if src[i : i + 2] == "//":
+            i = _skip_line_comment(src, i)
+            out.append(" ")
+            continue
+        if src[i : i + 2] == "/*":
+            i = _skip_block_comment(src, i)
+            out.append(" ")
+            continue
+        raw_end = _try_skip_raw_string(src, i)
+        if raw_end is not None:
+            i = raw_end
+            out.append('""')
+            continue
+        if ch in ("b", "c") and i + 1 < n and src[i + 1] == '"':
+            i = _skip_normal_string(src, i + 1)
+            out.append('""')
+            continue
+        if ch == '"':
+            i = _skip_normal_string(src, i)
+            out.append('""')
+            continue
+        char_end = _try_skip_char_literal(src, i)
+        if char_end is not None:
+            i = char_end
+            out.append("''")
+            continue
+        if ch == "[":
+            depth += 1
+            out.append(ch)
+        elif ch == "]":
+            depth -= 1
+            if depth > 0:
+                out.append(ch)
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out), i
+
+
 def extract_rust_test_info(source: str) -> dict[str, Any]:
-    """Extract Rust test function names and #[ignore] annotations from source text."""
-    lines = source.splitlines()
-    test_fns: dict[str, bool] = {}  # fn_name -> is_ignored
+    """Token/state scanner extracting Rust #[test] functions and #[ignore] annotations.
+
+    Skips comments (// and nested /* ... */), normal/raw string literals, and char literals;
+    tracks balanced [...] inside multiline attributes; handles single-line `#[test] fn`,
+    `#[cfg_attr(..., ignore)]`, and duplicate test names across distinct `mod` blocks.
+    """
+    n = len(source)
+    i = 0
+    test_fn_counts: Counter[str] = Counter()
+    ignored_fn_counts: Counter[str] = Counter()
     test_attr_count = 0
     ignore_attr_count = 0
 
     pending_test = False
     pending_ignore = False
-    in_block_comment = False
+    expect_fn_name = False
 
-    for line in lines:
-        stripped = line.strip()
-        # Basic block-comment tracking
-        if in_block_comment:
-            if "*/" in stripped:
-                in_block_comment = False
-            continue
-        if stripped.startswith("/*"):
-            if "*/" not in stripped:
-                in_block_comment = True
-            continue
-        if stripped.startswith("//"):
+    while i < n:
+        ch = source[i]
+
+        # Skip whitespace
+        if ch.isspace():
+            i += 1
             continue
 
-        # Strip trailing line comment for attribute/fn matching
-        code_part = line.split("//", 1)[0]
+        # Comments
+        if source[i : i + 2] == "//":
+            i = _skip_line_comment(source, i)
+            continue
+        if source[i : i + 2] == "/*":
+            i = _skip_block_comment(source, i)
+            continue
 
-        has_test_attr = bool(TEST_ATTR_RE.search(code_part))
-        has_ignore_attr = bool(IGNORE_ATTR_RE.search(code_part))
-        if has_test_attr:
-            test_attr_count += len(TEST_ATTR_RE.findall(code_part))
-            pending_test = True
-        if has_ignore_attr:
-            ignore_attr_count += len(IGNORE_ATTR_RE.findall(code_part))
-            pending_ignore = True
+        # Raw strings (r"...", r#"..."#, br"...", cr"...")
+        raw_end = _try_skip_raw_string(source, i)
+        if raw_end is not None:
+            i = raw_end
+            continue
 
-        fn_match = FN_DEF_RE.match(code_part)
-        if fn_match:
-            if pending_test:
-                test_fns[fn_match.group(1)] = pending_ignore
-            pending_test = False
-            pending_ignore = False
-        elif stripped and not ATTR_LINE_RE.match(code_part) and not has_test_attr and not has_ignore_attr:
-            # Reset pending attributes if a non-attribute item appears before fn
-            if not stripped.startswith("pub") and not stripped.startswith("async"):
+        # Byte / C strings (b"...", c"...")
+        if ch in ("b", "c") and i + 1 < n and source[i + 1] == '"':
+            i = _skip_normal_string(source, i + 1)
+            continue
+
+        # Normal string literals
+        if ch == '"':
+            i = _skip_normal_string(source, i)
+            continue
+
+        # Char / byte literals
+        char_end = _try_skip_char_literal(source, i)
+        if char_end is not None:
+            i = char_end
+            continue
+
+        # Outer attributes #[ ... ] (ignore inner attributes #![ ... ])
+        if ch == "#":
+            j = i + 1
+            while j < n and source[j].isspace():
+                j += 1
+            if j < n and source[j] == "!":
+                # Inner attribute #![...]: skip it without altering pending item attributes
+                k = j + 1
+                while k < n and source[k].isspace():
+                    k += 1
+                if k < n and source[k] == "[":
+                    _, i = _read_balanced_attribute(source, k)
+                    continue
+            if j < n and source[j] == "[":
+                attr_code, i = _read_balanced_attribute(source, j)
+                is_test, is_ignore = _classify_attribute(attr_code)
+                if is_test:
+                    test_attr_count += 1
+                    pending_test = True
+                if is_ignore:
+                    ignore_attr_count += 1
+                    pending_ignore = True
+                expect_fn_name = False
+                continue
+            i += 1
+            continue
+
+        # Identifiers and keywords (including raw identifiers r#name)
+        if source[i : i + 2] == "r#" and i + 2 < n and source[i + 2] in IDENT_START:
+            j = i + 3
+            while j < n and source[j] in IDENT_CONT:
+                j += 1
+            ident = source[i:j]
+            i = j
+            if expect_fn_name:
+                if pending_test:
+                    test_fn_counts[ident] += 1
+                    if pending_ignore:
+                        ignored_fn_counts[ident] += 1
                 pending_test = False
                 pending_ignore = False
+                expect_fn_name = False
+            continue
+
+        if ch in IDENT_START:
+            j = i + 1
+            while j < n and source[j] in IDENT_CONT:
+                j += 1
+            ident = source[i:j]
+            i = j
+
+            if expect_fn_name:
+                if pending_test:
+                    test_fn_counts[ident] += 1
+                    if pending_ignore:
+                        ignored_fn_counts[ident] += 1
+                pending_test = False
+                pending_ignore = False
+                expect_fn_name = False
+            elif ident == "fn":
+                expect_fn_name = True
+            elif ident in FN_MODIFIERS:
+                # Skip optional visibility parens in pub(crate) / pub(super)
+                if ident == "pub":
+                    k = i
+                    while k < n and source[k].isspace():
+                        k += 1
+                    if k < n and source[k] == "(":
+                        depth = 1
+                        k += 1
+                        while k < n and depth > 0:
+                            if source[k] == "(":
+                                depth += 1
+                            elif source[k] == ")":
+                                depth -= 1
+                            k += 1
+                        i = k
+                # Keep pending_test/pending_ignore alive across fn modifiers
+            else:
+                pending_test = False
+                pending_ignore = False
+            continue
+
+        # Punctuation: braces/semicolons terminate any pending attribute attachment
+        if ch in "{};":
+            pending_test = False
+            pending_ignore = False
+            expect_fn_name = False
+        i += 1
 
     return {
-        "test_fns": test_fns,
+        "test_fn_counts": test_fn_counts,
+        "ignored_fn_counts": ignored_fn_counts,
         "test_attr_count": test_attr_count,
         "ignore_attr_count": ignore_attr_count,
     }
@@ -332,6 +612,10 @@ def parse_diff_name_status(output: str) -> list[tuple[str, str, str | None]]:
         elif len(parts) >= 2:
             changes.append((status[0], parts[1], None))
     return changes
+
+
+def _ratchet_signature(spec: dict[str, Any]) -> tuple[str, str, str | None]:
+    return (spec["path"], spec["format"], spec.get("key"))
 
 
 def check_diff(
@@ -386,8 +670,28 @@ def check_diff(
             "errors": errors or ["no valid manifest found in base or head"],
         }
 
-    # Check if manifest itself removed any protected pin entries
+    base_ratchets_by_path: dict[str, dict[str, Any]] = (
+        {r["path"]: r for r in base_manifest.get("ratchets", [])} if base_manifest is not None else {}
+    )
+    head_ratchets_by_path: dict[str, dict[str, Any]] = (
+        {r["path"]: r for r in head_manifest.get("ratchets", [])} if head_manifest is not None else {}
+    )
+
+    # Check manifest tampering: removed pins, loosened policy flags, or mutated ratchet (format/key) specs
     if base_manifest is not None and head_manifest is not None:
+        for kind in ALL_POLICY_KINDS:
+            base_req = bool((base_manifest["policies"][kind]).get("requires_override_to_weaken"))
+            head_req = bool((head_manifest["policies"][kind]).get("requires_override_to_weaken"))
+            if base_req and not head_req:
+                msg = (
+                    f"manifest '{manifest_rel}' weakened policies.{kind}.requires_override_to_weaken "
+                    "(true -> false)"
+                )
+                if allow_pin_change:
+                    warnings.append(f"[override] {msg}")
+                else:
+                    errors.append(f"{msg} (requires --allow-pin-change or PR_ALLOW_PIN_CHANGE=1)")
+
         for kind in PIN_KINDS:
             removed_patterns = set(base_manifest.get(kind, [])) - set(head_manifest.get(kind, []))
             if removed_patterns:
@@ -396,14 +700,23 @@ def check_diff(
                     warnings.append(f"[override] {msg}")
                 else:
                     errors.append(f"{msg} (requires --allow-pin-change or PR_ALLOW_PIN_CHANGE=1)")
-        base_ratchet_paths = {r["path"] for r in base_manifest.get("ratchets", [])}
-        head_ratchet_paths = {r["path"] for r in head_manifest.get("ratchets", [])}
-        removed_ratchets = base_ratchet_paths - head_ratchet_paths
-        # Removing a ratchet spec is allowed ONLY if the ratchet file itself was deleted (debt reached 0)
+
         head_files_set = git_files_at_rev(repo_root, head_ref)
-        for r_path in sorted(removed_ratchets):
-            if r_path in head_files_set:
-                msg = f"manifest '{manifest_rel}' dropped ratchet '{r_path}' while file still exists"
+        for r_path, base_spec in sorted(base_ratchets_by_path.items()):
+            head_spec = head_ratchets_by_path.get(r_path)
+            if head_spec is None:
+                # Removing a ratchet spec is allowed ONLY if the ratchet file itself was deleted (debt reached 0)
+                if r_path in head_files_set:
+                    msg = f"manifest '{manifest_rel}' dropped ratchet '{r_path}' while file still exists"
+                    if allow_pin_change:
+                        warnings.append(f"[override] {msg}")
+                    else:
+                        errors.append(f"{msg} (requires --allow-pin-change or PR_ALLOW_PIN_CHANGE=1)")
+            elif _ratchet_signature(base_spec) != _ratchet_signature(head_spec):
+                msg = (
+                    f"manifest '{manifest_rel}' changed ratchet spec for '{r_path}' "
+                    f"({_ratchet_signature(base_spec)} -> {_ratchet_signature(head_spec)})"
+                )
                 if allow_pin_change:
                     warnings.append(f"[override] {msg}")
                 else:
@@ -426,6 +739,12 @@ def check_diff(
         }
 
     changes = parse_diff_name_status(diff_res.stdout)
+    changed_status_by_path: dict[str, str] = {}
+    for st, p, np in changes:
+        changed_status_by_path[p] = st
+        if np:
+            changed_status_by_path[np] = st
+
     base_files = git_files_at_rev(repo_root, base_ref)
     head_files = git_files_at_rev(repo_root, head_ref)
 
@@ -448,7 +767,16 @@ def check_diff(
         }
         touched_pins.append(entry_info)
 
-        # 1. Deletion or rename away from protected path
+        # 1. File type change (e.g., regular file replaced by symlink)
+        if status == "T":
+            msg = f"protected {pin_kind} pin '{path}' changed file type (status T, e.g. symlink replacement)"
+            if allow_pin_change:
+                warnings.append(f"[override] {msg}")
+            else:
+                errors.append(f"{msg} (requires --allow-pin-change or PR_ALLOW_PIN_CHANGE=1)")
+            continue
+
+        # 2. Deletion or rename away from protected path
         if status == "D" or (status == "R" and path in base_pins and new_path not in head_pins):
             msg = f"protected {pin_kind} pin '{path}' was deleted or moved away"
             if allow_pin_change:
@@ -459,7 +787,7 @@ def check_diff(
 
         target_path = new_path or path
 
-        # 2. Rust test weakening check
+        # 3. Rust test weakening check
         if target_path.endswith(".rs") and status in ("M", "R"):
             base_src = git_show_file(repo_root, base_ref, path)
             head_src = git_show_file(repo_root, head_ref, target_path)
@@ -467,7 +795,11 @@ def check_diff(
                 base_info = extract_rust_test_info(base_src)
                 head_info = extract_rust_test_info(head_src)
 
-                removed_fns = sorted(set(base_info["test_fns"]) - set(head_info["test_fns"]))
+                removed_fns = sorted(
+                    fn
+                    for fn, cnt in base_info["test_fn_counts"].items()
+                    if head_info["test_fn_counts"].get(fn, 0) < cnt
+                )
                 if removed_fns:
                     msg = f"protected {pin_kind} pin '{target_path}' removed #[test] function(s): {removed_fns}"
                     if allow_pin_change:
@@ -487,12 +819,14 @@ def check_diff(
 
                 newly_ignored = sorted(
                     fn
-                    for fn, ignored in head_info["test_fns"].items()
-                    if ignored and not base_info["test_fns"].get(fn, False)
+                    for fn, cnt in head_info["ignored_fn_counts"].items()
+                    if cnt > base_info["ignored_fn_counts"].get(fn, 0)
                 )
                 if newly_ignored or head_info["ignore_attr_count"] > base_info["ignore_attr_count"]:
-                    detail = f": {newly_ignored}" if newly_ignored else (
-                        f" (#[ignore] count {base_info['ignore_attr_count']} -> {head_info['ignore_attr_count']})"
+                    detail = (
+                        f": {newly_ignored}"
+                        if newly_ignored
+                        else f" (#[ignore] count {base_info['ignore_attr_count']} -> {head_info['ignore_attr_count']})"
                     )
                     msg = f"protected {pin_kind} pin '{target_path}' added #[ignore]{detail}"
                     if allow_pin_change:
@@ -500,7 +834,7 @@ def check_diff(
                     else:
                         errors.append(f"{msg} (requires --allow-pin-change or PR_ALLOW_PIN_CHANGE=1)")
 
-        # 3. JSON golden integrity check
+        # 4. JSON golden integrity check
         if pin_kind == "goldens" and target_path.endswith(".json") and status in ("A", "M", "R"):
             head_src = git_show_file(repo_root, head_ref, target_path)
             if head_src is not None:
@@ -509,16 +843,29 @@ def check_diff(
                 except json.JSONDecodeError as exc:
                     errors.append(f"protected golden '{target_path}' is not valid JSON: {exc}")
 
-    # 4. Monotonic shrink-only ratchet verification across base..head
-    ratchet_specs: dict[str, dict[str, Any]] = {}
-    if base_manifest is not None:
-        for spec in base_manifest.get("ratchets", []):
-            ratchet_specs[spec["path"]] = spec
-    if head_manifest is not None:
-        for spec in head_manifest.get("ratchets", []):
-            ratchet_specs[spec["path"]] = spec
+    # 5. Monotonic shrink-only ratchet verification across base..head
+    all_ratchet_paths = sorted(set(base_ratchets_by_path) | set(head_ratchets_by_path))
+    for r_path in all_ratchet_paths:
+        # Prefer base spec when present so a tampered head spec cannot mask ratchet growth.
+        spec = base_ratchets_by_path.get(r_path) or head_ratchets_by_path[r_path]
+        r_status = changed_status_by_path.get(r_path)
+        if r_status == "T":
+            touched_pins.append(
+                {
+                    "path": r_path,
+                    "old_path": None,
+                    "status": "T",
+                    "kind": "ratchets",
+                    "allowed_edits": policies["ratchets"]["allowed_edits"],
+                }
+            )
+            msg = f"protected ratchets pin '{r_path}' changed file type (status T, e.g. symlink replacement)"
+            if allow_pin_change:
+                warnings.append(f"[override] {msg}")
+            else:
+                errors.append(f"{msg} (requires --allow-pin-change or PR_ALLOW_PIN_CHANGE=1)")
+            continue
 
-    for r_path, spec in sorted(ratchet_specs.items()):
         base_content = git_show_file(repo_root, base_ref, r_path)
         head_content = git_show_file(repo_root, head_ref, r_path)
         if base_content == head_content:
@@ -580,6 +927,26 @@ def check_diff(
     }
 
 
+def resolve_diff_spec(repo_root: pathlib.Path, spec: str) -> tuple[str, str]:
+    """Resolve `BASE..HEAD` or `BASE...HEAD` (merge-base) into `(base_ref, head_ref)`."""
+    if "..." in spec:
+        left_raw, right_raw = spec.split("...", 1)
+        left_ref = left_raw or "HEAD"
+        right_ref = right_raw or "HEAD"
+        mb_res = run_git(repo_root, ["merge-base", left_ref, right_ref], check=False)
+        if mb_res.returncode != 0 or not mb_res.stdout.strip():
+            raise ValueError(
+                f"git merge-base failed for '{spec}': {mb_res.stderr.strip() or 'no common ancestor'}"
+            )
+        return mb_res.stdout.strip(), right_ref
+    if ".." in spec:
+        left_raw, right_raw = spec.split("..", 1)
+        if not left_raw:
+            raise ValueError("--diff requires a non-empty base ref before '..'")
+        return left_raw, right_raw or "HEAD"
+    raise ValueError("--diff must have the form <base>..<head> or <base>...<head>")
+
+
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Verify and enforce FeS2 protected pins manifest and monotonic shrink-only ratchets."
@@ -602,8 +969,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument(
         "--diff",
-        metavar="BASE..HEAD",
-        help="Check a git range (e.g. origin/main..HEAD) for touched/weakened pins and ratchet growth.",
+        metavar="BASE..HEAD|BASE...HEAD",
+        help="Check a git range (2-dot or 3-dot merge-base syntax) for touched/weakened pins and ratchet growth.",
     )
     parser.add_argument("--base", help="Base git ref for range diff (alternative to --diff).")
     parser.add_argument("--head", default="HEAD", help="Head git ref for range diff (default: HEAD).")
@@ -630,11 +997,11 @@ def main(argv: list[str] | None = None) -> int:
     do_verify = args.verify_manifest
     diff_range: tuple[str, str] | None = None
     if args.diff:
-        if ".." not in args.diff:
-            print("ERROR: --diff must have the form <base>..<head>", file=sys.stderr)
+        try:
+            diff_range = resolve_diff_spec(repo_root, args.diff)
+        except ValueError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
             return 2
-        base_ref, head_ref = args.diff.split("..", 1)
-        diff_range = (base_ref, head_ref or "HEAD")
     elif args.base:
         diff_range = (args.base, args.head)
 

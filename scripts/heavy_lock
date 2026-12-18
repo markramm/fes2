@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import math
 import os
 import pathlib
 import shlex
@@ -181,8 +182,8 @@ def main(argv: list[str] | None = None) -> int:
     if not cmd:
         print("ERROR: heavy_lock requires a command (e.g. scripts/heavy_lock -- cargo test --workspace)", file=sys.stderr)
         return 2
-    if args.timeout is not None and args.timeout < 0:
-        print("ERROR: --timeout must be >= 0", file=sys.stderr)
+    if args.timeout is not None and (not math.isfinite(args.timeout) or args.timeout < 0):
+        print("ERROR: --timeout must be a finite number >= 0", file=sys.stderr)
         return 2
     if fcntl is None:
         print("ERROR: scripts/heavy_lock requires POSIX fcntl.flock", file=sys.stderr)
@@ -221,6 +222,9 @@ def main(argv: list[str] | None = None) -> int:
         except FileNotFoundError:
             print(f"[heavy_lock] command not found: {cmd[0]}", file=sys.stderr)
             return 127
+        except (PermissionError, IsADirectoryError) as exc:
+            print(f"[heavy_lock] command not executable: {cmd[0]} ({exc})", file=sys.stderr)
+            return 126
         finally:
             signal.signal(signal.SIGTERM, prev_sigterm)
             signal.signal(signal.SIGINT, prev_sigint)
