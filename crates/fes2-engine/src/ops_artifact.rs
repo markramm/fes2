@@ -401,6 +401,9 @@ pub(crate) fn resolve_archive_root_by_name<'a>(
                 scoped.library_name()
             ),
         )
+        .with_suggestion(format!(
+            "Declare `[archives.{name}]` (with `path` and `kind`) in `.fes2-library.toml` and run `fes library trust`, or declare an in-KB `archives:` root in `kb.yaml`."
+        ))
     })
 }
 
