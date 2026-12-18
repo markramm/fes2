@@ -10,7 +10,6 @@ use crate::ops_meta::is_delete_tombstone;
 use crate::ops_read::locate_entry;
 use fes2_index::SqliteIndex;
 use fes2_model::{Capability, CommitOutcome, CommitRequest, EntryId, ErrorCode, FesError};
-use fes2_patch::parse_meta_jsonl;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -96,10 +95,10 @@ fn meta_file_has_delete_tombstone(abs_path: &Path) -> bool {
     let Ok(raw) = std::fs::read_to_string(abs_path) else {
         return false;
     };
-    let Ok(records) = parse_meta_jsonl(&raw) else {
-        return false;
-    };
-    records.last().is_some_and(is_delete_tombstone)
+    fes2_model::parse_meta_jsonl_tolerant(&raw)
+        .all_records
+        .last()
+        .is_some_and(is_delete_tombstone)
 }
 
 fn collect_live_entry_paths(

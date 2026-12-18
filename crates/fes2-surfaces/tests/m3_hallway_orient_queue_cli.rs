@@ -187,7 +187,11 @@ fn cli_orient_text_includes_content_hash_budget_in_truncation_and_claim_release_
         ],
     );
     assert_eq!(oc, 0, "stderr: {oe}");
-    assert!(out.contains("content_hash: blake3:"), "out:\n{out}");
+    assert!(
+        out.contains("content_hash: truncated:blake3:"),
+        "out:\n{out}"
+    );
+    assert!(out.contains("frontmatter_hash: blake3:"), "out:\n{out}");
     assert!(out.contains("  status=open") && out.contains("  priority=high"));
     assert!(out.contains("fes queue release res:inv-1 --worker worker-9"));
     assert!(out.contains("[body truncated at 2400 words — increase --budget for full body]"));

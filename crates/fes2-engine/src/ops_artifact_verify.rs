@@ -14,7 +14,6 @@ use fes2_model::{
     ArtifactVerifyOutcome, ArtifactVerifyRequest, Capability, ErrorCode, FesError, LintFinding,
     LintSeverity,
 };
-use fes2_patch::parse_meta_jsonl;
 use std::collections::BTreeSet;
 
 pub fn exec_artifact_verify(
@@ -266,9 +265,8 @@ fn verify_meta_referenced_hashes(
             continue;
         };
         let meta_rel = format!(".kb/meta/{}", eid.encoded_meta_filename());
-        let raw = match handle.read_meta_raw(&eid) {
-            Ok(Some(raw)) => raw,
-            Ok(None) => continue,
+        let ledger = match handle.read_meta_ledger(&eid) {
+            Ok(ledger) => ledger,
             Err(err) => {
                 let kind = if err.code == ErrorCode::OutsideKbRoot {
                     ArtifactVerifyIssueKind::UnsafePath
@@ -287,22 +285,21 @@ fn verify_meta_referenced_hashes(
                 continue;
             }
         };
-        let records = match parse_meta_jsonl(&raw) {
-            Ok(recs) => recs,
-            Err(err) => {
-                issues.push(ArtifactVerifyIssue {
-                    kb: handle.name().to_owned(),
-                    entry_id: Some(id),
-                    expected_hash: String::new(),
-                    actual_hash: None,
-                    kind: ArtifactVerifyIssueKind::CorruptManifest,
-                    path: meta_rel,
-                    message: err.message,
-                });
-                continue;
-            }
-        };
-        for rec in records {
+        if let Some(first) = ledger.skipped_lines.first() {
+            issues.push(ArtifactVerifyIssue {
+                kb: handle.name().to_owned(),
+                entry_id: Some(id.clone()),
+                expected_hash: String::new(),
+                actual_hash: None,
+                kind: ArtifactVerifyIssueKind::CorruptManifest,
+                path: meta_rel.clone(),
+                message: format!(
+                    "corrupt .kb/meta JSONL at line {}: {}",
+                    first.line_number, first.error
+                ),
+            });
+        }
+        for rec in ledger.active_records {
             for field in ["source_hash", "layer_hash"] {
                 let Some(raw_val) = rec.data.get(field).and_then(serde_json::Value::as_str) else {
                     continue;

@@ -14,7 +14,8 @@ use crate::ops_queue_helpers::{
     rules::apply_queue_item_filters, ClaimableSlots, TransitionLogParams,
 };
 use crate::ops_queue_write_through::{claim_write_through_locked, WriteThroughClaimParams};
-use crate::ops_read::{locate_entry, read_meta_with_status};
+use crate::ops_read::locate_entry;
+use crate::ops_read_meta::read_meta_with_status_and_warnings;
 use crate::ops_write::exec_patch;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
@@ -475,7 +476,8 @@ pub fn exec_queue_absorb(
     let parsed = parse_entry_lenient(&raw, &clean_id)?;
     let eid = EntryId::parse_lenient(&clean_id)?;
     let known_kbs = scoped.all_library_kb_names();
-    let records = read_meta_with_status(handle, &eid, &parsed, &known_kbs)?;
+    let (records, warnings) =
+        read_meta_with_status_and_warnings(handle, &eid, &parsed, &known_kbs)?;
     let scope = scoped.read_scope();
     let epistemic = compute_epistemic_summary(index, handle.name(), &clean_id, &scope)?;
     Ok(MetaOutcome {
@@ -484,6 +486,7 @@ pub fn exec_queue_absorb(
         id: clean_id,
         records,
         epistemic,
+        warnings,
     })
 }
 

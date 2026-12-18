@@ -20,9 +20,7 @@ use fes2_model::{
     ArtifactStorageLocation, AuthMode, Capability, EntryId, ErrorCode, FesError,
     SupersededLayerIndex, VerificationStatus,
 };
-use fes2_patch::{
-    evaluate_verification_with_superseded_layers, parse_entry_lenient, parse_meta_jsonl,
-};
+use fes2_patch::{evaluate_verification_with_superseded_layers, parse_entry_lenient};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -339,12 +337,12 @@ pub(crate) fn compute_staleness_delta(
         let Ok(eid) = EntryId::parse_lenient(&id) else {
             continue;
         };
-        let Ok(Some(raw_meta)) = handle.read_meta_raw(&eid) else {
+        let Ok(recs) = handle.read_active_meta_records(&eid) else {
             continue;
         };
-        let Ok(recs) = parse_meta_jsonl(&raw_meta) else {
+        if recs.is_empty() {
             continue;
-        };
+        }
         let active_indices = fes2_index::epistemic::active_verification_indices_with_kbs(
             &recs,
             policy,

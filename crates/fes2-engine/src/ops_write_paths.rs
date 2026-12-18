@@ -444,7 +444,7 @@ pub(crate) fn open_meta_file_for_append_safe(
     };
     cleanup_stale_tmp_files_in_dir(&meta_dir);
     let mut opts = OpenOptions::new();
-    opts.create(true).append(true);
+    opts.read(true).create(true).append(true);
     apply_nofollow(&mut opts);
     opts.open(&meta_path)
         .map_err(|err| map_meta_io_error(&meta_path, &err))

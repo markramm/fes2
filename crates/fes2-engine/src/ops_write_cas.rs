@@ -79,7 +79,30 @@ fn destructive_patch_verb(ops: &[PatchOp]) -> Option<&'static str> {
     None
 }
 
+fn is_truncated_cas_token(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    trimmed == "truncated" || trimmed.starts_with("truncated:")
+}
+
+fn strip_truncated_cas_prefix(raw: &str) -> Option<&str> {
+    raw.trim()
+        .strip_prefix("truncated:")
+        .map(str::trim)
+        .filter(|rest| rest.starts_with("blake3:") && rest.len() > "blake3:".len())
+}
+
+fn truncated_read_write_refused_error(clean_id: &str, label: &str) -> FesError {
+    FesError::new(
+        ErrorCode::TruncatedReadWriteRefused,
+        format!("write refused on '{clean_id}': {label} came from a truncated read"),
+    )
+    .with_suggestion(format!(
+        "Re-read the full entry with 'fes get {clean_id}' (without --max-lines) to obtain an untruncated content_hash/body_hash before mutating the body, or pass --expect-frontmatter-hash for frontmatter-only patches."
+    ))
+}
+
 fn validate_patch_cas_args(clean_id: &str, req: &PatchRequest) -> Result<(), FesError> {
+    let touches = classify_patch_layers(&req.ops);
     for (label, hash_opt) in [
         ("expect_hash", req.expect_hash.as_deref()),
         ("expect_body_hash", req.expect_body_hash.as_deref()),
@@ -95,11 +118,13 @@ fn validate_patch_cas_args(clean_id: &str, req: &PatchRequest) -> Result<(), Fes
                     format!("{label} must not be empty"),
                 ));
             }
-            if raw == "truncated" {
-                return Err(FesError::new(
-                    ErrorCode::TruncatedReadWriteRefused,
-                    "write refused: expect_hash came from a truncated read",
-                ));
+            if is_truncated_cas_token(raw) {
+                let allow_fm_only_content_hash = label == "expect_hash"
+                    && !touches.body
+                    && strip_truncated_cas_prefix(raw).is_some();
+                if !allow_fm_only_content_hash {
+                    return Err(truncated_read_write_refused_error(clean_id, label));
+                }
             }
         }
     }
@@ -124,7 +149,6 @@ fn validate_patch_cas_args(clean_id: &str, req: &PatchRequest) -> Result<(), Fes
         }
     }
 
-    let touches = classify_patch_layers(&req.ops);
     if req.expect_body_hash.is_some()
         && touches.frontmatter
         && req.expect_frontmatter_hash.is_none()
@@ -176,7 +200,8 @@ pub(crate) fn verify_patch_cas(
 ) -> Result<(), FesError> {
     validate_patch_cas_args(clean_id, req)?;
 
-    if let Some(expected) = req.expect_hash.as_deref() {
+    if let Some(expected_raw) = req.expect_hash.as_deref() {
+        let expected = strip_truncated_cas_prefix(expected_raw).unwrap_or(expected_raw);
         if expected != current.content_hash {
             return Err(build_cas_conflict(
                 format!(
@@ -258,11 +283,8 @@ fn verify_destructive_whole_file_cas(
         ));
     }
     if let Some(expected) = expect_hash {
-        if expected == "truncated" {
-            return Err(FesError::new(
-                ErrorCode::TruncatedReadWriteRefused,
-                "write refused: expect_hash came from a truncated read",
-            ));
+        if is_truncated_cas_token(expected) {
+            return Err(truncated_read_write_refused_error(clean_id, "expect_hash"));
         }
         if expected != current.content_hash {
             return Err(build_cas_conflict(

@@ -2,10 +2,9 @@ use crate::authz::ScopedLibrary;
 use crate::fs_lock::{atomic_write_str, sync_dir, KbWriteLock};
 use crate::library::KbHandle;
 use crate::ops_delete_journal::{
-    build_delete_tombstone, execute_durable_delete, reconcile_pending_deletes_locked,
-    unlink_duplicate_entry_only,
+    acquire_locked_entry_target, build_delete_tombstone, execute_durable_delete,
+    reconcile_pending_deletes_locked, unlink_duplicate_entry_only,
 };
-use crate::ops_read::locate_entry;
 use crate::ops_write_cas::{
     compute_changed_layers, compute_entry_hashes, verify_delete_cas, verify_move_cas,
     verify_patch_cas, EntryLayerHashes,
@@ -142,19 +141,18 @@ pub fn exec_patch(
     index: &mut SqliteIndex,
     req: &PatchRequest,
 ) -> Result<WriteOutcome, FesError> {
-    let (handle, clean_id, rel_path) =
-        locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Write)?;
-    let guard = KbWriteLock::acquire(handle)?;
+    let locked =
+        acquire_locked_entry_target(scoped, index, req.kb.as_deref(), &req.id, Capability::Write)?;
     exec_patch_locked(
         scoped,
         index,
         &LockedPatchTarget {
-            handle,
-            clean_id: &clean_id,
-            rel_path: &rel_path,
+            handle: locked.handle,
+            clean_id: &locked.clean_id,
+            rel_path: &locked.rel_path,
         },
         req,
-        &guard,
+        &locked.guard,
     )
 }
 
@@ -435,10 +433,14 @@ pub fn exec_move(
     index: &mut SqliteIndex,
     req: &MoveRequest,
 ) -> Result<WriteOutcome, FesError> {
-    let (handle, clean_id, old_rel) =
-        locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Write)?;
-    let _guard = KbWriteLock::acquire(handle)?;
-    reconcile_pending_deletes_locked(handle)?;
+    let locked =
+        acquire_locked_entry_target(scoped, index, req.kb.as_deref(), &req.id, Capability::Write)?;
+    let (handle, _guard, clean_id, old_rel) = (
+        locked.handle,
+        locked.guard,
+        locked.clean_id,
+        locked.rel_path,
+    );
     let old_abs = resolve_contained_md_path(handle, &old_rel, "source")?;
     let source_raw = handle.read_entry_raw(&old_rel)?;
     let hashes = compute_entry_hashes(&source_raw);
@@ -511,10 +513,14 @@ pub fn exec_delete(
     index: &mut SqliteIndex,
     req: &DeleteRequest,
 ) -> Result<WriteOutcome, FesError> {
-    let (handle, clean_id, rel_path) =
-        locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Admin)?;
-    let _guard = KbWriteLock::acquire(handle)?;
-    reconcile_pending_deletes_locked(handle)?;
+    let locked =
+        acquire_locked_entry_target(scoped, index, req.kb.as_deref(), &req.id, Capability::Admin)?;
+    let (handle, _guard, clean_id, rel_path) = (
+        locked.handle,
+        locked.guard,
+        locked.clean_id,
+        locked.rel_path,
+    );
     if req.purge_meta {
         crate::ops_meta::require_supported_meta_format_for_write(handle)?;
     }

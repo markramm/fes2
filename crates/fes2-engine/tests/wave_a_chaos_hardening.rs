@@ -116,13 +116,8 @@ fn corrupt_meta_jsonl_is_isolated_to_lint_and_healthy_entries_stay_readable() {
 
     let Outcome::Entry(healthy) = eng
         .execute(Request::Get(GetRequest {
-            kb: None,
             id: "healthy-task".into(),
-            include_fields: true,
-            max_body_lines: None,
-            from_index: false,
-            with_meta_fields: false,
-            outline: false,
+            ..GetRequest::default()
         }))
         .unwrap()
     else {
@@ -176,14 +171,19 @@ fn corrupt_meta_jsonl_is_isolated_to_lint_and_healthy_entries_stay_readable() {
     assert!(corrupt[0].path.contains(".kb/meta/corrupt-task.jsonl"));
     assert!(corrupt[0].message.contains("line 1"), "{:?}", corrupt[0]);
 
-    let meta_err = eng
-        .execute(Request::MetaList(MetaListRequest {
-            kb: None,
-            id: "corrupt-task".into(),
-            kind: None,
-        }))
-        .unwrap_err();
-    assert!(meta_err.message.contains(".kb/meta/corrupt-task.jsonl"));
+    let req = Request::MetaList(MetaListRequest {
+        kb: None,
+        id: "corrupt-task".into(),
+        kind: None,
+    });
+    let Outcome::Meta(m) = eng.execute(req).unwrap() else {
+        panic!("expected Meta");
+    };
+    assert!(m.records.is_empty());
+    assert!(m
+        .warnings
+        .iter()
+        .any(|w| w.contains(".kb/meta/corrupt-task.jsonl")));
 }
 
 #[test]

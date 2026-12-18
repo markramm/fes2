@@ -18,13 +18,12 @@ use crate::ops_read::locate_entry;
 use chrono::{DateTime, NaiveDate, Utc};
 use fes2_index::SqliteIndex;
 use fes2_model::{
-    is_default_settled_status, split_entry_ref, Capability, EntryId, ErrorCode, FesError, MetaKind,
+    is_default_settled_status, split_entry_ref, Capability, ErrorCode, FesError, MetaKind,
     QueueAskItem, QueueAsksOutcome, QueueAsksRequest, QueueCheckReadyOutcome,
     QueueCheckReadyRequest, QueueItem, QueueOldestItem, QueueOldestOutcome, QueueOldestRequest,
     QueueParkedItem, QueueRetestDueOutcome, QueueRetestDueRequest, QueueReviewQueueOutcome,
     QueueReviewQueueRequest,
 };
-use fes2_patch::parse_meta_jsonl;
 use serde_json::Value;
 
 pub fn exec_queue_check_ready(
@@ -560,10 +559,8 @@ pub(crate) fn latest_submitter_for_review(
     clean_id: &str,
     info: &ClaimableEntryInfo<'_>,
 ) -> Option<String> {
-    let from_meta = EntryId::parse_lenient(clean_id)
-        .ok()
-        .and_then(|eid| handle.read_meta_raw(&eid).ok().flatten())
-        .and_then(|raw| parse_meta_jsonl(&raw).ok())
+    let from_meta = handle
+        .read_active_meta_records_by_id(clean_id)
         .and_then(|records| {
             records.into_iter().rev().find_map(|rec| {
                 if rec.kind != MetaKind::WorkLog {

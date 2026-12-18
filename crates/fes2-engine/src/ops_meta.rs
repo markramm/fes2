@@ -1,7 +1,10 @@
 use crate::authz::ScopedLibrary;
-use crate::fs_lock::KbWriteLock;
 use crate::library::KbHandle;
-use crate::ops_read::{locate_entry, read_meta_with_status};
+use crate::ops_delete_journal::{acquire_locked_entry_target, LockedEntryTarget};
+use crate::ops_read::locate_entry;
+use crate::ops_read_meta::{
+    is_resolvable_challenge_record, read_meta_with_status, read_meta_with_status_and_warnings,
+};
 use chrono::Utc;
 use fes2_index::epistemic::{
     entry_level_supersede_key, is_migrated_meta_record, normalize_anchor_quote,
@@ -14,9 +17,9 @@ use fes2_model::{
 };
 use fes2_patch::{
     compute_target_hash, encode_meta_jsonl_line, extract_target_excerpt, parse_entry_lenient,
-    parse_meta_jsonl, ParsedEntry,
+    ParsedEntry,
 };
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static META_REC_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -50,8 +53,14 @@ pub(crate) fn append_meta_record_line(
     eid: &EntryId,
     record: &MetaRecord,
 ) -> Result<(), FesError> {
-    let line = encode_meta_jsonl_line(record)?;
+    let mut line = encode_meta_jsonl_line(record)?;
     let mut f = crate::ops_write_paths::open_meta_file_for_append_safe(handle, eid)?;
+    if f.seek(SeekFrom::End(-1)).is_ok() {
+        let mut last = [0u8; 1];
+        if f.read_exact(&mut last).is_ok() && last[0] != b'\n' {
+            line.insert(0, '\n');
+        }
+    }
     f.write_all(line.as_bytes())
         .and_then(|()| f.sync_all())
         .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
@@ -65,14 +74,18 @@ pub fn exec_meta_append(
     index: &mut SqliteIndex,
     req: &MetaAppendRequest,
 ) -> Result<MetaOutcome, FesError> {
-    let (handle, clean_id, rel_path) = locate_entry(
+    let LockedEntryTarget {
+        handle,
+        guard: _guard,
+        clean_id,
+        rel_path,
+    } = acquire_locked_entry_target(
         scoped,
         index,
         req.kb.as_deref(),
         &req.id,
         Capability::MetaAppend,
     )?;
-    let _guard = KbWriteLock::acquire(handle)?;
     require_supported_meta_format_for_write(handle)?;
     let verdict = validate_meta_append_policy(scoped, handle, req)?;
     let raw = handle.read_entry_raw(&rel_path)?;
@@ -129,7 +142,8 @@ pub fn exec_meta_append(
     append_meta_record_line(handle, &eid, &record)?;
 
     index.sync_kb(&handle.as_disk_source())?;
-    let all_records = read_meta_with_status(handle, &eid, &parsed, &known_kbs)?;
+    let (all_records, warnings) =
+        read_meta_with_status_and_warnings(handle, &eid, &parsed, &known_kbs)?;
     let scope = scoped.read_scope();
     let epistemic = compute_epistemic_summary(index, handle.name(), &clean_id, &scope)?;
 
@@ -139,6 +153,7 @@ pub fn exec_meta_append(
         id: clean_id,
         records: all_records,
         epistemic,
+        warnings,
     })
 }
 
@@ -147,14 +162,18 @@ pub fn exec_meta_resolve(
     index: &mut SqliteIndex,
     req: &MetaResolveRequest,
 ) -> Result<MetaOutcome, FesError> {
-    let (handle, clean_id, rel_path) = locate_entry(
+    let LockedEntryTarget {
+        handle,
+        guard: _guard,
+        clean_id,
+        rel_path,
+    } = acquire_locked_entry_target(
         scoped,
         index,
         req.kb.as_deref(),
         &req.id,
         Capability::TransitionApprove,
     )?;
-    let _guard = KbWriteLock::acquire(handle)?;
     require_supported_meta_format_for_write(handle)?;
     let raw = handle.read_entry_raw(&rel_path)?;
     let parsed = parse_entry_lenient(&raw, &clean_id)?;
@@ -175,19 +194,7 @@ pub fn exec_meta_resolve(
                 ),
             )
         })?;
-    let is_resolvable = target_rec.kind == MetaKind::Challenge
-        || (target_rec.kind == MetaKind::Sweep
-            && target_rec.verdict.as_deref().is_some_and(|v| {
-                matches!(
-                    v.to_ascii_lowercase().as_str(),
-                    "contradicts" | "falsifies" | "refutes"
-                )
-            }))
-        || (matches!(target_rec.kind, MetaKind::Verification | MetaKind::Review)
-            && target_rec.verdict.as_deref().is_some_and(|v| {
-                matches!(v.to_ascii_lowercase().as_str(), "wrong" | "overstated")
-            }));
-    if !is_resolvable {
+    if !is_resolvable_challenge_record(target_rec) {
         return Err(FesError::new(
             ErrorCode::InvalidArgument,
             format!(
@@ -235,7 +242,8 @@ pub fn exec_meta_resolve(
     append_meta_record_line(handle, &eid, &resolution)?;
 
     index.sync_kb(&handle.as_disk_source())?;
-    let all_records = read_meta_with_status(handle, &eid, &parsed, &known_kbs)?;
+    let (all_records, warnings) =
+        read_meta_with_status_and_warnings(handle, &eid, &parsed, &known_kbs)?;
     let scope = scoped.read_scope();
     let epistemic = compute_epistemic_summary(index, handle.name(), &clean_id, &scope)?;
 
@@ -245,6 +253,7 @@ pub fn exec_meta_resolve(
         id: clean_id,
         records: all_records,
         epistemic,
+        warnings,
     })
 }
 
@@ -501,11 +510,7 @@ fn find_superseded_verification_id(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        let existing = handle
-            .read_meta_raw(eid)?
-            .map(|raw| parse_meta_jsonl(&raw))
-            .transpose()?
-            .unwrap_or_default();
+        let existing = handle.read_active_meta_records(eid)?;
         let Some(found) = existing.iter().find(|r| r.id == explicit_raw) else {
             return Err(FesError::new(
                 ErrorCode::NotFound,
@@ -536,10 +541,10 @@ fn find_superseded_verification_id(
     if !is_positive {
         return Ok(None);
     }
-    let Some(raw) = handle.read_meta_raw(eid)? else {
+    let records = handle.read_active_meta_records(eid)?;
+    if records.is_empty() {
         return Ok(None);
-    };
-    let records = parse_meta_jsonl(&raw)?;
+    }
     let req_quote = normalize_anchor_quote(req.quote.as_deref());
     let req_entry_key = (lookup.target_compact == "entry")
         .then(|| entry_level_supersede_key(req.source_ref.as_deref()))

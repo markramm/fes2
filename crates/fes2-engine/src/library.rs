@@ -11,8 +11,8 @@ pub use crate::library_discover::{
 };
 use fes2_index::{KbDiskSource, LeaseKey};
 use fes2_model::{
-    ArchiveRootSpec, EntryId, ErrorCode, FesError, KbSchema, RetentionPolicy, StorageKind,
-    UnreadableKb,
+    parse_meta_jsonl_tolerant, ArchiveRootSpec, EntryId, ErrorCode, FesError, KbSchema, MetaRecord,
+    ParsedMetaLedger, RetentionPolicy, StorageKind, UnreadableKb,
 };
 use fes2_protocols::validate_schema_protocols;
 use serde::Deserialize;
@@ -80,6 +80,30 @@ impl KbHandle {
 
     pub fn read_meta_raw(&self, eid: &EntryId) -> Result<Option<String>, FesError> {
         crate::ops_write_paths::read_meta_file_safe(self, eid)
+    }
+
+    /// Tolerantly parses `.kb/meta/<encoded-id>.jsonl` and slices `active_records` after the
+    /// latest `work_log` `verdict: "deleted"` tombstone boundary.
+    pub(crate) fn read_meta_ledger(&self, eid: &EntryId) -> Result<ParsedMetaLedger, FesError> {
+        Ok(match self.read_meta_raw(eid)? {
+            Some(raw) => parse_meta_jsonl_tolerant(&raw),
+            None => ParsedMetaLedger::default(),
+        })
+    }
+
+    /// Returns only active `.kb/meta/` records strictly after the latest delete boundary,
+    /// tolerantly skipping any malformed or truncated JSONL lines.
+    pub(crate) fn read_active_meta_records(
+        &self,
+        eid: &EntryId,
+    ) -> Result<Vec<MetaRecord>, FesError> {
+        Ok(self.read_meta_ledger(eid)?.active_records)
+    }
+
+    /// Convenience active-record reader by unparsed entry ID string for queue/gate checks.
+    pub(crate) fn read_active_meta_records_by_id(&self, clean_id: &str) -> Option<Vec<MetaRecord>> {
+        let eid = EntryId::parse_lenient(clean_id).ok()?;
+        self.read_active_meta_records(&eid).ok()
     }
 
     pub(crate) fn as_disk_source(&self) -> KbDiskSource<'_> {

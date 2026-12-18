@@ -79,19 +79,22 @@ pub(crate) fn release_disk_claim_locked(
     index: &mut SqliteIndex,
     params: &WriteThroughReleaseParams<'_>,
 ) -> Result<bool, FesError> {
+    let guard = KbWriteLock::acquire(params.handle)?;
+    reconcile_pending_deletes_locked(params.handle)?;
+    index.sync_kb(&params.handle.as_disk_source())?;
     let kb = params.handle.name();
-    let rel_path = match params.rel_path {
-        Some(p) => p.to_owned(),
-        None => index.entry_rel_path(kb, params.clean_id).ok_or_else(|| {
+    let rel_path = params
+        .rel_path
+        .filter(|p| index.entry_id_by_rel_path(kb, p).as_deref() == Some(params.clean_id))
+        .map(str::to_owned)
+        .or_else(|| index.entry_rel_path(kb, params.clean_id))
+        .ok_or_else(|| {
             FesError::new(
                 ErrorCode::NotFound,
                 format!("entry '{kb}:{}' not found in index", params.clean_id),
             )
-        })?,
-    };
+        })?;
     let abs_path = resolve_contained_md_path(params.handle, &rel_path, "release claim")?;
-    let guard = KbWriteLock::acquire(params.handle)?;
-    reconcile_pending_deletes_locked(params.handle)?;
 
     let (orig_bytes, live_info) =
         load_live_entry_under_lock(params.handle, params.clean_id, &rel_path, &abs_path)?;

@@ -276,6 +276,12 @@ fn render_orient_focal_and_sections(
         if !focal.content_hash.is_empty() {
             lines.push(format!("content_hash: {}", s_in(&focal.content_hash)));
         }
+        if focal.body_truncated && !focal.frontmatter_hash.is_empty() {
+            lines.push(format!(
+                "frontmatter_hash: {}",
+                s_in(&focal.frontmatter_hash)
+            ));
+        }
         if !focal.fields.is_empty() {
             lines.push("fields:".to_owned());
             for (k, v) in &focal.fields {

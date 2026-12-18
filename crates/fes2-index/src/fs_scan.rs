@@ -3,7 +3,6 @@ use fes2_model::{
     compute_superseded_layers, parse_artifact_manifest_jsonl, EntryId, ErrorCode, FesError,
     KbSchema, MetaRecord, SupersededLayerIndex,
 };
-use fes2_patch::parse_meta_jsonl;
 use std::fs::OpenOptions;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -517,6 +516,5 @@ pub(crate) fn read_entry_meta_records(
             format!("failed reading meta file '{}': {err}", meta_path.display()),
         )
     })?;
-    let records = parse_meta_jsonl(&raw)?;
-    Ok(fes2_model::active_records_after_delete(&records).to_vec())
+    Ok(fes2_model::parse_meta_jsonl_tolerant(&raw).active_records)
 }

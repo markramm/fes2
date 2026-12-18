@@ -6,9 +6,8 @@ use crate::ops_queue_helpers::{
 use chrono::{DateTime, SecondsFormat, Utc};
 use fes2_index::SqliteIndex;
 use fes2_model::{
-    Capability, EntryId, FesError, FieldType, MetaKind, MetaRecord, PatchOp, QueueItem, TypeSpec,
+    Capability, FesError, FieldType, MetaKind, MetaRecord, PatchOp, QueueItem, TypeSpec,
 };
-use fes2_patch::parse_meta_jsonl;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -85,9 +84,7 @@ pub(crate) fn can_set_in_progress_state(tspec: &TypeSpec, slots: &ClaimableSlots
 }
 
 fn read_meta_records(handle: &KbHandle, clean_id: &str) -> Option<Vec<MetaRecord>> {
-    let eid = EntryId::parse_lenient(clean_id).ok()?;
-    let raw = handle.read_meta_raw(&eid).ok()??;
-    parse_meta_jsonl(&raw).ok()
+    handle.read_active_meta_records_by_id(clean_id)
 }
 
 fn parse_rfc3339_utc(raw: &str) -> Option<DateTime<Utc>> {
