@@ -21,40 +21,7 @@ pub(crate) fn search_cosine_chunks_with_plan(
         return Ok((Vec::new(), 0));
     }
     verify_stored_vector_dimensions(index, searched_kbs, model_id, query_vec.len())?;
-
-    let (sql, args) = match sql_plan {
-        Some(plan) => {
-            let cte = plan.cte_prefix();
-            let where_sql = plan.where_sql();
-            let query_sql = format!(
-                "{cte}
-                 SELECT e.entry_rowid, v.char_start, v.char_end, v.vec_blob, v.dim, e.kb
-                 FROM idx_entry e
-                 CROSS JOIN idx_vec_chunk v
-                   ON v.kb = e.kb AND v.id = e.id AND v.content_hash = e.content_hash
-                 WHERE ({where_sql}) AND v.model_id = ?"
-            );
-            let mut bind = plan.combined_args();
-            bind.push(SqlValue::Text(model_id.to_owned()));
-            (query_sql, bind)
-        }
-        None => {
-            let ph = vec!["?"; searched_kbs.len()].join(", ");
-            let query_sql = format!(
-                "SELECT e.entry_rowid, v.char_start, v.char_end, v.vec_blob, v.dim, e.kb
-                 FROM idx_vec_chunk v
-                 JOIN idx_entry e
-                   ON e.kb = v.kb AND e.id = v.id AND e.content_hash = v.content_hash
-                 WHERE v.model_id = ? AND e.kb IN ({ph})"
-            );
-            let mut bind = Vec::with_capacity(1 + searched_kbs.len());
-            bind.push(SqlValue::Text(model_id.to_owned()));
-            for kb in searched_kbs {
-                bind.push(SqlValue::Text(kb.clone()));
-            }
-            (query_sql, bind)
-        }
-    };
+    let (sql, args) = build_cosine_scan_query(searched_kbs, sql_plan, model_id);
 
     let conn = index.connection();
     let mut stmt = conn.prepare(&sql).map_err(sql_err)?;
@@ -118,6 +85,46 @@ pub(crate) fn search_cosine_chunks_with_plan(
             .then_with(|| a.entry_rowid.cmp(&b.entry_rowid))
     });
     Ok((ranked, blobs_loaded))
+}
+
+fn build_cosine_scan_query(
+    searched_kbs: &[String],
+    sql_plan: Option<&SqlFilterPlan>,
+    model_id: &str,
+) -> (String, Vec<SqlValue>) {
+    match sql_plan {
+        Some(plan) => {
+            let cte = plan.cte_prefix();
+            let where_sql = plan.where_sql();
+            let query_sql = format!(
+                "{cte}
+                 SELECT e.entry_rowid, v.char_start, v.char_end, v.vec_blob, v.dim, e.kb
+                 FROM idx_entry e
+                 CROSS JOIN idx_vec_chunk v
+                   ON v.kb = e.kb AND v.id = e.id AND v.content_hash = e.content_hash
+                 WHERE ({where_sql}) AND v.model_id = ?"
+            );
+            let mut bind = plan.combined_args();
+            bind.push(SqlValue::Text(model_id.to_owned()));
+            (query_sql, bind)
+        }
+        None => {
+            let ph = vec!["?"; searched_kbs.len()].join(", ");
+            let query_sql = format!(
+                "SELECT e.entry_rowid, v.char_start, v.char_end, v.vec_blob, v.dim, e.kb
+                 FROM idx_vec_chunk v
+                 JOIN idx_entry e
+                   ON e.kb = v.kb AND e.id = v.id AND e.content_hash = v.content_hash
+                 WHERE v.model_id = ? AND e.kb IN ({ph})"
+            );
+            let mut bind = Vec::with_capacity(1 + searched_kbs.len());
+            bind.push(SqlValue::Text(model_id.to_owned()));
+            for kb in searched_kbs {
+                bind.push(SqlValue::Text(kb.clone()));
+            }
+            (query_sql, bind)
+        }
+    }
 }
 
 #[cfg(test)]

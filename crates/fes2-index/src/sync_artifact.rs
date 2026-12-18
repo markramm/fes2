@@ -113,7 +113,7 @@ fn try_compute_append_hash_delta(
         Some(st) => usize::try_from(st.size).ok()?,
         None => 0,
     };
-    if prev_len > raw.len() || !raw.is_char_boundary(prev_len) {
+    if prev_len >= raw.len() || !raw.is_char_boundary(prev_len) {
         return None;
     }
     let prev_records = if prev_len == 0 {

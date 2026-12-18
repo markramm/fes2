@@ -28,6 +28,7 @@ types:
       quantifiable:
         entries:
           - { slot: ceiling, value: ceiling_amt, unit: currency, kind: ceiling, summable: true }
+          - { slot: ceiling_bonus, value: bonus_amt, unit: currency, kind: ceiling, summable: true }
           - { slot: obligated, value: obligated_amt, unit: currency, kind: obligated, summable: true }
           - { slot: rate, value: hourly_rate, unit: currency, kind: per_hour, summable: false }
     fields:
@@ -35,6 +36,7 @@ types:
       date: { type: text }
       currency: { type: text }
       ceiling_amt: { type: number }
+      bonus_amt: { type: number }
       obligated_amt: { type: number }
       hourly_rate: { type: number }
       depends_on: { type: ref_list }
@@ -130,11 +132,41 @@ fn setup_quant_index(tmp: &TempDir) -> Result<SqliteIndex, Box<dyn std::error::E
         )?;
         write_contract_fixture(dir, name, n)?;
     }
-    for (idx_h, val) in [(0, 15_000_000_000_000.0_f64), (1, 25_000_000_000_000.0_f64)] {
+    // Colliding ID (`alpha:same-id` + `beta:same-id`) with 2 summable slots sharing `(USD, ceiling)` (`count > entry_count`)
+    // plus mixed-sign multi-billion micros and negative `i64::MIN`-clamping values.
+    for (dir, base, bonus) in [
+        (&dir_a, 4_250.75_f64, -1_500.50_f64),
+        (&dir_b, -2_750.25_f64, 900.125_f64),
+    ] {
+        let fields = BTreeMap::from([
+            ("status".to_owned(), json!("open")),
+            ("currency".to_owned(), json!("CAD")),
+            ("ceiling_amt".to_owned(), json!(base)),
+            ("bonus_amt".to_owned(), json!(bonus)),
+        ]);
+        std::fs::write(
+            dir.join("same-id.md"),
+            create_entry_markdown(&NewEntrySpec {
+                id: "same-id",
+                title: "Colliding Same ID",
+                entry_type: "contract",
+                summary: None,
+                tags: &["collision".to_owned()],
+                fields: &fields,
+                body: "Multi-slot colliding ID contract.",
+            }),
+        )?;
+    }
+    for (idx_h, cur, val) in [
+        (0, "JPY", 15_000_000_000_000.0_f64),
+        (1, "JPY", 25_000_000_000_000.0_f64),
+        (2, "CHF", -15_000_000_000_000.0_f64),
+        (3, "CHF", -25_000_000_000_000.0_f64),
+    ] {
         let id = format!("huge-{idx_h}");
         let fields = BTreeMap::from([
             ("status".to_owned(), json!("open")),
-            ("currency".to_owned(), json!("JPY")),
+            ("currency".to_owned(), json!(cur)),
             ("ceiling_amt".to_owned(), json!(val)),
         ]);
         std::fs::write(
@@ -203,6 +235,12 @@ fn wave_d_scaling_fast_paged_query_matches_full_scan_quantity_aggregations() -> 
             ..QueryRequest::default()
         },
         QueryRequest {
+            limit: 5,
+            facets_only: true,
+            where_clauses: vec![WhereClause::parse_expr("financial.unit=CAD")?],
+            ..QueryRequest::default()
+        },
+        QueryRequest {
             limit: 10,
             where_clauses: vec![WhereClause::parse_expr("status=no-such-status")?],
             ..QueryRequest::default()
@@ -218,6 +256,13 @@ fn wave_d_scaling_fast_paged_query_matches_full_scan_quantity_aggregations() -> 
 
         assert_eq!(fast_out.total, full_out.total);
         assert_eq!(fast_out.aggregations, full_out.aggregations);
+        assert_eq!(fast_out.truncated_by, full_out.truncated_by);
+        if fast_req.facets_only {
+            assert!(fast_out.hits.is_empty());
+            let cad = &fast_out.aggregations["CAD:ceiling"];
+            assert_eq!(cad.entry_count, 2);
+            assert_eq!(cad.count, 4);
+        }
         assert!(!fast_out.aggregations.contains_key("USD:per_hour"));
         let fast_refs: Vec<&str> = fast_out.hits.iter().map(|h| h.entry_ref.as_str()).collect();
         let full_refs: Vec<&str> = full_out.hits.iter().map(|h| h.entry_ref.as_str()).collect();
@@ -318,6 +363,14 @@ fn populate_epistemic_graph(pub_dir: &Path, sec_dir: &Path) -> TestResult {
             BTreeMap::from([("depends_on".into(), json!(["sec:sec-broken-hop"]))]),
             "No leak.",
         ),
+        (
+            "p-diamond-both-paths",
+            BTreeMap::from([(
+                "depends_on".into(),
+                json!(["sec:sec-broken-hop", "missing-shared"]),
+            )]),
+            "Reaches missing-shared via both restricted and visible paths.",
+        ),
         ("p-verified", BTreeMap::new(), "Verified claim. ^b1"),
         ("p-stale", BTreeMap::new(), "Initial text. ^b1"),
     ] {
@@ -339,6 +392,10 @@ fn populate_epistemic_graph(pub_dir: &Path, sec_dir: &Path) -> TestResult {
         }],
     )?;
     std::fs::write(pub_dir.join("p-stale.md"), drifted.content)?;
+    // Add 155 extra plain entries so page hydration crosses `PAIR_BATCH_SIZE = 150`.
+    for i in 0..155usize {
+        write_claim_file(pub_dir, &format!("p-bulk-{i:03}"), BTreeMap::new(), "Bulk.")?;
+    }
     Ok(())
 }
 
@@ -380,12 +437,12 @@ fn wave_d_scaling_batched_page_epistemic_hydration_preserves_scope_redaction() -
             scope,
             &QueryRequest {
                 kbs: vec!["pub".to_owned()],
-                limit: 50,
+                limit: 200,
                 sort: Some("id:asc".to_owned()),
                 ..QueryRequest::default()
             },
         )?;
-        assert_eq!(out.hits.len(), 12);
+        assert_eq!(out.hits.len(), 168);
         for hit in &out.hits {
             let expected = compute_epistemic_summary(&idx, &hit.kb, &hit.id, scope)?.state;
             assert_eq!(hit.epistemic_state, expected, "id={}", hit.id);
@@ -394,6 +451,10 @@ fn wave_d_scaling_batched_page_epistemic_hydration_preserves_scope_redaction() -
     assert_eq!(
         compute_epistemic_summary(&idx, "pub", "p-clean-via-sec-broken", &pub_only_scope)?.state,
         EpistemicState::Unverified
+    );
+    assert_eq!(
+        compute_epistemic_summary(&idx, "pub", "p-diamond-both-paths", &pub_only_scope)?.state,
+        EpistemicState::Compromised
     );
     assert_eq!(
         compute_epistemic_summary(&idx, "pub", "p-comp-vis-missing", &pub_only_scope)?.state,

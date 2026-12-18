@@ -4,10 +4,11 @@ use fes2_index::{canonical_index_dump, compute_epistemic_summary, KbDiskSource, 
 use fes2_model::{
     render_init_kb_yaml, ArtifactLayerKind, ArtifactLayerRecord, ArtifactRecordKind,
     ArtifactStorageLocation, EntryId, EpistemicState, ErrorCode, FesError, InitTemplate, KbSchema,
-    MetaAnchorTarget, MetaKind, MetaRecord, ReadScope,
+    MetaAnchorTarget, MetaKind, MetaRecord, PatchOp, ReadScope,
 };
 use fes2_patch::{
-    compute_target_hash, create_entry_markdown, encode_meta_jsonl_line, parse_entry, NewEntrySpec,
+    apply_patch_ops, compute_target_hash, create_entry_markdown, encode_meta_jsonl_line,
+    parse_entry, NewEntrySpec,
 };
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -256,5 +257,94 @@ fn wave_d_scaling_retryable_lazy_recovers_after_transient_failures() -> TestResu
     )?;
     assert_eq!(val2, 302);
     assert_eq!(attempts.load(Ordering::SeqCst), 3);
+    Ok(())
+}
+
+#[test]
+fn wave_d_scaling_unchanged_meta_md_edit_deleted_meta_and_long_hashed_id() -> TestResult {
+    let tmp = TempDir::new()?;
+    let root = tmp.path();
+    let kb_yaml = render_init_kb_yaml("meta-edge", InitTemplate::Notes);
+    std::fs::write(root.join("kb.yaml"), &kb_yaml)?;
+    let schema = KbSchema::parse_yaml(&kb_yaml)?;
+
+    let long_id = format!("long-claim-{}", "x".repeat(195));
+    let parsed_long = EntryId::parse_lenient(&long_id)?;
+    assert!(EntryId::is_hashed_meta_filename(
+        &parsed_long.encoded_meta_filename()
+    ));
+
+    for (rel, id) in [("short.md", "short-claim"), ("long.md", long_id.as_str())] {
+        let md = create_entry_markdown(&NewEntrySpec {
+            id,
+            title: "Original Title",
+            entry_type: "claim",
+            summary: None,
+            tags: &[],
+            fields: &BTreeMap::new(),
+            body: "Stable verified block. ^b1",
+        });
+        std::fs::write(root.join(rel), &md)?;
+        let parsed = parse_entry(&md)?;
+        let vhash = compute_target_hash(&parsed, &MetaAnchorTarget::parse("block:^b1")?, None)?;
+        append_meta(root, id, "v-init", vhash, BTreeMap::new())?;
+    }
+
+    let src = KbDiskSource {
+        kb_name: "meta-edge",
+        root_dir: root,
+        schema: &schema,
+        schema_raw: &kb_yaml,
+    };
+    let scope = ReadScope::from_kbs(["meta-edge"]);
+    let mut idx = SqliteIndex::open_in_memory()?;
+    idx.sync_kb(&src)?;
+    assert_eq!(
+        compute_epistemic_summary(&idx, "meta-edge", "short-claim", &scope)?.state,
+        EpistemicState::Verified
+    );
+    assert_eq!(
+        compute_epistemic_summary(&idx, "meta-edge", &long_id, &scope)?.state,
+        EpistemicState::Verified
+    );
+
+    // 1. Modify `.md` title while `.kb/meta/` is untouched: verification MUST remain `Verified`!
+    for rel in ["short.md", "long.md"] {
+        let raw = std::fs::read_to_string(root.join(rel))?;
+        let patched = apply_patch_ops(
+            &raw,
+            &[PatchOp::Set {
+                field: "title".to_owned(),
+                value: json!("Updated Title Without Meta Touch"),
+            }],
+        )?;
+        std::fs::write(root.join(rel), patched.content)?;
+    }
+    let st_edit = idx.sync_kb(&src)?;
+    assert_eq!(st_edit.files_indexed, 2);
+    assert_eq!(
+        compute_epistemic_summary(&idx, "meta-edge", "short-claim", &scope)?.state,
+        EpistemicState::Verified
+    );
+    assert_eq!(
+        compute_epistemic_summary(&idx, "meta-edge", &long_id, &scope)?.state,
+        EpistemicState::Verified
+    );
+
+    // 2. Delete `.kb/meta/short-claim.jsonl` while `short.md` is untouched: purges meta & resets to `Unverified`.
+    std::fs::remove_file(root.join(".kb").join("meta").join("short-claim.jsonl"))?;
+    idx.sync_kb(&src)?;
+    assert_eq!(
+        compute_epistemic_summary(&idx, "meta-edge", "short-claim", &scope)?.state,
+        EpistemicState::Unverified
+    );
+    assert_eq!(
+        compute_epistemic_summary(&idx, "meta-edge", &long_id, &scope)?.state,
+        EpistemicState::Verified
+    );
+
+    let mut fresh = SqliteIndex::open_in_memory()?;
+    fresh.sync_kb(&src)?;
+    assert_eq!(canonical_index_dump(&idx)?, canonical_index_dump(&fresh)?);
     Ok(())
 }
