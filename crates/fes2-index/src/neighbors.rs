@@ -270,7 +270,8 @@ impl SqliteIndex {
     /// Resolves a link target (`id`, `subdir/id`, `subdir/stem.md`, `rel_path`, or case-folded match) to its indexed entry `id`.
     pub fn resolve_link_target(&self, kb: &str, raw_id: &str) -> Option<String> {
         let trimmed = raw_id.trim();
-        let clean = if trimmed.len() > 3 && trimmed[trimmed.len() - 3..].eq_ignore_ascii_case(".md")
+        let clean = if trimmed.len() > 3
+            && trimmed.as_bytes()[trimmed.len() - 3..].eq_ignore_ascii_case(b".md")
         {
             &trimmed[..trimmed.len() - 3]
         } else {
@@ -294,7 +295,7 @@ impl SqliteIndex {
             "SELECT id FROM idx_entry
              WHERE kb = ?1
                AND (LOWER(id) = LOWER(?2) OR LOWER(rel_path) = LOWER(?3) OR LOWER(rel_path) = LOWER(?2))
-             ORDER BY id LIMIT 1",
+             ORDER BY CASE WHEN LOWER(id) = LOWER(?2) THEN 0 ELSE 1 END, id LIMIT 1",
             rusqlite::params![kb, clean, rel_with_md],
             |r| r.get::<_, String>(0),
         ) {

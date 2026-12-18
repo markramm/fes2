@@ -17,7 +17,7 @@ fn seed_case_folded_library(lib_root: &Path) -> std::io::Result<()> {
     )?;
     std::fs::write(
         alpha.join("kb.yaml"),
-        "version: 1\nname: alpha\ntypes:\n  note:\n    dir: notes\n",
+        "version: 1\nname: alpha\nrelations:\n  related: { inverse: related }\ntypes:\n  note:\n    dir: notes\n    fields:\n      related: { type: ref_list, inverse: related }\n",
     )?;
     std::fs::write(
         beta.join("kb.yaml"),
@@ -38,6 +38,8 @@ fn seed_case_folded_library(lib_root: &Path) -> std::io::Result<()> {
             "id: source-note\n",
             "title: Source Note\n",
             "type: note\n",
+            "related:\n",
+            "  - \"beta:docs/Target-Beta.md\"\n",
             "---\n\n",
             "Links: [[MixedCase-ID]], [[notes/MixedCase-ID]], [[beta:Beta-Mixed-ID]], and [[beta:docs/Target-Beta.md]].\n",
         ),
@@ -123,4 +125,76 @@ fn mixed_case_wikilinks_resolve_case_folded_in_lint_and_neighbors() {
             in_nb.edges
         );
     }
+
+    // Verify incoming `related` ref edge using `.md`-suffixed case-folded path `beta:docs/Target-Beta.md`.
+    let Outcome::Neighbors(in_ref) = engine
+        .execute(Request::Neighbors(NeighborsRequest {
+            id: "beta-mixed-id".into(),
+            kb: Some("beta".into()),
+            direction: Some("in".into()),
+            relations: vec!["related".into()],
+            depth: Some(1),
+            ..NeighborsRequest::default()
+        }))
+        .expect("incoming ref neighbors")
+    else {
+        panic!("expected Neighbors outcome");
+    };
+    assert!(
+        in_ref
+            .edges
+            .iter()
+            .any(|e| e.kb == "alpha" && e.id == "source-note" && e.relation == "related"),
+        "expected incoming related edge for case-folded .md ref target, got: {:?}",
+        in_ref.edges
+    );
+}
+
+#[test]
+fn multibyte_utf8_wikilink_targets_do_not_panic_during_lint_or_neighbors() {
+    let tmp = TempDir::new().expect("tempdir");
+    let cache = TempDir::new().expect("cache");
+    let kb_dir = tmp.path().join("utf8-kb");
+    std::fs::create_dir_all(kb_dir.join("notes")).expect("mkdir");
+    std::fs::write(
+        kb_dir.join("kb.yaml"),
+        "version: 1\nname: utf8kb\ntypes:\n  note:\n    dir: notes\n",
+    )
+    .expect("kb.yaml");
+    std::fs::write(
+        kb_dir.join("notes/utf8.md"),
+        "---\nid: utf8-src\ntitle: UTF8 Source\ntype: note\n---\n\nSee [[a日本]] and [[note🚀]].\n",
+    )
+    .expect("utf8.md");
+
+    let engine = Engine::new(&kb_dir).with_cache_dir(cache.path());
+    engine
+        .execute(Request::Sync {
+            kb: None,
+            embed: false,
+        })
+        .expect("sync");
+    let Outcome::Lint(lint) = engine
+        .execute(Request::Lint(LintRequest {
+            rules: vec!["broken_link".into()],
+            ..LintRequest::default()
+        }))
+        .expect("lint")
+    else {
+        panic!("expected Lint");
+    };
+    assert_eq!(lint.findings.len(), 2, "findings: {:?}", lint.findings);
+
+    let Outcome::Neighbors(nb) = engine
+        .execute(Request::Neighbors(NeighborsRequest {
+            id: "utf8-src".into(),
+            direction: Some("out".into()),
+            depth: Some(1),
+            ..NeighborsRequest::default()
+        }))
+        .expect("neighbors")
+    else {
+        panic!("expected Neighbors");
+    };
+    assert_eq!(nb.edges.len(), 2);
 }

@@ -358,19 +358,22 @@ impl SqliteIndex {
         if !scope.contains(kb) {
             return Ok(Vec::new());
         }
-        let rel_stem = self
-            .entry_rel_path(kb, id)
-            .map(|p| p.strip_suffix(".md").unwrap_or(&p).to_owned());
+        let rel_path = self.entry_rel_path(kb, id);
+        let rel_stem = rel_path
+            .as_deref()
+            .map(|p| p.strip_suffix(".md").unwrap_or(p).to_owned());
+        let id_with_md = format!("{id}.md");
         let suffix_pattern = format!("%/{}", escape_like_literal(id));
         let mut stmt = self
             .conn
             .prepare(
                 "SELECT DISTINCT relation, src_kb, src_id, via_kb FROM idx_edge
                  WHERE dst_kb = ?1 AND (
-                     dst_id = ?2
-                     OR LOWER(dst_id) = LOWER(?2)
-                     OR (?3 IS NOT NULL AND (dst_id = ?3 OR LOWER(dst_id) = LOWER(?3)))
-                     OR (source_kind = 'wikilink' AND dst_id LIKE ?4 ESCAPE '\\')
+                     LOWER(dst_id) = LOWER(?2)
+                     OR LOWER(dst_id) = LOWER(?3)
+                     OR (?4 IS NOT NULL AND LOWER(dst_id) = LOWER(?4))
+                     OR (?5 IS NOT NULL AND LOWER(dst_id) = LOWER(?5))
+                     OR (source_kind = 'wikilink' AND dst_id LIKE ?6 ESCAPE '\\')
                  )
                  ORDER BY relation, src_kb, src_id",
             )
@@ -378,14 +381,17 @@ impl SqliteIndex {
         let mut seen = BTreeSet::new();
         let mut out = Vec::new();
         for (rel, src_kb, src_id, _) in stmt
-            .query_map(params![kb, id, rel_stem, suffix_pattern], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                ))
-            })
+            .query_map(
+                params![kb, id, id_with_md, rel_stem, rel_path, suffix_pattern],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, Option<String>>(3)?,
+                    ))
+                },
+            )
             .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?
             .filter_map(Result::ok)
             .filter(|(_, src_kb, _, via_kb)| {

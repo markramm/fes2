@@ -287,7 +287,8 @@ fn serialize_and_validate_schema(kb_name: &str, schema: &KbSchema) -> Result<Str
         )
     })?;
     let clean_yaml = yaml.strip_prefix("---\n").unwrap_or(&yaml).to_owned();
-    let _ = KbSchema::parse_yaml(&clean_yaml)?;
+    let parsed = KbSchema::parse_yaml(&clean_yaml)?;
+    fes2_protocols::validate_schema_protocols(&parsed)?;
     Ok(clean_yaml)
 }
 

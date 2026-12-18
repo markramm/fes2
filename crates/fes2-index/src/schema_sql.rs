@@ -58,6 +58,8 @@ CREATE TABLE IF NOT EXISTS idx_entry (
     UNIQUE (kb, id)
 );
 CREATE INDEX IF NOT EXISTS idx_entry_kb_type ON idx_entry (kb, entry_type);
+CREATE INDEX IF NOT EXISTS idx_entry_kb_lower_id ON idx_entry (kb, LOWER(id));
+CREATE INDEX IF NOT EXISTS idx_entry_kb_lower_rel_path ON idx_entry (kb, LOWER(rel_path));
 
 CREATE VIRTUAL TABLE IF NOT EXISTS idx_fts USING fts5(
     kb UNINDEXED,
@@ -110,6 +112,7 @@ CREATE TABLE IF NOT EXISTS idx_edge (
 );
 CREATE INDEX IF NOT EXISTS idx_edge_src ON idx_edge (src_kb, src_id, relation);
 CREATE INDEX IF NOT EXISTS idx_edge_dst ON idx_edge (dst_kb, dst_id, relation);
+CREATE INDEX IF NOT EXISTS idx_edge_dst_lower ON idx_edge (dst_kb, LOWER(dst_id));
 CREATE INDEX IF NOT EXISTS idx_edge_rel ON idx_edge (relation, src_kb, dst_kb);
 CREATE INDEX IF NOT EXISTS idx_edge_via ON idx_edge (via_kb, via_id);
 CREATE INDEX IF NOT EXISTS idx_edge_epistemic ON idx_edge (epistemic_role, dst_kb, dst_id, src_kb, src_id);

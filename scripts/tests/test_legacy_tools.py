@@ -350,6 +350,154 @@ class TestProposeMetaFields(unittest.TestCase):
             self.assertIn("meta_fields:", yaml_res.stdout)
             self.assertIn("- work_log", yaml_res.stdout)
 
+    def test_propose_resolves_dot_dir_folds_metadata_prefix_and_case_insensitive_lists(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            kb = pathlib.Path(tmp) / "real-kb-name"
+            kb.mkdir()
+            (kb / "e1.md").write_text(
+                (
+                    "---\n"
+                    "id: e1\n"
+                    "title: E1\n"
+                    "type: claim\n"
+                    "metadata.status: active\n"
+                    "Metadata.Title: Shadow Title\n"
+                    "Sources:\n"
+                    "  - url: https://example.org/a\n"
+                    "    verified: true\n"
+                    "CLAIMS:\n"
+                    "  - id: c1\n"
+                    "    outcome: verified\n"
+                    "---\n\nBody.\n"
+                ),
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [sys.executable, str(SCRIPT), "propose-meta-fields", "."],
+                cwd=str(kb),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("entries in real-kb-name ", proc.stdout)
+            self.assertNotIn("metadata.status", proc.stdout)
+            self.assertNotIn("Metadata.Title", proc.stdout)
+            self.assertIn("- sources[].verified", proc.stdout)
+            self.assertIn("- claims[].outcome", proc.stdout)
+
+
+class TestHardeningEdgeCases(unittest.TestCase):
+    def test_commonmark_backticks_escapes_and_transclusions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            src = root / "kb"
+            out = root / "out"
+            src.mkdir()
+            (src / "TargetNote.md").write_text(
+                "---\ntitle: Target\ntype: note\n---\nTarget.\n", encoding="utf-8"
+            )
+            (src / "doc.md").write_text(
+                (
+                    "---\n"
+                    "id: doc\n"
+                    "title: Doc\n"
+                    "type: note\n"
+                    "---\n\n"
+                    "Double tick ``inner ` [[TargetNote]] ` span`` then [[TargetNote]].\n"
+                    "Unclosed single ` tick does not swallow [[TargetNote]] before ``code``.\n"
+                    "Escaped \\[[TargetNote]] and \\![[TargetNote]] stay untouched.\n"
+                    "Even slash \\\\[[TargetNote]] rewrites.\n"
+                    "Entry transclusion ![[TargetNote]] rewrites.\n"
+                    "Assets ![[Diagram.PNG]], ![[Spec.pdf]], ![[Chart.svg]] stay untouched.\n"
+                ),
+                encoding="utf-8",
+            )
+            res = run_tool("pin-ids", str(src), "--out", str(out), "--json")
+            self.assertEqual(res.returncode, 0, res.stderr)
+            text = (out / "doc.md").read_text(encoding="utf-8")
+            self.assertIn("Double tick ``inner ` [[TargetNote]] ` span`` then [[targetnote]].", text)
+            self.assertIn(
+                "Unclosed single ` tick does not swallow [[targetnote]] before ``code``.",
+                text,
+            )
+            self.assertIn("Escaped \\[[TargetNote]] and \\![[TargetNote]] stay untouched.", text)
+            self.assertIn("Even slash \\\\[[targetnote]] rewrites.", text)
+            self.assertIn("Entry transclusion ![[targetnote]] rewrites.", text)
+            self.assertIn(
+                "Assets ![[Diagram.PNG]], ![[Spec.pdf]], ![[Chart.svg]] stay untouched.",
+                text,
+            )
+
+    def test_ambiguous_shared_stems_are_not_silently_rewritten(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            src = root / "kb"
+            out = root / "out"
+            (src / "alpha").mkdir(parents=True)
+            (src / "beta").mkdir(parents=True)
+            (src / "alpha" / "Shared.md").write_text(
+                "---\ntitle: Alpha Shared\ntype: note\n---\nA.\n", encoding="utf-8"
+            )
+            (src / "beta" / "Shared.md").write_text(
+                "---\ntitle: Beta Shared\ntype: note\n---\nB.\n", encoding="utf-8"
+            )
+            (src / "ref.md").write_text(
+                (
+                    "---\n"
+                    "id: ref\n"
+                    "title: Ref\n"
+                    "type: note\n"
+                    "---\n\n"
+                    "Ambiguous [[Shared]] stays untouched; explicit [[Alpha/Shared]] rewrites.\n"
+                ),
+                encoding="utf-8",
+            )
+            res = run_tool(
+                "pin-ids", str(src), "--id-strategy", "path", "--out", str(out), "--json"
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            text = (out / "ref.md").read_text(encoding="utf-8")
+            self.assertIn("Ambiguous [[Shared]] stays untouched;", text)
+            self.assertIn("explicit [[alpha/shared]] rewrites.", text)
+
+    def test_copy_tree_safe_rejects_symlink_out_skips_internal_symlinks_and_transient_files(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            src = root / "kb"
+            (src / "notes").mkdir(parents=True)
+            (src / ".kb").mkdir(parents=True)
+            (src / "notes" / "ok.md").write_text(
+                "---\ntitle: Ok\ntype: note\n---\nBody.\n", encoding="utf-8"
+            )
+            # Internal symlink dir & file (should be skipped without failing)
+            os.symlink(src / "notes", src / "notes-link")
+            os.symlink(src / "notes" / "ok.md", src / "ok-link.md")
+            # Transient .kb lock/tmp files (should not be copied)
+            (src / ".kb" / ".write.lock").write_text("lock", encoding="utf-8")
+            (src / ".kb" / ".tmp-123").write_text("tmp", encoding="utf-8")
+
+            # Symlink --out destination must be rejected
+            real_dst = root / "real-dst"
+            real_dst.mkdir()
+            sym_dst = root / "sym-dst"
+            os.symlink(real_dst, sym_dst)
+            bad = run_tool("pin-ids", str(src), "--out", str(sym_dst))
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("symlink destination", bad.stderr)
+
+            # Normal --out succeeds, skips internal symlinks & transient lock/tmp files
+            out = root / "clean-out"
+            good = run_tool("pin-ids", str(src), "--out", str(out), "--json")
+            self.assertEqual(good.returncode, 0, good.stderr)
+            self.assertTrue((out / "notes" / "ok.md").is_file())
+            self.assertFalse((out / "notes-link").exists())
+            self.assertFalse((out / "ok-link.md").exists())
+            self.assertFalse((out / ".kb" / ".write.lock").exists())
+            self.assertFalse((out / ".kb" / ".tmp-123").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

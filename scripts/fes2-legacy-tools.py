@@ -81,13 +81,40 @@ KNOWN_EDITORIAL_META_KEYS: frozenset[str] = frozenset(
 MAX_ENTRY_ID_LEN = 180
 UTF8_BOM = b"\xef\xbb\xbf"
 EMPTY_YAML_SCALARS = frozenset({"", "null", "~", "[]", "{}"})
-WIKILINK_RE = re.compile(r"(?<!!)\[\[([^\[\]\r\n]+?)\]\]")
+ASSET_EXTENSIONS: frozenset[str] = frozenset(
+    {
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".webp",
+        ".svg",
+        ".pdf",
+        ".mp4",
+        ".mp3",
+        ".wav",
+        ".mov",
+        ".webm",
+        ".avif",
+        ".ico",
+        ".bmp",
+        ".tiff",
+        ".tif",
+        ".csv",
+        ".xlsx",
+        ".zip",
+    }
+)
+WIKILINK_RE = re.compile(r"(!?)\[\[([^\[\]\r\n]+?)\]\]")
 TOP_KEY_RE = re.compile(r"^([A-Za-z0-9_.-]+)\s*:(.*)$")
 ID_LINE_RE = re.compile(r"^id\s*:(.*)$")
 
 
 def fold_key(key: str) -> str:
-    return key.strip().lower().replace("-", "_")
+    folded = key.strip().lower()
+    if folded.startswith("metadata."):
+        folded = folded[len("metadata.") :]
+    return folded.replace("-", "_")
 
 
 def slugify(raw: str) -> str:
@@ -364,7 +391,19 @@ def atomic_write_bytes(path: pathlib.Path, data: bytes) -> None:
         raise
 
 
+def is_transient_kb_file(rel_root: pathlib.Path, filename: str) -> bool:
+    if filename.startswith(".fes2-legacy-"):
+        return True
+    parts = rel_root.parts
+    if parts and parts[0] == ".kb":
+        if filename == ".write.lock" or filename.startswith(".tmp") or filename.endswith(".tmp"):
+            return True
+    return False
+
+
 def copy_tree_safe(src: pathlib.Path, dst: pathlib.Path) -> None:
+    if dst.is_symlink():
+        raise ValueError(f"refusing symlink destination '{dst}'")
     canon_src = src.resolve()
     canon_dst = dst.resolve()
     try:
@@ -379,17 +418,35 @@ def copy_tree_safe(src: pathlib.Path, dst: pathlib.Path) -> None:
     for root, dirs, files in os.walk(src):
         root_path = pathlib.Path(root)
         rel_root = root_path.relative_to(src)
-        dirs[:] = sorted(d for d in dirs if d != ".git")
-        for d in dirs:
+        kept_dirs: list[str] = []
+        for d in sorted(dirs):
+            if d == ".git":
+                continue
             p = root_path / d
             if p.is_symlink():
-                raise ValueError(f"refusing symlink directory: {p}")
+                try:
+                    resolved = p.resolve(strict=True)
+                    resolved.relative_to(canon_src)
+                except (OSError, ValueError) as exc:
+                    raise ValueError(
+                        f"refusing symlink escaping source root: {p}"
+                    ) from exc
+                continue
             (dst / rel_root / d).mkdir(parents=True, exist_ok=True)
+            kept_dirs.append(d)
+        dirs[:] = kept_dirs
         for f in sorted(files):
+            if is_transient_kb_file(rel_root, f):
+                continue
             p = root_path / f
             if p.is_symlink():
-                resolved = p.resolve(strict=True)
-                resolved.relative_to(canon_src)
+                try:
+                    resolved = p.resolve(strict=True)
+                    resolved.relative_to(canon_src)
+                except (OSError, ValueError) as exc:
+                    raise ValueError(
+                        f"refusing symlink escaping source root: {p}"
+                    ) from exc
                 continue
             target = dst / rel_root / f
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -399,7 +456,7 @@ def copy_tree_safe(src: pathlib.Path, dst: pathlib.Path) -> None:
 def rewrite_line_outside_code_spans(
     line: str, rewrite_fn: Callable[[str], str]
 ) -> str:
-    """Apply `rewrite_fn` to every segment of `line` outside inline backtick code spans."""
+    """Apply `rewrite_fn` outside CommonMark inline backtick code spans (exact run length)."""
     out: list[str] = []
     i = 0
     n = len(line)
@@ -409,14 +466,25 @@ def rewrite_line_outside_code_spans(
             run_end = i
             while run_end < n and line[run_end] == "`":
                 run_end += 1
-            ticks = line[i:run_end]
-            close_idx = line.find(ticks, run_end)
-            if close_idx != -1:
+            run_len = run_end - i
+            j = run_end
+            matched_end = -1
+            while j < n:
+                if line[j] == "`":
+                    k = j
+                    while k < n and line[k] == "`":
+                        k += 1
+                    if (k - j) == run_len:
+                        matched_end = k
+                        break
+                    j = k
+                else:
+                    j += 1
+            if matched_end != -1:
                 if plain_start < i:
                     out.append(rewrite_fn(line[plain_start:i]))
-                code_end = close_idx + len(ticks)
-                out.append(line[i:code_end])
-                i = code_end
+                out.append(line[i:matched_end])
+                i = matched_end
                 plain_start = i
                 continue
             i = run_end
@@ -427,10 +495,18 @@ def rewrite_line_outside_code_spans(
     return "".join(out)
 
 
+def is_asset_embed_target(inner: str) -> bool:
+    _, bare_target, _ = split_wikilink_inner(inner)
+    clean = bare_target.strip()
+    if not clean:
+        return False
+    return pathlib.Path(clean).suffix.lower() in ASSET_EXTENSIONS
+
+
 def rewrite_body_wikilinks(
     body: str, link_rewriter: Callable[[str], str]
 ) -> str:
-    """Rewrite `[[...]]` inside Markdown body while skipping fenced & inline code."""
+    """Rewrite `[[...]]` and entry transclusions `![[...]]` outside code and escapes."""
     lines = body.splitlines(keepends=True)
     out: list[str] = []
     fence_char: str | None = None
@@ -461,7 +537,21 @@ def rewrite_body_wikilinks(
             continue
 
         def replace_in_segment(seg: str) -> str:
-            return WIKILINK_RE.sub(lambda m: f"[[{link_rewriter(m.group(1))}]]", seg)
+            def _sub(m: re.Match[str]) -> str:
+                # Skip backslash-escaped `\[[...]]` or `\![[...]]` (odd run of preceding `\`)
+                pos = m.start() - 1
+                bs = 0
+                while pos >= 0 and seg[pos] == "\\":
+                    bs += 1
+                    pos -= 1
+                if bs % 2 == 1:
+                    return m.group(0)
+                bang, inner = m.group(1), m.group(2)
+                if bang and is_asset_embed_target(inner):
+                    return m.group(0)
+                return f"{bang}[[{link_rewriter(inner)}]]"
+
+            return WIKILINK_RE.sub(_sub, seg)
 
         out.append(rewrite_line_outside_code_spans(line, replace_in_segment))
     return "".join(out)
@@ -593,7 +683,8 @@ def cmd_pin_ids(args: argparse.Namespace) -> dict[str, Any]:
 
     # Pass 1: discover files, collect existing IDs, pin missing IDs, build alias -> canonical map.
     kb_files: dict[str, list[dict[str, Any]]] = {}
-    kb_alias_map: dict[str, dict[str, str]] = {}
+    kb_exact_map: dict[str, dict[str, str]] = {}
+    kb_alias_map: dict[str, dict[str, str | None]] = {}
     ids_pinned = 0
     ids_preserved = 0
     id_changes: list[dict[str, str]] = []
@@ -622,7 +713,15 @@ def cmd_pin_ids(args: argparse.Namespace) -> dict[str, Any]:
                 }
             )
 
-        alias_map: dict[str, str] = {}
+        exact_map: dict[str, str] = {}
+        alias_map: dict[str, str | None] = {}
+
+        def register_alias(key: str, canonical: str) -> None:
+            if key not in alias_map:
+                alias_map[key] = canonical
+            elif alias_map[key] != canonical:
+                alias_map[key] = None  # Ambiguous across multiple entries
+
         for item in scanned:
             rel: pathlib.Path = item["rel"]
             rel_posix = rel.as_posix()
@@ -651,12 +750,12 @@ def cmd_pin_ids(args: argparse.Namespace) -> dict[str, Any]:
                         }
                     )
             item["id"] = canonical_id
-            # Register case-folded lookup keys: canonical ID, rel path without .md, and stem
-            alias_map[canonical_id.lower()] = canonical_id
-            alias_map.setdefault(rel_no_ext.lower(), canonical_id)
-            alias_map.setdefault(rel.stem.lower(), canonical_id)
+            exact_map[canonical_id.lower()] = canonical_id
+            register_alias(rel_no_ext.lower(), canonical_id)
+            register_alias(rel.stem.lower(), canonical_id)
 
         kb_files[kb_name] = scanned
+        kb_exact_map[kb_name] = exact_map
         kb_alias_map[kb_name] = alias_map
 
     # Pass 2: rewrite mixed-case / pre-pinning wikilinks to match canonical lowercased/pinned IDs.
@@ -673,8 +772,9 @@ def cmd_pin_ids(args: argparse.Namespace) -> dict[str, Any]:
                 nonlocal links_rewritten
                 opt_kb, bare_target, suffix = split_wikilink_inner(inner)
                 target_kb = opt_kb if opt_kb is not None else kb_name
+                exact = kb_exact_map.get(target_kb)
                 aliases = kb_alias_map.get(target_kb)
-                if not aliases:
+                if not exact and not aliases:
                     return inner
                 clean = (
                     bare_target[:-3]
@@ -683,9 +783,15 @@ def cmd_pin_ids(args: argparse.Namespace) -> dict[str, Any]:
                 ).strip()
                 if not clean:
                     return inner
-                canonical = aliases.get(clean.lower())
+                key = clean.lower()
+                canonical = exact.get(key) if exact else None
+                if canonical is None and aliases is not None:
+                    canonical = aliases.get(key)
                 if canonical is None and "/" in clean:
-                    canonical = aliases.get(clean.rsplit("/", 1)[1].lower())
+                    base_key = clean.rsplit("/", 1)[1].lower()
+                    canonical = exact.get(base_key) if exact else None
+                    if canonical is None and aliases is not None:
+                        canonical = aliases.get(base_key)
                 if canonical is None or clean == canonical:
                     return inner
                 new_inner = (
@@ -931,12 +1037,16 @@ def cmd_propose_meta_fields(args: argparse.Namespace) -> dict[str, Any]:
             folded = fold_key(key)
             if folded not in NEVER_META_FIELDS:
                 seen_candidates.add(key)
-        for sk in summary["list_subkeys"].get("sources", set()):
-            if fold_key(sk) in SOURCES_CLOSED_SPLIT_KEYS:
-                seen_candidates.add(f"sources[].{sk}")
-        for sk in summary["list_subkeys"].get("claims", set()):
-            if fold_key(sk) in CLAIMS_CLOSED_SPLIT_KEYS:
-                seen_candidates.add(f"claims[].{sk}")
+        for top_key, subkeys in summary["list_subkeys"].items():
+            folded_top = fold_key(top_key)
+            if folded_top == "sources":
+                for sk in subkeys:
+                    if fold_key(sk) in SOURCES_CLOSED_SPLIT_KEYS:
+                        seen_candidates.add(f"sources[].{sk}")
+            elif folded_top == "claims":
+                for sk in subkeys:
+                    if fold_key(sk) in CLAIMS_CLOSED_SPLIT_KEYS:
+                        seen_candidates.add(f"claims[].{sk}")
 
         for cand in seen_candidates:
             per_type_counts[etype][cand] += 1
@@ -971,9 +1081,10 @@ def cmd_propose_meta_fields(args: argparse.Namespace) -> dict[str, Any]:
         for etype in sorted(per_type_total)
     }
 
+    kb_label = kb_dir.resolve().name
     yaml_lines = [
         "# Suggested ADR-0055 meta_fields snippet for kb.yaml",
-        f"# Scanned {total_entries} entries in {kb_dir.name} (excluding 16 never-meta keys)",
+        f"# Scanned {total_entries} entries in {kb_label} (excluding 16 never-meta keys)",
         "meta_format_version: 1",
     ]
     if kb_level:
