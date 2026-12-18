@@ -131,7 +131,7 @@ impl ParsedEntry {
             &self.headings,
             &self.blocks,
             0,
-            self.body_lines.1,
+            (self.body_lines.1, self.body_str().len()),
         )
     }
 }
@@ -153,7 +153,7 @@ pub fn build_outline_from_body(
         &scanned.headings,
         &scanned.blocks,
         line_offset,
-        total_lines.max(computed_last),
+        (total_lines.max(computed_last), body_text.len()),
     )
 }
 
@@ -162,7 +162,7 @@ fn build_outline_from_parts(
     headings: &[HeadingSpan],
     blocks: &[BlockSpan],
     line_offset: usize,
-    total_lines: usize,
+    (total_lines, total_bytes): (usize, usize),
 ) -> EntryOutline {
     let outline_headings = headings
         .iter()
@@ -194,7 +194,7 @@ fn build_outline_from_parts(
         headings: outline_headings,
         block_anchors,
         total_lines,
-        total_bytes: raw.len(),
+        total_bytes,
     }
 }
 

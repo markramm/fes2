@@ -97,7 +97,7 @@ pub(crate) fn materialize_hits_slice(
         let (fields, snippet) =
             load_paged_fields_and_snippet(index, &cand, want_fields, &requested_keys, sem_hit)?;
         let body_truncated_by_model = if opts.check_model_truncation {
-            is_hit_body_truncated_by_model(index, cand.entry_rowid, sem_hit)
+            is_hit_body_truncated_by_model(index, &cand, sem_hit)
         } else {
             false
         };
@@ -124,7 +124,7 @@ pub(crate) fn materialize_hits_slice(
 
 fn is_hit_body_truncated_by_model(
     index: &SqliteIndex,
-    entry_rowid: i64,
+    cand: &CandidateRow,
     sem_hit: Option<&SemanticEntryHit>,
 ) -> bool {
     if sem_hit.is_some_and(|h| h.chunk_count > 1) {
@@ -134,11 +134,24 @@ fn is_hit_body_truncated_by_model(
         .connection()
         .query_row(
             "SELECT body_text FROM idx_fts WHERE rowid = ?1",
-            params![entry_rowid],
+            params![cand.entry_rowid],
             |r| r.get(0),
         )
         .unwrap_or_default();
-    body_text.trim().chars().count() > DEFAULT_CHUNK_MAX_CHARS
+    let header_chars = match cand.summary.as_deref() {
+        Some(s) if !s.trim().is_empty() => {
+            format!("[{}/{}] {} — {}\n", cand.kb, cand.entry_type, cand.title, s)
+                .chars()
+                .count()
+        }
+        _ => format!("[{}/{}] {}\n", cand.kb, cand.entry_type, cand.title)
+            .chars()
+            .count(),
+    };
+    let body_budget = DEFAULT_CHUNK_MAX_CHARS
+        .saturating_sub(header_chars)
+        .max(200);
+    body_text.trim().chars().count() > body_budget
 }
 
 fn load_paged_fields_and_snippet(

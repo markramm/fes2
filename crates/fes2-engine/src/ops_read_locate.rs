@@ -7,33 +7,35 @@ use fes2_index::SqliteIndex;
 use fes2_model::{Capability, ErrorCode, FesError, QueryRequest};
 use std::collections::BTreeSet;
 
-fn resolve_effective_query_handles<'a>(
+fn resolve_type_validation_handles<'a>(
     scoped: &ScopedLibrary<'a>,
     req: &QueryRequest,
 ) -> Result<Vec<&'a KbHandle>, FesError> {
+    let pre_exclusion: Vec<&KbHandle> = if req.kbs.is_empty() {
+        scoped.authorized_handles(Capability::Read)
+    } else {
+        let mut out = Vec::with_capacity(req.kbs.len());
+        for kb in &req.kbs {
+            out.push(scoped.resolve_kb_for(Some(kb), Capability::Read)?);
+        }
+        out
+    };
     let excluded: BTreeSet<&str> = req
         .exclude_kbs
         .iter()
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
         .collect();
-    let handles: Vec<&KbHandle> = if req.kbs.is_empty() {
-        scoped
-            .authorized_handles(Capability::Read)
-            .into_iter()
-            .filter(|h| !excluded.contains(h.name()))
-            .collect()
+    let effective: Vec<&KbHandle> = pre_exclusion
+        .iter()
+        .copied()
+        .filter(|h| !excluded.contains(h.name()))
+        .collect();
+    if effective.is_empty() {
+        Ok(pre_exclusion)
     } else {
-        let mut out = Vec::with_capacity(req.kbs.len());
-        for kb in &req.kbs {
-            let h = scoped.resolve_kb_for(Some(kb), Capability::Read)?;
-            if !excluded.contains(h.name()) {
-                out.push(h);
-            }
-        }
-        out
-    };
-    Ok(handles)
+        Ok(effective)
+    }
 }
 
 /// Expanded `exclude_types` spellings plus any caller-requested excluded types that matched
@@ -63,7 +65,7 @@ pub(crate) fn resolve_query_exclude_types(
             dropped_notes: Vec::new(),
         });
     }
-    let handles = resolve_effective_query_handles(scoped, req)?;
+    let handles = resolve_type_validation_handles(scoped, req)?;
     let searched_kbs: Vec<String> = handles.iter().map(|h| h.name().to_owned()).collect();
     let mut expanded = Vec::new();
     let mut dropped_notes = Vec::new();
@@ -127,7 +129,7 @@ pub(crate) fn resolve_and_validate_query_types(
         return Ok(None);
     }
 
-    let handles = resolve_effective_query_handles(scoped, req)?;
+    let handles = resolve_type_validation_handles(scoped, req)?;
     let searched_kbs: Vec<String> = handles.iter().map(|h| h.name().to_owned()).collect();
     if searched_kbs.is_empty() {
         return Err(FesError::new(

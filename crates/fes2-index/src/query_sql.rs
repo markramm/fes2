@@ -87,6 +87,10 @@ impl SqlFilterPlan {
     }
 
     fn push_kb_filter(&mut self, searched_kbs: &[String]) {
+        if searched_kbs.is_empty() {
+            self.where_parts.push("1 = 0".to_owned());
+            return;
+        }
         if searched_kbs.len() == 1 {
             self.where_parts.push("e.kb = ?".to_owned());
             self.args.push(SqlValue::Text(searched_kbs[0].clone()));

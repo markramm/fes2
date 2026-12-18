@@ -101,34 +101,52 @@ pub(crate) fn run_query_batch(
         }
     };
     let principal = Principal::local(resolve_actor(None));
+    let (items, exit_code) = execute_batch_specs(&mut session, &principal, specs);
+
+    if matches!(format, OutputFormat::Ids) {
+        for item in &items {
+            if let Some(err) = &item.error {
+                eprintln!(
+                    "batch query [{}] ({}): {}",
+                    item.index + 1,
+                    s_in(&item.query),
+                    render_error(err, OutputFormat::Text)
+                );
+            }
+        }
+    }
+
+    let rendered = render_batch_items(&items, format, view);
+    if !rendered.is_empty() || !matches!(format, OutputFormat::Ids | OutputFormat::Jsonl) {
+        let _ = write_batch_stdout(&rendered);
+    }
+    exit_code
+}
+
+fn execute_batch_specs(
+    session: &mut fes2_engine::EngineSession,
+    principal: &Principal,
+    specs: Vec<(String, QueryRequest)>,
+) -> (Vec<BatchQueryItem>, i32) {
     let mut items = Vec::with_capacity(specs.len());
     let mut exit_code = 0;
-
     for (idx, (label, req)) in specs.into_iter().enumerate() {
-        match session.execute_as(&principal, Request::Query(req)) {
-            Ok(Outcome::Query(outcome)) => items.push(BatchQueryItem {
+        let res = match session.execute_as(principal, Request::Query(req)) {
+            Ok(Outcome::Query(outcome)) => Ok(*outcome),
+            Ok(_) => Err(FesError::new(
+                ErrorCode::IndexError,
+                "unexpected non-query outcome in query --batch",
+            )),
+            Err(err) => Err(err),
+        };
+        match res {
+            Ok(outcome) => items.push(BatchQueryItem {
                 index: idx,
                 query: label,
                 ok: true,
-                result: Some(*outcome),
+                result: Some(outcome),
                 error: None,
             }),
-            Ok(_) => {
-                let err = FesError::new(
-                    ErrorCode::IndexError,
-                    "unexpected non-query outcome in query --batch",
-                );
-                if exit_code == 0 {
-                    exit_code = err.code.exit_category().exit_code();
-                }
-                items.push(BatchQueryItem {
-                    index: idx,
-                    query: label,
-                    ok: false,
-                    result: None,
-                    error: Some(err),
-                });
-            }
             Err(err) => {
                 if exit_code == 0 {
                     exit_code = err.code.exit_category().exit_code();
@@ -143,12 +161,7 @@ pub(crate) fn run_query_batch(
             }
         }
     }
-
-    let rendered = render_batch_items(&items, format, view);
-    if !rendered.is_empty() || !matches!(format, OutputFormat::Ids | OutputFormat::Jsonl) {
-        let _ = write_batch_stdout(&rendered);
-    }
-    exit_code
+    (items, exit_code)
 }
 
 fn parse_batch_stdin_lines<R: BufRead>(
@@ -248,11 +261,23 @@ fn merge_override_tail(req: &mut QueryRequest, ov: BatchQueryOverride) {
     if let Some(ep) = ov.epistemic_filter {
         req.epistemic_filter = Some(ep);
     }
-    if let Some(has_meta) = ov.has_meta {
-        req.has_meta = has_meta;
-    }
-    if let Some(meta_kinds) = ov.meta_kinds {
-        req.meta_kinds = meta_kinds;
+    match (ov.has_meta, ov.meta_kinds) {
+        (Some(false), None) => {
+            req.has_meta = false;
+            req.meta_kinds.clear();
+        }
+        (None, Some(meta_kinds)) => {
+            req.has_meta = !meta_kinds.is_empty();
+            req.meta_kinds = meta_kinds;
+        }
+        (Some(has_meta), Some(meta_kinds)) => {
+            req.has_meta = has_meta;
+            req.meta_kinds = meta_kinds;
+        }
+        (Some(true), None) => {
+            req.has_meta = true;
+        }
+        (None, None) => {}
     }
     if let Some(group_by) = ov.group_by {
         req.group_by = Some(group_by);

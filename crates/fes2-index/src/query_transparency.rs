@@ -181,6 +181,8 @@ fn collect_kb_filters(
             applied.push(format!("kb={kb}"));
         } else if !scope.contains(kb) {
             dropped.push(format!("kb={kb} (not in scope)"));
+        } else {
+            dropped.push(format!("kb={kb} (excluded by exclude_kb)"));
         }
     }
     let mut seen_ex = Vec::new();

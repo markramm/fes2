@@ -198,9 +198,11 @@ fn rank_and_finalize(
     };
     let verdict = compute_verdict(ctx.req, ctx.has_text, total, &filtered, &fetch_meta);
     let match_basis = build_match_basis(ctx.req, ctx.plain_clauses, ctx.protocol_plan, reranked);
+    let model_ran =
+        (ctx.req.mode != SearchMode::Lexical && fetch_meta.has_any_embedded) || reranked;
     let opts = HydrateOpts {
         sem_hits: &fetch_meta.sem_hits,
-        check_model_truncation: ctx.has_text && (ctx.req.mode != SearchMode::Lexical || reranked),
+        check_model_truncation: ctx.has_text && model_ran,
     };
     let paged_hits = materialize_paged_hits(ctx.index, ctx.scope, filtered, ctx.req, &opts)?;
     let facets = finalize_facets(ctx.req.group_by.as_deref(), facet_counts);
