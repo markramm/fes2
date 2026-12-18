@@ -10,15 +10,14 @@ pub use crate::daemon_limits::{
 };
 pub use crate::daemon_replay::DEFAULT_SSE_REPLAY_CAPACITY;
 #[cfg(unix)]
-use crate::daemon_unix::bind_unix_socket;
+use crate::daemon_unix::{bind_unix_socket, handle_unix_connection};
 use crate::daemon_watch::{arm_kb_watcher, run_watch_loop};
 use fes2_engine::{
     is_read_only_request, AllowAllAuthorizer, Authorizer, Engine, EngineReadSession, EngineSession,
 };
-use fes2_model::{ErrorCode, FesError, Outcome, Principal, Request, RpcEnvelope};
+use fes2_model::{ErrorCode, FesError, Outcome, Principal, Request};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener};
 #[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -226,13 +225,23 @@ impl DaemonHandle {
     }
 
     #[cfg(unix)]
-    pub fn open_http_pair_stream(&self) -> Result<UnixStream, FesError> {
+    fn open_pair_stream_with<F>(&self, is_http: bool, handler: F) -> Result<UnixStream, FesError>
+    where
+        F: FnOnce(UnixStream, Arc<DaemonState>) + Send + 'static,
+    {
         let (client, mut server) = UnixStream::pair().map_err(|e| {
             FesError::new(ErrorCode::IoError, format!("UnixStream::pair failed: {e}"))
         })?;
+        let write_overload = |sock: &mut UnixStream, msg: &str| {
+            if is_http {
+                write_http_503(sock, msg);
+            } else {
+                write_unix_retryable_overload(sock, msg);
+            }
+        };
         let Some(permit) = self.state.try_acquire_connection() else {
             let _ = server.set_write_timeout(Some(Duration::from_millis(200)));
-            write_http_503(&mut server, "daemon connection limit reached; retry later");
+            write_overload(&mut server, "daemon connection limit reached; retry later");
             return Ok(client);
         };
         let fallback = server.try_clone().ok();
@@ -240,16 +249,26 @@ impl DaemonHandle {
         if thread::Builder::new()
             .spawn(move || {
                 let _permit = permit;
-                crate::daemon_http::handle_unix_http_connection(server, state);
+                handler(server, state);
             })
             .is_err()
         {
             if let Some(mut fb) = fallback {
                 let _ = fb.set_write_timeout(Some(Duration::from_millis(200)));
-                write_http_503(&mut fb, "daemon worker thread limit reached; retry later");
+                write_overload(&mut fb, "daemon worker thread limit reached; retry later");
             }
         }
         Ok(client)
+    }
+
+    #[cfg(unix)]
+    pub fn open_http_pair_stream(&self) -> Result<UnixStream, FesError> {
+        self.open_pair_stream_with(true, crate::daemon_http::handle_unix_http_connection)
+    }
+
+    #[cfg(unix)]
+    pub fn open_unix_pair_stream(&self) -> Result<UnixStream, FesError> {
+        self.open_pair_stream_with(false, handle_unix_connection)
     }
 
     pub fn shutdown(self) {
@@ -484,100 +503,4 @@ fn accept_unix_loop(listener: UnixListener, state: Arc<DaemonState>) {
             Err(_) => thread::sleep(Duration::from_millis(25)),
         }
     }
-}
-
-#[cfg(unix)]
-fn handle_unix_connection(stream: UnixStream, state: Arc<DaemonState>) {
-    use std::io::Read;
-    const MAX_UNIX_RPC_BYTES: usize = 4 * 1024 * 1024;
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
-    let mut writer = match stream.try_clone() {
-        Ok(w) => w,
-        Err(_) => return,
-    };
-    let mut reader = BufReader::new(stream);
-    let mut line = String::new();
-    let Ok(read_n) = reader
-        .by_ref()
-        .take((MAX_UNIX_RPC_BYTES + 1) as u64)
-        .read_line(&mut line)
-    else {
-        return;
-    };
-    if read_n == 0 || line.trim().is_empty() {
-        return;
-    }
-    if read_n > MAX_UNIX_RPC_BYTES {
-        let env = RpcEnvelope::failure(FesError::new(
-            ErrorCode::InvalidArgument,
-            "RPC request exceeds 4 MiB line limit",
-        ));
-        let _ = writeln!(
-            writer,
-            "{}",
-            serde_json::to_string(&env).unwrap_or_else(|_| "{}".to_owned())
-        );
-        let _ = writer.flush();
-        return;
-    }
-    let resp_json = match serde_json::from_str::<RpcWireRequest>(&line) {
-        Ok(wire) => {
-            if matches!(
-                wire.request,
-                Request::Init(_) | Request::Feedback(_) | Request::Migrate(_) | Request::CacheGc(_)
-            ) {
-                let env = RpcEnvelope::failure(FesError::new(
-                    ErrorCode::PermissionDenied,
-                    "host filesystem operations ('init', 'migrate', 'feedback', 'cache_gc') are disabled over the daemon Unix socket; run locally via CLI",
-                ));
-                serde_json::to_string(&env).unwrap_or_else(|_| "{}".to_owned())
-            } else if wire
-                .library_override
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .is_some_and(|req_lib| req_lib != state.library_name)
-                || !cwd_belongs_to_library(&wire.cwd, &state.kb_roots)
-            {
-                serde_json::to_string(&json!({ "library_mismatch": true }))
-                    .unwrap_or_else(|_| "{\"library_mismatch\":true}".to_owned())
-            } else {
-                let principal = if state.policy_auth {
-                    Principal::local("unix-local")
-                } else {
-                    match wire.principal {
-                        Some(p) => Principal::local(p.actor),
-                        None => Principal::local_default(),
-                    }
-                };
-                let env = match state.execute_and_broadcast(&principal, wire.request) {
-                    Ok(out) => RpcEnvelope::success(out),
-                    Err(err) => RpcEnvelope::failure(err),
-                };
-                serde_json::to_string(&env).unwrap_or_else(|_| "{}".to_owned())
-            }
-        }
-        Err(err) => {
-            let env = RpcEnvelope::failure(FesError::new(
-                ErrorCode::InvalidArgument,
-                format!("invalid RPC wire request: {err}"),
-            ));
-            serde_json::to_string(&env).unwrap_or_else(|_| "{}".to_owned())
-        }
-    };
-    let _ = writeln!(writer, "{resp_json}");
-    let _ = writer.flush();
-}
-
-#[cfg(unix)]
-fn cwd_belongs_to_library(cwd: &Path, kb_roots: &[PathBuf]) -> bool {
-    let cand = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
-    if kb_roots.iter().any(|r| cand.starts_with(r)) {
-        return true;
-    }
-    let Ok(discovered) = fes2_engine::discover_library_roots(&cand) else {
-        return false;
-    };
-    !discovered.is_empty() && discovered == kb_roots
 }

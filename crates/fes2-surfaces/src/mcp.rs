@@ -120,12 +120,14 @@ where
         Ok((req_done, outcome)) => {
             let event = event_for_request(&req_done, &outcome);
             let text = summarize_outcome_for_mcp(&outcome);
+            let structured =
+                crate::render_json::outcome_to_json_value_for_request(&req_done, &outcome);
             McpDispatchResult {
                 response: Some(json_rpc_ok(
                     req_id,
                     json!({
                         "content": [{ "type": "text", "text": text }],
-                        "structuredContent": outcome,
+                        "structuredContent": structured,
                         "isError": false
                     }),
                 )),

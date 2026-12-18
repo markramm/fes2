@@ -119,7 +119,7 @@ pub fn exec_get(
         if req.with_meta_fields {
             crate::ops_read_meta::hydrate_indexed_entry_meta_fields(scoped, index, &mut proj)?;
         }
-        if req.outline && !req.include_fields {
+        if !req.include_fields {
             proj.fields.clear();
         }
         return Ok(proj);
@@ -132,7 +132,7 @@ pub fn exec_get(
         let eid = EntryId::parse_lenient(&clean_id)?;
         crate::ops_read_meta::hydrate_entry_meta_fields(handle, &eid, &mut proj)?;
     }
-    if req.outline && !req.include_fields {
+    if !req.include_fields {
         proj.fields.clear();
     }
     Ok(proj)

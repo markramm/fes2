@@ -1,8 +1,13 @@
+use crate::daemon::{DaemonState, RpcWireRequest};
 use crate::daemon_auth::generate_short_hex_id;
-use fes2_model::{ErrorCode, FesError};
+use fes2_model::{ErrorCode, FesError, Principal, Request, RpcEnvelope};
+use serde_json::json;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 
 pub(crate) fn bind_unix_socket(
     socket: Option<PathBuf>,
@@ -229,4 +234,104 @@ fn harden_and_publish_socket(staged_sock: &Path, sock_path: &Path) -> Result<(),
         ));
     }
     Ok(())
+}
+
+pub(crate) fn handle_unix_connection(stream: UnixStream, state: Arc<DaemonState>) {
+    const MAX_UNIX_RPC_BYTES: usize = 4 * 1024 * 1024;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+    let mut writer = match stream.try_clone() {
+        Ok(w) => w,
+        Err(_) => return,
+    };
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    let Ok(read_n) = reader
+        .by_ref()
+        .take((MAX_UNIX_RPC_BYTES + 1) as u64)
+        .read_line(&mut line)
+    else {
+        return;
+    };
+    if read_n == 0 || line.trim().is_empty() {
+        return;
+    }
+    if read_n > MAX_UNIX_RPC_BYTES {
+        let env = RpcEnvelope::failure(FesError::new(
+            ErrorCode::InvalidArgument,
+            "RPC request exceeds 4 MiB line limit",
+        ));
+        let _ = writeln!(
+            writer,
+            "{}",
+            serde_json::to_string(&env).unwrap_or_else(|_| "{}".to_owned())
+        );
+        let _ = writer.flush();
+        return;
+    }
+    let resp_json = match serde_json::from_str::<RpcWireRequest>(&line) {
+        Ok(wire) => {
+            if matches!(
+                wire.request,
+                Request::Init(_) | Request::Feedback(_) | Request::Migrate(_) | Request::CacheGc(_)
+            ) {
+                let env = RpcEnvelope::failure(FesError::new(
+                    ErrorCode::PermissionDenied,
+                    "host filesystem operations ('init', 'migrate', 'feedback', 'cache_gc') are disabled over the daemon Unix socket; run locally via CLI",
+                ));
+                serde_json::to_string(&env).unwrap_or_else(|_| "{}".to_owned())
+            } else if wire
+                .library_override
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .is_some_and(|req_lib| req_lib != state.library_name)
+                || !cwd_belongs_to_library(&wire.cwd, &state.kb_roots)
+            {
+                serde_json::to_string(&json!({ "library_mismatch": true }))
+                    .unwrap_or_else(|_| "{\"library_mismatch\":true}".to_owned())
+            } else {
+                let principal = if state.policy_auth {
+                    Principal::local("unix-local")
+                } else {
+                    match wire.principal {
+                        Some(p) => Principal::local(p.actor),
+                        None => Principal::local_default(),
+                    }
+                };
+                let hide_mask = crate::render_json::entry_fields_hide_mask(&wire.request);
+                let env = match state.execute_and_broadcast(&principal, wire.request) {
+                    Ok(out) => RpcEnvelope::success(out),
+                    Err(err) => RpcEnvelope::failure(err),
+                };
+                if let Some(mask) = hide_mask {
+                    let env_val =
+                        crate::render_json::rpc_envelope_to_json_value_with_mask(&env, Some(&mask));
+                    serde_json::to_string(&env_val).unwrap_or_else(|_| "{}".to_owned())
+                } else {
+                    serde_json::to_string(&env).unwrap_or_else(|_| "{}".to_owned())
+                }
+            }
+        }
+        Err(err) => {
+            let env = RpcEnvelope::failure(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!("invalid RPC wire request: {err}"),
+            ));
+            serde_json::to_string(&env).unwrap_or_else(|_| "{}".to_owned())
+        }
+    };
+    let _ = writeln!(writer, "{resp_json}");
+    let _ = writer.flush();
+}
+
+fn cwd_belongs_to_library(cwd: &Path, kb_roots: &[PathBuf]) -> bool {
+    let cand = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+    if kb_roots.iter().any(|r| cand.starts_with(r)) {
+        return true;
+    }
+    let Ok(discovered) = fes2_engine::discover_library_roots(&cand) else {
+        return false;
+    };
+    !discovered.is_empty() && discovered == kb_roots
 }

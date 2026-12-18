@@ -2,6 +2,7 @@ use crate::cli_args::OutputFormat;
 use crate::render_artifact::{
     render_artifact_attach_text, render_artifact_slice_text, render_artifact_verify_text,
 };
+use crate::render_json::{outcome_value_for_render, render_jsonl_outcome};
 use crate::render_markdown::render_markdown_outcome;
 use crate::render_meta::{
     format_query_hit_fields, render_meta_inline_text, render_meta_stale_diff_text,
@@ -25,7 +26,6 @@ use crate::render_schema::{
     render_cache_gc_text, render_lint_text, render_migrate_text, render_schema_text,
 };
 use fes2_model::{EntryProjection, EpistemicState, Outcome, QueryOutcome};
-use serde_json::json;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RenderView {
@@ -68,25 +68,17 @@ pub fn render_outcome_with_view(
                 let sliced = Outcome::Meta(slice_meta_for_limit(m, lim));
                 return serde_json::to_string_pretty(&sliced).unwrap_or_else(|_| "{}".to_owned());
             }
-            if view.tags_only {
-                if let Outcome::Query(q) = outcome {
-                    if let Ok(mut val) = serde_json::to_value(q) {
-                        if let Some(obj) = val.as_object_mut() {
-                            obj.remove("hits");
-                        }
-                        return serde_json::to_string_pretty(&val)
-                            .unwrap_or_else(|_| "{}".to_owned());
-                    }
-                }
+            if let Some(val) = outcome_value_for_render(outcome, view) {
+                return serde_json::to_string_pretty(&val).unwrap_or_else(|_| "{}".to_owned());
             }
             serde_json::to_string_pretty(outcome).unwrap_or_else(|_| "{}".to_owned())
         }
         OutputFormat::Jsonl => {
             if let (Outcome::Meta(m), Some(lim)) = (outcome, view.meta_limit) {
                 let sliced = Outcome::Meta(slice_meta_for_limit(m, lim));
-                return render_jsonl_outcome(&sliced, view.tags_only);
+                return render_jsonl_outcome(&sliced, view.tags_only, view.hide_entry_fields);
             }
-            render_jsonl_outcome(outcome, view.tags_only)
+            render_jsonl_outcome(outcome, view.tags_only, view.hide_entry_fields)
         }
         OutputFormat::Ids => render_ids_outcome(outcome, view.tags_only),
         OutputFormat::Yaml => {
@@ -94,77 +86,13 @@ pub fn render_outcome_with_view(
                 let sliced = Outcome::Meta(slice_meta_for_limit(m, lim));
                 return serde_yaml::to_string(&sliced).unwrap_or_else(|_| "---\n".to_owned());
             }
-            if view.tags_only {
-                if let Outcome::Query(q) = outcome {
-                    if let Ok(mut val) = serde_json::to_value(q) {
-                        if let Some(obj) = val.as_object_mut() {
-                            obj.remove("hits");
-                        }
-                        return serde_yaml::to_string(&val).unwrap_or_else(|_| "---\n".to_owned());
-                    }
-                }
+            if let Some(val) = outcome_value_for_render(outcome, view) {
+                return serde_yaml::to_string(&val).unwrap_or_else(|_| "---\n".to_owned());
             }
             serde_yaml::to_string(outcome).unwrap_or_else(|_| "---\n".to_owned())
         }
         OutputFormat::Text => s_ml(&render_text_outcome(outcome, view)),
         OutputFormat::Markdown => s_ml(&render_markdown_outcome(outcome, view)),
-    }
-}
-
-fn join_jsonl<T: serde::Serialize>(items: &[T]) -> String {
-    items
-        .iter()
-        .filter_map(|item| serde_json::to_string(item).ok())
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn render_jsonl_outcome(outcome: &Outcome, tags_only: bool) -> String {
-    match outcome {
-        Outcome::Query(q) if tags_only => q
-            .facets
-            .get("tags")
-            .into_iter()
-            .flatten()
-            .filter(|b| b.value != "(unset)")
-            .filter_map(|b| {
-                serde_json::to_string(&json!({ "tag": b.value, "count": b.count })).ok()
-            })
-            .collect::<Vec<_>>()
-            .join("\n"),
-        Outcome::Query(q) => join_jsonl(&q.hits),
-        Outcome::Entries(entries) => join_jsonl(entries),
-        Outcome::Neighbors(n) => join_jsonl(&n.edges),
-        Outcome::Meta(m) => join_jsonl(&m.records),
-        Outcome::MetaStaleDiff(m) => join_jsonl(&m.diffs),
-        Outcome::QueueReady(r) => join_jsonl(&r.items),
-        Outcome::QueueReviewQueue(r) => join_jsonl(&r.items),
-        Outcome::QueueOldest(o) => join_jsonl(&o.items),
-        Outcome::QueueRetestDue(r) => join_jsonl(&r.items),
-        Outcome::QueueAsks(a) => join_jsonl(&a.items),
-        Outcome::Lint(l) => join_jsonl(&l.findings),
-        Outcome::ArtifactVerify(v) => join_jsonl(&v.issues),
-        other @ (Outcome::Init(_)
-        | Outcome::Orient(_)
-        | Outcome::Entry(_)
-        | Outcome::Section(_)
-        | Outcome::Write(_)
-        | Outcome::MetaInline(_)
-        | Outcome::Schema(_)
-        | Outcome::Feedback(_)
-        | Outcome::QueueBoard(_)
-        | Outcome::QueueCheckReady(_)
-        | Outcome::QueuePullNext(_)
-        | Outcome::QueueReview(_)
-        | Outcome::Lease(_)
-        | Outcome::QueuePulse(_)
-        | Outcome::Commit(_)
-        | Outcome::ArtifactAttach(_)
-        | Outcome::ArtifactSlice(_)
-        | Outcome::Migrate(_)
-        | Outcome::CacheGc(_)
-        | Outcome::Sync(_)
-        | Outcome::Health(_)) => serde_json::to_string(other).unwrap_or_else(|_| "{}".to_owned()),
     }
 }
 

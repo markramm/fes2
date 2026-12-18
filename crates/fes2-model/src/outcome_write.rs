@@ -52,6 +52,7 @@ pub struct EntryProjection {
     pub body_hash: String,
     pub frontmatter_lines: (usize, usize),
     pub body_lines: (usize, usize),
+    #[serde(default)]
     pub fields: BTreeMap<String, serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meta_fields: Option<BTreeMap<String, serde_json::Value>>,
