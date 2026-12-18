@@ -29,6 +29,7 @@ All structured surfaces serialize `FesError` with `SCREAMING_SNAKE_CASE` error c
   - `2`: usage error (`INVALID_ARGUMENT`)
   - `3`: operational error (`IO_ERROR`, `INDEX_ERROR`)
   - `4`: claim race lost (`LEASE_HELD`)
+  - `5`: lint or artifact integrity findings (`fes lint` or `fes artifact verify` with `error_count > 0`)
 
 ---
 

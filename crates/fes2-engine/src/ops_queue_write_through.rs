@@ -335,8 +335,8 @@ fn check_write_through_conflicts(
                 ),
             )
             .with_suggestion(format!(
-                "Wait for lease expiry, or run `fes queue release {kb}:{} --force` to take over.",
-                params.clean_id
+                "Active lease is held by '{}'. Pass `--worker {}` to renew as that worker, wait for expiry, or run `fes queue release {kb}:{} --force` to take over.",
+                existing.worker_id, existing.worker_id, params.clean_id
             )));
         }
     }
@@ -350,7 +350,7 @@ fn check_write_through_conflicts(
                 ),
             )
             .with_suggestion(format!(
-                "Wait for '{holder}' to release, or run `fes queue release {kb}:{} --force` to take over.",
+                "Durable claim is held by '{holder}'. Pass `--worker {holder}` to resume as that worker, wait for release, or run `fes queue release {kb}:{} --force` to take over.",
                 params.clean_id
             )));
         }

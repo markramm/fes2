@@ -443,3 +443,80 @@ pub(crate) fn load_kb_handle(
         mount_read_only: mount.mount_read_only,
     })
 }
+
+/// Returns the set of field names that accept repeated `-f key=val` accumulation on `create`
+/// (`tags`, `aliases`, plus any `list`/`ref_list` field declared for `entry_type` in `kb.yaml`)
+/// without requiring cache directory resolution.
+pub fn declared_list_fields_for_create(
+    cwd: &Path,
+    kb: Option<&str>,
+    entry_type: &str,
+) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::from(["tags".to_owned(), "aliases".to_owned()]);
+    let Ok(plan) = crate::library_discover::resolve_discovery_plan(cwd, false) else {
+        return out;
+    };
+    let handle_opt = match plan {
+        crate::library_discover::DiscoveryPlan::StandaloneKb { kb_dir } => {
+            load_kb_handle(None, &kb_dir, KbMountOptions::default())
+                .ok()
+                .filter(|h| kb.is_none_or(|req| req == h.name()))
+        }
+        crate::library_discover::DiscoveryPlan::NamedUserLibrary {
+            kb_map, config_dir, ..
+        } => resolve_kb_from_map(&kb_map, config_dir.as_deref(), kb, None),
+        crate::library_discover::DiscoveryPlan::LocalLibraryToml {
+            toml_path,
+            user_cfg,
+            ..
+        } => crate::library_discover::parse_local_library_toml(&toml_path)
+            .ok()
+            .and_then(|(parsed, contain_root, canonical_toml)| {
+                let trusted =
+                    crate::library_discover::is_library_toml_trusted(&canonical_toml, &user_cfg);
+                let trust_root = (!trusted).then_some(contain_root.as_path());
+                resolve_kb_from_map(&parsed.kbs, Some(&contain_root), kb, trust_root)
+            }),
+    };
+    if let Some(handle) = handle_opt {
+        let canonical_type = handle
+            .schema()
+            .resolve_type_name(entry_type)
+            .unwrap_or(entry_type);
+        if let Some(tspec) = handle.schema().get_type_spec(canonical_type) {
+            for (fname, fspec) in &tspec.fields {
+                if matches!(
+                    fspec.field_type,
+                    fes2_model::FieldType::List | fes2_model::FieldType::RefList
+                ) {
+                    out.insert(fname.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
+fn resolve_kb_from_map(
+    kb_map: &BTreeMap<String, KbPathConfig>,
+    base_dir: Option<&Path>,
+    requested_kb: Option<&str>,
+    untrusted_contain_root: Option<&Path>,
+) -> Option<KbHandle> {
+    let (kb_name, cfg) = match requested_kb {
+        Some(req) => (req, kb_map.get(req)?),
+        None if kb_map.len() == 1 => {
+            let (k, v) = kb_map.iter().next()?;
+            (k.as_str(), v)
+        }
+        None => return None,
+    };
+    let joined = resolve_config_kb_path(base_dir, cfg.as_path_str());
+    let resolved = std::fs::canonicalize(&joined).ok()?;
+    if let Some(contain_root) = untrusted_contain_root {
+        if !resolved.starts_with(contain_root) {
+            return None;
+        }
+    }
+    load_kb_handle(Some(kb_name), &resolved, KbMountOptions::default()).ok()
+}

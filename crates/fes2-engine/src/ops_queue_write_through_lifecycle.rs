@@ -48,9 +48,9 @@ fn resolve_release_holder(
                         params.clean_id, params.caller
                     ),
                 )
-                .with_suggestion(
-                    "Pass --force to override another worker's active durable claim.",
-                ));
+                .with_suggestion(format!(
+                    "Active durable claim is held by '{holder}'. Pass `--worker {holder}` to release as that worker, or `--force` to override."
+                )));
             }
             Ok(Some((holder, from_meta || write_through)))
         }
@@ -63,7 +63,9 @@ fn resolve_release_holder(
                         params.clean_id, params.caller
                     ),
                 )
-                .with_suggestion("Pass --force to release another worker's expired claim."));
+                .with_suggestion(format!(
+                    "Expired durable claim was held by '{previous_holder}'. Pass `--worker {previous_holder}` or `--force` to release."
+                )));
             }
             Ok(Some((previous_holder, true)))
         }
@@ -288,7 +290,7 @@ fn heartbeat_with_disk_lock(
                 ),
             )
             .with_suggestion(format!(
-                "Wait for '{holder}' to release, or run `fes queue release {kb}:{} --force`.",
+                "Active durable claim is held by '{holder}'. Pass `--worker {holder}` to heartbeat as that worker, or run `fes queue release {kb}:{} --force`.",
                 params.clean_id
             )))
         }

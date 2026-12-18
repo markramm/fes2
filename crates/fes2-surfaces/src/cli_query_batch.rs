@@ -93,15 +93,14 @@ pub(crate) fn run_query_batch(
         }
     };
     let engine = Engine::new(cwd).with_explicit_cwd(has_explicit_cwd);
-    let mut session = match engine.open_session() {
-        Ok(s) => s,
+    let principal = Principal::local(resolve_actor(None));
+    let (items, exit_code) = match execute_batch_specs(cwd, &engine, &principal, specs) {
+        Ok(res) => res,
         Err(err) => {
             emit_batch_error(&err, format);
             return err.code.exit_category().exit_code();
         }
     };
-    let principal = Principal::local(resolve_actor(None));
-    let (items, exit_code) = execute_batch_specs(&mut session, &principal, specs);
 
     if matches!(format, OutputFormat::Ids) {
         for item in &items {
@@ -124,14 +123,28 @@ pub(crate) fn run_query_batch(
 }
 
 fn execute_batch_specs(
-    session: &mut fes2_engine::EngineSession,
+    cwd: &Path,
+    engine: &Engine,
     principal: &Principal,
     specs: Vec<(String, QueryRequest)>,
-) -> (Vec<BatchQueryItem>, i32) {
+) -> Result<(Vec<BatchQueryItem>, i32), FesError> {
+    let mut session: Option<fes2_engine::EngineSession> = None;
     let mut items = Vec::with_capacity(specs.len());
     let mut exit_code = 0;
     for (idx, (label, req)) in specs.into_iter().enumerate() {
-        let res = match session.execute_as(principal, Request::Query(req)) {
+        let request = Request::Query(req);
+        let outcome_res = if let Some(daemon_res) =
+            crate::daemon_client::try_execute_via_daemon(cwd, principal, &request)
+        {
+            daemon_res
+        } else {
+            let sess = match session.as_mut() {
+                Some(existing) => existing,
+                None => session.insert(engine.open_session()?),
+            };
+            sess.execute_as(principal, request)
+        };
+        let res = match outcome_res {
             Ok(Outcome::Query(outcome)) => Ok(*outcome),
             Ok(_) => Err(FesError::new(
                 ErrorCode::IndexError,
@@ -161,7 +174,7 @@ fn execute_batch_specs(
             }
         }
     }
-    (items, exit_code)
+    Ok((items, exit_code))
 }
 
 fn parse_batch_stdin_lines<R: BufRead>(

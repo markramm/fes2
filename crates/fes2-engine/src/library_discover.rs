@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-enum DiscoveryPlan {
+pub(crate) enum DiscoveryPlan {
     NamedUserLibrary {
         lib_name: String,
         kb_map: BTreeMap<String, KbPathConfig>,
@@ -118,7 +118,10 @@ fn load_user_config_tolerant() -> Result<(UserConfigToml, Option<FesError>), Fes
     }
 }
 
-fn resolve_discovery_plan(cwd: &Path, explicit_cwd: bool) -> Result<DiscoveryPlan, FesError> {
+pub(crate) fn resolve_discovery_plan(
+    cwd: &Path,
+    explicit_cwd: bool,
+) -> Result<DiscoveryPlan, FesError> {
     let canonical_cwd = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
     let (user_cfg, missing_config_err) = load_user_config_tolerant()?;
 
@@ -376,7 +379,7 @@ fn toml_parent_dir(toml_path: &Path) -> &Path {
         .unwrap_or_else(|| Path::new("."))
 }
 
-fn is_library_toml_trusted(canonical_toml: &Path, user_cfg: &UserConfigToml) -> bool {
+pub(crate) fn is_library_toml_trusted(canonical_toml: &Path, user_cfg: &UserConfigToml) -> bool {
     let cfg_dir = user_cfg.config_dir.as_deref();
     user_cfg.trusted_library_files.iter().any(|p| {
         let joined = resolve_config_kb_path(cfg_dir, p);
@@ -385,7 +388,7 @@ fn is_library_toml_trusted(canonical_toml: &Path, user_cfg: &UserConfigToml) -> 
     })
 }
 
-fn parse_local_library_toml(
+pub(crate) fn parse_local_library_toml(
     toml_path: &Path,
 ) -> Result<(LocalLibraryToml, PathBuf, PathBuf), FesError> {
     let raw = std::fs::read_to_string(toml_path).map_err(|err| {

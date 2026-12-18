@@ -2,9 +2,10 @@ use crate::cli_args::{CacheSubcommand, Commands};
 use crate::cli_artifact_args::build_artifact_request;
 use crate::cli_meta_convert::build_meta_request;
 use crate::cli_query_convert::{
-    build_create_request, build_link_request, build_migrate_request, build_patch_request,
-    build_query_request, build_tags_request, build_timeline_request,
+    build_link_request, build_migrate_request, build_query_request, build_tags_request,
+    build_timeline_request,
 };
+use crate::cli_write_convert::{build_create_request, build_patch_request};
 use fes2_model::param_bounds::{
     validate_budget_words, validate_lease_ttl_secs, validate_lint_limit, validate_max_body_lines,
     validate_neighbor_depth, validate_neighbor_limit,
@@ -23,7 +24,7 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
         Commands::Tags(t) => build_tags_request(t),
         Commands::Timeline(t) => build_timeline_request(t),
         Commands::Link(l) => build_link_request(l),
-        Commands::Create(c) => build_create_request(c),
+        Commands::Create(c) => build_create_request(c, base_cwd),
         Commands::Patch(p) => build_patch_request(p),
         Commands::Meta(m) => build_meta_request(m, base_cwd),
         Commands::Artifact(a) => build_artifact_request(a, base_cwd),

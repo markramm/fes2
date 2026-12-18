@@ -60,7 +60,7 @@ fn strict_fields_patch_refusal_and_lint_error_on_format1() -> TestResult {
     assert_eq!(ps_val["error"]["code"], "VALIDATION_FAILED");
 
     let (ls, ls_val, _) = run_fes(&cache, &strict_dir, &["lint"])?;
-    assert_eq!(ls, 1, "lint with error_count > 0 exits 1");
+    assert_eq!(ls, 5, "lint with error_count > 0 exits 5");
     assert!(
         ls_val["findings"]
             .as_array()
@@ -122,7 +122,7 @@ fn format1_links_lint_broken_cross_kb_malformed_and_schemaless_in_library_toml()
     assert_eq!(s_val["kbs"].as_array().unwrap().len(), 2);
 
     let (lc, l_val, le) = run_fes(&cache, &ws, &["lint"])?;
-    assert_eq!(lc, 1, "lint with broken links exits 1: {le}");
+    assert_eq!(lc, 5, "lint with broken links exits 5: {le}");
     let findings = l_val["findings"].as_array().unwrap();
     assert!(
         findings.iter().any(|f| f["rule"] == "broken_link"

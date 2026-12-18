@@ -182,7 +182,7 @@ where
     let opt = Option::<String>::deserialize(deserializer)?;
     match opt {
         None => Ok(None),
-        Some(raw) => parse_iso_date_or_rfc3339_utc(&raw, "--since")
+        Some(raw) => QueuePulseRequest::parse_since(&raw)
             .map(Some)
             .map_err(|err| serde::de::Error::custom(err.message)),
     }
@@ -201,7 +201,18 @@ pub struct QueuePulseRequest {
 
 impl QueuePulseRequest {
     pub fn parse_since(raw: &str) -> Result<DateTime<Utc>, FesError> {
-        parse_iso_date_or_rfc3339_utc(raw, "--since")
+        let trimmed = raw.trim();
+        if let Some(dur_secs) = crate::param_bounds::parse_relative_duration_secs(trimmed) {
+            return Ok(Utc::now() - chrono::Duration::seconds(dur_secs));
+        }
+        parse_iso_date_or_rfc3339_utc(raw, "--since").map_err(|_| {
+            FesError::new(
+                crate::ErrorCode::InvalidArgument,
+                format!(
+                    "invalid --since timestamp '{raw}'; expected YYYY-MM-DD, RFC3339 timestamp, or relative duration (e.g. 2026-12-17, 2026-12-17T00:00:00Z, 15m, 1h, 7d)"
+                ),
+            )
+        })
     }
 }
 
@@ -529,5 +540,28 @@ mod tests {
             err_back.error.unwrap().code,
             crate::error::ErrorCode::NotFound
         );
+    }
+
+    #[test]
+    fn queue_pulse_parse_since_accepts_relative_durations() {
+        use super::QueuePulseRequest;
+        let now = chrono::Utc::now();
+        let d15m = QueuePulseRequest::parse_since("15m").unwrap();
+        let delta15 = (now - d15m).num_seconds();
+        assert!((895..=905).contains(&delta15), "delta15={delta15}");
+
+        let d7d = QueuePulseRequest::parse_since("7d").unwrap();
+        let delta7d = (now - d7d).num_seconds();
+        let expected = 7 * 86_400;
+        assert!(
+            (expected - 5..=expected + 5).contains(&delta7d),
+            "delta7d={delta7d}"
+        );
+
+        let req: QueuePulseRequest =
+            serde_json::from_value(serde_json::json!({ "since": "1h", "limit": 5 })).unwrap();
+        assert!(req.since.is_some());
+
+        assert!(QueuePulseRequest::parse_since("yesterday").is_err());
     }
 }

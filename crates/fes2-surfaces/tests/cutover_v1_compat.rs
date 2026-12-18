@@ -481,7 +481,7 @@ fn duplicate_id_option_a_sync_lint_ambiguous_errors_and_path_disambiguation() ->
     );
 
     let (lc, l_val, _) = run_fes(&reports_dir, &cache, &["lint"])?;
-    assert_eq!(lc, 1, "expected lint exit 1: {l_val}");
+    assert_eq!(lc, 5, "expected lint exit 5: {l_val}");
     assert_eq!(
         l_val["findings"]
             .as_array()

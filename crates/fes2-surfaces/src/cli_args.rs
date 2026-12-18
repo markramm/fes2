@@ -157,7 +157,7 @@ pub enum Commands {
         #[arg(long = "budget")]
         budget: Option<usize>,
         /// Atomically claim a WAL TTL lease as `<WORKER>` before returning focal entry context
-        #[arg(long = "claim")]
+        #[arg(long = "claim", visible_alias = "worker", alias = "actor")]
         claim: Option<String>,
         /// Lease TTL in seconds when `--claim` is passed
         #[arg(long = "ttl")]

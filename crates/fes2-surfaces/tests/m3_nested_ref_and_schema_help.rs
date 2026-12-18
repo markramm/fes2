@@ -154,8 +154,8 @@ fn cli_create_neighbors_and_broken_link_lint_work_end_to_end_on_nested_refs() ->
         Some(&cache_s),
     )?;
     assert_eq!(
-        lc, 1,
-        "expected lint exit code 1 with broken nested link: {lerr}"
+        lc, 5,
+        "expected lint exit code 5 with broken nested link: {lerr}"
     );
     let lint: Value = serde_json::from_str(&lout)?;
     assert_eq!(lint["error_count"], 1, "lint={lint}");

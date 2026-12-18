@@ -249,7 +249,7 @@ fn target_types_allows_schemaless_kb_and_bare_format1_links_still_lints_unqualif
 
     let (code, lint_val, _err) = run_fes(&cache, &ws, &["lint"])?;
     assert_eq!(
-        code, 1,
+        code, 5,
         "expected single unqualified_cross_kb error: {lint_val}"
     );
     assert_eq!(lint_val["error_count"], 1, "got: {lint_val}");

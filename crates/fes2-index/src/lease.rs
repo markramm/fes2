@@ -193,8 +193,8 @@ impl SqliteIndex {
                     ),
                 )
                 .with_suggestion(format!(
-                    "Wait for lease expiry, or run `fes queue release {}:{} --force` to take over.",
-                    key.kb, key.id
+                    "Active lease is held by '{}'. Pass `--worker {}` to renew as that worker, wait for expiry, or run `fes queue release {}:{} --force` to take over.",
+                    rec.worker_id, rec.worker_id, key.kb, key.id
                 )));
             }
             Some((rec, false)) => (
@@ -287,8 +287,8 @@ impl SqliteIndex {
                 ),
             )
             .with_suggestion(format!(
-                "Wait for '{}' to release, or run `fes queue release {}:{} --force`.",
-                rec.worker_id, key.kb, key.id
+                "Active lease is held by '{}'. Pass `--worker {}` to heartbeat as that worker, or run `fes queue release {}:{} --force`.",
+                rec.worker_id, rec.worker_id, key.kb, key.id
             )));
         }
 
@@ -327,7 +327,10 @@ impl SqliteIndex {
                             key.kb, key.id, rec.worker_id
                         ),
                     )
-                    .with_suggestion("Pass --force to override another worker's active lease."));
+                    .with_suggestion(format!(
+                        "Active lease is held by '{}'. Pass `--worker {}` to release as that worker, or `--force` to override.",
+                        rec.worker_id, rec.worker_id
+                    )));
                 }
             }
         }

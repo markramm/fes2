@@ -87,12 +87,11 @@ pub struct QueryArgs {
     /// Filter by computed truth-functional epistemic state (`compromised`, `stale`, `contested`, `verified`, etc.)
     #[arg(long = "epistemic", value_enum)]
     pub epistemic: Option<CliEpistemic>,
-    /// Filter to entries with companion `.kb/meta/` records (bare `--has-meta` matches any kind; `--has-meta=<KIND>` matches a specific kind such as `pass-log` or `verification`)
+    /// Filter to entries with companion `.kb/meta/` records (bare `--has-meta` matches any kind; `--has-meta <KIND>` or `--has-meta=<KIND>` matches a specific kind such as `pass-log` or `review`)
     #[arg(
         long = "has-meta",
         value_name = "KIND",
         num_args = 0..=1,
-        require_equals = true,
         default_missing_value = "any"
     )]
     pub has_meta: Option<String>,
@@ -154,7 +153,7 @@ pub struct CreateArgs {
     /// Tag to attach (repeatable: `--tag a --tag b`)
     #[arg(long = "tag")]
     pub tags: Vec<String>,
-    /// Frontmatter field `KEY=VALUE` (pass JSON `-f k=["a","b"]` / `-f 'obj={"k":"v"}'` for lists/objects; duplicate keys are rejected)
+    /// Frontmatter field `KEY=VALUE` (repeatable for declared `list`/`ref_list` fields, or pass JSON `-f k=["a","b"]` / `-f 'obj={"k":"v"}'`; duplicate scalar keys are rejected)
     #[arg(short = 'f', long = "field")]
     pub fields: Vec<String>,
     /// Markdown body prose (supports headings, `[[wikilinks]]`, and trailing `^block-id` anchors)
@@ -190,7 +189,7 @@ pub struct PatchArgs {
     #[arg(long = "expect-frontmatter-hash")]
     pub expect_frontmatter_hash: Option<String>,
     /// Explanation required by guarded `state_machine` transitions
-    #[arg(long)]
+    #[arg(long, alias = "note")]
     pub reason: Option<String>,
     /// Set frontmatter field `KEY=VALUE` (repeatable; pass JSON `--set k=["a"]` or `--set 'obj={"k":"v"}'` for arrays/objects)
     #[arg(long = "set")]
@@ -213,10 +212,15 @@ pub struct PatchArgs {
     /// Replace paragraph carrying trailing `^<BLOCK_ID>` while preserving the `^block-id` anchor (requires `--content` or `--content-file`)
     #[arg(long = "replace-block")]
     pub replace_block: Option<String>,
-    /// Replace entire Markdown body from file path (or `-` for stdin) while preserving YAML frontmatter bytes verbatim
-    #[arg(long = "replace-body", value_name = "FILE")]
-    pub replace_body: Option<PathBuf>,
-    /// Markdown text payload for `--replace-section`, `--append-section`, or `--replace-block`
+    /// Replace entire Markdown body from file path (`--replace-body <FILE>` / `-`) or inline via `--content` / `--content-file` while preserving YAML frontmatter bytes verbatim
+    #[arg(
+        long = "replace-body",
+        value_name = "FILE",
+        num_args = 0..=1,
+        default_missing_value = ""
+    )]
+    pub replace_body: Option<String>,
+    /// Markdown text payload for `--replace-section`, `--append-section`, `--replace-block`, or `--replace-body`
     #[arg(
         long = "content",
         conflicts_with = "content_file",
