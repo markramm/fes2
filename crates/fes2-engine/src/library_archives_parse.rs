@@ -232,7 +232,7 @@ fn parse_header_layout(comment: &str) -> Option<HeaderLayout> {
         stored_name: find(&["stored_name", "stored-name", "filename", "file", "name"])?,
         sha256: find(&["sha256", "hash", "digest"])?,
         size_bytes: find(&["bytes", "size", "size_bytes"]),
-        method: find(&["method", "source", "kind"])?,
+        method: find(&["method", "source", "kind", "role"])?,
         url: find(&["url", "target", "uri"])?,
         extra: find(&["content_type", "mime", "note", "status", "extra"]),
     })
@@ -364,9 +364,14 @@ fn parse_method_capture(method: &str) -> (Option<String>, ProvisoLayerKind) {
         Some((b, id)) if !id.trim().is_empty() => (b, Some(id.trim().to_owned())),
         _ => (method, None),
     };
-    let kind = if base.ends_with(":extracted") {
+    let lower = base.trim().to_ascii_lowercase();
+    let kind = if lower.ends_with(":extracted")
+        || lower.ends_with(":text")
+        || lower.ends_with(":extracted_text")
+        || matches!(lower.as_str(), "extracted" | "text" | "extracted_text")
+    {
         ProvisoLayerKind::Extracted
-    } else if base.ends_with(":screenshot") {
+    } else if lower.ends_with(":screenshot") || lower == "screenshot" {
         ProvisoLayerKind::Screenshot
     } else {
         ProvisoLayerKind::Raw
@@ -398,7 +403,8 @@ pub(crate) fn resolve_archive_roots_for_toml(
                 ),
             )
             .with_suggestion(format!(
-                "Run `fes library trust '{}'` (updates trusted_library_files in {cfg_hint}) before using external archive roots.",
+                "Run `fes library trust '{}'` (updates trusted_library_files in {cfg_hint}), or set `FES2_TRUSTED_LIBRARY_FILES='{}'` for CI/ephemeral runs before using external archive roots.",
+                canonical_toml.display(),
                 canonical_toml.display()
             )));
         }
@@ -437,9 +443,11 @@ pub(crate) fn resolve_archive_roots_for_kb(
                     canon_kb.display()
                 ),
             )
-            .with_suggestion(
-                "Declare external archive roots in a trusted .fes2-library.toml or keep archive paths inside the KB.",
-            ));
+            .with_suggestion(format!(
+                "Declare external archive roots in `.fes2-library.toml` using TOML (`[archives.{name}]\\npath = \"{}\"\\nkind = \"{}\"`), then run `fes library trust`; `kb.yaml` `archives:` paths must stay inside the KB root.",
+                spec.path,
+                spec.kind.as_str()
+            )));
         }
         out.insert(
             name.clone(),
@@ -533,7 +541,7 @@ fn is_valid_env_name(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-fn lexically_clean_path(path: &Path) -> PathBuf {
+pub(crate) fn lexically_clean_path(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for comp in path.components() {
         match comp {

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum CliArtifactLayerKind {
-    #[value(alias = "extracted_text", alias = "extracted")]
+    #[value(alias = "extracted_text", alias = "extracted", alias = "text")]
     ExtractedText,
     #[value(alias = "ocr_text", alias = "ocr")]
     OcrText,
@@ -43,7 +43,7 @@ pub enum ArtifactSubcommand {
         /// Optional knowledge base name
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,
-        /// External archive root name configured in `.fes2-library.toml` or `kb.yaml` (zero-copy)
+        /// Archive root name configured in `.fes2-library.toml` (external or in-tree) or `kb.yaml` (in-KB only) for zero-copy attach
         #[arg(long = "archive-root")]
         archive_root: Option<String>,
         /// SHA-256 digest in `--archive-root` (`sha256:<hex>` or `<64-hex>`)

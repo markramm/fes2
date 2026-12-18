@@ -2,6 +2,7 @@ use crate::library::{
     load_kb_handle, try_insert_kb_handle, KbMountOptions, KbPathConfig, LibraryContext,
     LocalLibraryToml, UserConfigToml,
 };
+use crate::library_archives_parse::lexically_clean_path;
 use crate::library_cache::{
     active_config_path_hint, compute_cache_db_path, env_non_empty, io_kind_to_error_code,
     load_user_config, resolve_config_kb_path,
@@ -9,7 +10,7 @@ use crate::library_cache::{
 use fes2_model::{validate_safe_name, EntryId, ErrorCode, FesError, UnreadableKb};
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 enum DiscoveryPlan {
     NamedUserLibrary {
@@ -184,6 +185,11 @@ fn resolve_discovery_plan(cwd: &Path, explicit_cwd: bool) -> Result<DiscoveryPla
         return Err(cfg_err);
     }
 
+    if crate::library_schemaless::is_code_repo_root(&canonical_cwd) {
+        return Err(crate::library_schemaless::code_repo_not_found_error(
+            &canonical_cwd,
+        ));
+    }
     if crate::library_schemaless::dir_contains_kb_markdown_files(&canonical_cwd) {
         return Ok(plan_for_kb_dir(canonical_cwd, user_cfg, missing_config_err));
     }
@@ -363,24 +369,6 @@ pub(crate) fn find_ancestor_file(start: &Path, filename: &str) -> Option<PathBuf
     None
 }
 
-fn lexically_clean_path(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for comp in path.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
-                    out.pop();
-                } else {
-                    out.push(comp);
-                }
-            }
-            Component::Normal(_) | Component::RootDir | Component::Prefix(_) => out.push(comp),
-        }
-    }
-    out
-}
-
 fn toml_parent_dir(toml_path: &Path) -> &Path {
     toml_path
         .parent()
@@ -532,17 +520,16 @@ fn collect_user_library_roots(
 
 fn trust_violation_error(canonical_toml: &Path, resolved: &Path, kb_name: &str) -> FesError {
     let cfg_hint = active_config_path_hint();
+    let toml_disp = canonical_toml.display();
     FesError::new(
         ErrorCode::LibraryTrustViolation,
         format!(
-            ".fes2-library.toml at '{}' references outside path '{}' for KB '{kb_name}'",
-            canonical_toml.display(),
+            ".fes2-library.toml at '{toml_disp}' references outside path '{}' for KB '{kb_name}'",
             resolved.display()
         ),
     )
     .with_suggestion(format!(
-        "Run `fes library trust '{}'` (or add it to trusted_library_files in {cfg_hint} / set FES2_TRUSTED_LIBRARY_FILES), or run from inside '{}'.",
-        canonical_toml.display(),
+        "Run `fes library trust '{toml_disp}'` (updates trusted_library_files in {cfg_hint}), or set `FES2_TRUSTED_LIBRARY_FILES='{toml_disp}'` for CI/ephemeral runs, or run from inside '{}'.",
         resolved.display()
     ))
 }

@@ -7,7 +7,58 @@ const MAX_SCAN_DEPTH: usize = 4;
 const MAX_SCAN_ENTRIES: usize = 500;
 
 /// Standard repository documentation filenames ignored during schema-less KB auto-detection.
-const REPO_DOC_FILENAMES: &[&str] = &["readme.md", "changelog.md", "contributing.md", "license.md"];
+const REPO_DOC_FILENAMES: &[&str] = &[
+    "readme.md",
+    "changelog.md",
+    "contributing.md",
+    "license.md",
+    "agents.md",
+    "claude.md",
+    "security.md",
+    "code_of_conduct.md",
+];
+
+/// Non-hidden build/dependency directories skipped during schema-less auto-detection.
+const SCHEMALESS_IGNORED_DIRS: &[&str] = &[
+    "target",
+    "node_modules",
+    "venv",
+    "dist",
+    "build",
+    "__pycache__",
+    "vendor",
+];
+
+/// Markers indicating a code repository root that should not be silently auto-opened as a
+/// schema-less KB when neither `kb.yaml` nor `.fes2-library.toml` is present.
+const CODE_REPO_MARKERS: &[&str] = &[
+    "Cargo.toml",
+    "package.json",
+    "pyproject.toml",
+    "go.mod",
+    ".git",
+];
+
+/// Returns `true` when `dir` looks like a code repository root (e.g. contains `Cargo.toml`,
+/// `package.json`, `pyproject.toml`, `go.mod`, or `.git`) without `kb.yaml`/`.fes2-library.toml`.
+pub(crate) fn is_code_repo_root(dir: &Path) -> bool {
+    CODE_REPO_MARKERS
+        .iter()
+        .any(|marker| std::fs::symlink_metadata(dir.join(marker)).is_ok())
+}
+
+pub(crate) fn code_repo_not_found_error(canonical_cwd: &Path) -> fes2_model::FesError {
+    fes2_model::FesError::new(
+        fes2_model::ErrorCode::KbNotFound,
+        format!(
+            "no kb.yaml or .fes2-library.toml found at or above '{}'; refusing to auto-open code repository root as a schema-less KB",
+            canonical_cwd.display()
+        ),
+    )
+    .with_suggestion(
+        "Run `fes init` to create a KB here, add a `.fes2-library.toml`, cd into a KB folder, or pass `-C <dir>` to explicitly open a schema-less Markdown directory.",
+    )
+}
 
 /// Derives a safe KB name from a directory's basename when `kb.yaml` is absent or omits `name:`.
 pub(crate) fn derive_kb_name_from_dir(kb_dir: &Path) -> String {
@@ -79,7 +130,7 @@ fn scan_for_kb_md(current: &Path, depth: usize, visited: &mut usize) -> bool {
         }
         if meta.is_dir() {
             if name_str.eq_ignore_ascii_case("_templates")
-                || matches!(name_str.as_str(), "target" | "node_modules")
+                || SCHEMALESS_IGNORED_DIRS.contains(&name_str.as_str())
                 || path.join("kb.yaml").is_file()
                 || path.join(".fes2-library.toml").is_file()
             {

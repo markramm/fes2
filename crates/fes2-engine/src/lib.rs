@@ -17,6 +17,7 @@ mod lint_schema;
 mod lint_topology;
 mod ops_artifact;
 mod ops_artifact_proviso;
+mod ops_artifact_proviso_parse;
 mod ops_artifact_slice;
 mod ops_artifact_store;
 mod ops_artifact_verify;

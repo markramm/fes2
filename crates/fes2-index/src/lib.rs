@@ -12,6 +12,7 @@ pub mod neighbors;
 pub mod protocol_read;
 mod protocol_store;
 pub mod query;
+mod query_date_sql;
 mod query_facets;
 pub mod query_graph;
 mod query_graph_algo;

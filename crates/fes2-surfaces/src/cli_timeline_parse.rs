@@ -1,3 +1,4 @@
+use fes2_model::param_bounds::parse_relative_duration_secs;
 use fes2_model::{ErrorCode, FesError};
 
 pub(crate) type TimelineBound = (String, i64, i64);
@@ -76,13 +77,17 @@ pub(crate) fn parse_timeline_bound(raw: &str, is_upper: bool) -> Result<Timeline
             return Ok((t.to_owned(), start, start + 86_400));
         }
     }
+    if let Some(dur_secs) = parse_relative_duration_secs(t) {
+        let cutoff = chrono::Utc::now().timestamp().saturating_sub(dur_secs);
+        return Ok((t.to_owned(), cutoff, cutoff.saturating_add(1)));
+    }
     if let Some(utc_s) = parse_rfc3339_epoch(t) {
         return Ok((t.to_owned(), utc_s, utc_s + 1));
     }
     Err(FesError::new(
         ErrorCode::InvalidArgument,
         format!(
-            "invalid timeline date/range bound '{raw}'; expected YYYY, YYYY-MM, YYYY-MM-DD, or RFC3339"
+            "invalid timeline date/range bound '{raw}'; expected YYYY, YYYY-MM, YYYY-MM-DD, RFC3339, or relative duration (e.g. 15m, 1h, 7d)"
         ),
     ))
 }

@@ -286,9 +286,44 @@ pub fn validate_iso_date_or_rfc3339(raw: &str, field: &str) -> Result<(), FesErr
     Ok(())
 }
 
-/// Validates a query date bound (`YYYY`, `YYYY-MM`, strict `YYYY-MM-DD`, or RFC3339).
+/// Maximum supported relative duration span (100 years in seconds) to avoid timestamp overflow.
+const MAX_RELATIVE_DURATION_SECS: i64 = 100 * 366 * 86_400;
+
+/// Parses a positive relative duration (`<N><s|m|h|d|w>`, e.g. `15m`, `1h`, `24h`, `7d`) into
+/// seconds. Returns `None` for non-duration strings, zero, or out-of-range durations.
+pub fn parse_relative_duration_secs(raw: &str) -> Option<i64> {
+    let trimmed = raw.trim();
+    if trimmed.len() < 2 {
+        return None;
+    }
+    let unit = *trimmed.as_bytes().last()?;
+    let digits = &trimmed[..trimmed.len() - 1];
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let count = digits.parse::<i64>().ok()?;
+    if count <= 0 {
+        return None;
+    }
+    let mult: i64 = match unit.to_ascii_lowercase() {
+        b's' => 1,
+        b'm' => 60,
+        b'h' => 3_600,
+        b'd' => 86_400,
+        b'w' => 7 * 86_400,
+        _ => return None,
+    };
+    let secs = count.checked_mul(mult)?;
+    (secs <= MAX_RELATIVE_DURATION_SECS).then_some(secs)
+}
+
+/// Validates a query date bound (`YYYY`, `YYYY-MM`, strict `YYYY-MM-DD`, RFC3339, or relative
+/// duration like `15m`, `1h`, `24h`, `7d`).
 pub fn validate_query_date_bound(raw: &str, field: &str) -> Result<(), FesError> {
     let trimmed = raw.trim();
+    if parse_relative_duration_secs(trimmed).is_some() {
+        return Ok(());
+    }
     if trimmed.len() == 4 && trimmed.bytes().all(|b| b.is_ascii_digit()) {
         return Ok(());
     }
@@ -308,7 +343,7 @@ pub fn validate_query_date_bound(raw: &str, field: &str) -> Result<(), FesError>
     Err(FesError::new(
         ErrorCode::InvalidArgument,
         format!(
-            "invalid {field} date '{raw}'; expected YYYY, YYYY-MM, YYYY-MM-DD, or RFC3339 timestamp"
+            "invalid {field} date '{raw}'; expected YYYY, YYYY-MM, YYYY-MM-DD, RFC3339 timestamp, or relative duration (e.g. 15m, 1h, 7d)"
         ),
     ))
 }
@@ -437,10 +472,10 @@ pub fn invalid_enum_error(kind: &str, raw: &str, allowed: &[&str]) -> FesError {
 #[cfg(test)]
 mod tests {
     use super::{
-        unknown_argument_error, validate_budget_words, validate_iso_date_or_rfc3339,
-        validate_lease_ttl_secs, validate_neighbor_depth, validate_non_empty_title,
-        validate_query_date_bound, validate_query_limit, MAX_LEASE_TTL_SECS, MAX_NEIGHBOR_DEPTH,
-        MAX_QUERY_LIMIT,
+        parse_relative_duration_secs, unknown_argument_error, validate_budget_words,
+        validate_iso_date_or_rfc3339, validate_lease_ttl_secs, validate_neighbor_depth,
+        validate_non_empty_title, validate_query_date_bound, validate_query_limit,
+        MAX_LEASE_TTL_SECS, MAX_NEIGHBOR_DEPTH, MAX_QUERY_LIMIT,
     };
     use crate::error::ErrorCode;
 
@@ -492,6 +527,19 @@ mod tests {
         assert!(validate_iso_date_or_rfc3339("not-a-date", "as_of").is_err());
         assert!(validate_query_date_bound("2026", "since").is_ok());
         assert!(validate_query_date_bound("2026-04", "since").is_ok());
+        assert!(validate_query_date_bound("15m", "since").is_ok());
+        assert!(validate_query_date_bound("1h", "since").is_ok());
+        assert!(validate_query_date_bound("24h", "since").is_ok());
+        assert!(validate_query_date_bound("7d", "since").is_ok());
+        assert!(validate_query_date_bound("2w", "since").is_ok());
+        assert_eq!(parse_relative_duration_secs("30s"), Some(30));
+        assert_eq!(parse_relative_duration_secs("15M"), Some(900));
+        assert_eq!(parse_relative_duration_secs("1h"), Some(3_600));
+        assert_eq!(parse_relative_duration_secs("7d"), Some(7 * 86_400));
+        assert_eq!(parse_relative_duration_secs("0m"), None);
+        assert_eq!(parse_relative_duration_secs("-5m"), None);
+        assert_eq!(parse_relative_duration_secs("yesterday"), None);
+        assert!(validate_query_date_bound("0m", "since").is_err());
         assert!(validate_query_date_bound("2026-13", "since").is_err());
         assert!(validate_query_date_bound("yesterday", "since").is_err());
 

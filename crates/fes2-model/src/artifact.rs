@@ -52,7 +52,7 @@ impl ArtifactLayerKind {
 
     pub fn parse(raw: &str) -> Result<Self, FesError> {
         match raw.trim().to_ascii_lowercase().replace('-', "_").as_str() {
-            "extracted_text" | "extracted" => Ok(Self::ExtractedText),
+            "extracted_text" | "extracted" | "text" => Ok(Self::ExtractedText),
             "ocr_text" | "ocr" => Ok(Self::OcrText),
             "transcript" => Ok(Self::Transcript),
             "table_csv" | "csv" => Ok(Self::TableCsv),

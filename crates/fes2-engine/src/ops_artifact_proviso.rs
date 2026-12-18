@@ -2,15 +2,19 @@
 
 use crate::authz::ScopedLibrary;
 use crate::fs_lock::KbWriteLock;
+use crate::library::KbHandle;
 use crate::library_archives::{
-    normalize_sha256_hex, resolve_configured_archive_hash, ConfiguredArchiveRoot,
-    ProvisoManifestArchive,
+    resolve_configured_archive_hash, ConfiguredArchiveRoot, ProvisoManifestArchive,
 };
 use crate::ops_artifact::{
     clean_opt, compute_staleness_delta, resolve_archive_root_by_name, same_opt_sha256_ref,
     same_sha256_ref, verify_archive_blob_must_pass,
 };
-use crate::ops_artifact_store::{append_artifact_manifest_records, read_artifact_manifest_records};
+use crate::ops_artifact_proviso_parse::{parse_proviso_ingest_payload, ParsedProvisoIngest};
+use crate::ops_artifact_store::{
+    append_artifact_manifest_records, read_artifact_manifest_records, store_local_blob_from_bytes,
+};
+use crate::sha256::sha256_bytes_hex;
 use chrono::{DateTime, Utc};
 use fes2_index::SqliteIndex;
 use fes2_model::{
@@ -18,7 +22,6 @@ use fes2_model::{
     ArtifactIngestProvisoRequest, ArtifactLayerKind, ArtifactLayerRecord, ArtifactRecordKind,
     ArtifactStorageLocation, Capability, ErrorCode, FesError,
 };
-use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub fn exec_artifact_ingest_proviso(
@@ -49,7 +52,8 @@ pub fn exec_artifact_ingest_proviso(
     let existing = read_artifact_manifest_records(handle)?;
     let prev_sup = compute_superseded_layers(&existing);
     let actor = scoped.principal().actor.clone();
-    let new_records = build_zero_copy_proviso_records(
+    let (new_records, created_blobs) = build_proviso_records(
+        handle,
         root,
         &parsed,
         req.processor.as_deref(),
@@ -97,141 +101,21 @@ pub fn exec_artifact_ingest_proviso(
     let (superseded_layers, stale_entries) =
         compute_staleness_delta(scoped, handle, index, &prev_sup, &combined)?;
 
+    let zero_copy = new_records
+        .iter()
+        .all(|r| matches!(r.location, ArtifactStorageLocation::ArchiveRef { .. }));
+
     Ok(ArtifactAttachOutcome {
         library: scoped.library_name().to_owned(),
         kb: handle.name().to_owned(),
         source_hash,
         layer_hash: primary_layer_hash,
-        zero_copy: true,
-        created_blobs: 0,
+        zero_copy,
+        created_blobs,
         records: new_records,
         superseded_layers,
         stale_entries,
     })
-}
-
-struct ParsedProvisoIngest {
-    raw_sha256: Option<String>,
-    extracted_sha256: Option<String>,
-    screenshot_sha256: Option<String>,
-    capture_id: Option<String>,
-    source_ref: Option<String>,
-    processor: Option<String>,
-    verbatim_text_layer: Option<bool>,
-    extra_layers: Vec<ProvisoExtraLayer>,
-}
-
-struct ProvisoExtraLayer {
-    sha256: String,
-    kind: ArtifactLayerKind,
-    processor: Option<String>,
-    verbatim_text_layer: Option<bool>,
-    supersedes_layer_hash: Option<String>,
-}
-
-fn parse_proviso_ingest_payload(root: &Value) -> Result<ParsedProvisoIngest, FesError> {
-    if !root.is_object() {
-        return Err(FesError::new(
-            ErrorCode::ValidationFailed,
-            "Proviso ingest payload must be a JSON object",
-        ));
-    }
-    let raw_sha256 = pick_str(root, &["raw_sha256", "source_hash"])
-        .or_else(|| {
-            root.get("archived")
-                .and_then(|a| a.get("raw"))
-                .and_then(|r| pick_str(r, &["sha256"]))
-        })
-        .or_else(|| {
-            root.get("results")
-                .and_then(Value::as_array)
-                .and_then(|arr| arr.first())
-                .and_then(|r| pick_str(r, &["raw_sha256"]))
-        })
-        .map(|s| normalize_sha256_hex(&s))
-        .transpose()?;
-
-    let extracted_sha256 = root
-        .get("archived")
-        .and_then(|a| a.get("extracted"))
-        .and_then(|e| pick_str(e, &["sha256"]))
-        .or_else(|| pick_str(root, &["extracted_sha256", "layer_hash"]))
-        .map(|s| normalize_sha256_hex(&s))
-        .transpose()?;
-
-    let screenshot_sha256 = root
-        .get("archived")
-        .and_then(|a| a.get("screenshot"))
-        .and_then(|s| pick_str(s, &["sha256"]))
-        .or_else(|| pick_str(root, &["screenshot_sha256"]))
-        .map(|s| normalize_sha256_hex(&s))
-        .transpose()?;
-
-    let capture_id = pick_str(root, &["capture_id"]).or_else(|| {
-        root.get("archived")
-            .and_then(|a| pick_str(a, &["capture_id"]))
-    });
-
-    if raw_sha256.is_none() && capture_id.is_none() {
-        return Err(FesError::new(
-            ErrorCode::ValidationFailed,
-            "Proviso ingest payload requires 'raw_sha256', 'archived.raw.sha256', or 'capture_id'",
-        ));
-    }
-
-    let source_ref = pick_str(root, &["target", "url"]).or_else(|| {
-        root.get("results")
-            .and_then(Value::as_array)
-            .and_then(|arr| arr.first())
-            .and_then(|r| pick_str(r, &["url"]))
-    });
-    let prov = root.get("provenance");
-    let verbatim_text_layer = prov
-        .and_then(|p| p.get("verbatim_text_layer"))
-        .or_else(|| root.get("verbatim_text_layer"))
-        .and_then(Value::as_bool);
-    let processor = prov
-        .and_then(|p| pick_str(p, &["extractor", "processor"]))
-        .or_else(|| pick_str(root, &["extractor", "processor"]));
-    let extra_layers = parse_extra_layers(root)?;
-
-    Ok(ParsedProvisoIngest {
-        raw_sha256,
-        extracted_sha256,
-        screenshot_sha256,
-        capture_id,
-        source_ref,
-        processor,
-        verbatim_text_layer,
-        extra_layers,
-    })
-}
-
-fn parse_extra_layers(root: &Value) -> Result<Vec<ProvisoExtraLayer>, FesError> {
-    let mut extra_layers = Vec::new();
-    let Some(arr) = root.get("layers").and_then(Value::as_array) else {
-        return Ok(extra_layers);
-    };
-    for item in arr {
-        let Some(sha_raw) = pick_str(item, &["sha256", "layer_hash"]) else {
-            continue;
-        };
-        let sha256 = normalize_sha256_hex(&sha_raw)?;
-        let kind_raw =
-            pick_str(item, &["kind", "layer_kind"]).unwrap_or_else(|| "extracted_text".to_owned());
-        let kind = ArtifactLayerKind::parse(&kind_raw)?;
-        let sup = pick_str(item, &["supersedes_layer_hash", "supersedes"])
-            .map(|s| normalize_sha256_ref(&s))
-            .transpose()?;
-        extra_layers.push(ProvisoExtraLayer {
-            sha256,
-            kind,
-            processor: pick_str(item, &["processor", "extractor"]),
-            verbatim_text_layer: item.get("verbatim_text_layer").and_then(Value::as_bool),
-            supersedes_layer_hash: sup,
-        });
-    }
-    Ok(extra_layers)
 }
 
 fn select_proviso_archive_root<'a>(
@@ -251,7 +135,7 @@ fn select_proviso_archive_root<'a>(
             "no external archive roots configured for zero-copy Proviso ingest",
         )
         .with_suggestion(
-            "Declare an archive root (e.g. `archives: { proviso: { path: \"$PROVISO_ARCHIVE\", kind: proviso_manifest } }`) in a trusted `.fes2-library.toml` or `kb.yaml`.",
+            "Declare an archive root in `.fes2-library.toml` using TOML (`[archives.proviso]\\npath = \"$PROVISO_ARCHIVE\"\\nkind = \"proviso_manifest\"`) and trust it with `fes library trust`. Note: `kb.yaml` `archives:` paths must stay inside the KB root.",
         ));
     }
     let mut ordered: Vec<&ConfiguredArchiveRoot> = archives
@@ -295,6 +179,7 @@ fn select_proviso_archive_root<'a>(
 }
 
 struct ProvisoLayerCtx<'a> {
+    handle: &'a KbHandle,
     root: &'a ConfiguredArchiveRoot,
     source_hash: &'a str,
     source_ref: Option<&'a str>,
@@ -304,13 +189,14 @@ struct ProvisoLayerCtx<'a> {
     actor: &'a str,
 }
 
-fn build_zero_copy_proviso_records(
+fn build_proviso_records(
+    handle: &KbHandle,
     root: &ConfiguredArchiveRoot,
     parsed: &ParsedProvisoIngest,
     processor_override: Option<&str>,
     supersedes_override: Option<&str>,
     actor: &str,
-) -> Result<Vec<ArtifactLayerRecord>, FesError> {
+) -> Result<(Vec<ArtifactLayerRecord>, usize), FesError> {
     let now = Utc::now();
     let archive_opt = open_proviso_archive_if_applicable(root)?;
     let (raw_record, cap_id, source_ref) =
@@ -322,6 +208,7 @@ fn build_zero_copy_proviso_records(
         .or_else(|| parsed.processor.clone())
         .or_else(|| Some("proviso".to_owned()));
     let lctx = ProvisoLayerCtx {
+        handle,
         root,
         source_hash: &source_hash,
         source_ref: source_ref.as_deref(),
@@ -330,14 +217,14 @@ fn build_zero_copy_proviso_records(
         now,
         actor,
     };
-    append_proviso_derived_layers(
+    let created_blobs = append_proviso_derived_layers(
         &lctx,
         archive_opt.as_ref(),
         parsed,
         supersedes_override,
         &mut out,
     )?;
-    Ok(out)
+    Ok((out, created_blobs))
 }
 
 fn open_proviso_archive_if_applicable(
@@ -437,26 +324,53 @@ fn append_proviso_derived_layers(
     parsed: &ParsedProvisoIngest,
     supersedes_override: Option<&str>,
     out: &mut Vec<ArtifactLayerRecord>,
-) -> Result<(), FesError> {
+) -> Result<usize, FesError> {
     let triple = lctx
         .capture_id
         .and_then(|cid| archive_opt.and_then(|a| a.capture_triple(cid)));
-    let extracted_hex = parsed
-        .extracted_sha256
-        .clone()
-        .or_else(|| triple.and_then(|t| t.extracted.as_ref().map(|e| e.sha256.clone())));
+    let mut extracted_hex = parsed.extracted_sha256.clone();
     let screenshot_hex = parsed
         .screenshot_sha256
         .clone()
         .or_else(|| triple.and_then(|t| t.screenshot.as_ref().map(|e| e.sha256.clone())));
 
+    let mut created_blobs = 0usize;
     let mut seen: BTreeSet<(String, ArtifactLayerKind)> = BTreeSet::new();
+    let mut attached_inline = false;
+
+    if extracted_hex.is_none() {
+        if let Some(inline_text) = parsed.inline_text.as_deref() {
+            let inline_hex = sha256_bytes_hex(inline_text.as_bytes());
+            if resolve_configured_archive_hash(lctx.root, &inline_hex)
+                .ok()
+                .flatten()
+                .is_some()
+            {
+                extracted_hex = Some(inline_hex);
+            } else {
+                let kind = text_layer_kind(parsed.verbatim_text_layer);
+                let (rec, created) = build_inline_text_layer_record(
+                    lctx,
+                    inline_text,
+                    kind,
+                    parsed.verbatim_text_layer,
+                    supersedes_override,
+                )?;
+                if created {
+                    created_blobs += 1;
+                }
+                seen.insert((inline_hex, kind));
+                out.push(rec);
+                attached_inline = true;
+            }
+        }
+    }
+    if extracted_hex.is_none() && !attached_inline {
+        extracted_hex = triple.and_then(|t| t.extracted.as_ref().map(|e| e.sha256.clone()));
+    }
+
     if let Some(ext_hex) = extracted_hex {
-        let kind = if parsed.verbatim_text_layer == Some(false) {
-            ArtifactLayerKind::OcrText
-        } else {
-            ArtifactLayerKind::ExtractedText
-        };
+        let kind = text_layer_kind(parsed.verbatim_text_layer);
         let rec = build_archive_layer_record(
             lctx,
             &ext_hex,
@@ -475,20 +389,80 @@ fn append_proviso_derived_layers(
         out.push(rec);
     }
     for extra in &parsed.extra_layers {
-        if !seen.insert((extra.sha256.clone(), extra.kind)) {
+        let is_text_layer = matches!(
+            extra.kind,
+            ArtifactLayerKind::ExtractedText
+                | ArtifactLayerKind::OcrText
+                | ArtifactLayerKind::Transcript
+        );
+        let effective_vtl = extra.verbatim_text_layer.or_else(|| {
+            is_text_layer
+                .then_some(parsed.verbatim_text_layer)
+                .flatten()
+        });
+        let effective_kind =
+            if extra.kind == ArtifactLayerKind::ExtractedText && effective_vtl == Some(false) {
+                ArtifactLayerKind::OcrText
+            } else {
+                extra.kind
+            };
+        if !seen.insert((extra.sha256.clone(), effective_kind)) {
             continue;
         }
         let rec = build_archive_layer_record(
             lctx,
             &extra.sha256,
-            extra.kind,
+            effective_kind,
             extra.processor.as_deref().or(lctx.processor),
-            extra.verbatim_text_layer.or(parsed.verbatim_text_layer),
+            effective_vtl,
             extra.supersedes_layer_hash.as_deref(),
         )?;
         out.push(rec);
     }
-    Ok(())
+    Ok(created_blobs)
+}
+
+const fn text_layer_kind(verbatim_text_layer: Option<bool>) -> ArtifactLayerKind {
+    if matches!(verbatim_text_layer, Some(false)) {
+        ArtifactLayerKind::OcrText
+    } else {
+        ArtifactLayerKind::ExtractedText
+    }
+}
+
+fn build_inline_text_layer_record(
+    lctx: &ProvisoLayerCtx<'_>,
+    inline_text: &str,
+    kind: ArtifactLayerKind,
+    verbatim_text_layer: Option<bool>,
+    supersedes_layer_hash: Option<&str>,
+) -> Result<(ArtifactLayerRecord, bool), FesError> {
+    let stored = store_local_blob_from_bytes(lctx.handle, inline_text.as_bytes())?;
+    if supersedes_layer_hash.is_some_and(|sup| same_sha256_ref(sup, &stored.sha256_ref)) {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("layer '{}' cannot supersede itself", stored.sha256_ref),
+        ));
+    }
+    let rec = ArtifactLayerRecord {
+        record_kind: ArtifactRecordKind::Layer,
+        source_hash: lctx.source_hash.to_owned(),
+        layer_hash: Some(stored.sha256_ref),
+        layer_kind: Some(kind),
+        processor: lctx.processor.map(str::to_owned),
+        verbatim_text_layer,
+        source_ref: lctx.source_ref.map(str::to_owned),
+        capture_id: lctx.capture_id.map(str::to_owned),
+        supersedes_layer_hash: supersedes_layer_hash.map(str::to_owned),
+        size_bytes: stored.size_bytes,
+        location: ArtifactStorageLocation::LocalBlob {
+            rel_path: stored.rel_path,
+        },
+        attached_at: lctx.now,
+        actor: lctx.actor.to_owned(),
+        data: BTreeMap::new(),
+    };
+    Ok((rec, stored.created))
 }
 
 fn build_archive_layer_record(
@@ -533,16 +507,4 @@ fn build_archive_layer_record(
         actor: lctx.actor.to_owned(),
         data: BTreeMap::new(),
     })
-}
-
-fn pick_str(root: &Value, keys: &[&str]) -> Option<String> {
-    for key in keys {
-        if let Some(s) = root.get(*key).and_then(Value::as_str) {
-            let trimmed = s.trim();
-            if !trimmed.is_empty() {
-                return Some(trimmed.to_owned());
-            }
-        }
-    }
-    None
 }

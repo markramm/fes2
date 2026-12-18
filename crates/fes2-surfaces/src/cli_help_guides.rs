@@ -46,7 +46,7 @@ Every knowledge base is anchored by a `kb.yaml` (`version: 2`) at its root.
   relations: { ... }              # Typed graph edges + topologies
   types: { ... }                  # Declared entry types, fields, protocols, state machines
   orient_profiles: { ... }        # Budgeted role context bundles (`fes orient <profile> <id>`)
-  archives: { ... }               # External artifact/Proviso archive roots
+  archives: { ... }               # In-KB artifact archive roots (put external roots in .fes2-library.toml)
 
 2. FIELD TYPES (universal base fields: required id, title, type; optional summary, tags, aliases)
   text, select (options: [...]), number, boolean, date, timestamp, sequence, ref, ref_list, list, object, any
