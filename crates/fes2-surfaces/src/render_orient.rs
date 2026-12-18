@@ -1,7 +1,8 @@
-use crate::render::{epistemic_badge, RenderOptions};
+use crate::render::RenderView;
 use crate::render_sanitize::{
     is_id_or_ref_value, sanitize_terminal_inline as s_in, sanitize_terminal_multiline as s_ml,
 };
+use crate::render_style::{format_lease_expiry, style_bold, style_dim, styled_epistemic_badge};
 use fes2_model::{EntryProjection, LeftOutItem, OrientOutcome, VerificationStatus};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -10,7 +11,7 @@ const MAX_SUMMARY_TYPE_FIELDS: usize = 6;
 const MAX_LEFT_OUT_TEXT_ITEMS: usize = 15;
 const MAX_LINKED_FIELD_VALUE_CHARS: usize = 120;
 
-pub(crate) fn render_orient_text(o: &OrientOutcome, terminal: RenderOptions) -> String {
+pub(crate) fn render_orient_text(o: &OrientOutcome, view: RenderView) -> String {
     if o.cold_copy {
         return o
             .focal_entry
@@ -36,12 +37,12 @@ pub(crate) fn render_orient_text(o: &OrientOutcome, terminal: RenderOptions) -> 
             .map(|r| format!(" run={}", s_in(r)))
             .unwrap_or_default();
         lines.push(format!(
-            "lease: {}:{} worker={}{} expires={} (release: fes queue release {}:{} --worker {})",
+            "lease: {}:{} worker={}{} {} (release: fes queue release {}:{} --worker {})",
             s_in(&lease.kb),
             s_in(&lease.id),
             s_in(&lease.worker_id),
             run_tag,
-            lease.expires_at,
+            format_lease_expiry(lease.expires_at),
             s_in(&lease.kb),
             s_in(&lease.id),
             s_in(&lease.worker_id)
@@ -58,7 +59,7 @@ pub(crate) fn render_orient_text(o: &OrientOutcome, terminal: RenderOptions) -> 
     for kb in &o.kbs {
         render_orient_kb_summary(kb, &mut lines);
     }
-    render_orient_focal_and_sections(o, terminal, &mut lines);
+    render_orient_focal_and_sections(o, view, &mut lines);
     render_left_out_text(&o.left_out, &mut lines);
     lines.join("\n")
 }
@@ -255,28 +256,35 @@ fn render_orient_kb_summary(kb: &fes2_model::KbOrientSummary, lines: &mut Vec<St
     }
 }
 
-fn render_orient_focal_and_sections(
-    o: &OrientOutcome,
-    terminal: RenderOptions,
-    lines: &mut Vec<String>,
-) {
+fn render_orient_focal_and_sections(o: &OrientOutcome, view: RenderView, lines: &mut Vec<String>) {
+    let terminal = view.terminal;
+    let color = view.color;
+    let show_hashes = !terminal.is_tty || view.verbose;
     if let Some(focal) = &o.focal_entry {
         let index_tag = if focal.from_index {
             " [from_index]"
         } else {
             ""
         };
-        lines.push(format!(
-            "\n=== Focal Entry: {} [{}] ({}){} ===",
-            s_in(&focal.entry_ref),
-            epistemic_badge(focal.epistemic.state),
-            s_in(&focal.path),
-            index_tag
-        ));
-        if !focal.content_hash.is_empty() {
+        let badge = styled_epistemic_badge(focal.epistemic.state, color);
+        if terminal.is_tty && !view.verbose && !focal.title.trim().is_empty() {
+            lines.push(format!(
+                "\n{}  {} [{badge}]{index_tag}",
+                style_bold(&s_in(&focal.title), color),
+                style_dim(&s_in(&focal.entry_ref), color),
+            ));
+        } else {
+            lines.push(format!(
+                "\n=== Focal Entry: {} [{badge}] ({}){} ===",
+                s_in(&focal.entry_ref),
+                s_in(&focal.path),
+                index_tag
+            ));
+        }
+        if show_hashes && !focal.content_hash.is_empty() {
             lines.push(format!("content_hash: {}", s_in(&focal.content_hash)));
         }
-        if focal.body_truncated && !focal.frontmatter_hash.is_empty() {
+        if show_hashes && focal.body_truncated && !focal.frontmatter_hash.is_empty() {
             lines.push(format!(
                 "frontmatter_hash: {}",
                 s_in(&focal.frontmatter_hash)
@@ -310,7 +318,7 @@ fn render_orient_focal_and_sections(
             lines.push(format!(
                 "  - {} [{}] ({}) — {}",
                 s_in(&h.entry_ref),
-                epistemic_badge(h.epistemic_state),
+                styled_epistemic_badge(h.epistemic_state, color),
                 s_in(&h.entry_type),
                 s_in(&h.title)
             ));

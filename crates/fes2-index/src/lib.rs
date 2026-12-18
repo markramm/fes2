@@ -1,6 +1,7 @@
 //! SQLite WAL derived index, FTS5/facets, `SearchBackend` seam, and truth-functional epistemic propagation.
 
 mod cache_inspect;
+mod complete;
 pub mod epistemic;
 mod epistemic_sql;
 mod fs_scan;

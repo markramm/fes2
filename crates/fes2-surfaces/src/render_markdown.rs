@@ -52,10 +52,10 @@ pub(crate) fn render_markdown_outcome(outcome: &Outcome, view: RenderView) -> St
         Outcome::Init(i) => {
             let types: Vec<String> = i.types.iter().map(|t| s_in(t)).collect();
             format!(
-                "## Initialized `{}`\n\n- Path: `{}`\n- Template: `{:?}`\n- Types: `{}`",
+                "## Initialized `{}`\n\n- Path: `{}`\n- Template: `{}`\n- Types: `{}`",
                 s_in(&i.kb),
                 s_in(&i.path),
-                i.template,
+                i.template.as_str(),
                 types.join("`, `")
             )
         }
@@ -180,8 +180,8 @@ fn render_query_markdown(q: &QueryOutcome) -> String {
         format!("## Query Results (`{}`)", s_in(&q.library)),
         String::new(),
         format!(
-            "- Match: `{:?}` | Total: {} | Searched: {}{not_searched_tag}{unreadable_tag}",
-            q.match_verdict,
+            "- Match: `{}` | Total: {} | Searched: {}{not_searched_tag}{unreadable_tag}",
+            q.match_verdict.as_str(),
             q.total,
             searched.join(", ")
         ),

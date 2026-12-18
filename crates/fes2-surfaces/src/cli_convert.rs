@@ -87,6 +87,9 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
             dry_run,
         })),
         Commands::Batch
+        | Commands::Status(_)
+        | Commands::Edit(_)
+        | Commands::Complete(_)
         | Commands::Serve { .. }
         | Commands::Mcp
         | Commands::McpSetup { .. }
@@ -177,6 +180,9 @@ fn into_core_request(cmd: Commands, base_cwd: &Path) -> Result<Request, FesError
         | Commands::Delete { .. }
         | Commands::Commit { .. }
         | Commands::Batch
+        | Commands::Status(_)
+        | Commands::Edit(_)
+        | Commands::Complete(_)
         | Commands::Serve { .. }
         | Commands::Mcp
         | Commands::McpSetup { .. }

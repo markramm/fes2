@@ -1,4 +1,5 @@
 use crate::render_sanitize::sanitize_terminal_inline as s_in;
+use crate::render_style::{format_lease_expiry, styled_status_label};
 use fes2_model::{
     CommitOutcome, LeaseOutcome, QueueAsksOutcome, QueueBoardOutcome, QueueCheckReadyOutcome,
     QueueOldestOutcome, QueuePullNextOutcome, QueuePulseOutcome, QueueReadyOutcome,
@@ -51,6 +52,13 @@ pub fn render_queue_check_ready_text(c: &QueueCheckReadyOutcome) -> String {
 }
 
 pub fn render_queue_review_queue_text(r: &QueueReviewQueueOutcome) -> String {
+    render_queue_review_queue_text_styled(r, false)
+}
+
+pub(crate) fn render_queue_review_queue_text_styled(
+    r: &QueueReviewQueueOutcome,
+    color: bool,
+) -> String {
     let mut lines = vec![format!("[{}] review_queue: {}", s_in(&r.library), r.total)];
     for item in &r.items {
         let prio = s_in(item.priority.as_deref().unwrap_or("-"));
@@ -63,7 +71,7 @@ pub fn render_queue_review_queue_text(r: &QueueReviewQueueOutcome) -> String {
         lines.push(format!(
             "  {} (prio={prio}, status={}){lease_tag}{blocked_tag} — {}",
             s_in(&item.entry_ref),
-            s_in(&item.disk_status),
+            styled_status_label(&item.disk_status, color),
             s_in(&item.title)
         ));
     }
@@ -148,11 +156,11 @@ pub fn render_queue_asks_text(a: &QueueAsksOutcome) -> String {
 pub fn render_queue_pull_next_text(p: &QueuePullNextOutcome) -> String {
     match (&p.item, &p.lease) {
         (Some(item), Some(lease)) => format!(
-            "[{}] pulled {} (worker={}, expires={}) — {}",
+            "[{}] pulled {} (worker={}, {}) — {}",
             s_in(&p.library),
             s_in(&item.entry_ref),
             s_in(&lease.worker_id),
-            lease.expires_at,
+            format_lease_expiry(lease.expires_at),
             s_in(&item.title)
         ),
         _ => format!(
@@ -205,6 +213,10 @@ fn format_parked_tag(item: &fes2_model::QueueItem) -> String {
 }
 
 pub fn render_queue_board_text(b: &QueueBoardOutcome) -> String {
+    render_queue_board_text_styled(b, false)
+}
+
+pub(crate) fn render_queue_board_text_styled(b: &QueueBoardOutcome, color: bool) -> String {
     let mut lines = vec![format!(
         "[{}] queue board: ready={} proposed={} active_leases={}",
         s_in(&b.library),
@@ -230,7 +242,7 @@ pub fn render_queue_board_text(b: &QueueBoardOutcome) -> String {
             lines.push(format!(
                 "    - {} (prio={prio}, disk={}){lease_tag}{blocked_tag}{parked_tag} — {}",
                 s_in(&item.entry_ref),
-                s_in(&item.disk_status),
+                styled_status_label(&item.disk_status, color),
                 s_in(&item.title)
             ));
         }
@@ -245,13 +257,17 @@ pub fn render_queue_board_text(b: &QueueBoardOutcome) -> String {
 }
 
 pub fn render_queue_ready_text(r: &QueueReadyOutcome) -> String {
+    render_queue_ready_text_styled(r, false)
+}
+
+pub(crate) fn render_queue_ready_text_styled(r: &QueueReadyOutcome, color: bool) -> String {
     let mut lines = vec![format!("[{}] ready: {}", s_in(&r.library), r.total_ready)];
     for item in &r.items {
         let prio = s_in(item.priority.as_deref().unwrap_or("-"));
         lines.push(format!(
             "  {} (prio={prio}, status={}) — {}",
             s_in(&item.entry_ref),
-            s_in(&item.disk_status),
+            styled_status_label(&item.disk_status, color),
             s_in(&item.title)
         ));
     }
@@ -261,13 +277,13 @@ pub fn render_queue_ready_text(r: &QueueReadyOutcome) -> String {
 pub fn render_lease_text(l: &LeaseOutcome) -> String {
     if let Some(rec) = &l.lease {
         format!(
-            "[{}] {}:{} {} (worker={}, expires={})",
+            "[{}] {}:{} {} (worker={}, {})",
             s_in(&l.library),
             s_in(&l.kb),
             s_in(&l.id),
             s_in(&l.action),
             s_in(&rec.worker_id),
-            rec.expires_at
+            format_lease_expiry(rec.expires_at)
         )
     } else {
         format!(
@@ -290,11 +306,11 @@ pub fn render_queue_pulse_text(p: &QueuePulseOutcome) -> String {
     )];
     for l in &p.active_leases {
         lines.push(format!(
-            "  lease: {}:{} worker={} expires={}",
+            "  lease: {}:{} worker={} {}",
             s_in(&l.kb),
             s_in(&l.id),
             s_in(&l.worker_id),
-            l.expires_at
+            format_lease_expiry(l.expires_at)
         ));
     }
     for item in &p.proposed {

@@ -33,11 +33,11 @@ fn summarize_outcome_with_mask(
 ) -> String {
     match outcome {
         Outcome::Init(i) => format!(
-            "[{}] initialized KB '{}' at {} (template={:?}, types=[{}])",
+            "[{}] initialized KB '{}' at {} (template={}, types=[{}])",
             i.library,
             i.kb,
             i.path,
-            i.template,
+            i.template.as_str(),
             i.types.join(", ")
         ),
         Outcome::Orient(o) => summarize_orient(o),
@@ -406,9 +406,9 @@ fn append_orient_meta_tail(
 
 fn summarize_query(q: &QueryOutcome) -> String {
     let mut header = format!(
-        "[{}] match={:?} total={} showing={} searched=[{}]",
+        "[{}] match={} total={} showing={} searched=[{}]",
         q.library,
-        q.match_verdict,
+        q.match_verdict.as_str(),
         q.total,
         q.hits.len(),
         q.searched.join(", ")
@@ -491,8 +491,11 @@ fn summarize_entry(e: &EntryProjection, hide_fields: bool) -> String {
     }
     for comp in &e.epistemic.compromised_premises {
         lines.push(format!(
-            "compromised_premise: {}:{} ({:?}): {}",
-            comp.kb, comp.id, comp.state, comp.reason
+            "compromised_premise: {}:{} ({}): {}",
+            comp.kb,
+            comp.id,
+            comp.state.as_str(),
+            comp.reason
         ));
     }
     if !e.epistemic.contradicted_by.is_empty() {

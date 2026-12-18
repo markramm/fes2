@@ -19,6 +19,25 @@ pub enum InitTemplate {
     Empty,
 }
 
+impl InitTemplate {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Notes => "notes",
+            Self::Research => "research",
+            Self::Editorial => "editorial",
+            Self::Software => "software",
+            Self::Vibecheck => "vibecheck",
+            Self::Empty => "empty",
+        }
+    }
+}
+
+impl std::fmt::Display for InitTemplate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub enum PatchOp {
     Set {
