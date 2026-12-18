@@ -21,6 +21,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
@@ -28,6 +30,13 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Check code health (DAG, line budgets, boundary deps)
         run: python3 scripts/check-code-health
+      - name: Verify protected pins manifest
+        run: python3 scripts/check-protected-pins.py --verify-manifest
+      - name: Check protected pins and ratchets over PR diff
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/check-protected-pins.py --diff "${{ github.event.pull_request.base.sha }}..HEAD"
+      - name: Run release hygiene and script unit tests
+        run: python3 -m unittest discover -s scripts/tests -v
       - name: Public hygiene check (no local paths, keys, or conflict markers)
         shell: bash
         run: |
@@ -37,6 +46,59 @@ jobs:
             exit 1
           fi
           echo "public-hygiene: OK"
+
+  macos-fs-and-locking:
+    name: macOS Case-Insensitive FS, Locking, Symlinks & Socket Perms
+    needs: lint-and-hygiene
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-fs-and-locking
+      - name: Run targeted macOS filesystem, flock, symlink, and socket permission suite (--no-default-features)
+        env:
+          FES2_DENY_DEFAULT_CACHE: "1"
+        shell: bash
+        run: |
+          set -euo pipefail
+          SNAP='import os, pathlib
+          def snap(p):
+              return (p.exists(), sorted((str(x.relative_to(p)), x.lstat().st_size, x.lstat().st_mtime_ns) for x in p.rglob("*")) if p.exists() else [])
+          paths = [pathlib.Path.home() / ".cache" / "fes2"]
+          xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
+          if xdg:
+              paths.append(pathlib.Path(xdg) / "fes2")
+          print([(str(p), snap(p)) for p in paths])'
+          before=$(python3 -c "$SNAP")
+          # Engine: write-through flock locking and symlink/containment guards
+          cargo test --no-default-features -p fes2-engine \
+            --test cutover_write_through_claims \
+            --test cutover_write_through_edge_cases \
+            --test m3_hc_meta_symlink_utf8 \
+            --test m3_security_containment_and_authz \
+            --test m3_security_stage3_fixes
+          # Surfaces: case-insensitive FS collisions, flock/SIGKILL recovery, and Unix-socket permissions
+          cargo test --no-default-features -p fes2-surfaces \
+            --test meta_format_conformance \
+            --test cutover_v1_compat \
+            --test cutover_v1_compat_review \
+            --test cutover_format1_compat \
+            --test cutover_format1_review_fixes \
+            --test cutover_format1_strict_and_links \
+            --test cutover_write_through_cli \
+            --test cutover_sigkill_crash \
+            --test m3_security_daemon_hardening \
+            --test m3_security_daemon_edge_cases \
+            --test m3_security_stage3_daemon
+          after=$(python3 -c "$SNAP")
+          if [ "$before" != "$after" ]; then
+            echo "ERROR: macOS targeted suite modified default fes2 cache directory!" >&2
+            echo "before=$before" >&2
+            echo "after=$after" >&2
+            exit 1
+          fi
 
   checks:
     name: Build & Test (${{ matrix.os }})

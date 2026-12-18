@@ -31,6 +31,18 @@ export CARGO_TARGET_DIR="$(pwd)/target"
 ```
 
 - **Always stage explicit file paths:** Use `git add path/to/file` — never `git add -A`, `git add -u`, or `git add .`. This prevents accidental commits of untracked scratch files, editor state, or stray local fixtures.
+- **Serialize heavy runs across worktrees (`scripts/heavy_lock`):** Full workspace test runs, `scripts/verify-red`, and benchmarks can saturate workstation CPU, RAM, or disk when multiple worktrees run simultaneously. Wrap heavy invocations with [`scripts/heavy_lock`](scripts/heavy_lock):
+
+```bash
+# Wait for exclusive kernel flock ($XDG_CACHE_HOME/fes2/heavy.lock, or ~/.cache/fes2/heavy.lock)
+scripts/heavy_lock -- cargo test --workspace --no-default-features
+
+# Fail cleanly with exit code 124 if not acquired within 30 seconds, or fail immediately
+scripts/heavy_lock --timeout 30 -- cargo test --workspace
+scripts/heavy_lock --non-blocking -- cargo test --workspace
+```
+
+`scripts/heavy_lock` uses POSIX `fcntl.flock`, writes PID/command diagnostics after acquiring the lock, forwards the child exit code, and releases automatically on normal exit or crash/`SIGKILL` (override the lock path in tests via `FES2_HEAVY_LOCK_PATH`).
 
 ## Using the Dogfooded Project KB (`fes -C kb`)
 
@@ -66,6 +78,10 @@ Every change is checked against [`kb/adrs/0006-rust-anti-sprawl-and-test-archite
 - **Boring, Go-legible Rust:** Workspace `[workspace.lints]` forbids `unsafe_code` and denies `unused_must_use`, `unwrap_used`, `expect_used`, `panic`, `todo`, `unimplemented`, `dbg_macro`, `too_many_lines` (`<= 100` lines), `too_many_arguments` (`<= 6` args), and `wildcard_enum_match_arm` in non-test code. Every `.rs` source file must stay `<= 600` lines (`scripts/check-code-health`).
 - **No internal mocks:** `mockall` and internal service mocks are banned. Write integration tests against real `TempDir` KBs, real SQLite WAL databases, and real CLI/daemon processes, plus `proptest` patcher and rebuild-equivalence oracles.
 - **Public hygiene:** Never commit local absolute paths, real private investigative subjects, credentials, or unredacted user data. Use neutral synthetic fixtures (`<person-a>`, `<vendor-b>`).
+- **Protected pins stop-rule (`scripts/protected_pins.json`):** Security/write-safety `guards`, conformance/schema `goldens`, wire/architecture `contract_tests`, and shrink-only `ratchets` are declared in [`scripts/protected_pins.json`](scripts/protected_pins.json) and enforced in CI by [`scripts/check-protected-pins.py`](scripts/check-protected-pins.py).
+  - Verify manifest integrity locally with `python3 scripts/check-protected-pins.py --verify-manifest`.
+  - Check a branch diff with `python3 scripts/check-protected-pins.py --diff main..HEAD`.
+  - **Stop-rule:** Additive tests and tighter assertions are allowed, but deleting a protected pin, removing a `#[test]` function, adding `#[ignore]`, or introducing new entries into a shrink-only ratchet allowlist fails CI. Stop and ask a maintainer rather than weakening a pin; intentional breaking changes require an explicit maintainer override (`--allow-pin-change` or `PR_ALLOW_PIN_CHANGE=1`) documented in the PR description.
 
 ## Red-First Verification (`scripts/verify-red`)
 
@@ -82,6 +98,25 @@ When fixing a bug or changing observable behavior, prove your new test fails on 
 - **Behavior-preserving refactor covered by existing tests:** `./scripts/verify-red --refactor`
 - **Verify receipt freshness:** `./scripts/verify-red --check-receipt`
 
+## Changelog Fragments (`changelog.d/`) & Release Rehearsal (`scripts/release`)
+
+User-facing changes add a one-file-per-change fragment under [`changelog.d/`](changelog.d/README.md) named `<slug>.<category>.md` (`added`, `changed`, `fixed`, `security`, `docs`, `removed`) instead of editing `CHANGELOG.md` directly. This prevents `CHANGELOG.md` merge conflicts across parallel branches.
+
+Before cutting or rehearsing a release, run the dry-run-first release rehearsal script [`scripts/release`](scripts/release):
+
+```bash
+# Default safe mode (--dry-run): read-only validation + CHANGELOG preview
+scripts/release --dry-run
+
+# Rehearse against an already-built binary with machine-readable JSON output
+scripts/release --dry-run --fes-bin target/release/fes --format json
+
+# Rehearse while local changes are still uncommitted (warns instead of failing clean-tree check)
+scripts/release --dry-run --allow-dirty
+```
+
+`scripts/release` verifies SemVer formatting, clean git worktree, version alignment (`Cargo.toml`, workspace crates, `package.json`, `docs/api-versioning.md`, CLI `CARGO_PKG_VERSION`), `changelog.d/` fragment structure and assembled preview, `scripts/check-code-health`, `scripts/check-protected-pins.py --verify-manifest`, recent GitHub Actions `main` CI status (skippable offline via `--skip-ci-check`), and isolated `FES2_DENY_DEFAULT_CACHE=1` binary smoke checks (`--version`, `version --format json`, `init`, `create`, `get`, `lint`). Passing `--execute` (only on a clean worktree with all gates green) updates `CHANGELOG.md`, removes consumed fragments, commits `chore(release): v<version>`, and creates the annotated `v<version>` git tag (or skips tagging with `--no-tag`).
+
 ## Verification & PR Checklist
 
 Run the full check suite matching [`.github/workflows/ci.yml`](.github/workflows/ci.yml) before opening or updating a pull request (or run `FES2_PREPUSH_FULL=1 git push` to run both feature sets in the pre-push hook):
@@ -89,10 +124,12 @@ Run the full check suite matching [`.github/workflows/ci.yml`](.github/workflows
 ```bash
 cargo fmt --all -- --check
 python3 scripts/check-code-health
-cargo clippy --workspace --all-targets --no-default-features -- -D warnings
-cargo test --workspace --no-default-features
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+python3 scripts/check-protected-pins.py --verify-manifest
+python3 -m unittest discover -s scripts/tests -v
+scripts/heavy_lock -- cargo clippy --workspace --all-targets --no-default-features -- -D warnings
+scripts/heavy_lock -- cargo test --workspace --no-default-features
+scripts/heavy_lock -- cargo clippy --workspace --all-targets -- -D warnings
+scripts/heavy_lock -- cargo test --workspace
 cargo run --locked -p fes2-surfaces --bin fes -- -C kb lint --format text
 ```
 

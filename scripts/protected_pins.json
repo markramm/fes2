@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "description": "Single-source manifest of protected FeS2 security guards, conformance goldens, structural contract tests, and shrink-only ratchets.",
+  "policies": {
+    "guards": {
+      "description": "Security, authorization, path-containment, write-safety, crash-recovery, and patcher oracle guard suites.",
+      "allowed_edits": "Additive hardening (new tests or tighter assertions) is allowed. Deleting a file, removing a #[test] function, or adding #[ignore] requires explicit maintainer override (--allow-pin-change / PR_ALLOW_PIN_CHANGE=1) with justification.",
+      "requires_override_to_weaken": true
+    },
+    "goldens": {
+      "description": "Cross-implementation conformance vectors, CLI/MCP/HTTP parameter parity matrices, and canonical wire/format specifications.",
+      "allowed_edits": "Additive cases and additive spec documentation are allowed. Deleting goldens, invalidating JSON vectors, or removing conformance assertions requires explicit maintainer override (--allow-pin-change / PR_ALLOW_PIN_CHANGE=1).",
+      "requires_override_to_weaken": true
+    },
+    "contract_tests": {
+      "description": "Structural architecture checks, HTTP/UI surface contracts, Proviso bridge contracts, and CLI/API versioning contracts.",
+      "allowed_edits": "Additive checks and intentional versioned contract updates are allowed. Removing tests, adding #[ignore], or deleting contract guards requires explicit maintainer override (--allow-pin-change / PR_ALLOW_PIN_CHANGE=1).",
+      "requires_override_to_weaken": true
+    },
+    "ratchets": {
+      "description": "Shrink-only technical-debt allowlists checked monotonically across a git diff range rather than colliding global count constants.",
+      "allowed_edits": "Entries may only be removed or kept unchanged across a PR range. Introducing a new allowlisted item requires explicit maintainer override (--allow-pin-change / PR_ALLOW_PIN_CHANGE=1).",
+      "requires_override_to_weaken": true
+    }
+  },
+  "guards": [
+    "crates/fes2-surfaces/tests/m3_security_daemon_hardening.rs",
+    "crates/fes2-surfaces/tests/m3_security_daemon_edge_cases.rs",
+    "crates/fes2-surfaces/tests/m3_security_stage3_daemon.rs",
+    "crates/fes2-surfaces/tests/authz_seam_integration.rs",
+    "crates/fes2-surfaces/tests/cutover_write_safety.rs",
+    "crates/fes2-surfaces/tests/cutover_sigkill_crash.rs",
+    "crates/fes2-surfaces/tests/cutover_cache_gc.rs",
+    "crates/fes2-surfaces/tests/m3_cr2_daemon_sse_authz.rs",
+    "crates/fes2-engine/tests/m3_security_containment_and_authz.rs",
+    "crates/fes2-engine/tests/m3_security_stage3_fixes.rs",
+    "crates/fes2-index/tests/rebuild_oracle.rs",
+    "crates/fes2-patch/tests/patch_oracle.rs",
+    "crates/fes2-patch/tests/replace_body_proptest.rs"
+  ],
+  "goldens": [
+    "tests/conformance/meta/**/*.json",
+    "crates/fes2-surfaces/tests/meta_format_conformance.rs",
+    "crates/fes2-surfaces/tests/meta_format_conformance_convert/mod.rs",
+    "crates/fes2-surfaces/tests/m4_param_parity_matrix.rs",
+    "docs/json-contracts.md",
+    "docs/meta-format.md"
+  ],
+  "contract_tests": [
+    "crates/fes2-surfaces/tests/wave_e_http_ui_surface.rs",
+    "crates/fes2-surfaces/tests/wave_e_http_review_fixes.rs",
+    "crates/fes2-surfaces/tests/proviso_contract_integration.rs",
+    "crates/fes2-surfaces/tests/m4_versioning_and_cli_help.rs",
+    "scripts/check-code-health"
+  ],
+  "ratchets": []
+}
