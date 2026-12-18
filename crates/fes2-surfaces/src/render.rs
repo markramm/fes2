@@ -2,6 +2,7 @@ use crate::cli_args::OutputFormat;
 use crate::render_artifact::{
     render_artifact_attach_text, render_artifact_slice_text, render_artifact_verify_text,
 };
+use crate::render_claims::{render_claims_text, render_entry_meta_tail_text};
 use crate::render_json::{outcome_value_for_render, render_jsonl_outcome};
 use crate::render_markdown::render_markdown_outcome;
 use crate::render_meta::{
@@ -30,6 +31,7 @@ use fes2_model::{EntryProjection, EpistemicState, Outcome, QueryOutcome};
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RenderView {
     pub hide_entry_fields: bool,
+    pub projected_fields: bool,
     pub tags_only: bool,
     pub meta_latest_only: bool,
     pub meta_compact: bool,
@@ -176,6 +178,12 @@ fn render_ids_outcome(outcome: &Outcome, tags_only: bool) -> String {
                 String::new()
             }
         }
+        Outcome::Claims(c) => c
+            .claims
+            .iter()
+            .filter_map(|item| item.id.as_deref().map(s_in))
+            .collect::<Vec<_>>()
+            .join("\n"),
         Outcome::Init(_)
         | Outcome::Meta(_)
         | Outcome::MetaStaleDiff(_)
@@ -222,10 +230,10 @@ fn render_text_outcome(outcome: &Outcome, view: RenderView) -> String {
         Outcome::Orient(o) => render_orient_text(o, view.terminal),
         Outcome::Query(q) if view.tags_only => render_tags_text(q),
         Outcome::Query(q) => render_query_text(q, view.terminal),
-        Outcome::Entry(e) => render_entry_text(e, hide_entry_fields),
+        Outcome::Entry(e) => render_entry_text(e, hide_entry_fields, view.projected_fields),
         Outcome::Entries(list) => list
             .iter()
-            .map(|e| render_entry_text(e, hide_entry_fields))
+            .map(|e| render_entry_text(e, hide_entry_fields, view.projected_fields))
             .collect::<Vec<_>>()
             .join("\n\n---\n\n"),
         Outcome::Section(s) => format!(
@@ -259,6 +267,7 @@ fn render_text_outcome(outcome: &Outcome, view: RenderView) -> String {
             out
         }
         Outcome::Meta(m) => render_meta_text(m, view),
+        Outcome::Claims(c) => render_claims_text(c),
         Outcome::MetaStaleDiff(m) => render_meta_stale_diff_text(m),
         Outcome::MetaInline(m) => render_meta_inline_text(m),
         Outcome::Neighbors(n) => render_neighbors_text(n),
@@ -438,7 +447,7 @@ fn render_query_text(q: &QueryOutcome, terminal: RenderOptions) -> String {
     lines.join("\n")
 }
 
-fn render_entry_text(e: &EntryProjection, hide_fields: bool) -> String {
+fn render_entry_text(e: &EntryProjection, hide_fields: bool, projected_fields: bool) -> String {
     let index_tag = if e.from_index { " [from_index]" } else { "" };
     let mut lines = vec![
         format!(
@@ -462,12 +471,15 @@ fn render_entry_text(e: &EntryProjection, hide_fields: bool) -> String {
         let domain_fields: Vec<String> = e
             .fields
             .iter()
-            .filter(|(k, _)| !matches!(k.as_str(), "id" | "title" | "type"))
+            .filter(|(k, _)| projected_fields || !matches!(k.as_str(), "id" | "title" | "type"))
             .map(|(k, v)| format!("{}={}", s_in(k), s_in(&v.to_string())))
             .collect();
         if !domain_fields.is_empty() {
             lines.push(format!("fields: {}", domain_fields.join(", ")));
         }
+    }
+    if !e.omitted.is_empty() {
+        lines.push(format!("omitted: {}", join_s_in(&e.omitted)));
     }
     if let Some(mf) = e.meta_fields.as_ref().filter(|m| !m.is_empty()) {
         let pairs: Vec<String> = mf
@@ -505,6 +517,9 @@ fn render_entry_text(e: &EntryProjection, hide_fields: bool) -> String {
         if e.body_truncated {
             lines.push("[body truncated — omit --max-lines for full body]".to_owned());
         }
+    }
+    if !e.meta_tail.is_empty() {
+        render_entry_meta_tail_text(&e.meta_tail, &mut lines);
     }
     lines.join("\n")
 }

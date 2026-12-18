@@ -134,6 +134,24 @@ impl From<CliMetaKind> for MetaKind {
 }
 
 #[derive(Debug, Args)]
+pub struct ClaimsArgs {
+    /// Entry ID or `<kb>:<id>` handle
+    pub id: String,
+    /// Optional knowledge base name when ID is unqualified
+    #[arg(short = 'k', long = "kb")]
+    pub kb: Option<String>,
+    /// Filter claims by verification outcome (e.g. `verified`, `supported`, `stale`, `unverified`)
+    #[arg(long = "outcome")]
+    pub outcome: Option<String>,
+    /// Filter claims by read status (e.g. `fetched`, `unread`)
+    #[arg(long = "read")]
+    pub read: Option<String>,
+    /// Filter claims by claim `type` field (e.g. `metric`, `amount`, `date`)
+    #[arg(short = 't', long = "type")]
+    pub claim_type: Option<String>,
+}
+
+#[derive(Debug, Args)]
 pub struct MetaVerifyArgs {
     /// Entry ID or `<kb>:<id>` handle
     pub id: String,

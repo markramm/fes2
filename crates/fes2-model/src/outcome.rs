@@ -1,5 +1,6 @@
 use crate::artifact::{ArtifactAttachOutcome, ArtifactSliceOutcome, ArtifactVerifyOutcome};
 use crate::authz::{RetentionPolicy, StorageKind};
+use crate::claims::ClaimsOutcome;
 use crate::epistemic::{EpistemicState, EpistemicSummary, MatchVerdict};
 use crate::error::{ErrorCode, FesError};
 use crate::meta::{MetaInlineOutcome, MetaStaleDiffOutcome};
@@ -411,6 +412,7 @@ pub enum Outcome {
     Section(SectionOutcome),
     Write(WriteOutcome),
     Meta(MetaOutcome),
+    Claims(ClaimsOutcome),
     MetaStaleDiff(MetaStaleDiffOutcome),
     MetaInline(MetaInlineOutcome),
     Neighbors(NeighborsOutcome),
@@ -451,6 +453,7 @@ impl Outcome {
             | Self::Section(_)
             | Self::Write(_)
             | Self::Meta(_)
+            | Self::Claims(_)
             | Self::MetaStaleDiff(_)
             | Self::MetaInline(_)
             | Self::Neighbors(_)
@@ -487,6 +490,7 @@ impl Outcome {
             Self::Section(_) => "section",
             Self::Write(_) => "write",
             Self::Meta(_) => "meta",
+            Self::Claims(_) => "claims",
             Self::MetaStaleDiff(_) => "meta_stale_diff",
             Self::MetaInline(_) => "meta_inline",
             Self::Neighbors(_) => "neighbors",
@@ -537,6 +541,7 @@ impl Outcome {
             "section" => dec(kind, value, Self::Section),
             "write" => dec(kind, value, Self::Write),
             "meta" => dec(kind, value, Self::Meta),
+            "claims" => dec(kind, value, Self::Claims),
             "meta_stale_diff" => dec(kind, value, Self::MetaStaleDiff),
             "meta_inline" => dec(kind, value, Self::MetaInline),
             "neighbors" => dec(kind, value, Self::Neighbors),

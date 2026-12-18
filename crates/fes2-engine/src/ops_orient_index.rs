@@ -1,6 +1,8 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
-use crate::ops_orient_budget::{enforce_focal_budget, push_budgeted_hit, FocalBudgetParams};
+use crate::ops_orient_budget::{
+    enforce_focal_budget, omit_orient_detail_fields, push_budgeted_hit, FocalBudgetParams,
+};
 use crate::ops_read::{locate_entry, locate_indexed_entry};
 use crate::ops_schema::{summarize_schema_relations, summarize_schema_types};
 use fes2_index::{compute_epistemic_summary, summarize_kb_counts, SqliteIndex};
@@ -208,6 +210,15 @@ pub(crate) fn finish_single_arg_orient(
         );
     }
     let mut left_out = Vec::new();
+    if !input.req.cold_copy {
+        omit_orient_detail_fields(
+            &mut input.focal,
+            input.schema_opt,
+            "focal_entry",
+            &[],
+            &mut left_out,
+        );
+    }
     let mut used_words = match input.req.budget_words {
         Some(budget) => enforce_focal_budget(
             &mut input.focal,

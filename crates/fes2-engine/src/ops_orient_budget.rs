@@ -26,6 +26,35 @@ pub(crate) fn effective_priority_kinds<'a>(
     &prof.priority_kinds
 }
 
+pub(crate) fn omit_orient_detail_fields(
+    focal: &mut EntryProjection,
+    schema: Option<&KbSchema>,
+    section_name: &str,
+    allowed_fields: &[String],
+    left_out: &mut Vec<LeftOutItem>,
+) {
+    let to_omit: Vec<String> = focal
+        .fields
+        .keys()
+        .filter(|k| {
+            fes2_model::is_detail_field(schema, &focal.entry_type, k)
+                && !allowed_fields.iter().any(|allowed| allowed == *k)
+        })
+        .cloned()
+        .collect();
+    for fname in to_omit {
+        focal.fields.remove(&fname);
+        if !focal.omitted.contains(&fname) {
+            focal.omitted.push(fname.clone());
+        }
+        left_out.push(LeftOutItem {
+            section: section_name.to_owned(),
+            id: format!("{}:{}", focal.kb, focal.id),
+            reason: format!("omitted detail field '{fname}' (opt-in)"),
+        });
+    }
+}
+
 pub(crate) fn apply_focal_section_filters(
     focal: &mut EntryProjection,
     prof: &OrientProfileSpec,

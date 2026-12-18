@@ -1,8 +1,8 @@
 pub use crate::cli_artifact_args::{ArtifactSubcommand, CliArtifactLayerKind};
 pub use crate::cli_completions::CompletionShell;
 pub use crate::cli_meta_args::{
-    CacheSubcommand, CliEpistemic, CliMetaKind, CliTemplate, KbSubcommand, LibrarySubcommand,
-    MetaSubcommand, OutputFormat,
+    CacheSubcommand, ClaimsArgs, CliEpistemic, CliMetaKind, CliTemplate, KbSubcommand,
+    LibrarySubcommand, MetaSubcommand, OutputFormat,
 };
 pub use crate::cli_query_args::{
     CliLintSeverity, CliNeighborDirection, CreateArgs, LinkArgs, MigrateArgs, PatchArgs, QueryArgs,
@@ -230,7 +230,16 @@ pub enum Commands {
         /// Return heading hierarchy, line spans, and `^block-id` anchors without emitting the full body
         #[arg(long = "outline")]
         outline: bool,
+        /// Opt-in detail fields or meta records to include (`claims`, `meta`, `all`, or a `detail: true` field name; repeatable or comma-separated)
+        #[arg(long = "include", value_delimiter = ',')]
+        include: Vec<String>,
+        /// Specific frontmatter field names to project onto the entry (comma-separated or repeatable; conflicts with `--no-fields`)
+        #[arg(long = "fields", value_delimiter = ',')]
+        fields: Vec<String>,
     },
+
+    /// Inspect an entry's claims joined with their active `.kb/meta/` verification state
+    Claims(ClaimsArgs),
 
     /// Read a specific heading subtree or `^block-id` span with its verification `value_hash`
     Section {

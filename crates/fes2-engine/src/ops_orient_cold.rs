@@ -60,6 +60,7 @@ pub(crate) fn strip_for_cold_copy(
     }
     focal.meta_tail.clear();
     focal.meta_tail_omitted.clear();
+    focal.omitted.clear();
     focal.spans.clear();
     focal.entry_ref.clear();
     focal.kb.clear();

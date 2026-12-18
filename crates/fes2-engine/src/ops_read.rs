@@ -8,8 +8,8 @@ use fes2_index::{
     SemanticQueryContext, SqliteIndex,
 };
 use fes2_model::{
-    Capability, EntryId, EntryProjection, ErrorCode, FesError, GetRequest, KbSchema,
-    MetaAnchorTarget, MetaListRequest, MetaOutcome, NeighborsOutcome, NeighborsRequest,
+    is_detail_field, Capability, EntryId, EntryProjection, ErrorCode, FesError, GetRequest,
+    KbSchema, MetaAnchorTarget, MetaListRequest, MetaOutcome, NeighborsOutcome, NeighborsRequest,
     QueryOutcome, QueryRequest, ReadScope, SectionOutcome, SectionRequest,
 };
 use fes2_patch::{
@@ -135,9 +135,11 @@ pub fn exec_get(
         if req.with_meta_fields {
             crate::ops_read_meta::hydrate_indexed_entry_meta_fields(scoped, index, &mut proj)?;
         }
-        if !req.include_fields {
-            proj.fields.clear();
-        }
+        let schema_opt = scoped
+            .resolve_kb_for(Some(&kb_name), Capability::Read)
+            .ok()
+            .map(KbHandle::schema);
+        apply_get_projection(&mut proj, schema_opt, req);
         return Ok(proj);
     }
     let (handle, clean_id, rel_path) =
@@ -148,10 +150,57 @@ pub fn exec_get(
         let eid = EntryId::parse_lenient(&clean_id)?;
         crate::ops_read_meta::hydrate_entry_meta_fields(handle, &eid, &mut proj)?;
     }
+    apply_get_projection(&mut proj, Some(handle.schema()), req);
+    Ok(proj)
+}
+
+fn apply_get_projection(proj: &mut EntryProjection, schema: Option<&KbSchema>, req: &GetRequest) {
+    let mut include_all = false;
+    let mut include_meta = false;
+    let mut included_fields: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+    for raw in &req.include {
+        let token = raw.trim();
+        if token.eq_ignore_ascii_case("all") {
+            include_all = true;
+            include_meta = true;
+        } else if token.eq_ignore_ascii_case("meta") || token.eq_ignore_ascii_case("meta_tail") {
+            include_meta = true;
+        } else if !token.is_empty() {
+            included_fields.insert(token);
+        }
+    }
+
     if !req.include_fields {
         proj.fields.clear();
+    } else if !req.fields.is_empty() {
+        let requested: std::collections::BTreeSet<&str> = req
+            .fields
+            .iter()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .chain(included_fields.iter().copied())
+            .collect();
+        proj.fields.retain(|k, _| requested.contains(k.as_str()));
+    } else if !include_all {
+        let to_omit: Vec<String> = proj
+            .fields
+            .keys()
+            .filter(|k| {
+                is_detail_field(schema, &proj.entry_type, k)
+                    && !included_fields.contains(k.as_str())
+            })
+            .cloned()
+            .collect();
+        for key in to_omit {
+            proj.fields.remove(&key);
+            proj.omitted.push(key);
+        }
     }
-    Ok(proj)
+
+    if !proj.meta_tail.is_empty() && !include_meta {
+        proj.meta_tail.clear();
+        proj.omitted.push("meta_tail".to_owned());
+    }
 }
 
 pub fn exec_get_many(
@@ -257,6 +306,7 @@ fn load_entry_projection_with_opts(
         body_truncated,
         meta_tail,
         meta_tail_omitted: std::collections::BTreeMap::new(),
+        omitted: Vec::new(),
         from_index: false,
         warnings,
     };
@@ -346,6 +396,7 @@ fn load_entry_projection_from_index_with_opts(
         body_truncated,
         meta_tail: Vec::new(),
         meta_tail_omitted: std::collections::BTreeMap::new(),
+        omitted: Vec::new(),
         from_index: true,
         warnings,
     };

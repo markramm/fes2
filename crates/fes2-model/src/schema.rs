@@ -164,6 +164,8 @@ pub struct FieldSpec {
     pub field_type: FieldType,
     #[serde(default)]
     pub required: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub detail: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -335,7 +337,7 @@ pub struct OrientSectionSpec {
     pub section: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub follow: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, alias = "fields", skip_serializing_if = "Vec::is_empty")]
     pub keep: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max: Option<usize>,
@@ -358,6 +360,8 @@ pub struct OrientProfileSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     pub budget_words: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<String>,
     #[serde(
         default,
         alias = "meta_tail_words",

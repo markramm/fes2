@@ -1,9 +1,10 @@
 use crate::render_artifact::{
     summarize_artifact_attach_mcp, summarize_artifact_slice_mcp, summarize_artifact_verify_mcp,
 };
+use crate::render_claims::{summarize_claims_mcp, summarize_entries_mcp, summarize_entry_mcp};
 use fes2_model::{
-    EntryProjection, EpistemicState, LintOutcome, LintSeverity, MetaOutcome, MigrateOutcome,
-    NeighborsOutcome, OrientOutcome, Outcome, QueryOutcome, SchemaOutcome, SyncOutcome,
+    EpistemicState, LintOutcome, LintSeverity, MetaOutcome, MigrateOutcome, NeighborsOutcome,
+    OrientOutcome, Outcome, QueryOutcome, SchemaOutcome, SyncOutcome,
 };
 
 pub(crate) fn summarize_outcome_for_mcp(outcome: &Outcome) -> String {
@@ -18,8 +19,8 @@ pub(crate) fn summarize_outcome_for_mcp(outcome: &Outcome) -> String {
         ),
         Outcome::Orient(o) => summarize_orient(o),
         Outcome::Query(q) => summarize_query(q),
-        Outcome::Entry(e) => summarize_entry(e),
-        Outcome::Entries(list) => summarize_entries(list),
+        Outcome::Entry(e) => summarize_entry_mcp(e),
+        Outcome::Entries(list) => summarize_entries_mcp(list),
         Outcome::Section(s) => {
             let preview = first_line_preview(&s.content, 100);
             format!(
@@ -38,6 +39,7 @@ pub(crate) fn summarize_outcome_for_mcp(outcome: &Outcome) -> String {
             w.content_hash
         ),
         Outcome::Meta(m) => summarize_meta(m),
+        Outcome::Claims(c) => summarize_claims_mcp(c),
         Outcome::MetaStaleDiff(m) => format!(
             "[{}] {}:{} [{}] stale_diffs={}",
             m.library,
@@ -228,6 +230,7 @@ fn summarize_queue_outcome(outcome: &Outcome) -> String {
         | Outcome::Section(_)
         | Outcome::Write(_)
         | Outcome::Meta(_)
+        | Outcome::Claims(_)
         | Outcome::MetaStaleDiff(_)
         | Outcome::MetaInline(_)
         | Outcome::Neighbors(_)
@@ -381,63 +384,6 @@ fn summarize_query(q: &QueryOutcome) -> String {
     lines.join("\n")
 }
 
-fn summarize_entry(e: &EntryProjection) -> String {
-    let trunc = if e.body_truncated { " [truncated]" } else { "" };
-    let idx_tag = if e.from_index { " [from_index]" } else { "" };
-    let preview = match &e.outline {
-        Some(o) => format!(
-            "outline: {} headings, {} block anchors ({} lines, {} bytes)",
-            o.headings.len(),
-            o.block_anchors.len(),
-            o.total_lines,
-            o.total_bytes
-        ),
-        None => first_line_preview(&e.body, 100),
-    };
-    let mut out = format!(
-        "[{}] {} ({}, type={}) [{}]{trunc}{idx_tag}\ntitle: {} | hash: {}\n{}",
-        e.library,
-        e.entry_ref,
-        e.path,
-        e.entry_type,
-        ep_label(e.epistemic.state),
-        e.title,
-        e.content_hash,
-        preview
-    );
-    if let Some(mf) = &e.meta_fields {
-        let keys: Vec<&str> = mf.keys().map(String::as_str).collect();
-        out.push_str(&format!("\nmeta_fields: [{}]", keys.join(", ")));
-    }
-    for warn in &e.warnings {
-        out.push_str(&format!("\nwarning: {warn}"));
-    }
-    out
-}
-
-fn summarize_entries(list: &[EntryProjection]) -> String {
-    let mut lines = vec![format!("entries: {} returned", list.len())];
-    let max_rows = if list.len() > 5 { 4 } else { 5 };
-    for e in list.iter().take(max_rows) {
-        let index_tag = if e.from_index { " [from_index]" } else { "" };
-        lines.push(format!(
-            "  {} [{}] ({}){} — {}",
-            e.entry_ref,
-            ep_label(e.epistemic.state),
-            e.entry_type,
-            index_tag,
-            e.title
-        ));
-    }
-    if list.len() > 5 {
-        lines.push(format!(
-            "  ... ({} more in structuredContent)",
-            list.len() - max_rows
-        ));
-    }
-    lines.join("\n")
-}
-
 fn summarize_meta(m: &MetaOutcome) -> String {
     let mut lines = vec![format!(
         "[{}] {}:{} [{}] records={}",
@@ -570,7 +516,7 @@ fn summarize_lint(l: &LintOutcome) -> String {
     lines.join("\n")
 }
 
-fn first_line_preview(raw: &str, max_chars: usize) -> String {
+pub(crate) fn first_line_preview(raw: &str, max_chars: usize) -> String {
     let line = raw
         .lines()
         .map(str::trim)
@@ -583,7 +529,7 @@ fn first_line_preview(raw: &str, max_chars: usize) -> String {
     out
 }
 
-fn ep_label(state: EpistemicState) -> &'static str {
+pub(crate) fn ep_label(state: EpistemicState) -> &'static str {
     match state {
         EpistemicState::Verified => "verified",
         EpistemicState::Supported => "supported",

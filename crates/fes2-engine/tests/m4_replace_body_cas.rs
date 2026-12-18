@@ -484,6 +484,7 @@ fn post_merge_reparse_updates_sqlite_and_epistemic_staleness_after_disjoint_merg
     let after = unwrap_entry(
         eng.execute(Request::Get(GetRequest {
             id: "ep-1".into(),
+            include: vec!["meta".into()],
             ..Default::default()
         }))
         .unwrap(),

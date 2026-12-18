@@ -5,7 +5,7 @@ use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::ops_orient_budget::{
     apply_focal_section_filters, apply_section_caps_and_budget, effective_priority_kinds,
-    enforce_focal_budget, FocalBudgetParams, SectionBudgetTracker,
+    enforce_focal_budget, omit_orient_detail_fields, FocalBudgetParams, SectionBudgetTracker,
 };
 use crate::ops_orient_file::{load_file_section_hits, FileSectionCtx};
 use crate::ops_orient_index::{
@@ -201,20 +201,39 @@ fn prepare_profile_focal(
             left_out.clear();
             return focal.body.split_whitespace().count();
         }
-    } else if let Some(focal_sec) = focal_sec_opt {
-        apply_focal_section_filters(focal, prof, focal_sec, left_out);
-    } else if prof.meta_tail_cap_words.is_some() || !prof.priority_kinds.is_empty() {
-        let records = std::mem::take(&mut focal.meta_tail);
-        let (selected, omitted) = filter_meta_tail_with_caps(
-            records,
-            &BTreeMap::new(),
-            prof.meta_tail_cap_words,
-            &prof.priority_kinds,
+    } else {
+        let mut allowed_detail_fields = prof.fields.clone();
+        if let Some(focal_sec) = focal_sec_opt {
+            allowed_detail_fields.extend(focal_sec.keep.iter().cloned());
+        }
+        omit_orient_detail_fields(
+            focal,
+            Some(handle.schema()),
+            focal_sec_name,
+            &allowed_detail_fields,
+            left_out,
         );
-        focal.meta_tail = selected;
-        if !omitted.is_empty() {
-            record_omitted_meta_left_out(&focal.kb, &focal.id, focal_sec_name, &omitted, left_out);
-            focal.meta_tail_omitted = omitted;
+        if let Some(focal_sec) = focal_sec_opt {
+            apply_focal_section_filters(focal, prof, focal_sec, left_out);
+        } else if prof.meta_tail_cap_words.is_some() || !prof.priority_kinds.is_empty() {
+            let records = std::mem::take(&mut focal.meta_tail);
+            let (selected, omitted) = filter_meta_tail_with_caps(
+                records,
+                &BTreeMap::new(),
+                prof.meta_tail_cap_words,
+                &prof.priority_kinds,
+            );
+            focal.meta_tail = selected;
+            if !omitted.is_empty() {
+                record_omitted_meta_left_out(
+                    &focal.kb,
+                    &focal.id,
+                    focal_sec_name,
+                    &omitted,
+                    left_out,
+                );
+                focal.meta_tail_omitted = omitted;
+            }
         }
     }
 

@@ -216,6 +216,7 @@ fn validate_http_destructive_cas(req: &Request) -> Result<(), FesError> {
         | Request::MetaAppend(_)
         | Request::MetaResolve(_)
         | Request::MetaList(_)
+        | Request::Claims(_)
         | Request::MetaStaleDiff(_)
         | Request::MetaIngestProviso(_)
         | Request::MetaInline(_)

@@ -111,6 +111,7 @@ fn meta_symlink_file_escape_fails_closed_on_read_and_write_paths() -> TestResult
             from_index: false,
             with_meta_fields: false,
             outline: false,
+            ..Default::default()
         }),
         Request::MetaList(MetaListRequest {
             kb: None,
@@ -256,6 +257,7 @@ fn non_utf8_binary_md_is_isolated_across_sync_query_get_patch_and_lint() -> Test
         from_index: false,
         with_meta_fields: false,
         outline: false,
+        ..Default::default()
     }))?
     else {
         return Err("expected Entry outcome".into());

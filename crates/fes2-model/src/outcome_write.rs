@@ -71,6 +71,8 @@ pub struct EntryProjection {
     pub meta_tail: Vec<MetaRecordWithStatus>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub meta_tail_omitted: BTreeMap<String, usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub omitted: Vec<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub from_index: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

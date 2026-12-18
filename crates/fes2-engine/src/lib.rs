@@ -22,6 +22,7 @@ mod ops_artifact_slice;
 mod ops_artifact_store;
 mod ops_artifact_verify;
 mod ops_cache;
+mod ops_claims;
 mod ops_commit;
 mod ops_commit_git;
 mod ops_commit_path;
@@ -258,6 +259,7 @@ impl Engine {
             | Request::MetaAppend(_)
             | Request::MetaResolve(_)
             | Request::MetaList(_)
+            | Request::Claims(_)
             | Request::MetaStaleDiff(_)
             | Request::MetaIngestProviso(_)
             | Request::MetaInline(_)
