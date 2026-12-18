@@ -60,9 +60,15 @@ pub fn build_mcp_request(name: &str, args: &Value, cwd: &Path) -> Result<Request
 }
 
 fn build_orient(obj: &Obj) -> Result<Request, FesError> {
-    let schema_only = opt_bool(obj, "schema_only")?.unwrap_or(false);
+    let schema_only_opt = opt_bool(obj, "schema_only")?;
     let entry_type = opt_str(obj, "entry_type")?;
-    if schema_only || entry_type.is_some() {
+    if schema_only_opt == Some(false) && entry_type.is_some() {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "argument 'entry_type' cannot be combined with 'schema_only=false' on kb_orient",
+        ));
+    }
+    if schema_only_opt == Some(true) || entry_type.is_some() {
         reject_unknown_for_action(
             obj,
             "kb_orient",
@@ -266,7 +272,7 @@ fn build_meta_list(obj: &Obj) -> Result<Request, FesError> {
             obj,
             "kb_meta_list",
             "stale_diff",
-            &["kb", "id", "stale_diff", "stale_only", "record_id"],
+            &["kb", "id", "stale_diff", "record_id"],
         )?;
         return Ok(Request::MetaStaleDiff(MetaStaleDiffRequest {
             kb: opt_str(obj, "kb")?,
@@ -288,5 +294,6 @@ fn build_meta_list(obj: &Obj) -> Result<Request, FesError> {
         kb: opt_str(obj, "kb")?,
         id: req_str(obj, "id")?,
         kind,
+        stale_only: opt_bool(obj, "stale_only")?.unwrap_or(false),
     }))
 }

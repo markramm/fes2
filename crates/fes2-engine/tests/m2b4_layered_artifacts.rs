@@ -383,6 +383,7 @@ fn superseded_layer_hash_marks_verifications_stale_and_compromises_dependents() 
         kb: None,
         id: "c-primary".to_owned(),
         kind: Some(MetaKind::Verification),
+        stale_only: false,
     }))?
     else {
         return Err("expected Meta".into());

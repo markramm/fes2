@@ -175,6 +175,7 @@ fn corrupt_meta_jsonl_is_isolated_to_lint_and_healthy_entries_stay_readable() {
         kb: None,
         id: "corrupt-task".into(),
         kind: None,
+        stale_only: false,
     });
     let Outcome::Meta(m) = eng.execute(req).unwrap() else {
         panic!("expected Meta");

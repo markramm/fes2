@@ -358,7 +358,12 @@ fn build_queue_workflow_act(
                 note: req_str(obj, "note")?,
             }))
         }
-        _ => build_queue_transition_act(obj, kb),
+        "transition" => build_queue_transition_act(obj, kb),
+        _ => Err(invalid_enum_error(
+            "queue_act action",
+            action,
+            VALID_QUEUE_ACT_ACTIONS,
+        )),
     }
 }
 

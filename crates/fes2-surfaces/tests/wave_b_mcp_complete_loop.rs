@@ -195,6 +195,37 @@ fn assert_rich_read_orient_and_query_text(
     let (outline_txt, _) = expect_mcp_ok(&outline_resp);
     assert!(outline_txt.contains("Findings") && outline_txt.contains("^claim1"));
 
+    let batch_no_fields = call_mcp(
+        sess,
+        kb_dir,
+        principal,
+        211,
+        "kb_get",
+        json!({"ids": ["task-loop", "note-1"], "include_fields": false}),
+    );
+    let (bnf_txt, bnf_json) = expect_mcp_ok(&batch_no_fields);
+    assert!(
+        !bnf_txt.contains("fields:"),
+        "batch include_fields=false leaked fields:\n{bnf_txt}"
+    );
+    for item in bnf_json.as_array().unwrap() {
+        assert!(item.get("fields").is_none() || item["fields"].is_null());
+    }
+    let batch_with_fields = call_mcp(
+        sess,
+        kb_dir,
+        principal,
+        212,
+        "kb_get",
+        json!({"ids": ["task-loop", "note-1"], "include_fields": true}),
+    );
+    let (bwf_txt, bwf_json) = expect_mcp_ok(&batch_with_fields);
+    assert!(
+        bwf_txt.contains("fields:") && bwf_txt.contains("priority=high"),
+        "{bwf_txt}"
+    );
+    assert_eq!(bwf_json[0]["fields"]["priority"], "high");
+
     let sec_resp = call_mcp(
         sess,
         kb_dir,
@@ -296,7 +327,13 @@ fn assert_meta_verify_and_proviso(sess: &mut EngineSession, kb_dir: &Path, princ
     );
     let (_, prov_json) = expect_mcp_ok(&prov_resp);
     assert_eq!(prov_json["records"].as_array().unwrap().len(), 2);
+}
 
+fn assert_meta_legacy_and_sweep_as_of(
+    sess: &mut EngineSession,
+    kb_dir: &Path,
+    principal: &Principal,
+) {
     // Backwards-compatible legacy data:{} + from_proviso Hit verification on note-1
     let legacy_ver = call_mcp(
         sess,
@@ -347,6 +384,25 @@ fn assert_meta_verify_and_proviso(sess: &mut EngineSession, kb_dir: &Path, princ
         hit_json["records"][0]["record"]["data"]["source_locator"],
         "page:3"
     );
+
+    let sweep_as_of = call_mcp(
+        sess,
+        kb_dir,
+        principal,
+        263,
+        "kb_meta_append",
+        json!({
+            "id": "note-3",
+            "kind": "sweep",
+            "as_of": "2026-12-18",
+            "note": "No filings found as of 2026-12-18"
+        }),
+    );
+    let (_, sweep_json) = expect_mcp_ok(&sweep_as_of);
+    assert_eq!(
+        sweep_json["records"][0]["record"]["data"]["as_of"],
+        "2026-12-18"
+    );
 }
 
 fn assert_patch_stale_sync_and_commit(
@@ -394,7 +450,12 @@ fn assert_patch_stale_sync_and_commit(
     );
     let (so_txt, so_json) = expect_mcp_ok(&stale_only);
     assert_eq!(so_json["records"].as_array().unwrap().len(), 1);
+    assert!(so_txt.contains("records=1"), "{so_txt}");
     assert!(so_txt.contains("[STALE]"), "{so_txt}");
+    assert!(
+        !so_txt.contains("sec_edgar") && !so_txt.contains("sweep"),
+        "stale_only text must omit non-stale sweep records:\n{so_txt}"
+    );
 
     let stale_diff = call_mcp(
         sess,
@@ -412,6 +473,25 @@ fn assert_patch_stale_sync_and_commit(
         "{sd_txt}"
     );
 
+    let bad_record_diff = call_mcp(
+        sess,
+        kb_dir,
+        principal,
+        301,
+        "kb_meta_list",
+        json!({"id": "task-loop", "stale_diff": true, "record_id": "m-does-not-exist"}),
+    );
+    assert_eq!(bad_record_diff["result"]["isError"], true);
+    let bad_rec_err: Value = serde_json::from_str(
+        bad_record_diff["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(bad_rec_err["code"], "NOT_FOUND", "{bad_rec_err}");
+}
+
+fn assert_sync_and_commit(sess: &mut EngineSession, kb_dir: &Path, principal: &Principal) {
     let sync_resp = call_mcp(
         sess,
         kb_dir,
@@ -466,5 +546,7 @@ fn mcp_complete_agent_loop_rich_text_schema_meta_stale_diff_sync_and_commit() {
     let initial_hash = seed_loop_entries(&mut sess, &kb_dir, &principal);
     assert_rich_read_orient_and_query_text(&mut sess, &kb_dir, &principal, &initial_hash);
     assert_meta_verify_and_proviso(&mut sess, &kb_dir, &principal);
+    assert_meta_legacy_and_sweep_as_of(&mut sess, &kb_dir, &principal);
     assert_patch_stale_sync_and_commit(&mut sess, &kb_dir, &principal, &initial_hash);
+    assert_sync_and_commit(&mut sess, &kb_dir, &principal);
 }

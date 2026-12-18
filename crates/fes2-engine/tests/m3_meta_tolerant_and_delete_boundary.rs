@@ -142,6 +142,7 @@ fn tolerant_meta_reads_preserve_contested_and_verified_while_lint_flags_corrupt_
             kb: None,
             id: "claim-1".into(),
             kind: None,
+            stale_only: false,
         }))
         .unwrap()
     else {
@@ -415,6 +416,7 @@ fn delete_boundary_prevents_resurrecting_durable_claim_verification_and_artifact
             kb: None,
             id: "reused-1".into(),
             kind: None,
+            stale_only: false,
         }))
         .unwrap()
     else {

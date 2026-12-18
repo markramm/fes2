@@ -288,7 +288,8 @@ fn verify_submit_review_meta_records(engine: &Engine, id: &str) {
             Request::MetaList(MetaListRequest {
                 kb: None,
                 id: id.into(),
-                kind: None
+                kind: None,
+                stale_only: false,
             })
         ),
         Outcome::Meta
@@ -558,6 +559,7 @@ fn assert_absorb_preserves_md(engine: &Engine, kb_dir: &Path, id: &str) {
                 kb: None,
                 id: id.into(),
                 kind: Some(MetaKind::Absorption),
+                stale_only: false,
             }))
             .unwrap(),
         Outcome::Meta

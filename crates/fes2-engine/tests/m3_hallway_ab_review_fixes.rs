@@ -159,6 +159,7 @@ fn migrated_and_quote_value_hash_verifs_align_meta_list_with_epistemic() -> Test
         kb: None,
         id: "c-nosrc".into(),
         kind: Some(MetaKind::Verification),
+        stale_only: false,
     }))?
     else {
         return Err("expected MetaList".into());

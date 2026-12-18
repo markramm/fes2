@@ -319,6 +319,7 @@ fn assert_orient_and_meta_redaction(engine: &Engine, reader: &Principal) -> Test
             kb: Some("pub_kb".into()),
             id: "claim-1".into(),
             kind: None,
+            stale_only: false,
         }),
     )?
     else {
@@ -334,6 +335,7 @@ fn assert_orient_and_meta_redaction(engine: &Engine, reader: &Principal) -> Test
             kb: Some("pub_kb".into()),
             id: "claim-2".into(),
             kind: None,
+            stale_only: false,
         }),
     )?
     else {

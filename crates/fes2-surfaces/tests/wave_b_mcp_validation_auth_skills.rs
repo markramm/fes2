@@ -251,14 +251,14 @@ impl Authorizer for ReaderOnlyAuthorizer {
     }
 }
 
-fn post_mcp_http(daemon: &DaemonHandle, token: &str, body: &Value) -> Value {
+fn post_http_json(daemon: &DaemonHandle, path: &str, token: &str, body: &Value) -> Value {
     let mut stream = daemon.open_http_pair_stream().unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
     let payload = body.to_string();
     let raw = format!(
-        "POST /mcp HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+        "POST {path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
         daemon.http_addr(),
         payload.len()
     );
@@ -268,6 +268,10 @@ fn post_mcp_http(daemon: &DaemonHandle, token: &str, body: &Value) -> Value {
     stream.read_to_string(&mut buf).unwrap();
     let (_, body_str) = buf.split_once("\r\n\r\n").unwrap();
     serde_json::from_str(body_str).unwrap()
+}
+
+fn post_mcp_http(daemon: &DaemonHandle, token: &str, body: &Value) -> Value {
+    post_http_json(daemon, "/mcp", token, body)
 }
 
 #[test]
@@ -363,6 +367,98 @@ fn http_mcp_keeps_15_tools_and_enforces_auth_boundaries_on_commit_sync_and_feedb
 }
 
 #[test]
+fn http_rpc_meta_list_stale_only_filters_non_stale_records() {
+    let tmp = TempDir::new().unwrap();
+    let (kb_dir, cache_dir) = init_git_kb(tmp.path());
+    let daemon = start_daemon(DaemonConfig {
+        cwd: kb_dir,
+        cache_dir: Some(cache_dir),
+        bind: "127.0.0.1:0".into(),
+        socket: None,
+        token_file: Some(tmp.path().join("serve.token")),
+        sync_interval_ms: 60_000,
+        authorizer: None,
+    })
+    .unwrap();
+    let tok = daemon.issue_token("admin").unwrap();
+    let created = post_http_json(
+        &daemon,
+        "/api/v2/rpc",
+        &tok,
+        &json!({
+            "op": "create",
+            "params": {"id": "rpc-1", "title": "RPC Entry", "body": "Original claim. ^c1"}
+        }),
+    );
+    assert_eq!(created["ok"], true, "create failed: {created}");
+    let hash = created["result"]["content_hash"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let ver = post_http_json(
+        &daemon,
+        "/api/v2/rpc",
+        &tok,
+        &json!({
+            "op": "meta_append",
+            "params": {
+                "id": "rpc-1", "kind": "verification", "target": "^c1",
+                "source_ref": "https://example.gov/doc", "note": "checked",
+                "data": {"source_tier": "1A"}
+            }
+        }),
+    );
+    assert_eq!(ver["ok"], true, "meta_append verification failed: {ver}");
+    let cmt = post_http_json(
+        &daemon,
+        "/api/v2/rpc",
+        &tok,
+        &json!({
+            "op": "meta_append",
+            "params": {"id": "rpc-1", "kind": "comment", "note": "plain comment"}
+        }),
+    );
+    assert_eq!(cmt["ok"], true, "meta_append comment failed: {cmt}");
+    let patched = post_http_json(
+        &daemon,
+        "/api/v2/rpc",
+        &tok,
+        &json!({
+            "op": "patch",
+            "params": {
+                "id": "rpc-1",
+                "expect_hash": hash,
+                "ops": [{"ReplaceBlock": {"block_id": "^c1", "content": "Modified claim."}}]
+            }
+        }),
+    );
+    assert_eq!(patched["ok"], true, "patch failed: {patched}");
+    let all = post_http_json(
+        &daemon,
+        "/api/v2/rpc",
+        &tok,
+        &json!({"op": "meta_list", "params": {"id": "rpc-1"}}),
+    );
+    assert_eq!(all["ok"], true, "meta_list failed: {all}");
+    assert_eq!(all["result"]["records"].as_array().unwrap().len(), 2);
+    let stale = post_http_json(
+        &daemon,
+        "/api/v2/rpc",
+        &tok,
+        &json!({"op": "meta_list", "params": {"id": "rpc-1", "stale_only": true}}),
+    );
+    assert_eq!(stale["ok"], true, "meta_list stale_only failed: {stale}");
+    let stale_recs = stale["result"]["records"].as_array().unwrap();
+    assert_eq!(stale_recs.len(), 1, "expected 1 stale record: {stale}");
+    assert_eq!(
+        stale_recs[0]["stale_diff"]["reason"], "content_modified",
+        "expected stale_diff on filtered record: {stale}"
+    );
+    assert_eq!(stale_recs[0]["record"]["kind"], "verification");
+    daemon.shutdown();
+}
+
+#[test]
 fn all_five_skill_install_targets_include_unified_workflow_contract() {
     let tmp = TempDir::new().unwrap();
     let targets = [
@@ -405,4 +501,11 @@ fn all_five_skill_install_targets_include_unified_workflow_contract() {
             );
         }
     }
+    let repo_pi_skill = include_str!("../../../skills/fes2/SKILL.md");
+    let installed_pi =
+        std::fs::read_to_string(tmp.path().join(".pi/skills/fes2/SKILL.md")).unwrap();
+    assert_eq!(
+        installed_pi, repo_pi_skill,
+        "fes skill install --target pi must match skills/fes2/SKILL.md byte-for-byte"
+    );
 }

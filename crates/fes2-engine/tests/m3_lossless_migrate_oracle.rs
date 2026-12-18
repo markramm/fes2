@@ -324,6 +324,7 @@ fn verify_long_id_sync_meta_and_lint(engine: &Engine, long_id_a: &str) {
             kb: None,
             id: long_id_a.to_owned(),
             kind: None,
+            stale_only: false,
         }))
         .unwrap()
     else {

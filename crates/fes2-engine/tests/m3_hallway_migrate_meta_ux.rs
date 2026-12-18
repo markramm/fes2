@@ -239,6 +239,7 @@ fn migrated_entry_verifications_stay_fresh_and_respect_explicit_supersedes() -> 
         kb: None,
         id: "multi-claim".into(),
         kind: Some(MetaKind::Verification),
+        stale_only: false,
     }))?
     else {
         return Err("expected MetaList".into());

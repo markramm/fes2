@@ -291,13 +291,15 @@ pub struct MetaResolveRequest {
     pub note: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 pub struct MetaListRequest {
     #[serde(default)]
     pub kb: Option<String>,
     pub id: String,
     #[serde(default)]
     pub kind: Option<MetaKind>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub stale_only: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]

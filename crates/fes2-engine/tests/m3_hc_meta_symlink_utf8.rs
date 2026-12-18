@@ -116,6 +116,7 @@ fn meta_symlink_file_escape_fails_closed_on_read_and_write_paths() -> TestResult
             kb: None,
             id: "doc-1".into(),
             kind: None,
+            stale_only: false,
         }),
         Request::Orient(OrientRequest {
             kb: None,
@@ -190,6 +191,7 @@ fn meta_symlink_dir_and_dangling_escape_fail_closed() -> TestResult {
             kb: None,
             id: "doc-2".into(),
             kind: None,
+            stale_only: false,
         }),
         Request::MetaAppend(make_meta_req("doc-2", MetaKind::WorkLog, "entry", "dir")),
         Request::Lint(LintRequest::default()),

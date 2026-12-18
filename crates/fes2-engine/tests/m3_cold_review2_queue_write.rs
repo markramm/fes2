@@ -387,6 +387,7 @@ fn delete_then_recreate_same_id_archives_tombstoned_meta_and_starts_clean() {
             kb: None,
             id: "foo-1".into(),
             kind: None,
+            stale_only: false,
         }))
         .unwrap()
     else {

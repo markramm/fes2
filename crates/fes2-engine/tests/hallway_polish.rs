@@ -176,6 +176,7 @@ fn meta_list_exposes_verification_status_on_multiple_entry_records() -> TestResu
         kb: None,
         id: "c-multi".into(),
         kind: Some(MetaKind::Verification),
+        stale_only: false,
     }))?
     else {
         return Err("expected MetaList".into());

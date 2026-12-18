@@ -58,6 +58,7 @@ pub(crate) fn build_meta_request(m: MetaSubcommand, base_cwd: &Path) -> Result<R
                 kb,
                 id,
                 kind: kind.map(Into::into),
+                stale_only: false,
             }))
         }
         MetaSubcommand::StaleDiff { id, kb, record_id } => {

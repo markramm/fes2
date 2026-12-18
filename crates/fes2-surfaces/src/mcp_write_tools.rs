@@ -275,13 +275,14 @@ pub(crate) fn build_meta_append(obj: &Obj) -> Result<Request, FesError> {
     if let Some(payload) = obj.get("from_proviso").filter(|v| !v.is_null()) {
         return build_meta_from_proviso(obj, payload.clone(), &data);
     }
-    merge_promoted_meta_fields(obj, &mut data)?;
     let kind_raw = opt_str(obj, "kind")?.unwrap_or_else(|| "comment".to_owned());
+    let kind = parse_meta_kind(&kind_raw)?;
+    merge_promoted_meta_fields(obj, kind, &mut data)?;
     Ok(Request::MetaAppend(MetaAppendRequest {
         kb: opt_str(obj, "kb")?,
         id: req_str(obj, "id")?,
         author: opt_str(obj, "author")?.unwrap_or_default(),
-        kind: parse_meta_kind(&kind_raw)?,
+        kind,
         target: opt_str(obj, "target")?.unwrap_or_else(|| "entry".to_owned()),
         quote: opt_str(obj, "quote")?,
         source_ref: opt_str(obj, "source_ref")?,
@@ -307,22 +308,47 @@ fn parse_meta_data_object(obj: &Obj) -> Result<BTreeMap<String, Value>, FesError
 
 fn merge_promoted_meta_fields(
     obj: &Obj,
+    kind: MetaKind,
     data: &mut BTreeMap<String, Value>,
 ) -> Result<(), FesError> {
     for &key in PROMOTED_META_DATA_KEYS {
-        if let Some(top_val) = opt_str(obj, key)? {
-            if let Some(existing) = data.get(key).filter(|v| !v.is_null()) {
-                if existing.as_str() != Some(top_val.as_str()) {
-                    return Err(FesError::new(
-                        ErrorCode::InvalidArgument,
-                        format!(
-                            "conflicting values for '{key}' at top level and inside 'data'; specify only one"
-                        ),
-                    ));
-                }
-            }
-            data.insert(key.to_owned(), Value::String(top_val));
+        let Some(top_val) = opt_str(obj, key)? else {
+            continue;
+        };
+        let allowed_kind =
+            kind == MetaKind::Verification || (key == "as_of" && kind == MetaKind::Sweep);
+        if !allowed_kind {
+            let suggested = if key == "as_of" {
+                vec!["verification".to_owned(), "sweep".to_owned()]
+            } else {
+                vec!["verification".to_owned()]
+            };
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!(
+                    "verification argument '{key}' is not valid for kb_meta_append kind '{}'; pass kind='verification'",
+                    kind.as_str()
+                ),
+            )
+            .with_did_you_mean(suggested));
         }
+        if let Some(existing) = data.get(key).filter(|v| !v.is_null()) {
+            let Some(existing_str) = existing.as_str() else {
+                return Err(FesError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("meta data field '{key}' must be a string"),
+                ));
+            };
+            if existing_str != top_val.as_str() {
+                return Err(FesError::new(
+                    ErrorCode::InvalidArgument,
+                    format!(
+                        "conflicting values for '{key}' at top level and inside 'data'; specify only one"
+                    ),
+                ));
+            }
+        }
+        data.insert(key.to_owned(), Value::String(top_val));
     }
     Ok(())
 }
@@ -355,37 +381,98 @@ fn resolve_proviso_str_field(
     }
 }
 
+fn validate_proviso_data_keys(
+    mode: ProvisoIngestMode,
+    data: &BTreeMap<String, Value>,
+) -> Result<(), FesError> {
+    let (label, allowed): (&str, &[&str]) = match mode {
+        ProvisoIngestMode::Verify => (
+            "from_proviso(verification)",
+            &[
+                "source_tier",
+                "source_hash",
+                "layer_hash",
+                "source_locator",
+                "source_excerpt",
+                "as_of",
+                "retest_after",
+            ],
+        ),
+        ProvisoIngestMode::Sweep => ("from_proviso(sweep)", &["retest_after"]),
+    };
+    for (key, val) in data {
+        if val.is_null() {
+            continue;
+        }
+        if !allowed.iter().any(|a| a == key) {
+            let (best, ranked) = fes2_model::param_bounds::rank_suggestions(key, allowed);
+            let msg = match best {
+                Some(ref closest) => format!(
+                    "meta data field '{key}' is not supported for kb_meta_append {label}; did you mean '{closest}'?"
+                ),
+                None => format!(
+                    "meta data field '{key}' is not supported for kb_meta_append {label}"
+                ),
+            };
+            return Err(FesError::new(ErrorCode::InvalidArgument, msg).with_did_you_mean(ranked));
+        }
+    }
+    Ok(())
+}
+
+fn validate_proviso_top_keys(mode: ProvisoIngestMode, obj: &Obj) -> Result<(), FesError> {
+    match mode {
+        ProvisoIngestMode::Verify => reject_unknown_for_action(
+            obj,
+            "kb_meta_append",
+            "from_proviso(verification)",
+            &[
+                "kb",
+                "id",
+                "kind",
+                "author",
+                "target",
+                "quote",
+                "source_ref",
+                "source_tier",
+                "source_hash",
+                "layer_hash",
+                "source_locator",
+                "source_excerpt",
+                "as_of",
+                "from_proviso",
+                "verdict",
+                "supersedes",
+                "data",
+                "note",
+            ],
+        ),
+        ProvisoIngestMode::Sweep => reject_unknown_for_action(
+            obj,
+            "kb_meta_append",
+            "from_proviso(sweep)",
+            &[
+                "kb",
+                "id",
+                "kind",
+                "author",
+                "target",
+                "quote",
+                "from_proviso",
+                "scope",
+                "verdict",
+                "data",
+                "note",
+            ],
+        ),
+    }
+}
+
 fn build_meta_from_proviso(
     obj: &Obj,
     payload: Value,
     data: &BTreeMap<String, Value>,
 ) -> Result<Request, FesError> {
-    reject_unknown_for_action(
-        obj,
-        "kb_meta_append",
-        "from_proviso",
-        &[
-            "kb",
-            "id",
-            "kind",
-            "author",
-            "target",
-            "quote",
-            "source_ref",
-            "source_tier",
-            "source_hash",
-            "layer_hash",
-            "source_locator",
-            "source_excerpt",
-            "as_of",
-            "from_proviso",
-            "scope",
-            "verdict",
-            "supersedes",
-            "data",
-            "note",
-        ],
-    )?;
     if !payload.is_object() {
         return Err(FesError::new(
             ErrorCode::InvalidArgument,
@@ -414,6 +501,8 @@ fn build_meta_from_proviso(
         },
         None => infer_proviso_mode(&payload),
     };
+    validate_proviso_top_keys(mode, obj)?;
+    validate_proviso_data_keys(mode, data)?;
     let retest_after = match data.get("retest_after") {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) => Some(s.clone()),

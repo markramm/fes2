@@ -77,6 +77,7 @@ fn durable_claim_count(eng: &Engine, id: &str) -> usize {
             kb: None,
             id: id.into(),
             kind: Some(MetaKind::WorkLog),
+            stale_only: false,
         }))
         .unwrap()
     else {

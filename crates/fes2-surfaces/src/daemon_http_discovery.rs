@@ -90,7 +90,7 @@ pub(crate) fn build_rpc_ops_discovery() -> Value {
         "delete": { "params": { "id": "required", "kb": "optional", "expect_hash": "required", "dry_run": false, "purge_meta": false } },
         "meta_append": { "params": { "id": "required", "kind": "required", "note": "required", "target": "entry", "supersedes": "optional" } },
         "meta_resolve": { "params": { "id": "required", "challenge_id": "required", "note": "required", "kb": "optional", "author": "optional" } },
-        "meta_list": { "params": { "id": "required", "kind": "optional", "kb": "optional" } },
+        "meta_list": { "params": { "id": "required", "kind": "optional", "kb": "optional", "stale_only": false } },
         "meta_stale_diff": { "params": { "id": "required", "kb": "optional", "record_id": "optional" } },
         "meta_ingest_proviso": { "params": { "id": "required", "mode": "verify|sweep", "payload": "required", "kb": "optional", "target": "optional", "source_tier": "optional", "note": "optional" } },
         "meta_inline": { "params": { "kb": "optional", "id": "optional", "dry_run": false } },

@@ -1,7 +1,6 @@
 use crate::mcp_schemas::tool_def;
 use fes2_model::param_bounds::{
-    MAX_LEASE_TTL_SECS, MIN_LEASE_TTL_SECS, VALID_QUEUE_ACT_ACTIONS, VALID_REVIEW_VERDICTS,
-    VALID_SOURCE_TIERS,
+    MAX_LEASE_TTL_SECS, MIN_LEASE_TTL_SECS, VALID_QUEUE_ACT_ACTIONS, VALID_SOURCE_TIERS,
 };
 use fes2_model::MetaKind;
 use serde_json::{json, Value};
@@ -266,7 +265,7 @@ fn queue_act_tool() -> Value {
                 "note": { "type": "string", "description": "Work summary or absorption note (required for 'absorb', optional for 'submit' and 'review')." },
                 "verdict": {
                     "type": "string",
-                    "enum": VALID_REVIEW_VERDICTS,
+                    "enum": ["approved", "changes_requested", "approve", "request_changes"],
                     "description": "Review verdict for 'review' ('approved' or 'changes_requested'; also accepts 'approve' and 'request_changes')."
                 },
                 "reviewer": { "type": "string", "description": "Reviewer identifier recorded on 'review' (defaults to principal)." },

@@ -219,7 +219,7 @@ fn read_graph_tools() -> Vec<Value> {
                     },
                     "stale_only": {
                         "type": "boolean",
-                        "description": "Filter returned meta records to stale verifications only (defaults to false)."
+                        "description": "Filter returned meta records to stale verifications only (defaults to false; cannot be combined with stale_diff=true)."
                     },
                     "stale_diff": {
                         "type": "boolean",
