@@ -13,7 +13,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Serialize)]
@@ -53,8 +53,16 @@ pub(crate) fn run_demo_command(dir: Option<&Path>, cwd: &Path, format: OutputFor
 }
 
 fn seed_and_build_outcome(dir: Option<&Path>, cwd: &Path) -> Result<DemoOutcome, FesError> {
-    let kb_dir = resolve_or_create_demo_dir(dir, cwd)?;
-    let canon_dir = seed_demo_kb(&kb_dir)?;
+    let (kb_dir, is_auto_scratch) = resolve_or_create_demo_dir(dir, cwd)?;
+    let canon_dir = match seed_demo_kb(&kb_dir) {
+        Ok(path) => path,
+        Err(err) => {
+            if is_auto_scratch {
+                let _ = std::fs::remove_dir_all(&kb_dir);
+            }
+            return Err(err);
+        }
+    };
     let dir_str = canon_dir.to_string_lossy().into_owned();
     let quoted = shell_quote(&dir_str);
 
@@ -116,14 +124,10 @@ fn seed_and_build_outcome(dir: Option<&Path>, cwd: &Path) -> Result<DemoOutcome,
     })
 }
 
-fn resolve_or_create_demo_dir(dir: Option<&Path>, cwd: &Path) -> Result<PathBuf, FesError> {
+fn resolve_or_create_demo_dir(dir: Option<&Path>, cwd: &Path) -> Result<(PathBuf, bool), FesError> {
     if let Some(explicit) = dir {
-        let resolved = if explicit.is_absolute() {
-            explicit.to_path_buf()
-        } else {
-            cwd.join(explicit)
-        };
-        return Ok(resolved);
+        let validated = validate_explicit_demo_dir(explicit, cwd)?;
+        return Ok((validated, false));
     }
 
     let tmp_root = std::env::temp_dir();
@@ -144,7 +148,7 @@ fn resolve_or_create_demo_dir(dir: Option<&Path>, cwd: &Path) -> Result<PathBuf,
     for attempt in 0u32..64 {
         let candidate = tmp_root.join(format!("fes2-demo-{pid}-{nanos}-{attempt}"));
         match std::fs::create_dir(&candidate) {
-            Ok(()) => return Ok(candidate),
+            Ok(()) => return Ok((candidate, true)),
             Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
             Err(err) => {
                 return Err(FesError::new(
@@ -164,6 +168,122 @@ fn resolve_or_create_demo_dir(dir: Option<&Path>, cwd: &Path) -> Result<PathBuf,
     ))
 }
 
+fn validate_explicit_demo_dir(explicit: &Path, cwd: &Path) -> Result<PathBuf, FesError> {
+    if explicit.as_os_str().is_empty() {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "--dir path cannot be empty",
+        ));
+    }
+    reject_symlink_components(explicit, cwd)?;
+
+    let resolved = if explicit.is_absolute() {
+        explicit.to_path_buf()
+    } else {
+        cwd.join(explicit)
+    };
+    match std::fs::symlink_metadata(&resolved) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(FesError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("refusing symlink '--dir' target '{}'", resolved.display()),
+                ));
+            }
+            if !meta.is_dir() {
+                return Err(FesError::new(
+                    ErrorCode::InvalidArgument,
+                    format!(
+                        "'--dir' target '{}' exists and is not a directory",
+                        resolved.display()
+                    ),
+                ));
+            }
+            if resolved.join("kb.yaml").exists() {
+                return Err(FesError::new(
+                    ErrorCode::DuplicateId,
+                    format!("'{}' already exists", resolved.join("kb.yaml").display()),
+                ));
+            }
+            let mut entries = std::fs::read_dir(&resolved).map_err(|err| {
+                FesError::new(
+                    ErrorCode::IoError,
+                    format!("failed inspecting '{}': {err}", resolved.display()),
+                )
+            })?;
+            if entries.next().is_some() {
+                return Err(FesError::new(
+                    ErrorCode::Conflict,
+                    format!(
+                        "refusing to seed demo into non-empty directory '{}'",
+                        resolved.display()
+                    ),
+                )
+                .with_suggestion("Pass an empty or new directory path to `fes demo --dir`."));
+            }
+        }
+        Err(err) if err.kind() == ErrorKind::NotFound => {}
+        Err(err) => {
+            return Err(FesError::new(
+                ErrorCode::IoError,
+                format!("failed inspecting '{}': {err}", resolved.display()),
+            ));
+        }
+    }
+    Ok(resolved)
+}
+
+fn reject_symlink_components(explicit: &Path, cwd: &Path) -> Result<(), FesError> {
+    let is_abs = explicit.is_absolute();
+    let mut cur = if is_abs {
+        PathBuf::new()
+    } else {
+        cwd.to_path_buf()
+    };
+    let mut depth = 0usize;
+
+    for comp in explicit.components() {
+        match comp {
+            Component::Prefix(p) => cur.push(p.as_os_str()),
+            Component::RootDir => cur.push(comp.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                cur.push("..");
+                depth = depth.saturating_add(1);
+            }
+            Component::Normal(seg) => {
+                cur.push(seg);
+                depth = depth.saturating_add(1);
+                // On macOS, top-level `/tmp`, `/var`, and `/etc` are system symlinks into `/private/*`.
+                if is_abs && depth == 1 && is_system_root_symlink(&cur) {
+                    continue;
+                }
+                match std::fs::symlink_metadata(&cur) {
+                    Ok(meta) if meta.file_type().is_symlink() => {
+                        return Err(FesError::new(
+                            ErrorCode::InvalidArgument,
+                            format!("refusing symlink path component '{}'", cur.display()),
+                        ));
+                    }
+                    Ok(_) => {}
+                    Err(err) if err.kind() == ErrorKind::NotFound => break,
+                    Err(err) => {
+                        return Err(FesError::new(
+                            ErrorCode::IoError,
+                            format!("failed inspecting '{}': {err}", cur.display()),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn is_system_root_symlink(path: &Path) -> bool {
+    cfg!(target_os = "macos") && matches!(path.to_str(), Some("/tmp") | Some("/var") | Some("/etc"))
+}
+
 fn seed_demo_kb(kb_dir: &Path) -> Result<PathBuf, FesError> {
     let principal = Principal::local(resolve_actor(Some("demo-setup".to_owned())));
     let engine = Engine::new(kb_dir).with_explicit_cwd(true);
@@ -177,7 +297,8 @@ fn seed_demo_kb(kb_dir: &Path) -> Result<PathBuf, FesError> {
     )?;
 
     let canon_dir = std::fs::canonicalize(kb_dir).unwrap_or_else(|_| kb_dir.to_path_buf());
-    let mut session = engine.open_session()?;
+    let standalone = Engine::new(&canon_dir).with_explicit_cwd(true);
+    let mut session = standalone.open_standalone_session()?;
     for req in build_seed_requests() {
         session.sync_for_request(&principal, &req)?;
         session.execute_as(&principal, req)?;
@@ -337,9 +458,9 @@ fn create_blocked_task_request() -> Request {
 
 fn shell_quote(raw: &str) -> String {
     if !raw.is_empty()
-        && raw.bytes().all(|b| {
-            b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b':' | b'~')
-        })
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b':'))
     {
         return raw.to_owned();
     }
@@ -353,18 +474,45 @@ fn render_demo_outcome(outcome: &DemoOutcome, format: OutputFormat) -> String {
             serde_json::to_string_pretty(outcome).unwrap_or_else(|_| "{}".to_owned())
         }
         OutputFormat::Jsonl => serde_json::to_string(outcome).unwrap_or_else(|_| "{}".to_owned()),
-        OutputFormat::Yaml => serde_yaml::to_string(outcome).unwrap_or_else(|_| "---\n".to_owned()),
+        OutputFormat::Yaml => serde_yaml::to_string(outcome)
+            .map(|s| s.trim_end().to_owned())
+            .unwrap_or_else(|_| "---".to_owned()),
         OutputFormat::Ids => outcome.dir.clone(),
-        OutputFormat::Text | OutputFormat::Markdown => render_demo_text(outcome),
+        OutputFormat::Text => render_demo_text(outcome),
+        OutputFormat::Markdown => render_demo_markdown(outcome),
+    }
+}
+
+fn active_library_env_is_set() -> bool {
+    std::env::var_os("FES2_LIBRARY").is_some_and(|v| !v.is_empty())
+}
+
+fn format_step_command(cmd: &str, clear_library_env: bool) -> String {
+    if clear_library_env {
+        format!("FES2_LIBRARY= {cmd}")
+    } else {
+        cmd.to_owned()
     }
 }
 
 fn render_demo_text(outcome: &DemoOutcome) -> String {
     let dir_safe = s_in(&outcome.dir);
     let quoted_safe = shell_quote(&dir_safe);
+    let clear_lib = active_library_env_is_set();
     let mut lines = vec![
-        format!("Seeded FeS2 demo KB ({} entries) at: {dir_safe}", outcome.entries_created),
+        format!(
+            "Seeded FeS2 demo KB ({} entries) at: {dir_safe}",
+            outcome.entries_created
+        ),
         "Host config untouched (FES2_CONFIG and ~/.config/fes2 were not modified).".to_owned(),
+    ];
+    if clear_lib {
+        lines.push(
+            "Note: FES2_LIBRARY is set in your shell; commands below clear it so -C targets the demo KB."
+                .to_owned(),
+        );
+    }
+    lines.extend([
         String::new(),
         "What's inside:".to_owned(),
         "  - adr-0001      ADR whose ^bench1 claim was verified at 3.8ms p99 and then edited to 4.4ms p99 (stale)".to_owned(),
@@ -373,12 +521,61 @@ fn render_demo_text(outcome: &DemoOutcome) -> String {
         "  - task-2        Accepted backlog item blocked by task-1 (filtered out of `queue ready`)".to_owned(),
         String::new(),
         "Try the 3-command 15-second walkthrough:".to_owned(),
-    ];
+    ]);
     for step in &outcome.commands {
         lines.push(format!("  {}. {}", step.step, step.title));
-        lines.push(format!("     {}", s_in(&step.command)));
+        lines.push(format!(
+            "     {}",
+            s_in(&format_step_command(&step.command, clear_lib))
+        ));
     }
     lines.push(String::new());
     lines.push(format!("Cleanup when done: rm -rf {quoted_safe}"));
+    lines.join("\n")
+}
+
+fn render_demo_markdown(outcome: &DemoOutcome) -> String {
+    let dir_safe = s_in(&outcome.dir);
+    let quoted_safe = shell_quote(&dir_safe);
+    let clear_lib = active_library_env_is_set();
+    let mut lines = vec![
+        "## FeS2 Demo KB".to_owned(),
+        String::new(),
+        format!("- **Directory:** `{dir_safe}`"),
+        format!(
+            "- **Template:** `{}` ({} entries)",
+            outcome.template, outcome.entries_created
+        ),
+        "- **Host Config:** untouched (`FES2_CONFIG` and `~/.config/fes2` were not modified)"
+            .to_owned(),
+    ];
+    if clear_lib {
+        lines.push(
+            "- **Note:** `FES2_LIBRARY` is set in your shell; commands clear it with `FES2_LIBRARY= ` so `-C` targets the demo KB."
+                .to_owned(),
+        );
+    }
+    lines.extend([
+        String::new(),
+        "### Seeded Entries".to_owned(),
+        String::new(),
+        "- `adr-0001` — ADR whose `^bench1` claim was verified at `3.8ms p99` and edited to `4.4ms p99` (`stale`)".to_owned(),
+        "- `comp-patcher` — Component implementing `adr-0001`".to_owned(),
+        "- `task-1` — Ready high-priority backlog item touching `comp-patcher` & tracking `adr-0001`".to_owned(),
+        "- `task-2` — Accepted backlog item blocked by `task-1`".to_owned(),
+        String::new(),
+        "### 15-Second Walkthrough".to_owned(),
+        String::new(),
+        "```bash".to_owned(),
+    ]);
+    for step in &outcome.commands {
+        lines.push(format!("# {}. {}", step.step, step.title));
+        lines.push(s_in(&format_step_command(&step.command, clear_lib)));
+    }
+    lines.extend([
+        "```".to_owned(),
+        String::new(),
+        format!("Cleanup: `rm -rf {quoted_safe}`"),
+    ]);
     lines.join("\n")
 }

@@ -177,11 +177,23 @@ impl Engine {
 
     /// Opens a warm write/sync session and performs one initial synchronization across the library.
     pub fn open_session(&self) -> Result<EngineSession, FesError> {
-        let mut ctx = discover_library_with_explicit_cwd(
+        let ctx = discover_library_with_explicit_cwd(
             &self.cwd,
             self.cache_dir_override.as_deref(),
             self.explicit_cwd,
         )?;
+        self.open_session_with_ctx(ctx)
+    }
+
+    /// Opens a standalone session strictly for `self.cwd` without reading `FES2_LIBRARY`,
+    /// `FES2_CONFIG`, user config, or ancestor `.fes2-library.toml` manifests.
+    pub fn open_standalone_session(&self) -> Result<EngineSession, FesError> {
+        let canon = std::fs::canonicalize(&self.cwd).unwrap_or_else(|_| self.cwd.clone());
+        let ctx = library_discover::load_standalone_kb(&canon, self.cache_dir_override.as_deref())?;
+        self.open_session_with_ctx(ctx)
+    }
+
+    fn open_session_with_ctx(&self, mut ctx: LibraryContext) -> Result<EngineSession, FesError> {
         let mut index = SqliteIndex::open(&ctx.cache_db_path)?;
         sync_all_kbs(&mut ctx, &mut index)?;
         let shared_ctx = Arc::new(RwLock::new(Arc::new(ctx.clone())));

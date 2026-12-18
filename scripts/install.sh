@@ -5,7 +5,7 @@ REPO="markramm/fes2"
 DEFAULT_VERSION="v0.1.0"
 VERSION="$DEFAULT_VERSION"
 VARIANT="semantic"
-PREFIX="${HOME}/.local"
+PREFIX=""
 PRINT_URL=0
 
 usage() {
@@ -57,6 +57,17 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+case "$VERSION" in
+  ""|*/*|*..*)
+    echo "error: invalid --version '$VERSION'" >&2
+    exit 2
+    ;;
+esac
+if ! printf '%s' "$VERSION" | grep -Eq '^v?[0-9A-Za-z][0-9A-Za-z._+-]*$'; then
+  echo "error: invalid --version '$VERSION'" >&2
+  exit 2
+fi
+
 case "$VARIANT" in
   semantic|lexical) ;;
   *)
@@ -64,6 +75,13 @@ case "$VARIANT" in
     exit 2
     ;;
 esac
+
+if [ -z "$PREFIX" ]; then
+  if [ "$PRINT_URL" -eq 0 ]; then
+    [ -n "${HOME:-}" ] || { echo "error: HOME is unset; pass --prefix <dir>" >&2; exit 2; }
+    PREFIX="${HOME}/.local"
+  fi
+fi
 
 OS="$(uname -s)"
 ARCH="$(uname -m)"
@@ -130,7 +148,7 @@ echo "Downloading ${ARCHIVE_URL}..."
 curl -fsSL -o "${TMP_DIR}/${ARCHIVE}" "$ARCHIVE_URL"
 curl -fsSL -o "${TMP_DIR}/SHA256SUMS.txt" "$SUMS_URL"
 
-EXPECTED_SHA="$(awk -v name="$ARCHIVE" '$2 == name { print $1 }' "${TMP_DIR}/SHA256SUMS.txt")"
+EXPECTED_SHA="$(awk -v name="$ARCHIVE" '{ sub(/^\*/, "", $2); if ($2 == name) print $1 }' "${TMP_DIR}/SHA256SUMS.txt")"
 if [ -z "$EXPECTED_SHA" ]; then
   echo "error: '${ARCHIVE}' not found in SHA256SUMS.txt" >&2
   exit 1

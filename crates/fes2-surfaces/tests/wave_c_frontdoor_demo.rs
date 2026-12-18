@@ -7,20 +7,23 @@ use tempfile::TempDir;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-fn run_fes_with_env(
+fn run_fes_raw_env(
     cwd: &Path,
+    remove_library: bool,
     envs: &[(&str, &str)],
     args: &[&str],
 ) -> TestResult<(i32, String, String)> {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fes"));
     cmd.current_dir(cwd)
-        .env_remove("FES2_LIBRARY")
         .env_remove("FES2_FORMAT")
         .env_remove("FES2_DAEMON_SOCKET")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .args(args);
+    if remove_library {
+        cmd.env_remove("FES2_LIBRARY");
+    }
     for (k, v) in envs {
         cmd.env(k, v);
     }
@@ -32,13 +35,20 @@ fn run_fes_with_env(
     ))
 }
 
+fn run_fes_with_env(
+    cwd: &Path,
+    envs: &[(&str, &str)],
+    args: &[&str],
+) -> TestResult<(i32, String, String)> {
+    run_fes_raw_env(cwd, true, envs, args)
+}
+
 fn assert_guided_commands_succeed(
     cwd: &Path,
     env_vars: &[(&str, &str)],
     commands: &[Value],
 ) -> TestResult {
     assert_eq!(commands.len(), 3);
-
     let argv_for = |idx: usize| -> Vec<&str> {
         commands[idx]["argv"]
             .as_array()
@@ -49,7 +59,6 @@ fn assert_guided_commands_succeed(
             .collect()
     };
 
-    // Step 1: queue ready (task-1 ready, task-2 blocked)
     let (c1, o1, e1) = run_fes_with_env(cwd, env_vars, &argv_for(0))?;
     assert_eq!(c1, 0, "step 1 failed: {e1}");
     let v1: Value = serde_json::from_str(&o1)?;
@@ -61,14 +70,12 @@ fn assert_guided_commands_succeed(
         .collect();
     assert_eq!(ready_ids, vec!["task-1"], "v1={v1}");
 
-    // Step 2: orient dev task-1 --claim demo-agent --budget 400
     let (c2, o2, e2) = run_fes_with_env(cwd, env_vars, &argv_for(1))?;
     assert_eq!(c2, 0, "step 2 failed: {e2}");
     let v2: Value = serde_json::from_str(&o2)?;
     assert_eq!(v2["lease"]["worker_id"], "demo-agent", "v2={v2}");
     assert_eq!(v2["focal_entry"]["id"], "task-1", "v2={v2}");
 
-    // Step 3: meta stale-diff adr-0001
     let (c3, o3, e3) = run_fes_with_env(cwd, env_vars, &argv_for(2))?;
     assert_eq!(c3, 0, "step 3 failed: {e3}");
     let v3: Value = serde_json::from_str(&o3)?;
@@ -104,7 +111,6 @@ fn fes_demo_seeds_isolated_kb_and_all_guided_commands_succeed() -> TestResult {
         ("FES2_NO_DAEMON", "1"),
     ];
 
-    // 1. Auto-created scratch dir with `--format text` prints guided walkthrough
     let (txt_code, txt_out, txt_err) =
         run_fes_with_env(tmp.path(), &env_vars, &["--format", "text", "demo"])?;
     assert_eq!(txt_code, 0, "demo text failed: {txt_err}");
@@ -117,7 +123,6 @@ fn fes_demo_seeds_isolated_kb_and_all_guided_commands_succeed() -> TestResult {
     assert_eq!(std::fs::read_to_string(&custom_cfg)?, sentinel_cfg);
     assert_eq!(std::fs::read_dir(&xdg_cfg)?.count(), 0);
 
-    // 2. Explicit `--dir` + `--json` returns structured JSON and runs all 3 guided commands
     let explicit_dir = tmp.path().join("my-demo-kb");
     let (json_code, json_out, json_err) = run_fes_with_env(
         tmp.path(),
@@ -139,7 +144,6 @@ fn fes_demo_seeds_isolated_kb_and_all_guided_commands_succeed() -> TestResult {
         demo_json["commands"].as_array().unwrap(),
     )?;
 
-    // Seeded KB passes `fes lint` with 0 errors
     let (lc, lo, le) = run_fes_with_env(
         tmp.path(),
         &env_vars,
@@ -155,7 +159,6 @@ fn fes_demo_seeds_isolated_kb_and_all_guided_commands_succeed() -> TestResult {
     let lv: Value = serde_json::from_str(&lo)?;
     assert_eq!(lv["error_count"], 0, "lv={lv}");
 
-    // Re-running demo into an existing KB directory fails closed with DUPLICATE_ID
     let (dup_code, _, dup_err) = run_fes_with_env(
         tmp.path(),
         &env_vars,
@@ -166,6 +169,210 @@ fn fes_demo_seeds_isolated_kb_and_all_guided_commands_succeed() -> TestResult {
 
     assert_eq!(std::fs::read_to_string(&custom_cfg)?, sentinel_cfg);
     assert_eq!(std::fs::read_dir(&xdg_cfg)?.count(), 0);
+    Ok(())
+}
+
+#[test]
+fn fes_demo_ignores_fes2_library_and_corrupt_fes2_config() -> TestResult {
+    let tmp = TempDir::new()?;
+    let cache_dir = tmp.path().join("cache");
+    let prod_kb = tmp.path().join("prod-kb");
+    let cfg_path = tmp.path().join("config.toml");
+
+    let base_env = [
+        ("FES2_CACHE_DIR", cache_dir.to_str().unwrap()),
+        ("FES2_NO_DAEMON", "1"),
+    ];
+    let (ic, _, ie) = run_fes_with_env(
+        tmp.path(),
+        &base_env,
+        &["init", prod_kb.to_str().unwrap(), "--template", "software"],
+    )?;
+    assert_eq!(ic, 0, "prod init failed: {ie}");
+    std::fs::write(
+        &cfg_path,
+        format!(
+            "[libraries.prod]\nprod = \"{}\"\n",
+            prod_kb.to_string_lossy().replace('\\', "\\\\")
+        ),
+    )?;
+
+    let demo_dir = tmp.path().join("isolated-demo");
+    let lib_env = [
+        ("FES2_CACHE_DIR", cache_dir.to_str().unwrap()),
+        ("FES2_CONFIG", cfg_path.to_str().unwrap()),
+        ("FES2_LIBRARY", "prod"),
+        ("FES2_NO_DAEMON", "1"),
+    ];
+    let (dc, dout, derr) = run_fes_raw_env(
+        tmp.path(),
+        false,
+        &lib_env,
+        &[
+            "--format",
+            "text",
+            "demo",
+            "--dir",
+            demo_dir.to_str().unwrap(),
+        ],
+    )?;
+    assert_eq!(dc, 0, "demo with FES2_LIBRARY failed: {derr}");
+    assert!(dout.contains("FES2_LIBRARY= "), "{dout}");
+    assert!(demo_dir.join("backlog/task-1.md").is_file());
+    assert!(!prod_kb.join("backlog/task-1.md").exists());
+    assert!(!prod_kb.join("adrs").exists());
+
+    // Corrupt FES2_CONFIG must not break `fes demo` or be overwritten
+    let bad_cfg = tmp.path().join("corrupt-config.toml");
+    let bad_raw = "not = [valid == toml";
+    std::fs::write(&bad_cfg, bad_raw)?;
+    let demo_dir2 = tmp.path().join("isolated-demo-2");
+    let bad_env = [
+        ("FES2_CACHE_DIR", cache_dir.to_str().unwrap()),
+        ("FES2_CONFIG", bad_cfg.to_str().unwrap()),
+        ("FES2_NO_DAEMON", "1"),
+    ];
+    let (bc, _, berr) = run_fes_with_env(
+        tmp.path(),
+        &bad_env,
+        &["demo", "--dir", demo_dir2.to_str().unwrap(), "--json"],
+    )?;
+    assert_eq!(bc, 0, "demo with corrupt FES2_CONFIG failed: {berr}");
+    assert!(demo_dir2.join("backlog/task-1.md").is_file());
+    assert_eq!(std::fs::read_to_string(&bad_cfg)?, bad_raw);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn fes_demo_refuses_nonempty_dir_symlinks_and_files_safely() -> TestResult {
+    let tmp = TempDir::new()?;
+    let cache_dir = tmp.path().join("cache");
+    let env_vars = [
+        ("FES2_CACHE_DIR", cache_dir.to_str().unwrap()),
+        ("FES2_NO_DAEMON", "1"),
+    ];
+
+    // 1. Existing non-empty directory -> refused (CONFLICT), files & .gitignore untouched
+    let nonempty = tmp.path().join("nonempty");
+    std::fs::create_dir_all(&nonempty)?;
+    std::fs::write(nonempty.join(".gitignore"), "custom-ignore\n")?;
+    std::fs::write(nonempty.join("notes.md"), "# User Note\n")?;
+    let (ne_code, _, ne_err) = run_fes_with_env(
+        tmp.path(),
+        &env_vars,
+        &["demo", "--dir", nonempty.to_str().unwrap(), "--json"],
+    )?;
+    assert_eq!(ne_code, 1, "expected exit 1 on non-empty dir: {ne_err}");
+    assert!(ne_err.contains("CONFLICT"), "stderr={ne_err}");
+    assert!(!nonempty.join("kb.yaml").exists());
+    assert_eq!(
+        std::fs::read_to_string(nonempty.join(".gitignore"))?,
+        "custom-ignore\n"
+    );
+
+    // 2. Existing empty directory -> allowed
+    let empty_dir = tmp.path().join("empty");
+    std::fs::create_dir_all(&empty_dir)?;
+    let (em_code, _, em_err) = run_fes_with_env(
+        tmp.path(),
+        &env_vars,
+        &["demo", "--dir", empty_dir.to_str().unwrap(), "--json"],
+    )?;
+    assert_eq!(em_code, 0, "empty dir failed: {em_err}");
+    assert!(empty_dir.join("kb.yaml").is_file());
+
+    // 3. Leaf symlink & intermediate relative symlink traversal -> refused (exit 2)
+    let real_target = tmp.path().join("real-target");
+    std::fs::create_dir_all(&real_target)?;
+    let link_path = tmp.path().join("link-dir");
+    std::os::unix::fs::symlink(&real_target, &link_path)?;
+    for rel_arg in ["link-dir", "link-dir/nested"] {
+        let (sc, _, serr) =
+            run_fes_with_env(tmp.path(), &env_vars, &["demo", "--dir", rel_arg, "--json"])?;
+        assert_eq!(sc, 2, "expected exit 2 for '{rel_arg}': {serr}");
+        assert!(serr.contains("INVALID_ARGUMENT"), "stderr={serr}");
+    }
+    assert_eq!(std::fs::read_dir(&real_target)?.count(), 0);
+
+    // 4. Regular file target -> refused (exit 2)
+    let reg_file = tmp.path().join("file.txt");
+    std::fs::write(&reg_file, "hello")?;
+    let (fc, _, ferr) = run_fes_with_env(
+        tmp.path(),
+        &env_vars,
+        &["demo", "--dir", reg_file.to_str().unwrap(), "--json"],
+    )?;
+    assert_eq!(fc, 2, "expected exit 2 for file target: {ferr}");
+    assert!(ferr.contains("INVALID_ARGUMENT"), "stderr={ferr}");
+    Ok(())
+}
+
+#[test]
+fn fes_demo_formats_spaces_and_unique_scratch_dirs() -> TestResult {
+    let tmp = TempDir::new()?;
+    let scratch_tmp = tmp.path().join("tmpdir");
+    let cache_dir = tmp.path().join("cache");
+    std::fs::create_dir_all(&scratch_tmp)?;
+    let env_vars = [
+        ("TMPDIR", scratch_tmp.to_str().unwrap()),
+        ("FES2_CACHE_DIR", cache_dir.to_str().unwrap()),
+        ("FES2_NO_DAEMON", "1"),
+    ];
+
+    // Repeated no-`--dir` runs allocate distinct scratch directories
+    let (c_a, out_a, err_a) = run_fes_with_env(tmp.path(), &env_vars, &["demo", "--ids"])?;
+    assert_eq!(c_a, 0, "demo A failed: {err_a}");
+    let (c_b, out_b, err_b) = run_fes_with_env(tmp.path(), &env_vars, &["demo", "--ids"])?;
+    assert_eq!(c_b, 0, "demo B failed: {err_b}");
+    assert_ne!(out_a.trim(), out_b.trim());
+
+    // `--dir` with spaces quotes cleanly in shell commands & all output formats render cleanly
+    let spaced = tmp.path().join("my demo kb");
+    let (jc, jout, jerr) = run_fes_with_env(
+        tmp.path(),
+        &env_vars,
+        &["demo", "--dir", spaced.to_str().unwrap(), "--jsonl"],
+    )?;
+    assert_eq!(jc, 0, "jsonl failed: {jerr}");
+    let jv: Value = serde_json::from_str(jout.trim())?;
+    assert!(
+        jv["commands"][0]["command"].as_str().unwrap().contains("'"),
+        "expected quoted spaced path: {jv}"
+    );
+    assert_guided_commands_succeed(tmp.path(), &env_vars, jv["commands"].as_array().unwrap())?;
+
+    let spaced_yaml = tmp.path().join("yaml demo");
+    let (yc, yout, yerr) = run_fes_with_env(
+        tmp.path(),
+        &env_vars,
+        &[
+            "demo",
+            "--dir",
+            spaced_yaml.to_str().unwrap(),
+            "--format",
+            "yaml",
+        ],
+    )?;
+    assert_eq!(yc, 0, "yaml failed: {yerr}");
+    assert!(!yout.ends_with("\n\n"), "double trailing newline: {yout:?}");
+    let yv: serde_yaml::Value = serde_yaml::from_str(&yout)?;
+    assert_eq!(yv["kb"], serde_yaml::Value::String("demo".to_owned()));
+
+    let spaced_md = tmp.path().join("md demo");
+    let (mc, mout, merr) = run_fes_with_env(
+        tmp.path(),
+        &env_vars,
+        &[
+            "demo",
+            "--dir",
+            spaced_md.to_str().unwrap(),
+            "--format",
+            "markdown",
+        ],
+    )?;
+    assert_eq!(mc, 0, "markdown failed: {merr}");
+    assert!(mout.contains("## FeS2 Demo KB") && mout.contains("```bash"));
     Ok(())
 }
 

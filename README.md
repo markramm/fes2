@@ -43,10 +43,11 @@ Both `fes` (3-keystroke interactive/agent CLI) and `fes2` (canonical binary for 
 ```bash
 # 1. Prebuilt macOS / Linux binaries (SHA-256 verified against GitHub Releases)
 curl -fsSL https://raw.githubusercontent.com/markramm/fes2/main/scripts/install.sh | sh
-# (Add `-- --variant lexical` for a smaller lexical-only binary without ONNX weights)
+# (For a smaller lexical-only binary without ONNX weights:)
+# curl -fsSL https://raw.githubusercontent.com/markramm/fes2/main/scripts/install.sh | sh -s -- --variant lexical
 
 # 2. Or via cargo-binstall (prebuilt binary without compiling)
-cargo binstall fes2-surfaces
+cargo binstall --git https://github.com/markramm/fes2 fes2-surfaces
 
 # 3. Or via Homebrew (builds HEAD from GitHub; requires Rust)
 brew tap markramm/fes2 https://github.com/markramm/fes2
