@@ -89,18 +89,117 @@ pub(crate) fn parse_in_list(target: &str, raw_list: &str) -> Result<Vec<WhereVal
             format!("empty IN list for where target '{target}'"),
         ));
     }
+    let items = split_in_items(target, s)?;
+    Ok(items
+        .into_iter()
+        .map(|item| WhereVal::parse(&item))
+        .collect())
+}
+
+fn split_in_items(target: &str, s: &str) -> Result<Vec<String>, FesError> {
+    let mut chars = s.chars().peekable();
     let mut out = Vec::new();
-    for part in s.split(',') {
-        let item = part.trim();
-        if item.is_empty() {
+    loop {
+        while chars.peek().is_some_and(char::is_ascii_whitespace) {
+            chars.next();
+        }
+        let Some(&first) = chars.peek() else {
             return Err(FesError::new(
                 ErrorCode::InvalidArgument,
                 format!("empty item in IN list for where target '{target}'"),
             ));
+        };
+        if first == '"' || first == '\'' {
+            let item = parse_quoted_in_item(target, &mut chars, first)?;
+            out.push(item);
+            while chars.peek().is_some_and(char::is_ascii_whitespace) {
+                chars.next();
+            }
+            match chars.next() {
+                None => return Ok(out),
+                Some(',') => continue,
+                Some(ch) => {
+                    return Err(FesError::new(
+                        ErrorCode::InvalidArgument,
+                        format!(
+                            "unexpected character '{ch}' after closing quote in IN list for where target '{target}'"
+                        ),
+                    ));
+                }
+            }
         }
-        out.push(WhereVal::parse(item));
+        let (item, has_more) = parse_unquoted_in_item(target, &mut chars)?;
+        out.push(item);
+        if !has_more {
+            return Ok(out);
+        }
     }
-    Ok(out)
+}
+
+fn parse_quoted_in_item(
+    target: &str,
+    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+    quote: char,
+) -> Result<String, FesError> {
+    let _ = chars.next();
+    let mut buf = String::new();
+    loop {
+        match chars.next() {
+            None => {
+                return Err(FesError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("unbalanced quote in IN list for where target '{target}'"),
+                ));
+            }
+            Some('\\') => match chars.next() {
+                Some(esc) => buf.push(esc),
+                None => {
+                    return Err(FesError::new(
+                        ErrorCode::InvalidArgument,
+                        format!("unbalanced quote in IN list for where target '{target}'"),
+                    ));
+                }
+            },
+            Some(ch) if ch == quote => break,
+            Some(ch) => buf.push(ch),
+        }
+    }
+    if buf.is_empty() {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("empty item in IN list for where target '{target}'"),
+        ));
+    }
+    Ok(buf)
+}
+
+fn parse_unquoted_in_item(
+    target: &str,
+    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+) -> Result<(String, bool), FesError> {
+    let mut buf = String::new();
+    let mut has_more = false;
+    for ch in chars.by_ref() {
+        if ch == ',' {
+            has_more = true;
+            break;
+        }
+        if ch == '"' {
+            return Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!("unbalanced quote in IN list for where target '{target}'"),
+            ));
+        }
+        buf.push(ch);
+    }
+    let trimmed = buf.trim();
+    if trimmed.is_empty() {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("empty item in IN list for where target '{target}'"),
+        ));
+    }
+    Ok((trimmed.to_owned(), has_more))
 }
 
 fn is_valid_field_name(field: &str) -> bool {

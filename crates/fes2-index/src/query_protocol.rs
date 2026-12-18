@@ -7,7 +7,7 @@ use crate::query_protocol_sql::{
 };
 use crate::schema_sql::SqliteIndex;
 use crate::sync_entry::sql_err;
-use fes2_model::{ErrorCode, FesError, ReadScope, WhereClause, WhereOperator};
+use fes2_model::{ErrorCode, FesError, KbSchema, ReadScope, WhereClause, WhereOperator};
 use fes2_patch::collapse_ascii_whitespace;
 use fes2_protocols::{normalize_address, parse_temporal_bounds};
 use rusqlite::{params_from_iter, types::Value as SqlValue};
@@ -93,12 +93,23 @@ impl ProtocolWherePlan {
             || self.graph.has_predicates
             || self.groups.values().any(|g| !g.within.is_empty())
     }
+
+    pub(crate) fn used_tables(&self) -> Vec<ProtoTable> {
+        let mut tables: Vec<ProtoTable> = self.groups.values().map(|g| g.table).collect();
+        if self.graph.uses_via_temporal {
+            tables.push(ProtoTable::Temporal);
+        }
+        tables.sort();
+        tables.dedup();
+        tables
+    }
 }
 
 pub(crate) fn partition_where_clauses(
     clauses: &[WhereClause],
     index: &SqliteIndex,
     scope: &ReadScope,
+    schemas: Option<&BTreeMap<&str, &KbSchema>>,
 ) -> Result<(Vec<WhereClause>, ProtocolWherePlan), FesError> {
     let mut plain = Vec::new();
     let mut graph_clauses = Vec::new();
@@ -144,7 +155,7 @@ pub(crate) fn partition_where_clauses(
             &mut plan.within_distances,
         )?;
     }
-    plan.graph = build_graph_where_plan(&graph_clauses, index, scope)?;
+    plan.graph = build_graph_where_plan(&graph_clauses, index, scope, schemas)?;
     Ok((plain, plan))
 }
 

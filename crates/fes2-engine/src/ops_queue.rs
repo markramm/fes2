@@ -18,7 +18,7 @@ use crate::ops_queue_write_through::{
 };
 use crate::ops_read::locate_entry;
 use crate::ops_write::exec_patch;
-use fes2_index::{list_entries_with_epistemic_by_types, QueryPlanner, SqliteIndex};
+use fes2_index::{list_entries_with_epistemic_by_types, SqliteIndex};
 use fes2_model::{
     is_default_settled_status, Capability, ErrorCode, FesError, LeaseOutcome, LeaseRecord, PatchOp,
     PatchRequest, QueryRequest, QueueBoardOutcome, QueueBoardRequest, QueueClaimRequest,
@@ -305,8 +305,8 @@ fn resolve_ready_filter_matches(
         query_req.entry_type = None;
         query_req.entry_types = expanded_types;
     }
-    let out =
-        QueryPlanner::default().execute_query(index, scoped.library_name(), &scope, &query_req)?;
+    let sem = fes2_index::SemanticQueryContext::default();
+    let out = crate::ops_read::run_scoped_query(scoped, index, &scope, &query_req, &sem)?;
     Ok(Some(out.hits.into_iter().map(|h| (h.kb, h.id)).collect()))
 }
 

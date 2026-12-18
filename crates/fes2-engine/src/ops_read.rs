@@ -4,13 +4,13 @@ pub(crate) use crate::ops_read_locate::{locate_entry, locate_indexed_entry};
 use crate::ops_read_locate::{resolve_and_validate_query_types, resolve_query_exclude_types};
 pub use crate::ops_schema::exec_health;
 use fes2_index::{
-    compute_epistemic_summary, traverse_neighbors, NeighborsQuery, QueryPlanner,
+    compute_epistemic_summary, traverse_neighbors, NeighborsQuery, QueryExecCtx, QueryPlanner,
     SemanticQueryContext, SqliteIndex,
 };
 use fes2_model::{
     Capability, EntryId, EntryProjection, ErrorCode, FesError, GetRequest, KbSchema,
     MetaAnchorTarget, MetaListRequest, MetaOutcome, NeighborsOutcome, NeighborsRequest,
-    QueryOutcome, QueryRequest, SectionOutcome, SectionRequest,
+    QueryOutcome, QueryRequest, ReadScope, SectionOutcome, SectionRequest,
 };
 use fes2_patch::{
     build_outline_from_body, compute_blake3_hex, compute_layer_hashes, compute_target_hash,
@@ -61,13 +61,7 @@ pub fn exec_query(
     } else {
         req
     };
-    let mut outcome = QueryPlanner::default().execute_query_with_semantic(
-        index,
-        scoped.library_name(),
-        &scope,
-        query_req,
-        semantic_ctx,
-    )?;
+    let mut outcome = run_scoped_query(scoped, index, &scope, query_req, semantic_ctx)?;
     for note in resolved_excludes.dropped_notes {
         if !outcome.filters_dropped.contains(&note) {
             outcome.filters_dropped.push(note);
@@ -94,6 +88,28 @@ pub fn exec_query(
         outcome.unreadable_kbs = unreadable;
     }
     Ok(outcome)
+}
+
+pub(crate) fn run_scoped_query(
+    scoped: &ScopedLibrary<'_>,
+    index: &SqliteIndex,
+    scope: &ReadScope,
+    req: &QueryRequest,
+    semantic_ctx: &SemanticQueryContext<'_>,
+) -> Result<QueryOutcome, FesError> {
+    let schemas: std::collections::BTreeMap<&str, &KbSchema> = scoped
+        .authorized_handles(Capability::Read)
+        .into_iter()
+        .map(|h| (h.name(), h.schema()))
+        .collect();
+    let exec_ctx = QueryExecCtx {
+        index,
+        library_name: scoped.library_name(),
+        scope,
+        semantic_ctx,
+        schemas: Some(&schemas),
+    };
+    QueryPlanner::default().execute(&exec_ctx, req)
 }
 
 #[derive(Debug, Clone, Copy)]

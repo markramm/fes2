@@ -19,8 +19,10 @@ use crate::query_sql::{
     run_filtered_non_text_paged, CandidateWithEp, SqlFilterPlan,
 };
 use crate::query_transparency::{
-    build_full_query_outcome, compute_query_transparency, FullOutcomeParts, TransparencyInputs,
+    build_full_query_outcome, compute_query_transparency, empty_query_outcome, partition_scope_kbs,
+    FullOutcomeParts, TransparencyInputs,
 };
+use crate::query_validate::{validate_query_where_targets, QueryExecCtx, WhereValidationCtx};
 use crate::query_where::compile_where_clauses;
 use crate::schema_sql::SqliteIndex;
 use fes2_model::{
@@ -88,13 +90,8 @@ impl<B: SearchBackend> QueryPlanner<B> {
         scope: &ReadScope,
         req: &QueryRequest,
     ) -> Result<QueryOutcome, FesError> {
-        self.execute_query_with_semantic(
-            index,
-            library_name,
-            scope,
-            req,
-            &SemanticQueryContext::default(),
-        )
+        let sem = SemanticQueryContext::default();
+        self.execute_query_with_semantic(index, library_name, scope, req, &sem)
     }
 
     pub fn execute_query_with_semantic(
@@ -105,6 +102,27 @@ impl<B: SearchBackend> QueryPlanner<B> {
         req: &QueryRequest,
         semantic_ctx: &SemanticQueryContext<'_>,
     ) -> Result<QueryOutcome, FesError> {
+        let ctx = QueryExecCtx {
+            index,
+            library_name,
+            scope,
+            semantic_ctx,
+            schemas: None,
+        };
+        self.execute(&ctx, req)
+    }
+
+    pub fn execute(
+        &self,
+        exec_ctx: &QueryExecCtx<'_>,
+        req: &QueryRequest,
+    ) -> Result<QueryOutcome, FesError> {
+        let (index, library_name, scope, semantic_ctx) = (
+            exec_ctx.index,
+            exec_ctx.library_name,
+            exec_ctx.scope,
+            exec_ctx.semantic_ctx,
+        );
         ensure_semantic_feature_available(req)?;
         let sort_spec = parse_sort_spec(req.sort.as_deref())?;
         let (searched, mut not_searched) = partition_scope_kbs(scope, &req.kbs, &req.exclude_kbs);
@@ -122,8 +140,16 @@ impl<B: SearchBackend> QueryPlanner<B> {
 
         let searched_scope = ReadScope::from_kbs(searched.iter().cloned());
         let (plain_clauses, protocol_plan) =
-            partition_where_clauses(&req.where_clauses, index, &searched_scope)?;
+            partition_where_clauses(&req.where_clauses, index, &searched_scope, exec_ctx.schemas)?;
         let compiled_where = compile_where_clauses(&plain_clauses)?;
+        let partial_notes = validate_query_where_targets(&WhereValidationCtx {
+            index,
+            searched: &searched,
+            req,
+            compiled_where: &compiled_where,
+            protocol_plan: &protocol_plan,
+            schemas: exec_ctx.schemas,
+        })?;
         let now_s = self.now_s.unwrap_or_else(|| chrono::Utc::now().timestamp());
         let sql_plan = SqlFilterPlan::build_at_now(
             scope,
@@ -135,7 +161,7 @@ impl<B: SearchBackend> QueryPlanner<B> {
         )?;
 
         if !has_text {
-            if let Some(outcome) = try_execute_fast_paged_query(
+            if let Some(mut outcome) = try_execute_fast_paged_query(
                 index,
                 library_name,
                 (&searched, &not_searched, scope),
@@ -143,6 +169,7 @@ impl<B: SearchBackend> QueryPlanner<B> {
                 &sort_spec,
                 (&plain_clauses, &protocol_plan, &sql_plan),
             )? {
+                append_unique_notes(&mut outcome.filters_dropped, partial_notes);
                 return Ok(outcome);
             }
         }
@@ -167,7 +194,17 @@ impl<B: SearchBackend> QueryPlanner<B> {
             semantic_ctx,
             has_text,
         };
-        rank_and_finalize(&ctx, searched, not_searched, candidates, fetch_meta)
+        let mut outcome = rank_and_finalize(&ctx, searched, not_searched, candidates, fetch_meta)?;
+        append_unique_notes(&mut outcome.filters_dropped, partial_notes);
+        Ok(outcome)
+    }
+}
+
+fn append_unique_notes(dst: &mut Vec<String>, notes: Vec<String>) {
+    for note in notes {
+        if !dst.contains(&note) {
+            dst.push(note);
+        }
     }
 }
 
@@ -352,81 +389,6 @@ fn try_execute_fast_paged_query(
         truncated_by: tr.truncated_by,
         body_truncated_by_model: false,
     }))
-}
-
-fn partition_scope_kbs(
-    scope: &ReadScope,
-    req_kbs: &[String],
-    exclude_kbs: &[String],
-) -> (Vec<String>, Vec<String>) {
-    let scope_kbs = scope.kbs();
-    let excluded: BTreeSet<&str> = exclude_kbs
-        .iter()
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .collect();
-    let searched: Vec<String> = if req_kbs.is_empty() {
-        scope_kbs
-            .iter()
-            .filter(|kb| !excluded.contains(kb.as_str()))
-            .cloned()
-            .collect()
-    } else {
-        req_kbs
-            .iter()
-            .filter(|kb| scope.contains(kb) && !excluded.contains(kb.as_str()))
-            .cloned()
-            .collect()
-    };
-    let searched_set: BTreeSet<&str> = searched.iter().map(String::as_str).collect();
-    let not_searched: Vec<String> = scope_kbs
-        .iter()
-        .filter(|kb| !searched_set.contains(kb.as_str()))
-        .cloned()
-        .collect();
-    (searched, not_searched)
-}
-
-fn empty_query_outcome(
-    library_name: &str,
-    searched: Vec<String>,
-    not_searched: Vec<String>,
-    req: &QueryRequest,
-    scope: &ReadScope,
-    sort_spec: &crate::query_sort::SortSpec,
-) -> QueryOutcome {
-    let has_text = req.text.as_deref().is_some_and(|s| !s.trim().is_empty());
-    let tr = compute_query_transparency(&TransparencyInputs {
-        req,
-        scope,
-        searched: &searched,
-        has_text,
-        has_unembedded: false,
-        has_any_embedded: false,
-        reranked: false,
-        sort_spec,
-        total: 0,
-        returned_hits: 0,
-        suppress_hits: req.facets_only,
-    });
-    QueryOutcome {
-        library: library_name.to_owned(),
-        match_verdict: MatchVerdict::None,
-        match_basis: Vec::new(),
-        searched,
-        not_searched,
-        total: 0,
-        hits: Vec::new(),
-        tag_matches: Vec::new(),
-        identifier_matches: Vec::new(),
-        facets: BTreeMap::new(),
-        aggregations: BTreeMap::new(),
-        unreadable_kbs: Vec::new(),
-        filters_applied: tr.filters_applied,
-        filters_dropped: tr.filters_dropped,
-        truncated_by: tr.truncated_by,
-        body_truncated_by_model: false,
-    }
 }
 
 type FilteredAndFacets = (Vec<CandidateWithEp>, BTreeMap<String, usize>);

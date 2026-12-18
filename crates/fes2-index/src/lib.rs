@@ -24,6 +24,7 @@ pub mod query_semantic;
 mod query_sort;
 mod query_sql;
 mod query_transparency;
+mod query_validate;
 mod query_where;
 pub mod read_ops;
 pub mod read_pool;
@@ -54,6 +55,7 @@ pub use query_graph::{
     find_edge_cycles, find_relation_cycles, list_relation_edges_in_scope, ScopedEdge,
 };
 pub use query_semantic::SemanticQueryContext;
+pub use query_validate::QueryExecCtx;
 pub use read_ops::IndexedEntrySummary;
 pub use read_pool::{PooledReadIndex, SqliteReadPool, DEFAULT_MAX_IDLE_READERS};
 pub use schema_sql::SqliteIndex;

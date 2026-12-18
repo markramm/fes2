@@ -3,7 +3,7 @@ use fes2_model::{
     EntryHit, FacetBucket, MatchVerdict, QuantityAggregation, QueryOutcome, QueryRequest,
     ReadScope, SearchMode,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) struct FullOutcomeParts {
     pub verdict: MatchVerdict,
@@ -304,5 +304,80 @@ fn collect_structured_filters(req: &QueryRequest, applied: &mut Vec<String>) {
     }
     if req.facets_only {
         applied.push("facets_only=true".to_owned());
+    }
+}
+
+pub(crate) fn partition_scope_kbs(
+    scope: &ReadScope,
+    req_kbs: &[String],
+    exclude_kbs: &[String],
+) -> (Vec<String>, Vec<String>) {
+    let scope_kbs = scope.kbs();
+    let excluded: BTreeSet<&str> = exclude_kbs
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let searched: Vec<String> = if req_kbs.is_empty() {
+        scope_kbs
+            .iter()
+            .filter(|kb| !excluded.contains(kb.as_str()))
+            .cloned()
+            .collect()
+    } else {
+        req_kbs
+            .iter()
+            .filter(|kb| scope.contains(kb) && !excluded.contains(kb.as_str()))
+            .cloned()
+            .collect()
+    };
+    let searched_set: BTreeSet<&str> = searched.iter().map(String::as_str).collect();
+    let not_searched: Vec<String> = scope_kbs
+        .iter()
+        .filter(|kb| !searched_set.contains(kb.as_str()))
+        .cloned()
+        .collect();
+    (searched, not_searched)
+}
+
+pub(crate) fn empty_query_outcome(
+    library_name: &str,
+    searched: Vec<String>,
+    not_searched: Vec<String>,
+    req: &QueryRequest,
+    scope: &ReadScope,
+    sort_spec: &SortSpec,
+) -> QueryOutcome {
+    let has_text = req.text.as_deref().is_some_and(|s| !s.trim().is_empty());
+    let tr = compute_query_transparency(&TransparencyInputs {
+        req,
+        scope,
+        searched: &searched,
+        has_text,
+        has_unembedded: false,
+        has_any_embedded: false,
+        reranked: false,
+        sort_spec,
+        total: 0,
+        returned_hits: 0,
+        suppress_hits: req.facets_only,
+    });
+    QueryOutcome {
+        library: library_name.to_owned(),
+        match_verdict: MatchVerdict::None,
+        match_basis: Vec::new(),
+        searched,
+        not_searched,
+        total: 0,
+        hits: Vec::new(),
+        tag_matches: Vec::new(),
+        identifier_matches: Vec::new(),
+        facets: BTreeMap::new(),
+        aggregations: BTreeMap::new(),
+        unreadable_kbs: Vec::new(),
+        filters_applied: tr.filters_applied,
+        filters_dropped: tr.filters_dropped,
+        truncated_by: tr.truncated_by,
+        body_truncated_by_model: false,
     }
 }

@@ -208,6 +208,90 @@ pub(crate) fn bfs_ancestors(
     run_bounded_bfs(&adj, seeds, max_depth)
 }
 
+pub(crate) fn scope_has_relation_in_index(
+    index: &SqliteIndex,
+    scope: &ReadScope,
+    relation: &str,
+) -> Result<bool, FesError> {
+    let conn = index.connection();
+    let mut meta_stmt = conn
+        .prepare("SELECT kb FROM idx_relation_meta WHERE relation = ?1")
+        .map_err(sql_err)?;
+    let meta_rows = meta_stmt
+        .query_map(params![relation], |r| r.get::<_, String>(0))
+        .map_err(sql_err)?;
+    for row in meta_rows {
+        if scope.contains(&row.map_err(sql_err)?) {
+            return Ok(true);
+        }
+    }
+    let mut edge_stmt = conn
+        .prepare("SELECT src_kb, dst_kb, via_kb FROM idx_edge WHERE relation = ?1")
+        .map_err(sql_err)?;
+    let edge_rows = edge_stmt
+        .query_map(params![relation], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        })
+        .map_err(sql_err)?;
+    for row in edge_rows {
+        let (src_kb, dst_kb, via_kb) = row.map_err(sql_err)?;
+        if scope.contains(&src_kb)
+            && scope.contains(&dst_kb)
+            && via_kb.as_deref().is_none_or(|v| scope.contains(v))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub(crate) fn load_distinct_scope_relations(
+    index: &SqliteIndex,
+    scope: &ReadScope,
+) -> Result<BTreeSet<String>, FesError> {
+    let conn = index.connection();
+    let mut out = BTreeSet::new();
+    let mut meta_stmt = conn
+        .prepare("SELECT kb, relation FROM idx_relation_meta")
+        .map_err(sql_err)?;
+    let meta_rows = meta_stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .map_err(sql_err)?;
+    for row in meta_rows {
+        let (kb, rel) = row.map_err(sql_err)?;
+        if scope.contains(&kb) {
+            out.insert(rel);
+        }
+    }
+    let mut edge_stmt = conn
+        .prepare("SELECT DISTINCT relation, src_kb, dst_kb, via_kb FROM idx_edge")
+        .map_err(sql_err)?;
+    let edge_rows = edge_stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<String>>(3)?,
+            ))
+        })
+        .map_err(sql_err)?;
+    for row in edge_rows {
+        let (rel, src_kb, dst_kb, via_kb) = row.map_err(sql_err)?;
+        if scope.contains(&src_kb)
+            && scope.contains(&dst_kb)
+            && via_kb.as_deref().is_none_or(|v| scope.contains(v))
+        {
+            out.insert(rel);
+        }
+    }
+    Ok(out)
+}
+
 pub(crate) fn resolve_seeds(
     index: &SqliteIndex,
     scope: &ReadScope,
@@ -220,15 +304,17 @@ pub(crate) fn resolve_seeds(
             "graph predicate target value cannot be empty",
         ));
     }
+    let not_found = || {
+        FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("graph anchor entry '{raw_seed}' not found in searched KBs"),
+        )
+    };
     if let Some(kb) = kb_opt {
-        if !scope.contains(kb) {
-            return Ok(Vec::new());
+        if !scope.contains(kb) || !index.entry_exists(kb, id) {
+            return Err(not_found());
         }
         return Ok(vec![(kb.to_owned(), id.to_owned())]);
-    }
-    let scope_kbs = scope.kbs();
-    if scope_kbs.len() == 1 {
-        return Ok(vec![(scope_kbs[0].clone(), id.to_owned())]);
     }
     let mut stmt = index
         .connection()
@@ -243,6 +329,9 @@ pub(crate) fn resolve_seeds(
         if scope.contains(&kb) {
             out.push((kb, id.to_owned()));
         }
+    }
+    if out.is_empty() {
+        return Err(not_found());
     }
     Ok(out)
 }

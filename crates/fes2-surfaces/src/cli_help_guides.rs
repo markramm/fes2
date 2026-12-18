@@ -117,6 +117,8 @@ USAGE:
   Equality / inequality:  --where status=open          --where status!=done
   Numeric / date compare: --where rank<=5              --where score>0.8
   Set membership:         --where \"priority IN high,critical\"
+                          Quote items containing commas (single/double quotes; escape with `\\`):
+                          --where 'locatable.address IN \"washington, dc\",\"washington d.c\"'
   Protocol predicates:    --where \"quantifiable.value>=1000\" --where \"temporal.overlaps=2025\"
                           --where \"locatable.within=35.6,139.7,50km\"
   Graph predicates:       --where \"graph.descendants_of(subtask_of)=kb:epic-1\"

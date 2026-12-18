@@ -1,5 +1,7 @@
+use crate::schema::TypeSpec;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_yaml::Value as YamlValue;
 use std::collections::BTreeMap;
 
 fn default_true() -> bool {
@@ -66,4 +68,31 @@ pub struct ClaimableProtocolSummary {
 pub struct TypeProtocolsSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claimable: Option<ClaimableProtocolSummary>,
+}
+
+impl TypeSpec {
+    /// Returns `true` when `protocols.<key>` is declared as a YAML mapping on this type.
+    pub fn binds_protocol_mapping(&self, key: &str) -> bool {
+        self.protocols
+            .get(key)
+            .and_then(YamlValue::as_mapping)
+            .is_some()
+    }
+
+    /// Returns `true` when `protocols.<key>` is declared with any non-null YAML value on this type.
+    pub fn binds_protocol_present(&self, key: &str) -> bool {
+        self.protocols.get(key).is_some_and(|v| !v.is_null())
+    }
+
+    /// Returns the projected `connective` relation name if this type binds `protocols.connective`.
+    pub fn connective_relation_name(&self, type_name: &str) -> Option<String> {
+        let map = self.protocols.get("connective")?.as_mapping()?;
+        let rel = map
+            .get(YamlValue::String("relation".to_owned()))
+            .and_then(YamlValue::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(type_name);
+        Some(rel.to_owned())
+    }
 }

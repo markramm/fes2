@@ -192,10 +192,49 @@ pub(crate) fn parse_within_circle(raw: &str) -> Result<WithinCircle, FesError> {
 }
 
 pub(crate) fn unknown_proto_col(proto: &str, col: &str) -> FesError {
-    FesError::new(
-        ErrorCode::InvalidArgument,
-        format!("unknown {proto} protocol column '{col}'"),
-    )
+    let allowed: &[&str] = match proto {
+        "temporal" => &["overlaps", "start", "end", "slot", "precision", "end_open"],
+        "locatable" => &[
+            "within",
+            "address",
+            "country",
+            "region",
+            "subregion",
+            "code",
+            "precision",
+            "slot",
+        ],
+        "quantifiable" => &[
+            "value",
+            "value_micros",
+            "unit",
+            "kind",
+            "summable",
+            "slot",
+            "as_of",
+            "period",
+            "denominator",
+        ],
+        "alias" => &["alias", "value"],
+        "synthesizing" => &["spoke", "spoke_kb", "spoke_id", "role"],
+        "verifiable" => &[
+            "state",
+            "verdict",
+            "target",
+            "source_tier",
+            "source_ref",
+            "as_of",
+        ],
+        _ => &[],
+    };
+    let (best, ranked) = crate::query_validate::rank_close_suggestions(col, allowed);
+    let msg = match best {
+        Some(ref closest) => {
+            format!("unknown {proto} protocol column '{col}'; did you mean '{closest}'?")
+        }
+        None => format!("unknown {proto} protocol column '{col}'"),
+    };
+    FesError::new(ErrorCode::InvalidArgument, msg).with_did_you_mean(ranked)
 }
 
 pub(crate) fn unsupported_op(target: &str, op: WhereOperator) -> FesError {
