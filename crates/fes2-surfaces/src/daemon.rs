@@ -382,7 +382,10 @@ pub fn run_serve_with_origins(
     let handle = match start_daemon_with_origins(cfg, allow_origins) {
         Ok(h) => h,
         Err(err) => {
-            eprintln!("{err}");
+            eprintln!(
+                "{}",
+                crate::render::render_error(&err, crate::cli_args::OutputFormat::Text)
+            );
             return err.code.exit_category().exit_code();
         }
     };

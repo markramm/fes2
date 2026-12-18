@@ -1,3 +1,4 @@
+use crate::render_sanitize::sanitize_terminal_inline as s_in;
 use fes2_model::{
     CommitOutcome, LeaseOutcome, QueueAsksOutcome, QueueBoardOutcome, QueueCheckReadyOutcome,
     QueueOldestOutcome, QueuePullNextOutcome, QueuePulseOutcome, QueueReadyOutcome,
@@ -7,55 +8,63 @@ use fes2_model::{
 pub fn render_queue_check_ready_text(c: &QueueCheckReadyOutcome) -> String {
     let mut lines = vec![format!(
         "[{}] {} ready={} (status={}, effective={})",
-        c.library, c.entry_ref, c.ready, c.status, c.effective_status
+        s_in(&c.library),
+        s_in(&c.entry_ref),
+        c.ready,
+        s_in(&c.status),
+        s_in(&c.effective_status)
     )];
     if let Some(l) = &c.active_lease {
         let rem = c.lease_ttl_remaining_secs.unwrap_or(0);
         lines.push(format!(
             "  lease: worker={} ttl_remaining={}s",
-            l.worker_id, rem
+            s_in(&l.worker_id),
+            rem
         ));
     }
     if !c.unresolved_blocked_by.is_empty() {
-        lines.push(format!(
-            "  unresolved blocked_by: {}",
-            c.unresolved_blocked_by.join(", ")
-        ));
+        let items: Vec<String> = c.unresolved_blocked_by.iter().map(|s| s_in(s)).collect();
+        lines.push(format!("  unresolved blocked_by: {}", items.join(", ")));
     }
     if !c.unresolved_depends_on.is_empty() {
-        lines.push(format!(
-            "  unresolved depends_on: {}",
-            c.unresolved_depends_on.join(", ")
-        ));
+        let items: Vec<String> = c.unresolved_depends_on.iter().map(|s| s_in(s)).collect();
+        lines.push(format!("  unresolved depends_on: {}", items.join(", ")));
     }
     if !c.missing_gates.is_empty() {
-        lines.push(format!("  missing gates: {}", c.missing_gates.join(", ")));
+        let items: Vec<String> = c.missing_gates.iter().map(|s| s_in(s)).collect();
+        lines.push(format!("  missing gates: {}", items.join(", ")));
     }
     if let Some(aw) = &c.parked_awaiting {
         let ret = c.retest_after.as_deref().unwrap_or("undated");
-        lines.push(format!("  parked: awaiting='{aw}' retest_after={ret}"));
+        lines.push(format!(
+            "  parked: awaiting='{}' retest_after={}",
+            s_in(aw),
+            s_in(ret)
+        ));
     } else if let Some(ret) = &c.retest_after {
-        lines.push(format!("  retest_after: {ret}"));
+        lines.push(format!("  retest_after: {}", s_in(ret)));
     }
     for r in &c.reasons {
-        lines.push(format!("  reason: {r}"));
+        lines.push(format!("  reason: {}", s_in(r)));
     }
     lines.join("\n")
 }
 
 pub fn render_queue_review_queue_text(r: &QueueReviewQueueOutcome) -> String {
-    let mut lines = vec![format!("[{}] review_queue: {}", r.library, r.total)];
+    let mut lines = vec![format!("[{}] review_queue: {}", s_in(&r.library), r.total)];
     for item in &r.items {
-        let prio = item.priority.as_deref().unwrap_or("-");
+        let prio = s_in(item.priority.as_deref().unwrap_or("-"));
         let lease_tag = item
             .lease
             .as_ref()
-            .map(|l| format!(" [leased:{}]", l.worker_id))
+            .map(|l| format!(" [leased:{}]", s_in(&l.worker_id)))
             .unwrap_or_default();
         let blocked_tag = if item.blocked { " [blocked]" } else { "" };
         lines.push(format!(
             "  {} (prio={prio}, status={}){lease_tag}{blocked_tag} — {}",
-            item.entry_ref, item.disk_status, item.title
+            s_in(&item.entry_ref),
+            s_in(&item.disk_status),
+            s_in(&item.title)
         ));
     }
     lines.join("\n")
@@ -79,43 +88,52 @@ fn format_epoch_ns_utc_date(ns: i64) -> Option<String> {
 }
 
 pub fn render_queue_oldest_text(o: &QueueOldestOutcome) -> String {
-    let mut lines = vec![format!("[{}] oldest ready: {}", o.library, o.total_ready)];
+    let mut lines = vec![format!(
+        "[{}] oldest ready: {}",
+        s_in(&o.library),
+        o.total_ready
+    )];
     for entry in &o.items {
-        let prio = entry.item.priority.as_deref().unwrap_or("-");
+        let prio = s_in(entry.item.priority.as_deref().unwrap_or("-"));
         let age = entry
             .created_at
             .clone()
             .or_else(|| format_epoch_ns_utc_date(entry.mtime_ns))
             .unwrap_or_else(|| "mtime".to_owned());
         lines.push(format!(
-            "  {} (age={age}, prio={prio}) — {}",
-            entry.item.entry_ref, entry.item.title
+            "  {} (age={}, prio={prio}) — {}",
+            s_in(&entry.item.entry_ref),
+            s_in(&age),
+            s_in(&entry.item.title)
         ));
     }
     lines.join("\n")
 }
 
 pub fn render_queue_retest_due_text(r: &QueueRetestDueOutcome) -> String {
-    let mut lines = vec![format!("[{}] retest_due: {}", r.library, r.total)];
+    let mut lines = vec![format!("[{}] retest_due: {}", s_in(&r.library), r.total)];
     for entry in &r.items {
-        let aw = entry.parked_awaiting.as_deref().unwrap_or("-");
-        let ret = entry.retest_after.as_deref().unwrap_or("undated");
+        let aw = s_in(entry.parked_awaiting.as_deref().unwrap_or("-"));
+        let ret = s_in(entry.retest_after.as_deref().unwrap_or("undated"));
         lines.push(format!(
             "  {} (retest_after={ret}, awaiting='{aw}') — {}",
-            entry.item.entry_ref, entry.item.title
+            s_in(&entry.item.entry_ref),
+            s_in(&entry.item.title)
         ));
     }
     lines.join("\n")
 }
 
 pub fn render_queue_asks_text(a: &QueueAsksOutcome) -> String {
-    let mut lines = vec![format!("[{}] asks: {}", a.library, a.total)];
+    let mut lines = vec![format!("[{}] asks: {}", s_in(&a.library), a.total)];
     for item in &a.items {
-        let who = item.ask.for_actor.as_deref().unwrap_or("-");
-        let kind = item.ask.kind.as_deref().unwrap_or("-");
+        let who = s_in(item.ask.for_actor.as_deref().unwrap_or("-"));
+        let kind = s_in(item.ask.kind.as_deref().unwrap_or("-"));
         lines.push(format!(
             "  {} (for={who}, kind={kind}, status={}) — {}",
-            item.entry_ref, item.status, item.title
+            s_in(&item.entry_ref),
+            s_in(&item.status),
+            s_in(&item.title)
         ));
     }
     if a.total > a.items.len() {
@@ -131,22 +149,29 @@ pub fn render_queue_pull_next_text(p: &QueuePullNextOutcome) -> String {
     match (&p.item, &p.lease) {
         (Some(item), Some(lease)) => format!(
             "[{}] pulled {} (worker={}, expires={}) — {}",
-            p.library, item.entry_ref, lease.worker_id, lease.expires_at, item.title
+            s_in(&p.library),
+            s_in(&item.entry_ref),
+            s_in(&lease.worker_id),
+            lease.expires_at,
+            s_in(&item.title)
         ),
-        _ => format!("[{}] pull-next: queue empty (0 ready items)", p.library),
+        _ => format!(
+            "[{}] pull-next: queue empty (0 ready items)",
+            s_in(&p.library)
+        ),
     }
 }
 
 pub fn render_queue_review_text(r: &QueueReviewOutcome) -> String {
     format!(
         "[{}] {}:{} reviewed ({}, {} -> {}, meta={})",
-        r.library,
-        r.kb,
-        r.id,
+        s_in(&r.library),
+        s_in(&r.kb),
+        s_in(&r.id),
         r.verdict.as_str(),
-        r.from_status,
-        r.to_status,
-        r.review_id
+        s_in(&r.from_status),
+        s_in(&r.to_status),
+        s_in(&r.review_id)
     )
 }
 
@@ -155,13 +180,13 @@ const MAX_AWAITING_TEXT_CHARS: usize = 80;
 fn compact_awaiting(raw: &str) -> String {
     let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     if collapsed.chars().count() <= MAX_AWAITING_TEXT_CHARS {
-        collapsed
+        s_in(&collapsed)
     } else {
         let prefix: String = collapsed
             .chars()
             .take(MAX_AWAITING_TEXT_CHARS.saturating_sub(3))
             .collect();
-        format!("{prefix}...")
+        format!("{}...", s_in(&prefix))
     }
 }
 
@@ -170,7 +195,8 @@ fn format_parked_tag(item: &fes2_model::QueueItem) -> String {
         return String::new();
     }
     let awaiting = item.parked_awaiting.as_deref().map(compact_awaiting);
-    match (awaiting.as_deref(), item.retest_after.as_deref()) {
+    let retest = item.retest_after.as_deref().map(s_in);
+    match (awaiting.as_deref(), retest.as_deref()) {
         (Some(aw), Some(ret)) => format!(" [parked] (awaiting={aw}, retest={ret})"),
         (Some(aw), None) => format!(" [parked] (awaiting={aw})"),
         (None, Some(ret)) => format!(" [parked] (retest={ret})"),
@@ -181,29 +207,31 @@ fn format_parked_tag(item: &fes2_model::QueueItem) -> String {
 pub fn render_queue_board_text(b: &QueueBoardOutcome) -> String {
     let mut lines = vec![format!(
         "[{}] queue board: ready={} proposed={} active_leases={}",
-        b.library,
+        s_in(&b.library),
         b.ready_count,
         b.proposed_count,
         b.active_leases.len()
     )];
     for (lane, items) in b.ordered_lanes() {
         let total = b.lane_totals.get(lane).copied().unwrap_or(items.len());
-        lines.push(format!("  [{lane}] ({total})"));
+        lines.push(format!("  [{}] ({total})", s_in(lane)));
         if b.summary {
             continue;
         }
         for item in items {
-            let prio = item.priority.as_deref().unwrap_or("-");
+            let prio = s_in(item.priority.as_deref().unwrap_or("-"));
             let lease_tag = item
                 .lease
                 .as_ref()
-                .map(|l| format!(" [leased:{}]", l.worker_id))
+                .map(|l| format!(" [leased:{}]", s_in(&l.worker_id)))
                 .unwrap_or_default();
             let blocked_tag = if item.blocked { " [blocked]" } else { "" };
             let parked_tag = format_parked_tag(item);
             lines.push(format!(
                 "    - {} (prio={prio}, disk={}){lease_tag}{blocked_tag}{parked_tag} — {}",
-                item.entry_ref, item.disk_status, item.title
+                s_in(&item.entry_ref),
+                s_in(&item.disk_status),
+                s_in(&item.title)
             ));
         }
         if total > items.len() {
@@ -217,12 +245,14 @@ pub fn render_queue_board_text(b: &QueueBoardOutcome) -> String {
 }
 
 pub fn render_queue_ready_text(r: &QueueReadyOutcome) -> String {
-    let mut lines = vec![format!("[{}] ready: {}", r.library, r.total_ready)];
+    let mut lines = vec![format!("[{}] ready: {}", s_in(&r.library), r.total_ready)];
     for item in &r.items {
-        let prio = item.priority.as_deref().unwrap_or("-");
+        let prio = s_in(item.priority.as_deref().unwrap_or("-"));
         lines.push(format!(
             "  {} (prio={prio}, status={}) — {}",
-            item.entry_ref, item.disk_status, item.title
+            s_in(&item.entry_ref),
+            s_in(&item.disk_status),
+            s_in(&item.title)
         ));
     }
     lines.join("\n")
@@ -232,17 +262,28 @@ pub fn render_lease_text(l: &LeaseOutcome) -> String {
     if let Some(rec) = &l.lease {
         format!(
             "[{}] {}:{} {} (worker={}, expires={})",
-            l.library, l.kb, l.id, l.action, rec.worker_id, rec.expires_at
+            s_in(&l.library),
+            s_in(&l.kb),
+            s_in(&l.id),
+            s_in(&l.action),
+            s_in(&rec.worker_id),
+            rec.expires_at
         )
     } else {
-        format!("[{}] {}:{} {}", l.library, l.kb, l.id, l.action)
+        format!(
+            "[{}] {}:{} {}",
+            s_in(&l.library),
+            s_in(&l.kb),
+            s_in(&l.id),
+            s_in(&l.action)
+        )
     }
 }
 
 pub fn render_queue_pulse_text(p: &QueuePulseOutcome) -> String {
     let mut lines = vec![format!(
         "[{}] pulse: active_leases={} proposed={} recent_meta={}",
-        p.library,
+        s_in(&p.library),
         p.active_leases.len(),
         p.proposed.len(),
         p.recent_meta.len()
@@ -250,19 +291,26 @@ pub fn render_queue_pulse_text(p: &QueuePulseOutcome) -> String {
     for l in &p.active_leases {
         lines.push(format!(
             "  lease: {}:{} worker={} expires={}",
-            l.kb, l.id, l.worker_id, l.expires_at
+            s_in(&l.kb),
+            s_in(&l.id),
+            s_in(&l.worker_id),
+            l.expires_at
         ));
     }
     for item in &p.proposed {
-        lines.push(format!("  proposed: {} — {}", item.entry_ref, item.title));
+        lines.push(format!(
+            "  proposed: {} — {}",
+            s_in(&item.entry_ref),
+            s_in(&item.title)
+        ));
     }
     for ev in &p.recent_meta {
         lines.push(format!(
             "  meta: {} [{}] ({}) {}",
-            ev.entry_ref,
+            s_in(&ev.entry_ref),
             ev.record.kind.as_str(),
-            ev.record.author,
-            ev.record.note
+            s_in(&ev.record.author),
+            s_in(&ev.record.note)
         ));
     }
     lines.join("\n")
@@ -270,15 +318,16 @@ pub fn render_queue_pulse_text(p: &QueuePulseOutcome) -> String {
 
 pub fn render_commit_text(c: &CommitOutcome) -> String {
     if c.commit_sha.is_none() && !c.dry_run {
-        return format!("[{}] commit noop (nothing to commit)", c.library);
+        return format!("[{}] commit noop (nothing to commit)", s_in(&c.library));
     }
-    let sha = c.commit_sha.as_deref().unwrap_or("dry-run");
+    let sha = s_in(c.commit_sha.as_deref().unwrap_or("dry-run"));
+    let paths: Vec<String> = c.committed_paths.iter().map(|p| s_in(p)).collect();
     format!(
         "[{}] commit {} ({} paths): {}",
-        c.library,
+        s_in(&c.library),
         sha,
         c.committed_paths.len(),
-        c.committed_paths.join(", ")
+        paths.join(", ")
     )
 }
 
