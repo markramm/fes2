@@ -281,6 +281,7 @@ class TestProposeMetaFields(unittest.TestCase):
                         "date: 2026-01-01\n"
                         "aliases: [alt]\n"
                         "assignee: alice\n"
+                        "assigned_at: 2026-01-01T00:00:00Z\n"
                         "lifecycle: active\n"
                         "corrections: []\n"
                         "links: []\n"
@@ -307,10 +308,10 @@ class TestProposeMetaFields(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stderr)
             data = json.loads(res.stdout)
             self.assertEqual(data["entries_scanned"], 3)
-            self.assertEqual(data["excluded_never_meta_count"], 16)
+            self.assertEqual(data["excluded_never_meta_count"], 17)
             suggested = set(data["suggested_meta_fields"])
 
-            # All 16 never-meta keys strictly excluded as whole fields
+            # All 17 never-meta keys strictly excluded as whole fields (synced from Pyrite meta-lists.json)
             for forbidden in (
                 "id",
                 "type",
@@ -326,6 +327,7 @@ class TestProposeMetaFields(unittest.TestCase):
                 "corrections",
                 "aliases",
                 "assignee",
+                "assigned_at",
                 "lifecycle",
                 "_schema_version",
             ):

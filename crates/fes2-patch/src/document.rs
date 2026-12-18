@@ -529,30 +529,5 @@ pub(crate) fn parse_frontmatter_values(
 ) -> Result<BTreeMap<String, serde_json::Value>, FesError> {
     #[cfg(test)]
     record_fm_yaml_parse();
-    if fm_slice.trim().is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    let yaml_val: serde_yaml::Value = serde_yaml::from_str(fm_slice).map_err(|err| {
-        FesError::new(
-            ErrorCode::ValidationFailed,
-            format!("frontmatter YAML syntax error: {err}"),
-        )
-    })?;
-    let json_val = serde_json::to_value(yaml_val).map_err(|err| {
-        FesError::new(
-            ErrorCode::ValidationFailed,
-            format!("frontmatter value conversion error: {err}"),
-        )
-    })?;
-    match json_val {
-        serde_json::Value::Null => Ok(BTreeMap::new()),
-        serde_json::Value::Object(map) => Ok(map.into_iter().collect()),
-        serde_json::Value::Bool(_)
-        | serde_json::Value::Number(_)
-        | serde_json::Value::String(_)
-        | serde_json::Value::Array(_) => Err(FesError::new(
-            ErrorCode::ValidationFailed,
-            "frontmatter root must be a YAML mapping",
-        )),
-    }
+    fes2_model::yaml12::parse_yaml12_frontmatter(fm_slice)
 }

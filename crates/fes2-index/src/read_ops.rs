@@ -320,6 +320,28 @@ impl SqliteIndex {
         id: &str,
         scope: &ReadScope,
     ) -> Result<Vec<(String, String, String)>, FesError> {
+        self.outgoing_links_filtered(kb, id, scope, false)
+    }
+
+    /// Outgoing links from `(kb, id)` including unresolved edges whose `dst_kb` is an
+    /// external unmounted KB name (only safe when the caller already has read access to
+    /// every KB mounted in the library, so no unauthorized KB name oracle is possible).
+    pub fn outgoing_links_including_external(
+        &self,
+        kb: &str,
+        id: &str,
+        scope: &ReadScope,
+    ) -> Result<Vec<(String, String, String)>, FesError> {
+        self.outgoing_links_filtered(kb, id, scope, true)
+    }
+
+    fn outgoing_links_filtered(
+        &self,
+        kb: &str,
+        id: &str,
+        scope: &ReadScope,
+        include_unmounted_external: bool,
+    ) -> Result<Vec<(String, String, String)>, FesError> {
         if !scope.contains(kb) {
             return Ok(Vec::new());
         }
@@ -342,7 +364,8 @@ impl SqliteIndex {
             .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?
             .filter_map(Result::ok)
             .filter(|(_, dst_kb, _, via_kb)| {
-                scope.contains(dst_kb) && via_kb.as_deref().is_none_or(|v| scope.contains(v))
+                (include_unmounted_external || scope.contains(dst_kb))
+                    && via_kb.as_deref().is_none_or(|v| scope.contains(v))
             })
             .map(|(rel, dst_kb, dst_id, _)| (rel, dst_kb, dst_id))
             .collect();

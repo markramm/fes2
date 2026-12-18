@@ -6,6 +6,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeSet;
 
 /// Fields that may NEVER be declared whole in `meta_fields` (ADR-0055).
+/// Must match `tests/conformance/pyrite/meta-lists.json` (`never_meta`).
 pub const NEVER_META_FIELDS: &[&str] = &[
     "id",
     "type",
@@ -21,17 +22,37 @@ pub const NEVER_META_FIELDS: &[&str] = &[
     "corrections",
     "aliases",
     "assignee",
+    "assigned_at",
     "lifecycle",
     "_schema_version",
 ];
 
 /// Closed split-list sub-keys permitted on `sources[]` (citations stay in frontmatter).
-pub const SOURCES_CLOSED_SPLIT_KEYS: &[&str] =
-    &["verified", "verified_by", "archive_url", "confidence"];
+/// Must match `tests/conformance/pyrite/meta-lists.json` (`split_lists.sources`).
+pub const SOURCES_CLOSED_SPLIT_KEYS: &[&str] = &[
+    "verified",
+    "verified_date",
+    "verified_by",
+    "archive_url",
+    "confidence",
+];
 
 /// Closed split-list sub-keys permitted on `claims[]` (assertions stay in frontmatter).
+/// Must match `tests/conformance/pyrite/meta-lists.json` (`split_lists.claims`).
 pub const CLAIMS_CLOSED_SPLIT_KEYS: &[&str] =
     &["outcome", "checked", "read", "found_by", "verified_by"];
+
+/// Never-meta keys excluded from an entry's content hash (ADR-0055 §3.2):
+/// workflow state / operational fields whose change must not stale content reviews,
+/// plus `"body"` which is hashed separately at the top level.
+pub const CONTENT_HASH_EXCLUDED_NEVER_META: &[&str] = &[
+    "body",
+    "status",
+    "assignee",
+    "assigned_at",
+    "lifecycle",
+    "_schema_version",
+];
 
 /// Named writer tokens permitted in `meta_fields` (ADR-0055 #15).
 pub const META_WRITER_TOKENS: &[&str] = &["checkpoints", "reviews", "qa_assessments"];
@@ -43,6 +64,7 @@ pub const DEFAULT_META_FIELDS: &[&str] = &[
     "revision_log",
     "status_change_log",
     "sources[].verified",
+    "sources[].verified_date",
     "sources[].verified_by",
     "sources[].archive_url",
     "sources[].confidence",

@@ -42,6 +42,8 @@ pub mod templates;
 mod templates_vibecheck;
 pub mod version;
 pub mod where_clause;
+pub mod yaml12;
+mod yaml12_scalar;
 
 pub use artifact::{
     compute_superseded_layers, normalize_sha256_ref, parse_artifact_manifest_jsonl,
@@ -74,7 +76,8 @@ pub use meta_decl::{
     closed_split_keys_for_field, default_meta_fields_for_type, fold_canonical_key,
     is_meta_writer_token, is_never_meta_field, parse_and_validate_meta_field_decl,
     parse_and_validate_meta_field_list, MetaFieldDecl, MetaFieldsConfig, CLAIMS_CLOSED_SPLIT_KEYS,
-    DEFAULT_META_FIELDS, META_WRITER_TOKENS, NEVER_META_FIELDS, SOURCES_CLOSED_SPLIT_KEYS,
+    CONTENT_HASH_EXCLUDED_NEVER_META, DEFAULT_META_FIELDS, META_WRITER_TOKENS, NEVER_META_FIELDS,
+    SOURCES_CLOSED_SPLIT_KEYS,
 };
 pub use meta_rebuild::{
     active_records_after_delete, compute_object_split_value_hash, extract_item_id,
@@ -144,3 +147,7 @@ pub use version::{
     SUPPORTED_HTTP_API_VERSIONS,
 };
 pub use where_clause::{WhereClause, WhereOperator};
+pub use yaml12::{
+    compute_entry_content_value, is_contract_whitespace, parse_yaml12_for_jcs,
+    parse_yaml12_frontmatter, trim_contract_body, Yaml12Error, Yaml12Refusal, MAX_SAFE_JCS_INT,
+};

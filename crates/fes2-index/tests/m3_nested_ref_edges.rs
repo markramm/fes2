@@ -188,6 +188,7 @@ fn indexes_nested_object_list_deep_and_cross_kb_refs_with_dedup_and_parity() -> 
             root_id: "alice",
             schemas: &schemas,
             scope: &scope,
+            include_unmounted_external: false,
         },
         &NeighborsRequest {
             kb: Some("desk".into()),
@@ -212,6 +213,7 @@ fn indexes_nested_object_list_deep_and_cross_kb_refs_with_dedup_and_parity() -> 
             root_id: "doc-1",
             schemas: &schemas,
             scope: &scope,
+            include_unmounted_external: false,
         },
         &NeighborsRequest {
             kb: Some("sources".into()),

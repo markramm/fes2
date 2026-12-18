@@ -150,6 +150,7 @@ fn non_relation_text_field_not_indexed_as_edge_and_bfs_neighbors_dedups() -> Tes
             root_id: "a",
             schemas: &schemas,
             scope: &scope,
+            include_unmounted_external: false,
         },
         &NeighborsRequest {
             id: "a".into(),

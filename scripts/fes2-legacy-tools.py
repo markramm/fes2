@@ -7,7 +7,7 @@ Subcommands:
   qualify-cross-kb-links  Rewrite unambiguous bare `[[slug]]` cross-KB wikilinks to
                           `[[target-kb:slug]]` (skipping code fences and inline code).
   propose-meta-fields     Scan a KB corpus and emit a suggested ADR-0055 `meta_fields:`
-                          YAML snippet for `kb.yaml` (excluding the 16 never-meta keys).
+                          YAML snippet for `kb.yaml` (excluding the ADR-0055 never-meta keys).
 """
 
 from __future__ import annotations
@@ -26,34 +26,55 @@ import tempfile
 import tomllib
 from typing import Any, Callable
 
-# Exact ADR-0055 16 never-meta keys (must match `fes2_model::NEVER_META_FIELDS`).
-NEVER_META_FIELDS: frozenset[str] = frozenset(
-    {
-        "id",
-        "type",
-        "title",
-        "body",
-        "links",
-        "tags",
-        "date",
-        "status",
-        "summary",
-        "sources",
-        "claims",
-        "corrections",
-        "aliases",
-        "assignee",
-        "lifecycle",
-        "_schema_version",
-    }
-)
+def _load_meta_lists() -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
+    """Load ADR-0055 never-meta and closed split lists from Pyrite's single-copy meta-lists.json."""
+    fallback_never = frozenset(
+        {
+            "id",
+            "type",
+            "title",
+            "body",
+            "links",
+            "tags",
+            "date",
+            "status",
+            "summary",
+            "sources",
+            "claims",
+            "corrections",
+            "aliases",
+            "assignee",
+            "assigned_at",
+            "lifecycle",
+            "_schema_version",
+        }
+    )
+    fallback_sources = frozenset(
+        {"verified", "verified_date", "verified_by", "archive_url", "confidence"}
+    )
+    fallback_claims = frozenset(
+        {"outcome", "checked", "read", "found_by", "verified_by"}
+    )
+    meta_lists_path = (
+        pathlib.Path(__file__).resolve().parent.parent
+        / "tests"
+        / "conformance"
+        / "pyrite"
+        / "meta-lists.json"
+    )
+    if not meta_lists_path.is_file():
+        return fallback_never, fallback_sources, fallback_claims
+    data = json.loads(meta_lists_path.read_text(encoding="utf-8"))
+    splits = data.get("split_lists", {})
+    return (
+        frozenset(data["never_meta"]),
+        frozenset(splits["sources"]),
+        frozenset(splits["claims"]),
+    )
 
-SOURCES_CLOSED_SPLIT_KEYS: frozenset[str] = frozenset(
-    {"verified", "verified_by", "archive_url", "confidence"}
-)
-CLAIMS_CLOSED_SPLIT_KEYS: frozenset[str] = frozenset(
-    {"outcome", "checked", "read", "found_by", "verified_by"}
-)
+
+# Exact ADR-0055 never-meta and closed split lists (loaded from tests/conformance/pyrite/meta-lists.json).
+NEVER_META_FIELDS, SOURCES_CLOSED_SPLIT_KEYS, CLAIMS_CLOSED_SPLIT_KEYS = _load_meta_lists()
 
 KNOWN_EDITORIAL_META_KEYS: frozenset[str] = frozenset(
     {

@@ -11,6 +11,10 @@ pub struct NeighborsQuery<'a> {
     pub root_id: &'a str,
     pub schemas: &'a BTreeMap<&'a str, &'a KbSchema>,
     pub scope: &'a ReadScope,
+    /// When true (caller can read every KB mounted in the library), outgoing edges naming an
+    /// unmounted external KB (e.g. `[[atlas:meadow-map]]`) are emitted as unresolved leaves
+    /// without ever querying or traversing out-of-scope KBs.
+    pub include_unmounted_external: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,14 +74,23 @@ impl<'a> BfsState<'a> {
         cur_id: &str,
         depth: usize,
     ) -> Result<(), FesError> {
-        let links = self
-            .index
-            .outgoing_links_in_scope(cur_kb, cur_id, self.query.scope)?;
+        let links = if self.query.include_unmounted_external {
+            self.index
+                .outgoing_links_including_external(cur_kb, cur_id, self.query.scope)?
+        } else {
+            self.index
+                .outgoing_links_in_scope(cur_kb, cur_id, self.query.scope)?
+        };
         for (rel, dst_kb, raw_dst_id) in links {
             if !self.matches_relation(&rel, &rel) {
                 continue;
             }
-            let resolved_id = self.index.resolve_link_target(&dst_kb, &raw_dst_id);
+            let in_scope = self.query.scope.contains(&dst_kb);
+            let resolved_id = if in_scope {
+                self.index.resolve_link_target(&dst_kb, &raw_dst_id)
+            } else {
+                None
+            };
             let dst_id = resolved_id.clone().unwrap_or(raw_dst_id);
             if dst_kb == self.query.root_kb && dst_id == self.query.root_id {
                 continue;
@@ -92,7 +105,7 @@ impl<'a> BfsState<'a> {
                     compute_epistemic_summary(self.index, &dst_kb, tid, self.query.scope).ok()
                 })
                 .map(|s| s.state);
-            let candidate_kbs: Vec<String> = if resolved {
+            let candidate_kbs: Vec<String> = if resolved || !in_scope {
                 Vec::new()
             } else {
                 let mut cands = BTreeSet::new();

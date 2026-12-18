@@ -556,6 +556,10 @@ pub fn exec_neighbors(
         .into_iter()
         .map(|h| (h.name(), h.schema()))
         .collect();
+    let all_kbs_readable = scoped
+        .all_library_kb_names()
+        .iter()
+        .all(|name| scope.contains(name));
     let edges = traverse_neighbors(
         index,
         &NeighborsQuery {
@@ -563,6 +567,7 @@ pub fn exec_neighbors(
             root_id: &clean_id,
             schemas: &schemas,
             scope: &scope,
+            include_unmounted_external: all_kbs_readable,
         },
         req,
     )?;
