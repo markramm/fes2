@@ -359,7 +359,14 @@ fn validate_claimable_ask_slots(
     type_name: &str,
     claimable: &serde_yaml::Mapping,
 ) -> Result<(), FesError> {
-    for key in ["ask", "ask_for", "ask_kind", "park_until"] {
+    for key in [
+        "ask",
+        "parked_awaiting",
+        "retest_after",
+        "ask_for",
+        "ask_kind",
+        "park_until",
+    ] {
         validate_optional_non_empty_str(type_name, claimable, key)?;
     }
     let Some(af_val) = claimable.get(serde_yaml::Value::String("ask_fields".to_owned())) else {
@@ -548,6 +555,9 @@ types:
                 "exclude_fields: { kind: { nested: 1 } }",
                 "exclude_fields.kind",
             ),
+            ("ask: \"\"", "ask"),
+            ("parked_awaiting: \"   \"", "parked_awaiting"),
+            ("retest_after: \"\"", "retest_after"),
             ("ask_for: \"\"", "ask_for"),
             ("ask_fields: [assignee]", "ask_fields"),
             ("ask_fields: { bogus: assignee }", "unknown key 'bogus'"),

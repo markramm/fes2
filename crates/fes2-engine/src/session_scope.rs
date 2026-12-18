@@ -33,7 +33,6 @@ pub(crate) fn extract_scoped_kbs(req: &Request) -> Option<Vec<String>> {
         Request::QueueUnpark(q) => single(&q.kb, &q.id),
         Request::QueueAbsorb(q) => single(&q.kb, &q.id),
         Request::QueueTransition(q) => single(&q.kb, &q.id),
-        Request::QueuePulse(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
         Request::ArtifactAttach(a) => a.kb.as_ref().map(|k| vec![k.clone()]),
         Request::ArtifactAttachLayer(a) => a.kb.as_ref().map(|k| vec![k.clone()]),
         Request::ArtifactIngestProviso(a) => a.kb.as_ref().map(|k| vec![k.clone()]),
@@ -66,6 +65,7 @@ pub(crate) fn extract_scoped_kbs(req: &Request) -> Option<Vec<String>> {
         | Request::QueueClaim(_)
         | Request::QueueSubmit(_)
         | Request::QueueReview(_)
+        | Request::QueuePulse(_)
         | Request::Commit(_)
         | Request::Init(_)
         | Request::Feedback(_)

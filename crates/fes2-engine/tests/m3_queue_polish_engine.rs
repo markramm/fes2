@@ -4,8 +4,8 @@ use fes2_engine::{Authorizer, Engine};
 use fes2_model::{
     Capability, CreateRequest, ErrorCode, InitRequest, InitTemplate, OrientRequest, Outcome,
     Principal, QueueAsksRequest, QueueBoardRequest, QueueCheckReadyRequest, QueueClaimRequest,
-    QueueParkRequest, QueuePullNextRequest, QueueReadyRequest, QueueReviewQueueRequest,
-    QueueUnparkRequest, Request, RpcEnvelope, SchemaRequest,
+    QueueParkRequest, QueuePullNextRequest, QueuePulseRequest, QueueReadyRequest,
+    QueueReviewQueueRequest, QueueUnparkRequest, Request, RpcEnvelope, SchemaRequest,
 };
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -106,6 +106,18 @@ fn seed_cross_kb_blocker_workspace(root: &Path, cache: &Path) -> Engine {
         ]),
         "Review item.",
     );
+    create_entry(
+        &eng,
+        Some("work"),
+        "backlog_item",
+        "t-prop",
+        BTreeMap::from([
+            ("kind".into(), json!("feature")),
+            ("status".into(), json!("proposed")),
+            ("blocked_by".into(), json!(["deps:blk-1"])),
+        ]),
+        "Proposed item.",
+    );
     eng
 }
 
@@ -185,6 +197,24 @@ fn pull_next_work(eng: &Engine) -> fes2_model::QueuePullNextOutcome {
     .unwrap()
 }
 
+fn assert_work_kb_pulse_blocked(eng: &Engine, expect_unblocked: bool) {
+    let pulse = if let Outcome::QueuePulse(v) = eng
+        .execute(Request::QueuePulse(QueuePulseRequest {
+            kb: Some("work".into()),
+            since: None,
+            limit: 10,
+        }))
+        .unwrap()
+    {
+        Some(v)
+    } else {
+        None
+    }
+    .unwrap();
+    assert_eq!(pulse.proposed.len(), 1);
+    assert_eq!(!pulse.proposed[0].blocked, expect_unblocked);
+}
+
 #[test]
 fn out_of_band_remote_blocker_edits_sync_on_single_kb_queue_commands() {
     let tmp = TempDir::new().unwrap();
@@ -192,6 +222,7 @@ fn out_of_band_remote_blocker_edits_sync_on_single_kb_queue_commands() {
     let eng = seed_cross_kb_blocker_workspace(root, &root.join("cache"));
 
     assert_work_kb_blocked_state(&eng, 0, false);
+    assert_work_kb_pulse_blocked(&eng, false);
     assert!(!pull_next_work(&eng).claimed);
 
     // Out-of-band filesystem edits directly to deps/*.md (no `fes sync` or `fes patch`)
@@ -203,6 +234,7 @@ fn out_of_band_remote_blocker_edits_sync_on_single_kb_queue_commands() {
     }
 
     assert_work_kb_blocked_state(&eng, 2, true);
+    assert_work_kb_pulse_blocked(&eng, true);
     let p1 = pull_next_work(&eng);
     assert!(p1.claimed);
     assert!(p1.item.is_some());

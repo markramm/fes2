@@ -72,6 +72,8 @@ pub(crate) fn claimable_slots_for(tspec: &TypeSpec) -> Option<ClaimableSlots> {
         proto_map
             .and_then(|m| m.get(serde_yaml::Value::String(key.to_owned())))
             .and_then(serde_yaml::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
             .unwrap_or(default_val)
             .to_owned()
     };
