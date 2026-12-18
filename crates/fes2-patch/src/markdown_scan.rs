@@ -243,6 +243,7 @@ pub(crate) fn scan_markdown_body(
     body_lines: &[RawLine<'_>],
     doc_byte_len: usize,
 ) -> ScannedMarkdownBody {
+    #[cfg(test)]
     crate::document::record_body_scan();
     let mut headings: Vec<HeadingSpan> = Vec::new();
     let mut blocks = Vec::new();

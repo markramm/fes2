@@ -162,7 +162,7 @@ pub(crate) fn format_yaml_block_list_item(
     out
 }
 
-fn is_inline_yaml_value(value: &serde_json::Value) -> bool {
+pub(crate) fn is_inline_yaml_value(value: &serde_json::Value) -> bool {
     match value {
         serde_json::Value::Null
         | serde_json::Value::Bool(_)
@@ -245,30 +245,11 @@ fn write_yaml_block_list_item(
             let entries = sorted_object_entries(map);
             let mut iter = entries.into_iter();
             if let Some((k0, v0)) = iter.next() {
-                let rk0 = format_yaml_key(k0);
-                if is_inline_yaml_value(v0) {
-                    let leaf0 = format_inline_yaml_leaf(v0);
-                    out.push_str(&format!("{item_indent}- {rk0}: {leaf0}{newline}"));
-                } else {
-                    out.push_str(&format!("{item_indent}- {rk0}:{newline}"));
-                    let nested_indent = format!("{child_indent}  ");
-                    match v0 {
-                        serde_json::Value::Array(sub_items) => {
-                            for sub in sub_items {
-                                write_yaml_block_list_item(out, sub, &nested_indent, newline);
-                            }
-                        }
-                        serde_json::Value::Object(sub_map) => {
-                            for (sk, sv) in sorted_object_entries(sub_map) {
-                                write_yaml_map_entry(out, &nested_indent, sk, sv, newline, None);
-                            }
-                        }
-                        serde_json::Value::Null
-                        | serde_json::Value::Bool(_)
-                        | serde_json::Value::Number(_)
-                        | serde_json::Value::String(_) => {}
-                    }
-                }
+                let mut first_entry = String::new();
+                write_yaml_map_entry(&mut first_entry, &child_indent, k0, v0, newline, None);
+                out.push_str(item_indent);
+                out.push_str("- ");
+                out.push_str(&first_entry[child_indent.len()..]);
             }
             for (ki, vi) in iter {
                 write_yaml_map_entry(out, &child_indent, ki, vi, newline, None);

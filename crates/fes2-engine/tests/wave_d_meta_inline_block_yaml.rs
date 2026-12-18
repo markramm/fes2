@@ -100,6 +100,19 @@ fn migrate_inline_and_patch_emit_readable_block_yaml_without_json_blobs() {
         .contains("verdicts:\n  - reviewer: \"agent:factcheck\"\n    verdict: verified\n"));
     assert!(migrated_md.contains("claims:\n  - assertion: Obligated $13M across 14 sites.\n    id: c1\n    outcome: supported\n"));
     assert!(migrated_md.contains("schedule:\n  cadence: quarterly\n  review_due: \"2026-12-31\"\n"));
+    let migrated_parsed = fes2_patch::parse_entry(&migrated_md).unwrap();
+    assert_eq!(
+        migrated_parsed.fields["schedule"]["review_due"],
+        json!("2026-12-31")
+    );
+    assert_eq!(
+        migrated_parsed.fields["sources"][0]["verified"],
+        json!(true)
+    );
+    assert_eq!(
+        migrated_parsed.fields["claims"][0]["outcome"],
+        json!("supported")
+    );
 
     // 2. `fes meta inline` + `fes patch` on extracted KB also emit block YAML and preserve sibling items.
     let extracted_engine = Engine::new(&extracted).with_cache_dir(cache.path());

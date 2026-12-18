@@ -2,8 +2,7 @@
 
 use fes2_model::{ErrorCode, PatchOp};
 use fes2_patch::{
-    apply_patch_ops, format_yaml_scalar, parse_entry, thread_parse_counters,
-    verify_untouched_frontmatter_keys,
+    apply_patch_ops, format_yaml_scalar, parse_entry, verify_untouched_frontmatter_keys,
 };
 use proptest::prelude::*;
 use serde_json::{json, Value};
@@ -79,42 +78,24 @@ fn block_yaml_emission_for_claims_sources_schedule_verdicts_and_hazards() {
             "code": "0005",
             "reviewed_on": "2026-01-01",
             "tags": ["finance", "on", "null"],
-            "evidence": {
-                "merge_hazard": "<<",
-                "tilde": "~",
-                "empty_map": {},
-                "empty_arr": []
-            }
+            "evidence": {"merge_hazard": "<<", "tilde": "~", "empty_map": {}, "empty_arr": []}
         }
     ]);
     let sources = json!([
-        {
-            "url": "https://example.gov/filing/1",
-            "title": "Primary Filing",
-            "verified": true,
-            "short_date": "2026-1-5"
-        },
-        {
-            "title": "Archival Ledger",
-            "notes": "off"
-        }
+        {"url": "https://example.gov/filing/1", "title": "Primary Filing", "verified": true, "short_date": "2026-1-5"},
+        {"title": "Archival Ledger", "notes": "off"}
     ]);
     let schedule = json!({
         "cadence": "weekly",
         "due_time": "190:20:30.15",
         "equals_lit": "=",
         "doc_end": "...",
-        "window": {
-            "start": "2026-04-01",
-            "end": "2026-06-30"
-        },
+        "window": {"start": "2026-04-01", "end": "2026-06-30"},
         "milestones": ["m1", "no"],
         "placeholders": {},
         "gates": []
     });
-    let verdicts = json!([
-        {"reviewer": "agent:audit", "outcome": "supported", "confidence": 0.95}
-    ]);
+    let verdicts = json!([{"reviewer": "agent:audit", "outcome": "supported", "confidence": 0.95}]);
 
     let ops = [
         op_set("claims", claims.clone()),
@@ -360,8 +341,7 @@ const SINGLE_PASS_RAW: &str = concat!(
 );
 
 #[test]
-fn single_pass_frontmatter_batch_parses_yaml_once_and_skips_body_scan() {
-    let (fm_before, body_before) = thread_parse_counters();
+fn single_pass_frontmatter_batch_defers_body_scan_and_matches_full_parse() {
     let batch_ops = [
         op_set("title", json!("Updated Single Pass")),
         op_set("schedule", json!({"owner": "alice", "due": "2026-12-31"})),
@@ -377,10 +357,6 @@ fn single_pass_frontmatter_batch_parses_yaml_once_and_skips_body_scan() {
         },
     ];
     let patched = apply_patch_ops(SINGLE_PASS_RAW, &batch_ops).unwrap();
-    let (fm_after, body_after) = thread_parse_counters();
-
-    assert_eq!(fm_after - fm_before, 1);
-    assert_eq!(body_after - body_before, 0);
     assert!(!patched.parsed.is_body_scanned());
 
     assert_eq!(patched.parsed.fields["keep_scalar"], json!("untouched"));
@@ -391,21 +367,23 @@ fn single_pass_frontmatter_batch_parses_yaml_once_and_skips_body_scan() {
         .frontmatter_raw_str()
         .contains("schedule:\n  due: \"2026-12-31\"\n  owner: alice\n"));
     assert!(!patched.parsed.is_body_scanned());
-    assert_eq!(thread_parse_counters().1 - body_before, 0);
 
-    // Dereferencing body spans scans the Markdown body lazily once on demand (0 extra YAML parses).
+    // Dereferencing body spans scans the Markdown body lazily on demand and matches full parse_entry.
     assert_eq!(patched.parsed.headings.len(), 2);
     assert_eq!(patched.parsed.wikilinks.len(), 1);
     assert_eq!(patched.parsed.blocks.len(), 2);
     assert!(patched.parsed.is_body_scanned());
-    let (fm_after_deref, body_after_deref) = thread_parse_counters();
-    assert_eq!(fm_after_deref - fm_before, 1);
-    assert_eq!(body_after_deref - body_before, 1);
+
+    let full = parse_entry(&patched.content).unwrap();
+    assert_eq!(patched.parsed.fields, full.fields);
+    assert_eq!(patched.parsed.key_spans, full.key_spans);
+    assert_eq!(patched.parsed.headings, full.headings);
+    assert_eq!(patched.parsed.blocks, full.blocks);
+    assert_eq!(patched.parsed.body_lines, full.body_lines);
 }
 
 #[test]
-fn single_pass_mixed_batch_parses_yaml_once_and_tracks_shifted_block_lines() {
-    let (fm_mix0, _) = thread_parse_counters();
+fn single_pass_mixed_batch_tracks_shifted_block_lines_and_matches_full_parse() {
     let mixed_ops = [
         op_append("claims", json!({"id": "c4", "assertion": "Fourth claim"})),
         PatchOp::ReplaceSection {
@@ -422,11 +400,10 @@ fn single_pass_mixed_batch_parses_yaml_once_and_tracks_shifted_block_lines() {
         },
     ];
     let mixed = apply_patch_ops(SINGLE_PASS_RAW, &mixed_ops).unwrap();
-    let (fm_mix1, _) = thread_parse_counters();
-    assert_eq!(fm_mix1 - fm_mix0, 1);
 
     let eager = parse_entry(&mixed.content).unwrap();
     assert_eq!(mixed.parsed.fields, eager.fields);
+    assert_eq!(mixed.parsed.key_spans, eager.key_spans);
     assert_eq!(mixed.parsed.headings, eager.headings);
     assert_eq!(mixed.parsed.blocks, eager.blocks);
 
@@ -450,6 +427,46 @@ fn single_pass_mixed_batch_parses_yaml_once_and_tracks_shifted_block_lines() {
         .find_unique_block("dup-check")
         .unwrap_err();
     assert_eq!(err.message, expected_eager_err.message);
+}
+
+#[test]
+fn regression_keep_chomp_append_overlong_yaml_key_and_flow_to_block_comment() {
+    // 1. Keep-chomp (`|+` and `>+`) last list item with trailing blank lines preserves newlines on Append.
+    let keep_chomp = "---\nid: kc-1\ntitle: Keep Chomp\ntype: note\nitems:\n  - |+\n    text\n\n\nz: 1\n---\nBody.\n";
+    let kc_patched = apply_patch_ops(keep_chomp, &[op_append("items", json!("b"))]).unwrap();
+    let kc_eager = parse_entry(&kc_patched.content).unwrap();
+    assert_eq!(kc_patched.parsed.fields, kc_eager.fields);
+    assert_eq!(kc_eager.fields["items"], json!(["text\n\n\n", "b"]));
+    assert_eq!(kc_eager.fields["z"], json!(1));
+
+    // 2. Implicit YAML mapping key > 1024 chars is rejected fail-closed by the post-patch oracle.
+    let base = "---\nid: k-long\ntitle: Long Key\ntype: note\n---\nBody.\n";
+    let long_key = "k".repeat(1100);
+    let mut overlong_map = serde_json::Map::new();
+    overlong_map.insert(long_key, json!(1));
+    let err = apply_patch_ops(base, &[op_set("obj", Value::Object(overlong_map))]).unwrap_err();
+    assert_eq!(err.code, ErrorCode::ValidationFailed);
+
+    // 3. Trailing inline comment on a flow list/object survives conversion to multi-line block YAML.
+    let flow_comment =
+        "---\nid: fc-1\ntitle: Flow Comment\ntype: note\ntags: [a, b] # keep tags note\nmeta: {x: 1} # keep meta note\n---\nBody.\n";
+    let fc_patched = apply_patch_ops(
+        flow_comment,
+        &[
+            op_append("tags", json!("c")),
+            op_set("meta", json!({"x": 1, "y": 2})),
+        ],
+    )
+    .unwrap();
+    assert!(fc_patched
+        .content
+        .contains("tags: # keep tags note\n  - a\n  - b\n  - c\n"));
+    assert!(fc_patched
+        .content
+        .contains("meta: # keep meta note\n  x: 1\n  \"y\": 2\n"));
+    let fc_eager = parse_entry(&fc_patched.content).unwrap();
+    assert_eq!(fc_patched.parsed.fields, fc_eager.fields);
+    assert_eq!(fc_patched.parsed.key_spans, fc_eager.key_spans);
 }
 
 fn arb_hazard_scalar() -> impl Strategy<Value = String> {
@@ -522,29 +539,16 @@ proptest! {
             "flags": ["yes", "0005"]
         });
 
-        let (fm0, body0) = thread_parse_counters();
         let patched = apply_patch_ops(
             &raw,
             &[
-                PatchOp::Append {
-                    field: "claims".into(),
-                    value: json!({"id": "c3", "assertion": c3_text}),
-                },
-                PatchOp::Remove {
-                    field: "claims".into(),
-                    value: remove_val,
-                },
-                PatchOp::Set {
-                    field: "schedule".into(),
-                    value: new_schedule.clone(),
-                },
+                op_append("claims", json!({"id": "c3", "assertion": c3_text})),
+                op_remove("claims", remove_val),
+                op_set("schedule", new_schedule.clone()),
             ],
         )
         .unwrap();
-        let (fm1, body1) = thread_parse_counters();
 
-        prop_assert_eq!(fm1 - fm0, 1);
-        prop_assert_eq!(body1 - body0, 0);
         prop_assert!(!patched.parsed.is_body_scanned());
         if use_crlf {
             assert_strictly_crlf(&patched.content);
@@ -563,6 +567,15 @@ proptest! {
 
         let eager = parse_entry(&patched.content).unwrap();
         prop_assert_eq!(&patched.parsed.fields, &eager.fields);
+        prop_assert_eq!(&patched.parsed.key_spans, &eager.key_spans);
+        prop_assert_eq!(patched.parsed.fm_content_start, eager.fm_content_start);
+        prop_assert_eq!(patched.parsed.fm_content_end, eager.fm_content_end);
+        prop_assert_eq!(patched.parsed.body_byte_start, eager.body_byte_start);
+        prop_assert_eq!(patched.parsed.frontmatter_lines, eager.frontmatter_lines);
+        prop_assert_eq!(&patched.parsed.headings, &eager.headings);
+        prop_assert_eq!(&patched.parsed.blocks, &eager.blocks);
+        prop_assert_eq!(patched.parsed.body_lines, eager.body_lines);
+        prop_assert_eq!(&patched.parsed.wikilinks, &eager.wikilinks);
         prop_assert_eq!(patched.parsed.fields.get("schedule"), Some(&new_schedule));
         let claims_arr = patched.parsed.fields["claims"].as_array().unwrap();
         prop_assert_eq!(claims_arr.len(), 2);

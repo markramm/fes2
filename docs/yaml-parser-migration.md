@@ -27,9 +27,9 @@ Auditing `crates/*` shows that **entry emission is already 100% independent of `
 
 1. **`fes2-patch` (3 internal read-only call sites; zero public `serde_yaml` types):**
    - `src/yaml_emit.rs`: **Zero `serde_yaml` usage.** Emits scalars, nested mappings, and block lists of objects directly with YAML 1.1/1.2 hazard quoting.
-   - `src/document.rs` (`parse_frontmatter_values`): Parses `&str` frontmatter once per `parse_entry` or `apply_patch_ops` batch into `BTreeMap<String, serde_json::Value>`.
+   - `src/document.rs` (`parse_frontmatter_values`): Parses `&str` frontmatter in `O(1)` passes per `parse_entry` or `apply_patch_ops` batch (1 parse for reads/no-ops/body-only patches; 2 constant parses—pre-batch and post-batch verification oracle—for frontmatter-mutating batches) into `BTreeMap<String, serde_json::Value>`.
    - `src/frontmatter_scan.rs` (`split_top_level_key_colon`): Uses `serde_yaml::from_str::<String>` solely to unescape double-quoted top-level mapping keys (`"a:b": ...`).
-   - `src/patcher_list.rs` (`try_surgical_block_list_remove`): Validates the single surgically edited block-list snippet against the expected `Vec<serde_json::Value>`.
+   - `src/patcher_list.rs` (`verify_single_list_field_yaml`): Validates surgically appended or removed block-list snippets against the expected `Vec<serde_json::Value>`.
 2. **`fes2-model`:**
    - `KbSchema::parse_yaml`: Deserializes `kb.yaml` via `serde::Deserialize`.
    - `jcs.rs` (`yaml_value_to_jcs_json`): Converts YAML values to RFC 8785 JCS JSON (rejecting non-finite floats and non-string mapping keys).
@@ -68,11 +68,11 @@ Although `yaml-rust2 = "0.9.0"` is already in `Cargo.lock`, promoting it to the 
 
 **Recommendation:** Adopt **`serde-saphyr`** as the workspace `serde` YAML 1.2 engine in an online dependency-update PR, while retaining **`yaml-rust2`** (or `saphyr` vs `yaml-rust2` cross-check) in `fes2-patch` `[dev-dependencies]` and keeping `fes2-patch`'s pre-parse `check_unsafe_yaml_constructs` guard (`UNSAFE_YAML_CONSTRUCT` on `&anchor`, `*alias`, `<<:`, duplicate top-level keys, and root flow mappings).
 
-### Phase 1: Isolate YAML Behind Narrow Internal Seams (Offline-Clean, Completed in Wave D)
+### Phase 1: Isolate YAML Behind Narrow Internal Seams (Offline-Clean)
 
 - [x] **Eliminate JSON/YAML library dependence from frontmatter emission (`yaml_emit.rs`):** All scalar, nested `object`, and `list`-of-`object` edits emit deterministic, YAML 1.1/1.2 hazard-quoted block YAML directly without `serde_yaml::to_string` or `serde_json::to_string`.
-- [x] **Single-pass frontmatter decoding seam (`fes2-patch`):** `apply_patch_ops` parses frontmatter once via `document::parse_frontmatter_values(&str) -> Result<BTreeMap<String, serde_json::Value>, FesError>`, exposing only `serde_json::Value` on `ParsedEntry` and `LazyParsedEntry`.
-- [x] **Remove `serde_yaml::Value` from cross-crate domain structs (`Wave D`):** Parse `kb.yaml` protocol declarations into typed `ProtocolBindings` at schema load time and converge `field:<name>` hashing onto RFC 8785 JCS `sha256:` over `serde_json::Value`.
+- [x] **`O(1)` frontmatter decoding seam (`fes2-patch`):** `apply_patch_ops` isolates YAML decoding behind `document::parse_frontmatter_values(&str) -> Result<BTreeMap<String, serde_json::Value>, FesError>` (eliminating `N + 2` per-op full-document re-parses while preserving the post-patch verification oracle) and exposes only `serde_json::Value` on `ParsedEntry` and `LazyParsedEntry`.
+- [ ] **Remove `serde_yaml::Value` from cross-crate domain structs (tracked in `m4-unify-field-hash-and-typed-protocol-bindings`):** Replace remaining `serde_yaml::Value` / `Mapping` uses in `schema_protocols.rs`, `schema_compat.rs`, `version.rs`, and `ops_queue_helpers.rs` with typed `ProtocolBindings` and RFC 8785 JCS `sha256:` hashing over `serde_json::Value`.
 
 ### Phase 2: Online `Cargo.lock` Cutover to `serde-saphyr`
 

@@ -1,5 +1,6 @@
 use crate::document::split_lines_with_offsets;
 use crate::frontmatter_scan::{split_top_level_key_colon, YamlContinuationState};
+use crate::yaml_emit::format_yaml_block_list_item;
 use serde_json::Value;
 
 /// Detects the indentation prefix (e.g. `""`, `"  "`, `"    "`) of a block-YAML sequence span,
@@ -142,6 +143,41 @@ fn compute_removed_item_indices(field: &str, items: &[Value], target: &Value) ->
         .collect()
 }
 
+fn verify_single_list_field_yaml(snippet: &str, field: &str, expected: &[Value]) -> bool {
+    let Ok(yaml_val) = serde_yaml::from_str::<serde_yaml::Value>(snippet) else {
+        return false;
+    };
+    let Ok(json_val) = serde_json::to_value(yaml_val) else {
+        return false;
+    };
+    let Some(obj) = json_val.as_object() else {
+        return false;
+    };
+    obj.len() == 1
+        && obj
+            .get(field)
+            .and_then(Value::as_array)
+            .is_some_and(|arr| arr.as_slice() == expected)
+}
+
+/// Formats `value` as a block-sequence item at `span_text`'s detected indentation and verifies
+/// that `span_text + insert` parses to `expected_items` (catching keep-chomp `|+`/`>+` trailing
+/// blank lines that sit outside `span_text`, so the caller falls back safely to `apply_set`).
+pub(crate) fn try_surgical_block_list_append(
+    span_text: &str,
+    field: &str,
+    value: &Value,
+    expected_items: &[Value],
+    newline: &str,
+) -> Option<String> {
+    let indent = detect_block_list_indent(span_text)?;
+    let insert = format_yaml_block_list_item(value, &indent, newline);
+    let mut candidate = String::with_capacity(span_text.len() + insert.len());
+    candidate.push_str(span_text);
+    candidate.push_str(&insert);
+    verify_single_list_field_yaml(&candidate, field, expected_items).then_some(insert)
+}
+
 /// Surgically excises matching list items (scalars or multi-line block-YAML objects matched by
 /// exact value, `id`, or `source_ref`) from `span_text`, preserving untouched sibling items and
 /// inline/interior YAML comments byte-for-byte. Verifies the edited field snippet parses to
@@ -177,12 +213,5 @@ pub(crate) fn try_surgical_block_list_remove(
     }
     new_span.push_str(&span_text[cursor..]);
 
-    let yaml_val: serde_yaml::Value = serde_yaml::from_str(&new_span).ok()?;
-    let json_val = serde_json::to_value(yaml_val).ok()?;
-    let obj = json_val.as_object()?;
-    if obj.len() != 1 {
-        return None;
-    }
-    let parsed_arr = obj.get(field)?.as_array()?;
-    (parsed_arr.as_slice() == expected_filtered).then_some(new_span)
+    verify_single_list_field_yaml(&new_span, field, expected_filtered).then_some(new_span)
 }

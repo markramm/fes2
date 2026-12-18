@@ -1,16 +1,16 @@
 use crate::document::{
-    assemble_parsed_entry_from_frontmatter, parse_frontmatter_only, split_lines_with_offsets_at,
-    FrontmatterKeySpan, ParsedEntry, ParsedFrontmatter,
+    assemble_parsed_entry_from_frontmatter, parse_frontmatter_only, parse_frontmatter_values,
+    split_lines_with_offsets_at, FrontmatterKeySpan, ParsedEntry, ParsedFrontmatter,
 };
 use crate::markdown_scan::{scan_markdown_body, ScannedMarkdownBody};
 use crate::patcher_body::{
     append_section_in_body, replace_block_in_body, replace_section_in_body, AppendSectionEdit,
 };
-use crate::patcher_list::{detect_block_list_indent, try_surgical_block_list_remove};
+use crate::patcher_list::{try_surgical_block_list_append, try_surgical_block_list_remove};
 pub use crate::patcher_wikilinks::{
     qualify_bare_wikilinks, RewrittenWikilinks, WikilinkResolution, WikilinkRewrite,
 };
-use crate::yaml_emit::{format_yaml_block_list_item, format_yaml_top_level_field};
+use crate::yaml_emit::{format_yaml_top_level_field, is_inline_yaml_value};
 use fes2_model::{ErrorCode, FesError, PatchOp};
 use similar::TextDiff;
 use std::borrow::Cow;
@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
 use std::sync::OnceLock;
 
-/// Post-patch entry handle holding already-parsed frontmatter state while deferring Markdown
+/// Immutable post-patch entry snapshot holding parsed frontmatter state while deferring Markdown
 /// body scanning (`headings`, `blocks`, `wikilinks`, `asset_embeds`) until dereferenced.
 #[derive(Debug, Clone)]
 pub struct LazyParsedEntry {
@@ -108,9 +108,10 @@ pub fn render_unified_diff(path_label: &str, old: &str, new: &str) -> String {
         .to_string()
 }
 
-/// Surgically applies `PatchOp`s in a single pass, parsing frontmatter once, updating frontmatter
-/// state incrementally, scanning Markdown body spans lazily only when body ops are present, and
-/// preserving untouched bytes, comments, and line endings.
+/// Surgically applies `PatchOp`s in a single pass across the batch: parses initial frontmatter
+/// once, updates frontmatter state incrementally without per-op full-document re-parses, verifies
+/// emitted frontmatter once at batch completion when mutated, and scans Markdown body spans lazily
+/// only when body ops are present.
 pub fn apply_patch_ops(raw: &str, ops: &[PatchOp]) -> Result<PatchedDocument, FesError> {
     let parsed_fm = parse_frontmatter_only(raw)?;
     let initial_fields = parsed_fm.fields.clone();
@@ -201,7 +202,8 @@ struct FrontmatterState {
     content_end: usize,
     key_spans: Vec<FrontmatterKeySpan>,
     fields: BTreeMap<String, serde_json::Value>,
-    mutated: bool,
+    buf_mutated: bool,
+    yaml_mutated: bool,
 }
 
 impl FrontmatterState {
@@ -212,7 +214,7 @@ impl FrontmatterState {
     fn ensure_trailing_newline(&mut self) {
         if !self.buf.ends_with('\n') {
             self.buf.push_str(self.newline);
-            self.mutated = true;
+            self.buf_mutated = true;
         }
     }
 
@@ -232,7 +234,8 @@ impl FrontmatterState {
             span.line_number = shift_usize(span.line_number, old_lines, new_lines);
         }
         self.content_end = shift_usize(self.content_end, old_len, new_len);
-        self.mutated = true;
+        self.buf_mutated = true;
+        self.yaml_mutated = true;
     }
 
     fn append_to_key_span(&mut self, idx: usize, inserted: &str) {
@@ -247,7 +250,8 @@ impl FrontmatterState {
             span.line_number += add_lines;
         }
         self.content_end += add_len;
-        self.mutated = true;
+        self.buf_mutated = true;
+        self.yaml_mutated = true;
     }
 
     fn insert_new_key(&mut self, key: &str, rendered: &str) {
@@ -266,7 +270,8 @@ impl FrontmatterState {
             inline_comment: None,
             line_number: line_no,
         });
-        self.mutated = true;
+        self.buf_mutated = true;
+        self.yaml_mutated = true;
     }
 
     fn remove_key_span(&mut self, idx: usize) {
@@ -282,13 +287,16 @@ impl FrontmatterState {
             span.line_number = span.line_number.saturating_sub(old_lines);
         }
         self.content_end = self.content_end.saturating_sub(old_len);
-        self.mutated = true;
+        self.buf_mutated = true;
+        self.yaml_mutated = true;
     }
 }
 
 struct PatchSession<'a> {
     fm: FrontmatterState,
     body: Cow<'a, str>,
+    /// Body-relative scan (`start_line_no = 1`, `base_byte_offset = 0`); stays valid across
+    /// frontmatter edits because `fm.close_line_no()` is added dynamically on block diagnostics.
     body_scan: Option<ScannedMarkdownBody>,
 }
 
@@ -305,7 +313,8 @@ impl<'a> PatchSession<'a> {
                 content_end: parsed.fm_content_end,
                 key_spans: parsed.key_spans,
                 fields: parsed.fields,
-                mutated: false,
+                buf_mutated: false,
+                yaml_mutated: false,
             },
             body: Cow::Borrowed(body_slice),
             body_scan: None,
@@ -344,22 +353,20 @@ impl<'a> PatchSession<'a> {
         }
         let nl = self.fm.newline;
         if let Some(idx) = self.fm.key_spans.iter().position(|s| s.key == field) {
-            let kept_comment = if matches!(
-                value,
-                serde_json::Value::Array(_) | serde_json::Value::Object(_)
-            ) {
-                None
-            } else {
-                self.fm.key_spans[idx].inline_comment.clone()
-            };
-            let rendered = format_yaml_top_level_field(field, value, nl, kept_comment.as_deref());
-            self.fm.replace_key_span(idx, &rendered, kept_comment);
+            let emit_comment = self.fm.key_spans[idx].inline_comment.clone();
+            let rendered = format_yaml_top_level_field(field, value, nl, emit_comment.as_deref());
+            // Multi-line block collections move the inline comment onto `key: # comment` (where
+            // `scan_frontmatter_key_spans` records `inline_comment: None` because the comment is
+            // already part of the header line inside `span_text`).
+            let next_span_comment = is_inline_yaml_value(value)
+                .then_some(emit_comment)
+                .flatten();
+            self.fm.replace_key_span(idx, &rendered, next_span_comment);
         } else {
             let rendered = format_yaml_top_level_field(field, value, nl, None);
             self.fm.insert_new_key(field, &rendered);
         }
         self.fm.fields.insert(field.to_owned(), value.clone());
-        self.body_scan = None;
     }
 
     fn apply_append(&mut self, field: &str, value: &serde_json::Value) -> Result<(), FesError> {
@@ -376,23 +383,23 @@ impl<'a> PatchSession<'a> {
         if items.contains(value) {
             return Ok(());
         }
-        if !items.is_empty() {
+        let had_existing = !items.is_empty();
+        items.push(value.clone());
+        if had_existing {
             if let Some(idx) = self.fm.key_spans.iter().position(|s| s.key == field) {
                 let span = &self.fm.key_spans[idx];
                 let span_text = &self.fm.buf[span.key_line_start..span.value_end];
-                if let Some(indent) = detect_block_list_indent(span_text) {
-                    let insert = format_yaml_block_list_item(value, &indent, self.fm.newline);
+                if let Some(insert) =
+                    try_surgical_block_list_append(span_text, field, value, &items, self.fm.newline)
+                {
                     self.fm.append_to_key_span(idx, &insert);
-                    items.push(value.clone());
                     self.fm
                         .fields
                         .insert(field.to_owned(), serde_json::Value::Array(items));
-                    self.body_scan = None;
                     return Ok(());
                 }
             }
         }
-        items.push(value.clone());
         self.apply_set(field, &serde_json::Value::Array(items));
         Ok(())
     }
@@ -424,7 +431,6 @@ impl<'a> PatchSession<'a> {
                 self.fm
                     .fields
                     .insert(field.to_owned(), serde_json::Value::Array(filtered));
-                self.body_scan = None;
                 return Ok(());
             }
         }
@@ -442,16 +448,14 @@ impl<'a> PatchSession<'a> {
         if let Some(idx) = self.fm.key_spans.iter().position(|s| s.key == field) {
             self.fm.remove_key_span(idx);
             self.fm.fields.remove(field);
-            self.body_scan = None;
         }
         Ok(())
     }
 
     fn ensure_body_scanned(&mut self) -> &ScannedMarkdownBody {
-        let start_line = self.fm.close_line_no() + 1;
         let body_ref = self.body.as_ref();
         self.body_scan.get_or_insert_with(|| {
-            let lines = split_lines_with_offsets_at(body_ref, 0, start_line);
+            let lines = split_lines_with_offsets_at(body_ref, 0, 1);
             scan_markdown_body(&lines, body_ref.len())
         })
     }
@@ -498,11 +502,19 @@ impl<'a> PatchSession<'a> {
 
     fn apply_replace_block(&mut self, block_id: &str, content: &str) -> Result<(), FesError> {
         let nl = self.fm.newline;
+        let line_offset = self.fm.close_line_no();
         self.ensure_body_scanned();
         let Some(scanned) = self.body_scan.as_ref() else {
             return Ok(());
         };
-        let out = replace_block_in_body(&self.body, &scanned.blocks, block_id, content, nl)?;
+        let out = replace_block_in_body(
+            &self.body,
+            &scanned.blocks,
+            block_id,
+            content,
+            nl,
+            line_offset,
+        )?;
         self.set_body_if_changed(out);
         Ok(())
     }
@@ -515,12 +527,12 @@ impl<'a> PatchSession<'a> {
     }
 
     fn finish(
-        self,
+        mut self,
         raw: &str,
         initial_fields: &BTreeMap<String, serde_json::Value>,
         ops: &[PatchOp],
     ) -> Result<PatchedDocument, FesError> {
-        let content = if !self.fm.mutated && matches!(self.body, Cow::Borrowed(_)) {
+        let content = if !self.fm.buf_mutated && matches!(self.body, Cow::Borrowed(_)) {
             raw.to_owned()
         } else {
             let mut buf = String::with_capacity(self.fm.buf.len() + self.body.len());
@@ -529,8 +541,17 @@ impl<'a> PatchSession<'a> {
             buf
         };
         let changed = content != raw;
-        if changed {
-            verify_untouched_frontmatter_keys(initial_fields, &self.fm.fields, ops)?;
+        if self.fm.yaml_mutated {
+            let fm_slice = &self.fm.buf[self.fm.content_start..self.fm.content_end];
+            let reparsed_fields = parse_frontmatter_values(fm_slice)?;
+            verify_untouched_frontmatter_keys(initial_fields, &reparsed_fields, ops)?;
+            if reparsed_fields != self.fm.fields {
+                return Err(FesError::new(
+                    ErrorCode::ValidationFailed,
+                    "post-patch semantic invariant violated: emitted frontmatter did not round-trip to expected field values",
+                ));
+            }
+            self.fm.fields = reparsed_fields;
         }
         let close_line_no = self.fm.close_line_no();
         let body_byte_start = self.fm.buf.len();

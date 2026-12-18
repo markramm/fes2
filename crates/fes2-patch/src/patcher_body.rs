@@ -90,9 +90,10 @@ pub(crate) fn replace_block_in_body(
     block_id: &str,
     content: &str,
     nl: &str,
+    line_offset: usize,
 ) -> Result<String, FesError> {
     let clean_id = block_id.trim_start_matches('^');
-    let blk = find_unique_block_in_slice(blocks, clean_id)?;
+    let blk = find_unique_block_in_slice(blocks, clean_id, line_offset)?;
     let clean_text = normalize_newlines(content.trim_end_matches(['\n', '\r']), nl);
     let raw_block = &body[blk.byte_start..blk.byte_end];
     let with_marker = format_block_replacement(&clean_text, raw_block, clean_id, nl);

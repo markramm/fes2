@@ -2,25 +2,28 @@ use crate::frontmatter_scan::{check_unsafe_yaml_constructs, scan_frontmatter_key
 use crate::markdown_embeds::AssetEmbedRef;
 use crate::markdown_scan::scan_markdown_body;
 use fes2_model::{EntryOutline, ErrorCode, FesError, OutlineBlockAnchor, OutlineHeading, SpanInfo};
+#[cfg(test)]
 use std::cell::Cell;
 use std::collections::BTreeMap;
 
+#[cfg(test)]
 thread_local! {
     static THREAD_FM_YAML_PARSES: Cell<usize> = const { Cell::new(0) };
     static THREAD_BODY_SCANS: Cell<usize> = const { Cell::new(0) };
 }
 
+#[cfg(test)]
 pub(crate) fn record_fm_yaml_parse() {
     THREAD_FM_YAML_PARSES.with(|c| c.set(c.get().saturating_add(1)));
 }
 
+#[cfg(test)]
 pub(crate) fn record_body_scan() {
     THREAD_BODY_SCANS.with(|c| c.set(c.get().saturating_add(1)));
 }
 
-/// Returns `(frontmatter_yaml_parses, markdown_body_scans)` executed on the current thread.
-#[doc(hidden)]
-pub fn thread_parse_counters() -> (usize, usize) {
+#[cfg(test)]
+pub(crate) fn thread_parse_counters() -> (usize, usize) {
     let fm = THREAD_FM_YAML_PARSES.with(Cell::get);
     let body = THREAD_BODY_SCANS.with(Cell::get);
     (fm, body)
@@ -95,7 +98,7 @@ impl ParsedEntry {
     }
 
     pub fn find_unique_block(&self, block_id: &str) -> Result<&BlockSpan, FesError> {
-        find_unique_block_in_slice(&self.blocks, block_id)
+        find_unique_block_in_slice(&self.blocks, block_id, 0)
     }
 
     pub fn span_infos(&self) -> Vec<SpanInfo> {
@@ -204,6 +207,7 @@ fn truncate_outline_preview(text: &str, max_chars: usize) -> String {
 pub(crate) fn find_unique_block_in_slice<'a>(
     blocks: &'a [BlockSpan],
     block_id: &str,
+    line_offset: usize,
 ) -> Result<&'a BlockSpan, FesError> {
     let clean_id = block_id.trim_start_matches('^');
     let matches: Vec<&BlockSpan> = blocks.iter().filter(|b| b.id == clean_id).collect();
@@ -217,10 +221,12 @@ pub(crate) fn find_unique_block_in_slice<'a>(
             let lines: Vec<String> = many
                 .iter()
                 .map(|b| {
-                    if b.start_line == b.end_line {
-                        format!("line {}", b.start_line)
+                    let s = b.start_line + line_offset;
+                    let e = b.end_line + line_offset;
+                    if s == e {
+                        format!("line {s}")
                     } else {
-                        format!("lines {}-{}", b.start_line, b.end_line)
+                        format!("lines {s}-{e}")
                     }
                 })
                 .collect();
@@ -518,9 +524,10 @@ pub fn parse_entry_lenient(raw: &str, fallback_id: &str) -> Result<ParsedEntry, 
     })
 }
 
-fn parse_frontmatter_values(
+pub(crate) fn parse_frontmatter_values(
     fm_slice: &str,
 ) -> Result<BTreeMap<String, serde_json::Value>, FesError> {
+    #[cfg(test)]
     record_fm_yaml_parse();
     if fm_slice.trim().is_empty() {
         return Ok(BTreeMap::new());

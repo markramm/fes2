@@ -10,6 +10,8 @@ mod markdown_scan;
 pub mod patcher;
 mod patcher_body;
 mod patcher_list;
+#[cfg(test)]
+mod patcher_tests;
 mod patcher_wikilinks;
 pub mod yaml_emit;
 
@@ -20,8 +22,8 @@ pub use anchor::{
     MAX_ANCHORED_EXCERPT_BYTES,
 };
 pub use document::{
-    build_outline_from_body, compute_layer_hashes, parse_entry, parse_entry_lenient,
-    thread_parse_counters, BlockSpan, FrontmatterKeySpan, HeadingSpan, ParsedEntry, WikilinkRef,
+    build_outline_from_body, compute_layer_hashes, parse_entry, parse_entry_lenient, BlockSpan,
+    FrontmatterKeySpan, HeadingSpan, ParsedEntry, WikilinkRef,
 };
 pub use markdown_embeds::AssetEmbedRef;
 pub use patcher::{
