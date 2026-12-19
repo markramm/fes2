@@ -128,7 +128,60 @@ fn extract_data_item_id(
     }
 }
 
-/// Computes `value_hash` for an anchor target inside `doc` (ADR-0001 §4).
+fn lookup_field_in_map<'a>(
+    map: &'a serde_json::Map<String, serde_json::Value>,
+    field: &str,
+) -> Option<&'a serde_json::Value> {
+    if let Some(val) = map.get(field) {
+        return Some(val);
+    }
+    let (root, rest) = field.split_once('.')?;
+    let root_val = map.get(root)?;
+    let path: Vec<String> = rest.split('.').map(str::to_owned).collect();
+    fes2_model::get_nested_key(root_val, &path)
+}
+
+/// Resolves `field` under strict ADR-0055 §3.2 YAML 1.2 JCS rules (normalizing offset datetimes
+/// to UTC RFC 3339 and refusing non-finite floats, `|i| > 2^53-1`, naive datetimes, non-string
+/// keys, and duplicate keys). Falls back to parsing only the target root key's YAML span if an
+/// unrelated frontmatter field fails strict JCS checks.
+fn resolve_strict_jcs_field_value(
+    doc: &ParsedEntry,
+    field: &str,
+) -> Result<Option<serde_json::Value>, FesError> {
+    let fm_slice = &doc.raw[doc.fm_content_start..doc.fm_content_end];
+    if fm_slice.trim().is_empty() {
+        return Ok(resolve_doc_field_value(doc, field).cloned());
+    }
+    match fes2_model::parse_yaml12_for_jcs(fm_slice) {
+        Ok(serde_json::Value::Object(map)) => {
+            if let Some(val) = lookup_field_in_map(&map, field) {
+                return Ok(Some(val.clone()));
+            }
+            Ok(resolve_doc_field_value(doc, field).cloned())
+        }
+        Ok(_) => Ok(resolve_doc_field_value(doc, field).cloned()),
+        Err(full_err) => {
+            let root = field.split('.').next().unwrap_or(field);
+            if let Some(span) = doc.key_spans.iter().find(|s| s.key == root) {
+                let slice = &doc.raw[span.key_line_start..span.value_end];
+                match fes2_model::parse_yaml12_for_jcs(slice) {
+                    Ok(serde_json::Value::Object(map)) => {
+                        return Ok(lookup_field_in_map(&map, field).cloned());
+                    }
+                    Ok(_) => return Ok(None),
+                    Err(field_err) => return Err(FesError::from(field_err)),
+                }
+            }
+            if resolve_doc_field_value(doc, field).is_some() {
+                return Err(FesError::from(full_err));
+            }
+            Ok(None)
+        }
+    }
+}
+
+/// Computes `value_hash` for an anchor target inside `doc` (ADR-0001 §4, ADR-0055 §3.2).
 pub fn compute_target_hash(
     doc: &ParsedEntry,
     target: &MetaAnchorTarget,
@@ -146,9 +199,9 @@ pub fn compute_target_hash_with_data(
     data: &std::collections::BTreeMap<String, serde_json::Value>,
 ) -> Result<String, FesError> {
     match target {
-        MetaAnchorTarget::Entry => Ok(compute_blake3_hex(doc.raw.as_bytes())),
+        MetaAnchorTarget::Entry => fes2_model::compute_entry_content_hash(&doc.raw),
         MetaAnchorTarget::Field(name) => {
-            let Some(val) = resolve_doc_field_value(doc, name) else {
+            let Some(val) = resolve_strict_jcs_field_value(doc, name)? else {
                 return Err(FesError::new(
                     ErrorCode::NotFound,
                     format!("cannot anchor to missing frontmatter field '{name}'"),
@@ -165,7 +218,7 @@ pub fn compute_target_hash_with_data(
                 };
                 return fes2_model::compute_item_value_hash(name, matched);
             }
-            fes2_model::jcs::canonical_json_sha256(val)
+            fes2_model::compute_field_value_hash(name, &val)
         }
         MetaAnchorTarget::Block(id) => {
             let clean_id = id.trim_start_matches('^');
@@ -314,10 +367,23 @@ fn evaluate_sha256_field_verification(
             return stale_removed_field(field, recorded_hash);
         };
         let sub_path: Vec<String> = tail.split('.').map(str::to_owned).collect();
-        fes2_model::compute_object_split_value_hash(doc.fields.get(root), &[sub_path])
+        match resolve_strict_jcs_field_value(doc, root) {
+            Ok(root_val) => {
+                fes2_model::compute_object_split_value_hash(root_val.as_ref(), &[sub_path])
+            }
+            Err(err) => Err(err),
+        }
     } else {
-        let Some(val) = resolve_doc_field_value(doc, field) else {
-            return stale_removed_field(field, recorded_hash);
+        let val = match resolve_strict_jcs_field_value(doc, field) {
+            Ok(Some(v)) => v,
+            Ok(None) => return stale_removed_field(field, recorded_hash),
+            Err(err) => {
+                return VerificationStatus::Stale {
+                    recorded_hash: recorded_hash.to_owned(),
+                    current_hash: None,
+                    reason: err.message,
+                };
+            }
         };
         let has_split_item_meta = record.data.contains_key("item_id")
             || record.data.contains_key("source_key")
@@ -340,7 +406,7 @@ fn evaluate_sha256_field_verification(
             };
             fes2_model::compute_item_value_hash(field, matched)
         } else {
-            fes2_model::jcs_sha256_value_hash(val)
+            fes2_model::compute_field_value_hash(field, &val)
         }
     };
     match current {
@@ -401,6 +467,18 @@ pub fn evaluate_verification(doc: &ParsedEntry, record: &MetaRecord) -> Option<V
             reason: format!("malformed anchor target '{}'", record.target),
         });
     };
+    if matches!(target, MetaAnchorTarget::Entry) && recorded_hash.starts_with("blake3:") {
+        let legacy_cur = compute_blake3_hex(doc.raw.as_bytes());
+        return if legacy_cur == *recorded_hash {
+            Some(VerificationStatus::Fresh)
+        } else {
+            Some(VerificationStatus::Stale {
+                recorded_hash: recorded_hash.clone(),
+                current_hash: Some(legacy_cur),
+                reason: "content at 'entry' changed since verification".to_owned(),
+            })
+        };
+    }
     if let MetaAnchorTarget::Field(name) = &target {
         if recorded_hash.starts_with("sha256:") {
             return Some(evaluate_sha256_field_verification(

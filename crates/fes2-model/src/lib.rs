@@ -67,8 +67,9 @@ pub use id::{
     split_entry_ref, EntryId,
 };
 pub use jcs::{
-    canonical_json_sha256, compute_item_value_hash, jcs_serialize, jcs_sha256_value_hash,
-    parse_yaml_to_jcs_json, strip_closed_split_keys,
+    canonical_json_sha256, compute_entry_content_hash, compute_field_value_hash,
+    compute_item_value_hash, jcs_serialize, jcs_sha256_value_hash, parse_yaml_to_jcs_json,
+    strip_closed_split_keys,
 };
 pub use meta::{
     MetaAnchorTarget, MetaIngestProvisoRequest, MetaInlineOutcome, MetaInlineRequest, MetaKind,

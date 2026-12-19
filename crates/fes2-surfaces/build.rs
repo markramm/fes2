@@ -14,6 +14,13 @@ fn main() {
 
     println!("cargo:rustc-env=FES2_GIT_SHA={git_sha}");
     println!("cargo:rustc-env=FES2_BUILD_TARGET={build_target}");
+
+    // Match macOS/Linux 8 MiB main-thread stack on Windows MSVC (default is 1 MiB,
+    // which overflows in unoptimized debug builds during CLI/SQLite dispatch).
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bins=/STACK:8388608");
+        println!("cargo:rustc-link-arg-tests=/STACK:8388608");
+    }
 }
 
 fn resolve_git_sha() -> String {

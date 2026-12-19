@@ -57,6 +57,31 @@ pub fn compute_item_value_hash(parent_field: &str, item: &Value) -> Result<Strin
     jcs_sha256_value_hash(&cleaned)
 }
 
+/// Computes the ADR-0055 §3.2 `sha256:` `value_hash` for a whole frontmatter field value.
+/// When `field` has a closed split-list (`sources` or `claims`) and `value` is a JSON array,
+/// closed split-list keys are stripped from every item before RFC 8785 JCS hashing so moving
+/// or editing split check keys never changes the field's content hash.
+pub fn compute_field_value_hash(field: &str, value: &Value) -> Result<String, FesError> {
+    if !closed_split_keys_for_field(field).is_empty() {
+        if let Value::Array(items) = value {
+            let cleaned: Vec<Value> = items
+                .iter()
+                .map(|item| strip_closed_split_keys(field, item))
+                .collect();
+            return jcs_sha256_value_hash(&Value::Array(cleaned));
+        }
+    }
+    jcs_sha256_value_hash(value)
+}
+
+/// Computes the ADR-0055 §3.2 `sha256:` entry-content hash over `{"body", "fields"}`
+/// (body trimmed with contract whitespace + never-meta keys less workflow/operational keys,
+/// with closed split-list keys stripped from `sources[]` and `claims[]`).
+pub fn compute_entry_content_hash(raw_entry: &str) -> Result<String, FesError> {
+    let content = crate::yaml12::compute_entry_content_value(raw_entry).map_err(FesError::from)?;
+    jcs_sha256_value_hash(&content)
+}
+
 /// Parses a YAML 1.2 document into `serde_json::Value` under strict RFC 8785 / ADR-0055 JCS rules:
 /// dates/timestamps remain strings; non-finite floats (`NaN`, `Infinity`, `-Infinity`) are rejected.
 pub fn parse_yaml_to_jcs_json(raw: &str) -> Result<Value, FesError> {
