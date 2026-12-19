@@ -45,7 +45,7 @@ pub const LEASE_SCHEMA_VERSION: i64 = 1;
 #[derive(Deserialize)]
 struct KbYamlVersionProbe {
     #[serde(default)]
-    version: Option<serde_yaml::Value>,
+    version: Option<serde_json::Value>,
 }
 
 /// Pre-checks raw `kb.yaml` text for an unsupported `version` before full deserialization so
@@ -54,7 +54,7 @@ struct KbYamlVersionProbe {
 /// `schema_version` is deliberately NOT checked here: in Format 1 it is the KB author's own
 /// revision counter, not the file format version.
 pub fn check_raw_kb_yaml_version(raw: &str) -> Result<(), FesError> {
-    let Ok(probe) = serde_yaml::from_str::<KbYamlVersionProbe>(raw) else {
+    let Ok(probe) = crate::yaml::from_str::<KbYamlVersionProbe>(raw) else {
         return Ok(());
     };
     let Some(val) = probe.version else {
@@ -63,10 +63,10 @@ pub fn check_raw_kb_yaml_version(raw: &str) -> Result<(), FesError> {
     validate_raw_version_value(&val)
 }
 
-fn validate_raw_version_value(val: &serde_yaml::Value) -> Result<(), FesError> {
+fn validate_raw_version_value(val: &serde_json::Value) -> Result<(), FesError> {
     match val {
-        serde_yaml::Value::Null => Ok(()),
-        serde_yaml::Value::Number(n) => {
+        serde_json::Value::Null => Ok(()),
+        serde_json::Value::Number(n) => {
             if let Some(u) = n.as_u64() {
                 match u32::try_from(u) {
                     Ok(v) => validate_kb_schema_version(v),
@@ -76,7 +76,7 @@ fn validate_raw_version_value(val: &serde_yaml::Value) -> Result<(), FesError> {
                 Err(invalid_kb_schema_version_value_error(&n.to_string()))
             }
         }
-        serde_yaml::Value::String(s) => {
+        serde_json::Value::String(s) => {
             let trimmed = s.trim();
             if let Ok(parsed) = trimmed.parse::<u32>() {
                 validate_kb_schema_version(parsed)?;
@@ -85,10 +85,7 @@ fn validate_raw_version_value(val: &serde_yaml::Value) -> Result<(), FesError> {
                 "\"{trimmed}\""
             )))
         }
-        serde_yaml::Value::Bool(_)
-        | serde_yaml::Value::Sequence(_)
-        | serde_yaml::Value::Mapping(_)
-        | serde_yaml::Value::Tagged(_) => {
+        serde_json::Value::Bool(_) | serde_json::Value::Array(_) | serde_json::Value::Object(_) => {
             Err(invalid_kb_schema_version_value_error("non-integer value"))
         }
     }

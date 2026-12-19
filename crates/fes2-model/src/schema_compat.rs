@@ -63,7 +63,7 @@ struct RawFieldItemSpec {
     #[serde(default)]
     items: Option<Box<FieldItemSpec>>,
     #[serde(flatten, default)]
-    extra: BTreeMap<String, serde_yaml::Value>,
+    extra: BTreeMap<String, serde_json::Value>,
 }
 
 impl<'de> Deserialize<'de> for FieldItemSpec {
@@ -111,7 +111,7 @@ struct RawFieldSpec {
     #[serde(default)]
     inverse: Option<String>,
     #[serde(flatten, default)]
-    extra: BTreeMap<String, serde_yaml::Value>,
+    extra: BTreeMap<String, serde_json::Value>,
 }
 
 impl<'de> Deserialize<'de> for FieldSpec {
@@ -158,9 +158,9 @@ struct RawTypeSpec {
     #[serde(default)]
     allow_undeclared_fields: Option<bool>,
     #[serde(default)]
-    protocols: Option<serde_yaml::Value>,
+    protocols: Option<serde_json::Value>,
     #[serde(default)]
-    slots: Option<serde_yaml::Value>,
+    slots: Option<serde_json::Value>,
     #[serde(default)]
     state_machine: Option<crate::schema::StateMachineSpec>,
     #[serde(default)]
@@ -170,7 +170,7 @@ struct RawTypeSpec {
     #[serde(default)]
     fields: BTreeMap<String, FieldSpec>,
     #[serde(flatten, default)]
-    extra: BTreeMap<String, serde_yaml::Value>,
+    extra: BTreeMap<String, serde_json::Value>,
 }
 
 impl<'de> Deserialize<'de> for TypeSpec {

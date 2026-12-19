@@ -231,7 +231,7 @@ fn cli_get_optin_include_fields_and_formats() -> TestResult {
         "yaml",
     ])?;
     assert_eq!(fy_c, 0);
-    let fy: Value = serde_yaml::from_str(&fy_out)?;
+    let fy: Value = fes2_model::yaml::from_str(&fy_out)?;
     assert_eq!(fy["fields"], json!({"status": "review", "priority": 8}));
 
     let (ft_c, ft_out, _) = fx.run_cli(&[

@@ -79,7 +79,7 @@ pub(crate) fn split_top_level_key_colon(line: &str) -> Option<(String, &str)> {
                 let key_raw = &line[..=idx];
                 let rest = line[(idx + 1)..].trim_start_matches([' ', '\t']);
                 let after_colon = rest.strip_prefix(':')?;
-                let parsed_key: String = serde_yaml::from_str(key_raw).ok()?;
+                let parsed_key: String = fes2_model::yaml::from_str(key_raw).ok()?;
                 return Some((parsed_key, after_colon));
             }
         }

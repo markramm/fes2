@@ -484,7 +484,7 @@ fn render_demo_outcome(outcome: &DemoOutcome, format: OutputFormat) -> String {
             serde_json::to_string_pretty(outcome).unwrap_or_else(|_| "{}".to_owned())
         }
         OutputFormat::Jsonl => serde_json::to_string(outcome).unwrap_or_else(|_| "{}".to_owned()),
-        OutputFormat::Yaml => serde_yaml::to_string(outcome)
+        OutputFormat::Yaml => fes2_model::yaml::to_string(outcome)
             .map(|s| s.trim_end().to_owned())
             .unwrap_or_else(|_| "---".to_owned()),
         OutputFormat::Ids => outcome.dir.clone(),

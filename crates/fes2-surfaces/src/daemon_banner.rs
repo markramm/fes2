@@ -42,7 +42,9 @@ pub(crate) fn format_serve_startup_output(
     match format {
         OutputFormat::Json => serde_json::to_string_pretty(&info).unwrap_or_default(),
         OutputFormat::Jsonl => serde_json::to_string(&info).unwrap_or_default(),
-        OutputFormat::Yaml => serde_yaml::to_string(&info).unwrap_or_else(|_| info.to_string()),
+        OutputFormat::Yaml => {
+            fes2_model::yaml::to_string(&info).unwrap_or_else(|_| info.to_string())
+        }
         OutputFormat::Ids => handle.display_url(),
         OutputFormat::Text | OutputFormat::Markdown | OutputFormat::Agent => {
             format_tty_serve_banner(handle, allow_origins)

@@ -4,7 +4,7 @@ use crate::protocol_bindings::{
     BoardBinding, BoardGatesBinding, BoardLaneBinding, ClaimableParseError, ExcludeScalarValue,
 };
 use serde::Serialize;
-use serde_yaml::{Mapping, Value as YamlValue};
+use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 pub(crate) const ALLOWED_CLAIMABLE_KEYS: &[&str] = &[
@@ -145,8 +145,8 @@ impl Default for ClaimableBinding {
     }
 }
 
-pub(crate) fn parse_claimable(val: &YamlValue) -> ClaimableBinding {
-    let Some(map) = val.as_mapping() else {
+pub(crate) fn parse_claimable(val: &Value) -> ClaimableBinding {
+    let Some(map) = val.as_object() else {
         return ClaimableBinding {
             is_mapping: false,
             ..ClaimableBinding::default()
@@ -155,22 +155,20 @@ pub(crate) fn parse_claimable(val: &YamlValue) -> ClaimableBinding {
     let mut errs = Vec::new();
     check_known_claimable_keys(map, &mut errs);
 
-    let default_ttl_secs = map
-        .get(YamlValue::String("default_ttl_secs".to_owned()))
-        .and_then(|v| {
-            v.as_u64().or_else(|| {
-                errs.push(err_only(
-                    "protocols.claimable.default_ttl_secs must be a positive integer",
-                ));
-                None
-            })
-        });
+    let default_ttl_secs = map.get("default_ttl_secs").and_then(|v| {
+        v.as_u64().or_else(|| {
+            errs.push(err_only(
+                "protocols.claimable.default_ttl_secs must be a positive integer",
+            ));
+            None
+        })
+    });
     let dispatchable_states = map
-        .get(YamlValue::String("dispatchable_states".to_owned()))
-        .and_then(YamlValue::as_sequence)
+        .get("dispatchable_states")
+        .and_then(Value::as_array)
         .map(|seq| {
             seq.iter()
-                .filter_map(YamlValue::as_str)
+                .filter_map(Value::as_str)
                 .map(|s| s.trim().to_owned())
                 .filter(|s| !s.is_empty())
                 .collect()
@@ -212,11 +210,11 @@ pub(crate) fn parse_claimable(val: &YamlValue) -> ClaimableBinding {
     }
 }
 
-fn check_known_claimable_keys(map: &Mapping, errs: &mut Vec<ClaimableParseError>) {
-    for (k, _) in map {
-        match k.as_str() {
-            None => errs.push(err_only("protocols.claimable keys must be strings")),
-            Some(ks) if !ALLOWED_CLAIMABLE_KEYS.contains(&ks) => errs.push(ClaimableParseError {
+fn check_known_claimable_keys(map: &Map<String, Value>, errs: &mut Vec<ClaimableParseError>) {
+    for k in map.keys() {
+        let ks = k.as_str();
+        if !ALLOWED_CLAIMABLE_KEYS.contains(&ks) {
+            errs.push(ClaimableParseError {
                 suffix: format!(
                     "protocols.claimable contains unknown key '{ks}'; allowed keys: {}",
                     ALLOWED_CLAIMABLE_KEYS.join(", ")
@@ -225,8 +223,7 @@ fn check_known_claimable_keys(map: &Mapping, errs: &mut Vec<ClaimableParseError>
                     .iter()
                     .map(|s| (*s).to_owned())
                     .collect(),
-            }),
-            Some(_) => {}
+            });
         }
     }
 }
@@ -238,21 +235,21 @@ fn err_only(msg: impl Into<String>) -> ClaimableParseError {
     }
 }
 
-fn opt_trimmed(map: &Mapping, key: &str) -> Option<String> {
-    map.get(YamlValue::String(key.to_owned()))
-        .and_then(YamlValue::as_str)
+fn opt_trimmed(map: &Map<String, Value>, key: &str) -> Option<String> {
+    map.get(key)
+        .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
 }
 
 fn parse_bool(
-    map: &Mapping,
+    map: &Map<String, Value>,
     key: &str,
     default: bool,
     errs: &mut Vec<ClaimableParseError>,
 ) -> bool {
-    let Some(val) = map.get(YamlValue::String(key.to_owned())) else {
+    let Some(val) = map.get(key) else {
         return default;
     };
     val.as_bool().unwrap_or_else(|| {
@@ -264,11 +261,11 @@ fn parse_bool(
 }
 
 fn parse_non_empty_str(
-    map: &Mapping,
+    map: &Map<String, Value>,
     key: &str,
     errs: &mut Vec<ClaimableParseError>,
 ) -> Option<String> {
-    let val = map.get(YamlValue::String(key.to_owned()))?;
+    let val = map.get(key)?;
     match val.as_str().map(str::trim).filter(|s| !s.is_empty()) {
         Some(s) => Some(s.to_owned()),
         None => {
@@ -280,11 +277,15 @@ fn parse_non_empty_str(
     }
 }
 
-fn parse_str_list(map: &Mapping, key: &str, errs: &mut Vec<ClaimableParseError>) -> Vec<String> {
-    let Some(val) = map.get(YamlValue::String(key.to_owned())) else {
+fn parse_str_list(
+    map: &Map<String, Value>,
+    key: &str,
+    errs: &mut Vec<ClaimableParseError>,
+) -> Vec<String> {
+    let Some(val) = map.get(key) else {
         return Vec::new();
     };
-    let Some(seq) = val.as_sequence() else {
+    let Some(seq) = val.as_array() else {
         errs.push(err_only(format!(
             "protocols.claimable.{key} must be a list of strings"
         )));
@@ -302,45 +303,44 @@ fn parse_str_list(map: &Mapping, key: &str, errs: &mut Vec<ClaimableParseError>)
     out
 }
 
-fn yaml_to_exclude_scalar(v: &YamlValue) -> Option<ExcludeScalarValue> {
+fn yaml_to_exclude_scalar(v: &Value) -> Option<ExcludeScalarValue> {
     match v {
-        YamlValue::String(s) => {
+        Value::String(s) => {
             let t = s.trim();
             (!t.is_empty()).then(|| ExcludeScalarValue::Str(t.to_owned()))
         }
-        YamlValue::Bool(b) => Some(ExcludeScalarValue::Bool(*b)),
-        YamlValue::Number(n) => n
+        Value::Bool(b) => Some(ExcludeScalarValue::Bool(*b)),
+        Value::Number(n) => n
             .as_f64()
             .map(|f| ExcludeScalarValue::Num(f, n.to_string())),
-        YamlValue::Null | YamlValue::Sequence(_) | YamlValue::Mapping(_) | YamlValue::Tagged(_) => {
-            None
-        }
+        Value::Null | Value::Array(_) | Value::Object(_) => None,
     }
 }
 
 fn parse_exclude_fields(
-    map: &Mapping,
+    map: &Map<String, Value>,
     errs: &mut Vec<ClaimableParseError>,
 ) -> BTreeMap<String, Vec<ExcludeScalarValue>> {
     let mut out = BTreeMap::new();
-    let Some(ef_val) = map.get(YamlValue::String("exclude_fields".to_owned())) else {
+    let Some(ef_val) = map.get("exclude_fields") else {
         return out;
     };
-    let Some(ef_map) = ef_val.as_mapping() else {
+    let Some(ef_map) = ef_val.as_object() else {
         errs.push(err_only(
             "protocols.claimable.exclude_fields must be a mapping of field name to scalar or list of scalars",
         ));
         return out;
     };
     for (k, v) in ef_map {
-        let Some(field) = k.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+        let field = k.trim();
+        if field.is_empty() {
             errs.push(err_only(
                 "protocols.claimable.exclude_fields keys must be non-empty strings",
             ));
             continue;
-        };
+        }
         match v {
-            YamlValue::Sequence(seq) => {
+            Value::Array(seq) => {
                 let parsed: Vec<ExcludeScalarValue> =
                     seq.iter().filter_map(yaml_to_exclude_scalar).collect();
                 if seq.is_empty() || parsed.len() != seq.len() {
@@ -351,7 +351,7 @@ fn parse_exclude_fields(
                     out.insert(field.to_owned(), parsed);
                 }
             }
-            YamlValue::String(_) | YamlValue::Bool(_) | YamlValue::Number(_) => {
+            Value::String(_) | Value::Bool(_) | Value::Number(_) => {
                 match yaml_to_exclude_scalar(v) {
                     Some(sc) => {
                         out.insert(field.to_owned(), vec![sc]);
@@ -361,7 +361,7 @@ fn parse_exclude_fields(
                     ))),
                 }
             }
-            YamlValue::Null | YamlValue::Mapping(_) | YamlValue::Tagged(_) => {
+            Value::Null | Value::Object(_) => {
                 errs.push(err_only(format!(
                     "protocols.claimable.exclude_fields.{field} must be a scalar or list of scalars"
                 )));
@@ -372,14 +372,14 @@ fn parse_exclude_fields(
 }
 
 fn parse_ask_fields(
-    map: &Mapping,
+    map: &Map<String, Value>,
     errs: &mut Vec<ClaimableParseError>,
 ) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
-    let Some(af_val) = map.get(YamlValue::String("ask_fields".to_owned())) else {
+    let Some(af_val) = map.get("ask_fields") else {
         return out;
     };
-    let Some(af_map) = af_val.as_mapping() else {
+    let Some(af_map) = af_val.as_object() else {
         errs.push(err_only(format!(
             "protocols.claimable.ask_fields must be a mapping (allowed keys: {})",
             ALLOWED_ASK_FIELD_KEYS.join(", ")
@@ -387,13 +387,7 @@ fn parse_ask_fields(
         return out;
     };
     for (k, v) in af_map {
-        let Some(ks) = k.as_str() else {
-            errs.push(err_only(format!(
-                "protocols.claimable.ask_fields keys must be strings (allowed keys: {})",
-                ALLOWED_ASK_FIELD_KEYS.join(", ")
-            )));
-            continue;
-        };
+        let ks = k.as_str();
         if !ALLOWED_ASK_FIELD_KEYS.contains(&ks) {
             errs.push(ClaimableParseError {
                 suffix: format!(
@@ -419,47 +413,41 @@ fn parse_ask_fields(
     out
 }
 
-fn parse_board(map: &Mapping, errs: &mut Vec<ClaimableParseError>) -> Option<BoardBinding> {
-    let board = map
-        .get(YamlValue::String("board".to_owned()))
-        .and_then(YamlValue::as_mapping)?;
+fn parse_board(
+    map: &Map<String, Value>,
+    errs: &mut Vec<ClaimableParseError>,
+) -> Option<BoardBinding> {
+    let board = map.get("board").and_then(Value::as_object)?;
     let lanes = parse_board_lanes(board);
     let gates = parse_board_gates(board, errs);
     Some(BoardBinding { lanes, gates })
 }
 
-fn parse_board_lanes(board: &Mapping) -> Vec<BoardLaneBinding> {
-    let Some(lanes_seq) = board
-        .get(YamlValue::String("lanes".to_owned()))
-        .and_then(YamlValue::as_sequence)
-    else {
+fn parse_board_lanes(board: &Map<String, Value>) -> Vec<BoardLaneBinding> {
+    let Some(lanes_seq) = board.get("lanes").and_then(Value::as_array) else {
         return Vec::new();
     };
     let mut lanes = Vec::new();
     for item in lanes_seq {
-        let Some(lmap) = item.as_mapping() else {
+        let Some(lmap) = item.as_object() else {
             continue;
         };
-        let Some(name) = lmap
-            .get(YamlValue::String("name".to_owned()))
-            .and_then(YamlValue::as_str)
-            .map(str::to_owned)
-        else {
+        let Some(name) = lmap.get("name").and_then(Value::as_str).map(str::to_owned) else {
             continue;
         };
         let states = lmap
-            .get(YamlValue::String("states".to_owned()))
-            .and_then(YamlValue::as_sequence)
+            .get("states")
+            .and_then(Value::as_array)
             .map(|seq| {
                 seq.iter()
-                    .filter_map(YamlValue::as_str)
+                    .filter_map(Value::as_str)
                     .map(str::to_owned)
                     .collect()
             })
             .unwrap_or_default();
         let include_active_leases = lmap
-            .get(YamlValue::String("include_active_leases".to_owned()))
-            .and_then(YamlValue::as_bool)
+            .get("include_active_leases")
+            .and_then(Value::as_bool)
             .unwrap_or(false);
         lanes.push(BoardLaneBinding {
             name,
@@ -470,12 +458,15 @@ fn parse_board_lanes(board: &Mapping) -> Vec<BoardLaneBinding> {
     lanes
 }
 
-fn parse_board_gates(board: &Mapping, errs: &mut Vec<ClaimableParseError>) -> BoardGatesBinding {
+fn parse_board_gates(
+    board: &Map<String, Value>,
+    errs: &mut Vec<ClaimableParseError>,
+) -> BoardGatesBinding {
     let mut gates = BoardGatesBinding::default();
-    let Some(gates_val) = board.get(YamlValue::String("gates".to_owned())) else {
+    let Some(gates_val) = board.get("gates") else {
         return gates;
     };
-    let Some(gates_map) = gates_val.as_mapping() else {
+    let Some(gates_map) = gates_val.as_object() else {
         errs.push(err_only(format!(
             "protocols.claimable.board.gates must be a mapping (allowed keys: {})",
             ALLOWED_BOARD_GATE_KEYS.join(", ")
@@ -483,13 +474,7 @@ fn parse_board_gates(board: &Mapping, errs: &mut Vec<ClaimableParseError>) -> Bo
         return gates;
     };
     for (k, v) in gates_map {
-        let Some(ks) = k.as_str() else {
-            errs.push(err_only(format!(
-                "protocols.claimable.board.gates keys must be strings (allowed keys: {})",
-                ALLOWED_BOARD_GATE_KEYS.join(", ")
-            )));
-            continue;
-        };
+        let ks = k.as_str();
         if !ALLOWED_BOARD_GATE_KEYS.contains(&ks) {
             errs.push(ClaimableParseError {
                 suffix: format!(
@@ -503,7 +488,7 @@ fn parse_board_gates(board: &Mapping, errs: &mut Vec<ClaimableParseError>) -> Bo
             });
             continue;
         }
-        let Some(seq) = v.as_sequence() else {
+        let Some(seq) = v.as_array() else {
             errs.push(err_only(format!(
                 "protocols.claimable.board.gates.{ks} must be a list of gate predicates"
             )));

@@ -420,82 +420,12 @@ fn is_symlink_or_reparse(meta: &Metadata) -> bool {
     meta.file_type().is_symlink()
 }
 
-#[cfg(unix)]
-fn unix_o_nofollow_flag() -> Option<i32> {
-    if cfg!(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "freebsd",
-        target_os = "openbsd",
-        target_os = "netbsd",
-        target_os = "dragonfly"
-    )) {
-        return Some(0x0100);
-    }
-    if cfg!(all(
-        target_os = "linux",
-        any(target_arch = "aarch64", target_arch = "arm")
-    )) {
-        return Some(0x8000);
-    }
-    if cfg!(all(
-        target_os = "linux",
-        any(
-            target_arch = "x86_64",
-            target_arch = "x86",
-            target_arch = "riscv64",
-            target_arch = "s390x",
-            target_arch = "loongarch64"
-        )
-    )) {
-        return Some(0x20000);
-    }
-    None
-}
+use fes2_model::safe_fs::{apply_nofollow, is_symlink_loop_io_error};
 
-#[cfg(unix)]
 fn apply_nofollow_read(opts: &mut OpenOptions) {
-    use std::os::unix::fs::OpenOptionsExt;
-    if let Some(flag) = unix_o_nofollow_flag() {
-        opts.custom_flags(flag);
-    }
+    apply_nofollow(opts);
 }
 
-#[cfg(not(unix))]
-fn apply_nofollow_read(_opts: &mut OpenOptions) {}
-
-#[cfg(unix)]
 fn apply_nofollow_write(opts: &mut OpenOptions) {
-    use std::os::unix::fs::OpenOptionsExt;
-    if let Some(flag) = unix_o_nofollow_flag() {
-        opts.custom_flags(flag);
-    }
-}
-
-#[cfg(not(unix))]
-fn apply_nofollow_write(_opts: &mut OpenOptions) {}
-
-#[cfg(unix)]
-fn is_symlink_loop_io_error(err: &std::io::Error) -> bool {
-    if cfg!(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "openbsd",
-        target_os = "netbsd",
-        target_os = "dragonfly"
-    )) {
-        return err.raw_os_error() == Some(62);
-    }
-    if cfg!(target_os = "freebsd") {
-        return matches!(err.raw_os_error(), Some(62 | 31));
-    }
-    if cfg!(target_os = "linux") {
-        return err.raw_os_error() == Some(40);
-    }
-    false
-}
-
-#[cfg(not(unix))]
-fn is_symlink_loop_io_error(_err: &std::io::Error) -> bool {
-    false
+    apply_nofollow(opts);
 }

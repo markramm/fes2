@@ -224,14 +224,17 @@ pub(crate) fn parse_yaml_frontmatter_jcs(
     if fm_str.trim().is_empty() {
         return Ok(BTreeMap::new());
     }
-    let mut yaml_val: serde_yaml::Value = serde_yaml::from_str(fm_str).map_err(|e| {
+    let parsed = fes2_model::parse_yaml_to_jcs_json(fm_str).map_err(|e| {
         FesError::new(
             ErrorCode::ValidationFailed,
-            format!("YAML syntax error in '{}': {e}", rel_display(rel_path)),
+            format!(
+                "YAML syntax error in '{}': {}",
+                rel_display(rel_path),
+                e.message
+            ),
         )
     })?;
-    let _ = yaml_val.apply_merge();
-    match fes2_model::yaml_value_to_jcs_json(&yaml_val)? {
+    match parsed {
         Value::Null => Ok(BTreeMap::new()),
         Value::Object(map) => Ok(map.into_iter().collect()),
         Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => {

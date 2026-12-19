@@ -329,7 +329,7 @@ pub(crate) fn run_guide_command(topic: Option<&str>, explicit_format: Option<Out
             "content": content,
         }))
         .unwrap_or_else(|_| "{}".to_owned()),
-        Some(OutputFormat::Yaml) => serde_yaml::to_string(&json!({
+        Some(OutputFormat::Yaml) => fes2_model::yaml::to_string(&json!({
             "topic": resolved_name,
             "available_topics": HELP_TOPIC_NAMES,
             "content": content,

@@ -1,89 +1,11 @@
 use crate::schema_sql::SqliteIndex;
+pub(crate) use fes2_model::safe_fs::{read_file_nofollow_to_bytes, read_file_nofollow_to_string};
 use fes2_model::{EntryId, ErrorCode, FesError, KbSchema, MetaRecord};
-use std::fs::OpenOptions;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 pub(crate) fn is_fes2_temp_file(name: &str) -> bool {
     name.starts_with(".fes2-tmp-")
-}
-
-#[cfg(unix)]
-fn unix_o_nofollow_flag() -> Option<i32> {
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "freebsd",
-        target_os = "openbsd",
-        target_os = "netbsd",
-        target_os = "dragonfly"
-    ))]
-    {
-        Some(0x0100)
-    }
-    #[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
-    {
-        Some(0x10000)
-    }
-    #[cfg(all(
-        target_os = "linux",
-        any(
-            target_arch = "x86_64",
-            target_arch = "x86",
-            target_arch = "riscv64",
-            target_arch = "s390x",
-            target_arch = "loongarch64"
-        )
-    ))]
-    {
-        Some(0x20000)
-    }
-    #[cfg(not(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "freebsd",
-        target_os = "openbsd",
-        target_os = "netbsd",
-        target_os = "dragonfly",
-        all(
-            target_os = "linux",
-            any(
-                target_arch = "aarch64",
-                target_arch = "arm",
-                target_arch = "x86_64",
-                target_arch = "x86",
-                target_arch = "riscv64",
-                target_arch = "s390x",
-                target_arch = "loongarch64"
-            )
-        )
-    )))]
-    {
-        None
-    }
-}
-
-pub(crate) fn read_file_nofollow_to_bytes(path: &Path) -> std::io::Result<Vec<u8>> {
-    let mut opts = OpenOptions::new();
-    opts.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        if let Some(flag) = unix_o_nofollow_flag() {
-            opts.custom_flags(flag);
-        }
-    }
-    let mut file = opts.open(path)?;
-    let mut buf = Vec::new();
-    file.read_to_end(&mut buf)?;
-    Ok(buf)
-}
-
-pub(crate) fn read_file_nofollow_to_string(path: &Path) -> std::io::Result<String> {
-    let bytes = read_file_nofollow_to_bytes(path)?;
-    String::from_utf8(bytes)
-        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))
 }
 
 pub(crate) struct DiskFileStat {

@@ -103,7 +103,7 @@ fn non_tty_auto_json_env_override_and_conflict_refusal() {
     )
     .unwrap();
     assert!(schema_yaml.status.success());
-    let yaml_val: serde_yaml::Value = serde_yaml::from_slice(&schema_yaml.stdout).unwrap();
+    let yaml_val: serde_json::Value = fes2_model::yaml::from_slice(&schema_yaml.stdout).unwrap();
     assert_eq!(yaml_val["kbs"][0]["kb"].as_str(), Some("erg"));
 
     let conflict = run_fes(

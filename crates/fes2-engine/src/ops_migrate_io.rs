@@ -309,10 +309,10 @@ pub(crate) fn infer_single_kb_name(kb_dir: &Path, override_name: Option<&str>) -
     }
     let kb_yaml_path = kb_dir.join("kb.yaml");
     if let Ok(raw) = std::fs::read_to_string(&kb_yaml_path) {
-        if let Ok(val) = serde_yaml::from_str::<serde_yaml::Value>(&raw) {
+        if let Ok(val) = fes2_model::yaml::parse_value(&raw) {
             if let Some(name) = val
                 .get("name")
-                .and_then(serde_yaml::Value::as_str)
+                .and_then(serde_json::Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
             {

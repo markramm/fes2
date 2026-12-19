@@ -134,7 +134,7 @@ fn parse_v1_config(canon_src: &Path) -> Result<LegacyV1Config, FesError> {
             format!("failed reading '{}': {err}", canon_src.display()),
         )
     })?;
-    serde_yaml::from_str::<LegacyV1Config>(&raw).map_err(|err| {
+    fes2_model::yaml::from_str::<LegacyV1Config>(&raw).map_err(|err| {
         FesError::new(
             ErrorCode::SchemaMismatch,
             format!("invalid legacy v1 config '{}': {err}", canon_src.display()),

@@ -29,6 +29,7 @@ pub mod queue_workflows;
 pub mod registry;
 pub mod request;
 mod request_types;
+pub mod safe_fs;
 pub mod schema;
 pub mod schema_archive;
 pub mod schema_compat;
@@ -43,6 +44,7 @@ mod templates_software;
 mod templates_vibecheck;
 pub mod version;
 pub mod where_clause;
+pub mod yaml;
 pub mod yaml12;
 mod yaml12_scalar;
 
@@ -66,7 +68,7 @@ pub use id::{
 };
 pub use jcs::{
     canonical_json_sha256, compute_item_value_hash, jcs_serialize, jcs_sha256_value_hash,
-    strip_closed_split_keys, yaml_value_to_jcs_json,
+    parse_yaml_to_jcs_json, strip_closed_split_keys,
 };
 pub use meta::{
     MetaAnchorTarget, MetaIngestProvisoRequest, MetaInlineOutcome, MetaInlineRequest, MetaKind,

@@ -275,9 +275,9 @@ fn get_no_fields_omits_fields_for_single_entry_formats() -> TestResult {
         None,
     )?;
     assert_eq!(yc, 0, "yaml failed: {yerr}");
-    let yval: serde_yaml::Value = serde_yaml::from_str(&yout)?;
+    let yval: Value = fes2_model::yaml::from_str(&yout)?;
     assert!(
-        yval.as_mapping().unwrap().get("fields").is_none(),
+        yval.as_object().unwrap().get("fields").is_none(),
         "expected 'fields' omitted in yaml:\n{yout}"
     );
 
@@ -336,12 +336,12 @@ fn get_no_fields_omits_fields_for_stdin_get_many_and_batch() -> TestResult {
         Some(stdin_ids),
     )?;
     assert_eq!(byc, 0, "get - yaml failed: {byerr}");
-    let byval: serde_yaml::Value = serde_yaml::from_str(&byout)?;
-    let yseq = byval.as_sequence().unwrap();
+    let byval: Value = fes2_model::yaml::from_str(&byout)?;
+    let yseq = byval.as_array().unwrap();
     assert_eq!(yseq.len(), 2);
     for item in yseq {
         assert!(
-            item.as_mapping().unwrap().get("fields").is_none(),
+            item.as_object().unwrap().get("fields").is_none(),
             "expected 'fields' omitted on get - yaml item:\n{byout}"
         );
     }

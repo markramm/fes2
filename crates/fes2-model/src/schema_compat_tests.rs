@@ -23,7 +23,7 @@ fn parses_format1_schema_version_as_author_counter_and_preserves_unknown_keys() 
     let schema = KbSchema::parse_yaml(yaml).unwrap();
     assert_eq!(schema.version, 1, "absent version must default to Format 1");
     assert!(schema.is_format1());
-    assert_eq!(schema.schema_version, Some(serde_yaml::Value::from(2)));
+    assert_eq!(schema.schema_version, Some(serde_json::json!(2)));
     assert!(!schema.is_strict_fields(Some("note")));
     assert!(schema.extra.contains_key("extensions"));
     assert!(schema.extra.contains_key("templates"));
@@ -46,7 +46,7 @@ fn parses_format1_schema_version_as_author_counter_and_preserves_unknown_keys() 
     assert_eq!(schema.unknown_field_types[0].field_path, "fancy");
 
     // Round-trip preserves unknown keys.
-    let serialized = serde_yaml::to_string(&schema).unwrap();
+    let serialized = crate::yaml::to_string(&schema).unwrap();
     assert!(serialized.contains("extensions:"));
     assert!(serialized.contains("templates:"));
     assert!(serialized.contains("custom_opt:"));

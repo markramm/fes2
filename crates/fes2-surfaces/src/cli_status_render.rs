@@ -14,7 +14,7 @@ pub(crate) fn render_status_report(r: &StatusReport, format: OutputFormat, color
     match format {
         OutputFormat::Json => serde_json::to_string_pretty(r).unwrap_or_else(|_| "{}".to_owned()),
         OutputFormat::Jsonl => serde_json::to_string(r).unwrap_or_else(|_| "{}".to_owned()),
-        OutputFormat::Yaml => serde_yaml::to_string(r)
+        OutputFormat::Yaml => fes2_model::yaml::to_string(r)
             .map(|s| s.trim_end_matches('\n').to_owned())
             .unwrap_or_else(|_| "---".to_owned()),
         OutputFormat::Ids => r

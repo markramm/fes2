@@ -154,7 +154,7 @@ pub struct FieldItemSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub items: Option<Box<FieldItemSpec>>,
     #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub extra: BTreeMap<String, serde_yaml::Value>,
+    pub extra: BTreeMap<String, serde_json::Value>,
     #[serde(skip)]
     pub unknown_type_name: Option<String>,
 }
@@ -182,7 +182,7 @@ pub struct FieldSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inverse: Option<String>,
     #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub extra: BTreeMap<String, serde_yaml::Value>,
+    pub extra: BTreeMap<String, serde_json::Value>,
     #[serde(skip)]
     pub unknown_type_name: Option<String>,
 }
@@ -290,7 +290,7 @@ pub struct TypeSpec {
     #[serde(default)]
     pub fields: BTreeMap<String, FieldSpec>,
     #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub extra: BTreeMap<String, serde_yaml::Value>,
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
 impl TypeSpec {
@@ -389,7 +389,7 @@ pub struct KbSchema {
     #[serde(default = "default_kb_schema_version")]
     pub version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub schema_version: Option<serde_yaml::Value>,
+    pub schema_version: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meta_format_version: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -422,7 +422,7 @@ pub struct KbSchema {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub archives: BTreeMap<String, crate::schema_archive::ArchiveRootSpec>,
     #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub extra: BTreeMap<String, serde_yaml::Value>,
+    pub extra: BTreeMap<String, serde_json::Value>,
     #[serde(skip)]
     pub is_schemaless: bool,
     #[serde(skip)]
@@ -432,7 +432,7 @@ pub struct KbSchema {
 impl KbSchema {
     pub fn parse_yaml(raw: &str) -> Result<Self, FesError> {
         crate::version::check_raw_kb_yaml_version(raw)?;
-        let mut schema: Self = serde_yaml::from_str(raw).map_err(|err| {
+        let mut schema: Self = crate::yaml::from_str(raw).map_err(|err| {
             FesError::new(
                 ErrorCode::SchemaMismatch,
                 format!("failed to parse kb.yaml: {err}"),
@@ -464,7 +464,7 @@ pub fn parse_cold_copy_strip_sections_yaml(raw: &str) -> Result<Option<Vec<Strin
         #[serde(default)]
         cold_copy_strip_sections: Option<Vec<String>>,
     }
-    let parsed: ColdCopyYaml = serde_yaml::from_str(raw).map_err(|err| {
+    let parsed: ColdCopyYaml = crate::yaml::from_str(raw).map_err(|err| {
         FesError::new(
             ErrorCode::SchemaMismatch,
             format!("invalid cold_copy_strip_sections in kb.yaml: {err}"),

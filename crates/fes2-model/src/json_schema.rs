@@ -23,6 +23,7 @@ impl JsonSchema for StorageKind {
     fn json_schema(_gen: &mut SchemaGenerator) -> Schema {
         json_schema!({
             "type": "string",
+            "description": "Collection storage backend. Only 'markdown_dir' is implemented; 'sqlite' and 'log_stream' are reserved future variants and are rejected at load time.",
             "enum": ["markdown_dir", "sqlite", "log_stream"]
         })
     }
@@ -35,6 +36,7 @@ impl JsonSchema for RetentionPolicy {
 
     fn json_schema(_gen: &mut SchemaGenerator) -> Schema {
         json_schema!({
+            "description": "Collection retention policy. 'permanent' is the default; 'ttl_days' is recorded as schema metadata and not yet enforced by an automated purge sweep.",
             "oneOf": [
                 {
                     "type": "string",

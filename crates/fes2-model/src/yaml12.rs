@@ -80,17 +80,11 @@ pub(crate) enum ParseMode {
 
 /// Parses YAML frontmatter under YAML 1.2 Core Schema into a `BTreeMap<String, Value>`.
 /// Preserves `1` vs `1.0` vs `true`, reads `012` as `12` and `yes`/`no`/`on`/`off` as strings.
-/// Falls back to `serde_yaml` only on non-standard `libyaml`-lenient syntax (e.g. column-0
-/// multiline flow continuations), never on ADR-0055 refusals like `.inf`/`.nan`.
 pub fn parse_yaml12_frontmatter(fm_slice: &str) -> Result<BTreeMap<String, Value>, FesError> {
     if fm_slice.trim().is_empty() {
         return Ok(BTreeMap::new());
     }
-    let val = match parse_yaml12_doc(fm_slice, ParseMode::Frontmatter) {
-        Ok(v) => v,
-        Err(Yaml12Error::Refused(r)) => return Err(FesError::from(Yaml12Error::Refused(r))),
-        Err(Yaml12Error::Syntax(primary_err)) => parse_libyaml_fallback(fm_slice, &primary_err)?,
-    };
+    let val = parse_yaml12_value(fm_slice).map_err(FesError::from)?;
     match val {
         Value::Null => Ok(BTreeMap::new()),
         Value::Object(map) => Ok(map.into_iter().collect()),
@@ -103,19 +97,105 @@ pub fn parse_yaml12_frontmatter(fm_slice: &str) -> Result<BTreeMap<String, Value
     }
 }
 
-fn parse_libyaml_fallback(fm_slice: &str, primary_err: &str) -> Result<Value, FesError> {
-    let yaml_val: serde_yaml::Value = serde_yaml::from_str(fm_slice).map_err(|_| {
-        FesError::new(
-            ErrorCode::ValidationFailed,
-            format!("frontmatter YAML syntax error: {primary_err}"),
-        )
-    })?;
-    serde_json::to_value(yaml_val).map_err(|err| {
-        FesError::new(
-            ErrorCode::ValidationFailed,
-            format!("frontmatter value conversion error: {err}"),
-        )
-    })
+/// Parses an arbitrary YAML 1.2 document into a `serde_json::Value` (Core Schema).
+/// Retries once with column-0 multiline flow/quoted continuations indented by two spaces
+/// (YAML line-folding strips continuation indentation) to match lenient `libyaml` frontmatter.
+pub(crate) fn parse_yaml12_value(raw: &str) -> Result<Value, Yaml12Error> {
+    match parse_yaml12_doc(raw, ParseMode::Frontmatter) {
+        Ok(v) => Ok(v),
+        Err(Yaml12Error::Refused(r)) => Err(Yaml12Error::Refused(r)),
+        Err(Yaml12Error::Syntax(primary_err)) => {
+            if let Some(normalized) = indent_column0_continuations(raw) {
+                parse_yaml12_doc(&normalized, ParseMode::Frontmatter)
+                    .map_err(|_| Yaml12Error::Syntax(primary_err))
+            } else {
+                Err(Yaml12Error::Syntax(primary_err))
+            }
+        }
+    }
+}
+
+fn indent_column0_continuations(raw: &str) -> Option<String> {
+    let mut out = String::with_capacity(raw.len() + 32);
+    let mut changed = false;
+    let mut flow_depth: usize = 0;
+    let mut in_dq = false;
+    let mut in_sq = false;
+
+    for segment in raw.split_inclusive('\n') {
+        let needs_indent = (flow_depth > 0 || in_dq || in_sq)
+            && !segment.is_empty()
+            && !segment.starts_with([' ', '\t', '\r', '\n']);
+        if needs_indent {
+            out.push_str("  ");
+            changed = true;
+        }
+        out.push_str(segment);
+        advance_yaml_flow_quote_state(segment, &mut flow_depth, &mut in_dq, &mut in_sq);
+    }
+    changed.then_some(out)
+}
+
+fn advance_yaml_flow_quote_state(
+    line: &str,
+    flow_depth: &mut usize,
+    in_dq: &mut bool,
+    in_sq: &mut bool,
+) {
+    let bytes = line.as_bytes();
+    let mut i = 0usize;
+    let mut at_val_start = !*in_dq && !*in_sq && *flow_depth == 0;
+    let mut seen_colon = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if *in_dq {
+            if b == b'\\' {
+                i += 2;
+                continue;
+            }
+            if b == b'"' {
+                *in_dq = false;
+            }
+            i += 1;
+            continue;
+        }
+        if *in_sq {
+            if b == b'\'' {
+                if bytes.get(i + 1) == Some(&b'\'') {
+                    i += 2;
+                    continue;
+                }
+                *in_sq = false;
+            }
+            i += 1;
+            continue;
+        }
+        if at_val_start {
+            if b == b':' && matches!(bytes.get(i + 1), None | Some(b' ' | b'\t' | b'\r' | b'\n')) {
+                seen_colon = true;
+                i += 1;
+                while bytes.get(i).is_some_and(|c| *c == b' ' || *c == b'\t') {
+                    i += 1;
+                }
+                at_val_start = false;
+                if matches!(bytes.get(i), Some(b'"' | b'\'' | b'[' | b'{')) {
+                    continue;
+                }
+                break;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'"' => *in_dq = true,
+            b'\'' => *in_sq = true,
+            b'[' | b'{' => *flow_depth += 1,
+            b']' | b'}' => *flow_depth = flow_depth.saturating_sub(1),
+            b'#' if seen_colon || *flow_depth > 0 => break,
+            _ => {}
+        }
+        i += 1;
+    }
 }
 
 /// Parses a YAML 1.2 document under strict ADR-0055 §3.2 JCS rules.

@@ -30,7 +30,7 @@ fn make_verif(target: &str, hash: String) -> MetaRecord {
     }
 }
 
-fn parse_fm_yaml_oracle(raw: &str) -> serde_yaml::Value {
+fn parse_fm_yaml_oracle(raw: &str) -> Value {
     let no_bom = raw.strip_prefix('\u{feff}').unwrap_or(raw);
     let after_open = no_bom
         .strip_prefix("---\r\n")
@@ -45,7 +45,7 @@ fn parse_fm_yaml_oracle(raw: &str) -> serde_yaml::Value {
         yaml_rust2::YamlLoader::load_from_str(fm_slice).is_ok(),
         "yaml_rust2 rejected frontmatter:\n{fm_slice}"
     );
-    serde_yaml::from_str(fm_slice).unwrap()
+    fes2_model::yaml::parse_value(fm_slice).unwrap()
 }
 
 fn assert_all_crlf(raw: &str) {
@@ -228,7 +228,7 @@ fn crlf_column0_colon_comment_frontmatter_spans_stay_valid_and_crlf() {
         "status: draft # inline status note\r\n",
     )));
     let oracle_app = parse_fm_yaml_oracle(&appended.content);
-    assert_eq!(oracle_app["tags"].as_sequence().unwrap().len(), 3);
+    assert_eq!(oracle_app["tags"].as_array().unwrap().len(), 3);
 
     let unset = apply_patch_ops(
         raw,
@@ -463,46 +463,34 @@ fn yaml_emitter_special_map_keys_and_nested_values_roundtrip_via_serde_yaml() {
     .unwrap();
 
     let oracle = parse_fm_yaml_oracle(&patched.content);
-    let mapping = oracle["meta"].as_mapping().unwrap();
+    let mapping = oracle["meta"].as_object().unwrap();
     assert_eq!(mapping.len(), required_keys.len() + 1);
     for (idx, key) in required_keys.iter().enumerate() {
-        let yaml_key = serde_yaml::Value::String((*key).to_owned());
         assert_eq!(
-            mapping.get(&yaml_key).and_then(serde_yaml::Value::as_str),
+            mapping.get(*key).and_then(Value::as_str),
             Some(format!("val-{idx}").as_str()),
             "map key {key:?} did not round-trip as string key:\n{}",
             patched.content
         );
         // Independently verify format_yaml_top_level_field + format_yaml_key on each tricky key.
         let top_line = format_yaml_top_level_field(key, &json!("ok"), "\n", None);
-        let parsed_top: serde_yaml::Value = serde_yaml::from_str(&top_line).unwrap();
+        let parsed_top: Value = fes2_model::yaml::parse_value(&top_line).unwrap();
         assert_eq!(
             parsed_top
-                .as_mapping()
+                .as_object()
                 .unwrap()
-                .get(&yaml_key)
-                .and_then(serde_yaml::Value::as_str),
+                .get(*key)
+                .and_then(Value::as_str),
             Some("ok"),
             "top-level key {key:?} failed round-trip: {top_line:?}"
         );
         assert!(format_yaml_key(key).starts_with('"'));
     }
 
-    let nested = mapping
-        .get(serde_yaml::Value::String("nested".into()))
-        .unwrap()
-        .as_mapping()
-        .unwrap();
+    let nested = mapping.get("nested").unwrap().as_object().unwrap();
+    assert_eq!(nested.get("a:b").and_then(Value::as_str), Some("yes"));
     assert_eq!(
-        nested
-            .get(serde_yaml::Value::String("a:b".into()))
-            .and_then(serde_yaml::Value::as_str),
-        Some("yes")
-    );
-    assert_eq!(
-        nested
-            .get(serde_yaml::Value::String("has # hash".into()))
-            .and_then(serde_yaml::Value::as_str),
+        nested.get("has # hash").and_then(Value::as_str),
         Some("0123")
     );
     assert_eq!(patched.parsed.fields.get("meta"), Some(&Value::Object(obj)));
@@ -573,7 +561,7 @@ fn append_preserves_4space_indent_comments_and_quotes_tricky_items() {
 
     let oracle = parse_fm_yaml_oracle(&patched.content);
     let seq: Vec<&str> = oracle["tags"]
-        .as_sequence()
+        .as_array()
         .unwrap()
         .iter()
         .map(|v| v.as_str().unwrap())

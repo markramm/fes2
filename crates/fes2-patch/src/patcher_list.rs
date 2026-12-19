@@ -144,10 +144,7 @@ fn compute_removed_item_indices(field: &str, items: &[Value], target: &Value) ->
 }
 
 fn verify_single_list_field_yaml(snippet: &str, field: &str, expected: &[Value]) -> bool {
-    let Ok(yaml_val) = serde_yaml::from_str::<serde_yaml::Value>(snippet) else {
-        return false;
-    };
-    let Ok(json_val) = serde_json::to_value(yaml_val) else {
+    let Ok(json_val) = fes2_model::yaml::parse_value(snippet) else {
         return false;
     };
     let Some(obj) = json_val.as_object() else {

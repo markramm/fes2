@@ -16,7 +16,7 @@
 
 use crate::error::{ErrorCode, FesError};
 use crate::schema::KbSchema;
-use serde_yaml::Value;
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// Typed read-only view of the `pack:` mapping. Scalars are normalized to strings so that
@@ -35,11 +35,7 @@ fn scalar_text(key: &str, value: &Value) -> Result<String, FesError> {
     let text = match value {
         Value::String(s) => Some(s.trim().to_owned()).filter(|t| !t.is_empty()),
         Value::Number(n) => Some(n.to_string()),
-        Value::Null
-        | Value::Bool(_)
-        | Value::Sequence(_)
-        | Value::Mapping(_)
-        | Value::Tagged(_) => None,
+        Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => None,
     };
     text.ok_or_else(|| {
         FesError::new(
@@ -68,21 +64,15 @@ impl KbSchema {
         let Some(raw) = self.extra.get("pack") else {
             return Ok(None);
         };
-        let Some(map) = raw.as_mapping() else {
+        let Some(map) = raw.as_object() else {
             return Err(FesError::new(
                 ErrorCode::SchemaMismatch,
                 "kb.yaml 'pack' must be a mapping (e.g. pack: { name, version, covers_version, freshness_days })",
             ));
         };
         let mut meta = PackMetadata::default();
-        for (k, v) in map {
-            let Some(key) = k.as_str() else {
-                return Err(FesError::new(
-                    ErrorCode::SchemaMismatch,
-                    "kb.yaml 'pack' keys must be strings",
-                ));
-            };
-            match key {
+        for (key, v) in map {
+            match key.as_str() {
                 "name" => meta.name = Some(scalar_text(key, v)?),
                 "version" => meta.version = Some(scalar_text(key, v)?),
                 "covers_version" => meta.covers_version = Some(scalar_text(key, v)?),
@@ -117,7 +107,7 @@ mod tests {
         assert_eq!(pack.covers_version.as_deref(), Some("2.1"));
         assert_eq!(pack.freshness_days, Some(90));
         assert!(pack.extra.contains_key("maintainer"));
-        let back = serde_yaml::to_string(&schema).unwrap();
+        let back = crate::yaml::to_string(&schema).unwrap();
         assert!(back.contains("pack:") && back.contains("maintainer"));
     }
 

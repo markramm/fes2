@@ -337,7 +337,7 @@ fn render_batch_items(items: &[BatchQueryItem], format: OutputFormat, view: Rend
             .join("\n"),
         OutputFormat::Yaml => {
             let env = json!({ "count": items.len(), "results": items });
-            serde_yaml::to_string(&env).unwrap_or_else(|_| "---\n".to_owned())
+            fes2_model::yaml::to_string(&env).unwrap_or_else(|_| "---\n".to_owned())
         }
         OutputFormat::Ids => items
             .iter()

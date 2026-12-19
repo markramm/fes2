@@ -122,15 +122,15 @@ impl Serialize for MetaFieldsConfig {
 
 impl<'de> Deserialize<'de> for MetaFieldsConfig {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let val = serde_yaml::Value::deserialize(deserializer)?;
+        let val = serde_json::Value::deserialize(deserializer)?;
         match val {
-            serde_yaml::Value::String(s) if s.trim().eq_ignore_ascii_case("defaults") => {
+            serde_json::Value::String(s) if s.trim().eq_ignore_ascii_case("defaults") => {
                 Ok(Self::Defaults)
             }
-            serde_yaml::Value::String(other) => Err(serde::de::Error::custom(format!(
+            serde_json::Value::String(other) => Err(serde::de::Error::custom(format!(
                 "invalid meta_fields string '{other}'; expected 'defaults' or a list of field declarations"
             ))),
-            serde_yaml::Value::Sequence(seq) => {
+            serde_json::Value::Array(seq) => {
                 let mut out = Vec::with_capacity(seq.len());
                 for item in seq {
                     let Some(s) = item.as_str() else {
@@ -142,11 +142,10 @@ impl<'de> Deserialize<'de> for MetaFieldsConfig {
                 }
                 Ok(Self::Explicit(out))
             }
-            serde_yaml::Value::Null
-            | serde_yaml::Value::Bool(_)
-            | serde_yaml::Value::Number(_)
-            | serde_yaml::Value::Mapping(_)
-            | serde_yaml::Value::Tagged(_) => Err(serde::de::Error::custom(
+            serde_json::Value::Null
+            | serde_json::Value::Bool(_)
+            | serde_json::Value::Number(_)
+            | serde_json::Value::Object(_) => Err(serde::de::Error::custom(
                 "meta_fields must be 'defaults' or a list of field declarations",
             )),
         }

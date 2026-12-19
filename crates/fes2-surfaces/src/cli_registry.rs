@@ -92,7 +92,9 @@ fn render_registry_outcome(outcome: &RegistryOutcome, format: OutputFormat) -> S
             serde_json::to_string_pretty(outcome).unwrap_or_else(|_| "{}".to_owned())
         }
         OutputFormat::Jsonl => render_registry_jsonl(outcome),
-        OutputFormat::Yaml => serde_yaml::to_string(outcome).unwrap_or_else(|_| "---\n".to_owned()),
+        OutputFormat::Yaml => {
+            fes2_model::yaml::to_string(outcome).unwrap_or_else(|_| "---\n".to_owned())
+        }
         OutputFormat::Ids => render_registry_ids(outcome),
         OutputFormat::Text | OutputFormat::Agent => s_ml(&render_registry_text(outcome)),
         OutputFormat::Markdown => s_ml(&render_registry_markdown(outcome)),

@@ -123,7 +123,7 @@ pub fn run_mcp_setup(cwd: &Path, opts: McpSetupOptions<'_>, format: OutputFormat
     }
 
     let payload = match format {
-        OutputFormat::Yaml => serde_yaml::to_string(&snippet).unwrap_or_default(),
+        OutputFormat::Yaml => fes2_model::yaml::to_string(&snippet).unwrap_or_default(),
         OutputFormat::Jsonl => serde_json::to_string(&snippet).unwrap_or_default(),
         OutputFormat::Json
         | OutputFormat::Ids
@@ -309,7 +309,7 @@ fn write_project_mcp_json(
     let payload = match format {
         OutputFormat::Json => serde_json::to_string_pretty(&doc).unwrap_or_default(),
         OutputFormat::Jsonl => serde_json::to_string(&doc).unwrap_or_default(),
-        OutputFormat::Yaml => serde_yaml::to_string(&doc).unwrap_or_default(),
+        OutputFormat::Yaml => fes2_model::yaml::to_string(&doc).unwrap_or_default(),
         OutputFormat::Ids | OutputFormat::Text | OutputFormat::Markdown | OutputFormat::Agent => {
             match plan.replaced {
                 Some(rep) => format!(
@@ -433,7 +433,7 @@ pub fn run_skill_install(cwd: &Path, opts: SkillInstallOptions<'_>, format: Outp
     let out = match format {
         OutputFormat::Json => serde_json::to_string_pretty(&doc).unwrap_or_default(),
         OutputFormat::Jsonl => serde_json::to_string(&doc).unwrap_or_default(),
-        OutputFormat::Yaml => serde_yaml::to_string(&doc).unwrap_or_default(),
+        OutputFormat::Yaml => fes2_model::yaml::to_string(&doc).unwrap_or_default(),
         OutputFormat::Ids | OutputFormat::Text | OutputFormat::Markdown | OutputFormat::Agent => {
             match replaced {
                 Some(rep) => format!(

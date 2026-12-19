@@ -53,22 +53,20 @@ pub(crate) fn parse_v1_kb_migrate_config(
     raw: &str,
     v2_err: FesError,
 ) -> Result<KbMigrateConfig, FesError> {
-    let root: serde_yaml::Value = serde_yaml::from_str(raw).map_err(|_| v2_err.clone())?;
-    let Some(map) = root.as_mapping() else {
+    let root = fes2_model::yaml::parse_value(raw).map_err(|_| v2_err.clone())?;
+    let Some(map) = root.as_object() else {
         return Err(v2_err);
     };
-    let version_key = serde_yaml::Value::String("version".to_owned());
     if v2_err.message.contains("meta_fields")
         || raw_yaml_declares_meta_fields(raw)
-        || map.get(&version_key).and_then(serde_yaml::Value::as_u64) == Some(2)
+        || map.get("version").and_then(Value::as_u64) == Some(2)
     {
         return Err(v2_err);
     }
-    let ignore_key = serde_yaml::Value::String("ignore_globs".to_owned());
-    let ignore_globs = match map.get(&ignore_key) {
-        None | Some(serde_yaml::Value::Null) => Vec::new(),
+    let ignore_globs = match map.get("ignore_globs") {
+        None | Some(Value::Null) => Vec::new(),
         Some(val) => {
-            let globs: Vec<String> = serde_yaml::from_value(val.clone()).map_err(|e| {
+            let globs: Vec<String> = serde_json::from_value(val.clone()).map_err(|e| {
                 FesError::new(
                     ErrorCode::SchemaMismatch,
                     format!("invalid 'ignore_globs' in kb.yaml: {e}"),
@@ -85,23 +83,21 @@ pub(crate) fn parse_v1_kb_migrate_config(
 }
 
 pub(crate) fn raw_yaml_declares_meta_fields(raw: &str) -> bool {
-    let Ok(val) = serde_yaml::from_str::<serde_yaml::Value>(raw) else {
+    let Ok(val) = fes2_model::yaml::parse_value(raw) else {
         return false;
     };
-    let Some(map) = val.as_mapping() else {
+    let Some(map) = val.as_object() else {
         return false;
     };
-    let mf_key = serde_yaml::Value::String("meta_fields".to_owned());
-    if map.contains_key(&mf_key) {
+    if map.contains_key("meta_fields") {
         return true;
     }
-    let types_key = serde_yaml::Value::String("types".to_owned());
-    map.get(&types_key)
-        .and_then(serde_yaml::Value::as_mapping)
+    map.get("types")
+        .and_then(Value::as_object)
         .is_some_and(|types_map| {
             types_map.values().any(|v| {
-                v.as_mapping()
-                    .is_some_and(|tmap| tmap.contains_key(&mf_key))
+                v.as_object()
+                    .is_some_and(|tmap| tmap.contains_key("meta_fields"))
             })
         })
 }
@@ -196,24 +192,21 @@ fn synthesize_fresh_v1_schema(
     had_meta_records: bool,
 ) -> Result<SynthesizedDeclaredSchema, FesError> {
     let raw_map = existing_raw_yaml.and_then(|raw| {
-        serde_yaml::from_str::<serde_yaml::Value>(raw)
+        fes2_model::yaml::parse_value(raw)
             .ok()
-            .and_then(|v| v.as_mapping().cloned())
+            .and_then(|v| v.as_object().cloned())
     });
     let description = raw_map
         .as_ref()
-        .and_then(|m| m.get(serde_yaml::Value::String("description".to_owned())))
-        .and_then(serde_yaml::Value::as_str)
+        .and_then(|m| m.get("description"))
+        .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
     let read_only = raw_map
         .as_ref()
-        .and_then(|m| {
-            m.get(serde_yaml::Value::String("read_only".to_owned()))
-                .or_else(|| m.get(serde_yaml::Value::String("readonly".to_owned())))
-        })
-        .and_then(serde_yaml::Value::as_bool)
+        .and_then(|m| m.get("read_only").or_else(|| m.get("readonly")))
+        .and_then(Value::as_bool)
         .unwrap_or(false);
 
     let mut types = BTreeMap::new();
@@ -277,7 +270,7 @@ fn synthesize_fresh_v1_schema(
 }
 
 fn serialize_and_validate_schema(kb_name: &str, schema: &KbSchema) -> Result<String, FesError> {
-    let yaml = serde_yaml::to_string(schema).map_err(|e| {
+    let yaml = fes2_model::yaml::to_string(schema).map_err(|e| {
         FesError::new(
             ErrorCode::IoError,
             format!("failed serializing kb.yaml for '{kb_name}': {e}"),

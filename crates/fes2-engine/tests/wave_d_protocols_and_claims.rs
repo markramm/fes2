@@ -110,7 +110,7 @@ fn typed_protocol_bindings_support_adr0056_slots_each_and_serde_roundtrip() {
     );
     assert!(event_protos.verifiable.is_some());
 
-    let reparsed = KbSchema::parse_yaml(&serde_yaml::to_string(&schema).unwrap()).unwrap();
+    let reparsed = KbSchema::parse_yaml(&fes2_model::yaml::to_string(&schema).unwrap()).unwrap();
     assert_eq!(
         reparsed.types["event"]
             .protocols
@@ -399,7 +399,7 @@ types:
             .unwrap()
             .extra
             .get("custom_conn"),
-        Some(&serde_yaml::Value::String("keep-me".into()))
+        Some(&serde_json::Value::String("keep-me".into()))
     );
     assert_eq!(
         from_json.types["link_item"]
@@ -409,7 +409,7 @@ types:
             .unwrap()
             .extra
             .get("custom_synth"),
-        Some(&serde_yaml::Value::String("keep-synth".into()))
+        Some(&serde_json::Value::String("keep-synth".into()))
     );
     assert_eq!(
         from_json.types["link_item"]
@@ -419,7 +419,7 @@ types:
             .unwrap()
             .extra
             .get("custom_quant"),
-        Some(&serde_yaml::Value::String("keep-quant".into()))
+        Some(&serde_json::Value::String("keep-quant".into()))
     );
 
     // Slot-less `protocols: [temporal]` projects default `date` and passes `--where temporal.*`.

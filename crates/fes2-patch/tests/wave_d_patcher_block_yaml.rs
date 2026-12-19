@@ -41,7 +41,7 @@ fn extract_fm_slice(raw: &str) -> &str {
         .unwrap()
 }
 
-fn assert_dual_yaml_oracles(raw: &str) -> serde_yaml::Value {
+fn assert_dual_yaml_oracles(raw: &str) -> Value {
     let fm = extract_fm_slice(raw);
     assert!(
         !fm.contains("{\""),
@@ -51,7 +51,7 @@ fn assert_dual_yaml_oracles(raw: &str) -> serde_yaml::Value {
         yaml_rust2::YamlLoader::load_from_str(fm).is_ok(),
         "yaml_rust2 rejected frontmatter:\n{fm}"
     );
-    serde_yaml::from_str(fm).unwrap()
+    fes2_model::yaml::parse_value(fm).unwrap()
 }
 
 fn assert_strictly_crlf(raw: &str) {

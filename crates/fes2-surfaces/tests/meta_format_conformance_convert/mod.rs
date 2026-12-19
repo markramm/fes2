@@ -16,8 +16,7 @@ pub fn parse_frontmatter_json(md: &str) -> BTreeMap<String, Value> {
         .and_then(|rest| rest.split_once("\n---\n"))
         .map(|(fm, _)| fm)
         .expect("markdown frontmatter");
-    let yaml_val: serde_yaml::Value = serde_yaml::from_str(body).expect("parse yaml");
-    let json_val = fes2_model::yaml_value_to_jcs_json(&yaml_val).expect("yaml to json");
+    let json_val = fes2_model::parse_yaml_to_jcs_json(body).expect("yaml to json");
     json_val
         .as_object()
         .expect("frontmatter map")

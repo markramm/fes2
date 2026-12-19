@@ -30,7 +30,7 @@ fn make_verif(target: &str, hash: String) -> MetaRecord {
     }
 }
 
-fn parse_fm_yaml_oracle(raw: &str) -> serde_yaml::Value {
+fn parse_fm_yaml_oracle(raw: &str) -> Value {
     let after_open = raw
         .strip_prefix("---\r\n")
         .or_else(|| raw.strip_prefix("---\n"))
@@ -44,7 +44,7 @@ fn parse_fm_yaml_oracle(raw: &str) -> serde_yaml::Value {
         yaml_rust2::YamlLoader::load_from_str(fm_slice).is_ok(),
         "yaml_rust2 rejected frontmatter:\n{fm_slice}"
     );
-    serde_yaml::from_str(fm_slice).unwrap()
+    fes2_model::yaml::parse_value(fm_slice).unwrap()
 }
 
 #[test]
@@ -229,7 +229,7 @@ fn column0_comment_with_colon_inside_yaml_list_leaves_zero_orphans() {
     .unwrap();
     assert_eq!(removed.content.matches("beta").count(), 1);
     let oracle_rem = parse_fm_yaml_oracle(&removed.content);
-    assert_eq!(oracle_rem["tags"].as_sequence().unwrap().len(), 1);
+    assert_eq!(oracle_rem["tags"].as_array().unwrap().len(), 1);
     assert_eq!(oracle_rem["tags"][0].as_str(), Some("beta"));
 
     // 3. Set tags replaces the entire list cleanly.
@@ -243,7 +243,7 @@ fn column0_comment_with_colon_inside_yaml_list_leaves_zero_orphans() {
     .unwrap();
     assert!(!set.content.contains("- beta"));
     let oracle_set = parse_fm_yaml_oracle(&set.content);
-    assert_eq!(oracle_set["tags"].as_sequence().unwrap().len(), 1);
+    assert_eq!(oracle_set["tags"].as_array().unwrap().len(), 1);
     assert_eq!(oracle_set["tags"][0].as_str(), Some("gamma"));
 
     // 4. Unset meta removes both keys cleanly despite column-0 `# note: divider`.
@@ -313,8 +313,8 @@ fn list_append_preserves_block_indentation_and_comments_byte_for_byte() {
     )));
 
     let oracle = parse_fm_yaml_oracle(&patched.content);
-    assert_eq!(oracle["tags"].as_sequence().unwrap().len(), 3);
-    assert_eq!(oracle["zero_list"].as_sequence().unwrap().len(), 3);
+    assert_eq!(oracle["tags"].as_array().unwrap().len(), 3);
+    assert_eq!(oracle["zero_list"].as_array().unwrap().len(), 3);
 }
 
 #[test]
@@ -370,12 +370,11 @@ fn quotes_special_yaml_object_map_keys_and_roundtrips_via_serde_yaml() {
     .unwrap();
 
     let oracle = parse_fm_yaml_oracle(&patched.content);
-    let mapping = oracle["meta"].as_mapping().unwrap();
+    let mapping = oracle["meta"].as_object().unwrap();
     assert_eq!(mapping.len(), tricky_keys.len());
     for (idx, k) in tricky_keys.iter().enumerate() {
-        let yaml_key = serde_yaml::Value::String((*k).to_owned());
         assert_eq!(
-            mapping.get(&yaml_key).and_then(serde_yaml::Value::as_u64),
+            mapping.get(*k).and_then(Value::as_u64),
             Some(idx as u64),
             "key {k:?} failed to round-trip as YAML string; emitted:\n{}",
             patched.content
@@ -504,7 +503,7 @@ proptest! {
         )
         .unwrap();
         let oracle_app = parse_fm_yaml_oracle(&appended.content);
-        let seq = oracle_app["tags"].as_sequence().unwrap();
+        let seq = oracle_app["tags"].as_array().unwrap();
         prop_assert_eq!(seq.len(), 3);
         let expected_comment = format!("# {comment_lhs}: {comment_rhs}\n");
         prop_assert!(appended.content.contains(&expected_comment));
@@ -540,18 +539,11 @@ proptest! {
         )
         .unwrap();
         let oracle = parse_fm_yaml_oracle(&patched.content);
-        let map = oracle["meta"].as_mapping().unwrap();
-        prop_assert_eq!(
-            map.get(serde_yaml::Value::String(raw_key.clone()))
-                .and_then(serde_yaml::Value::as_str),
-            Some("ok")
-        );
+        let map = oracle["meta"].as_object().unwrap();
+        prop_assert_eq!(map.get(&raw_key).and_then(Value::as_str), Some("ok"));
         // Verify format_yaml_key itself always produces a parseable YAML mapping key.
         let rendered_line = format!("{}: 1\n", format_yaml_key(&raw_key));
-        let single_map: serde_yaml::Value = serde_yaml::from_str(&rendered_line).unwrap();
-        prop_assert!(single_map
-            .as_mapping()
-            .unwrap()
-            .contains_key(serde_yaml::Value::String(raw_key)));
+        let single_map: Value = fes2_model::yaml::parse_value(&rendered_line).unwrap();
+        prop_assert!(single_map.as_object().unwrap().contains_key(&raw_key));
     }
 }

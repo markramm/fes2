@@ -89,12 +89,12 @@ pub fn render_outcome_with_view(
         OutputFormat::Yaml => {
             if let (Outcome::Meta(m), Some(lim)) = (outcome, view.meta_limit) {
                 let sliced = Outcome::Meta(slice_meta_for_limit(m, lim));
-                return serde_yaml::to_string(&sliced).unwrap_or_else(|_| "---\n".to_owned());
+                return fes2_model::yaml::to_string(&sliced).unwrap_or_else(|_| "---\n".to_owned());
             }
             if let Some(val) = outcome_value_for_render(outcome, view) {
-                return serde_yaml::to_string(&val).unwrap_or_else(|_| "---\n".to_owned());
+                return fes2_model::yaml::to_string(&val).unwrap_or_else(|_| "---\n".to_owned());
             }
-            serde_yaml::to_string(outcome).unwrap_or_else(|_| "---\n".to_owned())
+            fes2_model::yaml::to_string(outcome).unwrap_or_else(|_| "---\n".to_owned())
         }
         OutputFormat::Text => {
             let rendered = render_text_outcome(outcome, view);

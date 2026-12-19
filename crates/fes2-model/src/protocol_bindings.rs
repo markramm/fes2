@@ -107,7 +107,7 @@ pub struct TemporalBinding {
     #[serde(skip)]
     pub is_mapping: bool,
     #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub extra: BTreeMap<String, serde_yaml::Value>,
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
 /// Strongly-typed `locatable` protocol binding.
@@ -138,7 +138,7 @@ pub struct LocatableBinding {
     #[serde(skip)]
     pub is_mapping: bool,
     #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub extra: BTreeMap<String, serde_yaml::Value>,
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
 /// Single slot binding inside `quantifiable` / `financial` (inline, list item, or `each:` item).
@@ -173,7 +173,7 @@ pub struct QuantitySlotBinding {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub when: BTreeMap<String, serde_json::Value>,
     #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub extra: BTreeMap<String, serde_yaml::Value>,
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
 /// Strongly-typed `quantifiable` / `financial` protocol binding.
@@ -182,7 +182,7 @@ pub struct QuantifiableBinding {
     pub inline: Option<QuantitySlotBinding>,
     pub entries: Vec<QuantitySlotBinding>,
     pub is_mapping: bool,
-    pub extra: BTreeMap<String, serde_yaml::Value>,
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
 impl Serialize for QuantifiableBinding {
@@ -196,12 +196,10 @@ impl Serialize for QuantifiableBinding {
         }
         let mut map = serializer.serialize_map(None)?;
         if let Some(inline) = &self.inline {
-            let val = serde_yaml::to_value(inline).map_err(serde::ser::Error::custom)?;
-            if let Some(m) = val.as_mapping() {
-                for (k, v) in m {
-                    if let Some(ks) = k.as_str() {
-                        map.serialize_entry(ks, v)?;
-                    }
+            let val = serde_json::to_value(inline).map_err(serde::ser::Error::custom)?;
+            if let Some(m) = val.as_object() {
+                for (ks, v) in m {
+                    map.serialize_entry(ks, v)?;
                 }
             }
         }
@@ -243,7 +241,7 @@ pub struct ConnectiveBinding {
     #[serde(skip)]
     pub is_mapping: bool,
     #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub extra: BTreeMap<String, serde_yaml::Value>,
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
 /// Strongly-typed `identifiable` protocol binding (`scheme -> field_name`).
@@ -276,14 +274,14 @@ pub struct SynthesizingBinding {
     #[serde(skip)]
     pub is_mapping: bool,
     #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub extra: BTreeMap<String, serde_yaml::Value>,
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
 /// Strongly-typed `verifiable` protocol binding.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct VerifiableBinding {
     pub is_mapping: bool,
-    pub extra: BTreeMap<String, serde_yaml::Value>,
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
 impl Serialize for VerifiableBinding {
@@ -307,7 +305,7 @@ pub struct ProtocolBindings {
     pub synthesizing: Option<SynthesizingBinding>,
     pub verifiable: Option<VerifiableBinding>,
     pub claimable: Option<ClaimableBinding>,
-    pub unknown: BTreeMap<String, serde_yaml::Value>,
+    pub unknown: BTreeMap<String, serde_json::Value>,
 }
 
 impl ProtocolBindings {
@@ -353,7 +351,7 @@ impl ProtocolBindings {
             other => self
                 .unknown
                 .get(other)
-                .and_then(serde_yaml::Value::as_mapping)
+                .and_then(serde_json::Value::as_object)
                 .is_some(),
         }
     }

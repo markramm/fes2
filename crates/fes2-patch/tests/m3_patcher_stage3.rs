@@ -9,7 +9,7 @@ use fes2_patch::{
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
-fn parse_fm_yaml_oracle(raw: &str) -> serde_yaml::Value {
+fn parse_fm_yaml_oracle(raw: &str) -> Value {
     let after_open = raw
         .strip_prefix("---\r\n")
         .or_else(|| raw.strip_prefix("---\n"))
@@ -23,7 +23,7 @@ fn parse_fm_yaml_oracle(raw: &str) -> serde_yaml::Value {
         yaml_rust2::YamlLoader::load_from_str(fm_slice).is_ok(),
         "yaml_rust2 rejected frontmatter:\n{fm_slice}"
     );
-    serde_yaml::from_str(fm_slice).unwrap()
+    fes2_model::yaml::parse_value(fm_slice).unwrap()
 }
 
 fn make_verif(target: &str, hash: String) -> MetaRecord {
@@ -87,14 +87,14 @@ fn nested_block_scalar_hash_lines_survive_append_set_and_unset() {
     )
     .unwrap();
     let oracle_app = parse_fm_yaml_oracle(&appended.content);
-    let notes_seq = oracle_app["notes"].as_sequence().unwrap();
+    let notes_seq = oracle_app["notes"].as_array().unwrap();
     assert_eq!(notes_seq.len(), 2);
     assert!(notes_seq[0]
         .as_str()
         .unwrap()
         .contains("# hash line inside list block scalar"));
     assert_eq!(notes_seq[1].as_str(), Some("second"));
-    let zero_seq = oracle_app["zero_bs"].as_sequence().unwrap();
+    let zero_seq = oracle_app["zero_bs"].as_array().unwrap();
     assert_eq!(zero_seq.len(), 2);
     assert!(zero_seq[0]
         .as_str()
@@ -252,12 +252,10 @@ fn yaml_emitter_quotes_merge_equals_doc_markers_underscores_short_dates_and_unic
     )
     .unwrap();
     let oracle_map = parse_fm_yaml_oracle(&patched_map.content);
-    let mapping = oracle_map["tricky"].as_mapping().unwrap();
+    let mapping = oracle_map["tricky"].as_object().unwrap();
     for val in cases {
         assert_eq!(
-            mapping
-                .get(serde_yaml::Value::String(val.to_owned()))
-                .and_then(serde_yaml::Value::as_str),
+            mapping.get(val).and_then(Value::as_str),
             Some(val),
             "map entry {val:?} failed roundtrip:\n{}",
             patched_map.content
@@ -563,9 +561,9 @@ fn surgical_remove_preserves_block_list_comments_and_indentation() {
         "    - f2 # keep f2\n",
     )));
     let oracle = parse_fm_yaml_oracle(&patched.content);
-    assert_eq!(oracle["tags"].as_sequence().unwrap().len(), 2);
-    assert_eq!(oracle["zero_list"].as_sequence().unwrap().len(), 1);
-    assert_eq!(oracle["four_list"].as_sequence().unwrap().len(), 1);
-    assert_eq!(oracle["flow_list"].as_sequence().unwrap().len(), 1);
+    assert_eq!(oracle["tags"].as_array().unwrap().len(), 2);
+    assert_eq!(oracle["zero_list"].as_array().unwrap().len(), 1);
+    assert_eq!(oracle["four_list"].as_array().unwrap().len(), 1);
+    assert_eq!(oracle["flow_list"].as_array().unwrap().len(), 1);
     assert_eq!(oracle["flow_list"][0].as_str(), Some("y"));
 }

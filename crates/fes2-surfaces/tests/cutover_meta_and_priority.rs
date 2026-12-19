@@ -428,13 +428,13 @@ fn verify_meta_inline_roundtrip(dst: &Path, cache_dir: &Path, entry_raw: &str) -
     let orig_fm = entry_raw
         .strip_prefix("---\n")
         .and_then(|s| s.split_once("\n---\n"))
-        .map(|(fm, _)| serde_yaml::from_str::<serde_yaml::Value>(fm))
+        .map(|(fm, _)| fes2_model::yaml::parse_value(fm))
         .transpose()?
         .ok_or("orig fm")?;
     let inlined_fm = inlined_md
         .strip_prefix("---\n")
         .and_then(|s| s.split_once("\n---\n"))
-        .map(|(fm, _)| serde_yaml::from_str::<serde_yaml::Value>(fm))
+        .map(|(fm, _)| fes2_model::yaml::parse_value(fm))
         .transpose()?
         .ok_or("inlined fm")?;
     assert_eq!(

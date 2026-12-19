@@ -7,41 +7,32 @@ use crate::protocol_bindings::{
     VerifiableBinding,
 };
 use crate::protocol_bindings_claimable::{parse_claimable, ALLOWED_CLAIMABLE_KEYS};
-use serde_yaml::{Mapping, Value as YamlValue};
+use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 /// Parses `protocols:` (either a mapping or an ADR-0056 sequence of names) combined with optional
 /// sibling `slots:` mapping into strongly-typed [`ProtocolBindings`].
 pub(crate) fn parse_protocol_bindings(
-    protocols_val: Option<YamlValue>,
-    slots_val: Option<YamlValue>,
+    protocols_val: Option<Value>,
+    slots_val: Option<Value>,
 ) -> Result<ProtocolBindings, String> {
     let slots_map = match slots_val.as_ref() {
-        None | Some(YamlValue::Null) => None,
-        Some(YamlValue::Mapping(m)) => Some(m),
-        Some(
-            YamlValue::Bool(_)
-            | YamlValue::Number(_)
-            | YamlValue::String(_)
-            | YamlValue::Sequence(_)
-            | YamlValue::Tagged(_),
-        ) => {
+        None | Some(Value::Null) => None,
+        Some(Value::Object(m)) => Some(m),
+        Some(Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_)) => {
             return Err("slots must be a mapping (`slots: { ... }`)".to_owned());
         }
     };
-    let mut entries: Vec<(String, YamlValue)> = Vec::new();
+    let mut entries: Vec<(String, Value)> = Vec::new();
     match protocols_val {
-        None | Some(YamlValue::Null) => {}
-        Some(YamlValue::Mapping(map)) => {
-            for (k, v) in map {
-                let name = k
-                    .as_str()
-                    .ok_or_else(|| "protocols keys must be strings".to_owned())?;
-                let merged = merge_slots_for_protocol(name, v, slots_map);
-                entries.push((name.to_owned(), merged));
+        None | Some(Value::Null) => {}
+        Some(Value::Object(map)) => {
+            for (name, v) in map {
+                let merged = merge_slots_for_protocol(&name, v, slots_map);
+                entries.push((name, merged));
             }
         }
-        Some(YamlValue::Sequence(seq)) => {
+        Some(Value::Array(seq)) => {
             let mut proto_names: Vec<String> = Vec::with_capacity(seq.len());
             for item in seq {
                 let name = item
@@ -55,9 +46,7 @@ pub(crate) fn parse_protocol_bindings(
             }
             entries = resolve_slots_for_list_protocols(&proto_names, slots_map)?;
         }
-        Some(
-            YamlValue::Bool(_) | YamlValue::Number(_) | YamlValue::String(_) | YamlValue::Tagged(_),
-        ) => {
+        Some(Value::Bool(_) | Value::Number(_) | Value::String(_)) => {
             return Err(
                 "protocols must be a mapping (`protocols: { ... }`) or a list of protocol names (`protocols: [...]`)"
                     .to_owned(),
@@ -90,44 +79,42 @@ pub(crate) fn parse_protocol_bindings(
 
 fn merge_slots_for_protocol(
     proto_name: &str,
-    val: YamlValue,
-    slots_map: Option<&Mapping>,
-) -> YamlValue {
+    val: Value,
+    slots_map: Option<&Map<String, Value>>,
+) -> Value {
     let Some(extra) = slots_map
-        .and_then(|s| s.get(YamlValue::String(proto_name.to_owned())))
-        .and_then(YamlValue::as_mapping)
+        .and_then(|s| s.get(proto_name))
+        .and_then(Value::as_object)
     else {
         return val;
     };
     match val {
-        YamlValue::Mapping(mut map) => {
+        Value::Object(mut map) => {
             for (k, v) in extra {
                 map.entry(k.clone()).or_insert_with(|| v.clone());
             }
-            YamlValue::Mapping(map)
+            Value::Object(map)
         }
-        YamlValue::Bool(true) | YamlValue::Null => YamlValue::Mapping(extra.clone()),
-        other @ (YamlValue::Bool(false)
-        | YamlValue::Number(_)
-        | YamlValue::String(_)
-        | YamlValue::Sequence(_)
-        | YamlValue::Tagged(_)) => other,
+        Value::Bool(true) | Value::Null => Value::Object(extra.clone()),
+        other @ (Value::Bool(false) | Value::Number(_) | Value::String(_) | Value::Array(_)) => {
+            other
+        }
     }
 }
 
 fn resolve_slots_for_list_protocols(
     proto_names: &[String],
-    slots_map: Option<&Mapping>,
-) -> Result<Vec<(String, YamlValue)>, String> {
+    slots_map: Option<&Map<String, Value>>,
+) -> Result<Vec<(String, Value)>, String> {
     let Some(smap) = slots_map else {
         return Ok(proto_names
             .iter()
-            .map(|p| (p.clone(), YamlValue::Bool(true)))
+            .map(|p| (p.clone(), Value::Bool(true)))
             .collect());
     };
     if proto_names.len() == 1 {
         let p = &proto_names[0];
-        if let Some(sub) = smap.get(YamlValue::String(p.clone())) {
+        if let Some(sub) = smap.get(p) {
             if smap.len() > 1 {
                 return Err(format!(
                     "slots: cannot mix nested '{p}:' section with sibling top-level keys"
@@ -135,22 +122,17 @@ fn resolve_slots_for_list_protocols(
             }
             return Ok(vec![(p.clone(), sub.clone())]);
         }
-        return Ok(vec![(p.clone(), YamlValue::Mapping(smap.clone()))]);
+        return Ok(vec![(p.clone(), Value::Object(smap.clone()))]);
     }
-    let mut nested: BTreeMap<String, YamlValue> = BTreeMap::new();
-    let mut flat: BTreeMap<String, Mapping> = BTreeMap::new();
+    let mut nested: BTreeMap<String, Value> = BTreeMap::new();
+    let mut flat: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
     for (k, v) in smap {
-        let ks = k
-            .as_str()
-            .ok_or_else(|| "slots keys must be strings".to_owned())?;
-        if proto_names.iter().any(|p| p == ks) {
-            nested.insert(ks.to_owned(), v.clone());
+        if proto_names.iter().any(|p| p == k) {
+            nested.insert(k.clone(), v.clone());
         }
     }
     for (k, v) in smap {
-        let ks = k
-            .as_str()
-            .ok_or_else(|| "slots keys must be strings".to_owned())?;
+        let ks = k.as_str();
         if nested.contains_key(ks) {
             continue;
         }
@@ -185,9 +167,9 @@ fn resolve_slots_for_list_protocols(
             let val = if let Some(sub) = nested.get(p) {
                 sub.clone()
             } else if let Some(m) = flat.remove(p) {
-                YamlValue::Mapping(m)
+                Value::Object(m)
             } else {
-                YamlValue::Bool(true)
+                Value::Bool(true)
             };
             (p.clone(), val)
         })
@@ -247,52 +229,44 @@ fn known_slot_keys_for(proto_name: &str) -> &'static [&'static str] {
     }
 }
 
-fn map_opt_str(map: &Mapping, key: &str) -> Option<String> {
-    map.get(YamlValue::String(key.to_owned()))
-        .and_then(YamlValue::as_str)
-        .map(str::to_owned)
+fn map_opt_str(map: &Map<String, Value>, key: &str) -> Option<String> {
+    map.get(key).and_then(Value::as_str).map(str::to_owned)
 }
 
-fn map_opt_trimmed(map: &Mapping, key: &str) -> Option<String> {
-    map.get(YamlValue::String(key.to_owned()))
-        .and_then(YamlValue::as_str)
+fn map_opt_trimmed(map: &Map<String, Value>, key: &str) -> Option<String> {
+    map.get(key)
+        .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
 }
 
-fn parse_when_map(map: &Mapping) -> BTreeMap<String, serde_json::Value> {
-    let Some(wmap) = map
-        .get(YamlValue::String("when".to_owned()))
-        .and_then(YamlValue::as_mapping)
-    else {
+fn parse_when_map(map: &Map<String, Value>) -> BTreeMap<String, Value> {
+    let Some(wmap) = map.get("when").and_then(Value::as_object) else {
         return BTreeMap::new();
     };
     let mut out = BTreeMap::new();
     for (k, v) in wmap {
-        if let Some(ks) = k.as_str().map(str::trim).filter(|s| !s.is_empty()) {
-            if let Ok(jv) = crate::jcs::yaml_value_to_jcs_json(v) {
-                out.insert(ks.to_owned(), jv);
-            }
+        let ks = k.trim();
+        if !ks.is_empty() {
+            out.insert(ks.to_owned(), v.clone());
         }
     }
     out
 }
 
-fn collect_extra(map: &Mapping, known: &[&str]) -> BTreeMap<String, YamlValue> {
+fn collect_extra(map: &Map<String, Value>, known: &[&str]) -> BTreeMap<String, Value> {
     let mut extra = BTreeMap::new();
     for (k, v) in map {
-        if let Some(ks) = k.as_str() {
-            if !known.contains(&ks) {
-                extra.insert(ks.to_owned(), v.clone());
-            }
+        if !known.contains(&k.as_str()) {
+            extra.insert(k.clone(), v.clone());
         }
     }
     extra
 }
 
-fn parse_temporal(val: &YamlValue) -> TemporalBinding {
-    let Some(map) = val.as_mapping() else {
+fn parse_temporal(val: &Value) -> TemporalBinding {
+    let Some(map) = val.as_object() else {
         return TemporalBinding::default();
     };
     TemporalBinding {
@@ -306,8 +280,8 @@ fn parse_temporal(val: &YamlValue) -> TemporalBinding {
     }
 }
 
-fn parse_locatable(val: &YamlValue) -> LocatableBinding {
-    let Some(map) = val.as_mapping() else {
+fn parse_locatable(val: &Value) -> LocatableBinding {
+    let Some(map) = val.as_object() else {
         return LocatableBinding::default();
     };
     let known = [
@@ -340,7 +314,7 @@ fn parse_locatable(val: &YamlValue) -> LocatableBinding {
     }
 }
 
-fn parse_quantity_slot(map: &Mapping) -> QuantitySlotBinding {
+fn parse_quantity_slot(map: &Map<String, Value>) -> QuantitySlotBinding {
     let known = [
         "slot",
         "value",
@@ -368,9 +342,7 @@ fn parse_quantity_slot(map: &Mapping) -> QuantitySlotBinding {
         currency: map_opt_str(map, "currency"),
         kind: map_opt_str(map, "kind"),
         kind_literal: map_opt_str(map, "kind_literal"),
-        summable: map
-            .get(YamlValue::String("summable".to_owned()))
-            .and_then(YamlValue::as_bool),
+        summable: map.get("summable").and_then(Value::as_bool),
         as_of: map_opt_str(map, "as_of"),
         period: map_opt_str(map, "period"),
         fiscal_year: map_opt_str(map, "fiscal_year"),
@@ -381,18 +353,15 @@ fn parse_quantity_slot(map: &Mapping) -> QuantitySlotBinding {
     }
 }
 
-fn parse_quantifiable(val: &YamlValue) -> QuantifiableBinding {
-    let Some(map) = val.as_mapping() else {
+fn parse_quantifiable(val: &Value) -> QuantifiableBinding {
+    let Some(map) = val.as_object() else {
         return QuantifiableBinding::default();
     };
     let mut entries = Vec::new();
     for key in ["entries", "figures", "slots"] {
-        if let Some(seq) = map
-            .get(YamlValue::String(key.to_owned()))
-            .and_then(YamlValue::as_sequence)
-        {
+        if let Some(seq) = map.get(key).and_then(Value::as_array) {
             for item in seq {
-                if let Some(sub) = item.as_mapping() {
+                if let Some(sub) = item.as_object() {
                     entries.push(parse_quantity_slot(sub));
                 }
             }
@@ -410,7 +379,7 @@ fn parse_quantifiable(val: &YamlValue) -> QuantifiableBinding {
     }
 }
 
-fn parse_endpoint(val: &YamlValue) -> Option<ConnectiveEndpoint> {
+fn parse_endpoint(val: &Value) -> Option<ConnectiveEndpoint> {
     if let Some(field) = val.as_str() {
         let f = field.trim();
         return (!f.is_empty()).then(|| ConnectiveEndpoint {
@@ -418,27 +387,27 @@ fn parse_endpoint(val: &YamlValue) -> Option<ConnectiveEndpoint> {
             role: None,
         });
     }
-    let m = val.as_mapping()?;
+    let m = val.as_object()?;
     let field = map_opt_trimmed(m, "field")?;
     let role = map_opt_trimmed(m, "role");
     Some(ConnectiveEndpoint { field, role })
 }
 
-fn parse_connective(val: &YamlValue) -> ConnectiveBinding {
-    let Some(map) = val.as_mapping() else {
+fn parse_connective(val: &Value) -> ConnectiveBinding {
+    let Some(map) = val.as_object() else {
         return ConnectiveBinding::default();
     };
     let from = map
-        .get(YamlValue::String("from".to_owned()))
-        .or_else(|| map.get(YamlValue::String("src".to_owned())))
+        .get("from")
+        .or_else(|| map.get("src"))
         .and_then(parse_endpoint);
     let to = map
-        .get(YamlValue::String("to".to_owned()))
-        .or_else(|| map.get(YamlValue::String("dst".to_owned())))
+        .get("to")
+        .or_else(|| map.get("dst"))
         .and_then(parse_endpoint);
     let endpoints = map
-        .get(YamlValue::String("endpoints".to_owned()))
-        .and_then(YamlValue::as_sequence)
+        .get("endpoints")
+        .and_then(Value::as_array)
         .map(|seq| seq.iter().filter_map(parse_endpoint).collect())
         .unwrap_or_default();
     let known = [
@@ -457,8 +426,8 @@ fn parse_connective(val: &YamlValue) -> ConnectiveBinding {
         weight: map_opt_str(map, "weight"),
         epistemic_role: map_opt_trimmed(map, "epistemic_role"),
         symmetric: map
-            .get(YamlValue::String("symmetric".to_owned()))
-            .and_then(YamlValue::as_bool)
+            .get("symmetric")
+            .and_then(Value::as_bool)
             .unwrap_or(false),
         from,
         to,
@@ -468,18 +437,15 @@ fn parse_connective(val: &YamlValue) -> ConnectiveBinding {
     }
 }
 
-fn parse_identifiable(val: &YamlValue) -> IdentifiableBinding {
-    let Some(map) = val.as_mapping() else {
+fn parse_identifiable(val: &Value) -> IdentifiableBinding {
+    let Some(map) = val.as_object() else {
         return IdentifiableBinding::default();
     };
     let mut schemes = BTreeMap::new();
-    if let Some(sub) = map
-        .get(YamlValue::String("schemes".to_owned()))
-        .and_then(YamlValue::as_mapping)
-    {
-        for (k, v) in sub {
-            if let (Some(sk), Some(fv)) = (k.as_str(), v.as_str()) {
-                schemes.insert(sk.to_owned(), fv.to_owned());
+    if let Some(sub) = map.get("schemes").and_then(Value::as_object) {
+        for (sk, v) in sub {
+            if let Some(fv) = v.as_str() {
+                schemes.insert(sk.clone(), fv.to_owned());
             }
         }
     } else if let (Some(scheme), Some(field)) =
@@ -487,9 +453,9 @@ fn parse_identifiable(val: &YamlValue) -> IdentifiableBinding {
     {
         schemes.insert(scheme, field);
     } else {
-        for (k, v) in map {
-            if let (Some(sk), Some(fv)) = (k.as_str(), v.as_str()) {
-                schemes.insert(sk.to_owned(), fv.to_owned());
+        for (sk, v) in map {
+            if let Some(fv) = v.as_str() {
+                schemes.insert(sk.clone(), fv.to_owned());
             }
         }
     }
@@ -499,8 +465,8 @@ fn parse_identifiable(val: &YamlValue) -> IdentifiableBinding {
     }
 }
 
-fn parse_synthesizing(val: &YamlValue) -> SynthesizingBinding {
-    let Some(map) = val.as_mapping() else {
+fn parse_synthesizing(val: &Value) -> SynthesizingBinding {
+    let Some(map) = val.as_object() else {
         return SynthesizingBinding::default();
     };
     SynthesizingBinding {
@@ -512,8 +478,8 @@ fn parse_synthesizing(val: &YamlValue) -> SynthesizingBinding {
     }
 }
 
-fn parse_verifiable(val: &YamlValue) -> VerifiableBinding {
-    let Some(map) = val.as_mapping() else {
+fn parse_verifiable(val: &Value) -> VerifiableBinding {
+    let Some(map) = val.as_object() else {
         return VerifiableBinding::default();
     };
     VerifiableBinding {

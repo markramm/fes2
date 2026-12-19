@@ -394,8 +394,8 @@ fn fes_demo_formats_spaces_and_unique_scratch_dirs() -> TestResult {
     )?;
     assert_eq!(yc, 0, "yaml failed: {yerr}");
     assert!(!yout.ends_with("\n\n"), "double trailing newline: {yout:?}");
-    let yv: serde_yaml::Value = serde_yaml::from_str(&yout)?;
-    assert_eq!(yv["kb"], serde_yaml::Value::String("demo".to_owned()));
+    let yv: Value = fes2_model::yaml::from_str(&yout)?;
+    assert_eq!(yv["kb"], Value::String("demo".to_owned()));
 
     let spaced_md = tmp.path().join("md demo");
     let (mc, mout, merr) = run_fes_with_env(
