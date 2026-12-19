@@ -1,0 +1,1 @@
+{"id":"m-1797642443645-0","ts":"2026-12-19T01:07:23.645848Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"note":"Reconciled kb/design.md Shipped vs. Planned ledger and Architecture map with shipped crates (notify watcher, concurrent WAL readers, M2b-4 artifacts, M3 cutover, --format agent, pulse, and YAML 1.2 conformance)."}

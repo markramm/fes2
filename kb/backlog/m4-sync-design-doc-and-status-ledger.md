@@ -8,7 +8,7 @@ kind: docs
 milestone: M4
 priority: medium
 rank: 0
-status: proposed
+status: done
 subtask_of: m4-api-ui-readiness-and-public-launch
 touches:
   - fes2-engine
