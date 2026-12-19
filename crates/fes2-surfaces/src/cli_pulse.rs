@@ -214,15 +214,16 @@ fn collect_local(
     if let Some(dir) = cache_dir_override {
         engine = engine.with_cache_dir(dir);
     }
-    let mut session = engine.open_session()?;
+    let session = engine.open_session()?;
+    let read = session.open_read_session()?;
     Ok(PulseParts {
-        orient: expect_orient(session.execute_as(principal, reqs.orient)?)?,
-        board: expect_board(session.execute_as(principal, reqs.board)?)?,
-        asks: expect_asks(session.execute_as(principal, reqs.asks)?)?,
-        retest: expect_retest(session.execute_as(principal, reqs.retest)?)?,
-        ready: expect_ready(session.execute_as(principal, reqs.ready)?)?,
-        review: expect_review(session.execute_as(principal, reqs.review)?)?,
-        lint: expect_lint(session.execute_as(principal, reqs.lint)?)?,
+        orient: expect_orient(read.execute_as(principal, reqs.orient)?)?,
+        board: expect_board(read.execute_as(principal, reqs.board)?)?,
+        asks: expect_asks(read.execute_as(principal, reqs.asks)?)?,
+        retest: expect_retest(read.execute_as(principal, reqs.retest)?)?,
+        ready: expect_ready(read.execute_as(principal, reqs.ready)?)?,
+        review: expect_review(read.execute_as(principal, reqs.review)?)?,
+        lint: expect_lint(read.execute_as(principal, reqs.lint)?)?,
     })
 }
 

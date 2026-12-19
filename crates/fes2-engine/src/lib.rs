@@ -424,6 +424,10 @@ impl EngineSession {
         &self.ctx.library_name
     }
 
+    pub fn cache_dir(&self) -> Option<&Path> {
+        self.ctx.cache_db_path.parent()
+    }
+
     /// Resolves and containment-checks an entry's `.md` path for interactive editing (`fes edit`).
     pub fn resolve_editable_entry(
         &self,

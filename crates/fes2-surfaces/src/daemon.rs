@@ -11,6 +11,9 @@ use crate::daemon_limits::{write_http_503, ConnectionPermit, DaemonConcurrency, 
 pub use crate::daemon_limits::{
     DEFAULT_MAX_CONCURRENT_CONNECTIONS, DEFAULT_MAX_SSE_SUBSCRIBERS, DEFAULT_SSE_KEEPALIVE_MS,
 };
+use crate::daemon_registry::{
+    register_daemon_for_handle, registry_path_for_token_file, DaemonRegistryGuard,
+};
 pub use crate::daemon_replay::DEFAULT_SSE_REPLAY_CAPACITY;
 #[cfg(unix)]
 use crate::daemon_unix::{bind_unix_socket, handle_unix_connection};
@@ -146,6 +149,7 @@ pub struct DaemonHandle {
     library_name: String,
     state: Arc<DaemonState>,
     threads: Vec<JoinHandle<()>>,
+    _registry_guard: Option<DaemonRegistryGuard>,
 }
 
 impl DaemonHandle {
@@ -354,7 +358,7 @@ pub fn start_daemon_with_origins(
     }
     let session = engine.open_session()?;
     let read_session = session.open_read_session()?;
-    let armed_watcher = arm_kb_watcher(&session.kb_root_map());
+    let armed_watcher = arm_kb_watcher(&session.kb_root_map(), session.cache_dir());
     let mut kb_roots = session.kb_roots();
     kb_roots.sort();
     kb_roots.dedup();
@@ -404,6 +408,16 @@ pub fn start_daemon_with_origins(
         run_watch_loop(sync_state, armed_watcher, fallback_ms)
     }));
 
+    let registry_path = registry_path_for_token_file(&token_file);
+    let registry_guard = register_daemon_for_handle(
+        registry_path,
+        &library_name,
+        &state.cwd,
+        &http_addr.to_string(),
+        socket_path.as_deref(),
+        &token_file,
+    );
+
     Ok(DaemonHandle {
         http_addr,
         bind_host_is_localhost,
@@ -413,6 +427,7 @@ pub fn start_daemon_with_origins(
         library_name,
         state,
         threads,
+        _registry_guard: registry_guard,
     })
 }
 

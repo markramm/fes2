@@ -1,5 +1,8 @@
 use crate::daemon::DaemonState;
 use crate::daemon_events::DaemonEvent;
+use crate::daemon_watch_leases::{
+    diff_and_broadcast_leases, is_leases_db_event, snapshot_active_leases,
+};
 use notify::event::{CreateKind, ModifyKind};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::json;
@@ -28,11 +31,16 @@ pub(crate) struct ArmedWatcher {
     watcher: Option<RecommendedWatcher>,
     rx: mpsc::Receiver<notify::Result<Event>>,
     roots: Vec<WatchedKbRoot>,
+    leases_dir: Option<PathBuf>,
 }
 
-/// Synchronously arms the OS `notify` recursive watcher on all KB root directories before
-/// `start_daemon` returns so external edits immediately after startup are never missed.
-pub(crate) fn arm_kb_watcher(kb_root_map: &[(String, PathBuf)]) -> ArmedWatcher {
+/// Synchronously arms the OS `notify` recursive watcher on all KB root directories (and
+/// non-recursively on the shared `leases.db` cache directory when provided) before
+/// `start_daemon` returns so external edits and CLI lease mutations are never missed.
+pub(crate) fn arm_kb_watcher(
+    kb_root_map: &[(String, PathBuf)],
+    leases_dir: Option<&Path>,
+) -> ArmedWatcher {
     let mut roots: Vec<WatchedKbRoot> = kb_root_map
         .iter()
         .map(|(kb, root)| WatchedKbRoot {
@@ -48,6 +56,8 @@ pub(crate) fn arm_kb_watcher(kb_root_map: &[(String, PathBuf)]) -> ArmedWatcher 
             .cmp(&a.canon_root.as_os_str().len())
             .then_with(|| a.kb.cmp(&b.kb))
     });
+    let canon_leases_dir =
+        leases_dir.map(|d| std::fs::canonicalize(d).unwrap_or_else(|_| d.to_path_buf()));
 
     let (tx, rx) = mpsc::channel::<notify::Result<Event>>();
     let mut watcher = notify::recommended_watcher(move |res| {
@@ -58,8 +68,44 @@ pub(crate) fn arm_kb_watcher(kb_root_map: &[(String, PathBuf)]) -> ArmedWatcher 
         for root in &roots {
             let _ = w.watch(&root.canon_root, RecursiveMode::Recursive);
         }
+        if let Some(ldir) = canon_leases_dir.as_deref() {
+            let _ = w.watch(ldir, RecursiveMode::NonRecursive);
+        }
     }
-    ArmedWatcher { watcher, rx, roots }
+    ArmedWatcher {
+        watcher,
+        rx,
+        roots,
+        leases_dir: canon_leases_dir,
+    }
+}
+
+#[derive(Default)]
+struct WatchPending {
+    kbs: BTreeSet<String>,
+    leases: bool,
+    first_at: Option<Instant>,
+    deadline: Option<Instant>,
+}
+
+impl WatchPending {
+    fn is_empty(&self) -> bool {
+        self.kbs.is_empty() && !self.leases
+    }
+
+    fn arm_debounce(&mut self) {
+        let now = Instant::now();
+        let first = *self.first_at.get_or_insert(now);
+        let max_deadline = first + MAX_DEBOUNCE_WAIT;
+        self.deadline = Some((now + DEFAULT_DEBOUNCE_WINDOW).min(max_deadline));
+    }
+
+    fn clear(&mut self) {
+        self.kbs.clear();
+        self.leases = false;
+        self.first_at = None;
+        self.deadline = None;
+    }
 }
 
 /// Runs the debounced OS `notify` watch loop with a low-frequency fallback reconciliation sweep,
@@ -69,25 +115,28 @@ pub(crate) fn run_watch_loop(
     armed: ArmedWatcher,
     fallback_interval_ms: u64,
 ) {
-    let ArmedWatcher { watcher, rx, roots } = armed;
+    let ArmedWatcher {
+        watcher,
+        rx,
+        roots,
+        leases_dir,
+    } = armed;
     let effective_fallback_ms = if fallback_interval_ms == 0 {
         DEFAULT_FALLBACK_SYNC_INTERVAL_MS
     } else {
         fallback_interval_ms.max(100)
     };
     let fallback_interval = Duration::from_millis(effective_fallback_ms);
-    let mut pending_kbs: BTreeSet<String> = BTreeSet::new();
-    let mut first_pending_at: Option<Instant> = None;
-    let mut debounce_deadline: Option<Instant> = None;
+    let mut pending = WatchPending::default();
+    let mut lease_snapshot = snapshot_active_leases(&state);
     let mut next_fallback = Instant::now() + fallback_interval;
     let mut channel_open = true;
 
     while !state.is_shutting_down() {
         let now = Instant::now();
-        let next_wakeup = match debounce_deadline {
-            Some(deadline) => deadline.min(next_fallback),
-            None => next_fallback,
-        };
+        let next_wakeup = pending
+            .deadline
+            .map_or(next_fallback, |d| d.min(next_fallback));
         let wait = next_wakeup
             .saturating_duration_since(now)
             .min(SHUTDOWN_POLL_SLICE);
@@ -95,21 +144,14 @@ pub(crate) fn run_watch_loop(
         if channel_open {
             match rx.recv_timeout(wait) {
                 Ok(ev_res) => {
-                    ingest_notify_result(
-                        ev_res,
-                        &roots,
-                        &mut pending_kbs,
-                        &mut first_pending_at,
-                        &mut debounce_deadline,
-                    );
+                    ingest_notify_result(ev_res, &roots, leases_dir.as_deref(), &mut pending);
                     for _ in 0..MAX_DRAIN_PER_TICK {
                         match rx.try_recv() {
                             Ok(more) => ingest_notify_result(
                                 more,
                                 &roots,
-                                &mut pending_kbs,
-                                &mut first_pending_at,
-                                &mut debounce_deadline,
+                                leases_dir.as_deref(),
+                                &mut pending,
                             ),
                             Err(mpsc::TryRecvError::Empty) => break,
                             Err(mpsc::TryRecvError::Disconnected) => {
@@ -133,17 +175,21 @@ pub(crate) fn run_watch_loop(
         }
 
         let now = Instant::now();
-        if debounce_deadline.is_some_and(|d| now >= d) && !pending_kbs.is_empty() {
-            let kbs: Vec<String> = std::mem::take(&mut pending_kbs).into_iter().collect();
-            first_pending_at = None;
-            debounce_deadline = None;
-            sync_and_broadcast_kbs(&state, Some(&kbs));
+        if pending.deadline.is_some_and(|d| now >= d) && !pending.is_empty() {
+            let kbs: Vec<String> = std::mem::take(&mut pending.kbs).into_iter().collect();
+            let check_leases = pending.leases;
+            pending.clear();
+            if !kbs.is_empty() {
+                sync_and_broadcast_kbs(&state, Some(&kbs));
+            }
+            if check_leases {
+                diff_and_broadcast_leases(&state, &mut lease_snapshot);
+            }
         } else if now >= next_fallback {
             next_fallback = now + fallback_interval;
-            pending_kbs.clear();
-            first_pending_at = None;
-            debounce_deadline = None;
+            pending.clear();
             sync_and_broadcast_kbs(&state, None);
+            diff_and_broadcast_leases(&state, &mut lease_snapshot);
         }
     }
 
@@ -153,25 +199,32 @@ pub(crate) fn run_watch_loop(
 fn ingest_notify_result(
     ev_res: notify::Result<Event>,
     roots: &[WatchedKbRoot],
-    pending_kbs: &mut BTreeSet<String>,
-    first_pending_at: &mut Option<Instant>,
-    debounce_deadline: &mut Option<Instant>,
+    leases_dir: Option<&Path>,
+    pending: &mut WatchPending,
 ) {
-    let matched: Vec<String> = match ev_res {
-        Ok(event) => match_event_to_kbs(roots, &event),
-        Err(_) => roots.iter().map(|r| r.kb.clone()).collect(),
-    };
-    if matched.is_empty() {
-        return;
+    let mut dirty = false;
+    match ev_res {
+        Ok(event) => {
+            if is_leases_db_event(leases_dir, &event) {
+                pending.leases = true;
+                dirty = true;
+            }
+            for kb in match_event_to_kbs(roots, &event) {
+                pending.kbs.insert(kb);
+                dirty = true;
+            }
+        }
+        Err(_) => {
+            for r in roots {
+                pending.kbs.insert(r.kb.clone());
+            }
+            pending.leases = leases_dir.is_some();
+            dirty = !roots.is_empty() || pending.leases;
+        }
     }
-    for kb in matched {
-        pending_kbs.insert(kb);
+    if dirty {
+        pending.arm_debounce();
     }
-    let now = Instant::now();
-    let first = *first_pending_at.get_or_insert(now);
-    let max_deadline = first + MAX_DEBOUNCE_WAIT;
-    let next_deadline = (now + DEFAULT_DEBOUNCE_WINDOW).min(max_deadline);
-    *debounce_deadline = Some(next_deadline);
 }
 
 fn should_process_event_kind(kind: &EventKind) -> bool {

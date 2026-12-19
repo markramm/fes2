@@ -9,7 +9,19 @@ use std::path::Path;
 #[cfg(unix)]
 use std::path::PathBuf;
 #[cfg(unix)]
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(unix)]
 use std::time::Duration;
+
+#[cfg(unix)]
+static CLI_NO_DAEMON: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn set_cli_no_daemon(disabled: bool) {
+    #[cfg(unix)]
+    CLI_NO_DAEMON.store(disabled, Ordering::Relaxed);
+    #[cfg(not(unix))]
+    let _ = disabled;
+}
 
 #[cfg(not(unix))]
 pub fn try_execute_via_daemon(
@@ -26,7 +38,9 @@ pub fn try_execute_via_daemon(
     principal: &Principal,
     request: &Request,
 ) -> Option<Result<Outcome, FesError>> {
-    if std::env::var_os("FES2_NO_DAEMON").is_some_and(|v| v == "1" || v == "true") {
+    if CLI_NO_DAEMON.load(Ordering::Relaxed)
+        || std::env::var_os("FES2_NO_DAEMON").is_some_and(|v| v == "1" || v == "true")
+    {
         return None;
     }
     if matches!(
@@ -35,13 +49,22 @@ pub fn try_execute_via_daemon(
     ) {
         return None;
     }
-    let sock_path = std::env::var_os("FES2_DAEMON_SOCKET")
+    if let Some(explicit_sock) = std::env::var_os("FES2_DAEMON_SOCKET")
         .filter(|s| !s.is_empty())
-        .map(PathBuf::from)?;
+        .map(PathBuf::from)
+    {
+        return match execute_over_unix_socket(&explicit_sock, cwd, principal, request) {
+            Ok(Some(outcome)) => Some(Ok(outcome)),
+            Ok(None) => None,
+            Err(err) => Some(Err(err)),
+        };
+    }
 
-    match execute_over_unix_socket(&sock_path, cwd, principal, request) {
+    let discovered_sock = crate::daemon_registry::discover_matching_socket(cwd)?;
+    match execute_over_unix_socket(&discovered_sock, cwd, principal, request) {
         Ok(Some(outcome)) => Some(Ok(outcome)),
         Ok(None) => None,
+        Err(err) if err.code == ErrorCode::IoError => None,
         Err(err) => Some(Err(err)),
     }
 }

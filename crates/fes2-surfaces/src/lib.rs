@@ -48,10 +48,12 @@ mod daemon_http_rpc;
 mod daemon_http_sse;
 mod daemon_http_wire;
 mod daemon_limits;
+pub mod daemon_registry;
 mod daemon_replay;
 #[cfg(unix)]
 mod daemon_unix;
 pub mod daemon_watch;
+mod daemon_watch_leases;
 pub mod mcp;
 mod mcp_args;
 mod mcp_errors;
@@ -155,6 +157,7 @@ where
         },
     };
 
+    daemon_client::set_cli_no_daemon(cli.no_daemon);
     let transport = TransportCtx {
         cwd: &cwd,
         explicit_cwd: has_explicit_cwd,

@@ -65,6 +65,10 @@ pub struct Cli {
     )]
     pub verbose: bool,
 
+    /// Bypass local daemon socket auto-routing (equivalent to FES2_NO_DAEMON=1)
+    #[arg(long = "no-daemon", global = true, help_heading = "Global Options")]
+    pub no_daemon: bool,
+
     #[command(subcommand)]
     pub command: Commands,
 }
@@ -552,14 +556,16 @@ mod tests {
                 .unwrap(),
             OutputFormat::Text
         );
-
-        let conflict = Cli::try_parse_from(["fes", "--json", "--jsonl", "health"]).unwrap();
-        assert!(conflict.resolve_format_with_env(true, None).is_err());
-
-        let conflict_format =
-            Cli::try_parse_from(["fes", "--format", "text", "--ids", "health"]).unwrap();
-        assert!(conflict_format.resolve_format_with_env(true, None).is_err());
-
+        assert!(Cli::try_parse_from(["fes", "--json", "--jsonl", "health"])
+            .unwrap()
+            .resolve_format_with_env(true, None)
+            .is_err());
+        assert!(
+            Cli::try_parse_from(["fes", "--format", "text", "--ids", "health"])
+                .unwrap()
+                .resolve_format_with_env(true, None)
+                .is_err()
+        );
         assert!(bare.resolve_format_with_env(true, Some("bogus")).is_err());
 
         let parsed_commit = Cli::try_parse_from(["fes", "commit", "a", "-m", "msg"]).unwrap();
@@ -567,7 +573,6 @@ mod tests {
             parsed_commit.command,
             super::Commands::Commit { .. }
         ));
-
         let md_fmt = Cli::try_parse_from(["fes", "--format", "markdown", "tags"]).unwrap();
         assert_eq!(
             md_fmt.resolve_format_with_env(true, None).unwrap(),
@@ -575,25 +580,21 @@ mod tests {
         );
         assert!(matches!(md_fmt.command, super::Commands::Tags(_)));
 
-        assert!(Cli::try_parse_from(["fes", "kb", "list"]).is_ok());
-        assert!(
-            Cli::try_parse_from(["fes", "kb", "add", "mykb", "./kb", "--library", "prod"]).is_ok()
-        );
-        assert!(Cli::try_parse_from(["fes", "kb", "remove", "mykb"]).is_ok());
-        assert!(Cli::try_parse_from(["fes", "kb", "discover", "."]).is_ok());
-        assert!(Cli::try_parse_from([
-            "fes",
-            "kb",
-            "import-v1",
-            "./config.yaml",
-            "--library",
-            "prod",
-            "--dry-run",
-            "--skip-missing",
-        ])
-        .is_ok());
-        assert!(Cli::try_parse_from(["fes", "library", "trust"]).is_ok());
-        assert!(Cli::try_parse_from(["fes", "timeline", "2026-01..2026-12"]).is_ok());
-        assert!(Cli::try_parse_from(["fes", "link", "a", "supports", "b"]).is_ok());
+        for cmd in [
+            "fes kb list",
+            "fes kb add mykb ./kb --library prod",
+            "fes kb remove mykb",
+            "fes kb discover .",
+            "fes kb import-v1 ./config.yaml --library prod --dry-run --skip-missing",
+            "fes library trust",
+            "fes timeline 2026-01..2026-12",
+            "fes link a supports b",
+            "fes --no-daemon health",
+        ] {
+            assert!(
+                Cli::try_parse_from(cmd.split_whitespace()).is_ok(),
+                "cmd failed: {cmd}"
+            );
+        }
     }
 }
