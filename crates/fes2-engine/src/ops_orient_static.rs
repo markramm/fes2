@@ -30,7 +30,7 @@ fn section_texts(sec: &OrientSectionSpec) -> impl Iterator<Item = &str> {
 /// First section of `prof` that depends on a focal entry, if any.
 pub(crate) fn focal_dependent_section(prof: &OrientProfileSpec) -> Option<&OrientSectionSpec> {
     prof.sections.iter().find(|sec| {
-        !matches!(sec.source.as_str(), "entry" | "file")
+        !matches!(sec.source.as_str(), "entry" | "file" | "pack_cards")
             || section_texts(sec).any(|t| t.contains('{'))
     })
 }
@@ -128,6 +128,7 @@ fn run_static_profile(
     let ctx = FocalOrientCtx {
         handle,
         id: "",
+        title: "",
         raw_fields: &raw_fields,
         entry_type: "",
     };

@@ -12,10 +12,12 @@ use crate::ops_orient_budget::{
 };
 use crate::ops_orient_file::{load_file_section_hits, FileSectionCtx};
 use crate::ops_orient_index::{
-    build_orient_read_scope, finish_single_arg_orient, load_hit_for_orient,
-    maybe_claim_orient_lease, resolve_profile_orient_entry, scoped_orient_unreadable,
-    single_arg_fallback_error, summarize_handle_for_orient, summarize_kb_from_index,
-    SingleArgOrientInput,
+    build_orient_read_scope, exec_library_summary_orient, finish_single_arg_orient,
+    load_hit_for_orient, maybe_claim_orient_lease, resolve_profile_orient_entry,
+    scoped_orient_unreadable, single_arg_fallback_error, SingleArgOrientInput,
+};
+use crate::ops_orient_pack_cards::{
+    collect_pack_cards_for_section, maybe_append_focal_pack_cards, PackCardFocal,
 };
 use crate::ops_orient_sources::{
     collect_hub_field_names, extract_direct_field_refs, resolve_entry_refs_from_template,
@@ -118,77 +120,6 @@ fn exec_orient_inner(
     }
 
     exec_library_summary_orient(scoped, index.as_ref(), req)
-}
-
-fn exec_library_summary_orient(
-    scoped: &ScopedLibrary<'_>,
-    index_ref: &SqliteIndex,
-    req: &OrientRequest,
-) -> Result<OrientOutcome, FesError> {
-    let mut kbs = Vec::new();
-    let mut total_epistemic_counts = BTreeMap::new();
-    let mut used_index = false;
-    let orient_scope = build_orient_read_scope(scoped, req.from_index);
-    if let Some(kb_name) = &req.kb {
-        match scoped.resolve_kb_for(Some(kb_name), Capability::Read) {
-            Ok(h) => kbs.push(summarize_handle_for_orient(
-                index_ref,
-                &orient_scope,
-                h,
-                &mut total_epistemic_counts,
-            )?),
-            Err(_)
-                if req.from_index
-                    && scoped.find_unreadable(kb_name).is_some()
-                    && index_ref.has_indexed_kb(kb_name) =>
-            {
-                used_index = true;
-                kbs.push(summarize_kb_from_index(
-                    index_ref,
-                    &orient_scope,
-                    kb_name,
-                    &mut total_epistemic_counts,
-                )?);
-            }
-            Err(err) => return Err(err),
-        }
-    } else {
-        for h in scoped.authorized_handles(Capability::Read) {
-            kbs.push(summarize_handle_for_orient(
-                index_ref,
-                &orient_scope,
-                h,
-                &mut total_epistemic_counts,
-            )?);
-        }
-        if req.from_index {
-            for u in scoped.unreadable_kbs() {
-                if index_ref.has_indexed_kb(&u.kb) {
-                    used_index = true;
-                    kbs.push(summarize_kb_from_index(
-                        index_ref,
-                        &orient_scope,
-                        &u.kb,
-                        &mut total_epistemic_counts,
-                    )?);
-                }
-            }
-        }
-    }
-
-    Ok(OrientOutcome {
-        library: scoped.library_name().to_owned(),
-        profile: None,
-        cold_copy: false,
-        from_index: used_index,
-        kbs,
-        epistemic_counts: total_epistemic_counts,
-        focal_entry: None,
-        lease: None,
-        sections: BTreeMap::new(),
-        left_out: Vec::new(),
-        unreadable_kbs: scoped_orient_unreadable(scoped, req.kb.as_deref()),
-    })
 }
 
 fn prepare_profile_focal(
@@ -312,12 +243,17 @@ fn exec_profile_orient(
         let focal_ctx = FocalOrientCtx {
             handle,
             id: &clean_id,
+            title: &focal.title,
             raw_fields: &raw_focal_fields,
             entry_type: &focal.entry_type,
         };
+        let mut declared_pack_cards = false;
         for sec in &prof.sections {
             if sec.source == "entry" && sec.id.as_deref() == Some("{id}") {
                 continue;
+            }
+            if sec.source == "pack_cards" {
+                declared_pack_cards = true;
             }
             let mut tracker = SectionBudgetTracker {
                 used_words: &mut used_words,
@@ -329,6 +265,16 @@ fn exec_profile_orient(
             if !sec_hits.is_empty() {
                 sections.insert(sec.name.clone(), sec_hits);
             }
+        }
+        if !declared_pack_cards {
+            maybe_append_focal_pack_cards(
+                scoped,
+                index_ref,
+                &scope,
+                (handle.name(), &focal.title, &raw_focal_fields),
+                Some(budget.saturating_sub(used_words)),
+                &mut sections,
+            );
         }
     }
 
@@ -355,6 +301,7 @@ fn exec_profile_orient(
 struct FocalOrientCtx<'a> {
     handle: &'a KbHandle,
     id: &'a str,
+    title: &'a str,
     raw_fields: &'a BTreeMap<String, Value>,
     entry_type: &'a str,
 }
@@ -376,6 +323,13 @@ fn evaluate_profile_section(
             raw_fields: focal.raw_fields,
         };
         load_file_section_hits(&file_ctx, sec, tracker.left_out)?
+    } else if sec.source == "pack_cards" {
+        let card_focal = PackCardFocal {
+            kb: (!focal.id.is_empty()).then_some(focal.handle.name()),
+            title: (!focal.title.is_empty()).then_some(focal.title),
+            fields: focal.raw_fields,
+        };
+        collect_pack_cards_for_section(scoped, index, scope, &card_focal, sec)
     } else {
         let target_refs = resolve_section_targets(scoped, index, scope, focal, sec)?;
         let mut loaded = Vec::new();

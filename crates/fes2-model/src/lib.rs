@@ -39,6 +39,7 @@ mod schema_validate_claimable;
 mod schema_validate_orient;
 pub mod sha256;
 pub mod templates;
+mod templates_software;
 mod templates_vibecheck;
 pub mod version;
 pub mod where_clause;

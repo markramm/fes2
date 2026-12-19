@@ -113,7 +113,7 @@ fn validate_orient_section(prof_name: &str, sec: &OrientSectionSpec) -> Result<(
                 ));
             }
         }
-        "hubs" => {}
+        "hubs" | "pack_cards" => {}
         "file" => {
             if sec.path.as_deref().map(str::trim).is_none_or(str::is_empty) {
                 return Err(FesError::new(
@@ -134,7 +134,7 @@ fn validate_orient_section(prof_name: &str, sec: &OrientSectionSpec) -> Result<(
             return Err(FesError::new(
                 ErrorCode::SchemaMismatch,
                 format!(
-                    "{ctx} has unknown source '{other}'; expected entry, refs, siblings, hubs, or file"
+                    "{ctx} has unknown source '{other}'; expected entry, refs, siblings, hubs, file, or pack_cards"
                 ),
             ));
         }

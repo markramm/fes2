@@ -45,6 +45,7 @@ mod ops_orient;
 mod ops_orient_budget;
 mod ops_orient_file;
 mod ops_orient_index;
+mod ops_orient_pack_cards;
 mod ops_orient_sources;
 mod ops_queue;
 mod ops_queue_durable;

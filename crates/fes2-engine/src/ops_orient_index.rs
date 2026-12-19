@@ -3,6 +3,7 @@ use crate::library::KbHandle;
 use crate::ops_orient_budget::{
     enforce_focal_budget, omit_orient_detail_fields, push_budgeted_hit, FocalBudgetParams,
 };
+use crate::ops_orient_pack_cards::collect_library_pack_cards;
 use crate::ops_read::{locate_entry, locate_indexed_entry};
 use crate::ops_schema::{summarize_schema_relations, summarize_schema_types};
 use fes2_index::{compute_epistemic_summary, summarize_kb_counts, SqliteIndex};
@@ -11,6 +12,83 @@ use fes2_model::{
     KbTypeSummary, LeaseRecord, OrientOutcome, OrientRequest, ReadScope, UnreadableKb,
 };
 use std::collections::BTreeMap;
+
+pub(crate) fn exec_library_summary_orient(
+    scoped: &ScopedLibrary<'_>,
+    index_ref: &SqliteIndex,
+    req: &OrientRequest,
+) -> Result<OrientOutcome, FesError> {
+    let mut kbs = Vec::new();
+    let mut total_epistemic_counts = BTreeMap::new();
+    let mut used_index = false;
+    let orient_scope = build_orient_read_scope(scoped, req.from_index);
+    if let Some(kb_name) = &req.kb {
+        match scoped.resolve_kb_for(Some(kb_name), Capability::Read) {
+            Ok(h) => kbs.push(summarize_handle_for_orient(
+                index_ref,
+                &orient_scope,
+                h,
+                &mut total_epistemic_counts,
+            )?),
+            Err(_)
+                if req.from_index
+                    && scoped.find_unreadable(kb_name).is_some()
+                    && index_ref.has_indexed_kb(kb_name) =>
+            {
+                used_index = true;
+                kbs.push(summarize_kb_from_index(
+                    index_ref,
+                    &orient_scope,
+                    kb_name,
+                    &mut total_epistemic_counts,
+                )?);
+            }
+            Err(err) => return Err(err),
+        }
+    } else {
+        for h in scoped.authorized_handles(Capability::Read) {
+            kbs.push(summarize_handle_for_orient(
+                index_ref,
+                &orient_scope,
+                h,
+                &mut total_epistemic_counts,
+            )?);
+        }
+        if req.from_index {
+            for u in scoped.unreadable_kbs() {
+                if index_ref.has_indexed_kb(&u.kb) {
+                    used_index = true;
+                    kbs.push(summarize_kb_from_index(
+                        index_ref,
+                        &orient_scope,
+                        &u.kb,
+                        &mut total_epistemic_counts,
+                    )?);
+                }
+            }
+        }
+    }
+
+    let sections = if req.kb.is_none() {
+        collect_library_pack_cards(scoped, index_ref, &orient_scope)
+    } else {
+        BTreeMap::new()
+    };
+
+    Ok(OrientOutcome {
+        library: scoped.library_name().to_owned(),
+        profile: None,
+        cold_copy: false,
+        from_index: used_index,
+        kbs,
+        epistemic_counts: total_epistemic_counts,
+        focal_entry: None,
+        lease: None,
+        sections,
+        left_out: Vec::new(),
+        unreadable_kbs: scoped_orient_unreadable(scoped, req.kb.as_deref()),
+    })
+}
 
 pub(crate) fn resolve_profile_orient_entry<'a>(
     scoped: &ScopedLibrary<'a>,
@@ -245,38 +323,14 @@ pub(crate) fn finish_single_arg_orient(
     }
     let mut sections: BTreeMap<String, Vec<EntryHit>> = BTreeMap::new();
     if !input.req.cold_copy {
-        for (_, dst_kb, dst_id) in
-            index.outgoing_links_in_scope(input.kb_name, input.clean_id, input.scope)?
-        {
-            if let Some(hit) =
-                load_hit_for_orient(scoped, index, input.scope, (&dst_kb, &dst_id), &[])
-            {
-                push_budgeted_hit(
-                    &mut sections,
-                    &mut left_out,
-                    &mut used_words,
-                    input.req.budget_words,
-                    "outgoing_links",
-                    hit,
-                );
-            }
-        }
-        for (_, src_kb, src_id) in
-            index.incoming_links_in_scope(input.kb_name, input.clean_id, input.scope)?
-        {
-            if let Some(hit) =
-                load_hit_for_orient(scoped, index, input.scope, (&src_kb, &src_id), &[])
-            {
-                push_budgeted_hit(
-                    &mut sections,
-                    &mut left_out,
-                    &mut used_words,
-                    input.req.budget_words,
-                    "incoming_links",
-                    hit,
-                );
-            }
-        }
+        populate_single_arg_sections(
+            scoped,
+            index,
+            &input,
+            &mut used_words,
+            &mut sections,
+            &mut left_out,
+        )?;
     }
     let (lease, unreadable_kbs) = if input.req.cold_copy {
         (
@@ -302,6 +356,59 @@ pub(crate) fn finish_single_arg_orient(
         left_out,
         unreadable_kbs,
     })
+}
+
+fn populate_single_arg_sections(
+    scoped: &ScopedLibrary<'_>,
+    index: &SqliteIndex,
+    input: &SingleArgOrientInput<'_>,
+    used_words: &mut usize,
+    sections: &mut BTreeMap<String, Vec<EntryHit>>,
+    left_out: &mut Vec<fes2_model::LeftOutItem>,
+) -> Result<(), FesError> {
+    for (_, dst_kb, dst_id) in
+        index.outgoing_links_in_scope(input.kb_name, input.clean_id, input.scope)?
+    {
+        if let Some(hit) = load_hit_for_orient(scoped, index, input.scope, (&dst_kb, &dst_id), &[])
+        {
+            push_budgeted_hit(
+                sections,
+                left_out,
+                used_words,
+                input.req.budget_words,
+                "outgoing_links",
+                hit,
+            );
+        }
+    }
+    for (_, src_kb, src_id) in
+        index.incoming_links_in_scope(input.kb_name, input.clean_id, input.scope)?
+    {
+        if let Some(hit) = load_hit_for_orient(scoped, index, input.scope, (&src_kb, &src_id), &[])
+        {
+            push_budgeted_hit(
+                sections,
+                left_out,
+                used_words,
+                input.req.budget_words,
+                "incoming_links",
+                hit,
+            );
+        }
+    }
+    let rem = input
+        .req
+        .budget_words
+        .map(|b| b.saturating_sub(*used_words));
+    crate::ops_orient_pack_cards::maybe_append_focal_pack_cards(
+        scoped,
+        index,
+        input.scope,
+        (input.kb_name, &input.focal.title, &input.focal.fields),
+        rem,
+        sections,
+    );
+    Ok(())
 }
 
 pub(crate) fn load_hit_for_orient(
