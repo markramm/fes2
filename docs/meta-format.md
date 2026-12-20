@@ -56,9 +56,9 @@ Before checking whether a declaration is legal, parsers **MUST** fold each decla
 
 #### Never-Meta Whole Fields (MUST REFUSE with `SCHEMA_MISMATCH`)
 
-The following 16 canonical fields hold authoritative entry content or identity and **MUST NEVER** be declared whole (nor with dotted non-list syntax):
+The following 17 canonical fields hold authoritative entry content or identity and **MUST NEVER** be declared whole (nor with dotted non-list syntax):
 
-`id`, `type`, `title`, `body`, `links`, `tags`, `date`, `status`, `summary`, `sources`, `claims`, `corrections`, `aliases`, `assignee`, `lifecycle`, `_schema_version`.
+`id`, `type`, `title`, `body`, `links`, `tags`, `date`, `status`, `summary`, `sources`, `claims`, `corrections`, `aliases`, `assignee`, `assigned_at`, `lifecycle`, `_schema_version`.
 
 #### Closed Split-Lists on Never-Meta Fields (MUST REFUSE any other sub-key with `SCHEMA_MISMATCH`)
 
@@ -66,9 +66,9 @@ Only the following sub-keys may be declared using `<field>[].<subkey>` on never-
 
 | Never-meta field | Permitted closed split-list sub-keys | Must stay in frontmatter (examples) |
 | :--- | :--- | :--- |
-| `sources[]` | `verified`, `verified_by`, `archive_url`, `confidence` | `url`, `title`, `publisher`, `date`, `id` |
+| `sources[]` | `verified`, `verified_date`, `verified_by`, `archive_url`, `confidence` | `url`, `title`, `publisher`, `date`, `id` |
 | `claims[]` | `outcome`, `checked`, `read`, `found_by`, `verified_by` | `id`, `assertion`, `value`, `type`, `span` |
-| All other 14 never-meta fields (`id`, `type`, `title`, `body`, `links`, `tags`, `date`, `status`, `summary`, `corrections`, `aliases`, `assignee`, `lifecycle`, `_schema_version`) | **NONE** | Everything (e.g. `links[].note`, `tags[]` are refused) |
+| All other 15 never-meta fields (`id`, `type`, `title`, `body`, `links`, `tags`, `date`, `status`, `summary`, `corrections`, `aliases`, `assignee`, `assigned_at`, `lifecycle`, `_schema_version`) | **NONE** | Everything (e.g. `links[].note`, `tags[]` are refused) |
 
 Non-never-meta fields (e.g. `status_change_log`, `revision_log`, `fact_check_log`, `manuscript_review`, `publish_audit`, `editorial_notes`, `provenance.agent_confidence`, plus named writer tokens `checkpoints`, `reviews`, `qa_assessments`) may be declared whole or by dotted object sub-key (`field.subkey`). List-item `[].<subkey>` syntax is **refused** on any field without a closed split-list (only `sources[]` and `claims[]` allow `[].<subkey>`), preserving the invariant that `value_hash` never depends on `kb.yaml`'s `meta_fields`.
 
@@ -184,7 +184,7 @@ value_hash = "sha256:" + lowercase_hex(SHA-256(utf8(JCS(normalized_value))))
 ### 4.2 Closed Split-Key Exclusion Before Hashing
 
 Before canonicalizing a list item for `value_hash`:
-- For **`sources[]`** items (JSON objects): strip all closed split-list keys (`verified`, `verified_by`, `archive_url`, `confidence`) before calling JCS + SHA-256.
+- For **`sources[]`** items (JSON objects): strip all closed split-list keys (`verified`, `verified_date`, `verified_by`, `archive_url`, `confidence`) before calling JCS + SHA-256.
 - For **`claims[]`** items (JSON objects): strip all closed split-list keys (`outcome`, `checked`, `read`, `found_by`, `verified_by`) before calling JCS + SHA-256.
 - For dotted object splits (e.g. `provenance.agent_confidence`): strip the declared sub-keys for that parent object before calling JCS + SHA-256 (if all keys were stripped, hash `{}`).
 
