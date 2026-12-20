@@ -3,15 +3,13 @@ id: m2b-5-collection-store-backends
 title: "M2b-5: CollectionStore trait and sqlite / log_stream per-KB backends"
 type: backlog_item
 summary: "Extract the CollectionStore storage seam and implement sqlite and log_stream backends alongside markdown_dir, indexing into the shared FTS5, protocol, and epistemic engine."
-blocked_by:
-  - m2b-1-protocol-table-projections
 effort: S
 kind: feature
-milestone: M2
+milestone: M5
 priority: medium
 rank: 40
-status: proposed
-subtask_of: m2b-protocols-query-algebra-and-rest-sse
+status: deferred
+subtask_of: m4-editor-lsp-and-polish
 touches:
   - fes2-model
   - fes2-index

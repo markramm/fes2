@@ -3,12 +3,10 @@ id: m2-core-protocols-queues-and-daemon
 title: "M2: Compiled Protocols, WAL queue leases, role orient, path-scoped commit, daemon service, and MCP"
 type: backlog_item
 kind: epic
-status: planned
+status: done
 milestone: M2
 priority: high
 effort: L
-blocked_by:
-  - m2b-protocols-query-algebra-and-rest-sse
 tracks:
   - adr-0002
   - adr-0003

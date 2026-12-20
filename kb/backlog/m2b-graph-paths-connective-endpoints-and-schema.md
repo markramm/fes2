@@ -5,11 +5,11 @@ type: backlog_item
 summary: "Follow-up from m2b-3 Stage 2/3: implement bounded graph.paths, connective ref_list endpoints and slot validation, neighbor weight/via provenance, and topology visibility in fes schema."
 effort: S
 kind: feature
-milestone: M2
+milestone: M5
 priority: low
 rank: 10
-status: proposed
-subtask_of: m2b-protocols-query-algebra-and-rest-sse
+status: deferred
+subtask_of: m4-editor-lsp-and-polish
 touches:
   - fes2-model
   - fes2-protocols

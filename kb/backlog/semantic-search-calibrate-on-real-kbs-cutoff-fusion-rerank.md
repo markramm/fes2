@@ -4,7 +4,7 @@ title: "Calibrate semantic search on real KBs: configurable cutoff, hybrid fusio
 type: backlog_item
 effort: M
 kind: feature
-milestone: M3
+milestone: M4
 priority: medium
 rank: 0
 status: proposed
@@ -65,7 +65,7 @@ Small hand-labelled sets with one target each; treat as directional.
 - Should the default `--mode` stay `lexical`, or become per-KB (`kb.yaml` `search.default_mode`)?
 - Keep `--rerank` and its model, or drop it until a real corpus shows a gain?
 
-## Acceptance
+## Acceptance Criteria
 
 - Cutoff configurable per KB and per query, and reported in output.
 - An eval harness with at least two real-shaped corpora shows hybrid at least matching the better single leg on hit@1 and MRR.

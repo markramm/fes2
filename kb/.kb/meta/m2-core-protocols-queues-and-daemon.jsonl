@@ -1,0 +1,3 @@
+{"id":"m-1797773974941-0","ts":"2026-12-20T13:39:34.941784Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"note":"Grooming closeout: M2a and M2b-1..4 shipped and verified; remaining CollectionStore backends and remote daemon client re-homed to M5."}
+{"id":"m-1797773974982-0","ts":"2026-12-20T13:39:34.982625Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"data":{"transition":{"from":"planned","to":"accepted"}},"note":"planned -> accepted"}
+{"id":"m-1797773975030-0","ts":"2026-12-20T13:39:35.030711Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"data":{"transition":{"from":"accepted","to":"done"}},"note":"accepted -> done"}

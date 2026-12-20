@@ -3,20 +3,10 @@ id: m3-migration-and-production-cutover
 title: "M3: fes2 migrate, frontmatter log extraction, winning hybrid search, and production cutover"
 type: backlog_item
 kind: milestone
-status: planned
+status: done
 milestone: M3
 priority: high
 effort: L
-blocked_by:
-  - m2-core-protocols-queues-and-daemon
-  - spike-search-backend-benchmark
-  - m3-3-rich-orient-profiles-sources-and-cold-copy
-  - m3-5-registry-cli-and-daily-ux-ergonomics
-  - m3-6-hybrid-semantic-search-integration
-  - m3-ignore-globs-and-migrate-type-normalization
-  - m3-qualify-cross-kb-wikilinks-and-lint-triage
-  - m3-unreadable-kb-resilience-and-cache-path-parity
-  - m3-import-v1-registry-config
 tracks:
   - adr-0001
   - adr-0002

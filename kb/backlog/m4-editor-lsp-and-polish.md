@@ -7,8 +7,6 @@ status: planned
 milestone: M5
 priority: medium
 effort: M
-blocked_by:
-  - m2-core-protocols-queues-and-daemon
 tracks:
   - adr-0002
   - adr-0003

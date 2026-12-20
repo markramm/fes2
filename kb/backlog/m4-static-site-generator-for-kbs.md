@@ -8,7 +8,7 @@ kind: feature
 milestone: M5
 priority: medium
 rank: 1
-status: proposed
+status: deferred
 touches:
   - fes2-index
   - fes2-engine

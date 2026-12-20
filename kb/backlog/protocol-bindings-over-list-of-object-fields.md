@@ -4,7 +4,7 @@ title: Protocol bindings over list-of-object fields (claims figures and dates)
 type: backlog_item
 effort: M
 kind: feature
-milestone: M3
+milestone: M4
 priority: high
 rank: 0
 status: proposed
@@ -52,7 +52,7 @@ Each matching item projects one row, keyed `(kb, id, slot = "claims[<item id or 
 - Should a hit report which item matched?
 - Parsing free-text values (`"$766 million"`, `"October 21, 2026"`): in scope, or only typed numbers and ISO dates?
 
-## Acceptance
+## Acceptance Criteria
 
 - A list-of-objects field projects one protocol row per matching item for `quantifiable` and `temporal`.
 - Docs say plainly which shapes are supported; an unsupported shape (binding a list field to a scalar slot) is a lint error, not silent (overlaps [[m2b-protocol-slot-lint-and-schema-visibility]]).

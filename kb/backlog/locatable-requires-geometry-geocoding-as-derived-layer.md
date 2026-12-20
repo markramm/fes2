@@ -4,10 +4,10 @@ title: "locatable means geometry: require coordinates or a bounding box, and tre
 type: backlog_item
 effort: M
 kind: feature
-milestone: M3
+milestone: M5
 priority: medium
 rank: 0
-status: proposed
+status: deferred
 touches:
   - fes2-protocols
   - fes2-index
@@ -52,7 +52,7 @@ The protocol currently mixes three abilities:
 - **Place spelling variants** ("washington, d.c" / "washington, dc" / "washington dc" / "washington d.c", 562 events) are an identity problem: two strings refer to the same place whether or not anything has coordinates. That belongs with aliases / canonical keys, not geometry.
 - **`IN` quoting** affects every field and is tracked on [[query-errors-instead-of-silent-zero-on-unknown-targets]].
 
-## Acceptance
+## Acceptance Criteria
 
 - `locatable` rows exist only for entries with a geometry; text-only bindings fail lint with a message pointing to FTS and to geocoding.
 - `within` and `intersects` are distinct and documented for areas.

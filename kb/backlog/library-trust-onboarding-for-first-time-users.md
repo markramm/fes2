@@ -4,7 +4,7 @@ title: Library trust onboarding for first-time users (proposal)
 type: backlog_item
 effort: S
 kind: feature
-milestone: M3
+milestone: M4
 priority: low
 rank: 0
 status: proposed
@@ -25,12 +25,14 @@ First-time setup of `.fes2-library.toml` is strict and has a lot of friction: a 
 
 Reported by the companion-tool work as onboarding friction. This is a proposal, not a reproduced bug.
 
+*(Status update: Option 1 guided refusal landed in Wave 7B `0a88b50`; Options 2–3 remain open.)*
+
 ## Options (maintainer's call; containment must not weaken)
 
 1. **Guided first run:** when a refusal is the first for that file, print the exact `fes library trust` command plus one line on why trust exists.
 2. **`fes library trust --check <path>`:** a dry run listing every outside path the file references, before trusting.
 3. **`fes init` / `fes kb add` offer it:** when creating a library that declares external roots, ask (TTY) or print the trust step.
 
-## Acceptance
+## Acceptance Criteria
 
 - Decided option(s) recorded here; a hallway test with a new user reaches a working external archive root without reading docs.

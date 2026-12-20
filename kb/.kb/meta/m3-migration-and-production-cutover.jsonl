@@ -1,0 +1,3 @@
+{"id":"m-1797773975096-0","ts":"2026-12-20T13:39:35.096814Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"note":"Grooming closeout: All 34 M3 subtasks shipped; remaining Format-1 meta interop & L0 parity follow-ups live in M4 alongside active Pyrite interop fixes."}
+{"id":"m-1797773975140-0","ts":"2026-12-20T13:39:35.140075Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"data":{"transition":{"from":"planned","to":"accepted"}},"note":"planned -> accepted"}
+{"id":"m-1797773975185-0","ts":"2026-12-20T13:39:35.185578Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"data":{"transition":{"from":"accepted","to":"done"}},"note":"accepted -> done"}

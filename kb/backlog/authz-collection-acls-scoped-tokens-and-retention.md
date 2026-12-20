@@ -3,8 +3,6 @@ id: authz-collection-acls-scoped-tokens-and-retention
 title: "Authz & Retention: Collection ACLs, verb-scoped tokens, cross-collection leak tests, and ephemeral TTL GC"
 type: backlog_item
 summary: "Implements the full ADR-0010 authorization and retention story on top of the M2b ReadScope/Authorizer seams: declarative policy config, scoped agent/user tokens, cross-collection leak-oracle tests, ephemeral TTL GC, and hard trust-domain index isolation."
-blocked_by:
-  - m2b-protocols-query-algebra-and-rest-sse
 effort: M
 kind: epic
 milestone: M5

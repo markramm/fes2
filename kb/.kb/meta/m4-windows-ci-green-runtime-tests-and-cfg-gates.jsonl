@@ -1,1 +1,2 @@
 {"id":"m-1797602913420-0","ts":"2026-12-18T14:08:33.420881Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"note":"Wave E (747917a) ported PR #3 cfg(unix) gates + Waves A-D daemon test gates + Windows path/symlink runtime fixes; x86_64-pc-windows-gnu clippy -D warnings clean. Awaiting live windows-latest CI verification after push."}
+{"id":"m-1797773975266-0","ts":"2026-12-20T13:39:35.266789Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"data":{"transition":{"from":"proposed","to":"accepted"}},"note":"proposed -> accepted"}

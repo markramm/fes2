@@ -8,11 +8,11 @@ blocked_by:
   - m4-daemon-http-server-and-crate-submodule-reorg
 effort: S
 kind: feature
-milestone: M2
+milestone: M5
 priority: medium
 rank: 6
 status: planned
-subtask_of: m2b-protocols-query-algebra-and-rest-sse
+subtask_of: m4-editor-lsp-and-polish
 touches:
   - fes2-model
   - fes2-engine

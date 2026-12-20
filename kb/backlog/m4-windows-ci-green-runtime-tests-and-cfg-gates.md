@@ -8,7 +8,7 @@ kind: bug
 milestone: M4
 priority: high
 rank: 10
-status: proposed
+status: accepted
 subtask_of: m4-api-ui-readiness-and-public-launch
 touches:
   - fes2-engine
@@ -26,16 +26,17 @@ tags:
 
 ## Problem
 
-Four of five CI jobs (`Format, Code Health & Hygiene`, `ubuntu-latest`, `macos-latest`, and `macOS Case-Insensitive FS & Locking`) pass cleanly, while `Build & Test (windows-latest)` is red:
+Four of five CI jobs (`Format, Code Health & Hygiene`, `ubuntu-latest`, `macos-latest`, and `macOS Case-Insensitive FS & Locking`) pass cleanly, while `Build & Test (windows-latest)` is red.
 
-1. **Clippy / compile gating (PR #3, `fix/windows-clippy-cfg-gates`):** Unix-only daemon socket imports/helpers and Unix-only daemon tests failed Windows `-D warnings` clippy on `main`. PR #3 cleared Windows clippy and full workspace compilation.
-2. **Windows runtime test failures:** On PR #3's first runtime test pass on `windows-latest`, `fes2-engine` stopped at `crates/fes2-engine/tests/engine_invariants.rs:55` (`move_rejects_absolute_parent_and_symlink_escapes_and_enforced_paths`), where skipping Unix symlink creation left `escape-link/evil.md` triggering `SchemaMismatch` (`enforce_path`) instead of `InvalidArgument`. Because CI runs without `--no-fail-fast`, additional Windows path-separator (`\` vs `/`), symlink-privilege, or lock-semantics test assumptions may surface downstream across `fes2-engine` and `fes2-surfaces`.
+Wave E (`747917a`..`f4c8eb7`) merged PR #3's `cfg(unix)` gates, Waves A–D daemon test gates, initial Windows path/symlink runtime fixes, and the 8 MiB MSVC stack fix (`x86_64-pc-windows-gnu clippy -D warnings` clean). Two CI regressions remain:
+1. `crates/fes2-surfaces/tests/m4_leases_watch_and_daemons_registry.rs` needs `#[cfg(unix)]` gating for Windows daemon tests.
+2. `crates/fes2-surfaces/tests/m3_guest_write_and_no_env.rs:412` fails on Windows and needs runtime investigation/fix.
 
 ## Scope
 
-- Integrate PR #3's `cfg(unix)` clippy/compile gates cleanly onto `main` (preserving all ADR-0006 line limits and protected pins).
-- Run `windows-latest` with `--no-fail-fast` (or iteratively on a PR branch) to enumerate every Windows runtime test failure across all 6 crates.
-- Fix real Windows path-handling bugs in library code (e.g., normalizing `\` vs `/` in relative KB paths, canonicalization, or lock semantics) and properly gate Unix-only symlink test assertions where Windows runners lack symlink privileges — never weakening security invariants on Unix.
+- Gate Unix-only daemon assertions in `m4_leases_watch_and_daemons_registry.rs` with `#[cfg(unix)]` (keeping Windows parity on daemon-less client code).
+- Fix the failing Windows test at `crates/fes2-surfaces/tests/m3_guest_write_and_no_env.rs:412` and any remaining Windows path/lock assumptions surfaced on `windows-latest`.
+- Verify `Build & Test (windows-latest)` passes green on `main` without weakening security invariants or protected pins.
 - *(Out of scope for this ticket: porting `fes2 serve` daemon token generation from `/dev/urandom` to `getrandom` and replacing Unix `socketpair` in the HTTP test harness for full Windows daemon support.)*
 
 ## Acceptance Criteria

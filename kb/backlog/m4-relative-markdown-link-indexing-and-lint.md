@@ -8,7 +8,7 @@ kind: feature
 milestone: M5
 priority: medium
 rank: 3
-status: proposed
+status: deferred
 subtask_of: m4-editor-lsp-and-polish
 touches:
   - fes2-patch

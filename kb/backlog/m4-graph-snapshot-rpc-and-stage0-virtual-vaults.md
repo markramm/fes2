@@ -8,7 +8,7 @@ kind: feature
 milestone: M5
 priority: medium
 rank: 2
-status: proposed
+status: deferred
 subtask_of: m4-editor-lsp-and-polish
 touches:
   - fes2-model
@@ -26,8 +26,6 @@ tags:
   - stage0
   - macos
   - ui
-blocked_by:
-  - m4-http-ui-surface-batch-cors-sse-replay-and-schema
 ---
 
 # M4: Single-call `graph.subgraph`/`snapshot` RPC and Stage-0 virtual vault attach

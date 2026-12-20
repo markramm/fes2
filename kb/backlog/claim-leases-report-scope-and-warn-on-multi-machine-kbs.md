@@ -4,7 +4,7 @@ title: "Claims: report where the lease lives, and warn when ephemeral leases can
 type: backlog_item
 effort: S
 kind: feature
-milestone: M3
+milestone: M4
 priority: medium
 rank: 0
 status: proposed
@@ -56,7 +56,7 @@ Also: leases are the only non-derived state in the otherwise disposable cache, s
 
 Decided by the maintainer: **no**. `write_through` stays opt-in. Defaulting it on for KBs with a Git remote would turn every claim into a file write and a commit, a high cost for multi-machine coordination that is outside the intended scope. The warning in item 2 is enough.
 
-## Acceptance
+## Acceptance Criteria
 
 - Lease scope appears in claim and board output (text and JSON).
 - The warning fires for an ephemeral-lease KB with a Git remote, and not for durable or remote-less KBs.

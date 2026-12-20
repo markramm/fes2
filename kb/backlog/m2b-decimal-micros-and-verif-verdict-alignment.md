@@ -5,10 +5,10 @@ type: backlog_item
 summary: "Parse decimal strings directly into value_micros above f64 integer range, reconcile eval_verification_state for resolved/negative verdicts, and add ADR-0006 §2 rustdoc."
 effort: S
 kind: refactor
-milestone: M2
+milestone: M5
 priority: low
 rank: 42
-status: proposed
+status: deferred
 touches:
   - fes2-protocols
   - fes2-index
@@ -20,7 +20,7 @@ tags:
   - m2b
   - protocols
   - epistemics
-subtask_of: m2b-protocols-query-algebra-and-rest-sse
+subtask_of: m4-editor-lsp-and-polish
 ---
 
 # Exact decimal-string `value_micros` parsing, negative verification state alignment, and projection rustdoc

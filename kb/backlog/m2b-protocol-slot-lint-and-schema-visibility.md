@@ -5,10 +5,10 @@ type: backlog_item
 summary: "Validate protocol slot keys in kb.yaml, warn on invalid temporal/coord frontmatter in fes lint, display protocols in fes schema/orient, and clarify fes sync --rebuild."
 effort: S
 kind: feature
-milestone: M2
+milestone: M4
 priority: medium
 rank: 41
-status: proposed
+status: accepted
 touches:
   - fes2-protocols
   - fes2-engine
@@ -20,7 +20,7 @@ tags:
   - protocols
   - lint
   - ux
-subtask_of: m2b-protocols-query-algebra-and-rest-sse
+subtask_of: m4-api-ui-readiness-and-public-launch
 ---
 
 # Protocol slot lint validation, invalid temporal/coord warnings, and `fes schema`/`orient` protocol visibility

@@ -8,7 +8,7 @@ kind: feature
 milestone: M5
 priority: medium
 rank: 5
-status: proposed
+status: deferred
 subtask_of: m4-editor-lsp-and-polish
 touches:
   - fes2-model
@@ -24,8 +24,6 @@ tags:
   - cli
   - security
   - registry
-blocked_by:
-  - m3-image-embed-lint-fix-and-mount-read-only
 ---
 
 # M4: Git-native KB pack CLI (`fes kb install/update/verify`), `.fes2-library.lock`, and freshness/trust metadata

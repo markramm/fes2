@@ -2,16 +2,12 @@
 id: m2b-protocols-query-algebra-and-rest-sse
 title: "M2b: Protocol projections, graph topologies, CollectionStore backends, layered artifacts, and remote daemon"
 type: backlog_item
-blocked_by:
-  - m2b-4-layered-artifacts-and-proviso-ingest
-  - m2b-5-collection-store-backends
-  - m2b-6-remote-daemon-client-and-retention-lint
 effort: L
 kind: milestone
 milestone: M2
 priority: high
 rank: 12
-status: planned
+status: done
 subtask_of: m2-core-protocols-queues-and-daemon
 touches:
   - fes2-model

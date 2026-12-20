@@ -5,10 +5,10 @@ type: backlog_item
 summary: "Decide/implement cross-slot vs OR semantics for mixed quantifiable predicates, batch aggregation queries for large corpora, and support cardinal coordinate suffixes in locatable.within."
 effort: S
 kind: refactor
-milestone: M2
+milestone: M5
 priority: low
 rank: 43
-status: proposed
+status: deferred
 touches:
   - fes2-index
 tracks:
@@ -17,7 +17,7 @@ tags:
   - m2b
   - query
   - performance
-subtask_of: m2b-protocols-query-algebra-and-rest-sse
+subtask_of: m4-editor-lsp-and-polish
 ---
 
 # Clarify mixed scoped/unscoped quantifiable correlation and batch aggregation SQL
