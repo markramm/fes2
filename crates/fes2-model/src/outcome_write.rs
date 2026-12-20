@@ -1,5 +1,6 @@
 use crate::epistemic::{EpistemicState, EpistemicSummary, SpanInfo};
 use crate::meta::{MetaRecord, StaleAnchorDiff, VerificationStatus};
+use crate::meta_kb_meta::KbMetaView;
 use crate::meta_rebuild::MetaRebuildDiagnostic;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -56,6 +57,8 @@ pub struct EntryProjection {
     pub fields: BTreeMap<String, serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meta_fields: Option<BTreeMap<String, serde_json::Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kb_meta: Option<KbMetaView>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub meta_field_stale: Vec<MetaRebuildDiagnostic>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -3,7 +3,7 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use fes2_model::{
-    rebuild_meta_fields, Capability, EntryHit, EntryId, EntryProjection, FesError,
+    rebuild_kb_meta, rebuild_meta_fields, Capability, EntryHit, EntryId, EntryProjection, FesError,
     MetaRecordWithStatus, SkippedMetaLine,
 };
 use fes2_patch::{
@@ -70,6 +70,7 @@ pub(crate) fn hydrate_entry_meta_fields(
     }
     let records = ledger.active_records;
     let rebuilt = rebuild_meta_fields(&proj.fields, &records, &declared);
+    let kb_meta = rebuild_kb_meta(&proj.fields, &proj.body, &records, &declared);
     for st in &rebuilt.stale_records {
         proj.warnings.push(format!(
             "stale meta record '{}' for '{}': {}",
@@ -83,6 +84,7 @@ pub(crate) fn hydrate_entry_meta_fields(
         ));
     }
     proj.meta_fields = Some(rebuilt.fields);
+    proj.kb_meta = Some(kb_meta);
     proj.meta_field_stale = rebuilt.stale_records;
     proj.meta_field_orphaned = rebuilt.orphaned_records;
     Ok(())
@@ -116,6 +118,7 @@ pub(crate) fn hydrate_indexed_entry_meta_fields(
     }
     let records = index.list_meta_records_for_entry(&proj.kb, &proj.id)?;
     let rebuilt = rebuild_meta_fields(&proj.fields, &records, &declared);
+    let kb_meta = rebuild_kb_meta(&proj.fields, &proj.body, &records, &declared);
     for st in &rebuilt.stale_records {
         proj.warnings.push(format!(
             "stale meta record '{}' for '{}': {}",
@@ -129,6 +132,7 @@ pub(crate) fn hydrate_indexed_entry_meta_fields(
         ));
     }
     proj.meta_fields = Some(rebuilt.fields);
+    proj.kb_meta = Some(kb_meta);
     proj.meta_field_stale = rebuilt.stale_records;
     proj.meta_field_orphaned = rebuilt.orphaned_records;
     Ok(())

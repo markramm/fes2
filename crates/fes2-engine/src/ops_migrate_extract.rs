@@ -13,7 +13,7 @@ use fes2_model::{
     extract_list_item_key, extract_source_ref, remove_nested_key, EntryId, ErrorCode, FesError,
     MetaFieldDecl, MetaKind, MetaRecord, PatchOp,
 };
-use fes2_patch::apply_patch_ops;
+use fes2_patch::{apply_patch_ops, try_surgical_strip_list_item_subkeys};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -52,6 +52,7 @@ pub fn extract_declared_meta_from_markdown(
     let entry_ts = entry_default_ts(fm_map);
     let mut records = Vec::new();
     let mut patch_ops = Vec::new();
+    let mut list_strip_plans: Vec<ListStripPlan> = Vec::new();
     let mut clean_fields = fm_map.clone();
     let mut moved_counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut warnings = Vec::new();
@@ -81,6 +82,7 @@ pub fn extract_declared_meta_from_markdown(
             &mut SplitAccum {
                 clean_fields: &mut clean_fields,
                 patch_ops: &mut patch_ops,
+                list_strip_plans: &mut list_strip_plans,
                 records: &mut records,
                 moved_counts: &mut moved_counts,
                 warnings: &mut warnings,
@@ -97,6 +99,7 @@ pub fn extract_declared_meta_from_markdown(
             &mut SplitAccum {
                 clean_fields: &mut clean_fields,
                 patch_ops: &mut patch_ops,
+                list_strip_plans: &mut list_strip_plans,
                 records: &mut records,
                 moved_counts: &mut moved_counts,
                 warnings: &mut warnings,
@@ -118,10 +121,23 @@ pub fn extract_declared_meta_from_markdown(
         })?;
     }
 
+    // F7 & F8: apply surgical in-place sub-key line stripping first so untouched keys, quoting,
+    // comments, and floats (e.g. `2935308.00`) stay byte-for-byte identical; fall back to
+    // `PatchOp::Set` only for flow-syntax lists or unsupported layouts.
+    let mut working = raw_str.to_owned();
+    for (field, removals, expected_items) in list_strip_plans {
+        match try_surgical_strip_list_item_subkeys(&working, &field, &removals, &expected_items)? {
+            Some(edited) => working = edited,
+            None => patch_ops.push(PatchOp::Set {
+                field,
+                value: Value::Array(expected_items),
+            }),
+        }
+    }
     let cleaned_bytes = if patch_ops.is_empty() {
-        raw_str.as_bytes().to_vec()
+        working.into_bytes()
     } else {
-        apply_patch_ops(raw_str, &patch_ops)?.content.into_bytes()
+        apply_patch_ops(&working, &patch_ops)?.content.into_bytes()
     };
     let fm_bytes_before = split_frontmatter_bytes(raw_str.as_bytes()).3;
     let fm_bytes_after = split_frontmatter_bytes(&cleaned_bytes).3;
@@ -170,9 +186,12 @@ fn partition_meta_decls(declared: &[MetaFieldDecl]) -> PartitionedDecls {
     (whole_fields, list_splits, obj_splits)
 }
 
+type ListStripPlan = (String, BTreeMap<usize, BTreeSet<String>>, Vec<Value>);
+
 struct SplitAccum<'a> {
     clean_fields: &'a mut BTreeMap<String, Value>,
     patch_ops: &'a mut Vec<PatchOp>,
+    list_strip_plans: &'a mut Vec<ListStripPlan>,
     records: &'a mut Vec<MetaRecord>,
     moved_counts: &'a mut BTreeMap<String, usize>,
     warnings: &'a mut Vec<String>,
@@ -189,8 +208,14 @@ fn extract_list_split_field(
     let Some(Value::Array(items)) = fm_map.get(field) else {
         return Ok(());
     };
+    let mut key_counts: BTreeMap<String, usize> = BTreeMap::new();
+    for item in items {
+        if let Some(k) = extract_list_item_key(field, item) {
+            *key_counts.entry(k).or_insert(0) += 1;
+        }
+    }
     let mut new_items = items.clone();
-    let mut changed = false;
+    let mut removals: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
 
     for (idx, item) in items.iter().enumerate() {
         let Some(obj) = item.as_object() else {
@@ -213,6 +238,16 @@ fn extract_list_split_field(
             ));
             continue;
         };
+        // F9 (ADR-0055 §3a.6): refuse migrating split sub-keys on duplicate-key items because
+        // ambiguous keys cannot reattach cleanly on rebuild; require explicit disambiguating `id:`.
+        if key_counts.get(&item_key).copied().unwrap_or(0) > 1 {
+            return Err(FesError::new(
+                ErrorCode::ValidationFailed,
+                format!(
+                    "entry '{eid}': duplicate key '{item_key}' in '{field}' prevents safely moving split meta sub-keys; add explicit unique 'id:' to each duplicate item first"
+                ),
+            ));
+        }
         let value_hash = compute_item_value_hash(field, item)?;
         let mut data = BTreeMap::new();
         data.insert("source_key".to_owned(), Value::String(field.to_owned()));
@@ -234,7 +269,7 @@ fn extract_list_split_field(
             *acc.moved_counts.entry(metric_key).or_insert(0) += 1;
             if let Some(new_obj) = new_items[idx].as_object_mut() {
                 new_obj.remove(sk);
-                changed = true;
+                removals.entry(idx).or_default().insert(sk.clone());
             }
         }
         let (kind, verdict) = infer_split_record_kind_and_verdict(field, &extracted_subkeys);
@@ -253,13 +288,11 @@ fn extract_list_split_field(
         }));
     }
 
-    if changed {
-        let new_val = Value::Array(new_items);
-        acc.clean_fields.insert(field.to_owned(), new_val.clone());
-        acc.patch_ops.push(PatchOp::Set {
-            field: field.to_owned(),
-            value: new_val,
-        });
+    if !removals.is_empty() {
+        let new_val = Value::Array(new_items.clone());
+        acc.clean_fields.insert(field.to_owned(), new_val);
+        acc.list_strip_plans
+            .push((field.to_owned(), removals, new_items));
     }
     Ok(())
 }
@@ -353,7 +386,10 @@ fn emit_whole_field_records(
 ) -> usize {
     let kind = if matches!(key, "verification" | "verified" | "verification_log") {
         MetaKind::Verification
-    } else if matches!(key, "work_log" | "updates" | "qa_notes" | "fact_check") {
+    } else if matches!(
+        key,
+        "work_log" | "updates" | "qa_notes" | "fact_check" | "status_change_log"
+    ) {
         MetaKind::WorkLog
     } else {
         MetaKind::PassLog
@@ -361,14 +397,14 @@ fn emit_whole_field_records(
     let before = records.len();
     match val {
         Value::Array(items) => {
-            for (idx, item) in items.iter().enumerate() {
-                if let Some(rec) = build_whole_record(key, item, kind, Some(idx), entry_ts) {
+            for item in items {
+                if let Some(rec) = build_whole_record(key, item, kind, true, entry_ts) {
                     records.push(rec);
                 }
             }
         }
         Value::Object(_) | Value::String(_) | Value::Bool(_) | Value::Number(_) => {
-            if let Some(rec) = build_whole_record(key, val, kind, None, entry_ts) {
+            if let Some(rec) = build_whole_record(key, val, kind, false, entry_ts) {
                 records.push(rec);
             }
         }
@@ -377,26 +413,28 @@ fn emit_whole_field_records(
     records.len().saturating_sub(before)
 }
 
+/// Builds a whole-field meta record in the ADR-0055 `conformance/meta/rebuild/whole-field-history.json`
+/// shape: `data = {"source_key": key, "value": item}` (leaving room for an optional `shape` key).
 fn build_whole_record(
     key: &str,
     item: &Value,
     kind: MetaKind,
-    item_idx: Option<usize>,
+    from_list: bool,
     entry_ts: Option<DateTime<Utc>>,
 ) -> Option<MetaRecord> {
-    let mut data = BTreeMap::new();
     let (verdict, note, rec_ts) = match item {
         Value::Object(map) => {
             if map.is_empty() {
                 return None;
             }
-            for (k, v) in map {
-                data.insert(k.clone(), v.clone());
-            }
-            let verdict = ["verdict", "decision", "outcome"]
-                .into_iter()
-                .find_map(|c| map.get(c).and_then(value_as_trimmed_string))
-                .filter(|s| !s.is_empty());
+            let verdict = (!from_list)
+                .then(|| {
+                    ["verdict", "decision", "outcome"]
+                        .into_iter()
+                        .find_map(|c| map.get(c).and_then(value_as_trimmed_string))
+                        .filter(|s| !s.is_empty())
+                })
+                .flatten();
             let ts = object_timestamp(map, LOG_TS_KEYS).or(entry_ts);
             (verdict, format!("Moved declared {key}"), ts)
         }
@@ -404,26 +442,18 @@ fn build_whole_record(
             if s.trim().is_empty() {
                 return None;
             }
-            data.insert("raw_text".to_owned(), Value::String(s.clone()));
             (
                 None,
                 format!("Moved declared {key}: {}", s.trim()),
                 entry_ts,
             )
         }
-        Value::Bool(b) => {
-            data.insert("value".to_owned(), Value::Bool(*b));
-            (None, format!("Moved declared {key}: {b}"), entry_ts)
-        }
-        Value::Number(n) => {
-            data.insert("value".to_owned(), Value::Number(n.clone()));
-            (None, format!("Moved declared {key}: {n}"), entry_ts)
-        }
+        Value::Bool(b) => (None, format!("Moved declared {key}: {b}"), entry_ts),
+        Value::Number(n) => (None, format!("Moved declared {key}: {n}"), entry_ts),
         Value::Array(arr) => {
             if arr.is_empty() {
                 return None;
             }
-            data.insert("items".to_owned(), item.clone());
             (
                 None,
                 format!("Moved declared {key} ({} items)", arr.len()),
@@ -432,16 +462,9 @@ fn build_whole_record(
         }
         Value::Null => return None,
     };
-    if let Some(prev) = data.get("source_key").cloned() {
-        data.insert("v1_source_key".to_owned(), prev);
-    }
+    let mut data = BTreeMap::new();
     data.insert("source_key".to_owned(), Value::String(key.to_owned()));
-    if let Some(idx) = item_idx {
-        if let Some(prev) = data.get("pass_index").cloned() {
-            data.insert("v1_pass_index".to_owned(), prev);
-        }
-        data.insert("pass_index".to_owned(), Value::Number(idx.into()));
-    }
+    data.insert("value".to_owned(), item.clone());
     Some(make_meta_record(NewMetaSpec {
         kind,
         target: "entry",

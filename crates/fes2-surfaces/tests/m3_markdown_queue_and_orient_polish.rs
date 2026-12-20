@@ -309,6 +309,7 @@ fn sample_entry_projection() -> EntryProjection {
         body_lines: (6, 20),
         fields: BTreeMap::new(),
         meta_fields: None,
+        kb_meta: None,
         meta_field_stale: Vec::new(),
         meta_field_orphaned: Vec::new(),
         epistemic: EpistemicSummary {

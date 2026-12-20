@@ -10,6 +10,7 @@ mod markdown_scan;
 pub mod patcher;
 mod patcher_body;
 mod patcher_list;
+mod patcher_list_split;
 #[cfg(test)]
 mod patcher_tests;
 mod patcher_wikilinks;
@@ -31,6 +32,7 @@ pub use patcher::{
     verify_untouched_frontmatter_keys, LazyParsedEntry, PatchedDocument, RewrittenWikilinks,
     WikilinkResolution, WikilinkRewrite,
 };
+pub use patcher_list_split::try_surgical_strip_list_item_subkeys;
 pub use yaml_emit::{
     create_entry_markdown, format_yaml_key, format_yaml_scalar, format_yaml_top_level_field,
     NewEntrySpec,

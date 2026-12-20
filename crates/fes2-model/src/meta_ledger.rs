@@ -72,6 +72,8 @@ fn looks_like_corrupt_delete_tombstone(raw_line: &str) -> bool {
 /// - Skips blank/whitespace-only lines silently.
 /// - Records non-UTF-8 lines (e.g. a crash-torn multibyte UTF-8 sequence) and malformed JSON lines
 ///   in `skipped_lines` without dropping valid records on other lines.
+/// - Enforces ADR-0055 §3.2 duplicate-id handling: an identical repeated record id is skipped
+///   silently, while a differing repeat with the same id is skipped and reported.
 /// - Slices `active_records` strictly after the latest delete boundary (including a corrupted
 ///   tombstone line carrying `"verdict": "deleted"` or `"tombstone": true`).
 pub fn parse_meta_jsonl_bytes_tolerant(raw: &[u8]) -> ParsedMetaLedger {
@@ -81,6 +83,8 @@ pub fn parse_meta_jsonl_bytes_tolerant(raw: &[u8]) -> ParsedMetaLedger {
     let body = raw.strip_suffix(b"\n").unwrap_or(raw);
     let mut all_records = Vec::new();
     let mut skipped_lines = Vec::new();
+    let mut seen_by_id: std::collections::BTreeMap<String, Value> =
+        std::collections::BTreeMap::new();
     let mut active_start: Option<usize> = None;
 
     for (idx, raw_line) in body.split(|&b| b == b'\n').enumerate() {
@@ -103,8 +107,41 @@ pub fn parse_meta_jsonl_bytes_tolerant(raw: &[u8]) -> ParsedMetaLedger {
             });
             continue;
         };
-        match serde_json::from_str::<MetaRecord>(trimmed_str) {
+        let raw_val = match serde_json::from_str::<Value>(trimmed_str) {
+            Ok(v) => v,
+            Err(err) => {
+                if looks_like_corrupt_delete_tombstone(trimmed_str) {
+                    active_start = Some(all_records.len());
+                }
+                skipped_lines.push(SkippedMetaLine {
+                    line_number: idx + 1,
+                    error: err.to_string(),
+                });
+                continue;
+            }
+        };
+        if let Err(reason) = validate_raw_record_envelope(&raw_val) {
+            if looks_like_corrupt_delete_tombstone(trimmed_str) {
+                active_start = Some(all_records.len());
+            }
+            skipped_lines.push(SkippedMetaLine {
+                line_number: idx + 1,
+                error: reason,
+            });
+            continue;
+        }
+        match serde_json::from_value::<MetaRecord>(raw_val.clone()) {
             Ok(rec) => {
+                if let Some(prev_val) = seen_by_id.get(&rec.id) {
+                    if prev_val != &raw_val {
+                        skipped_lines.push(SkippedMetaLine {
+                            line_number: idx + 1,
+                            error: format!("repeated id {}", rec.id),
+                        });
+                    }
+                    continue;
+                }
+                seen_by_id.insert(rec.id.clone(), raw_val);
                 let is_del = is_delete_boundary_record(&rec);
                 all_records.push(rec);
                 if is_del {
@@ -134,6 +171,25 @@ pub fn parse_meta_jsonl_bytes_tolerant(raw: &[u8]) -> ParsedMetaLedger {
         skipped_lines,
         ended_at_delete_boundary,
     }
+}
+
+fn validate_raw_record_envelope(val: &Value) -> Result<(), String> {
+    let Some(obj) = val.as_object() else {
+        return Err("not_an_object".to_owned());
+    };
+    for key in ["id", "ts", "author", "kind", "target", "note"] {
+        match obj.get(key) {
+            None => return Err(format!("missing {key}")),
+            Some(v) if !v.is_string() => return Err(format!("envelope key '{key}' not a string")),
+            Some(_) => {}
+        }
+    }
+    if let Some(data_val) = obj.get("data") {
+        if !data_val.is_object() {
+            return Err("data not an object".to_owned());
+        }
+    }
+    Ok(())
 }
 
 /// Tolerantly parses a UTF-8 `.kb/meta/<encoded>.jsonl` string (delegating to

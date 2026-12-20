@@ -67,8 +67,10 @@ impl EntryId {
         Ok(Self(raw.to_owned()))
     }
 
-    /// Lenient parser for pre-existing on-disk v1 IDs that may contain uppercase ASCII letters
-    /// or exceed the strict 180-character creation cap (up to `MAX_LENIENT_ENTRY_ID_LEN`).
+    /// Lenient parser for pre-existing on-disk explicit IDs (ADR-0042 / ADR-0055 §4.x):
+    /// preserves uppercase letters, leading `_`, `:`, and other non-control printable characters
+    /// verbatim (up to `MAX_LENIENT_ENTRY_ID_LEN`) while still rejecting path-traversal segments
+    /// (`..`, empty or `.`-prefixed segments, leading/trailing `/`), backslashes, and control chars.
     pub fn parse_lenient(raw: &str) -> Result<Self, FesError> {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
@@ -81,28 +83,21 @@ impl EntryId {
             ));
         }
         if trimmed.contains("..")
+            || trimmed.contains('\\')
             || trimmed
                 .split('/')
                 .any(|seg| seg.is_empty() || seg.starts_with('.'))
         {
-            return Self::parse(trimmed);
-        }
-        let mut chars = trimmed.chars();
-        let Some(first) = chars.next() else {
-            return Self::parse(trimmed);
-        };
-        if !first.is_ascii_alphanumeric() {
             return Err(FesError::new(
                 ErrorCode::InvalidArgument,
-                format!("entry id '{trimmed}' must start with ASCII [A-Za-z0-9]"),
+                format!("entry id '{trimmed}' contains forbidden path segments or backslash"),
             ));
         }
-        for ch in chars {
-            let valid = ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '/' | '-');
-            if !valid {
+        for ch in trimmed.chars() {
+            if ch.is_control() || ch.is_whitespace() {
                 return Err(FesError::new(
                     ErrorCode::InvalidArgument,
-                    format!("entry id '{trimmed}' contains invalid character '{ch}'"),
+                    format!("entry id '{trimmed}' contains whitespace or control character"),
                 ));
             }
         }
@@ -114,11 +109,13 @@ impl EntryId {
     }
 
     /// Returns true when this ID maps to a bounded hashed `.kb/meta/` filename rather than a
-    /// direct `%2F`-encoded filename (used for legacy IDs `> 180` chars or overly long encoded names).
+    /// direct `%2F`-encoded filename (long IDs, overly long encoded names, or direct stems ending
+    /// in `--h<32 hex>` per ADR-0055 §3.2).
     pub fn uses_hashed_meta_filename(&self) -> bool {
+        let direct = encode_direct_meta_stem(&self.0);
         self.0.len() > MAX_ENTRY_ID_LEN
-            || encode_direct_meta_stem(&self.0).len() + ".jsonl".len()
-                > MAX_DIRECT_META_FILENAME_LEN
+            || direct.len() + ".jsonl".len() > MAX_DIRECT_META_FILENAME_LEN
+            || is_hashed_meta_stem_any_case(&direct)
     }
 
     /// Flat `%2F`-encoded `.kb/meta/<encoded-id>.jsonl` filename (ADR-0001 §4).
@@ -239,13 +236,30 @@ pub fn split_entry_ref(raw: &str) -> (Option<&str>, &str) {
     }
 }
 
+/// Classification of a `.kb/meta/` filename under ADR-0055 §3.2.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LedgerNameKind {
+    Direct(String),
+    Hashed,
+    Refused,
+}
+
+fn is_hashed_meta_stem_any_case(stem: &str) -> bool {
+    let Some((_prefix, hex)) = stem.rsplit_once("--h") else {
+        return false;
+    };
+    hex.len() == 32 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 /// Encodes an arbitrary UTF-8 entry ID string into its `.kb/meta/<filename>.jsonl` name
-/// per `docs/meta-format.md` (direct `%`->`%25` / `/`->`%2F` when `<= 180` UTF-8 bytes and
-/// encoded filename `<= 240` bytes; otherwise `<prefix>--h<32-hex fnv1a_128>.jsonl`).
+/// per ADR-0055 §3.2 (`%`->`%25` / `/`->`%2F` when `<= 180` UTF-8 bytes, encoded filename
+/// `<= 240` bytes, and direct stem does not end in `--h<32 hex>`; otherwise
+/// `<prefix>--h<32-hex fnv1a_128>.jsonl`).
 pub fn encode_meta_filename_str(raw: &str) -> String {
     let direct = encode_direct_meta_stem(raw);
     if raw.len() <= MAX_ENTRY_ID_LEN
         && direct.len() + ".jsonl".len() <= MAX_DIRECT_META_FILENAME_LEN
+        && !is_hashed_meta_stem_any_case(&direct)
     {
         let mut out = String::with_capacity(direct.len() + 6);
         out.push_str(&direct);
@@ -268,6 +282,57 @@ pub fn encode_meta_filename_str(raw: &str) -> String {
     }
     let digest = fnv1a_128(raw.as_bytes());
     format!("{prefix}--h{digest:032x}.jsonl")
+}
+
+/// Strictly classifies and decodes a `.kb/meta/` filename under ADR-0055 §3.2:
+/// only `%25` and uppercase `%2F` are accepted in direct names (other `%` escapes including
+/// lowercase `%2f`, raw `/`, missing `.jsonl`, or over-limit direct names are refused).
+pub fn read_adr0055_ledger_name(name: &str) -> LedgerNameKind {
+    let Some(stem) = name.strip_suffix(".jsonl") else {
+        return LedgerNameKind::Refused;
+    };
+    if stem.is_empty() {
+        return LedgerNameKind::Refused;
+    }
+    if is_hashed_meta_stem_any_case(stem) {
+        return LedgerNameKind::Hashed;
+    }
+    let bytes = stem.as_bytes();
+    let mut out = String::with_capacity(stem.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return LedgerNameKind::Refused;
+            }
+            match &bytes[i + 1..i + 3] {
+                b"25" => out.push('%'),
+                b"2F" => out.push('/'),
+                _ => return LedgerNameKind::Refused,
+            }
+            i += 3;
+            continue;
+        }
+        if bytes[i] == b'/' {
+            return LedgerNameKind::Refused;
+        }
+        let Some(ch) = stem[i..].chars().next() else {
+            break;
+        };
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    if encode_meta_filename_str(&out) != name {
+        return LedgerNameKind::Refused;
+    }
+    LedgerNameKind::Direct(out)
+}
+
+/// Unicode case-folded ledger key for comparing whether two IDs share a ledger on
+/// case-insensitive filesystems (ADR-0055 §3.2). Uses `to_uppercase().to_lowercase()` so
+/// Unicode full case-folding pairs like `'ß'` / `'ẞ'` <-> `"ss"` and `'ς'` <-> `'σ'` match.
+pub fn ledger_casefold_key(id: &str) -> String {
+    encode_meta_filename_str(id).to_uppercase().to_lowercase()
 }
 
 /// Single-pass decoder reversing direct `%25`/`%2F`/`%2f` percent-encoding on a `.jsonl` filename.

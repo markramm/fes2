@@ -210,20 +210,28 @@ fn check_scalar_or_ref_value(
     }
     match fspec.field_type {
         FieldType::Select => {
-            let Some(s) = val.as_str() else {
-                return Some(FieldViolation {
-                    field: fname.to_owned(),
-                    message: "select field must be a string".to_owned(),
-                    expected: Some(fspec.options.join(" | ")),
-                    actual: Some(val.to_string()),
-                });
+            let scalar_owned = match val {
+                serde_json::Value::String(s) => s.clone(),
+                serde_json::Value::Number(n) => n.to_string(),
+                serde_json::Value::Bool(b) => b.to_string(),
+                serde_json::Value::Null
+                | serde_json::Value::Array(_)
+                | serde_json::Value::Object(_) => {
+                    return Some(FieldViolation {
+                        field: fname.to_owned(),
+                        message: "select field must be a scalar string, number, or boolean"
+                            .to_owned(),
+                        expected: Some(fspec.options.join(" | ")),
+                        actual: Some(val.to_string()),
+                    });
+                }
             };
-            if !fspec.options.iter().any(|opt| opt == s) {
+            if !fspec.options.iter().any(|opt| opt == &scalar_owned) {
                 return Some(FieldViolation {
                     field: fname.to_owned(),
-                    message: format!("invalid select option '{s}'"),
+                    message: format!("invalid select option '{scalar_owned}'"),
                     expected: Some(fspec.options.join(" | ")),
-                    actual: Some(s.to_owned()),
+                    actual: Some(scalar_owned),
                 });
             }
             None

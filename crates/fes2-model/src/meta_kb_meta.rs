@@ -1,0 +1,401 @@
+//! Canonical ADR-0055 §3.2 / §3a.4 `kb_meta` rebuild projection (`KbMetaView`).
+//!
+//! Matches `conformance/ADAPTER.md` (`meta` / `meta_deleted`) and Pyrite's shared
+//! `conformance/meta/rebuild/*.json` vectors byte-for-byte:
+//! - `fields` contains ONLY values rebuilt from `.kb/meta/` (never file values).
+//! - Explicit `null` in the file wins over ledger records (`#2620`, reported in `both`).
+//! - Whole-field history collects `data.value` in line order (leaving room for optional `shape`).
+//! - Unattached, stale, orphaned, duplicate, current, history, and unknown states are classified
+//!   explicitly without fabricating defaults.
+
+use crate::jcs::{
+    compute_entry_content_hash_from_parts, compute_field_value_hash, compute_item_value_hash,
+};
+use crate::meta::{MetaKind, MetaRecord};
+use crate::meta_decl::MetaFieldDecl;
+use crate::meta_ledger::active_records_after_delete;
+use crate::meta_rebuild::{
+    extract_item_id, extract_source_ref, get_nested_key, insert_nested_key,
+    is_internal_meta_record, value_as_key_str,
+};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Canonical ADR-0055 rebuilt meta view returned on opted-in entries (`kb_meta`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct KbMetaView {
+    pub fields: BTreeMap<String, Value>,
+    pub unknown: Vec<String>,
+    pub current: Vec<String>,
+    pub history: Vec<String>,
+    pub stale: Vec<String>,
+    pub orphaned: Vec<String>,
+    pub duplicates: Vec<String>,
+    pub both: Vec<String>,
+}
+
+struct PartitionedSpecs {
+    whole: BTreeSet<String>,
+    list_subkeys: BTreeMap<String, Vec<String>>,
+    map_subkeys: BTreeMap<String, Vec<Vec<String>>>,
+}
+
+type ItemKeyHash = (Option<String>, Option<String>, Option<String>);
+
+struct RebuildAcc<'a> {
+    frontmatter: &'a BTreeMap<String, Value>,
+    body: &'a str,
+    spec: PartitionedSpecs,
+    item_index: BTreeMap<String, Vec<ItemKeyHash>>,
+    rebuilt_items: BTreeMap<String, Vec<Map<String, Value>>>,
+    rebuilt_maps: BTreeMap<String, Value>,
+    whole_values: BTreeMap<String, Vec<Value>>,
+    content_hash: Option<Option<String>>,
+    out: KbMetaView,
+}
+
+fn partition_specs(declared: &[MetaFieldDecl]) -> PartitionedSpecs {
+    let mut whole = BTreeSet::new();
+    let mut list_subkeys: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut map_subkeys: BTreeMap<String, Vec<Vec<String>>> = BTreeMap::new();
+    for decl in declared {
+        match decl {
+            MetaFieldDecl::Whole(f) => {
+                whole.insert(f.clone());
+            }
+            MetaFieldDecl::ListItemSubKey { field, subkey } => {
+                let entry = list_subkeys.entry(field.clone()).or_default();
+                if !entry.contains(subkey) {
+                    entry.push(subkey.clone());
+                }
+            }
+            MetaFieldDecl::SubKey { field, subkeys } => {
+                let entry = map_subkeys.entry(field.clone()).or_default();
+                if !entry.contains(subkeys) {
+                    entry.push(subkeys.clone());
+                }
+            }
+        }
+    }
+    PartitionedSpecs {
+        whole,
+        list_subkeys,
+        map_subkeys,
+    }
+}
+
+fn push_unique(list: &mut Vec<String>, value: String) {
+    if !list.contains(&value) {
+        list.push(value);
+    }
+}
+
+fn adr0055_record_item_key(field: &str, rec: &MetaRecord) -> Option<(String, bool)> {
+    if field.eq_ignore_ascii_case("sources") {
+        if let Some(id_key) = rec.data.get("item_id").and_then(value_as_key_str) {
+            return Some((id_key, true));
+        }
+        return rec
+            .source_ref
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(|s| (s.to_owned(), false));
+    }
+    rec.data
+        .get("item_id")
+        .and_then(value_as_key_str)
+        .map(|k| (k, true))
+}
+
+fn index_file_list_items(
+    field: &str,
+    items: &[Value],
+) -> (Vec<ItemKeyHash>, Vec<Map<String, Value>>) {
+    let indexed = items
+        .iter()
+        .map(|item| {
+            let explicit_id = extract_item_id(item);
+            let primary_key = if field.eq_ignore_ascii_case("sources") {
+                extract_source_ref(item)
+            } else {
+                explicit_id.clone()
+            };
+            let hash = compute_item_value_hash(field, item).ok();
+            (primary_key, explicit_id, hash)
+        })
+        .collect();
+    let slots = vec![Map::new(); items.len()];
+    (indexed, slots)
+}
+
+/// Rebuilds the canonical ADR-0055 `KbMetaView` from file frontmatter, body, ledger records,
+/// and the type's declared `meta_fields`.
+pub fn rebuild_kb_meta(
+    frontmatter: &BTreeMap<String, Value>,
+    body: &str,
+    records: &[MetaRecord],
+    declared: &[MetaFieldDecl],
+) -> KbMetaView {
+    let spec = partition_specs(declared);
+    let mut item_index = BTreeMap::new();
+    let mut rebuilt_items = BTreeMap::new();
+    for field in spec.list_subkeys.keys() {
+        if let Some(Value::Array(items)) = frontmatter.get(field) {
+            let (idx, slots) = index_file_list_items(field, items);
+            item_index.insert(field.clone(), idx);
+            rebuilt_items.insert(field.clone(), slots);
+        }
+    }
+
+    let mut acc = RebuildAcc {
+        frontmatter,
+        body,
+        spec,
+        item_index,
+        rebuilt_items,
+        rebuilt_maps: BTreeMap::new(),
+        whole_values: BTreeMap::new(),
+        content_hash: None,
+        out: KbMetaView::default(),
+    };
+
+    for rec in active_records_after_delete(records) {
+        if is_internal_meta_record(rec) {
+            continue;
+        }
+        process_single_record(&mut acc, rec);
+    }
+
+    finalize_kb_meta(acc)
+}
+
+fn process_single_record(acc: &mut RebuildAcc<'_>, rec: &MetaRecord) {
+    let source_key = rec.data.get("source_key").and_then(Value::as_str);
+    let has_hash = rec.value_hash.is_some();
+
+    if let Some(sk) = source_key {
+        if acc.spec.whole.contains(sk) && !has_hash {
+            process_whole_record(acc, sk, rec);
+            return;
+        }
+        if acc.spec.list_subkeys.contains_key(sk) {
+            process_list_split_record(acc, sk, rec);
+            return;
+        }
+        if acc.spec.map_subkeys.contains_key(sk) {
+            process_map_split_record(acc, sk, rec);
+            return;
+        }
+        acc.out.history.push(rec.id.clone());
+        return;
+    }
+
+    process_entry_or_field_record(acc, rec);
+}
+
+fn process_whole_record(acc: &mut RebuildAcc<'_>, sk: &str, rec: &MetaRecord) {
+    if acc.frontmatter.contains_key(sk) {
+        push_unique(&mut acc.out.both, sk.to_owned());
+    } else if let Some(val) = rec.data.get("value") {
+        // ADR-0055 whole-field history: append `data.value` in line order
+        // (leaving room for an optional `data.shape` key in future extensions).
+        acc.whole_values
+            .entry(sk.to_owned())
+            .or_default()
+            .push(val.clone());
+    } else {
+        acc.out.history.push(rec.id.clone());
+    }
+}
+
+fn process_list_split_record(acc: &mut RebuildAcc<'_>, sk: &str, rec: &MetaRecord) {
+    let Some(recorded_hash) = rec.value_hash.as_deref() else {
+        acc.out.history.push(rec.id.clone());
+        return;
+    };
+    let Some((key, is_explicit_id)) = adr0055_record_item_key(sk, rec) else {
+        return;
+    };
+    let Some(items) = acc.item_index.get(sk) else {
+        acc.out.orphaned.push(rec.id.clone());
+        return;
+    };
+    let with_key: Vec<usize> = items
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (primary, explicit_id, _))| {
+            let matched = if is_explicit_id {
+                explicit_id.as_deref() == Some(key.as_str())
+            } else {
+                primary.as_deref() == Some(key.as_str())
+            };
+            matched.then_some(i)
+        })
+        .collect();
+    if with_key.is_empty() {
+        acc.out.orphaned.push(rec.id.clone());
+        return;
+    }
+    let hits: Vec<usize> = with_key
+        .into_iter()
+        .filter(|&i| items[i].2.as_deref() == Some(recorded_hash))
+        .collect();
+    if hits.is_empty() {
+        acc.out.stale.push(rec.id.clone());
+        return;
+    }
+    if hits.len() > 1 {
+        acc.out.duplicates.push(rec.id.clone());
+        return;
+    }
+
+    let idx = hits[0];
+    let file_item_obj = acc
+        .frontmatter
+        .get(sk)
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.get(idx))
+        .and_then(Value::as_object);
+    let Some(declared_subs) = acc.spec.list_subkeys.get(sk) else {
+        return;
+    };
+    let Some(slot_list) = acc.rebuilt_items.get_mut(sk) else {
+        return;
+    };
+    for sub in declared_subs {
+        let Some(val) = rec.data.get(sub) else {
+            continue;
+        };
+        if file_item_obj.is_some_and(|fo| fo.contains_key(sub)) {
+            push_unique(&mut acc.out.both, format!("{sk}[{idx}].{sub}"));
+            continue;
+        }
+        slot_list[idx].insert(sub.clone(), val.clone());
+    }
+}
+
+fn process_map_split_record(acc: &mut RebuildAcc<'_>, sk: &str, rec: &MetaRecord) {
+    let Some(recorded_hash) = rec.value_hash.as_deref() else {
+        acc.out.history.push(rec.id.clone());
+        return;
+    };
+    let Some(file_val @ Value::Object(_)) = acc.frontmatter.get(sk) else {
+        acc.out.stale.push(rec.id.clone());
+        return;
+    };
+    let current_hash = compute_field_value_hash(sk, file_val).ok();
+    if current_hash.as_deref() != Some(recorded_hash) {
+        acc.out.stale.push(rec.id.clone());
+        return;
+    }
+    let Some(paths) = acc.spec.map_subkeys.get(sk) else {
+        return;
+    };
+    for path in paths {
+        let joined = path.join(".");
+        let val = rec.data.get(&joined).or_else(|| {
+            (rec.data.get("subkey").and_then(Value::as_str) == Some(joined.as_str()))
+                .then(|| rec.data.get("value"))
+                .flatten()
+        });
+        let Some(val) = val else {
+            continue;
+        };
+        if get_nested_key(file_val, path).is_some() {
+            push_unique(&mut acc.out.both, format!("{sk}.{joined}"));
+            continue;
+        }
+        let target_map = acc
+            .rebuilt_maps
+            .entry(sk.to_owned())
+            .or_insert_with(|| Value::Object(Map::new()));
+        insert_nested_key(target_map, path, val.clone());
+    }
+}
+
+fn process_entry_or_field_record(acc: &mut RebuildAcc<'_>, rec: &MetaRecord) {
+    let judges = rec.target.starts_with("field:")
+        || (rec.target == "entry"
+            && matches!(
+                rec.kind,
+                MetaKind::Review | MetaKind::Verification | MetaKind::Challenge
+            ));
+    let Some(recorded_hash) = rec.value_hash.as_deref() else {
+        acc.out.history.push(rec.id.clone());
+        return;
+    };
+    if !judges {
+        acc.out.history.push(rec.id.clone());
+        return;
+    }
+    let current_hash = if let Some(fname) = rec.target.strip_prefix("field:") {
+        acc.frontmatter
+            .get(fname)
+            .and_then(|v| compute_field_value_hash(fname, v).ok())
+    } else {
+        if acc.content_hash.is_none() {
+            acc.content_hash =
+                Some(compute_entry_content_hash_from_parts(acc.frontmatter, acc.body).ok());
+        }
+        acc.content_hash.as_ref().and_then(Clone::clone)
+    };
+    if current_hash.as_deref() == Some(recorded_hash) {
+        acc.out.current.push(rec.id.clone());
+    } else {
+        acc.out.stale.push(rec.id.clone());
+    }
+}
+
+fn finalize_kb_meta(mut acc: RebuildAcc<'_>) -> KbMetaView {
+    for (name, items) in acc.whole_values {
+        acc.out.fields.insert(name, Value::Array(items));
+    }
+    for (name, slots) in acc.rebuilt_items {
+        if slots.iter().any(|m| !m.is_empty()) {
+            let arr = slots.into_iter().map(Value::Object).collect();
+            acc.out.fields.insert(name, Value::Array(arr));
+        }
+    }
+    for (name, map_val) in acc.rebuilt_maps {
+        acc.out.fields.insert(name, map_val);
+    }
+
+    for (field, subs) in &acc.spec.list_subkeys {
+        let Some(Value::Array(items)) = acc.frontmatter.get(field) else {
+            continue;
+        };
+        let rebuilt_arr = acc.out.fields.get(field).and_then(Value::as_array);
+        for (idx, item) in items.iter().enumerate() {
+            let Some(file_obj) = item.as_object() else {
+                continue;
+            };
+            let rebuilt_obj = rebuilt_arr
+                .and_then(|a| a.get(idx))
+                .and_then(Value::as_object);
+            for sub in subs {
+                let in_file = file_obj.contains_key(sub);
+                let in_ledger = rebuilt_obj.is_some_and(|ro| ro.contains_key(sub));
+                if !in_file && !in_ledger {
+                    acc.out.unknown.push(format!("{field}[{idx}].{sub}"));
+                }
+            }
+        }
+    }
+    for (field, paths) in &acc.spec.map_subkeys {
+        let Some(file_val @ Value::Object(_)) = acc.frontmatter.get(field) else {
+            continue;
+        };
+        let rebuilt_val = acc.out.fields.get(field);
+        for path in paths {
+            let in_file = get_nested_key(file_val, path).is_some();
+            let in_ledger = rebuilt_val.is_some_and(|rv| get_nested_key(rv, path).is_some());
+            if !in_file && !in_ledger {
+                acc.out.unknown.push(format!("{field}.{}", path.join(".")));
+            }
+        }
+    }
+
+    acc.out
+}

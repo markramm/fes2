@@ -14,6 +14,7 @@ pub mod jcs;
 pub mod json_schema;
 pub mod meta;
 pub mod meta_decl;
+pub mod meta_kb_meta;
 pub mod meta_ledger;
 pub mod meta_rebuild;
 pub mod outcome;
@@ -63,8 +64,8 @@ pub use claims::{
 pub use epistemic::{CompromisedDep, EpistemicState, EpistemicSummary, MatchVerdict, SpanInfo};
 pub use error::{ErrorCode, ExitCategory, FesError, FieldViolation};
 pub use id::{
-    decode_direct_meta_filename_str, encode_meta_filename_str, meta_filenames_collide_ci,
-    split_entry_ref, EntryId,
+    decode_direct_meta_filename_str, encode_meta_filename_str, ledger_casefold_key,
+    meta_filenames_collide_ci, read_adr0055_ledger_name, split_entry_ref, EntryId, LedgerNameKind,
 };
 pub use jcs::{
     canonical_json_sha256, compute_entry_content_hash, compute_field_value_hash,
@@ -80,9 +81,10 @@ pub use meta_decl::{
     closed_split_keys_for_field, default_meta_fields_for_type, fold_canonical_key,
     is_meta_writer_token, is_never_meta_field, parse_and_validate_meta_field_decl,
     parse_and_validate_meta_field_list, MetaFieldDecl, MetaFieldsConfig, CLAIMS_CLOSED_SPLIT_KEYS,
-    CONTENT_HASH_EXCLUDED_NEVER_META, DEFAULT_META_FIELDS, META_WRITER_TOKENS, NEVER_META_FIELDS,
-    SOURCES_CLOSED_SPLIT_KEYS,
+    CONTENT_HASH_EXCLUDED_NEVER_META, DEFAULT_META_FIELDS, DEFAULT_TASK_META_FIELDS,
+    META_WRITER_TOKENS, NEVER_META_FIELDS, SOURCES_CLOSED_SPLIT_KEYS,
 };
+pub use meta_kb_meta::{rebuild_kb_meta, KbMetaView};
 pub use meta_rebuild::{
     active_records_after_delete, compute_object_split_value_hash, extract_item_id,
     extract_list_item_key, extract_record_item_key, extract_source_ref,

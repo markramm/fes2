@@ -287,8 +287,19 @@ pub(crate) fn locate_entry<'a>(
     raw_id: &str,
     cap: Capability,
 ) -> Result<(&'a KbHandle, String, String), FesError> {
-    let (prefix_kb, id_or_path) = fes2_model::split_entry_ref(raw_id);
-    let effective_kb = prefix_kb.or(kb_opt);
+    let (prefix_kb, split_tail) = fes2_model::split_entry_ref(raw_id);
+    // An explicit ADR-0042 entry ID may itself contain `:` (e.g. `draft-conductor:foo:0`).
+    // Treat `<prefix>:<tail>` as a KB-qualified handle only when `<prefix>` is a readable KB;
+    // otherwise resolve `raw_id` as a bare ID first, falling back to `<prefix>` resolution on miss.
+    let prefix_is_readable_kb =
+        prefix_kb.is_some_and(|pkb| scoped.resolve_kb_for(Some(pkb), Capability::Read).is_ok());
+    let (effective_kb, id_or_path) = if prefix_is_readable_kb {
+        (prefix_kb, split_tail)
+    } else if kb_opt.is_some() {
+        (kb_opt, raw_id)
+    } else {
+        (None, raw_id)
+    };
     if is_md_path_ref(id_or_path) {
         if let Some(res) = try_locate_by_rel_path(scoped, index, effective_kb, id_or_path, cap)? {
             return Ok(res);
@@ -316,7 +327,12 @@ pub(crate) fn locate_entry<'a>(
         }
     }
     match matches.len() {
-        0 => Err(entry_not_found_in_library(scoped, id_or_path)),
+        0 => {
+            if let Some(pkb) = prefix_kb {
+                let _ = scoped.resolve_kb_for(Some(pkb), Capability::Read)?;
+            }
+            Err(entry_not_found_in_library(scoped, id_or_path))
+        }
         1 => {
             let (h, paths) = matches.remove(0);
             scoped.require_capability(h.name(), cap)?;
@@ -410,8 +426,17 @@ pub(crate) fn locate_indexed_entry(
     raw_id: &str,
     cap: Capability,
 ) -> Result<(String, String), FesError> {
-    let (prefix_kb, id_or_path) = fes2_model::split_entry_ref(raw_id);
-    let effective_kb = prefix_kb.or(kb_opt);
+    let (prefix_kb, split_tail) = fes2_model::split_entry_ref(raw_id);
+    let prefix_is_accessible = prefix_kb.is_some_and(|pkb| {
+        ensure_indexed_kb_accessible(scoped, index, pkb, Capability::Read).is_ok()
+    });
+    let (effective_kb, id_or_path) = if prefix_is_accessible {
+        (prefix_kb, split_tail)
+    } else if kb_opt.is_some() {
+        (kb_opt, raw_id)
+    } else {
+        (None, raw_id)
+    };
     if let Some(kb) = effective_kb {
         ensure_indexed_kb_accessible(scoped, index, kb, cap)?;
         return resolve_single_indexed_kb(index, kb, id_or_path);

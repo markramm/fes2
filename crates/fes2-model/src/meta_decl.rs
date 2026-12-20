@@ -57,22 +57,17 @@ pub const CONTENT_HASH_EXCLUDED_NEVER_META: &[&str] = &[
 /// Named writer tokens permitted in `meta_fields` (ADR-0055 #15).
 pub const META_WRITER_TOKENS: &[&str] = &["checkpoints", "reviews", "qa_assessments"];
 
-/// Core default `meta_fields` declarations applied by `meta_fields: defaults` on every type.
-pub const DEFAULT_META_FIELDS: &[&str] = &[
-    "reviews",
-    "qa_assessments",
-    "revision_log",
+/// Core default `meta_fields` declarations applied by `meta_fields: defaults` on every type
+/// (ADR-0055 ruling 2026-12-20 / Pyrite PR #2640: conservative list, zero split sub-keys).
+pub const DEFAULT_META_FIELDS: &[&str] = &["created_at", "updated_at", "reviews", "qa_assessments"];
+
+/// Additional default `meta_fields` declarations applied by `meta_fields: defaults` on `task`
+/// entries (ADR-0055 ruling 2026-12-20 / Pyrite PR #2640).
+pub const DEFAULT_TASK_META_FIELDS: &[&str] = &[
     "status_change_log",
-    "sources[].verified",
-    "sources[].verified_date",
-    "sources[].verified_by",
-    "sources[].archive_url",
-    "sources[].confidence",
-    "claims[].outcome",
-    "claims[].checked",
-    "claims[].read",
-    "claims[].found_by",
-    "claims[].verified_by",
+    "agent_context",
+    "evidence",
+    "checkpoints",
 ];
 
 /// Returns `true` when `token` names one of the three ADR-0055 #15 writer defaults
@@ -82,14 +77,21 @@ pub fn is_meta_writer_token(token: &str) -> bool {
     META_WRITER_TOKENS.contains(&folded.as_str())
 }
 
-/// Returns the default `meta_fields` declaration list for a type (`checkpoints` is included on
-/// `task` / `claimable` types; `reviews`, `qa_assessments`, and core split/log defaults on all).
-pub fn default_meta_fields_for_type(is_task_or_claimable: bool) -> Vec<String> {
-    let mut out = Vec::with_capacity(DEFAULT_META_FIELDS.len() + 1);
-    if is_task_or_claimable {
-        out.push("checkpoints".to_owned());
-    }
+/// Returns the conservative default `meta_fields` declaration list for a type:
+/// `created_at`, `updated_at`, `reviews`, `qa_assessments` on every type, plus
+/// `status_change_log`, `agent_context`, `evidence`, `checkpoints` on `task` types.
+pub fn default_meta_fields_for_type(is_task: bool) -> Vec<String> {
+    let cap = DEFAULT_META_FIELDS.len()
+        + if is_task {
+            DEFAULT_TASK_META_FIELDS.len()
+        } else {
+            0
+        };
+    let mut out = Vec::with_capacity(cap);
     out.extend(DEFAULT_META_FIELDS.iter().map(|s| (*s).to_owned()));
+    if is_task {
+        out.extend(DEFAULT_TASK_META_FIELDS.iter().map(|s| (*s).to_owned()));
+    }
     out
 }
 

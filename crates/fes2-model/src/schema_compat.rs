@@ -50,12 +50,50 @@ pub fn default_epistemic_role(relation_name: &str) -> Option<EpistemicRole> {
     }
 }
 
+/// Deserializes select/enum options while accepting YAML scalar numbers or booleans as strings.
+fn deserialize_scalar_string_vec<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Vec::<serde_json::Value>::deserialize(deserializer)?
+        .into_iter()
+        .map(|item| match item {
+            serde_json::Value::String(s) => Ok(s),
+            serde_json::Value::Number(n) => Ok(n.to_string()),
+            serde_json::Value::Bool(b) => Ok(b.to_string()),
+            serde_json::Value::Null
+            | serde_json::Value::Array(_)
+            | serde_json::Value::Object(_) => Err(serde::de::Error::custom(format!(
+                "expected scalar option value, got {item}"
+            ))),
+        })
+        .collect()
+}
+
+fn resolve_select_options(opts: Vec<String>, vals: Vec<String>, enums: Vec<String>) -> Vec<String> {
+    if !opts.is_empty() {
+        opts
+    } else if !vals.is_empty() {
+        vals
+    } else {
+        enums
+    }
+}
+
 #[derive(Deserialize)]
 struct RawFieldItemSpec {
     #[serde(rename = "type")]
     raw_type: String,
-    #[serde(default, alias = "values")]
+    #[serde(default, deserialize_with = "deserialize_scalar_string_vec")]
     options: Vec<String>,
+    #[serde(default, deserialize_with = "deserialize_scalar_string_vec")]
+    values: Vec<String>,
+    #[serde(
+        default,
+        rename = "enum",
+        deserialize_with = "deserialize_scalar_string_vec"
+    )]
+    enum_values: Vec<String>,
     #[serde(default)]
     target_types: Vec<String>,
     #[serde(default)]
@@ -78,7 +116,7 @@ impl<'de> Deserialize<'de> for FieldItemSpec {
         };
         Ok(Self {
             item_type,
-            options: raw.options,
+            options: resolve_select_options(raw.options, raw.values, raw.enum_values),
             target_types: raw.target_types,
             properties: raw.properties,
             items: raw.items,
@@ -96,8 +134,16 @@ struct RawFieldSpec {
     required: bool,
     #[serde(default)]
     detail: bool,
-    #[serde(default, alias = "values")]
+    #[serde(default, deserialize_with = "deserialize_scalar_string_vec")]
     options: Vec<String>,
+    #[serde(default, deserialize_with = "deserialize_scalar_string_vec")]
+    values: Vec<String>,
+    #[serde(
+        default,
+        rename = "enum",
+        deserialize_with = "deserialize_scalar_string_vec"
+    )]
+    enum_values: Vec<String>,
     #[serde(default)]
     default: Option<serde_json::Value>,
     #[serde(default)]
@@ -128,7 +174,7 @@ impl<'de> Deserialize<'de> for FieldSpec {
             field_type,
             required: raw.required,
             detail: raw.detail,
-            options: raw.options,
+            options: resolve_select_options(raw.options, raw.values, raw.enum_values),
             default: raw.default,
             format: raw.format,
             items: raw.items,
@@ -429,26 +475,26 @@ impl KbSchema {
     }
 
     /// Returns parsed, deduplicated effective `meta_fields` declarations for `entry_type`
-    /// per ADR-0055 #15:
+    /// per ADR-0055 #15 & 2026-12-20 ruling:
     /// - Omitted on both KB and type -> empty (no opt-in; nothing moves).
     /// - Per-type `meta_fields` overrides KB-level `meta_fields` (`[]` opts a type back out even
     ///   when top-level `meta_fields: defaults` is configured).
-    /// - `defaults` expands to core defaults (`reviews`, `qa_assessments`, split/log defaults) plus
-    ///   `checkpoints` on `task` / `claimable` types.
+    /// - `defaults` expands conservatively (`created_at`, `updated_at`, `reviews`, `qa_assessments`
+    ///   on every type; plus `status_change_log`, `agent_context`, `evidence`, `checkpoints` on
+    ///   `task`; zero split sub-keys).
     pub fn effective_meta_fields(
         &self,
         entry_type: Option<&str>,
     ) -> Vec<crate::meta_decl::MetaFieldDecl> {
         let tspec = entry_type.and_then(|t| self.types.get(t));
-        let is_task_or_claimable = entry_type.is_some_and(|t| t.eq_ignore_ascii_case("task"))
-            || tspec.is_some_and(|t| t.protocols.claimable.is_some());
+        let is_task = entry_type.is_some_and(|t| t.eq_ignore_ascii_case("task"));
         let chosen = tspec
             .and_then(|t| t.meta_fields.as_ref())
             .or(self.meta_fields.as_ref());
         let raw = match chosen {
             None => return Vec::new(),
             Some(crate::meta_decl::MetaFieldsConfig::Defaults) => {
-                crate::meta_decl::default_meta_fields_for_type(is_task_or_claimable)
+                crate::meta_decl::default_meta_fields_for_type(is_task)
             }
             Some(crate::meta_decl::MetaFieldsConfig::Explicit(list)) => list.clone(),
         };

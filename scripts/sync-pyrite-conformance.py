@@ -31,6 +31,9 @@ def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+VECTOR_CLASSES = ("hash", "filename", "parse", "rebuild")
+
+
 def collect_pyrite_files(pyrite_dir: Path) -> dict[str, Path]:
     conf = pyrite_dir / "conformance"
     meta_lists = conf / "meta-lists.json"
@@ -40,11 +43,15 @@ def collect_pyrite_files(pyrite_dir: Path) -> dict[str, Path]:
             f"error: '{pyrite_dir}' does not contain conformance/meta-lists.json and conformance/meta/hash/"
         )
     files: dict[str, Path] = {"meta-lists.json": meta_lists}
-    for p in sorted(hash_dir.iterdir()):
-        if p.name.startswith("."):
+    for cls in VECTOR_CLASSES:
+        cls_dir = conf / "meta" / cls
+        if not cls_dir.is_dir():
             continue
-        if p.is_file() and p.suffix == ".json":
-            files[f"meta/hash/{p.name}"] = p
+        for p in sorted(cls_dir.iterdir()):
+            if p.name.startswith("."):
+                continue
+            if p.is_file() and p.suffix == ".json":
+                files[f"meta/{cls}/{p.name}"] = p
     return files
 
 
@@ -66,7 +73,8 @@ def cmd_sync(pyrite_dir: Path) -> int:
 
     if DEST_ROOT.exists():
         shutil.rmtree(DEST_ROOT)
-    (DEST_ROOT / "meta" / "hash").mkdir(parents=True, exist_ok=True)
+    for cls in VECTOR_CLASSES:
+        (DEST_ROOT / "meta" / cls).mkdir(parents=True, exist_ok=True)
 
     digests: dict[str, str] = {}
     for rel, src in src_files.items():
@@ -78,7 +86,13 @@ def cmd_sync(pyrite_dir: Path) -> int:
     manifest = {
         "source_repo": "pyrite-wiki/pyrite",
         "source_commit": commit,
-        "paths": ["conformance/meta-lists.json", "conformance/meta/hash/*.json"],
+        "paths": [
+            "conformance/meta-lists.json",
+            "conformance/meta/hash/*.json",
+            "conformance/meta/filename/*.json",
+            "conformance/meta/parse/*.json",
+            "conformance/meta/rebuild/*.json",
+        ],
         "files": digests,
     }
     MANIFEST_PATH.write_text(json.dumps(manifest, indent=2, sort_keys=False) + "\n", encoding="utf-8")

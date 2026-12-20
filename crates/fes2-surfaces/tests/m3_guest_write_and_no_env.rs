@@ -409,11 +409,21 @@ fn cli_host_config_rewrite_protection_for_mcp_setup() {
         &["mcp-setup", "--project", "--force", "--format", "yaml"],
     );
     assert_eq!(mc_fix, 0, "stderr: {me_fix}");
+    let m_fix_yaml = fes2_model::yaml::parse_value(&m_fix_out).expect("parse yaml output");
+    assert_eq!(
+        m_fix_yaml["ok"],
+        Value::Bool(true),
+        "yaml output must preserve ok: true envelope: {m_fix_out}"
+    );
     assert!(
-        m_fix_out.contains("ok: true")
-            && m_fix_out.contains("written:")
-            && m_fix_out.contains("replaced: unparseable .mcp.json"),
-        "yaml output must preserve ok/written/replaced envelope: {m_fix_out}"
+        m_fix_yaml["written"].as_str().is_some(),
+        "yaml output must preserve written path: {m_fix_out}"
+    );
+    assert!(
+        m_fix_yaml["replaced"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("unparseable .mcp.json")),
+        "yaml output must preserve replaced envelope: {m_fix_out}"
     );
 }
 

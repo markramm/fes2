@@ -37,7 +37,7 @@ types:
 - **L0 durability invariant:** Deleting `<kb>/.kb/` completely must **never** make Markdown entries unreadable. Content reads without `--with-meta-fields` return identical entry content whether `.kb/` exists or not.
 - **`meta_fields: defaults | [...]`**: Declared at KB top level (`meta_fields:`) and/or per type (`types.<type>.meta_fields:`).
   - **Omitted**: no opt-in; nothing moves out of frontmatter.
-  - **`meta_fields: defaults`** (top-level or per-type): opts into the core defaults (`reviews`, `qa_assessments`, `revision_log`, `status_change_log`, and closed split-list keys on `sources[]` and `claims[]`), plus `checkpoints` on `task` / `claimable` types.
+  - **`meta_fields: defaults`** (top-level or per-type): opts into the conservative ADR-0055 defaults — `created_at`, `updated_at`, `reviews`, and `qa_assessments` on every type, plus `status_change_log`, `agent_context`, `evidence`, and `checkpoints` on `task` types (no split sub-keys; a KB that wants split sub-keys or other fields declares them explicitly).
   - **Explicit list `[...]`**: replaces defaults for that KB or type. An explicit empty list `types.<type>.meta_fields: []` opts that type back **out** even when top-level `meta_fields: defaults` is set.
   - **Named writer tokens**: Three default tokens name a writer rather than a frontmatter key: `checkpoints` (on tasks/claimable types), `reviews`, and `qa_assessments`.
   - Supported path syntaxes:

@@ -159,10 +159,13 @@ def cmd_list(kb_dir: str) -> dict:
 
 
 def cmd_read(kb_dir: str, rel_path: str) -> dict:
-    # Request `--include all` so opt-in frontmatter detail fields (e.g. `claims`
-    # and any `detail: true` field) are emitted in `entry["fields"]`. Note that
-    # `--with-meta-fields` is NOT passed, so `.kb/meta/` is never merged into `fields`.
-    code, entry = run_fes(kb_dir, "get", "--include", "all", rel_path, ok=(0, 1, 2, 3, 4, 5))
+    # Request `--include all --with-meta-fields` so opt-in frontmatter detail
+    # fields (e.g. `claims`) are emitted in `entry["fields"]` and ADR-0055
+    # `kb_meta` is emitted separately for opted-in types without ever mixing
+    # `.kb/meta/` into `entry["fields"]`.
+    code, entry = run_fes(
+        kb_dir, "get", "--include", "all", "--with-meta-fields", rel_path, ok=(0, 1, 2, 3, 4, 5)
+    )
     if code != 0 or "error" in entry:
         err = entry.get("error", {})
         msg = err.get("message") or str(entry)
@@ -202,13 +205,17 @@ def cmd_read(kb_dir: str, rel_path: str) -> dict:
             else:
                 links.append({"via": "links", "target": edge["id"], "kb": kb_val, "relation": rel})
 
-    return {
+    out: dict = {
         "id": entry_id,
         "type": entry_type,
         "frontmatter": fields,
         "body": body,
         "links": links,
     }
+    kb_meta = entry.get("kb_meta")
+    if isinstance(kb_meta, dict):
+        out["meta"] = kb_meta
+    return out
 
 
 def _strip_yaml_quotes(raw: str) -> str:

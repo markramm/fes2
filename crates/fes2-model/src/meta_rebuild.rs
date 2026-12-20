@@ -166,27 +166,16 @@ fn rebuild_whole_field(
     live: &[&MetaRecord],
     out: &mut RebuiltMetaFields,
 ) {
+    if frontmatter.contains_key(field) {
+        return;
+    }
     let mut matched: Vec<(usize, &MetaRecord)> = Vec::new();
     for (pos, rec) in live.iter().enumerate() {
         if record_source_key(rec) != Some(field) {
             continue;
         }
-        if let Some(expected_fm_val) = frontmatter.get(field) {
-            if let Some(vh) = rec.value_hash.as_deref() {
-                if let Ok(cur_hash) = jcs_sha256_value_hash(expected_fm_val) {
-                    if vh != cur_hash {
-                        out.stale_records.push(MetaRebuildDiagnostic {
-                            record_id: rec.id.clone(),
-                            field: field.to_owned(),
-                            item_key: None,
-                            reason: format!(
-                                "value_hash mismatch (recorded {vh}, current {cur_hash})"
-                            ),
-                        });
-                        continue;
-                    }
-                }
-            }
+        if rec.value_hash.is_some() {
+            continue;
         }
         matched.push((pos, *rec));
     }
@@ -194,8 +183,27 @@ fn rebuild_whole_field(
         return;
     }
 
-    let is_list = matched.iter().any(|(_, r)| record_list_index(r).is_some());
-    if is_list {
+    let has_explicit_indices = matched.iter().any(|(_, r)| record_list_index(r).is_some());
+    let all_value_history =
+        !has_explicit_indices && matched.iter().all(|(_, r)| r.data.contains_key("value"));
+    if all_value_history {
+        // ADR-0055 whole-field history (conformance/meta/rebuild/whole-field-history.json):
+        // collect `data.value` in line order (leaving room for an optional `data.shape` key).
+        if matched.len() == 1 {
+            let rec = matched[0].1;
+            if let Some(val) = rec.data.get("value") {
+                if !val.is_object() || rec.verdict.is_some() {
+                    out.fields.insert(field.to_owned(), val.clone());
+                    return;
+                }
+            }
+        }
+        let items: Vec<Value> = matched
+            .iter()
+            .filter_map(|(_, r)| r.data.get("value").cloned())
+            .collect();
+        out.fields.insert(field.to_owned(), Value::Array(items));
+    } else if has_explicit_indices {
         matched.sort_by_key(|(pos, r)| (record_list_index(r).unwrap_or(u64::MAX), *pos));
         let mut by_idx: BTreeMap<u64, Value> = BTreeMap::new();
         let mut unindexed: Vec<Value> = Vec::new();
@@ -274,10 +282,13 @@ fn rebuild_list_split_field(
     live: &[&MetaRecord],
     out: &mut RebuiltMetaFields,
 ) {
+    // Only split-item records carrying explicit `data.source_key == field` belong to this split
+    // list; whole-field judging records (`target: "field:sources"` with no `data.source_key`) are
+    // evaluated as entry/field records rather than orphaned item records (ADR-0055 §3a.4).
     let matching_recs: Vec<&MetaRecord> = live
         .iter()
         .copied()
-        .filter(|r| record_source_key(r) == Some(field))
+        .filter(|r| r.data.get("source_key").and_then(Value::as_str) == Some(field))
         .collect();
 
     let Some(Value::Array(items)) = frontmatter.get(field) else {
@@ -335,8 +346,14 @@ fn rebuild_list_split_field(
         let expected_hash = item_hashes[idx].as_deref();
         match (rec.value_hash.as_deref(), expected_hash) {
             (Some(recorded), Some(current)) if recorded == current => {
+                let file_obj = items[idx].as_object();
                 if let Some(obj) = rebuilt_items[idx].as_object_mut() {
                     for subkey in subkeys {
+                        // ADR-0055 ruling (2026-12-19, #2620): the file wins whenever the key is
+                        // present in the file item, including an explicit `null` (`verified: ~`).
+                        if file_obj.is_some_and(|fo| fo.contains_key(subkey)) {
+                            continue;
+                        }
                         if let Some(val) = rec.data.get(subkey) {
                             if !val.is_null() {
                                 obj.insert(subkey.clone(), val.clone());
@@ -440,6 +457,14 @@ fn rebuild_object_split_field(
                 }
             }
             let leaf = path.last().map(String::as_str).unwrap_or("");
+            if frontmatter
+                .get(field)
+                .and_then(|fm_obj| get_nested_key(fm_obj, path))
+                .is_some()
+            {
+                // File wins on presence (including explicit `null`, ADR-0055 #2620).
+                continue;
+            }
             if let Some(val) = rec.data.get("value").or_else(|| rec.data.get(leaf)) {
                 if !val.is_null() {
                     insert_nested_key(&mut rebuilt, path, val.clone());

@@ -258,6 +258,9 @@ fn seed_long_id_declared_kb(v1_dir: &Path) -> (String, String, String) {
             "      - claims[].read\n",
             "      - claims[].outcome\n",
             "      - updates\n",
+            "    fields:\n",
+            "      claims:\n",
+            "        type: list\n",
         ),
     )
     .unwrap();
@@ -442,7 +445,7 @@ fn migrate_long_id_over_180_chars_preserves_meta_and_roundtrips_sync_meta_lint_c
     run_git(&out_dir, &["init", "-q"]);
     run_git(&out_dir, &["config", "user.email", "test@example.com"]);
     run_git(&out_dir, &["config", "user.name", "Test User"]);
-    run_git(&out_dir, &["add", "kb.yaml", ".gitignore"]);
+    run_git(&out_dir, &["add", "kb.yaml"]);
     run_git(&out_dir, &["commit", "-q", "-m", "baseline"]);
 
     let engine = Engine::new(&out_dir).with_cache_dir(tmp.path().join("cache-long"));

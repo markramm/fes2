@@ -55,22 +55,35 @@ pub(crate) fn read_and_parse_md_for_sync(
             return Ok(None);
         }
     };
-    let id_str = parsed
+    let explicit_id = parsed
         .fields
         .get("id")
         .and_then(serde_json::Value::as_str)
-        .unwrap_or(&fallback_id);
-    let eid = match EntryId::parse_lenient(id_str)
-        .or_else(|_| EntryId::parse(&EntryId::slugify(id_str)))
-    {
-        Ok(id) => id,
-        Err(err) => {
-            warnings.push(format!(
-                "{kb_name}:{}: skipped entry with invalid id '{id_str}': {}",
-                f.rel_path, err.message
-            ));
-            return Ok(None);
-        }
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let eid = match explicit_id {
+        Some(raw_id) => match EntryId::parse_lenient(raw_id) {
+            Ok(id) => id,
+            Err(err) => {
+                warnings.push(format!(
+                    "{kb_name}:{}: skipped entry with invalid explicit id '{raw_id}': {}",
+                    f.rel_path, err.message
+                ));
+                return Ok(None);
+            }
+        },
+        None => match EntryId::parse_lenient(&fallback_id)
+            .or_else(|_| EntryId::parse(&EntryId::slugify(&fallback_id)))
+        {
+            Ok(id) => id,
+            Err(err) => {
+                warnings.push(format!(
+                    "{kb_name}:{}: skipped entry with invalid fallback id '{fallback_id}': {}",
+                    f.rel_path, err.message
+                ));
+                return Ok(None);
+            }
+        },
     };
     let content_hash = compute_blake3_hex(raw.as_bytes());
     Ok(Some((content_hash, parsed, eid)))

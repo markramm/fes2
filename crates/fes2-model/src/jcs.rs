@@ -82,6 +82,44 @@ pub fn compute_entry_content_hash(raw_entry: &str) -> Result<String, FesError> {
     jcs_sha256_value_hash(&content)
 }
 
+/// Computes the ADR-0055 §3.2 `sha256:` entry-content hash from already-parsed frontmatter and body.
+pub fn compute_entry_content_hash_from_parts(
+    frontmatter: &std::collections::BTreeMap<String, Value>,
+    body: &str,
+) -> Result<String, FesError> {
+    let mut kept = serde_json::Map::new();
+    for (key, value) in frontmatter {
+        if !crate::meta_decl::NEVER_META_FIELDS.contains(&key.as_str())
+            || crate::meta_decl::CONTENT_HASH_EXCLUDED_NEVER_META.contains(&key.as_str())
+        {
+            continue;
+        }
+        let cleaned = if !closed_split_keys_for_field(key).is_empty() {
+            match value {
+                Value::Array(items) => Value::Array(
+                    items
+                        .iter()
+                        .map(|item| strip_closed_split_keys(key, item))
+                        .collect(),
+                ),
+                Value::Null
+                | Value::Bool(_)
+                | Value::Number(_)
+                | Value::String(_)
+                | Value::Object(_) => value.clone(),
+            }
+        } else {
+            value.clone()
+        };
+        kept.insert(key.clone(), cleaned);
+    }
+    let trimmed_body = crate::yaml12::trim_contract_body(body);
+    let mut root = serde_json::Map::new();
+    root.insert("body".to_owned(), Value::String(trimmed_body.to_owned()));
+    root.insert("fields".to_owned(), Value::Object(kept));
+    jcs_sha256_value_hash(&Value::Object(root))
+}
+
 /// Parses a YAML 1.2 document into `serde_json::Value` under strict RFC 8785 / ADR-0055 JCS rules:
 /// dates/timestamps remain strings; non-finite floats (`NaN`, `Infinity`, `-Infinity`) are rejected.
 pub fn parse_yaml_to_jcs_json(raw: &str) -> Result<Value, FesError> {

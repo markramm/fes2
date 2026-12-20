@@ -364,9 +364,8 @@ pub(crate) fn find_deleted_md_paths_for_id(
             .get("id")
             .and_then(serde_json::Value::as_str)
             .unwrap_or(&fallback_id);
-        let parsed_matches = EntryId::parse_lenient(id_str)
-            .or_else(|_| EntryId::parse(&EntryId::slugify(id_str)))
-            .is_ok_and(|eid| eid.as_str() == target_id);
+        let parsed_matches =
+            EntryId::parse_lenient(id_str).is_ok_and(|eid| eid.as_str() == target_id);
         if id_str == target_id || parsed_matches {
             ensure_path_within_kb(scope.kb_canon, rel_in_kb)?;
             if x == 'D' || y == 'D' {

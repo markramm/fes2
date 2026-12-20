@@ -1,6 +1,6 @@
 //! ADR-0055 declared `meta_fields:` extract and `--inline` orchestrator for `fes migrate`.
 
-use crate::fs_lock::{copy_non_entry_files, ensure_kb_gitignore_entries_tracked};
+use crate::fs_lock::copy_non_entry_files;
 use crate::ops_migrate_io::{
     check_ancestors_contained, check_git_worktree_state, copy_existing_meta_files,
     copy_skipped_entries_to_out, infer_single_kb_name, resolve_contained_source_dir,
@@ -373,7 +373,6 @@ fn write_migrated_kbs_tracked(
         if !req.in_place || !prep.kb_yaml_unchanged {
             undo.write_file_atomic(&prep.dest_dir.join("kb.yaml"), prep.kb_yaml.as_bytes())?;
         }
-        ensure_kb_gitignore_entries_tracked(&prep.dest_dir, undo)?;
     }
     outcome.meta_records_written = written_meta_total;
 

@@ -110,62 +110,21 @@ pub(crate) fn synthesize_or_augment_kb_yaml(
     observations: &[DeclaredSchemaObservation],
     had_meta_records: bool,
 ) -> Result<SynthesizedDeclaredSchema, FesError> {
+    // ADR-0055 §3a.7.3 (F4): `fes migrate` moves ONLY declared meta fields and must NEVER
+    // rewrite, strip comments from, re-serialize, or infer new field schemas into an existing
+    // `kb.yaml`. Return existing `kb.yaml` bytes verbatim with `unchanged = true`.
+    if let Some(raw) = existing_raw_yaml {
+        let _ = existing_schema;
+        return Ok(SynthesizedDeclaredSchema {
+            yaml: raw.to_owned(),
+            unchanged: true,
+            rare_fields: Vec::new(),
+            warnings: Vec::new(),
+        });
+    }
+
     let by_type = collect_observed_fields_by_type(observations);
-
-    let Some(existing) = existing_schema else {
-        return synthesize_fresh_v1_schema(
-            kb_name,
-            existing_raw_yaml,
-            ignore_globs,
-            &by_type,
-            had_meta_records,
-        );
-    };
-
-    let mut schema = existing.clone();
-    if schema.name.trim().is_empty() {
-        schema.name = kb_name.to_owned();
-    }
-
-    let mut changed = false;
-    if (had_meta_records || schema.has_declared_meta_fields())
-        && schema.meta_format_version.is_none()
-    {
-        schema.meta_format_version = Some(CURRENT_META_FORMAT_VERSION);
-        changed = true;
-    }
-
-    let mut rare_fields = Vec::new();
-    for (etype, observed_fields) in &by_type {
-        if augment_existing_type(
-            kb_name,
-            &mut schema,
-            etype,
-            observed_fields,
-            &mut rare_fields,
-        ) {
-            changed = true;
-        }
-    }
-
-    if !changed {
-        if let Some(raw) = existing_raw_yaml {
-            return Ok(SynthesizedDeclaredSchema {
-                yaml: raw.to_owned(),
-                unchanged: true,
-                rare_fields,
-                warnings: Vec::new(),
-            });
-        }
-    }
-
-    let clean_yaml = serialize_and_validate_schema(kb_name, &schema)?;
-    Ok(SynthesizedDeclaredSchema {
-        yaml: clean_yaml,
-        unchanged: false,
-        rare_fields,
-        warnings: Vec::new(),
-    })
+    synthesize_fresh_v1_schema(kb_name, None, ignore_globs, &by_type, had_meta_records)
 }
 
 fn collect_observed_fields_by_type(
@@ -280,48 +239,6 @@ fn serialize_and_validate_schema(kb_name: &str, schema: &KbSchema) -> Result<Str
     let parsed = KbSchema::parse_yaml(&clean_yaml)?;
     fes2_protocols::validate_schema_protocols(&parsed)?;
     Ok(clean_yaml)
-}
-
-fn augment_existing_type(
-    kb_name: &str,
-    schema: &mut KbSchema,
-    etype: &str,
-    observed_fields: &BTreeMap<String, Vec<Value>>,
-    rare_fields: &mut Vec<RareFieldReport>,
-) -> bool {
-    let mut changed = !schema.types.contains_key(etype);
-    let tspec = schema.types.entry(etype.to_owned()).or_default();
-    for (fname, vals) in observed_fields {
-        if !tspec.fields.contains_key(fname) {
-            tspec
-                .fields
-                .insert(fname.clone(), infer_field_spec(fname, vals));
-            changed = true;
-            if !vals.is_empty() && vals.len() < RARE_FIELD_THRESHOLD {
-                rare_fields.push(RareFieldReport {
-                    kb: kb_name.to_owned(),
-                    entry_type: etype.to_owned(),
-                    field: fname.clone(),
-                    count: vals.len(),
-                });
-            }
-        } else if etype == "task" && fname == "priority" {
-            let all_numeric = vals.iter().filter(|v| !v.is_null()).all(Value::is_number)
-                && vals.iter().any(Value::is_number);
-            if all_numeric
-                && tspec
-                    .fields
-                    .get("priority")
-                    .is_some_and(|f| f.field_type != FieldType::Number)
-            {
-                tspec
-                    .fields
-                    .insert("priority".to_owned(), plain_field_spec(FieldType::Number));
-                changed = true;
-            }
-        }
-    }
-    changed
 }
 
 fn infer_field_spec(fname: &str, vals: &[Value]) -> FieldSpec {
