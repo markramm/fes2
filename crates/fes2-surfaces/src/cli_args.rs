@@ -11,7 +11,7 @@ pub use crate::cli_query_args::{
     TagsArgs, TimelineArgs,
 };
 pub use crate::cli_queue_args::QueueSubcommand;
-pub use crate::cli_serve_args::ServeArgs;
+pub use crate::cli_serve_args::{McpArgs, ServeArgs};
 pub use crate::cli_status::StatusArgs;
 pub use crate::setup_skill::{SkillSubcommand, SkillTarget};
 use clap::{Parser, Subcommand};
@@ -438,8 +438,8 @@ pub enum Commands {
     /// Run a persistent local daemon (loopback HTTP + SSE + Streamable HTTP /mcp + optional Unix socket)
     Serve(ServeArgs),
 
-    /// Run static 15-tool MCP JSON-RPC 2.0 server over stdio
-    Mcp,
+    /// Run static 15-tool MCP JSON-RPC 2.0 server over stdio (8 read tools with `--read-only`)
+    Mcp(McpArgs),
 
     /// Print or write `.mcp.json` configuration snippet for MCP clients
     #[command(after_long_help = crate::cli_help_topics::EXAMPLES_MCP_SETUP)]

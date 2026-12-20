@@ -85,6 +85,34 @@ pub fn tool_definitions() -> Vec<Value> {
     tools
 }
 
+/// Advertised catalog for `fes mcp --read-only`: only tools with `readOnlyHint: true`.
+pub fn read_only_tool_definitions() -> Vec<Value> {
+    tool_definitions()
+        .into_iter()
+        .filter(|tool| {
+            tool.pointer("/annotations/readOnlyHint")
+                .and_then(Value::as_bool)
+                == Some(true)
+        })
+        .collect()
+}
+
+pub fn is_read_only_mcp_tool(name: &str) -> bool {
+    validation_definitions().into_iter().any(|tool| {
+        tool.get("name").and_then(Value::as_str) == Some(name)
+            && tool
+                .pointer("/annotations/readOnlyHint")
+                .and_then(Value::as_bool)
+                == Some(true)
+    })
+}
+
+pub fn is_known_mcp_tool(name: &str) -> bool {
+    validation_definitions()
+        .into_iter()
+        .any(|tool| tool.get("name").and_then(Value::as_str) == Some(name))
+}
+
 fn read_query_tools() -> Vec<Value> {
     vec![
         tool_def(

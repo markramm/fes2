@@ -260,7 +260,10 @@ impl Engine {
                 fs_lock::exec_init(&req).map(Outcome::Init)
             }
             Request::Feedback(req) => {
-                self.authorize_host_op(principal, "feedback")?;
+                let maybe_ctx = self.authorize_host_op_with_ctx(principal, "feedback")?;
+                if let Some(ctx) = maybe_ctx.as_ref() {
+                    fs_lock::reject_feedback_into_read_only_mount(ctx, &req.dir)?;
+                }
                 fs_lock::exec_feedback(&req).map(Outcome::Feedback)
             }
             Request::Migrate(req) => {
@@ -325,6 +328,15 @@ impl Engine {
     }
 
     fn authorize_host_op(&self, principal: &Principal, op: &str) -> Result<(), FesError> {
+        let _ = self.authorize_host_op_with_ctx(principal, op)?;
+        Ok(())
+    }
+
+    fn authorize_host_op_with_ctx(
+        &self,
+        principal: &Principal,
+        op: &str,
+    ) -> Result<Option<LibraryContext>, FesError> {
         let maybe_ctx = discover_library_with_explicit_cwd(
             &self.cwd,
             self.cache_dir_override.as_deref(),
@@ -333,10 +345,14 @@ impl Engine {
         .ok();
         match maybe_ctx.as_ref() {
             Some(ctx) => {
-                ScopedLibrary::new(ctx, principal, self.authorizer.as_ref()).require_host_admin(op)
+                ScopedLibrary::new(ctx, principal, self.authorizer.as_ref())
+                    .require_host_admin(op)?;
             }
-            None => authz::require_host_admin_access(self.authorizer.as_ref(), principal, op, None),
+            None => {
+                authz::require_host_admin_access(self.authorizer.as_ref(), principal, op, None)?
+            }
         }
+        Ok(maybe_ctx)
     }
 
     fn execute_in_library(

@@ -1,6 +1,8 @@
 use crate::daemon::{event_for_request, DaemonEvent};
 use crate::mcp_errors::sanitize_mcp_error;
-use crate::mcp_schemas::tool_definitions;
+use crate::mcp_schemas::{
+    is_known_mcp_tool, is_read_only_mcp_tool, read_only_tool_definitions, tool_definitions,
+};
 use crate::mcp_summary::summarize_outcome_for_mcp_for_request;
 use crate::mcp_tools::build_mcp_request;
 use fes2_engine::{Engine, EngineSession};
@@ -8,6 +10,13 @@ use fes2_model::{ErrorCode, FesError, Outcome, Principal, Request};
 use serde_json::{json, Value};
 use std::io::BufRead;
 use std::path::Path;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum McpServerMode {
+    #[default]
+    ReadWrite,
+    ReadOnly,
+}
 
 pub struct McpDispatchResult {
     pub response: Option<Value>,
@@ -20,13 +29,35 @@ pub fn handle_mcp_message(
     principal: &Principal,
     raw: &str,
 ) -> McpDispatchResult {
-    handle_mcp_message_with(cwd, raw, |req| {
+    handle_mcp_message_in_mode(session, cwd, principal, raw, McpServerMode::ReadWrite)
+}
+
+pub fn handle_mcp_message_in_mode(
+    session: &mut EngineSession,
+    cwd: &Path,
+    principal: &Principal,
+    raw: &str,
+    mode: McpServerMode,
+) -> McpDispatchResult {
+    handle_mcp_message_with_mode(cwd, raw, mode, |req| {
         session.sync_for_request(principal, &req)?;
         session.execute_as(principal, req)
     })
 }
 
 pub fn handle_mcp_message_with<F>(cwd: &Path, raw: &str, exec: F) -> McpDispatchResult
+where
+    F: FnOnce(Request) -> Result<Outcome, FesError>,
+{
+    handle_mcp_message_with_mode(cwd, raw, McpServerMode::ReadWrite, exec)
+}
+
+pub fn handle_mcp_message_with_mode<F>(
+    cwd: &Path,
+    raw: &str,
+    mode: McpServerMode,
+    exec: F,
+) -> McpDispatchResult
 where
     F: FnOnce(Request) -> Result<Outcome, FesError>,
 {
@@ -75,11 +106,17 @@ where
             response: Some(json_rpc_ok(req_id, json!({}))),
             event: None,
         },
-        "tools/list" => McpDispatchResult {
-            response: Some(json_rpc_ok(req_id, json!({ "tools": tool_definitions() }))),
-            event: None,
-        },
-        "tools/call" => dispatch_tool_call_with(cwd, req_id, &params, exec),
+        "tools/list" => {
+            let tools = match mode {
+                McpServerMode::ReadWrite => tool_definitions(),
+                McpServerMode::ReadOnly => read_only_tool_definitions(),
+            };
+            McpDispatchResult {
+                response: Some(json_rpc_ok(req_id, json!({ "tools": tools }))),
+                event: None,
+            }
+        }
+        "tools/call" => dispatch_tool_call_with(cwd, req_id, &params, mode, exec),
         _ => McpDispatchResult {
             response: Some(json_rpc_error(
                 req_id,
@@ -95,6 +132,7 @@ fn dispatch_tool_call_with<F>(
     cwd: &Path,
     req_id: Value,
     params: &Value,
+    mode: McpServerMode,
     exec: F,
 ) -> McpDispatchResult
 where
@@ -111,11 +149,27 @@ where
         };
     };
     let args = params.get("arguments").cloned().unwrap_or(Value::Null);
-    let outcome_res = build_mcp_request(name, &args, cwd).and_then(|req| {
-        let req_clone = req.clone();
-        let out = exec(req)?;
-        Ok((req_clone, out))
-    });
+    let outcome_res = if mode == McpServerMode::ReadOnly && !is_read_only_mcp_tool(name) {
+        if is_known_mcp_tool(name) {
+            Err(FesError::new(
+                ErrorCode::PermissionDenied,
+                format!(
+                    "MCP server is running in --read-only mode; write tool '{name}' is disabled"
+                ),
+            ))
+        } else {
+            Err(FesError::new(
+                ErrorCode::InvalidArgument,
+                format!("unknown MCP tool '{name}'"),
+            ))
+        }
+    } else {
+        build_mcp_request(name, &args, cwd).and_then(|req| {
+            let req_clone = req.clone();
+            let out = exec(req)?;
+            Ok((req_clone, out))
+        })
+    };
 
     match outcome_res {
         Ok((req_done, outcome)) => {
@@ -182,7 +236,22 @@ fn strip_redundant_outline_spans(req: &Request, structured: &mut Value) {
     }
 }
 
-pub fn run_mcp_stdio(cwd: &Path, actor: &str) -> i32 {
+pub fn env_mcp_read_only() -> bool {
+    std::env::var("FES2_MCP_READ_ONLY")
+        .ok()
+        .map(|v| {
+            let t = v.trim();
+            t == "1" || t.eq_ignore_ascii_case("true") || t.eq_ignore_ascii_case("yes")
+        })
+        .unwrap_or(false)
+}
+
+pub fn run_mcp_stdio(cwd: &Path, actor: &str, read_only: bool) -> i32 {
+    let mode = if read_only {
+        McpServerMode::ReadOnly
+    } else {
+        McpServerMode::ReadWrite
+    };
     let engine = Engine::new(cwd);
     let mut session = match engine.open_session() {
         Ok(s) => s,
@@ -207,7 +276,7 @@ pub fn run_mcp_stdio(cwd: &Path, actor: &str) -> i32 {
         if trimmed.is_empty() {
             continue;
         }
-        let dispatched = handle_mcp_message(&mut session, cwd, &principal, trimmed);
+        let dispatched = handle_mcp_message_in_mode(&mut session, cwd, &principal, trimmed, mode);
         if let Some(resp) = dispatched.response {
             let serialized = serde_json::to_string(&resp).unwrap_or_else(|_| "{}".to_owned());
             if !crate::write_stdout_line(&serialized) {

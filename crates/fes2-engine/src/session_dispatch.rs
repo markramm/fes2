@@ -431,6 +431,7 @@ pub(crate) fn dispatch_with_index(
         }
         Request::Feedback(req) => {
             scoped.require_host_admin("feedback")?;
+            fs_lock::reject_feedback_into_read_only_mount(ctx, &req.dir)?;
             fs_lock::exec_feedback(&req).map(Outcome::Feedback)
         }
         Request::Migrate(req) => dispatch_migrate_request(ctx, scoped, &req),

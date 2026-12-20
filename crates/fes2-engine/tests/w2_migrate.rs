@@ -30,6 +30,8 @@ fn write_declared_fixture(src: &Path) {
             "      - claims[].outcome\n",
             "      - updates\n",
             "    fields:\n",
+            "      claims:\n",
+            "        type: list\n",
             "      review_stage:\n",
             "        type: select\n",
             "        options: [draft, verified]\n",
@@ -37,6 +39,11 @@ fn write_declared_fixture(src: &Path) {
             "    dir: tasks\n",
             "    meta_fields:\n",
             "      - work_log\n",
+            "    fields:\n",
+            "      status:\n",
+            "        type: text\n",
+            "      priority:\n",
+            "        type: number\n",
         ),
     )
     .unwrap();

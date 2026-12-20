@@ -376,9 +376,10 @@ fn dispatch_transport_command(cmd: &Commands, ctx: &TransportCtx<'_>) -> Option<
             ctx.cwd,
             ctx.format,
         )),
-        Commands::Mcp => Some(mcp::run_mcp_stdio(
+        Commands::Mcp(args) => Some(mcp::run_mcp_stdio(
             ctx.cwd,
             &cli_convert::resolve_actor(None),
+            args.read_only || mcp::env_mcp_read_only(),
         )),
         Commands::Version => Some(cli_version::run_version_command(ctx.format)),
         Commands::Guide { topic } => Some(cli_help_guides::run_guide_command(
@@ -472,7 +473,7 @@ fn dispatch_setup_and_daemon(cmd: &Commands, ctx: &TransportCtx<'_>) -> Option<i
         | Commands::Complete(_)
         | Commands::Batch
         | Commands::Demo { .. }
-        | Commands::Mcp
+        | Commands::Mcp(_)
         | Commands::Version
         | Commands::Guide { .. }
         | Commands::Completions { .. }

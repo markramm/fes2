@@ -566,7 +566,17 @@ pub(crate) fn build_feedback(obj: &Obj, cwd: &Path) -> Result<Request, FesError>
             "dir",
         ],
     )?;
-    let dir = opt_str(obj, "dir")?.map_or_else(|| cwd.join("feedback"), PathBuf::from);
+    let dir = match opt_str(obj, "dir")? {
+        Some(raw) => {
+            let p = PathBuf::from(raw);
+            if p.is_relative() {
+                cwd.join(p)
+            } else {
+                p
+            }
+        }
+        None => cwd.join("feedback"),
+    };
     Ok(Request::Feedback(FeedbackRequest {
         dir,
         slug: req_str(obj, "slug")?,

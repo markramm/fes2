@@ -1,7 +1,7 @@
 pub(crate) use crate::fs_atomic::{
     atomic_write_bytes, atomic_write_str, create_unique_tmp_file, sync_dir,
 };
-use crate::library::KbHandle;
+use crate::library::{KbHandle, LibraryContext};
 use crate::undo_log::UndoLog;
 use chrono::Utc;
 use fes2_model::glob::{is_dir_ignored_by_globs, is_ignored_by_globs};
@@ -219,6 +219,66 @@ fn build_updated_gitignore(kb_dir: &Path) -> Result<Option<(PathBuf, String)>, F
         changed = true;
     }
     Ok(changed.then_some((gitignore_path, updated)))
+}
+
+pub(crate) fn reject_feedback_into_read_only_mount(
+    ctx: &LibraryContext,
+    dir: &Path,
+) -> Result<(), FesError> {
+    let resolved = resolve_path_for_containment(dir);
+    for handle in ctx.handles() {
+        if !handle.is_read_only() {
+            continue;
+        }
+        let canon_root = std::fs::canonicalize(handle.root_dir())
+            .unwrap_or_else(|_| handle.root_dir().to_path_buf());
+        if resolved == canon_root || resolved.starts_with(&canon_root) {
+            return Err(FesError::new(
+                ErrorCode::PermissionDenied,
+                format!(
+                    "knowledge base '{}' is read_only; permission 'write' denied for feedback target '{}'",
+                    handle.name(),
+                    dir.display()
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn resolve_path_for_containment(path: &Path) -> PathBuf {
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    };
+    let mut cur = PathBuf::new();
+    for comp in abs.components() {
+        match comp {
+            std::path::Component::Prefix(p) => cur.push(p.as_os_str()),
+            std::path::Component::RootDir => cur.push(comp.as_os_str()),
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if cur.exists() {
+                    if let Ok(canon) = std::fs::canonicalize(&cur) {
+                        cur = canon;
+                    }
+                }
+                cur.pop();
+            }
+            std::path::Component::Normal(seg) => {
+                cur.push(seg);
+                if cur.exists() {
+                    if let Ok(canon) = std::fs::canonicalize(&cur) {
+                        cur = canon;
+                    }
+                }
+            }
+        }
+    }
+    cur
 }
 
 pub fn exec_feedback(req: &FeedbackRequest) -> Result<FeedbackOutcome, FesError> {

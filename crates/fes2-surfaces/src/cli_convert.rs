@@ -93,7 +93,7 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
         | Commands::Edit(_)
         | Commands::Complete(_)
         | Commands::Serve { .. }
-        | Commands::Mcp
+        | Commands::Mcp(_)
         | Commands::McpSetup { .. }
         | Commands::Skill { .. }
         | Commands::Kb { .. }
@@ -188,7 +188,7 @@ fn into_core_request(cmd: Commands, base_cwd: &Path) -> Result<Request, FesError
         | Commands::Edit(_)
         | Commands::Complete(_)
         | Commands::Serve { .. }
-        | Commands::Mcp
+        | Commands::Mcp(_)
         | Commands::McpSetup { .. }
         | Commands::Skill { .. }
         | Commands::Kb { .. }

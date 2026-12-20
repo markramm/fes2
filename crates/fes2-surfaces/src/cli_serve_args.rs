@@ -54,3 +54,10 @@ pub struct ServeArgs {
     #[arg(long)]
     pub open: bool,
 }
+
+#[derive(Debug, Clone, Args, Default)]
+pub struct McpArgs {
+    /// Register only the 8 read-only MCP tools and refuse all write tools at dispatch (also `FES2_MCP_READ_ONLY=1`)
+    #[arg(long = "read-only")]
+    pub read_only: bool,
+}
