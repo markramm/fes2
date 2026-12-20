@@ -74,7 +74,7 @@ fn resolve_plain_scalar(raw: &str, mode: ParseMode) -> Result<Value, Yaml12Error
     if let Some(float_val) = parse_yaml12_float(raw, mode)? {
         return Ok(float_val);
     }
-    if mode == ParseMode::StrictJcs {
+    if mode.is_strict() {
         if let Some(dt) = parse_plain_iso8601_datetime(raw)? {
             return Ok(Value::String(dt));
         }
@@ -117,13 +117,15 @@ fn parse_yaml12_int(raw: &str, mode: ParseMode) -> Result<Option<Value>, Yaml12E
 
     let Some(val) = parsed else {
         return match mode {
-            ParseMode::StrictJcs => Err(Yaml12Error::Refused(Yaml12Refusal::IntegerOutOfRange)),
+            ParseMode::StrictJcs | ParseMode::StrictPreserveFloat => {
+                Err(Yaml12Error::Refused(Yaml12Refusal::IntegerOutOfRange))
+            }
             ParseMode::Frontmatter => Ok(Some(Value::String(raw.to_owned()))),
         };
     };
 
     match mode {
-        ParseMode::StrictJcs => {
+        ParseMode::StrictJcs | ParseMode::StrictPreserveFloat => {
             if !(-MAX_SAFE_JCS_INT..=MAX_SAFE_JCS_INT).contains(&val) {
                 return Err(Yaml12Error::Refused(Yaml12Refusal::IntegerOutOfRange));
             }
@@ -162,7 +164,7 @@ fn parse_yaml12_float(raw: &str, mode: ParseMode) -> Result<Option<Value>, Yaml1
             let num = Number::from_f64(f).ok_or(Yaml12Error::Refused(Yaml12Refusal::NonFinite))?;
             Ok(Some(Value::Number(num)))
         }
-        ParseMode::Frontmatter => {
+        ParseMode::Frontmatter | ParseMode::StrictPreserveFloat => {
             let clean = if f == 0.0 && f.is_sign_negative() {
                 0.0
             } else {

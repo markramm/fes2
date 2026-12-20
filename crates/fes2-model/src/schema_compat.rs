@@ -373,6 +373,7 @@ impl KbSchema {
             extra: BTreeMap::new(),
             is_schemaless: true,
             unknown_field_types: Vec::new(),
+            refused_meta_fields: Vec::new(),
         }
     }
 
@@ -492,13 +493,13 @@ impl KbSchema {
             .and_then(|t| t.meta_fields.as_ref())
             .or(self.meta_fields.as_ref());
         let raw = match chosen {
-            None => return Vec::new(),
+            None | Some(crate::meta_decl::MetaFieldsConfig::Invalid { .. }) => return Vec::new(),
             Some(crate::meta_decl::MetaFieldsConfig::Defaults) => {
                 crate::meta_decl::default_meta_fields_for_type(is_task)
             }
             Some(crate::meta_decl::MetaFieldsConfig::Explicit(list)) => list.clone(),
         };
-        crate::meta_decl::parse_and_validate_meta_field_list("kb.yaml", &raw).unwrap_or_default()
+        crate::meta_decl_tolerant::parse_meta_field_list_tolerant("kb.yaml", &raw).0
     }
 
     /// Returns `true` when any KB-level or per-type `meta_fields` opt-in is active.

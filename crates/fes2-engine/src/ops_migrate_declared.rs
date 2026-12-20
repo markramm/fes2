@@ -49,6 +49,15 @@ pub(crate) fn prepare_kb_declared(
         }
     }
 
+    let dup_id_groups = if existing_schema
+        .as_ref()
+        .is_some_and(KbSchema::has_declared_meta_fields)
+    {
+        scan_duplicate_id_groups(&kb.source_dir, &md_files)
+    } else {
+        BTreeMap::new()
+    };
+
     let mut entries = Vec::with_capacity(md_files.len());
     let mut observations = Vec::with_capacity(md_files.len());
     let mut skipped_paths = Vec::new();
@@ -59,6 +68,7 @@ pub(crate) fn prepare_kb_declared(
         process_declared_file(
             kb,
             existing_schema.as_ref(),
+            &dup_id_groups,
             rel_path,
             (&mut entries, &mut observations, &mut skipped_paths),
             (&mut kb_moved, &mut had_meta_records, outcome, migrated_ids),
@@ -146,9 +156,46 @@ type DeclaredMetrics<'a> = (
     &'a mut BTreeSet<(String, String)>,
 );
 
+fn ledger_collision_key(eid: &str) -> String {
+    fes2_model::ledger_casefold_key(eid)
+}
+
+/// N9: pre-scans all Markdown files in the KB to find IDs (or case-folded ledger filenames)
+/// shared by more than one file, so migrate refuses to write two files' meta into one ledger.
+fn scan_duplicate_id_groups(
+    source_dir: &Path,
+    md_files: &[PathBuf],
+) -> BTreeMap<String, Vec<String>> {
+    let mut by_key: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for rel_path in md_files {
+        let Ok(raw) = std::fs::read(source_dir.join(rel_path)) else {
+            continue;
+        };
+        let (fm_inner, _, _, _) = split_frontmatter_bytes(&raw);
+        let Ok(fm_str) = std::str::from_utf8(fm_inner) else {
+            continue;
+        };
+        let eid = match fes2_model::parse_yaml12_frontmatter(fm_str) {
+            Ok(fields) => fields
+                .get("id")
+                .and_then(value_as_trimmed_string)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| fes2_model::EntryId::from_rel_path(&rel_display(rel_path))),
+            Err(_) => continue,
+        };
+        by_key
+            .entry(ledger_collision_key(&eid))
+            .or_default()
+            .push(rel_display(rel_path));
+    }
+    by_key.retain(|_, paths| paths.len() > 1);
+    by_key
+}
+
 fn process_declared_file(
     kb: &DiscoveredKb,
     existing_schema: Option<&KbSchema>,
+    dup_id_groups: &BTreeMap<String, Vec<String>>,
     rel_path: PathBuf,
     (entries, observations, skipped_paths): DeclaredOutputs<'_>,
     (kb_moved, had_meta_records, outcome, migrated_ids): DeclaredMetrics<'_>,
@@ -171,6 +218,25 @@ fn process_declared_file(
     };
     match extract_declared_for_file(&rel_path, &raw, existing_schema) {
         Ok(res) => {
+            if let Some(siblings) = dup_id_groups.get(&ledger_collision_key(&res.id)) {
+                if !res.meta_records.is_empty() || res.cleaned_bytes != raw {
+                    let cur_rel = rel_display(&rel_path);
+                    let others: Vec<&str> = siblings
+                        .iter()
+                        .map(String::as_str)
+                        .filter(|p| *p != cur_rel)
+                        .collect();
+                    outcome.skipped.push(format!("{}:{cur_rel}", kb.name));
+                    outcome.warnings.push(format!(
+                        "skipped '{}:{cur_rel}': duplicate entry id '{}' shared with {}; refusing to move meta to a shared ledger",
+                        kb.name,
+                        res.id,
+                        others.join(", ")
+                    ));
+                    skipped_paths.push(rel_path);
+                    return;
+                }
+            }
             outcome.frontmatter_bytes_before += res.fm_bytes_before;
             outcome.frontmatter_bytes_after += res.fm_bytes_after;
             outcome.meta_records_written += res.meta_records.len();

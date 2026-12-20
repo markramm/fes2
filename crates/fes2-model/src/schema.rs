@@ -427,6 +427,8 @@ pub struct KbSchema {
     pub is_schemaless: bool,
     #[serde(skip)]
     pub unknown_field_types: Vec<crate::schema_compat::UnknownFieldType>,
+    #[serde(skip)]
+    pub refused_meta_fields: Vec<crate::meta_decl_tolerant::RefusedMetaDecl>,
 }
 
 impl KbSchema {
@@ -484,11 +486,7 @@ pub fn parse_cold_copy_strip_sections_yaml(raw: &str) -> Result<Option<Vec<Strin
         }
         clean.push(trimmed.to_owned());
     }
-    if clean.is_empty() {
-        Ok(None)
-    } else {
-        Ok(Some(clean))
-    }
+    Ok((!clean.is_empty()).then_some(clean))
 }
 
 #[cfg(test)]
@@ -497,14 +495,13 @@ mod tests {
 
     #[test]
     fn parses_real_fes2_kb_schema() {
-        let raw = include_str!("../../../kb/kb.yaml");
-        let schema = KbSchema::parse_yaml(raw).unwrap();
-        assert_eq!(schema.version, 2);
-        assert_eq!(schema.name, "fes2-kb");
-        assert!(schema.types.contains_key("adr"));
-        assert!(schema.types.contains_key("backlog_item"));
-        assert!(schema.orient_profiles.contains_key("dev"));
-        assert!(schema.orient_profiles.contains_key("reviewer"));
+        let schema = KbSchema::parse_yaml(include_str!("../../../kb/kb.yaml")).unwrap();
+        assert_eq!((schema.version, schema.name.as_str()), (2, "fes2-kb"));
+        assert!(schema.types.contains_key("adr") && schema.types.contains_key("backlog_item"));
+        assert!(
+            schema.orient_profiles.contains_key("dev")
+                && schema.orient_profiles.contains_key("reviewer")
+        );
     }
 
     #[test]

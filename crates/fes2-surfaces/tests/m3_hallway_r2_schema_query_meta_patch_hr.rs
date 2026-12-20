@@ -425,29 +425,23 @@ orient_profiles:
     let full_body = format!(
         "{prose}\n\n<!-- hidden reviewer comment -->\n\n## Sources\n\n- Companion dossier tier-1A\n\n## Open Items\n\n- Internal todo\n\n## Work Log\n\n- Agent pass\n"
     );
-    assert_eq!(
-        run_fes(
-            kb_dir,
-            cache_dir,
-            &[
-                "create",
-                "-t",
-                "draft",
-                "--id",
-                "long-piece",
-                "--title",
-                "Long Feature",
-                "-f",
-                "subtitle=Deep reporting deck",
-                "-f",
-                "status=revising",
-                "-b",
-                &full_body,
-            ],
-        )
-        .0,
-        0
-    );
+    let mut fields = std::collections::BTreeMap::new();
+    fields.insert("subtitle".to_owned(), json!("Deep reporting deck"));
+    fields.insert("status".to_owned(), json!("revising"));
+    fes2_engine::Engine::new(kb_dir)
+        .with_cache_dir(cache_dir)
+        .execute(fes2_model::Request::Create(fes2_model::CreateRequest {
+            kb: None,
+            entry_type: "draft".to_owned(),
+            id: Some("long-piece".to_owned()),
+            title: "Long Feature".to_owned(),
+            summary: None,
+            tags: Vec::new(),
+            fields,
+            body: full_body,
+            dry_run: false,
+        }))
+        .unwrap();
 }
 
 fn assert_cold_copy_redacted_json(jv: &Value) {

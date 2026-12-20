@@ -216,7 +216,8 @@ fn find_closing_fence(rest: &[u8]) -> Option<(usize, usize, &[u8])> {
     None
 }
 
-/// Parses frontmatter strictly under the YAML 1.2 core schema -> JCS JSON mapping.
+/// Parses frontmatter enforcing all ADR-0055 §3.2 strict JCS refusals while preserving YAML
+/// float vs. integer number kinds for ledger `data.value` storage (#2653 N4; `value_hash` stays JCS).
 pub(crate) fn parse_yaml_frontmatter_jcs(
     fm_str: &str,
     rel_path: &Path,
@@ -224,16 +225,18 @@ pub(crate) fn parse_yaml_frontmatter_jcs(
     if fm_str.trim().is_empty() {
         return Ok(BTreeMap::new());
     }
-    let parsed = fes2_model::parse_yaml_to_jcs_json(fm_str).map_err(|e| {
-        FesError::new(
-            ErrorCode::ValidationFailed,
-            format!(
-                "YAML syntax error in '{}': {}",
-                rel_display(rel_path),
-                e.message
-            ),
-        )
-    })?;
+    let parsed = fes2_model::parse_yaml12_for_meta_value(fm_str)
+        .map_err(FesError::from)
+        .map_err(|e| {
+            FesError::new(
+                ErrorCode::ValidationFailed,
+                format!(
+                    "YAML syntax error in '{}': {}",
+                    rel_display(rel_path),
+                    e.message
+                ),
+            )
+        })?;
     match parsed {
         Value::Null => Ok(BTreeMap::new()),
         Value::Object(map) => Ok(map.into_iter().collect()),

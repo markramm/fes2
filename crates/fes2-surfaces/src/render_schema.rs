@@ -523,6 +523,7 @@ mod tests {
                 context: BTreeMap::new(),
                 orient_profiles: Vec::new(),
                 orient_profile_details: BTreeMap::new(),
+                refused_meta_fields: Vec::new(),
             }],
         }
     }

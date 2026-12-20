@@ -38,6 +38,19 @@ pub(crate) fn lint_kb_schema_compat(handle: &KbHandle, findings: &mut Vec<LintFi
             ),
         ));
     }
+    for r in &schema.refused_meta_fields {
+        findings.push(LintFinding::new(
+            handle.name(),
+            None,
+            "kb.yaml",
+            LintSeverity::Warning,
+            "refused_meta_fields",
+            format!(
+                "refused meta_fields declaration '{}' in {}: {} (ignored for reads)",
+                r.declaration, r.scope, r.reason
+            ),
+        ));
+    }
     let unknown_keys = schema.unknown_top_level_keys();
     if !unknown_keys.is_empty() {
         findings.push(LintFinding::new(

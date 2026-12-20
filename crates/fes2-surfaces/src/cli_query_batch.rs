@@ -405,3 +405,56 @@ fn write_batch_stdout(text: &str) -> bool {
         Err(_) => false,
     }
 }
+
+pub(crate) struct GetManyRunOpts<'a> {
+    pub(crate) cwd: &'a Path,
+    pub(crate) explicit_cwd: bool,
+    pub(crate) format: OutputFormat,
+    pub(crate) view: RenderView,
+}
+
+/// F6: when a batch `fes get -` / `fes get a b ...` encounters a per-item lookup failure
+/// (such as an ambiguous duplicate ID or missing ID), continue hydrating all resolvable
+/// entries over a single warm session instead of aborting the batch with 0 records.
+pub(crate) fn execute_get_many_tolerant(
+    reqs: &[fes2_model::GetRequest],
+    principal: &Principal,
+    opts: GetManyRunOpts<'_>,
+    first_err: FesError,
+) -> i32 {
+    let engine = Engine::new(opts.cwd).with_explicit_cwd(opts.explicit_cwd);
+    let mut session = match engine.open_session() {
+        Ok(s) => s,
+        Err(_) => {
+            emit_batch_error(&first_err, opts.format);
+            return first_err.code.exit_category().exit_code();
+        }
+    };
+    let mut entries = Vec::with_capacity(reqs.len());
+    let mut exit_code: Option<i32> = None;
+    for req in reqs {
+        match session.execute_as(principal, Request::Get(req.clone())) {
+            Ok(Outcome::Entry(proj)) => entries.push(*proj),
+            Ok(_) => {}
+            Err(item_err) => {
+                if exit_code.is_none() {
+                    exit_code = Some(item_err.code.exit_category().exit_code());
+                }
+                eprintln!(
+                    "warning: skipped '{}': {}",
+                    s_in(&req.id),
+                    s_in(&item_err.message)
+                );
+            }
+        }
+    }
+    if entries.is_empty() {
+        emit_batch_error(&first_err, opts.format);
+        return first_err.code.exit_category().exit_code();
+    }
+    let rendered = render_outcome_with_view(&Outcome::Entries(entries), opts.format, opts.view);
+    if !rendered.is_empty() || !matches!(opts.format, OutputFormat::Ids | OutputFormat::Jsonl) {
+        let _ = write_batch_stdout(&rendered);
+    }
+    exit_code.unwrap_or(0)
+}

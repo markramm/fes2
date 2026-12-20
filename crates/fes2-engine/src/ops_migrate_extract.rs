@@ -58,53 +58,34 @@ pub fn extract_declared_meta_from_markdown(
     let mut warnings = Vec::new();
 
     let (whole_fields, list_splits, obj_splits) = partition_meta_decls(declared);
-
-    for field in &whole_fields {
-        let Some(val) = fm_map.get(field).filter(|v| !v.is_null()) else {
-            continue;
+    {
+        let mut acc = SplitAccum {
+            clean_fields: &mut clean_fields,
+            patch_ops: &mut patch_ops,
+            list_strip_plans: &mut list_strip_plans,
+            records: &mut records,
+            moved_counts: &mut moved_counts,
+            warnings: &mut warnings,
         };
-        if emit_whole_field_records(field, val, entry_ts, &mut records) > 0 {
-            *moved_counts.entry(field.clone()).or_insert(0) += 1;
-            clean_fields.remove(field);
-            patch_ops.push(PatchOp::Unset {
-                field: field.clone(),
-            });
+        extract_whole_fields(eid, &whole_fields, fm_map, entry_ts, &mut acc);
+        for (field, subkeys) in &list_splits {
+            if fm_map.contains_key(field) && is_spelled_twice(fm_map, field) {
+                acc.warnings.push(format!(
+                    "entry '{eid}': field '{field}' is spelled_twice (both top-level and under 'metadata.{field}'); leaving untouched"
+                ));
+                continue;
+            }
+            extract_list_split_field(eid, field, subkeys, fm_map, entry_ts, &mut acc)?;
         }
-    }
-
-    for (field, subkeys) in &list_splits {
-        extract_list_split_field(
-            eid,
-            field,
-            subkeys,
-            fm_map,
-            entry_ts,
-            &mut SplitAccum {
-                clean_fields: &mut clean_fields,
-                patch_ops: &mut patch_ops,
-                list_strip_plans: &mut list_strip_plans,
-                records: &mut records,
-                moved_counts: &mut moved_counts,
-                warnings: &mut warnings,
-            },
-        )?;
-    }
-
-    for (field, paths) in &obj_splits {
-        extract_object_split_field(
-            field,
-            paths,
-            fm_map,
-            entry_ts,
-            &mut SplitAccum {
-                clean_fields: &mut clean_fields,
-                patch_ops: &mut patch_ops,
-                list_strip_plans: &mut list_strip_plans,
-                records: &mut records,
-                moved_counts: &mut moved_counts,
-                warnings: &mut warnings,
-            },
-        )?;
+        for (field, paths) in &obj_splits {
+            if fm_map.contains_key(field) && is_spelled_twice(fm_map, field) {
+                acc.warnings.push(format!(
+                    "entry '{eid}': field '{field}' is spelled_twice (both top-level and under 'metadata.{field}'); leaving untouched"
+                ));
+                continue;
+            }
+            extract_object_split_field(field, paths, fm_map, entry_ts, &mut acc)?;
+        }
     }
 
     disambiguate_record_ids(&mut records);
@@ -159,6 +140,47 @@ type PartitionedDecls = (
     BTreeMap<String, BTreeSet<String>>,
     BTreeMap<String, Vec<Vec<String>>>,
 );
+
+fn is_spelled_twice(fm_map: &BTreeMap<String, Value>, field: &str) -> bool {
+    fm_map
+        .get("metadata")
+        .and_then(Value::as_object)
+        .is_some_and(|meta_obj| meta_obj.contains_key(field))
+}
+
+fn extract_whole_fields(
+    eid: &str,
+    whole_fields: &BTreeSet<String>,
+    fm_map: &BTreeMap<String, Value>,
+    entry_ts: Option<DateTime<Utc>>,
+    acc: &mut SplitAccum<'_>,
+) {
+    for field in whole_fields {
+        // N6 (#2653): writer tokens (`reviews`, `checkpoints`, `qa_assessments`) name a writer,
+        // never a frontmatter key. A file's own `reviews:` stays content.
+        if fes2_model::is_meta_writer_token(field) {
+            continue;
+        }
+        let Some(val) = fm_map.get(field).filter(|v| !v.is_null()) else {
+            continue;
+        };
+        // N5 (#2653): double spelling (top-level + nested under `metadata:`) leaves the field
+        // alone on this entry, reports `spelled_twice`, and moves nothing.
+        if is_spelled_twice(fm_map, field) {
+            acc.warnings.push(format!(
+                "entry '{eid}': field '{field}' is spelled_twice (both top-level and under 'metadata.{field}'); leaving untouched"
+            ));
+            continue;
+        }
+        if emit_whole_field_records(field, val, entry_ts, acc.records) > 0 {
+            *acc.moved_counts.entry(field.clone()).or_insert(0) += 1;
+            acc.clean_fields.remove(field);
+            acc.patch_ops.push(PatchOp::Unset {
+                field: field.clone(),
+            });
+        }
+    }
+}
 
 fn partition_meta_decls(declared: &[MetaFieldDecl]) -> PartitionedDecls {
     let mut whole_fields = BTreeSet::new();

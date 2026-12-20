@@ -76,6 +76,15 @@ impl From<Yaml12Error> for FesError {
 pub(crate) enum ParseMode {
     Frontmatter,
     StrictJcs,
+    /// Identical to `StrictJcs` except YAML floats keep their floating-point kind (e.g. `1.0`
+    /// stays `1.0` rather than collapsing to integer `1`) per #2653 N4 ruling.
+    StrictPreserveFloat,
+}
+
+impl ParseMode {
+    pub(crate) fn is_strict(self) -> bool {
+        matches!(self, Self::StrictJcs | Self::StrictPreserveFloat)
+    }
 }
 
 /// Parses YAML frontmatter under YAML 1.2 Core Schema into a `BTreeMap<String, Value>`.
@@ -201,6 +210,12 @@ fn advance_yaml_flow_quote_state(
 /// Parses a YAML 1.2 document under strict ADR-0055 §3.2 JCS rules.
 pub fn parse_yaml12_for_jcs(raw: &str) -> Result<Value, Yaml12Error> {
     parse_yaml12_doc(raw, ParseMode::StrictJcs)
+}
+
+/// Parses a YAML 1.2 document enforcing all ADR-0055 §3.2 strict refusals while preserving YAML
+/// float vs. integer number kinds for ledger `data.value` storage (#2653 N4).
+pub fn parse_yaml12_for_meta_value(raw: &str) -> Result<Value, Yaml12Error> {
+    parse_yaml12_doc(raw, ParseMode::StrictPreserveFloat)
 }
 
 /// Returns `true` if `ch` belongs to the ADR-0055 / ADAPTER.md fixed body-trim whitespace set.
@@ -444,7 +459,7 @@ impl<'a> EventReader<'a> {
                     let key = self.parse_mapping_key(key_ev, depth + 1)?;
                     let val_ev = self.next_event()?;
                     let val = self.parse_node(val_ev, depth + 1)?;
-                    if self.mode == ParseMode::StrictJcs && map.contains_key(&key) {
+                    if self.mode.is_strict() && map.contains_key(&key) {
                         return Err(Yaml12Error::Refused(Yaml12Refusal::DuplicateKey));
                     }
                     map.insert(key, val);
@@ -472,19 +487,27 @@ impl<'a> EventReader<'a> {
         match key_val {
             Value::String(s) => Ok(s),
             Value::Null => match self.mode {
-                ParseMode::StrictJcs => Err(Yaml12Error::Refused(Yaml12Refusal::NonStringKey)),
+                ParseMode::StrictJcs | ParseMode::StrictPreserveFloat => {
+                    Err(Yaml12Error::Refused(Yaml12Refusal::NonStringKey))
+                }
                 ParseMode::Frontmatter => Ok("null".to_owned()),
             },
             Value::Bool(b) => match self.mode {
-                ParseMode::StrictJcs => Err(Yaml12Error::Refused(Yaml12Refusal::NonStringKey)),
+                ParseMode::StrictJcs | ParseMode::StrictPreserveFloat => {
+                    Err(Yaml12Error::Refused(Yaml12Refusal::NonStringKey))
+                }
                 ParseMode::Frontmatter => Ok(b.to_string()),
             },
             Value::Number(n) => match self.mode {
-                ParseMode::StrictJcs => Err(Yaml12Error::Refused(Yaml12Refusal::NonStringKey)),
+                ParseMode::StrictJcs | ParseMode::StrictPreserveFloat => {
+                    Err(Yaml12Error::Refused(Yaml12Refusal::NonStringKey))
+                }
                 ParseMode::Frontmatter => Ok(n.to_string()),
             },
             Value::Array(_) | Value::Object(_) => match self.mode {
-                ParseMode::StrictJcs => Err(Yaml12Error::Refused(Yaml12Refusal::NonStringKey)),
+                ParseMode::StrictJcs | ParseMode::StrictPreserveFloat => {
+                    Err(Yaml12Error::Refused(Yaml12Refusal::NonStringKey))
+                }
                 ParseMode::Frontmatter => Err(Yaml12Error::Syntax(
                     "complex YAML mapping key cannot be converted to string".to_owned(),
                 )),

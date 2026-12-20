@@ -57,14 +57,23 @@ pub(crate) fn hydrate_entry_meta_fields(
         proj.meta_fields = Some(BTreeMap::new());
         return Ok(());
     }
+    for r in &handle.schema().refused_meta_fields {
+        push_unique_warning(
+            &mut proj.warnings,
+            format!(
+                "refused meta_fields declaration '{}' in {}: {} (ignored)",
+                r.declaration, r.scope, r.reason
+            ),
+        );
+    }
     let declared = handle
         .schema()
         .effective_meta_fields(Some(&proj.entry_type));
-    if declared.is_empty() {
+    let ledger = handle.read_meta_ledger(eid)?;
+    if declared.is_empty() && ledger.active_records.is_empty() {
         proj.meta_fields = Some(BTreeMap::new());
         return Ok(());
     }
-    let ledger = handle.read_meta_ledger(eid)?;
     if let Some(warn) = format_skipped_meta_warning(eid, &ledger.skipped_lines) {
         push_unique_warning(&mut proj.warnings, warn);
     }

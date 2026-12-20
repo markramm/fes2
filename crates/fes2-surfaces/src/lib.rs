@@ -226,6 +226,12 @@ fn execute_engine_command(mut cmd: Commands, verbose: bool, ctx: &TransportCtx<'
 
     view.hide_entry_fields = should_hide_entry_fields(&request);
 
+    let get_many_fallback = if let Request::GetMany(reqs) = &request {
+        (reqs.len() > 1).then(|| reqs.clone())
+    } else {
+        None
+    };
+
     let exec_result = if let Some(daemon_res) =
         daemon_client::try_execute_via_daemon(ctx.cwd, &principal, &request)
     {
@@ -238,6 +244,24 @@ fn execute_engine_command(mut cmd: Commands, verbose: bool, ctx: &TransportCtx<'
     match exec_result {
         Ok(outcome) => render_and_exit_outcome(outcome, ctx.format, view),
         Err(err) => {
+            if let Some(reqs) = get_many_fallback {
+                if matches!(
+                    err.code,
+                    fes2_model::ErrorCode::Ambiguous | fes2_model::ErrorCode::NotFound
+                ) {
+                    return cli_query_batch::execute_get_many_tolerant(
+                        &reqs,
+                        &principal,
+                        cli_query_batch::GetManyRunOpts {
+                            cwd: ctx.cwd,
+                            explicit_cwd: ctx.explicit_cwd,
+                            format: ctx.format,
+                            view,
+                        },
+                        err,
+                    );
+                }
+            }
             emit_error(&err, ctx.format);
             err.code.exit_category().exit_code()
         }

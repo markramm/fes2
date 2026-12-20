@@ -6,13 +6,19 @@ use crate::schema::{
 
 impl KbSchema {
     pub fn validate_self(&self) -> Result<(), FesError> {
+        self.validate_self_inner(true)
+    }
+
+    pub(crate) fn validate_self_inner(&self, strict_meta_fields: bool) -> Result<(), FesError> {
         crate::version::validate_kb_schema_version(self.version)?;
         if !self.name.is_empty() || !self.is_format1() {
             crate::validate_safe_name("kb.yaml 'name'", &self.name)?;
         }
         self.validate_strictness_flags()?;
         self.validate_unknown_field_types()?;
-        crate::meta_decl::validate_meta_fields_config("kb.yaml", self.meta_fields.as_ref())?;
+        if strict_meta_fields {
+            crate::meta_decl::validate_meta_fields_config("kb.yaml", self.meta_fields.as_ref())?;
+        }
         self.validate_type_aliases()?;
         crate::glob::validate_ignore_globs(&self.ignore_globs)?;
         for (rel_name, rel) in &self.relations {
@@ -34,7 +40,7 @@ impl KbSchema {
             }
         }
         for (type_name, tspec) in &self.types {
-            self.validate_type_spec(type_name, tspec)?;
+            self.validate_type_spec(type_name, tspec, strict_meta_fields)?;
         }
         for (prof_name, prof) in &self.orient_profiles {
             crate::schema_validate_orient::validate_orient_profile(prof_name, prof)?;
@@ -44,7 +50,12 @@ impl KbSchema {
         Ok(())
     }
 
-    fn validate_type_spec(&self, type_name: &str, tspec: &TypeSpec) -> Result<(), FesError> {
+    fn validate_type_spec(
+        &self,
+        type_name: &str,
+        tspec: &TypeSpec,
+        strict_meta_fields: bool,
+    ) -> Result<(), FesError> {
         if let Some(def_path) = &tspec.default_path {
             validate_default_path_template(type_name, def_path)?;
         }
@@ -87,10 +98,12 @@ impl KbSchema {
         if let Some(dedupe) = &tspec.unique_while_open {
             validate_dedupe_spec(type_name, tspec, dedupe)?;
         }
-        crate::meta_decl::validate_meta_fields_config(
-            &format!("type '{type_name}'"),
-            tspec.meta_fields.as_ref(),
-        )?;
+        if strict_meta_fields {
+            crate::meta_decl::validate_meta_fields_config(
+                &format!("type '{type_name}'"),
+                tspec.meta_fields.as_ref(),
+            )?;
+        }
         crate::schema_validate_claimable::validate_claimable_protocol(type_name, tspec)?;
         Ok(())
     }
@@ -543,40 +556,18 @@ types:
             );
         }
 
-        let err = KbSchema::parse_yaml(
-            &BASE_NESTED_SCHEMA.replace("settled_states: [done]", "unknown_key: true"),
-        )
-        .unwrap_err();
-        assert_eq!(err.code, ErrorCode::SchemaMismatch);
-        let err = KbSchema::parse_yaml(&BASE_NESTED_SCHEMA.replace(
-            "any_item_matches: { pass: fact_check, verdict: holds }",
-            "any_item_matches: {}",
-        ))
-        .unwrap_err();
-        assert_eq!(err.code, ErrorCode::SchemaMismatch);
-
-        let err = KbSchema::parse_yaml(
-            "version: 2\nname: bad\ntypes:\n  note:\n    fields:\n      r: { type: ref_list, items: { type: text } }\n",
-        )
-        .unwrap_err();
-        assert_eq!(err.code, ErrorCode::SchemaMismatch);
-        let err = KbSchema::parse_yaml(
-            "version: 2\nname: bad\ntypes:\n  note:\n    unique_while_open: { path: status, settled_states: [bogus] }\n    fields:\n      status: { type: select, options: [open, done] }\n",
-        )
-        .unwrap_err();
-        assert_eq!(err.code, ErrorCode::SchemaMismatch);
-
-        let items_err = KbSchema::parse_yaml(
-            "version: 2\nname: bad\ntypes:\n  note:\n    fields:\n      title_note: { type: text, items: { type: text } }\n",
-        )
-        .unwrap_err();
+        for bad in [
+            BASE_NESTED_SCHEMA.replace("settled_states: [done]", "unknown_key: true"),
+            BASE_NESTED_SCHEMA.replace("any_item_matches: { pass: fact_check, verdict: holds }", "any_item_matches: {}"),
+            "version: 2\nname: bad\ntypes:\n  note:\n    fields:\n      r: { type: ref_list, items: { type: text } }\n".to_owned(),
+            "version: 2\nname: bad\ntypes:\n  note:\n    unique_while_open: { path: status, settled_states: [bogus] }\n    fields:\n      status: { type: select, options: [open, done] }\n".to_owned(),
+        ] {
+            assert_eq!(KbSchema::parse_yaml(&bad).unwrap_err().code, ErrorCode::SchemaMismatch);
+        }
+        let items_err = KbSchema::parse_yaml("version: 2\nname: bad\ntypes:\n  note:\n    fields:\n      title_note: { type: text, items: { type: text } }\n").unwrap_err();
         assert_eq!(items_err.code, ErrorCode::SchemaMismatch);
         assert!(items_err.message.contains("only valid on list fields"));
-
-        let props_err = KbSchema::parse_yaml(
-            "version: 2\nname: bad\ntypes:\n  note:\n    fields:\n      rows: { type: list, items: { type: text, properties: { a: { type: text } } } }\n",
-        )
-        .unwrap_err();
+        let props_err = KbSchema::parse_yaml("version: 2\nname: bad\ntypes:\n  note:\n    fields:\n      rows: { type: list, items: { type: text, properties: { a: { type: text } } } }\n").unwrap_err();
         assert_eq!(props_err.code, ErrorCode::SchemaMismatch);
         assert!(props_err.message.contains("only valid on type: object"));
 

@@ -304,6 +304,18 @@ def parse_kb_yaml_declarations(kb_yaml_path: Path) -> list[tuple[str, str]]:
     return out
 
 
+def _refused_map_from_schema(data: dict) -> dict[tuple[str, str], str]:
+    refused: dict[tuple[str, str], str] = {}
+    for kb in data.get("kbs") or []:
+        for item in kb.get("refused_meta_fields") or []:
+            scope = item.get("scope")
+            decl = item.get("declaration")
+            reason = item.get("reason") or "refused"
+            if isinstance(scope, str) and isinstance(decl, str):
+                refused[(scope, decl)] = reason
+    return refused
+
+
 def check_single_declaration(kb_dir: str, scope: str, decl: str) -> str | dict:
     """Ask `fes schema` whether FeS2 accepts or refuses one (scope, decl) pair."""
     state = state_dir(kb_dir)
@@ -326,6 +338,11 @@ def check_single_declaration(kb_dir: str, scope: str, decl: str) -> str | dict:
     (probe / "kb.yaml").write_text(yaml_text, encoding="utf-8")
     code, data = run_fes(str(probe), "schema", ok=(0, 1, 2, 3, 4, 5))
     if code == 0 and "error" not in data:
+        refused = _refused_map_from_schema(data)
+        if (scope, decl) in refused:
+            return {"refused": refused[(scope, decl)]}
+        if refused:
+            return {"refused": next(iter(refused.values()))}
         return "accepted"
     err = data.get("error", {})
     return {"refused": err.get("message") or str(data)}
@@ -336,12 +353,17 @@ def cmd_declarations(kb_dir: str) -> dict:
     decls = parse_kb_yaml_declarations(kb_yaml)
     if not decls:
         return {"declarations": []}
-    # Fast path: if `fes schema` accepts the KB as written, every declaration in kb.yaml was accepted.
-    code, _ = run_fes(kb_dir, "schema", ok=(0, 1, 2, 3, 4, 5))
+    # Fast path: `fes schema` tolerates refused `meta_fields` declarations and reports them
+    # in `kbs[].refused_meta_fields`, so a single call answers both accepted and refused items.
+    code, data = run_fes(kb_dir, "schema", ok=(0, 1, 2, 3, 4, 5))
     out: list[dict] = []
-    if code == 0:
+    if code == 0 and "error" not in data:
+        refused = _refused_map_from_schema(data)
         for scope, decl in decls:
-            out.append({"scope": scope, "declaration": decl, "answer": "accepted"})
+            if (scope, decl) in refused:
+                out.append({"scope": scope, "declaration": decl, "answer": {"refused": refused[(scope, decl)]}})
+            else:
+                out.append({"scope": scope, "declaration": decl, "answer": "accepted"})
         return {"declarations": out}
     # Otherwise ask FeS2 about each declaration individually so accepted vs refused stays exact.
     for scope, decl in decls:

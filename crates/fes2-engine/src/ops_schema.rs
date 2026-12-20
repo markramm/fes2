@@ -210,6 +210,7 @@ pub fn exec_schema(
             context: h.schema().context.clone(),
             orient_profiles: h.schema().orient_profiles.keys().cloned().collect(),
             orient_profile_details: h.schema().orient_profiles.clone(),
+            refused_meta_fields: h.schema().refused_meta_fields.clone(),
         });
     }
     if let Some(target_type) = type_filter {

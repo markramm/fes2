@@ -104,6 +104,7 @@ pub fn default_meta_fields_for_type(is_task: bool) -> Vec<String> {
 pub enum MetaFieldsConfig {
     Defaults,
     Explicit(Vec<String>),
+    Invalid { raw: String, reason: String },
 }
 
 impl MetaFieldsConfig {
@@ -118,6 +119,7 @@ impl Serialize for MetaFieldsConfig {
         match self {
             Self::Defaults => serializer.serialize_str("defaults"),
             Self::Explicit(list) => list.serialize(serializer),
+            Self::Invalid { raw, .. } => serializer.serialize_str(raw),
         }
     }
 }
@@ -129,16 +131,20 @@ impl<'de> Deserialize<'de> for MetaFieldsConfig {
             serde_json::Value::String(s) if s.trim().eq_ignore_ascii_case("defaults") => {
                 Ok(Self::Defaults)
             }
-            serde_json::Value::String(other) => Err(serde::de::Error::custom(format!(
-                "invalid meta_fields string '{other}'; expected 'defaults' or a list of field declarations"
-            ))),
+            serde_json::Value::String(other) => Ok(Self::Invalid {
+                reason: format!(
+                    "invalid meta_fields string '{other}'; expected 'defaults' or a list of field declarations"
+                ),
+                raw: other,
+            }),
             serde_json::Value::Array(seq) => {
                 let mut out = Vec::with_capacity(seq.len());
                 for item in seq {
                     let Some(s) = item.as_str() else {
-                        return Err(serde::de::Error::custom(
-                            "meta_fields list entries must be strings",
-                        ));
+                        return Ok(Self::Invalid {
+                            raw: item.to_string(),
+                            reason: "meta_fields list entries must be strings".to_owned(),
+                        });
                     };
                     out.push(s.to_owned());
                 }
@@ -147,9 +153,10 @@ impl<'de> Deserialize<'de> for MetaFieldsConfig {
             serde_json::Value::Null
             | serde_json::Value::Bool(_)
             | serde_json::Value::Number(_)
-            | serde_json::Value::Object(_) => Err(serde::de::Error::custom(
-                "meta_fields must be 'defaults' or a list of field declarations",
-            )),
+            | serde_json::Value::Object(_) => Ok(Self::Invalid {
+                raw: val.to_string(),
+                reason: "meta_fields must be 'defaults' or a list of field declarations".to_owned(),
+            }),
         }
     }
 }
@@ -393,10 +400,17 @@ pub fn validate_meta_fields_config(
     scope: &str,
     cfg: Option<&MetaFieldsConfig>,
 ) -> Result<(), FesError> {
-    if let Some(MetaFieldsConfig::Explicit(list)) = cfg {
-        parse_and_validate_meta_field_list(scope, list)?;
+    match cfg {
+        None | Some(MetaFieldsConfig::Defaults) => Ok(()),
+        Some(MetaFieldsConfig::Explicit(list)) => {
+            parse_and_validate_meta_field_list(scope, list)?;
+            Ok(())
+        }
+        Some(MetaFieldsConfig::Invalid { reason, .. }) => Err(FesError::new(
+            ErrorCode::SchemaMismatch,
+            format!("{scope}: {reason}"),
+        )),
     }
-    Ok(())
 }
 
 /// Validates a list of raw `meta_fields` declarations and returns deduplicated parsed declarations.

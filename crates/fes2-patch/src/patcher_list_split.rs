@@ -1,8 +1,9 @@
-//! Surgical line-level removal of declared split sub-keys inside YAML block-sequence
-//! frontmatter fields (`sources:`, `claims:`) preserving untouched bytes, key order,
+//! Surgical line-level and flow-mapping removal of declared split sub-keys inside YAML
+//! sequence frontmatter fields (`sources:`, `claims:`) preserving untouched bytes, key order,
 //! comments, quoting, and numeric representations (e.g. `2935308.00`) verbatim.
 
 use crate::document::parse_frontmatter_only;
+use crate::patcher_list_split_flow::{strip_flow_mapping_in_text, try_strip_flow_sequence_field};
 use fes2_model::FesError;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,39 +29,48 @@ pub fn try_surgical_strip_list_item_subkeys(
     };
     let field_text = &raw[span.key_line_start..span.value_end];
     let lines: Vec<&str> = field_text.split_inclusive('\n').collect();
-    if lines.is_empty() || !header_line_is_block_start(lines[0], field) {
+    if lines.is_empty() {
         return Ok(None);
     }
 
-    let Some((seq_indent, item_ranges)) = split_block_sequence_items(&lines) else {
+    let rebuilt = if header_line_is_block_start(lines[0], field) {
+        let Some((seq_indent, item_ranges)) = split_block_sequence_items(&lines) else {
+            return Ok(None);
+        };
+        if item_ranges.len() != expected_items.len() {
+            return Ok(None);
+        }
+        let mut buf = String::with_capacity(field_text.len());
+        buf.push_str(lines[0]);
+        let mut cursor = 1usize;
+        for (idx, &(start, end)) in item_ranges.iter().enumerate() {
+            for &gap in &lines[cursor..start] {
+                buf.push_str(gap);
+            }
+            if let Some(subkeys) = removals.get(&idx).filter(|s| !s.is_empty()) {
+                let Some(edited) = strip_item_subkeys(&lines[start..end], seq_indent, subkeys)
+                else {
+                    return Ok(None);
+                };
+                buf.push_str(&edited);
+            } else {
+                for &line in &lines[start..end] {
+                    buf.push_str(line);
+                }
+            }
+            cursor = end;
+        }
+        for &tail in &lines[cursor..] {
+            buf.push_str(tail);
+        }
+        buf
+    } else if let Some(flow_rebuilt) =
+        try_strip_flow_sequence_field(field_text, field, removals, expected_items.len())
+    {
+        flow_rebuilt
+    } else {
         return Ok(None);
     };
-    if item_ranges.len() != expected_items.len() {
-        return Ok(None);
-    }
-
-    let mut rebuilt = String::with_capacity(field_text.len());
-    rebuilt.push_str(lines[0]);
-    let mut cursor = 1usize;
-    for (idx, &(start, end)) in item_ranges.iter().enumerate() {
-        for &gap in &lines[cursor..start] {
-            rebuilt.push_str(gap);
-        }
-        if let Some(subkeys) = removals.get(&idx).filter(|s| !s.is_empty()) {
-            let Some(edited) = strip_item_subkeys(&lines[start..end], seq_indent, subkeys) else {
-                return Ok(None);
-            };
-            rebuilt.push_str(&edited);
-        } else {
-            for &line in &lines[start..end] {
-                rebuilt.push_str(line);
-            }
-        }
-        cursor = end;
-    }
-    for &tail in &lines[cursor..] {
-        rebuilt.push_str(tail);
-    }
 
     let mut candidate = String::with_capacity(raw.len());
     candidate.push_str(&raw[..span.key_line_start]);
@@ -249,10 +259,19 @@ fn strip_item_subkeys(
     let first = item_lines.first()?;
     let after_dash = &first[seq_indent + 1..];
     let after_dash_trimmed = after_dash.trim();
+    if after_dash_trimmed.starts_with('{') {
+        let joined: String = item_lines.concat();
+        return strip_flow_mapping_in_text(&joined, seq_indent + 1, subkeys);
+    }
     let (key_indent, spans) = if after_dash_trimmed.is_empty()
         || after_dash_trimmed.starts_with('#')
     {
         let first_key_idx = (1..item_lines.len()).find(|&i| !is_blank_or_comment(item_lines[i]))?;
+        if item_lines[first_key_idx].trim_start().starts_with('{') {
+            let joined: String = item_lines.concat();
+            let offset: usize = item_lines[..first_key_idx].iter().map(|l| l.len()).sum();
+            return strip_flow_mapping_in_text(&joined, offset, subkeys);
+        }
         let k_ind = line_indent(item_lines[first_key_idx]);
         if k_ind <= seq_indent {
             return None;

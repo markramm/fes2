@@ -11,6 +11,7 @@ pub mod patcher;
 mod patcher_body;
 mod patcher_list;
 mod patcher_list_split;
+mod patcher_list_split_flow;
 #[cfg(test)]
 mod patcher_tests;
 mod patcher_wikilinks;

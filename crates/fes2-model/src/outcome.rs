@@ -45,6 +45,7 @@ pub const KNOWN_LINT_RULES: &[&str] = &[
     "unsupported_meta_format",
     "unknown_field_type",
     "unknown_schema_key",
+    "refused_meta_fields",
 ];
 
 fn default_hop() -> usize {
@@ -393,6 +394,8 @@ pub struct SchemaKbDetail {
     pub orient_profiles: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub orient_profile_details: BTreeMap<String, OrientProfileSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refused_meta_fields: Vec<crate::meta_decl_tolerant::RefusedMetaDecl>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

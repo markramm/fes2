@@ -217,6 +217,7 @@ fn synthesize_fresh_v1_schema(
         extra: BTreeMap::new(),
         is_schemaless: false,
         unknown_field_types: Vec::new(),
+        refused_meta_fields: Vec::new(),
     };
 
     let clean_yaml = serialize_and_validate_schema(kb_name, &schema)?;

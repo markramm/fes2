@@ -14,6 +14,7 @@ pub mod jcs;
 pub mod json_schema;
 pub mod meta;
 pub mod meta_decl;
+mod meta_decl_tolerant;
 pub mod meta_kb_meta;
 pub mod meta_ledger;
 pub mod meta_rebuild;
@@ -84,6 +85,7 @@ pub use meta_decl::{
     CONTENT_HASH_EXCLUDED_NEVER_META, DEFAULT_META_FIELDS, DEFAULT_TASK_META_FIELDS,
     META_WRITER_TOKENS, NEVER_META_FIELDS, SOURCES_CLOSED_SPLIT_KEYS,
 };
+pub use meta_decl_tolerant::{parse_meta_field_list_tolerant, RefusedMetaDecl};
 pub use meta_kb_meta::{rebuild_kb_meta, KbMetaView};
 pub use meta_rebuild::{
     active_records_after_delete, compute_object_split_value_hash, extract_item_id,
@@ -155,5 +157,6 @@ pub use version::{
 pub use where_clause::{WhereClause, WhereOperator};
 pub use yaml12::{
     compute_entry_content_value, is_contract_whitespace, parse_yaml12_for_jcs,
-    parse_yaml12_frontmatter, trim_contract_body, Yaml12Error, Yaml12Refusal, MAX_SAFE_JCS_INT,
+    parse_yaml12_for_meta_value, parse_yaml12_frontmatter, trim_contract_body, Yaml12Error,
+    Yaml12Refusal, MAX_SAFE_JCS_INT,
 };

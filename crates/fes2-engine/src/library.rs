@@ -404,7 +404,7 @@ pub(crate) fn load_kb_handle(
     let schema_path = kb_dir.join("kb.yaml");
     let (schema, schema_raw) = match std::fs::read_to_string(&schema_path) {
         Ok(raw) => {
-            let mut parsed = KbSchema::parse_yaml(&raw)?;
+            let mut parsed = KbSchema::parse_yaml_for_read(&raw)?;
             if parsed.name.is_empty() {
                 parsed.name = crate::library_schemaless::derive_kb_name_from_dir(kb_dir);
             }
