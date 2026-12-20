@@ -187,12 +187,12 @@ fn rebuild_whole_field(
     let all_value_history =
         !has_explicit_indices && matched.iter().all(|(_, r)| r.data.contains_key("value"));
     if all_value_history {
-        // ADR-0055 whole-field history (conformance/meta/rebuild/whole-field-history.json):
-        // collect `data.value` in line order (leaving room for an optional `data.shape` key).
-        if matched.len() == 1 {
-            let rec = matched[0].1;
-            if let Some(val) = rec.data.get("value") {
-                if !val.is_object() || rec.verdict.is_some() {
+        // ADR-0055 whole-field history (#2628 rules 1 & 3): `shape: "value"` marks a single
+        // non-list value (last line wins); otherwise collect `data.value` in line order.
+        // Unknown `data` keys (e.g. `data.restore`) are ignored.
+        if let Some((_, last_rec)) = matched.last() {
+            if last_rec.data.get("shape").and_then(Value::as_str) == Some("value") {
+                if let Some(val) = last_rec.data.get("value") {
                     out.fields.insert(field.to_owned(), val.clone());
                     return;
                 }

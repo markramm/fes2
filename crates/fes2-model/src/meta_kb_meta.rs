@@ -52,6 +52,7 @@ struct RebuildAcc<'a> {
     rebuilt_items: BTreeMap<String, Vec<Map<String, Value>>>,
     rebuilt_maps: BTreeMap<String, Value>,
     whole_values: BTreeMap<String, Vec<Value>>,
+    whole_scalars: BTreeMap<String, Value>,
     content_hash: Option<Option<String>>,
     out: KbMetaView,
 }
@@ -157,12 +158,25 @@ pub fn rebuild_kb_meta(
         rebuilt_items,
         rebuilt_maps: BTreeMap::new(),
         whole_values: BTreeMap::new(),
+        whole_scalars: BTreeMap::new(),
         content_hash: None,
         out: KbMetaView::default(),
     };
 
-    for rec in active_records_after_delete(records) {
+    let active = active_records_after_delete(records);
+    // ADR-0055 §3.2 ruling (#2628 rule 4): a superseded record is always history, never stale,
+    // current, orphaned, duplicate, or attached to rebuilt fields.
+    let superseded: BTreeSet<&str> = active
+        .iter()
+        .filter_map(|r| r.supersedes.as_deref())
+        .collect();
+
+    for rec in active {
         if is_internal_meta_record(rec) {
+            continue;
+        }
+        if superseded.contains(rec.id.as_str()) {
+            acc.out.history.push(rec.id.clone());
             continue;
         }
         process_single_record(&mut acc, rec);
@@ -199,12 +213,19 @@ fn process_whole_record(acc: &mut RebuildAcc<'_>, sk: &str, rec: &MetaRecord) {
     if acc.frontmatter.contains_key(sk) {
         push_unique(&mut acc.out.both, sk.to_owned());
     } else if let Some(val) = rec.data.get("value") {
-        // ADR-0055 whole-field history: append `data.value` in line order
-        // (leaving room for an optional `data.shape` key in future extensions).
-        acc.whole_values
-            .entry(sk.to_owned())
-            .or_default()
-            .push(val.clone());
+        // ADR-0055 §3.2 (#2628 rules 1 & 3): optional `data.shape == "value"` marks a single
+        // non-list value (last line wins); list fields omit `shape` and append `data.value` in
+        // line order. Unknown `data` keys (e.g. `data.restore`) are ignored.
+        if rec.data.get("shape").and_then(Value::as_str) == Some("value") {
+            acc.whole_values.remove(sk);
+            acc.whole_scalars.insert(sk.to_owned(), val.clone());
+        } else {
+            acc.whole_scalars.remove(sk);
+            acc.whole_values
+                .entry(sk.to_owned())
+                .or_default()
+                .push(val.clone());
+        }
     } else {
         acc.out.history.push(rec.id.clone());
     }
@@ -351,6 +372,9 @@ fn process_entry_or_field_record(acc: &mut RebuildAcc<'_>, rec: &MetaRecord) {
 fn finalize_kb_meta(mut acc: RebuildAcc<'_>) -> KbMetaView {
     for (name, items) in acc.whole_values {
         acc.out.fields.insert(name, Value::Array(items));
+    }
+    for (name, scalar_val) in acc.whole_scalars {
+        acc.out.fields.insert(name, scalar_val);
     }
     for (name, slots) in acc.rebuilt_items {
         if slots.iter().any(|m| !m.is_empty()) {

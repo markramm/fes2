@@ -483,13 +483,18 @@ pub(crate) fn locate_indexed_entry(
         .filter(|kb| index.entry_exists(kb, id_or_path))
         .collect();
     match matches.len() {
-        0 => Err(FesError::new(
-            ErrorCode::NotFound,
-            format!(
-                "entry '{id_or_path}' not found in SQLite index for library '{}'",
-                scoped.library_name()
-            ),
-        )),
+        0 => {
+            if let Some(pkb) = prefix_kb {
+                ensure_indexed_kb_accessible(scoped, index, pkb, cap)?;
+            }
+            Err(FesError::new(
+                ErrorCode::NotFound,
+                format!(
+                    "entry '{id_or_path}' not found in SQLite index for library '{}'",
+                    scoped.library_name()
+                ),
+            ))
+        }
         1 => {
             let kb = matches[0].clone();
             scoped.require_capability(&kb, cap)?;

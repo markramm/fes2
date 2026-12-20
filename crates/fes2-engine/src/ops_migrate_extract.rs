@@ -413,8 +413,9 @@ fn emit_whole_field_records(
     records.len().saturating_sub(before)
 }
 
-/// Builds a whole-field meta record in the ADR-0055 `conformance/meta/rebuild/whole-field-history.json`
-/// shape: `data = {"source_key": key, "value": item}` (leaving room for an optional `shape` key).
+/// Builds a whole-field meta record per ADR-0055 §3.2 & #2628 ruling 1:
+/// - List fields write one record per item: `data = {"source_key": key, "value": item}`.
+/// - Non-list values mark `shape: "value"`: `data = {"source_key": key, "value": item, "shape": "value"}`.
 fn build_whole_record(
     key: &str,
     item: &Value,
@@ -422,40 +423,27 @@ fn build_whole_record(
     from_list: bool,
     entry_ts: Option<DateTime<Utc>>,
 ) -> Option<MetaRecord> {
-    let (verdict, note, rec_ts) = match item {
+    let (note, rec_ts) = match item {
         Value::Object(map) => {
             if map.is_empty() {
                 return None;
             }
-            let verdict = (!from_list)
-                .then(|| {
-                    ["verdict", "decision", "outcome"]
-                        .into_iter()
-                        .find_map(|c| map.get(c).and_then(value_as_trimmed_string))
-                        .filter(|s| !s.is_empty())
-                })
-                .flatten();
             let ts = object_timestamp(map, LOG_TS_KEYS).or(entry_ts);
-            (verdict, format!("Moved declared {key}"), ts)
+            (format!("Moved declared {key}"), ts)
         }
         Value::String(s) => {
             if s.trim().is_empty() {
                 return None;
             }
-            (
-                None,
-                format!("Moved declared {key}: {}", s.trim()),
-                entry_ts,
-            )
+            (format!("Moved declared {key}: {}", s.trim()), entry_ts)
         }
-        Value::Bool(b) => (None, format!("Moved declared {key}: {b}"), entry_ts),
-        Value::Number(n) => (None, format!("Moved declared {key}: {n}"), entry_ts),
+        Value::Bool(b) => (format!("Moved declared {key}: {b}"), entry_ts),
+        Value::Number(n) => (format!("Moved declared {key}: {n}"), entry_ts),
         Value::Array(arr) => {
             if arr.is_empty() {
                 return None;
             }
             (
-                None,
                 format!("Moved declared {key} ({} items)", arr.len()),
                 entry_ts,
             )
@@ -465,13 +453,16 @@ fn build_whole_record(
     let mut data = BTreeMap::new();
     data.insert("source_key".to_owned(), Value::String(key.to_owned()));
     data.insert("value".to_owned(), item.clone());
+    if !from_list {
+        data.insert("shape".to_owned(), Value::String("value".to_owned()));
+    }
     Some(make_meta_record(NewMetaSpec {
         kind,
         target: "entry",
         quote: None,
         value_hash: None,
         source_ref: None,
-        verdict: verdict.as_deref(),
+        verdict: None,
         data,
         note,
         ts: rec_ts,

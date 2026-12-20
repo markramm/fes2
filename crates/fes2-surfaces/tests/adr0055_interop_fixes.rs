@@ -330,3 +330,85 @@ fn f9_migrate_refuses_duplicate_key_items_instead_of_dropping_meta() {
         dup_md
     );
 }
+
+#[test]
+fn pr2628_rules_superseded_is_history_ignores_unknown_data_keys_and_whole_field_shapes() {
+    use fes2_model::{
+        compute_item_value_hash, parse_and_validate_meta_field_list, parse_meta_jsonl_tolerant,
+        rebuild_kb_meta, rebuild_meta_fields,
+    };
+    use std::collections::BTreeMap;
+
+    let mut fm: BTreeMap<String, Value> = BTreeMap::new();
+    fm.insert("id".into(), Value::String("t-2628".into()));
+    fm.insert("type".into(), Value::String("task".into()));
+    fm.insert("title".into(), Value::String("Rule 1/3/4 test".into()));
+    let source_item = serde_json::json!({"url": "https://example.org/r", "title": "Ref"});
+    let current_item_hash = compute_item_value_hash("sources", &source_item).unwrap();
+    fm.insert("sources".into(), Value::Array(vec![source_item]));
+
+    let decls = parse_and_validate_meta_field_list(
+        "test",
+        &[
+            "status_change_log".into(),
+            "agent_context".into(),
+            "sources[].verified".into(),
+        ],
+    )
+    .unwrap();
+
+    // 1. Superseded stale entry & split records -> history (never stale)
+    // 2. Unknown data keys (data.restore, data.extra_hint) -> ignored cleanly
+    // 3. List whole field (no shape) -> array; non-list whole field (shape: "value") -> scalar/object
+    let ledger = format!(
+        concat!(
+            "{{\"id\":\"e-old\",\"ts\":\"2026-04-01T00:00:00Z\",\"author\":\"a\",\"kind\":\"review\",\"target\":\"entry\",\"value_hash\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"note\":\"old\",\"data\":{{\"restore\":true}}}}\n",
+            "{{\"id\":\"e-new\",\"ts\":\"2026-04-02T00:00:00Z\",\"author\":\"a\",\"kind\":\"review\",\"target\":\"entry\",\"supersedes\":\"e-old\",\"note\":\"new\",\"data\":{{\"extra_hint\":42}}}}\n",
+            "{{\"id\":\"s-old\",\"ts\":\"2026-04-01T00:00:00Z\",\"author\":\"a\",\"kind\":\"verification\",\"target\":\"field:sources\",\"source_ref\":\"https://example.org/r\",\"value_hash\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"note\":\"stale\",\"data\":{{\"source_key\":\"sources\",\"verified\":false,\"restore\":\"old\"}}}}\n",
+            "{{\"id\":\"s-new\",\"ts\":\"2026-04-02T00:00:00Z\",\"author\":\"a\",\"kind\":\"verification\",\"target\":\"field:sources\",\"source_ref\":\"https://example.org/r\",\"value_hash\":\"{current_item_hash}\",\"supersedes\":\"s-old\",\"note\":\"fresh\",\"data\":{{\"source_key\":\"sources\",\"verified\":true,\"restore\":{{\"k\":\"v\"}}}}}}\n",
+            "{{\"id\":\"w-1\",\"ts\":\"2026-04-01T00:00:00Z\",\"author\":\"a\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"\",\"data\":{{\"source_key\":\"status_change_log\",\"value\":{{\"to\":\"open\"}},\"restore\":\"ignored\"}}}}\n",
+            "{{\"id\":\"w-2\",\"ts\":\"2026-04-02T00:00:00Z\",\"author\":\"a\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"\",\"data\":{{\"source_key\":\"status_change_log\",\"value\":{{\"from\":\"open\",\"to\":\"done\"}}}}}}\n",
+            "{{\"id\":\"ctx-1\",\"ts\":\"2026-04-02T00:00:00Z\",\"author\":\"a\",\"kind\":\"pass_log\",\"target\":\"entry\",\"note\":\"\",\"data\":{{\"source_key\":\"agent_context\",\"shape\":\"value\",\"value\":{{\"model\":\"claude\"}},\"restore\":123}}}}\n"
+        ),
+        current_item_hash = current_item_hash
+    );
+
+    let parsed = parse_meta_jsonl_tolerant(&ledger);
+    assert!(
+        parsed.skipped_lines.is_empty(),
+        "{:?}",
+        parsed.skipped_lines
+    );
+
+    let kb_meta = rebuild_kb_meta(&fm, "Body.\n", &parsed.all_records, &decls);
+    assert!(
+        kb_meta.stale.is_empty(),
+        "superseded records must never be stale: {:?}",
+        kb_meta.stale
+    );
+    assert!(kb_meta.history.contains(&"e-old".to_owned()));
+    assert!(kb_meta.history.contains(&"s-old".to_owned()));
+    assert_eq!(
+        kb_meta.fields["sources"],
+        serde_json::json!([{"verified": true}])
+    );
+    assert_eq!(
+        kb_meta.fields["status_change_log"],
+        serde_json::json!([{"to": "open"}, {"from": "open", "to": "done"}])
+    );
+    assert_eq!(
+        kb_meta.fields["agent_context"],
+        serde_json::json!({"model": "claude"})
+    );
+
+    let rebuilt = rebuild_meta_fields(&fm, &parsed.all_records, &decls);
+    assert!(rebuilt.stale_records.is_empty());
+    assert_eq!(
+        rebuilt.fields["status_change_log"],
+        serde_json::json!([{"to": "open"}, {"from": "open", "to": "done"}])
+    );
+    assert_eq!(
+        rebuilt.fields["agent_context"],
+        serde_json::json!({"model": "claude"})
+    );
+}

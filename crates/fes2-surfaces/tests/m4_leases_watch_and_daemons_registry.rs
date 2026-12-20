@@ -1,12 +1,11 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use fes2_surfaces::daemon_registry::{register_daemon, unregister_daemon, DaemonRegistryEntry};
+use serde_json::Value;
 use tempfile::TempDir;
 
 #[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
-#[cfg(unix)]
-use serde_json::Value;
 #[cfg(unix)]
 use std::io::{BufRead, BufReader, Read, Write};
 #[cfg(unix)]
