@@ -487,7 +487,9 @@ fn run_mcp_from_index_checks(root: &Path, cache_dir: &Path) {
         .collect();
     assert_eq!(resps.len(), 4);
     assert_eq!(resps[0]["result"]["isError"], false);
-    let mcp_batch = resps[0]["result"]["structuredContent"].as_array().unwrap();
+    let mcp_batch = resps[0]["result"]["structuredContent"]["entries"]
+        .as_array()
+        .unwrap();
     assert_eq!(mcp_batch.len(), 2);
     assert_eq!(mcp_batch[0]["from_index"], true);
     assert_eq!(mcp_batch[1]["from_index"], true);

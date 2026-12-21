@@ -28,7 +28,7 @@ Authenticated clients can inspect `GET /api/v2` at startup to verify compatibili
   "kb_schema_version_range": { "min": 1, "max": 2 },
   "index_schema_version": 303,
   "mcp_protocol_version": "2024-11-05",
-  "mcp_tool_contract_version": "1",
+  "mcp_tool_contract_version": "2",
   "mcp_tool_count": 15,
   "features": {
     "semantic": true,
@@ -58,8 +58,9 @@ When a route, RPC operation, or field is scheduled for removal in a future major
 ## 2. MCP Protocol & Static 15-Tool Contract (`ADR-0003`)
 
 - **Protocol revision:** `initialize` advertises `protocolVersion: "2024-11-05"` (`MCP_PROTOCOL_VERSION`) and `serverInfo: { "name": "fes2", "version": "<binary_version>" }`.
-- **Static 15-tool contract:** Per `ADR-0003`, FeS2 exposes a fixed surface of **15 static MCP tools** (`mcp_tool_count: 15`, `mcp_tool_contract_version: "1"`). New capabilities are added through optional parameters on existing tools rather than proliferating tool names.
+- **Static 15-tool contract:** Per `ADR-0003`, FeS2 exposes a fixed surface of **15 static MCP tools** (`mcp_tool_count: 15`, `mcp_tool_contract_version: "2"`). New capabilities are added through optional parameters on existing tools rather than proliferating tool names.
 - Breaking MCP tool input/output changes increment `mcp_tool_contract_version` and are documented in release notes before cutover.
+- **Contract 2:** batch `kb_get` (`ids`) returns `{ "entries": [...], "skipped": [...] }` instead of a bare array, which the MCP specification does not allow in `structuredContent`; `kb_lint` returns at most 50 findings unless `limit` is passed.
 
 ---
 

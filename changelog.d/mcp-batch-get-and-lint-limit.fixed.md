@@ -1,0 +1,3 @@
+- MCP batch `kb_get` returns `structuredContent` as an object (`{ "entries": [...] }`); spec-following clients rejected the bare array it returned before. Missing or ambiguous IDs are listed in `skipped` instead of failing the whole call.
+- MCP `kb_lint` returns at most 50 findings by default, and any lint `limit` keeps errors before warnings.
+- `mcp_tool_contract_version` is now `"2"` to mark the batch `kb_get` and `kb_lint` changes.

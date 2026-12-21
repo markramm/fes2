@@ -231,7 +231,11 @@ pub(crate) fn summarize_lint(l: &LintOutcome) -> String {
         }
     }
     if l.truncated {
-        lines.push("  ... (truncated; pass higher 'limit' or narrow 'rules')".to_owned());
+        lines.push(format!(
+            "  ... (showing {} of {}, errors first; raise 'limit', narrow 'rules', or pass 'summary')",
+            l.findings.len(),
+            l.error_count + l.warning_count
+        ));
     }
     lines.join("\n")
 }
