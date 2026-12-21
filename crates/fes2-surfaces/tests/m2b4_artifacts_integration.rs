@@ -8,8 +8,7 @@ use fes2_surfaces::daemon::{start_daemon, DaemonConfig};
 use serde_json::json;
 use serde_json::Value;
 #[cfg(unix)]
-use std::io::Read;
-use std::io::Write;
+use std::io::{Read, Write};
 #[cfg(unix)]
 use std::net::TcpStream;
 use std::path::Path;

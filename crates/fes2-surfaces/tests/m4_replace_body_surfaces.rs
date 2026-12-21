@@ -7,8 +7,7 @@ use common::Fes;
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig};
 use serde_json::{json, Value};
 #[cfg(unix)]
-use std::io::Read;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::time::Duration;

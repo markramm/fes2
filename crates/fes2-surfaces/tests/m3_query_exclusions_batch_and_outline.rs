@@ -13,11 +13,11 @@ use fes2_model::{Capability, Principal};
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
 use serde_json::{json, Value};
 #[cfg(unix)]
-use std::io::Read;
-use std::io::Write;
+use std::io::{Read, Write};
 #[cfg(unix)]
 use std::path::Path;
 use std::path::PathBuf;
+#[cfg(unix)]
 use std::process::Stdio;
 #[cfg(unix)]
 use std::sync::Arc;
