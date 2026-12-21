@@ -410,7 +410,9 @@ fn get_no_fields_omits_fields_across_mcp_and_http_rpc() -> TestResult {
     assert_no_fields(&resps[2]["result"]["structuredContent"], "MCP single");
 
     assert_eq!(resps[3]["result"]["isError"], false);
-    let batch_sc = resps[3]["result"]["structuredContent"].as_array().unwrap();
+    let batch_sc = resps[3]["result"]["structuredContent"]["entries"]
+        .as_array()
+        .unwrap();
     assert_eq!(batch_sc.len(), 2);
     for item in batch_sc {
         assert_no_fields(item, "MCP batch");

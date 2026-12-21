@@ -215,22 +215,28 @@ fn build_neighbors(obj: &Obj) -> Result<Request, FesError> {
     }))
 }
 
+/// Keeps an unbounded `kb_lint` on a large KB from flooding an agent's context. The CLI and HTTP
+/// RPC stay unlimited, since CI and scripts read every finding.
+const DEFAULT_MCP_LINT_LIMIT: usize = 50;
+
 fn build_lint(obj: &Obj) -> Result<Request, FesError> {
     let min_severity = opt_str(obj, "min_severity")?
         .as_deref()
         .map(validate_lint_severity)
         .transpose()?
         .map(str::to_owned);
+    let summary = opt_bool(obj, "summary")?.unwrap_or(false);
     let limit = opt_usize(obj, "limit")?
         .map(validate_lint_limit)
-        .transpose()?;
+        .transpose()?
+        .or_else(|| (!summary).then_some(DEFAULT_MCP_LINT_LIMIT));
     Ok(Request::Lint(LintRequest {
         kb: opt_str(obj, "kb")?,
         rules: opt_str_list(obj, "rules")?,
         min_severity,
         limit,
         permissive: opt_bool(obj, "permissive")?.unwrap_or(false),
-        summary: opt_bool(obj, "summary")?.unwrap_or(false),
+        summary,
     }))
 }
 

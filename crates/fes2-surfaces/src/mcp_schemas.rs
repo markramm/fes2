@@ -291,7 +291,7 @@ fn read_graph_tools() -> Vec<Value> {
                     "kb": str_prop("KB name to scope lint."),
                     "rules": list_prop("Lint rule IDs to run."),
                     "min_severity": { "type": "string", "enum": VALID_LINT_SEVERITIES, "description": "Minimum severity." },
-                    "limit": { "type": "integer", "minimum": MIN_LINT_LIMIT, "maximum": MAX_LINT_LIMIT, "description": "Max findings (>= 1)." },
+                    "limit": { "type": "integer", "minimum": MIN_LINT_LIMIT, "maximum": MAX_LINT_LIMIT, "description": "Max findings, errors first (default 50)." },
                     "permissive": bool_prop("Downgrade soft violations."),
                     "summary": bool_prop("Per-KB rollup.")
                 },

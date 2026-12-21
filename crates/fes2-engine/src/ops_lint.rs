@@ -125,7 +125,9 @@ pub fn exec_lint(
     // `summary` returns the rollup only; an explicit `limit` still asks for that many findings.
     let max_findings = req.limit.or_else(|| req.summary.then_some(0));
     let truncated = max_findings.is_some_and(|max| findings.len() > max);
-    if let Some(max) = max_findings {
+    if let Some(max) = max_findings.filter(|_| truncated) {
+        // Stable: keeps scan order within a severity, but never cuts an error to keep a warning.
+        findings.sort_by_key(|f| f.severity != LintSeverity::Error);
         findings.truncate(max);
     }
 

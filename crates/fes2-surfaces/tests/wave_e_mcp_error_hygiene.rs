@@ -147,7 +147,7 @@ fn mcp_error_text(cwd: &Path, code: ErrorCode, hint: &str) -> String {
     .to_string();
     let hint = hint.to_owned();
     let res = handle_mcp_message_with(cwd, &raw, move |_req: Request| {
-        Err(FesError::new(code, hint.clone()).with_suggestion(hint))
+        Err(FesError::new(code, hint.clone()).with_suggestion(hint.clone()))
     })
     .response
     .unwrap();
@@ -259,7 +259,7 @@ fn real_engine_errors_over_mcp_carry_no_cli_affordances() {
     );
     let trunc_hash = truncated["result"]["structuredContent"]["content_hash"]
         .as_str()
-        .or_else(|| truncated["result"]["structuredContent"][0]["content_hash"].as_str())
+        .or_else(|| truncated["result"]["structuredContent"]["entries"][0]["content_hash"].as_str())
         .unwrap()
         .to_owned();
 
@@ -454,7 +454,7 @@ fn hidden_aliases_remain_accepted_and_outline_drops_duplicate_spans() {
         "kb_get",
         json!({"ids": ["n-1"], "outline": true}),
     );
-    let bsc = &batch_outline["result"]["structuredContent"];
+    let bsc = &batch_outline["result"]["structuredContent"]["entries"];
     assert!(bsc[0]["outline"].is_object(), "{batch_outline}");
     assert!(bsc[0].get("spans").is_none(), "{batch_outline}");
 
