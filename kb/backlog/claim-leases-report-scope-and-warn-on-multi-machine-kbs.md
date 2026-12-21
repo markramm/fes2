@@ -45,6 +45,11 @@ With `--durable` the second store is refused ("durably claimed on disk by 'mac'"
 
 Also: leases are the only non-derived state in the otherwise disposable cache, so rebuilding or deleting the cache drops active leases.
 
+## Status (checked 2026-12-21, main @ 927d761)
+
+- **Shipped:** `fes status` says leases are local-cache only and warns when the KB has a Git remote. `docs/kb-yaml-reference.md` §6 says ephemeral leases are single-host. `fes cache gc` skips `leases.db`.
+- **Remaining:** lease scope in `claim`, `pull-next`, `orient --claim` and `queue board` output; the once-per-run warning in `queue`; the network-filesystem warning in the docs; the two-lease-store test.
+
 ## Proposal
 
 1. **Say where the lease lives.** `claim`, `pull-next`, `orient --claim` and `queue board` report the lease scope, for example `lease: local cache (host <h>)` or `lease: on disk (durable)`, in text and JSON.
@@ -52,9 +57,9 @@ Also: leases are the only non-derived state in the otherwise disposable cache, s
 3. **Protect leases from cache maintenance.** `fes cache gc` and rebuilds keep or refuse to drop active leases, or warn with a count.
 4. **Docs.** `docs/kb-yaml-reference.md` §6 and the queue skill state the scope above: ephemeral leases coordinate one host or one shared daemon. They also warn against sharing a KB's cache over a network filesystem (NFS, SMB): SQLite WAL is not safe there, so the lease table can corrupt or double-claim. For a team on an office network, the supported shape is one shared daemon.
 
-## Open question for the maintainer
+## Decided by the maintainer
 
-Decided by the maintainer: **no**. `write_through` stays opt-in. Defaulting it on for KBs with a Git remote would turn every claim into a file write and a commit, a high cost for multi-machine coordination that is outside the intended scope. The warning in item 2 is enough.
+`write_through` stays opt-in. Defaulting it on for KBs with a Git remote would turn every claim into a file write and a commit, a high cost for multi-machine coordination that is outside the intended scope. The warning in item 2 is enough.
 
 ## Acceptance Criteria
 

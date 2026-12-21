@@ -24,7 +24,11 @@ tags:
 
 # M4: Get `windows-latest` CI green (merge `cfg(unix)` clippy gates and fix Windows runtime test failures)
 
-## Problem
+## Status (checked 2026-12-21, main @ 927d761)
+
+All five CI legs, including `Build & Test (windows-latest)`, passed on [PR 4](https://github.com/markramm/fes2/pull/4), which is merged. That covers the two regressions listed below. **Remaining:** one green run of all five legs on `main` itself. The first run there failed on `ubuntu-latest` because of [[concurrent-first-commits-race-on-unborn-repo]], which is not a Windows problem.
+
+## Problem (as filed)
 
 Four of five CI jobs (`Format, Code Health & Hygiene`, `ubuntu-latest`, `macos-latest`, and `macOS Case-Insensitive FS & Locking`) pass cleanly, while `Build & Test (windows-latest)` is red.
 
