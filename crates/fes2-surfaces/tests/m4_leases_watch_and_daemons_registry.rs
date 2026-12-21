@@ -147,7 +147,9 @@ fn daemons_json_concurrent_registration_and_dead_pid_pruning() {
     let tmp = TempDir::new().unwrap();
     let reg_path = tmp.path().join("state/daemons.json");
 
-    // Seed a bogus dead PID entry to verify pruning on next registration.
+    // Seed a bogus dead PID entry to verify pruning on next registration. Only Unix can probe PID
+    // liveness; elsewhere every recorded PID counts as alive, and `fes serve` is unsupported there.
+    #[cfg(unix)]
     register_daemon(
         &reg_path,
         DaemonRegistryEntry {

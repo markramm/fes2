@@ -416,6 +416,9 @@ pub(crate) struct GetManyRunOpts<'a> {
 /// F6: when a batch `fes get -` / `fes get a b ...` encounters a per-item lookup failure
 /// (such as an ambiguous duplicate ID or missing ID), continue hydrating all resolvable
 /// entries over a single warm session instead of aborting the batch with 0 records.
+///
+/// Resolved entries go to stdout; every skipped item is reported on stderr as one document in the
+/// requested format, so `--json` callers can parse both streams.
 pub(crate) fn execute_get_many_tolerant(
     reqs: &[fes2_model::GetRequest],
     principal: &Principal,
@@ -431,30 +434,64 @@ pub(crate) fn execute_get_many_tolerant(
         }
     };
     let mut entries = Vec::with_capacity(reqs.len());
-    let mut exit_code: Option<i32> = None;
+    let mut skipped: Vec<(&str, FesError)> = Vec::new();
     for req in reqs {
         match session.execute_as(principal, Request::Get(req.clone())) {
             Ok(Outcome::Entry(proj)) => entries.push(*proj),
             Ok(_) => {}
-            Err(item_err) => {
-                if exit_code.is_none() {
-                    exit_code = Some(item_err.code.exit_category().exit_code());
-                }
-                eprintln!(
-                    "warning: skipped '{}': {}",
-                    s_in(&req.id),
-                    s_in(&item_err.message)
-                );
-            }
+            Err(item_err) => skipped.push((&req.id, item_err)),
         }
     }
+    if !skipped.is_empty() {
+        eprintln!("{}", render_skipped_gets(&skipped, opts.format));
+    }
     if entries.is_empty() {
-        emit_batch_error(&first_err, opts.format);
+        if skipped.is_empty() || !is_structured(opts.format) {
+            emit_batch_error(&first_err, opts.format);
+        }
         return first_err.code.exit_category().exit_code();
     }
     let rendered = render_outcome_with_view(&Outcome::Entries(entries), opts.format, opts.view);
     if !rendered.is_empty() || !matches!(opts.format, OutputFormat::Ids | OutputFormat::Jsonl) {
         let _ = write_batch_stdout(&rendered);
     }
-    exit_code.unwrap_or(0)
+    skipped
+        .first()
+        .map_or(0, |(_, err)| err.code.exit_category().exit_code())
+}
+
+fn is_structured(format: OutputFormat) -> bool {
+    match format {
+        OutputFormat::Json | OutputFormat::Jsonl | OutputFormat::Yaml => true,
+        OutputFormat::Text | OutputFormat::Agent | OutputFormat::Ids | OutputFormat::Markdown => {
+            false
+        }
+    }
+}
+
+/// Renders skipped batch-get items: the standard `error` envelope (first failure) plus a
+/// `skipped` list naming every requested ID in structured formats, or one warning line per item.
+fn render_skipped_gets(skipped: &[(&str, FesError)], format: OutputFormat) -> String {
+    if !is_structured(format) {
+        return skipped
+            .iter()
+            .map(|(id, err)| format!("warning: skipped '{}': {}", s_in(id), s_in(&err.message)))
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+    let items: Vec<_> = skipped
+        .iter()
+        .map(|(id, err)| json!({ "id": id, "error": err }))
+        .collect();
+    let env = json!({ "error": skipped.first().map(|(_, err)| err), "skipped": items });
+    let rendered = match format {
+        OutputFormat::Yaml => fes2_model::yaml::to_string(&env).ok(),
+        OutputFormat::Jsonl => serde_json::to_string(&env).ok(),
+        OutputFormat::Json
+        | OutputFormat::Text
+        | OutputFormat::Agent
+        | OutputFormat::Ids
+        | OutputFormat::Markdown => serde_json::to_string_pretty(&env).ok(),
+    };
+    rendered.unwrap_or_else(|| "{}".to_owned())
 }

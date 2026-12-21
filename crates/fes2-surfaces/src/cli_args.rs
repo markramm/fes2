@@ -403,7 +403,7 @@ pub enum Commands {
         /// Treat soft schema warnings permissively
         #[arg(long)]
         permissive: bool,
-        /// Emphasize per-KB rollup summary (including pre-limit broken-link classification totals)
+        /// Per-KB rollup only, omitting individual findings (add `--limit N` for a sample in JSON)
         #[arg(long)]
         summary: bool,
     },

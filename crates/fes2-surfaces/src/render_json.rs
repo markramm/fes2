@@ -222,6 +222,10 @@ pub(crate) fn render_jsonl_outcome(
         Outcome::QueueOldest(o) => join_jsonl(&o.items),
         Outcome::QueueRetestDue(r) => join_jsonl(&r.items),
         Outcome::QueueAsks(a) => join_jsonl(&a.items),
+        // A rollup has no findings to stream; emit it as one record instead of empty output.
+        Outcome::Lint(l) if l.summary && l.findings.is_empty() => {
+            serde_json::to_string(l).unwrap_or_else(|_| "{}".to_owned())
+        }
         Outcome::Lint(l) => join_jsonl(&l.findings),
         Outcome::ArtifactVerify(v) => join_jsonl(&v.issues),
         other @ (Outcome::Init(_)
