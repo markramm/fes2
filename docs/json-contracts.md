@@ -23,6 +23,8 @@ All structured surfaces serialize `FesError` with `SCREAMING_SNAKE_CASE` error c
 ```
 
 - Optional detail fields (`suggestion`, `did_you_mean`, `candidate_kbs`, `violations`) are omitted when empty/null.
+- Batch `fes get <id> <id> ...` / `fes get -` writes the entries it resolved to stdout and, when any item was skipped, one error document to stderr: `error` is the first failure, and `skipped` lists every skipped item as `{ "id", "error" }`. The exit code is the first failure's.
+- `fes lint --summary` returns the rollup only: `findings` is empty, and `truncated: true` is set when findings were omitted. Add `--limit N` to include up to `N` findings.
 - CLI exit code categories:
   - `0`: success (`Outcome`)
   - `1`: domain refusal (`NOT_FOUND`, `DUPLICATE_ID`, `VALIDATION_FAILED`, `TRANSITION_DENIED`, `PROTOCOL_NOT_BOUND`, `CONFLICT`, `TRUNCATED_READ_WRITE_REFUSED`, `META_ITEM_UNMATCHED`, `UNSAFE_YAML_CONSTRUCT`, `SCHEMA_MISMATCH`, `LIBRARY_TRUST_VIOLATION`, `OUTSIDE_KB_ROOT`, `KB_NOT_FOUND`, `PERMISSION_DENIED`)

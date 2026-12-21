@@ -122,9 +122,11 @@ pub fn exec_lint(
     let warning_count = per_kb.values().map(|s| s.warning_count).sum();
     let broken_links = aggregate_broken_links(&per_kb);
 
-    let truncated = req.limit.is_some_and(|lim| findings.len() > lim);
-    if let Some(lim) = req.limit {
-        findings.truncate(lim);
+    // `summary` returns the rollup only; an explicit `limit` still asks for that many findings.
+    let max_findings = req.limit.or_else(|| req.summary.then_some(0));
+    let truncated = max_findings.is_some_and(|max| findings.len() > max);
+    if let Some(max) = max_findings {
+        findings.truncate(max);
     }
 
     Ok(LintOutcome {

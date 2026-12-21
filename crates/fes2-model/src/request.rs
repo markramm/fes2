@@ -340,7 +340,8 @@ pub struct LintRequest {
     pub min_severity: Option<String>,
     pub limit: Option<usize>,
     pub permissive: bool,
-    /// Emphasize per-KB rollup summary (omitting per-finding lines in text/markdown views).
+    /// Return the per-KB rollup only: `findings` is empty (and `truncated` set when any were
+    /// omitted) unless `limit` asks for a sample. Text/markdown views never list findings.
     pub summary: bool,
 }
 

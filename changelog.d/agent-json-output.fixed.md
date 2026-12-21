@@ -1,0 +1,2 @@
+- `fes lint --summary` now omits individual findings in JSON, YAML, JSONL, HTTP, and MCP structured output, not only in text (add `--limit N` to include a sample).
+- Batch `fes get` reports skipped IDs as one parseable error document on stderr in JSON, JSONL, and YAML formats, instead of plain-text warnings.
