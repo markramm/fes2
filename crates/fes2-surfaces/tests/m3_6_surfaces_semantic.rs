@@ -1,14 +1,16 @@
 #![allow(clippy::unwrap_used)]
 
-#[cfg(feature = "semantic")]
+#[cfg(all(unix, feature = "semantic"))]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
 #[cfg(feature = "semantic")]
 use serde_json::{json, Value};
+#[cfg(all(unix, feature = "semantic"))]
+use std::io::Read;
 #[cfg(feature = "semantic")]
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
-#[cfg(feature = "semantic")]
+#[cfg(all(unix, feature = "semantic"))]
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -128,7 +130,6 @@ fn cli_without_semantic_feature_allows_lexical_and_refuses_semantic_embed() {
     assert_eq!(emb_code, 2, "expected InvalidArgument exit 2: {emb_err}");
 }
 
-#[cfg(unix)]
 #[cfg(feature = "semantic")]
 #[test]
 fn cli_http_and_mcp_parity_for_sync_embed_semantic_hybrid_and_rerank() {
@@ -139,6 +140,7 @@ fn cli_http_and_mcp_parity_for_sync_embed_semantic_hybrid_and_rerank() {
     init_sample_kb(&kb_dir, &cache_dir);
 
     verify_cli_semantic_parity(&kb_dir, &cache_dir);
+    #[cfg(unix)] // the HTTP pair stream is a Unix socket
     verify_http_semantic_parity(tmp.path(), &kb_dir);
     verify_mcp_semantic_parity(&kb_dir, &cache_dir);
 }
