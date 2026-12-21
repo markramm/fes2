@@ -1,6 +1,7 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::library_cache::{io_entry_read_error, is_unreadable_error};
+use crate::lint_blockers::lint_unclearable_blockers;
 use crate::lint_links::{classify_broken_link, lint_asset_embeds};
 use crate::lint_schema::{lint_entry_schema_and_links, lint_kb_schema_compat};
 use crate::lint_topology::lint_kb_topology;
@@ -386,6 +387,7 @@ fn lint_single_kb(
                 tspec,
                 &parsed,
             ));
+            lint_unclearable_blockers(vctx, (&id, &rel_path), tspec, &parsed, findings);
         }
 
         let direct_status = parsed

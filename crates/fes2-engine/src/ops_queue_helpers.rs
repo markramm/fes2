@@ -190,6 +190,12 @@ pub(crate) fn blocker_is_settled(
     )
 }
 
+/// Whether entries of this type are queue work items. Only these block through `depends_on`: other
+/// types may have a lifecycle, but its end (a retired product) is not what a dependent waits for.
+pub(crate) fn is_work_item(tspec: Option<&TypeSpec>) -> bool {
+    tspec.is_some_and(|t| t.protocols.claimable.is_some())
+}
+
 pub(crate) fn dep_is_settled_or_absent(
     scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
@@ -197,11 +203,12 @@ pub(crate) fn dep_is_settled_or_absent(
     dkb: &str,
     did: &str,
 ) -> bool {
-    if collected
-        .status_by_ref
-        .contains_key(&(dkb.to_owned(), did.to_owned()))
-    {
-        return blocker_is_settled(scoped, index, collected, dkb, did);
+    let key = (dkb.to_owned(), did.to_owned());
+    if let Some((dtype, _)) = collected.status_by_ref.get(&key) {
+        let is_work_item = collected
+            .slots_by_type
+            .contains_key(&(key.0, dtype.clone()));
+        return !is_work_item || blocker_is_settled(scoped, index, collected, dkb, did);
     }
     let Ok(dep_kb) = scoped.resolve_kb_for(Some(dkb), Capability::Read) else {
         return true;
@@ -209,13 +216,8 @@ pub(crate) fn dep_is_settled_or_absent(
     let Some(summary) = index.get_entry_summary(dep_kb.name(), did) else {
         return true;
     };
-    let tspec = dep_kb.schema().get_type_spec(&summary.entry_type);
-    let has_state_machine =
-        tspec.is_some_and(|t| claimable_slots_for(t).is_some() || t.state_machine.is_some());
-    if !has_state_machine {
-        return true;
-    }
-    blocker_is_settled(scoped, index, collected, dkb, did)
+    !is_work_item(dep_kb.schema().get_type_spec(&summary.entry_type))
+        || blocker_is_settled(scoped, index, collected, dkb, did)
 }
 
 pub(crate) fn has_unresolved_blocker(
