@@ -1,29 +1,11 @@
 #![allow(clippy::unwrap_used)]
 
-use serde_json::Value;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use tempfile::TempDir;
+mod common;
 
-fn run_fes(cwd: &Path, envs: &[(&str, &str)], args: &[&str]) -> (i32, String, String) {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fes"));
-    cmd.env_remove("FES2_CONFIG")
-        .env_remove("FES2_LIBRARY")
-        .env_remove("FES2_FORMAT")
-        .env_remove("FES2_TRUSTED_LIBRARY_FILES")
-        .arg("-C")
-        .arg(cwd)
-        .args(args);
-    for (k, v) in envs {
-        cmd.env(k, v);
-    }
-    let out = cmd.output().unwrap();
-    (
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
-}
+use common::{isolated_command, run_fes_env as run_fes};
+use serde_json::Value;
+use std::path::PathBuf;
+use tempfile::TempDir;
 
 fn seed_timeline_kb(tmp: &TempDir) -> (PathBuf, PathBuf) {
     let cache = tmp.path().join("cache");
@@ -512,7 +494,7 @@ fn cli_stage3_bare_config_timeline_validation_rfc3339_md_alias_and_discover_conf
     }
 
     // Bare relative FES2_CONFIG=bare-config.toml works cleanly from cwd.
-    let mut add_cmd = Command::new(env!("CARGO_BIN_EXE_fes"));
+    let mut add_cmd = isolated_command(env!("CARGO_BIN_EXE_fes"));
     add_cmd
         .current_dir(tmp.path())
         .env_remove("FES2_LIBRARY")

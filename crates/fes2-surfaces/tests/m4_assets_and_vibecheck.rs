@@ -1,6 +1,9 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod common;
+
+use common::isolated_command;
 use fes2_engine::sha256::sha256_bytes_hex;
 use fes2_engine::{Authorizer, Engine};
 use fes2_model::{
@@ -15,7 +18,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::symlink;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
@@ -529,7 +532,7 @@ fn seed_vibecheck_entries(eng: &Engine) -> TestResult {
 fn vibecheck_template_init_entries_orient_profiles_and_lint_clean() -> TestResult {
     let tmp = TempDir::new()?;
     let kb_dir = tmp.path().join("studio");
-    let out = Command::new(env!("CARGO_BIN_EXE_fes"))
+    let out = isolated_command(env!("CARGO_BIN_EXE_fes"))
         .args([
             "init",
             kb_dir.to_str().unwrap(),

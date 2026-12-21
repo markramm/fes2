@@ -1,3 +1,6 @@
+mod common;
+
+use common::{isolated_command, Fes};
 use fes2_engine::Engine;
 use fes2_model::{InitRequest, InitTemplate, KbSchema, Request};
 #[cfg(unix)]
@@ -10,7 +13,7 @@ use std::error::Error;
 use std::io::Read;
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 #[cfg(unix)]
 use std::time::Duration;
 use tempfile::TempDir;
@@ -19,22 +22,11 @@ type TestResult = Result<(), Box<dyn Error>>;
 type CmdOutput = Result<(i32, String, String), Box<dyn Error>>;
 
 fn run_fes(cwd: &Path, env: &[(&str, &str)], args: &[&str]) -> CmdOutput {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fes"));
-    cmd.arg("-C").arg(cwd).args(args);
-    cmd.env_remove("FES2_CONFIG")
-        .env_remove("FES2_LIBRARY")
-        .env_remove("FES2_DAEMON_SOCKET")
-        .env_remove("FES2_FORMAT")
-        .env("FES2_NO_DAEMON", "1");
-    for (k, v) in env {
-        cmd.env(k, v);
-    }
-    let out = cmd.output()?;
-    Ok((
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    ))
+    Ok(Fes::kb(cwd)
+        .env("FES2_NO_DAEMON", "1")
+        .envs(env)
+        .args(args)
+        .text())
 }
 
 fn run_fes_text_ok(
@@ -451,7 +443,7 @@ fn missing_fes2_config_fallback_and_batch_uniform_envelope() -> TestResult {
         .unwrap_or("")
         .contains("not-created-yet.toml"));
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_fes"))
+    let mut child = isolated_command(env!("CARGO_BIN_EXE_fes"))
         .args(["-C", &ws.to_string_lossy(), "batch"])
         .env("FES2_CACHE_DIR", &cache)
         .env("FES2_CONFIG", &missing_cfg)

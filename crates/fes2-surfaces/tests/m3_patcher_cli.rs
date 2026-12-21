@@ -1,8 +1,10 @@
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::run_fes;
 use serde_json::Value;
 use std::path::Path;
-use std::process::Command;
 use tempfile::TempDir;
 
 const LEGACY_TEST_KB_YAML: &str = r#"
@@ -45,21 +47,6 @@ types:
     default_path: "notes/{id}.md"
     fields: {}
 "#;
-
-fn run_fes(cwd: &Path, cache: &Path, args: &[&str]) -> (i32, String, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_fes"))
-        .arg("-C")
-        .arg(cwd)
-        .env("FES2_CACHE_DIR", cache)
-        .args(args)
-        .output()
-        .unwrap();
-    (
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
-}
 
 fn run_fes_json(cwd: &Path, cache: &Path, args: &[&str]) -> Value {
     let (code, stdout, stderr) = run_fes(cwd, cache, args);

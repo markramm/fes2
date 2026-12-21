@@ -1,24 +1,14 @@
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::Fes;
 use serde_json::Value;
 use std::path::Path;
-use std::process::Command;
 use tempfile::TempDir;
 
 fn run_fes(cwd: &Path, args: &[&str]) -> (i32, String, String) {
-    let bin = env!("CARGO_BIN_EXE_fes");
-    let out = Command::new(bin)
-        .env("FES2_CACHE_DIR", cwd.parent().unwrap_or(cwd).join("cache"))
-        .arg("-C")
-        .arg(cwd)
-        .args(args)
-        .output()
-        .unwrap();
-    (
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
+    Fes::beside(cwd).args(args).text()
 }
 
 #[test]

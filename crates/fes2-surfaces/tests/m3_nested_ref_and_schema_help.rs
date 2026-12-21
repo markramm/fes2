@@ -1,6 +1,8 @@
+mod common;
+
+use common::Fes;
 use serde_json::Value;
 use std::error::Error;
-use std::process::Command;
 use tempfile::TempDir;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -9,21 +11,11 @@ fn run_fes(
     args: &[&str],
     cache_dir: Option<&str>,
 ) -> Result<(i32, String, String), Box<dyn Error>> {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fes2"));
-    cmd.args(args)
-        .env_remove("FES2_CONFIG")
-        .env_remove("FES2_LIBRARY")
-        .env_remove("FES2_FORMAT")
-        .env_remove("XDG_CONFIG_HOME");
+    let mut fes = Fes::bin(env!("CARGO_BIN_EXE_fes2")).args(args);
     if let Some(cache) = cache_dir {
-        cmd.env("FES2_CACHE_DIR", cache);
+        fes = fes.cache(cache);
     }
-    let out = cmd.output()?;
-    Ok((
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    ))
+    Ok(fes.text())
 }
 
 #[test]

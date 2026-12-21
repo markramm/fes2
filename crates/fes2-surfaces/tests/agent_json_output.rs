@@ -1,9 +1,10 @@
 //! `--json` callers must be able to parse both streams, and `--summary` must actually be small.
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use tempfile::TempDir;
 
 struct Ws {
@@ -38,19 +39,7 @@ fn write_note(kb: &Path, id: &str, body: &str) {
 }
 
 fn run_fes(ws: &Ws, args: &[&str]) -> (i32, String, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_fes"))
-        .arg("-C")
-        .arg(&ws.kb)
-        .args(args)
-        .env("FES2_CACHE_DIR", &ws.cache)
-        .env("FES2_NO_DAEMON", "1")
-        .output()
-        .unwrap();
-    (
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
+    common::run_fes(&ws.kb, &ws.cache, args)
 }
 
 #[test]

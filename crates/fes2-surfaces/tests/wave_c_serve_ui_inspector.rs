@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+mod common;
+use common::{isolated_command, Fes};
 use fes2_engine::{Authorizer, Engine};
 use fes2_model::{
     Capability, CreateRequest, ErrorCode, GetRequest, InitRequest, InitTemplate, Principal,
@@ -11,7 +13,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 use tempfile::TempDir;
@@ -513,10 +515,9 @@ fn embedded_inspector_get_root_csp_session_rpc_and_serve_banners() -> TestResult
 }
 
 fn assert_cli_serve_banners(root: &Path) -> TestResult {
-    let help = Command::new(env!("CARGO_BIN_EXE_fes2"))
+    let help = Fes::bin(env!("CARGO_BIN_EXE_fes2"))
         .args(["serve", "--help"])
-        .env("FES2_CACHE_DIR", root.join("cache"))
-        .output()?;
+        .output();
     assert!(help.status.success());
     let help_txt = String::from_utf8_lossy(&help.stdout);
     assert!(help_txt.contains("--open") && help_txt.contains("GET  /"));
@@ -524,7 +525,7 @@ fn assert_cli_serve_banners(root: &Path) -> TestResult {
     let tok_file = root.join("cli-serve.token");
     let root_s = root.to_str().ok_or("non-utf8 root")?;
     let tok_s = tok_file.to_str().ok_or("non-utf8 tok_file")?;
-    let mut txt_child = Command::new(env!("CARGO_BIN_EXE_fes2"))
+    let mut txt_child = isolated_command(env!("CARGO_BIN_EXE_fes2"))
         .args([
             "-C",
             root_s,
@@ -565,7 +566,7 @@ fn assert_cli_serve_banners(root: &Path) -> TestResult {
         "TTY banner must never print raw secret token"
     );
 
-    let mut j_child = Command::new(env!("CARGO_BIN_EXE_fes2"))
+    let mut j_child = isolated_command(env!("CARGO_BIN_EXE_fes2"))
         .args([
             "-C",
             root_s,

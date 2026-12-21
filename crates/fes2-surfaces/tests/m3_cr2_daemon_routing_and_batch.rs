@@ -1,5 +1,8 @@
 #![cfg(unix)]
 
+mod common;
+
+use common::isolated_command;
 use fes2_engine::Engine;
 use fes2_model::{CreateRequest, ErrorCode, InitRequest, InitTemplate, Request};
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig};
@@ -10,7 +13,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -111,7 +114,7 @@ fn fes2_library_override_honored_when_daemon_socket_is_set() -> TestResult {
     assert_eq!(resp_val["library_mismatch"], true, "resp={resp_val}");
 
     // 2. CLI with FES2_DAEMON_SOCKET=<lib-a sock> AND FES2_LIBRARY=lib-b routes to lib-b locally.
-    let out_b = Command::new(env!("CARGO_BIN_EXE_fes"))
+    let out_b = isolated_command(env!("CARGO_BIN_EXE_fes"))
         .args(["-C", &ws_a.to_string_lossy(), "query", "--json"])
         .env("FES2_CONFIG", &cfg_path)
         .env("FES2_CACHE_DIR", &cache)
@@ -130,7 +133,7 @@ fn fes2_library_override_honored_when_daemon_socket_is_set() -> TestResult {
     assert!(!hits_b.iter().any(|h| h["id"] == "a-only"));
 
     // 3. CLI with FES2_LIBRARY=lib-a still serves lib-a.
-    let out_a = Command::new(env!("CARGO_BIN_EXE_fes"))
+    let out_a = isolated_command(env!("CARGO_BIN_EXE_fes"))
         .args(["-C", &ws_a.to_string_lossy(), "query", "--json"])
         .env("FES2_CONFIG", &cfg_path)
         .env("FES2_CACHE_DIR", &cache)
@@ -161,7 +164,7 @@ fn daemon_token_file_hardening_rejects_unset_env_and_symlink_parent() -> TestRes
         }))?;
 
     // 1. Unset FES2_STATE_DIR / XDG_STATE_HOME / HOME -> fail closed (no /tmp/fes2-serve.token).
-    let out = Command::new(env!("CARGO_BIN_EXE_fes"))
+    let out = isolated_command(env!("CARGO_BIN_EXE_fes"))
         .args([
             "-C",
             &kb_dir.to_string_lossy(),
@@ -274,7 +277,7 @@ fn fes_batch_syncs_per_step_for_multi_kb_and_external_edits() -> TestResult {
     create_note(&engine, Some("alpha"), "a-1", "Alpha Initial", "Alpha.")?;
     create_note(&engine, Some("beta"), "b-1", "Beta Initial", "Beta.")?;
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_fes"))
+    let mut child = isolated_command(env!("CARGO_BIN_EXE_fes"))
         .args(["-C", &tmp.path().to_string_lossy(), "batch"])
         .env("FES2_CACHE_DIR", &cache)
         .env("FES2_NO_DAEMON", "1")

@@ -2,12 +2,10 @@
 
 mod common;
 
-use common::TestCache;
+use common::{Fes, TestCache};
 use fes2_engine::sha256::sha256_bytes_hex;
 use serde_json::Value;
-use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
 use tempfile::TempDir;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -20,41 +18,15 @@ fn run_fes_fmt(
     args: &[&str],
     stdin_payload: Option<&str>,
 ) -> TestResult<(i32, String, String)> {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fes"));
-    cmd.env("FES2_CACHE_DIR", cache.path())
+    Ok(Fes::at(cwd, cache.path())
         .env("FES2_STATE_DIR", cache.state_path())
-        .env("FES2_NO_DAEMON", "1")
         .env("XDG_CONFIG_HOME", cache.state_path())
-        .env_remove("FES2_CONFIG")
-        .env_remove("FES2_LIBRARY")
-        .env_remove("FES2_DAEMON_SOCKET")
-        .env_remove("FES2_FORMAT")
-        .env_remove("FES2_TRUSTED_LIBRARY_FILES")
         .env_remove("PROVISO_UNSET_TEST_ARCHIVE")
-        .arg("-C")
-        .arg(cwd)
-        .arg("--format")
-        .arg(format)
-        .args(args);
-    for (k, v) in extra_env {
-        cmd.env(k, v);
-    }
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-    if stdin_payload.is_some() {
-        cmd.stdin(Stdio::piped());
-    }
-    let mut child = cmd.spawn()?;
-    if let Some(payload) = stdin_payload {
-        if let Some(mut sin) = child.stdin.take() {
-            sin.write_all(payload.as_bytes())?;
-        }
-    }
-    let out = child.wait_with_output()?;
-    Ok((
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    ))
+        .envs(extra_env)
+        .args(["--format", format])
+        .args(args)
+        .stdin(stdin_payload)
+        .text())
 }
 
 fn parse_json(stdout: &str, stderr: &str) -> Value {

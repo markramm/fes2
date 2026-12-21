@@ -2,13 +2,13 @@
 
 mod common;
 
-use common::TestCache;
+use common::{isolated_command, Fes, TestCache};
 use fes2_model::{ErrorCode, FesError};
 use fes2_surfaces::cli_args::OutputFormat;
 use fes2_surfaces::render::render_error;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use tempfile::TempDir;
 
 fn run_fes_isolated(
@@ -17,23 +17,13 @@ fn run_fes_isolated(
     extra_env: &[(&str, &str)],
     args: &[&str],
 ) -> (i32, String, String) {
-    let mut cmd = cache.fes_command(env!("CARGO_BIN_EXE_fes"), cwd);
-    cmd.env("XDG_CONFIG_HOME", cache.state_path().join("xdg"))
+    Fes::at(cwd, cache.path())
+        .env("FES2_STATE_DIR", cache.state_path())
+        .env("XDG_CONFIG_HOME", cache.state_path().join("xdg"))
         .env("HOME", cache.state_path().join("home"))
-        .env_remove("FES2_AUTH_TOKEN")
+        .envs(extra_env)
         .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    for (k, v) in extra_env {
-        cmd.env(k, v);
-    }
-    let out = cmd.output().unwrap();
-    (
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
+        .text()
 }
 
 fn create_sample_kb(dir: &Path, name: &str) {
@@ -71,7 +61,7 @@ fn ambient_dotenv_files_in_pwd_and_kb_root_are_completely_ignored() {
     std::fs::write(sub_pwd.join(".env"), &dotenv_payload).unwrap();
 
     let run_in_pwd = |args: &[&str]| -> (i32, String, String) {
-        let out = Command::new(env!("CARGO_BIN_EXE_fes"))
+        let out = isolated_command(env!("CARGO_BIN_EXE_fes"))
             .current_dir(&sub_pwd)
             .args(args)
             .env("FES2_CACHE_DIR", cache.path())

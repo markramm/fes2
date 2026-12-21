@@ -1,9 +1,10 @@
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::Fes;
 use serde_json::{json, Value};
-use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 use tempfile::TempDir;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -89,35 +90,11 @@ impl EdgeFixture {
         stdin_data: Option<&str>,
         env: &[(&str, &str)],
     ) -> TestResult<(i32, String, String)> {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_fes"));
-        cmd.env("FES2_CACHE_DIR", &self.cache_dir)
-            .env("FES2_DENY_DEFAULT_CACHE", "1")
-            .args(["-C", self.root.to_str().unwrap()])
+        Ok(Fes::at(&self.root, &self.cache_dir)
+            .envs(env)
             .args(args)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        for (k, v) in env {
-            cmd.env(k, v);
-        }
-        cmd.stdin(if stdin_data.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        });
-        let mut child = cmd.spawn()?;
-        if let Some(input) = stdin_data {
-            child
-                .stdin
-                .as_mut()
-                .ok_or("missing stdin")?
-                .write_all(input.as_bytes())?;
-        }
-        let out = child.wait_with_output()?;
-        Ok((
-            out.status.code().unwrap_or(-1),
-            String::from_utf8_lossy(&out.stdout).into_owned(),
-            String::from_utf8_lossy(&out.stderr).into_owned(),
-        ))
+            .stdin(stdin_data)
+            .text())
     }
 
     fn run_json(&self, args: &[&str], env: &[(&str, &str)]) -> TestResult<(i32, Value, String)> {

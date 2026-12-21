@@ -1,9 +1,10 @@
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::Fes;
 use serde_json::{json, Value};
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use tempfile::TempDir;
 
 const LINK_KB_YAML: &str = r#"
@@ -23,38 +24,7 @@ fn run_fes_with_stdin(
     args: &[&str],
     stdin_payload: Option<&str>,
 ) -> (i32, Value, String) {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fes"));
-    cmd.arg("-C")
-        .arg(cwd)
-        .env("FES2_CACHE_DIR", cache)
-        .env("FES2_NO_DAEMON", "1")
-        .env_remove("FES2_CONFIG")
-        .env_remove("FES2_LIBRARY")
-        .env_remove("FES2_DAEMON_SOCKET")
-        .env_remove("FES2_FORMAT")
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if stdin_payload.is_some() {
-        cmd.stdin(Stdio::piped());
-    }
-    let mut child = cmd.spawn().unwrap();
-    if let Some(data) = stdin_payload {
-        child
-            .stdin
-            .as_mut()
-            .unwrap()
-            .write_all(data.as_bytes())
-            .unwrap();
-    }
-    let out = child.wait_with_output().unwrap();
-    let code = out.status.code().unwrap_or(-1);
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    let parsed = serde_json::from_str::<Value>(&stdout)
-        .or_else(|_| serde_json::from_str::<Value>(&stderr))
-        .unwrap_or(Value::Null);
-    (code, parsed, stderr)
+    Fes::at(cwd, cache).args(args).stdin(stdin_payload).json()
 }
 
 fn setup_link_kb(tmp: &TempDir) -> (PathBuf, PathBuf) {

@@ -1,11 +1,13 @@
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::Fes;
 use fes2_engine::Engine;
 use fes2_model::Principal;
 use fes2_surfaces::mcp::handle_mcp_message;
 use serde_json::{json, Value};
 use std::path::Path;
-use std::process::{Command, Stdio};
 use tempfile::TempDir;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -26,44 +28,18 @@ fn run_fes_with_env(
     envs: &[(&str, &str)],
     args: &[&str],
 ) -> TestResult<(i32, Value, String)> {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fes"));
-    cmd.env_remove("FES2_CONFIG")
-        .env_remove("FES2_LIBRARY")
-        .env("FES2_CACHE_DIR", cache_dir)
-        .args(["-C", cwd.to_str().unwrap(), "--format", "json"])
+    Ok(Fes::at(cwd, cache_dir)
+        .envs(envs)
+        .args(["--format", "json"])
         .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    for (k, v) in envs {
-        cmd.env(k, v);
-    }
-    let out = cmd.output()?;
-    let code = out.status.code().unwrap_or(-1);
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    let val = serde_json::from_str::<Value>(&stdout)
-        .or_else(|_| serde_json::from_str::<Value>(&stderr))
-        .unwrap_or(Value::Null);
-    Ok((code, val, stderr))
+        .json())
 }
 
 fn run_fes_text(cwd: &Path, cache_dir: &Path, args: &[&str]) -> TestResult<(i32, String, String)> {
-    let out = Command::new(env!("CARGO_BIN_EXE_fes"))
-        .env_remove("FES2_CONFIG")
-        .env_remove("FES2_LIBRARY")
-        .env("FES2_CACHE_DIR", cache_dir)
-        .args(["-C", cwd.to_str().unwrap(), "--format", "text"])
+    Ok(Fes::at(cwd, cache_dir)
+        .args(["--format", "text"])
         .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()?;
-    Ok((
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    ))
+        .text())
 }
 
 #[test]

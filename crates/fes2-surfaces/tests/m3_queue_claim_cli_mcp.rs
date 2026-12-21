@@ -1,34 +1,13 @@
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::{isolated_command, run_fes_json as run_fes};
 use serde_json::{json, Value};
 use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::path::PathBuf;
+use std::process::Stdio;
 use tempfile::TempDir;
-
-fn run_fes(kb_dir: &Path, cache_dir: &Path, args: &[&str]) -> (i32, Value, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_fes"))
-        .env("FES2_CACHE_DIR", cache_dir)
-        .env("FES2_FORMAT", "json")
-        .env_remove("FES2_ACTOR")
-        .env_remove("FES2_AUTHOR")
-        .arg("-C")
-        .arg(kb_dir)
-        .args(args)
-        .output()
-        .unwrap();
-    let code = out.status.code().unwrap_or(-1);
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    let val = if !stdout.trim().is_empty() {
-        serde_json::from_str(&stdout).unwrap_or(Value::Null)
-    } else if !stderr.trim().is_empty() {
-        serde_json::from_str(&stderr).unwrap_or(Value::Null)
-    } else {
-        Value::Null
-    };
-    (code, val, stderr)
-}
 
 fn setup_sw_kb() -> (TempDir, PathBuf, PathBuf) {
     let tmp = TempDir::new().unwrap();
@@ -58,7 +37,7 @@ fn unwritable_cache_dir_fails_closed_without_tmp_fallback() {
     let blocker_file = tmp.path().join("not-a-dir");
     std::fs::write(&blocker_file, "blocker").unwrap();
 
-    let out_env = Command::new(env!("CARGO_BIN_EXE_fes"))
+    let out_env = isolated_command(env!("CARGO_BIN_EXE_fes"))
         .env("FES2_CACHE_DIR", &blocker_file)
         .env("FES2_FORMAT", "json")
         .arg("-C")
@@ -82,7 +61,7 @@ fn unwritable_cache_dir_fails_closed_without_tmp_fallback() {
     // 2. Unwritable XDG_CACHE_HOME fails closed (does NOT fall back to HOME or /tmp/fes2-cache)
     let fake_home = tmp.path().join("writable-home");
     std::fs::create_dir_all(&fake_home).unwrap();
-    let out_xdg = Command::new(env!("CARGO_BIN_EXE_fes"))
+    let out_xdg = isolated_command(env!("CARGO_BIN_EXE_fes"))
         .env_remove("FES2_DENY_DEFAULT_CACHE")
         .env_remove("FES2_CACHE_DIR")
         .env("XDG_CACHE_HOME", &blocker_file)
@@ -105,7 +84,7 @@ fn unwritable_cache_dir_fails_closed_without_tmp_fallback() {
     let ro_home = tmp.path().join("ro-home");
     std::fs::create_dir_all(&ro_home).unwrap();
     std::fs::write(ro_home.join(".cache"), "file-blocking-cache-dir").unwrap();
-    let out_home = Command::new(env!("CARGO_BIN_EXE_fes"))
+    let out_home = isolated_command(env!("CARGO_BIN_EXE_fes"))
         .env_remove("FES2_DENY_DEFAULT_CACHE")
         .env_remove("FES2_CACHE_DIR")
         .env_remove("XDG_CACHE_HOME")
@@ -353,7 +332,7 @@ fn mcp_preserves_15_tools_and_supports_protocol_not_bound_force_and_durable() {
         0
     );
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_fes2"))
+    let mut child = isolated_command(env!("CARGO_BIN_EXE_fes2"))
         .env("FES2_CACHE_DIR", &cache_dir)
         .arg("-C")
         .arg(&kb_dir)

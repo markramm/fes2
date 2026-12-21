@@ -1,8 +1,11 @@
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::isolated_command;
 use serde_json::Value;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use tempfile::TempDir;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -13,7 +16,7 @@ fn run_fes_raw_env(
     envs: &[(&str, &str)],
     args: &[&str],
 ) -> TestResult<(i32, String, String)> {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fes"));
+    let mut cmd = isolated_command(env!("CARGO_BIN_EXE_fes"));
     cmd.current_dir(cwd)
         .env_remove("FES2_FORMAT")
         .env_remove("FES2_DAEMON_SOCKET")

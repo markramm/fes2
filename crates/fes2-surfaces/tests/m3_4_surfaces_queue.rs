@@ -1,5 +1,8 @@
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::{isolated_command, run_fes_json as run_fes};
 #[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
 use serde_json::{json, Value};
@@ -8,34 +11,10 @@ use std::collections::BTreeSet;
 use std::io::Read;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, Barrier};
 use std::time::Duration;
 use tempfile::TempDir;
-
-fn run_fes(kb_dir: &Path, cache_dir: &Path, args: &[&str]) -> (i32, Value, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_fes"))
-        .env("FES2_CACHE_DIR", cache_dir)
-        .env("FES2_FORMAT", "json")
-        .env_remove("FES2_ACTOR")
-        .env_remove("FES2_AUTHOR")
-        .arg("-C")
-        .arg(kb_dir)
-        .args(args)
-        .output()
-        .unwrap();
-    let code = out.status.code().unwrap_or(-1);
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    let val = if !stdout.trim().is_empty() {
-        serde_json::from_str(&stdout).unwrap_or(Value::Null)
-    } else if !stderr.trim().is_empty() {
-        serde_json::from_str(&stderr).unwrap_or(Value::Null)
-    } else {
-        Value::Null
-    };
-    (code, val, stderr)
-}
 
 fn setup_software_kb() -> (TempDir, PathBuf, PathBuf) {
     let tmp = TempDir::new().unwrap();
@@ -504,7 +483,7 @@ fn verify_http_rpc(tmp: &TempDir, kb_dir: &Path) {
 }
 
 fn verify_mcp_queue_contract(kb_dir: &Path, cache_dir: &Path) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_fes2"))
+    let mut child = isolated_command(env!("CARGO_BIN_EXE_fes2"))
         .env("FES2_CACHE_DIR", cache_dir)
         .arg("-C")
         .arg(kb_dir)

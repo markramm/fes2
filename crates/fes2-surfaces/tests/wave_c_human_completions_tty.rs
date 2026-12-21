@@ -1,5 +1,8 @@
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::Fes;
 use fes2_model::{
     EntryProjection, EpistemicState, EpistemicSummary, FesError, InitOutcome, InitTemplate,
     MatchVerdict, Outcome, QueryOutcome,
@@ -8,8 +11,8 @@ use fes2_surfaces::cli_args::OutputFormat;
 use fes2_surfaces::render::{render_error, render_outcome_with_view, RenderOptions, RenderView};
 use std::collections::BTreeMap;
 use std::error::Error;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use tempfile::TempDir;
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
@@ -28,26 +31,12 @@ fn run_bin(
     cache_dir: &Path,
     args: &[&str],
 ) -> TestResult<(i32, String, String)> {
-    let out = Command::new(bin)
-        .env_remove("FES2_CONFIG")
-        .env_remove("FES2_LIBRARY")
-        .env_remove("FES2_FORMAT")
-        .env_remove("XDG_CONFIG_HOME")
-        .env_remove("NO_COLOR")
-        .env_remove("CLICOLOR")
-        .env("FES2_CACHE_DIR", cache_dir)
+    Ok(Fes::bin(bin)
+        .cache(cache_dir)
         .env("FES2_ACTOR", "human-tester")
-        .args(["-C", cwd.to_str().unwrap()])
+        .args([OsStr::new("-C"), cwd.as_os_str()])
         .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()?;
-    Ok((
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    ))
+        .text())
 }
 
 fn seed_software_kb(tmp: &Path) -> TestResult<(PathBuf, PathBuf)> {

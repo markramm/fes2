@@ -5,6 +5,8 @@
 //! - `get --with-meta-fields` & `query --with-meta-fields` across CLI, HTTP RPC, `/api/v2/schema.json`, and MCP (15 static tools)
 //! - Bounded-read writeback preservation, hash-changed stale warning, `META_ITEM_UNMATCHED`, and item-level `--remove` escape hatch
 
+mod common;
+
 #[cfg(unix)]
 use fes2_engine::Engine;
 #[cfg(unix)]
@@ -19,25 +21,12 @@ use serde_json::Value;
 #[cfg(unix)]
 use std::io::{Read, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
 use tempfile::TempDir;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn run_fes(cwd: &Path, cache_dir: &Path, args: &[&str]) -> TestResult<(i32, String, String)> {
-    let cwd_str = cwd.to_str().ok_or("non-utf8 cwd")?;
-    let out = Command::new(env!("CARGO_BIN_EXE_fes"))
-        .env("FES2_CACHE_DIR", cache_dir)
-        .args(["-C", cwd_str])
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()?;
-    Ok((
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    ))
+    Ok(common::run_fes(cwd, cache_dir, args))
 }
 
 fn run_fes_json(cwd: &Path, cache_dir: &Path, args: &[&str]) -> TestResult<(i32, Value, String)> {

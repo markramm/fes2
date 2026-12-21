@@ -1,30 +1,22 @@
 // Every test here starts the daemon, which is Unix-only (token generation,
 // the HTTP test stream and the Unix socket).
 #![cfg(unix)]
+mod common;
+
+use common::{isolated_command, Fes};
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 use tempfile::TempDir;
 
 fn run_fes(cwd: &Path, args: &[&str]) -> Result<(i32, Value, String), String> {
-    let out = Command::new(env!("CARGO_BIN_EXE_fes"))
-        .env("FES2_CACHE_DIR", cwd.parent().unwrap_or(cwd).join("cache"))
-        .arg("-C")
-        .arg(cwd)
-        .args(args)
+    Ok(Fes::beside(cwd)
         .env("FES2_FORMAT", "json")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| format!("spawn failed: {e}"))?;
-    let code = out.status.code().unwrap_or(-1);
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    let val = serde_json::from_str(&stdout).unwrap_or(Value::Null);
-    Ok((code, val, stderr))
+        .args(args)
+        .json())
 }
 
 fn http_rpc(daemon: &DaemonHandle, body_json: &Value) -> Result<(u16, Value), String> {
@@ -208,7 +200,7 @@ fn cli_mcp_and_http_rpc_share_where_clause_correlation_and_aggregations() -> Res
 }
 
 fn verify_mcp_parity(kb_dir: &Path) -> Result<(), String> {
-    let mut mcp = Command::new(env!("CARGO_BIN_EXE_fes"))
+    let mut mcp = isolated_command(env!("CARGO_BIN_EXE_fes"))
         .env(
             "FES2_CACHE_DIR",
             kb_dir.parent().unwrap_or(kb_dir).join("cache"),
@@ -261,21 +253,10 @@ fn verify_mcp_parity(kb_dir: &Path) -> Result<(), String> {
 }
 
 fn run_fes_text(cwd: &Path, args: &[&str]) -> Result<(i32, String, String), String> {
-    let out = Command::new(env!("CARGO_BIN_EXE_fes"))
-        .env("FES2_CACHE_DIR", cwd.parent().unwrap_or(cwd).join("cache"))
-        .arg("-C")
-        .arg(cwd)
+    Ok(Fes::beside(cwd)
         .args(args)
-        .arg("--format")
-        .arg("text")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| format!("spawn failed: {e}"))?;
-    let code = out.status.code().unwrap_or(-1);
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    Ok((code, stdout, stderr))
+        .args(["--format", "text"])
+        .text())
 }
 
 fn setup_edge_kb(tmp: &Path) -> Result<std::path::PathBuf, String> {

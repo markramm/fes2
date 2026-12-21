@@ -1,3 +1,6 @@
+mod common;
+
+use common::{isolated_command, Fes};
 #[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
 use serde_json::{json, Value};
@@ -7,7 +10,7 @@ use std::io::{BufRead, BufReader, Read};
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 #[cfg(unix)]
 use std::time::Duration;
 use tempfile::TempDir;
@@ -18,38 +21,12 @@ fn run_fes(
     args: &[&str],
     stdin_data: Option<&str>,
 ) -> Result<(i32, Value, String), String> {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fes"));
-    cmd.env("FES2_CACHE_DIR", cwd.parent().unwrap_or(cwd).join("cache"))
-        .args(["-C"])
-        .arg(cwd)
-        .args(args)
+    Ok(Fes::beside(cwd)
         .env("FES2_FORMAT", "json")
-        .envs(extra_env.iter().copied())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if stdin_data.is_some() {
-        cmd.stdin(Stdio::piped());
-    }
-    let mut child = cmd.spawn().map_err(|e| format!("spawn failed: {e}"))?;
-    if let Some(payload) = stdin_data {
-        let mut sin = child.stdin.take().ok_or("missing stdin")?;
-        sin.write_all(payload.as_bytes())
-            .map_err(|e| format!("stdin write failed: {e}"))?;
-    }
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("wait failed: {e}"))?;
-    let code = out.status.code().unwrap_or(-1);
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    let parsed = if !stdout.trim().is_empty() {
-        serde_json::from_str(&stdout).unwrap_or(Value::Null)
-    } else if !stderr.trim().is_empty() {
-        serde_json::from_str(&stderr).unwrap_or(Value::Null)
-    } else {
-        Value::Null
-    };
-    Ok((code, parsed, stderr))
+        .envs(extra_env)
+        .args(args)
+        .stdin(stdin_data)
+        .json())
 }
 
 #[cfg(unix)]
@@ -351,7 +328,7 @@ fn mcp_stdio_lists_15_tools_and_enforces_write_validation() {
         0
     );
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_fes2"))
+    let mut child = isolated_command(env!("CARGO_BIN_EXE_fes2"))
         .env("FES2_CACHE_DIR", tmp.path().join("cache"))
         .arg("-C")
         .arg(&kb_dir)

@@ -1,4 +1,7 @@
+mod common;
+
 use clap::Parser;
+use common::{isolated_command, Fes};
 use fes2_model::{OrientOutcome, Outcome, Request};
 use fes2_surfaces::cli_args::Cli;
 use fes2_surfaces::cli_convert::into_engine_request;
@@ -14,7 +17,7 @@ use std::io::BufReader;
 use std::io::Read;
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 #[cfg(unix)]
 use std::time::Duration;
 use tempfile::TempDir;
@@ -24,32 +27,7 @@ fn run_fes(
     args: &[&str],
     stdin_data: Option<&str>,
 ) -> Result<(i32, String, String), String> {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fes"));
-    cmd.env("FES2_CACHE_DIR", cwd.parent().unwrap_or(cwd).join("cache"))
-        .arg("-C")
-        .arg(cwd)
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if stdin_data.is_some() {
-        cmd.stdin(Stdio::piped());
-    } else {
-        cmd.stdin(Stdio::null());
-    }
-    let mut child = cmd.spawn().map_err(|e| format!("spawn failed: {e}"))?;
-    if let Some(payload) = stdin_data {
-        let mut sin = child.stdin.take().ok_or("missing stdin")?;
-        sin.write_all(payload.as_bytes())
-            .map_err(|e| format!("stdin write failed: {e}"))?;
-    }
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("wait failed: {e}"))?;
-    Ok((
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    ))
+    Ok(Fes::beside(cwd).args(args).stdin(stdin_data).text())
 }
 
 #[cfg(unix)]
@@ -293,7 +271,7 @@ fn mcp_schemas_have_property_descriptions_compact_text_and_clean_errors() {
     let tmp = TempDir::new().unwrap();
     init_two_kb_library(tmp.path()).unwrap();
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_fes2"))
+    let mut child = isolated_command(env!("CARGO_BIN_EXE_fes2"))
         .env("FES2_CACHE_DIR", tmp.path().join("cache"))
         .arg("-C")
         .arg(tmp.path())

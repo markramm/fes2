@@ -1,24 +1,10 @@
 #![allow(clippy::unwrap_used)]
 
-use serde_json::Value;
-use std::path::Path;
-use std::process::Command;
-use tempfile::TempDir;
+mod common;
 
-fn run_fes_env(cwd: &Path, envs: &[(&str, &str)], args: &[&str]) -> (i32, String, String) {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fes"));
-    cmd.env_remove("FES2_CONFIG").env_remove("FES2_LIBRARY");
-    cmd.arg("-C").arg(cwd);
-    for (k, v) in envs {
-        cmd.env(k, v);
-    }
-    let out = cmd.args(args).output().unwrap();
-    (
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
-}
+use common::run_fes_env;
+use serde_json::Value;
+use tempfile::TempDir;
 
 #[test]
 fn cli_editorial_init_pass_log_and_orient_work_end_to_end() {

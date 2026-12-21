@@ -1,5 +1,8 @@
+mod common;
+
 #[cfg(unix)]
 use chrono::{Duration as ChronoDuration, Utc};
+use common::Fes;
 #[cfg(unix)]
 use fes2_engine::{Authorizer, Engine};
 #[cfg(unix)]
@@ -13,7 +16,6 @@ use std::collections::BTreeMap;
 #[cfg(unix)]
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::process::Command;
 #[cfg(unix)]
 use std::sync::Arc;
 #[cfg(unix)]
@@ -23,17 +25,7 @@ use tempfile::TempDir;
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn run_fes(cwd: &Path, fmt: &str, args: &[&str]) -> TestResult<(i32, String, String)> {
-    let cwd_str = cwd.to_str().ok_or("non-utf8 cwd")?;
-    let out = Command::new(env!("CARGO_BIN_EXE_fes2"))
-        .env("FES2_CACHE_DIR", cwd.parent().unwrap_or(cwd).join("cache"))
-        .args(["-C", cwd_str, "--format", fmt])
-        .args(args)
-        .output()?;
-    Ok((
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    ))
+    Ok(Fes::beside(cwd).args(["--format", fmt]).args(args).text())
 }
 
 fn run_fes_json(cwd: &Path, args: &[&str]) -> TestResult<(i32, Value, String)> {

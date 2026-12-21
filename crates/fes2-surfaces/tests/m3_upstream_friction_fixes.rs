@@ -2,12 +2,10 @@
 
 mod common;
 
-use common::TestCache;
+use common::{Fes, TestCache};
 use fes2_engine::sha256::sha256_bytes_hex;
 use serde_json::Value;
-use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 use tempfile::TempDir;
 
@@ -21,39 +19,21 @@ fn run_fes_raw(
     args: &[&str],
     stdin_payload: Option<&str>,
 ) -> TestResult<(i32, Value, String, String)> {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fes"));
-    cmd.env("FES2_CACHE_DIR", cache.path())
+    let mut fes = Fes::bin(env!("CARGO_BIN_EXE_fes"))
+        .cache(cache.path())
         .env("FES2_STATE_DIR", cache.state_path())
-        .env("FES2_NO_DAEMON", "1")
         .env("XDG_CONFIG_HOME", cache.state_path())
-        .env_remove("FES2_CONFIG")
-        .env_remove("FES2_LIBRARY")
-        .env_remove("FES2_DAEMON_SOCKET")
-        .env_remove("FES2_FORMAT")
-        .env_remove("FES2_TRUSTED_LIBRARY_FILES");
-    if use_explicit_c {
-        cmd.arg("-C").arg(cwd);
+        .envs(extra_env);
+    fes = if use_explicit_c {
+        fes.args(["-C", cwd.to_str().unwrap()])
     } else {
-        cmd.current_dir(cwd);
-    }
-    for (k, v) in extra_env {
-        cmd.env(k, v);
-    }
-    cmd.arg("--format").arg("json").args(args);
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-    if stdin_payload.is_some() {
-        cmd.stdin(Stdio::piped());
-    }
-    let mut child = cmd.spawn()?;
-    if let Some(payload) = stdin_payload {
-        if let Some(mut sin) = child.stdin.take() {
-            sin.write_all(payload.as_bytes())?;
-        }
-    }
-    let out = child.wait_with_output()?;
-    let code = out.status.code().unwrap_or(-1);
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        fes.current_dir(cwd)
+    };
+    let (code, stdout, stderr) = fes
+        .args(["--format", "json"])
+        .args(args)
+        .stdin(stdin_payload)
+        .text();
     let val = serde_json::from_str::<Value>(&stdout)
         .or_else(|_| serde_json::from_str::<Value>(&stderr))
         .unwrap_or(Value::Null);

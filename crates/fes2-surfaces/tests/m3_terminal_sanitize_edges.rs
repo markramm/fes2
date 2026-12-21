@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::TestCache;
+use common::{Fes, TestCache};
 use fes2_model::{EntryHit, EpistemicState, MatchVerdict, Outcome, QueryOutcome};
 use fes2_surfaces::cli_args::OutputFormat;
 use fes2_surfaces::render::{render_outcome_with_view, RenderOptions, RenderView};
@@ -25,25 +25,18 @@ fn run_fes_env(
     columns: Option<&str>,
     config: Option<&Path>,
 ) -> (i32, String, String) {
-    let mut cmd = cache.fes_command(fes_bin(), cwd);
-    cmd.env("FES2_ACTOR", "sanitize-edge-tester");
-    match columns {
-        Some(cols) => {
-            cmd.env("COLUMNS", cols);
-        }
-        None => {
-            cmd.env_remove("COLUMNS");
-        }
+    let mut fes = Fes::bin(fes_bin())
+        .cache(cache.path())
+        .env("FES2_ACTOR", "sanitize-edge-tester")
+        .args(["-C", cwd.to_str().unwrap()])
+        .args(args);
+    if let Some(cols) = columns {
+        fes = fes.env("COLUMNS", cols);
     }
     if let Some(cfg) = config {
-        cmd.env("FES2_CONFIG", cfg);
+        fes = fes.env("FES2_CONFIG", cfg);
     }
-    let out = cmd.args(args).output().unwrap();
-    (
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
+    fes.text()
 }
 
 fn assert_no_raw_controls_or_separators(label: &str, text: &str, allow_tabs: bool) {

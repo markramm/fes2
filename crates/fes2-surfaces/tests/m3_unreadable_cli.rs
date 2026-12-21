@@ -2,10 +2,13 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::{isolated_command, run_fes};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use tempfile::TempDir;
 
 #[cfg(unix)]
@@ -37,24 +40,6 @@ impl Drop for ChmodRestoreGuard {
             }
         }
     }
-}
-
-fn run_fes(cwd: &Path, cache_dir: &Path, args: &[&str]) -> (i32, String, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_fes"))
-        .arg("-C")
-        .arg(cwd)
-        .args(args)
-        .env("FES2_CACHE_DIR", cache_dir)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    (
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
 }
 
 fn init_three_kb_library(root: &Path, cache_dir: &Path) {
@@ -216,7 +201,7 @@ fn cli_and_mcp_from_index_fallback_and_health_cache_path_parity() {
     assert_eq!(o_val["focal_entry"]["id"], "b-1");
 
     // MCP static 15 tools + kb_get/kb_orient with from_index: true
-    let mut child = Command::new(env!("CARGO_BIN_EXE_fes2"))
+    let mut child = isolated_command(env!("CARGO_BIN_EXE_fes2"))
         .arg("-C")
         .arg(&root)
         .arg("mcp")
@@ -252,7 +237,7 @@ fn cli_and_mcp_from_index_fallback_and_health_cache_path_parity() {
     // Default cache path parity with docs/shadow-trial.md (~/.cache/fes2/ when XDG_CACHE_HOME/FES2_CACHE_DIR unset)
     let fake_home = tmp.path().join("fake-home");
     std::fs::create_dir_all(&fake_home).unwrap();
-    let home_health = Command::new(env!("CARGO_BIN_EXE_fes2"))
+    let home_health = isolated_command(env!("CARGO_BIN_EXE_fes2"))
         .arg("-C")
         .arg(&root)
         .args(["--format", "json", "health"])
@@ -458,7 +443,7 @@ fn cli_and_mcp_from_index_cold_copy_and_batch_roundtrip() {
 
 #[cfg(unix)]
 fn run_mcp_from_index_checks(root: &Path, cache_dir: &Path) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_fes2"))
+    let mut child = isolated_command(env!("CARGO_BIN_EXE_fes2"))
         .arg("-C")
         .arg(root)
         .arg("mcp")

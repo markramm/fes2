@@ -1,6 +1,8 @@
-use std::io::Write;
+mod common;
+
+use common::Fes;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::Output;
 use tempfile::TempDir;
 
 fn run_fes(
@@ -10,32 +12,12 @@ fn run_fes(
     extra_env: &[(&str, &str)],
     stdin_data: Option<&str>,
 ) -> std::io::Result<Output> {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fes"));
-    cmd.env("FES2_CACHE_DIR", cache_dir)
-        .env_remove("FES2_FORMAT")
-        .env_remove("FES2_ACTOR")
-        .env_remove("FES2_AUTHOR")
+    Ok(Fes::at(kb_dir, cache_dir)
         .env("USER", "default-user")
-        .arg("-C")
-        .arg(kb_dir)
+        .envs(extra_env)
         .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    for (k, v) in extra_env {
-        cmd.env(k, v);
-    }
-    if stdin_data.is_some() {
-        cmd.stdin(Stdio::piped());
-    } else {
-        cmd.stdin(Stdio::null());
-    }
-    let mut child = cmd.spawn()?;
-    if let Some(payload) = stdin_data {
-        if let Some(mut sin) = child.stdin.take() {
-            sin.write_all(payload.as_bytes())?;
-        }
-    }
-    child.wait_with_output()
+        .stdin(stdin_data)
+        .output())
 }
 
 fn run_fes_json(

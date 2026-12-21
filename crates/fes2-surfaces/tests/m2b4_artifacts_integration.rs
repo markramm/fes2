@@ -1,3 +1,6 @@
+mod common;
+
+use common::Fes;
 use fes2_engine::sha256::sha256_bytes_hex;
 #[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig};
@@ -10,7 +13,6 @@ use std::io::Write;
 #[cfg(unix)]
 use std::net::TcpStream;
 use std::path::Path;
-use std::process::{Command, Stdio};
 use tempfile::TempDir;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -20,51 +22,18 @@ fn run_fes(
     args: &[&str],
     stdin_payload: Option<&str>,
 ) -> Result<(i32, Value, String), String> {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fes2"));
-    cmd.env("FES2_CACHE_DIR", cwd.parent().unwrap_or(cwd).join("cache"))
-        .arg("-C")
-        .arg(cwd)
-        .arg("--format")
-        .arg("json")
-        .args(args);
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-    if stdin_payload.is_some() {
-        cmd.stdin(Stdio::piped());
-    }
-    let mut child = cmd.spawn().map_err(|e| format!("spawn failed: {e}"))?;
-    if let Some(payload) = stdin_payload {
-        if let Some(mut sin) = child.stdin.take() {
-            sin.write_all(payload.as_bytes())
-                .map_err(|e| format!("stdin write failed: {e}"))?;
-        }
-    }
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("wait failed: {e}"))?;
-    let code = out.status.code().unwrap_or(-1);
-    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-    let parsed = serde_json::from_str::<Value>(&stdout)
-        .or_else(|_| serde_json::from_str::<Value>(&stderr))
-        .unwrap_or(Value::Null);
-    Ok((code, parsed, stderr))
+    Ok(Fes::beside(cwd)
+        .args(["--format", "json"])
+        .args(args)
+        .stdin(stdin_payload)
+        .json())
 }
 
 fn run_fes_text(cwd: &Path, args: &[&str]) -> Result<(i32, String, String), String> {
-    let out = Command::new(env!("CARGO_BIN_EXE_fes2"))
-        .env("FES2_CACHE_DIR", cwd.parent().unwrap_or(cwd).join("cache"))
-        .arg("-C")
-        .arg(cwd)
-        .arg("--format")
-        .arg("text")
+    Ok(Fes::beside(cwd)
+        .args(["--format", "text"])
         .args(args)
-        .output()
-        .map_err(|e| format!("exec failed: {e}"))?;
-    Ok((
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).to_string(),
-        String::from_utf8_lossy(&out.stderr).to_string(),
-    ))
+        .text())
 }
 
 #[cfg(unix)]

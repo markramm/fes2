@@ -1,12 +1,15 @@
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::isolated_command;
 use fes2_engine::Engine;
 use fes2_model::{
     GetRequest, LintRequest, MigrateRequest, Outcome, QueryRequest, Request, SchemaRequest,
 };
 use serde_json::Value;
 use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use tempfile::TempDir;
 
 fn fes_bin() -> &'static str {
@@ -317,7 +320,7 @@ fn f6_cli_get_stdin_batch_by_id_survives_ambiguous_duplicate_id() {
     )
     .unwrap();
 
-    let mut child = Command::new(fes_bin())
+    let mut child = isolated_command(fes_bin())
         .args(["-C", &kb.to_string_lossy(), "--format", "jsonl", "get", "-"])
         .env("FES2_CACHE_DIR", &cache)
         .env("FES2_NO_DAEMON", "1")

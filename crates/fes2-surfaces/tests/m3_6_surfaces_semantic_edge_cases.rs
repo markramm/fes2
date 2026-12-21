@@ -1,10 +1,13 @@
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::{isolated_command, Fes};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -23,24 +26,11 @@ fn run_fes(
     args: &[&str],
     embedder: Option<&str>,
 ) -> Result<(i32, String, String), String> {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fes"));
-    cmd.arg("-C")
-        .arg(cwd)
-        .args(args)
-        .env("FES2_CACHE_DIR", cache)
-        .env("FES2_NO_DAEMON", "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    let mut fes = Fes::at(cwd, cache).args(args);
     if let Some(emb) = embedder {
-        cmd.env("FES2_EMBEDDER", emb);
+        fes = fes.env("FES2_EMBEDDER", emb);
     }
-    let out = cmd.output().map_err(|e| format!("spawn failed: {e}"))?;
-    Ok((
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    ))
+    Ok(fes.text())
 }
 
 fn init_two_kb_library(root: &Path, cache: &Path) {
@@ -273,7 +263,7 @@ fn spawn_serve_hash(
     cache: &Path,
     tok_file: &Path,
 ) -> (ChildKillGuard, String, String) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_fes2"))
+    let mut child = isolated_command(env!("CARGO_BIN_EXE_fes2"))
         .arg("-C")
         .arg(root)
         .arg("--jsonl")

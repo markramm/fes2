@@ -1,5 +1,10 @@
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+#[cfg(unix)]
+use common::isolated_command;
+use common::Fes;
 #[cfg(unix)]
 use fes2_engine::Authorizer;
 #[cfg(unix)]
@@ -13,7 +18,7 @@ use std::io::Write;
 #[cfg(unix)]
 use std::path::Path;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 #[cfg(unix)]
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -70,35 +75,11 @@ impl Fixture {
         stdin_data: Option<&str>,
         env: &[(&str, &str)],
     ) -> TestResult<(i32, String, String)> {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_fes"));
-        cmd.env("FES2_CACHE_DIR", &self.cache_dir)
-            .env("FES2_DENY_DEFAULT_CACHE", "1")
-            .args(["-C", self.root.to_str().unwrap()])
+        Ok(Fes::at(&self.root, &self.cache_dir)
+            .envs(env)
             .args(args)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        for (k, v) in env {
-            cmd.env(k, v);
-        }
-        cmd.stdin(if stdin_data.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        });
-        let mut child = cmd.spawn()?;
-        if let Some(input) = stdin_data {
-            child
-                .stdin
-                .as_mut()
-                .ok_or("missing stdin")?
-                .write_all(input.as_bytes())?;
-        }
-        let out = child.wait_with_output()?;
-        Ok((
-            out.status.code().unwrap_or(-1),
-            String::from_utf8_lossy(&out.stdout).into_owned(),
-            String::from_utf8_lossy(&out.stderr).into_owned(),
-        ))
+            .stdin(stdin_data)
+            .text())
     }
 
     fn run_json(&self, args: &[&str], env: &[(&str, &str)]) -> TestResult<(i32, Value, String)> {
@@ -187,7 +168,7 @@ fn http_req(
 
 #[cfg(unix)]
 fn run_mcp_batch(cwd: &Path, cache_dir: &Path, requests: &[Value]) -> TestResult<Vec<Value>> {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_fes2"))
+    let mut child = isolated_command(env!("CARGO_BIN_EXE_fes2"))
         .env("FES2_CACHE_DIR", cache_dir)
         .env("FES2_DENY_DEFAULT_CACHE", "1")
         .args(["-C", cwd.to_str().unwrap(), "mcp"])

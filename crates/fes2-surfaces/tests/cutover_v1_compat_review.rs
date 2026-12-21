@@ -5,39 +5,23 @@
 //!   duplicate queue mutations
 //! - `--pin-ids --max-entries` avoiding collisions with existing IDs in excluded files
 
+mod common;
+
+use common::Fes;
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 use tempfile::TempDir;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-fn fes_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_fes")
-}
-
 fn run_fes(dir: &Path, cache: &Path, args: &[&str]) -> TestResult<(i32, Value, String)> {
-    let out = Command::new(fes_bin())
+    Ok(Fes::bin(env!("CARGO_BIN_EXE_fes"))
+        .cache(cache)
         .current_dir(dir)
-        .env("FES2_CACHE_DIR", cache)
-        .env_remove("FES2_LIBRARY")
-        .env_remove("FES2_CONFIG")
-        .arg("--format")
-        .arg("json")
+        .args(["--format", "json"])
         .args(args)
-        .output()?;
-    let code = out.status.code().unwrap_or(-1);
-    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-    let raw = if stdout.trim().is_empty() {
-        stderr.as_str()
-    } else {
-        stdout.as_str()
-    };
-    let parsed: Value = serde_json::from_str(raw)
-        .unwrap_or_else(|_| serde_json::json!({ "raw_stdout": stdout, "raw_stderr": stderr }));
-    Ok((code, parsed, stderr))
+        .json())
 }
 
 fn run_fes_ok(dir: &Path, cache: &Path, args: &[&str]) -> TestResult<Value> {

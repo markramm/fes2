@@ -1,3 +1,6 @@
+mod common;
+
+use common::{isolated_command, Fes};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -5,16 +8,7 @@ use std::process::{Command, Output, Stdio};
 use tempfile::TempDir;
 
 fn run_fes(kb_dir: &Path, cache_dir: &Path, args: &[&str]) -> Result<Output, String> {
-    Command::new(env!("CARGO_BIN_EXE_fes"))
-        .env("FES2_CACHE_DIR", cache_dir)
-        .env_remove("FES2_FORMAT")
-        .env_remove("FES2_ACTOR")
-        .env_remove("FES2_AUTHOR")
-        .arg("-C")
-        .arg(kb_dir)
-        .args(args)
-        .output()
-        .map_err(|e| format!("spawn fes: {e}"))
+    Ok(Fes::at(kb_dir, cache_dir).args(args).output())
 }
 
 fn run_fes_json(kb_dir: &Path, cache_dir: &Path, args: &[&str]) -> Result<Value, String> {
@@ -187,7 +181,7 @@ fn mcp_preserves_15_tools_and_supports_kb_delete_purge_meta() {
     .unwrap();
     let purge_hash = purge_created["content_hash"].as_str().unwrap().to_owned();
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_fes"))
+    let mut child = isolated_command(env!("CARGO_BIN_EXE_fes"))
         .env("FES2_CACHE_DIR", &cache_dir)
         .arg("-C")
         .arg(&kb_dir)

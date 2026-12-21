@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::TestCache;
+use common::{Fes, TestCache};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
@@ -16,17 +16,12 @@ fn run_fes(
     args: &[&str],
     env: &[(&str, &str)],
 ) -> (i32, String, String) {
-    let mut cmd = cache.fes_command(FES_BIN, cwd);
-    cmd.args(args);
-    for (k, v) in env {
-        cmd.env(k, v);
-    }
-    let out = cmd.output().expect("spawn fes");
-    (
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
+    Fes::bin(FES_BIN)
+        .cache(cache.path())
+        .args(["-C", cwd.to_str().unwrap()])
+        .envs(env)
+        .args(args)
+        .text()
 }
 
 fn seed_two_kb_workspace() -> (TempDir, TestCache) {

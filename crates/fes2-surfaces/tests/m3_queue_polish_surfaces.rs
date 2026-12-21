@@ -1,5 +1,9 @@
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+#[cfg(unix)]
+use common::isolated_command;
 #[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig};
 use serde_json::{json, Value};
@@ -8,28 +12,13 @@ use std::io::Read;
 #[cfg(unix)]
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use tempfile::TempDir;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn run_fes(cwd: &Path, cache: &Path, args: &[&str]) -> TestResult<(i32, String, String)> {
-    let out = Command::new(env!("CARGO_BIN_EXE_fes"))
-        .env("FES2_CACHE_DIR", cache)
-        .env_remove("FES2_ACTOR")
-        .env_remove("FES2_AUTHOR")
-        .env_remove("FES2_FORMAT")
-        .args(["-C", cwd.to_str().unwrap()])
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()?;
-    Ok((
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    ))
+    Ok(common::run_fes(cwd, cache, args))
 }
 
 fn run_fes_json(cwd: &Path, cache: &Path, args: &[&str]) -> TestResult<(i32, Value, String)> {
@@ -79,7 +68,7 @@ fn http_request(
 
 #[cfg(unix)]
 fn mcp_stdio_batch(cwd: &Path, cache: &Path, reqs: &[Value]) -> TestResult<Vec<Value>> {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_fes2"))
+    let mut child = isolated_command(env!("CARGO_BIN_EXE_fes2"))
         .env("FES2_CACHE_DIR", cache)
         .args(["-C", cwd.to_str().unwrap(), "mcp"])
         .stdin(Stdio::piped())
