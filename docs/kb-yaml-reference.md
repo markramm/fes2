@@ -297,7 +297,7 @@ protocols:
     exclude_types: ["epic"]            # Exclude entries matching type: or kind: (case-insensitive)
     exclude_assignees: ["alice", "conductor:*", "*-conductor:*"] # Exact or */? wildcard assignee patterns
     exclude_if_present: ["parked_awaiting", "human_step"]        # Exclude when field is non-null, non-empty, and not false
-    exclude_blocked: true              # Default: true; exclude unresolved blocked_by / depends_on on ready & retest-due
+    exclude_blocked: true              # Default: true; exclude unresolved blocked_by / depends_on (work items only) on ready & retest-due
     exclude_fields:                    # Optional scalar/list value exclusions (supports dotted paths)
       human_only: true
     board:
@@ -315,6 +315,8 @@ protocols:
 
 - **Ephemeral vs. write-through claims:** Ephemeral WAL leases (`write_through: false`) are stored only in `<cache_dir>/leases.db` and are **single-host / single-`FES2_CACHE_DIR` only**. Enable `write_through: true` (or pass `--durable`) for dual-running with v1 tools or multi-sandbox workers with distinct `FES2_CACHE_DIR` directories: claims serialize through `.kb/.write.lock`, CAS-patch `status` and `assignee` directly into the entry's frontmatter, and record TTL expiry in `.kb/meta/`.
 - **Declarative dispatch rules:** `exclude_id_prefixes`, `exclude_types`, `exclude_assignees` (supporting `*`/`?` globs), `exclude_if_present` (treating `false`, `null`, `""`, and `[]` as absent), `exclude_fields`, and `exclude_blocked` are evaluated consistently across `queue ready`, `queue pull-next`, `queue retest-due`, `queue check-ready`, `queue claim`, and `orient --claim`.
+- **What counts as a blocker:** `blocked_by` waits for every target to reach a settled state, whatever its type. `depends_on` waits only for targets whose own type is `claimable`; a target with a lifecycle but no `claimable` protocol (a product, ADR, or component) never keeps an item out of the queue, and neither does a missing target. To wait for such an entry, link it with `blocked_by`.
+- **`unclearable_blocker`** (`fes lint` warning): an open item has a blocking link whose target can never settle, because its type has no settled state or no transition path leads from its current state to one.
 - `board.lanes` defines columns returned by `fes queue board` (`include_active_leases: true` projects active WAL-leased items into that lane without mutating disk status).
 - `board.gates.ready` is checked by `fes queue ready`, `fes queue check-ready`, `fes queue claim`, `fes orient --claim`, and `fes lint` (`no_unresolved_blockers`, `has_section:<Heading>`).
 - `board.gates.done` declares completion gates (e.g., `has_meta:<kind>`, `lint_clean`).
