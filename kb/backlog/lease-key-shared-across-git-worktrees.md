@@ -7,7 +7,7 @@ kind: bug
 milestone: M4
 priority: medium
 rank: 0
-status: proposed
+status: accepted
 tags:
   - leases
   - queue
@@ -26,7 +26,7 @@ tags:
 ## Proposal
 
 - When the KB sits inside a Git worktree, key the lease by the repository's common Git directory (`git rev-parse --git-common-dir`, read from the filesystem as `dir_has_git_remote` does) plus the KB's path relative to the worktree root. Outside Git, keep today's key.
-- Check whether this should be the default or opt-in, and how existing `leases.db` rows migrate (a lease is short-lived, so dropping them on upgrade may be acceptable).
+- **Decided 2026-12-22:** this is the default, not opt-in. Existing `leases.db` rows are dropped on upgrade (leases are short-lived); say so in the changelog.
 - Document the pattern for worktree swarms either way.
 
 ## Acceptance Criteria

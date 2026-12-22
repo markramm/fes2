@@ -7,7 +7,7 @@ kind: feature
 milestone: M4
 priority: medium
 rank: 0
-status: proposed
+status: accepted
 tags:
   - queue
   - cas
@@ -19,6 +19,8 @@ tags:
 ## Problem
 
 `QueueItem` and `QueueAskItem` omit `content_hash`. Companion apps (`lodestone`, `touchstone`) that issue CAS-guarded queue mutations (`approve`, `request_changes`, `answer_ask`) must execute a second batched `get_many` call across every active queue item on every snapshot/SSE tick solely to hydrate `content_hash`.
+
+Split from item 3 of [[m4-opspec-single-registry-and-index-dep-closure]] on 2026-12-22; `kb_generation` stays there.
 
 ## Proposal
 

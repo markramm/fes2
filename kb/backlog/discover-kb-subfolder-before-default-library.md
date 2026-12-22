@@ -7,7 +7,7 @@ kind: bug
 milestone: M4
 priority: high
 rank: 0
-status: proposed
+status: accepted
 tags:
   - library
   - discovery

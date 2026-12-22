@@ -7,7 +7,7 @@ kind: feature
 milestone: M4
 priority: low
 rank: 0
-status: proposed
+status: deferred
 tags:
   - delta
   - pulse
@@ -15,6 +15,10 @@ tags:
 ---
 
 # Design a unified `fes delta --since` feed of entry and meta changes
+
+## Decision (2026-12-22)
+
+Folded into the change feed in [[m4-stateless-change-feed-batch-patch-and-move-link-rewrite]] and deferred with it to M5. Kept for its problem statement.
 
 ## Problem
 
