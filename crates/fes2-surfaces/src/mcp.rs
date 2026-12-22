@@ -47,7 +47,7 @@ pub fn handle_mcp_message_in_mode(
 
 pub fn handle_mcp_message_with<F>(cwd: &Path, raw: &str, exec: F) -> McpDispatchResult
 where
-    F: FnOnce(Request) -> Result<Outcome, FesError>,
+    F: FnMut(Request) -> Result<Outcome, FesError>,
 {
     handle_mcp_message_with_mode(cwd, raw, McpServerMode::ReadWrite, exec)
 }
@@ -59,7 +59,7 @@ pub fn handle_mcp_message_with_mode<F>(
     exec: F,
 ) -> McpDispatchResult
 where
-    F: FnOnce(Request) -> Result<Outcome, FesError>,
+    F: FnMut(Request) -> Result<Outcome, FesError>,
 {
     let req: Value = match serde_json::from_str(raw) {
         Ok(v) => v,
@@ -133,10 +133,10 @@ fn dispatch_tool_call_with<F>(
     req_id: Value,
     params: &Value,
     mode: McpServerMode,
-    exec: F,
+    mut exec: F,
 ) -> McpDispatchResult
 where
-    F: FnOnce(Request) -> Result<Outcome, FesError>,
+    F: FnMut(Request) -> Result<Outcome, FesError>,
 {
     let Some(name) = params.get("name").and_then(Value::as_str) else {
         return McpDispatchResult {
@@ -164,20 +164,29 @@ where
             ))
         }
     } else {
-        build_mcp_request(name, &args, cwd).and_then(|req| {
-            let req_clone = req.clone();
-            let out = exec(req)?;
-            Ok((req_clone, out))
+        build_mcp_request(name, &args, cwd).and_then(|req| match exec(req.clone()) {
+            Ok(out) => Ok((req, out, Vec::new())),
+            Err(err) => retry_batch_get_per_item(req, err, &mut exec),
         })
     };
 
     match outcome_res {
-        Ok((req_done, outcome)) => {
+        Ok((req_done, outcome, skipped)) => {
             let event = event_for_request(&req_done, &outcome);
-            let text = summarize_outcome_for_mcp_for_request(&req_done, &outcome);
+            let mut text = summarize_outcome_for_mcp_for_request(&req_done, &outcome);
             let mut structured =
                 crate::render_json::outcome_to_json_value_for_request(&req_done, &outcome);
             strip_redundant_outline_spans(&req_done, &mut structured);
+            if structured.is_array() {
+                // MCP requires `structuredContent` to be an object; clients reject a bare array.
+                structured = json!({ "entries": structured });
+            }
+            if !skipped.is_empty() {
+                for s in &skipped {
+                    text.push_str(&format!("\nskipped {}: {}", s.id, s.error));
+                }
+                structured["skipped"] = json!(skipped);
+            }
             McpDispatchResult {
                 response: Some(json_rpc_ok(
                     req_id,
@@ -208,6 +217,53 @@ where
             }
         }
     }
+}
+
+/// One requested ID that a batch `kb_get` could not resolve.
+#[derive(serde::Serialize)]
+struct SkippedGet {
+    id: String,
+    error: FesError,
+}
+
+/// Re-reads a failed batch `kb_get` item by item so one missing or ambiguous ID does not discard
+/// the entries that do resolve (parity with CLI batch `get`). Any other failure, a non-batch
+/// request, or a batch where nothing resolves keeps the original error.
+fn retry_batch_get_per_item<F>(
+    req: Request,
+    first_err: FesError,
+    exec: &mut F,
+) -> Result<(Request, Outcome, Vec<SkippedGet>), FesError>
+where
+    F: FnMut(Request) -> Result<Outcome, FesError>,
+{
+    let is_lookup_miss =
+        |e: &FesError| matches!(e.code, ErrorCode::NotFound | ErrorCode::Ambiguous);
+    let Request::GetMany(items) = req else {
+        return Err(first_err);
+    };
+    if !is_lookup_miss(&first_err) {
+        return Err(first_err);
+    }
+    let (mut found, mut entries, mut skipped) = (Vec::new(), Vec::new(), Vec::new());
+    for item in items {
+        match exec(Request::Get(item.clone())) {
+            Ok(Outcome::Entry(entry)) => {
+                entries.push(*entry);
+                found.push(item);
+            }
+            Ok(_) => return Err(first_err),
+            Err(err) if is_lookup_miss(&err) => skipped.push(SkippedGet {
+                id: item.id,
+                error: sanitize_mcp_error(err),
+            }),
+            Err(err) => return Err(err),
+        }
+    }
+    if entries.is_empty() {
+        return Err(first_err);
+    }
+    Ok((Request::GetMany(found), Outcome::Entries(entries), skipped))
 }
 
 /// `kb_get(outline=true)` already returns the heading/^block structure in `outline`;

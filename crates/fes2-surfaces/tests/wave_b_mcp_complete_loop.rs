@@ -208,7 +208,7 @@ fn assert_rich_read_orient_and_query_text(
         !bnf_txt.contains("fields:"),
         "batch include_fields=false leaked fields:\n{bnf_txt}"
     );
-    for item in bnf_json.as_array().unwrap() {
+    for item in bnf_json["entries"].as_array().unwrap() {
         assert!(item.get("fields").is_none() || item["fields"].is_null());
     }
     let batch_with_fields = call_mcp(
@@ -224,7 +224,7 @@ fn assert_rich_read_orient_and_query_text(
         bwf_txt.contains("fields:") && bwf_txt.contains("priority=high"),
         "{bwf_txt}"
     );
-    assert_eq!(bwf_json[0]["fields"]["priority"], "high");
+    assert_eq!(bwf_json["entries"][0]["fields"]["priority"], "high");
 
     let sec_resp = call_mcp(
         sess,

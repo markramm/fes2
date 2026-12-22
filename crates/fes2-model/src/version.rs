@@ -19,7 +19,7 @@ pub const DEPRECATION_HEADERS: &[&str] = &["Deprecation", "Sunset", "Link"];
 pub const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
 
 /// Static 15-tool MCP contract version (`ADR-0003`).
-pub const MCP_TOOL_CONTRACT_VERSION: &str = "1";
+pub const MCP_TOOL_CONTRACT_VERSION: &str = "2";
 
 /// Fixed static MCP tool count enforced by `ADR-0003`.
 pub const MCP_STATIC_TOOL_COUNT: usize = 15;
