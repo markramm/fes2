@@ -1,0 +1,1 @@
+Label incoming links with built-in inverses (such as `amends` ↔ `amended_by`) when a KB declares no `relations:` block, and avoid emitting `*_by_from` labels while keeping declared inverses authoritative and `wikilink_from` unchanged.

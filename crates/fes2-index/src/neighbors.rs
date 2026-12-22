@@ -6,6 +6,53 @@ use fes2_model::param_bounds::{
 use fes2_model::{ErrorCode, FesError, KbSchema, NeighborEdge, NeighborsRequest, ReadScope};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+const BUILTIN_RELATION_INVERSES: &[(&str, &str)] = &[
+    ("amends", "amended_by"),
+    ("supports", "supported_by"),
+    ("contradicts", "contradicted_by"),
+    ("depends_on", "depended_on_by"),
+    ("supersedes", "superseded_by"),
+    ("blocked_by", "blocks"),
+    ("subtask_of", "has_subtask"),
+    ("implements", "implemented_by"),
+    ("tracks", "tracked_by"),
+    ("touches", "touched_by"),
+    ("validates", "validated_by"),
+    ("governs", "governed_by"),
+    ("documents", "documented_by"),
+    ("related_adrs", "related_adrs"),
+];
+
+fn builtin_inverse_relation(rel: &str) -> Option<&'static str> {
+    for &(fwd, inv) in BUILTIN_RELATION_INVERSES {
+        if rel == fwd {
+            return Some(inv);
+        }
+        if rel == inv {
+            return Some(fwd);
+        }
+    }
+    None
+}
+
+fn resolve_incoming_relation_label(schema: Option<&KbSchema>, rel: &str) -> String {
+    if let Some(s) = schema {
+        if let Some(spec) = s.relations.get(rel) {
+            return spec.inverse.clone();
+        }
+        if let Some((fwd, _)) = s.relations.iter().find(|(_, spec)| spec.inverse == rel) {
+            return fwd.clone();
+        }
+    }
+    if let Some(inv) = builtin_inverse_relation(rel) {
+        return inv.to_owned();
+    }
+    if rel.ends_with("_by") {
+        return rel.to_owned();
+    }
+    format!("{rel}_from")
+}
+
 pub struct NeighborsQuery<'a> {
     pub root_kb: &'a str,
     pub root_id: &'a str,
@@ -166,13 +213,13 @@ impl<'a> BfsState<'a> {
             if src_kb == self.query.root_kb && src_id == self.query.root_id {
                 continue;
             }
-            let inv_rel = self
+            let schema = self
                 .query
                 .schemas
                 .get(src_kb.as_str())
                 .or_else(|| self.query.schemas.get(cur_kb))
-                .and_then(|s| s.relations.get(&rel))
-                .map_or_else(|| format!("{rel}_from"), |r| r.inverse.clone());
+                .copied();
+            let inv_rel = resolve_incoming_relation_label(schema, &rel);
             if !self.matches_relation(&rel, &inv_rel) {
                 continue;
             }
@@ -425,5 +472,52 @@ impl SqliteIndex {
             }
         }
         Ok(parents)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_incoming_relation_label;
+    use fes2_model::KbSchema;
+
+    #[test]
+    fn incoming_relation_labels_use_declared_then_builtin_and_never_by_from() {
+        assert_eq!(
+            resolve_incoming_relation_label(None, "amends"),
+            "amended_by"
+        );
+        assert_eq!(
+            resolve_incoming_relation_label(None, "amended_by"),
+            "amends"
+        );
+        assert_eq!(
+            resolve_incoming_relation_label(None, "supports"),
+            "supported_by"
+        );
+        assert_eq!(
+            resolve_incoming_relation_label(None, "blocked_by"),
+            "blocks"
+        );
+        assert_eq!(
+            resolve_incoming_relation_label(None, "wikilink"),
+            "wikilink_from"
+        );
+
+        let custom_by = resolve_incoming_relation_label(None, "reviewed_by");
+        assert!(!custom_by.ends_with("_by_from"), "got {custom_by}");
+        assert_eq!(custom_by, "reviewed_by");
+
+        let declared = KbSchema::parse_yaml(
+            "version: 2\nname: k\nrelations:\n  amends: { inverse: revised_by }\ntypes: {}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            resolve_incoming_relation_label(Some(&declared), "amends"),
+            "revised_by"
+        );
+        assert_eq!(
+            resolve_incoming_relation_label(Some(&declared), "revised_by"),
+            "amends"
+        );
     }
 }
