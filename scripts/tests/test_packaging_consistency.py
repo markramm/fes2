@@ -113,6 +113,17 @@ class TestPackagingConsistency(unittest.TestCase):
         self.assertIn('bin.install_symlink "fes" => "fes2"', out)
         self.assertIn('version "0.1.0"', out)
 
+    def test_formula_test_block_expects_what_each_command_prints(self) -> None:
+        # `--version` starts with the name the program was run as. A `--HEAD` install has no
+        # release number in Homebrew's `version`, so the block must not depend on it.
+        mod = load_renderer()
+        sums = {mod.archive_name("v0.1.0", t, "semantic"): "0" * 64 for t in mod.TARGETS.values()}
+        for text in (FORMULA, mod.render("v0.1.0", "semantic", sums)):
+            asserts = re.findall(r'assert_match "([^"]+)", shell_output\("#\{bin\}/(\w+) --version"\)', text)
+            self.assertEqual([name for _, name in asserts], ["fes", "fes2"])
+            for expected, name in asserts:
+                self.assertIn(expected, f"{name} 0.1.0 (060227a, api=v2, schema=v2, index=v305)")
+
     def test_renderer_rejects_missing_checksum_and_bad_tag(self) -> None:
         mod = load_renderer()
         with self.assertRaises(ValueError):

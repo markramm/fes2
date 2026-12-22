@@ -55,6 +55,24 @@ jobs:
           fi
           echo "public-hygiene: OK"
 
+  fes-lint:
+    name: FeS2 KB Lint (Action)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: fes-lint
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: ./.github/actions/fes-lint
+        with:
+          kb-path: kb
+          fail-on: warning
+          variant: lexical
+          install-method: source
+
   docs-checks:
     name: KB Lint & Doc Tests (docs-only changes)
     needs: lint-and-hygiene
@@ -75,6 +93,7 @@ jobs:
       - name: Run executable documentation tests
         run: python3 scripts/run-doc-tests.py --fes-bin target/debug/fes
 
+  # macOS runs in `macos.yml`, so that a shortage of hosted Macs cannot turn this workflow red.
   checks:
     name: Build & Test (${{ matrix.os }})
     needs: lint-and-hygiene
@@ -82,88 +101,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # One macOS job: hosted macOS runners are scarce. It also covers the case-insensitive
-        # filesystem, flock, symlink and socket-permission suites.
-        os: [ubuntu-latest, macos-26, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: checks
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-      - name: Clippy (--no-default-features)
-        run: cargo clippy --workspace --all-targets --no-default-features -- -D warnings
-      - name: Test workspace (--no-default-features)
-        env:
-          FES2_DENY_DEFAULT_CACHE: "1"
-        shell: bash
-        run: |
-          set -euo pipefail
-          PY=python3
-          command -v python3 >/dev/null 2>&1 || PY=python
-          SNAP='import os, pathlib
-          def snap(p):
-              return (p.exists(), sorted((str(x.relative_to(p)), x.lstat().st_size, x.lstat().st_mtime_ns) for x in p.rglob("*")) if p.exists() else [])
-          paths = [pathlib.Path.home() / ".cache" / "fes2"]
-          xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
-          if xdg:
-              paths.append(pathlib.Path(xdg) / "fes2")
-          print([(str(p), snap(p)) for p in paths])'
-          before=$($PY -c "$SNAP")
-          cargo test --workspace --no-default-features
-          after=$($PY -c "$SNAP")
-          if [ "$before" != "$after" ]; then
-            echo "ERROR: cargo test modified default fes2 cache directory!" >&2
-            echo "before=$before" >&2
-            echo "after=$after" >&2
-            exit 1
-          fi
-      - name: Clippy (default features)
-        run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Test workspace (default features)
-        env:
-          FES2_DENY_DEFAULT_CACHE: "1"
-        shell: bash
-        run: |
-          set -euo pipefail
-          PY=python3
-          command -v python3 >/dev/null 2>&1 || PY=python
-          SNAP='import os, pathlib
-          def snap(p):
-              return (p.exists(), sorted((str(x.relative_to(p)), x.lstat().st_size, x.lstat().st_mtime_ns) for x in p.rglob("*")) if p.exists() else [])
-          paths = [pathlib.Path.home() / ".cache" / "fes2"]
-          xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
-          if xdg:
-              paths.append(pathlib.Path(xdg) / "fes2")
-          print([(str(p), snap(p)) for p in paths])'
-          before=$($PY -c "$SNAP")
-          cargo test --workspace
-          after=$($PY -c "$SNAP")
-          if [ "$before" != "$after" ]; then
-            echo "ERROR: cargo test modified default fes2 cache directory!" >&2
-            echo "before=$before" >&2
-            echo "after=$after" >&2
-            exit 1
-          fi
-      - name: Lint dogfooded project KB via built fes binary
-        run: cargo run --locked -p fes2-surfaces --bin fes -- -C kb lint --format text
-      - name: Run executable documentation tests
-        if: runner.os != 'Windows'
-        run: |
-          cargo build --locked -p fes2-surfaces --bin fes --bin fes2
-          python3 scripts/run-doc-tests.py --fes-bin target/debug/fes
+        os: [ubuntu-latest, windows-latest]
+    uses: ./.github/workflows/build-and-test.yml
+    with:
+      os: ${{ matrix.os }}
 
   # The one check to require in branch protection: it reports whichever path ran.
   ci-result:
     name: CI Result
-    needs: [lint-and-hygiene, docs-checks, checks]
+    needs: [lint-and-hygiene, fes-lint, docs-checks, checks]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -171,12 +117,14 @@ jobs:
       - name: Require the checks this change needed
         env:
           LINT: ${{ needs.lint-and-hygiene.result }}
+          FES_LINT: ${{ needs.fes-lint.result }}
           CODE: ${{ needs.lint-and-hygiene.outputs.code }}
           DOCS: ${{ needs.docs-checks.result }}
           BUILD: ${{ needs.checks.result }}
         run: |
-          echo "lint=$LINT code=$CODE docs-checks=$DOCS build-and-test=$BUILD"
+          echo "lint=$LINT fes-lint=$FES_LINT code=$CODE docs-checks=$DOCS build-and-test=$BUILD"
           [ "$LINT" = success ] || exit 1
+          [ "$FES_LINT" = success ] || exit 1
           if [ "$CODE" = false ]; then
             [ "$DOCS" = success ]
           else
