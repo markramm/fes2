@@ -242,6 +242,19 @@ export default function fes2WorkerExtension(pi: ExtensionAPI) {
     pi.appendEntry("fes2-worker-lease", { lease });
   }
 
+  async function heartbeat(lease: ActiveLease, cwd: string) {
+    return runFes(
+      ["queue", "heartbeat", lease.id, "--worker", lease.worker, "--ttl", String(DEFAULT_TTL)],
+      cwd,
+      5_000
+    );
+  }
+
+  // Exit 1: no such lease. Exit 4: another worker holds it.
+  function leaseIsLost(code: number): boolean {
+    return code === 1 || code === 4;
+  }
+
   // 1. Detect workspace & restore any lease recorded in this session
   pi.on("session_start", async (_event, ctx) => {
     workspaceActive = isFesWorkspace(ctx.cwd);
@@ -257,6 +270,19 @@ export default function fes2WorkerExtension(pi: ExtensionAPI) {
       if (entry.type === "custom" && entry.customType === "fes2-worker-lease") {
         const data = entry.data as { lease?: ActiveLease | null } | undefined;
         activeLease = data?.lease ?? null;
+      }
+    }
+
+    // The record can outlive the lease (a crash, an expired TTL, a fork), so ask `fes` before trusting it
+    if (activeLease) {
+      const recorded = activeLease;
+      const res = await heartbeat(recorded, ctx.cwd);
+      if (leaseIsLost(res.code)) {
+        persistLease(null);
+        ctx.ui.notify(
+          `This session no longer holds ${recorded.id}. Run /fes-claim ${recorded.id} to claim it again.`,
+          "warning"
+        );
       }
     }
 
@@ -307,18 +333,14 @@ export default function fes2WorkerExtension(pi: ExtensionAPI) {
   pi.on("turn_end", async (_event, ctx) => {
     if (!workspaceActive || !activeLease) return;
 
-    const res = await runFes(
-      ["queue", "heartbeat", activeLease.id, "--worker", activeLease.worker, "--ttl", String(DEFAULT_TTL)],
-      ctx.cwd,
-      5_000
-    );
+    const res = await heartbeat(activeLease, ctx.cwd);
 
     if (res.code !== 0) {
       ctx.ui.notify(
         `fes2 heartbeat failed for ${activeLease.id} (exit ${res.code}): ${res.stderr.trim() || "lease may have been released"}`,
         "warning"
       );
-      if (res.code === 1 || res.code === 4) {
+      if (leaseIsLost(res.code)) {
         persistLease(null);
       }
     }
@@ -345,11 +367,7 @@ export default function fes2WorkerExtension(pi: ExtensionAPI) {
         ctx.cwd,
         5_000
       ),
-      runFes(
-        ["queue", "heartbeat", activeLease.id, "--worker", activeLease.worker, "--ttl", String(DEFAULT_TTL)],
-        ctx.cwd,
-        5_000
-      ),
+      heartbeat(activeLease, ctx.cwd),
     ]);
   });
 
@@ -388,11 +406,13 @@ export default function fes2WorkerExtension(pi: ExtensionAPI) {
     if (!workspaceActive || !activeLease) return;
     if (event.reason === "reload") return; // Keep lease across /reload
 
-    await runFes(
+    const res = await runFes(
       ["queue", "release", activeLease.id, "--worker", activeLease.worker],
       ctx.cwd,
       5_000
     );
+    // Record the release, so that resuming this session does not restore the lease
+    if (res.code === 0) persistLease(null);
     activeLease = null;
   });
 
@@ -446,12 +466,28 @@ export default function fes2WorkerExtension(pi: ExtensionAPI) {
       return;
     }
 
+    // Only one lease is kept alive, so hand back the previous ticket once the new claim has succeeded
+    const previous = activeLease;
     persistLease({ id: ticketId, worker, profile });
     await refreshStatus(ctx);
     ctx.ui.notify(`Claimed ${ticketId} as ${worker} (auto-heartbeat enabled).`, "info");
 
+    if (previous && previous.id !== ticketId) {
+      const released = await runFes(["queue", "release", previous.id, "--worker", previous.worker], ctx.cwd, 5_000);
+      if (released.code === 0) {
+        ctx.ui.notify(`Released ${previous.id}, which this session held before.`, "info");
+      } else if (!leaseIsLost(released.code)) {
+        ctx.ui.notify(
+          `Could not release ${previous.id}: ${released.stderr.trim() || released.stdout.trim()}. It expires on its own.`,
+          "warning"
+        );
+      }
+    }
+
     pi.sendUserMessage(
-      `I have claimed FeS2 ticket \`${ticketId}\` (worker: \`${worker}\`). Here is the budgeted orient brief:\n\n${orientRes.stdout.trim()}\n\nPlease review the acceptance criteria and begin working on this ticket.`
+      `I have claimed FeS2 ticket \`${ticketId}\` (worker: \`${worker}\`). Here is the budgeted orient brief:\n\n${orientRes.stdout.trim()}\n\nPlease review the acceptance criteria and begin working on this ticket.`,
+      // Needed when the agent is mid-run, where Pi rejects a message without it; ignored when idle
+      { deliverAs: "followUp" }
     );
   }
 
