@@ -328,6 +328,23 @@ fn apply_sim_op(root: &Path, step: usize, op: SimOp) -> TestResult {
     Ok(())
 }
 
+/// Gives every synced file the same modification time, as a coarse filesystem clock does to
+/// writes that land in one tick. The time is ahead of the clock so no file ever counts as settled.
+fn pin_mtimes(dir: &Path, at: std::time::SystemTime) -> TestResult {
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            pin_mtimes(&path, at)?;
+        } else {
+            std::fs::File::options()
+                .write(true)
+                .open(&path)?
+                .set_modified(at)?;
+        }
+    }
+    Ok(())
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
     #[test]
@@ -347,6 +364,37 @@ proptest! {
         let mut incremental = SqliteIndex::open_in_memory().unwrap();
         for (step, op) in ops.into_iter().enumerate() {
             apply_sim_op(root, step, op).unwrap();
+            incremental.sync_kb(&src).unwrap();
+        }
+
+        let mut rebuilt = SqliteIndex::open_in_memory().unwrap();
+        rebuilt.sync_kb(&src).unwrap();
+
+        prop_assert_eq!(
+            canonical_index_dump(&incremental).unwrap(),
+            canonical_index_dump(&rebuilt).unwrap()
+        );
+    }
+
+    #[test]
+    fn proptest_incremental_sync_sees_edits_within_one_mtime_tick(ops in sim_op_strategy()) {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        let kb_yaml = render_init_kb_yaml("sim", InitTemplate::Notes);
+        std::fs::write(root.join("kb.yaml"), &kb_yaml).unwrap();
+        let schema = KbSchema::parse_yaml(&kb_yaml).unwrap();
+        let src = KbDiskSource {
+            kb_name: "sim",
+            root_dir: root,
+            schema: &schema,
+            schema_raw: &kb_yaml,
+        };
+        let tick = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+
+        let mut incremental = SqliteIndex::open_in_memory().unwrap();
+        for (step, op) in ops.into_iter().enumerate() {
+            apply_sim_op(root, step, op).unwrap();
+            pin_mtimes(root, tick).unwrap();
             incremental.sync_kb(&src).unwrap();
         }
 
