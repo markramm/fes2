@@ -133,6 +133,8 @@ scripts/heavy_lock -- cargo test --workspace
 cargo run --locked -p fes2-surfaces --bin fes -- -C kb lint --format text
 ```
 
+In CI, a pull request that changes only prose or KB records (`*.md` at the root, in `docs/`, `kb/`, `changelog.d/` or `feedback/`, plus `kb/.kb/meta/*.jsonl`) skips the build matrix and runs only the hygiene, KB lint and doc-test jobs, on Linux. `scripts/ci_scope.py` holds the rule. Any other file runs clippy and all tests on Linux, macOS and Windows, as does every push to `main`. `CI Result` reports the outcome in both cases, so it is the check to require in branch protection.
+
 Before opening a PR, verify every item in [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md):
 
 1. Summary clearly states **what** changed, **why**, and links any relevant issue or `kb/backlog/` item.
