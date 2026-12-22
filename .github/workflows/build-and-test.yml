@@ -1,0 +1,93 @@
+name: Build & Test
+
+# Clippy and every test on one system. Called by `ci.yml` and `macos.yml`.
+on:
+  workflow_call:
+    inputs:
+      os:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: Test
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: checks
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy (--no-default-features)
+        run: cargo clippy --workspace --all-targets --no-default-features -- -D warnings
+      - name: Test workspace (--no-default-features)
+        env:
+          FES2_DENY_DEFAULT_CACHE: "1"
+        shell: bash
+        run: |
+          set -euo pipefail
+          PY=python3
+          command -v python3 >/dev/null 2>&1 || PY=python
+          SNAP='import os, pathlib
+          def snap(p):
+              return (p.exists(), sorted((str(x.relative_to(p)), x.lstat().st_size, x.lstat().st_mtime_ns) for x in p.rglob("*")) if p.exists() else [])
+          paths = [pathlib.Path.home() / ".cache" / "fes2"]
+          xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
+          if xdg:
+              paths.append(pathlib.Path(xdg) / "fes2")
+          print([(str(p), snap(p)) for p in paths])'
+          before=$($PY -c "$SNAP")
+          cargo test --workspace --no-default-features
+          after=$($PY -c "$SNAP")
+          if [ "$before" != "$after" ]; then
+            echo "ERROR: cargo test modified default fes2 cache directory!" >&2
+            echo "before=$before" >&2
+            echo "after=$after" >&2
+            exit 1
+          fi
+      - name: Clippy (default features)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test workspace (default features)
+        env:
+          FES2_DENY_DEFAULT_CACHE: "1"
+        shell: bash
+        run: |
+          set -euo pipefail
+          PY=python3
+          command -v python3 >/dev/null 2>&1 || PY=python
+          SNAP='import os, pathlib
+          def snap(p):
+              return (p.exists(), sorted((str(x.relative_to(p)), x.lstat().st_size, x.lstat().st_mtime_ns) for x in p.rglob("*")) if p.exists() else [])
+          paths = [pathlib.Path.home() / ".cache" / "fes2"]
+          xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
+          if xdg:
+              paths.append(pathlib.Path(xdg) / "fes2")
+          print([(str(p), snap(p)) for p in paths])'
+          before=$($PY -c "$SNAP")
+          cargo test --workspace
+          after=$($PY -c "$SNAP")
+          if [ "$before" != "$after" ]; then
+            echo "ERROR: cargo test modified default fes2 cache directory!" >&2
+            echo "before=$before" >&2
+            echo "after=$after" >&2
+            exit 1
+          fi
+      - name: Lint dogfooded project KB via built fes binary
+        run: cargo run --locked -p fes2-surfaces --bin fes -- -C kb lint --format text
+      - name: Run executable documentation tests
+        if: runner.os != 'Windows'
+        run: |
+          cargo build --locked -p fes2-surfaces --bin fes --bin fes2
+          python3 scripts/run-doc-tests.py --fes-bin target/debug/fes
