@@ -83,8 +83,8 @@ def render(tag: str, variant: str, sums: dict[str, str]) -> str:
   end
 
   test do
-    assert_match "fes2", shell_output("#{{bin}}/fes --version")
-    assert_match "fes2", shell_output("#{{bin}}/fes2 --version")
+    assert_match "fes ", shell_output("#{{bin}}/fes --version")
+    assert_match "fes2 ", shell_output("#{{bin}}/fes2 --version")
   end
 end
 '''
