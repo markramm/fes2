@@ -110,7 +110,7 @@ jobs:
             -p fes2-surfaces \
             --target "${TARGET}" \
             --bin fes --bin fes2 \
-            "${EXTRA_ARGS[@]}"
+            ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
 
       - name: Package tarball
         shell: bash

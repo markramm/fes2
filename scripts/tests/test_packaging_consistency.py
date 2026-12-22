@@ -59,6 +59,15 @@ class TestPackagingConsistency(unittest.TestCase):
             {"x86_64-unknown-linux-gnu": "ubuntu-22.04", "aarch64-unknown-linux-gnu": "ubuntu-22.04-arm"},
         )
 
+    def test_arrays_that_may_be_empty_expand_safely_on_macos(self) -> None:
+        # macOS runners have bash 3.2, where "${A[@]}" of an empty array is an error under `set -u`.
+        for text in (RELEASE_YML, ACTION_YML):
+            for name in re.findall(r"(\w+)=\(\)", text):
+                uses = text.count(f'"${{{name}[@]}}"')
+                guarded = text.count(f'${{{name}[@]+"${{{name}[@]}}"}}')
+                self.assertGreater(guarded, 0, name)
+                self.assertEqual(uses, guarded, f"unguarded expansion of {name}")
+
     def test_publish_job_tells_gh_the_repository(self) -> None:
         publish = RELEASE_YML[RELEASE_YML.index("\n  publish:") :]
         self.assertNotIn("actions/checkout", publish)
