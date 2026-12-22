@@ -7,7 +7,7 @@ kind: bug
 milestone: M4
 priority: high
 rank: 0
-status: proposed
+status: done
 touches:
   - fes2-engine
 tags:
@@ -42,3 +42,9 @@ Run the early check only for `--dry-run`, which never reaches the locked path. A
 - Two concurrent first commits both succeed as two commits, one entry each, whatever the timing.
 - A test makes the overlap certain (one committer paused while holding the lock with files staged) and fails without the fix.
 - Files that a person staged by hand before the first commit are still refused with the current message.
+
+## Resolution
+
+Fixed in [PR 11](https://github.com/markramm/fes2/pull/11) (`9c079e9`). The check for unrelated staged files now runs only while holding `UnbornCommitLock`, for real commits and for `--dry-run`, so another first commit is waited for instead of refused.
+
+`first_commit_waits_for_another_first_commit_in_flight` and its dry-run counterpart in `crates/fes2-engine/tests/m3_commit_stage3.rs` hold the lock with another entry staged, which makes the overlap certain. Files staged by hand are still refused.
