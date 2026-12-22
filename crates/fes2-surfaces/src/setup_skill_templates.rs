@@ -6,7 +6,7 @@ pub(crate) fn bundled_skill_markdown(target: SkillTarget) -> String {
     let core = shared_core_workflow();
     match target {
         SkillTarget::Pi => format!(
-            "---\nname: fes2\ndescription: Operate FeS2 (fes2 / fes) knowledge bases directly via CLI with truth-functional verification, WAL leases, and safe commits.\n---\n\n# FeS2 CLI Workflow (Pi)\n\n{core}\n\n{}",
+            "---\nname: fes2\ndescription: Operate FeS2 (fes2 / fes) knowledge bases directly via CLI with truth-functional verification, WAL leases, and safe commits. Use when working in a repo with kb/ or .fes2-library.toml, querying or patching Markdown notes and ADRs, claiming backlog tickets, or checking stale claims.\n---\n\n# FeS2 CLI Workflow (Pi)\n\n{core}\n\n{}",
             pi_placement_appendix()
         ),
         SkillTarget::Cursor => format!(
@@ -60,10 +60,11 @@ fn shared_core_workflow() -> &'static str {
 }
 
 fn pi_placement_appendix() -> &'static str {
-    r#"## Skill Placement
+    r#"## Skill Placement & Binary Setup
 
 - Project-local: `fes skill install --target pi` (writes `.pi/skills/fes2/SKILL.md`).
 - User-global: `fes skill install --target pi --global` (writes `~/.pi/agent/skills/fes2/SKILL.md`).
+- If `fes` is not on `PATH`, tell the user to install it via `curl -fsSL https://raw.githubusercontent.com/markramm/fes2/main/scripts/install.sh | sh` (or `brew tap markramm/fes2 https://github.com/markramm/fes2 && brew install markramm/fes2/fes2`).
 "#
 }
 

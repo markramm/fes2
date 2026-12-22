@@ -1,7 +1,7 @@
 {
   "name": "fes2",
   "version": "0.1.0",
-  "description": "FeS2 (fes2 / fes) CLI-first knowledge engine skill package for Pi.",
+  "description": "FeS2 (fes2 / fes) CLI-first knowledge engine skill and durable worker extension package for Pi.",
   "license": "MIT OR Apache-2.0",
   "repository": {
     "type": "git",
@@ -17,9 +17,13 @@
   "pi": {
     "skills": [
       "./skills"
+    ],
+    "extensions": [
+      "./extensions/fes2-worker.ts"
     ]
   },
   "files": [
-    "skills/"
+    "skills/",
+    "extensions/"
   ]
 }

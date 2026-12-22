@@ -1,6 +1,6 @@
 ---
 name: fes2
-description: Operate FeS2 (fes2 / fes) knowledge bases directly via CLI with truth-functional verification, WAL leases, and safe commits.
+description: Operate FeS2 (fes2 / fes) knowledge bases directly via CLI with truth-functional verification, WAL leases, and safe commits. Use when working in a repo with kb/ or .fes2-library.toml, querying or patching Markdown notes and ADRs, claiming backlog tickets, or checking stale claims.
 ---
 
 # FeS2 CLI Workflow (Pi)
@@ -42,7 +42,8 @@ Use `fes` (or `fes2`) directly from the shell. Output defaults to JSON when pipe
 - **`state_machine`:** Declare `field`, `initial`, `settled`, `states`, and directed `transitions` (with optional `reason_required: true`) so invalid transitions fail with `CONFLICT`/`VALIDATION_FAILED`.
 - **`.kb/meta/` anchors:** Anchor verifications and challenges precisely to `entry`, `field:<name>`, `^block-id` (`block:^id`), `#heading` (`heading:slug`), or `quote` (with `--quote "..."`) so edits outside an anchor never false-stale unrelated claims.
 
-## Skill Placement
+## Skill Placement & Binary Setup
 
 - Project-local: `fes skill install --target pi` (writes `.pi/skills/fes2/SKILL.md`).
 - User-global: `fes skill install --target pi --global` (writes `~/.pi/agent/skills/fes2/SKILL.md`).
+- If `fes` is not on `PATH`, tell the user to install it via `curl -fsSL https://raw.githubusercontent.com/markramm/fes2/main/scripts/install.sh | sh` (or `brew tap markramm/fes2 https://github.com/markramm/fes2 && brew install markramm/fes2/fes2`).
