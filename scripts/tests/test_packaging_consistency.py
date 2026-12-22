@@ -39,7 +39,9 @@ class TestPackagingConsistency(unittest.TestCase):
     def test_archive_naming_matches_across_installer_binstall_and_workflow(self) -> None:
         self.assertIn('ARCHIVE_STEM="fes2-${VERSION}-${TARGET}-${VARIANT}"', RELEASE_YML)
         self.assertIn('STEM="fes2-${VERSION}-${TARGET}-${VARIANT}"', INSTALL_SH)
-        self.assertIn("fes2-v{ version }-{ target }-semantic.tar.gz", SURFACES_TOML)
+        self.assertIn("fes2-v{ version }-{ target }-semantic-binstall.tar.xz", SURFACES_TOML)
+        self.assertIn('"dist/${STEM}-binstall.tar.xz"', RELEASE_YML)
+        self.assertIn('pkg-fmt = "txz"', SURFACES_TOML)
         self.assertIn("fes2-v{ version }-{ target }-semantic/{ bin }{ binary-ext }", SURFACES_TOML)
 
     def test_every_archive_a_packager_asks_for_is_built(self) -> None:
@@ -67,6 +69,17 @@ class TestPackagingConsistency(unittest.TestCase):
                 guarded = text.count(f'${{{name}[@]+"${{{name}[@]}}"}}')
                 self.assertGreater(guarded, 0, name)
                 self.assertEqual(uses, guarded, f"unguarded expansion of {name}")
+
+    def test_archives_carry_one_binary_and_a_link(self) -> None:
+        self.assertIn('ln -s fes "${STAGE}/fes2"', RELEASE_YML)
+        self.assertNotIn("--bin fes2", RELEASE_YML)
+        self.assertNotIn("release/fes2", RELEASE_YML)
+
+    def test_publish_job_covers_both_archive_formats(self) -> None:
+        publish = RELEASE_YML[RELEASE_YML.index("\n  publish:") :]
+        # Checksums, provenance, the bundle, and both ways of uploading to the release.
+        self.assertEqual(publish.count("fes2-*.tar.gz"), 5)
+        self.assertEqual(publish.count("fes2-*.tar.xz"), 5)
 
     def test_publish_job_tells_gh_the_repository(self) -> None:
         publish = RELEASE_YML[RELEASE_YML.index("\n  publish:") :]
@@ -96,7 +109,8 @@ class TestPackagingConsistency(unittest.TestCase):
         self.assertNotIn("x86_64-apple-darwin", out)
         for digest in sums.values():
             self.assertIn(f'sha256 "{digest}"', out)
-        self.assertIn('bin.install "fes", "fes2"', out)
+        self.assertIn('bin.install "fes"\n', out)
+        self.assertIn('bin.install_symlink "fes" => "fes2"', out)
         self.assertIn('version "0.1.0"', out)
 
     def test_renderer_rejects_missing_checksum_and_bad_tag(self) -> None:

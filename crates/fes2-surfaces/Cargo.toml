@@ -46,6 +46,6 @@ serde_json.workspace = true
 tempfile.workspace = true
 
 [package.metadata.binstall]
-pkg-url = "{ repo }/releases/download/v{ version }/fes2-v{ version }-{ target }-semantic.tar.gz"
-pkg-fmt = "tgz"
+pkg-url = "{ repo }/releases/download/v{ version }/fes2-v{ version }-{ target }-semantic-binstall.tar.xz"
+pkg-fmt = "txz"
 bin-dir = "fes2-v{ version }-{ target }-semantic/{ bin }{ binary-ext }"

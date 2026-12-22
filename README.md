@@ -79,6 +79,8 @@ cargo install --locked --git https://github.com/markramm/fes2 fes2-surfaces
 
 Intel Macs have no prebuilt binary, because the ONNX runtime has no Intel Mac build. Use option 3, or option 4 with `--no-default-features`; both leave out semantic search. On Linux the semantic build needs glibc 2.39 (Ubuntu 24.04, Debian 13); the lexical build runs from glibc 2.35 (Ubuntu 22.04, Debian 12).
 
+**macOS browser downloads:** the binary is not signed by an Apple-registered developer, so macOS blocks an archive downloaded in a browser. After unpacking it, run `xattr -d com.apple.quarantine fes` in that folder. The installer script and Homebrew are not affected.
+
 Manual release archives and `SHA256SUMS.txt` are published at [`github.com/markramm/fes2/releases`](https://github.com/markramm/fes2/releases). See [`docs/api-versioning.md`](docs/api-versioning.md#upgrading-fes2--fes) for upgrade verification steps.
 
 ---

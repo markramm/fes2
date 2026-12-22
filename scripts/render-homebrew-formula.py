@@ -77,7 +77,8 @@ def render(tag: str, variant: str, sums: dict[str, str]) -> str:
       args << "--no-default-features" if OS.mac? && Hardware::CPU.intel?
       system "cargo", "install", *args
     else
-      bin.install "fes", "fes2"
+      bin.install "fes"
+      bin.install_symlink "fes" => "fes2"
     end
   end
 

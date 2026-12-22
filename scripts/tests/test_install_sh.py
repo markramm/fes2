@@ -94,11 +94,13 @@ class TestInstallScript(unittest.TestCase):
             stem = f"fes2-v0.1.0-x86_64-unknown-linux-gnu-{variant}"
             archive = served / f"{stem}.tar.gz"
             with tarfile.open(archive, "w:gz") as tar:
-                for name in ("fes", "fes2"):
-                    data = f"#!/bin/sh\n{fes}\n".encode()
-                    info = tarfile.TarInfo(f"{stem}/{name}")
-                    info.size, info.mode = len(data), 0o755
-                    tar.addfile(info, io.BytesIO(data))
+                data = f"#!/bin/sh\n{fes}\n".encode()
+                info = tarfile.TarInfo(f"{stem}/fes")
+                info.size, info.mode = len(data), 0o755
+                tar.addfile(info, io.BytesIO(data))
+                link = tarfile.TarInfo(f"{stem}/fes2")
+                link.type, link.linkname = tarfile.SYMTYPE, "fes"
+                tar.addfile(link)
             sums += f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n"
         (served / "SHA256SUMS.txt").write_text(sums, encoding="utf-8")
         env = {**os.environ, "PATH": f"{fakes}{os.pathsep}{os.environ['PATH']}"}
@@ -120,6 +122,18 @@ class TestInstallScript(unittest.TestCase):
 
             arm = self.run_with_fakes(pathlib.Path(tmp), "Darwin", "arm64", "true", "--print-url")
             self.assertTrue(arm.stdout.strip().endswith("-aarch64-apple-darwin-semantic.tar.gz"), msg=arm.stdout)
+
+    def test_fes2_is_installed_as_a_link_and_replaces_an_old_copy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = pathlib.Path(tmp) / "prefix" / "bin"
+            bin_dir.mkdir(parents=True)
+            (bin_dir / "fes2").write_text("an old, separate copy", encoding="utf-8")
+            for _again in range(2):
+                res = self.run_with_fakes(pathlib.Path(tmp), "Linux", "x86_64", "echo new")
+                self.assertEqual(res.returncode, 0, msg=res.stderr)
+                self.assertFalse((bin_dir / "fes").is_symlink())
+                self.assertEqual(os.readlink(bin_dir / "fes2"), "fes")
+                self.assertEqual(subprocess.check_output([bin_dir / "fes2"], text=True), "new\n")
 
     def test_old_glibc_stops_before_replacing_an_install(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

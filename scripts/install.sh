@@ -179,7 +179,7 @@ esac
 BIN_DIR="${PREFIX}/bin"
 mkdir -p "$BIN_DIR"
 install -m 0755 "${TMP_DIR}/${STEM}/fes" "${BIN_DIR}/fes"
-install -m 0755 "${TMP_DIR}/${STEM}/fes2" "${BIN_DIR}/fes2"
+ln -sf fes "${BIN_DIR}/fes2"
 
 echo "Installed fes and fes2 to ${BIN_DIR}."
 case ":${PATH}:" in

@@ -30,6 +30,7 @@ tags:
 
 - **No Windows download in v0.1.0.** Nothing builds one, and the README promises only macOS and Linux. Windows stays covered by CI.
 - **No Intel Mac download in v0.1.0.** The `ort` crate has no prebuilt ONNX Runtime for Intel Macs, so a semantic build is not possible there. Intel Macs build from source with `--no-default-features`.
+- **macOS binaries are not signed in v0.1.0.** The README and the release notes give the `xattr` command for browser downloads. Signing and notarizing in CI needs an Apple Developer ID certificate and stays open for a later release.
 - **Release runners:** move the Apple silicon builds in `.github/workflows/release.yml` from `macos-latest` to `macos-26`, as CI already did. GitHub could not supply a `macos-latest` machine for a `main` run on 2026-12-22.
 - **Before tagging:** the four items chosen on 2026-12-22 are done: [[protocol-bindings-over-list-of-object-fields]], [[claim-leases-report-scope-and-warn-on-multi-machine-kbs]], [[query-inline-field-filters-parse-or-warn]] and [[lint-groups-undeclared-fields-on-foreign-kbs]].
 
