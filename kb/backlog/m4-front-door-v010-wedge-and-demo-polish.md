@@ -45,7 +45,7 @@ tags:
 
 ## Remaining Scope
 
-1. **Check the other install routes on the live release:** `brew install markramm/fes2/fes2` and `cargo binstall`, each on a machine without a Rust compiler.
+1. **Check `cargo binstall` on the live release**, on a machine without a Rust compiler. `brew install markramm/fes2/fes2` was checked on Apple silicon on 2026-12-22.
 2. **Publish ADR-0005 hallway benchmark proof:** Add a reproducible benchmark note/table comparing raw-grep/file-read coding-agent loops vs. `fes orient` + `fes query` + `fes meta stale-diff` on token spend, latency, and stale-claim catch rate.
 3. *(Optional polish)* Keep `fes serve --open` loopback auth ergonomics smooth alongside `fes status`/`edit` in `fes demo`.
 
