@@ -1,21 +1,26 @@
 ---
 id: semantic-search-calibrate-on-real-kbs-cutoff-fusion-rerank
-title: "Calibrate semantic search on real KBs: configurable cutoff, hybrid fusion, and rerank value"
+title: "Calibrate semantic search on real KBs: hybrid fusion, rerank value and default mode"
 type: backlog_item
 effort: M
 kind: feature
-milestone: M4
+milestone: M5
 priority: medium
 rank: 0
-status: proposed
+status: deferred
 touches:
   - fes2-index
   - fes2-surfaces
 tags:
   - search
+subtask_of: m4-editor-lsp-and-polish
 ---
 
-# Calibrate semantic search on real KBs: configurable cutoff, hybrid fusion, and rerank value
+# Calibrate semantic search on real KBs: hybrid fusion, rerank value and default mode
+
+## Decision (2026-12-22)
+
+Split. The configurable cutoff is accepted for M4 as [[semantic-cutoff-configurable-per-kb-and-query]]. The rest is deferred to M5. The two open questions below stay open.
 
 ## Problem
 
@@ -54,7 +59,6 @@ Small hand-labelled sets with one target each; treat as directional.
 
 ## Proposal
 
-- Make the cutoff configurable per KB (`kb.yaml` `search.semantic.min_score`) and per query (`--min-score`), and report the cutoff used in `filters`.
 - When semantic returns nothing above the cutoff, say how many hits fell just below it and how to see them, instead of only `match=None`.
 - Revisit fusion: weight legs, or fall back to the better leg when one leg's top scores are weak; decide with a real-KB eval rather than the synthetic one.
 - Add a real-corpus eval harness (redacted query sets plus labelled targets from at least a timeline KB and a dev KB) next to `benches/search-spike/`, and re-run the spike's calibration on it.
@@ -67,6 +71,5 @@ Small hand-labelled sets with one target each; treat as directional.
 
 ## Acceptance Criteria
 
-- Cutoff configurable per KB and per query, and reported in output.
 - An eval harness with at least two real-shaped corpora shows hybrid at least matching the better single leg on hit@1 and MRR.
 - `--help` and the skill state when to use each mode.

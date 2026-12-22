@@ -7,16 +7,21 @@ effort: M
 kind: feature
 priority: medium
 rank: 0
-status: proposed
+status: accepted
 touches:
   - fes2-engine
   - fes2-surfaces
 tags:
   - cli
   - hallway-friction
+milestone: M4
 ---
 
 # `fes lint` groups undeclared-field warnings so real errors stay visible
+
+## Decision (2026-12-22)
+
+Accepted for M4, and to be done before v0.1.0, because it changes the lint JSON and that is cheaper before the first release. Group first, as recommended below. No new severity.
 
 ## Problem
 

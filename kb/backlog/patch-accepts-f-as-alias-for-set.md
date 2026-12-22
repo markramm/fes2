@@ -7,15 +7,20 @@ effort: XS
 kind: feature
 priority: low
 rank: 0
-status: proposed
+status: accepted
 touches:
   - fes2-surfaces
 tags:
   - cli
   - hallway-friction
+milestone: M4
 ---
 
 # `fes patch` accepts `-f key=value` as an alias for `--set`
+
+## Decision (2026-12-22)
+
+Accepted for M4. It does not block v0.1.0.
 
 ## Problem
 

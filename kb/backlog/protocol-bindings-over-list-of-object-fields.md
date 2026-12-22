@@ -7,7 +7,7 @@ kind: feature
 milestone: M4
 priority: high
 rank: 0
-status: proposed
+status: accepted
 touches:
   - fes2-protocols
   - fes2-index
@@ -17,6 +17,10 @@ tags:
 ---
 
 # Protocol bindings over list-of-object fields (claims figures and dates)
+
+## Decision (2026-12-22)
+
+Accepted, and to be done before v0.1.0. The scope is the two remaining items below: the docs, and a lint finding when `figures`, `entries` or `slots` names a list field. On a scratch KB all three pass lint and find nothing, while `each:` finds the entry. The two open questions below stay open and are not part of this scope.
 
 ## Status (checked 2026-12-21, main @ 927d761)
 

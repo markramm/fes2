@@ -5,11 +5,11 @@ type: backlog_item
 summary: "Replace the hand-rolled HTTP/1.1 parser, 15ms polling accept loop, and coarse global Mutex<EngineSession> in fes2-surfaces with proper HTTP/1.1 keep-alive/chunked framing and per-KB locking, and organize the flat 75+ file fes2-engine and fes2-surfaces crates into coherent submodules."
 effort: L
 kind: refactor
-milestone: M4
+milestone: M5
 priority: medium
 rank: 28
-status: proposed
-subtask_of: m4-api-ui-readiness-and-public-launch
+status: deferred
+subtask_of: m4-editor-lsp-and-polish
 touches:
   - fes2-engine
   - fes2-surfaces
@@ -25,6 +25,10 @@ tags:
 ---
 
 # M4: Replace hand-rolled HTTP/1.1 accept loop + global session `Mutex`, and group flat crates into submodules
+
+## Decision (2026-12-22)
+
+Deferred to M5. The daemon accepts only loopback connections, and reads no longer wait on writes.
 
 ## Status (checked 2026-12-21, main @ 927d761)
 

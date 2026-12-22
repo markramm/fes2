@@ -7,16 +7,24 @@ effort: S
 kind: feature
 priority: low
 rank: 0
-status: proposed
+status: deferred
 touches:
   - fes2-engine
   - fes2-surfaces
 tags:
   - cli
   - hallway-friction
+milestone: M5
+subtask_of: m4-editor-lsp-and-polish
+blocked_by:
+  - semantic-search-calibrate-on-real-kbs-cutoff-fusion-rerank
 ---
 
 # `fes query` mentions `fes sync --embed` when results are weak and no embeddings exist
+
+## Decision (2026-12-22)
+
+Deferred to M5. The hint needs a definition of "few or weak" results, which depends on [[semantic-search-calibrate-on-real-kbs-cutoff-fusion-rerank]].
 
 ## Problem
 

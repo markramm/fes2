@@ -7,16 +7,21 @@ effort: S
 kind: bug
 priority: medium
 rank: 0
-status: proposed
+status: accepted
 touches:
   - fes2-surfaces
   - fes2-engine
 tags:
   - cli
   - hallway-friction
+milestone: M4
 ---
 
 # `fes query` parses inline `field:value` filters, or says it did not
+
+## Decision (2026-12-22)
+
+Accepted for M4, and to be done before v0.1.0. Option 2: keep the free-text search and **warn**, naming the equivalent `-t` / `--where` command. On this KB `type:backlog_item status:accepted` reported a `strong` match with 1 hit, when 4 entries matched the filter.
 
 ## Problem
 
@@ -38,6 +43,6 @@ Recommendation: warn first. Parsing changes what existing queries return, and te
 
 ## Acceptance Criteria
 
-- `fes query 'type:backlog_item status:accepted'` either returns the same entries as the `-t` / `--where` form, or returns a warning that gives that form.
+- `fes query 'type:backlog_item status:accepted'` returns a warning that gives the `-t` / `--where` form.
 - The CLI and MCP query surfaces behave the same way.
 - A quoted phrase, a URL and a `kb:id` reference are not treated as filters, and tests cover each.

@@ -4,18 +4,23 @@ title: Library trust onboarding for first-time users (proposal)
 type: backlog_item
 effort: S
 kind: feature
-milestone: M4
+milestone: M5
 priority: low
 rank: 0
-status: proposed
+status: deferred
 touches:
   - fes2-surfaces
   - fes2-engine
 tags:
   - agent-ux
+subtask_of: m4-editor-lsp-and-polish
 ---
 
 # Library trust onboarding for first-time users (proposal)
+
+## Decision (2026-12-22)
+
+Options 2 and 3 are deferred to M5. Option 1, the guided refusal, has shipped and covers most of the friction.
 
 ## Problem
 
