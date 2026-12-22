@@ -19,9 +19,9 @@ import re
 import sys
 
 REPO = "markramm/fes2"
+# No Intel Macs: they have no prebuilt archive, so there `brew` offers only the `--HEAD` build.
 TARGETS = {
     ("macos", "arm"): "aarch64-apple-darwin",
-    ("macos", "intel"): "x86_64-apple-darwin",
     ("linux", "arm"): "aarch64-unknown-linux-gnu",
     ("linux", "intel"): "x86_64-unknown-linux-gnu",
 }
@@ -73,7 +73,9 @@ def render(tag: str, variant: str, sums: dict[str, str]) -> str:
 
   def install
     if build.head?
-      system "cargo", "install", *std_cargo_args(path: "crates/fes2-surfaces")
+      args = std_cargo_args(path: "crates/fes2-surfaces")
+      args << "--no-default-features" if OS.mac? && Hardware::CPU.intel?
+      system "cargo", "install", *args
     else
       bin.install "fes", "fes2"
     end

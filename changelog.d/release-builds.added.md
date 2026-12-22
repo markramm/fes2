@@ -1,0 +1,1 @@
+Prebuilt binaries for Apple silicon Macs and Linux (x86_64 and arm64). Intel Macs build from source, without semantic search. The lexical Linux builds also run on Ubuntu 22.04 and Debian 12; the semantic ones need glibc 2.39, and the installer says so before it replaces anything.

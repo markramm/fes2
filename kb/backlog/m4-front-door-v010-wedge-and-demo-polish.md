@@ -29,6 +29,7 @@ tags:
 ## Decision (2026-12-22)
 
 - **No Windows download in v0.1.0.** Nothing builds one, and the README promises only macOS and Linux. Windows stays covered by CI.
+- **No Intel Mac download in v0.1.0.** The `ort` crate has no prebuilt ONNX Runtime for Intel Macs, so a semantic build is not possible there. Intel Macs build from source with `--no-default-features`.
 - **Release runners:** move the Apple silicon builds in `.github/workflows/release.yml` from `macos-latest` to `macos-26`, as CI already did. GitHub could not supply a `macos-latest` machine for a `main` run on 2026-12-22.
 - **Before tagging:** the four items chosen on 2026-12-22 are done: [[protocol-bindings-over-list-of-object-fields]], [[claim-leases-report-scope-and-warn-on-multi-machine-kbs]], [[query-inline-field-filters-parse-or-warn]] and [[lint-groups-undeclared-fields-on-foreign-kbs]].
 
@@ -43,7 +44,7 @@ No tag or GitHub Release exists yet. `.github/workflows/release.yml` builds macO
 
 ## Remaining Scope
 
-1. **Tag & publish `v0.1.0` distribution:** Tag `v0.1.0` with prebuilt macOS (`arm64`, `x86_64`) and Linux (`x86_64`, `aarch64`) GitHub Release tarballs (semantic + lean variants), update `brew install` tap to serve bottled binaries, and verify `cargo-binstall` + `curl | sh` installation without a Rust compiler.
+1. **Tag & publish `v0.1.0` distribution:** Tag `v0.1.0` with prebuilt macOS (`arm64`) and Linux (`x86_64`, `aarch64`) GitHub Release tarballs (semantic + lean variants), update `brew install` tap to serve bottled binaries, and verify `cargo-binstall` + `curl | sh` installation without a Rust compiler.
 2. **Publish ADR-0005 hallway benchmark proof:** Add a reproducible benchmark note/table comparing raw-grep/file-read coding-agent loops vs. `fes orient` + `fes query` + `fes meta stale-diff` on token spend, latency, and stale-claim catch rate.
 3. *(Optional polish)* Keep `fes serve --open` loopback auth ergonomics smooth alongside `fes status`/`edit` in `fes demo`.
 

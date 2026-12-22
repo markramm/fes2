@@ -35,28 +35,26 @@ jobs:
       matrix:
         include:
           - target: aarch64-apple-darwin
-            os: macos-latest
+            os: macos-26
             variant: semantic
           - target: aarch64-apple-darwin
-            os: macos-latest
+            os: macos-26
             variant: lexical
-          - target: x86_64-apple-darwin
-            os: macos-15-intel
-            variant: semantic
-          - target: x86_64-apple-darwin
-            os: macos-15-intel
-            variant: lexical
+          # No Intel Mac build: the `ort` crate has no prebuilt ONNX Runtime for them, so semantic
+          # search cannot be built. They install the lexical build from source.
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-24.04
             variant: semantic
-          - target: x86_64-unknown-linux-gnu
-            os: ubuntu-24.04
-            variant: lexical
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-24.04-arm
             variant: semantic
+          # A Linux binary needs at least the glibc of the machine that built it. The lexical builds
+          # use the oldest runner, so they also start on Ubuntu 22.04, Debian 12 and RHEL 9.
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+            variant: lexical
           - target: aarch64-unknown-linux-gnu
-            os: ubuntu-24.04-arm
+            os: ubuntu-22.04-arm
             variant: lexical
     steps:
       - uses: actions/checkout@v4
@@ -221,6 +219,8 @@ jobs:
         if: github.ref_type == 'tag' || (inputs.publish_release == true && inputs.tag != '')
         env:
           GH_TOKEN: ${{ github.token }}
+          # This job has no checkout, so `gh` cannot find the repository by itself.
+          GH_REPO: ${{ github.repository }}
           INPUT_TAG: ${{ inputs.tag }}
         shell: bash
         run: |
@@ -238,5 +238,6 @@ jobs:
           else
             gh release create "${TAG}" dist/fes2-*.tar.gz dist/SHA256SUMS.txt \
               --title "${TAG}" \
+              --verify-tag \
               --generate-notes
           fi

@@ -1,6 +1,6 @@
 # FeS2 (`fes2` / `fes`)
 
-> **Alpha (`v0.1.0`) — ready for early adopters & coding-agent workflows.** FeS2 is an open-source, Rust-native knowledge engine inspired by [**Pyrite**](https://github.com/pyrite-wiki/pyrite). One static binary, no server, no migration.
+> **Alpha (`v0.1.0`) — ready for early adopters & coding-agent workflows.** FeS2 is an open-source, Rust-native knowledge engine inspired by [**Pyrite**](https://github.com/pyrite-wiki/pyrite). One binary, no server, no migration.
 
 **A folder of Markdown files, plus three primitives coding agents miss:**
 
@@ -61,7 +61,7 @@ Both `fes` (3-keystroke interactive/agent CLI) and `fes2` (canonical binary for 
 
 <!-- doc-test: skip -->
 ```bash
-# 1. Prebuilt macOS / Linux binaries (SHA-256 verified against GitHub Releases)
+# 1. Prebuilt Apple silicon macOS / Linux binaries (SHA-256 verified against GitHub Releases)
 curl -fsSL https://raw.githubusercontent.com/markramm/fes2/main/scripts/install.sh | sh
 # (For a smaller lexical-only binary without ONNX weights:)
 # curl -fsSL https://raw.githubusercontent.com/markramm/fes2/main/scripts/install.sh | sh -s -- --variant lexical
@@ -76,6 +76,8 @@ brew install --HEAD fes2
 # 4. Or build from source (requires Rust 1.89+ and a C toolchain for bundled SQLite)
 cargo install --locked --git https://github.com/markramm/fes2 fes2-surfaces
 ```
+
+Intel Macs have no prebuilt binary, because the ONNX runtime has no Intel Mac build. Use option 3, or option 4 with `--no-default-features`; both leave out semantic search. On Linux the semantic build needs glibc 2.39 (Ubuntu 24.04, Debian 13); the lexical build runs from glibc 2.35 (Ubuntu 22.04, Debian 12).
 
 Manual release archives and `SHA256SUMS.txt` are published at [`github.com/markramm/fes2/releases`](https://github.com/markramm/fes2/releases). See [`docs/api-versioning.md`](docs/api-versioning.md#upgrading-fes2--fes) for upgrade verification steps.
 
