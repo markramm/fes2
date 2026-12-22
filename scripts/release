@@ -216,15 +216,34 @@ def changelog_has_version(changelog_text: str, version: str) -> bool:
     return bool(pattern.search(changelog_text))
 
 
+def changelog_section(changelog_text: str, version: str) -> str:
+    """Return the `## [version]` section, without the sections after it."""
+    match = re.search(rf"^## \[{re.escape(version)}\].*?(?=^## |\Z)", changelog_text, re.MULTILINE | re.DOTALL)
+    return match.group(0).rstrip() + "\n" if match else ""
+
+
 def load_changelog_fragments(
     repo_root: pathlib.Path,
     version: str,
     release_date: str,
+    *,
+    untagged_dry_run: bool = False,
 ) -> tuple[dict[str, Any], list[dict[str, str]], str]:
     changelog_path = repo_root / "CHANGELOG.md"
     if changelog_path.is_file():
         existing_text = changelog_path.read_text(encoding="utf-8")
         if changelog_has_version(existing_text, version):
+            pending = [p.name for p in (repo_root / "changelog.d").glob("*.md") if p.name != "README.md"]
+            if untagged_dry_run and not pending:
+                return (
+                    {
+                        "name": "changelog_fragments",
+                        "status": "pass",
+                        "detail": f"CHANGELOG.md already has '## [{version}]' and no fragment is left; ready to tag",
+                    },
+                    [],
+                    changelog_section(existing_text, version),
+                )
             return (
                 {
                     "name": "changelog_fragments",
@@ -300,13 +319,13 @@ def load_changelog_fragments(
             lines.append("")
             for _slug, body in sorted(items, key=lambda pair: pair[0]):
                 body_lines = [ln.rstrip() for ln in body.splitlines() if ln.strip()]
-                first = body_lines[0].lstrip()
-                if first.startswith(("- ", "* ")):
-                    lines.append(f"- {first[2:].strip()}")
-                else:
-                    lines.append(f"- {first}")
-                for cont in body_lines[1:]:
-                    lines.append(f"  {cont.strip()}")
+                for index, body_line in enumerate(body_lines):
+                    if body_line.startswith(("- ", "* ")):
+                        lines.append(f"- {body_line[2:].strip()}")
+                    elif index == 0:
+                        lines.append(f"- {body_line.strip()}")
+                    else:
+                        lines.append(f"  {body_line.strip()}")
             lines.append("")
 
     preview = "\n".join(lines).rstrip() + "\n"
@@ -549,16 +568,16 @@ def run_binary_smoke(
     }
 
 
-def render_updated_changelog(existing: str | None, changelog_section: str) -> str:
+def render_updated_changelog(existing: str | None, new_section: str) -> str:
     header = "# Changelog\n\nAll notable changes to FeS2 are documented in this file.\n\n"
     if existing is None:
-        return header + changelog_section
+        return header + new_section
     if existing.startswith("# Changelog"):
         parts = existing.split("\n## ", 1)
         if len(parts) == 2:
-            return parts[0].rstrip() + "\n\n" + changelog_section + "\n## " + parts[1]
-        return existing.rstrip() + "\n\n" + changelog_section
-    return header + changelog_section + "\n" + existing
+            return parts[0].rstrip() + "\n\n" + new_section + "\n## " + parts[1]
+        return existing.rstrip() + "\n\n" + new_section
+    return header + new_section + "\n" + existing
 
 
 def apply_release_execution(
@@ -724,7 +743,10 @@ def main(argv: list[str] | None = None) -> int:
     checks.append(check_version_alignment(repo_root, version))
 
     today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
-    frag_check, fragments, preview = load_changelog_fragments(repo_root, version, today)
+    tag_exists = any(c["name"] == "git_tag_available" and "already exists" in c["detail"] for c in checks)
+    frag_check, fragments, preview = load_changelog_fragments(
+        repo_root, version, today, untagged_dry_run=not execute and not tag_exists
+    )
     checks.append(frag_check)
 
     checks.append(run_repo_gate(repo_root, "code_health", "scripts/check-code-health", []))

@@ -35,31 +35,29 @@ jobs:
       matrix:
         include:
           - target: aarch64-apple-darwin
-            os: macos-latest
+            os: macos-26
             variant: semantic
           - target: aarch64-apple-darwin
-            os: macos-latest
+            os: macos-26
             variant: lexical
-          - target: x86_64-apple-darwin
-            os: macos-15-intel
-            variant: semantic
-          - target: x86_64-apple-darwin
-            os: macos-15-intel
-            variant: lexical
+          # No Intel Mac build: the `ort` crate has no prebuilt ONNX Runtime for them, so semantic
+          # search cannot be built. They install the lexical build from source.
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-24.04
             variant: semantic
-          - target: x86_64-unknown-linux-gnu
-            os: ubuntu-24.04
-            variant: lexical
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-24.04-arm
             variant: semantic
+          # A Linux binary needs at least the glibc of the machine that built it. The lexical builds
+          # use the oldest runner, so they also start on Ubuntu 22.04, Debian 12 and RHEL 9.
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+            variant: lexical
           - target: aarch64-unknown-linux-gnu
-            os: ubuntu-24.04-arm
+            os: ubuntu-22.04-arm
             variant: lexical
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -97,7 +95,7 @@ jobs:
           printf 'version=%s\n' "${VERSION}" >> "$GITHUB_OUTPUT"
           printf 'archive_stem=%s\n' "${ARCHIVE_STEM}" >> "$GITHUB_OUTPUT"
 
-      - name: Build release binaries (fes and fes2)
+      - name: Build release binary
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
@@ -111,23 +109,34 @@ jobs:
           cargo build --release --locked \
             -p fes2-surfaces \
             --target "${TARGET}" \
-            --bin fes --bin fes2 \
-            "${EXTRA_ARGS[@]}"
+            --bin fes \
+            ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
 
       - name: Package tarball
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
+          VARIANT: ${{ matrix.variant }}
           STEM: ${{ steps.meta.outputs.archive_stem }}
         run: |
           set -euo pipefail
           STAGE="${RUNNER_TEMP}/pkg/${STEM}"
           mkdir -p "${STAGE}" dist
           cp "target/${TARGET}/release/fes" "${STAGE}/fes"
-          cp "target/${TARGET}/release/fes2" "${STAGE}/fes2"
+          # `fes2` is the same program: it takes its name from how it is called.
+          ln -s fes "${STAGE}/fes2"
           cp README.md LICENSE-MIT LICENSE-APACHE "${STAGE}/"
-          chmod 0755 "${STAGE}/fes" "${STAGE}/fes2"
+          chmod 0755 "${STAGE}/fes"
           tar -C "${RUNNER_TEMP}/pkg" -czf "dist/${STEM}.tar.gz" "${STEM}"
+          # cargo-binstall skips links, so it gets its own archive with two real files. xz stores
+          # the second copy as a reference to the first, because its window is larger than the file.
+          if [[ "${VARIANT}" == "semantic" ]]; then
+            rm "${STAGE}/fes2"
+            cp "${STAGE}/fes" "${STAGE}/fes2"
+            python3 -c 'import sys, tarfile
+          with tarfile.open(sys.argv[1], "w:xz", preset=9) as tar: tar.add(sys.argv[2], sys.argv[3])' \
+              "dist/${STEM}-binstall.tar.xz" "${STAGE}" "${STEM}"
+          fi
 
       - name: Smoke-test extracted binaries
         shell: bash
@@ -140,17 +149,17 @@ jobs:
           tar -C "${SMOKE_DIR}" -xzf "dist/${STEM}.tar.gz"
           BIN_DIR="${SMOKE_DIR}/${STEM}"
           "${BIN_DIR}/fes" --version
-          "${BIN_DIR}/fes2" --version
+          "${BIN_DIR}/fes2" --version | grep '^fes2 '
           "${BIN_DIR}/fes" -C kb lint --summary
           "${BIN_DIR}/fes" init "${SMOKE_DIR}/test-kb" --name smoke --template notes
           "${BIN_DIR}/fes" -C "${SMOKE_DIR}/test-kb" create -t note --id s-1 --title "Release Smoke" --body "Verified archive."
           "${BIN_DIR}/fes" -C "${SMOKE_DIR}/test-kb" lint --summary
 
       - name: Upload release archive artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ${{ steps.meta.outputs.archive_stem }}
-          path: dist/${{ steps.meta.outputs.archive_stem }}.tar.gz
+          path: dist/${{ steps.meta.outputs.archive_stem }}*
           if-no-files-found: error
 
   publish:
@@ -186,7 +195,7 @@ jobs:
           fi
 
       - name: Download all release archives
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           path: dist
           merge-multiple: true
@@ -196,24 +205,26 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          LC_ALL=C sha256sum fes2-*.tar.gz | sort -k2 > SHA256SUMS.txt
+          LC_ALL=C sha256sum fes2-*.tar.gz fes2-*.tar.xz | sort -k2 > SHA256SUMS.txt
           cat SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
 
       - name: Generate artifact provenance attestations
         if: github.ref_type == 'tag' || (inputs.publish_release == true && inputs.tag != '')
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v3
         with:
           subject-path: |
             dist/fes2-*.tar.gz
+            dist/fes2-*.tar.xz
             dist/SHA256SUMS.txt
 
       - name: Upload checksummed release bundle artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: fes2-release-bundle
           path: |
             dist/fes2-*.tar.gz
+            dist/fes2-*.tar.xz
             dist/SHA256SUMS.txt
           if-no-files-found: error
 
@@ -221,6 +232,8 @@ jobs:
         if: github.ref_type == 'tag' || (inputs.publish_release == true && inputs.tag != '')
         env:
           GH_TOKEN: ${{ github.token }}
+          # This job has no checkout, so `gh` cannot find the repository by itself.
+          GH_REPO: ${{ github.repository }}
           INPUT_TAG: ${{ inputs.tag }}
         shell: bash
         run: |
@@ -234,9 +247,12 @@ jobs:
             exit 1
           fi
           if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" dist/fes2-*.tar.gz dist/SHA256SUMS.txt --clobber
+            gh release upload "${TAG}" dist/fes2-*.tar.gz dist/fes2-*.tar.xz dist/SHA256SUMS.txt --clobber
           else
-            gh release create "${TAG}" dist/fes2-*.tar.gz dist/SHA256SUMS.txt \
+            NOTES='On macOS, a browser download is blocked at first, because the binary is not signed by an Apple-registered developer. After unpacking, run `xattr -d com.apple.quarantine fes` in that folder. The installer script and Homebrew are not affected.'
+            gh release create "${TAG}" dist/fes2-*.tar.gz dist/fes2-*.tar.xz dist/SHA256SUMS.txt \
               --title "${TAG}" \
+              --verify-tag \
+              --notes "${NOTES}" \
               --generate-notes
           fi

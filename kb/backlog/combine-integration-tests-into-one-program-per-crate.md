@@ -7,7 +7,7 @@ kind: refactor
 milestone: M4
 priority: medium
 rank: 0
-status: review
+status: done
 touches:
   - fes2-model
   - fes2-patch
@@ -71,4 +71,4 @@ Measured on Linux x86-64 (4 cores) with `--no-default-features`, `CARGO_PROFILE_
 - The suite passed five times in a row at the default thread count. An earlier run failed once in `m3_large_corpus_daemon`. The cause was an old race in the test: the daemon frees a connection's slot just after the client sees the connection close, and the test did not wait for that. A 2 ms delay in the daemon reproduced it every time. The test and one other with the same pattern now wait.
 - Protected files are still where the manifest names them. Those that had `mod common;` now have `use crate::common;`.
 
-**Not measured yet:** default features (the ONNX runtime cannot be downloaded in the environment used) and the test list on macOS. Check both in the first CI run that has this change, then close this item.
+**Checked in CI** on [PR 16](https://github.com/markramm/fes2/pull/16) at `f607374`: default features and `--no-default-features` both pass on macOS, Ubuntu and Windows. The macOS job runs every test it ran before this change ([PR 15](https://github.com/markramm/fes2/pull/15), 2,127 results over both modes), plus four new ones for the durable claim fix. Running tests side by side also exposed four that depended on a fast machine; they no longer do.

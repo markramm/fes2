@@ -1,1 +1,0 @@
-Lease records have a `scope` (`local_cache` or `durable`), and claim, pull-next, board, and `orient --claim` replies show it. They warn when the KB has a Git remote and a lease is visible only on this machine.

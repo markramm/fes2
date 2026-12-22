@@ -695,6 +695,54 @@ class TestReleaseScript(unittest.TestCase):
             self.assertEqual(cl_at_head.returncode, 0)
             self.assertIn("## [0.3.0]", cl_at_head.stdout)
 
+            # Between the changelog commit and the tag, the rehearsal in CI must keep passing.
+            dry_run = [
+                sys.executable,
+                str(RELEASE_SCRIPT),
+                "--repo-root",
+                str(repo),
+                "--dry-run",
+                "--skip-ci-check",
+                "--format",
+                "json",
+            ]
+            checks = {c["name"]: c for c in json.loads(run_cmd(dry_run).stdout)["checks"]}
+            self.assertEqual(checks["changelog_fragments"]["status"], "pass")
+            self.assertIn("ready to tag", checks["changelog_fragments"]["detail"])
+
+            # A fragment added after that would be left out of the release.
+            (repo / "changelog.d").mkdir(exist_ok=True)
+            (repo / "changelog.d" / "late.fixed.md").write_text("Late fix.\n", encoding="utf-8")
+            git_commit_all(repo, ["changelog.d/late.fixed.md"], "late fix")
+            checks = {c["name"]: c for c in json.loads(run_cmd(dry_run).stdout)["checks"]}
+            self.assertEqual(checks["changelog_fragments"]["status"], "fail")
+
+    def test_each_bullet_of_a_fragment_becomes_its_own_entry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = pathlib.Path(tmp) / "repo"
+            repo.mkdir()
+            init_temp_git_repo(repo)
+            (repo / "Cargo.toml").write_text('[workspace.package]\nversion = "0.3.0"\n', encoding="utf-8")
+            (repo / "changelog.d").mkdir()
+            (repo / "changelog.d" / "two.fixed.md").write_text("- One\n  goes on.\n- Two.\n", encoding="utf-8")
+            git_commit_all(repo, ["Cargo.toml", "changelog.d/two.fixed.md"], "init")
+            fake_fes = make_fake_fes(pathlib.Path(tmp), "0.3.0")
+            res = run_cmd(
+                [
+                    sys.executable,
+                    str(RELEASE_SCRIPT),
+                    "--repo-root",
+                    str(repo),
+                    "--execute",
+                    "--no-tag",
+                    "--skip-ci-check",
+                    "--fes-bin",
+                    str(fake_fes),
+                ]
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stderr or res.stdout)
+            self.assertIn("- One\n  goes on.\n- Two.\n", (repo / "CHANGELOG.md").read_text(encoding="utf-8"))
+
     def test_invalid_changelog_fragment_fails_dry_run(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = pathlib.Path(tmp) / "repo"

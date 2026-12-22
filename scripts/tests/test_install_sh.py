@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
+import io
 import os
 import pathlib
 import platform
 import subprocess
+import tarfile
+import tempfile
 import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
@@ -71,6 +75,78 @@ class TestInstallScript(unittest.TestCase):
         )
         self.assertEqual(no_home.returncode, 2, msg=no_home.stderr)
         self.assertIn("HOME is unset", no_home.stderr)
+
+    def run_with_fakes(self, tmp: pathlib.Path, system: str, machine: str, fes: str, *args: str):
+        """Run the installer with fake `uname` and `curl`; the archive's `fes` runs the script `fes`."""
+        fakes = tmp / "fakes"
+        fakes.mkdir(exist_ok=True)
+        served = tmp / "served"
+        served.mkdir(exist_ok=True)
+        (fakes / "uname").write_text(
+            f'#!/bin/sh\n[ "$1" = "-s" ] && echo {system} || echo {machine}\n', encoding="utf-8"
+        )
+        # curl -fsSL -o <file> <url>
+        (fakes / "curl").write_text(f'#!/bin/sh\ncp "{served}/${{4##*/}}" "$3"\n', encoding="utf-8")
+        for fake in fakes.iterdir():
+            fake.chmod(0o755)
+        sums = ""
+        for variant in ("semantic", "lexical"):
+            stem = f"fes2-v0.1.0-x86_64-unknown-linux-gnu-{variant}"
+            archive = served / f"{stem}.tar.gz"
+            with tarfile.open(archive, "w:gz") as tar:
+                data = f"#!/bin/sh\n{fes}\n".encode()
+                info = tarfile.TarInfo(f"{stem}/fes")
+                info.size, info.mode = len(data), 0o755
+                tar.addfile(info, io.BytesIO(data))
+                link = tarfile.TarInfo(f"{stem}/fes2")
+                link.type, link.linkname = tarfile.SYMTYPE, "fes"
+                tar.addfile(link)
+            sums += f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n"
+        (served / "SHA256SUMS.txt").write_text(sums, encoding="utf-8")
+        env = {**os.environ, "PATH": f"{fakes}{os.pathsep}{os.environ['PATH']}"}
+        return subprocess.run(
+            ["sh", str(INSTALL_SH), "--version", "v0.1.0", "--prefix", str(tmp / "prefix"), *args],
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+
+    def test_intel_mac_is_told_to_build_from_source(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for args in ([], ["--variant", "lexical"]):
+                res = self.run_with_fakes(pathlib.Path(tmp), "Darwin", "x86_64", "true", *args)
+                self.assertEqual(res.returncode, 1, msg=res.stdout)
+                self.assertIn("cargo install --locked --no-default-features", res.stderr)
+                self.assertNotIn("Downloading", res.stdout)
+
+            arm = self.run_with_fakes(pathlib.Path(tmp), "Darwin", "arm64", "true", "--print-url")
+            self.assertTrue(arm.stdout.strip().endswith("-aarch64-apple-darwin-semantic.tar.gz"), msg=arm.stdout)
+
+    def test_fes2_is_installed_as_a_link_and_replaces_an_old_copy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = pathlib.Path(tmp) / "prefix" / "bin"
+            bin_dir.mkdir(parents=True)
+            (bin_dir / "fes2").write_text("an old, separate copy", encoding="utf-8")
+            for _again in range(2):
+                res = self.run_with_fakes(pathlib.Path(tmp), "Linux", "x86_64", "echo new")
+                self.assertEqual(res.returncode, 0, msg=res.stderr)
+                self.assertFalse((bin_dir / "fes").is_symlink())
+                self.assertEqual(os.readlink(bin_dir / "fes2"), "fes")
+                self.assertEqual(subprocess.check_output([bin_dir / "fes2"], text=True), "new\n")
+
+    def test_old_glibc_stops_before_replacing_an_install(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            ok = self.run_with_fakes(tmp_path, "Linux", "x86_64", "echo fes2 0.1.0")
+            self.assertEqual(ok.returncode, 0, msg=ok.stderr)
+            installed = (tmp_path / "prefix" / "bin" / "fes").read_text(encoding="utf-8")
+
+            too_old = "echo \"fes: version \\`GLIBC_2.39' not found\" >&2; exit 1"
+            res = self.run_with_fakes(tmp_path, "Linux", "x86_64", too_old)
+            self.assertEqual(res.returncode, 1, msg=res.stdout)
+            self.assertIn("--variant lexical", res.stderr)
+            self.assertEqual((tmp_path / "prefix" / "bin" / "fes").read_text(encoding="utf-8"), installed)
 
     def test_rejects_invalid_variant_and_version(self) -> None:
         res = subprocess.run(

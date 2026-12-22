@@ -98,9 +98,9 @@ When a route, RPC operation, or field is scheduled for removal in a future major
    ```bash
    shasum -a 256 -c SHA256SUMS.txt --ignore-missing
    ```
-2. **Cargo (from source / crates.io):**
+2. **Cargo (from source; FeS2 is not on crates.io):**
    ```bash
-   cargo install --locked fes2-surfaces
+   cargo install --locked --git https://github.com/markramm/fes2 fes2-surfaces
    ```
 3. **Post-upgrade verification:**
    Run `fes version --format text`, `fes health`, and `fes lint --summary` against your workspace. If a persistent `fes serve` daemon is running, restart it so clients receive the upgraded binary version and `/api/v2` capabilities.

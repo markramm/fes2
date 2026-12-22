@@ -1,1 +1,0 @@
-`fes lint` reports an error when `quantifiable` or `financial` has `entries`, `figures`, or `slots` that is not a list of bindings, such as `figures: claims`. It used to index nothing without saying so. The `kb.yaml` reference now covers `each:` and `when:`, which index a list-of-objects field.

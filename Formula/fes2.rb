@@ -11,7 +11,9 @@ class Fes2 < Formula
 
   def install
     # Pass --no-default-features if building in a network-isolated sandbox without ONNX download.
-    system "cargo", "install", *std_cargo_args(path: "crates/fes2-surfaces")
+    args = std_cargo_args(path: "crates/fes2-surfaces")
+    args << "--no-default-features" if OS.mac? && Hardware::CPU.intel?
+    system "cargo", "install", *args
   end
 
   test do

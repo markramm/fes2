@@ -90,7 +90,11 @@ case "$OS" in
   Darwin)
     case "$ARCH" in
       arm64|aarch64) TARGET="aarch64-apple-darwin" ;;
-      x86_64)        TARGET="x86_64-apple-darwin" ;;
+      x86_64)
+        echo "error: there is no prebuilt download for Intel Macs; build from source with Rust:" >&2
+        echo "  cargo install --locked --no-default-features --git https://github.com/${REPO} fes2-surfaces" >&2
+        exit 1
+        ;;
       *)
         echo "error: unsupported macOS architecture '$ARCH'" >&2
         exit 1
@@ -161,10 +165,21 @@ fi
 echo "Verified SHA-256 checksum for ${ARCHIVE}."
 
 tar -C "$TMP_DIR" -xzf "${TMP_DIR}/${ARCHIVE}"
+# Stop before replacing a working install with a binary that this system's C library cannot run.
+START_OUTPUT="$("${TMP_DIR}/${STEM}/fes" --version 2>&1 || true)"
+case "$START_OUTPUT" in
+  *GLIBC_*)
+    echo "error: this Linux system is too old for the ${VARIANT} build: ${START_OUTPUT}" >&2
+    if [ "$VARIANT" = "semantic" ]; then
+      echo "Try the lexical build, which runs on older systems: --variant lexical" >&2
+    fi
+    exit 1
+    ;;
+esac
 BIN_DIR="${PREFIX}/bin"
 mkdir -p "$BIN_DIR"
 install -m 0755 "${TMP_DIR}/${STEM}/fes" "${BIN_DIR}/fes"
-install -m 0755 "${TMP_DIR}/${STEM}/fes2" "${BIN_DIR}/fes2"
+ln -sf fes "${BIN_DIR}/fes2"
 
 echo "Installed fes and fes2 to ${BIN_DIR}."
 case ":${PATH}:" in

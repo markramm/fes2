@@ -64,7 +64,7 @@ runs:
           source)
             EXTRA=()
             if [[ "${FES_VARIANT}" == "lexical" ]]; then EXTRA+=(--no-default-features); fi
-            cargo install --locked --path "${ACTION_ROOT}/crates/fes2-surfaces" --root "${PREFIX}" "${EXTRA[@]}"
+            cargo install --locked --path "${ACTION_ROOT}/crates/fes2-surfaces" --root "${PREFIX}" ${EXTRA[@]+"${EXTRA[@]}"}
             ;;
           *)
             echo "::error title=fes-lint::install-method must be 'release' or 'source'"; exit 1 ;;

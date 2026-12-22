@@ -1,2 +1,0 @@
-- Two `fes commit` runs at the same time in a repository with no commits yet no longer fail with "unrelated staged files"; the second waits for the first.
-- `fes sync` no longer misses an edit that keeps a file's size and lands within the same filesystem clock tick as the previous sync. The index cache upgrades itself to schema version 305 on first use; an older `fes` then asks for an upgrade or a fresh cache.
