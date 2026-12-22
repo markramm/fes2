@@ -39,5 +39,5 @@ Promote the remaining unshipped front-door items from `kb-fes2-ecosystem:fes2-up
 ## Acceptance Criteria
 
 - `fes adopt --dry-run` inspects an existing plain-Markdown or Obsidian vault and proposes a valid `kb.yaml` v2 without modifying any `.md` files.
-- Keyboard-only navigation and semantic ARIA roles pass automated inspection across the embedded `GET /` Web Inspector.
+- Keyboard-only navigation (tabs, cards, Escape) and semantic ARIA roles and live regions in the embedded `GET /` Web Inspector are covered by HTML assertions in `daemon_http_inspector::tests`. An automated accessibility audit (for example axe-core) is deferred to a later release.
 - Crate metadata and release URLs have a clean, single-switch update checklist ready for the `pyrite-wiki/fes2` org transfer.
