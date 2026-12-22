@@ -3,6 +3,7 @@
 //! Physically isolated from `rusqlite` and `fes2-patch` by Cargo workspace DAG rules (ADR-0006 §1).
 
 mod cli_adopt;
+mod cli_adopt_scan;
 pub mod cli_args;
 pub mod cli_artifact_args;
 mod cli_batch;

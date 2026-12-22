@@ -150,3 +150,88 @@ fn adopt_write_refuses_to_overwrite_existing_kb_yaml() {
         "stderr: {second_stderr}"
     );
 }
+
+fn warnings(report: &Value) -> String {
+    let list = report["warnings"].as_array().unwrap();
+    list.iter()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn adopt_names_the_notes_that_lint_will_reject() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("vault");
+    let cache_dir = tmp.path().join("cache");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("ok.md"), "# Fine\n").unwrap();
+    fs::write(root.join("broken.md"), "---\ntitle: a: b: c\n---\nx\n").unwrap();
+    fs::write(root.join("year.md"), "---\ntitle: y\ntype: 2024\n---\nx\n").unwrap();
+    fs::write(root.join("latin.md"), b"caf\xe9\n").unwrap();
+
+    let (code, stdout, stderr) = run_fes(&root, &cache_dir, &["adopt", "--json"]);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let report: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(report["md_files"], 4);
+    assert_eq!(report["files_with_frontmatter"], 2);
+    assert_eq!(report["plain_md_files"], 1);
+    let warnings = warnings(&report);
+    for file in ["broken.md", "year.md", "latin.md"] {
+        assert!(warnings.contains(file), "{file} not in: {warnings}");
+    }
+    assert!(!warnings.contains("ok.md"), "{warnings}");
+}
+
+#[test]
+fn adopt_warns_when_an_ignored_folder_holds_notes() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("vault");
+    let cache_dir = tmp.path().join("cache");
+    for dir in ["Projects/Build/deep", "target", "node_modules/pkg"] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    fs::write(root.join("Projects/Build/deep/house.md"), "# House\n").unwrap();
+    fs::write(root.join("target/out.txt"), "x").unwrap();
+    fs::write(root.join("node_modules/pkg/notes.md"), "# Pkg\n").unwrap();
+
+    let (code, stdout, stderr) = run_fes(&root, &cache_dir, &["adopt", "--json"]);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let report: Value = serde_json::from_str(&stdout).unwrap();
+    let warnings = warnings(&report);
+    assert!(
+        warnings.contains("`Projects/Build/` holds 1 note(s)"),
+        "{warnings}"
+    );
+    assert!(!warnings.contains("target"), "{warnings}");
+    assert!(!warnings.contains("node_modules"), "{warnings}");
+}
+
+#[test]
+fn adopt_accepts_glob_characters_in_folder_names() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("vault");
+    let cache_dir = tmp.path().join("cache");
+    for dir in ["{x}/templates", "[]/templates", "a[b/templates"] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+        fs::write(root.join(dir).join("t.md"), "---\ntype: Nope\n---\n").unwrap();
+    }
+    fs::write(root.join("n.md"), "# N\n").unwrap();
+
+    let (code, _stdout, stderr) = run_fes(&root, &cache_dir, &["adopt", "--write", "--json"]);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let (code, stdout, _) = run_fes(&root, &cache_dir, &["lint", "--format", "json"]);
+    assert_eq!(code, 0, "the templates must stay ignored: {stdout}");
+}
+
+#[test]
+fn adopt_jsonl_is_one_line() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("vault");
+    fs::create_dir_all(&root).unwrap();
+    let cache_dir = tmp.path().join("cache");
+    let (code, stdout, _) = run_fes(&root, &cache_dir, &["adopt", "--jsonl"]);
+    assert_eq!(code, 0);
+    assert_eq!(stdout.lines().count(), 1, "{stdout}");
+    serde_json::from_str::<Value>(&stdout).unwrap();
+}

@@ -46,6 +46,27 @@ pub(crate) const INSPECTOR_A11Y_JS: &str = r#"
     if (!hasZero) { cards[0].setAttribute("tabindex", "0"); }
   }
 
+  // Call right before a list is cleared and redrawn in the same step. A live update would
+  // otherwise drop keyboard focus to the page body.
+  function keepCardFocus(box) {
+    const refs = function () { return Array.from(box.querySelectorAll(".card[data-entry-ref]")); };
+    const before = refs();
+    const idx = before.indexOf(document.activeElement);
+    if (idx === -1) { return; }
+    const ref = before[idx].getAttribute("data-entry-ref");
+    queueMicrotask(function () {
+      const cards = refs();
+      if (cards.length === 0) { byId("tab-btn-" + state.tab).focus(); return; }
+      // One entry can have several cards (lint findings), so prefer the nearest one.
+      const same = cards.map(function (_, i) { return i; }).filter(function (i) {
+        return cards[i].getAttribute("data-entry-ref") === ref;
+      }).sort(function (a, b) { return Math.abs(a - idx) - Math.abs(b - idx); });
+      const target = same.length ? same[0] : Math.min(idx, cards.length - 1);
+      cards.forEach(function (c, i) { c.setAttribute("tabindex", i === target ? "0" : "-1"); });
+      cards[target].focus();
+    });
+  }
+
   function moveCardFocus(current, key) {
     const panel = byId("tab-panel-" + state.tab);
     if (!panel) { return; }
