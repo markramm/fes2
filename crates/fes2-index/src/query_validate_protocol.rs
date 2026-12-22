@@ -149,6 +149,7 @@ const VALID_PROTOCOL_GROUPS: &[&str] = &[
     "financial.unit",
     "financial.kind",
     "temporal.precision",
+    "synthesizing.spoke",
     "verifiable.state",
     "verifiable.source_tier",
 ];
@@ -165,7 +166,14 @@ pub(crate) fn unsupported_protocol_sort_error(raw: &str, base: &str) -> FesError
 }
 
 pub(crate) fn unsupported_protocol_group_by_error(field: &str) -> FesError {
-    let (best, ranked) = rank_close_suggestions(field, VALID_PROTOCOL_GROUPS);
+    let (best, ranked) = if field.trim().eq_ignore_ascii_case("synthesizing.source") {
+        (
+            Some("synthesizing.spoke".to_owned()),
+            vec!["synthesizing.spoke".to_owned()],
+        )
+    } else {
+        rank_close_suggestions(field, VALID_PROTOCOL_GROUPS)
+    };
     let msg = match best {
         Some(ref closest) => {
             format!("unsupported protocol group_by target '{field}'; did you mean '{closest}'?")
@@ -227,6 +235,7 @@ pub(crate) fn parse_protocol_group_by_table(
         }
         "financial.unit" | "financial.kind" => Ok(Some((ProtoTable::Quantity, "financial"))),
         "temporal.precision" => Ok(Some((ProtoTable::Temporal, "temporal"))),
+        "synthesizing.spoke" => Ok(Some((ProtoTable::HubSpoke, "synthesizing"))),
         "verifiable.state"
         | "verification.state"
         | "verifiable.source_tier"

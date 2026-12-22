@@ -393,7 +393,7 @@ pub enum Commands {
     #[command(after_long_help = crate::cli_help_topics::EXAMPLES_MIGRATE)]
     Migrate(MigrateArgs),
 
-    /// Run an incremental synchronization of the derived SQLite WAL index (to rebuild from scratch, delete the cached `.sqlite` DB via `fes cache gc` or run `fes sync` after schema changes)
+    /// Run an incremental synchronization of the derived SQLite WAL index (to rebuild from scratch, run `fes cache gc` then `fes sync`)
     Sync {
         /// Optional knowledge base name
         #[arg(short = 'k', long = "kb")]

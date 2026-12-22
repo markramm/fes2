@@ -323,6 +323,7 @@ pub(crate) fn load_protocol_facet_map(
         "quantifiable.unit" | "financial.unit" => ("idx_quantity", "unit"),
         "quantifiable.kind" | "financial.kind" => ("idx_quantity", "kind"),
         "temporal.precision" => ("idx_temporal", "precision"),
+        "synthesizing.spoke" => ("idx_hub_spoke", "spoke_id"),
         "verifiable.state" | "verification.state" => ("idx_verification", "state"),
         "verifiable.source_tier" | "verification.source_tier" => {
             ("idx_verification", "source_tier")

@@ -211,17 +211,22 @@ fn check_temporal_field(
     findings: &mut Vec<LintFinding>,
 ) -> Option<(i64, i64, &'static str)> {
     let val = parsed.fields.get(field)?;
-    let raw = match val {
+    let owned_num: String;
+    let raw: &str = match val {
         Value::Null => return None,
         Value::String(s) => s.trim(),
-        Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_) => {
+        Value::Number(n) if n.is_i64() || n.is_u64() => {
+            owned_num = n.to_string();
+            owned_num.as_str()
+        }
+        Value::Number(_) | Value::Bool(_) | Value::Array(_) | Value::Object(_) => {
             findings.push(LintFinding::new(
                 kb,
                 Some(id.to_owned()),
                 rel_path,
                 LintSeverity::Warning,
                 "invalid_temporal_value",
-                format!("temporal.{slot} field '{field}' is not a date string"),
+                format!("temporal.{slot} field '{field}' is not a date string or year"),
             ));
             return None;
         }

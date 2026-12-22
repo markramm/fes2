@@ -62,6 +62,11 @@ fn lint_warns_on_unknown_protocol_slots_bad_multi_slot_and_invalid_values() {
         "---\ntitle: Bad Event\ntype: event\ndate: not-a-date\nstart_d: 2026-12-30\nend_d: 2026-01-01\nlat: \"999\"\nlon: \"10\"\n---\nBody.\n",
     )
     .unwrap();
+    fs::write(
+        root.join("ev-year.md"),
+        "---\ntitle: Numeric Year Event\ntype: event\ndate: 2024\n---\nBody.\n",
+    )
+    .unwrap();
 
     let (_code, stdout, stderr) = run_fes(&root, &cache_dir, &["lint", "--format", "json"]);
     assert!(!stdout.trim().is_empty(), "stderr: {stderr}");
@@ -85,6 +90,12 @@ fn lint_warns_on_unknown_protocol_slots_bad_multi_slot_and_invalid_values() {
         "{findings:?}"
     );
     assert!(has("invalid_coord_value", "999"), "{findings:?}");
+    assert!(
+        !findings
+            .iter()
+            .any(|f| f["id"] == "ev-year" && f["rule"] == "invalid_temporal_value"),
+        "numeric year 2024 must not trigger invalid_temporal_value: {findings:?}"
+    );
 }
 
 #[test]
@@ -137,7 +148,7 @@ fn schema_orient_show_protocols_and_synthesizing_source_suggests_spoke() {
     assert!(otxt.contains("protocols:"), "{otxt}");
     assert!(otxt.contains("synthesizing"), "{otxt}");
 
-    // synthesizing.source -> did_you_mean spoke
+    // synthesizing.source -> did_you_mean spoke (--where and --group-by)
     let (qc, _qout, qerr) = run_fes(
         &root,
         &cache_dir,
@@ -145,6 +156,14 @@ fn schema_orient_show_protocols_and_synthesizing_source_suggests_spoke() {
     );
     assert_ne!(qc, 0);
     assert!(qerr.contains("spoke"), "stderr: {qerr}");
+
+    let (gc, _gout, gerr) = run_fes(
+        &root,
+        &cache_dir,
+        &["query", "--group-by", "synthesizing.source", "--json"],
+    );
+    assert_ne!(gc, 0);
+    assert!(gerr.contains("synthesizing.spoke"), "stderr: {gerr}");
 
     // --help docs
     let (hc, hout, _) = run_fes(&root, &cache_dir, &["query", "--help"]);
