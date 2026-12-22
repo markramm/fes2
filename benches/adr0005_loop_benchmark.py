@@ -51,10 +51,8 @@ def run_cmd(cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> str
 
 
 def raw_orient(kb_dir: Path) -> str:
-    parts = [
-        (kb_dir / "kb.yaml").read_text(encoding="utf-8"),
-        (kb_dir / "design.md").read_text(encoding="utf-8"),
-    ]
+    """Schema + entry listing only (matching what `fes orient` summarizes)."""
+    parts = [(kb_dir / "kb.yaml").read_text(encoding="utf-8")]
     listing = sorted(
         str(p.relative_to(kb_dir))
         for p in kb_dir.rglob("*.md")
@@ -144,10 +142,16 @@ def main() -> int:
 
     repo_root = Path(__file__).resolve().parent.parent
     kb_dir = (repo_root / args.kb).resolve()
+    # Resolve relative paths (e.g. target/release/fes) before subprocess calls run in temp dirs.
+    fes_bin = (
+        str(Path(args.fes_bin).resolve())
+        if os.sep in args.fes_bin or (os.altsep and os.altsep in args.fes_bin)
+        else args.fes_bin
+    )
     base_env = {**os.environ, "FES2_NO_DAEMON": "1"}
 
     entry_count = sum(1 for p in kb_dir.rglob("*.md") if ".kb" not in p.parts)
-    fes_version = run_cmd([args.fes_bin, "--version"], cwd=repo_root, env=base_env).strip()
+    fes_version = run_cmd([fes_bin, "--version"], cwd=repo_root, env=base_env).strip()
 
     rows: list[dict[str, object]] = []
 
@@ -167,17 +171,17 @@ def main() -> int:
         return out
 
     # Workflow A: Agent orientation
-    record("Orient KB", "raw (`kb.yaml` + `design.md` + listing)", lambda: raw_orient(kb_dir), "n/a")
+    record("Orient KB", "raw (`kb.yaml` + listing)", lambda: raw_orient(kb_dir), "n/a")
     record(
         "Orient KB",
         "`fes orient --format json`",
-        lambda: run_cmd([args.fes_bin, "-C", str(kb_dir), "orient", "--format", "json"], repo_root, base_env),
+        lambda: run_cmd([fes_bin, "-C", str(kb_dir), "orient", "--format", "json"], repo_root, base_env),
         "n/a",
     )
     record(
         "Orient KB",
         "`fes orient --format text`",
-        lambda: run_cmd([args.fes_bin, "-C", str(kb_dir), "orient", "--format", "text"], repo_root, base_env),
+        lambda: run_cmd([fes_bin, "-C", str(kb_dir), "orient", "--format", "text"], repo_root, base_env),
         "n/a",
     )
 
@@ -193,13 +197,13 @@ def main() -> int:
         "`fes query --limit 5` + `fes links` (JSON)",
         lambda: (
             (q := run_cmd(
-                [args.fes_bin, "-C", str(kb_dir), "query", args.term, "--limit", "5", "--format", "json"],
+                [fes_bin, "-C", str(kb_dir), "query", args.term, "--limit", "5", "--format", "json"],
                 repo_root,
                 base_env,
             ))
             + run_cmd(
                 [
-                    args.fes_bin,
+                    fes_bin,
                     "-C",
                     str(kb_dir),
                     "links",
@@ -219,18 +223,18 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as tmp_str:
         tmp = Path(tmp_str)
         probe_env = {**base_env, "XDG_CACHE_HOME": str(tmp / "cache")}
-        probe_kb, needle = setup_stale_probe(tmp, args.fes_bin, probe_env)
+        probe_kb, needle = setup_stale_probe(tmp, fes_bin, probe_env)
         record(
             "Stale-claim check",
             "raw (grep + read matched `.md`)",
             lambda: raw_grep_and_read(probe_kb, needle),
-            "0/1 (no ledger hash check)",
+            "n/a (no verification ledger)",
         )
         stale_out = record(
             "Stale-claim check",
             "`fes meta stale-diff runbook` (JSON)",
             lambda: run_cmd(
-                [args.fes_bin, "-C", str(probe_kb), "meta", "stale-diff", "runbook", "--format", "json"],
+                [fes_bin, "-C", str(probe_kb), "meta", "stale-diff", "runbook", "--format", "json"],
                 tmp,
                 probe_env,
             ),

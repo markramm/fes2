@@ -58,16 +58,20 @@ jobs:
   fes-lint:
     name: FeS2 KB Lint (Action)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: checks
+          save-if: false
       - uses: ./.github/actions/fes-lint
         with:
           kb-path: kb
           fail-on: warning
-          version: v0.1.0
           variant: lexical
-          install-method: release
+          install-method: source
 
   docs-checks:
     name: KB Lint & Doc Tests (docs-only changes)

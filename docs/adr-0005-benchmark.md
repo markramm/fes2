@@ -18,24 +18,25 @@ Corpus: `kb` (167 entries) | Binary: `fes 0.1.0 (ca600c8, api=v2, schema=v2, ind
 
 | Workflow | Approach | Bytes | Est. Tokens (chars/4) | Median Latency (ms) | Stale Catch |
 | :--- | :--- | ---: | ---: | ---: | :--- |
-| Orient KB | raw (`kb.yaml` + `design.md` + listing) | 38,481 | 9,617 | 1.6 | n/a |
-| Orient KB | `fes orient --format json` | 9,282 | 2,321 | 10.6 | n/a |
-| Orient KB | `fes orient --format text` | 1,377 | 345 | 10.6 | n/a |
-| Find `stale` + links | raw (grep + read all matching `.md` files) | 193,292 | 48,282 | 6.5 | n/a |
-| Find `stale` + links | `fes query --limit 5` + `fes links` (JSON) | 7,748 | 1,937 | 21.1 | n/a |
-| Stale-claim check | raw (grep + read matched `.md`) | 67 | 17 | 0.2 | 0/1 (no ledger hash check) |
-| Stale-claim check | `fes meta stale-diff runbook` (JSON) | 1,064 | 266 | 7.7 | 1/1 (exact before/after diff) |
+| Orient KB | raw (`kb.yaml` + listing) | 19,280 | 4,820 | 1.4 | n/a |
+| Orient KB | `fes orient --format json` | 9,282 | 2,321 | 10.4 | n/a |
+| Orient KB | `fes orient --format text` | 1,377 | 345 | 9.9 | n/a |
+| Find `stale` + links | raw (grep + read all matching `.md` files) | 193,290 | 48,282 | 4.4 | n/a |
+| Find `stale` + links | `fes query --limit 5` + `fes links` (JSON) | 7,748 | 1,937 | 19.4 | n/a |
+| Stale-claim check | raw (grep + read matched `.md`) | 67 | 17 | 0.2 | n/a (no verification ledger) |
+| Stale-claim check | `fes meta stale-diff runbook` (JSON) | 1,064 | 266 | 7.6 | 1/1 (exact before/after diff) |
 
 ## Key Takeaways
 
-- **Orientation:** `fes orient --format json` cuts context by **4.1×** (9,617 → 2,321 est. tokens), and `--format text` cuts it by **27.9×** (9,617 → 345 est. tokens) while returning structured schema, relations, and orient profiles.
+- **Orientation:** Compared to reading `kb.yaml` and the `.md` entry listing (what `fes orient` summarizes; prose such as `design.md` is excluded because `orient` does not return it), `fes orient --format json` cuts context by **2.1×** (4,820 → 2,321 est. tokens), and `--format text` cuts it by **14.0×** (4,820 → 345 est. tokens).
 - **Search + backlinks:** Ranked `fes query --limit 5` + `fes links` cuts context by **24.9×** (48,282 → 1,937 est. tokens) compared to reading every `.md` file matching `stale`.
-- **Stale-claim detection:** Plain text search has no verification ledger and catches **0/1** post-verification edits; `fes meta stale-diff` catches **1/1** with the exact before/after line diff in 266 est. tokens.
-- **Latency tradeoff:** Local raw file reads run in 0.2–6.5 ms in-process; cold `fes` CLI invocations (`FES2_NO_DAEMON=1`) add 7.7–21.1 ms of subprocess startup and index check — negligible compared to a single LLM turn.
+- **Stale-claim detection:** Plain text search has no verification ledger to compare hashes against (`n/a`); `fes meta stale-diff` catches the mutated claim (`1/1`) with the exact before/after line diff in 266 est. tokens.
+- **Latency tradeoff:** Local raw file reads run in 0.2–4.4 ms in-process; cold `fes` CLI invocations (`FES2_NO_DAEMON=1`) add 7.6–19.4 ms of subprocess startup and index check — negligible compared to a single LLM turn.
 
 ## Methodology & Limitations
 
 - Token counts use the deterministic `ceil(len(chars) / 4)` heuristic so anyone can reproduce exact numbers without an external tokenizer dependency.
-- The raw `orient` baseline reads `kb.yaml`, `design.md`, and the `.md` file listing; the raw search baseline reads every matching file in full (upper bound if an agent does not manually cap reads or slice excerpts).
+- The raw `orient` baseline reads `kb.yaml` and the `.md` file listing only; prose docs like `design.md` are excluded because `fes orient` does not replace reading them.
+- The raw search baseline reads every matching file in full (upper bound if an agent does not manually cap reads or slice excerpts).
 - Latency cells reflect cold CLI invocations on local SSD (macOS arm64); daemon mode (`fes2 serve`) and MCP sessions avoid per-call subprocess startup.
-- Stale-claim probe tests a single-line post-verification edit on a 10-entry scratch KB anchored with `^sla`.
+- Stale-claim probe tests a single-line post-verification edit on a 10-entry scratch KB anchored with `^sla`. The raw baseline is marked `n/a` rather than a catch rate because plain grep has no ledger to inspect.
