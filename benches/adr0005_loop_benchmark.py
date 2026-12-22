@@ -192,29 +192,25 @@ def main() -> int:
         lambda: raw_grep_and_read(kb_dir, args.term),
         "n/a",
     )
+    def find_and_links() -> str:
+        q = run_cmd(
+            [fes_bin, "-C", str(kb_dir), "query", args.term, "--limit", "5", "--format", "json"],
+            repo_root,
+            base_env,
+        )
+        hits = json.loads(q).get("hits") or []
+        if not hits:
+            raise SystemExit(f"error: no query hits for --term {args.term!r} in {kb_dir}")
+        return q + run_cmd(
+            [fes_bin, "-C", str(kb_dir), "links", hits[0]["id"], "--format", "json"],
+            repo_root,
+            base_env,
+        )
+
     q_out = record(
         f"Find `{args.term}` + links",
         "`fes query --limit 5` + `fes links` (JSON)",
-        lambda: (
-            (q := run_cmd(
-                [fes_bin, "-C", str(kb_dir), "query", args.term, "--limit", "5", "--format", "json"],
-                repo_root,
-                base_env,
-            ))
-            + run_cmd(
-                [
-                    fes_bin,
-                    "-C",
-                    str(kb_dir),
-                    "links",
-                    json.loads(q)["hits"][0]["id"],
-                    "--format",
-                    "json",
-                ],
-                repo_root,
-                base_env,
-            )
-        ),
+        find_and_links,
         "n/a",
     )
     del q_out

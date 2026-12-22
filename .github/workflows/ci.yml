@@ -58,14 +58,14 @@ jobs:
   fes-lint:
     name: FeS2 KB Lint (Action)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: checks
-          save-if: false
+          shared-key: fes-lint
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: ./.github/actions/fes-lint
         with:
           kb-path: kb
