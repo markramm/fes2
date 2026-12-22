@@ -26,6 +26,11 @@ tags:
 
 # M4: Replace hand-rolled HTTP/1.1 accept loop + global session `Mutex`, and group flat crates into submodules
 
+## Status (checked 2026-12-21, main @ 927d761)
+
+- **Shipped:** read-only requests run on a separate `EngineReadSession` (`SqliteReadPool`), so they no longer take the session mutex (`crates/fes2-surfaces/src/daemon.rs`, `execute_and_broadcast`).
+- **Remaining:** writes to every KB still share one `Mutex<EngineSession>`; the accept loop still sleeps 15 ms between polls; responses still send `Connection: close`, with no keep-alive or chunked request bodies; both crates are still flat (about 85 source files each).
+
 ## Goal
 
 Address the two structural scalability and maintainability issues flagged by the Neon systems-architecture review:

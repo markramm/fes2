@@ -2,7 +2,7 @@
 id: protocol-bindings-over-list-of-object-fields
 title: Protocol bindings over list-of-object fields (claims figures and dates)
 type: backlog_item
-effort: M
+effort: S
 kind: feature
 milestone: M4
 priority: high
@@ -18,7 +18,18 @@ tags:
 
 # Protocol bindings over list-of-object fields (claims figures and dates)
 
-## Problem
+## Status (checked 2026-12-21, main @ 927d761)
+
+The list-valued binding shipped in `e363363`. On a scratch KB, `each: claims` with a `when:` filter projects one row per matching item for `quantifiable` and `temporal`, `quantifiable.value>=200` finds the entry, and `fes` refuses a list field bound to a scalar slot (`value: claims`) with `SCHEMA_MISMATCH`.
+
+**Remaining scope:**
+
+1. **Docs.** `docs/kb-yaml-reference.md` §6 does not mention `each:` or `when:`, and still reads as if `entries` / `figures` / `slots` accept a list field.
+2. **`figures: claims` is still silent.** Pointing `figures` at a list field passes `fes lint` with no finding and projects no rows, so `quantifiable.value>=0` returns `total=0`. The same check should cover `entries` and `slots`.
+
+Item identity is settled in code: a row's slot is `claims[<id>]` when the item has a string `id`, otherwise `claims[<index>]`, which changes when items are reordered.
+
+## Problem (as filed)
 
 Protocols bind to scalar fields. In `quantifiable`, `figures:` / `entries:` / `slots:` is a fixed list of bindings written in `kb.yaml` (`crates/fes2-protocols/src/project.rs`, `project_quantities`), not a pointer to a list field in the entry. So an entry with a variable number of facts in a list of objects cannot be projected: binding `figures: figures` to a `list` of `{value, unit, kind}` objects indexed nothing, and `quantifiable.value>=0` returned `total=0` with no lint warning.
 
@@ -48,7 +59,6 @@ Each matching item projects one row, keyed `(kb, id, slot = "claims[<item id or 
 
 ## Open questions for the maintainer
 
-- Item identity for the slot: a declared item key (`id`) or list index (unstable under edits)?
 - Should a hit report which item matched?
 - Parsing free-text values (`"$766 million"`, `"October 21, 2026"`): in scope, or only typed numbers and ISO dates?
 
