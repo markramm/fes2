@@ -2,6 +2,7 @@
 mod pull_orient;
 
 use crate::authz::ScopedLibrary;
+use crate::lease_scope::{lease_outcome, local_lease_warnings, with_lease_scope};
 use crate::library::KbHandle;
 use crate::ops_queue::{collect_queue, sort_queue_items};
 use crate::ops_queue_durable::{
@@ -96,6 +97,7 @@ pub fn exec_queue_pull_next(
             item: None,
             lease: None,
             orient: None,
+            warnings: Vec::new(),
         });
     }
 
@@ -135,6 +137,7 @@ pub fn exec_queue_pull_next(
         };
         match claim_res {
             Ok(lease) => {
+                let lease = with_lease_scope(handle, lease);
                 let claimed_state = slots_opt.map_or_else(
                     || "in_progress".to_owned(),
                     |sl| sl.effective_in_progress_state.clone(),
@@ -155,6 +158,7 @@ pub fn exec_queue_pull_next(
                 return Ok(QueuePullNextOutcome {
                     library: scoped.library_name().to_owned(),
                     claimed: true,
+                    warnings: local_lease_warnings(scoped, [&lease]),
                     item: Some(cand),
                     lease: Some(lease),
                     orient,
@@ -241,13 +245,8 @@ pub fn exec_queue_submit(
         req.force,
     )?;
     let lease = index.active_lease_for(&handle.lease_key(&clean_id))?;
-    Ok(LeaseOutcome {
-        library: scoped.library_name().to_owned(),
-        kb: handle.name().to_owned(),
-        id: clean_id,
-        action: format!("transition:{review_state}"),
-        lease,
-    })
+    let action = format!("transition:{review_state}");
+    Ok(lease_outcome(scoped, handle, clean_id, action, lease))
 }
 
 pub fn exec_queue_review(

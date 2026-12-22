@@ -201,6 +201,8 @@ fn apply_pending_delete_record(
     let eid = EntryId::parse_lenient(&record.id)?;
     let meta_dir = handle.root_dir().join(".kb").join("meta");
     let meta_path = meta_dir.join(eid.encoded_meta_filename());
+    // A record file that differs in letter case belongs to another id: neither remove nor extend it.
+    let is_other_record = fes2_index::stored_case_variant(&meta_path).is_some();
     if record.purge_meta && !handle.schema().has_unsupported_meta_format() {
         for dir in [handle.root_dir().join(".kb"), meta_dir.clone()] {
             if let Ok(dm) = std::fs::symlink_metadata(&dir) {
@@ -214,7 +216,7 @@ fn apply_pending_delete_record(
         }
         // `remove_file` unlinks only the leaf inside `.kb/meta/` (including dangling symlinks,
         // per `m3_commit_stage3`) without ever following or touching any symlink target.
-        if meta_path.symlink_metadata().is_ok() {
+        if meta_path.symlink_metadata().is_ok() && !is_other_record {
             match std::fs::remove_file(&meta_path) {
                 Ok(()) => sync_dir(&meta_dir)?,
                 Err(err) if err.kind() == ErrorKind::NotFound => {}
@@ -224,7 +226,7 @@ fn apply_pending_delete_record(
             }
         }
     } else if !record.purge_meta && !handle.schema().has_unsupported_meta_format() {
-        if let Some(tombstone) = &record.tombstone {
+        if let Some(tombstone) = record.tombstone.as_ref().filter(|_| !is_other_record) {
             let existing_bytes = read_meta_file_bytes_safe(handle, &eid)?;
             let already_recorded = match existing_bytes.as_deref() {
                 Some(bytes) => fes2_model::parse_meta_jsonl_bytes_tolerant(bytes)

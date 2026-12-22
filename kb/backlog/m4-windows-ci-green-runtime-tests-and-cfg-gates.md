@@ -8,7 +8,7 @@ kind: bug
 milestone: M4
 priority: high
 rank: 10
-status: accepted
+status: done
 subtask_of: m4-api-ui-readiness-and-public-launch
 touches:
   - fes2-engine
@@ -24,9 +24,9 @@ tags:
 
 # M4: Get `windows-latest` CI green (merge `cfg(unix)` clippy gates and fix Windows runtime test failures)
 
-## Status (checked 2026-12-21, main @ 927d761)
+## Status (done, 2026-12-22)
 
-All five CI legs, including `Build & Test (windows-latest)`, passed on [PR 4](https://github.com/markramm/fes2/pull/4), which is merged. That covers the two regressions listed below. **Remaining:** one green run of all five legs on `main` itself. The first run there failed on `ubuntu-latest` because of [[concurrent-first-commits-race-on-unborn-repo]], which is not a Windows problem.
+Every CI job passed on `main` at 2bd2586, `Build & Test (windows-latest)` included ([run 50942638614](https://github.com/markramm/fes2/actions/runs/50942638614)). There are fewer jobs than the five named below because [PR 12](https://github.com/markramm/fes2/pull/12) merged the two macOS jobs into one.
 
 ## Problem (as filed)
 

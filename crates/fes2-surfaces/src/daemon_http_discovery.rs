@@ -109,7 +109,7 @@ pub(crate) fn build_rpc_ops_discovery() -> Value {
         "meta_inline": { "params": { "kb": "optional", "id": "optional", "dry_run": false } },
         "neighbors": { "params": { "id": "required", "kb": "optional", "depth": "optional", "direction": "out|in|both", "relations": [], "limit": "optional" } },
         "schema": { "params": { "kb": "optional" } },
-        "lint": { "params": { "kb": "optional", "rules": [], "min_severity": "optional", "limit": "optional", "permissive": false, "summary": false } },
+        "lint": { "params": { "kb": "optional", "rules": [], "min_severity": "optional", "limit": "optional", "permissive": false, "summary": false, "ungrouped": false } },
         "queue_board": { "params": { "kb": "optional" } },
         "queue_ready": { "params": { "kb": "optional", "exclude_prefixes": [], "leaf_only": false, "limit": 25 } },
         "queue_check_ready": { "params": { "id": "required", "kb": "optional" } },

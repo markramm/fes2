@@ -235,8 +235,12 @@ fn summarize_orient(o: &OrientOutcome) -> String {
     }
     if let Some(lease) = &o.lease {
         lines.push(format!(
-            "  lease: {}:{} worker={} expires={}",
-            lease.kb, lease.id, lease.worker_id, lease.expires_at
+            "  lease: {}:{} worker={} expires={} ({})",
+            lease.kb,
+            lease.id,
+            lease.worker_id,
+            lease.expires_at,
+            lease.scope.label()
         ));
     }
     if !o.epistemic_counts.is_empty() {

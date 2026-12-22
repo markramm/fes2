@@ -3,6 +3,7 @@
 
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
+use crate::ops_read_not_found::{entry_not_found_in_library, with_letter_case_hint};
 use fes2_index::SqliteIndex;
 use fes2_model::{Capability, ErrorCode, FesError, QueryRequest};
 use std::collections::BTreeSet;
@@ -310,10 +311,18 @@ pub(crate) fn locate_entry<'a>(
         scoped.require_capability(handle.name(), cap)?;
         let paths = index.entry_rel_paths_for_id(handle.name(), id_or_path)?;
         return match paths.as_slice() {
-            [] => Err(FesError::new(
-                ErrorCode::NotFound,
-                format!("entry '{id_or_path}' not found in KB '{}'", handle.name()),
-            )),
+            [] => {
+                let err = FesError::new(
+                    ErrorCode::NotFound,
+                    format!("entry '{id_or_path}' not found in KB '{}'", handle.name()),
+                );
+                Err(with_letter_case_hint(
+                    err,
+                    index,
+                    [handle.name()],
+                    id_or_path,
+                ))
+            }
             [only] => Ok((handle, id_or_path.to_owned(), only.clone())),
             many => Err(ambiguous_id_error(handle.name(), id_or_path, many)),
         };
@@ -331,7 +340,10 @@ pub(crate) fn locate_entry<'a>(
             if let Some(pkb) = prefix_kb {
                 let _ = scoped.resolve_kb_for(Some(pkb), Capability::Read)?;
             }
-            Err(entry_not_found_in_library(scoped, id_or_path))
+            let handles = scoped.authorized_handles(Capability::Read);
+            let kbs = handles.iter().map(|h| h.name());
+            let err = entry_not_found_in_library(scoped, id_or_path);
+            Err(with_letter_case_hint(err, index, kbs, id_or_path))
         }
         1 => {
             let (h, paths) = matches.remove(0);
@@ -399,25 +411,6 @@ fn try_locate_by_rel_path<'a>(
     }
 }
 
-fn entry_not_found_in_library(scoped: &ScopedLibrary<'_>, id: &str) -> FesError {
-    let mut err = FesError::new(
-        ErrorCode::NotFound,
-        format!(
-            "entry '{id}' not found in library '{}'",
-            scoped.library_name()
-        ),
-    );
-    let unreadable = scoped.unreadable_kbs();
-    if !unreadable.is_empty() {
-        let names: Vec<&str> = unreadable.iter().map(|u| u.kb.as_str()).collect();
-        err = err.with_suggestion(format!(
-            "Unreadable KB(s) skipped ({}). Pass --from-index to read cached index entries.",
-            names.join(", ")
-        ));
-    }
-    err
-}
-
 /// Resolves an entry inside SQLite index for `--from-index`, still refusing ambiguous duplicate IDs.
 pub(crate) fn locate_indexed_entry(
     scoped: &ScopedLibrary<'_>,
@@ -479,21 +472,24 @@ pub(crate) fn locate_indexed_entry(
     }
 
     let matches: Vec<String> = permitted_kbs
-        .into_iter()
+        .iter()
         .filter(|kb| index.entry_exists(kb, id_or_path))
+        .cloned()
         .collect();
     match matches.len() {
         0 => {
             if let Some(pkb) = prefix_kb {
                 ensure_indexed_kb_accessible(scoped, index, pkb, cap)?;
             }
-            Err(FesError::new(
+            let err = FesError::new(
                 ErrorCode::NotFound,
                 format!(
                     "entry '{id_or_path}' not found in SQLite index for library '{}'",
                     scoped.library_name()
                 ),
-            ))
+            );
+            let kbs = permitted_kbs.iter().map(String::as_str);
+            Err(with_letter_case_hint(err, index, kbs, id_or_path))
         }
         1 => {
             let kb = matches[0].clone();
@@ -557,10 +553,13 @@ fn resolve_single_indexed_kb(
     }
     let paths = index.entry_rel_paths_for_id(kb, id_or_path)?;
     match paths.as_slice() {
-        [] => Err(FesError::new(
-            ErrorCode::NotFound,
-            format!("entry '{id_or_path}' not found in SQLite index for KB '{kb}'"),
-        )),
+        [] => {
+            let err = FesError::new(
+                ErrorCode::NotFound,
+                format!("entry '{id_or_path}' not found in SQLite index for KB '{kb}'"),
+            );
+            Err(with_letter_case_hint(err, index, [kb], id_or_path))
+        }
         [_only] => Ok((kb.to_owned(), id_or_path.to_owned())),
         many => Err(ambiguous_id_error(kb, id_or_path, many)),
     }

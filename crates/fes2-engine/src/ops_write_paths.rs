@@ -1,5 +1,6 @@
 use crate::library::KbHandle;
 use crate::library_cache::io_entry_read_error;
+use fes2_index::stored_case_variant;
 use fes2_model::{EntryId, ErrorCode, FesError};
 use fes2_patch::parse_entry_lenient;
 use std::fs::{File, OpenOptions};
@@ -235,6 +236,36 @@ fn validate_meta_filename_segment(filename: &str) -> Result<(), FesError> {
     Ok(())
 }
 
+/// Says how to keep the records stored for `old_id` now that the entry's id is `live_id`.
+pub(crate) fn keep_records_hint(old_id: &str, live_id: &str) -> String {
+    let file = fes2_model::encode_meta_filename_str(live_id);
+    format!(
+        "Do not delete the records. Add `id: {old_id}` to the entry to keep its old id, \
+         or rename the record file to `{file}`."
+    )
+}
+
+/// Refuses to write the record file at `path` when the file system would put the write in a file
+/// that belongs to an id in another letter case.
+pub(crate) fn refuse_case_variant_record(path: &Path) -> Result<(), FesError> {
+    let Some(stored) = stored_case_variant(path) else {
+        return Ok(());
+    };
+    let asked = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let decode = |name: &str| {
+        fes2_model::decode_direct_meta_filename_str(name).unwrap_or_else(|_| name.to_owned())
+    };
+    let (old_id, live_id) = (decode(&stored), decode(asked));
+    Err(FesError::new(
+        ErrorCode::DuplicateId,
+        format!(
+            "cannot write records for '{live_id}': this file system stores them in \
+             '.kb/meta/{stored}', which belongs to '{old_id}'"
+        ),
+    )
+    .with_suggestion(keep_records_hint(&old_id, &live_id)))
+}
+
 fn resolve_contained_meta_file(
     handle: &KbHandle,
     filename: &str,
@@ -276,6 +307,11 @@ fn resolve_contained_meta_file(
                         meta_path.display()
                     ),
                 ));
+            }
+            if create_dir {
+                refuse_case_variant_record(&meta_path)?;
+            } else if stored_case_variant(&meta_path).is_some() {
+                return Ok(None);
             }
             Ok(Some((meta_dir, meta_path)))
         }

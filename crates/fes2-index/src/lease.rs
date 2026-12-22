@@ -1,7 +1,9 @@
 use crate::schema_sql::SqliteIndex;
 use crate::sync_entry::sql_err;
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
-use fes2_model::{param_bounds::validate_lease_ttl_secs, ErrorCode, FesError, LeaseRecord};
+use fes2_model::{
+    param_bounds::validate_lease_ttl_secs, ErrorCode, FesError, LeaseRecord, LeaseScope,
+};
 use rusqlite::{params, OptionalExtension, Row, TransactionBehavior};
 
 /// Canonical lease identity keying active leases by canonical KB root hash + entry ID.
@@ -98,6 +100,7 @@ fn row_to_lease(row: &Row<'_>) -> rusqlite::Result<(LeaseRecord, bool)> {
             claimed_at,
             heartbeat_at,
             expires_at,
+            scope: LeaseScope::default(),
         },
         expired,
     ))
@@ -242,6 +245,7 @@ impl SqliteIndex {
                 claimed_at: parse_ts(&claimed_str)?,
                 heartbeat_at: now,
                 expires_at: expires,
+                scope: LeaseScope::default(),
             },
             renewed,
         })

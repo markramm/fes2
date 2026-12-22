@@ -3,12 +3,12 @@
 use chrono::{TimeZone, Utc};
 use fes2_model::{
     CompromisedDep, EntryHit, EntryProjection, EpistemicState, EpistemicSummary, ErrorCode,
-    HealthOutcome, LeaseOutcome, LeaseRecord, LeftOutItem, MatchVerdict, MetaKind, MetaRecord,
-    MetaRecordWithStatus, OrientOutcome, Outcome, PulseEvent, QueryOutcome, QueueAskItem,
-    QueueAskSpec, QueueAsksOutcome, QueueBoardOutcome, QueueCheckReadyOutcome, QueueItem,
-    QueueOldestItem, QueueOldestOutcome, QueueParkedItem, QueuePullNextOutcome, QueuePulseOutcome,
-    QueueReadyOutcome, QueueRetestDueOutcome, QueueReviewOutcome, QueueReviewQueueOutcome,
-    ReviewVerdict, UnreadableKb, VerificationStatus,
+    HealthOutcome, LeaseOutcome, LeaseRecord, LeaseScope, LeftOutItem, MatchVerdict, MetaKind,
+    MetaRecord, MetaRecordWithStatus, OrientOutcome, Outcome, PulseEvent, QueryOutcome,
+    QueueAskItem, QueueAskSpec, QueueAsksOutcome, QueueBoardOutcome, QueueCheckReadyOutcome,
+    QueueItem, QueueOldestItem, QueueOldestOutcome, QueueParkedItem, QueuePullNextOutcome,
+    QueuePulseOutcome, QueueReadyOutcome, QueueRetestDueOutcome, QueueReviewOutcome,
+    QueueReviewQueueOutcome, ReviewVerdict, UnreadableKb, VerificationStatus,
 };
 use fes2_surfaces::cli_args::OutputFormat;
 use fes2_surfaces::render::{render_outcome_with_view, RenderView};
@@ -24,6 +24,7 @@ fn sample_lease() -> LeaseRecord {
         claimed_at: ts,
         heartbeat_at: ts,
         expires_at: ts,
+        scope: LeaseScope::LocalCache,
     }
 }
 
@@ -95,6 +96,7 @@ fn markdown_renders_queue_board_ready_check_and_review_variants_sanitized() {
             active_leases: vec![lease.clone()],
             ready_count: 1,
             proposed_count: 0,
+            warnings: Vec::new(),
         }),
         &[
             "## Queue Board",
@@ -228,6 +230,7 @@ fn markdown_renders_queue_pull_review_lease_and_pulse_sanitized() {
             item: Some(item.clone()),
             lease: Some(lease.clone()),
             orient: None,
+            warnings: Vec::new(),
         }),
         &["## Pull Next", "Claimed: `sw:t-1`", "Run: `run-42`"],
     );
@@ -239,6 +242,7 @@ fn markdown_renders_queue_pull_review_lease_and_pulse_sanitized() {
             item: None,
             lease: None,
             orient: None,
+            warnings: Vec::new(),
         }),
         &["## Pull Next", "_Queue empty (0 ready items)._"],
     );
@@ -268,6 +272,7 @@ fn markdown_renders_queue_pull_review_lease_and_pulse_sanitized() {
             id: "t-1".into(),
             action: "claimed".into(),
             lease: Some(lease.clone()),
+            warnings: Vec::new(),
         }),
         &["## Lease: `sw:t-1`", "Action: `claimed`", "Run: `run-42`"],
     );

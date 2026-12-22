@@ -60,7 +60,7 @@ pub(crate) struct MdSyncContext<'a> {
     pub(crate) known_kbs: &'a [String],
     pub(crate) superseded_layers: &'a SupersededLayerIndex,
     pub(crate) dirty_meta_by_fname: &'a BTreeMap<String, Vec<MetaRecord>>,
-    pub(crate) known_meta_fnames_lower: &'a BTreeSet<String>,
+    pub(crate) known_meta_fnames: &'a BTreeSet<String>,
     pub(crate) meta_dir_verified: bool,
 }
 
@@ -89,10 +89,7 @@ pub(crate) fn index_single_md_file(
         let meta_fname = eid.encoded_meta_filename();
         if let Some(cached) = md_ctx.dirty_meta_by_fname.get(&meta_fname) {
             cached.as_slice()
-        } else if !md_ctx
-            .known_meta_fnames_lower
-            .contains(&meta_fname.to_ascii_lowercase())
-        {
+        } else if !md_ctx.known_meta_fnames.contains(&meta_fname) {
             &[]
         } else {
             owned_meta = crate::fs_scan::read_entry_meta_records_fast(

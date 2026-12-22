@@ -4,6 +4,7 @@
 mod authz;
 mod fs_atomic;
 mod fs_lock;
+mod lease_scope;
 mod library;
 pub mod library_archives;
 mod library_archives_parse;
@@ -14,6 +15,7 @@ mod library_drift_shadow;
 mod library_schemaless;
 mod lint_blockers;
 mod lint_links;
+mod lint_readme;
 mod lint_schema;
 mod lint_topology;
 mod ops_artifact;
@@ -59,6 +61,7 @@ mod ops_queue_write_through;
 mod ops_read;
 mod ops_read_locate;
 mod ops_read_meta;
+mod ops_read_not_found;
 mod ops_schema;
 mod ops_sync;
 mod ops_write;
@@ -80,6 +83,7 @@ mod validate_state_rules;
 
 pub use authz::{AllowAllAuthorizer, Authorizer, ScopedLibrary};
 pub use fs_lock::ensure_kb_gitignore_entries;
+pub use lease_scope::dir_has_git_remote;
 pub use library::{
     declared_list_fields_for_create, discover_library, discover_library_roots,
     discover_library_with_explicit_cwd, KbHandle, LibraryContext,

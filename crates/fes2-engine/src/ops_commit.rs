@@ -90,6 +90,11 @@ fn kb_repo_layout(handle: &KbHandle) -> Result<(PathBuf, PathBuf, PathBuf), FesE
     Ok((repo_root, kb_canon, kb_prefix))
 }
 
+/// `true` when `abs_path` is there, dangling symlinks included, under exactly that letter case.
+fn record_file_exists(abs_path: &Path) -> bool {
+    abs_path.symlink_metadata().is_ok() && fes2_index::stored_case_variant(abs_path).is_none()
+}
+
 fn meta_file_has_delete_tombstone(abs_path: &Path) -> bool {
     let Ok(bytes) = std::fs::read(abs_path) else {
         return false;
@@ -125,8 +130,7 @@ fn collect_live_entry_paths(
     let meta_rel = format!(".kb/meta/{}", eid.encoded_meta_filename());
     let meta_repo_rel = join_repo_rel(&kb_prefix, &meta_rel);
     let meta_abs = handle.root_dir().join(&meta_rel);
-    if meta_abs.exists()
-        || meta_abs.symlink_metadata().is_ok()
+    if record_file_exists(&meta_abs)
         || is_tracked_in_git_or_head(&this_root, &meta_repo_rel, has_head)
     {
         ensure_path_within_kb(&kb_canon, &meta_rel)?;
@@ -167,13 +171,13 @@ fn inspect_kb_for_deleted_entry<'a>(
         let meta_rel = format!(".kb/meta/{}", eid.encoded_meta_filename());
         let meta_repo_rel = join_repo_rel(&kb_prefix, &meta_rel);
         let meta_abs = handle.root_dir().join(&meta_rel);
-        let meta_exists = meta_abs.exists() || meta_abs.symlink_metadata().is_ok();
+        let meta_exists = record_file_exists(&meta_abs);
         let meta_tracked = is_tracked_in_git_or_head(&this_root, &meta_repo_rel, has_head);
         if meta_exists || meta_tracked {
             ensure_path_within_kb(&kb_canon, &meta_rel)?;
             meta_repo_rel_opt = Some(meta_repo_rel);
         }
-        let meta_tombstoned = meta_abs.exists() && meta_file_has_delete_tombstone(&meta_abs);
+        let meta_tombstoned = meta_exists && meta_file_has_delete_tombstone(&meta_abs);
         let meta_git_deleted = !meta_exists && meta_tracked;
         if meta_tombstoned || meta_git_deleted {
             meta_anchor = true;

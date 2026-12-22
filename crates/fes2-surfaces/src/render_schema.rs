@@ -217,6 +217,9 @@ pub(crate) fn render_lint_text(l: &LintOutcome) -> String {
     if l.truncated {
         lines.push("  ... (truncated; pass higher --limit or narrow --rule)".to_owned());
     }
+    if l.has_grouped_findings() {
+        lines.push("  (grouped by type and field; --ungrouped lists every entry)".to_owned());
+    }
     lines.join("\n")
 }
 

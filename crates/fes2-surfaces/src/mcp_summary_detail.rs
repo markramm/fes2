@@ -1,6 +1,7 @@
 //! Detailed compact MCP `content[0].text` projections for schema, meta, graph, lint, and queue outcomes.
 
 use crate::mcp_summary::ep_label;
+use crate::render_queue::{append_warnings_text, summarize_lease_scopes};
 use crate::render_schema::render_schema_text;
 use fes2_model::{
     LintOutcome, LintSeverity, MetaKind, MetaOutcome, MetaStaleDiffOutcome, NeighborsOutcome,
@@ -237,6 +238,9 @@ pub(crate) fn summarize_lint(l: &LintOutcome) -> String {
             l.error_count + l.warning_count
         ));
     }
+    if l.has_grouped_findings() {
+        lines.push("  (grouped by type and field; 'ungrouped' lists every entry)".to_owned());
+    }
     lines.join("\n")
 }
 
@@ -250,10 +254,19 @@ pub(crate) fn summarize_queue_outcome(outcome: &Outcome) -> String {
         Outcome::QueueRetestDue(r) => summarize_queue_retest_due(r),
         Outcome::QueueAsks(a) => summarize_queue_asks(a),
         Outcome::QueuePullNext(p) => match (&p.item, &p.lease) {
-            (Some(item), Some(lease)) => format!(
-                "[{}] pulled {} worker={} expires={} — {}",
-                p.library, item.entry_ref, lease.worker_id, lease.expires_at, item.title
-            ),
+            (Some(item), Some(lease)) => {
+                let mut out = format!(
+                    "[{}] pulled {} worker={} expires={} ({}) — {}",
+                    p.library,
+                    item.entry_ref,
+                    lease.worker_id,
+                    lease.expires_at,
+                    lease.scope.label(),
+                    item.title
+                );
+                append_warnings_text(&mut out, &p.warnings);
+                out
+            }
             _ => format!("[{}] pull_next: queue empty (0 ready items)", p.library),
         },
         Outcome::QueueReview(r) => format!(
@@ -267,10 +280,20 @@ pub(crate) fn summarize_queue_outcome(outcome: &Outcome) -> String {
             r.review_id
         ),
         Outcome::Lease(l) => match &l.lease {
-            Some(rec) => format!(
-                "[{}] {}:{} {} worker={} expires={}",
-                l.library, l.kb, l.id, l.action, rec.worker_id, rec.expires_at
-            ),
+            Some(rec) => {
+                let mut out = format!(
+                    "[{}] {}:{} {} worker={} expires={} ({})",
+                    l.library,
+                    l.kb,
+                    l.id,
+                    l.action,
+                    rec.worker_id,
+                    rec.expires_at,
+                    rec.scope.label()
+                );
+                append_warnings_text(&mut out, &l.warnings);
+                out
+            }
             None => format!("[{}] {}:{} {}", l.library, l.kb, l.id, l.action),
         },
         Outcome::QueuePulse(p) => summarize_queue_pulse(p),
@@ -423,6 +446,12 @@ fn summarize_queue_board(b: &QueueBoardOutcome) -> String {
         b.active_leases.len(),
         b.lanes.len()
     )];
+    if let Some(scopes) = summarize_lease_scopes(&b.active_leases) {
+        lines.push(format!("  leases: {scopes}"));
+    }
+    for warning in &b.warnings {
+        lines.push(format!("  warning: {warning}"));
+    }
     for (lane, items) in b.ordered_lanes() {
         let total = b.lane_totals.get(lane).copied().unwrap_or(items.len());
         lines.push(format!("  lane {lane} ({total}):"));

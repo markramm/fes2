@@ -181,6 +181,9 @@ pub struct QuantitySlotBinding {
 pub struct QuantifiableBinding {
     pub inline: Option<QuantitySlotBinding>,
     pub entries: Vec<QuantitySlotBinding>,
+    /// `entries` / `figures` / `slots` keys whose value is not a list of bindings, so they index
+    /// nothing. `fes lint` reports each one.
+    pub unsupported_lists: Vec<String>,
     pub is_mapping: bool,
     pub extra: BTreeMap<String, serde_json::Value>,
 }

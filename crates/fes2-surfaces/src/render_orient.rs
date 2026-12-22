@@ -37,16 +37,20 @@ pub(crate) fn render_orient_text(o: &OrientOutcome, view: RenderView) -> String 
             .map(|r| format!(" run={}", s_in(r)))
             .unwrap_or_default();
         lines.push(format!(
-            "lease: {}:{} worker={}{} {} (release: fes queue release {}:{} --worker {})",
+            "lease: {}:{} worker={}{} {} ({}) (release: fes queue release {}:{} --worker {})",
             s_in(&lease.kb),
             s_in(&lease.id),
             s_in(&lease.worker_id),
             run_tag,
             format_lease_expiry(lease.expires_at),
+            lease.scope.label(),
             s_in(&lease.kb),
             s_in(&lease.id),
             s_in(&lease.worker_id)
         ));
+    }
+    for warning in &o.warnings {
+        lines.push(format!("warning: {}", s_in(warning)));
     }
     if !o.epistemic_counts.is_empty() {
         let ep: Vec<String> = o

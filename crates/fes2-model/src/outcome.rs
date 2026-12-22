@@ -3,6 +3,7 @@ use crate::authz::{RetentionPolicy, StorageKind};
 use crate::claims::ClaimsOutcome;
 use crate::epistemic::{EpistemicState, EpistemicSummary, MatchVerdict};
 use crate::error::{ErrorCode, FesError};
+use crate::lease::LeaseRecord;
 use crate::meta::{MetaInlineOutcome, MetaStaleDiffOutcome};
 pub use crate::outcome_lint::{
     BrokenLinkBreakdown, BrokenLinkClassification, KbLintSummary, LintFinding, LintOutcome,
@@ -12,9 +13,7 @@ pub use crate::outcome_write::{
     CacheGcEntry, CacheGcOutcome, EntryOutline, EntryProjection, MetaRecordWithStatus,
     OutlineBlockAnchor, OutlineHeading, WriteOutcome,
 };
-use crate::queue::{
-    CommitOutcome, LeaseRecord, QueueBoardOutcome, QueuePulseOutcome, QueueReadyOutcome,
-};
+use crate::queue::{CommitOutcome, QueueBoardOutcome, QueuePulseOutcome, QueueReadyOutcome};
 use crate::queue_workflows::{
     QueueAsksOutcome, QueueCheckReadyOutcome, QueueOldestOutcome, QueuePullNextOutcome,
     QueueRetestDueOutcome, QueueReviewOutcome, QueueReviewQueueOutcome,
@@ -47,6 +46,7 @@ pub const KNOWN_LINT_RULES: &[&str] = &[
     "unknown_field_type",
     "unknown_schema_key",
     "refused_meta_fields",
+    "readme_not_an_entry",
 ];
 
 fn default_hop() -> usize {
@@ -203,6 +203,9 @@ pub struct OrientOutcome {
     pub left_out: Vec<LeftOutItem>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unreadable_kbs: Vec<UnreadableKb>,
+    /// Set when other machines cannot see a lease in this reply.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

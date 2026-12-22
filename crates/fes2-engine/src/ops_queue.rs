@@ -1,4 +1,5 @@
 use crate::authz::ScopedLibrary;
+use crate::lease_scope::{lease_outcome, local_lease_warnings, set_indexed_lease_scopes};
 use crate::library::KbHandle;
 use crate::ops_queue_durable::{
     latest_durable_claim_meta_holder, record_durable_claim_released_meta, DurableReleaseMeta,
@@ -71,8 +72,9 @@ pub(crate) fn collect_queue(
     let handles = target_handles(scoped, kb_opt)?;
     let kb_roots: Vec<(&str, &str)> = handles.iter().map(|h| (h.root_key(), h.name())).collect();
     let kb_names: Vec<&str> = handles.iter().map(|h| h.name()).collect();
-    let active_leases = index.list_active_leases_for_roots(&kb_roots)?;
+    let mut active_leases = index.list_active_leases_for_roots(&kb_roots)?;
     let durable_claims = index.list_durable_claims_for_kbs(&kb_names)?;
+    set_indexed_lease_scopes(&mut active_leases, &durable_claims);
     let lease_map: HashMap<(String, String), LeaseRecord> = active_leases
         .iter()
         .map(|l| ((l.kb.clone(), l.id.clone()), l.clone()))
@@ -272,6 +274,7 @@ pub fn exec_queue_board(
         }
     }
 
+    let warnings = local_lease_warnings(scoped, &collected.active_leases);
     Ok(QueueBoardOutcome {
         library: scoped.library_name().to_owned(),
         lane_order,
@@ -281,6 +284,7 @@ pub fn exec_queue_board(
         active_leases: collected.active_leases,
         ready_count,
         proposed_count,
+        warnings,
     })
 }
 
@@ -377,13 +381,9 @@ pub fn exec_queue_claim(
     } else {
         "claimed"
     };
-    Ok(LeaseOutcome {
-        library: scoped.library_name().to_owned(),
-        kb: handle.name().to_owned(),
-        id: clean_id,
-        action: action.to_owned(),
-        lease: Some(claimed.lease),
-    })
+    let mut out = lease_outcome(scoped, handle, clean_id, action, Some(claimed.lease));
+    out.warnings = local_lease_warnings(scoped, &out.lease);
+    Ok(out)
 }
 
 pub fn exec_queue_heartbeat(
@@ -418,13 +418,13 @@ pub fn exec_queue_heartbeat(
             info: &info,
         },
     )?;
-    Ok(LeaseOutcome {
-        library: scoped.library_name().to_owned(),
-        kb: handle.name().to_owned(),
-        id: clean_id,
-        action: "heartbeat".to_owned(),
-        lease: Some(lease),
-    })
+    Ok(lease_outcome(
+        scoped,
+        handle,
+        clean_id,
+        "heartbeat",
+        Some(lease),
+    ))
 }
 
 pub fn exec_queue_release(
@@ -467,13 +467,7 @@ pub fn exec_queue_release(
     } else {
         "noop"
     };
-    Ok(LeaseOutcome {
-        library: scoped.library_name().to_owned(),
-        kb: handle.name().to_owned(),
-        id: clean_id,
-        action: action.to_owned(),
-        lease: None,
-    })
+    Ok(lease_outcome(scoped, handle, clean_id, action, None))
 }
 
 pub fn exec_queue_transition(
@@ -563,13 +557,8 @@ pub fn exec_queue_transition(
         }
     }
     let lease = index.active_lease_for(&key)?;
-    Ok(LeaseOutcome {
-        library: scoped.library_name().to_owned(),
-        kb: handle.name().to_owned(),
-        id: clean_id,
-        action: format!("transition:{}", req.to_status),
-        lease,
-    })
+    let action = format!("transition:{}", req.to_status);
+    Ok(lease_outcome(scoped, handle, clean_id, action, lease))
 }
 
 pub fn exec_queue_pulse(

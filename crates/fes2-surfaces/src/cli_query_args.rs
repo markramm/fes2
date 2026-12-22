@@ -27,6 +27,32 @@ pub enum CliLintSeverity {
     Warning,
 }
 
+/// Arguments of `fes lint`.
+#[derive(Debug, Clone, Args)]
+pub struct LintArgs {
+    /// Optional knowledge base name
+    #[arg(short = 'k', long = "kb")]
+    pub kb: Option<String>,
+    /// Restrict lint to specific rule IDs (repeatable: `frontmatter_syntax`, `corrupt_meta`, `duplicate_id`, `duplicate_dedupe_key`, `orphan_meta`, `schema_validation`, `enforce_path`, `claimable_ready_gate`, `unclearable_blocker`, `broken_link`, `missing_asset`, `outside_kb_root`, `relation_topology`, `status_epistemic_mismatch`, `stale_verification`, `compromised_premise`, `readme_not_an_entry`)
+    #[arg(long = "rule")]
+    pub rules: Vec<String>,
+    /// Minimum finding severity to report (`error` or `warning`)
+    #[arg(long = "severity", value_enum)]
+    pub severity: Option<CliLintSeverity>,
+    /// Maximum findings to return (must be >= 1)
+    #[arg(long)]
+    pub limit: Option<usize>,
+    /// Treat soft schema warnings permissively
+    #[arg(long)]
+    pub permissive: bool,
+    /// Per-KB rollup only, omitting individual findings (add `--limit N` for a sample in JSON)
+    #[arg(long)]
+    pub summary: bool,
+    /// List an undeclared field once per entry, not once per type and field with a count
+    #[arg(long)]
+    pub ungrouped: bool,
+}
+
 impl CliLintSeverity {
     pub fn as_str(self) -> &'static str {
         match self {

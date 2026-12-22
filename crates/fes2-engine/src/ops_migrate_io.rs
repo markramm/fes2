@@ -88,6 +88,7 @@ pub(crate) fn copy_existing_meta_files(
             continue;
         }
         let target = dst_meta_dir.join(fname);
+        crate::ops_write_paths::refuse_case_variant_record(&target)?;
         if !target.exists() {
             undo.copy_file_tracked(&path, &target)?;
         } else {
@@ -186,12 +187,16 @@ pub(crate) fn write_meta_file_merged(
     let dest_meta_path = prep.dest_dir.join(".kb").join("meta").join(&filename);
     let src_meta_path = prep.source_dir.join(".kb").join("meta").join(&filename);
 
+    crate::ops_write_paths::refuse_case_variant_record(&dest_meta_path)?;
+    let src_is_file =
+        src_meta_path.is_file() && fes2_index::stored_case_variant(&src_meta_path).is_none();
+
     let mut src_added = 0usize;
     let mut src_updated = false;
     let (existing_raw, mut merged) = if dest_meta_path.is_file() {
         let (raw, mut recs) =
             load_existing_meta_records(&dest_meta_path, prep, &entry.id, outcome)?;
-        if prep.source_dir != prep.dest_dir && src_meta_path.is_file() {
+        if prep.source_dir != prep.dest_dir && src_is_file {
             let (_, src_recs) =
                 load_existing_meta_records(&src_meta_path, prep, &entry.id, outcome)?;
             let (sa, su) = merge_meta_records(&mut recs, &src_recs);
@@ -199,7 +204,7 @@ pub(crate) fn write_meta_file_merged(
             src_updated = su;
         }
         (raw, recs)
-    } else if prep.source_dir != prep.dest_dir && src_meta_path.is_file() {
+    } else if prep.source_dir != prep.dest_dir && src_is_file {
         load_existing_meta_records(&src_meta_path, prep, &entry.id, outcome)?
     } else {
         (None, Vec::new())

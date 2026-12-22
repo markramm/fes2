@@ -152,6 +152,23 @@ pub(crate) fn latest_durable_claim_meta_holder(
         .map(str::to_owned)
 }
 
+/// Holder of the latest durable claim record, unless it was released or has expired.
+pub(crate) fn active_claim_meta_holder(handle: &KbHandle, clean_id: &str) -> Option<String> {
+    let records = read_meta_records(handle, clean_id)?;
+    let latest = records
+        .iter()
+        .rev()
+        .find_map(|rec| rec.data.get("durable_claim").and_then(Value::as_object))?;
+    let expires_at = latest.get("expires_at").and_then(Value::as_str);
+    if expires_at
+        .and_then(parse_rfc3339_utc)
+        .is_some_and(|dt| dt <= Utc::now())
+    {
+        return None;
+    }
+    latest_durable_claim_meta_holder(handle, clean_id)
+}
+
 pub(crate) fn frontmatter_fallback_claim_state(
     slots: &ClaimableSlots,
     in_claimed_state: bool,

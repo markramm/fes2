@@ -174,6 +174,7 @@ fn edit_resolved_entry(
         principal,
         Request::Lint(LintRequest {
             kb: Some(info.kb.clone()),
+            ungrouped: true,
             ..LintRequest::default()
         }),
     )?;

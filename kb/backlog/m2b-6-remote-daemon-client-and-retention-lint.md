@@ -11,7 +11,7 @@ kind: feature
 milestone: M5
 priority: medium
 rank: 6
-status: planned
+status: deferred
 subtask_of: m4-editor-lsp-and-polish
 touches:
   - fes2-model
@@ -28,6 +28,10 @@ tags:
 ---
 
 # M2b-6: Shared-server FES2_URL/--remote client mode and durable-to-ephemeral lint invariant
+
+## Decision (2026-12-22)
+
+Deferred. It stays in M5 and is blocked by [[m4-daemon-http-server-and-crate-submodule-reorg]], which is deferred too.
 
 ## Goal
 

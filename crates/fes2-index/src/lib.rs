@@ -19,6 +19,7 @@ mod query_facets;
 pub mod query_graph;
 mod query_graph_algo;
 mod query_hydrate;
+mod query_inline_filters;
 mod query_protocol;
 mod query_protocol_agg;
 mod query_protocol_sql;
@@ -31,6 +32,7 @@ mod query_validate_protocol;
 mod query_where;
 pub mod read_ops;
 pub mod read_pool;
+mod record_name;
 pub mod schema_sql;
 mod schema_upgrade;
 pub mod semantic_embed;
@@ -48,7 +50,7 @@ pub use epistemic_sql::{
     list_entries_with_epistemic_by_types, summarize_kb_counts, KbIndexCounts, QueueEntryRow,
 };
 pub use fes2_model::{INDEX_SCHEMA_VERSION, INDEX_SCHEMA_VERSION_BASE, LEASE_SCHEMA_VERSION};
-pub use fs_scan::canonical_index_dump;
+pub use fs_scan::{canonical_index_dump, readme_files};
 pub use index_fallback::IndexedEntryRecord;
 pub use lease::{ClaimLeaseOutcome, LeaseKey};
 pub use neighbors::{traverse_neighbors, NeighborsQuery};
@@ -63,6 +65,7 @@ pub use query_semantic::SemanticQueryContext;
 pub use query_validate::QueryExecCtx;
 pub use read_ops::IndexedEntrySummary;
 pub use read_pool::{PooledReadIndex, SqliteReadPool, DEFAULT_MAX_IDLE_READERS};
+pub use record_name::stored_case_variant;
 pub use schema_sql::SqliteIndex;
 #[cfg(feature = "semantic")]
 pub use semantic_embed::{

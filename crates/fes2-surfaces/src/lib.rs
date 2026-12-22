@@ -435,7 +435,7 @@ fn dispatch_transport_command(cmd: &Commands, ctx: &TransportCtx<'_>) -> Option<
         | Commands::Artifact(_)
         | Commands::Queue(_)
         | Commands::Commit { .. }
-        | Commands::Lint { .. }
+        | Commands::Lint(_)
         | Commands::Migrate(_)
         | Commands::Sync { .. }
         | Commands::Health
@@ -520,7 +520,7 @@ fn dispatch_setup_and_daemon(cmd: &Commands, ctx: &TransportCtx<'_>) -> Option<i
         | Commands::Artifact(_)
         | Commands::Queue(_)
         | Commands::Commit { .. }
-        | Commands::Lint { .. }
+        | Commands::Lint(_)
         | Commands::Migrate(_)
         | Commands::Sync { .. }
         | Commands::Health

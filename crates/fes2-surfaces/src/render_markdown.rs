@@ -9,7 +9,7 @@ use crate::render_markdown_ops::{
     render_schema_markdown, render_sync_markdown, render_tags_markdown,
 };
 use crate::render_markdown_queue::{
-    format_lease_bullet, render_lease_markdown, render_queue_asks_markdown,
+    append_warning_bullets, format_lease_bullet, render_lease_markdown, render_queue_asks_markdown,
     render_queue_board_markdown, render_queue_check_ready_markdown, render_queue_oldest_markdown,
     render_queue_pull_next_markdown, render_queue_pulse_markdown, render_queue_ready_markdown,
     render_queue_retest_due_markdown, render_queue_review_markdown,
@@ -450,6 +450,7 @@ fn render_orient_markdown(o: &OrientOutcome) -> String {
     if let Some(lease) = &o.lease {
         lines.push(format!("- {}", format_lease_bullet(lease)));
     }
+    append_warning_bullets(&mut lines, &o.warnings);
     if !o.epistemic_counts.is_empty() {
         let ep: Vec<String> = o
             .epistemic_counts

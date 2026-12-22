@@ -26,6 +26,12 @@ tags:
 
 # M4: Sharpen `v0.1.0` coding-agent wedge, prebuilt releases, Homebrew bottle, lint Action, and demo polish
 
+## Decision (2026-12-22)
+
+- **No Windows download in v0.1.0.** Nothing builds one, and the README promises only macOS and Linux. Windows stays covered by CI.
+- **Release runners:** move the Apple silicon builds in `.github/workflows/release.yml` from `macos-latest` to `macos-26`, as CI already did. GitHub could not supply a `macos-latest` machine for a `main` run on 2026-12-22.
+- **Before tagging:** the four items chosen on 2026-12-22 are done: [[protocol-bindings-over-list-of-object-fields]], [[claim-leases-report-scope-and-warn-on-multi-machine-kbs]], [[query-inline-field-filters-parse-or-warn]] and [[lint-groups-undeclared-fields-on-foreign-kbs]].
+
 ## Shipped in Wave E (`88488ee`)
 
 - 3-pillar coding-agent `README.md` opening with plain-Markdown familiarity and quick demo.
@@ -33,11 +39,11 @@ tags:
 
 ## Status (checked 2026-12-21, main @ 927d761)
 
-No tag or GitHub Release exists yet. `.github/workflows/release.yml` builds macOS and Linux only, so the Windows tarball below needs a new build target. No workflow in this repo runs the `fes-lint` Action against `fes2/kb` yet.
+No tag or GitHub Release exists yet. `.github/workflows/release.yml` builds macOS and Linux only. No workflow in this repo runs the `fes-lint` Action against `fes2/kb` yet.
 
 ## Remaining Scope
 
-1. **Tag & publish `v0.1.0` distribution:** Tag `v0.1.0` with prebuilt macOS (`arm64`, `x86_64`), Linux (`x86_64`, `aarch64`), and Windows (`x86_64`) GitHub Release tarballs (semantic + lean variants), update `brew install` tap to serve bottled binaries, and verify `cargo-binstall` + `curl | sh` installation without a Rust compiler.
+1. **Tag & publish `v0.1.0` distribution:** Tag `v0.1.0` with prebuilt macOS (`arm64`, `x86_64`) and Linux (`x86_64`, `aarch64`) GitHub Release tarballs (semantic + lean variants), update `brew install` tap to serve bottled binaries, and verify `cargo-binstall` + `curl | sh` installation without a Rust compiler.
 2. **Publish ADR-0005 hallway benchmark proof:** Add a reproducible benchmark note/table comparing raw-grep/file-read coding-agent loops vs. `fes orient` + `fes query` + `fes meta stale-diff` on token spend, latency, and stale-claim catch rate.
 3. *(Optional polish)* Keep `fes serve --open` loopback auth ergonomics smooth alongside `fes status`/`edit` in `fes demo`.
 

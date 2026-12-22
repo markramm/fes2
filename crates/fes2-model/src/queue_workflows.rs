@@ -1,4 +1,5 @@
-use crate::queue::{LeaseRecord, QueueItem};
+use crate::lease::LeaseRecord;
+use crate::queue::QueueItem;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -238,6 +239,9 @@ pub struct QueuePullNextOutcome {
     pub lease: Option<LeaseRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orient: Option<Box<crate::OrientOutcome>>,
+    /// Set when other machines cannot see a lease in this reply.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

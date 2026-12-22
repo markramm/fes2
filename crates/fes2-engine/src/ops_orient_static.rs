@@ -158,5 +158,6 @@ fn run_static_profile(
         sections,
         left_out,
         unreadable_kbs: scoped_orient_unreadable(scoped, req.kb.as_deref()),
+        warnings: Vec::new(),
     })
 }

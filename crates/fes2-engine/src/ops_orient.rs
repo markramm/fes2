@@ -60,7 +60,11 @@ pub fn exec_orient(
     index: &mut SqliteIndex,
     req: &OrientRequest,
 ) -> Result<OrientOutcome, FesError> {
-    exec_orient_inner(scoped, OrientIndex::ReadWrite(index), req)
+    let mut out = exec_orient_inner(scoped, OrientIndex::ReadWrite(index), req)?;
+    if !req.cold_copy {
+        out.warnings = crate::lease_scope::local_lease_warnings(scoped, &out.lease);
+    }
+    Ok(out)
 }
 
 pub fn exec_orient_read_only(
@@ -295,6 +299,7 @@ fn exec_profile_orient(
         sections,
         left_out,
         unreadable_kbs,
+        warnings: Vec::new(),
     })
 }
 

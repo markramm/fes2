@@ -7,15 +7,20 @@ effort: S
 kind: bug
 priority: low
 rank: 0
-status: proposed
+status: accepted
 touches:
   - fes2-index
 tags:
   - cli
   - hallway-friction
+milestone: M4
 ---
 
 # Incoming links with an undeclared relation are labelled `amends_from` / `amended_by_from`
+
+## Decision (2026-12-22)
+
+Accepted for M4. It does not block v0.1.0.
 
 ## Problem
 

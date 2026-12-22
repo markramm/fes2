@@ -146,7 +146,7 @@ pub(crate) fn compute_schema_hash(schema_raw: &str, known_kbs: &[String]) -> Str
         .chars()
         .take(16)
         .collect();
-    format!("v6-fts3-meta1-links2-nested1-dc1-paths1:{schema_digest}:{short_kbs}")
+    format!("v6-fts3-meta1-links2-nested1-dc1-paths2:{schema_digest}:{short_kbs}")
 }
 
 /// Recursively indexes `ref` and `ref_list` edges declared on `fspec` (top-level or nested inside

@@ -7,16 +7,25 @@ effort: M
 kind: feature
 priority: medium
 rank: 0
-status: proposed
+status: done
 touches:
   - fes2-engine
   - fes2-surfaces
 tags:
   - cli
   - hallway-friction
+milestone: M4
 ---
 
 # `fes lint` groups undeclared-field warnings so real errors stay visible
+
+## Decision (2026-12-22)
+
+Accepted for M4, and to be done before v0.1.0, because it changes the lint JSON and that is cheaper before the first release. Group first, as recommended below. No new severity.
+
+## Status (done, 2026-12-22)
+
+An undeclared field is one finding per entry type and field, with `count` and up to 3 `examples`; `--ungrouped` lists every entry. A field that only one entry uses keeps its per-entry finding. `error_count` and `warning_count` count findings, and errors are always listed first. On Pyrite's `kb/` (1,016 entries) that is 180 warnings instead of 4,901, with the 7 broken links on top.
 
 ## Problem
 

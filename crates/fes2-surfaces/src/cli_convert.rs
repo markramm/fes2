@@ -109,7 +109,7 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
         | Commands::Get { .. }
         | Commands::Section { .. }
         | Commands::Neighbors { .. }
-        | Commands::Lint { .. }
+        | Commands::Lint(_)
         | Commands::Feedback { .. }) => into_core_request(other, base_cwd),
     }
 }
@@ -140,14 +140,7 @@ fn into_core_request(cmd: Commands, base_cwd: &Path) -> Result<Request, FesError
             relations,
             limit,
         } => build_neighbors_request(id, kb, depth, direction, relations, limit),
-        Commands::Lint {
-            kb,
-            rules,
-            severity,
-            limit,
-            permissive,
-            summary,
-        } => build_lint_request(kb, rules, severity, limit, permissive, summary),
+        Commands::Lint(args) => build_lint_request(args),
         Commands::Feedback {
             slug,
             persona,
@@ -266,24 +259,18 @@ fn build_neighbors_request(
     }))
 }
 
-fn build_lint_request(
-    kb: Option<String>,
-    rules: Vec<String>,
-    severity: Option<crate::cli_args::CliLintSeverity>,
-    limit: Option<usize>,
-    permissive: bool,
-    summary: bool,
-) -> Result<Request, FesError> {
-    if let Some(l) = limit {
+fn build_lint_request(args: crate::cli_args::LintArgs) -> Result<Request, FesError> {
+    if let Some(l) = args.limit {
         validate_lint_limit(l)?;
     }
     Ok(Request::Lint(LintRequest {
-        kb,
-        rules,
-        min_severity: severity.map(|s| s.as_str().to_owned()),
-        limit,
-        permissive,
-        summary,
+        kb: args.kb,
+        rules: args.rules,
+        min_severity: args.severity.map(|s| s.as_str().to_owned()),
+        limit: args.limit,
+        permissive: args.permissive,
+        summary: args.summary,
+        ungrouped: args.ungrouped,
     }))
 }
 

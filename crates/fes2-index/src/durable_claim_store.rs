@@ -23,6 +23,18 @@ pub struct IndexedDurableClaim {
     pub post_claim_transitions: Vec<String>,
 }
 
+impl IndexedDurableClaim {
+    /// True when `worker` holds this claim: it was neither released nor has it expired.
+    pub fn is_held_by(&self, worker: &str) -> bool {
+        let now_ns = chrono::Utc::now().timestamp_nanos_opt();
+        matches!(self.action.as_str(), "claimed" | "renewed")
+            && self.worker_id.as_deref().map(str::trim) == Some(worker)
+            && self
+                .expires_at_ns
+                .is_none_or(|exp| now_ns.is_none_or(|now| exp > now))
+    }
+}
+
 fn parse_rfc3339_ns(raw: &str) -> Option<i64> {
     DateTime::parse_from_rfc3339(raw.trim())
         .ok()

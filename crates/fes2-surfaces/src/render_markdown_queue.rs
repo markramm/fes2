@@ -2,6 +2,7 @@
 
 use crate::render_markdown::esc_cell;
 use crate::render_queue::format_epoch_ns_utc_date;
+use crate::render_queue::summarize_lease_scopes;
 use crate::render_sanitize::sanitize_terminal_inline as s_in;
 use crate::render_style::format_lease_expiry;
 use fes2_model::{
@@ -20,8 +21,12 @@ pub(crate) fn render_queue_board_markdown(b: &QueueBoardOutcome) -> String {
             b.proposed_count,
             b.active_leases.len()
         ),
-        String::new(),
     ];
+    if let Some(scopes) = summarize_lease_scopes(&b.active_leases) {
+        lines.push(format!("- Leases: {scopes}"));
+    }
+    append_warning_bullets(&mut lines, &b.warnings);
+    lines.push(String::new());
     if b.summary {
         lines.push("| Lane | Count |".to_owned());
         lines.push("| --- | ---: |".to_owned());
@@ -288,6 +293,7 @@ pub(crate) fn render_queue_pull_next_markdown(p: &QueuePullNextOutcome) -> Strin
                 s_in(&item.title)
             ));
             lines.push(format!("- {}", format_lease_bullet(lease)));
+            append_warning_bullets(&mut lines, &p.warnings);
             if let Some(orient) = p.orient.as_deref() {
                 lines.push(String::new());
                 lines.push(crate::render_orient::render_orient_text(
@@ -340,6 +346,7 @@ pub(crate) fn render_lease_markdown(l: &LeaseOutcome) -> String {
     if let Some(rec) = &l.lease {
         lines.push(format!("- {}", format_lease_bullet(rec)));
     }
+    append_warning_bullets(&mut lines, &l.warnings);
     lines.join("\n")
 }
 
@@ -404,6 +411,12 @@ pub(crate) fn render_queue_pulse_markdown(p: &QueuePulseOutcome) -> String {
     lines.join("\n")
 }
 
+pub(crate) fn append_warning_bullets(lines: &mut Vec<String>, warnings: &[String]) {
+    for warning in warnings {
+        lines.push(format!("- Warning: {}", s_in(warning)));
+    }
+}
+
 pub(crate) fn format_lease_bullet(lease: &LeaseRecord) -> String {
     let run_part = lease
         .run_id
@@ -411,11 +424,12 @@ pub(crate) fn format_lease_bullet(lease: &LeaseRecord) -> String {
         .map(|r| format!(" | Run: `{}`", s_in(r)))
         .unwrap_or_default();
     format!(
-        "Lease: `{}:{}` | Worker: `{}`{run_part} | {}",
+        "Lease: `{}:{}` | Worker: `{}`{run_part} | {} | {}",
         s_in(&lease.kb),
         s_in(&lease.id),
         s_in(&lease.worker_id),
-        format_lease_expiry(lease.expires_at)
+        format_lease_expiry(lease.expires_at),
+        lease.scope.label()
     )
 }
 

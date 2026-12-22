@@ -6,6 +6,7 @@ use crate::query_facets::{
 use crate::query_hydrate::{
     build_match_basis, materialize_hits_slice, materialize_paged_hits, HydrateOpts,
 };
+use crate::query_inline_filters::inline_filter_notes;
 use crate::query_protocol::{
     entry_matches_protocol_plan, partition_where_clauses, ProtocolWherePlan,
 };
@@ -143,7 +144,7 @@ impl<B: SearchBackend> QueryPlanner<B> {
         let (plain_clauses, protocol_plan) =
             partition_where_clauses(&req.where_clauses, index, &searched_scope, exec_ctx.schemas)?;
         let compiled_where = compile_where_clauses(&plain_clauses)?;
-        let partial_notes = validate_query_where_targets(&WhereValidationCtx {
+        let mut notes = validate_query_where_targets(&WhereValidationCtx {
             index,
             searched: &searched,
             req,
@@ -152,6 +153,15 @@ impl<B: SearchBackend> QueryPlanner<B> {
             protocol_plan: &protocol_plan,
             schemas: exec_ctx.schemas,
         })?;
+        if let Some(text) = req.text.as_deref() {
+            notes.extend(inline_filter_notes(
+                index,
+                &searched,
+                scope,
+                exec_ctx.schemas,
+                text,
+            )?);
+        }
         let now_s = self.now_s.unwrap_or_else(|| chrono::Utc::now().timestamp());
         let sql_plan = SqlFilterPlan::build_at_now(
             scope,
@@ -171,7 +181,7 @@ impl<B: SearchBackend> QueryPlanner<B> {
                 &sort_spec,
                 (&plain_clauses, &protocol_plan, &sql_plan),
             )? {
-                append_unique_notes(&mut outcome.filters_dropped, partial_notes);
+                append_unique_notes(&mut outcome.filters_dropped, notes);
                 return Ok(outcome);
             }
         }
@@ -198,7 +208,7 @@ impl<B: SearchBackend> QueryPlanner<B> {
             has_text,
         };
         let mut outcome = rank_and_finalize(&ctx, searched, not_searched, candidates, fetch_meta)?;
-        append_unique_notes(&mut outcome.filters_dropped, partial_notes);
+        append_unique_notes(&mut outcome.filters_dropped, notes);
         Ok(outcome)
     }
 }

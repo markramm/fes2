@@ -10,6 +10,54 @@ use fes2_model::{
     UNIVERSAL_REQUIRED_FIELDS,
 };
 use fes2_patch::ParsedEntry;
+use std::collections::BTreeMap;
+
+const MAX_GROUP_EXAMPLES: usize = 3;
+
+/// Undeclared-field warnings, collected per entry type and field so that a field used by thousands
+/// of entries is one finding.
+#[derive(Default)]
+pub(crate) struct UndeclaredFields(BTreeMap<(String, String), Vec<LintFinding>>);
+
+impl UndeclaredFields {
+    fn record(&mut self, etype: &str, field: &str, finding: LintFinding) {
+        self.0
+            .entry((etype.to_owned(), field.to_owned()))
+            .or_default()
+            .push(finding);
+    }
+
+    /// Adds the warnings to `findings`: one per type and field, or one per entry when `ungrouped`.
+    /// A field that only one entry uses keeps pointing at that entry.
+    pub(crate) fn report(self, kb: &str, ungrouped: bool, findings: &mut Vec<LintFinding>) {
+        for ((etype, field), uses) in self.0 {
+            if ungrouped || uses.len() < 2 {
+                findings.extend(uses);
+                continue;
+            }
+            let count = uses.len();
+            let examples: Vec<String> = uses
+                .into_iter()
+                .filter_map(|f| f.id)
+                .take(MAX_GROUP_EXAMPLES)
+                .collect();
+            let mut grouped = LintFinding::new(
+                kb,
+                None,
+                "kb.yaml",
+                LintSeverity::Warning,
+                "schema_validation",
+                format!(
+                    "undeclared field '{field}' on type '{etype}' in {count} entries (e.g. {})",
+                    examples.join(", ")
+                ),
+            );
+            grouped.count = Some(count);
+            grouped.examples = examples;
+            findings.push(grouped);
+        }
+    }
+}
 
 /// Emits KB-level format compatibility warnings (unsupported `meta_format_version`,
 /// degraded unknown Format-1 field types, and at most one warning for unrecognized top-level keys).
@@ -65,15 +113,43 @@ pub(crate) fn lint_kb_schema_compat(handle: &KbHandle, findings: &mut Vec<LintFi
             ),
         ));
     }
+    lint_quantity_lists(handle, findings);
+}
+
+/// Reports `quantifiable` / `financial` bindings whose `entries` / `figures` / `slots` is not a
+/// list of bindings (usually the name of a list field): they index nothing.
+fn lint_quantity_lists(handle: &KbHandle, findings: &mut Vec<LintFinding>) {
+    for (type_name, tspec) in &handle.schema().types {
+        for (protocol, binding) in [
+            ("quantifiable", &tspec.protocols.quantifiable),
+            ("financial", &tspec.protocols.financial),
+        ] {
+            for key in binding.iter().flat_map(|b| &b.unsupported_lists) {
+                let mut finding = LintFinding::new(
+                    handle.name(),
+                    None,
+                    "kb.yaml",
+                    LintSeverity::Error,
+                    "schema_validation",
+                    format!(
+                        "type '{type_name}' {protocol}.{key} is not a list of bindings, so it indexes nothing"
+                    ),
+                );
+                finding.hint = Some(format!(
+                    "to index a list field of the entry, use `each: <list field>` with `value: <item key>` instead of `{key}:`"
+                ));
+                findings.push(finding);
+            }
+        }
+    }
 }
 
 /// Validates a single entry's fields and Format-1 `links:` list for `fes lint`.
 pub(crate) fn lint_entry_schema_and_links(
     vctx: &LintValidationContext<'_>,
-    id: &str,
-    etype: &str,
-    rel_path: &str,
+    (id, etype, rel_path): (&str, &str, &str),
     parsed: &ParsedEntry,
+    undeclared: &mut UndeclaredFields,
     findings: &mut Vec<LintFinding>,
 ) {
     let handle = vctx.handle;
@@ -101,14 +177,15 @@ pub(crate) fn lint_entry_schema_and_links(
                     && !is_format1_links_field(schema, key, val)
                     && !is_links_key
                 {
-                    findings.push(LintFinding::new(
+                    let finding = LintFinding::new(
                         handle.name(),
                         Some(id.to_owned()),
                         rel_path,
                         LintSeverity::Warning,
                         "schema_validation",
                         format!("undeclared field '{key}' on type '{etype}'"),
-                    ));
+                    );
+                    undeclared.record(etype, key, finding);
                 }
             }
         }
