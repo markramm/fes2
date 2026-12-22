@@ -134,6 +134,8 @@ mod m3_unreadable_stage3_cli;
 mod m3_upstream_friction_fixes;
 #[path = "../m3_upstream_review_fixes.rs"]
 mod m3_upstream_review_fixes;
+#[path = "../m4_adopt_cli.rs"]
+mod m4_adopt_cli;
 #[path = "../m4_agent_format_pull_orient_pulse.rs"]
 mod m4_agent_format_pull_orient_pulse;
 #[path = "../m4_assets_and_vibecheck.rs"]

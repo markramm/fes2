@@ -17,16 +17,8 @@ const MAX_SCAN_DEPTH: usize = 12;
 const MAX_SCAN_FILES: usize = 5_000;
 
 const KNOWN_IGNORE_DIRS: &[&str] = &[
-    ".obsidian",
-    ".trash",
-    ".vscode",
-    "_templates",
-    "templates",
-    "node_modules",
-    "target",
-    "dist",
-    "build",
-    "__pycache__",
+    ".obsidian", ".trash", ".vscode", "_templates", "templates",
+    "node_modules", "target", "dist", "build", "__pycache__",
 ];
 
 #[derive(Debug, Args)]
@@ -260,6 +252,12 @@ fn scan_dir(root: &Path, current: &Path, depth: usize, acc: &mut ScanAcc) {
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
         {
+            let is_readme = path.strip_prefix(root).ok().is_some_and(|rel| {
+                fes2_model::glob::is_readme_path(&rel.to_string_lossy().replace('\\', "/"))
+            });
+            if is_readme {
+                continue;
+            }
             if acc.md_files >= MAX_SCAN_FILES {
                 acc.truncated = true;
                 return;
@@ -285,8 +283,7 @@ fn inspect_markdown_file(path: &Path, acc: &mut ScanAcc) {
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(fes2_model::EntryId::slugify)
-        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
         .unwrap_or_else(|| "note".to_owned());
     *acc.by_type_count.entry(entry_type.clone()).or_default() += 1;
     let bucket = acc.by_type_fields.entry(entry_type).or_default();

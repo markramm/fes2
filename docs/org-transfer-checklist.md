@@ -4,7 +4,7 @@ Single-switch checklist for updating repository metadata, package manifests, rel
 
 ## Pre-Transfer Audit
 
-List every remaining reference (current baseline: 38 occurrences across 22 files):
+List every remaining reference (current baseline: 47 occurrences across 24 files):
 
 ```bash
 git grep -n "markramm/fes2"
@@ -60,5 +60,5 @@ git grep -n "markramm/fes2" -- ':!changelog.d/' ':!kb/backlog/' ':!docs/org-tran
 1. Run script & packaging consistency tests: `python3 -m unittest discover -s scripts/tests -v`.
 2. Cut the next release tag (or re-run `scripts/render-homebrew-formula.py --tag <tag> --sums SHA256SUMS.txt > Formula/fes2.rb`).
 3. Verify GitHub redirects from `https://github.com/markramm/fes2` to `https://github.com/pyrite-wiki/fes2` for existing `v0.1.0` installers.
-4. Smoke-test `scripts/install.sh`, `cargo binstall --git https://github.com/pyrite-wiki/fes2 fes2-surfaces`, and `brew tap pyrite-wiki/fes2`.
+4. Smoke-test `scripts/install.sh`, `cargo binstall --git https://github.com/pyrite-wiki/fes2 fes2-surfaces`, and `brew tap pyrite-wiki/fes2 https://github.com/pyrite-wiki/fes2`.
 5. Update any external repos referencing `markramm/fes2/.github/actions/fes-lint`.
