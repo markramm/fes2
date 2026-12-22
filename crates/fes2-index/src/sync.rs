@@ -9,6 +9,7 @@ use crate::sync_links::{
     begin_immediate_sync_tx, collect_prev_md_ids, collect_supported_meta_files,
     compute_changed_paths, compute_schema_hash, resolve_hashed_meta_entry_id, stats_with_warnings,
 };
+use crate::sync_racy::{clear_settled_hashes, recheck_racy_files};
 use fes2_model::{EntryId, FesError, KbSchema, MetaRecord};
 use rusqlite::{params, Connection, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
@@ -64,7 +65,10 @@ impl SqliteIndex {
         let schema_hash = compute_schema_hash(src.schema_raw, &known_kbs);
         let prev_schema_hash = query_kb_schema_hash(&tx, src.kb_name);
         let force_full = prev_schema_hash.as_deref() != Some(schema_hash.as_str());
-        let prev_stats = load_stored_file_stats(&tx, src.kb_name)?;
+        let mut prev_stats = load_stored_file_stats(&tx, src.kb_name)?;
+        let scanned = md_files.iter().chain(&meta_files).chain(&manifest_stat);
+        let settled = recheck_racy_files(&mut prev_stats, scanned);
+        clear_settled_hashes(&tx, src.kb_name, &settled)?;
         if !force_full
             && is_kb_unchanged(&md_files, &meta_files, manifest_stat.as_ref(), &prev_stats)
         {
@@ -169,7 +173,11 @@ fn is_ro_snapshot_unchanged(
     if query_kb_schema_hash(conn, src.kb_name).as_deref() != Some(ro_expected_hash.as_str()) {
         return Ok(false);
     }
-    let ro_stats = load_stored_file_stats(conn, src.kb_name)?;
+    let mut ro_stats = load_stored_file_stats(conn, src.kb_name)?;
+    recheck_racy_files(
+        &mut ro_stats,
+        md_files.iter().chain(meta_files).chain(manifest_stat),
+    );
     Ok(is_kb_unchanged(
         md_files,
         meta_files,
@@ -490,6 +498,7 @@ pub(crate) struct StoredFileStat {
     pub(crate) entry_id: String,
     pub(crate) mtime_ns: i64,
     pub(crate) size: i64,
+    pub(crate) racy_hash: String,
 }
 
 fn load_stored_file_stats(
@@ -497,7 +506,7 @@ fn load_stored_file_stats(
     kb: &str,
 ) -> Result<BTreeMap<String, StoredFileStat>, FesError> {
     let mut stmt = conn
-        .prepare("SELECT rel_path, kind, entry_id, mtime_ns, size FROM idx_file_stat WHERE kb = ?1")
+        .prepare("SELECT rel_path, kind, entry_id, mtime_ns, size, racy_hash FROM idx_file_stat WHERE kb = ?1")
         .map_err(sql_err)?;
     let rows = stmt
         .query_map(params![kb], |r| {
@@ -508,6 +517,7 @@ fn load_stored_file_stats(
                     entry_id: r.get(2)?,
                     mtime_ns: r.get(3)?,
                     size: r.get(4)?,
+                    racy_hash: r.get(5)?,
                 },
             ))
         })
@@ -528,9 +538,9 @@ pub(crate) fn upsert_file_stat(
     entry_id: &str,
 ) -> Result<(), FesError> {
     tx.execute(
-        "INSERT OR REPLACE INTO idx_file_stat (kb, rel_path, kind, entry_id, mtime_ns, size)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![kb, stat.rel_path, kind, entry_id, stat.mtime_ns, stat.size],
+        "INSERT OR REPLACE INTO idx_file_stat (kb, rel_path, kind, entry_id, mtime_ns, size, racy_hash)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![kb, stat.rel_path, kind, entry_id, stat.mtime_ns, stat.size, stat.racy_hash],
     )
     .map_err(sql_err)?;
     Ok(())

@@ -114,6 +114,7 @@ pub(crate) fn future_lease_schema_error(found: i64, expected: i64) -> FesError {
 pub(crate) fn apply_legacy_schema_upgrades(conn: &Connection) -> Result<(), FesError> {
     ensure_lease_schema_upgraded(conn)?;
     ensure_edge_schema_upgraded(conn)?;
+    ensure_file_stat_racy_hash_upgraded(conn)?;
     ensure_entry_mtime_upgraded(conn)?;
     ensure_entry_date_bounds_upgraded(conn)?;
     ensure_fts_schema_upgraded(conn)?;
@@ -194,6 +195,22 @@ fn ensure_edge_schema_upgraded(conn: &Connection) -> Result<(), FesError> {
             FesError::new(
                 ErrorCode::IndexError,
                 format!("failed upgrading legacy idx_link table to idx_edge: {err}"),
+            )
+        })?;
+    }
+    Ok(())
+}
+
+fn ensure_file_stat_racy_hash_upgraded(conn: &Connection) -> Result<(), FesError> {
+    let cols = table_column_names(conn, "idx_file_stat")?;
+    if !cols.iter().any(|c| c == "racy_hash") {
+        conn.execute_batch(
+            "ALTER TABLE idx_file_stat ADD COLUMN racy_hash TEXT NOT NULL DEFAULT '';",
+        )
+        .map_err(|err| {
+            FesError::new(
+                ErrorCode::IndexError,
+                format!("failed upgrading idx_file_stat.racy_hash column: {err}"),
             )
         })?;
     }
