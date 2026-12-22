@@ -398,14 +398,16 @@ fn expired_write_through_claim_reclaimable_across_cache_dirs_and_heartbeat_exten
     seed_task(&eng_a, "t-expire", "open", &[]);
     seed_task(&eng_a, "t-keepalive", "open", &[]);
 
-    for id in ["t-expire", "t-keepalive"] {
+    // Only `t-expire` may run out. A short lease on `t-keepalive` could end before its heartbeat on
+    // a slow machine, so the renewed expiry is read from disk instead.
+    for (id, ttl_secs) in [("t-expire", 1), ("t-keepalive", 60)] {
         eng_a
             .execute(Request::QueueClaim(QueueClaimRequest {
                 kb: None,
                 id: id.into(),
                 worker_id: "w-a".into(),
                 run_id: None,
-                ttl_secs: Some(1),
+                ttl_secs: Some(ttl_secs),
                 durable: false,
             }))
             .unwrap();
@@ -418,6 +420,17 @@ fn expired_write_through_claim_reclaimable_across_cache_dirs_and_heartbeat_exten
             ttl_secs: Some(600),
         }))
         .unwrap();
+    let ledger = std::fs::read_to_string(kb_dir.join(".kb/meta/t-keepalive.jsonl")).unwrap();
+    let last: serde_json::Value = serde_json::from_str(ledger.lines().last().unwrap()).unwrap();
+    let renewed_until: chrono::DateTime<Utc> = last["data"]["durable_claim"]["expires_at"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(
+        renewed_until > Utc::now() + chrono::Duration::seconds(300),
+        "{last}"
+    );
 
     std::thread::sleep(Duration::from_millis(1200));
 

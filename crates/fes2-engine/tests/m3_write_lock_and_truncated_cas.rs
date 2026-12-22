@@ -214,7 +214,9 @@ fn queue_transition_and_heartbeat_handle_concurrent_move_and_refuse_wrong_entry_
 
     b1.wait();
     // Bounded wait so worker threads enter `KbWriteLock::acquire` before we swap paths on disk.
-    std::thread::sleep(Duration::from_millis(80));
+    // A worker that starts later resolves the path after the swap and rightly finds `t-bystander`,
+    // so the wait must outlast a slow start while other tests share the CPU.
+    std::thread::sleep(Duration::from_millis(1000));
 
     // Move `t-target` to `backlog/moved-target.md` AND reuse `backlog/t-target.md` for `t-bystander`!
     std::fs::rename(

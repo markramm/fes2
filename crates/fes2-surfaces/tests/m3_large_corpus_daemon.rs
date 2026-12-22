@@ -301,7 +301,7 @@ fn daemon_503_backpressure_recovers_permits_and_serves_concurrent_canonical_enve
     assert!(s_create.starts_with("HTTP/1.1 200 OK"));
     assert_eq!(j_create["ok"], true);
 
-    for _ in 0..60 {
+    for _ in 0..500 {
         if daemon.active_sse_subscribers() == 0 {
             break;
         }

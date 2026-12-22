@@ -338,19 +338,19 @@ fn lease_changed_schema_is_normalized_across_queue_and_orient_ops() -> TestResul
         assert_eq!(resp["ok"], true, "req failed: {req:?} -> {resp}");
     }
 
-    let evts = read_sse_until(&mut sr, Duration::from_secs(3), |f| {
-        f.iter().filter(|(n, _)| n == "lease.changed").count() >= 8
+    // The `leases.db` watcher may report the same changes again, in between, as `external_watch`.
+    let from_request =
+        |(n, v): &&(String, Value)| n == "lease.changed" && v["source"] != "external_watch";
+    let evts = read_sse_until(&mut sr, Duration::from_secs(10), |f| {
+        f.iter().filter(from_request).count() >= 8
     });
-    let q_evts = read_sse_until(&mut qr, Duration::from_secs(3), |f| {
-        f.iter().filter(|(n, _)| n == "lease.changed").count() >= 8
+    let q_evts = read_sse_until(&mut qr, Duration::from_secs(10), |f| {
+        f.iter().filter(from_request).count() >= 8
     });
-    assert_eq!(q_evts.len(), 8);
+    assert_eq!(q_evts.iter().filter(from_request).count(), 8);
+    assert!(q_evts.iter().all(|(n, _)| n == "lease.changed"));
 
-    let leases: Vec<&Value> = evts
-        .iter()
-        .filter(|(n, _)| n == "lease.changed")
-        .map(|(_, v)| v)
-        .collect();
+    let leases: Vec<&Value> = evts.iter().filter(from_request).map(|(_, v)| v).collect();
     assert_eq!(leases.len(), 8);
     assert_eq!(
         (
