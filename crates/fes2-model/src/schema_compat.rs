@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 /// Known top-level `kb.yaml` keys stored in `KbSchema.extra` that are recognized by FeS2 or
 /// ADR-0055 and therefore should NOT trigger an `unknown_schema_key` lint warning.
-const RECOGNIZED_EXTRA_TOP_LEVEL_KEYS: &[&str] = &["cold_copy_strip_sections", "pack"];
+const RECOGNIZED_EXTRA_TOP_LEVEL_KEYS: &[&str] = &["cold_copy_strip_sections", "pack", "search"];
 
 /// Recorded unknown `type:` name encountered on a Format-1 `kb.yaml` field (degraded to `Text`).
 #[derive(Debug, Clone, PartialEq, Eq)]

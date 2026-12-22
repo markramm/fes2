@@ -34,10 +34,18 @@ pack:                           # Optional reference-pack provenance (never an `
   covers_version: "2.1"         # Optional: version of the upstream thing the pack documents.
   freshness_days: 90            # Optional positive integer: how long the pack is considered current.
                                 # Other sub-keys are preserved untouched.
+
+search:                         # Optional retrieval defaults (never an `unknown_schema_key` warning).
+  semantic:
+    min_score: 0.30             # Optional cosine cutoff in [-1.0, 1.0] (default 0.38; overridden by query `min_score` / `--min-score`).
 ```
 
 `pack:` must be a mapping; a scalar/list `pack`, a non-positive or non-integer `freshness_days`, or a
 non-scalar `name`/`version`/`covers_version` fails `kb.yaml` validation with `SCHEMA_MISMATCH`.
+
+`search:` must be a mapping; `search.semantic.min_score` must be a finite number in `[-1.0, 1.0]`
+(`SCHEMA_MISMATCH` otherwise). When omitted, semantic and hybrid queries default to `0.38` unless
+overridden per query (`--min-score` / `min_score`).
 
 ---
 

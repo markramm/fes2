@@ -13,7 +13,8 @@ use crate::query_protocol::{
 use crate::query_protocol_agg::{compute_quantity_aggregations, compute_sql_quantity_aggregations};
 use crate::query_semantic::{
     apply_optional_rerank, classify_query_verdict, ensure_semantic_feature_available,
-    fetch_candidates_for_text, SemanticFetchOutput, SemanticQueryContext, VerdictSignals,
+    fetch_candidates_for_text, format_effective_min_score_filter, SemanticFetchOutput,
+    SemanticQueryContext, VerdictSignals,
 };
 use crate::query_sql::{
     non_text_sql_order, run_filtered_lexical_batch, run_filtered_non_text_all,
@@ -27,7 +28,8 @@ use crate::query_validate::{validate_query_where_targets, QueryExecCtx, WhereVal
 use crate::query_where::compile_where_clauses;
 use crate::schema_sql::SqliteIndex;
 use fes2_model::{
-    EpistemicState, FesError, MatchVerdict, QueryOutcome, QueryRequest, ReadScope, SearchMode,
+    EpistemicState, ErrorCode, FesError, MatchVerdict, QueryOutcome, QueryRequest, ReadScope,
+    SearchMode,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -128,6 +130,13 @@ impl<B: SearchBackend> QueryPlanner<B> {
         let (searched, mut not_searched) = partition_scope_kbs(scope, &req.kbs, &req.exclude_kbs);
         let sort_spec =
             parse_sort_spec_with_schemas(req.sort.as_deref(), &searched, exec_ctx.schemas)?;
+        if let Some(min_score) = req.min_score {
+            fes2_model::validate_semantic_min_score(
+                min_score,
+                ErrorCode::InvalidArgument,
+                "query 'min_score'",
+            )?;
+        }
         let has_text = req.text.as_deref().is_some_and(|s| !s.trim().is_empty());
         if searched.is_empty() {
             return Ok(empty_query_outcome(
@@ -189,7 +198,7 @@ impl<B: SearchBackend> QueryPlanner<B> {
         let (candidates, fetch_meta) = fetch_candidates(
             &self.backend,
             index,
-            &searched,
+            (&searched, exec_ctx.schemas),
             req,
             &sql_plan,
             semantic_ctx,
@@ -281,6 +290,11 @@ fn rank_and_finalize(
     };
     let paged_hits = materialize_paged_hits(ctx.index, ctx.scope, filtered, ctx.req, &opts)?;
     let facets = finalize_facets(ctx.req.group_by.as_deref(), facet_counts);
+    let effective_min_score = if ctx.has_text {
+        format_effective_min_score_filter(&searched, ctx.req, ctx.schemas, ctx.semantic_ctx.tau_cos)
+    } else {
+        None
+    };
     Ok(build_full_query_outcome(
         ctx.library_name,
         ctx.scope,
@@ -301,6 +315,7 @@ fn rank_and_finalize(
             reranked,
             has_unembedded: fetch_meta.has_unembedded,
             has_any_embedded: fetch_meta.has_any_embedded,
+            effective_min_score,
         },
     ))
 }
@@ -385,6 +400,7 @@ fn try_execute_fast_paged_query(
         has_unembedded: false,
         has_any_embedded: false,
         reranked: false,
+        effective_min_score: None,
         sort_spec,
         total,
         returned_hits: hits.len(),
@@ -455,7 +471,7 @@ fn filter_rust_and_tally_facets(
 fn fetch_candidates<B: SearchBackend>(
     backend: &B,
     index: &SqliteIndex,
-    searched_kbs: &[String],
+    (searched_kbs, schemas): (&[String], Option<&BTreeMap<&str, &fes2_model::KbSchema>>),
     req: &QueryRequest,
     sql_plan: &SqlFilterPlan,
     semantic_ctx: &SemanticQueryContext<'_>,
@@ -464,7 +480,7 @@ fn fetch_candidates<B: SearchBackend>(
         let out = fetch_candidates_for_text(
             backend,
             index,
-            (searched_kbs, qraw),
+            (searched_kbs, qraw, schemas),
             req,
             sql_plan,
             semantic_ctx,

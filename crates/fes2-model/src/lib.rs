@@ -38,6 +38,7 @@ pub mod schema_archive;
 pub mod schema_compat;
 pub mod schema_pack;
 pub mod schema_protocols;
+pub mod schema_search;
 mod schema_validate;
 mod schema_validate_claimable;
 mod schema_validate_orient;
@@ -148,6 +149,10 @@ pub use schema_archive::{validate_archive_roots, ArchiveRootKind, ArchiveRootSpe
 pub use schema_compat::{default_epistemic_role, parse_known_field_type, UnknownFieldType};
 pub use schema_pack::PackMetadata;
 pub use schema_protocols::{ClaimableProtocolSummary, TypeProtocolsSummary};
+pub use schema_search::{
+    validate_semantic_min_score, SearchConfig, SemanticSearchConfig, MAX_SEMANTIC_CUTOFF,
+    MIN_SEMANTIC_CUTOFF,
+};
 pub use schema_validate_orient::validate_safe_name;
 pub use templates::render_init_kb_yaml;
 pub use version::{

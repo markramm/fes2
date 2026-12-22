@@ -20,9 +20,9 @@ use crate::vec_store::{
 };
 #[cfg(not(feature = "semantic"))]
 use fes2_model::ErrorCode;
-use fes2_model::{EpistemicState, FesError, MatchVerdict, QueryRequest, SearchMode};
+use fes2_model::{EpistemicState, FesError, KbSchema, MatchVerdict, QueryRequest, SearchMode};
 use rusqlite::params;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub struct SemanticQueryContext<'a> {
     pub embedder: Option<&'a dyn Embedder>,
@@ -66,17 +66,68 @@ pub(crate) fn ensure_semantic_feature_available(req: &QueryRequest) -> Result<()
     Ok(())
 }
 
+pub(crate) fn effective_min_score_for_kb(
+    kb: &str,
+    req_min_score: Option<f64>,
+    schemas: Option<&BTreeMap<&str, &KbSchema>>,
+    default_tau: f64,
+) -> f64 {
+    req_min_score
+        .or_else(|| {
+            schemas
+                .and_then(|m| m.get(kb))
+                .and_then(|s| s.semantic_min_score())
+        })
+        .unwrap_or(default_tau)
+}
+
+pub(crate) fn format_effective_min_score_filter(
+    searched_kbs: &[String],
+    req: &QueryRequest,
+    schemas: Option<&BTreeMap<&str, &KbSchema>>,
+    default_tau: f64,
+) -> Option<String> {
+    if req.mode == SearchMode::Lexical {
+        return None;
+    }
+    if let Some(v) = req.min_score {
+        return Some(format!("min_score={v}"));
+    }
+    if searched_kbs.is_empty() {
+        return Some(format!("min_score={default_tau}"));
+    }
+    let pairs: Vec<(&str, f64)> = searched_kbs
+        .iter()
+        .map(|kb| {
+            (
+                kb.as_str(),
+                effective_min_score_for_kb(kb, None, schemas, default_tau),
+            )
+        })
+        .collect();
+    let first = pairs[0].1;
+    if pairs
+        .iter()
+        .all(|(_, v)| (*v - first).abs() <= f64::EPSILON)
+    {
+        Some(format!("min_score={first}"))
+    } else {
+        let parts: Vec<String> = pairs.iter().map(|(kb, v)| format!("{kb}:{v}")).collect();
+        Some(format!("min_score={}", parts.join(",")))
+    }
+}
+
 pub(crate) fn fetch_candidates_for_text<B: SearchBackend>(
     backend: &B,
     index: &SqliteIndex,
-    (searched_kbs, qraw): (&[String], &str),
+    (searched_kbs, qraw, schemas): (&[String], &str, Option<&BTreeMap<&str, &KbSchema>>),
     req: &QueryRequest,
     sql_plan: &SqlFilterPlan,
     ctx: &SemanticQueryContext<'_>,
 ) -> Result<SemanticFetchOutput, FesError> {
     ensure_semantic_feature_available(req)?;
     #[cfg(not(feature = "semantic"))]
-    let _ = (sql_plan, ctx);
+    let _ = (sql_plan, ctx, schemas);
     match req.mode {
         SearchMode::Lexical => {
             let lex = backend.search_lexical(index, searched_kbs, qraw)?;
@@ -96,9 +147,22 @@ pub(crate) fn fetch_candidates_for_text<B: SearchBackend>(
             })
         }
         #[cfg(feature = "semantic")]
-        SearchMode::Semantic => fetch_semantic_only(index, searched_kbs, qraw, sql_plan, ctx),
+        SearchMode::Semantic => fetch_semantic_only(
+            index,
+            (searched_kbs, qraw, schemas),
+            req.min_score,
+            sql_plan,
+            ctx,
+        ),
         #[cfg(feature = "semantic")]
-        SearchMode::Hybrid => fetch_hybrid(backend, index, (searched_kbs, qraw), sql_plan, ctx),
+        SearchMode::Hybrid => fetch_hybrid(
+            backend,
+            index,
+            (searched_kbs, qraw, schemas),
+            req.min_score,
+            sql_plan,
+            ctx,
+        ),
         #[cfg(not(feature = "semantic"))]
         SearchMode::Semantic | SearchMode::Hybrid => Err(FesError::new(
             ErrorCode::InvalidArgument,
@@ -110,8 +174,8 @@ pub(crate) fn fetch_candidates_for_text<B: SearchBackend>(
 #[cfg(feature = "semantic")]
 fn fetch_semantic_only(
     index: &SqliteIndex,
-    searched_kbs: &[String],
-    qraw: &str,
+    (searched_kbs, qraw, schemas): (&[String], &str, Option<&BTreeMap<&str, &KbSchema>>),
+    req_min_score: Option<f64>,
     sql_plan: &SqlFilterPlan,
     ctx: &SemanticQueryContext<'_>,
 ) -> Result<SemanticFetchOutput, FesError> {
@@ -147,7 +211,8 @@ fn fetch_semantic_only(
     let mut candidates = Vec::new();
     let mut sem_hits = HashMap::new();
     for hit in sem_ranked {
-        if hit.cos_sim < ctx.tau_cos {
+        let cutoff = effective_min_score_for_kb(&hit.kb, req_min_score, schemas, ctx.tau_cos);
+        if hit.cos_sim < cutoff {
             continue;
         }
         candidates.push(LexicalCandidate {
@@ -173,7 +238,8 @@ fn fetch_semantic_only(
 fn fetch_hybrid<B: SearchBackend>(
     backend: &B,
     index: &SqliteIndex,
-    (searched_kbs, qraw): (&[String], &str),
+    (searched_kbs, qraw, schemas): (&[String], &str, Option<&BTreeMap<&str, &KbSchema>>),
+    req_min_score: Option<f64>,
     sql_plan: &SqlFilterPlan,
     ctx: &SemanticQueryContext<'_>,
 ) -> Result<SemanticFetchOutput, FesError> {
@@ -210,7 +276,8 @@ fn fetch_hybrid<B: SearchBackend>(
     let mut sem_kept = Vec::new();
     let mut sem_hits = HashMap::new();
     for hit in sem_ranked {
-        if hit.cos_sim < ctx.tau_cos {
+        let cutoff = effective_min_score_for_kb(&hit.kb, req_min_score, schemas, ctx.tau_cos);
+        if hit.cos_sim < cutoff {
             continue;
         }
         sem_hits.insert(hit.entry_rowid, hit.clone());

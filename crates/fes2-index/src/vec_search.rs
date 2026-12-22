@@ -70,6 +70,7 @@ pub(crate) fn search_cosine_chunks_with_plan(
                 }
             })
             .or_insert(SemanticEntryHit {
+                kb,
                 entry_rowid,
                 cos_sim,
                 char_start,
