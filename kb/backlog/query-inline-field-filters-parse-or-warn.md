@@ -1,0 +1,43 @@
+---
+id: query-inline-field-filters-parse-or-warn
+title: "Parse or warn about inline `field:value` filters in `fes query`"
+type: backlog_item
+summary: "`fes query \"type:x status:y\"` silently runs as free text and reports a strong match."
+effort: S
+kind: bug
+priority: medium
+rank: 0
+status: proposed
+touches:
+  - fes2-surfaces
+  - fes2-engine
+tags:
+  - cli
+  - hallway-friction
+---
+
+# `fes query` parses inline `field:value` filters, or says it did not
+
+## Problem
+
+`fes query 'type:backlog_item status:accepted'` runs as a free-text search. It exits 0 with a confident answer that has nothing to do with the filter:
+
+- The inline form returned `match_verdict: strong` and 1 hit on the ecosystem KB (2026-12-21).
+- `fes query -t backlog_item --where status=accepted` is the query that was meant.
+
+An agent that uses the inline form, which Pyrite and most search tools accept, gets a wrong answer and no sign that it is wrong.
+
+## Scope
+
+Pick one behaviour and record why:
+
+1. **Parse it:** treat `field:value` tokens as `-t` / `--where` filters when `field` is `type` or a field the searched KB declares.
+2. **Warn:** keep the free-text search, and add a warning to the reply that names the equivalent `-t` / `--where` command.
+
+Recommendation: warn first. Parsing changes what existing queries return, and text such as `http://…`, `kb:entry-id` and `note: …` also contains colons.
+
+## Acceptance Criteria
+
+- `fes query 'type:backlog_item status:accepted'` either returns the same entries as the `-t` / `--where` form, or returns a warning that gives that form.
+- The CLI and MCP query surfaces behave the same way.
+- A quoted phrase, a URL and a `kb:id` reference are not treated as filters, and tests cover each.

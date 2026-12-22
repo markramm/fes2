@@ -27,6 +27,10 @@ tags:
 
 # M4: Single `OpSpec` registry, materialized `idx_dep_closure`, `QueueItem.content_hash`, and CAS write-through audit
 
+## Status (checked 2026-12-21, main @ 927d761)
+
+Items 1 to 3 are not started: there is no `OpSpec`, `idx_dep_closure` or `kb_generation` in `crates/`, and `QueueItem` has no `content_hash`. For item 4, `ops_queue_write_through.rs` already writes claims through `exec_patch_locked`; the audit still has to cover its rollback path, which restores the original bytes with `atomic_write_bytes`.
+
 ## Goal
 
 Promote the remaining unshipped core architecture items tracked in `kb-fes2-ecosystem:fes2-upstream-opspec-protocol-and-epistemic-index` into `fes2/kb` so they are directly actionable on the `fes2` board:

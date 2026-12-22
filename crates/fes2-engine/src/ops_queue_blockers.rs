@@ -1,7 +1,7 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::ops_queue_gates::ClaimableEntryInfo;
-use crate::ops_queue_helpers::{claimable_slots_for, extract_blocked_by};
+use crate::ops_queue_helpers::{claimable_slots_for, extract_blocked_by, is_work_item};
 use fes2_index::SqliteIndex;
 use fes2_model::{is_default_settled_status, split_entry_ref, Capability, FesError};
 use serde_json::Value;
@@ -67,10 +67,8 @@ fn direct_dep_is_settled_or_absent(
     let Some(summary) = index.get_entry_summary(dep_kb.name(), did) else {
         return true;
     };
-    let tspec = dep_kb.schema().get_type_spec(&summary.entry_type);
-    let has_state_machine =
-        tspec.is_some_and(|t| claimable_slots_for(t).is_some() || t.state_machine.is_some());
-    !has_state_machine || is_summary_settled(dep_kb, &summary.entry_type, &summary.fields_json)
+    !is_work_item(dep_kb.schema().get_type_spec(&summary.entry_type))
+        || is_summary_settled(dep_kb, &summary.entry_type, &summary.fields_json)
 }
 
 fn is_summary_settled(handle: &KbHandle, entry_type: &str, fields_json: &str) -> bool {

@@ -13,6 +13,9 @@ pub(crate) struct DiskFileStat {
     pub(crate) abs_path: PathBuf,
     pub(crate) mtime_ns: i64,
     pub(crate) size: i64,
+    /// Content hash, taken before the file is indexed, when `mtime_ns` is too recent to tell this
+    /// content from a later write (see [`crate::sync_racy`]). Empty when the timestamp is enough.
+    pub(crate) racy_hash: String,
 }
 
 pub(crate) fn collect_markdown_files(
@@ -216,11 +219,17 @@ fn stat_for_path(base: &Path, abs_path: PathBuf, meta: &std::fs::Metadata) -> Di
         .and_then(|d| i64::try_from(d.as_nanos()).ok())
         .unwrap_or(0);
     let size = i64::try_from(meta.len()).unwrap_or(0);
+    let racy_hash = if crate::sync_racy::is_racy(mtime_ns) {
+        crate::sync_racy::hash_file(&abs_path)
+    } else {
+        String::new()
+    };
     DiskFileStat {
         rel_path: rel,
         abs_path,
         mtime_ns,
         size,
+        racy_hash,
     }
 }
 

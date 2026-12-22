@@ -12,6 +12,7 @@ mod library_discover;
 pub mod library_drift;
 mod library_drift_shadow;
 mod library_schemaless;
+mod lint_blockers;
 mod lint_links;
 mod lint_schema;
 mod lint_topology;

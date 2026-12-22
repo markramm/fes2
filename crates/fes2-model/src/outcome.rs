@@ -34,6 +34,7 @@ pub const KNOWN_LINT_RULES: &[&str] = &[
     "schema_validation",
     "enforce_path",
     "claimable_ready_gate",
+    "unclearable_blocker",
     "broken_link",
     "missing_asset",
     "outside_kb_root",

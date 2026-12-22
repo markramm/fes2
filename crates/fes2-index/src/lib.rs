@@ -37,6 +37,7 @@ pub mod semantic_embed;
 pub mod sync;
 mod sync_entry;
 mod sync_links;
+mod sync_racy;
 pub mod vec_chunker;
 pub mod vec_store;
 

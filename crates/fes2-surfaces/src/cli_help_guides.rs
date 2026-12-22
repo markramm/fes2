@@ -191,6 +191,10 @@ paired with declarative `kb.yaml` `state_machine` rules.
   fes queue asks [--for <actor>]        # Open structured asks and parked_awaiting items
   fes queue pulse [--since <15m|YYYY-MM-DD|iso>] # Recent queue and meta activity stream
 
+  What blocks an item: every `blocked_by` target until it is settled, and each `depends_on` target
+  that is itself a work item (a `claimable` type) until it is settled. `depends_on` a product, ADR
+  or component never blocks. `fes lint` warns (`unclearable_blocker`) when a link can never clear.
+
 2. CLAIMING & EXECUTING WORK
   fes queue pull-next --worker worker-a # Atomically claim the top-ranked ready item
   fes orient dev <id> --claim worker-a  # Atomically claim <id> and load budgeted dev context

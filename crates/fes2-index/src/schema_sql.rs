@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS idx_file_stat (
     entry_id TEXT NOT NULL,
     mtime_ns INTEGER NOT NULL,
     size INTEGER NOT NULL,
+    racy_hash TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (kb, rel_path)
 );
 

@@ -304,6 +304,58 @@ fn concurrent_unborn_repo_commits_isolate_entries_into_distinct_commits() {
     assert_ne!(first_files, second_files);
 }
 
+/// Holds the repository's commit lock with another entry staged, as a second `fes commit` does
+/// between its `git add` and `git commit`, while `unborn-b` is committed.
+fn commit_while_another_first_commit_is_in_flight(
+    dry_run: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (_tmp, repo, kb_dir, cache_dir) = setup_git_kb(false)?;
+    let engine = Engine::new(&kb_dir).with_cache_dir(&cache_dir);
+    create_note(&engine, "unborn-a", "Unborn A", "A.")?;
+    create_note(&engine, "unborn-b", "Unborn B", "B.")?;
+
+    let lock = std::fs::File::create(repo.join(".git/.fes2-unborn-commit.lock"))?;
+    lock.lock()?;
+    run_git(&repo, &["add", "kb/notes/unborn-a.md"])?;
+
+    let waiter = std::thread::spawn(move || {
+        engine.execute(Request::Commit(CommitRequest {
+            kb: None,
+            ids: vec!["unborn-b".into()],
+            message: "Commit unborn-b".into(),
+            dry_run,
+        }))
+    });
+    // Without the lock the waiter fails at once; with it, it is still blocked after this pause.
+    for _ in 0..50 {
+        if waiter.is_finished() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    run_git(&repo, &["commit", "-m", "Commit unborn-a"])?;
+    lock.unlock()?;
+
+    let Outcome::Commit(out) = waiter.join().map_err(|_| "waiter panicked")?? else {
+        return Err("expected CommitOutcome".into());
+    };
+    assert_eq!(out.committed_paths, vec!["kb/notes/unborn-b.md".to_owned()]);
+    assert_eq!(out.commit_sha.is_none(), dry_run);
+    let expected = if dry_run { "1" } else { "2" };
+    assert_eq!(run_git(&repo, &["rev-list", "--count", "HEAD"])?, expected);
+    Ok(())
+}
+
+#[test]
+fn first_commit_waits_for_another_first_commit_in_flight() {
+    commit_while_another_first_commit_is_in_flight(false).unwrap();
+}
+
+#[test]
+fn first_commit_dry_run_waits_for_another_first_commit_in_flight() {
+    commit_while_another_first_commit_is_in_flight(true).unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn commit_rejects_multi_hop_dangling_symlink_and_purge_meta_removes_dangling_symlink() {

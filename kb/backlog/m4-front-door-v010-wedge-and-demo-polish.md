@@ -31,6 +31,10 @@ tags:
 - 3-pillar coding-agent `README.md` opening with plain-Markdown familiarity and quick demo.
 - Expanded 6-step `fes demo` (including `fes status` and `fes edit`), `fes serve` token copy hint, reusable `fes-lint` GitHub Action, `render-homebrew-formula.py`, `pack:` schema key, and parameterless `orient_profiles`.
 
+## Status (checked 2026-12-21, main @ 927d761)
+
+No tag or GitHub Release exists yet. `.github/workflows/release.yml` builds macOS and Linux only, so the Windows tarball below needs a new build target. No workflow in this repo runs the `fes-lint` Action against `fes2/kb` yet.
+
 ## Remaining Scope
 
 1. **Tag & publish `v0.1.0` distribution:** Tag `v0.1.0` with prebuilt macOS (`arm64`, `x86_64`), Linux (`x86_64`, `aarch64`), and Windows (`x86_64`) GitHub Release tarballs (semantic + lean variants), update `brew install` tap to serve bottled binaries, and verify `cargo-binstall` + `curl | sh` installation without a Rust compiler.

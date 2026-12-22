@@ -473,11 +473,16 @@ pub fn exec_commit(
     }
 
     let has_head = git_has_head(&targets.root);
-    if !has_head {
-        ensure_unborn_has_no_unrelated_staged(&targets.root, &targets.candidate_paths)?;
-    }
 
     if req.dry_run {
+        if !has_head {
+            // `execute_unborn_commit` repeats this for real commits. Either way it must hold the
+            // lock: another first commit stages its own files before it creates HEAD.
+            let _unborn_guard = UnbornCommitLock::acquire(&targets.root)?;
+            if !git_has_head(&targets.root) {
+                ensure_unborn_has_no_unrelated_staged(&targets.root, &targets.candidate_paths)?;
+            }
+        }
         let preview_paths: Vec<String> = dirty_records
             .into_iter()
             .filter(|(x, y, _)| !(*x == 'A' && *y == 'D'))
