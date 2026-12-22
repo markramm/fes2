@@ -1,0 +1,42 @@
+name: macOS (advisory)
+
+# Not part of `CI Result`: GitHub often has no Mac free, and then this job ends without running.
+# A run that did start and failed is a real failure. It is the only run on a case-insensitive
+# filesystem, and it covers the macOS side of the flock, symlink and socket-permission suites.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  scope:
+    name: Scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.scope.outputs.code || 'true' }}
+    steps:
+      # A pull request is checked out as a merge commit, so HEAD^1 is its base branch.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      - name: Decide whether this change needs the build
+        id: scope
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/ci_scope.py HEAD^1 HEAD | tee -a "$GITHUB_OUTPUT"
+
+  macos:
+    name: Build & Test (macos-26)
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
+    uses: ./.github/workflows/build-and-test.yml
+    with:
+      os: macos-26
