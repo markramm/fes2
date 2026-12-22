@@ -7,7 +7,7 @@ kind: feature
 milestone: M4
 priority: medium
 rank: 0
-status: accepted
+status: done
 touches:
   - fes2-engine
   - fes2-surfaces
@@ -49,10 +49,14 @@ With `--durable` the second store is refused ("durably claimed on disk by 'mac'"
 
 Also: leases are the only non-derived state in the otherwise disposable cache, so rebuilding or deleting the cache drops active leases.
 
-## Status (checked 2026-12-21, main @ 927d761)
+## Status (done, 2026-12-22)
 
-- **Shipped:** `fes status` says leases are local-cache only and warns when the KB has a Git remote. `docs/kb-yaml-reference.md` §6 says ephemeral leases are single-host. `fes cache gc` skips `leases.db`.
-- **Remaining:** lease scope in `claim`, `pull-next`, `orient --claim` and `queue board` output; the once-per-run warning in `queue`; the network-filesystem warning in the docs; the two-lease-store test.
+- Every lease record has a `scope`, `local_cache` or `durable`, shown by `claim`, `pull-next`, `orient --claim` and `queue board` in text, markdown, JSON and MCP. The hostname suggested below was left out: "this machine only" says the same without putting a machine name in shared output.
+- The same four replies carry one warning when a KB with a Git remote has a `local_cache` lease in the reply.
+- `docs/kb-yaml-reference.md` §6 and the generated skill state the scope and warn against a cache on a network filesystem.
+- A test runs two lease stores over one KB: both ephemeral claims succeed with the warning, and the durable claim is refused.
+- Shipped earlier: `fes status` says leases are local-cache only, and `fes cache gc` skips `leases.db`.
+
 
 ## Proposal
 

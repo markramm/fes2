@@ -7,7 +7,7 @@ effort: S
 kind: bug
 priority: medium
 rank: 0
-status: accepted
+status: done
 touches:
   - fes2-surfaces
   - fes2-engine
@@ -22,6 +22,10 @@ milestone: M4
 ## Decision (2026-12-22)
 
 Accepted for M4, and to be done before v0.1.0. Option 2: keep the free-text search and **warn**, naming the equivalent `-t` / `--where` command. On this KB `type:backlog_item status:accepted` reported a `strong` match with 1 hit, when 4 entries matched the filter.
+
+## Status (done, 2026-12-22)
+
+The text search is unchanged, and each inline filter is listed in `filters_dropped`, which the text, agent, markdown and MCP views already carried or now carry. A token counts as a filter when it names `type`, `tag`, or a field that a searched KB declares or uses. Quoted phrases, URLs, `kb:id`, and `note: …` do not.
 
 ## Problem
 

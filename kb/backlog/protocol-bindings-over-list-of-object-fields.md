@@ -7,7 +7,7 @@ kind: feature
 milestone: M4
 priority: high
 rank: 0
-status: accepted
+status: done
 touches:
   - fes2-protocols
   - fes2-index
@@ -22,16 +22,14 @@ tags:
 
 Accepted, and to be done before v0.1.0. The scope is the two remaining items below: the docs, and a lint finding when `figures`, `entries` or `slots` names a list field. On a scratch KB all three pass lint and find nothing, while `each:` finds the entry. The two open questions below stay open and are not part of this scope.
 
-## Status (checked 2026-12-21, main @ 927d761)
+## Status (done, 2026-12-22)
 
-The list-valued binding shipped in `e363363`. On a scratch KB, `each: claims` with a `when:` filter projects one row per matching item for `quantifiable` and `temporal`, `quantifiable.value>=200` finds the entry, and `fes` refuses a list field bound to a scalar slot (`value: claims`) with `SCHEMA_MISMATCH`.
+The list-valued binding shipped in `e363363`: `each: claims` with an optional `when:` filter projects one row per matching item for `quantifiable` and `temporal`, and a list field bound to a scalar slot (`value: claims`) is refused with `SCHEMA_MISMATCH`.
 
-**Remaining scope:**
+This item then added the two missing parts. `docs/kb-yaml-reference.md` §6 documents `each:` and `when:`. `fes lint` reports an error when `entries`, `figures`, or `slots` is not a list of bindings, and its hint names `each:`.
 
-1. **Docs.** `docs/kb-yaml-reference.md` §6 does not mention `each:` or `when:`, and still reads as if `entries` / `figures` / `slots` accept a list field.
-2. **`figures: claims` is still silent.** Pointing `figures` at a list field passes `fes lint` with no finding and projects no rows, so `quantifiable.value>=0` returns `total=0`. The same check should cover `entries` and `slots`.
+Item identity is settled in code: a row's slot is `claims[<id>]` when the item has a string `id`, otherwise `claims[<index>]`, which changes when items are reordered. The two open questions below were left out of scope.
 
-Item identity is settled in code: a row's slot is `claims[<id>]` when the item has a string `id`, otherwise `claims[<index>]`, which changes when items are reordered.
 
 ## Problem (as filed)
 
