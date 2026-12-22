@@ -39,13 +39,13 @@ tags:
 - 3-pillar coding-agent `README.md` opening with plain-Markdown familiarity and quick demo.
 - Expanded 6-step `fes demo` (including `fes status` and `fes edit`), `fes serve` token copy hint, reusable `fes-lint` GitHub Action, `render-homebrew-formula.py`, `pack:` schema key, and parameterless `orient_profiles`.
 
-## Status (checked 2026-12-21, main @ 927d761)
+## Status (checked 2026-12-22)
 
-No tag or GitHub Release exists yet. `.github/workflows/release.yml` builds macOS and Linux only. No workflow in this repo runs the `fes-lint` Action against `fes2/kb` yet.
+`v0.1.0` is published from `main` (`060227a`) with Apple silicon and Linux archives, checksums and build records. The installer was run against the live release on x86_64 Linux for both variants. `Formula/fes2.rb` installs the prebuilt binaries. No workflow in this repo runs the `fes-lint` Action against `fes2/kb` yet.
 
 ## Remaining Scope
 
-1. **Tag & publish `v0.1.0` distribution:** Tag `v0.1.0` with prebuilt macOS (`arm64`) and Linux (`x86_64`, `aarch64`) GitHub Release tarballs (semantic + lean variants), update `brew install` tap to serve bottled binaries, and verify `cargo-binstall` + `curl | sh` installation without a Rust compiler.
+1. **Check the other install routes on the live release:** `brew install markramm/fes2/fes2` and `cargo binstall`, each on a machine without a Rust compiler.
 2. **Publish ADR-0005 hallway benchmark proof:** Add a reproducible benchmark note/table comparing raw-grep/file-read coding-agent loops vs. `fes orient` + `fes query` + `fes meta stale-diff` on token spend, latency, and stale-claim catch rate.
 3. *(Optional polish)* Keep `fes serve --open` loopback auth ergonomics smooth alongside `fes status`/`edit` in `fes demo`.
 
