@@ -1,2 +1,0 @@
-- The queue no longer waits for a product, ADR or other long-lived entry to be retired. `depends_on` blocks an item only while its target is an unfinished work item (a `claimable` type), in `queue ready`, `check-ready`, `claim` and `pull-next`. `blocked_by` is unchanged: use it to wait for such an entry.
-- `fes lint` has a new warning, `unclearable_blocker`, for a blocking link whose target can never reach a settled state.

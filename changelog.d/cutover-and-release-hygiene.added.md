@@ -1,1 +1,0 @@
-Complete v1-to-v2 cutover hardening (meta-format v1 conformance vectors, split sub-keys, write-through claim/locking safety, and v1 ID/type-alias compatibility) alongside protected-pins CI enforcement, a macOS CI job for filesystem and locking behavior, `changelog.d/` release rehearsal (`scripts/release`), and cross-worktree `scripts/heavy_lock`.

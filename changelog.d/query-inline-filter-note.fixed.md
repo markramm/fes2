@@ -1,1 +1,0 @@
-`fes query "type:task status:open"` still searches the text, but `filters_dropped` now lists each inline `field:value` filter with the `-t`, `--tag`, or `--where` form that would apply it (CLI, HTTP, and MCP).
