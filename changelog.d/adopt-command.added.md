@@ -1,0 +1,1 @@
+Add non-destructive `fes adopt` (`--dry-run` by default, `--write` creates `kb.yaml` without overwriting or touching `.md` files) to inspect existing plain-Markdown, Obsidian, or Pyrite vaults and propose a valid starter `kb.yaml` v2.

@@ -25,6 +25,7 @@ Task-oriented map of FeS2 (`fes2` / `fes`) documentation across user guides, wir
 | [`docs/proviso-integration.md`](proviso-integration.md) | Fact-checkers & research engineers | Composing FeS2 with [Proviso](https://github.com/pyrite-wiki/proviso): verifiable captures, `fes meta sweep --from-proviso`, typed epistemic outcomes, archive digests, and `set -o pipefail` capture idioms |
 | [`docs/fes-lint-action.md`](fes-lint-action.md) | Maintainers & CI authors | Reusable `fes lint` GitHub Action: PR annotations for broken links, schema errors and stale claims; inputs, outputs, and `v0.1.0` packaging consistency |
 | [`docs/adr-0005-benchmark.md`](adr-0005-benchmark.md) | Evaluators & agent builders | Reproducible ADR-0005 benchmark (`benches/adr0005_loop_benchmark.py`): raw grep/read vs. `fes orient`, `query` + `links`, and `meta stale-diff` on tokens, latency, and stale-claim catch rate |
+| [`docs/org-transfer-checklist.md`](org-transfer-checklist.md) | Maintainers | Single-switch checklist for updating manifests, scripts, templates, and docs for `markramm/fes2` → `pyrite-wiki/fes2` |
 
 ---
 

@@ -2,6 +2,7 @@
 //!
 //! Physically isolated from `rusqlite` and `fes2-patch` by Cargo workspace DAG rules (ADR-0006 §1).
 
+mod cli_adopt;
 pub mod cli_args;
 pub mod cli_artifact_args;
 mod cli_batch;
@@ -43,6 +44,7 @@ mod daemon_http_assets_fs;
 pub mod daemon_http_cors;
 mod daemon_http_discovery;
 mod daemon_http_inspector;
+mod daemon_http_inspector_a11y;
 mod daemon_http_inspector_ui;
 mod daemon_http_rpc;
 mod daemon_http_sse;
@@ -395,6 +397,7 @@ fn dispatch_transport_command(cmd: &Commands, ctx: &TransportCtx<'_>) -> Option<
             ctx.explicit_format,
         )),
         Commands::Batch => Some(cli_batch::run_batch_stdin(ctx.cwd, ctx.explicit_cwd)),
+        Commands::Adopt(args) => Some(cli_adopt::run_adopt_command(args, ctx.cwd, ctx.format)),
         Commands::Demo { dir } => Some(cli_demo::run_demo_command(
             dir.as_deref(),
             ctx.cwd,
@@ -496,6 +499,7 @@ fn dispatch_setup_and_daemon(cmd: &Commands, ctx: &TransportCtx<'_>) -> Option<i
         | Commands::Edit(_)
         | Commands::Complete(_)
         | Commands::Batch
+        | Commands::Adopt(_)
         | Commands::Demo { .. }
         | Commands::Mcp(_)
         | Commands::Version

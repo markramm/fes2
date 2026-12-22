@@ -87,6 +87,7 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
             dry_run,
         })),
         Commands::Batch
+        | Commands::Adopt(_)
         | Commands::Demo { .. }
         | Commands::Status(_)
         | Commands::Pulse(_)
@@ -175,6 +176,7 @@ fn into_core_request(cmd: Commands, base_cwd: &Path) -> Result<Request, FesError
         | Commands::Delete { .. }
         | Commands::Commit { .. }
         | Commands::Batch
+        | Commands::Adopt(_)
         | Commands::Demo { .. }
         | Commands::Status(_)
         | Commands::Pulse(_)

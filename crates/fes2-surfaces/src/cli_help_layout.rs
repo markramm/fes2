@@ -30,6 +30,7 @@ const WORKFLOW_COMMANDS: &[&str] = &["queue", "meta", "artifact", "commit", "syn
 
 const SETUP_COMMANDS: &[&str] = &[
     "init",
+    "adopt",
     "demo",
     "kb",
     "library",
