@@ -1,9 +1,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use crate::common;
-
 #[cfg(unix)]
-use common::Fes;
+use crate::common::Fes;
 use fes2_surfaces::daemon_registry::{register_daemon, unregister_daemon, DaemonRegistryEntry};
 use serde_json::Value;
 use tempfile::TempDir;
