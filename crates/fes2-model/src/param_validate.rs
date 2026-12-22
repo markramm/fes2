@@ -309,6 +309,13 @@ fn validate_query_request(req: &QueryRequest) -> Result<(), FesError> {
             .is_some_and(|g| !g.trim().is_empty());
     validate_query_limit(req.limit, allow_zero)?;
     validate_query_offset(req.offset)?;
+    if let Some(min_score) = req.min_score {
+        crate::schema_search::validate_semantic_min_score(
+            min_score,
+            ErrorCode::InvalidArgument,
+            "query 'min_score'",
+        )?;
+    }
     if let Some(since) = req
         .since
         .as_deref()

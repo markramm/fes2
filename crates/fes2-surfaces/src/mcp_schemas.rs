@@ -175,6 +175,7 @@ fn kb_query_tool() -> Value {
                 "text": str_prop("Query text (omit to filter only)."),
                 "mode": { "type": "string", "enum": VALID_SEARCH_MODES, "description": "'lexical' (default), 'semantic' or 'hybrid'." },
                 "rerank": bool_prop("Cross-encoder rerank."),
+                "min_score": { "type": "number", "minimum": -1.0, "maximum": 1.0, "description": "Cosine cutoff for semantic/hybrid (default 0.38)." },
                 "entry_type": alias(str_prop("Single entry type.")),
                 "entry_types": list_prop("Entry types (OR-matched)."),
                 "exclude_types": list_prop("Entry types to exclude."),

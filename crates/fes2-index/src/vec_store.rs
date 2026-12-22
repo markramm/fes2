@@ -23,6 +23,7 @@ pub struct VecSyncStats {
 
 #[derive(Debug, Clone)]
 pub struct SemanticEntryHit {
+    pub kb: String,
     pub entry_rowid: i64,
     pub cos_sim: f64,
     pub char_start: usize,

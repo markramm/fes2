@@ -81,6 +81,8 @@ pub struct QueryRequest {
     pub text: Option<String>,
     pub mode: SearchMode,
     pub rerank: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_score: Option<f64>,
     pub entry_type: Option<String>,
     pub entry_types: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -115,6 +117,7 @@ impl Default for QueryRequest {
             text: None,
             mode: SearchMode::Lexical,
             rerank: false,
+            min_score: None,
             entry_type: None,
             entry_types: Vec::new(),
             exclude_types: Vec::new(),

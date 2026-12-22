@@ -26,6 +26,7 @@ struct BatchQueryOverride {
     text: Option<String>,
     mode: Option<SearchMode>,
     rerank: Option<bool>,
+    min_score: Option<f64>,
     entry_type: Option<String>,
     entry_types: Option<Vec<String>>,
     exclude_types: Option<Vec<String>>,
@@ -245,6 +246,9 @@ fn merge_override(base: &QueryRequest, mut ov: BatchQueryOverride) -> QueryReque
     }
     if let Some(rerank) = ov.rerank.take() {
         req.rerank = rerank;
+    }
+    if let Some(min_score) = ov.min_score.take() {
+        req.min_score = Some(min_score);
     }
     if ov.entry_type.is_some() || ov.entry_types.is_some() {
         req.entry_type = ov.entry_type.take();

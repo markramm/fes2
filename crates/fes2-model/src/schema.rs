@@ -443,6 +443,7 @@ impl KbSchema {
         schema.unknown_field_types =
             crate::schema_compat::collect_unknown_field_types(&schema.types);
         let _ = parse_cold_copy_strip_sections_yaml(raw)?;
+        let _ = schema.search_config()?;
         schema.validate_self()?;
         Ok(schema)
     }

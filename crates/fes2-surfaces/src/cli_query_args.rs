@@ -89,6 +89,9 @@ pub struct QueryArgs {
     /// Rescore top candidates (up to 64) with the cross-encoder reranker (replaces hit scores with raw cross-encoder logits)
     #[arg(long = "rerank")]
     pub rerank: bool,
+    /// Minimum cosine similarity cutoff for `semantic` / `hybrid` search (`[-1.0, 1.0]`, overrides `kb.yaml` `search.semantic.min_score` and the default `0.38`)
+    #[arg(long = "min-score", allow_hyphen_values = true)]
+    pub min_score: Option<f64>,
     /// Restrict search to specific KB(s)
     #[arg(short = 'k', long = "kb")]
     pub kbs: Vec<String>,

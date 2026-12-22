@@ -125,6 +125,7 @@ fn build_query(obj: &Obj) -> Result<Request, FesError> {
         None => SearchMode::Lexical,
     };
     let rerank = opt_bool(obj, "rerank")?.unwrap_or(false);
+    let min_score = crate::mcp_args::opt_f64(obj, "min_score")?;
     let where_clauses = parse_mcp_where_clauses(obj)?;
     let epistemic_filter = match opt_str(obj, "epistemic")? {
         Some(raw) => Some(parse_epistemic_state(&raw)?),
@@ -152,6 +153,7 @@ fn build_query(obj: &Obj) -> Result<Request, FesError> {
         text: opt_str(obj, "text")?,
         mode,
         rerank,
+        min_score,
         entry_type,
         entry_types,
         exclude_types: opt_str_list(obj, "exclude_types")?,

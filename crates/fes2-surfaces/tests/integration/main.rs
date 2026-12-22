@@ -150,6 +150,8 @@ mod m4_pack_cards_and_convergence_record;
 mod m4_param_parity_matrix;
 #[path = "../m4_replace_body_surfaces.rs"]
 mod m4_replace_body_surfaces;
+#[path = "../m4_semantic_min_score_surfaces.rs"]
+mod m4_semantic_min_score_surfaces;
 #[path = "../m4_stale_diff_and_proviso_rpc.rs"]
 mod m4_stale_diff_and_proviso_rpc;
 #[path = "../m4_user_kb_compat_corpus.rs"]

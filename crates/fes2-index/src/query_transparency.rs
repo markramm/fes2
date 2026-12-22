@@ -20,6 +20,7 @@ pub(crate) struct FullOutcomeParts {
     pub reranked: bool,
     pub has_unembedded: bool,
     pub has_any_embedded: bool,
+    pub effective_min_score: Option<String>,
 }
 
 pub(crate) fn build_full_query_outcome(
@@ -38,6 +39,7 @@ pub(crate) fn build_full_query_outcome(
         has_unembedded: parts.has_unembedded,
         has_any_embedded: parts.has_any_embedded,
         reranked: parts.reranked,
+        effective_min_score: parts.effective_min_score.as_deref(),
         sort_spec,
         total: parts.total,
         returned_hits: parts.hits.len(),
@@ -71,6 +73,7 @@ pub(crate) struct TransparencyInputs<'a> {
     pub has_unembedded: bool,
     pub has_any_embedded: bool,
     pub reranked: bool,
+    pub effective_min_score: Option<&'a str>,
     pub sort_spec: &'a SortSpec,
     pub total: usize,
     pub returned_hits: usize,
@@ -122,6 +125,17 @@ fn collect_mode_and_rerank(
     let req = inp.req;
     if inp.has_text {
         applied.push(format!("mode={}", req.mode.as_str()));
+        let degraded_no_embeddings =
+            req.mode != SearchMode::Lexical && inp.has_unembedded && !inp.has_any_embedded;
+        if degraded_no_embeddings {
+            if inp.effective_min_score.is_some() {
+                dropped.push("min_score (ignored: degraded to lexical)".to_owned());
+            }
+        } else if let Some(ms) = inp.effective_min_score {
+            applied.push(ms.to_owned());
+        } else if req.min_score.is_some() && req.mode == SearchMode::Lexical {
+            dropped.push("min_score (ignored: lexical mode)".to_owned());
+        }
         if req.mode != SearchMode::Lexical && inp.has_unembedded {
             if !inp.has_any_embedded {
                 match req.mode {
@@ -151,6 +165,9 @@ fn collect_mode_and_rerank(
             }
         }
     } else {
+        if req.min_score.is_some() {
+            dropped.push("min_score (ignored: no text query)".to_owned());
+        }
         if req.mode != SearchMode::Lexical {
             dropped.push(format!(
                 "mode={} (ignored: no query text)",
@@ -357,6 +374,7 @@ pub(crate) fn empty_query_outcome(
         has_unembedded: false,
         has_any_embedded: false,
         reranked: false,
+        effective_min_score: None,
         sort_spec,
         total: 0,
         returned_hits: 0,

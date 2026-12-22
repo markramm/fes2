@@ -1,0 +1,1 @@
+Make the semantic cosine similarity cutoff configurable per KB (`kb.yaml` `search.semantic.min_score`) and per query (`--min-score` / `min_score` over CLI, MCP, and HTTP), keeping `0.38` as the default and reporting the effective cutoff in `filters_applied`.

@@ -248,6 +248,22 @@ pub(crate) fn opt_u64(obj: &Obj, key: &str) -> Result<Option<u64>, FesError> {
     }
 }
 
+pub(crate) fn opt_f64(obj: &Obj, key: &str) -> Result<Option<f64>, FesError> {
+    match obj.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(n)) => n.as_f64().map(Some).ok_or_else(|| {
+            FesError::new(
+                ErrorCode::InvalidArgument,
+                format!("argument '{key}' must be a finite number"),
+            )
+        }),
+        Some(_) => Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("argument '{key}' must be a number"),
+        )),
+    }
+}
+
 pub(crate) fn opt_usize(obj: &Obj, key: &str) -> Result<Option<usize>, FesError> {
     opt_u64(obj, key)?
         .map(|v| {
