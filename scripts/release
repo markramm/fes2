@@ -227,14 +227,18 @@ def load_changelog_fragments(
     version: str,
     release_date: str,
     *,
-    untagged_dry_run: bool = False,
+    dry_run: bool = False,
+    tag_exists: bool = False,
 ) -> tuple[dict[str, Any], list[dict[str, str]], str]:
+    # Between a release and the next version bump, a dry run previews what has been added since.
+    already_released = False
     changelog_path = repo_root / "CHANGELOG.md"
     if changelog_path.is_file():
         existing_text = changelog_path.read_text(encoding="utf-8")
-        if changelog_has_version(existing_text, version):
+        already_released = dry_run and tag_exists and changelog_has_version(existing_text, version)
+        if changelog_has_version(existing_text, version) and not already_released:
             pending = [p.name for p in (repo_root / "changelog.d").glob("*.md") if p.name != "README.md"]
-            if untagged_dry_run and not pending:
+            if dry_run and not pending:
                 return (
                     {
                         "name": "changelog_fragments",
@@ -306,7 +310,7 @@ def load_changelog_fragments(
             "",
         )
 
-    lines = [f"## [{version}] - {release_date}", ""]
+    lines = ["## [Unreleased]" if already_released else f"## [{version}] - {release_date}", ""]
     if not fragments:
         lines.append("_No unreleased changelog fragments found in `changelog.d/`._")
         lines.append("")
@@ -329,6 +333,16 @@ def load_changelog_fragments(
             lines.append("")
 
     preview = "\n".join(lines).rstrip() + "\n"
+    if already_released:
+        return (
+            {
+                "name": "changelog_fragments",
+                "status": "warn",
+                "detail": f"{version} is already released; {len(fragments)} fragment(s) wait for the next version",
+            },
+            fragments,
+            preview,
+        )
     if not fragments:
         return (
             {
@@ -745,7 +759,7 @@ def main(argv: list[str] | None = None) -> int:
     today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
     tag_exists = any(c["name"] == "git_tag_available" and "already exists" in c["detail"] for c in checks)
     frag_check, fragments, preview = load_changelog_fragments(
-        repo_root, version, today, untagged_dry_run=not execute and not tag_exists
+        repo_root, version, today, dry_run=not execute, tag_exists=tag_exists
     )
     checks.append(frag_check)
 

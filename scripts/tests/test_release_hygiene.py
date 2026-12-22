@@ -645,15 +645,45 @@ class TestReleaseScript(unittest.TestCase):
             kept_readme = run_cmd(["git", "show", "v0.2.0:changelog.d/README.md"], cwd=repo)
             self.assertEqual(kept_readme.returncode, 0)
 
-            # Re-running rehearsal for 0.2.0 must reject duplicate ## [0.2.0] in CHANGELOG.md
+            # After the release, CI keeps rehearsing 0.2.0 until the version is raised. That must pass,
+            # show what waits for the next version, and still reject an invalid fragment.
+            dry_run = [
+                sys.executable,
+                str(RELEASE_SCRIPT),
+                "--repo-root",
+                str(repo),
+                "--dry-run",
+                "--allow-dirty",
+                "--skip-ci-check",
+                "--format",
+                "json",
+            ]
+            (repo / "changelog.d" / "later.fixed.md").write_text("Fix a later bug.\n", encoding="utf-8")
+            later_res = run_cmd(dry_run)
+            self.assertEqual(later_res.returncode, 0, msg=later_res.stdout)
+            later = json.loads(later_res.stdout)
+            later_checks = {c["name"]: c for c in later["checks"]}
+            self.assertEqual(later_checks["changelog_fragments"]["status"], "warn")
+            self.assertIn("already released; 1 fragment(s)", later_checks["changelog_fragments"]["detail"])
+            self.assertIn("## [Unreleased]", later["changelog_preview"])
+            self.assertIn("Fix a later bug.", later["changelog_preview"])
+            (repo / "changelog.d" / "bad.nope.md").write_text("Oops.\n", encoding="utf-8")
+            self.assertNotEqual(run_cmd(dry_run).returncode, 0)
+            (repo / "changelog.d" / "bad.nope.md").unlink()
+            (repo / "changelog.d" / "later.fixed.md").unlink()
+
+            # Releasing 0.2.0 again must reject duplicate ## [0.2.0] in CHANGELOG.md
             dup_res = run_cmd(
                 [
                     sys.executable,
                     str(RELEASE_SCRIPT),
                     "--repo-root",
                     str(repo),
-                    "--dry-run",
+                    "--execute",
+                    "--no-tag",
                     "--skip-ci-check",
+                    "--fes-bin",
+                    str(fake_fes),
                     "--format",
                     "json",
                 ]
