@@ -55,6 +55,20 @@ jobs:
           fi
           echo "public-hygiene: OK"
 
+  fes-lint:
+    name: FeS2 KB Lint (Action)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/fes-lint
+        with:
+          kb-path: kb
+          fail-on: warning
+          version: v0.1.0
+          variant: lexical
+          install-method: release
+
   docs-checks:
     name: KB Lint & Doc Tests (docs-only changes)
     needs: lint-and-hygiene
@@ -163,7 +177,7 @@ jobs:
   # The one check to require in branch protection: it reports whichever path ran.
   ci-result:
     name: CI Result
-    needs: [lint-and-hygiene, docs-checks, checks]
+    needs: [lint-and-hygiene, fes-lint, docs-checks, checks]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -171,12 +185,14 @@ jobs:
       - name: Require the checks this change needed
         env:
           LINT: ${{ needs.lint-and-hygiene.result }}
+          FES_LINT: ${{ needs.fes-lint.result }}
           CODE: ${{ needs.lint-and-hygiene.outputs.code }}
           DOCS: ${{ needs.docs-checks.result }}
           BUILD: ${{ needs.checks.result }}
         run: |
-          echo "lint=$LINT code=$CODE docs-checks=$DOCS build-and-test=$BUILD"
+          echo "lint=$LINT fes-lint=$FES_LINT code=$CODE docs-checks=$DOCS build-and-test=$BUILD"
           [ "$LINT" = success ] || exit 1
+          [ "$FES_LINT" = success ] || exit 1
           if [ "$CODE" = false ]; then
             [ "$DOCS" = success ]
           else
