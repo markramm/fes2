@@ -237,6 +237,7 @@ fn build_lint(obj: &Obj) -> Result<Request, FesError> {
         limit,
         permissive: opt_bool(obj, "permissive")?.unwrap_or(false),
         summary,
+        ungrouped: opt_bool(obj, "ungrouped")?.unwrap_or(false),
     }))
 }
 

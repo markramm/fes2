@@ -358,13 +358,23 @@ fn parse_quantifiable(val: &Value) -> QuantifiableBinding {
         return QuantifiableBinding::default();
     };
     let mut entries = Vec::new();
+    let mut unsupported_lists = Vec::new();
     for key in ["entries", "figures", "slots"] {
-        if let Some(seq) = map.get(key).and_then(Value::as_array) {
-            for item in seq {
-                if let Some(sub) = item.as_object() {
-                    entries.push(parse_quantity_slot(sub));
+        let mut unsupported = false;
+        match map.get(key) {
+            None | Some(Value::Null) => {}
+            Some(Value::Array(seq)) => {
+                for item in seq {
+                    match item.as_object() {
+                        Some(sub) => entries.push(parse_quantity_slot(sub)),
+                        None => unsupported = true,
+                    }
                 }
             }
+            Some(_) => unsupported = true,
+        }
+        if unsupported {
+            unsupported_lists.push(key.to_owned());
         }
     }
     let mut inline_slot = parse_quantity_slot(map);
@@ -374,6 +384,7 @@ fn parse_quantifiable(val: &Value) -> QuantifiableBinding {
     QuantifiableBinding {
         inline: has_inline.then_some(inline_slot),
         entries,
+        unsupported_lists,
         is_mapping: true,
         extra: top_extra,
     }

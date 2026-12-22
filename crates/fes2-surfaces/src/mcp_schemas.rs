@@ -293,7 +293,8 @@ fn read_graph_tools() -> Vec<Value> {
                     "min_severity": { "type": "string", "enum": VALID_LINT_SEVERITIES, "description": "Minimum severity." },
                     "limit": { "type": "integer", "minimum": MIN_LINT_LIMIT, "maximum": MAX_LINT_LIMIT, "description": "Max findings, errors first (default 50)." },
                     "permissive": bool_prop("Downgrade soft violations."),
-                    "summary": bool_prop("Per-KB rollup.")
+                    "summary": bool_prop("Per-KB rollup."),
+                    "ungrouped": bool_prop("One warning per entry, not per field.")
                 },
                 "additionalProperties": false
             }),

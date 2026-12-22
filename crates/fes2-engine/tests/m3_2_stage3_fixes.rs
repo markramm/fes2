@@ -115,6 +115,7 @@ fn nested_ref_target_types_are_checked_by_lint_and_ref_list_rejects_non_strings(
         limit: None,
         permissive: false,
         summary: false,
+        ungrouped: false,
     }))?
     else {
         panic!("expected Lint outcome");
@@ -226,6 +227,7 @@ fn unique_while_open_conflict_has_violation_and_non_empty_false_allows_empty_lis
         limit: None,
         permissive: false,
         summary: false,
+        ungrouped: false,
     }))?
     else {
         panic!("expected Lint outcome");

@@ -314,6 +314,8 @@ protocols:
 ```
 
 - **Ephemeral vs. write-through claims:** Ephemeral WAL leases (`write_through: false`) are stored only in `<cache_dir>/leases.db` and are **single-host / single-`FES2_CACHE_DIR` only**. Enable `write_through: true` (or pass `--durable`) for dual-running with v1 tools or multi-sandbox workers with distinct `FES2_CACHE_DIR` directories: claims serialize through `.kb/.write.lock`, CAS-patch `status` and `assignee` directly into the entry's frontmatter, and record TTL expiry in `.kb/meta/`.
+- **What a claim is for:** An ephemeral lease coordinates agents on **one machine**. A second machine with a clone of the KB has its own lease store, so both can claim the same entry. `queue claim`, `queue pull-next`, `queue board`, and `orient --claim` say where each lease is recorded, and warn when the KB has a Git remote. Durable claims reach other machines only after a commit, push, and pull; two made before that show up as a merge conflict. Claims suit work that is safe to do twice. For anything that must happen exactly once, use a dedicated queue or a person's approval.
+- **Never put the cache on a network filesystem** (NFS, SMB, or a synced folder). SQLite WAL is not safe there: the lease store can be corrupted, or two workers can get the same claim. Give each machine its own `FES2_CACHE_DIR` on a local disk.
 - **Declarative dispatch rules:** `exclude_id_prefixes`, `exclude_types`, `exclude_assignees` (supporting `*`/`?` globs), `exclude_if_present` (treating `false`, `null`, `""`, and `[]` as absent), `exclude_fields`, and `exclude_blocked` are evaluated consistently across `queue ready`, `queue pull-next`, `queue retest-due`, `queue check-ready`, `queue claim`, and `orient --claim`.
 - **What counts as a blocker:** `blocked_by` waits for every target to reach a settled state, whatever its type. `depends_on` waits only for targets whose own type is `claimable`; a target with a lifecycle but no `claimable` protocol (a product, ADR, or component) never keeps an item out of the queue, and neither does a missing target. To wait for such an entry, link it with `blocked_by`.
 - **`unclearable_blocker`** (`fes lint` warning): an open item has a blocking link whose target can never settle, because its type has no settled state or no transition path leads from its current state to one.
@@ -334,6 +336,8 @@ protocols:
     # end: effective_until
 ```
 
+To index the dates in a list-of-objects field, use `each:` ([below](#each-one-row-per-item-of-a-list-field)).
+
 ### `locatable` (Geographic & Jurisdiction Indexing)
 
 Bind any subset of `lat`, `lon`, `place`, `address`, `country`, `region` (alias `state`), `subregion`, and `code` (alias `fips`), plus optional `slot`:
@@ -352,7 +356,7 @@ protocols:
 
 ### `quantifiable` & `financial` (Fixed-Point Numeric Projections & Aggregations)
 
-Bind a single figure or a list under `entries` / `figures` / `slots`. Supports `value` (or `amount`), `unit` (or `currency`), `kind` (or `kind_literal`), `summable` (defaults to `false` for `rate`/`ratio`/`percent`/`pct`/`per_diem`, otherwise `true`), `as_of`, `period` (or `fiscal_year`), `denominator`, and `slot`:
+Bind a single figure, or write a fixed list of bindings under `entries` / `figures` / `slots`. Each binding supports `value` (or `amount`), `unit` (or `currency`), `kind` (or `kind_literal`), `summable` (defaults to `false` for `rate`/`ratio`/`percent`/`pct`/`per_diem`, otherwise `true`), `as_of`, `period` (or `fiscal_year`), `denominator`, and `slot`:
 
 ```yaml
 protocols:
@@ -363,6 +367,31 @@ protocols:
     period: fiscal_year
     summable: true
 ```
+
+`entries`, `figures` and `slots` hold bindings, not the name of a list field. `figures: claims` indexes nothing, so `fes lint` reports it as an error. For a list field, use `each:`.
+
+#### `each:` (One Row per Item of a List Field)
+
+`quantifiable`, `financial` and `temporal` can index a list-of-objects field, such as a `claims` list with an entry-specific number of figures and dates:
+
+```yaml
+protocols:
+  quantifiable:
+    each: claims              # list-of-objects field on the entry
+    when: { type: figure }    # optional: only items whose keys have these values
+    value: value              # item keys, not entry fields
+    unit: unit
+  temporal:
+    each: claims
+    when: { type: date }
+    point: value
+```
+
+- Every matching item gives one row. An item is skipped when `value` is not a number or `point` is not a date; text such as `"$766 million"` is not parsed.
+- `when` needs every listed key to match. Text is compared without case.
+- A row's slot is `claims[<id>]` when the item has a text `id`, otherwise `claims[<index>]`. An index changes when items are reordered.
+- An `each:` binding can also be one of the bindings under `entries` / `figures` / `slots`.
+- A list field bound to a single-value slot (`value: claims`) is refused with `SCHEMA_MISMATCH`.
 
 ### `identifiable`, `connective`, `synthesizing` & `verifiable`
 

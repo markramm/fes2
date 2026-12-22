@@ -12,6 +12,7 @@ pub mod glob;
 pub mod id;
 pub mod jcs;
 pub mod json_schema;
+pub mod lease;
 pub mod meta;
 pub mod meta_decl;
 mod meta_decl_tolerant;
@@ -73,6 +74,7 @@ pub use jcs::{
     compute_item_value_hash, jcs_serialize, jcs_sha256_value_hash, parse_yaml_to_jcs_json,
     strip_closed_split_keys,
 };
+pub use lease::{LeaseRecord, LeaseScope};
 pub use meta::{
     MetaAnchorTarget, MetaIngestProvisoRequest, MetaInlineOutcome, MetaInlineRequest, MetaKind,
     MetaRecord, MetaStaleDiffOutcome, MetaStaleDiffRequest, ProvisoIngestMode, StaleAnchorDiff,
@@ -111,10 +113,10 @@ pub use protocol_bindings::{
     SynthesizingBinding, TemporalBinding, VerifiableBinding,
 };
 pub use queue::{
-    AuthMode, CommitOutcome, CommitRequest, LeaseOutcome, LeaseRecord, Principal, PulseEvent,
-    QueueBoardOutcome, QueueBoardRequest, QueueClaimRequest, QueueHeartbeatRequest, QueueItem,
-    QueuePulseOutcome, QueuePulseRequest, QueueReadyOutcome, QueueReadyRequest,
-    QueueReleaseRequest, QueueTransitionRequest, RpcEnvelope,
+    AuthMode, CommitOutcome, CommitRequest, LeaseOutcome, Principal, PulseEvent, QueueBoardOutcome,
+    QueueBoardRequest, QueueClaimRequest, QueueHeartbeatRequest, QueueItem, QueuePulseOutcome,
+    QueuePulseRequest, QueueReadyOutcome, QueueReadyRequest, QueueReleaseRequest,
+    QueueTransitionRequest, RpcEnvelope,
 };
 pub use queue_workflows::{
     QueueAbsorbRequest, QueueAskItem, QueueAskSpec, QueueAsksOutcome, QueueAsksRequest,

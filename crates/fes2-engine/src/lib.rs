@@ -4,6 +4,7 @@
 mod authz;
 mod fs_atomic;
 mod fs_lock;
+mod lease_scope;
 mod library;
 pub mod library_archives;
 mod library_archives_parse;
@@ -80,6 +81,7 @@ mod validate_state_rules;
 
 pub use authz::{AllowAllAuthorizer, Authorizer, ScopedLibrary};
 pub use fs_lock::ensure_kb_gitignore_entries;
+pub use lease_scope::dir_has_git_remote;
 pub use library::{
     declared_list_fields_for_create, discover_library, discover_library_roots,
     discover_library_with_explicit_cwd, KbHandle, LibraryContext,

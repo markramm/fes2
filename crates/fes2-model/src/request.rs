@@ -343,6 +343,8 @@ pub struct LintRequest {
     /// Return the per-KB rollup only: `findings` is empty (and `truncated` set when any were
     /// omitted) unless `limit` asks for a sample. Text/markdown views never list findings.
     pub summary: bool,
+    /// List an undeclared field once per entry instead of once per type and field.
+    pub ungrouped: bool,
 }
 
 macro_rules! define_request_enum {

@@ -1,5 +1,6 @@
 use crate::epistemic::EpistemicState;
 use crate::error::FesError;
+use crate::lease::LeaseRecord;
 use crate::meta::MetaRecord;
 use crate::outcome::Outcome;
 use crate::param_bounds::parse_iso_date_or_rfc3339_utc;
@@ -44,19 +45,6 @@ impl Principal {
             auth_mode: AuthMode::Token,
         }
     }
-}
-
-/// Ephemeral worker claim lease stored strictly in SQLite WAL (ADR-0001 §1, ADR-0002 §2).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct LeaseRecord {
-    pub kb: String,
-    pub id: String,
-    pub worker_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub run_id: Option<String>,
-    pub claimed_at: DateTime<Utc>,
-    pub heartbeat_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
 }
 
 fn default_queue_limit() -> usize {
@@ -269,6 +257,9 @@ pub struct QueueBoardOutcome {
     pub active_leases: Vec<LeaseRecord>,
     pub ready_count: usize,
     pub proposed_count: usize,
+    /// Set when other machines cannot see a lease in this reply.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 impl QueueBoardOutcome {
@@ -323,6 +314,9 @@ impl Serialize for QueueBoardOutcome {
         if self.summary {
             field_count += 1;
         }
+        if !self.warnings.is_empty() {
+            field_count += 1;
+        }
         let mut state = serializer.serialize_struct("QueueBoardOutcome", field_count)?;
         state.serialize_field("library", &self.library)?;
         if !self.lane_order.is_empty() {
@@ -338,6 +332,9 @@ impl Serialize for QueueBoardOutcome {
         state.serialize_field("active_leases", &self.active_leases)?;
         state.serialize_field("ready_count", &self.ready_count)?;
         state.serialize_field("proposed_count", &self.proposed_count)?;
+        if !self.warnings.is_empty() {
+            state.serialize_field("warnings", &self.warnings)?;
+        }
         state.end()
     }
 }
@@ -357,6 +354,9 @@ pub struct LeaseOutcome {
     pub action: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lease: Option<LeaseRecord>,
+    /// Set when other machines cannot see a lease in this reply.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

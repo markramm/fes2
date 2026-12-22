@@ -341,6 +341,7 @@ fn noop_release_suppresses_sse_and_migrate_text_shows_summary() {
         id: "rpc-task".into(),
         action: "noop".into(),
         lease: None,
+        warnings: Vec::new(),
     });
     assert!(event_for_request(&noop_req, &noop_out).is_none());
 
@@ -350,6 +351,7 @@ fn noop_release_suppresses_sse_and_migrate_text_shows_summary() {
         id: "rpc-task".into(),
         action: "released".into(),
         lease: None,
+        warnings: Vec::new(),
     });
     assert!(event_for_request(&noop_req, &rel_out).is_some());
 

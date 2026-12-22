@@ -177,6 +177,7 @@ fn tolerant_meta_reads_preserve_contested_and_verified_while_lint_flags_corrupt_
             limit: None,
             permissive: false,
             summary: false,
+            ungrouped: false,
         }))
         .unwrap()
     else {
@@ -559,6 +560,7 @@ fn tombstoned_meta_with_torn_tail_skips_orphan_meta_and_corrupt_tombstone_blocks
             limit: None,
             permissive: false,
             summary: false,
+            ungrouped: false,
         }))
         .unwrap()
     else {

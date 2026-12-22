@@ -213,6 +213,10 @@ pub(crate) fn render_lint_markdown(l: &LintOutcome) -> String {
             ));
         }
     }
+    if l.has_grouped_findings() {
+        lines.push(String::new());
+        lines.push("_Grouped by type and field; `--ungrouped` lists every entry._".to_owned());
+    }
     lines.join("\n")
 }
 

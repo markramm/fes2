@@ -87,6 +87,7 @@ pub(crate) fn exec_library_summary_orient(
         sections,
         left_out: Vec::new(),
         unreadable_kbs: scoped_orient_unreadable(scoped, req.kb.as_deref()),
+        warnings: Vec::new(),
     })
 }
 
@@ -356,6 +357,7 @@ pub(crate) fn finish_single_arg_orient(
         sections,
         left_out,
         unreadable_kbs,
+        warnings: Vec::new(),
     })
 }
 
@@ -487,5 +489,8 @@ pub(crate) fn maybe_claim_orient_lease(
             durable: req.claim_durable,
         },
     )?;
-    Ok(Some(claimed.lease))
+    Ok(Some(crate::lease_scope::with_lease_scope(
+        handle,
+        claimed.lease,
+    )))
 }

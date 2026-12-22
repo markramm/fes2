@@ -140,6 +140,9 @@ fn render_agent_query(q: &QueryOutcome) -> String {
             q.total - q.hits.len()
         ));
     }
+    for note in &q.filters_dropped {
+        lines.push(format!("filter_dropped: {}", s_in(note)));
+    }
     lines.join("\n")
 }
 
@@ -148,12 +151,14 @@ fn render_agent_pull_next(p: &QueuePullNextOutcome, view: RenderView) -> String 
         return format!("claimed=false library={} ready=0", s_in(&p.library));
     };
     let mut out = format!(
-        "claimed=true ref={} worker={} expires={} title={}",
+        "claimed=true ref={} worker={} expires={} scope=\"{}\" title={}",
         s_in(&item.entry_ref),
         s_in(&lease.worker_id),
         lease.expires_at.to_rfc3339(),
+        lease.scope.label(),
         s_in(&item.title)
     );
+    crate::render_queue::append_warnings_text(&mut out, &p.warnings);
     if let Some(orient) = p.orient.as_deref() {
         out.push_str("\n\n");
         out.push_str(&render_agent_orient(orient, view));

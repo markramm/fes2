@@ -6,17 +6,14 @@ use crate::cli_status_render::render_status_report;
 use crate::daemon_client::try_execute_via_daemon;
 use crate::render::render_error;
 use clap::Args;
-use fes2_engine::{library_which, Engine};
+use fes2_engine::{dir_has_git_remote, library_which, Engine};
 use fes2_model::{
     BrokenLinkBreakdown, ErrorCode, FesError, LeaseRecord, LibraryWhichOutcome, LintRequest,
     OrientRequest, Outcome, Principal, QueueBoardRequest, Request, UnreadableKb,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read as _;
-use std::path::{Path, PathBuf};
-
-const MAX_GIT_CONFIG_BYTES: u64 = 256 * 1024;
+use std::path::Path;
 
 /// CLI arguments for `fes status`.
 #[derive(Debug, Args)]
@@ -349,75 +346,4 @@ fn build_status_hints(
         hints.push(format!("{bin} library diff"));
     }
     hints
-}
-
-/// Fast `<0.1ms` pure-filesystem check for whether `start_dir` sits inside a Git repository
-/// that configures at least one `[remote "..."]` section (supports standard `.git/` and worktrees).
-pub(crate) fn dir_has_git_remote(start_dir: &Path) -> bool {
-    let start = std::fs::canonicalize(start_dir).unwrap_or_else(|_| start_dir.to_path_buf());
-    let Some(git_dir) = find_git_dir(&start) else {
-        return false;
-    };
-    let config_path = resolve_git_config_path(&git_dir);
-    let Ok(file) = std::fs::File::open(config_path) else {
-        return false;
-    };
-    let mut raw = String::new();
-    if file
-        .take(MAX_GIT_CONFIG_BYTES)
-        .read_to_string(&mut raw)
-        .is_err()
-    {
-        return false;
-    }
-    raw.lines()
-        .map(str::trim)
-        .any(|line| line.starts_with("[remote \"") && line.contains("\"]"))
-}
-
-fn find_git_dir(start_dir: &Path) -> Option<PathBuf> {
-    let mut cur = start_dir;
-    loop {
-        let dot_git = cur.join(".git");
-        if dot_git.is_dir() {
-            return Some(dot_git);
-        }
-        if dot_git.is_file() {
-            if let Ok(content) = std::fs::read_to_string(&dot_git) {
-                if let Some(raw_target) = content
-                    .lines()
-                    .find_map(|l| l.trim().strip_prefix("gitdir:"))
-                {
-                    let target = PathBuf::from(raw_target.trim());
-                    return Some(if target.is_absolute() {
-                        target
-                    } else {
-                        cur.join(target)
-                    });
-                }
-            }
-            return None;
-        }
-        cur = cur.parent()?;
-    }
-}
-
-fn resolve_git_config_path(git_dir: &Path) -> PathBuf {
-    let commondir_file = git_dir.join("commondir");
-    if let Ok(raw) = std::fs::read_to_string(&commondir_file) {
-        let rel = raw.trim();
-        if !rel.is_empty() {
-            let common = Path::new(rel);
-            let resolved = if common.is_absolute() {
-                common.to_path_buf()
-            } else {
-                git_dir.join(common)
-            };
-            let common_cfg = resolved.join("config");
-            if common_cfg.is_file() {
-                return common_cfg;
-            }
-        }
-    }
-    git_dir.join("config")
 }

@@ -1,0 +1,2 @@
+- `fes lint` reports an undeclared field once per entry type and field, with `count` and `examples`, instead of once per entry, so `warning_count` is lower on such KBs. Pass `--ungrouped` (`ungrouped` over MCP and HTTP) for one finding per entry.
+- Lint findings always list errors before warnings.

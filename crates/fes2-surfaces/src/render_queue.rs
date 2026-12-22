@@ -1,9 +1,9 @@
 use crate::render_sanitize::sanitize_terminal_inline as s_in;
 use crate::render_style::{format_lease_expiry, styled_status_label};
 use fes2_model::{
-    CommitOutcome, LeaseOutcome, QueueAsksOutcome, QueueBoardOutcome, QueueCheckReadyOutcome,
-    QueueOldestOutcome, QueuePullNextOutcome, QueuePulseOutcome, QueueReadyOutcome,
-    QueueRetestDueOutcome, QueueReviewOutcome, QueueReviewQueueOutcome,
+    CommitOutcome, LeaseOutcome, LeaseRecord, LeaseScope, QueueAsksOutcome, QueueBoardOutcome,
+    QueueCheckReadyOutcome, QueueOldestOutcome, QueuePullNextOutcome, QueuePulseOutcome,
+    QueueReadyOutcome, QueueRetestDueOutcome, QueueReviewOutcome, QueueReviewQueueOutcome,
 };
 
 pub fn render_queue_check_ready_text(c: &QueueCheckReadyOutcome) -> String {
@@ -157,13 +157,15 @@ pub fn render_queue_pull_next_text(p: &QueuePullNextOutcome) -> String {
     match (&p.item, &p.lease) {
         (Some(item), Some(lease)) => {
             let mut out = format!(
-                "[{}] pulled {} (worker={}, {}) — {}",
+                "[{}] pulled {} (worker={}, {}, {}) — {}",
                 s_in(&p.library),
                 s_in(&item.entry_ref),
                 s_in(&lease.worker_id),
                 format_lease_expiry(lease.expires_at),
+                lease.scope.label(),
                 s_in(&item.title)
             );
+            append_warnings_text(&mut out, &p.warnings);
             if let Some(orient) = p.orient.as_deref() {
                 out.push_str("\n\n");
                 out.push_str(&crate::render_orient::render_orient_text(
@@ -222,6 +224,25 @@ fn format_parked_tag(item: &fes2_model::QueueItem) -> String {
     }
 }
 
+/// Counts leases by where they are recorded, or returns `None` when there are none.
+pub(crate) fn summarize_lease_scopes(leases: &[LeaseRecord]) -> Option<String> {
+    let parts: Vec<String> = [LeaseScope::LocalCache, LeaseScope::Durable]
+        .into_iter()
+        .filter_map(|scope| {
+            let n = leases.iter().filter(|l| l.scope == scope).count();
+            (n > 0).then(|| format!("{n} in {}", scope.label()))
+        })
+        .collect();
+    (!parts.is_empty()).then(|| parts.join("; "))
+}
+
+pub(crate) fn append_warnings_text(out: &mut String, warnings: &[String]) {
+    for warning in warnings {
+        out.push_str("\n  warning: ");
+        out.push_str(&s_in(warning));
+    }
+}
+
 pub fn render_queue_board_text(b: &QueueBoardOutcome) -> String {
     render_queue_board_text_styled(b, false)
 }
@@ -234,6 +255,12 @@ pub(crate) fn render_queue_board_text_styled(b: &QueueBoardOutcome, color: bool)
         b.proposed_count,
         b.active_leases.len()
     )];
+    if let Some(scopes) = summarize_lease_scopes(&b.active_leases) {
+        lines.push(format!("  leases: {scopes}"));
+    }
+    for warning in &b.warnings {
+        lines.push(format!("  warning: {}", s_in(warning)));
+    }
     for (lane, items) in b.ordered_lanes() {
         let total = b.lane_totals.get(lane).copied().unwrap_or(items.len());
         lines.push(format!("  [{}] ({total})", s_in(lane)));
@@ -286,15 +313,18 @@ pub(crate) fn render_queue_ready_text_styled(r: &QueueReadyOutcome, color: bool)
 
 pub fn render_lease_text(l: &LeaseOutcome) -> String {
     if let Some(rec) = &l.lease {
-        format!(
-            "[{}] {}:{} {} (worker={}, {})",
+        let mut out = format!(
+            "[{}] {}:{} {} (worker={}, {}, {})",
             s_in(&l.library),
             s_in(&l.kb),
             s_in(&l.id),
             s_in(&l.action),
             s_in(&rec.worker_id),
-            format_lease_expiry(rec.expires_at)
-        )
+            format_lease_expiry(rec.expires_at),
+            rec.scope.label()
+        );
+        append_warnings_text(&mut out, &l.warnings);
+        out
     } else {
         format!(
             "[{}] {}:{} {}",
@@ -405,6 +435,7 @@ mod tests {
             active_leases: Vec::new(),
             ready_count: 0,
             proposed_count: 0,
+            warnings: Vec::new(),
         };
         let rendered = render_queue_board_text(&board);
         let p_prop = rendered.find("[Proposed]").unwrap_or(usize::MAX);

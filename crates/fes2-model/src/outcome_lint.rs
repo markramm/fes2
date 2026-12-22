@@ -76,6 +76,13 @@ pub struct LintFinding {
     pub candidate_kbs: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
+    /// Set on a grouped finding: how many entries it covers. `id` is then null and `path` is
+    /// `kb.yaml`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<usize>,
+    /// The first few entry ids behind a grouped finding.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub examples: Vec<String>,
 }
 
 impl LintFinding {
@@ -98,6 +105,8 @@ impl LintFinding {
             target_kb: None,
             candidate_kbs: Vec::new(),
             hint: None,
+            count: None,
+            examples: Vec::new(),
         }
     }
 }
@@ -128,4 +137,11 @@ pub struct QualifiedLinkDetail {
     pub line: usize,
     pub from: String,
     pub to: String,
+}
+
+impl LintOutcome {
+    /// True when a listed finding covers more than one entry, so `ungrouped` would list more.
+    pub fn has_grouped_findings(&self) -> bool {
+        self.findings.iter().any(|f| f.count.is_some())
+    }
 }

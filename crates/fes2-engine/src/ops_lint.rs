@@ -3,7 +3,7 @@ use crate::library::KbHandle;
 use crate::library_cache::{io_entry_read_error, is_unreadable_error};
 use crate::lint_blockers::lint_unclearable_blockers;
 use crate::lint_links::{classify_broken_link, lint_asset_embeds};
-use crate::lint_schema::{lint_entry_schema_and_links, lint_kb_schema_compat};
+use crate::lint_schema::{lint_entry_schema_and_links, lint_kb_schema_compat, UndeclaredFields};
 use crate::lint_topology::lint_kb_topology;
 use crate::ops_orient_file::lint_orient_profile_file_paths;
 use crate::ops_write_paths::{read_meta_rel_path_bytes_safe, validate_kb_meta_tree_no_symlinks};
@@ -96,7 +96,7 @@ pub fn exec_lint(
         };
         let mut kb_checked = 0usize;
         let mut kb_findings = Vec::new();
-        match lint_single_kb(&vctx, &mut kb_checked, &mut kb_findings) {
+        match lint_single_kb(&vctx, req.ungrouped, &mut kb_checked, &mut kb_findings) {
             Ok(()) => {
                 checked_entries += kb_checked;
                 filter_findings(&mut kb_findings, &rule_filter, min_severity);
@@ -123,12 +123,12 @@ pub fn exec_lint(
     let warning_count = per_kb.values().map(|s| s.warning_count).sum();
     let broken_links = aggregate_broken_links(&per_kb);
 
+    // Stable: keeps scan order within a severity, so a limit never cuts an error to keep a warning.
+    findings.sort_by_key(|f| f.severity != LintSeverity::Error);
     // `summary` returns the rollup only; an explicit `limit` still asks for that many findings.
     let max_findings = req.limit.or_else(|| req.summary.then_some(0));
     let truncated = max_findings.is_some_and(|max| findings.len() > max);
     if let Some(max) = max_findings.filter(|_| truncated) {
-        // Stable: keeps scan order within a severity, but never cuts an error to keep a warning.
-        findings.sort_by_key(|f| f.severity != LintSeverity::Error);
         findings.truncate(max);
     }
 
@@ -315,6 +315,7 @@ fn is_tombstoned_meta_file(handle: &KbHandle, meta_rel: &str) -> Result<bool, Fe
 
 fn lint_single_kb(
     vctx: &LintValidationContext<'_>,
+    ungrouped: bool,
     checked_entries: &mut usize,
     findings: &mut Vec<LintFinding>,
 ) -> Result<(), FesError> {
@@ -327,6 +328,7 @@ fn lint_single_kb(
     lint_kb_unique_while_open(handle, index, findings)?;
     lint_orient_profile_file_paths(handle, findings);
     crate::ops_artifact_verify::lint_kb_artifacts(vctx.scoped, handle, index, findings)?;
+    let mut undeclared = UndeclaredFields::default();
     let rows = index.list_kb_entries_with_paths(handle.name())?;
 
     for (id, etype, rel_path) in rows {
@@ -363,7 +365,13 @@ fn lint_single_kb(
             }
         };
 
-        lint_entry_schema_and_links(vctx, &id, &etype, &rel_path, &parsed, findings);
+        lint_entry_schema_and_links(
+            vctx,
+            (&id, &etype, &rel_path),
+            &parsed,
+            &mut undeclared,
+            findings,
+        );
 
         if let Some(tspec) = handle.schema().get_type_spec(&etype) {
             if tspec.enforce_path {
@@ -407,6 +415,7 @@ fn lint_single_kb(
             findings,
         )?;
     }
+    undeclared.report(handle.name(), ungrouped, findings);
     Ok(())
 }
 

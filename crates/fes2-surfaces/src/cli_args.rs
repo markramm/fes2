@@ -7,8 +7,8 @@ pub use crate::cli_meta_args::{
 };
 pub use crate::cli_pulse::PulseArgs;
 pub use crate::cli_query_args::{
-    CliLintSeverity, CliNeighborDirection, CreateArgs, LinkArgs, MigrateArgs, PatchArgs, QueryArgs,
-    TagsArgs, TimelineArgs,
+    CliLintSeverity, CliNeighborDirection, CreateArgs, LinkArgs, LintArgs, MigrateArgs, PatchArgs,
+    QueryArgs, TagsArgs, TimelineArgs,
 };
 pub use crate::cli_queue_args::QueueSubcommand;
 pub use crate::cli_serve_args::{McpArgs, ServeArgs};
@@ -387,26 +387,7 @@ pub enum Commands {
     },
 
     /// Validate schema conformance, paths, links, gates, and epistemic staleness
-    Lint {
-        /// Optional knowledge base name
-        #[arg(short = 'k', long = "kb")]
-        kb: Option<String>,
-        /// Restrict lint to specific rule IDs (repeatable: `frontmatter_syntax`, `corrupt_meta`, `duplicate_id`, `duplicate_dedupe_key`, `orphan_meta`, `schema_validation`, `enforce_path`, `claimable_ready_gate`, `unclearable_blocker`, `broken_link`, `missing_asset`, `outside_kb_root`, `relation_topology`, `status_epistemic_mismatch`, `stale_verification`, `compromised_premise`)
-        #[arg(long = "rule")]
-        rules: Vec<String>,
-        /// Minimum finding severity to report (`error` or `warning`)
-        #[arg(long = "severity", value_enum)]
-        severity: Option<CliLintSeverity>,
-        /// Maximum findings to return (must be >= 1)
-        #[arg(long)]
-        limit: Option<usize>,
-        /// Treat soft schema warnings permissively
-        #[arg(long)]
-        permissive: bool,
-        /// Per-KB rollup only, omitting individual findings (add `--limit N` for a sample in JSON)
-        #[arg(long)]
-        summary: bool,
-    },
+    Lint(LintArgs),
 
     /// Extract declared `meta_fields:` into `.kb/meta/` ledgers or `--inline` them back into frontmatter (ADR-0055)
     #[command(after_long_help = crate::cli_help_topics::EXAMPLES_MIGRATE)]

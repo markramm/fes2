@@ -19,6 +19,7 @@ mod query_facets;
 pub mod query_graph;
 mod query_graph_algo;
 mod query_hydrate;
+mod query_inline_filters;
 mod query_protocol;
 mod query_protocol_agg;
 mod query_protocol_sql;

@@ -508,6 +508,26 @@ fn kb_has_any_entries(index: &SqliteIndex, kb: &str) -> bool {
         != 0
 }
 
+/// True when a searched KB declares `field` or has an entry that sets it.
+pub(crate) fn is_known_plain_field(
+    index: &SqliteIndex,
+    searched: &[String],
+    schemas: Option<&BTreeMap<&str, &KbSchema>>,
+    field: &str,
+) -> Result<bool, FesError> {
+    for kb in searched {
+        let declared = schemas.and_then(|s| s.get(kb.as_str())).is_some_and(|s| {
+            s.types
+                .values()
+                .any(|ts| resolve_declared_field_spec(&ts.fields, field).is_some())
+        });
+        if declared || kb_has_dynamic_field(index, kb, field)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn kb_has_dynamic_field(index: &SqliteIndex, kb: &str, field: &str) -> Result<bool, FesError> {
     let hit: i64 = index
         .connection()

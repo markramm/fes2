@@ -46,7 +46,9 @@ pub fn exec_queue_check_ready(
     let tspec_opt = handle.schema().get_type_spec(&summary.entry_type);
     let slots_opt = tspec_opt.and_then(claimable_slots_for);
     let key = handle.lease_key(&clean_id);
-    let active_lease = index.active_lease_for(&key)?;
+    let active_lease = index
+        .active_lease_for(&key)?
+        .map(|l| crate::lease_scope::with_lease_scope(handle, l));
     let lease_ttl_remaining_secs = active_lease
         .as_ref()
         .map(|l| (l.expires_at - Utc::now()).num_seconds().max(0));
