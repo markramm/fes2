@@ -203,7 +203,7 @@ fn kb_query_tool() -> Value {
                 "has_meta": bool_prop("Only entries with meta records."),
                 "meta_kind": alias(json!({ "type": "string", "enum": MetaKind::ALL_NAMES, "description": "One meta kind." })),
                 "meta_kinds": { "type": "array", "items": { "type": "string", "enum": MetaKind::ALL_NAMES }, "description": "Entries with a meta record of any kind." },
-                "group_by": str_prop("Facet by field, 'type', 'kb' or 'epistemic'."),
+                "group_by": str_prop("Facet by field, 'type', 'kb', 'epistemic', or dotted protocol field (temporal.precision, locatable.country|region|address, quantifiable.unit|kind, synthesizing.spoke, verifiable.state|source_tier)."),
                 "sort": str_prop("'score', date|mtime|updated|importance|title|id[:asc|:desc], or a protocol column."),
                 "since": str_prop("On/after ISO date, RFC3339 or relative ('7d')."),
                 "until": str_prop("On/before ISO date, RFC3339 or relative."),

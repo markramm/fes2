@@ -66,6 +66,8 @@ pub struct ClaimableProtocolSummary {
 /// Structured protocol bindings surfaced on `KbTypeSummary` in `fes schema` and `fes orient`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct TypeProtocolsSummary {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bound: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claimable: Option<ClaimableProtocolSummary>,
 }

@@ -2,6 +2,7 @@
 
 use crate::error::{ErrorCode, FesError};
 pub use crate::protocol_bindings_claimable::ClaimableBinding;
+pub use crate::protocol_bindings_parse::known_slot_keys_for;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::BTreeMap;
@@ -184,6 +185,9 @@ pub struct QuantifiableBinding {
     /// `entries` / `figures` / `slots` keys whose value is not a list of bindings, so they index
     /// nothing. `fes lint` reports each one.
     pub unsupported_lists: Vec<String>,
+    /// True when declared as a bare YAML sequence (`quantifiable: [{ ... }]`) rather than
+    /// `quantifiable: { entries: [{ ... }] }`, which would otherwise drop rows silently.
+    pub bare_list: bool,
     pub is_mapping: bool,
     pub extra: BTreeMap<String, serde_json::Value>,
 }
@@ -252,6 +256,7 @@ pub struct ConnectiveBinding {
 pub struct IdentifiableBinding {
     pub schemes: BTreeMap<String, String>,
     pub is_mapping: bool,
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
 impl Serialize for IdentifiableBinding {

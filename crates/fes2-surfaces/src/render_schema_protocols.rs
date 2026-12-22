@@ -130,6 +130,18 @@ pub(crate) fn render_claimable_protocol_summary(
     }
 }
 
+pub(crate) fn render_type_protocols_summary(
+    lines: &mut Vec<String>,
+    protos: &fes2_model::TypeProtocolsSummary,
+) {
+    if !protos.bound.is_empty() {
+        lines.push(format!("      protocols: {}", join_s_in(&protos.bound)));
+    }
+    if let Some(cl) = protos.claimable.as_ref() {
+        render_claimable_protocol_summary(lines, cl);
+    }
+}
+
 pub(crate) fn format_orient_claimable_line(cl: &ClaimableProtocolSummary) -> String {
     let mut parts = vec![
         format!(

@@ -176,7 +176,7 @@ fn resolve_slots_for_list_protocols(
         .collect())
 }
 
-fn known_slot_keys_for(proto_name: &str) -> &'static [&'static str] {
+pub fn known_slot_keys_for(proto_name: &str) -> &'static [&'static str] {
     match proto_name {
         "temporal" => &["point", "start", "end", "each", "when"],
         "locatable" => &[
@@ -224,6 +224,7 @@ fn known_slot_keys_for(proto_name: &str) -> &'static [&'static str] {
         ],
         "identifiable" => &["schemes", "scheme", "field"],
         "synthesizing" => &["spokes", "sources", "inputs"],
+        "verifiable" => &[],
         "claimable" => ALLOWED_CLAIMABLE_KEYS,
         _ => &[],
     }
@@ -354,6 +355,13 @@ fn parse_quantity_slot(map: &Map<String, Value>) -> QuantitySlotBinding {
 }
 
 fn parse_quantifiable(val: &Value) -> QuantifiableBinding {
+    if val.is_array() {
+        return QuantifiableBinding {
+            bare_list: true,
+            is_mapping: true,
+            ..QuantifiableBinding::default()
+        };
+    }
     let Some(map) = val.as_object() else {
         return QuantifiableBinding::default();
     };
@@ -385,6 +393,7 @@ fn parse_quantifiable(val: &Value) -> QuantifiableBinding {
         inline: has_inline.then_some(inline_slot),
         entries,
         unsupported_lists,
+        bare_list: false,
         is_mapping: true,
         extra: top_extra,
     }
@@ -453,26 +462,34 @@ fn parse_identifiable(val: &Value) -> IdentifiableBinding {
         return IdentifiableBinding::default();
     };
     let mut schemes = BTreeMap::new();
+    let mut extra = BTreeMap::new();
     if let Some(sub) = map.get("schemes").and_then(Value::as_object) {
         for (sk, v) in sub {
             if let Some(fv) = v.as_str() {
                 schemes.insert(sk.clone(), fv.to_owned());
+            } else {
+                extra.insert(format!("schemes.{sk}"), v.clone());
             }
         }
+        extra.extend(collect_extra(map, &["schemes"]));
     } else if let (Some(scheme), Some(field)) =
         (map_opt_str(map, "scheme"), map_opt_str(map, "field"))
     {
         schemes.insert(scheme, field);
+        extra.extend(collect_extra(map, &["scheme", "field"]));
     } else {
         for (sk, v) in map {
             if let Some(fv) = v.as_str() {
                 schemes.insert(sk.clone(), fv.to_owned());
+            } else {
+                extra.insert(sk.clone(), v.clone());
             }
         }
     }
     IdentifiableBinding {
         schemes,
         is_mapping: true,
+        extra,
     }
 }
 

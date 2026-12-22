@@ -124,7 +124,7 @@ pub struct QueryArgs {
     /// Filter to entries having at least one `.kb/meta/` record of the given kind (`verification`, `sweep`, `challenge`, `work-log`, `pass-log`, `review`, `absorption`, `comment`; repeatable)
     #[arg(long = "meta-kind", value_name = "KIND")]
     pub meta_kinds: Vec<String>,
-    /// Aggregate facet counts by field name, dotted protocol field (`locatable.address`, `quantifiable.unit`), `epistemic`, or `kb`
+    /// Aggregate facet counts by field name, dotted protocol field (`temporal.precision`, `locatable.country`, `locatable.region`, `locatable.address`, `quantifiable.unit`, `quantifiable.kind`, `synthesizing.spoke`, `verifiable.state`, `verifiable.source_tier`), `type`, `epistemic`, or `kb`
     #[arg(long = "group-by")]
     pub group_by: Option<String>,
     /// Sort hits (`score`, `date[:asc|:desc]`, `mtime[:asc|:desc]`, `updated[:asc|:desc]`, `importance`, `title`, `id`, or protocol column like `-quantifiable.value`, `temporal.start:asc`, `locatable.distance`)
