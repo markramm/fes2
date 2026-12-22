@@ -1,0 +1,1 @@
+When a durable `queue claim` or `release` cannot write its `.kb/meta/` record, it no longer overwrites an edit saved to the entry in the meantime. The edit stays, and the error names the file and the claim left in it.

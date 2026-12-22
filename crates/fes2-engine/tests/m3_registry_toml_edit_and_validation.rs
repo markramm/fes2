@@ -12,10 +12,8 @@ use fes2_model::{
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Arc, Barrier, Mutex, MutexGuard};
+use std::sync::{Arc, Barrier, MutexGuard};
 use tempfile::TempDir;
-
-static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 struct ScopedFes2Config<'a> {
     _guard: MutexGuard<'a, ()>,
@@ -24,7 +22,7 @@ struct ScopedFes2Config<'a> {
 
 impl<'a> ScopedFes2Config<'a> {
     fn set(path: &Path) -> Self {
-        let guard = ENV_LOCK.lock().unwrap();
+        let guard = crate::env_lock();
         let prev = std::env::var_os("FES2_CONFIG");
         std::env::set_var("FES2_CONFIG", path);
         Self {
@@ -299,6 +297,7 @@ fn library_list_and_untrust_handle_existing_and_deleted_manifests() {
 
 #[test]
 fn link_validation_enforces_target_existence_target_types_and_cross_kb() {
+    let _env = crate::env_lock();
     let tmp = TempDir::new().unwrap();
     let cache = tmp.path().join("cache");
     let ws = tmp.path().join("ws");
@@ -399,6 +398,7 @@ fn link_validation_enforces_target_existence_target_types_and_cross_kb() {
 
 #[test]
 fn date_validation_strict_calendar_checks_in_create_patch_and_lint() {
+    let _env = crate::env_lock();
     let tmp = TempDir::new().unwrap();
     let kb_dir = tmp.path().join("sw");
     let cache = tmp.path().join("cache");

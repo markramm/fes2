@@ -8,6 +8,7 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
+use std::time::Duration;
 use tempfile::TempDir;
 
 /// Isolated temporary cache + state directory for surface/CLI/daemon integration tests.
@@ -245,4 +246,16 @@ pub fn run_fes_json(kb: &Path, cache_dir: &Path, args: &[&str]) -> (i32, Value, 
 /// `fes -C <kb> <args>` where `envs` selects the cache and configuration.
 pub fn run_fes_env(kb: &Path, envs: &[(&str, &str)], args: &[&str]) -> (i32, String, String) {
     Fes::kb(kb).envs(envs).args(args).text()
+}
+
+/// Waits until `want` connections are open. The daemon frees a connection's slot just after the
+/// client sees it close, so a test that fills the slots must wait for the last one to be free.
+pub fn wait_for_connections(daemon: &fes2_surfaces::daemon::DaemonHandle, want: usize) {
+    for _ in 0..200 {
+        if daemon.active_connections() == want {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    assert_eq!(daemon.active_connections(), want);
 }

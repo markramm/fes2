@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
-mod common;
+use crate::common;
 
 #[cfg(unix)]
 use common::{isolated_command, Fes};

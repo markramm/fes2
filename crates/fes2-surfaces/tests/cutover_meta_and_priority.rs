@@ -5,7 +5,7 @@
 //! - `get --with-meta-fields` & `query --with-meta-fields` across CLI, HTTP RPC, `/api/v2/schema.json`, and MCP (15 static tools)
 //! - Bounded-read writeback preservation, hash-changed stale warning, `META_ITEM_UNMATCHED`, and item-level `--remove` escape hatch
 
-mod common;
+use crate::common;
 
 #[cfg(unix)]
 use fes2_engine::Engine;

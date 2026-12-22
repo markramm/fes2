@@ -66,6 +66,7 @@ fn append_verif(eng: &Engine, id: &str, source_hash: &str, layer_hash: &str) -> 
 
 #[test]
 fn medium9_verify_reports_corrupt_meta_size_mismatch_and_record_invariants() -> TestResult {
+    let _env = crate::env_lock();
     let tmp = TempDir::new()?;
     let kb_dir = tmp.path().join("m9-kb");
     let cache_dir = tmp.path().join("cache");
@@ -161,6 +162,7 @@ fn medium9_verify_reports_corrupt_meta_size_mismatch_and_record_invariants() -> 
 
 #[test]
 fn low10_manifest_containment_and_sync_warnings() -> TestResult {
+    let _env = crate::env_lock();
     let tmp = TempDir::new()?;
     let kb_dir = tmp.path().join("l10-kb");
     let cache_dir = tmp.path().join("cache");
@@ -222,6 +224,7 @@ fn low10_manifest_containment_and_sync_warnings() -> TestResult {
 
 #[test]
 fn medium7_and_low11_atomic_manifest_and_proviso_guards() -> TestResult {
+    let _env = crate::env_lock();
     let tmp = TempDir::new()?;
     let cache_dir = tmp.path().join("cache");
     let ws = tmp.path().join("proviso-ws");

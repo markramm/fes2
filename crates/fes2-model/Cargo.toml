@@ -10,9 +10,14 @@ exclude.workspace = true
 keywords.workspace = true
 categories = ["data-structures", "text-processing"]
 description = "Core domain types, kb.yaml v2 schema specs, epistemic lattice, and error contracts for FeS2."
+autotests = false
 
 [lints]
 workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
 
 [dependencies]
 chrono.workspace = true

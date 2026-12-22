@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 use common::{isolated_command, Fes};
 use fes2_engine::{Authorizer, Engine};
 use fes2_model::{

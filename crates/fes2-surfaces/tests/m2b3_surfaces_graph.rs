@@ -1,7 +1,7 @@
 // The test drives the daemon over `DaemonHandle::open_http_pair_stream`,
 // which is Unix-only.
 #![cfg(unix)]
-mod common;
+use crate::common;
 
 use common::{isolated_command, Fes};
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};

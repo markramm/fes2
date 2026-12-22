@@ -5,10 +5,8 @@ use fes2_engine::{
     remove_registered_kb, Engine,
 };
 use fes2_model::{ErrorCode, InitRequest, InitTemplate, Request};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::MutexGuard;
 use tempfile::TempDir;
-
-static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 struct ScopedFes2Config<'a> {
     _guard: MutexGuard<'a, ()>,
@@ -17,7 +15,7 @@ struct ScopedFes2Config<'a> {
 
 impl<'a> ScopedFes2Config<'a> {
     fn set(val: &std::ffi::OsStr) -> Self {
-        let guard = ENV_LOCK.lock().unwrap();
+        let guard = crate::env_lock();
         let prev = std::env::var_os("FES2_CONFIG");
         std::env::set_var("FES2_CONFIG", val);
         Self {

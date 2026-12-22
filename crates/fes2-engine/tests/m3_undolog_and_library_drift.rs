@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use common::TestCache;
 use fes2_engine::{
@@ -11,15 +11,8 @@ use fes2_engine::{
 use fes2_model::MigrateRequest;
 use fes2_model::{ErrorCode, FesError, InitRequest, InitTemplate, Request};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::MutexGuard;
 use tempfile::TempDir;
-
-fn env_lock() -> MutexGuard<'static, ()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
 
 struct EnvGuard {
     _lock: MutexGuard<'static, ()>,
@@ -28,7 +21,7 @@ struct EnvGuard {
 
 impl EnvGuard {
     fn set(vars: &[(&str, Option<&str>)]) -> Self {
-        let lock = env_lock();
+        let lock = crate::env_lock();
         let mut saved = Vec::with_capacity(vars.len());
         for (k, v) in vars {
             saved.push(((*k).to_owned(), std::env::var(k).ok()));
@@ -65,6 +58,7 @@ fn create_minimal_kb(dir: &Path, name: &str) {
 
 #[test]
 fn undolog_reverse_unwind_blake3_guard_and_left_behind() {
+    let _env = crate::env_lock();
     let tmp = TempDir::new().unwrap();
     let root = tmp.path();
 
@@ -113,6 +107,7 @@ fn undolog_reverse_unwind_blake3_guard_and_left_behind() {
 
 #[test]
 fn undolog_preserves_externally_modified_files_and_non_empty_dirs_in_left_behind() {
+    let _env = crate::env_lock();
     let tmp = TempDir::new().unwrap();
     let root = tmp.path();
     let pre = root.join("pre.txt");
@@ -153,6 +148,7 @@ fn undolog_preserves_externally_modified_files_and_non_empty_dirs_in_left_behind
 
 #[test]
 fn exec_init_rolls_back_partial_artifacts_and_preserves_preexisting() {
+    let _env = crate::env_lock();
     let cache = TestCache::new();
     let tmp = TempDir::new().unwrap();
 
@@ -203,6 +199,7 @@ fn exec_init_rolls_back_partial_artifacts_and_preserves_preexisting() {
 #[cfg(unix)]
 #[test]
 fn migrate_out_rolls_back_partial_tree_on_midway_failure() {
+    let _env = crate::env_lock();
     let cache = TestCache::new();
     let tmp = TempDir::new().unwrap();
     let src_ws = tmp.path().join("legacy-ws");
@@ -487,6 +484,7 @@ fn library_diff_reports_clean_no_drift_and_no_competing_config() {
 #[cfg(unix)]
 #[test]
 fn undolog_and_save_user_config_refuse_symlink_targets() {
+    let _env = crate::env_lock();
     let tmp = TempDir::new().unwrap();
     let victim = tmp.path().join("victim.txt");
     std::fs::write(&victim, b"untouched-secret").unwrap();

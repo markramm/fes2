@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
+#[macro_use]
 #[path = "m3_4_queue_workflows_helpers/mod.rs"]
 mod helpers;
 

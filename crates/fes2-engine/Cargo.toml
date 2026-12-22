@@ -10,6 +10,7 @@ exclude.workspace = true
 keywords.workspace = true
 categories = ["database", "text-processing", "filesystem"]
 description = "Library containment, per-KB advisory locking, CAS write orchestration, leases, and query engine for FeS2."
+autotests = false
 
 [lints]
 workspace = true
@@ -17,6 +18,14 @@ workspace = true
 [features]
 default = ["semantic"]
 semantic = ["fes2-index/semantic"]
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
+[[test]]
+name = "env"
+path = "tests/env/main.rs"
 
 [dependencies]
 blake3.workspace = true

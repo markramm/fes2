@@ -1,7 +1,7 @@
 // Every test here starts the daemon, which is Unix-only (token generation,
 // the HTTP test stream and the Unix socket).
 #![cfg(unix)]
-mod common;
+use crate::common;
 
 use common::{isolated_command, Fes};
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};

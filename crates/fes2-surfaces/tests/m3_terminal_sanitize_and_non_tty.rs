@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-mod common;
+use crate::common;
 
 use common::{Fes, TestCache};
 use fes2_model::{EntryHit, EpistemicState, MatchVerdict, Outcome, QueryOutcome};

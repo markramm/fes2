@@ -11,13 +11,11 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::ffi::OsString;
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::MutexGuard;
 use std::time::Instant;
 use tempfile::TempDir;
 
 type TestResult = Result<(), Box<dyn Error>>;
-
-static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 struct EnvGuard {
     _lock: MutexGuard<'static, ()>,
@@ -27,9 +25,7 @@ struct EnvGuard {
 
 impl EnvGuard {
     fn set(cfg: Option<&Path>, lib: Option<&str>) -> Self {
-        let lock = ENV_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let lock = crate::env_lock();
         let prev_cfg = std::env::var_os("FES2_CONFIG");
         let prev_lib = std::env::var_os("FES2_LIBRARY");
         match cfg {

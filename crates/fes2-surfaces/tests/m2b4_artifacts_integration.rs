@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use common::Fes;
 use fes2_engine::sha256::sha256_bytes_hex;

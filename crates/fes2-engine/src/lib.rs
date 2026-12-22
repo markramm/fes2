@@ -55,6 +55,7 @@ mod ops_queue_durable;
 mod ops_queue_gates;
 mod ops_queue_helpers;
 mod ops_queue_inspect;
+mod ops_queue_rollback;
 mod ops_queue_unpark;
 mod ops_queue_workflows;
 mod ops_queue_write_through;

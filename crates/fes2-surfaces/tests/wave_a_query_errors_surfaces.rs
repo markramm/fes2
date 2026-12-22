@@ -1,5 +1,5 @@
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
-mod common;
+use crate::common;
 
 use common::{isolated_command, Fes};
 #[cfg(unix)]

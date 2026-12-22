@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
-mod common;
+use crate::common;
 
 use common::isolated_command;
 use fes2_model::MCP_STATIC_TOOL_COUNT;

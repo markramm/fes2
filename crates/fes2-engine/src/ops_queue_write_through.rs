@@ -7,7 +7,7 @@ pub(crate) use lifecycle::{
 };
 
 use crate::authz::ScopedLibrary;
-use crate::fs_lock::{atomic_write_bytes, KbWriteLock};
+use crate::fs_lock::KbWriteLock;
 use crate::library::KbHandle;
 use crate::ops_queue_durable::{
     build_claim_meta_record, can_set_in_progress_state, inspect_disk_claim_state,
@@ -17,6 +17,7 @@ use crate::ops_queue_gates::{
     enforce_claim_readiness_gates, ensure_renewable_claim_state, ClaimableEntryInfo,
 };
 use crate::ops_queue_helpers::claimable_slots_for;
+use crate::ops_queue_rollback::UnrecordedPatch;
 use crate::ops_write::{exec_patch_locked, LockedPatchTarget};
 use crate::ops_write_lock::resolve_locked_write_through_path;
 use crate::ops_write_paths::resolve_contained_md_path;
@@ -252,7 +253,7 @@ fn apply_claim_on_disk_locked(
             });
         }
     }
-    let mut patched_changed = false;
+    let mut written_hash = None;
     if !ops.is_empty() {
         let write_out = exec_patch_locked(
             scoped,
@@ -272,15 +273,24 @@ fn apply_claim_on_disk_locked(
             },
             guard,
         )?;
-        patched_changed = write_out.changed;
+        written_hash = write_out.changed.then_some(write_out.content_hash);
     }
 
     let eid = EntryId::parse_lenient(ctx.clean_id)?;
     let record = build_claim_meta_record(ctx.meta_action, ctx.worker, ctx.run_id, ctx.expires_at);
     if let Err(err) = crate::ops_meta::append_meta_record_line(ctx.handle, &eid, &record) {
-        if patched_changed && atomic_write_bytes(ctx.abs_path, ctx.orig_bytes).is_ok() {
-            let _ = index.sync_kb(&ctx.handle.as_disk_source());
+        let Some(written_hash) = written_hash else {
+            return Err(err);
+        };
+        let err = UnrecordedPatch {
+            rel_path: ctx.rel_path,
+            abs_path: ctx.abs_path,
+            orig_bytes: ctx.orig_bytes,
+            written_hash: &written_hash,
+            action: &format!("claim by '{}'", ctx.worker),
         }
+        .undo(err);
+        let _ = index.sync_kb(&ctx.handle.as_disk_source());
         return Err(err);
     }
     // Disk frontmatter + `.kb/meta/` are already committed; sync SQLite best-effort so a
