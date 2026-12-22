@@ -1,7 +1,7 @@
 //! Shared low-level utilities for ADR-0055 declared `meta_fields:` extraction and `--inline`.
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeZone, Utc};
-use fes2_model::glob::{is_dir_ignored_by_globs, is_ignored_by_globs};
+use fes2_model::glob::{is_dir_ignored_by_globs, is_ignored_by_globs, is_readme_path};
 use fes2_model::{ErrorCode, FesError, KbSchema, MetaKind, MetaRecord};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -150,7 +150,7 @@ fn collect_markdown_files_inner(
             && path
                 .extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("md"))
-            && !(cur == root && fname.eq_ignore_ascii_case("README.md"))
+            && !is_readme_path(&rel_str)
             && !is_ignored_by_globs(ignore_globs, &rel_str)
         {
             if let Ok(rel) = path.strip_prefix(root) {

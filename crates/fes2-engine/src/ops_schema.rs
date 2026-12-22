@@ -165,6 +165,12 @@ pub(crate) fn summarize_schema_types(handle: &KbHandle) -> BTreeMap<String, KbTy
                     state_machine: tspec.state_machine.clone(),
                     unique_while_open: tspec.unique_while_open.clone(),
                     protocols: summarize_type_protocols(tspec),
+                    meta_fields: handle
+                        .schema()
+                        .effective_meta_fields(Some(tname))
+                        .iter()
+                        .map(fes2_model::MetaFieldDecl::canonical_string)
+                        .collect(),
                 },
             )
         })

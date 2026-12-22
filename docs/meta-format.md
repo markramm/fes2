@@ -39,6 +39,7 @@ types:
   - **Omitted**: no opt-in; nothing moves out of frontmatter.
   - **`meta_fields: defaults`** (top-level or per-type): opts into the conservative ADR-0055 defaults — `created_at`, `updated_at`, `reviews`, and `qa_assessments` on every type, plus `status_change_log`, `agent_context`, `evidence`, and `checkpoints` on `task` types (no split sub-keys; a KB that wants split sub-keys or other fields declares them explicitly).
   - **Explicit list `[...]`**: replaces defaults for that KB or type. An explicit empty list `types.<type>.meta_fields: []` opts that type back **out** even when top-level `meta_fields: defaults` is set.
+  - `fes schema` lists the declarations in effect for each type under `types.<type>.meta_fields`, with `defaults` expanded and refused declarations left out.
   - **Named writer tokens**: Three default tokens name a writer rather than a frontmatter key: `checkpoints` (on tasks/claimable types), `reviews`, and `qa_assessments`.
   - Supported path syntaxes:
     - `<field>` — whole non-never-meta frontmatter field or named writer token (e.g. `revision_log`, `status_change_log`, `checkpoints`, `reviews`, `qa_assessments`).

@@ -193,7 +193,8 @@ fn insert_entry_and_fts_rows(
         .and_then(serde_json::Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let fields_json = serde_json::to_string(&parsed.fields).unwrap_or_else(|_| "{}".to_owned());
+    let fields_json =
+        serde_json::to_string(&parsed.reported_fields()).unwrap_or_else(|_| "{}".to_owned());
     let (v_cnt, s_cnt, sw_cnt, corr_sw_cnt, ch_cnt) = tally_meta_signals(
         parsed,
         ctx.meta_records,

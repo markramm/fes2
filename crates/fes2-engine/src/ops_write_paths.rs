@@ -68,6 +68,18 @@ pub(crate) fn resolve_contained_md_path(
     Ok(joined)
 }
 
+/// Refuses to place an entry in a `README.md`, which every read skips (ADR-0055 §2).
+pub(crate) fn ensure_entry_file_name(raw_rel: &str, label: &str) -> Result<(), FesError> {
+    if !fes2_model::glob::is_readme_path(raw_rel) {
+        return Ok(());
+    }
+    Err(FesError::new(
+        ErrorCode::InvalidArgument,
+        format!("{label} path '{raw_rel}' is a README, which is never read as an entry"),
+    )
+    .with_suggestion("Choose an id or path whose file name is not 'README.md'."))
+}
+
 pub(crate) fn ensure_contained_parent_dir(
     handle: &KbHandle,
     target_abs: &Path,
@@ -389,6 +401,7 @@ pub(crate) fn validate_move_destination(
     source_raw: &str,
     raw_dest: &str,
 ) -> Result<PathBuf, FesError> {
+    ensure_entry_file_name(raw_dest, "destination")?;
     let joined = resolve_contained_md_path(handle, raw_dest, "destination")?;
 
     if let Ok(parsed) = parse_entry_lenient(source_raw, clean_id) {

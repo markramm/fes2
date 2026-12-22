@@ -432,5 +432,6 @@ ignore_globs:
   - "exports/**"
 ```
 
+- `README.md` needs no pattern: it is never an entry, in any folder or letter case. `**/README*.md` also covers names such as `README-dev.md`.
 - Ignored files and wholly ignored directory prefixes (such as `exports/**`) are skipped by `fes sync`, `fes query`, and `fes lint`.
 - Patterns must be non-empty, relative (no leading `/`), must not contain `..` traversal segments, and must have balanced `[...]` character classes (`SCHEMA_MISMATCH`).

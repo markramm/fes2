@@ -342,7 +342,7 @@ pub(crate) fn find_deleted_md_paths_for_id(
         };
         if !rel_in_kb.ends_with(".md")
             || rel_in_kb.starts_with(".kb/")
-            || scope.handle.schema().is_ignored_path(rel_in_kb)
+            || scope.handle.schema().is_non_entry_path(rel_in_kb)
         {
             continue;
         }

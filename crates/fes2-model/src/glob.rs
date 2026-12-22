@@ -89,6 +89,22 @@ fn normalize_glob_pattern(raw: &str) -> String {
     norm
 }
 
+impl crate::schema::KbSchema {
+    /// Returns `true` when a Markdown file at `rel_path` is not an entry: a README or ignored.
+    pub fn is_non_entry_path(&self, rel_path: &str) -> bool {
+        crate::glob::is_readme_path(rel_path) || self.is_ignored_path(rel_path)
+    }
+}
+
+/// Returns `true` when the file name is `README.md` in any letter case. ADR-0055 §2 excludes it
+/// from the entries in every folder, so it is never indexed and never a write target.
+pub fn is_readme_path(rel_path: &str) -> bool {
+    rel_path
+        .rsplit(['/', '\\'])
+        .next()
+        .is_some_and(|name| name.eq_ignore_ascii_case("readme.md"))
+}
+
 /// Returns `true` when `rel_path` matches any glob in `globs`.
 pub fn is_ignored_by_globs(globs: &[String], rel_path: &str) -> bool {
     if globs.is_empty() {
