@@ -18,6 +18,11 @@ pub(crate) const INSPECTOR_CSS: &str = r#"
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg); font-size: 14px; line-height: 1.45; }
 .hidden { display: none !important; }
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 header {
   display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
   padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--border);
@@ -254,13 +259,15 @@ pub(crate) const INSPECTOR_JS: &str = r#"
     });
   }
 
+  /*__A11Y_JS__*/
+
   function scheduleRefreshActiveTab() {
     if (state.refreshTimer) { return; }
     state.refreshTimer = setTimeout(function () {
       state.refreshTimer = null;
       const ws = document.querySelector(".workspace");
-    if (ws) { ws.classList.toggle("queue-mode", tab === "queue"); }
-    refreshActiveTab();
+      if (ws) { ws.classList.toggle("queue-mode", state.tab === "queue"); }
+      refreshActiveTab();
     }, 150);
   }
 
@@ -332,8 +339,10 @@ pub(crate) const INSPECTOR_JS: &str = r#"
   function syncSelectedCards() {
     const target = state.selected ? (state.selected.kb + ":" + state.selected.id) : "";
     document.querySelectorAll(".card[data-entry-ref]").forEach(function (el) {
-      el.classList.toggle("card-selected", el.getAttribute("data-entry-ref") === target);
+      setCardSelectionState(el, el.getAttribute("data-entry-ref") === target);
     });
+    const activePanel = byId("tab-panel-" + state.tab);
+    ensureCardTabStop(activePanel);
   }
 
   async function loadEntryDetail(kb, id) {
@@ -404,8 +413,10 @@ pub(crate) const INSPECTOR_JS: &str = r#"
       card.appendChild(mk("div", "card-title", h.title || h.id));
       if (h.snippet || h.summary) { card.appendChild(mk("div", "muted", h.snippet || h.summary)); }
       card.addEventListener("click", function () { loadEntryDetail(h.kb, h.id); });
+      makeCardFocusable(card, h.kb, h.id, "option");
       box.appendChild(card);
     });
+    ensureCardTabStop(box);
     if (!state.selected && hits[0]) { loadEntryDetail(hits[0].kb, hits[0].id); }
   }
 
@@ -455,11 +466,13 @@ pub(crate) const INSPECTOR_JS: &str = r#"
         card.appendChild(head);
         card.appendChild(mk("div", "card-title", it.title || it.id));
         card.addEventListener("click", function () { loadEntryDetail(it.kb, it.id); });
+        makeCardFocusable(card, it.kb, it.id, "button");
         col.appendChild(card);
       });
       grid.appendChild(col);
     });
     box.appendChild(grid);
+    ensureCardTabStop(box);
   }
 
   async function loadLintTab() {
@@ -509,21 +522,27 @@ pub(crate) const INSPECTOR_JS: &str = r#"
           card.classList.add("card-selected");
         }
         card.addEventListener("click", function () { loadEntryDetail(f.kb, f.id); });
+        makeCardFocusable(card, f.kb, f.id, "button");
       }
       list.appendChild(card);
     });
     box.appendChild(list);
+    ensureCardTabStop(box);
   }
 
   function setTab(tab) {
     if (state.refreshTimer) { clearTimeout(state.refreshTimer); state.refreshTimer = null; }
     state.tab = tab;
     ["entries", "queue", "lint"].forEach(function (t) {
-      byId("tab-btn-" + t).classList.toggle("tab-active", t === tab);
+      const btn = byId("tab-btn-" + t);
+      btn.classList.toggle("tab-active", t === tab);
+      btn.setAttribute("aria-selected", t === tab ? "true" : "false");
+      btn.setAttribute("tabindex", t === tab ? "0" : "-1");
       byId("tab-panel-" + t).classList.toggle("hidden", t !== tab);
     });
     const ws = document.querySelector(".workspace");
-    if (ws) { ws.classList.toggle("queue-mode", tab === "queue"); }
+    if (ws) { ws.classList.toggle("queue-mode", state.tab === "queue"); }
+    announce("Switched to " + tab + " view");
     refreshActiveTab();
   }
 
@@ -547,7 +566,7 @@ pub(crate) const INSPECTOR_JS: &str = r#"
     if (disc.status === 200 && disc.data.ok) { populateKbAndTypes(disc.data); }
     connectSse();
     const ws = document.querySelector(".workspace");
-    if (ws) { ws.classList.toggle("queue-mode", tab === "queue"); }
+    if (ws) { ws.classList.toggle("queue-mode", state.tab === "queue"); }
     refreshActiveTab();
   }
 
@@ -561,6 +580,7 @@ pub(crate) const INSPECTOR_JS: &str = r#"
   byId("tab-btn-entries").addEventListener("click", function () { setTab("entries"); });
   byId("tab-btn-queue").addEventListener("click", function () { setTab("queue"); });
   byId("tab-btn-lint").addEventListener("click", function () { setTab("lint"); });
+  bindTablistKeyboard();
 
   checkOriginHint(200, "");
   enterApp();

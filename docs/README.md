@@ -24,6 +24,7 @@ Task-oriented map of FeS2 (`fes2` / `fes`) documentation across user guides, wir
 | [`docs/agent-integrations.md`](agent-integrations.md) | AI agent users & harness builders | Copy-paste setup for **Claude Code**, **Claude Desktop**, **Antigravity IDE/CLI**, **Codex**, **Cursor**, and **Pi**; CLI vs. 15-tool MCP vs. `fes2 serve`; skill installs & shell piping |
 | [`docs/proviso-integration.md`](proviso-integration.md) | Fact-checkers & research engineers | Composing FeS2 with [Proviso](https://github.com/pyrite-wiki/proviso): verifiable captures, `fes meta sweep --from-proviso`, typed epistemic outcomes, archive digests, and `set -o pipefail` capture idioms |
 | [`docs/fes-lint-action.md`](fes-lint-action.md) | Maintainers & CI authors | Reusable `fes lint` GitHub Action: PR annotations for broken links, schema errors and stale claims; inputs, outputs, and `v0.1.0` packaging consistency |
+| [`docs/org-transfer-checklist.md`](org-transfer-checklist.md) | Maintainers | Single-switch checklist for updating manifests, scripts, templates, and docs for `markramm/fes2` → `pyrite-wiki/fes2` |
 
 ---
 

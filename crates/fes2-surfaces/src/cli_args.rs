@@ -1,3 +1,4 @@
+pub use crate::cli_adopt::AdoptArgs;
 pub use crate::cli_artifact_args::{ArtifactSubcommand, CliArtifactLayerKind};
 pub use crate::cli_completions::{CliCompleteKind, CompleteArgs, CompletionShell};
 pub use crate::cli_edit::EditArgs;
@@ -159,6 +160,9 @@ pub enum Commands {
         #[arg(long, value_enum, default_value = "notes")]
         template: CliTemplate,
     },
+
+    /// Inspect an existing Markdown/Obsidian/Pyrite vault and propose a starter `kb.yaml` v2 without modifying notes
+    Adopt(AdoptArgs),
 
     /// Seed a self-contained sample KB and print a 30-second guided walkthrough (zero host config mutation)
     Demo {

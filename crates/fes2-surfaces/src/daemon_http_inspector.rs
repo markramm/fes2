@@ -3,6 +3,7 @@
 use crate::daemon::DaemonState;
 use crate::daemon_auth::{extract_header_token, generate_random_hex_token};
 use crate::daemon_http_cors::append_cors_headers;
+use crate::daemon_http_inspector_a11y::INSPECTOR_A11Y_JS;
 use crate::daemon_http_inspector_ui::{INSPECTOR_CSS, INSPECTOR_JS};
 use crate::daemon_http_wire::{
     write_json_response, write_method_not_allowed, write_unauthorized, HttpRequest, HttpStream,
@@ -95,6 +96,7 @@ pub(crate) fn build_inspector_csp(nonce: &str) -> String {
 }
 
 pub(crate) fn render_inspector_html(nonce: &str, bound_origin: &str) -> String {
+    let inspector_js_body = INSPECTOR_JS.replace("/*__A11Y_JS__*/", INSPECTOR_A11Y_JS);
     format!(
         r#"<!doctype html>
 <html lang="en">
@@ -125,17 +127,21 @@ pub(crate) fn render_inspector_html(nonce: &str, bound_origin: &str) -> String {
       <span id="lib-pill" class="pill">library: -</span>
       <span id="actor-pill" class="pill">actor: -</span>
       <select id="kb-select" aria-label="Filter knowledge base"></select>
-      <button id="tab-btn-entries" type="button" class="tab-active">Entries</button>
-      <button id="tab-btn-queue" type="button">Queue Board</button>
-      <button id="tab-btn-lint" type="button">Lint &amp; Epistemics</button>
+      <nav role="tablist" aria-label="Inspector views">
+        <button id="tab-btn-entries" type="button" role="tab" aria-selected="true" aria-controls="tab-panel-entries" tabindex="0" class="tab-active">Entries</button>
+        <button id="tab-btn-queue" type="button" role="tab" aria-selected="false" aria-controls="tab-panel-queue" tabindex="-1">Queue Board</button>
+        <button id="tab-btn-lint" type="button" role="tab" aria-selected="false" aria-controls="tab-panel-lint" tabindex="-1">Lint &amp; Epistemics</button>
+      </nav>
       <span class="spacer"></span>
-      <span id="sse-pill" class="pill">SSE: idle</span>
+      <span id="sse-pill" class="pill" role="status" aria-live="polite">SSE: idle</span>
       <button id="logout-btn" type="button">Sign out</button>
     </header>
 
+    <div id="sr-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+
     <div class="workspace">
       <section class="pane" aria-label="Navigation list">
-        <div id="tab-panel-entries">
+        <div id="tab-panel-entries" role="tabpanel" aria-labelledby="tab-btn-entries" tabindex="0">
           <div class="toolbar">
             <input id="search-input" type="search" placeholder="Search entries (FTS5 lexical)..." aria-label="Search entries">
             <select id="type-filter" aria-label="Entry type filter"><option value="">All types</option></select>
@@ -151,26 +157,26 @@ pub(crate) fn render_inspector_html(nonce: &str, bound_origin: &str) -> String {
             </select>
             <button id="search-btn" type="button" class="primary">Search</button>
           </div>
-          <div id="query-meta" class="muted query-meta"></div>
-          <div id="entries-list" class="list"></div>
+          <div id="query-meta" class="muted query-meta" role="status" aria-live="polite"></div>
+          <div id="entries-list" class="list" role="listbox" aria-label="Entries"></div>
         </div>
 
-        <div id="tab-panel-queue" class="hidden">
+        <div id="tab-panel-queue" role="tabpanel" aria-labelledby="tab-btn-queue" tabindex="0" class="hidden">
           <div id="queue-box"></div>
         </div>
 
-        <div id="tab-panel-lint" class="hidden">
+        <div id="tab-panel-lint" role="tabpanel" aria-labelledby="tab-btn-lint" tabindex="0" class="hidden">
           <div id="lint-box"></div>
         </div>
       </section>
 
-      <section id="detail-pane" class="pane" aria-label="Entry detail">
+      <section id="detail-pane" class="pane" aria-label="Entry detail" tabindex="0">
         <p class="muted">Select an entry, queue item, or lint finding to inspect its verified metadata, frontmatter fields, and Markdown source.</p>
       </section>
     </div>
   </div>
 
-  <script nonce="{nonce}">{INSPECTOR_JS}</script>
+  <script nonce="{nonce}">{inspector_js_body}</script>
 </body>
 </html>
 "#
@@ -205,5 +211,28 @@ mod tests {
         assert!(!html.contains("value=\"challenged\""));
         assert!(html.contains("syncSelectedCards"));
         assert!(html.contains("queue-mode"));
+        // Accessibility & keyboard navigation checks
+        assert!(html.contains("role=\"tablist\""));
+        assert!(html.contains("role=\"tab\""));
+        assert!(html.contains("role=\"tabpanel\""));
+        assert!(html.contains("role=\"listbox\""));
+        assert!(html.contains("aria-live=\"polite\""));
+        assert!(html.contains("aria-selected=\"true\""));
+        assert!(html.contains("aria-controls=\"tab-panel-entries\""));
+        assert!(html.contains("aria-labelledby=\"tab-btn-entries\""));
+        assert!(html.contains(":focus-visible"));
+        assert!(html.contains("sr-only"));
+        assert!(html.contains("ArrowRight"));
+        assert!(html.contains("ArrowLeft"));
+        assert!(html.contains("ArrowDown"));
+        assert!(html.contains("ArrowUp"));
+        assert!(html.contains("Escape"));
+        assert!(html.contains("bindTablistKeyboard"));
+        assert!(html.contains("setCardSelectionState"));
+        assert!(html.contains("aria-pressed"));
+        assert!(!html.contains("/*__A11Y_JS__*/"));
+        // Bug fix: no bare `tab === "queue"` ReferenceError.
+        assert!(!html.contains(", tab === \"queue\""));
+        assert!(html.contains("state.tab === \"queue\""));
     }
 }
