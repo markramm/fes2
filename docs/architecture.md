@@ -50,7 +50,8 @@ Dependencies flow strictly upward from leaf models to thin transport surfaces, e
 
 1. **Canonical Markdown entries (`<kb>/**/*.md`, in Git):**
    - Plain Markdown prose with slim YAML frontmatter (`id`, `title`, `type`, optional `summary`, `tags`, `aliases`, plus domain fields declared in `kb.yaml`).
-   - Auxiliary non-entry files (READMEs, exports) are cleanly excluded via top-level `ignore_globs` in `kb.yaml`.
+   - `README.md`, in any folder and any letter case, is never an entry. Exclude other non-entry files, such as exports, with top-level `ignore_globs` in `kb.yaml`.
+   - A file with no `id:` is identified by its KB-relative path without `.md`, letter case kept (`Notes/My_Note.md` is `Notes/My_Note`). A path segment that cannot be an id, such as one with a space, is slugified.
 2. **Append-only companion ledger (`<kb>/.kb/meta/<encoded-id>.jsonl`, in Git):**
    - Holds metadata *about* entries: hash-anchored `verification` records, `sweep` coverage/absence records, adversarial `challenge` and resolution records, `work_log`, `pass_log`, `review`, `absorption`, `comment`, and deletion tombstones.
    - One JSONL file per entry eliminates cross-entry Git merge conflicts and keeps `.md` frontmatter readable in any editor.

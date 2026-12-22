@@ -86,9 +86,7 @@ fn walk_dir_md(
                 .extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("md"))
         {
-            if (current == base && name_str.eq_ignore_ascii_case("readme.md"))
-                || schema.is_ignored_path(&rel_str)
-            {
+            if schema.is_non_entry_path(&rel_str) {
                 continue;
             }
             out.push(stat_for_path(base, path, &meta));

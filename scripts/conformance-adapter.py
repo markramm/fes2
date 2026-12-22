@@ -304,6 +304,15 @@ def parse_kb_yaml_declarations(kb_yaml_path: Path) -> list[tuple[str, str]]:
     return out
 
 
+def expanded_defaults(decls: list[tuple[str, str]], data: dict) -> dict[str, list[str]]:
+    """What FeS2 expands `types.<name>.meta_fields: defaults` to, from its own `schema` answer."""
+    types: dict[str, dict] = {}
+    for kb in data.get("kbs") or []:
+        types.update(kb.get("types") or {})
+    names = [scope.split(".", 1)[1] for scope, decl in decls if decl == "defaults" and scope != "kb"]
+    return {name: list(types.get(name, {}).get("meta_fields") or []) for name in names}
+
+
 def _refused_map_from_schema(data: dict) -> dict[tuple[str, str], str]:
     refused: dict[tuple[str, str], str] = {}
     for kb in data.get("kbs") or []:
@@ -364,7 +373,11 @@ def cmd_declarations(kb_dir: str) -> dict:
                 out.append({"scope": scope, "declaration": decl, "answer": {"refused": refused[(scope, decl)]}})
             else:
                 out.append({"scope": scope, "declaration": decl, "answer": "accepted"})
-        return {"declarations": out}
+        answer: dict = {"declarations": out}
+        defaults = expanded_defaults(decls, data)
+        if defaults:
+            answer["defaults"] = defaults
+        return answer
     # Otherwise ask FeS2 about each declaration individually so accepted vs refused stays exact.
     for scope, decl in decls:
         answer = check_single_declaration(kb_dir, scope, decl)

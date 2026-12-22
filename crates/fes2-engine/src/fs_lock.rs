@@ -4,7 +4,7 @@ pub(crate) use crate::fs_atomic::{
 use crate::library::{KbHandle, LibraryContext};
 use crate::undo_log::UndoLog;
 use chrono::Utc;
-use fes2_model::glob::{is_dir_ignored_by_globs, is_ignored_by_globs};
+use fes2_model::glob::{is_dir_ignored_by_globs, is_ignored_by_globs, is_readme_path};
 use fes2_model::{
     render_init_kb_yaml, EntryId, ErrorCode, FeedbackOutcome, FeedbackRequest, FesError,
     InitOutcome, InitRequest, KbSchema,
@@ -492,8 +492,8 @@ fn copy_non_entry_inner(
             let is_md = path
                 .extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("md"));
-            let copy_md = (cur_src == ctx.src_root && fname.eq_ignore_ascii_case("README.md"))
-                || is_ignored_by_globs(ctx.ignore_globs, &rel_str);
+            let copy_md =
+                is_readme_path(&rel_str) || is_ignored_by_globs(ctx.ignore_globs, &rel_str);
             if !is_md || copy_md {
                 if let Some(log) = undo.as_deref_mut() {
                     log.copy_file_tracked(&path, &target)?;

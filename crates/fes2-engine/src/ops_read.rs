@@ -298,7 +298,7 @@ fn load_entry_projection_with_opts(
         body_hash,
         frontmatter_lines: parsed.frontmatter_lines,
         body_lines: parsed.body_lines,
-        fields: parsed.fields.clone(),
+        fields: parsed.reported_fields(),
         meta_fields: None,
         kb_meta: None,
         meta_field_stale: Vec::new(),

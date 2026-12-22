@@ -16,8 +16,8 @@ use crate::ops_write_meta::{
     append_patch_stale_records, reconcile_patch_split_meta, simulate_dry_run_epistemic,
 };
 use crate::ops_write_paths::{
-    archive_stale_meta_ledger, ensure_contained_parent_dir, resolve_contained_md_path,
-    validate_move_destination,
+    archive_stale_meta_ledger, ensure_contained_parent_dir, ensure_entry_file_name,
+    resolve_contained_md_path, validate_move_destination,
 };
 use crate::validate::{
     ensure_unique_entry_id, prepare_new_entry, validate_entry_fields, validate_patch_fields,
@@ -72,6 +72,7 @@ pub fn exec_create(
 
     ensure_unique_entry_id(handle, index, eid.as_str())?;
 
+    ensure_entry_file_name(&rel_path, "create")?;
     let abs_path = resolve_contained_md_path(handle, &rel_path, "create")?;
     if std::fs::symlink_metadata(&abs_path).is_ok() {
         return Err(FesError::new(

@@ -216,7 +216,7 @@ fn lint_kb_index_hygiene(
     }
 
     for corrupt_rel in index.list_corrupt_files(handle.name())? {
-        if handle.schema().is_ignored_path(&corrupt_rel) {
+        if handle.schema().is_non_entry_path(&corrupt_rel) {
             continue;
         }
         *checked_entries += 1;
@@ -330,7 +330,7 @@ fn lint_single_kb(
     let rows = index.list_kb_entries_with_paths(handle.name())?;
 
     for (id, etype, rel_path) in rows {
-        if handle.schema().is_ignored_path(&rel_path) {
+        if handle.schema().is_non_entry_path(&rel_path) {
             continue;
         }
         *checked_entries += 1;

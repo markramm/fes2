@@ -3,9 +3,9 @@
 #![allow(clippy::expect_used, clippy::panic)]
 
 use fes2_model::{
-    compute_entry_content_value, jcs_serialize, jcs_sha256_value_hash, parse_yaml12_for_jcs,
-    strip_closed_split_keys, Yaml12Error, CLAIMS_CLOSED_SPLIT_KEYS, NEVER_META_FIELDS,
-    SOURCES_CLOSED_SPLIT_KEYS,
+    compute_entry_content_value, default_meta_fields_for_type, jcs_serialize,
+    jcs_sha256_value_hash, parse_yaml12_for_jcs, strip_closed_split_keys, Yaml12Error,
+    CLAIMS_CLOSED_SPLIT_KEYS, NEVER_META_FIELDS, SOURCES_CLOSED_SPLIT_KEYS,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -66,6 +66,30 @@ fn meta_lists_match_pyrite_single_copy_verbatim() {
         actual_claims, expected_claims,
         "CLAIMS_CLOSED_SPLIT_KEYS drifted from Pyrite meta-lists.json"
     );
+}
+
+#[test]
+fn default_meta_fields_match_pyrite_single_copy() {
+    let path = pyrite_conformance_root().join("meta-lists.json");
+    let raw = fs::read_to_string(&path).expect("read tests/conformance/pyrite/meta-lists.json");
+    let doc: Value = serde_json::from_str(&raw).expect("parse meta-lists.json");
+    let names = |list: &Value| -> BTreeSet<String> {
+        let list = list.as_array().expect("a list of names");
+        list.iter()
+            .map(|v| v.as_str().expect("a name").to_owned())
+            .collect()
+    };
+    let defaults = &doc["defaults"];
+    let every = names(&defaults["every_type"]);
+    let types = defaults["types"].as_object().expect("defaults.types");
+    assert_eq!(
+        types.keys().collect::<Vec<_>>(),
+        ["task"],
+        "Pyrite gives another type defaults; default_meta_fields_for_type covers only task"
+    );
+    let ours = |is_task| BTreeSet::from_iter(default_meta_fields_for_type(is_task));
+    assert_eq!(ours(false), every);
+    assert_eq!(ours(true), &every | &names(&types["task"]));
 }
 
 fn json_values_equivalent(actual: &Value, expected: &Value) -> bool {

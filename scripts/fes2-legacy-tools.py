@@ -160,6 +160,31 @@ def slugify_path(rel_posix: str) -> str:
     return joined or "entry"
 
 
+def path_id(rel_posix: str) -> str:
+    """The id fes gives a file with no `id:`: its path as written, letter case included.
+
+    Only a segment that cannot be an id, such as one with a space, is slugified
+    (`EntryId::from_rel_path`).
+    """
+    stem_path = rel_posix[:-3] if rel_posix.lower().endswith(".md") else rel_posix
+    parts: list[str] = []
+    for seg in stem_path.split("/"):
+        legal = not seg.startswith(".") and ".." not in seg and "\\" not in seg
+        if legal and seg and not any(ch.isspace() or not ch.isprintable() for ch in seg):
+            parts.append(seg)
+        elif seg.strip():
+            parts.append(slugify(seg))
+    return "/".join(parts) or "entry"
+
+
+def yaml_id_scalar(entry_id: str) -> str:
+    """`entry_id` as a YAML scalar, quoted only when a plain one would not read back as itself."""
+    plain = re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", entry_id)
+    if plain and entry_id.lower() not in ("true", "false", "null", "yes", "no", "on", "off"):
+        return entry_id
+    return "'" + entry_id.replace("'", "''") + "'"
+
+
 def unquote_yaml_scalar(raw_rhs: str) -> str:
     val = raw_rhs.strip()
     if not val:
@@ -350,7 +375,7 @@ def collect_markdown_files(kb_dir: pathlib.Path, ignore_globs: list[str]) -> lis
                     continue
                 walk(child)
             elif child.is_file() and child.suffix.lower() == ".md":
-                if cur == kb_dir and child.name.lower() == "readme.md":
+                if child.name.lower() == "readme.md":
                     continue
                 if matches_ignore_globs(rel_posix, ignore_globs):
                     continue
@@ -639,7 +664,7 @@ def derive_pin_id(
     rel_posix = rel.as_posix()
     stem = rel.stem
     if strategy == "path":
-        base = slugify_path(rel_posix)
+        base = path_id(rel_posix)
         return allocate_unique_id(base, used_lower)
     if strategy == "title-slug":
         title = fm_scalars.get("title") or extract_first_h1(body) or stem
@@ -659,7 +684,7 @@ def pin_id_in_bytes(raw: bytes, assigned_id: str) -> bytes:
     nl = nl_bytes.decode("ascii")
     bom = UTF8_BOM if has_bom else b""
     if fm_text is None:
-        new_text = f"---{nl}id: {assigned_id}{nl}---{nl}{nl}{body}"
+        new_text = f"---{nl}id: {yaml_id_scalar(assigned_id)}{nl}---{nl}{nl}{body}"
         return bom + new_text.encode("utf-8")
 
     lines = fm_text.splitlines()
@@ -667,12 +692,12 @@ def pin_id_in_bytes(raw: bytes, assigned_id: str) -> bytes:
     new_lines: list[str] = []
     for line in lines:
         if not replaced and not line.startswith(" ") and ID_LINE_RE.match(line):
-            new_lines.append(f"id: {assigned_id}")
+            new_lines.append(f"id: {yaml_id_scalar(assigned_id)}")
             replaced = True
         else:
             new_lines.append(line)
     if not replaced:
-        new_lines.insert(0, f"id: {assigned_id}")
+        new_lines.insert(0, f"id: {yaml_id_scalar(assigned_id)}")
 
     joined_fm = nl.join(new_lines)
     new_text = f"---{nl}{joined_fm}{nl}{close_fence}{body}"

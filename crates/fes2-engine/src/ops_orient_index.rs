@@ -262,6 +262,7 @@ pub(crate) fn summarize_kb_from_index(
                     state_machine: None,
                     unique_while_open: None,
                     protocols: None,
+                    meta_fields: Vec::new(),
                 },
             )
         })

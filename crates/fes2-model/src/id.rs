@@ -152,7 +152,8 @@ impl EntryId {
     }
 
     /// Derives an ADR-0042 entry ID from a KB-relative Markdown path without `.md` extension
-    /// (e.g. `sub/my-note.md` -> `sub/my-note`, `foo.md` -> `foo`).
+    /// (e.g. `sub/My-Note.md` -> `sub/My-Note`, `foo.md` -> `foo`), keeping letter case
+    /// (ADR-0055 §4.4). Only a segment that cannot be an id, such as one with a space, is slugified.
     pub fn from_rel_path(rel_path: &str) -> String {
         let normalized = rel_path.replace('\\', "/");
         let without_ext = if normalized.len() >= 3
@@ -168,15 +169,10 @@ impl EntryId {
             if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
                 continue;
             }
-            if Self::parse(trimmed).is_ok() {
+            if Self::parse_lenient(trimmed).is_ok() {
                 segments.push(trimmed.to_owned());
             } else {
-                let lower = trimmed.to_ascii_lowercase();
-                if Self::parse(&lower).is_ok() {
-                    segments.push(lower);
-                } else {
-                    segments.push(Self::slugify(trimmed));
-                }
+                segments.push(Self::slugify(trimmed));
             }
         }
         if segments.is_empty() {
@@ -571,7 +567,9 @@ mod tests {
             "notes/sub/item"
         );
         assert_eq!(EntryId::from_rel_path("notes/My Note.md"), "notes/my-note");
-        assert_eq!(EntryId::from_rel_path("notes/My_Note.md"), "notes/my_note");
+        assert_eq!(EntryId::from_rel_path("notes/My_Note.md"), "notes/My_Note");
+        assert_eq!(EntryId::from_rel_path("Mixed-Case.md"), "Mixed-Case");
+        assert_eq!(EntryId::from_rel_path("Été/Café.md"), "Été/Café");
         assert_eq!(
             EntryId::from_rel_path("sub/2026-04-12_hearing.md"),
             "sub/2026-04-12_hearing"

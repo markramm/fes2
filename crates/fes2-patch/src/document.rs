@@ -82,6 +82,8 @@ pub struct ParsedEntry {
     pub body_lines: (usize, usize),
     pub key_spans: Vec<FrontmatterKeySpan>,
     pub fields: BTreeMap<String, serde_json::Value>,
+    /// `true` when `fields["title"]` came from a heading or the id, not from the file.
+    pub title_inferred: bool,
     pub headings: Vec<HeadingSpan>,
     pub blocks: Vec<BlockSpan>,
     pub wikilinks: Vec<WikilinkRef>,
@@ -91,6 +93,16 @@ pub struct ParsedEntry {
 impl ParsedEntry {
     pub fn frontmatter_raw_str(&self) -> &str {
         &self.raw[..self.body_byte_start]
+    }
+
+    /// The fields a read reports: `fields` without a title the file does not hold. Reads give
+    /// the inferred title in their own top-level `title`.
+    pub fn reported_fields(&self) -> BTreeMap<String, serde_json::Value> {
+        let mut out = self.fields.clone();
+        if self.title_inferred {
+            out.remove("title");
+        }
+        out
     }
 
     pub fn body_str(&self) -> &str {
@@ -439,6 +451,7 @@ pub(crate) fn assemble_parsed_entry_from_frontmatter(
         body_lines,
         key_spans: fm.key_spans,
         fields: fm.fields,
+        title_inferred: false,
         headings: scanned.headings,
         blocks: scanned.blocks,
         wikilinks: scanned.wikilinks,
@@ -483,6 +496,7 @@ pub fn parse_entry_lenient(raw: &str, fallback_id: &str) -> Result<ParsedEntry, 
                 "title".to_owned(),
                 serde_json::Value::String(inferred_title),
             );
+            parsed.title_inferred = true;
         }
         return Ok(parsed);
     }
@@ -517,6 +531,7 @@ pub fn parse_entry_lenient(raw: &str, fallback_id: &str) -> Result<ParsedEntry, 
         body_lines: (1, total_lines),
         key_spans: Vec::new(),
         fields,
+        title_inferred: true,
         headings: scanned.headings,
         blocks: scanned.blocks,
         wikilinks: scanned.wikilinks,

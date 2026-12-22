@@ -1,6 +1,6 @@
 {
   "source_repo": "pyrite-wiki/pyrite",
-  "source_commit": "e21ee892e8e501762d1fd63352222a37c75073a7",
+  "source_commit": "18b9918844dd7be0560baa1ce8586aa0d89be05c",
   "paths": [
     "conformance/meta-lists.json",
     "conformance/meta/hash/*.json",
@@ -9,7 +9,7 @@
     "conformance/meta/rebuild/*.json"
   ],
   "files": {
-    "meta-lists.json": "7913a1abfc5571f4b4248e0e5d65bc00530acdaea3c34a908f2f5ff0a0b1211e",
+    "meta-lists.json": "786e3220636ef79e90436d2e6a3380ddebd91127162ef8ca332a0e8b10b9f6b6",
     "meta/hash/anchors-expanded.json": "5ce7864fde315f2feaac4911b739f0155724622eda15cccdf9d8c5002c305b19",
     "meta/hash/bool-on-is-a-string.json": "ee14545686c6f12cd438b18cb1850b7eec6ebbace50ab726c7472359ecda1a36",
     "meta/hash/bool-true.json": "1b3de2c065edeb366ef485efd6fb9c60d118a0ca335cdbea780ede0a7d555f45",

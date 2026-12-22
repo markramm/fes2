@@ -50,7 +50,7 @@ drafts   = "~/kb-shadow/drafts"
 
 ## 3. Pre-Flight ID Pinning, `ignore_globs`, Type Normalization & Shadow Migration
 
-If your KB directory contains auxiliary non-entry Markdown files (READMEs, provenance sidecars, dataset exports), declare top-level `ignore_globs` in `kb.yaml` (honored identically by `sync`, `lint`, `orient` `fallback_glob`, and `migrate`):
+If your KB directory contains auxiliary non-entry Markdown files other than `README.md`, which is always skipped (`README-dev.md`, provenance sidecars, dataset exports), declare top-level `ignore_globs` in `kb.yaml` (honored identically by `sync`, `lint`, `orient` `fallback_glob`, and `migrate`):
 
 ```yaml
 ignore_globs:

@@ -155,6 +155,9 @@ pub struct KbTypeSummary {
     pub unique_while_open: Option<DedupeSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protocols: Option<crate::schema_protocols::TypeProtocolsSummary>,
+    /// Declarations in effect for the type, with `meta_fields: defaults` expanded.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub meta_fields: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

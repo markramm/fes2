@@ -170,6 +170,29 @@ class TestPinIds(unittest.TestCase):
             self.assertIn("id: foo\n", (out_stem / "other" / "foo.md").read_text("utf-8"))
             self.assertIn("id: sub/foo\n", (out_stem / "sub" / "foo.md").read_text("utf-8"))
 
+    def test_path_strategy_pins_the_id_fes_reads_and_leaves_readmes_alone(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            src = pathlib.Path(tmp) / "kb"
+            out = pathlib.Path(tmp) / "out"
+            readme = "---\ntitle: About\n---\nNot an entry.\n"
+            files = {
+                "Mixed-Case.md": "Mixed-Case",
+                "Notes/My_Note.md": "Notes/My_Note",
+                "Notes/Two Words.md": "Notes/two-words",
+                "#tag.md": "'#tag'",
+                "True.md": "'True'",
+            }
+            for rel in files:
+                (src / rel).parent.mkdir(parents=True, exist_ok=True)
+                (src / rel).write_text("---\ntitle: T\n---\nBody.\n", encoding="utf-8")
+            (src / "Notes" / "ReadMe.md").write_text(readme, encoding="utf-8")
+            res = run_tool("pin-ids", str(src), "--id-strategy", "path", "--out", str(out), "--json")
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(json.loads(res.stdout)["ids_pinned"], len(files))
+            for rel, pinned in files.items():
+                self.assertIn(f"id: {pinned}\n", (out / rel).read_text("utf-8"))
+            self.assertEqual((out / "Notes" / "ReadMe.md").read_text("utf-8"), readme)
+
     def test_pin_ids_refuses_escaping_symlink(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -461,7 +484,7 @@ class TestHardeningEdgeCases(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stderr)
             text = (out / "ref.md").read_text(encoding="utf-8")
             self.assertIn("Ambiguous [[Shared]] stays untouched;", text)
-            self.assertIn("explicit [[alpha/shared]] rewrites.", text)
+            self.assertIn("explicit [[alpha/Shared]] rewrites.", text)
 
     def test_copy_tree_safe_rejects_symlink_out_skips_internal_symlinks_and_transient_files(
         self,

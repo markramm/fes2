@@ -384,6 +384,12 @@ fn render_type_summary(
     if !tsum.states.is_empty() {
         lines.push(format!("      states: [{}]", join_s_in(&tsum.states)));
     }
+    if !tsum.meta_fields.is_empty() {
+        lines.push(format!(
+            "      meta_fields: [{}]",
+            join_s_in(&tsum.meta_fields)
+        ));
+    }
     if let Some(sm) = &tsum.state_machine {
         render_state_machine_summary(lines, sm);
     }
@@ -498,6 +504,7 @@ mod tests {
                 settled_states: Vec::new(),
             }),
             protocols: None,
+            meta_fields: Vec::new(),
         };
         let note_tsum = KbTypeSummary {
             description: None,
@@ -510,6 +517,7 @@ mod tests {
                 settled_states: Vec::new(),
             }),
             protocols: None,
+            meta_fields: Vec::new(),
         };
         SchemaOutcome {
             library: "lib".into(),
