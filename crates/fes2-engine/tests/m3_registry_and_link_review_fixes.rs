@@ -9,10 +9,8 @@ use fes2_model::{
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::MutexGuard;
 use tempfile::TempDir;
-
-static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 struct ScopedFes2Config<'a> {
     _guard: MutexGuard<'a, ()>,
@@ -21,7 +19,7 @@ struct ScopedFes2Config<'a> {
 
 impl<'a> ScopedFes2Config<'a> {
     fn set(path: &Path) -> Self {
-        let guard = ENV_LOCK.lock().unwrap();
+        let guard = crate::env_lock();
         let prev = std::env::var_os("FES2_CONFIG");
         std::env::set_var("FES2_CONFIG", path);
         Self {
@@ -136,6 +134,7 @@ fn untrust_matches_deleted_manifest_stored_with_relative_dot_and_symlinked_paths
 
 #[test]
 fn link_validation_skips_non_link_fields_on_mixed_patch() {
+    let _env = crate::env_lock();
     let tmp = TempDir::new().unwrap();
     let cache = tmp.path().join("cache");
     let kb_dir = tmp.path().join("sw");
@@ -199,6 +198,7 @@ fn link_validation_skips_non_link_fields_on_mixed_patch() {
 
 #[test]
 fn link_validation_validates_format1_links_objects() {
+    let _env = crate::env_lock();
     let tmp = TempDir::new().unwrap();
     let cache = tmp.path().join("cache");
     let f1_dir = tmp.path().join("f1-kb");

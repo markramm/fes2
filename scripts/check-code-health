@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Enforce ADR-0006 anti-sprawl rules: <=600 lines per .rs file, strict crate DAG, no wildcard surface error mapping."""
+"""Enforce ADR-0006 anti-sprawl rules: <=600 lines per .rs file, strict crate DAG, every test file built."""
 
 from __future__ import annotations
 
 import pathlib
+import re
 import sys
 import tomllib
 
@@ -27,6 +28,48 @@ FORBIDDEN_EXTERNAL_DEPS: dict[str, set[str]] = {
     "fes2-engine": {"rusqlite"},
     "fes2-surfaces": {"rusqlite"},
 }
+
+
+TEST_MODULE = re.compile(r'^#\[path = "\.\./([^"/]+\.rs)"\]$', re.MULTILINE)
+CHANGES_ENV = re.compile(r"\benv::(set_var|remove_var)\b")
+ENV_PROGRAM = "env"
+
+
+def check_test_programs(crate_dir: pathlib.Path) -> list[str]:
+    """Check that each `tests/*.rs` file is a module of exactly one declared test program.
+
+    Cargo does not look for test files when `autotests` is off, so an undeclared file would
+    neither build nor run, and nothing else would say so.
+    """
+    tests_dir = crate_dir / "tests"
+    files = {path.name for path in tests_dir.glob("*.rs")}
+    manifest = tomllib.loads((crate_dir / "Cargo.toml").read_text(encoding="utf-8"))
+    if not files:
+        return []
+    name = crate_dir.name
+    if manifest["package"].get("autotests") is not False:
+        return [f"crates/{name}/Cargo.toml: set `autotests = false`, or each test file becomes its own program"]
+
+    errors: list[str] = []
+    declared: set[str] = set()
+    for target in manifest.get("test", []):
+        program = crate_dir / target["path"]
+        if not program.is_file():
+            errors.append(f"crates/{name}/{target['path']}: test program not found")
+            continue
+        for module in TEST_MODULE.findall(program.read_text(encoding="utf-8")):
+            if module in declared:
+                errors.append(f"crates/{name}/tests/{module}: declared twice")
+            declared.add(module)
+            path = tests_dir / module
+            if target["name"] != ENV_PROGRAM and path.is_file() and CHANGES_ENV.search(path.read_text(encoding="utf-8")):
+                errors.append(
+                    f"crates/{name}/tests/{module}: changes environment variables, which other tests in the "
+                    f"process see; declare it in tests/{ENV_PROGRAM}/main.rs and hold its `env_lock`"
+                )
+    for missing in sorted(files - declared):
+        errors.append(f"crates/{name}/tests/{missing}: never runs; declare it in a tests/*/main.rs")
+    return errors
 
 
 def main() -> int:
@@ -64,12 +107,17 @@ def main() -> int:
                 f"crates/{crate_name}/Cargo.toml: forbidden boundary-leaking dependencies {sorted(forbidden_ext)}"
             )
 
+    # 3. Check that every integration test file is built and run
+    for crate_name in ALLOWED_INTERNAL_DEPS:
+        if (CRATES_DIR / crate_name / "Cargo.toml").exists():
+            errors.extend(check_test_programs(CRATES_DIR / crate_name))
+
     if errors:
         for err in errors:
             print(f"ERROR: {err}", file=sys.stderr)
         return 1
 
-    print("check-code-health: OK (line limits + 6-crate DAG verified)")
+    print("check-code-health: OK (line limits, 6-crate DAG and test programs verified)")
     return 0
 
 

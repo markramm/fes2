@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 #[cfg(unix)]
 use chrono::{Duration as ChronoDuration, Utc};

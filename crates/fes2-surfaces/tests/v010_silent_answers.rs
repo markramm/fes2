@@ -3,7 +3,7 @@
 //! and lint warnings that bury errors.
 #![allow(clippy::unwrap_used)]
 
-mod common;
+use crate::common;
 
 use common::{run_fes, run_fes_json};
 use fes2_engine::Engine;

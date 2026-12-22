@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use common::{isolated_command, Fes, TestCache};
 use fes2_model::{ErrorCode, FesError};

@@ -2,7 +2,7 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used)]
 
-mod common;
+use crate::common;
 
 use common::{isolated_command, run_fes};
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig};

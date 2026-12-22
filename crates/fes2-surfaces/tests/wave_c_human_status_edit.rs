@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-mod common;
+use crate::common;
 
 use common::Fes;
 use fes2_surfaces::cli_status::collect_status_report_with_cache;

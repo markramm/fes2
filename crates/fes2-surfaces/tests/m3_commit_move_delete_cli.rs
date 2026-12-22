@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use common::{isolated_command, Fes};
 use serde_json::{json, Value};

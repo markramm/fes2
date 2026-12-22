@@ -11,6 +11,7 @@ keywords.workspace = true
 categories.workspace = true
 description = "CLI (fes2/fes), loopback REST+SSE daemon, and MCP server surfaces for the FeS2 knowledge engine."
 default-run = "fes2"
+autotests = false
 
 [lints]
 workspace = true
@@ -26,6 +27,10 @@ path = "src/bin/fes2.rs"
 [[bin]]
 name = "fes"
 path = "src/bin/fes.rs"
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
 
 [dependencies]
 chrono.workspace = true

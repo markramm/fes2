@@ -1,7 +1,8 @@
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
+use crate::common::wait_for_connections;
 use common::isolated_command;
 use fes2_engine::Engine;
 use fes2_model::{InitRequest, InitTemplate, Request};
@@ -105,6 +106,7 @@ fn daemon_clamps_sse_below_connections_cleans_up_subscribers_and_marks_unix_over
         resp_sse2.starts_with("HTTP/1.1 503 Service Unavailable"),
         "got: {resp_sse2}"
     );
+    wait_for_connections(&daemon, 1);
 
     // 3. Real TCP HTTP health check succeeds on remaining non-SSE slot (proves set_nonblocking(false))
     let mut tcp = TcpStream::connect(daemon.http_addr())?;
@@ -120,9 +122,9 @@ fn daemon_clamps_sse_below_connections_cleans_up_subscribers_and_marks_unix_over
     );
 
     // 4. Saturate connection cap (2) and check Unix socket overload returns retryable=true
+    wait_for_connections(&daemon, 1);
     let held = daemon.open_http_pair_stream()?;
-    std::thread::sleep(Duration::from_millis(40));
-    assert_eq!(daemon.active_connections(), 2);
+    wait_for_connections(&daemon, 2);
 
     let mut unix_client = UnixStream::connect(&sock_path)?;
     let unix_resp = read_all_unix(&mut unix_client);

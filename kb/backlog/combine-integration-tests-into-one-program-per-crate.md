@@ -7,7 +7,7 @@ kind: refactor
 milestone: M4
 priority: medium
 rank: 0
-status: proposed
+status: review
 touches:
   - fes2-model
   - fes2-patch
@@ -53,3 +53,22 @@ Give each crate one integration test program: a `main.rs` in a subdirectory of `
 - The suite passes five times in a row at the default thread count, so shared state is not causing intermittent failures.
 - The macOS CI job runs the same tests as before, including every file the former filesystem job selected (listed in `.github/workflows/ci.yml` at `26cc47e`).
 - `scripts/check-protected-pins.py --verify-manifest` passes with no weakened pins.
+
+## Outcome (2026-12-22)
+
+Every crate builds one test program, `integration`. `fes2-engine` also has `env`, for the 11 files that change environment variables; every test in it holds one shared lock. No test file moved: `tests/<program>/main.rs` declares each one with `#[path]`, and `autotests = false` stops Cargo from building them separately. `scripts/check-code-health` fails if a file is undeclared, declared twice, or changes the environment outside `env`.
+
+Measured on Linux x86-64 (4 cores) with `--no-default-features`, `CARGO_PROFILE_DEV_DEBUG=0` and clean builds:
+
+| | Before | After |
+|---|---|---|
+| Integration test programs | 237 | 7 |
+| Clean build of the tests | 110 s | 49 s |
+| `target/` | 7.2 GB | 1.6 GB |
+| Full test run | 69 s | 31 s |
+
+- The 926 integration tests have the same names before and after, each with its file name as a prefix.
+- The suite passed five times in a row at the default thread count. An earlier run failed once in `m3_large_corpus_daemon`. The cause was an old race in the test: the daemon frees a connection's slot just after the client sees the connection close, and the test did not wait for that. A 2 ms delay in the daemon reproduced it every time. The test and one other with the same pattern now wait.
+- Protected files are still where the manifest names them. Those that had `mod common;` now have `use crate::common;`.
+
+**Not measured yet:** default features (the ONNX runtime cannot be downloaded in the environment used) and the test list on macOS. Check both in the first CI run that has this change, then close this item.

@@ -6,7 +6,7 @@
 //! show only on the second kind: macOS and Windows, or Linux with `TMPDIR` on such a mount.
 #![allow(clippy::unwrap_used)]
 
-mod common;
+use crate::common;
 
 use common::run_fes_json;
 use serde_json::Value;

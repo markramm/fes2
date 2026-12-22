@@ -10,10 +10,8 @@ use fes2_model::{
 };
 use serde_json::json;
 use std::collections::BTreeMap;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::MutexGuard;
 use tempfile::TempDir;
-
-static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 struct ScopedFes2Config<'a> {
     _guard: MutexGuard<'a, ()>,
@@ -22,7 +20,7 @@ struct ScopedFes2Config<'a> {
 
 impl<'a> ScopedFes2Config<'a> {
     fn set(path: &std::path::Path) -> Self {
-        let guard = ENV_LOCK.lock().unwrap();
+        let guard = crate::env_lock();
         let prev = std::env::var_os("FES2_CONFIG");
         std::env::set_var("FES2_CONFIG", path);
         Self {
@@ -325,6 +323,7 @@ fn create_sw_entry(
 
 #[test]
 fn software_template_dry_run_today_and_standards_crud() {
+    let _env = crate::env_lock();
     let tmp = TempDir::new().unwrap();
     let kb_dir = tmp.path().join("sw");
     let cache = tmp.path().join("cache");
@@ -430,6 +429,7 @@ fn software_template_dry_run_today_and_standards_crud() {
 
 #[test]
 fn software_template_standards_move_delete_and_lint_enforcement() {
+    let _env = crate::env_lock();
     let tmp = TempDir::new().unwrap();
     let kb_dir = tmp.path().join("sw");
     let cache = tmp.path().join("cache");

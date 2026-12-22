@@ -11,11 +11,9 @@ use fes2_model::{
 };
 use serde_json::json;
 use std::collections::BTreeMap;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::MutexGuard;
 use std::time::{Duration, SystemTime};
 use tempfile::TempDir;
-
-static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 struct ScopedFes2Config<'a> {
     _guard: MutexGuard<'a, ()>,
@@ -24,7 +22,7 @@ struct ScopedFes2Config<'a> {
 
 impl<'a> ScopedFes2Config<'a> {
     fn set(path: &std::path::Path) -> Self {
-        let guard = ENV_LOCK.lock().unwrap();
+        let guard = crate::env_lock();
         let prev = std::env::var_os("FES2_CONFIG");
         std::env::set_var("FES2_CONFIG", path);
         Self {
@@ -180,6 +178,7 @@ fn create_simple(
 
 #[test]
 fn software_template_includes_standards_and_adr_today_default() {
+    let _env = crate::env_lock();
     let tmp = TempDir::new().unwrap();
     let kb_dir = tmp.path().join("sw-kb");
     let cache = tmp.path().join("cache");
@@ -257,6 +256,7 @@ fn software_template_includes_standards_and_adr_today_default() {
 
 #[test]
 fn query_sorts_by_mtime_and_updated_deterministically() {
+    let _env = crate::env_lock();
     let tmp = TempDir::new().unwrap();
     let kb_dir = tmp.path().join("mtime-kb");
     let cache = tmp.path().join("cache");

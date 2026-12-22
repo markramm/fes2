@@ -1,5 +1,6 @@
 #![cfg(unix)]
 
+use crate::common::wait_for_connections;
 use fes2_engine::Engine;
 use fes2_model::{CreateRequest, InitRequest, InitTemplate, OrientRequest, QueryRequest, Request};
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig};
@@ -111,11 +112,11 @@ fn daemon_bounds_concurrent_connections_and_sse_subscribers_with_503() -> TestRe
         "expected 503 on SSE overflow, got: {resp_sse2}"
     );
     assert!(resp_sse2.contains("SSE subscriber limit"));
+    wait_for_connections(&daemon, 1);
 
     // 3. Hold a second connection open -> saturates max_connections=2
     let held_conn = daemon.open_http_pair_stream()?;
-    std::thread::sleep(Duration::from_millis(50));
-    assert_eq!(daemon.active_connections(), 2);
+    wait_for_connections(&daemon, 2);
 
     // 4. Third connection -> immediately rejected with 503 Service Unavailable
     let mut overflow_conn = daemon.open_http_pair_stream()?;
@@ -128,12 +129,7 @@ fn daemon_bounds_concurrent_connections_and_sse_subscribers_with_503() -> TestRe
 
     // 5. Release held connection -> slot frees up and /api/v2/health returns 200 OK
     drop(held_conn);
-    for _ in 0..40 {
-        if daemon.active_connections() < 2 {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
+    wait_for_connections(&daemon, 1);
 
     let mut health_conn = daemon.open_http_pair_stream()?;
     let health_req = format!(
@@ -195,16 +191,11 @@ fn assert_saturation_503_and_unix_overflow(
         .unwrap_or("")
         .contains("SSE subscriber limit"));
     assert_eq!(daemon.active_sse_subscribers(), 1);
+    wait_for_connections(daemon, 1);
 
     let held1 = daemon.open_http_pair_stream()?;
     let held2 = daemon.open_http_pair_stream()?;
-    for _ in 0..40 {
-        if daemon.active_connections() == 3 {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(15));
-    }
-    assert_eq!(daemon.active_connections(), 3);
+    wait_for_connections(daemon, 3);
 
     let mut http_over = daemon.open_http_pair_stream()?;
     let http_over_raw = read_http_response(&mut http_over);
@@ -229,13 +220,7 @@ fn assert_saturation_503_and_unix_overflow(
 
     drop(held1);
     drop(held2);
-    for _ in 0..60 {
-        if daemon.active_connections() == 1 {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    assert_eq!(daemon.active_connections(), 1);
+    wait_for_connections(daemon, 1);
     Ok(())
 }
 
@@ -293,6 +278,7 @@ fn daemon_503_backpressure_recovers_permits_and_serves_concurrent_canonical_enve
     assert!(s_query.starts_with("HTTP/1.1 200 OK"));
     assert_eq!(j_query["ok"], true);
     assert_eq!(j_query["kind"], "query");
+    wait_for_connections(&daemon, 1);
 
     // Drop sse1 and broadcast a create event so handle_sse observes EOF and releases SsePermit,
     // then confirm a new SSE subscriber acquires the freed permit cleanly.

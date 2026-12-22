@@ -3,10 +3,8 @@
 use fes2_engine::{discover_library, import_v1_registry, list_registered_kbs, Engine};
 use fes2_model::{ErrorCode, InitRequest, InitTemplate, Request};
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::MutexGuard;
 use tempfile::TempDir;
-
-static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 struct ScopedEnv<'a> {
     _guard: MutexGuard<'a, ()>,
@@ -17,7 +15,7 @@ struct ScopedEnv<'a> {
 
 impl<'a> ScopedEnv<'a> {
     fn set(config_path: &Path, home_path: &Path) -> Self {
-        let guard = ENV_LOCK.lock().unwrap();
+        let guard = crate::env_lock();
         let prev_cfg = std::env::var_os("FES2_CONFIG");
         let prev_home = std::env::var_os("HOME");
         let prev_lib = std::env::var_os("FES2_LIBRARY");

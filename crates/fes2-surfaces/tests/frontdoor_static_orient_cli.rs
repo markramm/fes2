@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 //! CLI-level checks for parameterless `fes orient <profile>`.
 
-mod common;
+use crate::common;
 
 use common::Fes;
 use serde_json::Value;

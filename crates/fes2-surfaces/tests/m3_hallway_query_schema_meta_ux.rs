@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use common::Fes;
 use fes2_model::Principal;

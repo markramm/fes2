@@ -3,7 +3,7 @@
 //! `meta_fields: defaults` expands to (§3a.1).
 #![allow(clippy::unwrap_used)]
 
-mod common;
+use crate::common;
 
 use common::run_fes_json;
 use serde_json::{json, Value};

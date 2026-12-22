@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-mod common;
+use crate::common;
 
 #[cfg(feature = "semantic")]
 use common::isolated_command;

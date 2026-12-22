@@ -1,7 +1,7 @@
 //! `--json` callers must be able to parse both streams, and `--summary` must actually be small.
 #![allow(clippy::unwrap_used)]
 
-mod common;
+use crate::common;
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};

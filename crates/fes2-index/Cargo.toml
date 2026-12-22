@@ -10,6 +10,7 @@ exclude.workspace = true
 keywords.workspace = true
 categories = ["database", "text-processing"]
 description = "Derived SQLite WAL FTS5, protocol projection, hybrid semantic, and epistemic index for FeS2."
+autotests = false
 
 [lints]
 workspace = true
@@ -17,6 +18,10 @@ workspace = true
 [features]
 default = ["semantic"]
 semantic = ["dep:fastembed", "dep:hf-hub"]
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
 
 [dependencies]
 blake3.workspace = true

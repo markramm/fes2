@@ -5,7 +5,7 @@
 //!   duplicate queue mutations
 //! - `--pin-ids --max-entries` avoiding collisions with existing IDs in excluded files
 
-mod common;
+use crate::common;
 
 use common::Fes;
 use serde_json::Value;

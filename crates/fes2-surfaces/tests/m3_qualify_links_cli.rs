@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-mod common;
+use crate::common;
 
 use common::{isolated_command, run_fes_env as run_fes};
 #[cfg(unix)]

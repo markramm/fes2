@@ -10,9 +10,14 @@ exclude.workspace = true
 keywords.workspace = true
 categories = ["parsing", "text-processing"]
 description = "Surgical byte-preserving Markdown/YAML patcher, blake3 anchor hashing, and diff preview for FeS2."
+autotests = false
 
 [lints]
 workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
 
 [dependencies]
 blake3.workspace = true
