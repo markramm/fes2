@@ -1,0 +1,2 @@
+A `.kb/meta/` record is read only when its file name matches the entry's id in letter case, so macOS, Windows and Linux report the same verification state. On a file system that ignores letter case, a write that would land in another id's record file is refused with `DUPLICATE_ID`, and `delete` leaves that file alone.
+`fes lint` says which entry such a record belongs to and how to keep it, instead of calling the entry missing.

@@ -179,7 +179,8 @@ class TestPinIds(unittest.TestCase):
                 "Mixed-Case.md": "Mixed-Case",
                 "Notes/My_Note.md": "Notes/My_Note",
                 "Notes/Two Words.md": "Notes/two-words",
-                "#tag.md": "'#tag'",
+                "Notes/Foo#bar.md": "Notes/foo-bar",
+                "@tag.md": "'@tag'",
                 "True.md": "'True'",
             }
             for rel in files:

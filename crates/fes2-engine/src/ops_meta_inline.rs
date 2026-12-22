@@ -425,6 +425,9 @@ fn read_meta_ledger_for_dir(
         .join(".kb")
         .join("meta")
         .join(eid.encoded_meta_filename());
+    if fes2_index::stored_case_variant(&meta_path).is_some() {
+        return Ok(fes2_model::ParsedMetaLedger::default());
+    }
     match std::fs::read(&meta_path) {
         Ok(raw) => Ok(parse_meta_jsonl_bytes_tolerant(&raw)),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {

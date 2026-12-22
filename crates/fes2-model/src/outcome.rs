@@ -46,6 +46,7 @@ pub const KNOWN_LINT_RULES: &[&str] = &[
     "unknown_field_type",
     "unknown_schema_key",
     "refused_meta_fields",
+    "readme_not_an_entry",
 ];
 
 fn default_hop() -> usize {

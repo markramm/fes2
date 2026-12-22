@@ -126,6 +126,8 @@ When either UTF-8 byte bound is exceeded (e.g. a 181-byte ID, or an ID with many
 
 On case-insensitive filesystems (APFS, NTFS), two distinct IDs `a != b` whose encoded filenames satisfy `encode(a).eq_ignore_ascii_case(encode(b))` (for example `"Foo"` -> `"Foo.jsonl"` and `"foo"` -> `"foo.jsonl"`) collide to the same file on disk. Writers **MUST** enforce case-insensitive entry ID uniqueness (`DUPLICATE_ID`) and lint **MUST** flag case-only ID collisions.
 
+Readers **MUST** compare the stored file name with the encoded ID exactly. Opening `Foo.jsonl` can return `foo.jsonl` on these filesystems, and those records belong to `foo`. Writers **MUST NOT** append to, replace or remove a ledger whose stored name differs in letter case; `fes` refuses with `DUPLICATE_ID`. To carry records over to an ID in another letter case, rename the ledger file.
+
 ---
 
 ## 3. JSONL Record Envelope, Tolerant Parsing & Delete Boundary

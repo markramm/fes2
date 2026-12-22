@@ -6,6 +6,9 @@ pub const MAX_ENTRY_ID_LEN: usize = 180;
 pub const MAX_LENIENT_ENTRY_ID_LEN: usize = 512;
 const MAX_DIRECT_META_FILENAME_LEN: usize = 240;
 const HASHED_META_PREFIX_MAX: usize = 96;
+/// Characters that `[[...]]` reads as syntax: a KB prefix, an anchor, a label, the brackets
+/// themselves, or a code span. An id holding one cannot be the target of a link.
+const LINK_SYNTAX_CHARS: [char; 7] = [':', '#', '^', '|', '[', ']', '`'];
 
 /// Validated entry identifier obeying ADR-0001 §2 (`^[a-z0-9][a-z0-9._/-]*$`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -153,7 +156,8 @@ impl EntryId {
 
     /// Derives an ADR-0042 entry ID from a KB-relative Markdown path without `.md` extension
     /// (e.g. `sub/My-Note.md` -> `sub/My-Note`, `foo.md` -> `foo`), keeping letter case
-    /// (ADR-0055 §4.4). Only a segment that cannot be an id, such as one with a space, is slugified.
+    /// (ADR-0055 §4.4). A segment is slugified only when it cannot be an id, such as one with a
+    /// space, or when a link could not name it, such as one with `:` or `#`.
     pub fn from_rel_path(rel_path: &str) -> String {
         let normalized = rel_path.replace('\\', "/");
         let without_ext = if normalized.len() >= 3
@@ -169,7 +173,7 @@ impl EntryId {
             if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
                 continue;
             }
-            if Self::parse_lenient(trimmed).is_ok() {
+            if Self::parse_lenient(trimmed).is_ok() && !trimmed.contains(LINK_SYNTAX_CHARS) {
                 segments.push(trimmed.to_owned());
             } else {
                 segments.push(Self::slugify(trimmed));
@@ -570,6 +574,8 @@ mod tests {
         assert_eq!(EntryId::from_rel_path("notes/My_Note.md"), "notes/My_Note");
         assert_eq!(EntryId::from_rel_path("Mixed-Case.md"), "Mixed-Case");
         assert_eq!(EntryId::from_rel_path("Été/Café.md"), "Été/Café");
+        assert_eq!(EntryId::from_rel_path("Notes/Foo:bar.md"), "Notes/foo-bar");
+        assert_eq!(EntryId::from_rel_path("A#b/C.md"), "a-b/C");
         assert_eq!(
             EntryId::from_rel_path("sub/2026-04-12_hearing.md"),
             "sub/2026-04-12_hearing"

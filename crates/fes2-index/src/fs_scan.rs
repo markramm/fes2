@@ -23,7 +23,7 @@ pub(crate) fn collect_markdown_files(
     schema: &KbSchema,
 ) -> Result<Vec<DiskFileStat>, FesError> {
     let mut out = Vec::new();
-    walk_dir_md(root_dir, root_dir, schema, &mut out)?;
+    walk_dir_md(root_dir, root_dir, schema, false, &mut out)?;
     out.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
     Ok(out)
 }
@@ -39,10 +39,25 @@ pub(crate) fn io_to_fes_error(err: &std::io::Error, context: String) -> FesError
     FesError::new(code, context)
 }
 
+/// Lists the `README.md` files that would be entries under another name, as `(relative, absolute)`
+/// paths in relative-path order.
+pub fn readme_files(
+    root_dir: &Path,
+    schema: &KbSchema,
+) -> Result<Vec<(String, std::path::PathBuf)>, FesError> {
+    let mut out = Vec::new();
+    walk_dir_md(root_dir, root_dir, schema, true, &mut out)?;
+    let mut files: Vec<_> = out.into_iter().map(|f| (f.rel_path, f.abs_path)).collect();
+    files.sort();
+    Ok(files)
+}
+
+/// Collects the KB's entry files, or its READMEs when `readmes` is set.
 fn walk_dir_md(
     base: &Path,
     current: &Path,
     schema: &KbSchema,
+    readmes: bool,
     out: &mut Vec<DiskFileStat>,
 ) -> Result<(), FesError> {
     let entries = std::fs::read_dir(current).map_err(|err| {
@@ -80,13 +95,15 @@ fn walk_dir_md(
             {
                 continue;
             }
-            walk_dir_md(base, &path, schema, out)?;
+            walk_dir_md(base, &path, schema, readmes, out)?;
         } else if meta.is_file()
             && Path::new(name_str)
                 .extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("md"))
         {
-            if schema.is_non_entry_path(&rel_str) {
+            if fes2_model::glob::is_readme_path(&rel_str) != readmes
+                || schema.is_ignored_path(&rel_str)
+            {
                 continue;
             }
             out.push(stat_for_path(base, path, &meta));

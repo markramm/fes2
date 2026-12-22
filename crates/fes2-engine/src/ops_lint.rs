@@ -6,7 +6,9 @@ use crate::lint_links::{classify_broken_link, lint_asset_embeds};
 use crate::lint_schema::{lint_entry_schema_and_links, lint_kb_schema_compat, UndeclaredFields};
 use crate::lint_topology::lint_kb_topology;
 use crate::ops_orient_file::lint_orient_profile_file_paths;
-use crate::ops_write_paths::{read_meta_rel_path_bytes_safe, validate_kb_meta_tree_no_symlinks};
+use crate::ops_write_paths::{
+    keep_records_hint, read_meta_rel_path_bytes_safe, validate_kb_meta_tree_no_symlinks,
+};
 use crate::validate::LintValidationContext;
 use crate::validate_state_rules::lint_kb_unique_while_open;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
@@ -291,14 +293,23 @@ fn lint_kb_index_hygiene(
         if is_tombstoned_meta_file(handle, &meta_rel)? {
             continue;
         }
-        findings.push(LintFinding::new(
+        let live_id = index.entry_exists_case_insensitive(handle.name(), &entry_id);
+        let message = match &live_id {
+            Some(live) => format!(
+                "meta ledger belongs to '{entry_id}', but the entry's id is '{live}', so its records are not read"
+            ),
+            None => format!("meta ledger references missing entry '{entry_id}'"),
+        };
+        let mut finding = LintFinding::new(
             handle.name(),
             Some(entry_id.clone()),
             meta_rel,
             LintSeverity::Warning,
             "orphan_meta",
-            format!("meta ledger references missing entry '{entry_id}'"),
-        ));
+            message,
+        );
+        finding.hint = live_id.map(|live| keep_records_hint(&entry_id, &live));
+        findings.push(finding);
     }
     Ok(())
 }
@@ -327,6 +338,7 @@ fn lint_single_kb(
     lint_kb_topology(handle, index, scope, findings)?;
     lint_kb_unique_while_open(handle, index, findings)?;
     lint_orient_profile_file_paths(handle, findings);
+    crate::lint_readme::lint_readme_entries(handle, findings)?;
     crate::ops_artifact_verify::lint_kb_artifacts(vctx.scoped, handle, index, findings)?;
     let mut undeclared = UndeclaredFields::default();
     let rows = index.list_kb_entries_with_paths(handle.name())?;

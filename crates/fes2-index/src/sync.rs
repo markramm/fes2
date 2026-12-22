@@ -118,12 +118,12 @@ impl SqliteIndex {
             &stored_stats,
             (&mut dirty_entry_ids, &mut stats.warnings),
         )?;
-        let known_meta_fnames_lower = collect_meta_fnames_lower(&meta_files);
+        let known_meta_fnames = collect_meta_fnames(&meta_files);
         let md_ctx = MdSyncContext {
             known_kbs: &known_kbs,
             superseded_layers: &superseded_layers,
             dirty_meta_by_fname: &dirty_meta_by_fname,
-            known_meta_fnames_lower: &known_meta_fnames_lower,
+            known_meta_fnames: &known_meta_fnames,
             meta_dir_verified,
         };
         sync_markdown_files(
@@ -323,11 +323,11 @@ fn is_kb_unchanged(
         })
 }
 
-fn collect_meta_fnames_lower(meta_files: &[DiskFileStat]) -> BTreeSet<String> {
+fn collect_meta_fnames(meta_files: &[DiskFileStat]) -> BTreeSet<String> {
     meta_files
         .iter()
         .filter_map(|mf| mf.abs_path.file_name().and_then(|n| n.to_str()))
-        .map(str::to_ascii_lowercase)
+        .map(str::to_owned)
         .collect()
 }
 

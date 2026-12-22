@@ -163,13 +163,14 @@ def slugify_path(rel_posix: str) -> str:
 def path_id(rel_posix: str) -> str:
     """The id fes gives a file with no `id:`: its path as written, letter case included.
 
-    Only a segment that cannot be an id, such as one with a space, is slugified
-    (`EntryId::from_rel_path`).
+    Only a segment that cannot be an id, such as one with a space, or that a link could not
+    name, such as one with `:`, is slugified (`EntryId::from_rel_path`).
     """
     stem_path = rel_posix[:-3] if rel_posix.lower().endswith(".md") else rel_posix
     parts: list[str] = []
     for seg in stem_path.split("/"):
         legal = not seg.startswith(".") and ".." not in seg and "\\" not in seg
+        legal = legal and not any(ch in ":#^|[]`" for ch in seg)
         if legal and seg and not any(ch.isspace() or not ch.isprintable() for ch in seg):
             parts.append(seg)
         elif seg.strip():
