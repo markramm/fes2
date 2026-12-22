@@ -49,7 +49,7 @@ In keeping with FeS2 as a toolkit (Werkzeug, not Allura), the core would own thr
 3. **Sub-entry addressing.** Could a comment get a stable address such as `<entry-id>#c/<path>` that `[[links]]` and citations resolve, while staying meta (not an entry, not in the author's file, consistent with ADR-0001 / Pyrite ADR-0055)?
 4. **Findability.** Is an opt-in FTS leg over meta `note` text, keyed by entry id plus record path and clearly labeled as meta (like the planned `source_artifact` layer), worth its cost? Does it pollute ranked entry search?
 5. **Format cost.** Records already have `id`. Would the path need a new optional envelope key, or can it live in `data` under the current `meta_format_version: 1`? What would the conformance vectors in `[[meta-format-spec-and-conformance-vectors]]` need?
-6. **Is it worth it?** Do real KBs (desk, drafts, cascade-research, daily-capture/canon-validate fact-check records) actually have back-and-forth exchanges, including ones now buried in frontmatter logs like `fact_check_log` and `editorial_notes`? Check before building anything.
+6. **Is it worth it?** Do real KBs (private editorial, research and fact-check KBs) actually have back-and-forth exchanges, including ones now buried in frontmatter logs like `fact_check_log` and `editorial_notes`? Check before building anything.
 7. **Thread state and the epistemic lattice.** Should a thread have a computed state (open / answered / resolved)? How does that interact with `EpistemicState`: does an open challenge thread mean `contested` and a resolved one clear it, and is that already what the `resolved` flag does? Does resolution need a capability distinct from `meta:append` (who is allowed to close a thread)?
 
 ## Method (suggested, adjust freely)

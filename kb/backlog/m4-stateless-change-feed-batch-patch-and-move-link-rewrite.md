@@ -38,6 +38,7 @@ Give periodic conductors, offline sync pipelines, and bulk editorial workflows r
 
 - **Stateless change feed (`fes2-index`, `fes2-engine`, `fes2-surfaces`):**
   - Add `fes changes --since <cursor>` (CLI + HTTP RPC) returning `{created, updated, deleted, next_cursor}` without requiring a persistent SSE connection.
+  - Include `.kb/meta/` activity grouped by entry, so one call replaces `queue pulse --since` plus `query --since` (folded in from [[delta-since-unified-feed]] on 2026-12-22). Settle first: one command or two, and how it relates to `fes pulse` and `queue pulse`. `--since` accepts the same durations and dates as `query`.
 - **Pre-validated `fes patch --batch` (`fes2-engine`, `fes2-surfaces`):**
   - Validate every patch operation against schema and CAS preconditions before writing any file, reporting structured per-item validation failures without partial mutations.
 - **Comprehensive `move`/rename link rewriting (`fes2-patch`, `fes2-engine`):**

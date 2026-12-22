@@ -7,7 +7,7 @@ kind: bug
 milestone: M4
 priority: medium
 rank: 0
-status: proposed
+status: accepted
 tags:
   - orient
   - pi
@@ -32,11 +32,12 @@ Three things combine:
 
 - **Extension:** stop passing `--budget` on claim, so the profile's own budget applies; keep `--budget 400` only for the post-compaction refresh.
 - **Engine:** when `--budget` is below the profile's `budget_words`, scale every section's `cap_words` down in proportion, rather than filling sections in order until the budget is gone, so each section keeps at least its first rows.
-- **Profile (maintainer's call):** in `kb/kb.yaml`, put `standards` before `governing_adrs`, and list ADRs from `tracks` first, adding `touches -> implements` ADRs only while budget remains.
+- **Profile (decided 2026-12-22):** in `kb/kb.yaml`, put `standards` before `governing_adrs`, and list ADRs from `tracks` first, adding `touches -> implements` ADRs only while budget remains.
 
 ## Acceptance Criteria
 
 - `/fes-claim` on `m2b-protocol-slot-lint-and-schema-visibility` returns a brief that includes the red-first and clippy/size-budget standards.
 - `fes orient dev <id> --budget 800` keeps at least one row of every section that has rows, and lists what it left out.
 - Without `--budget`, the profile's `budget_words` applies (unchanged).
+- The `dev` profile lists `standards` before `governing_adrs`, and `tracks` ADRs before `touches -> implements` ones.
 - Tests cover a budget below the profile's, and section order.

@@ -7,7 +7,7 @@ kind: feature
 milestone: M4
 priority: medium
 rank: 0
-status: proposed
+status: accepted
 tags:
   - pulse
   - leases
@@ -21,7 +21,7 @@ tags:
 
 ## Proposal
 
-- Add `--stale-mins <N>`: a lease whose holder has written nothing (no entry edit and no `.kb/meta/` record on the leased item) for N minutes moves to Tier 1.
+- Add `--stale-mins <N>`: a lease whose holder has written nothing (no entry edit and no `.kb/meta/` record on the leased item) for N minutes moves to Tier 1. A heartbeat does not count as activity: a worker that only heartbeats is the stuck case this flag exists to catch.
 - Add `--expiring-mins <N>`: a lease whose TTL ends within N minutes moves to Tier 1.
 - Both are off by default, so `fes pulse` output is unchanged without them.
 

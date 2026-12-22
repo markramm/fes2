@@ -7,7 +7,7 @@ kind: feature
 milestone: M4
 priority: low
 rank: 0
-status: proposed
+status: deferred
 tags:
   - performance
   - daemon
@@ -15,6 +15,10 @@ tags:
 ---
 
 # Measure CLI sync on large libraries and suggest `fes2 serve` when it is slow
+
+## Decision (2026-12-22)
+
+Deferred. Pick it up when a large-library user reports slow CLI reads, starting with the measurement.
 
 ## Problem
 
