@@ -1,0 +1,1 @@
+`pi install https://github.com/markramm/fes2` now also installs the `fes2-worker` Pi extension: `/fes-board`, `/fes-claim`, `/fes-status`, `/fes-submit` and `/fes-release`, lease heartbeats after each turn, release on quit, and a guard that sends raw edits of KB files to `fes patch --expect-hash`. The Pi skill says when to use it and how to install `fes` if it is missing.
