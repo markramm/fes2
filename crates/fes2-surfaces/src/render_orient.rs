@@ -234,8 +234,14 @@ fn render_orient_kb_summary(kb: &fes2_model::KbOrientSummary, lines: &mut Vec<St
             s_in(tname),
             s_in(&fields_str)
         ));
-        if let Some(cl) = tsum.protocols.as_ref().and_then(|p| p.claimable.as_ref()) {
-            lines.push(crate::render_schema_protocols::format_orient_claimable_line(cl));
+        if let Some(protos) = tsum.protocols.as_ref() {
+            if !protos.bound.is_empty() {
+                let names: Vec<String> = protos.bound.iter().map(|p| s_in(p)).collect();
+                lines.push(format!("      protocols: {}", names.join(", ")));
+            }
+            if let Some(cl) = protos.claimable.as_ref() {
+                lines.push(crate::render_schema_protocols::format_orient_claimable_line(cl));
+            }
         }
     }
     if !kb.relations.is_empty() {

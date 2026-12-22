@@ -52,6 +52,8 @@ mod m2b2_surfaces_query;
 mod m2b3_surfaces_graph;
 #[path = "../m2b4_artifacts_integration.rs"]
 mod m2b4_artifacts_integration;
+#[path = "../m2b_protocol_slot_lint.rs"]
+mod m2b_protocol_slot_lint;
 #[path = "../m3_1_surfaces_trial.rs"]
 mod m3_1_surfaces_trial;
 #[path = "../m3_3_surfaces_orient.rs"]

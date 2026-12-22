@@ -15,6 +15,7 @@ mod library_drift_shadow;
 mod library_schemaless;
 mod lint_blockers;
 mod lint_links;
+mod lint_protocol_slots;
 mod lint_readme;
 mod lint_schema;
 mod lint_topology;

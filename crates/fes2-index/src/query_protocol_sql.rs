@@ -227,7 +227,17 @@ pub(crate) fn unknown_proto_col(proto: &str, col: &str) -> FesError {
         ],
         _ => &[],
     };
-    let (best, ranked) = crate::query_validate::rank_close_suggestions(col, allowed);
+    let (best, ranked) = if proto == "synthesizing" && col.eq_ignore_ascii_case("source") {
+        let mut list = vec![
+            "spoke".to_owned(),
+            "spoke_kb".to_owned(),
+            "spoke_id".to_owned(),
+        ];
+        list.retain(|c| c != col);
+        (Some("spoke".to_owned()), list)
+    } else {
+        crate::query_validate::rank_close_suggestions(col, allowed)
+    };
     let msg = match best {
         Some(ref closest) => {
             format!("unknown {proto} protocol column '{col}'; did you mean '{closest}'?")

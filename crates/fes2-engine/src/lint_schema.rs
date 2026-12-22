@@ -114,6 +114,7 @@ pub(crate) fn lint_kb_schema_compat(handle: &KbHandle, findings: &mut Vec<LintFi
         ));
     }
     lint_quantity_lists(handle, findings);
+    crate::lint_protocol_slots::lint_unknown_protocol_slots(handle, findings);
 }
 
 /// Reports `quantifiable` / `financial` bindings whose `entries` / `figures` / `slots` is not a
@@ -166,6 +167,14 @@ pub(crate) fn lint_entry_schema_and_links(
                 err.message,
             ));
         }
+        crate::lint_protocol_slots::lint_entry_protocol_values(
+            handle.name(),
+            id,
+            rel_path,
+            tspec,
+            parsed,
+            findings,
+        );
         let strict = schema.is_strict_fields(Some(etype));
         if !vctx.permissive && !strict {
             for (key, val) in &parsed.fields {
