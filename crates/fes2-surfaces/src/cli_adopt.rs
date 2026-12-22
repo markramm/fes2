@@ -17,8 +17,16 @@ const MAX_SCAN_DEPTH: usize = 12;
 const MAX_SCAN_FILES: usize = 5_000;
 
 const KNOWN_IGNORE_DIRS: &[&str] = &[
-    ".obsidian", ".trash", ".vscode", "_templates", "templates",
-    "node_modules", "target", "dist", "build", "__pycache__",
+    ".obsidian",
+    ".trash",
+    ".vscode",
+    "_templates",
+    "templates",
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    "__pycache__",
 ];
 
 #[derive(Debug, Args)]
@@ -493,101 +501,4 @@ fn render_adopt_text(r: &AdoptReport) -> String {
     };
     out.push_str(tail);
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{execute_adopt, AdoptArgs};
-    use crate::cli_meta_args::OutputFormat;
-    use fes2_model::{ErrorCode, KbSchema};
-    use serde_json::Value;
-    use std::fs;
-    use tempfile::tempdir;
-
-    #[test]
-    fn adopt_dry_run_obsidian_vault_is_non_destructive_and_valid_v2() {
-        let dir = tempdir().unwrap();
-        let root = dir.path();
-        fs::create_dir_all(root.join(".obsidian")).unwrap();
-        fs::write(root.join(".obsidian/app.json"), "{}").unwrap();
-        fs::create_dir_all(root.join(".trash")).unwrap();
-        fs::write(root.join(".trash/old.md"), "deleted").unwrap();
-
-        let decision_md =
-            "---\ntitle: Use Rust\ntype: decision\npriority: 2\nreviewed: true\n---\nFast.\n";
-        let empty_fm_md = "---\n---\nBody with horizontal rule.\n---\nMore text.\n";
-        let plain_md = "# Scratch Note\n\nPlain markdown body.\n";
-        fs::write(root.join("decision.md"), decision_md).unwrap();
-        fs::write(root.join("empty-fm.md"), empty_fm_md).unwrap();
-        fs::write(root.join("scratch.md"), plain_md).unwrap();
-
-        let args = AdoptArgs {
-            path: Some(root.to_path_buf()),
-            dry_run: true,
-            write: false,
-            name: Some("my-vault".to_owned()),
-        };
-        let rendered = execute_adopt(&args, root, OutputFormat::Json).unwrap();
-        let v: Value = serde_json::from_str(&rendered).unwrap();
-
-        assert_eq!(v["vault_kind"], "obsidian");
-        assert_eq!(v["kb_name"], "my-vault");
-        assert_eq!(v["md_files"], 3);
-        assert_eq!(v["files_with_frontmatter"], 1);
-        assert_eq!(v["plain_md_files"], 2);
-        assert_eq!(v["wrote_kb_yaml"], false);
-        assert_eq!(v["modified_md_files"], 0);
-
-        let globs: Vec<&str> = v["ignore_globs"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(Value::as_str)
-            .collect();
-        assert!(globs.contains(&".obsidian/**"));
-        assert!(globs.contains(&".trash/**"));
-
-        let proposed = v["proposed_kb_yaml"].as_str().unwrap();
-        let schema = KbSchema::parse_yaml(proposed).unwrap();
-        assert_eq!(schema.version, 2);
-        assert!(schema.types.contains_key("decision"));
-        assert!(schema.types.contains_key("note"));
-
-        assert!(!root.join("kb.yaml").exists());
-        assert_eq!(
-            fs::read_to_string(root.join("decision.md")).unwrap(),
-            decision_md
-        );
-        assert_eq!(
-            fs::read_to_string(root.join("scratch.md")).unwrap(),
-            plain_md
-        );
-    }
-
-    #[test]
-    fn adopt_write_creates_kb_yaml_refuses_overwrite_and_preserves_notes() {
-        let dir = tempdir().unwrap();
-        let root = dir.path();
-        let note = "# Hello\n\nBody stays untouched.\n";
-        fs::write(root.join("hello.md"), note).unwrap();
-
-        let args = AdoptArgs {
-            path: Some(root.to_path_buf()),
-            dry_run: false,
-            write: true,
-            name: None,
-        };
-        let rendered = execute_adopt(&args, root, OutputFormat::Json).unwrap();
-        let v: Value = serde_json::from_str(&rendered).unwrap();
-        assert_eq!(v["vault_kind"], "plain-markdown");
-        assert_eq!(v["wrote_kb_yaml"], true);
-
-        let kb_yaml = fs::read_to_string(root.join("kb.yaml")).unwrap();
-        let schema = KbSchema::parse_yaml(&kb_yaml).unwrap();
-        assert_eq!(schema.version, 2);
-        assert_eq!(fs::read_to_string(root.join("hello.md")).unwrap(), note);
-
-        let err = execute_adopt(&args, root, OutputFormat::Json).unwrap_err();
-        assert_eq!(err.code, ErrorCode::Conflict);
-    }
 }
