@@ -1,6 +1,6 @@
 use super::{compute_planned_expiry, current_assignee_from_fields, load_live_entry_under_lock};
 use crate::authz::ScopedLibrary;
-use crate::fs_lock::{atomic_write_bytes, KbWriteLock};
+use crate::fs_lock::KbWriteLock;
 use crate::library::KbHandle;
 use crate::ops_queue_durable::{
     build_claim_meta_record, build_release_meta_record, durable_release_patch_ops,
@@ -8,6 +8,7 @@ use crate::ops_queue_durable::{
     latest_durable_claim_released_after, DiskClaimQuery, DiskClaimState, DurableReleaseMeta,
 };
 use crate::ops_queue_gates::{ensure_renewable_claim_state, ClaimableEntryInfo};
+use crate::ops_queue_rollback::UnrecordedPatch;
 use crate::ops_write::{exec_patch_locked, LockedPatchTarget};
 use crate::ops_write_lock::resolve_locked_write_through_path;
 use fes2_index::SqliteIndex;
@@ -117,7 +118,7 @@ pub(crate) fn release_disk_claim_locked(
         &live_info.fields,
         &prev_holder,
     );
-    let mut patched_changed = false;
+    let mut written_hash = None;
     if !ops.is_empty() {
         let write_out = exec_patch_locked(
             scoped,
@@ -137,7 +138,7 @@ pub(crate) fn release_disk_claim_locked(
             },
             &guard,
         )?;
-        patched_changed = write_out.changed;
+        written_hash = write_out.changed.then_some(write_out.content_hash);
     }
     let has_meta_holder =
         record_meta || latest_durable_claim_meta_holder(params.handle, params.clean_id).is_some();
@@ -150,9 +151,18 @@ pub(crate) fn release_disk_claim_locked(
             force: params.force,
         });
         if let Err(err) = crate::ops_meta::append_meta_record_line(params.handle, &eid, &record) {
-            if patched_changed && atomic_write_bytes(&abs_path, &orig_bytes).is_ok() {
-                let _ = index.sync_kb(&params.handle.as_disk_source());
+            let Some(written_hash) = written_hash else {
+                return Err(err);
+            };
+            let err = UnrecordedPatch {
+                rel_path: &rel_path,
+                abs_path: &abs_path,
+                orig_bytes: &orig_bytes,
+                written_hash: &written_hash,
+                action: &format!("release by '{}'", params.caller),
             }
+            .undo(err);
+            let _ = index.sync_kb(&params.handle.as_disk_source());
             return Err(err);
         }
         let _ = index.sync_kb(&params.handle.as_disk_source());

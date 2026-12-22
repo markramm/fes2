@@ -8,7 +8,7 @@ use fes2_model::{
     QueueTransitionRequest, Request, ReviewVerdict,
 };
 #[cfg(unix)]
-use fes2_model::{GetRequest, QueuePullNextRequest, QueueReadyRequest};
+use fes2_model::{GetRequest, QueuePullNextRequest, QueueReadyRequest, QueueReleaseRequest};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -419,4 +419,40 @@ fn delete_then_recreate_same_id_archives_tombstoned_meta_and_starts_clean() {
         panic!("expected Lint");
     };
     assert_eq!(lint.error_count, 0, "findings: {:?}", lint.findings);
+}
+
+#[cfg(unix)]
+#[test]
+fn durable_release_rolls_back_md_patch_when_meta_append_fails() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = TempDir::new().unwrap();
+    let (kb_dir, cache_dir) = (tmp.path().join("kb"), tmp.path().join("cache"));
+    let eng = init_sw_kb(&kb_dir, &cache_dir, "sw");
+    create_backlog(&eng, "t-rel", "accepted");
+    eng.execute(Request::QueueClaim(QueueClaimRequest {
+        kb: None,
+        id: "t-rel".into(),
+        worker_id: "w1".into(),
+        run_id: None,
+        ttl_secs: Some(300),
+        durable: true,
+    }))
+    .unwrap();
+
+    let md_path = kb_dir.join("backlog").join("t-rel.md");
+    let claimed_bytes = std::fs::read(&md_path).unwrap();
+    let ledger = kb_dir.join(".kb").join("meta").join("t-rel.jsonl");
+    std::fs::set_permissions(&ledger, std::fs::Permissions::from_mode(0o444)).unwrap();
+
+    let err = eng
+        .execute(Request::QueueRelease(QueueReleaseRequest {
+            kb: None,
+            id: "t-rel".into(),
+            worker_id: Some("w1".into()),
+            force: false,
+        }))
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::PermissionDenied);
+    assert_eq!(std::fs::read(&md_path).unwrap(), claimed_bytes);
 }
