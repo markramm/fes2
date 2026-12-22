@@ -1,1 +1,2 @@
 {"id":"m-1797773975344-0","ts":"2026-12-20T13:39:35.344369Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"data":{"transition":{"from":"proposed","to":"accepted"}},"note":"proposed -> accepted"}
+{"id":"m-1797928246581-0","ts":"2026-12-22T08:30:46.581701Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"data":{"reason":"fes adopt, inspector a11y and org-transfer checklist in PR #24","transition":{"from":"accepted","to":"review"}},"note":"accepted -> review: fes adopt, inspector a11y and org-transfer checklist in PR #24"}

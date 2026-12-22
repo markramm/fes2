@@ -8,7 +8,7 @@ kind: feature
 milestone: M4
 priority: high
 rank: 27
-status: accepted
+status: review
 subtask_of: m4-api-ui-readiness-and-public-launch
 touches:
   - fes2-surfaces
@@ -39,14 +39,20 @@ tags:
 - 3-pillar coding-agent `README.md` opening with plain-Markdown familiarity and quick demo.
 - Expanded 6-step `fes demo` (including `fes status` and `fes edit`), `fes serve` token copy hint, reusable `fes-lint` GitHub Action, `render-homebrew-formula.py`, `pack:` schema key, and parameterless `orient_profiles`.
 
-## Status (checked 2026-12-22)
+## Status (checked 2026-12-22, after #19, #22 and #23)
 
-`v0.1.0` is published from `main` (`060227a`) with Apple silicon and Linux archives, checksums and build records. The installer was run against the live release on x86_64 Linux for both variants. `Formula/fes2.rb` installs the prebuilt binaries. No workflow in this repo runs the `fes-lint` Action against `fes2/kb` yet.
+`v0.1.0` is published from `main` (`060227a`) with Apple silicon and Linux archives, checksums and build records. Every install route is checked against the live release:
+
+- Direct tarball: the installer on x86_64 Linux for both variants, and the Apple silicon archive on macOS after the `xattr` step the README gives.
+- Homebrew: `brew install markramm/fes2/fes2` installs the prebuilt binary on Apple silicon; `brew test` passes since #19.
+- `cargo binstall --git https://github.com/markramm/fes2 fes2-surfaces`, restricted to prebuilt downloads, installs `fes` and `fes2` 0.1.0 in about 3 s on Apple silicon without compiling.
+
+CI runs the `fes-lint` Action on `kb/`, building `fes` from the branch's source (#22). The ADR-0005 benchmark is published in `docs/adr-0005-benchmark.md` (#22).
 
 ## Remaining Scope
 
-1. **Check `cargo binstall` on the live release**, on a machine without a Rust compiler. `brew install markramm/fes2/fes2` was checked on Apple silicon on 2026-12-22.
-2. **Publish ADR-0005 hallway benchmark proof:** Add a reproducible benchmark note/table comparing raw-grep/file-read coding-agent loops vs. `fes orient` + `fes query` + `fes meta stale-diff` on token spend, latency, and stale-claim catch rate.
+1. ~~Check `cargo binstall` on the live release~~: done 2026-12-22 (see Status).
+2. ~~Publish ADR-0005 hallway benchmark proof~~: done in #22 (see Status).
 3. *(Optional polish)* Keep `fes serve --open` loopback auth ergonomics smooth alongside `fes status`/`edit` in `fes demo`.
 
 ## Acceptance Criteria
