@@ -2,53 +2,29 @@
 
 mod common;
 
-use common::TestCache;
+use common::{Fes, TestCache};
 use serde_json::Value;
 use std::path::Path;
-use std::process::Command;
 use tempfile::TempDir;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn run_fes(cache: &TestCache, cwd: &Path, args: &[&str]) -> TestResult<(i32, Value, String)> {
-    let out = cache
-        .fes_command(env!("CARGO_BIN_EXE_fes"), cwd)
+    Ok(Fes::at(cwd, cache.path())
         .env("XDG_CONFIG_HOME", cache.state_path())
-        .arg("--format")
-        .arg("json")
+        .args(["--format", "json"])
         .args(args)
-        .output()?;
-    let code = out.status.code().unwrap_or(-1);
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    let val = serde_json::from_str::<Value>(&stdout)
-        .or_else(|_| serde_json::from_str::<Value>(&stderr))
-        .unwrap_or(Value::Null);
-    Ok((code, val, stderr))
+        .json())
 }
 
 fn run_fes_no_c(cache: &TestCache, cwd: &Path, args: &[&str]) -> TestResult<(i32, Value, String)> {
-    let out = Command::new(env!("CARGO_BIN_EXE_fes"))
-        .current_dir(cwd)
-        .env("FES2_CACHE_DIR", cache.path())
-        .env("FES2_STATE_DIR", cache.state_path())
-        .env("FES2_NO_DAEMON", "1")
+    Ok(Fes::bin(env!("CARGO_BIN_EXE_fes"))
+        .cache(cache.path())
         .env("XDG_CONFIG_HOME", cache.state_path())
-        .env_remove("FES2_CONFIG")
-        .env_remove("FES2_LIBRARY")
-        .env_remove("FES2_DAEMON_SOCKET")
-        .env_remove("FES2_FORMAT")
-        .arg("--format")
-        .arg("json")
+        .current_dir(cwd)
+        .args(["--format", "json"])
         .args(args)
-        .output()?;
-    let code = out.status.code().unwrap_or(-1);
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    let val = serde_json::from_str::<Value>(&stdout)
-        .or_else(|_| serde_json::from_str::<Value>(&stderr))
-        .unwrap_or(Value::Null);
-    Ok((code, val, stderr))
+        .json())
 }
 
 fn write_user_config(cache: &TestCache, toml_body: &str) -> TestResult {

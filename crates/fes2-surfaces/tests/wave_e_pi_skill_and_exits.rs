@@ -1,24 +1,11 @@
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::run_fes_env;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use tempfile::TempDir;
-
-fn run_fes_env(cwd: &Path, envs: &[(&str, &str)], args: &[&str]) -> (i32, String, String) {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fes"));
-    cmd.env_remove("FES2_CONFIG").env_remove("FES2_LIBRARY");
-    cmd.arg("-C").arg(cwd);
-    for (k, v) in envs {
-        cmd.env(k, v);
-    }
-    let out = cmd.args(args).output().unwrap();
-    (
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
-}
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

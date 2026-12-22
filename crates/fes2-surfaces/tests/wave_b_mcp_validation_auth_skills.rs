@@ -1,6 +1,9 @@
 #![allow(clippy::unwrap_used)]
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
+mod common;
+
+use common::isolated_command;
 use fes2_engine::{Authorizer, Engine};
 use fes2_model::{
     Capability, InitRequest, InitTemplate, Principal, Request, MCP_STATIC_TOOL_COUNT,
@@ -475,7 +478,7 @@ fn all_five_skill_install_targets_include_unified_workflow_contract() {
         ("pi", ".pi/skills/fes2/SKILL.md"),
     ];
     for (target, rel) in targets {
-        let out = Command::new(env!("CARGO_BIN_EXE_fes"))
+        let out = isolated_command(env!("CARGO_BIN_EXE_fes"))
             .arg("-C")
             .arg(tmp.path())
             .args(["skill", "install", "--target", target])

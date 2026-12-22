@@ -1,3 +1,6 @@
+mod common;
+
+use common::Fes;
 use fes2_model::{LeaseOutcome, Outcome, QueueReleaseRequest, Request};
 use fes2_surfaces::cli_args::OutputFormat;
 use fes2_surfaces::daemon::event_for_request;
@@ -10,7 +13,6 @@ use serde_json::Value;
 #[cfg(unix)]
 use std::io::{Read, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
 #[cfg(unix)]
 use std::time::Duration;
 use tempfile::TempDir;
@@ -18,21 +20,7 @@ use tempfile::TempDir;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn run_fes(cwd: &Path, args: &[&str]) -> Result<(i32, String, String), String> {
-    let out = Command::new(env!("CARGO_BIN_EXE_fes"))
-        .env("FES2_CACHE_DIR", cwd.parent().unwrap_or(cwd).join("cache"))
-        .arg("-C")
-        .arg(cwd)
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("run fes failed: {e}"))?;
-    Ok((
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    ))
+    Ok(Fes::beside(cwd).args(args).text())
 }
 
 #[cfg(unix)]

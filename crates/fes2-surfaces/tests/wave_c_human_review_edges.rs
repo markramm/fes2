@@ -1,6 +1,10 @@
 #![allow(clippy::unwrap_used)]
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
+mod common;
+
+#[cfg(unix)]
+use common::{isolated_command, Fes};
 use fes2_engine::{Authorizer, CompleteKind, CompleteQuery, Engine};
 use fes2_model::{Capability, CreateRequest, InitRequest, InitTemplate, Principal, Request};
 #[cfg(unix)]
@@ -8,7 +12,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::Arc;
 use tempfile::TempDir;
 
@@ -34,30 +38,11 @@ fn run_bin(
     args: &[&str],
     extra_env: &[(&str, &str)],
 ) -> TestResult<(i32, String, String)> {
-    let mut cmd = Command::new(fes_bin());
-    cmd.env_remove("FES2_CONFIG")
-        .env_remove("FES2_LIBRARY")
-        .env_remove("FES2_FORMAT")
-        .env_remove("FES2_DAEMON_SOCKET")
-        .env_remove("XDG_CONFIG_HOME")
-        .env_remove("VISUAL")
-        .env_remove("EDITOR")
-        .env("FES2_CACHE_DIR", cache_dir)
+    Ok(Fes::at(cwd, cache_dir)
         .env("FES2_ACTOR", "review-tester")
-        .args(["-C", cwd.to_str().unwrap()])
+        .envs(extra_env)
         .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    for (k, v) in extra_env {
-        cmd.env(k, v);
-    }
-    let out = cmd.output()?;
-    Ok((
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    ))
+        .text())
 }
 
 fn seed_two_kb_workspace(tmp: &Path) -> TestResult<(PathBuf, PathBuf)> {
@@ -216,7 +201,7 @@ fn live_bash_completions_handle_cwd_colon_wordbreaks_and_hyphen_prefix() -> Test
     let other_dir = tmp.path().join("elsewhere");
     std::fs::create_dir_all(&other_dir)?;
     let run_bash = |snippet: &str| -> TestResult<String> {
-        let out = Command::new("bash")
+        let out = isolated_command("bash")
             .current_dir(&other_dir)
             .env("FES2_CACHE_DIR", &cache)
             .env_remove("FES2_CONFIG")

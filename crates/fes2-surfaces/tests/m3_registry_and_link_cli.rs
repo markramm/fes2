@@ -1,30 +1,11 @@
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::run_fes_env as run_fes;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use tempfile::TempDir;
-
-fn run_fes(cwd: &Path, envs: &[(&str, &str)], args: &[&str]) -> (i32, String, String) {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fes"));
-    cmd.env_remove("FES2_CONFIG")
-        .env_remove("FES2_LIBRARY")
-        .env_remove("FES2_FORMAT")
-        .env_remove("FES2_TRUSTED_LIBRARY_FILES")
-        .env("FES2_NO_DAEMON", "1")
-        .arg("-C")
-        .arg(cwd)
-        .args(args);
-    for (k, v) in envs {
-        cmd.env(k, v);
-    }
-    let out = cmd.output().unwrap();
-    (
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
-}
 
 fn init_notes_kb(cwd: &Path, cache: &Path, dir: &Path, name: &str) {
     let envs = [("FES2_CACHE_DIR", cache.to_str().unwrap())];

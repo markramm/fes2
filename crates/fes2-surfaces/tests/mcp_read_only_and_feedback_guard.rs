@@ -1,12 +1,15 @@
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::isolated_command;
 use fes2_engine::Engine;
 use fes2_model::{ErrorCode, FeedbackRequest, Principal, Request};
 use fes2_surfaces::mcp::{handle_mcp_message, handle_mcp_message_in_mode, McpServerMode};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use tempfile::TempDir;
 
 fn fes_bin() -> &'static str {
@@ -292,7 +295,7 @@ fn cli_fes_mcp_read_only_flag_and_env_var_enforce_read_only_over_stdio() {
     );
 
     for use_env in [false, true] {
-        let mut cmd = Command::new(fes_bin());
+        let mut cmd = isolated_command(fes_bin());
         cmd.arg("mcp").arg("-C").arg(&ws);
         if use_env {
             cmd.env("FES2_MCP_READ_ONLY", "1");

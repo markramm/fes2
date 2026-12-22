@@ -1,5 +1,10 @@
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+#[cfg(feature = "semantic")]
+use common::isolated_command;
+use common::Fes;
 #[cfg(all(unix, feature = "semantic"))]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
 #[cfg(feature = "semantic")]
@@ -9,7 +14,8 @@ use std::io::Read;
 #[cfg(feature = "semantic")]
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+#[cfg(feature = "semantic")]
+use std::process::Stdio;
 #[cfg(all(unix, feature = "semantic"))]
 use std::time::Duration;
 use tempfile::TempDir;
@@ -20,24 +26,11 @@ fn run_fes(
     args: &[&str],
     embedder: Option<&str>,
 ) -> Result<(i32, String, String), String> {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fes"));
-    cmd.arg("-C")
-        .arg(cwd)
-        .args(args)
-        .env("FES2_CACHE_DIR", cache)
-        .env("FES2_NO_DAEMON", "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    let mut fes = Fes::at(cwd, cache).args(args);
     if let Some(emb) = embedder {
-        cmd.env("FES2_EMBEDDER", emb);
+        fes = fes.env("FES2_EMBEDDER", emb);
     }
-    let out = cmd.output().map_err(|e| format!("spawn failed: {e}"))?;
-    Ok((
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    ))
+    Ok(fes.text())
 }
 
 #[cfg(unix)]
@@ -247,7 +240,7 @@ fn verify_http_semantic_parity(tmp_root: &Path, kb_dir: &Path) {
 
 #[cfg(feature = "semantic")]
 fn verify_mcp_semantic_parity(kb_dir: &Path, cache_dir: &Path) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_fes2"))
+    let mut child = isolated_command(env!("CARGO_BIN_EXE_fes2"))
         .arg("-C")
         .arg(kb_dir)
         .arg("mcp")

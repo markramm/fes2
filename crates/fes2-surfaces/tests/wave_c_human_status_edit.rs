@@ -1,11 +1,15 @@
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::Fes;
 use fes2_surfaces::cli_status::collect_status_report_with_cache;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::error::Error;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::Instant;
+use std::process::Command;
 use tempfile::TempDir;
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
@@ -25,31 +29,13 @@ fn run_bin(
     args: &[&str],
     extra_env: &[(&str, &str)],
 ) -> TestResult<(i32, String, String)> {
-    let mut cmd = Command::new(bin);
-    cmd.env_remove("FES2_CONFIG")
-        .env_remove("FES2_LIBRARY")
-        .env_remove("FES2_FORMAT")
-        .env_remove("XDG_CONFIG_HOME")
-        .env_remove("VISUAL")
-        .env_remove("EDITOR")
-        .env_remove("NO_COLOR")
-        .env_remove("CLICOLOR")
-        .env("FES2_CACHE_DIR", cache_dir)
+    Ok(Fes::bin(bin)
+        .cache(cache_dir)
         .env("FES2_ACTOR", "human-tester")
-        .args(["-C", cwd.to_str().unwrap()])
+        .envs(extra_env)
+        .args([OsStr::new("-C"), cwd.as_os_str()])
         .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    for (k, v) in extra_env {
-        cmd.env(k, v);
-    }
-    let out = cmd.output()?;
-    Ok((
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    ))
+        .text())
 }
 
 fn seed_software_kb(tmp: &Path) -> TestResult<(PathBuf, PathBuf)> {
@@ -245,16 +231,45 @@ fn fes_status_overview_formats_git_remote_warning_and_warm_speed() -> TestResult
         assert!(fout.contains("eng"), "fmt={fmt} out={fout}");
     }
 
-    let _warm = collect_status_report_with_cache(&kb_dir, true, Some(&cache_dir), None, "fes")?;
-    let t0 = Instant::now();
-    let report = collect_status_report_with_cache(&kb_dir, true, Some(&cache_dir), None, "fes")?;
-    let elapsed_ms = t0.elapsed().as_millis();
-    assert_eq!(report.total_entries, 2);
+    // A warm status is fast because it re-indexes nothing: the cached index stays byte-identical.
+    let status = || collect_status_report_with_cache(&kb_dir, true, Some(&cache_dir), None, "fes");
+    status()?;
+    let warm = index_bytes(&cache_dir)?;
+    assert!(!warm.is_empty(), "no index files in the cache");
+    assert_eq!(status()?.total_entries, 2);
     assert!(
-        elapsed_ms < 250,
-        "warm collect_status_report slow: {elapsed_ms}ms"
+        index_bytes(&cache_dir)? == warm,
+        "warm status rewrote the index"
+    );
+
+    std::fs::write(
+        kb_dir.join("added.md"),
+        "---\nid: added\ntype: note\ntitle: Added\n---\nNew.\n",
+    )?;
+    assert_eq!(status()?.total_entries, 3);
+    assert!(
+        index_bytes(&cache_dir)? != warm,
+        "re-indexing must be visible in the index files"
     );
     Ok(())
+}
+
+/// Contents of every SQLite database and write-ahead log below `dir`.
+fn index_bytes(dir: &Path) -> TestResult<BTreeMap<PathBuf, Vec<u8>>> {
+    let mut files = BTreeMap::new();
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        let name = path.to_string_lossy().into_owned();
+        if path.is_dir() {
+            files.append(&mut index_bytes(&path)?);
+        } else if name.ends_with(".db") || name.ends_with("-wal") {
+            let bytes = std::fs::read(&path)?;
+            if !bytes.is_empty() {
+                files.insert(path, bytes);
+            }
+        }
+    }
+    Ok(files)
 }
 
 #[cfg(unix)]

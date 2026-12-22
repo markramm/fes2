@@ -1,11 +1,12 @@
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::Fes;
 #[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig};
 use serde_json::Value;
-use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
 use tempfile::TempDir;
 
 fn run_fes(
@@ -15,41 +16,11 @@ fn run_fes(
     args: &[&str],
     stdin_data: Option<&str>,
 ) -> (i32, String, String) {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fes"));
-    cmd.arg("-C")
-        .arg(cwd)
-        .args(args)
-        .env_remove("FES2_CONFIG")
-        .env_remove("FES2_LIBRARY")
-        .env_remove("FES2_DAEMON_SOCKET")
-        .env_remove("FES2_NO_DAEMON")
-        .env_remove("FES2_FORMAT")
-        .env_remove("FES2_CACHE_DIR");
+    let mut fes = Fes::kb(cwd).args(args).stdin(stdin_data);
     if let Some(cache) = cache_dir {
-        cmd.env("FES2_CACHE_DIR", cache);
+        fes = fes.cache(cache);
     }
-    for (k, v) in envs {
-        cmd.env(k, v);
-    }
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-    if stdin_data.is_some() {
-        cmd.stdin(Stdio::piped());
-    }
-    let mut child = cmd.spawn().unwrap();
-    if let Some(data) = stdin_data {
-        child
-            .stdin
-            .as_mut()
-            .unwrap()
-            .write_all(data.as_bytes())
-            .unwrap();
-    }
-    let out = child.wait_with_output().unwrap();
-    (
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
+    fes.envs(envs).text()
 }
 
 fn init_kb(cwd: &Path, kb_dir: &Path, cache: &Path, name: &str, template: &str) {

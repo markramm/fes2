@@ -1,34 +1,10 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use serde_json::Value;
-use std::path::Path;
-use std::process::{Command, Stdio};
-use tempfile::TempDir;
+mod common;
 
-fn run_fes(cwd: &Path, cache_dir: &Path, args: &[&str]) -> (i32, Value, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_fes"))
-        .env("FES2_CACHE_DIR", cache_dir)
-        .env("FES2_NO_DAEMON", "1")
-        .env("FES2_FORMAT", "json")
-        .args(["-C"])
-        .arg(cwd)
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .expect("spawn fes");
-    let code = out.status.code().unwrap_or(-1);
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    let parsed = if !stdout.trim().is_empty() {
-        serde_json::from_str(&stdout).unwrap_or(Value::Null)
-    } else if !stderr.trim().is_empty() {
-        serde_json::from_str(&stderr).unwrap_or(Value::Null)
-    } else {
-        Value::Null
-    };
-    (code, parsed, stderr)
-}
+use common::run_fes_json as run_fes;
+use std::path::Path;
+use tempfile::TempDir;
 
 fn write_seam_pack(pack_dir: &Path) {
     std::fs::create_dir_all(pack_dir.join("footguns")).unwrap();

@@ -1,34 +1,13 @@
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::{isolated_command, run_fes_json as run_fes};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use tempfile::TempDir;
-
-fn run_fes(kb_dir: &Path, cache_dir: &Path, args: &[&str]) -> (i32, Value, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_fes"))
-        .env("FES2_CACHE_DIR", cache_dir)
-        .env("FES2_FORMAT", "json")
-        .env_remove("FES2_ACTOR")
-        .env_remove("FES2_AUTHOR")
-        .arg("-C")
-        .arg(kb_dir)
-        .args(args)
-        .output()
-        .unwrap();
-    let code = out.status.code().unwrap_or(-1);
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    let val = if !stdout.trim().is_empty() {
-        serde_json::from_str(&stdout).unwrap_or(Value::Null)
-    } else if !stderr.trim().is_empty() {
-        serde_json::from_str(&stderr).unwrap_or(Value::Null)
-    } else {
-        Value::Null
-    };
-    (code, val, stderr)
-}
 
 fn setup_sw_kb() -> (TempDir, PathBuf, PathBuf) {
     let tmp = TempDir::new().unwrap();
@@ -409,7 +388,7 @@ fn cli_help_documents_durable_force_and_worker_flags() {
         (&["orient", "--help"], &["--claim", "--durable"]),
     ];
     for (args, expected_flags) in cases {
-        let out = Command::new(env!("CARGO_BIN_EXE_fes"))
+        let out = isolated_command(env!("CARGO_BIN_EXE_fes"))
             .args(*args)
             .output()
             .unwrap();
@@ -443,7 +422,7 @@ fn mcp_queue_act_and_orient_enforce_owner_force_durable_and_schema_docs() {
         );
     }
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_fes2"))
+    let mut child = isolated_command(env!("CARGO_BIN_EXE_fes2"))
         .env("FES2_CACHE_DIR", &cache_dir)
         .arg("-C")
         .arg(&kb_dir)

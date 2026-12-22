@@ -1,3 +1,6 @@
+mod common;
+
+use common::isolated_command;
 use fes2_engine::Engine;
 use fes2_model::{
     CreateRequest, EpistemicState, ErrorCode, GetRequest, InitRequest, InitTemplate, LintRequest,
@@ -380,7 +383,7 @@ fn query_hit_handle_and_hash_compose_into_dry_run_cas_patch() {
 #[test]
 fn session_sync_indexes_out_of_band_files_and_batch_emits_distinct_meta_ids() {
     use std::io::Write;
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
 
     let tmp = TempDir::new().unwrap();
     let kb_dir = tmp.path().join("batch-kb");
@@ -412,7 +415,7 @@ fn session_sync_indexes_out_of_band_files_and_batch_emits_distinct_meta_ids() {
         "[\"meta\", \"verify\", \"oob-note\", \"--target\", \"entry\", \"--source\", \"s2\", \"--note\", \"v2\"]\n",
     );
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_fes"))
+    let mut child = isolated_command(env!("CARGO_BIN_EXE_fes"))
         .args(["-C", kb_dir.to_str().unwrap(), "batch"])
         .env("FES2_CACHE_DIR", &cache_dir)
         .stdin(Stdio::piped())
@@ -441,14 +444,12 @@ fn session_sync_indexes_out_of_band_files_and_batch_emits_distinct_meta_ids() {
 
 #[test]
 fn query_jsonl_zero_hits_emits_empty_stdout() {
-    use std::process::Command;
-
     let tmp = TempDir::new().unwrap();
     let kb_dir = tmp.path().join("jsonl-kb");
     let cache_dir = tmp.path().join("cache");
     let _engine = seed_incident_kb(&kb_dir, cache_dir.clone()).unwrap();
 
-    let out = Command::new(env!("CARGO_BIN_EXE_fes"))
+    let out = isolated_command(env!("CARGO_BIN_EXE_fes"))
         .args([
             "-C",
             kb_dir.to_str().unwrap(),

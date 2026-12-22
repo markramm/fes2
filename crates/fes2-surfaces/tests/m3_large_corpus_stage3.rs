@@ -1,5 +1,8 @@
 #![cfg(unix)]
 
+mod common;
+
+use common::isolated_command;
 use fes2_engine::Engine;
 use fes2_model::{InitRequest, InitTemplate, Request};
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig};
@@ -8,7 +11,6 @@ use std::error::Error;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::os::unix::net::UnixStream;
-use std::process::Command;
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -159,7 +161,7 @@ fn cli_query_and_tags_reject_invalid_until_date() -> TestResult {
         &["query", "--until", "not-a-date", "--json"][..],
         &["tags", "--until", "not-a-date", "--json"][..],
     ] {
-        let out = Command::new(bin)
+        let out = isolated_command(bin)
             .current_dir(&kb_dir)
             .env_remove("FES2_LIBRARY")
             .env_remove("FES2_CONFIG")

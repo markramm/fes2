@@ -2,11 +2,14 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::{isolated_command, run_fes};
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -39,24 +42,6 @@ impl Drop for ChmodRestoreGuard {
             }
         }
     }
-}
-
-fn run_fes(cwd: &Path, cache_dir: &Path, args: &[&str]) -> (i32, String, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_fes"))
-        .arg("-C")
-        .arg(cwd)
-        .args(args)
-        .env("FES2_CACHE_DIR", cache_dir)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    (
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
 }
 
 fn seed_tri_library(root: &Path, cache_dir: &Path) {
@@ -223,7 +208,7 @@ fn http_api_v2_and_mcp_batch_from_index_parity() {
     let mut guard = ChmodRestoreGuard::new();
     guard.lock_dir(&root.join("beta"));
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_fes"))
+    let mut child = isolated_command(env!("CARGO_BIN_EXE_fes"))
         .arg("-C")
         .arg(&root)
         .arg("mcp")

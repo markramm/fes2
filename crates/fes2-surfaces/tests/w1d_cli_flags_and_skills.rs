@@ -1,30 +1,17 @@
+mod common;
+
 use clap::Parser;
+use common::Fes;
 use fes2_model::{MigrateOutcome, Outcome, Request, WhereClause, WhereOperator};
 use fes2_surfaces::cli_args::Cli;
 use fes2_surfaces::cli_convert::into_engine_request;
 use fes2_surfaces::render::render_outcome;
 use std::path::Path;
-use std::process::{Command, Stdio};
 use tempfile::TempDir;
 
 fn run_fes(cwd: &Path, args: &[&str]) -> Result<(i32, String, String), String> {
     let cache = TempDir::new().map_err(|e| format!("tempdir failed: {e}"))?;
-    let out = Command::new(env!("CARGO_BIN_EXE_fes"))
-        .arg("-C")
-        .arg(cwd)
-        .args(args)
-        .env("FES2_CACHE_DIR", cache.path())
-        .env("FES2_NO_DAEMON", "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| format!("spawn failed: {e}"))?;
-    Ok((
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    ))
+    Ok(Fes::at(cwd, cache.path()).args(args).text())
 }
 
 #[test]

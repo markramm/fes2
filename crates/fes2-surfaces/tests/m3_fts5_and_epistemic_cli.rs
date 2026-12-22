@@ -1,3 +1,6 @@
+mod common;
+
+use common::Fes;
 #[cfg(unix)]
 use fes2_engine::Authorizer;
 #[cfg(unix)]
@@ -16,7 +19,6 @@ use std::collections::BTreeMap;
 #[cfg(unix)]
 use std::io::{Read, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
 #[cfg(unix)]
 use std::sync::Arc;
 #[cfg(unix)]
@@ -29,25 +31,10 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 const REDACTED: &str = "<restricted>";
 
 fn run_fes(cwd: &Path, args: &[&str]) -> Result<(i32, Value, String), Box<dyn std::error::Error>> {
-    let out = Command::new(env!("CARGO_BIN_EXE_fes"))
-        .env("FES2_CACHE_DIR", cwd.parent().unwrap_or(cwd).join("cache"))
-        .arg("-C")
-        .arg(cwd)
-        .args(args)
+    Ok(Fes::beside(cwd)
         .env("FES2_FORMAT", "json")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()?;
-    let code = out.status.code().unwrap_or(-1);
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    let raw = if stdout.trim().is_empty() {
-        &stderr
-    } else {
-        &stdout
-    };
-    let val = serde_json::from_str(raw).unwrap_or(Value::Null);
-    Ok((code, val, stderr))
+        .args(args)
+        .json())
 }
 
 #[cfg(unix)]

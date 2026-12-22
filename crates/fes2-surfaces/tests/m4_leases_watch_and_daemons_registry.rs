@@ -1,5 +1,9 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+mod common;
+
+#[cfg(unix)]
+use common::Fes;
 use fes2_surfaces::daemon_registry::{register_daemon, unregister_daemon, DaemonRegistryEntry};
 use serde_json::Value;
 use tempfile::TempDir;
@@ -13,8 +17,6 @@ use std::os::unix::net::UnixStream;
 #[cfg(unix)]
 use std::path::Path;
 #[cfg(unix)]
-use std::process::{Command, Stdio};
-#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
@@ -24,32 +26,11 @@ fn run_fes(
     extra_env: &[(&str, &str)],
     args: &[&str],
 ) -> (i32, Value, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_fes"))
-        .env("FES2_CACHE_DIR", cache_dir)
+    Fes::at(cwd, cache_dir)
         .env("FES2_FORMAT", "json")
-        .env_remove("FES2_DAEMON_SOCKET")
-        .env_remove("FES2_NO_DAEMON")
-        .env_remove("FES2_STATE_DIR")
-        .env_remove("FES2_LIBRARY")
-        .args(["-C"])
-        .arg(cwd)
+        .envs(extra_env)
         .args(args)
-        .envs(extra_env.iter().copied())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .expect("spawn fes");
-    let code = out.status.code().unwrap_or(-1);
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    let parsed = if !stdout.trim().is_empty() {
-        serde_json::from_str(&stdout).unwrap_or(Value::Null)
-    } else if !stderr.trim().is_empty() {
-        serde_json::from_str(&stderr).unwrap_or(Value::Null)
-    } else {
-        Value::Null
-    };
-    (code, parsed, stderr)
+        .json()
 }
 
 #[cfg(unix)]

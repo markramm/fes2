@@ -38,7 +38,10 @@ fn neighbors_emits_unmounted_external_kb_when_all_mounted_kbs_readable() {
     )
     .expect("write welcome");
 
-    let solo_engine = Engine::new(&solo).with_cache_dir(cache.join("solo"));
+    // `solo` has no kb.yaml: name it explicitly so the user's default library is not used instead.
+    let solo_engine = Engine::new(&solo)
+        .with_explicit_cwd(true)
+        .with_cache_dir(cache.join("solo"));
     let Outcome::Neighbors(out) = solo_engine
         .execute(Request::Neighbors(NeighborsRequest {
             kb: None,

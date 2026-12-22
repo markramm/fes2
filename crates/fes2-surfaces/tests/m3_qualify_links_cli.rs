@@ -1,5 +1,8 @@
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::{isolated_command, run_fes_env as run_fes};
 #[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig};
 use serde_json::{json, Value};
@@ -7,24 +10,10 @@ use serde_json::{json, Value};
 use std::io::Read;
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 #[cfg(unix)]
 use std::time::Duration;
 use tempfile::TempDir;
-
-fn run_fes(cwd: &Path, envs: &[(&str, &str)], args: &[&str]) -> (i32, String, String) {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fes"));
-    cmd.arg("-C").arg(cwd).args(args);
-    for (k, v) in envs {
-        cmd.env(k, v);
-    }
-    let out = cmd.output().unwrap();
-    (
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
-}
 
 fn seed_two_kb_cli_fixture(root: &Path, cache: &Path) {
     for name in ["alpha", "beta", "gamma"] {
@@ -173,7 +162,7 @@ fn mcp_exposes_lint_summary_and_15_tools() {
     std::fs::create_dir_all(&root).unwrap();
     seed_two_kb_cli_fixture(&root, &cache);
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_fes2"))
+    let mut child = isolated_command(env!("CARGO_BIN_EXE_fes2"))
         .arg("-C")
         .arg(&root)
         .arg("mcp")

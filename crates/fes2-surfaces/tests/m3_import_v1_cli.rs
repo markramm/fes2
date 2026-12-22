@@ -1,8 +1,10 @@
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::Fes;
 use serde_json::Value;
 use std::path::Path;
-use std::process::Command;
 use tempfile::TempDir;
 
 fn run_fes(cwd: &Path, envs: &[(&str, &str)], args: &[&str]) -> (i32, String, String) {
@@ -15,26 +17,11 @@ fn run_fes_with_proc_dir(
     envs: &[(&str, &str)],
     args: &[&str],
 ) -> (i32, String, String) {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fes"));
-    cmd.env_remove("FES2_CONFIG")
-        .env_remove("FES2_LIBRARY")
-        .env_remove("FES2_FORMAT")
-        .env_remove("FES2_TRUSTED_LIBRARY_FILES")
-        .arg("-C")
-        .arg(cli_cwd)
-        .args(args);
+    let mut fes = Fes::kb(cli_cwd).envs(envs).args(args);
     if let Some(dir) = proc_cwd {
-        cmd.current_dir(dir);
+        fes = fes.current_dir(dir);
     }
-    for (k, v) in envs {
-        cmd.env(k, v);
-    }
-    let out = cmd.output().unwrap();
-    (
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
+    fes.text()
 }
 
 struct CliImportFixture {

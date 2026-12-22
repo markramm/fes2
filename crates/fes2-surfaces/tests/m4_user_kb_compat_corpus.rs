@@ -1,8 +1,11 @@
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::Fes;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use tempfile::TempDir;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -36,21 +39,10 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> TestResult {
 }
 
 fn run_fes(cwd: &Path, cache_dir: &Path, args: &[&str]) -> TestResult<(i32, Value, String)> {
-    let out = Command::new(env!("CARGO_BIN_EXE_fes"))
-        .env("FES2_CACHE_DIR", cache_dir)
-        .args(["-C", cwd.to_str().unwrap(), "--format", "json"])
+    Ok(Fes::at(cwd, cache_dir)
+        .args(["--format", "json"])
         .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()?;
-    let code = out.status.code().unwrap_or(-1);
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    let val = serde_json::from_str::<Value>(&stdout)
-        .or_else(|_| serde_json::from_str::<Value>(&stderr))
-        .unwrap_or(Value::Null);
-    Ok((code, val, stderr))
+        .json())
 }
 
 #[test]

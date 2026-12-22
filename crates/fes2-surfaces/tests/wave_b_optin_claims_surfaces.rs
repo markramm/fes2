@@ -1,13 +1,16 @@
 #![allow(clippy::unwrap_used)]
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
+mod common;
+
+use common::isolated_command;
 use fes2_model::MCP_STATIC_TOOL_COUNT;
 #[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use tempfile::TempDir;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -85,24 +88,11 @@ impl Fixture {
     }
 
     fn run_cli(&self, args: &[&str]) -> TestResult<(i32, String, String)> {
-        let out = Command::new(env!("CARGO_BIN_EXE_fes"))
-            .env("FES2_CACHE_DIR", &self.cache_dir)
-            .env("FES2_DENY_DEFAULT_CACHE", "1")
-            .args(["-C", self.kb_dir.to_str().unwrap()])
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output()?;
-        Ok((
-            out.status.code().unwrap_or(-1),
-            String::from_utf8_lossy(&out.stdout).into_owned(),
-            String::from_utf8_lossy(&out.stderr).into_owned(),
-        ))
+        Ok(common::run_fes(&self.kb_dir, &self.cache_dir, args))
     }
 
     fn run_mcp_batch(&self, requests: &[Value]) -> TestResult<Vec<Value>> {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_fes2"))
+        let mut child = isolated_command(env!("CARGO_BIN_EXE_fes2"))
             .env("FES2_CACHE_DIR", &self.cache_dir)
             .env("FES2_DENY_DEFAULT_CACHE", "1")
             .args(["-C", self.kb_dir.to_str().unwrap(), "mcp"])

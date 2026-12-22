@@ -1,7 +1,9 @@
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
 use chrono::{DateTime, Duration, Utc};
-use serde_json::Value;
+use common::run_fes_json as run_fes;
 use std::path::Path;
 use std::process::Command;
 use tempfile::TempDir;
@@ -44,25 +46,6 @@ types:
       retest_after: { type: text }
       blocked_by: { type: ref_list, target_types: [task] }
 "#;
-
-fn run_fes(kb_dir: &Path, cache_dir: &Path, args: &[&str]) -> (i32, Value, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_fes"))
-        .arg("-C")
-        .arg(kb_dir)
-        .arg("--json")
-        .args(args)
-        .env("FES2_CACHE_DIR", cache_dir)
-        .env("FES2_CONFIG", cache_dir.join("nonexistent-config.toml"))
-        .output()
-        .unwrap();
-    let code = out.status.code().unwrap_or(-1);
-    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-    let val: Value = serde_json::from_str(&stdout)
-        .or_else(|_| serde_json::from_str(&stderr))
-        .unwrap_or_else(|_| serde_json::json!({ "raw_stdout": stdout, "raw_stderr": stderr }));
-    (code, val, stderr)
-}
 
 fn run_git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")

@@ -1,27 +1,19 @@
 #![allow(clippy::unwrap_used)]
 //! CLI-level checks for parameterless `fes orient <profile>`.
 
+mod common;
+
+use common::Fes;
 use serde_json::Value;
 use std::path::Path;
-use std::process::{Command, Stdio};
 use tempfile::TempDir;
 
 fn fes(cwd: &Path, cache: &Path, args: &[&str]) -> (i32, String, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_fes"))
+    Fes::bin(env!("CARGO_BIN_EXE_fes"))
+        .cache(cache)
         .current_dir(cwd)
-        .env("FES2_CACHE_DIR", cache)
-        .env("FES2_NO_DAEMON", "1")
-        .env_remove("FES2_LIBRARY")
-        .env_remove("FES2_FORMAT")
-        .stdin(Stdio::null())
         .args(args)
-        .output()
-        .unwrap();
-    (
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
+        .text()
 }
 
 #[test]

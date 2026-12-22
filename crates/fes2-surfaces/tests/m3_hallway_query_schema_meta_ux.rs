@@ -1,26 +1,21 @@
+mod common;
+
+use common::Fes;
 use fes2_model::Principal;
 use fes2_surfaces::mcp::handle_mcp_message;
 use serde_json::{json, Value};
 use std::path::Path;
-use std::process::Command;
 use tempfile::TempDir;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn run_fes(cwd: &Path, cache_dir: &Path, args: &[&str]) -> TestResult<(i32, String, String)> {
-    let out = Command::new(env!("CARGO_BIN_EXE_fes2"))
+    Ok(Fes::bin(env!("CARGO_BIN_EXE_fes2"))
+        .cache(cache_dir)
         .current_dir(cwd)
-        .env("FES2_CACHE_DIR", cache_dir)
         .env("FES2_ACTOR", "hallway-tester")
-        .env_remove("FES2_FORMAT")
-        .env_remove("FES2_DAEMON_SOCKET")
         .args(args)
-        .output()?;
-    Ok((
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    ))
+        .text())
 }
 
 fn seed_query_kb(kb_dir: &Path, cache: &Path) -> TestResult {

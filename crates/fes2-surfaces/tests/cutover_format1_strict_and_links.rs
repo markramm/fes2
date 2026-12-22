@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::TestCache;
+use common::{Fes, TestCache};
 use serde_json::Value;
 use std::path::Path;
 use tempfile::TempDir;
@@ -10,20 +10,11 @@ use tempfile::TempDir;
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn run_fes(cache: &TestCache, cwd: &Path, args: &[&str]) -> TestResult<(i32, Value, String)> {
-    let out = cache
-        .fes_command(env!("CARGO_BIN_EXE_fes"), cwd)
+    Ok(Fes::at(cwd, cache.path())
         .env("XDG_CONFIG_HOME", cache.state_path())
-        .arg("--format")
-        .arg("json")
+        .args(["--format", "json"])
         .args(args)
-        .output()?;
-    let code = out.status.code().unwrap_or(-1);
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    let val = serde_json::from_str::<Value>(&stdout)
-        .or_else(|_| serde_json::from_str::<Value>(&stderr))
-        .unwrap_or(Value::Null);
-    Ok((code, val, stderr))
+        .json())
 }
 
 #[test]

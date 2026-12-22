@@ -1,12 +1,15 @@
 #![allow(clippy::unwrap_used)]
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
+mod common;
+
+use common::{isolated_command, Fes};
 #[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use tempfile::TempDir;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -103,36 +106,14 @@ impl Fixture {
         args: &[&str],
         stdin_data: Option<&str>,
     ) -> TestResult<(i32, String, String)> {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_fes"));
-        cmd.env("FES2_CACHE_DIR", &self.cache_dir)
-            .env("FES2_DENY_DEFAULT_CACHE", "1")
-            .args(["-C", self.root.to_str().unwrap()])
+        Ok(Fes::at(&self.root, &self.cache_dir)
             .args(args)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        cmd.stdin(if stdin_data.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        });
-        let mut child = cmd.spawn()?;
-        if let Some(input) = stdin_data {
-            child
-                .stdin
-                .as_mut()
-                .ok_or("missing stdin")?
-                .write_all(input.as_bytes())?;
-        }
-        let out = child.wait_with_output()?;
-        Ok((
-            out.status.code().unwrap_or(-1),
-            String::from_utf8_lossy(&out.stdout).into_owned(),
-            String::from_utf8_lossy(&out.stderr).into_owned(),
-        ))
+            .stdin(stdin_data)
+            .text())
     }
 
     fn run_mcp_batch(&self, requests: &[Value]) -> TestResult<Vec<Value>> {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_fes2"))
+        let mut child = isolated_command(env!("CARGO_BIN_EXE_fes2"))
             .env("FES2_CACHE_DIR", &self.cache_dir)
             .env("FES2_DENY_DEFAULT_CACHE", "1")
             .args(["-C", self.root.to_str().unwrap(), "mcp"])

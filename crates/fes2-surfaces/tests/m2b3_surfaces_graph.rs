@@ -1,32 +1,22 @@
 // The test drives the daemon over `DaemonHandle::open_http_pair_stream`,
 // which is Unix-only.
 #![cfg(unix)]
+mod common;
+
+use common::{isolated_command, Fes};
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 use tempfile::TempDir;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn run_fes(cwd: &Path, args: &[&str]) -> Result<(i32, Value), Box<dyn std::error::Error>> {
-    let out = Command::new(env!("CARGO_BIN_EXE_fes"))
-        .env("FES2_CACHE_DIR", cwd.parent().unwrap_or(cwd).join("cache"))
-        .arg("-C")
-        .arg(cwd)
-        .args(args)
-        .arg("--json")
-        .output()?;
-    let code = out.status.code().unwrap_or(-1);
-    let raw = if out.stdout.is_empty() {
-        &out.stderr
-    } else {
-        &out.stdout
-    };
-    let parsed: Value = serde_json::from_slice(raw)?;
-    Ok((code, parsed))
+    let (code, val, _) = Fes::beside(cwd).args(args).args(["--json"]).json();
+    Ok((code, val))
 }
 
 fn http_rpc(daemon: &DaemonHandle, body_json: &Value) -> Result<(u16, Value), String> {
@@ -96,7 +86,7 @@ types:
 }
 
 fn verify_mcp_cycles(kb_dir: &Path) -> TestResult {
-    let mut mcp = Command::new(env!("CARGO_BIN_EXE_fes"))
+    let mut mcp = isolated_command(env!("CARGO_BIN_EXE_fes"))
         .env(
             "FES2_CACHE_DIR",
             kb_dir.parent().unwrap_or(kb_dir).join("cache"),

@@ -1,10 +1,13 @@
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
+mod common;
+
+use common::{isolated_command, Fes};
 #[cfg(unix)]
 use fes2_surfaces::daemon::{start_daemon, DaemonConfig, DaemonHandle};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -82,22 +85,11 @@ impl SurfaceFixture {
     }
 
     fn run_cli_json(&self, args: &[&str]) -> TestResult<(i32, Value)> {
-        let out = Command::new(env!("CARGO_BIN_EXE_fes"))
-            .env("FES2_CACHE_DIR", &self.cache_dir)
-            .env("FES2_DENY_DEFAULT_CACHE", "1")
-            .arg("-C")
-            .arg(&self.root)
+        let (code, val, _) = Fes::at(&self.root, &self.cache_dir)
             .args(args)
-            .arg("--json")
-            .output()?;
-        let code = out.status.code().unwrap_or(-1);
-        let raw = if out.stdout.is_empty() {
-            &out.stderr
-        } else {
-            &out.stdout
-        };
-        let parsed: Value = serde_json::from_slice(raw)?;
-        Ok((code, parsed))
+            .args(["--json"])
+            .json();
+        Ok((code, val))
     }
 
     #[cfg(unix)]
@@ -126,7 +118,7 @@ impl SurfaceFixture {
     }
 
     fn run_mcp_query(&self, args_json: Value) -> TestResult<Value> {
-        let mut mcp = Command::new(env!("CARGO_BIN_EXE_fes"))
+        let mut mcp = isolated_command(env!("CARGO_BIN_EXE_fes"))
             .env("FES2_CACHE_DIR", &self.cache_dir)
             .env("FES2_DENY_DEFAULT_CACHE", "1")
             .arg("-C")
@@ -285,7 +277,7 @@ fn quoted_in_values_unbalanced_quotes_and_partial_scope_work_across_surfaces() -
 
 #[test]
 fn cli_help_query_syntax_documents_quoted_in_values() -> TestResult {
-    let out = Command::new(env!("CARGO_BIN_EXE_fes"))
+    let out = isolated_command(env!("CARGO_BIN_EXE_fes"))
         .args(["help", "query-syntax"])
         .output()?;
     assert_eq!(out.status.code(), Some(0));

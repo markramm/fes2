@@ -1,5 +1,8 @@
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::Fes;
 #[cfg(unix)]
 use fes2_model::Principal;
 #[cfg(unix)]
@@ -10,27 +13,13 @@ use serde_json::{json, Value};
 #[cfg(unix)]
 use std::io::{Read, Write};
 use std::path::Path;
-use std::process::Command;
 use tempfile::TempDir;
 
 fn run_fes(cwd: &Path, cache_dir: &Path, args: &[&str]) -> (i32, String, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_fes"))
-        .env_remove("FES2_CONFIG")
-        .env_remove("FES2_LIBRARY")
-        .env_remove("FES2_FORMAT")
-        .env_remove("FES2_DAEMON_SOCKET")
-        .env("FES2_CACHE_DIR", cache_dir)
+    Fes::at(cwd, cache_dir)
         .env("FES2_ACTOR", "hallway-r2-tester")
-        .arg("-C")
-        .arg(cwd)
         .args(args)
-        .output()
-        .unwrap();
-    (
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
+        .text()
 }
 
 #[cfg(unix)]
