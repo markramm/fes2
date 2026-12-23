@@ -1,8 +1,8 @@
 ---
 id: conformance-suite-as-a-versioned-standard
-title: Publish the conformance suite as a versioned standard that any KB engine implementation can run
+title: Own the KB format conformance suite as the outside standard, run it in CI, and extend it past reads
 type: backlog_item
-summary: "Make tests/conformance a versioned, implementation-neutral suite with a runner contract, levels, and a change process, so a second engine can test against it and claim 'conforms to vX'."
+summary: "The neutral suite exists (pyrite conformance/: fixtures, expected readings, stdlib runner, ADAPTER.md, levels, known-gaps); FeS2 vendors part of it pinned at pyrite@18b9918. Decide where it lives and who owns it, run it in FeS2 CI through the runner, and extend coverage to writes, CLI/errors, claims and authz."
 effort: L
 kind: feature
 priority: high
@@ -20,25 +20,23 @@ tags:
   - interop
 ---
 
-# The conformance suite as a versioned standard
+# The conformance suite as the outside standard
 
-## Why
+## What exists
 
-A spec with one implementation and no conformance suite is worth little. FeS2 already has vectors (`tests/conformance/meta/{parse,convert,filename,inline,rebuild}`, plus `tests/conformance/pyrite/` synced from Pyrite), and the 2026-12-22 interop run drove the same L0/L0+ vectors through a FeS2 adapter and a Pyrite adapter (87,667 of 87,667 meta values on both). The suite is close to being the outside standard; it is not yet packaged or governed as one.
-
-FeS2 owns this standard. Other implementations (Pyrite's Python engine first) run it for everything they do not label experimental, and propose changes to it here.
+The KB format conformance suite already exists in Pyrite's `conformance/` (Pyrite ADR-0055 decision 8): fixture KBs, expected readings as JSON, a stdlib-only runner (`run.py`) that imports nothing from Pyrite, an adapter interface (`ADAPTER.md`), cumulative levels (L0 reads, L0+ id pins; L1–L3 planned), per-tool `known-gaps/`, and the meta vectors (`meta/hash`, `filename`, `parse`, `rebuild`). FeS2 vendors the meta vectors under `tests/conformance/pyrite/`, pinned at `pyrite@18b9918` (`SOURCE.json`). The 2026-12-22 interop run drove L0/L0+ through both a FeS2 adapter and the Pyrite adapter.
 
 ## What is asked
 
-1. **Versioned and implementation-neutral.** The suite carries a version (`conformance vX.Y`), lives where an outside implementation can consume it without building FeS2 (a directory with its own README and manifest, or a separate repo/package), and its vectors are data (inputs, expected outputs, expected refusals), not Rust tests.
-2. **Levels.** Named, cumulative levels (for example L0 read/ids/frontmatter, L0+ meta format, L1 query, …) so an implementation can claim "conforms to vX at L0+".
-3. **A runner contract.** How an implementation is driven: the adapter interface (process + JSON over stdio, or a CLI shape), what it receives, what it must return, how a skip or an unsupported level is reported. FeS2's own adapter is the first runner.
-4. **A change process.** How a vector is proposed (by FeS2 or by another implementation), what makes it accepted, how a behaviour change bumps the version, and how known gaps are recorded (`known-gaps/` per implementation, never by editing a vector).
-5. **Experimental is out of scope.** Anything an implementation labels experimental is not tested by the suite until it is proposed and accepted here.
+1. **Ownership and home (maintainer's decision).** The direction is that FeS2 owns the outside standard and implementations run it. Decide whether the suite moves to FeS2 (or its own repository), with Pyrite vendoring it, or stays where it is with a declared owner; and how a vector change is proposed, accepted and versioned.
+2. **Run it in FeS2 CI through the runner**, with FeS2's adapter, at the levels FeS2 claims. Today no FeS2 workflow runs the runner; only the vendored meta vectors are read by Rust tests.
+3. **Version it.** A suite version and a per-implementation claim ("conforms to vX at L0+"), with the vendored copy's pin bumped deliberately.
+4. **Extend coverage past reads**, as new levels: writes (today only Rust proptests define them), CLI verbs and the error shape, claims and leases, and authorization outcomes. Each new level is data plus expected results, never Rust tests.
+5. **Experimental stays out** until proposed and accepted.
 
 ## Acceptance
 
-- [ ] `tests/conformance` (or its successor) has a README stating the version, levels, runner contract and change process.
-- [ ] A manifest lists every vector with its level.
-- [ ] FeS2's CI runs the suite through the documented runner contract, not only through internal tests.
-- [ ] One outside implementation can be pointed at the suite with an adapter and get a per-level pass/fail report. (Pyrite will wire this when it expects a real chance of passing; this item does not depend on Pyrite.)
+- [ ] The ownership decision is recorded (an ADR here, and the matching note in Pyrite).
+- [ ] FeS2 CI runs `run.py` through FeS2's adapter at L0 and L0+, and fails on a regression.
+- [ ] The suite carries a version; FeS2 states the version and levels it conforms to.
+- [ ] A write level and an error-shape level are specified (vectors may be few at first).
