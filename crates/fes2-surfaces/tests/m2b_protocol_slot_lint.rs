@@ -178,3 +178,24 @@ fn schema_orient_show_protocols_and_synthesizing_source_suggests_spoke() {
         "{sync_out}"
     );
 }
+
+#[test]
+fn unknown_protocol_group_by_lists_every_supported_field() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("kb");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("kb.yaml"), "version: 2\nname: demo\n").unwrap();
+    let cache_dir = tmp.path().join("cache");
+    let args = ["query", "--group-by", "locatable.nope", "--json"];
+    let (code, _out, err) = run_fes(&root, &cache_dir, &args);
+    assert_ne!(code, 0);
+    for field in [
+        "locatable.country",
+        "quantifiable.kind",
+        "temporal.precision",
+        "synthesizing.spoke",
+        "verifiable.source_tier",
+    ] {
+        assert!(err.contains(field), "{field} not in: {err}");
+    }
+}
