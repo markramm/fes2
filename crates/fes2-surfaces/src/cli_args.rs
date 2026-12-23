@@ -146,6 +146,12 @@ fn parse_format_env(raw: &str) -> Result<OutputFormat, FesError> {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum SchemaSubcommand {
+    /// Export the machine-readable FeS2 API, CLI op, error envelope, and SSE event contract offline
+    Export,
+}
+
+#[derive(Debug, Subcommand)]
 pub enum Commands {
     /// Initialize a knowledge base with a progressive v2 kb.yaml schema
     #[command(after_long_help = crate::cli_help_topics::EXAMPLES_INIT)]
@@ -215,6 +221,8 @@ pub enum Commands {
     /// Inspect effective KB schemas: types, fields, enums, state machines, relations, and orient profiles
     #[command(after_long_help = crate::cli_help_topics::EXAMPLES_SCHEMA)]
     Schema {
+        #[command(subcommand)]
+        action: Option<SchemaSubcommand>,
         /// Optional knowledge base name filter
         #[arg(short = 'k', long = "kb")]
         kb: Option<String>,

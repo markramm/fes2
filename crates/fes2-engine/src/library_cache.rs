@@ -197,6 +197,9 @@ pub(crate) fn is_unreadable_error(err: &FesError) -> bool {
 }
 
 pub(crate) fn canonical_kb_root_key(root_dir: &Path) -> String {
+    if let Some(worktree_key) = crate::lease_scope::git_worktree_lease_key_input(root_dir) {
+        return compute_blake3_hex(worktree_key.as_bytes());
+    }
     let canonical = std::fs::canonicalize(root_dir).unwrap_or_else(|_| root_dir.to_path_buf());
     compute_blake3_hex(canonical.to_string_lossy().as_bytes())
 }

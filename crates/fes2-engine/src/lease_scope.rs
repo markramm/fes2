@@ -85,7 +85,7 @@ pub(crate) fn local_lease_warnings<'a>(
 /// that configures at least one `[remote "..."]` section (supports standard `.git/` and worktrees).
 pub fn dir_has_git_remote(start_dir: &Path) -> bool {
     let start = std::fs::canonicalize(start_dir).unwrap_or_else(|_| start_dir.to_path_buf());
-    let Some(git_dir) = find_git_dir(&start) else {
+    let Some((_, git_dir)) = find_git_dir_and_root(&start) else {
         return false;
     };
     let config_path = resolve_git_config_path(&git_dir);
@@ -105,12 +105,30 @@ pub fn dir_has_git_remote(start_dir: &Path) -> bool {
         .any(|line| line.starts_with("[remote \"") && line.contains("\"]"))
 }
 
-fn find_git_dir(start_dir: &Path) -> Option<PathBuf> {
+/// Derives a repository-shared lease key input when `root_dir` sits inside a Git repository or
+/// linked worktree: `git-common-dir:<canonical common git dir>\0<kb path relative to worktree root>`.
+///
+/// Two worktrees of the same repository share the same common Git directory and relative KB path,
+/// so they contend on the same local lease row in `<cache_dir>/leases.db`.
+pub(crate) fn git_worktree_lease_key_input(root_dir: &Path) -> Option<String> {
+    let canonical = std::fs::canonicalize(root_dir).ok()?;
+    let (worktree_root, git_dir) = find_git_dir_and_root(&canonical)?;
+    let common_dir = resolve_git_common_dir(&git_dir);
+    let canonical_common = std::fs::canonicalize(&common_dir).unwrap_or(common_dir);
+    let rel_kb_path = canonical.strip_prefix(&worktree_root).ok()?;
+    Some(format!(
+        "git-common-dir:{}\0{}",
+        canonical_common.to_string_lossy(),
+        rel_kb_path.to_string_lossy()
+    ))
+}
+
+fn find_git_dir_and_root(start_dir: &Path) -> Option<(PathBuf, PathBuf)> {
     let mut cur = start_dir;
     loop {
         let dot_git = cur.join(".git");
         if dot_git.is_dir() {
-            return Some(dot_git);
+            return Some((cur.to_path_buf(), dot_git));
         }
         if dot_git.is_file() {
             if let Ok(content) = std::fs::read_to_string(&dot_git) {
@@ -119,11 +137,12 @@ fn find_git_dir(start_dir: &Path) -> Option<PathBuf> {
                     .find_map(|l| l.trim().strip_prefix("gitdir:"))
                 {
                     let target = PathBuf::from(raw_target.trim());
-                    return Some(if target.is_absolute() {
+                    let git_dir = if target.is_absolute() {
                         target
                     } else {
                         cur.join(target)
-                    });
+                    };
+                    return Some((cur.to_path_buf(), git_dir));
                 }
             }
             return None;
@@ -132,7 +151,7 @@ fn find_git_dir(start_dir: &Path) -> Option<PathBuf> {
     }
 }
 
-fn resolve_git_config_path(git_dir: &Path) -> PathBuf {
+fn resolve_git_common_dir(git_dir: &Path) -> PathBuf {
     let commondir_file = git_dir.join("commondir");
     if let Ok(raw) = std::fs::read_to_string(&commondir_file) {
         let rel = raw.trim();
@@ -143,11 +162,56 @@ fn resolve_git_config_path(git_dir: &Path) -> PathBuf {
             } else {
                 git_dir.join(common)
             };
-            let common_cfg = resolved.join("config");
-            if common_cfg.is_file() {
-                return common_cfg;
+            if resolved.is_dir() {
+                return resolved;
             }
         }
     }
+    git_dir.to_path_buf()
+}
+
+fn resolve_git_config_path(git_dir: &Path) -> PathBuf {
+    let common_cfg = resolve_git_common_dir(git_dir).join("config");
+    if common_cfg.is_file() {
+        return common_cfg;
+    }
     git_dir.join("config")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::git_worktree_lease_key_input;
+
+    #[test]
+    fn worktree_and_main_repo_share_lease_key_while_other_kb_and_non_git_differ() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        let wt = tmp.path().join("wt");
+        let outside = tmp.path().join("outside");
+
+        // Main repo with .git/ directory and two KBs
+        std::fs::create_dir_all(repo.join(".git/worktrees/wt")).unwrap();
+        std::fs::create_dir_all(repo.join("kb")).unwrap();
+        std::fs::create_dir_all(repo.join("kb-other")).unwrap();
+
+        // Linked worktree pointing at main repo's .git/worktrees/wt with commondir=../..
+        std::fs::create_dir_all(wt.join("kb")).unwrap();
+        std::fs::write(
+            wt.join(".git"),
+            format!("gitdir: {}\n", repo.join(".git/worktrees/wt").display()),
+        )
+        .unwrap();
+        std::fs::write(repo.join(".git/worktrees/wt/commondir"), "../..\n").unwrap();
+
+        // Directory outside git
+        std::fs::create_dir_all(&outside).unwrap();
+
+        let main_key = git_worktree_lease_key_input(&repo.join("kb")).unwrap();
+        let wt_key = git_worktree_lease_key_input(&wt.join("kb")).unwrap();
+        let other_kb_key = git_worktree_lease_key_input(&repo.join("kb-other")).unwrap();
+
+        assert_eq!(main_key, wt_key, "main repo and linked worktree must share lease key");
+        assert_ne!(main_key, other_kb_key, "distinct KBs in one repo must not collide");
+        assert!(git_worktree_lease_key_input(&outside).is_none());
+    }
 }
