@@ -284,16 +284,48 @@ fn resolve_path_for_containment(path: &Path) -> PathBuf {
 pub fn exec_feedback(req: &FeedbackRequest) -> Result<FeedbackOutcome, FesError> {
     std::fs::create_dir_all(&req.dir)
         .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
-    let slug = EntryId::slugify(&req.slug);
+    let base_slug = EntryId::slugify(&req.slug);
     let date_prefix = Utc::now().format("%Y-%m-%d").to_string();
-    let filename = format!("{date_prefix}-{slug}.md");
-    let path = req.dir.join(&filename);
     let worked = req.worked_well.as_deref().unwrap_or("(none recorded)");
-    let md = format!(
-        "---\ndate: \"{date_prefix}\"\nslug: {slug}\npersona: {}\n---\n\n# Usability Feedback: {slug}\n\n## Command / Task Context\n\n{}\n\n## Friction Observed\n\n{}\n\n## What Worked Well\n\n{worked}\n",
-        req.persona, req.command_context, req.friction
-    );
-    atomic_write_str(&path, &md)?;
+    let mut attempt = 1u32;
+    let (slug, path) = loop {
+        let slug = if attempt == 1 {
+            base_slug.clone()
+        } else {
+            format!("{base_slug}-{attempt}")
+        };
+        let filename = format!("{date_prefix}-{slug}.md");
+        let path = req.dir.join(&filename);
+        let md = format!(
+            "---\ndate: \"{date_prefix}\"\nslug: {slug}\npersona: {}\n---\n\n# Usability Feedback: {slug}\n\n## Command / Task Context\n\n{}\n\n## Friction Observed\n\n{}\n\n## What Worked Well\n\n{worked}\n",
+            req.persona, req.command_context, req.friction
+        );
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                use std::io::Write;
+                if let Err(e) = file.write_all(md.as_bytes()).and_then(|()| file.sync_all()) {
+                    let _ = std::fs::remove_file(&path);
+                    return Err(FesError::new(ErrorCode::IoError, e.to_string()));
+                }
+                break (slug, path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                attempt = attempt.checked_add(1).ok_or_else(|| {
+                    FesError::new(
+                        ErrorCode::IoError,
+                        format!(
+                            "exhausted feedback filename suffixes for '{date_prefix}-{base_slug}'"
+                        ),
+                    )
+                })?;
+            }
+            Err(e) => return Err(FesError::new(ErrorCode::IoError, e.to_string())),
+        }
+    };
     Ok(FeedbackOutcome {
         path: path.to_string_lossy().into_owned(),
         slug,

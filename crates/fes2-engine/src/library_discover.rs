@@ -176,6 +176,12 @@ pub(crate) fn resolve_discovery_plan(
         });
     }
 
+    let kb_subdir = canonical_cwd.join("kb");
+    if kb_subdir.join("kb.yaml").is_file() {
+        let canon_kb_dir = std::fs::canonicalize(&kb_subdir).unwrap_or(kb_subdir);
+        return Ok(plan_for_kb_dir(canon_kb_dir, user_cfg, missing_config_err));
+    }
+
     if explicit_cwd && crate::library_schemaless::dir_contains_kb_markdown_files(&canonical_cwd) {
         return Ok(plan_for_kb_dir(canonical_cwd, user_cfg, missing_config_err));
     }
