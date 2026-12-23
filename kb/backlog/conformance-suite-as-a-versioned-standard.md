@@ -26,6 +26,10 @@ tags:
 
 The KB format conformance suite already exists in Pyrite's `conformance/` (Pyrite ADR-0055 decision 8): fixture KBs, expected readings as JSON, a stdlib-only runner (`run.py`) that imports nothing from Pyrite, an adapter interface (`ADAPTER.md`), cumulative levels (L0 reads, L0+ id pins; L1–L3 planned), per-tool `known-gaps/`, and the meta vectors (`meta/hash`, `filename`, `parse`, `rebuild`). FeS2 vendors the meta vectors under `tests/conformance/pyrite/`, pinned at `pyrite@18b9918` (`SOURCE.json`). The 2026-12-22 interop run drove L0/L0+ through both a FeS2 adapter and the Pyrite adapter.
 
+## Direction (maintainer's idea, 2026-12-23; not decided)
+
+Build the suite out in Pyrite now and nail it down there; shortly after FeS2 is announced, re-implement the runner in Rust as a separate, optional binary here. The vectors stay data shared by both.
+
 ## What is asked
 
 1. **Ownership and home (maintainer's decision).** The direction is that FeS2 owns the outside standard and implementations run it. Decide whether the suite moves to FeS2 (or its own repository), with Pyrite vendoring it, or stays where it is with a declared owner; and how a vector change is proposed, accepted and versioned.
