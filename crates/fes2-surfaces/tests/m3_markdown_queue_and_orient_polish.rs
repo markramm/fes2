@@ -47,6 +47,7 @@ fn sample_queue_item() -> QueueItem {
         retest_after: Some("2026-07-01".into()),
         lease: Some(sample_lease()),
         epistemic_state: EpistemicState::Unverified,
+        content_hash: None,
     }
 }
 
@@ -211,6 +212,7 @@ fn markdown_renders_queue_oldest_retest_and_asks_sanitized() {
                 parked_awaiting: None,
                 retest_after: None,
                 from_fallback: false,
+                content_hash: None,
             }],
         }),
         &["## Open Asks", "| Ref | For | Kind |", "+1 more"],

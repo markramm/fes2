@@ -175,7 +175,7 @@ fn kb_query_tool() -> Value {
                 "text": str_prop("Query text (omit to filter only)."),
                 "mode": { "type": "string", "enum": VALID_SEARCH_MODES, "description": "'lexical' (default), 'semantic' or 'hybrid'." },
                 "rerank": bool_prop("Cross-encoder rerank."),
-                "min_score": { "type": "number", "minimum": -1.0, "maximum": 1.0, "description": "Cosine cutoff for semantic/hybrid (default 0.38)." },
+                "min_score": { "type": "number", "minimum": -1.0, "maximum": 1.0, "description": "Semantic cutoff (default 0.38)." },
                 "entry_type": alias(str_prop("Single entry type.")),
                 "entry_types": list_prop("Entry types (OR-matched)."),
                 "exclude_types": list_prop("Entry types to exclude."),
@@ -198,7 +198,7 @@ fn kb_query_tool() -> Value {
                             }
                         ]
                     },
-                    "description": "Predicates: 'field>=1000', 'temporal.overlaps=2025', 'locatable.within=lat,lon,50km', 'graph.descendants_of(rel)=kb:id' (also ancestors_of|downstream_of|upstream_of|reachable), or {target,op,value}."
+                    "description": "Predicates: 'field>=N', 'temporal.overlaps=2025', 'locatable.within=lat,lon,50km', 'graph.descendants_of(rel)=kb:id', or {target,op,value}."
                 },
                 "epistemic": { "type": "string", "enum": VALID_EPISTEMIC_STATES, "description": "Epistemic state." },
                 "has_meta": bool_prop("Only entries with meta records."),
@@ -212,7 +212,7 @@ fn kb_query_tool() -> Value {
                 "with_meta_fields": bool_prop("Add 'meta_fields' per hit."),
                 "fields": list_prop("Fields to project per hit."),
                 "facets_only": bool_prop("Facet counts only."),
-                "limit": { "type": "integer", "minimum": 0, "maximum": MAX_QUERY_LIMIT, "description": "Max hits (default 25; 0 with group_by/facets_only)." },
+                "limit": { "type": "integer", "minimum": 0, "maximum": MAX_QUERY_LIMIT, "description": "Max hits (default 25)." },
                 "offset": { "type": "integer", "minimum": 0, "maximum": MAX_QUERY_OFFSET, "description": "Pagination offset (default 0)." }
             },
             "additionalProperties": false

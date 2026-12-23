@@ -376,6 +376,8 @@ fn dispatch_transport_command(cmd: &Commands, ctx: &TransportCtx<'_>) -> Option<
             kb_filter: args.kb.as_deref(),
             limit: args.limit,
             oneline: args.oneline,
+            stale_mins: args.stale_mins,
+            expiring_mins: args.expiring_mins,
             format: ctx.format,
             color: ctx.color,
         })),

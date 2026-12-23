@@ -37,10 +37,15 @@ pub(crate) fn render_pulse_report(
 }
 
 fn render_pulse_oneline(r: &PulseReport) -> String {
-    let tier1 = r.asks_total + r.retest_due_total + r.lint_errors;
+    let tier1 = r.asks_total + r.retest_due_total + r.lint_errors + r.flagged_leases.len();
     let status = if tier1 > 0 { "ATTENTION" } else { "CLEAR" };
+    let flagged_suffix = if r.flagged_leases.is_empty() {
+        String::new()
+    } else {
+        format!(" flagged_leases={}", r.flagged_leases.len())
+    };
     format!(
-        "[{}] {} kbs={} entries={} asks={} retest={} lint_err={} stale={} leases={} ready={} review={}",
+        "[{}] {} kbs={} entries={} asks={} retest={} lint_err={} stale={} leases={}{flagged_suffix} ready={} review={}",
         s_in(&r.library),
         status,
         r.kb_count,
@@ -77,6 +82,16 @@ fn render_pulse_agent(r: &PulseReport) -> String {
             s_in(&ask.title)
         ));
     }
+    for l in &r.flagged_leases {
+        lines.push(format!(
+            "flagged_lease ref={}:{} worker={} expires={} reasons={}",
+            s_in(&l.kb),
+            s_in(&l.id),
+            s_in(&l.worker_id),
+            l.expires_at.to_rfc3339(),
+            s_in(&l.reasons.join("; "))
+        ));
+    }
     for l in &r.active_leases {
         lines.push(format!(
             "lease ref={}:{} worker={} expires={}",
@@ -106,7 +121,7 @@ fn render_pulse_agent(r: &PulseReport) -> String {
 }
 
 fn render_pulse_text(r: &PulseReport, color: bool) -> String {
-    let tier1 = r.asks_total + r.retest_due_total + r.lint_errors;
+    let tier1 = r.asks_total + r.retest_due_total + r.lint_errors + r.flagged_leases.len();
     let badge = if tier1 > 0 {
         style_red(&format!("TIER-1 ATTENTION ({tier1})"), color)
     } else if r.stale_count > 0 || r.lint_warnings > 0 {
@@ -120,8 +135,13 @@ fn render_pulse_text(r: &PulseReport, color: bool) -> String {
         r.kb_count,
         r.total_entries
     )];
+    let flagged_note = if r.flagged_leases.is_empty() {
+        String::new()
+    } else {
+        format!(" flagged_leases={}", r.flagged_leases.len())
+    };
     lines.push(format!(
-        "  Tier 1: asks={} retest_due={} lint_errors={} stale={}",
+        "  Tier 1: asks={} retest_due={} lint_errors={} stale={}{flagged_note}",
         r.asks_total, r.retest_due_total, r.lint_errors, r.stale_count
     ));
     lines.push(format!(
@@ -136,6 +156,15 @@ fn render_pulse_text(r: &PulseReport, color: bool) -> String {
             s_in(&ask.entry_ref),
             s_in(ask.ask.for_actor.as_deref().unwrap_or("-")),
             s_in(&ask.title)
+        ));
+    }
+    for fl in &r.flagged_leases {
+        lines.push(format!(
+            "  [LEASE!] {}:{} worker={} — {}",
+            s_in(&fl.kb),
+            s_in(&fl.id),
+            s_in(&fl.worker_id),
+            s_in(&fl.reasons.join("; "))
         ));
     }
     for lease in &r.active_leases {

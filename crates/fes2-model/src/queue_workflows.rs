@@ -197,6 +197,8 @@ pub struct QueueAskItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retest_after: Option<String>,
     pub from_fallback: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_hash: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -333,6 +335,10 @@ pub struct QueueUnparkRequest {
     pub dry_run: bool,
     #[serde(default)]
     pub force: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

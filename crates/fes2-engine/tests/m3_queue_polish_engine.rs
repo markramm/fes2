@@ -423,6 +423,8 @@ fn unpark_req(
         expect_hash,
         dry_run,
         force,
+        answer: None,
+        author: None,
     })
 }
 

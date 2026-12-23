@@ -538,6 +538,16 @@ fn open_shared_lease_conn(lease_db_path: &Path) -> Result<Connection, FesError> 
             )
         })?;
         ensure_lease_schema_upgraded(&tx)?;
+        // v2 changed kb_root_key for Git repos/worktrees to git-common-dir:<common>\0<rel>;
+        // drop short-lived old-key rows on upgrade from v1.
+        if tx_ver == 1 {
+            tx.execute_batch("DELETE FROM idx_lease;").map_err(|err| {
+                FesError::new(
+                    ErrorCode::IndexError,
+                    format!("failed clearing legacy v1 lease rows on upgrade: {err}"),
+                )
+            })?;
+        }
         tx.execute_batch(&format!("PRAGMA user_version = {LEASE_SCHEMA_VERSION};"))
             .map_err(|err| {
                 FesError::new(

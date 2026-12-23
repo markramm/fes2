@@ -6,16 +6,19 @@ use crate::cli_args::OutputFormat;
 use crate::cli_pulse_render::render_pulse_report;
 use crate::daemon_client::try_execute_via_daemon;
 use crate::render::render_error;
+use chrono::{DateTime, Duration, Utc};
 use clap::Args;
 use fes2_engine::Engine;
 use fes2_model::{
-    FesError, LeaseRecord, LintOutcome, LintRequest, OrientOutcome, OrientRequest, Outcome,
-    Principal, QueueAskItem, QueueAsksOutcome, QueueAsksRequest, QueueBoardOutcome,
-    QueueBoardRequest, QueueItem, QueueReadyOutcome, QueueReadyRequest, QueueRetestDueOutcome,
-    QueueRetestDueRequest, QueueReviewQueueOutcome, QueueReviewQueueRequest, Request, UnreadableKb,
+    FesError, GetRequest, LeaseRecord, LintOutcome, LintRequest, MetaListRequest, OrientOutcome,
+    OrientRequest, Outcome, Principal, QueueAskItem, QueueAsksOutcome, QueueAsksRequest,
+    QueueBoardOutcome, QueueBoardRequest, QueueItem, QueueReadyOutcome, QueueReadyRequest,
+    QueueRetestDueOutcome, QueueRetestDueRequest, QueueReviewQueueOutcome,
+    QueueReviewQueueRequest, Request, UnreadableKb,
 };
 use serde::Serialize;
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 /// CLI arguments for `fes pulse`.
 #[derive(Debug, Args)]
@@ -29,6 +32,22 @@ pub struct PulseArgs {
     /// Emit a compact single-line terminal status summary
     #[arg(long)]
     pub oneline: bool,
+    /// Flag leases whose holder has written nothing (entry edit or `.kb/meta/` record) for N minutes as Tier 1
+    #[arg(long = "stale-mins")]
+    pub stale_mins: Option<u64>,
+    /// Flag leases whose TTL expires within N minutes as Tier 1
+    #[arg(long = "expiring-mins")]
+    pub expiring_mins: Option<u64>,
+}
+
+/// Active lease promoted to Tier 1 by `--stale-mins` and/or `--expiring-mins`.
+#[derive(Debug, Clone, Serialize)]
+pub struct FlaggedLease {
+    pub kb: String,
+    pub id: String,
+    pub worker_id: String,
+    pub expires_at: DateTime<Utc>,
+    pub reasons: Vec<String>,
 }
 
 /// Structured multi-KB triage report emitted by `fes pulse`.
@@ -44,6 +63,8 @@ pub struct PulseReport {
     pub asks: Vec<QueueAskItem>,
     pub retest_due_total: usize,
     pub active_leases: Vec<LeaseRecord>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub flagged_leases: Vec<FlaggedLease>,
     pub ready_total: usize,
     pub ready: Vec<QueueItem>,
     pub review_total: usize,
@@ -58,12 +79,22 @@ pub(crate) struct PulseCliCtx<'a> {
     pub kb_filter: Option<&'a str>,
     pub limit: usize,
     pub oneline: bool,
+    pub stale_mins: Option<u64>,
+    pub expiring_mins: Option<u64>,
     pub format: OutputFormat,
     pub color: bool,
 }
 
 pub(crate) fn run_pulse_command(ctx: &PulseCliCtx<'_>) -> i32 {
-    match collect_pulse_report(ctx.cwd, ctx.explicit_cwd, None, ctx.kb_filter, ctx.limit) {
+    match collect_pulse_report_with_thresholds(
+        ctx.cwd,
+        ctx.explicit_cwd,
+        None,
+        ctx.kb_filter,
+        ctx.limit,
+        ctx.stale_mins,
+        ctx.expiring_mins,
+    ) {
         Ok(report) => {
             let rendered = render_pulse_report(&report, ctx.format, ctx.oneline, ctx.color);
             if !rendered.is_empty()
@@ -86,6 +117,26 @@ pub fn collect_pulse_report(
     cache_dir_override: Option<&Path>,
     kb_filter: Option<&str>,
     limit: usize,
+) -> Result<PulseReport, FesError> {
+    collect_pulse_report_with_thresholds(
+        cwd,
+        explicit_cwd,
+        cache_dir_override,
+        kb_filter,
+        limit,
+        None,
+        None,
+    )
+}
+
+pub fn collect_pulse_report_with_thresholds(
+    cwd: &Path,
+    explicit_cwd: bool,
+    cache_dir_override: Option<&Path>,
+    kb_filter: Option<&str>,
+    limit: usize,
+    stale_mins: Option<u64>,
+    expiring_mins: Option<u64>,
 ) -> Result<PulseReport, FesError> {
     let principal = Principal::local(crate::cli_convert::resolve_actor(None));
     let kb_opt = kb_filter.map(str::to_owned);
@@ -171,7 +222,168 @@ pub fn collect_pulse_report(
         )?
     };
 
-    Ok(assemble_pulse_report(parts))
+    let mut report = assemble_pulse_report(parts);
+    if (stale_mins.is_some() || expiring_mins.is_some()) && !report.active_leases.is_empty() {
+        report.flagged_leases = evaluate_flagged_leases(
+            cwd,
+            explicit_cwd,
+            cache_dir_override,
+            &principal,
+            &report.active_leases,
+            stale_mins,
+            expiring_mins,
+            Utc::now(),
+        );
+    }
+    Ok(report)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn evaluate_flagged_leases(
+    cwd: &Path,
+    explicit_cwd: bool,
+    cache_dir_override: Option<&Path>,
+    principal: &Principal,
+    leases: &[LeaseRecord],
+    stale_mins: Option<u64>,
+    expiring_mins: Option<u64>,
+    now: DateTime<Utc>,
+) -> Vec<FlaggedLease> {
+    let kb_paths: HashMap<String, PathBuf> = if stale_mins.is_some() {
+        fes2_engine::library_which(cwd, explicit_cwd)
+            .map(|w| {
+                w.kbs
+                    .into_iter()
+                    .map(|k| (k.kb, PathBuf::from(k.path)))
+                    .collect()
+            })
+            .unwrap_or_default()
+    } else {
+        HashMap::new()
+    };
+
+    let last_activity_map = if stale_mins.is_some() {
+        collect_lease_last_activity(
+            cwd,
+            explicit_cwd,
+            cache_dir_override,
+            principal,
+            leases,
+            &kb_paths,
+        )
+    } else {
+        HashMap::new()
+    };
+
+    let mut flagged = Vec::new();
+    for lease in leases {
+        let mut reasons = Vec::new();
+        if let Some(stale_thresh) = stale_mins {
+            let last_active = last_activity_map
+                .get(&(lease.kb.clone(), lease.id.clone()))
+                .copied()
+                .unwrap_or(lease.claimed_at);
+            let idle = now.signed_duration_since(last_active);
+            let thresh_dur = Duration::minutes(stale_thresh as i64);
+            if idle >= thresh_dur {
+                let idle_mins = idle.num_minutes().max(0);
+                reasons.push(format!(
+                    "stale: no activity for {idle_mins}m (threshold {stale_thresh}m)"
+                ));
+            }
+        }
+        if let Some(exp_thresh) = expiring_mins {
+            let remaining = lease.expires_at.signed_duration_since(now);
+            let thresh_dur = Duration::minutes(exp_thresh as i64);
+            if remaining <= thresh_dur {
+                if remaining.num_seconds() < 0 {
+                    let ago_mins = (-remaining.num_minutes()).max(0);
+                    reasons.push(format!(
+                        "expiring: expired {ago_mins}m ago (threshold {exp_thresh}m)"
+                    ));
+                } else {
+                    let left_mins = remaining.num_minutes().max(0);
+                    reasons.push(format!(
+                        "expiring: expires in {left_mins}m (threshold {exp_thresh}m)"
+                    ));
+                }
+            }
+        }
+        if !reasons.is_empty() {
+            flagged.push(FlaggedLease {
+                kb: lease.kb.clone(),
+                id: lease.id.clone(),
+                worker_id: lease.worker_id.clone(),
+                expires_at: lease.expires_at,
+                reasons,
+            });
+        }
+    }
+    flagged
+}
+
+fn collect_lease_last_activity(
+    cwd: &Path,
+    explicit_cwd: bool,
+    cache_dir_override: Option<&Path>,
+    principal: &Principal,
+    leases: &[LeaseRecord],
+    kb_paths: &HashMap<String, PathBuf>,
+) -> HashMap<(String, String), DateTime<Utc>> {
+    let mut engine = Engine::new(cwd).with_explicit_cwd(explicit_cwd);
+    if let Some(dir) = cache_dir_override {
+        engine = engine.with_cache_dir(dir);
+    }
+    let Ok(session) = engine.open_session() else {
+        return HashMap::new();
+    };
+    let Ok(read) = session.open_read_session() else {
+        return HashMap::new();
+    };
+    let mut out = HashMap::new();
+    for lease in leases {
+        let mut latest = lease.claimed_at;
+        // 1. Check .kb/meta/ records authored by the lease holder.
+        if let Ok(Outcome::Meta(meta)) = read.execute_as(
+            principal,
+            Request::MetaList(MetaListRequest {
+                kb: Some(lease.kb.clone()),
+                id: lease.id.clone(),
+                kind: None,
+                stale_only: false,
+            }),
+        ) {
+            for rec in meta.records {
+                if rec.record.author == lease.worker_id && rec.record.ts > latest {
+                    latest = rec.record.ts;
+                }
+            }
+        }
+        // 2. Check entry file mtime on disk (heartbeats never touch the entry .md file).
+        if let Some(kb_root) = kb_paths.get(&lease.kb) {
+            if let Ok(Outcome::Entry(entry)) = read.execute_as(
+                principal,
+                Request::Get(GetRequest {
+                    kb: Some(lease.kb.clone()),
+                    id: lease.id.clone(),
+                    max_body_lines: Some(0),
+                    ..GetRequest::default()
+                }),
+            ) {
+                let entry_path = kb_root.join(&entry.path);
+                if let Ok(md) = std::fs::metadata(entry_path) {
+                    if let Ok(modified) = md.modified() {
+                        let mtime: DateTime<Utc> = modified.into();
+                        if mtime > latest {
+                            latest = mtime;
+                        }
+                    }
+                }
+            }
+        }
+        out.insert((lease.kb.clone(), lease.id.clone()), latest);
+    }
+    out
 }
 
 struct PulseReqs {
@@ -246,6 +458,7 @@ fn assemble_pulse_report(parts: PulseParts) -> PulseReport {
         asks: parts.asks.items,
         retest_due_total: parts.retest.total,
         active_leases: parts.board.active_leases,
+        flagged_leases: Vec::new(),
         ready_total: parts.ready.total_ready,
         ready: parts.ready.items,
         review_total: parts.review.total,

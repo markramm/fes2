@@ -40,7 +40,7 @@ pub const INDEX_SCHEMA_VERSION_BASE: i64 = 304;
 pub const INDEX_SCHEMA_VERSION: i64 = 305;
 
 /// Shared SQLite WAL lease DB (`leases.db`) `PRAGMA user_version`.
-pub const LEASE_SCHEMA_VERSION: i64 = 1;
+pub const LEASE_SCHEMA_VERSION: i64 = 2;
 
 #[derive(Deserialize)]
 struct KbYamlVersionProbe {

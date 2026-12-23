@@ -174,7 +174,24 @@ fn discover_keeps_env_and_ancestor_precedence_over_kb_subfolder() {
         assert_eq!(ctx.library_name, "ws-lib");
     }
 
-    // 2. Explicit FES2_LIBRARY beats both ancestor .fes2-library.toml and ./kb/kb.yaml
+    // 2. Ancestor kb.yaml beats ./kb/kb.yaml
+    {
+        let ancestor_root = tmp.path().join("ancestor-kb");
+        let nested_repo = ancestor_root.join("nested-repo");
+        write_kb_yaml(&ancestor_root, "ancestor-kb");
+        write_kb_yaml(&nested_repo.join("kb"), "nested-repo-kb");
+        let _env = EnvGuard::set(&[
+            ("FES2_CONFIG", Some(&cfg_s)),
+            ("FES2_LIBRARY", None),
+            ("XDG_CONFIG_HOME", Some(&xdg)),
+            ("HOME", Some(&home)),
+        ]);
+        let ctx = discover_library(&nested_repo, Some(&cache)).unwrap();
+        assert_eq!(ctx.library_name, "local-ancestor-kb");
+        assert_eq!(ctx.kb_names(), vec!["ancestor-kb".to_owned()]);
+    }
+
+    // 3. Explicit FES2_LIBRARY beats both ancestor .fes2-library.toml and ./kb/kb.yaml
     {
         let _env = EnvGuard::set(&[
             ("FES2_CONFIG", Some(&cfg_s)),

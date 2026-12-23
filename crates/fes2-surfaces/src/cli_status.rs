@@ -82,6 +82,15 @@ pub(crate) fn run_status_command(ctx: &StatusCliCtx<'_>) -> i32 {
     match collect_status_report(ctx.cwd, ctx.explicit_cwd, ctx.kb_filter, ctx.bin_name) {
         Ok(report) => {
             let rendered = render_status_report(&report, ctx.format, ctx.color);
+            if ctx.format == OutputFormat::Text
+                && report.source_kind == "default_library_config"
+                && report.precedence_reason.contains("fallback")
+            {
+                eprintln!(
+                    "hint: fell back to default_library '{}'; run inside a KB, add .fes2-library.toml, or set FES2_LIBRARY to override.",
+                    crate::render_sanitize::sanitize_terminal_inline(&report.library)
+                );
+            }
             if !rendered.is_empty()
                 || !matches!(ctx.format, OutputFormat::Ids | OutputFormat::Jsonl)
             {

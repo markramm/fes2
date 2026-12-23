@@ -338,7 +338,19 @@ pub(crate) fn locate_entry<'a>(
     match matches.len() {
         0 => {
             if let Some(pkb) = prefix_kb {
-                let _ = scoped.resolve_kb_for(Some(pkb), Capability::Read)?;
+                if let Err(err) = scoped.resolve_kb_for(Some(pkb), Capability::Read) {
+                    if err.code == ErrorCode::KbNotFound {
+                        let kbs = scoped.authorized_handles(Capability::Read);
+                        return Err(with_hyphenated_id_hint(
+                            err,
+                            index,
+                            kbs.iter().map(|h| h.name()),
+                            pkb,
+                            split_tail,
+                        ));
+                    }
+                    return Err(err);
+                }
             }
             let handles = scoped.authorized_handles(Capability::Read);
             let kbs = handles.iter().map(|h| h.name());
@@ -479,7 +491,18 @@ pub(crate) fn locate_indexed_entry(
     match matches.len() {
         0 => {
             if let Some(pkb) = prefix_kb {
-                ensure_indexed_kb_accessible(scoped, index, pkb, cap)?;
+                if let Err(err) = ensure_indexed_kb_accessible(scoped, index, pkb, cap) {
+                    if err.code == ErrorCode::KbNotFound {
+                        return Err(with_hyphenated_id_hint(
+                            err,
+                            index,
+                            permitted_kbs.iter().map(String::as_str),
+                            pkb,
+                            split_tail,
+                        ));
+                    }
+                    return Err(err);
+                }
             }
             let err = FesError::new(
                 ErrorCode::NotFound,
@@ -505,6 +528,29 @@ pub(crate) fn locate_indexed_entry(
         )
         .with_candidate_kbs(matches)),
     }
+}
+
+fn with_hyphenated_id_hint(
+    mut err: FesError,
+    index: &SqliteIndex,
+    kbs: impl IntoIterator<Item = impl AsRef<str>>,
+    prefix_kb: &str,
+    split_tail: &str,
+) -> FesError {
+    let candidate = format!("{prefix_kb}-{split_tail}");
+    let found = kbs
+        .into_iter()
+        .any(|kb| index.entry_exists(kb.as_ref(), &candidate));
+    if found {
+        let mut dym = err.did_you_mean().to_vec();
+        if !dym.iter().any(|d| d == &candidate) {
+            dym.push(candidate.clone());
+        }
+        err = err
+            .with_suggestion(format!("did you mean `{candidate}`?"))
+            .with_did_you_mean(dym);
+    }
+    err
 }
 
 fn ensure_indexed_kb_accessible(

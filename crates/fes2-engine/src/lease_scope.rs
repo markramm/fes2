@@ -116,6 +116,19 @@ pub(crate) fn git_worktree_lease_key_input(root_dir: &Path) -> Option<String> {
     let common_dir = resolve_git_common_dir(&git_dir);
     let canonical_common = std::fs::canonicalize(&common_dir).unwrap_or(common_dir);
     let rel_kb_path = canonical.strip_prefix(&worktree_root).ok()?;
+    // For standard repos (where common_dir is `<main_repo>/.git`), resolve to
+    // `<main_repo>/<rel_kb_path>` so the main worktree, every linked worktree,
+    // and a directory that initializes `.git` later all share the exact same key.
+    if canonical_common.file_name().and_then(|n| n.to_str()) == Some(".git") {
+        if let Some(main_root) = canonical_common.parent() {
+            let shared_path = if rel_kb_path.as_os_str().is_empty() {
+                main_root.to_path_buf()
+            } else {
+                main_root.join(rel_kb_path)
+            };
+            return Some(shared_path.to_string_lossy().into_owned());
+        }
+    }
     Some(format!(
         "git-common-dir:{}\0{}",
         canonical_common.to_string_lossy(),

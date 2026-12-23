@@ -8,7 +8,7 @@ kind: feature
 milestone: M4
 priority: medium
 rank: 0
-status: review
+status: done
 touches:
   - fes2-index
   - fes2-engine
