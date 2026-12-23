@@ -93,7 +93,12 @@ git -C "${REPO}" init -q -b main
   python3 -c '
 import json, sys
 d = json.load(sys.stdin)
-assert "kbs" in d or "knowledge_bases" in d or "status" in d or "ok" in d or isinstance(d, dict), d
+assert isinstance(d, dict), f"expected dict, got {type(d)}"
+for key in ("library", "source_kind", "kbs"):
+    assert key in d, f"missing key in fes status output: {key}: {d}"
+source_kind = d["source_kind"]
+assert source_kind == "kb_yaml_standalone", f"expected kb_yaml_standalone, got {source_kind}"
+assert isinstance(d["kbs"], list) and len(d["kbs"]) >= 1, f"expected non-empty kbs list: {d}"
 ' <<< "${STATUS_JSON}"
 )
 git -C "${REPO}" add -A

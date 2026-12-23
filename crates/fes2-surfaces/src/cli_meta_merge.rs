@@ -193,4 +193,60 @@ mod tests {
     fn empty_inputs_produce_empty_output() {
         assert_eq!(merge_meta_jsonl("", "  \n\n", "\t\n"), "");
     }
+
+    #[test]
+    fn deduplicates_raw_lines_and_respects_precedence_and_tz_order() {
+        let base = concat!(
+            r#"{"id":"dup-id","ts":"2026-01-01T10:00:00Z","note":"from-base"}"#,
+            "\n",
+            "unparsed-raw-line\n",
+        );
+        let ours = r#"{"id":"tz-late","created_at":"2026-01-01T13:00:00+02:00","note":"11:00Z"}"#;
+        let theirs = concat!(
+            r#"{"id":"dup-id","ts":"2026-01-01T10:00:00Z","note":"from-theirs"}"#,
+            "\n",
+            r#"{"id":"tz-early","timestamp":"2026-01-01T05:30:00-05:00","note":"10:30Z"}"#,
+            "\n",
+            "unparsed-raw-line\n",
+        );
+
+        let merged = merge_meta_jsonl(base, ours, theirs);
+        let lines: Vec<&str> = merged.lines().collect();
+        assert_eq!(lines.len(), 4);
+        assert!(lines[0].contains("\"dup-id\"") && lines[0].contains("\"from-theirs\""));
+        assert!(lines[1].contains("\"tz-early\""));
+        assert!(lines[2].contains("\"tz-late\""));
+        assert_eq!(lines[3], "unparsed-raw-line");
+    }
+
+    #[test]
+    fn run_meta_merge_driver_overwrites_ours_and_handles_missing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("base.jsonl");
+        let ours = dir.path().join("ours.jsonl");
+        let theirs = dir.path().join("theirs.jsonl");
+
+        std::fs::write(&base, "{\"id\":\"m-1\",\"ts\":\"2026-01-01T00:00:01Z\"}\n").unwrap();
+        std::fs::write(
+            &ours,
+            "{\"id\":\"m-1\",\"ts\":\"2026-01-01T00:00:01Z\"}\n{\"id\":\"m-2\",\"ts\":\"2026-01-01T00:00:02Z\"}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            &theirs,
+            "{\"id\":\"m-1\",\"ts\":\"2026-01-01T00:00:01Z\"}\n{\"id\":\"m-3\",\"ts\":\"2026-01-01T00:00:03Z\"}\n",
+        )
+        .unwrap();
+
+        assert_eq!(run_meta_merge_driver(&base, &ours, &theirs), 0);
+        let out = std::fs::read_to_string(&ours).unwrap();
+        let ids: Vec<String> = out
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap()["id"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(ids, vec!["m-1", "m-2", "m-3"]);
+
+        let missing = dir.path().join("does-not-exist.jsonl");
+        assert_eq!(run_meta_merge_driver(&missing, &ours, &theirs), 3);
+    }
 }

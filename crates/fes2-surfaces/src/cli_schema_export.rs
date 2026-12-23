@@ -150,4 +150,64 @@ mod tests {
         assert!(sse.iter().any(|v| v == "lease.changed"));
         assert!(sse.iter().any(|v| v == "meta.appended"));
     }
+
+    #[test]
+    fn schema_export_keys_lists_sorted_and_http_ops_subset() {
+        let doc = build_schema_export_json();
+        let obj = doc.as_object().unwrap();
+
+        for key in [
+            "schema_version",
+            "fes_version",
+            "api_version",
+            "kb_schema_version_min",
+            "kb_schema_version_max",
+            "error_envelope",
+            "ops",
+            "http_rpc_ops",
+            "sse_events",
+        ] {
+            assert!(obj.contains_key(key), "missing top-level key: {key}");
+        }
+
+        let min_v = doc["kb_schema_version_min"].as_u64().unwrap();
+        let max_v = doc["kb_schema_version_max"].as_u64().unwrap();
+        assert!(min_v <= max_v);
+
+        fn assert_sorted_unique<'a>(arr: &'a [Value], label: &str) -> Vec<&'a str> {
+            let strs: Vec<&'a str> = arr.iter().map(|v| v.as_str().unwrap()).collect();
+            assert!(!strs.is_empty(), "{label} must not be empty");
+            for w in strs.windows(2) {
+                assert!(
+                    w[0] < w[1],
+                    "{label} not strictly sorted/unique: {:?} >= {:?}",
+                    w[0],
+                    w[1]
+                );
+            }
+            strs
+        }
+
+        let ops = assert_sorted_unique(doc["ops"].as_array().unwrap(), "ops");
+        let http_rpc_ops =
+            assert_sorted_unique(doc["http_rpc_ops"].as_array().unwrap(), "http_rpc_ops");
+        let _sse = assert_sorted_unique(doc["sse_events"].as_array().unwrap(), "sse_events");
+        let _codes = assert_sorted_unique(
+            doc["error_envelope"]["codes"].as_array().unwrap(),
+            "error_envelope.codes",
+        );
+
+        for op in &http_rpc_ops {
+            assert!(
+                ops.contains(op),
+                "http_rpc_ops entry {op:?} missing from ops"
+            );
+        }
+
+        assert_eq!(doc["error_envelope"]["ok"], false);
+        let err_obj = doc["error_envelope"]["error"].as_object().unwrap();
+        for field in ["code", "message", "retryable", "suggestion", "current_hash"] {
+            assert!(err_obj.contains_key(field), "missing error field: {field}");
+        }
+    }
 }
