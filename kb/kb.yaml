@@ -171,16 +171,16 @@ orient_profiles:
         follow: [touches]
         keep: [id, title, kind, repo_path, implements]
         cap_words: 600
-      - name: governing_adrs
-        source: refs
-        follow: [tracks, "touches -> implements"]
-        keep: [id, title, adr_number, status, date]
-        cap_words: 1400
       - name: standards
         source: refs
         follow: ["touches -> validated_by", "touches -> governed_by", "tracks -> validated_by", "tracks -> governed_by"]
         keep: [id, title, category, check_command, pass_criteria]
         cap_words: 500
+      - name: governing_adrs
+        source: refs
+        follow: [tracks, "touches -> implements"]
+        keep: [id, title, adr_number, status, date]
+        cap_words: 1400
       - name: design
         source: entry
         id: design

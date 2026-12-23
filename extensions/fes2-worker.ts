@@ -176,7 +176,6 @@ class FesBoardComponent {
 const FES_BIN = process.env.FES_BIN || "fes";
 const DEFAULT_TTL = 1800;
 const DEFAULT_PROFILE = "dev";
-const DEFAULT_BUDGET = 800;
 
 function isFesWorkspace(cwd: string): boolean {
   return (
@@ -548,8 +547,6 @@ export default function fes2WorkerExtension(pi: ExtensionAPI) {
         worker,
         "--ttl",
         String(DEFAULT_TTL),
-        "--budget",
-        String(DEFAULT_BUDGET),
         "--format",
         "markdown",
       ],
@@ -632,8 +629,6 @@ export default function fes2WorkerExtension(pi: ExtensionAPI) {
         "orient",
         profile,
         ticketRef,
-        "--budget",
-        String(DEFAULT_BUDGET),
         "--format",
         "markdown",
       ],

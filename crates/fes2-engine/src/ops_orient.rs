@@ -170,7 +170,12 @@ fn prepare_profile_focal(
         .sections
         .iter()
         .any(|s| !(s.source == "entry" && s.id.as_deref() == Some("{id}")));
-    let focal_budget = if req.cold_copy || req.budget_words.is_some() || !has_other_sections {
+    let scaling_active =
+        !req.cold_copy && req.budget_words.is_some_and(|b| b < prof.budget_words);
+    let focal_budget = if req.cold_copy
+        || (!scaling_active && req.budget_words.is_some())
+        || !has_other_sections
+    {
         budget
     } else {
         focal_sec_opt
@@ -233,14 +238,40 @@ fn exec_profile_orient(
         load_entry_projection(scoped, index_ref, handle, &clean_id, &rel_path, None)?
     };
     let raw_focal_fields = focal.fields.clone();
-    let focal_sec_opt = prof
+    let budget = req.budget_words.unwrap_or(prof.budget_words);
+    let scaling_active =
+        !req.cold_copy && req.budget_words.is_some_and(|b| b < prof.budget_words);
+    let total_declared_caps: usize = prof.sections.iter().filter_map(|s| s.cap_words).sum();
+    let scale_denom = prof.budget_words.max(total_declared_caps);
+    let scaled_prof = if scaling_active {
+        let mut p = prof.clone();
+        for s in &mut p.sections {
+            if let Some(cap) = s.cap_words {
+                s.cap_words = Some(scale_section_cap(
+                    cap,
+                    budget,
+                    prof.budget_words,
+                    scale_denom,
+                ));
+            }
+        }
+        p
+    } else {
+        prof.clone()
+    };
+    let focal_sec_opt = scaled_prof
         .sections
         .iter()
         .find(|s| s.source == "entry" && s.id.as_deref() == Some("{id}"));
-    let budget = req.budget_words.unwrap_or(prof.budget_words);
     let mut left_out = Vec::new();
-    let mut used_words =
-        prepare_profile_focal(&mut focal, handle, &prof, focal_sec_opt, req, &mut left_out);
+    let mut used_words = prepare_profile_focal(
+        &mut focal,
+        handle,
+        &prof,
+        focal_sec_opt,
+        req,
+        &mut left_out,
+    );
     let mut sections: BTreeMap<String, Vec<EntryHit>> = BTreeMap::new();
 
     if !req.cold_copy {
@@ -252,7 +283,7 @@ fn exec_profile_orient(
             entry_type: &focal.entry_type,
         };
         let mut declared_pack_cards = false;
-        for sec in &prof.sections {
+        for sec in &scaled_prof.sections {
             if sec.source == "entry" && sec.id.as_deref() == Some("{id}") {
                 continue;
             }
@@ -427,6 +458,15 @@ fn resolve_hub_targets(
     ordered
 }
 
+fn scale_section_cap(cap: usize, req_budget: usize, profile_budget: usize, denom: usize) -> usize {
+    if req_budget >= profile_budget || denom == 0 {
+        return cap;
+    }
+    let scaled =
+        (u128::from(cap as u64) * u128::from(req_budget as u64)) / u128::from(denom as u64);
+    usize::try_from(scaled).unwrap_or(cap).max(1)
+}
+
 fn follow_relation_paths(
     scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
@@ -435,7 +475,8 @@ fn follow_relation_paths(
     start_id: &str,
     paths: &[String],
 ) -> Vec<(String, String)> {
-    let mut collected = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    let mut ordered = Vec::new();
     let start_pair = (start_handle.name().to_owned(), start_id.to_owned());
     for path_expr in paths {
         let hops: Vec<&str> = path_expr.split("->").map(str::trim).collect();
@@ -455,12 +496,12 @@ fn follow_relation_paths(
             frontier = next_frontier.into_iter().collect();
         }
         for pair in frontier {
-            if pair != start_pair {
-                collected.insert(pair);
+            if pair != start_pair && seen.insert(pair.clone()) {
+                ordered.push(pair);
             }
         }
     }
-    collected.into_iter().collect()
+    ordered
 }
 
 fn exec_single_arg_orient(
@@ -548,5 +589,27 @@ fn exec_single_arg_orient(
             }
             Err(err) => Err(single_arg_fallback_error(scoped, req, single_arg, err)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scale_section_cap;
+
+    #[test]
+    fn scale_section_cap_scales_proportionally_below_profile_budget() {
+        assert_eq!(scale_section_cap(1500, 800, 5000, 5000), 240);
+        assert_eq!(scale_section_cap(300, 800, 5000, 5000), 48);
+        assert_eq!(scale_section_cap(600, 800, 5000, 5000), 96);
+        assert_eq!(scale_section_cap(500, 800, 5000, 5000), 80);
+        assert_eq!(scale_section_cap(1400, 800, 5000, 5000), 224);
+        assert_eq!(scale_section_cap(700, 800, 5000, 5000), 112);
+    }
+
+    #[test]
+    fn scale_section_cap_noop_at_or_above_profile_budget() {
+        assert_eq!(scale_section_cap(1500, 5000, 5000, 5000), 1500);
+        assert_eq!(scale_section_cap(500, 8000, 5000, 5000), 500);
+        assert_eq!(scale_section_cap(1, 10, 5000, 5000), 1);
     }
 }

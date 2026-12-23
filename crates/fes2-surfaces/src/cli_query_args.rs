@@ -182,8 +182,8 @@ pub struct CreateArgs {
     /// Tag to attach (repeatable: `--tag a --tag b`)
     #[arg(long = "tag")]
     pub tags: Vec<String>,
-    /// Frontmatter field `KEY=VALUE` (repeatable for declared `list`/`ref_list` fields, or pass JSON `-f k=["a","b"]` / `-f 'obj={"k":"v"}'`; duplicate scalar keys are rejected)
-    #[arg(short = 'f', long = "field")]
+    /// Frontmatter field `KEY=VALUE` (repeatable for declared `list`/`ref_list` fields, alias: `--set`; or pass JSON `-f k=["a","b"]` / `-f 'obj={"k":"v"}'`; duplicate scalar keys are rejected)
+    #[arg(short = 'f', long = "field", visible_alias = "set")]
     pub fields: Vec<String>,
     /// Markdown body prose (supports headings, `[[wikilinks]]`, and trailing `^block-id` anchors)
     #[arg(
@@ -223,8 +223,8 @@ pub struct PatchArgs {
     /// Explanation required by guarded `state_machine` transitions
     #[arg(long, alias = "note")]
     pub reason: Option<String>,
-    /// Set frontmatter field `KEY=VALUE` (repeatable; pass JSON `--set k=["a"]` or `--set 'obj={"k":"v"}'` for arrays/objects)
-    #[arg(long = "set")]
+    /// Set frontmatter field `KEY=VALUE` (repeatable; alias: `-f` / `--field`; pass JSON `--set k=["a"]` or `--set 'obj={"k":"v"}'` for arrays/objects)
+    #[arg(short = 'f', long = "set", visible_alias = "field")]
     pub sets: Vec<String>,
     /// Append item `KEY=ITEM` to a list or `ref_list` field (idempotent, repeatable; accepts JSON object `'obj_list={"k":"v"}'`)
     #[arg(long = "append")]

@@ -384,22 +384,35 @@ fn extract_compact_bullet(hit: &EntryHit, handle: Option<&KbHandle>) -> Option<S
 
 fn extract_action_line_from_markdown(raw: &str) -> Option<String> {
     let body = strip_frontmatter(raw);
+    let lines: Vec<&str> = body.lines().collect();
     for heading in [
-        "## Idiomatic Fix",
-        "## Rule",
-        "## Decision",
-        "## Recommendation",
-        "## Wrong Agent Habit",
-        "## Failure Symptom",
+        "Idiomatic Fix",
+        "Rule",
+        "Decision",
+        "Recommendation",
+        "Wrong Agent Habit",
+        "Failure Symptom",
     ] {
-        if let Some(pos) = body.find(heading) {
-            let after = &body[pos + heading.len()..];
-            if let Some(line) = first_prose_line(after) {
-                return Some(line);
+        for (idx, line) in lines.iter().enumerate() {
+            if h2_heading_matches(line, heading) {
+                if let Some(prose) = first_prose_line_in_section(&lines[idx + 1..]) {
+                    return Some(prose);
+                }
             }
         }
     }
     first_prose_line(body)
+}
+
+fn h2_heading_matches(line: &str, word: &str) -> bool {
+    let t = line.trim();
+    if let Some(rest) = t.strip_prefix("## ") {
+        if rest.starts_with('#') {
+            return false;
+        }
+        return rest.trim().starts_with(word);
+    }
+    false
 }
 
 fn strip_frontmatter(raw: &str) -> &str {
@@ -412,21 +425,42 @@ fn strip_frontmatter(raw: &str) -> &str {
     rest.find("\n---").map_or(raw, |idx| &rest[idx + 4..])
 }
 
-fn first_prose_line(text: &str) -> Option<String> {
-    for line in text.lines() {
+fn first_prose_line_in_section(lines: &[&str]) -> Option<String> {
+    for line in lines {
         let t = line.trim();
-        if t.is_empty() || t.starts_with('#') || t.starts_with("```") || t.starts_with("---") {
-            continue;
+        if t.starts_with("## ") && !t.starts_with("###") {
+            break;
         }
-        let cleaned = t
-            .trim_start_matches(['-', '*', ' '])
-            .trim_start_matches(|c: char| c.is_ascii_digit() || c == '.')
-            .trim();
-        if !cleaned.is_empty() {
-            return Some(cleaned.to_owned());
+        if let Some(cleaned) = clean_prose_line(t) {
+            return Some(cleaned);
         }
     }
     None
+}
+
+fn first_prose_line(text: &str) -> Option<String> {
+    for line in text.lines() {
+        if let Some(cleaned) = clean_prose_line(line.trim()) {
+            return Some(cleaned);
+        }
+    }
+    None
+}
+
+fn clean_prose_line(t: &str) -> Option<String> {
+    if t.is_empty()
+        || t.starts_with('#')
+        || t.starts_with("```")
+        || t.starts_with("---")
+        || t.starts_with('|')
+    {
+        return None;
+    }
+    let cleaned = t
+        .trim_start_matches(['-', '*', ' '])
+        .trim_start_matches(|c: char| c.is_ascii_digit() || c == '.')
+        .trim();
+    (!cleaned.is_empty()).then(|| cleaned.to_owned())
 }
 
 fn truncate_words(text: &str, max_words: usize) -> String {
@@ -435,4 +469,78 @@ fn truncate_words(text: &str, max_words: usize) -> String {
         return words.join(" ");
     }
     format!("{}...", words[..max_words].join(" "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extract_action_line_from_markdown;
+
+    #[test]
+    fn pack_cards_match_whole_heading_lines_not_tails() {
+        for heading in [
+            "## Decision",
+            "## Decision Rule",
+            "## Rule",
+            "## Rules",
+            "## Recommendations",
+        ] {
+            let md = format!(
+                "---\nid: t\ntitle: T\ntype: decision_matrix\n---\n\n# T\n\n{heading}\n\nPrefer boring Rust over clever macros.\n"
+            );
+            let got = extract_action_line_from_markdown(&md).unwrap();
+            assert_eq!(
+                got, "Prefer boring Rust over clever macros.",
+                "heading '{heading}' returned '{got}'"
+            );
+        }
+    }
+
+    #[test]
+    fn pack_cards_skip_table_rows_in_section() {
+        let md = "\
+---
+id: t
+title: T
+type: decision_matrix
+---
+
+# T
+
+## Decision Rule
+
+| Option | Use When |
+| --- | --- |
+| A | Always |
+
+Choose A when latency matters.
+";
+        let got = extract_action_line_from_markdown(md).unwrap();
+        assert_eq!(got, "Choose A when latency matters.");
+    }
+
+    #[test]
+    fn pack_cards_table_only_section_never_yields_table_row() {
+        let md = "\
+---
+id: t
+title: T
+type: decision_matrix
+---
+
+# T
+
+## Decision Rule
+
+| Option | Use When |
+| --- | --- |
+| A | Always |
+
+## Notes
+
+Fallback note line.
+";
+        let got = extract_action_line_from_markdown(md).unwrap();
+        assert_eq!(got, "Fallback note line.");
+        assert!(!got.starts_with('|'));
+    }
 }

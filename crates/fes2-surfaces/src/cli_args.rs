@@ -590,4 +590,45 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn patch_accepts_f_field_and_set_in_order() {
+        let cli = Cli::try_parse_from([
+            "fes",
+            "patch",
+            "my-entry",
+            "-f",
+            "a=1",
+            "--set",
+            "b=2",
+            "--field",
+            "c=3",
+            "-f",
+            "a=4",
+        ])
+        .unwrap();
+        let super::Commands::Patch(args) = cli.command else {
+            panic!("expected Patch command");
+        };
+        assert_eq!(args.sets, vec!["a=1", "b=2", "c=3", "a=4"]);
+    }
+
+    #[test]
+    fn create_accepts_set_alias_for_field() {
+        let cli = Cli::try_parse_from([
+            "fes",
+            "create",
+            "--title",
+            "T",
+            "-f",
+            "a=1",
+            "--set",
+            "b=2",
+        ])
+        .unwrap();
+        let super::Commands::Create(args) = cli.command else {
+            panic!("expected Create command");
+        };
+        assert_eq!(args.fields, vec!["a=1", "b=2"]);
+    }
 }
