@@ -28,7 +28,7 @@ In AI-assisted codebases, unchecked implementation speed produces god objects (P
 
 ### 1. Six-crate Cargo DAG as compile-time layer walls
 
-Cargo forbids circular crate dependencies. `FeS2` enforces architecture direction via six focused workspace crates:
+Cargo forbids circular crate dependencies. `FeS2` enforces architecture direction via six focused workspace crates: ^crate-dag
 
 ```text
 fes2-surfaces  (CLI, REST+SSE, MCP, LSP — thin transport adapters ONLY)

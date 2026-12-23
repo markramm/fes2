@@ -42,7 +42,7 @@ At the same time, Proviso is a rapidly evolving Python acquisition tool targetin
 
 Every KB entry has a deterministic computed `EpistemicState` evaluated in **strict total precedence order**:
 
-`refuted > contested > stale > compromised > verified > supported > unverified`
+`refuted > contested > stale > compromised > verified > supported > unverified` ^epistemic-lattice
 
 | State | Trigger Condition |
 | :--- | :--- |
