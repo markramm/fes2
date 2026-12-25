@@ -171,8 +171,8 @@ impl<'a> BfsState<'a> {
                 .schemas
                 .get(src_kb.as_str())
                 .or_else(|| self.query.schemas.get(cur_kb))
-                .and_then(|s| s.relations.get(&rel))
-                .map_or_else(|| default_inverse_relation(&rel), |r| r.inverse.clone());
+                .and_then(|s| declared_inverse_relation(s, &rel))
+                .unwrap_or_else(|| default_inverse_relation(&rel));
             if !self.matches_relation(&rel, &inv_rel) {
                 continue;
             }
@@ -219,6 +219,15 @@ impl<'a> BfsState<'a> {
         }
         Ok(())
     }
+}
+
+/// The label for the other end of `rel`, when `kb.yaml` declares it in either direction.
+fn declared_inverse_relation(schema: &KbSchema, rel: &str) -> Option<String> {
+    if let Some(spec) = schema.relations.get(rel) {
+        return Some(spec.inverse.clone());
+    }
+    let (forward, _) = schema.relations.iter().find(|(_, s)| s.inverse == rel)?;
+    Some(forward.clone())
 }
 
 /// Default inverse label for common relations when a KB's `kb.yaml` omits a `relations:` entry.
@@ -469,8 +478,27 @@ impl SqliteIndex {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
-    use super::default_inverse_relation;
+    use super::{declared_inverse_relation, default_inverse_relation};
+    use fes2_model::KbSchema;
+
+    #[test]
+    fn a_declared_relation_labels_links_stored_under_either_name() {
+        let schema = KbSchema::parse_yaml(
+            "version: 2\nname: kb\ntypes: { note: {} }\nrelations:\n  parent: { inverse: child }\n",
+        )
+        .unwrap();
+        assert_eq!(
+            declared_inverse_relation(&schema, "parent").as_deref(),
+            Some("child")
+        );
+        assert_eq!(
+            declared_inverse_relation(&schema, "child").as_deref(),
+            Some("parent")
+        );
+        assert_eq!(declared_inverse_relation(&schema, "cites"), None);
+    }
 
     #[test]
     fn default_inverse_handles_undeclared_standard_relations() {

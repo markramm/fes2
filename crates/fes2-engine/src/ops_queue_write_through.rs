@@ -8,6 +8,7 @@ pub(crate) use lifecycle::{
 
 use crate::authz::ScopedLibrary;
 use crate::fs_lock::KbWriteLock;
+use crate::lease_scope::claimed_in_other_worktree;
 use crate::library::KbHandle;
 use crate::ops_queue_durable::{
     build_claim_meta_record, can_set_in_progress_state, inspect_disk_claim_state,
@@ -311,8 +312,13 @@ fn reconcile_stale_wal_lease_for_claim(
     };
     let is_stale = if write_through {
         match disk_claim {
-            DiskClaimState::Active { holder, .. } => wal.worker_id != *holder,
-            DiskClaimState::Expired { .. } | DiskClaimState::Unclaimed => true,
+            DiskClaimState::Active { holder, .. } if wal.worker_id == *holder => false,
+            // This checkout's files may simply not have the claim yet.
+            DiskClaimState::Active { .. }
+            | DiskClaimState::Expired { .. }
+            | DiskClaimState::Unclaimed => {
+                !claimed_in_other_worktree(params.handle, params.clean_id, &wal.worker_id)
+            }
         }
     } else {
         matches!(disk_claim, DiskClaimState::Unclaimed)

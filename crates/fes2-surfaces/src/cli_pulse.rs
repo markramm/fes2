@@ -10,15 +10,17 @@ use chrono::{DateTime, Duration, Utc};
 use clap::Args;
 use fes2_engine::Engine;
 use fes2_model::{
-    FesError, GetRequest, LeaseRecord, LintOutcome, LintRequest, MetaListRequest, OrientOutcome,
-    OrientRequest, Outcome, Principal, QueueAskItem, QueueAsksOutcome, QueueAsksRequest,
-    QueueBoardOutcome, QueueBoardRequest, QueueItem, QueueReadyOutcome, QueueReadyRequest,
-    QueueRetestDueOutcome, QueueRetestDueRequest, QueueReviewQueueOutcome, QueueReviewQueueRequest,
-    Request, UnreadableKb,
+    FesError, GetRequest, LeaseRecord, LintOutcome, LintRequest, OrientOutcome, OrientRequest,
+    Outcome, Principal, QueueAskItem, QueueAsksOutcome, QueueAsksRequest, QueueBoardOutcome,
+    QueueBoardRequest, QueueItem, QueueReadyOutcome, QueueReadyRequest, QueueRetestDueOutcome,
+    QueueRetestDueRequest, QueueReviewQueueOutcome, QueueReviewQueueRequest, Request, UnreadableKb,
 };
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+
+/// Ten years: past any useful threshold, and safe to turn into a duration.
+const MAX_THRESHOLD_MINS: u64 = 5_256_000;
 
 /// CLI arguments for `fes pulse`.
 #[derive(Debug, Args)]
@@ -33,10 +35,10 @@ pub struct PulseArgs {
     #[arg(long)]
     pub oneline: bool,
     /// Flag leases whose holder has written nothing (entry edit or `.kb/meta/` record) for N minutes as Tier 1
-    #[arg(long = "stale-mins")]
+    #[arg(long = "stale-mins", value_parser = clap::value_parser!(u64).range(..=MAX_THRESHOLD_MINS))]
     pub stale_mins: Option<u64>,
     /// Flag leases whose TTL expires within N minutes as Tier 1
-    #[arg(long = "expiring-mins")]
+    #[arg(long = "expiring-mins", value_parser = clap::value_parser!(u64).range(..=MAX_THRESHOLD_MINS))]
     pub expiring_mins: Option<u64>,
 }
 
@@ -352,45 +354,21 @@ fn collect_lease_last_activity(
     };
     let mut out = HashMap::new();
     for lease in leases {
-        let mut latest = lease.claimed_at;
-        // 1. Check .kb/meta/ records authored by the lease holder.
-        if let Ok(Outcome::Meta(meta)) = read.execute_as(
+        let entry = read.execute_as(
             principal,
-            Request::MetaList(MetaListRequest {
+            Request::Get(GetRequest {
                 kb: Some(lease.kb.clone()),
                 id: lease.id.clone(),
-                kind: None,
-                stale_only: false,
+                ..GetRequest::default()
             }),
-        ) {
-            for rec in meta.records {
-                if rec.record.author == lease.worker_id && rec.record.ts > latest {
-                    latest = rec.record.ts;
-                }
+        );
+        let activity = match (kb_paths.get(&lease.kb), entry) {
+            (Some(root), Ok(Outcome::Entry(entry))) => {
+                fes2_engine::lease_last_activity(root, &entry.path, &lease.id, &lease.worker_id)
             }
-        }
-        // 2. Check entry file mtime on disk (heartbeats never touch the entry .md file).
-        if let Some(kb_root) = kb_paths.get(&lease.kb) {
-            if let Ok(Outcome::Entry(entry)) = read.execute_as(
-                principal,
-                Request::Get(GetRequest {
-                    kb: Some(lease.kb.clone()),
-                    id: lease.id.clone(),
-                    max_body_lines: Some(0),
-                    ..GetRequest::default()
-                }),
-            ) {
-                let entry_path = kb_root.join(&entry.path);
-                if let Ok(md) = std::fs::metadata(entry_path) {
-                    if let Ok(modified) = md.modified() {
-                        let mtime: DateTime<Utc> = modified.into();
-                        if mtime > latest {
-                            latest = mtime;
-                        }
-                    }
-                }
-            }
-        }
+            _ => None,
+        };
+        let latest = activity.map_or(lease.claimed_at, |at| at.max(lease.claimed_at));
         out.insert((lease.kb.clone(), lease.id.clone()), latest);
     }
     out

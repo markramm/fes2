@@ -5,12 +5,9 @@ pub(crate) mod static_profile;
 
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
-use crate::ops_orient_budget::{
-    apply_focal_section_filters, apply_profile_meta_tail_filters, apply_section_caps_and_budget,
-    effective_priority_kinds, enforce_focal_budget, omit_orient_detail_fields, FocalBudgetParams,
-    SectionBudgetTracker,
-};
+use crate::ops_orient_budget::{apply_section_caps_and_budget, SectionBudgetTracker};
 use crate::ops_orient_file::{load_file_section_hits, FileSectionCtx};
+use crate::ops_orient_focal::{FirstFit, ProfileFocal};
 use crate::ops_orient_index::{
     build_orient_read_scope, exec_library_summary_orient, finish_single_arg_orient,
     load_hit_for_orient, maybe_claim_orient_lease, resolve_profile_orient_entry,
@@ -127,80 +124,6 @@ fn exec_orient_inner(
     exec_library_summary_orient(scoped, index.as_ref(), req)
 }
 
-fn prepare_profile_focal(
-    focal: &mut fes2_model::EntryProjection,
-    handle: &KbHandle,
-    prof: &fes2_model::OrientProfileSpec,
-    focal_sec_opt: Option<&OrientSectionSpec>,
-    req: &OrientRequest,
-    left_out: &mut Vec<fes2_model::LeftOutItem>,
-) -> usize {
-    let focal_sec_name = focal_sec_opt.map_or("focal_entry", |s| s.name.as_str());
-    let budget = req.budget_words.unwrap_or(prof.budget_words);
-    let priority_kinds = effective_priority_kinds(prof, focal_sec_opt);
-    let mut pinned_keep_owned = prof.fields.clone();
-    if let Some(focal_sec) = focal_sec_opt {
-        for f in &focal_sec.keep {
-            if !pinned_keep_owned.contains(f) {
-                pinned_keep_owned.push(f.clone());
-            }
-        }
-    }
-    if req.cold_copy {
-        cold::strip_for_cold_copy(focal, Some(handle), &req.strip_sections);
-        if req.budget_words.is_none() {
-            left_out.clear();
-            return focal.body.split_whitespace().count();
-        }
-    } else {
-        omit_orient_detail_fields(
-            focal,
-            Some(handle.schema()),
-            focal_sec_name,
-            &pinned_keep_owned,
-            left_out,
-        );
-        if let Some(focal_sec) = focal_sec_opt {
-            apply_focal_section_filters(focal, prof, focal_sec, left_out);
-        } else {
-            apply_profile_meta_tail_filters(focal, prof, focal_sec_name, left_out);
-        }
-    }
-
-    let has_other_sections = prof
-        .sections
-        .iter()
-        .any(|s| !(s.source == "entry" && s.id.as_deref() == Some("{id}")));
-    let scaling_active = !req.cold_copy && req.budget_words.is_some_and(|b| b < prof.budget_words);
-    let focal_budget = if req.cold_copy
-        || (!scaling_active && req.budget_words.is_some())
-        || !has_other_sections
-    {
-        budget
-    } else {
-        focal_sec_opt
-            .and_then(|s| s.cap_words)
-            .map_or(budget, |c| c.min(budget))
-    };
-    let used_words = enforce_focal_budget(
-        focal,
-        &FocalBudgetParams {
-            schema: Some(handle.schema()),
-            section_name: focal_sec_name,
-            budget: focal_budget,
-            profile_budget: budget,
-            priority_kinds,
-            pinned_keep: &pinned_keep_owned,
-            cold_copy: req.cold_copy,
-        },
-        left_out,
-    );
-    if req.cold_copy {
-        left_out.clear();
-    }
-    used_words
-}
-
 /// Shrinks each section cap in proportion when the caller asks for less than the profile's budget.
 fn scale_profile_caps(
     prof: &OrientProfileSpec,
@@ -221,6 +144,20 @@ fn scale_profile_caps(
     scaled
 }
 
+fn find_profile(handle: &KbHandle, profile_name: &str) -> Result<OrientProfileSpec, FesError> {
+    let profiles = &handle.schema().orient_profiles;
+    profiles.get(profile_name).cloned().ok_or_else(|| {
+        FesError::new(
+            ErrorCode::NotFound,
+            format!(
+                "orient profile '{profile_name}' not defined in KB '{}'",
+                handle.name()
+            ),
+        )
+        .with_did_you_mean(profiles.keys().cloned().collect())
+    })
+}
+
 fn exec_profile_orient(
     scoped: &ScopedLibrary<'_>,
     index: &mut OrientIndex<'_>,
@@ -230,16 +167,7 @@ fn exec_profile_orient(
 ) -> Result<OrientOutcome, FesError> {
     let (handle, clean_id, rel_path) =
         resolve_profile_orient_entry(scoped, index.as_ref(), req, profile_name, focal_id)?;
-    let Some(prof) = handle.schema().orient_profiles.get(profile_name).cloned() else {
-        return Err(FesError::new(
-            ErrorCode::NotFound,
-            format!(
-                "orient profile '{profile_name}' not defined in KB '{}'",
-                handle.name()
-            ),
-        )
-        .with_did_you_mean(handle.schema().orient_profiles.keys().cloned().collect()));
-    };
+    let prof = find_profile(handle, profile_name)?;
     let claim_rel = (!req.from_index && !rel_path.is_empty()).then_some(rel_path.as_str());
     let lease = maybe_claim_orient_lease(
         scoped,
@@ -265,8 +193,18 @@ fn exec_profile_orient(
         .iter()
         .find(|s| s.source == "entry" && s.id.as_deref() == Some("{id}"));
     let mut left_out = Vec::new();
-    let mut used_words =
-        prepare_profile_focal(&mut focal, handle, &prof, focal_sec_opt, req, &mut left_out);
+    let whole_focal = focal.clone();
+    let focal_fit = ProfileFocal {
+        handle,
+        prof: &prof,
+        section: focal_sec_opt,
+        req,
+    };
+    let mut used_words = focal_fit.fit(&mut focal, 0, &mut left_out);
+    let first = FirstFit {
+        words: used_words,
+        cut: left_out.len(),
+    };
     let mut sections: BTreeMap<String, Vec<EntryHit>> = BTreeMap::new();
 
     if !req.cold_copy {
@@ -296,6 +234,8 @@ fn exec_profile_orient(
                 sections.insert(sec.name.clone(), sec_hits);
             }
         }
+        used_words =
+            focal_fit.give_back_unused(&mut focal, whole_focal, first, used_words, &mut left_out);
         if !declared_pack_cards {
             maybe_append_focal_pack_cards(
                 scoped,

@@ -119,6 +119,8 @@ mod m3_worktree_shared_leases;
 mod m3_write_lock_and_truncated_cas;
 #[path = "../m4_replace_body_cas.rs"]
 mod m4_replace_body_cas;
+#[path = "../m4_v011_review_fixes.rs"]
+mod m4_v011_review_fixes;
 #[path = "../proviso_archive_resolver.rs"]
 mod proviso_archive_resolver;
 #[path = "../queue_lifecycle_dependencies.rs"]

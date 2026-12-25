@@ -80,7 +80,8 @@ pub fn exec_queue_unpark(
 
     // Capture the parked_awaiting value before clearing it so the answer record names the [ASK].
     let prior_awaiting =
-        parked_awaiting_value(index, locked.handle.name(), &locked.clean_id, &parked_field);
+        parked_awaiting_value(index, locked.handle.name(), &locked.clean_id, &parked_field)
+            .ok_or_else(|| nothing_asked_error(locked.handle.name(), &locked.clean_id))?;
 
     let outcome = exec_patch_locked(
         scoped,
@@ -103,24 +104,29 @@ pub fn exec_queue_unpark(
             .unwrap_or(caller)
             .to_owned();
         let (now, rec_id) = next_meta_record_id();
-        let note = match prior_awaiting.as_deref() {
-            Some(awaiting) => format!("[ASK] answered (was awaiting: {awaiting}): {answer}"),
-            None => format!("[ASK] answered: {answer}"),
-        };
+        let note = format!("[ASK] answered (was awaiting: {prior_awaiting}): {answer}");
         let mut record = MetaRecord::simple(rec_id, now, author, MetaKind::Comment, note);
         record.verdict = Some("answered".to_owned());
-        if let Some(awaiting) = prior_awaiting {
-            record.data.insert(
-                "parked_awaiting".to_owned(),
-                serde_json::Value::String(awaiting),
-            );
-        }
+        record.data.insert(
+            "parked_awaiting".to_owned(),
+            serde_json::Value::String(prior_awaiting),
+        );
         let eid = EntryId::parse(&locked.clean_id)?;
         append_meta_record_line(locked.handle, &eid, &record)?;
         index.sync_kb(&locked.handle.as_disk_source())?;
     }
 
     Ok(outcome)
+}
+
+fn nothing_asked_error(kb: &str, id: &str) -> FesError {
+    FesError::new(
+        ErrorCode::ValidationFailed,
+        format!("entry '{kb}:{id}' is not parked on a question, so there is nothing to answer"),
+    )
+    .with_suggestion(format!(
+        "Drop `--answer`, or leave a note with `fes meta comment {kb}:{id}`."
+    ))
 }
 
 fn validated_answer(req: &QueueUnparkRequest) -> Result<Option<String>, FesError> {
