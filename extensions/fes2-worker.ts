@@ -177,6 +177,171 @@ const FES_BIN = process.env.FES_BIN || "fes";
 const DEFAULT_TTL = 1800;
 const DEFAULT_PROFILE = "dev";
 
+export function splitArgs(input: string): string[] {
+  const tokens: string[] = [];
+  let current = "";
+  let inQuote: "'" | '"' | null = null;
+  let hasToken = false;
+
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+
+    if (inQuote === "'") {
+      if (ch === "'") {
+        inQuote = null;
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+
+    if (inQuote === '"') {
+      if (ch === "\\" && i + 1 < input.length) {
+        current += input[++i];
+      } else if (ch === '"') {
+        inQuote = null;
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+
+    if (ch === "\\" && i + 1 < input.length) {
+      current += input[++i];
+      hasToken = true;
+    } else if (ch === "'" || ch === '"') {
+      inQuote = ch;
+      hasToken = true;
+    } else if (/\s/.test(ch)) {
+      if (hasToken) {
+        tokens.push(current);
+        current = "";
+        hasToken = false;
+      }
+    } else {
+      current += ch;
+      hasToken = true;
+    }
+  }
+
+  if (hasToken) {
+    tokens.push(current);
+  }
+
+  return tokens;
+}
+
+function compactText(value: string, maxLen: number): string {
+  if (value.length <= maxLen) return value;
+  return `${value.slice(0, Math.max(1, maxLen - 1)).trimEnd()}…`;
+}
+
+export function formatFesStatus(opts: {
+  selectedKb: string | null;
+  activeLease?: ActiveLease | null;
+  ready?: number;
+  stale?: number;
+  fallback?: "active" | "detected";
+}): string {
+  const prefix = opts.selectedKb ? `fes2[${compactText(opts.selectedKb, 10)}]` : "fes2";
+
+  if (opts.activeLease) {
+    let id = opts.activeLease.id;
+    if (opts.selectedKb && id.startsWith(`${opts.selectedKb}:`)) {
+      id = id.slice(opts.selectedKb.length + 1);
+    }
+    return `${prefix}: claimed ${compactText(id, 18)}`;
+  }
+
+  if (opts.fallback === "active") return `${prefix}: active`;
+  if (opts.fallback === "detected") return "fes2: detected";
+
+  const ready = opts.ready ?? 0;
+  const stale = opts.stale ?? 0;
+  const parts = [`${ready} ready`];
+  if (stale > 0) parts.push(`${stale} stale`);
+  return `${prefix}: ${parts.join(" · ")}`;
+}
+
+export function parseFesStatusSummary(
+  data: unknown,
+  cwd: string
+): {
+  libraryName: string;
+  readyCount: number;
+  staleCount: number;
+  kbRoots: string[];
+  writableKbs: string[];
+} {
+  if (!data || typeof data !== "object") {
+    return { libraryName: "workspace", readyCount: 0, staleCount: 0, kbRoots: [], writableKbs: [] };
+  }
+  const obj = data as {
+    library?: string;
+    ready_count?: number;
+    stale_count?: number;
+    queue?: { ready?: number };
+    epistemic?: { stale?: number };
+    kbs?: Array<{ kb?: string; path?: string; read_only?: boolean; exists?: boolean }>;
+  };
+  const kbs = Array.isArray(obj.kbs) ? obj.kbs : [];
+  const kbRoots = kbs
+    .map((kb) => kb.path)
+    .filter((p): p is string => typeof p === "string" && p.length > 0)
+    .map((p) => resolve(cwd, p));
+  const writableKbs = kbs
+    .filter((kb): kb is { kb: string; read_only?: boolean; exists?: boolean } => !kb.read_only && kb.exists !== false && typeof kb.kb === "string")
+    .map((kb) => kb.kb)
+    .sort();
+  return {
+    libraryName: obj.library || "workspace",
+    readyCount: obj.ready_count ?? obj.queue?.ready ?? 0,
+    staleCount: obj.stale_count ?? obj.epistemic?.stale ?? 0,
+    kbRoots,
+    writableKbs,
+  };
+}
+
+export function parseReadyCount(parsed: unknown, fallback: number): number {
+  if (parsed && typeof parsed === "object") {
+    const obj = parsed as { total_ready?: unknown; items?: unknown };
+    if (typeof obj.total_ready === "number") return obj.total_ready;
+    if (Array.isArray(obj.items)) return obj.items.length;
+  }
+  return fallback;
+}
+
+export function parseReadyTickets(parsed: unknown): ReadyTicket[] {
+  const raw = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === "object"
+      ? ((parsed as { items?: unknown; entries?: unknown }).items ?? (parsed as { entries?: unknown }).entries ?? [])
+      : [];
+  if (!Array.isArray(raw)) return [];
+  return raw.map(
+    (it: {
+      entry_ref?: string;
+      kb?: string;
+      id?: string;
+      entry_id?: string;
+      title?: string;
+      priority?: string;
+      epistemic_state?: string;
+    }) => {
+      const id = it.id ?? it.entry_id ?? "unknown";
+      const entryRef = it.entry_ref ?? (it.kb ? `${it.kb}:${id}` : id);
+      return {
+        id,
+        entryRef,
+        kb: it.kb,
+        title: it.title ?? "",
+        priority: it.priority,
+        epistemic_state: it.epistemic_state,
+      };
+    }
+  );
+}
+
 function isFesWorkspace(cwd: string): boolean {
   return (
     existsSync(join(cwd, ".fes2-library.toml")) ||
@@ -251,10 +416,6 @@ export default function fes2WorkerExtension(pi: ExtensionAPI) {
     return pi.exec(FES_BIN, args, { cwd, timeout });
   }
 
-  function statusPrefix(): string {
-    return selectedKb ? `fes2[${selectedKb}]` : "fes2";
-  }
-
   async function refreshStatus(ctx: ExtensionContext) {
     if (!workspaceActive) {
       ctx.ui.setStatus("fes2", undefined);
@@ -265,41 +426,32 @@ export default function fes2WorkerExtension(pi: ExtensionAPI) {
     if (res.code === 0) {
       try {
         const data = JSON.parse(res.stdout);
-        if (Array.isArray(data.kbs)) {
-          kbRoots = data.kbs
-            .map((kb: { path?: string }) => kb.path)
-            .filter((p: unknown): p is string => typeof p === "string" && p.length > 0)
-            .map((p: string) => resolve(ctx.cwd, p));
-          writableKbs = data.kbs
-            .filter((kb: { kb?: string; read_only?: boolean; exists?: boolean }) => !kb.read_only && kb.exists !== false && typeof kb.kb === "string")
-            .map((kb: { kb: string }) => kb.kb)
-            .sort();
+        const summary = parseFesStatusSummary(data, ctx.cwd);
+        if (Array.isArray(data?.kbs)) {
+          kbRoots = summary.kbRoots;
+          writableKbs = summary.writableKbs;
           if (selectedKb && !writableKbs.includes(selectedKb)) {
             selectedKb = null;
           }
         }
 
         if (activeLease) {
-          ctx.ui.setStatus("fes2", `${statusPrefix()}: claimed ${activeLease.id} (${activeLease.worker})`);
+          ctx.ui.setStatus("fes2", formatFesStatus({ selectedKb, activeLease }));
           return;
         }
 
-        let ready = data.ready_count ?? data.queue?.ready ?? 0;
+        let ready = summary.readyCount;
         if (selectedKb) {
           const readyRes = await runFes(["queue", "ready", "-k", selectedKb, "--json"], ctx.cwd, 5_000);
           if (readyRes.code === 0) {
             try {
-              const r = JSON.parse(readyRes.stdout);
-              ready = r.total_ready ?? (Array.isArray(r.items) ? r.items.length : ready);
+              ready = parseReadyCount(JSON.parse(readyRes.stdout), ready);
             } catch {
               // keep library count
             }
           }
         }
-        const stale = data.stale_count ?? data.epistemic?.stale ?? 0;
-        const parts = [`${ready} ready`];
-        if (stale > 0) parts.push(`${stale} stale`);
-        ctx.ui.setStatus("fes2", `${statusPrefix()}: ${parts.join(" · ")}`);
+        ctx.ui.setStatus("fes2", formatFesStatus({ selectedKb, ready, stale: summary.staleCount }));
         return;
       } catch {
         // fall through to fallback status
@@ -307,11 +459,11 @@ export default function fes2WorkerExtension(pi: ExtensionAPI) {
     }
 
     if (activeLease) {
-      ctx.ui.setStatus("fes2", `${statusPrefix()}: claimed ${activeLease.id} (${activeLease.worker})`);
+      ctx.ui.setStatus("fes2", formatFesStatus({ selectedKb, activeLease }));
       return;
     }
 
-    ctx.ui.setStatus("fes2", res.code === 0 ? `${statusPrefix()}: active` : "fes2: workspace detected");
+    ctx.ui.setStatus("fes2", formatFesStatus({ selectedKb, fallback: res.code === 0 ? "active" : "detected" }));
   }
 
   function persistLease(lease: ActiveLease | null) {
@@ -713,13 +865,11 @@ export default function fes2WorkerExtension(pi: ExtensionAPI) {
       if (statusRes.code === 0) {
         try {
           const s = JSON.parse(statusRes.stdout);
-          libraryName = s.library || libraryName;
-          staleCount = s.stale_count ?? 0;
-          if (Array.isArray(s.kbs)) {
-            writableKbs = s.kbs
-              .filter((kb: { kb?: string; read_only?: boolean; exists?: boolean }) => !kb.read_only && kb.exists !== false && typeof kb.kb === "string")
-              .map((kb: { kb: string }) => kb.kb)
-              .sort();
+          const summary = parseFesStatusSummary(s, ctx.cwd);
+          libraryName = summary.libraryName;
+          staleCount = summary.staleCount;
+          if (Array.isArray(s?.kbs)) {
+            writableKbs = summary.writableKbs;
           }
         } catch {
           // ignore
@@ -729,20 +879,7 @@ export default function fes2WorkerExtension(pi: ExtensionAPI) {
       let items: ReadyTicket[] = [];
       if (readyRes.code === 0) {
         try {
-          const parsed = JSON.parse(readyRes.stdout);
-          const raw = Array.isArray(parsed) ? parsed : (parsed.items ?? parsed.entries ?? []);
-          items = raw.map((it: { entry_ref?: string; kb?: string; id?: string; entry_id?: string; title?: string; priority?: string; epistemic_state?: string }) => {
-            const id = it.id ?? it.entry_id ?? "unknown";
-            const entryRef = it.entry_ref ?? (it.kb ? `${it.kb}:${id}` : id);
-            return {
-              id,
-              entryRef,
-              kb: it.kb,
-              title: it.title ?? "",
-              priority: it.priority,
-              epistemic_state: it.epistemic_state,
-            };
-          });
+          items = parseReadyTickets(JSON.parse(readyRes.stdout));
         } catch {
           // ignore
         }
@@ -810,7 +947,7 @@ export default function fes2WorkerExtension(pi: ExtensionAPI) {
         return;
       }
 
-      const parts = args.trim().split(/\s+/).filter(Boolean);
+      const parts = splitArgs(args);
       const sub = parts[0];
 
       if (!sub) {
@@ -871,7 +1008,7 @@ export default function fes2WorkerExtension(pi: ExtensionAPI) {
         return;
       }
 
-      const parts = args.trim().split(/\s+/).filter(Boolean);
+      const parts = splitArgs(args);
       let ticketId = parts[0];
       const profile = parts[1] || DEFAULT_PROFILE;
 
@@ -883,10 +1020,9 @@ export default function fes2WorkerExtension(pi: ExtensionAPI) {
           ctx.ui.notify(`fes queue ready failed: ${readyRes.stderr.trim()}`, "error");
           return;
         }
-        let items: Array<{ entry_ref?: string; kb?: string; id?: string; entry_id?: string; title?: string; priority?: string }> = [];
+        let items: ReadyTicket[] = [];
         try {
-          const parsed = JSON.parse(readyRes.stdout);
-          items = Array.isArray(parsed) ? parsed : (parsed.items ?? parsed.entries ?? []);
+          items = parseReadyTickets(JSON.parse(readyRes.stdout));
         } catch {
           ctx.ui.notify("Could not parse `fes queue ready --json` output.", "error");
           return;
@@ -897,9 +1033,8 @@ export default function fes2WorkerExtension(pi: ExtensionAPI) {
         }
 
         const options = items.map((item) => {
-          const ref = item.entry_ref ?? (item.kb && item.id ? `${item.kb}:${item.id}` : (item.id ?? item.entry_id ?? "unknown"));
           const prio = item.priority ? `[${item.priority}] ` : "";
-          return `${ref} — ${prio}${item.title ?? ""}`.trim();
+          return `${item.entryRef} — ${prio}${item.title}`.trim();
         });
 
         const picked = await ctx.ui.select(
@@ -918,7 +1053,7 @@ export default function fes2WorkerExtension(pi: ExtensionAPI) {
   pi.registerCommand("fes-board", {
     description: "Open interactive FeS2 ready-queue & lease board inside Pi (usage: /fes-board [kb|all])",
     handler: async (args, ctx) => {
-      const kbArg = args.trim();
+      const kbArg = splitArgs(args)[0] ?? "";
       if (kbArg) {
         const nextKb = await selectBoard(kbArg, ctx);
         if (nextKb === undefined) return;
@@ -938,7 +1073,13 @@ export default function fes2WorkerExtension(pi: ExtensionAPI) {
         return;
       }
 
-      const note = args.trim() || "Submitted from Pi session";
+      const parts = splitArgs(args);
+      let note = "Submitted from Pi session";
+      if (parts[0] === "--note" && parts.length > 1) {
+        note = parts.slice(1).join(" ");
+      } else if (parts.length > 0) {
+        note = parts.join(" ");
+      }
       const res = await runFes(
         ["queue", "submit", activeLease.id, "--worker", activeLease.worker, "--note", note],
         ctx.cwd
