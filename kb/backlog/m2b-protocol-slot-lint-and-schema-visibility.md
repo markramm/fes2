@@ -27,7 +27,7 @@ subtask_of: m4-api-ui-readiness-and-public-launch
 
 ## Status (checked 2026-12-21, main @ 927d761)
 
-Still open. On a scratch KB, `fes lint` reports nothing for an unknown slot key on `temporal`, `quantifiable`, `synthesizing`, `verifiable` or `identifiable`, for `date: "not-a-date"` bound to `temporal.point`, or for `lat: "999"` bound to `locatable`. Querying `synthesizing.source` returns "unknown synthesizing protocol column" with no `synthesizing.spoke` suggestion.
+**Shipped.** The state before this work: on a scratch KB, `fes lint` reported nothing for an unknown slot key on `temporal`, `quantifiable`, `synthesizing`, `verifiable` or `identifiable`, for `date: "not-a-date"` bound to `temporal.point`, or for `lat: "999"` bound to `locatable`. Querying `synthesizing.source` returned "unknown synthesizing protocol column" with no `synthesizing.spoke` suggestion.
 
 **Partly shipped:** `fes schema` text marks bound fields (`date:Text (protocol: temporal)`), and `fes query --help` names some dotted `--group-by` fields.
 

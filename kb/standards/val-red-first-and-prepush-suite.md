@@ -24,5 +24,5 @@ tags:
 Enforces `[[adr-0006]]` §3–§4 before every push:
 
 - **Red-first proof:** `scripts/verify-red <test_filter>` executes the new or updated test against `merge-base` in a disposable worktree (sharing `CARGO_TARGET_DIR`) to confirm it compiles and fails with an assertion failure on base while passing on `HEAD`.
-- **Zero internal mocks:** No test mocks internal crates (`fes2-patch`, `fes2-index`, `fes2-protocols`); integration tests drive a real `TestWorld` (`TempDir` + SQLite WAL).
+- **Zero internal mocks:** No test mocks internal crates (`fes2-patch`, `fes2-index`, `fes2-protocols`); integration tests drive a real engine on a `TempDir` with SQLite WAL.
 - **Speed budget:** Small (`<0.5s`) + Medium (`<4.0s`) `cargo nextest` suites complete inside the ~5-second pre-push budget.

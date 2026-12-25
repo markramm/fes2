@@ -26,7 +26,7 @@ tags:
 
 ## Status (checked 2026-12-21, main @ 927d761)
 
-`fes adopt` is not started. The Web Inspector has ARIA labels on its panes and filters, but its only key handler is Enter in the search box. Repository URLs still point at `markramm/fes2`, as expected before the transfer.
+**Shipped:** `fes adopt` and keyboard access in the Web Inspector. The state before this work: there was no `fes adopt`, and the Web Inspector had ARIA labels on its panes and filters, but its only key handler was Enter in the search box. Repository URLs still point at `markramm/fes2` until the transfer.
 
 ## Goal
 

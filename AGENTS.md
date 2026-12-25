@@ -16,7 +16,7 @@ Never stage files with `git add -A`, `git add -u`, or `git add .` — always sta
 ## Start here before writing code
 
 1. Read [`kb/design.md`](kb/design.md) — `FeS2`'s twelve design principles, substrate positioning, non-goals, and architecture map.
-2. Read the governing ADRs in [`kb/adrs/`](kb/adrs/) (all ten accepted; each tracks shipped vs. planned scope in its `Implementation Status` section):
+2. Read the governing ADRs in [`kb/adrs/`](kb/adrs/) (all ten accepted; the body of each is the decision as made, and its `Implementation Status` section says what the code does today):
    - [`0001-three-tier-storage-and-companion-meta.md`](kb/adrs/0001-three-tier-storage-and-companion-meta.md) — `.md` entries, `.kb/meta/<encoded-id>.jsonl` hash-anchored companion ledger, SQLite WAL derived index & TTL leases, and byte-preserving YAML 1.1/1.2 patch rules.
    - [`0002-declarative-schemas-and-extensible-protocols.md`](kb/adrs/0002-declarative-schemas-and-extensible-protocols.md) — `kb.yaml` v2 schemas, sequences, transitions, and the 4-seam Protocol architecture.
    - [`0003-surfaces-verb-algebra-and-contracts.md`](kb/adrs/0003-surfaces-verb-algebra-and-contracts.md) — CLI (`fes2`/`fes`), loopback-hardened REST+SSE, static 15-tool MCP, LSP, role-profiled `orient`, path-scoped `commit`, and library containment.

@@ -22,7 +22,7 @@ tags:
 
 # `fes2-model`
 
-Leaf crate of the workspace DAG (`depends_on: []`). Holds **zero** filesystem, SQLite, Git, or network dependencies and compiles in under one second.
+Leaf crate of the workspace DAG (`depends_on: []`). It has no SQLite, Git or network dependencies. Its only filesystem code is `safe_fs.rs`, the helpers that open files without following symlinks out of a KB.
 
 ## Public Seam (`src/lib.rs`)
 

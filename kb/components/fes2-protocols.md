@@ -1,8 +1,8 @@
 ---
 id: fes2-protocols
-title: "fes2-protocols: Compiled Rust Protocol trait, 8 first-party protocols, and conformance harness"
+title: "fes2-protocols: protocol binding checks, gate lint, and entry projection"
 type: component
-summary: "Self-contained pure Protocol modules (temporal, locatable, claimable, verifiable, connective, identifiable, quantifiable/financial, synthesizing) and shared conformance tests."
+summary: "Pure functions that check `protocols:` bindings in kb.yaml, lint protocol gates, and project parsed entries into typed rows. No SQLite or filesystem access."
 kind: crate
 repo_path: "crates/fes2-protocols"
 owner: core
@@ -26,14 +26,15 @@ Pure protocol definitions implementing `ADR-0002`, `ADR-0007`, and `ADR-0008` (`
 
 ## Public Seam (`src/lib.rs`)
 
-- **Read-Only Lint Lookup (`LintIndexLookup`):** Narrow trait implemented by `[[fes2-index]]` so protocol lint checks never invert the crate DAG.
-- **`Protocol` Trait (4 Pure Seams per `[[adr-0007]]`):**
-  1. `validate_binding(&ProtocolBinding, &TypeSpec)` & `validate_entry(&BoundSlots, &EntryView)`
-  2. `table_spec() -> TableSpec` & `project_rows(&BoundSlots, &EntryView, &[MetaRecord]) -> Vec<ProtocolRow>`
-  3. Typed `WhereClause` predicate / sort / aggregation descriptors consumed by `QueryPlanner`
-  4. `lint_entry(&ProtocolLintContext<'_>, &ProtocolBinding) -> Vec<LintFinding>`
-- **First-Party Modules (one file each, `<= 600` lines):** `temporal.rs`, `locatable.rs`, `claimable.rs`, `verifiable.rs`, `connective.rs`, `identifiable.rs`, `quantifiable.rs` (`financial` alias), `synthesizing.rs`.
-- **Protocol Conformance Suite:** Reusable test harness asserting byte-immutability on index, incremental-vs.-rebuild SQLite equivalence, library isolation, and typed `FesError` refusals across every registered `Protocol`.
+The crate is a set of free functions. ADR-0002 §4 planned a Rust `Protocol` trait with one file per protocol; that was not built. A protocol is a name in `KNOWN_PROTOCOLS` plus the code that handles it in the functions below.
+
+- **`KNOWN_PROTOCOLS`:** `temporal`, `locatable`, `claimable`, `verifiable`, `connective`, `identifiable`, `quantifiable` (with `financial` as an alias) and `synthesizing`.
+- **`validate_schema_protocols(&KbSchema)`:** Checks each type's `protocols:` slot bindings when the schema loads.
+- **`lint_protocol_gates(...)`:** Checks an entry against its type's protocol gates and returns `LintFinding`s.
+- **`LintIndexLookup`:** The crate's only trait. `[[fes2-index]]` implements it, so lint can read an indexed field without reversing the crate DAG.
+- **`project_entry_protocols*`:** Projection, described below.
+
+**Where the rest of a protocol lives:** SQL tables and `--where` predicates are in `[[fes2-index]]`. Claims, leases, gates and queue verbs are in `[[fes2-engine]]`. Adding a protocol means touching all three crates.
 
 ## Protocol Projection Engine (`src/project.rs`)
 

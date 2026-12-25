@@ -20,7 +20,7 @@ If an MCP client launches without your shell `PATH` (common in GUI apps such as 
 
 | Mode | Best For | Why Choose It |
 | :--- | :--- | :--- |
-| **CLI (`fes` / `fes2`) + `SKILL.md`** | Shell-capable coding agents (Claude Code, Antigravity CLI, Codex, Pi) | Sub-5ms cold calls, zero MCP schema token overhead, automatic JSON when piped, `--ids \| fes get -`, `--jsonl \| jq`, single-session `fes batch`, and path-scoped `fes commit`. |
+| **CLI (`fes` / `fes2`) + `SKILL.md`** | Shell-capable coding agents (Claude Code, Antigravity CLI, Codex, Pi) | Fast cold calls (8–20 ms in our [benchmark](adr-0005-benchmark.md)), zero MCP schema token overhead, automatic JSON when piped, `--ids \| fes get -`, `--jsonl \| jq`, single-session `fes batch`, and path-scoped `fes commit`. |
 | **Stdio MCP (`fes2 mcp`)** | GUI & sandboxed MCP clients (Claude Desktop, Cursor, IDE chat panels) | Static 15-tool surface with typed JSON schemas and `readOnlyHint`/`destructiveHint` annotations; zero extra daemon management. |
 | **Daemon (`fes2 serve`)** | Multi-agent bursts, live UIs, and shared warm index sessions | Keeps one warm SQLite WAL session serving loopback HTTP `/api/v2/rpc`, SSE `/api/v2/events?kb=<name>`, Streamable HTTP `POST /mcp`, and Unix socket fast-path (`FES2_DAEMON_SOCKET`). |
 

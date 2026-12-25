@@ -1,10 +1,10 @@
 # FeS2 (`fes2` / `fes`)
 
-> **Alpha (`v0.1.0`) — ready for early adopters & coding-agent workflows.** FeS2 is an open-source, Rust-native knowledge engine inspired by [**Pyrite**](https://github.com/pyrite-wiki/pyrite). One binary, no server, no migration.
+> **Alpha (`v0.1.0`): looking for design feedback.** The commands and the file format may still change. FeS2 is an open-source, Rust-native knowledge engine inspired by [**Pyrite**](https://github.com/pyrite-wiki/pyrite). One binary, no server, no migration.
 
 **A folder of Markdown files, plus three primitives coding agents miss:**
 
-1. **Structured queries + graph links.** Sub-5ms ranked search, tags, `[[wikilinks]]` and backlinks over the files you already have, instead of `grep` and re-reading whole files.
+1. **Structured queries + graph links.** Ranked search, tags, `[[wikilinks]]` and backlinks over the files you already have, instead of `grep` and re-reading whole files. A typical lookup took 8–20 ms in our [benchmark](docs/adr-0005-benchmark.md) on a KB of about 170 entries.
 2. **Epistemic staleness on claims.** Anchor a claim to a line or heading; when anyone edits it, FeS2 flags exactly that claim `stale` and shows the before/after diff.
 3. **Crash-safe pull-kanban leases.** Agents claim work with a TTL lease that lives outside Git, so a crashed agent never leaves a dirty diff or a stuck ticket.
 
@@ -115,17 +115,17 @@ fes -C ./demo-kb edit task-1    # opens $VISUAL / $EDITOR; EDITOR=true to skip t
   ┌─────────────────────────────────────────────────────────────────────────┐
   │                              FeS2 (`fes` / `fes2`)                      │
   │  • Surgical blake3 CAS patcher (zero YAML corruption, flock-serialized) │
-  │  • Disposable SQLite WAL index (<5ms FTS5, R*Tree, graph, vectors)      │
+  │  • Disposable SQLite WAL index (FTS5, R*Tree, graph, vectors)           │
   │  • Role-budgeted `orient --claim` & ephemeral WAL pull-kanban leases    │
   │  • Opt-in `.kb/meta/<id>.jsonl` hash-anchored verifications & sweeps    │
   └─────────────────────────────────────────────────────────────────────────┘
                   │
                   ▼
-    Sub-5ms CLI (auto-JSON when piped) · 15-tool MCP · HTTP/SSE daemon
+    CLI (auto-JSON when piped) · 15-tool MCP · HTTP/SSE daemon
 ```
 
 1. **Zero YAML corruption, conflict-safe writes.** `fes patch` uses whole-file or layer `blake3` CAS (`--expect-hash`, `--expect-body-hash`, `--expect-frontmatter-hash`) under per-KB `flock`. Comments, key order, indentation, and untouched prose survive byte-for-byte while YAML 1.1/1.2 hazards (`"yes"`, `"no"`, `"0005"`) are quoted safely.
-2. **Sub-5ms local queries over plain files.** Derived SQLite WAL indexes live outside Git (`$XDG_CACHE_HOME/fes2`) with FTS5 lexical search, optional local ONNX hybrid semantic + cross-encoder rerank (`fes sync --embed`, `--mode hybrid --rerank`), R\*Tree geospatial predicates, unit-partitioned aggregations, and unified `idx_edge` graph topologies (`tree`/`dag`/`network`/`symmetric`).
+2. **Fast local queries over plain files.** Derived SQLite WAL indexes live outside Git (`$XDG_CACHE_HOME/fes2`) with FTS5 lexical search, optional local ONNX hybrid semantic + cross-encoder rerank (`fes sync --embed`, `--mode hybrid --rerank`), R\*Tree geospatial predicates, unit-partitioned aggregations, and unified `idx_edge` graph topologies (`tree`/`dag`/`network`/`symmetric`).
 3. **Budgeted context & multi-agent coordination without Git churn.** `fes orient <profile> <id> --claim <worker> --budget 800` atomically acquires an ephemeral SQLite WAL TTL lease (zero `.md` diffs on worker crash) and returns a deterministic, word-budgeted context brief with multi-hop neighbors and `left_out` accounting.
 4. **Hash-verified freshness.** Opt-in `.kb/meta/<encoded-id>.jsonl` ledgers anchor verifications (`1A`/`1B`/`2`/`3` source tiers), negative sweeps, and challenges to `entry`, `field:<name>`, `^block-id`, `#heading`, or `quote`. Editing verified prose automatically flags only affected anchors `stale` (`fes meta stale-diff`), and compromises propagate across `depends_on` (`refuted > contested > stale > compromised > verified > supported > unverified`).
 5. **Dual human + agent ergonomics.** Concise text on interactive TTYs, automatic JSON when piped (plus `--json`, `--jsonl`, `--ids`, `--format markdown`, single-session `fes batch`), static 15-tool stdio & Streamable HTTP `/mcp`, and a loopback HTTP + debounced `notify` SSE daemon (`fes2 serve`).

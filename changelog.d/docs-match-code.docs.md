@@ -1,0 +1,1 @@
+Corrected the docs and ADR status notes to match the code: measured command latency instead of "sub-5ms", exit code `5`, the `AMBIGUOUS` error code, the hashes a `CONFLICT` carries, and how protocols are implemented.
