@@ -7,9 +7,7 @@ use crate::ops_queue_gates::{
 };
 use crate::ops_read::locate_entry;
 use crate::ops_write::{exec_patch_locked, LockedPatchTarget};
-use crate::ops_write_lock::{
-    acquire_locked_entry_target_expected, exec_patch_for_expected_id,
-};
+use crate::ops_write_lock::{acquire_locked_entry_target_expected, exec_patch_for_expected_id};
 use fes2_index::SqliteIndex;
 use fes2_model::{
     Capability, EntryId, ErrorCode, FesError, MetaKind, MetaRecord, PatchOp, PatchRequest,
@@ -25,19 +23,7 @@ pub fn exec_queue_unpark(
     index: &mut SqliteIndex,
     req: &QueueUnparkRequest,
 ) -> Result<WriteOutcome, FesError> {
-    let answer_opt = match req.answer.as_deref() {
-        Some(raw) => {
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
-                return Err(FesError::new(
-                    ErrorCode::InvalidArgument,
-                    "queue unpark --answer cannot be empty",
-                ));
-            }
-            Some(trimmed.to_owned())
-        }
-        None => None,
-    };
+    let answer_opt = validated_answer(req)?;
 
     let (handle, clean_id, rel_path) =
         locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Write)?;
@@ -93,16 +79,8 @@ pub fn exec_queue_unpark(
     }
 
     // Capture the parked_awaiting value before clearing it so the answer record names the [ASK].
-    let prior_awaiting = index
-        .get_entry_summary(locked.handle.name(), &locked.clean_id)
-        .and_then(|s| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&s.fields_json).ok())
-        .and_then(|m| {
-            m.get(&parked_field)
-                .and_then(serde_json::Value::as_str)
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .map(str::to_owned)
-        });
+    let prior_awaiting =
+        parked_awaiting_value(index, locked.handle.name(), &locked.clean_id, &parked_field);
 
     let outcome = exec_patch_locked(
         scoped,
@@ -143,4 +121,34 @@ pub fn exec_queue_unpark(
     }
 
     Ok(outcome)
+}
+
+fn validated_answer(req: &QueueUnparkRequest) -> Result<Option<String>, FesError> {
+    match req.answer.as_deref().map(str::trim) {
+        Some("") => Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "queue unpark --answer cannot be empty",
+        )),
+        answer => Ok(answer.map(str::to_owned)),
+    }
+}
+
+fn parked_awaiting_value(
+    index: &SqliteIndex,
+    kb: &str,
+    id: &str,
+    parked_field: &str,
+) -> Option<String> {
+    index
+        .get_entry_summary(kb, id)
+        .and_then(|s| {
+            serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&s.fields_json).ok()
+        })
+        .and_then(|m| {
+            m.get(parked_field)
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned)
+        })
 }

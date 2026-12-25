@@ -521,6 +521,9 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM idx_lease;", [], |r| r.get(0))
             .unwrap();
         assert_eq!(ver, fes2_model::LEASE_SCHEMA_VERSION);
-        assert_eq!(count, 0, "legacy v1 lease rows must be cleared on v2 upgrade");
+        assert_eq!(
+            count, 0,
+            "legacy v1 lease rows must be cleared on v2 upgrade"
+        );
     }
 }

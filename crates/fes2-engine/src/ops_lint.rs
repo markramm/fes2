@@ -14,7 +14,7 @@ use crate::validate_state_rules::lint_kb_unique_while_open;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
     BrokenLinkBreakdown, Capability, EpistemicState, ErrorCode, FesError, KbLintSummary,
-    LintFinding, LintOutcome, LintRequest, LintSeverity, ReadScope, KNOWN_LINT_RULES,
+    LintFinding, LintOutcome, LintRequest, LintSeverity, KNOWN_LINT_RULES,
 };
 use fes2_patch::{parse_entry, parse_entry_lenient, parse_meta_jsonl, ParsedEntry};
 use fes2_protocols::lint_protocol_gates;
@@ -418,34 +418,24 @@ fn lint_single_kb(
             .and_then(serde_json::Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty());
-        let all_kbs_readable = vctx
-            .scoped
-            .all_library_kb_names()
-            .iter()
-            .all(|name| scope.contains(name));
-        check_links_and_epistemic(
-            handle,
-            index,
-            scope,
-            all_kbs_readable,
-            &parsed,
-            (&id, &rel_path, direct_status),
-            findings,
-        )?;
+        check_links_and_epistemic(vctx, &parsed, (&id, &rel_path, direct_status), findings)?;
     }
     undeclared.report(handle.name(), ungrouped, findings);
     Ok(())
 }
 
 fn check_links_and_epistemic(
-    handle: &KbHandle,
-    index: &SqliteIndex,
-    scope: &ReadScope,
-    all_kbs_readable: bool,
+    vctx: &LintValidationContext<'_>,
     parsed: &ParsedEntry,
     (id, rel_path, direct_status): (&str, &str, Option<&str>),
     findings: &mut Vec<LintFinding>,
 ) -> Result<(), FesError> {
+    let (handle, index, scope) = (vctx.handle, vctx.index, vctx.scope);
+    let all_kbs_readable = vctx
+        .scoped
+        .all_library_kb_names()
+        .iter()
+        .all(|name| scope.contains(name));
     let outgoing = if all_kbs_readable {
         index.outgoing_links_including_external(handle.name(), id, scope)?
     } else {

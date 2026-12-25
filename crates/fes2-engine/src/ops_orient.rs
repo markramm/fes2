@@ -19,6 +19,7 @@ use crate::ops_orient_index::{
 use crate::ops_orient_pack_cards::{
     collect_pack_cards_for_section, maybe_append_focal_pack_cards, PackCardFocal,
 };
+use crate::ops_orient_relations::follow_relation_paths;
 use crate::ops_orient_sources::{
     collect_hub_field_names, extract_direct_field_refs, resolve_entry_refs_from_template,
     resolve_sibling_refs,
@@ -28,8 +29,8 @@ use crate::ops_read::{
 };
 use fes2_index::SqliteIndex;
 use fes2_model::{
-    Capability, EntryHit, ErrorCode, FesError, OrientOutcome, OrientRequest, OrientSectionSpec,
-    ReadScope,
+    Capability, EntryHit, ErrorCode, FesError, OrientOutcome, OrientProfileSpec, OrientRequest,
+    OrientSectionSpec, ReadScope,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -170,8 +171,7 @@ fn prepare_profile_focal(
         .sections
         .iter()
         .any(|s| !(s.source == "entry" && s.id.as_deref() == Some("{id}")));
-    let scaling_active =
-        !req.cold_copy && req.budget_words.is_some_and(|b| b < prof.budget_words);
+    let scaling_active = !req.cold_copy && req.budget_words.is_some_and(|b| b < prof.budget_words);
     let focal_budget = if req.cold_copy
         || (!scaling_active && req.budget_words.is_some())
         || !has_other_sections
@@ -199,6 +199,26 @@ fn prepare_profile_focal(
         left_out.clear();
     }
     used_words
+}
+
+/// Shrinks each section cap in proportion when the caller asks for less than the profile's budget.
+fn scale_profile_caps(
+    prof: &OrientProfileSpec,
+    req: &OrientRequest,
+    budget: usize,
+) -> OrientProfileSpec {
+    let mut scaled = prof.clone();
+    if req.cold_copy || req.budget_words.is_none_or(|b| b >= prof.budget_words) {
+        return scaled;
+    }
+    let total_declared_caps: usize = prof.sections.iter().filter_map(|s| s.cap_words).sum();
+    let denom = prof.budget_words.max(total_declared_caps);
+    for s in &mut scaled.sections {
+        if let Some(cap) = s.cap_words {
+            s.cap_words = Some(scale_section_cap(cap, budget, prof.budget_words, denom));
+        }
+    }
+    scaled
 }
 
 fn exec_profile_orient(
@@ -239,39 +259,14 @@ fn exec_profile_orient(
     };
     let raw_focal_fields = focal.fields.clone();
     let budget = req.budget_words.unwrap_or(prof.budget_words);
-    let scaling_active =
-        !req.cold_copy && req.budget_words.is_some_and(|b| b < prof.budget_words);
-    let total_declared_caps: usize = prof.sections.iter().filter_map(|s| s.cap_words).sum();
-    let scale_denom = prof.budget_words.max(total_declared_caps);
-    let scaled_prof = if scaling_active {
-        let mut p = prof.clone();
-        for s in &mut p.sections {
-            if let Some(cap) = s.cap_words {
-                s.cap_words = Some(scale_section_cap(
-                    cap,
-                    budget,
-                    prof.budget_words,
-                    scale_denom,
-                ));
-            }
-        }
-        p
-    } else {
-        prof.clone()
-    };
+    let scaled_prof = scale_profile_caps(&prof, req, budget);
     let focal_sec_opt = scaled_prof
         .sections
         .iter()
         .find(|s| s.source == "entry" && s.id.as_deref() == Some("{id}"));
     let mut left_out = Vec::new();
-    let mut used_words = prepare_profile_focal(
-        &mut focal,
-        handle,
-        &prof,
-        focal_sec_opt,
-        req,
-        &mut left_out,
-    );
+    let mut used_words =
+        prepare_profile_focal(&mut focal, handle, &prof, focal_sec_opt, req, &mut left_out);
     let mut sections: BTreeMap<String, Vec<EntryHit>> = BTreeMap::new();
 
     if !req.cold_copy {
@@ -465,43 +460,6 @@ fn scale_section_cap(cap: usize, req_budget: usize, profile_budget: usize, denom
     let scaled =
         (u128::from(cap as u64) * u128::from(req_budget as u64)) / u128::from(denom as u64);
     usize::try_from(scaled).unwrap_or(cap).max(1)
-}
-
-fn follow_relation_paths(
-    scoped: &ScopedLibrary<'_>,
-    index: &SqliteIndex,
-    scope: &ReadScope,
-    start_handle: &KbHandle,
-    start_id: &str,
-    paths: &[String],
-) -> Vec<(String, String)> {
-    let mut seen = BTreeSet::new();
-    let mut ordered = Vec::new();
-    let start_pair = (start_handle.name().to_owned(), start_id.to_owned());
-    for path_expr in paths {
-        let hops: Vec<&str> = path_expr.split("->").map(str::trim).collect();
-        let mut frontier = vec![start_pair.clone()];
-        for hop in hops {
-            let mut next_frontier = BTreeSet::new();
-            for (cur_kb, cur_id) in &frontier {
-                let schema = scoped
-                    .resolve_kb_for(Some(cur_kb), Capability::Read)
-                    .map_or_else(|_| start_handle.schema(), KbHandle::schema);
-                for (nxt_kb, nxt_id) in
-                    index.step_relation_hop_in_scope(cur_kb, schema, cur_id, hop, scope)
-                {
-                    next_frontier.insert((nxt_kb, nxt_id));
-                }
-            }
-            frontier = next_frontier.into_iter().collect();
-        }
-        for pair in frontier {
-            if pair != start_pair && seen.insert(pair.clone()) {
-                ordered.push(pair);
-            }
-        }
-    }
-    ordered
 }
 
 fn exec_single_arg_orient(

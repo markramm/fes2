@@ -242,7 +242,12 @@ mod tests {
         let out = std::fs::read_to_string(&ours).unwrap();
         let ids: Vec<String> = out
             .lines()
-            .map(|l| serde_json::from_str::<Value>(l).unwrap()["id"].as_str().unwrap().to_owned())
+            .map(|l| {
+                serde_json::from_str::<Value>(l).unwrap()["id"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
             .collect();
         assert_eq!(ids, vec!["m-1", "m-2", "m-3"]);
 
