@@ -263,10 +263,10 @@ fes schema export --format json
 
 # Configure Git to merge append-only .kb/meta/*.jsonl ledgers as a deduplicated union
 git config merge.fes-meta.driver "fes meta merge-driver %O %A %B"
-echo ".kb/meta/*.jsonl merge=fes-meta" >> .gitattributes
+echo "**/.kb/meta/*.jsonl merge=fes-meta" >> .gitattributes
 ```
 
-`fes meta merge-driver <base> <ours> <theirs>` writes the deduplicated union sorted by `(timestamp, id, raw_line)` to `<ours>` (precedence: `ours`, then `theirs`, then `base`) and exits `0`.
+`fes meta merge-driver <base> <ours> <theirs>` writes every distinct record, sorted by `(timestamp, id, raw_line)`, to `<ours>` and exits `0`. Two different records that share an `id` are both kept; a record edited on one side replaces the `base` version.
 
 ---
 

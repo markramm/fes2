@@ -3,8 +3,11 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::ops_queue_durable::active_claim_meta_holder;
+use chrono::{DateTime, Utc};
 use fes2_index::IndexedDurableClaim;
-use fes2_model::{Capability, LeaseOutcome, LeaseRecord, LeaseScope};
+use fes2_model::{
+    parse_meta_jsonl_bytes_tolerant, Capability, EntryId, LeaseOutcome, LeaseRecord, LeaseScope,
+};
 use std::collections::{BTreeSet, HashMap};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -134,6 +137,82 @@ pub(crate) fn git_worktree_lease_key_input(root_dir: &Path) -> Option<String> {
         canonical_common.to_string_lossy(),
         rel_kb_path.to_string_lossy()
     ))
+}
+
+/// The same KB's directory in every other checkout (main or linked worktree) of its repository.
+fn other_worktree_kb_roots(root_dir: &Path) -> Vec<PathBuf> {
+    let Ok(canonical) = std::fs::canonicalize(root_dir) else {
+        return Vec::new();
+    };
+    let Some((worktree_root, git_dir)) = find_git_dir_and_root(&canonical) else {
+        return Vec::new();
+    };
+    let common = resolve_git_common_dir(&git_dir);
+    let common = std::fs::canonicalize(&common).unwrap_or(common);
+    let Ok(rel_kb_path) = canonical.strip_prefix(&worktree_root) else {
+        return Vec::new();
+    };
+    let mut checkouts = Vec::new();
+    if common.file_name().is_some_and(|n| n == ".git") {
+        checkouts.extend(common.parent().map(Path::to_path_buf));
+    }
+    for item in std::fs::read_dir(common.join("worktrees"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        // `gitdir` names the checkout's `.git` file, relative to this directory when not absolute.
+        if let Ok(raw) = std::fs::read_to_string(item.path().join("gitdir")) {
+            let dot_git = item.path().join(raw.trim());
+            checkouts.extend(dot_git.parent().map(Path::to_path_buf));
+        }
+    }
+    let roots: BTreeSet<PathBuf> = checkouts
+        .into_iter()
+        .filter_map(|c| std::fs::canonicalize(c.join(rel_kb_path)).ok())
+        .filter(|root| *root != canonical)
+        .collect();
+    roots.into_iter().collect()
+}
+
+/// Whether `worker` holds an unexpired claim on `id` in another checkout's copy of the KB files.
+pub(crate) fn claimed_in_other_worktree(handle: &KbHandle, id: &str, worker: &str) -> bool {
+    other_worktree_kb_roots(handle.root_dir())
+        .into_iter()
+        .any(|root| active_claim_meta_holder(&handle.at_root(root), id).as_deref() == Some(worker))
+}
+
+/// When a lease holder last wrote something, in any checkout of the KB's repository: an edit to the
+/// entry file, or a `.kb/meta/` record by `worker`. Heartbeats write neither.
+pub fn lease_last_activity(
+    kb_root: &Path,
+    rel_path: &str,
+    id: &str,
+    worker: &str,
+) -> Option<DateTime<Utc>> {
+    let meta_name = EntryId::parse_lenient(id).ok()?.encoded_meta_filename();
+    let mut roots = other_worktree_kb_roots(kb_root);
+    roots.push(kb_root.to_path_buf());
+    let mut latest = None;
+    for root in roots {
+        let edited = std::fs::metadata(root.join(rel_path))
+            .and_then(|md| md.modified())
+            .ok()
+            .map(DateTime::<Utc>::from);
+        let ledger = crate::undo_log::read_regular_file_nofollow(
+            &root.join(".kb").join("meta").join(&meta_name),
+        )
+        .map(|bytes| parse_meta_jsonl_bytes_tolerant(&bytes))
+        .unwrap_or_default();
+        let recorded = ledger
+            .active_records
+            .iter()
+            .filter(|rec| rec.author == worker)
+            .map(|rec| rec.ts)
+            .max();
+        latest = latest.max(edited).max(recorded);
+    }
+    latest
 }
 
 fn find_git_dir_and_root(start_dir: &Path) -> Option<(PathBuf, PathBuf)> {

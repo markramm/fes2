@@ -6,29 +6,42 @@
 
 use chrono::{DateTime, Utc};
 use serde_json::Value;
-use std::collections::HashSet;
 use std::path::Path;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct MergedLine {
     parsed_ts: Option<DateTime<Utc>>,
     raw_ts: String,
     id: String,
     raw_line: String,
+    value: Option<Value>,
 }
 
-#[derive(Hash, PartialEq, Eq)]
-enum DedupKey {
-    ById(String),
-    ByRaw(String),
+impl MergedLine {
+    fn same_record(&self, other: &Self) -> bool {
+        self.raw_line == other.raw_line || (self.value.is_some() && self.value == other.value)
+    }
+
+    fn is_in(&self, side: &[Self]) -> bool {
+        side.iter().any(|l| l.same_record(self))
+    }
 }
 
-fn parse_line(raw: &str) -> (DedupKey, MergedLine) {
+fn parse_side(text: &str) -> Vec<MergedLine> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(parse_line)
+        .collect()
+}
+
+fn parse_line(raw: &str) -> MergedLine {
     let mut parsed_ts = None;
     let mut raw_ts = String::new();
     let mut id = String::new();
+    let value = serde_json::from_str::<Value>(raw).ok();
 
-    if let Ok(val) = serde_json::from_str::<Value>(raw) {
+    if let Some(val) = &value {
         if let Some(id_str) = val
             .get("id")
             .and_then(Value::as_str)
@@ -49,39 +62,33 @@ fn parse_line(raw: &str) -> (DedupKey, MergedLine) {
         }
     }
 
-    let key = if !id.is_empty() {
-        DedupKey::ById(id.clone())
-    } else {
-        DedupKey::ByRaw(raw.to_owned())
-    };
-    let entry = MergedLine {
+    MergedLine {
         parsed_ts,
         raw_ts,
         id,
         raw_line: raw.to_owned(),
-    };
-    (key, entry)
+        value,
+    }
 }
 
 /// Computes the deterministic, deduplicated union of three append-only `.kb/meta/*.jsonl` files.
 ///
-/// Precedence on duplicate `id` is `ours`, then `theirs`, then `base`. Lines without a valid
-/// JSON `id` are deduplicated verbatim by trimmed content. Output lines are sorted by
-/// `(parsed_ts_utc, raw_ts, id, raw_line)` with a trailing newline when non-empty.
+/// Every distinct record is kept, so two records that happen to share an `id` both survive. The
+/// exception is an edit: a `base` record gives way when one side replaced it with a new record
+/// under the same `id`. Output is sorted by `(parsed_ts_utc, raw_ts, id, raw_line)` with a trailing
+/// newline when non-empty.
 pub(crate) fn merge_meta_jsonl(base: &str, ours: &str, theirs: &str) -> String {
-    let mut seen = HashSet::new();
-    let mut entries = Vec::new();
-
-    for source in [ours, theirs, base] {
-        for line in source.lines() {
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            let (key, entry) = parse_line(trimmed);
-            if seen.insert(key) {
-                entries.push(entry);
-            }
+    let [base, ours, theirs] = [base, ours, theirs].map(parse_side);
+    let replaced_in = |line: &MergedLine, side: &[MergedLine]| {
+        !line.id.is_empty()
+            && !line.is_in(side)
+            && side.iter().any(|l| l.id == line.id && !l.is_in(&base))
+    };
+    let mut entries: Vec<MergedLine> = Vec::new();
+    for line in ours.iter().chain(&theirs).chain(&base) {
+        let edited = line.is_in(&base) && (replaced_in(line, &ours) || replaced_in(line, &theirs));
+        if !edited && !line.is_in(&entries) {
+            entries.push(line.clone());
         }
     }
 
@@ -179,12 +186,13 @@ mod tests {
 
         let merged = merge_meta_jsonl(base, ours, theirs);
         let lines: Vec<&str> = merged.lines().collect();
-        assert_eq!(lines.len(), 3);
+        assert_eq!(lines.len(), 4);
         assert!(lines[0].contains("\"m-1\""));
         assert!(lines[1].contains("\"m-2\""));
-        assert!(lines[2].contains("\"m-3\""));
-        // Ours wins on duplicate id.
-        assert!(lines[2].contains("\"ours\""));
+        // Different records that share an id are both kept, and stay kept on the next merge.
+        assert!(lines[2].contains("\"m-3\"") && lines[2].contains("\"ours\""));
+        assert!(lines[3].contains("\"m-3\"") && lines[3].contains("\"theirs-dup\""));
+        assert_eq!(merge_meta_jsonl(base, &merged, theirs), merged);
         assert!(!merged.contains("<<<<<<"));
         assert!(merged.ends_with('\n'));
     }

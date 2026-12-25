@@ -48,6 +48,7 @@ mod ops_migrate_util;
 mod ops_orient;
 mod ops_orient_budget;
 mod ops_orient_file;
+mod ops_orient_focal;
 mod ops_orient_index;
 mod ops_orient_pack_cards;
 mod ops_orient_relations;
@@ -87,7 +88,7 @@ mod validate_state_rules;
 
 pub use authz::{AllowAllAuthorizer, Authorizer, ScopedLibrary};
 pub use fs_lock::ensure_kb_gitignore_entries;
-pub use lease_scope::dir_has_git_remote;
+pub use lease_scope::{dir_has_git_remote, lease_last_activity};
 pub use library::{
     declared_list_fields_for_create, discover_library, discover_library_roots,
     discover_library_with_explicit_cwd, KbHandle, LibraryContext,

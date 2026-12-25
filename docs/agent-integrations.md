@@ -179,7 +179,7 @@ Pi excels at **CLI-first `bash` workflows** with zero MCP tool-schema overhead.
    # Or install directly as a Pi package from GitHub (includes both the skill and the `fes2-worker` extension):
    pi install https://github.com/markramm/fes2
    ```
-2. **Optional durable worker workflow (bundled extension):** When installed via `pi install`, `extensions/fes2-worker.ts` activates automatically in any workspace with `.fes2-library.toml`, `kb/kb.yaml`, or `kb.yaml` (zero overhead elsewhere). It adds `/fes-board` (interactive TUI queue overlay), `/fes-claim`, `/fes-status`, `/fes-submit`, `/fes-release`, automatic `turn_end` WAL lease heartbeats, graceful `session_shutdown` release, and a `tool_call` guard that redirects raw `edit`/`write` on KB files to `fes patch --expect-hash`.
+2. **Optional durable worker workflow (bundled extension):** When installed via `pi install`, `extensions/fes2-worker.ts` activates automatically in any workspace with `.fes2-library.toml`, `kb/kb.yaml`, or `kb.yaml` (zero overhead elsewhere). It adds `/fes-board` (interactive TUI queue overlay), `/fes-desk` (multi-KB overview), `/fes-claim`, `/fes-status`, `/fes-submit`, `/fes-release`, automatic `turn_end` WAL lease heartbeats, graceful `session_shutdown` release, and a `tool_call` guard that redirects raw `edit`/`write` on KB files to `fes patch --expect-hash`.
 3. **Drive FeS2 directly from Pi's shell tool** using `--json`, `--jsonl`, `--ids`, and `fes batch` (below). Because `fes` automatically emits JSON whenever stdout is piped, Pi scripts compose cleanly with `jq` and `xargs` without extra boilerplate.
 
 ---
