@@ -1,10 +1,10 @@
 ---
 id: val-red-first-and-prepush-suite
-title: "Red-first test receipt and <5s Small+Medium pre-push gate"
+title: "Red-first test receipt and pre-push test suite"
 type: validation
 category: testing
-check_command: "scripts/verify-red --check-receipt && cargo nextest run --profile prepush"
-pass_criteria: "Behavioral changes carry a verified red-on-merge-base test receipt (or --refactor verified by cargo-mutants --in-diff); all Small and Medium tests pass in under 5 seconds with zero internal mocks."
+check_command: "scripts/verify-red --check-receipt && cargo test --workspace --no-default-features"
+pass_criteria: "Behavioral changes carry a verified red-on-merge-base test receipt; all tests pass, and integration tests use the real engine."
 validates:
   - adr-0006
   - fes2-model
@@ -16,13 +16,12 @@ validates:
 tags:
   - testing
   - red-first
-  - nextest
 ---
 
-# Red-first test receipt and Small+Medium pre-push gate
+# Red-first test receipt and pre-push test suite
 
 Enforces `[[adr-0006]]` §3–§4 before every push:
 
 - **Red-first proof:** `scripts/verify-red <test_filter>` executes the new or updated test against `merge-base` in a disposable worktree (sharing `CARGO_TARGET_DIR`) to confirm it compiles and fails with an assertion failure on base while passing on `HEAD`.
-- **Zero internal mocks:** No test mocks internal crates (`fes2-patch`, `fes2-index`, `fes2-protocols`); integration tests drive a real engine on a `TempDir` with SQLite WAL.
-- **Speed budget:** Small (`<0.5s`) + Medium (`<4.0s`) `cargo nextest` suites complete inside the ~5-second pre-push budget.
+- **No internal mocks in integration tests:** They drive a real engine on a `TempDir` with SQLite WAL.
+- **Suite:** `cargo test --workspace --no-default-features` passes. ADR-0006 planned `cargo nextest` tiers with a 5-second budget; those were not built.

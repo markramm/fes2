@@ -29,12 +29,12 @@ Pure protocol definitions implementing `ADR-0002`, `ADR-0007`, and `ADR-0008` (`
 The crate is a set of free functions. ADR-0002 §4 planned a Rust `Protocol` trait with one file per protocol; that was not built. A protocol is a name in `KNOWN_PROTOCOLS` plus the code that handles it in the functions below.
 
 - **`KNOWN_PROTOCOLS`:** `temporal`, `locatable`, `claimable`, `verifiable`, `connective`, `identifiable`, `quantifiable` (with `financial` as an alias) and `synthesizing`.
-- **`validate_schema_protocols(&KbSchema)`:** Checks each type's `protocols:` slot bindings when the schema loads.
-- **`lint_protocol_gates(...)`:** Checks an entry against its type's protocol gates and returns `LintFinding`s.
+- **`validate_schema_protocols(&KbSchema)`:** Checks the slot bindings of `temporal`, `locatable`, `quantifiable`/`financial` and `claimable` when the schema loads. Unknown slots on the other protocols are lint warnings, from `lint_protocol_slots.rs` in `[[fes2-engine]]`.
+- **`lint_protocol_gates(...)`:** Checks an entry against its type's `claimable` ready gates (`no_unresolved_blockers` and `has_section:<Heading>`).
 - **`LintIndexLookup`:** The crate's only trait. `[[fes2-index]]` implements it, so lint can read an indexed field without reversing the crate DAG.
 - **`project_entry_protocols*`:** Projection, described below.
 
-**Where the rest of a protocol lives:** SQL tables and `--where` predicates are in `[[fes2-index]]`. Claims, leases, gates and queue verbs are in `[[fes2-engine]]`. Adding a protocol means touching all three crates.
+**Where the rest of a protocol lives:** Binding structs and slot parsing are in `[[fes2-model]]` (`protocol_bindings*.rs`). SQL tables and `--where` predicates are in `[[fes2-index]]`. Claims, leases, gates and queue verbs are in `[[fes2-engine]]`. Adding a protocol means touching all four crates.
 
 ## Protocol Projection Engine (`src/project.rs`)
 

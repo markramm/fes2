@@ -41,6 +41,6 @@ Viewed this way, the set of first-class Protocols corresponds directly to what t
 
 - [[adr-0002]] — Declarative `kb.yaml` v2 schemas and the Protocol architecture
 - [[adr-0004]] — `SearchBackend` seam and search architecture
-- [[fes2-protocols]] — Compiled Rust `Protocol` trait and first-party protocols
+- [[fes2-protocols]] — Protocol binding checks and projection functions
 - [[fes2-index]] — SQLite WAL derived index and `SearchBackend` implementations
 - [[m2-core-protocols-queues-and-daemon]] — Milestone 2 scope covering compiled protocols and queues

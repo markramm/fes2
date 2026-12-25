@@ -126,10 +126,8 @@ fes meta verify contract-ceiling-claim \
 
 ---
 
-## 5. Planned Next Steps (M2b-4 & Proviso Contract Alignment)
+## 5. Also Available
 
-The core `.kb/meta/` schema (`source_tier`, `source_hash`, `layer_hash`, `source_locator`, `source_excerpt`, `as_of`) and `fes meta sweep --from-proviso` ship today. The remaining automation items tracked in [`kb/backlog/`](../kb/backlog/) are:
-
-- **`fes meta verify --from-proviso`** (`proviso-verify-from-proviso-and-tier-guard`): auto-populate `source_ref`, `source_hash`, `layer_hash`, `source_locator`, `as_of`, and `verbatim_text_layer` directly from Proviso `Hit` JSON while enforcing conservative primary-source tiering.
-- **Extended `proviso.rs` schema & legacy fallback** (`proviso-sweep-schema-alignment-and-fallback`): accept `proviso extract --grep --json` and `proviso investigate --json` bundles directly and add fallback cleanliness computation for legacy Proviso v0.2.0 captures missing `coverage.is_clean`.
-- **Read-only `$PROVISO_ARCHIVE` / `MANIFEST-proviso.txt` resolver & `fes artifact` verbs** (`m2b-4-layered-artifacts-and-proviso-ingest`, `proviso-manifest-archive-resolver-for-m2b4`): resolve `sha256` hashes and `#cap=<id>` capture triples directly inside `$PROVISO_ARCHIVE` without copying blobs, plus `fes artifact attach|attach-layer|ingest|verify` wired into `fes lint`.
+- **`fes meta verify --from-proviso`:** fills `source_ref`, `source_hash`, `layer_hash`, `source_locator`, `as_of` and `verbatim_text_layer` from Proviso `Hit` JSON, with conservative primary-source tiering.
+- **`fes meta sweep --from-proviso`:** also accepts `proviso extract --grep --json` and `proviso investigate --json` bundles, and older captures without `coverage.is_clean`.
+- **`fes artifact attach|attach-layer|ingest|slice|verify`:** resolves hashes and `#cap=<id>` references in `$PROVISO_ARCHIVE` without copying blobs. `fes lint` checks the results.

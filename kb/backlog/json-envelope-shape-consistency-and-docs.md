@@ -1,10 +1,10 @@
 ---
 id: json-envelope-shape-consistency-and-docs
-title: "Document and tighten JSON envelope field conventions across read commands"
+title: "Document JSON envelope field names across read commands"
 type: backlog_item
 summary: "Sibling CLI commands use inconsistent top-level keys (`hits` vs `items` vs `edges` vs `sections` map) and item keys (`entry_type` vs `type`, `disk_status`/`effective_status` vs `status`)."
 effort: S
-kind: refactor
+kind: docs
 priority: medium
 rank: 0
 status: accepted
@@ -18,7 +18,7 @@ tags:
 milestone: M4
 ---
 
-# Document and tighten JSON envelope field conventions
+# Document JSON envelope field names
 
 ## Problem
 
@@ -34,10 +34,10 @@ Because scripts commonly default missing keys (e.g., `d.get('results', [])` or `
 ## Scope
 
 1. Add a concise reference table of `--json` top-level and item keys in a built-in guide (or `fes guide json-shapes` / `fes help`).
-2. Decide whether to normalize or keep existing names for API stability (do not break existing consumers without a deprecation/version plan).
+2. Keep today's names. Renaming is a separate decision for the maintainer.
 3. Ensure `fes query`/`fes queue` help output names the primary collection key when helpful.
 
 ## Acceptance Criteria
 
 - Exact JSON envelope shapes for `query`, `timeline`, `queue ready`, `orient`, and `neighbors` are documented in a built-in `fes guide` topic or `--help`.
-- Any planned breaking field renames (if any) are gated behind an explicit ADR or API version bump; otherwise existing shapes remain stable and explicitly documented.
+- No field is renamed.

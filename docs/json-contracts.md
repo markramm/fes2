@@ -23,7 +23,7 @@ All structured surfaces serialize `FesError` with `SCREAMING_SNAKE_CASE` error c
 ```
 
 - Optional detail fields (`suggestion`, `did_you_mean`, `candidate_kbs`, `violations`) are omitted when empty/null.
-- `CONFLICT` from a stale `--expect-*` hash also carries the hashes to retry with: `current_hash`, `current_body_hash` and `current_frontmatter_hash`. Each is omitted when it does not apply.
+- `CONFLICT` from a stale `--expect-*` hash also carries the hashes to retry with: `current_hash`, `current_body_hash` and `current_frontmatter_hash`. Other conflicts, such as a Git ref race, carry none.
 - Batch `fes get <id> <id> ...` / `fes get -` writes the entries it resolved to stdout and, when any item was skipped, one error document to stderr: `error` is the first failure, and `skipped` lists every skipped item as `{ "id", "error" }`. The exit code is the first failure's.
 - `fes lint --summary` returns the rollup only: `findings` is empty, and `truncated: true` is set when findings were omitted. Add `--limit N` to include up to `N` findings.
 - CLI exit code categories:

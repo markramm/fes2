@@ -1,10 +1,10 @@
 # FeS2 (`fes2` / `fes`)
 
-> **Alpha (`v0.1.0`): looking for design feedback.** The commands and the file format may still change. FeS2 is an open-source, Rust-native knowledge engine inspired by [**Pyrite**](https://github.com/pyrite-wiki/pyrite). One binary, no server, no migration.
+> **Alpha (`v0.1.0`): looking for design feedback.** Commands and the `kb.yaml` format may still change; your notes stay plain Markdown. FeS2 is an open-source, Rust-native knowledge engine inspired by [**Pyrite**](https://github.com/pyrite-wiki/pyrite). One binary. No server or import step needed.
 
 **A folder of Markdown files, plus three primitives coding agents miss:**
 
-1. **Structured queries + graph links.** Ranked search, tags, `[[wikilinks]]` and backlinks over the files you already have, instead of `grep` and re-reading whole files. A typical lookup took 8–20 ms in our [benchmark](docs/adr-0005-benchmark.md) on a KB of about 170 entries.
+1. **Structured queries + graph links.** Ranked search, tags, `[[wikilinks]]` and backlinks over the files you already have, so an agent reads the answer and not whole files. In our [benchmark](docs/adr-0005-benchmark.md), finding notes and their backlinks took 25× fewer tokens than reading every matching file. A query takes about 10 ms on 170 entries and about 80 ms on 28,000.
 2. **Epistemic staleness on claims.** Anchor a claim to a line or heading; when anyone edits it, FeS2 flags exactly that claim `stale` and shows the before/after diff.
 3. **Crash-safe pull-kanban leases.** Agents claim work with a TTL lease that lives outside Git, so a crashed agent never leaves a dirty diff or a stuck ticket.
 
