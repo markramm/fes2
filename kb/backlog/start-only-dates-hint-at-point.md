@@ -7,7 +7,7 @@ kind: docs
 milestone: M4
 priority: medium
 rank: 0
-status: proposed
+status: accepted
 summary: "Binding only start: makes an entry open-ended, so a snapshot dated 2026 matches temporal.overlaps=2051. Users expect a single date."
 touches:
   - fes2-surfaces
@@ -16,19 +16,17 @@ tags:
   - temporal
   - query
 ---
-
 # Point users to `point:` when a dated type binds only `start:`
 
 ## Problem
 
 With `protocols: { temporal: { start: start_date } }`, an entry dated `2026-01-01` matches `temporal.overlaps=2051`. That is documented: `start:` without an end is open-ended, and `point:` is for single dates. In a multi-KB test, a user modelled snapshots with `start:` and read the matches as a bug.
 
-## Decision needed
+## Decision
 
-- **Recommended:** keep the behaviour, and explain `point:` in `fes guide schema`.
-- **Alternative:** treat a type that never binds `end:` as a point. This changes results for KBs that rely on open-ended ranges.
+Decided by the maintainer on 2026-12-25: a type that binds only `start:` stays open-ended. Treating it as a point would change results for KBs that rely on open-ended ranges. The gap is the guide, not the query.
 
 ## Acceptance Criteria
 
 - `fes guide schema` says when to use `point:` and when to use `start:`.
-- Whichever behaviour is chosen has a test for a type with no `end:` binding.
+- A test covers `temporal.overlaps` for a type with no `end:` binding.
