@@ -13,8 +13,8 @@ use fes2_model::{
     FesError, GetRequest, LeaseRecord, LintOutcome, LintRequest, MetaListRequest, OrientOutcome,
     OrientRequest, Outcome, Principal, QueueAskItem, QueueAsksOutcome, QueueAsksRequest,
     QueueBoardOutcome, QueueBoardRequest, QueueItem, QueueReadyOutcome, QueueReadyRequest,
-    QueueRetestDueOutcome, QueueRetestDueRequest, QueueReviewQueueOutcome,
-    QueueReviewQueueRequest, Request, UnreadableKb,
+    QueueRetestDueOutcome, QueueRetestDueRequest, QueueReviewQueueOutcome, QueueReviewQueueRequest,
+    Request, UnreadableKb,
 };
 use serde::Serialize;
 use std::collections::HashMap;
@@ -92,8 +92,10 @@ pub(crate) fn run_pulse_command(ctx: &PulseCliCtx<'_>) -> i32 {
         None,
         ctx.kb_filter,
         ctx.limit,
-        ctx.stale_mins,
-        ctx.expiring_mins,
+        LeaseThresholds {
+            stale_mins: ctx.stale_mins,
+            expiring_mins: ctx.expiring_mins,
+        },
     ) {
         Ok(report) => {
             let rendered = render_pulse_report(&report, ctx.format, ctx.oneline, ctx.color);
@@ -111,6 +113,13 @@ pub(crate) fn run_pulse_command(ctx: &PulseCliCtx<'_>) -> i32 {
     }
 }
 
+/// Minutes after which a lease is flagged as stale, or as about to expire. `None` turns a check off.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LeaseThresholds {
+    pub stale_mins: Option<u64>,
+    pub expiring_mins: Option<u64>,
+}
+
 pub fn collect_pulse_report(
     cwd: &Path,
     explicit_cwd: bool,
@@ -124,8 +133,7 @@ pub fn collect_pulse_report(
         cache_dir_override,
         kb_filter,
         limit,
-        None,
-        None,
+        LeaseThresholds::default(),
     )
 }
 
@@ -135,8 +143,10 @@ pub fn collect_pulse_report_with_thresholds(
     cache_dir_override: Option<&Path>,
     kb_filter: Option<&str>,
     limit: usize,
-    stale_mins: Option<u64>,
-    expiring_mins: Option<u64>,
+    LeaseThresholds {
+        stale_mins,
+        expiring_mins,
+    }: LeaseThresholds,
 ) -> Result<PulseReport, FesError> {
     let principal = Principal::local(crate::cli_convert::resolve_actor(None));
     let kb_opt = kb_filter.map(str::to_owned);

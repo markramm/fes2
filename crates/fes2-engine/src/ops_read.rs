@@ -1,7 +1,7 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 pub(crate) use crate::ops_read_locate::{locate_entry, locate_indexed_entry};
-use crate::ops_read_locate::{resolve_and_validate_query_types, resolve_query_exclude_types};
+use crate::ops_read_query_types::{resolve_and_validate_query_types, resolve_query_exclude_types};
 pub use crate::ops_schema::exec_health;
 use fes2_index::{
     compute_epistemic_summary, traverse_neighbors, NeighborsQuery, QueryExecCtx, QueryPlanner,

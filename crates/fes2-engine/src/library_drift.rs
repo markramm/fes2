@@ -169,6 +169,36 @@ fn load_user_config_with_path(
     }
 }
 
+/// Resolves the library named by `FES2_LIBRARY`, which must exist in the user config.
+fn library_from_env(
+    env_lib: String,
+    user_cfg: &UserConfigToml,
+    cfg_path: Option<&Path>,
+    missing_cfg_err: Option<FesError>,
+) -> Result<ResolvedLibraryDef, FesError> {
+    if let Some(kb_map) = user_cfg.libraries.get(&env_lib) {
+        let config_path = cfg_path
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from(active_config_path_hint()));
+        return Ok(ResolvedLibraryDef {
+            library_name: env_lib,
+            source_kind: "fes2_library_env".to_owned(),
+            config_path,
+            precedence_reason: "FES2_LIBRARY env var".to_owned(),
+            kbs: map_kb_configs(kb_map, user_cfg.config_dir.as_deref()),
+        });
+    }
+    if let Some(err) = missing_cfg_err {
+        return Err(err);
+    }
+    let configured: Vec<String> = user_cfg.libraries.keys().cloned().collect();
+    Err(FesError::new(
+        ErrorCode::KbNotFound,
+        format!("library '{env_lib}' (from FES2_LIBRARY) not found in user config"),
+    )
+    .with_did_you_mean(configured))
+}
+
 fn resolve_active_library(
     canonical_cwd: &Path,
     explicit_cwd: bool,
@@ -177,27 +207,7 @@ fn resolve_active_library(
     missing_cfg_err: Option<FesError>,
 ) -> Result<ResolvedLibraryDef, FesError> {
     if let Some(env_lib) = env_non_empty("FES2_LIBRARY") {
-        if let Some(kb_map) = user_cfg.libraries.get(&env_lib) {
-            let config_path = cfg_path
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| PathBuf::from(active_config_path_hint()));
-            return Ok(ResolvedLibraryDef {
-                library_name: env_lib,
-                source_kind: "fes2_library_env".to_owned(),
-                config_path,
-                precedence_reason: "FES2_LIBRARY env var".to_owned(),
-                kbs: map_kb_configs(kb_map, user_cfg.config_dir.as_deref()),
-            });
-        }
-        if let Some(err) = missing_cfg_err {
-            return Err(err);
-        }
-        let configured: Vec<String> = user_cfg.libraries.keys().cloned().collect();
-        return Err(FesError::new(
-            ErrorCode::KbNotFound,
-            format!("library '{env_lib}' (from FES2_LIBRARY) not found in user config"),
-        )
-        .with_did_you_mean(configured));
+        return library_from_env(env_lib, user_cfg, cfg_path, missing_cfg_err);
     }
 
     if let Some(kb_yaml_path) = find_ancestor_file(canonical_cwd, "kb.yaml") {

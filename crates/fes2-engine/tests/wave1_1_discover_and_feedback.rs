@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used)]
+
 use fes2_engine::{discover_library, library_which, Engine};
 use fes2_model::{FeedbackRequest, Outcome, Request};
 use std::path::Path;

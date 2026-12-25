@@ -308,7 +308,7 @@ fn resolve_ready_filter_matches(
         ..QueryRequest::default()
     };
     if let Some(expanded_types) =
-        crate::ops_read_locate::resolve_and_validate_query_types(scoped, index, &query_req)?
+        crate::ops_read_query_types::resolve_and_validate_query_types(scoped, index, &query_req)?
     {
         query_req.entry_type = None;
         query_req.entry_types = expanded_types;

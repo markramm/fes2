@@ -108,10 +108,8 @@ fn collect_ancestor_kb_yaml_shadow(scan: &mut ShadowScanCtx<'_>) {
     {
         return;
     }
-    if let Ok(def) = load_standalone_kb_def(
-        &canon_yaml,
-        "nearest ancestor kb.yaml (standalone KB)",
-    ) {
+    if let Ok(def) = load_standalone_kb_def(&canon_yaml, "nearest ancestor kb.yaml (standalone KB)")
+    {
         scan.out.push(ShadowedEntry {
             summary: ShadowedLibraryConfig {
                 source_kind: "kb_yaml_standalone".to_owned(),

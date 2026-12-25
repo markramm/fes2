@@ -113,6 +113,8 @@ mod m3_unreadable_edge_cases;
 mod m3_unreadable_resilience;
 #[path = "../m3_unreadable_stage3.rs"]
 mod m3_unreadable_stage3;
+#[path = "../m3_worktree_shared_leases.rs"]
+mod m3_worktree_shared_leases;
 #[path = "../m3_write_lock_and_truncated_cas.rs"]
 mod m3_write_lock_and_truncated_cas;
 #[path = "../m4_replace_body_cas.rs"]

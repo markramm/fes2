@@ -223,8 +223,14 @@ mod tests {
         let wt_key = git_worktree_lease_key_input(&wt.join("kb")).unwrap();
         let other_kb_key = git_worktree_lease_key_input(&repo.join("kb-other")).unwrap();
 
-        assert_eq!(main_key, wt_key, "main repo and linked worktree must share lease key");
-        assert_ne!(main_key, other_kb_key, "distinct KBs in one repo must not collide");
+        assert_eq!(
+            main_key, wt_key,
+            "main repo and linked worktree must share lease key"
+        );
+        assert_ne!(
+            main_key, other_kb_key,
+            "distinct KBs in one repo must not collide"
+        );
         assert!(git_worktree_lease_key_input(&outside).is_none());
     }
 }
