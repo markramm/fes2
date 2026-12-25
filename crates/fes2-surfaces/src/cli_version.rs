@@ -4,7 +4,8 @@ use crate::cli_args::OutputFormat;
 use crate::mcp_schemas::tool_definitions;
 use fes2_model::{
     HTTP_API_VERSION, INDEX_SCHEMA_VERSION, KB_SCHEMA_VERSION_MAX, KB_SCHEMA_VERSION_MIN,
-    MCP_PROTOCOL_VERSION, MCP_TOOL_CONTRACT_VERSION, SUPPORTED_HTTP_API_VERSIONS,
+    LEASE_SCHEMA_VERSION, MCP_PROTOCOL_VERSION, MCP_TOOL_CONTRACT_VERSION,
+    SUPPORTED_HTTP_API_VERSIONS,
 };
 use serde::Serialize;
 
@@ -13,8 +14,14 @@ pub(crate) const CLI_VERSION_BANNER: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     " (",
     env!("FES2_GIT_SHA"),
-    ", api=v2, schema=v2, index=v305)"
+    ", api=v2, schema=v2, index=v305, lease_schema=v2)"
 );
+
+pub(crate) fn current_exe_display() -> String {
+    std::env::current_exe()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| "<unknown>".to_owned())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct VersionFeatures {
@@ -37,6 +44,8 @@ pub struct VersionInfo {
     pub kb_schema_version_min: u32,
     pub kb_schema_version_max: u32,
     pub index_schema_version: i64,
+    pub lease_schema_version: i64,
+    pub exe_path: String,
     pub features: VersionFeatures,
     pub mcp_tool_count: usize,
 }
@@ -53,6 +62,8 @@ pub fn build_version_info() -> VersionInfo {
         kb_schema_version_min: KB_SCHEMA_VERSION_MIN,
         kb_schema_version_max: KB_SCHEMA_VERSION_MAX,
         index_schema_version: INDEX_SCHEMA_VERSION,
+        lease_schema_version: LEASE_SCHEMA_VERSION,
+        exe_path: current_exe_display(),
         features: VersionFeatures {
             semantic: cfg!(feature = "semantic"),
             assets: true,
@@ -90,8 +101,8 @@ fn render_version_text(info: &VersionInfo) -> String {
     let supported = info.supported_api_versions.join(", ");
     [
         format!(
-            "fes2 {} ({}, target={})",
-            info.binary_version, info.git_sha, info.build_target
+            "fes2 {} ({}, target={}, exe={})",
+            info.binary_version, info.git_sha, info.build_target, info.exe_path
         ),
         format!("api: {} (supported: [{}])", info.api_version, supported),
         format!(
@@ -99,8 +110,11 @@ fn render_version_text(info: &VersionInfo) -> String {
             info.mcp_protocol_version, info.mcp_tool_contract_version, info.mcp_tool_count
         ),
         format!(
-            "schemas: kb.yaml=v{}..=v{} index=v{}",
-            info.kb_schema_version_min, info.kb_schema_version_max, info.index_schema_version
+            "schemas: kb.yaml=v{}..=v{} index=v{} lease_schema=v{}",
+            info.kb_schema_version_min,
+            info.kb_schema_version_max,
+            info.index_schema_version,
+            info.lease_schema_version
         ),
         format!(
             "features: semantic={} assets={} batch_rpc={} sse_replay={} layered_artifacts={}",
@@ -120,6 +134,7 @@ fn render_version_markdown(info: &VersionInfo) -> String {
         "## FeS2 Version".to_owned(),
         String::new(),
         format!("- **Binary:** `{}` (`{}`)", info.binary_version, info.git_sha),
+        format!("- **Executable:** `{}`", info.exe_path),
         format!("- **Build Target:** `{}`", info.build_target),
         format!("- **HTTP API:** `{}` (supported: `{}`)", info.api_version, supported),
         format!(
@@ -127,8 +142,11 @@ fn render_version_markdown(info: &VersionInfo) -> String {
             info.mcp_protocol_version, info.mcp_tool_contract_version, info.mcp_tool_count
         ),
         format!(
-            "- **Schemas:** `kb.yaml` `v{}..=v{}`, SQLite index `v{}`",
-            info.kb_schema_version_min, info.kb_schema_version_max, info.index_schema_version
+            "- **Schemas:** `kb.yaml` `v{}..=v{}`, SQLite index `v{}`, lease DB `v{}`",
+            info.kb_schema_version_min,
+            info.kb_schema_version_max,
+            info.index_schema_version,
+            info.lease_schema_version
         ),
         format!(
             "- **Features:** semantic=`{}`, assets=`{}`, batch_rpc=`{}`, sse_replay=`{}`, layered_artifacts=`{}`",
@@ -146,7 +164,8 @@ fn render_version_markdown(info: &VersionInfo) -> String {
 mod tests {
     use super::{build_version_info, CLI_VERSION_BANNER};
     use fes2_model::{
-        HTTP_API_VERSION, INDEX_SCHEMA_VERSION, KB_SCHEMA_VERSION_MAX, MCP_STATIC_TOOL_COUNT,
+        HTTP_API_VERSION, INDEX_SCHEMA_VERSION, KB_SCHEMA_VERSION_MAX, LEASE_SCHEMA_VERSION,
+        MCP_STATIC_TOOL_COUNT,
     };
 
     #[test]
@@ -156,5 +175,8 @@ mod tests {
         assert!(CLI_VERSION_BANNER.contains(&format!("api={HTTP_API_VERSION}")));
         assert!(CLI_VERSION_BANNER.contains(&format!("schema=v{KB_SCHEMA_VERSION_MAX}")));
         assert!(CLI_VERSION_BANNER.contains(&format!("index=v{INDEX_SCHEMA_VERSION}")));
+        assert!(CLI_VERSION_BANNER.contains(&format!("lease_schema=v{LEASE_SCHEMA_VERSION}")));
+        assert_eq!(info.lease_schema_version, LEASE_SCHEMA_VERSION);
+        assert!(!info.exe_path.is_empty());
     }
 }

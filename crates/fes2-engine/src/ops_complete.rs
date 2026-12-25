@@ -111,7 +111,7 @@ fn open_warm_index(ctx: &mut LibraryContext, kb_names: &[String]) -> Result<Sqli
             return Ok(ro);
         }
     }
-    let mut index = SqliteIndex::open(&ctx.cache_db_path)?;
+    let mut index = SqliteIndex::open_without_leases(&ctx.cache_db_path)?;
     sync_specific_kbs(ctx, &mut index, kb_names)?;
     Ok(index)
 }

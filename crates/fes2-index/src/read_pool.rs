@@ -1,4 +1,4 @@
-use crate::schema_sql::SqliteIndex;
+use crate::schema_sql::{LeaseStore, SqliteIndex};
 use fes2_model::{ErrorCode, FesError};
 use rusqlite::{Connection, OpenFlags};
 use std::path::{Path, PathBuf};
@@ -28,17 +28,20 @@ fn open_read_only_conn(path: &Path, label: &str) -> Result<Connection, FesError>
     Ok(conn)
 }
 
-fn try_open_read_only_lease_conn(db_path: &Path) -> Result<Option<Connection>, FesError> {
+fn try_open_read_only_lease_store(db_path: &Path) -> Result<LeaseStore, FesError> {
     let Some(parent) = db_path.parent() else {
-        return Ok(None);
+        return Ok(LeaseStore::Disabled);
     };
     let lease_path = parent.join("leases.db");
     if lease_path.is_file() {
         let conn = open_read_only_conn(&lease_path, "lease DB")?;
-        crate::schema_upgrade::check_readable_lease_schema_version(&conn)?;
-        Ok(Some(conn))
+        match crate::schema_upgrade::check_readable_lease_schema_version(&conn) {
+            Ok(()) => Ok(LeaseStore::External(conn)),
+            Err(err) if err.code == ErrorCode::SchemaMismatch => Ok(LeaseStore::Unavailable(err)),
+            Err(err) => Err(err),
+        }
     } else {
-        Ok(None)
+        Ok(LeaseStore::Disabled)
     }
 }
 
@@ -48,15 +51,15 @@ impl SqliteIndex {
     pub fn open_read_only(db_path: &Path) -> Result<Self, FesError> {
         let conn = open_read_only_conn(db_path, "index")?;
         crate::schema_upgrade::check_readable_index_schema_version(&conn)?;
-        let lease_conn = try_open_read_only_lease_conn(db_path)?;
-        Ok(Self::from_read_only_conns(conn, lease_conn))
+        let lease_store = try_open_read_only_lease_store(db_path)?;
+        Ok(Self::from_read_only_conns(conn, lease_store))
     }
 
     /// Lazily opens `leases.db` read-only if this read-only handle was created before `leases.db`
     /// existed on disk and the file is now present.
     pub(crate) fn ensure_read_only_lease_conn(&mut self, db_path: &Path) -> Result<(), FesError> {
-        if self.read_only && self.lease_conn.is_none() {
-            self.lease_conn = try_open_read_only_lease_conn(db_path)?;
+        if self.read_only && matches!(self.lease_store, LeaseStore::Disabled) {
+            self.lease_store = try_open_read_only_lease_store(db_path)?;
         }
         Ok(())
     }

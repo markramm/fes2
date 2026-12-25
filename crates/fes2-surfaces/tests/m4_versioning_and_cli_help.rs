@@ -4,7 +4,7 @@ use fes2_engine::Engine;
 use fes2_model::{InitRequest, InitTemplate, Request};
 use fes2_model::{
     HTTP_API_VERSION, INDEX_SCHEMA_VERSION, KB_SCHEMA_VERSION_MAX, KB_SCHEMA_VERSION_MIN,
-    MCP_PROTOCOL_VERSION, MCP_STATIC_TOOL_COUNT, MCP_TOOL_CONTRACT_VERSION,
+    LEASE_SCHEMA_VERSION, MCP_PROTOCOL_VERSION, MCP_STATIC_TOOL_COUNT, MCP_TOOL_CONTRACT_VERSION,
 };
 use serde_json::Value;
 use std::error::Error;
@@ -61,6 +61,14 @@ fn cli_version_subcommand_and_dash_v_banner() -> TestResult {
         banner.contains(&format!("index=v{INDEX_SCHEMA_VERSION}")),
         "{banner}"
     );
+    assert!(
+        banner.contains(&format!("lease_schema=v{LEASE_SCHEMA_VERSION}")),
+        "{banner}"
+    );
+    assert!(
+        banner.contains(&format!("exe={}", fes_bin())),
+        "expected executable path in --version banner: {banner}"
+    );
 
     let (code_json, out_json, err_json) = run_fes(&["version", "--format", "json"], &[])?;
     assert_eq!(code_json, 0, "stderr={err_json}");
@@ -75,6 +83,8 @@ fn cli_version_subcommand_and_dash_v_banner() -> TestResult {
     assert_eq!(v["kb_schema_version_min"], KB_SCHEMA_VERSION_MIN);
     assert_eq!(v["kb_schema_version_max"], KB_SCHEMA_VERSION_MAX);
     assert_eq!(v["index_schema_version"], INDEX_SCHEMA_VERSION);
+    assert_eq!(v["lease_schema_version"], LEASE_SCHEMA_VERSION);
+    assert_eq!(v["exe_path"], fes_bin());
     assert_eq!(v["mcp_tool_count"], MCP_STATIC_TOOL_COUNT);
     assert!(v["features"]["semantic"].is_boolean());
     assert_eq!(v["features"]["assets"], true);
@@ -260,6 +270,103 @@ fn find_index_db(cache_dir: &Path) -> Result<std::path::PathBuf, Box<dyn Error>>
         }
     }
     Err("expected derived index .db file in cache dir".into())
+}
+
+#[test]
+fn future_lease_db_schema_allows_reads_and_self_diagnoses_queue_ops() -> TestResult {
+    let tmp = TempDir::new()?;
+    let cache_dir = tmp.path().join("cache");
+    std::fs::create_dir_all(&cache_dir)?;
+    let cache_s = cache_dir.to_string_lossy().into_owned();
+    let kb_dir = tmp.path().join("lease-kb");
+    let kb_s = kb_dir.to_string_lossy().into_owned();
+
+    let (ic, _, ie) = run_fes(
+        &["init", &kb_s, "--name", "demo", "--template", "notes"],
+        &[("FES2_CACHE_DIR", &cache_s)],
+    )?;
+    assert_eq!(ic, 0, "init failed: {ie}");
+
+    let (cc, cout, ce) = run_fes(
+        &[
+            "-C",
+            &kb_s,
+            "--format",
+            "json",
+            "create",
+            "-t",
+            "note",
+            "--title",
+            "Lease Resilience Note",
+            "--body",
+            "Body text for read-only verification.",
+        ],
+        &[("FES2_CACHE_DIR", &cache_s)],
+    )?;
+    assert_eq!(cc, 0, "create failed: {ce}");
+    let created: Value = serde_json::from_str(&cout)?;
+    let id = created["id"].as_str().ok_or("missing created id")?;
+
+    let (sc, _, se) = run_fes(&["-C", &kb_s, "sync"], &[("FES2_CACHE_DIR", &cache_s)])?;
+    assert_eq!(sc, 0, "sync failed: {se}");
+
+    // Stamp leases.db PRAGMA user_version = 99 (simulating a newer binary sharing cache dir).
+    let leases_db = cache_dir.join("leases.db");
+    if !leases_db.is_file() {
+        let (qc, _, qe) = run_fes(
+            &["-C", &kb_s, "queue", "board"],
+            &[("FES2_CACHE_DIR", &cache_s)],
+        )?;
+        assert_eq!(qc, 0, "queue board failed to create leases.db: {qe}");
+    }
+    assert!(leases_db.is_file(), "expected leases.db in cache dir");
+    let _ = std::fs::remove_file(format!("{}-wal", leases_db.display()));
+    let _ = std::fs::remove_file(format!("{}-shm", leases_db.display()));
+    let mut bytes = std::fs::read(&leases_db)?;
+    assert!(bytes.len() >= 100, "unexpected sqlite header size");
+    bytes[60..64].copy_from_slice(&99_i32.to_be_bytes());
+    std::fs::write(&leases_db, &bytes)?;
+
+    // (a) Pure read-only commands must all succeed without touching leases.db.
+    for args in [
+        vec!["-C", &kb_s, "--format", "json", "query", "Lease"],
+        vec!["-C", &kb_s, "--format", "json", "get", id],
+        vec!["-C", &kb_s, "--format", "json", "lint"],
+        vec!["-C", &kb_s, "--format", "json", "schema"],
+        vec!["-C", &kb_s, "--format", "json", "neighbors", id],
+        vec!["-C", &kb_s, "--format", "json", "meta", "list", id],
+        vec!["-C", &kb_s, "--format", "json", "orient"],
+    ] {
+        let (code, stdout, stderr) = run_fes(&args, &[("FES2_CACHE_DIR", &cache_s)])?;
+        assert_eq!(
+            code, 0,
+            "read-only command {args:?} failed with future leases.db: stdout={stdout} stderr={stderr}"
+        );
+    }
+
+    // (b) Queue/lease command must fail with self-diagnosing SCHEMA_MISMATCH naming lease_schema and exe path.
+    let (qc, _, qe) = run_fes(
+        &["-C", &kb_s, "--format", "json", "queue", "board"],
+        &[("FES2_CACHE_DIR", &cache_s)],
+    )?;
+    assert_eq!(
+        qc, 1,
+        "expected exit 1 on queue board with future leases.db, stderr={qe}"
+    );
+    let qerr: Value = serde_json::from_str(&qe)?;
+    let qobj = &qerr["error"];
+    assert_eq!(qobj["code"], "SCHEMA_MISMATCH");
+    let qmsg = qobj["message"].as_str().unwrap_or("");
+    let qsug = qobj["suggestion"].as_str().unwrap_or("");
+    let expected_schema = format!("lease_schema=v{LEASE_SCHEMA_VERSION}");
+    assert!(qmsg.contains("v99"), "qmsg={qmsg}");
+    assert!(qmsg.contains(&expected_schema), "qmsg={qmsg}");
+    assert!(qmsg.contains(fes_bin()), "qmsg={qmsg}");
+    assert!(qsug.contains(&expected_schema), "qsug={qsug}");
+    assert!(qsug.contains("leases.db"), "qsug={qsug}");
+    assert!(qsug.contains("which -a fes"), "qsug={qsug}");
+    assert!(qsug.contains(fes_bin()), "qsug={qsug}");
+    Ok(())
 }
 
 #[test]

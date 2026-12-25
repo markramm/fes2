@@ -314,3 +314,41 @@ fn read_only_pool_handles_absent_leases_db_and_lazily_opens_on_checkout() {
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].worker_id, "worker-lazy");
 }
+
+#[test]
+fn read_only_open_defers_future_lease_schema_error_until_lease_query() {
+    let tmp = TempDir::new().unwrap();
+    let db_path = tmp.path().join("index.db");
+    let leases_path = tmp.path().join("leases.db");
+    {
+        let _writer = SqliteIndex::open(&db_path).unwrap();
+    }
+    {
+        let raw = rusqlite::Connection::open(&leases_path).unwrap();
+        raw.execute_batch("PRAGMA user_version = 99;").unwrap();
+    }
+
+    let ro = SqliteIndex::open_read_only(&db_path)
+        .expect("open_read_only must not fail on future leases.db schema");
+    let key = LeaseKey {
+        kb_root_key: "root-demo",
+        kb: "demo",
+        id: "task-1",
+    };
+    let err_one = ro.active_lease_for(&key).unwrap_err();
+    assert_eq!(err_one.code, fes2_model::ErrorCode::SchemaMismatch);
+    assert!(err_one.message.contains("v99"));
+    assert!(err_one.message.contains("lease_schema=v"));
+
+    let err_list = ro
+        .list_active_leases_for_roots(&[("root-demo", "demo")])
+        .unwrap_err();
+    assert_eq!(err_list.code, fes2_model::ErrorCode::SchemaMismatch);
+
+    let pool = SqliteReadPool::open(&db_path)
+        .expect("SqliteReadPool::open must not fail on future leases.db schema");
+    let pool_err = pool
+        .with_reader(|idx| idx.list_active_leases_for_roots(&[("root-demo", "demo")]))
+        .unwrap_err();
+    assert_eq!(pool_err.code, fes2_model::ErrorCode::SchemaMismatch);
+}

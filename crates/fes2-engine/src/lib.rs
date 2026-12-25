@@ -372,7 +372,11 @@ impl Engine {
             self.cache_dir_override.as_deref(),
             self.explicit_cwd,
         )?;
-        let mut index = SqliteIndex::open(&ctx.cache_db_path)?;
+        let mut index = if session_dispatch::request_needs_leases(&request) {
+            SqliteIndex::open(&ctx.cache_db_path)?
+        } else {
+            SqliteIndex::open_without_leases(&ctx.cache_db_path)?
+        };
         let allowed_kbs: Vec<String> = {
             let scoped = ScopedLibrary::new(&ctx, principal, self.authorizer.as_ref());
             match extract_scoped_kbs(&request) {

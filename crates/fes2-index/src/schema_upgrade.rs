@@ -98,17 +98,24 @@ pub(crate) fn future_index_schema_error(found: i64, expected: i64) -> FesError {
     )
 }
 
+fn current_exe_display() -> String {
+    std::env::current_exe()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| "<unknown>".to_owned())
+}
+
 pub(crate) fn future_lease_schema_error(found: i64, expected: i64) -> FesError {
+    let exe = current_exe_display();
     FesError::new(
         ErrorCode::SchemaMismatch,
         format!(
-            "unsupported future SQLite lease DB schema version v{found}; this fes2 {} binary supports up to v{expected}",
+            "unsupported future SQLite lease DB schema version v{found}; this fes2 {} binary ({exe}) supports up to lease_schema=v{expected}",
             env!("CARGO_PKG_VERSION")
         ),
     )
-    .with_suggestion(
-        "Upgrade fes2 to match the lease DB schema version, or stop active workers and remove leases.db in the cache directory.",
-    )
+    .with_suggestion(format!(
+        "Running binary: {exe} (lease_schema=v{expected}). Check for dual fes binaries on PATH (`which -a fes`). Upgrade fes2 to match lease_schema=v{found}, or stop active workers and remove leases.db in the cache directory."
+    ))
 }
 
 pub(crate) fn apply_legacy_schema_upgrades(conn: &Connection) -> Result<(), FesError> {
@@ -477,7 +484,17 @@ mod tests {
         let err_lease = SqliteIndex::open(&lease_dir.join("idx.db")).err().unwrap();
         assert_eq!(err_lease.code, ErrorCode::SchemaMismatch);
         assert!(err_lease.message.contains("v99"));
+        assert!(err_lease.message.contains("lease_schema=v"));
         assert!(err_lease.suggestion().unwrap_or("").contains("leases.db"));
+        assert!(err_lease
+            .suggestion()
+            .unwrap_or("")
+            .contains("which -a fes"));
+        if let Ok(exe) = std::env::current_exe() {
+            let exe_str = exe.display().to_string();
+            assert!(err_lease.message.contains(&exe_str));
+            assert!(err_lease.suggestion().unwrap_or("").contains(&exe_str));
+        }
     }
 
     #[test]

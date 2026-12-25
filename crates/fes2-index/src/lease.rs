@@ -349,7 +349,7 @@ impl SqliteIndex {
     }
 
     pub fn active_lease_for(&self, key: &LeaseKey<'_>) -> Result<Option<LeaseRecord>, FesError> {
-        let Some(conn) = self.lease_conn_ref() else {
+        let Some(conn) = self.lease_conn_ref()? else {
             return Ok(None);
         };
         let row_opt = conn
@@ -377,7 +377,7 @@ impl SqliteIndex {
         &self,
         kb_roots: &[(&str, &str)],
     ) -> Result<Vec<LeaseRecord>, FesError> {
-        let Some(conn) = self.lease_conn_ref() else {
+        let Some(conn) = self.lease_conn_ref()? else {
             return Ok(Vec::new());
         };
         let mut stmt = conn
