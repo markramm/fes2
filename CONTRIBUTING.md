@@ -134,7 +134,11 @@ scripts/heavy_lock -- cargo test --workspace
 cargo run --locked -p fes2-surfaces --bin fes -- -C kb lint --format text
 ```
 
-In CI, a pull request that changes only prose or KB records (`*.md` at the root, in `docs/`, `kb/`, `changelog.d/` or `feedback/`, plus `kb/.kb/meta/*.jsonl`) skips the build matrix and runs only the hygiene, KB lint and doc-test jobs, on Linux. `scripts/ci_scope.py` holds the rule. Any other file runs clippy and all tests on Linux and Windows, as does every push to `main`. `CI Result` reports the outcome in both cases, so it is the check to require in branch protection.
+In CI, a pull request that changes only prose or KB records (`*.md` at the root, in `docs/`, `kb/`, `changelog.d/` or `feedback/`, plus `kb/.kb/meta/*.jsonl`) skips the build matrix and runs only the hygiene, KB lint and doc-test jobs, on Linux. `scripts/ci_scope.py` holds the rule. Any other file runs clippy and all tests on Linux and Windows, as does every push to `main`. `CI Result` reports the outcome in both cases. Branch protection on `main` requires it, and requires the branch to be up to date with `main`, so two pull requests that each pass alone cannot break `main` together.
+
+`.github/workflows/deps.yml` runs `cargo deny` against [`deny.toml`](deny.toml) when dependencies change and once a week: known vulnerabilities, yanked versions, licences and sources. It is separate from `CI Result`. A new licence fails until it is added to `deny.toml`.
+
+`.github/workflows/release.yml` builds nothing for publication unless the tag equals the workspace version in `Cargo.toml` and `CI Result` passed on the tagged commit.
 
 The same tests run on macOS in a separate workflow, `macOS (advisory)`, which `CI Result` does not wait for: GitHub often has no Mac free, and the job then ends with "not acquired by Runner" without testing anything. If it ran and a test failed, treat that as a real failure. Before a release, make sure it passed on the commit you will tag; re-run it if it never started.
 

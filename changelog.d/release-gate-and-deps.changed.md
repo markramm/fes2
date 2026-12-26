@@ -1,0 +1,1 @@
+The release workflow refuses a tag that does not match the version in `Cargo.toml`, or a commit that did not pass `CI Result`. A new `Dependencies` workflow runs `cargo deny` on dependency changes and weekly.
