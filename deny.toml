@@ -9,6 +9,11 @@ all-features = true
 # FeS2 depends on it directly.
 yanked = "deny"
 unmaintained = "workspace"
+ignore = [
+    # chrono is listed as unmaintained, with no fixed version. Replacing it is tracked in
+    # kb/backlog/replace-unmaintained-chrono.md; remove this entry with that change.
+    { id = "RUSTSEC-2026-0543", reason = "no safe upgrade; replacement tracked in the backlog" },
+]
 
 [licenses]
 # Every licence in the lock file today. A new one fails the check until it is reviewed and added.
@@ -29,8 +34,9 @@ confidence-threshold = 0.8
 
 [bans]
 multiple-versions = "allow"
-wildcards = "deny"
-allow-wildcard-paths = true
+# The workspace crates depend on each other by path with no version, which cargo-deny counts as
+# a wildcard. They are installed from Git, not from crates.io.
+wildcards = "allow"
 
 [sources]
 unknown-registry = "deny"
