@@ -95,7 +95,7 @@ use clap::FromArgMatches;
 use cli_args::{Cli, Commands, MetaSubcommand, OutputFormat, SkillSubcommand};
 use cli_convert::into_engine_request;
 use fes2_engine::Engine;
-use fes2_model::{FesError, Outcome, Request};
+use fes2_model::{ErrorCode, FesError, Outcome, Request};
 use render::{render_error, render_outcome_with_view, RenderView};
 use std::io::{ErrorKind, IsTerminal, Write};
 use std::path::Path;
@@ -250,10 +250,7 @@ fn execute_engine_command(mut cmd: Commands, verbose: bool, ctx: &TransportCtx<'
         Ok(outcome) => render_and_exit_outcome(outcome, ctx.format, view),
         Err(err) => {
             if let Some(reqs) = get_many_fallback {
-                if matches!(
-                    err.code,
-                    fes2_model::ErrorCode::Ambiguous | fes2_model::ErrorCode::NotFound
-                ) {
+                if matches!(err.code, ErrorCode::Ambiguous | ErrorCode::NotFound) {
                     return cli_query_batch::execute_get_many_tolerant(
                         &reqs,
                         &principal,
@@ -312,10 +309,16 @@ fn render_and_exit_outcome(outcome: Outcome, format: OutputFormat, view: RenderV
         let _ = writeln!(std::io::stderr().lock(), "{summary}");
     }
     let rendered = render_outcome_with_view(&outcome, format, view);
-    if (!rendered.is_empty() || !matches!(format, OutputFormat::Ids | OutputFormat::Jsonl))
-        && !write_stdout_line(&rendered)
-    {
-        return 0;
+    if !rendered.is_empty() || !matches!(format, OutputFormat::Ids | OutputFormat::Jsonl) {
+        match try_write_stdout_line(&rendered) {
+            Ok(true) => {}
+            Ok(false) => return 0,
+            Err(e) => {
+                let err = FesError::new(ErrorCode::IoError, format!("failed writing output: {e}"));
+                emit_error(&err, format);
+                return err.code.exit_category().exit_code();
+            }
+        }
     }
     if let Outcome::Lint(lint) = &outcome {
         if lint.error_count > 0 {
@@ -568,13 +571,17 @@ fn run_cli_serve_command(serve: &cli_args::ServeArgs, cwd: &Path, format: Output
 }
 
 /// BrokenPipe-safe stdout writer so `fes query ... | head -n 1` exits 0 cleanly without panicking.
-fn write_stdout_line(text: &str) -> bool {
-    let mut out = std::io::stdout().lock();
-    match writeln!(out, "{text}") {
-        Ok(()) => true,
-        Err(e) if e.kind() == ErrorKind::BrokenPipe => false,
-        Err(_) => false,
+/// `Ok(false)` is a closed pipe, which stays quiet; `Err` is any other failure, such as a full disk.
+fn try_write_stdout_line(text: &str) -> std::io::Result<bool> {
+    match writeln!(std::io::stdout().lock(), "{text}") {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == ErrorKind::BrokenPipe => Ok(false),
+        Err(e) => Err(e),
     }
+}
+
+fn write_stdout_line(text: &str) -> bool {
+    try_write_stdout_line(text).unwrap_or(false)
 }
 
 fn emit_error(err: &FesError, format: OutputFormat) {

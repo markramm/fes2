@@ -1,0 +1,1 @@
+HTTP RPC and Unix-socket requests refuse a field the op does not define, with `INVALID_ARGUMENT` naming it. Before, a misspelled `expect_hash` was ignored and the patch was written without its conflict check.

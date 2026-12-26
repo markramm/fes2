@@ -37,7 +37,11 @@ All structured surfaces serialize `FesError` with `SCREAMING_SNAKE_CASE` error c
 
 ## 2. HTTP `/api/v2/rpc` & Unix Socket `RpcEnvelope`
 
-Requests use tagged `{"op": "<snake_case>", "params": { ... }}` JSON:
+Requests use tagged `{"op": "<snake_case>", "params": { ... }}` JSON. A field in `params` that the op does not define fails with `INVALID_ARGUMENT` and names the field; it is never ignored, so `expectHash` for `expect_hash` cannot skip a conflict check.
+
+The CLI sends a request to a running daemon when it finds one. If the request was sent and no answer came back (a timeout, a closed connection), a read runs again locally. A write does not: it fails with `IO_ERROR`, `retryable: false`, and a message that the daemon may have applied it, so the caller checks before retrying.
+
+Ops and their params:
 
 - **Query (`op: "query"`):**
   - `mode`: `"lexical"` (default) | `"semantic"` | `"hybrid"`

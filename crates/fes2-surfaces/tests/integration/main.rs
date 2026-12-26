@@ -44,6 +44,8 @@ mod format_contract_ids_files_titles;
 mod frontdoor_static_orient_cli;
 #[path = "../hallway_surfaces_polish.rs"]
 mod hallway_surfaces_polish;
+#[path = "../hardening_write_safety.rs"]
+mod hardening_write_safety;
 #[path = "../m2a_daemon_mcp_integration.rs"]
 mod m2a_daemon_mcp_integration;
 #[path = "../m2b2_surfaces_query.rs"]

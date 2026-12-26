@@ -8,6 +8,8 @@ mod m2b3_graph_model;
 mod pyrite_conformance_vectors;
 #[path = "../pyrite_meta_ledger_vectors.rs"]
 mod pyrite_meta_ledger_vectors;
+#[path = "../request_unknown_fields.rs"]
+mod request_unknown_fields;
 #[path = "../schema_claimable_validation.rs"]
 mod schema_claimable_validation;
 #[path = "../where_clause_tests.rs"]

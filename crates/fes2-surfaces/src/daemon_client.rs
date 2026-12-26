@@ -16,6 +16,18 @@ use std::time::Duration;
 #[cfg(unix)]
 static CLI_NO_DAEMON: AtomicBool = AtomicBool::new(false);
 
+/// Why a daemon round trip produced no usable result. The stage decides whether running the
+/// request locally as well is safe.
+#[cfg(unix)]
+enum DaemonFailure {
+    /// Nothing reached the daemon, so it cannot have acted on the request.
+    NotSent(FesError),
+    /// The request was sent and no valid answer came back. The daemon may still apply it.
+    NoAnswer(FesError),
+    /// The daemon ran the request and answered with this error.
+    Answered(FesError),
+}
+
 pub(crate) fn set_cli_no_daemon(disabled: bool) {
     #[cfg(unix)]
     CLI_NO_DAEMON.store(disabled, Ordering::Relaxed);
@@ -56,17 +68,43 @@ pub fn try_execute_via_daemon(
         return match execute_over_unix_socket(&explicit_sock, cwd, principal, request) {
             Ok(Some(outcome)) => Some(Ok(outcome)),
             Ok(None) => None,
-            Err(err) => Some(Err(err)),
+            Err(DaemonFailure::NotSent(err) | DaemonFailure::Answered(err)) => Some(Err(err)),
+            Err(DaemonFailure::NoAnswer(err)) => Some(Err(unanswered_error(err, request))),
         };
     }
 
     let discovered_sock = crate::daemon_registry::discover_matching_socket(cwd)?;
+    let read_only = fes2_engine::is_read_only_request(request);
     match execute_over_unix_socket(&discovered_sock, cwd, principal, request) {
         Ok(Some(outcome)) => Some(Ok(outcome)),
-        Ok(None) => None,
-        Err(err) if err.code == ErrorCode::IoError => None,
-        Err(err) => Some(Err(err)),
+        Ok(None) | Err(DaemonFailure::NotSent(_)) => None,
+        // A read can run again locally. A write cannot: the daemon may have applied it, or may
+        // still apply it, and a local run would then apply it twice.
+        Err(DaemonFailure::NoAnswer(_)) if read_only => None,
+        Err(DaemonFailure::NoAnswer(err)) => Some(Err(unanswered_error(err, request))),
+        Err(DaemonFailure::Answered(err)) if read_only && err.code == ErrorCode::IoError => None,
+        Err(DaemonFailure::Answered(err)) => Some(Err(err)),
     }
+}
+
+/// Says that a write sent to a silent daemon may have been applied, so the caller checks before
+/// retrying. A read is returned unchanged.
+#[cfg(unix)]
+fn unanswered_error(err: FesError, request: &Request) -> FesError {
+    if fes2_engine::is_read_only_request(request) {
+        return err;
+    }
+    FesError::new(
+        ErrorCode::IoError,
+        format!(
+            "{}; the daemon may have applied this write, or may still apply it, so it was not run again locally",
+            err.message
+        ),
+    )
+    .with_retryable(false)
+    .with_suggestion(
+        "Check whether the change landed before retrying (for example `fes get <id>` or `fes meta list <id>`). Pass `--no-daemon` to run without the daemon.",
+    )
 }
 
 #[cfg(unix)]
@@ -75,9 +113,10 @@ fn execute_over_unix_socket(
     cwd: &Path,
     principal: &Principal,
     request: &Request,
-) -> Result<Option<Outcome>, FesError> {
+) -> Result<Option<Outcome>, DaemonFailure> {
     let stream = UnixStream::connect(sock_path).map_err(|e| {
-        FesError::new(
+        DaemonFailure::NotSent(
+            FesError::new(
             ErrorCode::IoError,
             format!(
                 "failed connecting to FES2_DAEMON_SOCKET '{}': {e}",
@@ -86,6 +125,7 @@ fn execute_over_unix_socket(
         )
         .with_suggestion(
             "Ensure `fes serve --socket ...` is running, unset `FES2_DAEMON_SOCKET`, or pass `FES2_NO_DAEMON=1`.",
+        ),
         )
     })?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
@@ -102,7 +142,7 @@ fn write_wire_request(
     cwd: &Path,
     principal: &Principal,
     request: &Request,
-) -> Result<(), FesError> {
+) -> Result<(), DaemonFailure> {
     let library_override = std::env::var("FES2_LIBRARY")
         .ok()
         .map(|s| s.trim().to_owned())
@@ -113,55 +153,61 @@ fn write_wire_request(
         library_override,
         request: request.clone(),
     };
+    // An encoding failure is the caller's request, not the transport: report it as answered so
+    // it is shown and not retried locally.
     let line = serde_json::to_string(&wire).map_err(|e| {
-        FesError::new(
+        DaemonFailure::Answered(FesError::new(
             ErrorCode::InvalidArgument,
             format!("failed encoding daemon request: {e}"),
-        )
+        ))
     })?;
     let mut writer = stream.try_clone().map_err(|e| {
-        FesError::new(
+        DaemonFailure::NotSent(FesError::new(
             ErrorCode::IoError,
             format!(
                 "failed cloning daemon socket stream '{}': {e}",
                 sock_path.display()
             ),
-        )
+        ))
     })?;
     writeln!(writer, "{line}")
         .and_then(|()| writer.flush())
         .map_err(|e| {
-            FesError::new(
+            // Part of the line may have arrived, so treat it as sent.
+            DaemonFailure::NoAnswer(FesError::new(
                 ErrorCode::IoError,
                 format!(
                     "failed writing request to FES2_DAEMON_SOCKET '{}': {e}",
                     sock_path.display()
                 ),
-            )
+            ))
         })
 }
 
 #[cfg(unix)]
-fn read_wire_response(stream: UnixStream, sock_path: &Path) -> Result<Option<Outcome>, FesError> {
+fn read_wire_response(
+    stream: UnixStream,
+    sock_path: &Path,
+) -> Result<Option<Outcome>, DaemonFailure> {
     let mut reader = BufReader::new(stream);
     let mut resp_line = String::new();
     if let Err(e) = reader.read_line(&mut resp_line) {
-        return Err(FesError::new(
+        return Err(DaemonFailure::NoAnswer(FesError::new(
             ErrorCode::IoError,
             format!(
                 "failed reading response from FES2_DAEMON_SOCKET '{}': {e}",
                 sock_path.display()
             ),
-        ));
+        )));
     }
     if resp_line.trim().is_empty() {
-        return Err(FesError::new(
+        return Err(DaemonFailure::NoAnswer(FesError::new(
             ErrorCode::IoError,
             format!(
                 "FES2_DAEMON_SOCKET '{}' closed connection without a response",
                 sock_path.display()
             ),
-        ));
+        )));
     }
     if let Ok(val) = serde_json::from_str::<serde_json::Value>(&resp_line) {
         if val
@@ -173,21 +219,21 @@ fn read_wire_response(stream: UnixStream, sock_path: &Path) -> Result<Option<Out
         }
     }
     let env = RpcEnvelope::from_json_str(&resp_line).map_err(|err| {
-        FesError::new(
+        DaemonFailure::NoAnswer(FesError::new(
             ErrorCode::IoError,
             format!(
                 "invalid response from FES2_DAEMON_SOCKET '{}': {}",
                 sock_path.display(),
                 err.message
             ),
-        )
+        ))
     })?;
     if env.ok {
         let outcome = env.result.ok_or_else(|| {
-            FesError::new(
+            DaemonFailure::NoAnswer(FesError::new(
                 ErrorCode::IoError,
                 "daemon response ok=true is missing result payload",
-            )
+            ))
         })?;
         Ok(Some(outcome))
     } else {
@@ -197,6 +243,6 @@ fn read_wire_response(stream: UnixStream, sock_path: &Path) -> Result<Option<Out
                 "daemon response ok=false is missing error payload",
             )
         });
-        Err(err)
+        Err(DaemonFailure::Answered(err))
     }
 }
