@@ -1,7 +1,7 @@
 //! SQLite projection and read helpers for active `.kb/meta/` `durable_claim` state.
 
-use crate::schema_sql::SqliteIndex;
-use crate::sync_entry::{dt_to_sortable_ns, sql_err};
+use crate::schema::sql::SqliteIndex;
+use crate::sync::entry::{dt_to_sortable_ns, sql_err};
 use chrono::{DateTime, Utc};
 use fes2_model::{EntryId, FesError, MetaKind, MetaRecord};
 use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection};
@@ -282,7 +282,7 @@ pub(crate) fn replace_entry_meta_and_durable_claim(
     match crate::fs_scan::read_file_nofollow_to_bytes(&mf.abs_path) {
         Ok(raw) => {
             let ledger = fes2_model::parse_meta_jsonl_bytes_tolerant(&raw);
-            crate::sync_links::insert_meta_records(tx, kb, eid_str, &ledger.active_records)?;
+            crate::sync::links::insert_meta_records(tx, kb, eid_str, &ledger.active_records)?;
             upsert_durable_claim_for_entry(tx, kb, eid_str, &ledger.active_records)?;
             if let Some(first) = ledger.skipped_lines.first() {
                 warnings.push(format!(

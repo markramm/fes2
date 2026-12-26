@@ -1,4 +1,4 @@
-use crate::schema_sql::SqliteIndex;
+use crate::schema::sql::SqliteIndex;
 pub(crate) use fes2_model::safe_fs::{read_file_nofollow_to_bytes, read_file_nofollow_to_string};
 use fes2_model::{EntryId, ErrorCode, FesError, KbSchema, MetaRecord};
 use std::path::{Path, PathBuf};
@@ -14,7 +14,7 @@ pub(crate) struct DiskFileStat {
     pub(crate) mtime_ns: i64,
     pub(crate) size: i64,
     /// Content hash, taken before the file is indexed, when `mtime_ns` is too recent to tell this
-    /// content from a later write (see [`crate::sync_racy`]). Empty when the timestamp is enough.
+    /// content from a later write (see [`crate::sync::racy`]). Empty when the timestamp is enough.
     pub(crate) racy_hash: String,
 }
 
@@ -234,8 +234,8 @@ fn stat_for_path(base: &Path, abs_path: PathBuf, meta: &std::fs::Metadata) -> Di
         .and_then(|d| i64::try_from(d.as_nanos()).ok())
         .unwrap_or(0);
     let size = i64::try_from(meta.len()).unwrap_or(0);
-    let racy_hash = if crate::sync_racy::is_racy(mtime_ns) {
-        crate::sync_racy::hash_file(&abs_path)
+    let racy_hash = if crate::sync::racy::is_racy(mtime_ns) {
+        crate::sync::racy::hash_file(&abs_path)
     } else {
         String::new()
     };
@@ -320,7 +320,7 @@ pub fn canonical_index_dump(index: &SqliteIndex) -> Result<String, FesError> {
     }
 
     append_edge_and_rel_dump(conn, &mut lines)?;
-    crate::protocol_store::append_protocol_dump_lines(conn, &mut lines)?;
+    crate::protocol::store::append_protocol_dump_lines(conn, &mut lines)?;
     let mut s6 = conn
         .prepare(
             "SELECT kb, id, seq, record_id, ts_ns, kind FROM idx_meta_record ORDER BY kb, id, seq",

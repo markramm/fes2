@@ -1,4 +1,4 @@
-use crate::schema_sql::SqliteIndex;
+use crate::schema::sql::SqliteIndex;
 use fes2_model::{ErrorCode, FesError, SpanInfo};
 use rusqlite::{params, OptionalExtension};
 use std::collections::BTreeMap;

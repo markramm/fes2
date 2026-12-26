@@ -1,0 +1,166 @@
+//! Rendering helpers for `QueryOutcome` filter/truncation transparency and `EntryOutline` views.
+//!
+//! Every inline string is sanitized via `sanitize_terminal_inline` (`s_in`) for human formats.
+
+use crate::render::sanitize::sanitize_terminal_inline as s_in;
+use fes2_model::{EntryHit, EntryOutline, QueryOutcome};
+
+fn join_sanitized(items: &[String]) -> String {
+    items.iter().map(|s| s_in(s)).collect::<Vec<_>>().join(", ")
+}
+
+pub(crate) fn hit_model_truncation_tag(hit: &EntryHit) -> &'static str {
+    if hit.body_truncated_by_model {
+        " [body_truncated_by_model]"
+    } else {
+        ""
+    }
+}
+
+pub(crate) fn append_query_transparency_text(lines: &mut Vec<String>, q: &QueryOutcome) {
+    if !q.filters_applied.is_empty() {
+        lines.push(format!("filters: {}", join_sanitized(&q.filters_applied)));
+    }
+    if !q.filters_dropped.is_empty() {
+        lines.push(format!(
+            "filters_dropped: {}",
+            join_sanitized(&q.filters_dropped)
+        ));
+    }
+    if let Some(trunc) = &q.truncated_by {
+        lines.push(format!(
+            "truncated_by: {} (showing {}/{})",
+            s_in(trunc),
+            q.hits.len(),
+            q.total
+        ));
+    }
+    if q.body_truncated_by_model {
+        lines.push(
+            "note: one or more hits had body_truncated_by_model=true (chunked/windowed for model)"
+                .to_owned(),
+        );
+    }
+}
+
+pub(crate) fn append_query_transparency_markdown(lines: &mut Vec<String>, q: &QueryOutcome) {
+    if !q.filters_applied.is_empty() {
+        lines.push(format!(
+            "- Filters applied: `{}`",
+            q.filters_applied
+                .iter()
+                .map(|s| s_in(s))
+                .collect::<Vec<_>>()
+                .join("`, `")
+        ));
+    }
+    if !q.filters_dropped.is_empty() {
+        lines.push(format!(
+            "- Filters dropped: `{}`",
+            q.filters_dropped
+                .iter()
+                .map(|s| s_in(s))
+                .collect::<Vec<_>>()
+                .join("`, `")
+        ));
+    }
+    if let Some(trunc) = &q.truncated_by {
+        lines.push(format!(
+            "- Truncated by: `{}` ({}/{})",
+            s_in(trunc),
+            q.hits.len(),
+            q.total
+        ));
+    }
+    if q.body_truncated_by_model {
+        lines.push("- Body truncated by model: `true`".to_owned());
+    }
+}
+
+pub(crate) fn render_entry_outline_text(lines: &mut Vec<String>, outline: &EntryOutline) {
+    lines.push(format!(
+        "outline: {} lines, {} bytes ({} headings, {} block anchors)",
+        outline.total_lines,
+        outline.total_bytes,
+        outline.headings.len(),
+        outline.block_anchors.len()
+    ));
+    if !outline.headings.is_empty() {
+        lines.push("headings:".to_owned());
+        for h in &outline.headings {
+            let hashes = "#".repeat(usize::from(h.level.clamp(1, 6)));
+            let anchor_tag = h
+                .anchor
+                .as_deref()
+                .map(|a| format!(" (#{})", s_in(a)))
+                .unwrap_or_default();
+            lines.push(format!(
+                "  {hashes} {} [L{}-L{}]{anchor_tag}",
+                s_in(&h.text),
+                h.start_line,
+                h.end_line
+            ));
+        }
+    }
+    if !outline.block_anchors.is_empty() {
+        lines.push("block_anchors:".to_owned());
+        for b in &outline.block_anchors {
+            let span = if b.start_line == b.end_line {
+                format!("L{}", b.line)
+            } else {
+                format!("L{}-L{}", b.start_line, b.end_line)
+            };
+            lines.push(format!(
+                "  ^{} [{span}]: {}",
+                s_in(&b.block_id),
+                s_in(&b.preview)
+            ));
+        }
+    }
+}
+
+pub(crate) fn render_entry_outline_markdown(lines: &mut Vec<String>, outline: &EntryOutline) {
+    lines.push(format!(
+        "- Outline: {} lines, {} bytes ({} headings, {} block anchors)",
+        outline.total_lines,
+        outline.total_bytes,
+        outline.headings.len(),
+        outline.block_anchors.len()
+    ));
+    if !outline.headings.is_empty() {
+        lines.push(String::new());
+        lines.push("## Headings".to_owned());
+        lines.push(String::new());
+        for h in &outline.headings {
+            let hashes = "#".repeat(usize::from(h.level.clamp(1, 6)));
+            let anchor_tag = h
+                .anchor
+                .as_deref()
+                .map(|a| format!(" (`#{}`)", s_in(a)))
+                .unwrap_or_default();
+            lines.push(format!(
+                "- `{hashes} {}` [L{}-L{}]{anchor_tag}",
+                s_in(&h.text),
+                h.start_line,
+                h.end_line
+            ));
+        }
+    }
+    if !outline.block_anchors.is_empty() {
+        lines.push(String::new());
+        lines.push("## Block Anchors".to_owned());
+        lines.push(String::new());
+        for b in &outline.block_anchors {
+            let span = if b.start_line == b.end_line {
+                format!("L{}", b.line)
+            } else {
+                format!("L{}-L{}", b.start_line, b.end_line)
+            };
+            lines.push(format!(
+                "- `^{}` [{span}]: {}",
+                s_in(&b.block_id),
+                s_in(&b.preview)
+            ));
+        }
+    }
+}
