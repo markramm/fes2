@@ -1,3 +1,5 @@
+//! Authorization seam: an [`Authorizer`] decides, and [`ScopedLibrary`] is the library as one principal may see it.
+
 use crate::library::{KbHandle, LibraryContext};
 use fes2_model::{AuthMode, Capability, ErrorCode, FesError, Principal, ReadScope, UnreadableKb};
 use std::path::Path;
@@ -51,7 +53,7 @@ impl<'a> ScopedLibrary<'a> {
 
     pub fn archives(
         &self,
-    ) -> std::collections::BTreeMap<String, &'a crate::library_archives::ConfiguredArchiveRoot>
+    ) -> std::collections::BTreeMap<String, &'a crate::library::archives::ConfiguredArchiveRoot>
     {
         self.ctx
             .archives()
@@ -68,7 +70,7 @@ impl<'a> ScopedLibrary<'a> {
     pub fn archive(
         &self,
         name: &str,
-    ) -> Option<&'a crate::library_archives::ConfiguredArchiveRoot> {
+    ) -> Option<&'a crate::library::archives::ConfiguredArchiveRoot> {
         self.ctx.archive(name).filter(|root| {
             root.owner_kb
                 .as_deref()
@@ -81,7 +83,7 @@ impl<'a> ScopedLibrary<'a> {
     pub fn archives_for_kb(
         &self,
         kb_name: &str,
-    ) -> std::collections::BTreeMap<String, &'a crate::library_archives::ConfiguredArchiveRoot>
+    ) -> std::collections::BTreeMap<String, &'a crate::library::archives::ConfiguredArchiveRoot>
     {
         let mut out = std::collections::BTreeMap::new();
         if !self.permits(kb_name, Capability::Read) {
@@ -107,7 +109,7 @@ impl<'a> ScopedLibrary<'a> {
         &self,
         kb_name: &str,
         name: &str,
-    ) -> Option<&'a crate::library_archives::ConfiguredArchiveRoot> {
+    ) -> Option<&'a crate::library::archives::ConfiguredArchiveRoot> {
         if !self.permits(kb_name, Capability::Read) {
             return None;
         }

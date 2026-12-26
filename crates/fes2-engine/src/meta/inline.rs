@@ -1,0 +1,441 @@
+//! Inverse operation (`fes meta inline` and `fes migrate --inline`): writes declared
+//! `.kb/meta/<encoded>.jsonl` fields and split sub-keys back into entry frontmatter so
+//! extract -> inline round-trips every entry to an equal parsed YAML value (ADR-0055).
+
+use crate::authz::ScopedLibrary;
+use crate::files::lock::{atomic_write_str, copy_non_entry_files, KbWriteLock};
+use crate::library::KbHandle;
+use crate::meta::require_supported_meta_format_for_write;
+use crate::migrate::io::{
+    copy_existing_meta_files, resolve_contained_dest_dir, write_library_toml_entries,
+};
+use crate::migrate::util::{collect_markdown_files, diff_label};
+use crate::migrate::DiscoveredKb;
+use crate::read::locate_entry;
+use crate::undo_log::UndoLog;
+use crate::write::paths::resolve_contained_md_path;
+use fes2_index::SqliteIndex;
+use fes2_model::{
+    parse_meta_jsonl_bytes_tolerant, rebuild_meta_fields, Capability, EntryId, ErrorCode, FesError,
+    KbSchema, MetaFieldDecl, MetaInlineOutcome, MetaInlineRequest, MetaRebuildDiagnostic,
+    MetaRecord, MigrateOutcome, MigrateRequest, PatchOp,
+};
+use fes2_patch::{apply_patch_ops, parse_entry_lenient, render_unified_diff};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+/// Result of inlining declared meta fields back into a single Markdown document.
+pub struct InlineEntryResult {
+    pub content: String,
+    pub changed: bool,
+    pub inlined_fields: Vec<String>,
+    pub stale_records: Vec<MetaRebuildDiagnostic>,
+    pub orphaned_records: Vec<MetaRebuildDiagnostic>,
+}
+
+/// Pure core helper: rebuilds declared `meta_fields` from `records` and patches them back into
+/// `raw_str` frontmatter byte-preservingly.
+pub fn inline_entry_markdown(
+    entry_id: &str,
+    raw_str: &str,
+    records: &[MetaRecord],
+    declared: &[MetaFieldDecl],
+) -> Result<InlineEntryResult, FesError> {
+    if declared.is_empty() || records.is_empty() {
+        return Ok(InlineEntryResult {
+            content: raw_str.to_owned(),
+            changed: false,
+            inlined_fields: Vec::new(),
+            stale_records: Vec::new(),
+            orphaned_records: Vec::new(),
+        });
+    }
+    let parsed = parse_entry_lenient(raw_str, entry_id)?;
+    let rebuilt = rebuild_meta_fields(&parsed.fields, records, declared);
+    let mut ops = Vec::new();
+    let mut inlined_fields = Vec::new();
+    for (field, val) in rebuilt.fields {
+        if parsed.fields.get(&field) != Some(&val) {
+            inlined_fields.push(field.clone());
+            ops.push(PatchOp::Set { field, value: val });
+        }
+    }
+    if ops.is_empty() {
+        return Ok(InlineEntryResult {
+            content: raw_str.to_owned(),
+            changed: false,
+            inlined_fields,
+            stale_records: rebuilt.stale_records,
+            orphaned_records: rebuilt.orphaned_records,
+        });
+    }
+    let patched = apply_patch_ops(raw_str, &ops)?;
+    Ok(InlineEntryResult {
+        content: patched.content,
+        changed: patched.changed,
+        inlined_fields,
+        stale_records: rebuilt.stale_records,
+        orphaned_records: rebuilt.orphaned_records,
+    })
+}
+
+/// Executes `Request::MetaInline` (`fes meta inline`) across a single entry, a KB, or the library.
+pub fn exec_meta_inline(
+    scoped: &ScopedLibrary<'_>,
+    index: &mut SqliteIndex,
+    req: &MetaInlineRequest,
+) -> Result<MetaInlineOutcome, FesError> {
+    let mut outcome = MetaInlineOutcome {
+        library: scoped.library_name().to_owned(),
+        dry_run: req.dry_run,
+        ..MetaInlineOutcome::default()
+    };
+
+    if let Some(raw_id) = req.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let (handle, clean_id, rel_path) =
+            locate_entry(scoped, index, req.kb.as_deref(), raw_id, Capability::Write)?;
+        let _guard = (!req.dry_run)
+            .then(|| KbWriteLock::acquire(handle))
+            .transpose()?;
+        require_supported_meta_format_for_write(handle)?;
+        outcome.kbs_processed.push(handle.name().to_owned());
+        inline_single_entry(handle, &clean_id, &rel_path, req.dry_run, &mut outcome)?;
+        if !req.dry_run && outcome.entries_updated > 0 {
+            index.sync_kb(&handle.as_disk_source())?;
+        }
+        return Ok(outcome);
+    }
+
+    let handles: Vec<&KbHandle> = match req.kb.as_deref() {
+        Some(kb) => vec![scoped.resolve_kb_for(Some(kb), Capability::Write)?],
+        None => scoped.authorized_handles(Capability::Write),
+    };
+
+    for handle in handles {
+        if handle.schema().has_unsupported_meta_format() {
+            if let Some(msg) = handle
+                .schema()
+                .unsupported_meta_format_warning(handle.name())
+            {
+                outcome.warnings.push(msg);
+            }
+            continue;
+        }
+        let _guard = (!req.dry_run)
+            .then(|| KbWriteLock::acquire(handle))
+            .transpose()?;
+        outcome.kbs_processed.push(handle.name().to_owned());
+        let mut md_files = Vec::new();
+        collect_markdown_files(
+            handle.root_dir(),
+            handle.root_dir(),
+            &handle.schema().ignore_globs,
+            &mut md_files,
+        )?;
+        md_files.sort();
+        let before_updated = outcome.entries_updated;
+        for rel_pb in md_files {
+            let rel_str = rel_pb.to_string_lossy().replace('\\', "/");
+            let raw = handle.read_entry_raw(&rel_str)?;
+            let fallback_id = fes2_model::EntryId::from_rel_path(&rel_str);
+            let parsed = parse_entry_lenient(&raw, &fallback_id)?;
+            let eid_str = parsed
+                .fields
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&fallback_id)
+                .to_owned();
+            inline_single_entry(handle, &eid_str, &rel_str, req.dry_run, &mut outcome)?;
+        }
+        if !req.dry_run && outcome.entries_updated > before_updated {
+            index.sync_kb(&handle.as_disk_source())?;
+        }
+    }
+    Ok(outcome)
+}
+
+fn inline_single_entry(
+    handle: &KbHandle,
+    clean_id: &str,
+    rel_path: &str,
+    dry_run: bool,
+    outcome: &mut MetaInlineOutcome,
+) -> Result<(), FesError> {
+    outcome.entries_scanned += 1;
+    let raw = handle.read_entry_raw(rel_path)?;
+    let parsed = parse_entry_lenient(&raw, clean_id)?;
+    let entry_type = parsed
+        .fields
+        .get("type")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("note");
+    let declared = handle.schema().effective_meta_fields(Some(entry_type));
+    if declared.is_empty() {
+        return Ok(());
+    }
+    let eid = EntryId::parse_lenient(clean_id)?;
+    let ledger = handle.read_meta_ledger(&eid)?;
+    if ledger.all_records.is_empty() && ledger.skipped_lines.is_empty() {
+        return Ok(());
+    }
+    for skipped in ledger.skipped_lines {
+        outcome.warnings.push(format!(
+            "{}:{}: skipped malformed meta JSONL line {}: {}",
+            handle.name(),
+            clean_id,
+            skipped.line_number,
+            skipped.error
+        ));
+    }
+    let res = inline_entry_markdown(clean_id, &raw, &ledger.active_records, &declared)?;
+    outcome.stale_records.extend(res.stale_records);
+    outcome.orphaned_records.extend(res.orphaned_records);
+    if !res.changed {
+        return Ok(());
+    }
+    outcome.entries_updated += 1;
+    for field in res.inlined_fields {
+        *outcome.inlined_fields.entry(field).or_insert(0) += 1;
+    }
+    if dry_run {
+        outcome
+            .diffs
+            .push(render_unified_diff(rel_path, &raw, &res.content));
+    } else {
+        let abs = resolve_contained_md_path(handle, rel_path, "inline")?;
+        atomic_write_str(&abs, &res.content)?;
+    }
+    Ok(())
+}
+
+/// Executes `fes migrate --inline` on discovered KB directories (reusing `inline_entry_markdown`).
+pub(crate) fn exec_migrate_inline(
+    req: &MigrateRequest,
+    kbs: &[DiscoveredKb],
+    multi_kb: bool,
+) -> Result<MigrateOutcome, FesError> {
+    let mut outcome = MigrateOutcome {
+        source: req.source.to_string_lossy().into_owned(),
+        output_dir: req.out.as_ref().map(|p| p.to_string_lossy().into_owned()),
+        dry_run: req.dry_run,
+        in_place: req.in_place,
+        ..MigrateOutcome::default()
+    };
+
+    let mut undo = UndoLog::new();
+    let res = exec_migrate_inline_tracked(req, kbs, multi_kb, &mut outcome, &mut undo);
+    match res {
+        Ok(()) => {
+            undo.commit();
+            Ok(outcome)
+        }
+        Err(err) => Err(undo.attach_rollback_to_error(err)),
+    }
+}
+
+fn exec_migrate_inline_tracked(
+    req: &MigrateRequest,
+    kbs: &[DiscoveredKb],
+    multi_kb: bool,
+    outcome: &mut MigrateOutcome,
+    undo: &mut UndoLog,
+) -> Result<(), FesError> {
+    if !req.dry_run {
+        if let Some(out_root) = &req.out {
+            undo.create_dir_all_tracked(out_root)?;
+        }
+    }
+    let mut written_kbs: Vec<(String, std::path::PathBuf)> = Vec::new();
+    for kb in kbs {
+        if inline_one_migrate_kb(req, kb, multi_kb, outcome, undo)? {
+            written_kbs.push((kb.name.clone(), kb.rel_dir.clone()));
+        }
+    }
+
+    if !req.dry_run && multi_kb {
+        if let Some(out_root) = &req.out {
+            let refs: Vec<(&str, &Path)> = written_kbs
+                .iter()
+                .map(|(n, p)| (n.as_str(), p.as_path()))
+                .collect();
+            write_library_toml_entries(&req.source, out_root, &refs, undo)?;
+        }
+    }
+    Ok(())
+}
+
+fn inline_one_migrate_kb(
+    req: &MigrateRequest,
+    kb: &DiscoveredKb,
+    multi_kb: bool,
+    outcome: &mut MigrateOutcome,
+    undo: &mut UndoLog,
+) -> Result<bool, FesError> {
+    let kb_yaml_path = kb.source_dir.join("kb.yaml");
+    let schema = if kb_yaml_path.is_file() {
+        let raw = std::fs::read_to_string(&kb_yaml_path).map_err(|e| {
+            FesError::new(
+                ErrorCode::IoError,
+                format!("failed reading '{}': {e}", kb_yaml_path.display()),
+            )
+        })?;
+        KbSchema::parse_yaml(&raw)?
+    } else {
+        KbSchema::schemaless(&kb.name)
+    };
+    if let Some(msg) = schema.unsupported_meta_format_warning(&kb.name) {
+        outcome.warnings.push(msg);
+        return Ok(false);
+    }
+    let dest_dir = match &req.out {
+        Some(out_root) => resolve_contained_dest_dir(out_root, &kb.rel_dir, &kb.name)?,
+        None => kb.source_dir.clone(),
+    };
+    let mut md_files = Vec::new();
+    collect_markdown_files(
+        &kb.source_dir,
+        &kb.source_dir,
+        &schema.ignore_globs,
+        &mut md_files,
+    )?;
+    md_files.sort();
+    if !req.dry_run && !req.in_place {
+        undo.create_dir_all_tracked(&dest_dir)?;
+        let canon = std::fs::canonicalize(&kb.source_dir).unwrap_or_else(|_| kb.source_dir.clone());
+        copy_non_entry_files(
+            &canon,
+            &kb.source_dir,
+            &dest_dir,
+            &schema.ignore_globs,
+            Some(undo),
+        )?;
+        copy_existing_meta_files(&kb.source_dir, &dest_dir, undo)?;
+        if kb_yaml_path.is_file() {
+            let raw_yaml = std::fs::read(&kb_yaml_path)
+                .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
+            undo.write_file_atomic(&dest_dir.join("kb.yaml"), &raw_yaml)?;
+        }
+    }
+    let mut kb_inlined: BTreeMap<String, usize> = BTreeMap::new();
+    for rel_pb in md_files {
+        inline_one_migrate_entry(
+            req,
+            kb,
+            &schema,
+            &dest_dir,
+            (&rel_pb, multi_kb),
+            (&mut kb_inlined, outcome, undo),
+        )?;
+    }
+    if !kb_inlined.is_empty() {
+        outcome
+            .per_kb_moved_fields
+            .insert(kb.name.clone(), kb_inlined);
+    }
+    outcome.kbs_migrated.push(kb.name.clone());
+    Ok(true)
+}
+
+fn inline_one_migrate_entry(
+    req: &MigrateRequest,
+    kb: &DiscoveredKb,
+    schema: &KbSchema,
+    dest_dir: &Path,
+    (rel_pb, multi_kb): (&Path, bool),
+    (kb_inlined, outcome, undo): (
+        &mut BTreeMap<String, usize>,
+        &mut MigrateOutcome,
+        &mut UndoLog,
+    ),
+) -> Result<(), FesError> {
+    outcome.files_scanned += 1;
+    let full = kb.source_dir.join(rel_pb);
+    let raw = std::fs::read_to_string(&full).map_err(|e| {
+        FesError::new(
+            ErrorCode::IoError,
+            format!("failed reading '{}': {e}", full.display()),
+        )
+    })?;
+    let rel_str = rel_pb.to_string_lossy().replace('\\', "/");
+    let fallback_id = fes2_model::EntryId::from_rel_path(&rel_str);
+    let parsed = parse_entry_lenient(&raw, &fallback_id)?;
+    let eid_str = parsed
+        .fields
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&fallback_id)
+        .to_owned();
+    let entry_type = parsed
+        .fields
+        .get("type")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("note");
+    let declared = schema.effective_meta_fields(Some(entry_type));
+    let ledger = read_meta_ledger_for_dir(&kb.source_dir, &eid_str)?;
+    for skipped in &ledger.skipped_lines {
+        outcome.warnings.push(format!(
+            "{}:{}: skipped malformed meta line {}: {}",
+            kb.name, eid_str, skipped.line_number, skipped.error
+        ));
+    }
+    let res = inline_entry_markdown(&eid_str, &raw, &ledger.active_records, &declared)?;
+    for st in res.stale_records {
+        outcome.warnings.push(format!(
+            "{}:{}: stale meta record '{}' on '{}': {}",
+            kb.name, eid_str, st.record_id, st.field, st.reason
+        ));
+    }
+    for orph in res.orphaned_records {
+        outcome.warnings.push(format!(
+            "{}:{}: orphaned meta record '{}' on '{}': {}",
+            kb.name, eid_str, orph.record_id, orph.field, orph.reason
+        ));
+    }
+    if res.changed {
+        outcome.entries_migrated += 1;
+        for field in res.inlined_fields {
+            *outcome.moved_fields.entry(field.clone()).or_insert(0) += 1;
+            *kb_inlined.entry(field).or_insert(0) += 1;
+        }
+        if req.dry_run {
+            let label = diff_label(&kb.name, rel_pb, multi_kb);
+            outcome
+                .diffs
+                .push(render_unified_diff(&label, &raw, &res.content));
+        }
+    }
+    if !req.dry_run && (!req.in_place || res.changed) {
+        undo.write_file_atomic(&dest_dir.join(rel_pb), res.content.as_bytes())?;
+    }
+    Ok(())
+}
+
+fn read_meta_ledger_for_dir(
+    kb_dir: &Path,
+    eid_str: &str,
+) -> Result<fes2_model::ParsedMetaLedger, FesError> {
+    let Ok(eid) = EntryId::parse_lenient(eid_str) else {
+        return Ok(fes2_model::ParsedMetaLedger::default());
+    };
+    let meta_path = kb_dir
+        .join(".kb")
+        .join("meta")
+        .join(eid.encoded_meta_filename());
+    if fes2_index::stored_case_variant(&meta_path).is_some() {
+        return Ok(fes2_model::ParsedMetaLedger::default());
+    }
+    match std::fs::read(&meta_path) {
+        Ok(raw) => Ok(parse_meta_jsonl_bytes_tolerant(&raw)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            Ok(fes2_model::ParsedMetaLedger::default())
+        }
+        Err(err) => Err(FesError::new(
+            ErrorCode::IoError,
+            format!("failed reading '{}': {err}", meta_path.display()),
+        )),
+    }
+}
