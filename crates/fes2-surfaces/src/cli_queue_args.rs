@@ -271,6 +271,12 @@ pub enum QueueSubcommand {
         /// Override active lease ownership check
         #[arg(long)]
         force: bool,
+        /// Answer text for the parked `[ASK]`, recorded atomically in `.kb/meta/` under the same lock
+        #[arg(long)]
+        answer: Option<String>,
+        /// Author recorded on the `--answer` meta record (defaults to `--worker` / actor)
+        #[arg(long)]
+        author: Option<String>,
     },
     /// Record an absorption outcome in `.kb/meta/` without touching the entry `.md` file
     Absorb {

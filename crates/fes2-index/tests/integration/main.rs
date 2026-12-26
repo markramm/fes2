@@ -52,6 +52,8 @@ mod m3_subday_since_date_handling;
 mod m3_symmetric_graph;
 #[path = "../m3_symmetric_graph_cross_kb.rs"]
 mod m3_symmetric_graph_cross_kb;
+#[path = "../m4_incoming_link_labels.rs"]
+mod m4_incoming_link_labels;
 #[path = "../m4_semantic_min_score.rs"]
 mod m4_semantic_min_score;
 #[path = "../read_pool_concurrency.rs"]

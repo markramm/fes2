@@ -413,6 +413,7 @@ mod tests {
             retest_after: Some("2026-12-20".to_owned()),
             lease: None,
             epistemic_state: EpistemicState::Unverified,
+            content_hash: None,
         };
         let mut lanes = BTreeMap::new();
         lanes.insert("Proposed".to_owned(), Vec::new());

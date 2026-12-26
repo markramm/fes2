@@ -366,6 +366,8 @@ fn queue_workflow_to_request(sub: QueueSubcommand) -> Result<Request, FesError> 
             expect_hash,
             dry_run,
             force,
+            answer,
+            author,
         } => Ok(Request::QueueUnpark(QueueUnparkRequest {
             kb,
             id,
@@ -373,6 +375,8 @@ fn queue_workflow_to_request(sub: QueueSubcommand) -> Result<Request, FesError> 
             expect_hash,
             dry_run,
             force,
+            answer,
+            author,
         })),
         QueueSubcommand::Absorb {
             id,

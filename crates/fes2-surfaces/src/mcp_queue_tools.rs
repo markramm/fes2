@@ -439,6 +439,8 @@ fn build_queue_unpark_act(obj: &Obj, kb: Option<String>) -> Result<Request, FesE
             "expect_hash",
             "dry_run",
             "force",
+            "answer",
+            "author",
         ],
     )?;
     Ok(Request::QueueUnpark(QueueUnparkRequest {
@@ -448,6 +450,8 @@ fn build_queue_unpark_act(obj: &Obj, kb: Option<String>) -> Result<Request, FesE
         expect_hash: opt_str(obj, "expect_hash")?,
         dry_run: opt_bool(obj, "dry_run")?.unwrap_or(false),
         force: opt_bool(obj, "force")?.unwrap_or(false),
+        answer: opt_str(obj, "answer")?,
+        author: opt_str(obj, "author")?,
     }))
 }
 

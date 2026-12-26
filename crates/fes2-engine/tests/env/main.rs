@@ -29,6 +29,8 @@ mod m3_registry_and_link_review_fixes;
 mod m3_registry_toml_edit_and_validation;
 #[path = "../m3_undolog_and_library_drift.rs"]
 mod m3_undolog_and_library_drift;
+#[path = "../wave1_1_discover_and_feedback.rs"]
+mod wave1_1_discover_and_feedback;
 
 /// Held by every test in this program. A failed test does not make the others fail.
 pub(crate) fn env_lock() -> MutexGuard<'static, ()> {

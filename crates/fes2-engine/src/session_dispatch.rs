@@ -11,6 +11,31 @@ use fes2_model::{Capability, ErrorCode, FesError, Outcome, Principal, Request};
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
+/// Returns `true` for requests that read or mutate ephemeral lease state in `leases.db`.
+pub(crate) fn request_needs_leases(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::QueueBoard(_)
+            | Request::QueueReady(_)
+            | Request::QueueCheckReady(_)
+            | Request::QueueReviewQueue(_)
+            | Request::QueueOldest(_)
+            | Request::QueueRetestDue(_)
+            | Request::QueueAsks(_)
+            | Request::QueuePulse(_)
+            | Request::QueuePullNext(_)
+            | Request::QueueClaim(_)
+            | Request::QueueHeartbeat(_)
+            | Request::QueueRelease(_)
+            | Request::QueueSubmit(_)
+            | Request::QueueReview(_)
+            | Request::QueuePark(_)
+            | Request::QueueUnpark(_)
+            | Request::QueueAbsorb(_)
+            | Request::QueueTransition(_)
+    ) || matches!(request, Request::Orient(req) if req.claim_worker.is_some())
+}
+
 /// Returns `true` for pure read requests that can execute concurrently on a read-only WAL pool
 /// without acquiring the serialized write/sync session lock.
 pub fn is_read_only_request(request: &Request) -> bool {

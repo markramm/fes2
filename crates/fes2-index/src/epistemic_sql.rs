@@ -163,6 +163,7 @@ pub struct QueueEntryRow {
     pub title: String,
     pub entry_type: String,
     pub fields_json: String,
+    pub content_hash: String,
     pub epistemic_state: EpistemicState,
 }
 
@@ -235,7 +236,7 @@ pub fn list_entries_with_epistemic_by_types(
     let placeholders = vec!["?"; entry_types.len()].join(", ");
     let sql = format!(
         "{cte}
-         SELECT e.id, e.title, e.entry_type, e.fields_json, ({EPISTEMIC_STATE_CASE_SQL}) AS ep_state
+         SELECT e.id, e.title, e.entry_type, e.fields_json, e.content_hash, ({EPISTEMIC_STATE_CASE_SQL}) AS ep_state
          FROM idx_entry e
          WHERE e.kb = ? AND e.entry_type IN ({placeholders})
          ORDER BY e.id ASC"
@@ -247,12 +248,13 @@ pub fn list_entries_with_epistemic_by_types(
     let mut stmt = index.connection().prepare(&sql).map_err(sql_err)?;
     let rows = stmt
         .query_map(params_from_iter(args), |r| {
-            let ep_raw: String = r.get(4)?;
+            let ep_raw: String = r.get(5)?;
             Ok(QueueEntryRow {
                 id: r.get(0)?,
                 title: r.get(1)?,
                 entry_type: r.get(2)?,
                 fields_json: r.get(3)?,
+                content_hash: r.get(4)?,
                 epistemic_state: parse_epistemic_state_str(&ep_raw),
             })
         })

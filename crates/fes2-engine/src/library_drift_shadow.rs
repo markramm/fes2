@@ -108,7 +108,8 @@ fn collect_ancestor_kb_yaml_shadow(scan: &mut ShadowScanCtx<'_>) {
     {
         return;
     }
-    if let Ok(def) = load_standalone_kb_def(&canon_yaml) {
+    if let Ok(def) = load_standalone_kb_def(&canon_yaml, "nearest ancestor kb.yaml (standalone KB)")
+    {
         scan.out.push(ShadowedEntry {
             summary: ShadowedLibraryConfig {
                 source_kind: "kb_yaml_standalone".to_owned(),
@@ -320,7 +321,7 @@ pub(crate) fn load_explicit_other_library(
         }
         let kb_yaml = canon.join("kb.yaml");
         if kb_yaml.is_file() {
-            return load_standalone_kb_def(&kb_yaml);
+            return load_standalone_kb_def(&kb_yaml, "explicit --other directory");
         }
         return Err(FesError::new(
             ErrorCode::NotFound,
@@ -333,7 +334,7 @@ pub(crate) fn load_explicit_other_library(
 
     let fname = canon.file_name().and_then(|n| n.to_str()).unwrap_or("");
     if fname == "kb.yaml" {
-        return load_standalone_kb_def(&canon);
+        return load_standalone_kb_def(&canon, "explicit --other kb.yaml");
     }
 
     let raw = std::fs::read_to_string(&canon).map_err(|err| {

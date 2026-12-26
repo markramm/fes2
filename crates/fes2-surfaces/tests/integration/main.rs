@@ -148,6 +148,8 @@ mod m4_leases_watch_and_daemons_registry;
 mod m4_pack_cards_and_convergence_record;
 #[path = "../m4_param_parity_matrix.rs"]
 mod m4_param_parity_matrix;
+#[path = "../m4_pulse_lease_activity.rs"]
+mod m4_pulse_lease_activity;
 #[path = "../m4_replace_body_surfaces.rs"]
 mod m4_replace_body_surfaces;
 #[path = "../m4_semantic_min_score_surfaces.rs"]

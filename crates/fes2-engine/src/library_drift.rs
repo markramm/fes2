@@ -169,6 +169,36 @@ fn load_user_config_with_path(
     }
 }
 
+/// Resolves the library named by `FES2_LIBRARY`, which must exist in the user config.
+fn library_from_env(
+    env_lib: String,
+    user_cfg: &UserConfigToml,
+    cfg_path: Option<&Path>,
+    missing_cfg_err: Option<FesError>,
+) -> Result<ResolvedLibraryDef, FesError> {
+    if let Some(kb_map) = user_cfg.libraries.get(&env_lib) {
+        let config_path = cfg_path
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from(active_config_path_hint()));
+        return Ok(ResolvedLibraryDef {
+            library_name: env_lib,
+            source_kind: "fes2_library_env".to_owned(),
+            config_path,
+            precedence_reason: "FES2_LIBRARY env var".to_owned(),
+            kbs: map_kb_configs(kb_map, user_cfg.config_dir.as_deref()),
+        });
+    }
+    if let Some(err) = missing_cfg_err {
+        return Err(err);
+    }
+    let configured: Vec<String> = user_cfg.libraries.keys().cloned().collect();
+    Err(FesError::new(
+        ErrorCode::KbNotFound,
+        format!("library '{env_lib}' (from FES2_LIBRARY) not found in user config"),
+    )
+    .with_did_you_mean(configured))
+}
+
 fn resolve_active_library(
     canonical_cwd: &Path,
     explicit_cwd: bool,
@@ -177,33 +207,19 @@ fn resolve_active_library(
     missing_cfg_err: Option<FesError>,
 ) -> Result<ResolvedLibraryDef, FesError> {
     if let Some(env_lib) = env_non_empty("FES2_LIBRARY") {
-        if let Some(kb_map) = user_cfg.libraries.get(&env_lib) {
-            let config_path = cfg_path
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| PathBuf::from(active_config_path_hint()));
-            return Ok(ResolvedLibraryDef {
-                library_name: env_lib,
-                source_kind: "fes2_library_env".to_owned(),
-                config_path,
-                precedence_reason: "FES2_LIBRARY env var".to_owned(),
-                kbs: map_kb_configs(kb_map, user_cfg.config_dir.as_deref()),
-            });
-        }
-        if let Some(err) = missing_cfg_err {
-            return Err(err);
-        }
-        let configured: Vec<String> = user_cfg.libraries.keys().cloned().collect();
-        return Err(FesError::new(
-            ErrorCode::KbNotFound,
-            format!("library '{env_lib}' (from FES2_LIBRARY) not found in user config"),
-        )
-        .with_did_you_mean(configured));
+        return library_from_env(env_lib, user_cfg, cfg_path, missing_cfg_err);
     }
 
     if let Some(kb_yaml_path) = find_ancestor_file(canonical_cwd, "kb.yaml") {
         let kb_dir = kb_yaml_path.parent().unwrap_or(canonical_cwd);
         let canon_kb_dir = canonical_or_self(kb_dir);
-        return resolve_for_kb_dir(&canon_kb_dir, user_cfg, cfg_path, false);
+        return resolve_for_kb_dir(
+            &canon_kb_dir,
+            user_cfg,
+            cfg_path,
+            false,
+            "nearest ancestor kb.yaml (standalone KB)",
+        );
     }
 
     if let Some(lib_toml_path) = find_ancestor_file(canonical_cwd, ".fes2-library.toml") {
@@ -220,8 +236,26 @@ fn resolve_active_library(
         ));
     }
 
+    let kb_subdir = canonical_cwd.join("kb");
+    if kb_subdir.join("kb.yaml").is_file() {
+        let canon_kb_dir = canonical_or_self(&kb_subdir);
+        return resolve_for_kb_dir(
+            &canon_kb_dir,
+            user_cfg,
+            cfg_path,
+            false,
+            "./kb/kb.yaml (standalone KB)",
+        );
+    }
+
     if explicit_cwd && crate::library_schemaless::dir_contains_kb_markdown_files(canonical_cwd) {
-        return resolve_for_kb_dir(canonical_cwd, user_cfg, cfg_path, true);
+        return resolve_for_kb_dir(
+            canonical_cwd,
+            user_cfg,
+            cfg_path,
+            true,
+            "schemaless KB directory with Markdown files",
+        );
     }
 
     if let Some(def_lib) = user_cfg
@@ -236,7 +270,7 @@ fn resolve_active_library(
                 kb_map,
                 user_cfg.config_dir.as_deref(),
                 cfg_path,
-                "default_library in config.toml",
+                "fallback to default_library in config.toml",
             ));
         }
         return Err(FesError::new(
@@ -253,7 +287,13 @@ fn resolve_active_library(
     if !crate::library_schemaless::is_code_repo_root(canonical_cwd)
         && crate::library_schemaless::dir_contains_kb_markdown_files(canonical_cwd)
     {
-        return resolve_for_kb_dir(canonical_cwd, user_cfg, cfg_path, true);
+        return resolve_for_kb_dir(
+            canonical_cwd,
+            user_cfg,
+            cfg_path,
+            true,
+            "schemaless KB directory with Markdown files",
+        );
     }
 
     Err(FesError::new(
@@ -270,6 +310,7 @@ fn resolve_for_kb_dir(
     user_cfg: &UserConfigToml,
     cfg_path: Option<&Path>,
     is_schemaless: bool,
+    standalone_reason: &str,
 ) -> Result<ResolvedLibraryDef, FesError> {
     if let Some(lib_toml) = find_ancestor_library_toml_listing_dir(canon_kb_dir) {
         return load_library_toml_def(&lib_toml, "nearest ancestor .fes2-library.toml listing KB");
@@ -298,7 +339,7 @@ fn resolve_for_kb_dir(
             }],
         });
     }
-    load_standalone_kb_def(&canon_kb_dir.join("kb.yaml"))
+    load_standalone_kb_def(&canon_kb_dir.join("kb.yaml"), standalone_reason)
 }
 
 fn user_library_def(
@@ -382,7 +423,10 @@ pub(crate) fn load_library_toml_def(
     })
 }
 
-pub(crate) fn load_standalone_kb_def(kb_yaml_path: &Path) -> Result<ResolvedLibraryDef, FesError> {
+pub(crate) fn load_standalone_kb_def(
+    kb_yaml_path: &Path,
+    precedence_reason: &str,
+) -> Result<ResolvedLibraryDef, FesError> {
     let canon_yaml = canonical_or_self(kb_yaml_path);
     let kb_dir = canon_yaml
         .parent()
@@ -412,7 +456,7 @@ pub(crate) fn load_standalone_kb_def(kb_yaml_path: &Path) -> Result<ResolvedLibr
         library_name: format!("local-{kb_name}"),
         source_kind: "kb_yaml_standalone".to_owned(),
         config_path: canon_yaml,
-        precedence_reason: "nearest ancestor kb.yaml (standalone KB)".to_owned(),
+        precedence_reason: precedence_reason.to_owned(),
         kbs: vec![LibraryKbInfo {
             kb: kb_name,
             path: kb_dir.to_string_lossy().into_owned(),

@@ -102,6 +102,10 @@ pub(crate) fn build_meta_request(m: MetaSubcommand, base_cwd: &Path) -> Result<R
         MetaSubcommand::Inline { kb, id, dry_run } => {
             Ok(Request::MetaInline(MetaInlineRequest { kb, id, dry_run }))
         }
+        MetaSubcommand::MergeDriver { .. } => Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "'meta merge-driver' runs offline and cannot be sent as an engine request",
+        )),
         MetaSubcommand::Log {
             id,
             kb,

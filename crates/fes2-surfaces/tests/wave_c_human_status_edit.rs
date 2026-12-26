@@ -420,3 +420,72 @@ fn fes_create_edit_and_symlink_refusal() -> TestResult {
     assert_ne!(sc, 0, "symlink edit must fail, stderr={serr}");
     Ok(())
 }
+
+#[test]
+fn status_default_library_fallback_hints_only_on_text_stderr(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let tmp = tempfile::tempdir()?;
+    let kb_dir = tmp.path().join("default-kb");
+    std::fs::create_dir_all(&kb_dir)?;
+    std::fs::write(
+        kb_dir.join("kb.yaml"),
+        "name: fallback\nversion: 1\ntypes:\n  note:\n    fields: {}\n",
+    )?;
+    let empty_dir = tmp.path().join("empty-cwd");
+    std::fs::create_dir_all(&empty_dir)?;
+    let cfg_path = tmp.path().join("config.toml");
+    std::fs::write(
+        &cfg_path,
+        format!(
+            "default_library = \"fallback-lib\"\n\n[libraries.fallback-lib]\nfallback = '{}'\n",
+            kb_dir.display()
+        ),
+    )?;
+    let cache_dir = tmp.path().join("cache");
+    let cfg_s = cfg_path.to_string_lossy().into_owned();
+    let home = tmp.path().join("empty-home").to_string_lossy().into_owned();
+    let xdg = tmp.path().join("empty-xdg").to_string_lossy().into_owned();
+    let env = [
+        ("FES2_CONFIG", cfg_s.as_str()),
+        ("HOME", home.as_str()),
+        ("XDG_CONFIG_HOME", xdg.as_str()),
+        ("NO_COLOR", "1"),
+    ];
+
+    let (tc, tout, terr) = run_bin(
+        fes_bin(),
+        &empty_dir,
+        &cache_dir,
+        &["--format", "text", "status"],
+        &env,
+    )?;
+    assert_eq!(tc, 0, "text status failed: stderr={terr}");
+    assert!(tout.contains("fallback-lib"), "stdout={tout}");
+    assert!(
+        terr.contains("fell back to default_library 'fallback-lib'"),
+        "expected stderr hint on text fallback, got: {terr:?}"
+    );
+
+    let (jc, jout, jerr) = run_bin(
+        fes_bin(),
+        &empty_dir,
+        &cache_dir,
+        &["--format", "json", "status"],
+        &env,
+    )?;
+    assert_eq!(jc, 0, "json status failed: stderr={jerr}");
+    assert!(
+        jerr.trim().is_empty(),
+        "JSON stderr must stay clean on fallback, got: {jerr:?}"
+    );
+    let parsed: Value = serde_json::from_str(&jout)?;
+    assert_eq!(parsed["library"], "fallback-lib");
+    assert!(
+        parsed["precedence_reason"]
+            .as_str()
+            .is_some_and(|s| s.contains("fallback") && s.contains("default_library")),
+        "unexpected precedence_reason: {}",
+        parsed["precedence_reason"]
+    );
+    Ok(())
+}

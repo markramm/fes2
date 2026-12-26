@@ -172,6 +172,14 @@ fn has_other_positional_text(
 /// without an explicit human format). Preserves exit `0` for `--help`/`--version`.
 pub(crate) fn handle_clap_parse_error(raw_args: &[OsString], clap_err: clap::Error) -> i32 {
     if !clap_err.use_stderr() {
+        if clap_err.kind() == clap::error::ErrorKind::DisplayVersion {
+            let exe = crate::cli_version::current_exe_display();
+            let _ = crate::write_stdout_line(&format!(
+                "fes2 {} [exe={exe}]",
+                crate::cli_version::CLI_VERSION_BANNER
+            ));
+            return 0;
+        }
         let _ = clap_err.print();
         return 0;
     }

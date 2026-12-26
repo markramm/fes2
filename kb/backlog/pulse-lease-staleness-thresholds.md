@@ -7,7 +7,7 @@ kind: feature
 milestone: M4
 priority: medium
 rank: 0
-status: accepted
+status: done
 tags:
   - pulse
   - leases

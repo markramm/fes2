@@ -113,10 +113,14 @@ mod m3_unreadable_edge_cases;
 mod m3_unreadable_resilience;
 #[path = "../m3_unreadable_stage3.rs"]
 mod m3_unreadable_stage3;
+#[path = "../m3_worktree_shared_leases.rs"]
+mod m3_worktree_shared_leases;
 #[path = "../m3_write_lock_and_truncated_cas.rs"]
 mod m3_write_lock_and_truncated_cas;
 #[path = "../m4_replace_body_cas.rs"]
 mod m4_replace_body_cas;
+#[path = "../m4_v011_review_fixes.rs"]
+mod m4_v011_review_fixes;
 #[path = "../proviso_archive_resolver.rs"]
 mod proviso_archive_resolver;
 #[path = "../queue_lifecycle_dependencies.rs"]

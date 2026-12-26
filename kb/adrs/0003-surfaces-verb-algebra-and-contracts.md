@@ -59,7 +59,7 @@ A cold-read audit of the initial draft surfaced five surface-level hazards to pr
   - Runs an OS `notify` file watcher updating SQLite WAL within milliseconds of CLI or editor writes and pushing typed SSE events.
 - **Static, Split Read/Write MCP Server (`fes2 mcp`, Milestone 2):**
   - Stdio and loopback-authenticated HTTP `/mcp` transports.
-  - **Static 15-tool schema** (never mutating `tools/list` by `$PWD`; calling a `queue_*` tool on a KB without `claimable` returns `PROTOCOL_NOT_BOUND`), strictly separating read-only tools (`readOnlyHint: true`) from mutating tools (`readOnlyHint: false`, `destructiveHint` on `kb_delete`):
+  - **Static 15-tool schema** (never mutating `tools/list` by `$PWD`; calling a `queue_*` tool on a KB without `claimable` returns `PROTOCOL_NOT_BOUND`), strictly separating read-only tools (`readOnlyHint: true`) from mutating tools (`readOnlyHint: false`, `destructiveHint` on `kb_delete`): ^mcp-static-15
     - *Read tools (8):* `kb_orient`, `kb_query`, `kb_get`, `kb_section`, `kb_neighbors`, `kb_meta_list`, `kb_lint`, `queue_inspect` (`board` / `ready` / `oldest` / `retest_due` / `claims`).
     - *Write tools (7):* `kb_create`, `kb_patch`, `kb_move`, `kb_delete`, `kb_meta_append` (logs, verifications, sweeps, comments), `queue_act` (`claim` / `heartbeat` / `release` / `transition` / `submit` / `review` / `absorb`, plus `orient_and_claim`), `kb_feedback` (agent usability friction capture, `[[adr-0005]]`).
   - Sets `isError: true` on all refusals, rejects unknown arguments on write tools (`did_you_mean`), and discloses `ignored_arguments` on read tools.

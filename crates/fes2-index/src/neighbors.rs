@@ -171,8 +171,8 @@ impl<'a> BfsState<'a> {
                 .schemas
                 .get(src_kb.as_str())
                 .or_else(|| self.query.schemas.get(cur_kb))
-                .and_then(|s| s.relations.get(&rel))
-                .map_or_else(|| format!("{rel}_from"), |r| r.inverse.clone());
+                .and_then(|s| declared_inverse_relation(s, &rel))
+                .unwrap_or_else(|| default_inverse_relation(&rel));
             if !self.matches_relation(&rel, &inv_rel) {
                 continue;
             }
@@ -218,6 +218,55 @@ impl<'a> BfsState<'a> {
             }
         }
         Ok(())
+    }
+}
+
+/// The label for the other end of `rel`, when `kb.yaml` declares it in either direction.
+fn declared_inverse_relation(schema: &KbSchema, rel: &str) -> Option<String> {
+    if let Some(spec) = schema.relations.get(rel) {
+        return Some(spec.inverse.clone());
+    }
+    let (forward, _) = schema.relations.iter().find(|(_, s)| s.inverse == rel)?;
+    Some(forward.clone())
+}
+
+/// Default inverse label for common relations when a KB's `kb.yaml` omits a `relations:` entry.
+/// Declared schema inverses always win. Unknown `*_by` names never append `_from`.
+fn default_inverse_relation(rel: &str) -> String {
+    match rel {
+        "amends" => return "amended_by".to_owned(),
+        "amended_by" => return "amends".to_owned(),
+        "supersedes" => return "superseded_by".to_owned(),
+        "superseded_by" => return "supersedes".to_owned(),
+        "implements" => return "implemented_by".to_owned(),
+        "implemented_by" => return "implements".to_owned(),
+        "supports" => return "supported_by".to_owned(),
+        "supported_by" => return "supports".to_owned(),
+        "contradicts" => return "contradicted_by".to_owned(),
+        "contradicted_by" => return "contradicts".to_owned(),
+        "depends_on" => return "depended_on_by".to_owned(),
+        "depended_on_by" => return "depends_on".to_owned(),
+        "blocked_by" => return "blocks".to_owned(),
+        "blocks" => return "blocked_by".to_owned(),
+        "tracks" => return "tracked_by".to_owned(),
+        "tracked_by" => return "tracks".to_owned(),
+        "touches" => return "touched_by".to_owned(),
+        "touched_by" => return "touches".to_owned(),
+        "validates" => return "validated_by".to_owned(),
+        "validated_by" => return "validates".to_owned(),
+        "governs" => return "governed_by".to_owned(),
+        "governed_by" => return "governs".to_owned(),
+        "documents" => return "documented_by".to_owned(),
+        "documented_by" => return "documents".to_owned(),
+        "subtask_of" => return "has_subtask".to_owned(),
+        "has_subtask" => return "subtask_of".to_owned(),
+        "related_adrs" => return "related_adrs".to_owned(),
+        _ => {}
+    }
+    if rel.ends_with("_by") {
+        rel.to_owned()
+    } else {
+        format!("{rel}_from")
     }
 }
 
@@ -425,5 +474,48 @@ impl SqliteIndex {
             }
         }
         Ok(parents)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::{declared_inverse_relation, default_inverse_relation};
+    use fes2_model::KbSchema;
+
+    #[test]
+    fn a_declared_relation_labels_links_stored_under_either_name() {
+        let schema = KbSchema::parse_yaml(
+            "version: 2\nname: kb\ntypes: { note: {} }\nrelations:\n  parent: { inverse: child }\n",
+        )
+        .unwrap();
+        assert_eq!(
+            declared_inverse_relation(&schema, "parent").as_deref(),
+            Some("child")
+        );
+        assert_eq!(
+            declared_inverse_relation(&schema, "child").as_deref(),
+            Some("parent")
+        );
+        assert_eq!(declared_inverse_relation(&schema, "cites"), None);
+    }
+
+    #[test]
+    fn default_inverse_handles_undeclared_standard_relations() {
+        assert_eq!(default_inverse_relation("amends"), "amended_by");
+        assert_eq!(default_inverse_relation("amended_by"), "amends");
+        assert_eq!(default_inverse_relation("supersedes"), "superseded_by");
+        assert_eq!(default_inverse_relation("superseded_by"), "supersedes");
+        assert_eq!(default_inverse_relation("implements"), "implemented_by");
+        assert_eq!(default_inverse_relation("blocked_by"), "blocks");
+        assert_eq!(default_inverse_relation("blocks"), "blocked_by");
+        assert_eq!(default_inverse_relation("subtask_of"), "has_subtask");
+    }
+
+    #[test]
+    fn default_inverse_never_produces_by_from() {
+        assert_eq!(default_inverse_relation("reviewed_by"), "reviewed_by");
+        assert_eq!(default_inverse_relation("custom_rel"), "custom_rel_from");
+        assert_eq!(default_inverse_relation("wikilink"), "wikilink_from");
     }
 }

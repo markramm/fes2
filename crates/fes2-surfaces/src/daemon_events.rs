@@ -460,6 +460,8 @@ mod tests {
             expect_hash: None,
             dry_run: false,
             force: false,
+            answer: None,
+            author: None,
         });
         let ev = event_for_request(&live_req, &sample_write(true, false));
         assert_eq!(ev.map(|e| e.name), Some("entry.patched"));
@@ -472,6 +474,8 @@ mod tests {
             expect_hash: None,
             dry_run: true,
             force: false,
+            answer: None,
+            author: None,
         });
         assert!(event_for_request(&dry_req, &sample_write(true, true)).is_none());
     }

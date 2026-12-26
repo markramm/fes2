@@ -48,8 +48,10 @@ mod ops_migrate_util;
 mod ops_orient;
 mod ops_orient_budget;
 mod ops_orient_file;
+mod ops_orient_focal;
 mod ops_orient_index;
 mod ops_orient_pack_cards;
+mod ops_orient_relations;
 mod ops_orient_sources;
 mod ops_queue;
 mod ops_queue_durable;
@@ -64,6 +66,7 @@ mod ops_read;
 mod ops_read_locate;
 mod ops_read_meta;
 mod ops_read_not_found;
+mod ops_read_query_types;
 mod ops_schema;
 mod ops_sync;
 mod ops_write;
@@ -85,7 +88,7 @@ mod validate_state_rules;
 
 pub use authz::{AllowAllAuthorizer, Authorizer, ScopedLibrary};
 pub use fs_lock::ensure_kb_gitignore_entries;
-pub use lease_scope::dir_has_git_remote;
+pub use lease_scope::{dir_has_git_remote, lease_last_activity};
 pub use library::{
     declared_list_fields_for_create, discover_library, discover_library_roots,
     discover_library_with_explicit_cwd, KbHandle, LibraryContext,
@@ -372,7 +375,11 @@ impl Engine {
             self.cache_dir_override.as_deref(),
             self.explicit_cwd,
         )?;
-        let mut index = SqliteIndex::open(&ctx.cache_db_path)?;
+        let mut index = if session_dispatch::request_needs_leases(&request) {
+            SqliteIndex::open(&ctx.cache_db_path)?
+        } else {
+            SqliteIndex::open_without_leases(&ctx.cache_db_path)?
+        };
         let allowed_kbs: Vec<String> = {
             let scoped = ScopedLibrary::new(&ctx, principal, self.authorizer.as_ref());
             match extract_scoped_kbs(&request) {

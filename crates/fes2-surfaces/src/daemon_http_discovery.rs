@@ -124,7 +124,7 @@ pub(crate) fn build_rpc_ops_discovery() -> Value {
         "queue_submit": { "params": { "id": "required", "worker_id": "optional", "note": "optional", "expect_hash": "optional", "force": false } },
         "queue_review": { "params": { "id": "required", "verdict": "approved|changes_requested", "reviewer": "optional", "reason": "optional", "expect_hash": "optional" } },
         "queue_park": { "params": { "id": "required", "worker_id": "optional", "awaiting": "required", "retest_after": "optional", "expect_hash": "optional", "force": false } },
-        "queue_unpark": { "params": { "id": "required", "kb": "optional", "worker_id": "optional", "expect_hash": "optional", "dry_run": false, "force": false } },
+        "queue_unpark": { "params": { "id": "required", "kb": "optional", "worker_id": "optional", "expect_hash": "optional", "dry_run": false, "force": false, "answer": "optional", "author": "optional" } },
         "queue_absorb": { "params": { "id": "required", "note": "required", "worker_id": "optional" } },
         "queue_transition": { "params": { "id": "required", "to_status": "required", "worker_id": "optional", "reason": "optional", "release_lease": true, "force": false } },
         "queue_pulse": { "params": { "kb": "optional", "since": "optional", "limit": 25 } },

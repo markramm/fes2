@@ -323,6 +323,15 @@ pub enum MetaSubcommand {
         #[arg(long, alias = "reason", allow_hyphen_values = true)]
         note: String,
     },
+    /// Git merge driver for append-only `.kb/meta/*.jsonl` ledgers (writes sorted deduplicated union to `<ours>`, exits 0)
+    MergeDriver {
+        /// Ancestor version path (`%O` in git merge driver)
+        base: PathBuf,
+        /// Current/output version path (`%A` in git merge driver; overwritten in place)
+        ours: PathBuf,
+        /// Other branch version path (`%B` in git merge driver)
+        theirs: PathBuf,
+    },
 }
 
 #[derive(Debug, Subcommand)]

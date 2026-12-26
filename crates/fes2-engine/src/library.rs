@@ -41,6 +41,14 @@ impl KbHandle {
         &self.root_dir
     }
 
+    /// The same KB read from another checkout of its repository.
+    pub(crate) fn at_root(&self, root_dir: PathBuf) -> Self {
+        Self {
+            root_dir,
+            ..self.clone()
+        }
+    }
+
     pub fn root_key(&self) -> &str {
         &self.root_key
     }

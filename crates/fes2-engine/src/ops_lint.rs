@@ -14,7 +14,7 @@ use crate::validate_state_rules::lint_kb_unique_while_open;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
     BrokenLinkBreakdown, Capability, EpistemicState, ErrorCode, FesError, KbLintSummary,
-    LintFinding, LintOutcome, LintRequest, LintSeverity, ReadScope, KNOWN_LINT_RULES,
+    LintFinding, LintOutcome, LintRequest, LintSeverity, KNOWN_LINT_RULES,
 };
 use fes2_patch::{parse_entry, parse_entry_lenient, parse_meta_jsonl, ParsedEntry};
 use fes2_protocols::lint_protocol_gates;
@@ -418,36 +418,56 @@ fn lint_single_kb(
             .and_then(serde_json::Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty());
-        check_links_and_epistemic(
-            handle,
-            index,
-            scope,
-            &parsed,
-            (&id, &rel_path, direct_status),
-            findings,
-        )?;
+        check_links_and_epistemic(vctx, &parsed, (&id, &rel_path, direct_status), findings)?;
     }
     undeclared.report(handle.name(), ungrouped, findings);
     Ok(())
 }
 
 fn check_links_and_epistemic(
-    handle: &KbHandle,
-    index: &SqliteIndex,
-    scope: &ReadScope,
+    vctx: &LintValidationContext<'_>,
     parsed: &ParsedEntry,
     (id, rel_path, direct_status): (&str, &str, Option<&str>),
     findings: &mut Vec<LintFinding>,
 ) -> Result<(), FesError> {
-    for (rel, dst_kb, dst_id) in index.outgoing_links_in_scope(handle.name(), id, scope)? {
-        if index.resolve_link_target(&dst_kb, &dst_id).is_none() {
-            findings.push(classify_broken_link(
-                handle,
-                index,
-                scope,
-                parsed,
-                (id, rel_path, &rel, &dst_kb, &dst_id),
-            ));
+    let (handle, index, scope) = (vctx.handle, vctx.index, vctx.scope);
+    let all_kbs_readable = vctx
+        .scoped
+        .all_library_kb_names()
+        .iter()
+        .all(|name| scope.contains(name));
+    let outgoing = if all_kbs_readable {
+        index.outgoing_links_including_external(handle.name(), id, scope)?
+    } else {
+        index.outgoing_links_in_scope(handle.name(), id, scope)?
+    };
+    for (rel, dst_kb, dst_id) in outgoing {
+        if scope.contains(&dst_kb) {
+            if index.resolve_link_target(&dst_kb, &dst_id).is_none() {
+                findings.push(classify_broken_link(
+                    handle,
+                    index,
+                    scope,
+                    parsed,
+                    (id, rel_path, &rel, &dst_kb, &dst_id),
+                ));
+            }
+        } else {
+            let mut finding = LintFinding::new(
+                handle.name(),
+                Some(id.to_owned()),
+                rel_path,
+                LintSeverity::Warning,
+                "unconfigured_kb_link",
+                format!(
+                    "link '[[{dst_kb}:{dst_id}]]' (via {rel}) targets KB '{dst_kb}', which is not configured in this library"
+                ),
+            );
+            let candidate = format!("{dst_kb}-{dst_id}");
+            if index.entry_exists(handle.name(), &candidate) {
+                finding.hint = Some(format!("did you mean `{candidate}`?"));
+            }
+            findings.push(finding);
         }
     }
     lint_asset_embeds(handle, parsed, (id, rel_path), findings);

@@ -123,7 +123,7 @@ pub(crate) fn render_inspector_html(nonce: &str, bound_origin: &str) -> String {
 
   <div id="app-shell" class="hidden">
     <header>
-      <span class="brand">FeS2 Inspector</span>
+      <h1 class="brand">FeS2 Inspector</h1>
       <span id="lib-pill" class="pill">library: -</span>
       <span id="actor-pill" class="pill">actor: -</span>
       <select id="kb-select" aria-label="Filter knowledge base"></select>
@@ -139,7 +139,7 @@ pub(crate) fn render_inspector_html(nonce: &str, bound_origin: &str) -> String {
 
     <div id="sr-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 
-    <div class="workspace">
+    <main class="workspace">
       <section class="pane" aria-label="Navigation list">
         <div id="tab-panel-entries" role="tabpanel" aria-labelledby="tab-btn-entries" tabindex="0">
           <div class="toolbar">
@@ -173,7 +173,7 @@ pub(crate) fn render_inspector_html(nonce: &str, bound_origin: &str) -> String {
       <section id="detail-pane" class="pane" aria-label="Entry detail" tabindex="0">
         <p class="muted">Select an entry, queue item, or lint finding to inspect its verified metadata, frontmatter fields, and Markdown source.</p>
       </section>
-    </div>
+    </main>
   </div>
 
   <script nonce="{nonce}">{inspector_js_body}</script>
@@ -230,6 +230,14 @@ mod tests {
         assert!(html.contains("bindTablistKeyboard"));
         assert!(html.contains("setCardSelectionState"));
         assert!(html.contains("aria-pressed"));
+        assert!(html.contains("<main class=\"workspace\">"));
+        assert!(html.contains("<h1 class=\"brand\">"));
+        // A live update redraws a list: every redraw must hand keyboard focus to the new cards.
+        assert_eq!(
+            html.matches("    keepCardFocus(box);\n    clear(box);\n")
+                .count(),
+            3
+        );
         assert!(!html.contains("/*__A11Y_JS__*/"));
         // Bug fix: no bare `tab === "queue"` ReferenceError.
         assert!(!html.contains(", tab === \"queue\""));

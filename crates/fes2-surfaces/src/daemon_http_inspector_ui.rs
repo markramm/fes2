@@ -27,7 +27,7 @@ header {
   display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
   padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--border);
 }
-.brand { font-weight: 700; font-size: 15px; letter-spacing: -0.01em; }
+.brand { margin: 0; font-weight: 700; font-size: 15px; letter-spacing: -0.01em; }
 .pill, .badge {
   display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px;
   border-radius: 999px; font-size: 12px; background: var(--panel-alt);
@@ -85,7 +85,7 @@ button.tab-active { border-color: var(--accent); color: var(--accent); }
 .muted { color: var(--muted); font-size: 12px; }
 .lanes { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
 .lane { background: var(--panel-alt); border: 1px solid var(--border); border-radius: 6px; padding: 8px; }
-.lane h3 { margin: 0 0 8px; font-size: 13px; display: flex; justify-content: space-between; }
+.lane h2 { margin: 0 0 8px; font-size: 13px; display: flex; justify-content: space-between; }
 .lane .card { background: var(--panel); margin-bottom: 6px; }
 .kv-grid {
   display: grid; grid-template-columns: minmax(110px, auto) 1fr;
@@ -389,6 +389,7 @@ pub(crate) const INSPECTOR_JS: &str = r#"
     if (ep) { params.epistemic_filter = [ep]; }
     const env = await rpc("query", params);
     const box = byId("entries-list");
+    keepCardFocus(box);
     clear(box);
     if (!env.ok || !env.result) {
       box.appendChild(mk("div", "err-msg", (env.error && env.error.message) || "Query failed."));
@@ -424,6 +425,7 @@ pub(crate) const INSPECTOR_JS: &str = r#"
     const params = state.kb ? { kb: state.kb } : {};
     const env = await rpc("queue_board", params);
     const box = byId("queue-box");
+    keepCardFocus(box);
     clear(box);
     if (!env.ok || !env.result) {
       box.appendChild(mk("div", "err-msg", (env.error && env.error.message) || "Queue board unavailable."));
@@ -446,10 +448,10 @@ pub(crate) const INSPECTOR_JS: &str = r#"
     order.forEach(function (laneName) {
       const items = lanesObj[laneName] || [];
       const col = mk("div", "lane");
-      const h3 = mk("h3");
-      h3.appendChild(mk("span", "", laneName));
-      h3.appendChild(mk("span", "pill", items.length));
-      col.appendChild(h3);
+      const heading = mk("h2");
+      heading.appendChild(mk("span", "", laneName));
+      heading.appendChild(mk("span", "pill", items.length));
+      col.appendChild(heading);
       items.forEach(function (it) {
         const isSel = state.selected && state.selected.kb === it.kb && state.selected.id === it.id;
         const card = mk("div", "card" + (isSel ? " card-selected" : ""));
@@ -482,6 +484,7 @@ pub(crate) const INSPECTOR_JS: &str = r#"
       rpc("lint", Object.assign({ limit: 100 }, params))
     ]);
     const box = byId("lint-box");
+    keepCardFocus(box);
     clear(box);
     if (orientEnv.ok && orientEnv.result) {
       const o = orientEnv.result;

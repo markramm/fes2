@@ -536,6 +536,7 @@ fn extract_ask_item(
         parked_awaiting,
         retest_after: effective_retest,
         from_fallback,
+        content_hash: (!summary.content_hash.is_empty()).then_some(summary.content_hash),
     })
 }
 

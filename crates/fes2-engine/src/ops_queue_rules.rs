@@ -293,6 +293,7 @@ pub(crate) fn build_queue_item_from_row(
             retest_after,
             lease,
             epistemic_state: row.epistemic_state,
+            content_hash: (!row.content_hash.is_empty()).then_some(row.content_hash),
         },
         depends_on,
         parked_awaiting,

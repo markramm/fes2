@@ -174,12 +174,11 @@ pub(crate) fn unsupported_protocol_group_by_error(field: &str) -> FesError {
     } else {
         rank_close_suggestions(field, VALID_PROTOCOL_GROUPS)
     };
-    let msg = match best {
-        Some(ref closest) => {
-            format!("unsupported protocol group_by target '{field}'; did you mean '{closest}'?")
-        }
-        None => format!("unsupported protocol group_by target '{field}'"),
-    };
+    let hint = best.map_or_else(String::new, |closest| format!(" did you mean '{closest}'?"));
+    let msg = format!(
+        "unsupported protocol group_by target '{field}';{hint} supported: {}",
+        VALID_PROTOCOL_GROUPS.join(", ")
+    );
     FesError::new(ErrorCode::InvalidArgument, msg).with_did_you_mean(ranked)
 }
 

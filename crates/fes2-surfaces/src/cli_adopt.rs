@@ -1,33 +1,17 @@
 //! Non-destructive `fes adopt` command: inspect an existing Markdown / Obsidian / Pyrite folder
 //! and propose a valid starter `kb.yaml` v2 without modifying any `.md` files.
 
+use crate::cli_adopt_scan::{scan_vault, ScanAcc, MAX_SCAN_FILES};
 use crate::cli_meta_args::OutputFormat;
 use clap::Args;
 use fes2_model::{
     EpistemicPolicySpec, ErrorCode, FesError, FieldSpec, FieldType, KbSchema, TypeSpec,
-    UNIVERSAL_OPTIONAL_FIELDS, UNIVERSAL_REQUIRED_FIELDS,
 };
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-
-const MAX_SCAN_DEPTH: usize = 12;
-const MAX_SCAN_FILES: usize = 5_000;
-
-const KNOWN_IGNORE_DIRS: &[&str] = &[
-    ".obsidian",
-    ".trash",
-    ".vscode",
-    "_templates",
-    "templates",
-    "node_modules",
-    "target",
-    "dist",
-    "build",
-    "__pycache__",
-];
 
 #[derive(Debug, Args)]
 pub struct AdoptArgs {
@@ -69,17 +53,6 @@ pub(crate) struct AdoptReport {
 pub(crate) struct AdoptTypeSummary {
     pub count: usize,
     pub fields: BTreeMap<String, String>,
-}
-
-struct ScanAcc {
-    md_files: usize,
-    files_with_frontmatter: usize,
-    plain_md_files: usize,
-    truncated: bool,
-    ignore_globs: BTreeSet<String>,
-    by_type_count: BTreeMap<String, usize>,
-    by_type_fields: BTreeMap<String, BTreeMap<String, Vec<Value>>>,
-    warnings: Vec<String>,
 }
 
 pub(crate) fn run_adopt_command(args: &AdoptArgs, cwd: &Path, format: OutputFormat) -> i32 {
@@ -159,29 +132,13 @@ fn inspect_vault(root: &Path, kb_name: &str) -> Result<AdoptReport, FesError> {
     }
     .to_owned();
 
-    let mut acc = ScanAcc {
-        md_files: 0,
-        files_with_frontmatter: 0,
-        plain_md_files: 0,
-        truncated: false,
-        ignore_globs: BTreeSet::new(),
-        by_type_count: BTreeMap::new(),
-        by_type_fields: BTreeMap::new(),
-        warnings: Vec::new(),
-    };
-    scan_dir(root, root, 0, &mut acc);
+    let mut acc = scan_vault(root, MAX_SCAN_FILES);
 
     if existing_kb_yaml {
         acc.warnings.push(
             "existing kb.yaml detected; `fes adopt --write` refuses to overwrite it".to_owned(),
         );
     }
-    if acc.truncated {
-        acc.warnings.push(format!(
-            "scan capped at {MAX_SCAN_FILES} Markdown files; review inferred types before writing"
-        ));
-    }
-
     let ignore_globs: Vec<String> = acc.ignore_globs.iter().cloned().collect();
     fes2_model::glob::validate_ignore_globs(&ignore_globs)?;
 
@@ -215,116 +172,6 @@ fn inspect_vault(root: &Path, kb_name: &str) -> Result<AdoptReport, FesError> {
         wrote_kb_yaml: false,
         modified_md_files: 0,
     })
-}
-
-fn scan_dir(root: &Path, current: &Path, depth: usize, acc: &mut ScanAcc) {
-    if depth > MAX_SCAN_DEPTH || acc.truncated {
-        return;
-    }
-    let Ok(rd) = fs::read_dir(current) else {
-        return;
-    };
-    let mut entries: Vec<(String, PathBuf)> = rd
-        .flatten()
-        .filter_map(|e| Some((e.file_name().to_str()?.to_owned(), e.path())))
-        .collect();
-    entries.sort_by(|a, b| a.0.cmp(&b.0));
-
-    for (name, path) in entries {
-        let Ok(meta) = fs::symlink_metadata(&path) else {
-            continue;
-        };
-        if meta.file_type().is_symlink() {
-            continue;
-        }
-        if meta.is_dir() {
-            if name == ".git" || name == ".kb" || name == ".pyrite" {
-                continue;
-            }
-            if KNOWN_IGNORE_DIRS
-                .iter()
-                .any(|d| name.eq_ignore_ascii_case(d))
-            {
-                if let Ok(rel) = path.strip_prefix(root) {
-                    let rel_posix = rel.to_string_lossy().replace('\\', "/");
-                    acc.ignore_globs.insert(format!("{rel_posix}/**"));
-                }
-                continue;
-            }
-            if name.starts_with('.') {
-                continue;
-            }
-            scan_dir(root, &path, depth + 1, acc);
-        } else if meta.is_file()
-            && Path::new(&name)
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
-        {
-            let is_readme = path.strip_prefix(root).ok().is_some_and(|rel| {
-                fes2_model::glob::is_readme_path(&rel.to_string_lossy().replace('\\', "/"))
-            });
-            if is_readme {
-                continue;
-            }
-            if acc.md_files >= MAX_SCAN_FILES {
-                acc.truncated = true;
-                return;
-            }
-            inspect_markdown_file(&path, acc);
-        }
-    }
-}
-
-fn inspect_markdown_file(path: &Path, acc: &mut ScanAcc) {
-    let Ok(raw) = fs::read_to_string(path) else {
-        return;
-    };
-    acc.md_files += 1;
-    let Some(fm_map) = parse_frontmatter_map(&raw) else {
-        acc.plain_md_files += 1;
-        *acc.by_type_count.entry("note".to_owned()).or_default() += 1;
-        return;
-    };
-    acc.files_with_frontmatter += 1;
-    let entry_type = fm_map
-        .get("type")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .unwrap_or_else(|| "note".to_owned());
-    *acc.by_type_count.entry(entry_type.clone()).or_default() += 1;
-    let bucket = acc.by_type_fields.entry(entry_type).or_default();
-    for (k, v) in fm_map {
-        if UNIVERSAL_REQUIRED_FIELDS.contains(&k.as_str())
-            || UNIVERSAL_OPTIONAL_FIELDS.contains(&k.as_str())
-        {
-            continue;
-        }
-        bucket.entry(k).or_default().push(v);
-    }
-}
-
-fn parse_frontmatter_map(raw: &str) -> Option<serde_json::Map<String, Value>> {
-    let trimmed = raw.strip_prefix('\u{feff}').unwrap_or(raw);
-    let mut lines = trimmed.lines();
-    if lines.next()?.trim_end() != "---" {
-        return None;
-    }
-    let mut yaml_lines = Vec::new();
-    let mut closed = false;
-    for line in lines {
-        if line.trim_end() == "---" {
-            closed = true;
-            break;
-        }
-        yaml_lines.push(line);
-    }
-    if !closed || yaml_lines.iter().all(|l| l.trim().is_empty()) {
-        return None;
-    }
-    let val = fes2_model::yaml::parse_value(&yaml_lines.join("\n")).ok()?;
-    val.as_object().cloned()
 }
 
 fn build_starter_schema(
@@ -452,9 +299,10 @@ fn write_new_kb_yaml(path: &Path, contents: &str) -> Result<(), FesError> {
 fn render_adopt_report(report: &AdoptReport, format: OutputFormat) -> Result<String, FesError> {
     let io_err = |e: String| FesError::new(ErrorCode::IoError, e);
     match format {
-        OutputFormat::Json | OutputFormat::Jsonl => {
+        OutputFormat::Json => {
             serde_json::to_string_pretty(report).map_err(|e| io_err(e.to_string()))
         }
+        OutputFormat::Jsonl => serde_json::to_string(report).map_err(|e| io_err(e.to_string())),
         OutputFormat::Yaml => {
             fes2_model::yaml::to_string(report).map_err(|e| io_err(e.to_string()))
         }

@@ -3,6 +3,7 @@
 //! Physically isolated from `rusqlite` and `fes2-patch` by Cargo workspace DAG rules (ADR-0006 §1).
 
 mod cli_adopt;
+mod cli_adopt_scan;
 pub mod cli_args;
 pub mod cli_artifact_args;
 mod cli_batch;
@@ -19,6 +20,7 @@ mod cli_help_topics;
 mod cli_library_drift;
 pub mod cli_meta_args;
 mod cli_meta_convert;
+mod cli_meta_merge;
 pub mod cli_pulse;
 mod cli_pulse_render;
 pub mod cli_query_args;
@@ -27,6 +29,7 @@ mod cli_query_convert;
 mod cli_queue_actions;
 pub mod cli_queue_args;
 mod cli_registry;
+mod cli_schema_export;
 pub mod cli_serve_args;
 pub mod cli_status;
 mod cli_status_render;
@@ -374,6 +377,8 @@ fn dispatch_transport_command(cmd: &Commands, ctx: &TransportCtx<'_>) -> Option<
             kb_filter: args.kb.as_deref(),
             limit: args.limit,
             oneline: args.oneline,
+            stale_mins: args.stale_mins,
+            expiring_mins: args.expiring_mins,
             format: ctx.format,
             color: ctx.color,
         })),
@@ -414,6 +419,16 @@ fn dispatch_transport_command(cmd: &Commands, ctx: &TransportCtx<'_>) -> Option<
             ctx.explicit_format,
         )),
         Commands::Completions { shell } => Some(cli_completions::run_completions_command(*shell)),
+        Commands::Schema {
+            action: Some(cli_args::SchemaSubcommand::Export),
+            ..
+        } => {
+            let fmt = ctx.explicit_format.unwrap_or(OutputFormat::Json);
+            Some(cli_schema_export::run_schema_export_command(fmt))
+        }
+        Commands::Meta(MetaSubcommand::MergeDriver { base, ours, theirs }) => {
+            Some(cli_meta_merge::run_meta_merge_driver(base, ours, theirs))
+        }
         Commands::McpSetup { .. }
         | Commands::Skill { .. }
         | Commands::Kb { .. }

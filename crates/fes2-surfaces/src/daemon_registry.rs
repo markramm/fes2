@@ -1,6 +1,6 @@
 //! Atomic, file-locked `daemons.json` registry for `fes serve` and CLI socket auto-routing.
 //!
-//! Matches the `@fes2/launcher` v1 registry schema (`{ "version": 1, "daemons": [...] }`) so
+//! Matches the `@pyrite-wiki/fes2-launcher` v1 registry schema (`{ "version": 1, "daemons": [...] }`) so
 //! Rust `fes serve`, Rust CLI clients, and TypeScript companion apps share one live daemon table.
 
 use chrono::Utc;

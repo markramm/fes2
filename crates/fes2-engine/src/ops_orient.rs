@@ -5,12 +5,9 @@ pub(crate) mod static_profile;
 
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
-use crate::ops_orient_budget::{
-    apply_focal_section_filters, apply_profile_meta_tail_filters, apply_section_caps_and_budget,
-    effective_priority_kinds, enforce_focal_budget, omit_orient_detail_fields, FocalBudgetParams,
-    SectionBudgetTracker,
-};
+use crate::ops_orient_budget::{apply_section_caps_and_budget, SectionBudgetTracker};
 use crate::ops_orient_file::{load_file_section_hits, FileSectionCtx};
+use crate::ops_orient_focal::{FirstFit, ProfileFocal};
 use crate::ops_orient_index::{
     build_orient_read_scope, exec_library_summary_orient, finish_single_arg_orient,
     load_hit_for_orient, maybe_claim_orient_lease, resolve_profile_orient_entry,
@@ -19,6 +16,7 @@ use crate::ops_orient_index::{
 use crate::ops_orient_pack_cards::{
     collect_pack_cards_for_section, maybe_append_focal_pack_cards, PackCardFocal,
 };
+use crate::ops_orient_relations::follow_relation_paths;
 use crate::ops_orient_sources::{
     collect_hub_field_names, extract_direct_field_refs, resolve_entry_refs_from_template,
     resolve_sibling_refs,
@@ -28,8 +26,8 @@ use crate::ops_read::{
 };
 use fes2_index::SqliteIndex;
 use fes2_model::{
-    Capability, EntryHit, ErrorCode, FesError, OrientOutcome, OrientRequest, OrientSectionSpec,
-    ReadScope,
+    Capability, EntryHit, ErrorCode, FesError, OrientOutcome, OrientProfileSpec, OrientRequest,
+    OrientSectionSpec, ReadScope,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -126,74 +124,38 @@ fn exec_orient_inner(
     exec_library_summary_orient(scoped, index.as_ref(), req)
 }
 
-fn prepare_profile_focal(
-    focal: &mut fes2_model::EntryProjection,
-    handle: &KbHandle,
-    prof: &fes2_model::OrientProfileSpec,
-    focal_sec_opt: Option<&OrientSectionSpec>,
+/// Shrinks each section cap in proportion when the caller asks for less than the profile's budget.
+fn scale_profile_caps(
+    prof: &OrientProfileSpec,
     req: &OrientRequest,
-    left_out: &mut Vec<fes2_model::LeftOutItem>,
-) -> usize {
-    let focal_sec_name = focal_sec_opt.map_or("focal_entry", |s| s.name.as_str());
-    let budget = req.budget_words.unwrap_or(prof.budget_words);
-    let priority_kinds = effective_priority_kinds(prof, focal_sec_opt);
-    let mut pinned_keep_owned = prof.fields.clone();
-    if let Some(focal_sec) = focal_sec_opt {
-        for f in &focal_sec.keep {
-            if !pinned_keep_owned.contains(f) {
-                pinned_keep_owned.push(f.clone());
-            }
+    budget: usize,
+) -> OrientProfileSpec {
+    let mut scaled = prof.clone();
+    if req.cold_copy || req.budget_words.is_none_or(|b| b >= prof.budget_words) {
+        return scaled;
+    }
+    let total_declared_caps: usize = prof.sections.iter().filter_map(|s| s.cap_words).sum();
+    let denom = prof.budget_words.max(total_declared_caps);
+    for s in &mut scaled.sections {
+        if let Some(cap) = s.cap_words {
+            s.cap_words = Some(scale_section_cap(cap, budget, prof.budget_words, denom));
         }
     }
-    if req.cold_copy {
-        cold::strip_for_cold_copy(focal, Some(handle), &req.strip_sections);
-        if req.budget_words.is_none() {
-            left_out.clear();
-            return focal.body.split_whitespace().count();
-        }
-    } else {
-        omit_orient_detail_fields(
-            focal,
-            Some(handle.schema()),
-            focal_sec_name,
-            &pinned_keep_owned,
-            left_out,
-        );
-        if let Some(focal_sec) = focal_sec_opt {
-            apply_focal_section_filters(focal, prof, focal_sec, left_out);
-        } else {
-            apply_profile_meta_tail_filters(focal, prof, focal_sec_name, left_out);
-        }
-    }
+    scaled
+}
 
-    let has_other_sections = prof
-        .sections
-        .iter()
-        .any(|s| !(s.source == "entry" && s.id.as_deref() == Some("{id}")));
-    let focal_budget = if req.cold_copy || req.budget_words.is_some() || !has_other_sections {
-        budget
-    } else {
-        focal_sec_opt
-            .and_then(|s| s.cap_words)
-            .map_or(budget, |c| c.min(budget))
-    };
-    let used_words = enforce_focal_budget(
-        focal,
-        &FocalBudgetParams {
-            schema: Some(handle.schema()),
-            section_name: focal_sec_name,
-            budget: focal_budget,
-            profile_budget: budget,
-            priority_kinds,
-            pinned_keep: &pinned_keep_owned,
-            cold_copy: req.cold_copy,
-        },
-        left_out,
-    );
-    if req.cold_copy {
-        left_out.clear();
-    }
-    used_words
+fn find_profile(handle: &KbHandle, profile_name: &str) -> Result<OrientProfileSpec, FesError> {
+    let profiles = &handle.schema().orient_profiles;
+    profiles.get(profile_name).cloned().ok_or_else(|| {
+        FesError::new(
+            ErrorCode::NotFound,
+            format!(
+                "orient profile '{profile_name}' not defined in KB '{}'",
+                handle.name()
+            ),
+        )
+        .with_did_you_mean(profiles.keys().cloned().collect())
+    })
 }
 
 fn exec_profile_orient(
@@ -205,16 +167,7 @@ fn exec_profile_orient(
 ) -> Result<OrientOutcome, FesError> {
     let (handle, clean_id, rel_path) =
         resolve_profile_orient_entry(scoped, index.as_ref(), req, profile_name, focal_id)?;
-    let Some(prof) = handle.schema().orient_profiles.get(profile_name).cloned() else {
-        return Err(FesError::new(
-            ErrorCode::NotFound,
-            format!(
-                "orient profile '{profile_name}' not defined in KB '{}'",
-                handle.name()
-            ),
-        )
-        .with_did_you_mean(handle.schema().orient_profiles.keys().cloned().collect()));
-    };
+    let prof = find_profile(handle, profile_name)?;
     let claim_rel = (!req.from_index && !rel_path.is_empty()).then_some(rel_path.as_str());
     let lease = maybe_claim_orient_lease(
         scoped,
@@ -233,14 +186,25 @@ fn exec_profile_orient(
         load_entry_projection(scoped, index_ref, handle, &clean_id, &rel_path, None)?
     };
     let raw_focal_fields = focal.fields.clone();
-    let focal_sec_opt = prof
+    let budget = req.budget_words.unwrap_or(prof.budget_words);
+    let scaled_prof = scale_profile_caps(&prof, req, budget);
+    let focal_sec_opt = scaled_prof
         .sections
         .iter()
         .find(|s| s.source == "entry" && s.id.as_deref() == Some("{id}"));
-    let budget = req.budget_words.unwrap_or(prof.budget_words);
     let mut left_out = Vec::new();
-    let mut used_words =
-        prepare_profile_focal(&mut focal, handle, &prof, focal_sec_opt, req, &mut left_out);
+    let whole_focal = focal.clone();
+    let focal_fit = ProfileFocal {
+        handle,
+        prof: &prof,
+        section: focal_sec_opt,
+        req,
+    };
+    let mut used_words = focal_fit.fit(&mut focal, 0, &mut left_out);
+    let first = FirstFit {
+        words: used_words,
+        cut: left_out.len(),
+    };
     let mut sections: BTreeMap<String, Vec<EntryHit>> = BTreeMap::new();
 
     if !req.cold_copy {
@@ -252,7 +216,7 @@ fn exec_profile_orient(
             entry_type: &focal.entry_type,
         };
         let mut declared_pack_cards = false;
-        for sec in &prof.sections {
+        for sec in &scaled_prof.sections {
             if sec.source == "entry" && sec.id.as_deref() == Some("{id}") {
                 continue;
             }
@@ -270,6 +234,8 @@ fn exec_profile_orient(
                 sections.insert(sec.name.clone(), sec_hits);
             }
         }
+        used_words =
+            focal_fit.give_back_unused(&mut focal, whole_focal, first, used_words, &mut left_out);
         if !declared_pack_cards {
             maybe_append_focal_pack_cards(
                 scoped,
@@ -427,40 +393,13 @@ fn resolve_hub_targets(
     ordered
 }
 
-fn follow_relation_paths(
-    scoped: &ScopedLibrary<'_>,
-    index: &SqliteIndex,
-    scope: &ReadScope,
-    start_handle: &KbHandle,
-    start_id: &str,
-    paths: &[String],
-) -> Vec<(String, String)> {
-    let mut collected = BTreeSet::new();
-    let start_pair = (start_handle.name().to_owned(), start_id.to_owned());
-    for path_expr in paths {
-        let hops: Vec<&str> = path_expr.split("->").map(str::trim).collect();
-        let mut frontier = vec![start_pair.clone()];
-        for hop in hops {
-            let mut next_frontier = BTreeSet::new();
-            for (cur_kb, cur_id) in &frontier {
-                let schema = scoped
-                    .resolve_kb_for(Some(cur_kb), Capability::Read)
-                    .map_or_else(|_| start_handle.schema(), KbHandle::schema);
-                for (nxt_kb, nxt_id) in
-                    index.step_relation_hop_in_scope(cur_kb, schema, cur_id, hop, scope)
-                {
-                    next_frontier.insert((nxt_kb, nxt_id));
-                }
-            }
-            frontier = next_frontier.into_iter().collect();
-        }
-        for pair in frontier {
-            if pair != start_pair {
-                collected.insert(pair);
-            }
-        }
+fn scale_section_cap(cap: usize, req_budget: usize, profile_budget: usize, denom: usize) -> usize {
+    if req_budget >= profile_budget || denom == 0 {
+        return cap;
     }
-    collected.into_iter().collect()
+    let scaled =
+        (u128::from(cap as u64) * u128::from(req_budget as u64)) / u128::from(denom as u64);
+    usize::try_from(scaled).unwrap_or(cap).max(1)
 }
 
 fn exec_single_arg_orient(
@@ -548,5 +487,27 @@ fn exec_single_arg_orient(
             }
             Err(err) => Err(single_arg_fallback_error(scoped, req, single_arg, err)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scale_section_cap;
+
+    #[test]
+    fn scale_section_cap_scales_proportionally_below_profile_budget() {
+        assert_eq!(scale_section_cap(1500, 800, 5000, 5000), 240);
+        assert_eq!(scale_section_cap(300, 800, 5000, 5000), 48);
+        assert_eq!(scale_section_cap(600, 800, 5000, 5000), 96);
+        assert_eq!(scale_section_cap(500, 800, 5000, 5000), 80);
+        assert_eq!(scale_section_cap(1400, 800, 5000, 5000), 224);
+        assert_eq!(scale_section_cap(700, 800, 5000, 5000), 112);
+    }
+
+    #[test]
+    fn scale_section_cap_noop_at_or_above_profile_budget() {
+        assert_eq!(scale_section_cap(1500, 5000, 5000, 5000), 1500);
+        assert_eq!(scale_section_cap(500, 8000, 5000, 5000), 500);
+        assert_eq!(scale_section_cap(1, 10, 5000, 5000), 1);
     }
 }

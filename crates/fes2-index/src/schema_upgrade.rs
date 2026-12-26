@@ -98,17 +98,24 @@ pub(crate) fn future_index_schema_error(found: i64, expected: i64) -> FesError {
     )
 }
 
+fn current_exe_display() -> String {
+    std::env::current_exe()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| "<unknown>".to_owned())
+}
+
 pub(crate) fn future_lease_schema_error(found: i64, expected: i64) -> FesError {
+    let exe = current_exe_display();
     FesError::new(
         ErrorCode::SchemaMismatch,
         format!(
-            "unsupported future SQLite lease DB schema version v{found}; this fes2 {} binary supports up to v{expected}",
+            "unsupported future SQLite lease DB schema version v{found}; this fes2 {} binary ({exe}) supports up to lease_schema=v{expected}",
             env!("CARGO_PKG_VERSION")
         ),
     )
-    .with_suggestion(
-        "Upgrade fes2 to match the lease DB schema version, or stop active workers and remove leases.db in the cache directory.",
-    )
+    .with_suggestion(format!(
+        "Running binary: {exe} (lease_schema=v{expected}). Check for dual fes binaries on PATH (`which -a fes`). Upgrade fes2 to match lease_schema=v{found}, or stop active workers and remove leases.db in the cache directory."
+    ))
 }
 
 pub(crate) fn apply_legacy_schema_upgrades(conn: &Connection) -> Result<(), FesError> {
@@ -477,6 +484,46 @@ mod tests {
         let err_lease = SqliteIndex::open(&lease_dir.join("idx.db")).err().unwrap();
         assert_eq!(err_lease.code, ErrorCode::SchemaMismatch);
         assert!(err_lease.message.contains("v99"));
+        assert!(err_lease.message.contains("lease_schema=v"));
         assert!(err_lease.suggestion().unwrap_or("").contains("leases.db"));
+        assert!(err_lease
+            .suggestion()
+            .unwrap_or("")
+            .contains("which -a fes"));
+        if let Ok(exe) = std::env::current_exe() {
+            let exe_str = exe.display().to_string();
+            assert!(err_lease.message.contains(&exe_str));
+            assert!(err_lease.suggestion().unwrap_or("").contains(&exe_str));
+        }
+    }
+
+    #[test]
+    fn lease_db_v1_upgrade_drops_legacy_rows_and_stamps_v2() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lease_db = tmp.path().join("leases.db");
+        {
+            let raw = Connection::open(&lease_db).unwrap();
+            raw.execute_batch(super::LEASE_TABLE_DDL).unwrap();
+            raw.execute(
+                "INSERT INTO idx_lease (kb_root_key, kb, id, worker_id, run_id, claimed_at, heartbeat_at, expires_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2099-01-01T00:00:00Z')",
+                rusqlite::params!["/old/canonical/kb", "sw", "task-1", "w-old", "r-old"],
+            )
+            .unwrap();
+            raw.execute_batch("PRAGMA user_version = 1;").unwrap();
+        }
+        let _idx = SqliteIndex::open(&tmp.path().join("idx.db")).unwrap();
+        let raw = Connection::open(&lease_db).unwrap();
+        let ver: i64 = raw
+            .query_row("PRAGMA user_version;", [], |r| r.get(0))
+            .unwrap();
+        let count: i64 = raw
+            .query_row("SELECT COUNT(*) FROM idx_lease;", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(ver, fes2_model::LEASE_SCHEMA_VERSION);
+        assert_eq!(
+            count, 0,
+            "legacy v1 lease rows must be cleared on v2 upgrade"
+        );
     }
 }
