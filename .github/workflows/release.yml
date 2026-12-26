@@ -27,8 +27,49 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Nothing is built for publication unless the tag names the version in `Cargo.toml` and the
+  # tagged commit passed `CI Result`. A dry run publishes nothing, so it skips both checks.
+  preflight:
+    name: Tag matches version, CI passed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check the tag against Cargo.toml and CI Result
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          PUBLISH_RELEASE: ${{ inputs.publish_release }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [[ "${PUBLISH_RELEASE}" == "true" ]]; then
+            TAG="${INPUT_TAG}"
+          else
+            echo "Dry run: nothing is published, so the tag and CI checks are skipped."
+            exit 0
+          fi
+          VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
+          if [[ "${TAG#v}" != "${VERSION}" ]]; then
+            echo "ERROR: tag '${TAG}' does not match the workspace version '${VERSION}' in Cargo.toml" >&2
+            exit 1
+          fi
+          CI="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/check-runs?check_name=CI%20Result&per_page=100" \
+            --jq '[.check_runs[].conclusion] | if length == 0 then "missing" elif any(. == "success") then "success" else join(",") end')"
+          if [[ "${CI}" != "success" ]]; then
+            echo "ERROR: 'CI Result' on ${GITHUB_SHA} is '${CI}', not success. Tag a commit that passed CI, or re-run this workflow once CI has finished." >&2
+            exit 1
+          fi
+          echo "Tag ${TAG} matches version ${VERSION}; CI Result passed on ${GITHUB_SHA}."
+
   build:
     name: Build ${{ matrix.target }} (${{ matrix.variant }})
+    needs: preflight
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

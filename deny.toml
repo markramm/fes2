@@ -1,0 +1,43 @@
+# Dependency policy, checked by `.github/workflows/deps.yml` with cargo-deny.
+# Run locally with `cargo deny check` (https://embarkstudios.github.io/cargo-deny/).
+
+[graph]
+all-features = true
+
+[advisories]
+# A vulnerability or a yanked version fails the check. An unmaintained crate fails only when
+# FeS2 depends on it directly.
+yanked = "deny"
+unmaintained = "workspace"
+ignore = [
+    # chrono is listed as unmaintained, with no fixed version. Replacing it is tracked in
+    # kb/backlog/replace-unmaintained-chrono.md; remove this entry with that change.
+    { id = "RUSTSEC-2026-0543", reason = "no safe upgrade; replacement tracked in the backlog" },
+]
+
+[licenses]
+# Every licence in the lock file today. A new one fails the check until it is reviewed and added.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "BSL-1.0",
+    "CC0-1.0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.8
+
+[bans]
+multiple-versions = "allow"
+# The workspace crates depend on each other by path with no version, which cargo-deny counts as
+# a wildcard. They are installed from Git, not from crates.io.
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

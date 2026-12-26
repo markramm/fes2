@@ -23,5 +23,6 @@ path = "tests/integration/main.rs"
 chrono.workspace = true
 schemars.workspace = true
 serde.workspace = true
+serde_ignored.workspace = true
 serde_json.workspace = true
 yaml-rust2.workspace = true

@@ -107,6 +107,7 @@ fn exec_batch_step(
     let normalized = cli_clap_error::normalize_query_has_meta_args(&full_argv);
     let sub_cli = Cli::try_parse_from(&normalized)
         .map_err(|ce| cli_clap_error::clap_error_to_fes_error(&ce))?;
+    refuse_dropped_global_flags(&sub_cli)?;
     let req = into_engine_request(sub_cli.command, cwd)?;
     let hide_mask = render_json::entry_fields_hide_mask(&req);
     if let Some(daemon_res) = daemon_client::try_execute_via_daemon(cwd, &principal, &req) {
@@ -170,4 +171,25 @@ fn exec_batch_step(
         }
     };
     Ok((hide_mask, outcome))
+}
+
+/// A batch line runs in the outer command's directory and daemon mode. A global flag that
+/// would change either is parsed and then dropped, so the step is refused instead: `-C other-kb`
+/// must not write to the outer KB and report success. Output flags stay accepted: every step's
+/// result is JSON whatever they say.
+fn refuse_dropped_global_flags(cli: &Cli) -> Result<(), FesError> {
+    let flag = if cli.cwd.is_some() {
+        "-C/--cwd"
+    } else if cli.no_daemon {
+        "--no-daemon"
+    } else {
+        return Ok(());
+    };
+    Err(FesError::new(
+        ErrorCode::InvalidArgument,
+        format!("global flag `{flag}` is not supported inside a `fes batch` line"),
+    )
+    .with_suggestion(
+        "Pass it to the outer command (`fes -C <kb> batch`, `fes --no-daemon batch`); run a separate `fes batch` for another directory.",
+    ))
 }

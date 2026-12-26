@@ -1,0 +1,1 @@
+Update `rusqlite` to 0.41, which bundles SQLite 3.54.1. Earlier bundled versions are affected by RUSTSEC-2026-0459 (CVE-2026-119375): a crafted database and write-ahead-log pair could make queries return stale process memory.

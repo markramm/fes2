@@ -38,9 +38,10 @@ getrandom = "0.4"
 hf-hub = "0.5"
 notify = "6"
 proptest = "1.5"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 schemars = { version = "1", features = ["chrono04"] }
 serde = { version = "1.0", features = ["derive"] }
+serde_ignored = "0.1"
 serde_json = "1.0"
 similar = "2.6"
 tempfile = "3.13"
