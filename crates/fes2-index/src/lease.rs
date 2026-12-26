@@ -1,5 +1,5 @@
-use crate::schema_sql::SqliteIndex;
-use crate::sync_entry::sql_err;
+use crate::schema::sql::SqliteIndex;
+use crate::sync::entry::sql_err;
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use fes2_model::{
     param_bounds::validate_lease_ttl_secs, ErrorCode, FesError, LeaseRecord, LeaseScope,

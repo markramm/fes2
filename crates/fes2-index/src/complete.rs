@@ -1,7 +1,7 @@
 //! Fast read-only prefix queries over the warm SQLite WAL index for `<5ms` shell tab-completion.
 
 use crate::read_ops::escape_like_literal;
-use crate::schema_sql::SqliteIndex;
+use crate::schema::sql::SqliteIndex;
 use fes2_model::{ErrorCode, FesError};
 use rusqlite::params_from_iter;
 use rusqlite::types::Value as SqlValue;
