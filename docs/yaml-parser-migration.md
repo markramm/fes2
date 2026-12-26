@@ -1,12 +1,14 @@
 # YAML Parser Migration Evaluation: Replacing Archived `serde_yaml 0.9`
 
-This document records the technical evaluation and concrete two-phase migration plan for replacing `serde_yaml = "0.9.34+deprecated"` across the FeS2 workspace without regressing offline builds, YAML 1.1/1.2 corpus compatibility (`ADR-0001` §3), or differential `patch_oracle` coverage (`ADR-0006` §3.2).
+> **Status: done.** FeS2 no longer depends on `serde_yaml` or `unsafe-libyaml`. All YAML goes through `fes2_model::yaml`, backed by `yaml-rust2`. The plan below recommended `serde-saphyr`; the cutover used `yaml-rust2` instead. The rest of this page is kept as the record of the evaluation.
+
+This document records the technical evaluation and two-phase migration plan for replacing `serde_yaml = "0.9.34+deprecated"` across the FeS2 workspace without regressing offline builds, YAML 1.1/1.2 corpus compatibility (`ADR-0001` §3), or differential `patch_oracle` coverage (`ADR-0006` §3.2).
 
 ---
 
-## 1. Current Lockfile State & Problem Statement
+## 1. Lockfile State Before the Cutover & Problem Statement
 
-In `Cargo.lock`, FeS2 currently vendors two YAML crates:
+Before the cutover, `Cargo.lock` held two YAML crates:
 
 | Crate in `Cargo.lock` | Version | Transitive Dependencies | Current Role in FeS2 |
 | :--- | :--- | :--- | :--- |
@@ -76,7 +78,9 @@ Although `yaml-rust2 = "0.9.0"` is already in `Cargo.lock`, promoting it to the 
 - [x] **Remove remaining `serde_yaml::Value` passthrough maps:** Converted all remaining public `extra`/`unknown` passthrough maps in `protocol_bindings.rs`, `schema.rs`, `schema_compat.rs`, `schema_pack.rs`, `version.rs`, and `meta_decl.rs` to `serde_json::Value`.
 - [x] **Phase 2 Cutover Completed (Single Pure-Rust YAML 1.2 Stack):** Removed `serde_yaml 0.9` and `unsafe-libyaml` completely from `Cargo.toml` and `Cargo.lock`. All YAML parsing and `--format yaml` rendering across `fes2-model`, `fes2-patch`, `fes2-engine`, and `fes2-surfaces` now route through `fes2_model::yaml` backed solely by pure-Rust `yaml-rust2` (`yaml12.rs` Core Schema + nesting/alias caps + `serde_json::Value` AST), keeping builds 100% offline-clean with zero C/unsafe YAML code.
 
-### Phase 2: Online `Cargo.lock` Cutover to `serde-saphyr`
+### Phase 2 as first planned: cutover to `serde-saphyr` (not used)
+
+Replaced by the `yaml-rust2` cutover above. Kept for the reasoning.
 
 Execute in a dedicated dependency PR with network access to crates.io:
 

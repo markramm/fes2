@@ -2,7 +2,7 @@
 id: fes2-model
 title: "fes2-model: Pure domain types, schema specs, interface envelopes, and FesError"
 type: component
-summary: "Zero-I/O leaf crate holding TypeSpec, entry/meta structs, persona request/outcome projections, and the exhaustive FesError enum."
+summary: "Leaf crate holding TypeSpec, entry/meta structs, persona request/outcome projections, and the exhaustive FesError enum."
 kind: crate
 repo_path: "crates/fes2-model"
 owner: core
@@ -22,7 +22,7 @@ tags:
 
 # `fes2-model`
 
-Leaf crate of the workspace DAG (`depends_on: []`). Holds **zero** filesystem, SQLite, Git, or network dependencies and compiles in under one second.
+Leaf crate of the workspace DAG (`depends_on: []`). It has no SQLite, Git or network dependencies. Its only filesystem code is `safe_fs.rs`, the helpers that refuse to open a file that is itself a symlink (on Unix).
 
 ## Public Seam (`src/lib.rs`)
 
