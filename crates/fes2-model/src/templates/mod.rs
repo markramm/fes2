@@ -1,3 +1,8 @@
+//! The starter `kb.yaml` files `fes init` can write.
+
+pub(crate) mod software;
+pub(crate) mod vibecheck;
+
 use crate::request::InitTemplate;
 
 /// Renders a domain-neutral `kb.yaml` Format-1 starter file for `fes2 init` (ADR-0055 #16).
@@ -7,8 +12,8 @@ pub fn render_init_kb_yaml(kb_name: &str, template: InitTemplate) -> String {
         InitTemplate::Notes => render_notes_template(kb_name),
         InitTemplate::Research => render_research_template(kb_name),
         InitTemplate::Editorial => render_editorial_template(kb_name),
-        InitTemplate::Software => crate::templates_software::render_software_template(kb_name),
-        InitTemplate::Vibecheck => crate::templates_vibecheck::render_vibecheck_template(kb_name),
+        InitTemplate::Software => crate::templates::software::render_software_template(kb_name),
+        InitTemplate::Vibecheck => crate::templates::vibecheck::render_vibecheck_template(kb_name),
     }
 }
 

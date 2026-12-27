@@ -1,3 +1,11 @@
+//! Meta records: the append-only notes, reviews and verifications kept beside an entry in `.kb/meta/`.
+
+pub mod decl;
+pub(crate) mod decl_tolerant;
+pub mod kb_meta;
+pub mod ledger;
+pub mod rebuild;
+
 use crate::epistemic::EpistemicSummary;
 use crate::error::{ErrorCode, FesError};
 use crate::id::EntryId;
@@ -280,9 +288,9 @@ pub struct MetaInlineOutcome {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub inlined_fields: BTreeMap<String, usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub stale_records: Vec<crate::meta_rebuild::MetaRebuildDiagnostic>,
+    pub stale_records: Vec<crate::meta::rebuild::MetaRebuildDiagnostic>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub orphaned_records: Vec<crate::meta_rebuild::MetaRebuildDiagnostic>,
+    pub orphaned_records: Vec<crate::meta::rebuild::MetaRebuildDiagnostic>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub diffs: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

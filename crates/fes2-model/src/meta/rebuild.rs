@@ -3,12 +3,12 @@
 
 use crate::error::FesError;
 use crate::jcs::{compute_item_value_hash, jcs_sha256_value_hash};
-use crate::meta::MetaRecord;
-use crate::meta_decl::MetaFieldDecl;
-pub use crate::meta_ledger::{
+use crate::meta::decl::MetaFieldDecl;
+pub use crate::meta::ledger::{
     active_records_after_delete, is_delete_boundary_record, parse_meta_jsonl_bytes_tolerant,
     parse_meta_jsonl_tolerant, ParsedMetaLedger, SkippedMetaLine,
 };
+use crate::meta::MetaRecord;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};

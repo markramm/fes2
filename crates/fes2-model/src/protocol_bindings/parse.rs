@@ -1,12 +1,12 @@
 //! YAML deserialization and normalization of `TypeSpec.protocols` (mapping form and ADR-0056
 //! `protocols: [...]` + `slots:` form) into strongly-typed [`ProtocolBindings`].
 
+use crate::protocol_bindings::claimable::{parse_claimable, ALLOWED_CLAIMABLE_KEYS};
 use crate::protocol_bindings::{
     ConnectiveBinding, ConnectiveEndpoint, IdentifiableBinding, LocatableBinding, ProtocolBindings,
     QuantifiableBinding, QuantitySlotBinding, SynthesizingBinding, TemporalBinding,
     VerifiableBinding,
 };
-use crate::protocol_bindings_claimable::{parse_claimable, ALLOWED_CLAIMABLE_KEYS};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 

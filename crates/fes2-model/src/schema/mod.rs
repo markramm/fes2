@@ -1,8 +1,22 @@
+//! The `kb.yaml` schema: types, fields, relations, state machines and orient profiles.
+
+pub mod archive;
+pub mod compat;
+pub mod pack;
+pub mod protocols;
+mod relation;
+pub mod search;
+pub(crate) mod validate;
+pub(crate) mod validate_claimable;
+pub(crate) mod validate_orient;
+
 use crate::error::{ErrorCode, FesError};
 use crate::protocol_bindings::ProtocolBindings;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+pub use relation::{RelationSpec, RelationTopology, TreeParent};
 
 pub const UNIVERSAL_REQUIRED_FIELDS: &[&str] = &["id", "title", "type"];
 pub const UNIVERSAL_OPTIONAL_FIELDS: &[&str] = &["summary", "tags", "aliases"];
@@ -29,83 +43,6 @@ pub enum EpistemicRole {
     DependsOn,
     /// Source entry replaces an older/obsolete target entry.
     Supersedes,
-}
-
-/// Graph topology invariant for a declared relation (ADR-0007 §3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RelationTopology {
-    /// Strict rooted tree/forest with declared `parent` polarity (`dst` or `src`) and zero cycles.
-    Tree,
-    /// Directed acyclic graph (multi-parent diamonds allowed, zero cycles).
-    Dag,
-    /// General directed network (cycles allowed).
-    Network,
-    /// Symmetric relation (cycles allowed; `inverse == relation_name` default).
-    Symmetric,
-}
-
-impl RelationTopology {
-    /// Returns lowercase wire/SQL identifier for this topology.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Tree => "tree",
-            Self::Dag => "dag",
-            Self::Network => "network",
-            Self::Symmetric => "symmetric",
-        }
-    }
-}
-
-/// Parent direction for `topology: tree` relations (`ADR-0007` §3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TreeParent {
-    /// Child points to parent (`src -> dst`, e.g. `subtask_of`, `parent_org`): `out-degree <= 1`.
-    Dst,
-    /// Parent points to children (`src -> dst`, e.g. `subsidiaries`): `in-degree <= 1`.
-    Src,
-}
-
-impl TreeParent {
-    /// Returns lowercase wire/SQL identifier for tree parent direction.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Dst => "dst",
-            Self::Src => "src",
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RelationSpec {
-    pub inverse: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub epistemic_role: Option<EpistemicRole>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub topology: Option<RelationTopology>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent: Option<TreeParent>,
-}
-
-impl RelationSpec {
-    /// Resolves explicit `epistemic_role` or infers standard truth-functional conventions.
-    pub fn effective_epistemic_role(&self, relation_name: &str) -> Option<EpistemicRole> {
-        self.epistemic_role
-            .or_else(|| crate::schema_compat::default_epistemic_role(relation_name))
-    }
-
-    /// Resolves explicit `topology` or ADR-0007 §3 default (`symmetric` if `inverse == name`, else `network`).
-    pub fn effective_topology(&self, relation_name: &str) -> RelationTopology {
-        if let Some(explicit) = self.topology {
-            return explicit;
-        }
-        if self.inverse == relation_name {
-            RelationTopology::Symmetric
-        } else {
-            RelationTopology::Network
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -286,7 +223,7 @@ pub struct TypeSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unique_while_open: Option<DedupeSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub meta_fields: Option<crate::meta_decl::MetaFieldsConfig>,
+    pub meta_fields: Option<crate::meta::decl::MetaFieldsConfig>,
     #[serde(default)]
     pub fields: BTreeMap<String, FieldSpec>,
     #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -393,7 +330,7 @@ pub struct KbSchema {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meta_format_version: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub meta_fields: Option<crate::meta_decl::MetaFieldsConfig>,
+    pub meta_fields: Option<crate::meta::decl::MetaFieldsConfig>,
     #[serde(default)]
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -414,21 +351,21 @@ pub struct KbSchema {
     pub relations: BTreeMap<String, RelationSpec>,
     #[serde(
         default,
-        deserialize_with = "crate::schema_compat::deserialize_types_map"
+        deserialize_with = "crate::schema::compat::deserialize_types_map"
     )]
     pub types: BTreeMap<String, TypeSpec>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub orient_profiles: BTreeMap<String, OrientProfileSpec>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub archives: BTreeMap<String, crate::schema_archive::ArchiveRootSpec>,
+    pub archives: BTreeMap<String, crate::schema::archive::ArchiveRootSpec>,
     #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extra: BTreeMap<String, serde_json::Value>,
     #[serde(skip)]
     pub is_schemaless: bool,
     #[serde(skip)]
-    pub unknown_field_types: Vec<crate::schema_compat::UnknownFieldType>,
+    pub unknown_field_types: Vec<crate::schema::compat::UnknownFieldType>,
     #[serde(skip)]
-    pub refused_meta_fields: Vec<crate::meta_decl_tolerant::RefusedMetaDecl>,
+    pub refused_meta_fields: Vec<crate::meta::decl_tolerant::RefusedMetaDecl>,
 }
 
 impl KbSchema {
@@ -441,7 +378,7 @@ impl KbSchema {
             )
         })?;
         schema.unknown_field_types =
-            crate::schema_compat::collect_unknown_field_types(&schema.types);
+            crate::schema::compat::collect_unknown_field_types(&schema.types);
         let _ = parse_cold_copy_strip_sections_yaml(raw)?;
         let _ = schema.search_config()?;
         schema.validate_self()?;
@@ -496,7 +433,7 @@ mod tests {
 
     #[test]
     fn parses_real_fes2_kb_schema() {
-        let schema = KbSchema::parse_yaml(include_str!("../../../kb/kb.yaml")).unwrap();
+        let schema = KbSchema::parse_yaml(include_str!("../../../../kb/kb.yaml")).unwrap();
         assert_eq!((schema.version, schema.name.as_str()), (2, "fes2-kb"));
         assert!(schema.types.contains_key("adr") && schema.types.contains_key("backlog_item"));
         assert!(
