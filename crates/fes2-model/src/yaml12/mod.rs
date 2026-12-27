@@ -6,10 +6,12 @@
 //! all five ADR-0055 §3.2 refusal classes (`non_finite`, `integer_out_of_range`,
 //! `datetime_without_offset`, `non_string_key`, `duplicate_key`).
 
+pub(crate) mod scalar;
+
 use crate::error::{ErrorCode, FesError};
 use crate::jcs::strip_closed_split_keys;
-use crate::meta_decl::{CONTENT_HASH_EXCLUDED_NEVER_META, NEVER_META_FIELDS};
-use crate::yaml12_scalar::resolve_scalar;
+use crate::meta::decl::{CONTENT_HASH_EXCLUDED_NEVER_META, NEVER_META_FIELDS};
+use crate::yaml12::scalar::resolve_scalar;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;

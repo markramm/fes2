@@ -310,7 +310,7 @@ fn validate_query_request(req: &QueryRequest) -> Result<(), FesError> {
     validate_query_limit(req.limit, allow_zero)?;
     validate_query_offset(req.offset)?;
     if let Some(min_score) = req.min_score {
-        crate::schema_search::validate_semantic_min_score(
+        crate::schema::search::validate_semantic_min_score(
             min_score,
             ErrorCode::InvalidArgument,
             "query 'min_score'",

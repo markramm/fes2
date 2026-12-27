@@ -5,7 +5,7 @@
 //! declarations during `init` and `migrate`.
 
 use crate::error::{ErrorCode, FesError};
-use crate::meta_decl::{parse_and_validate_meta_field_decl, MetaFieldDecl, MetaFieldsConfig};
+use crate::meta::decl::{parse_and_validate_meta_field_decl, MetaFieldDecl, MetaFieldsConfig};
 use crate::schema::{parse_cold_copy_strip_sections_yaml, KbSchema};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -118,7 +118,7 @@ impl KbSchema {
             )
         })?;
         schema.unknown_field_types =
-            crate::schema_compat::collect_unknown_field_types(&schema.types);
+            crate::schema::compat::collect_unknown_field_types(&schema.types);
         let _ = parse_cold_copy_strip_sections_yaml(raw)?;
         schema.validate_self_inner(false)?;
         schema.refused_meta_fields = collect_all_refused_meta_fields(&schema);
