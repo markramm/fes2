@@ -187,10 +187,12 @@ pub fn exec_queue_ready(
     if req.limit > 0 && ready.len() > req.limit {
         ready.truncate(req.limit);
     }
+    let handles = target_handles(scoped, req.kb.as_deref())?;
     Ok(QueueReadyOutcome {
         library: scoped.library_name().to_owned(),
         total_ready,
         items: ready,
+        skipped_files: crate::read::skipped::list_skipped_files(index, handles)?,
     })
 }
 

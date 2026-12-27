@@ -1,6 +1,6 @@
 //! Replies that used to be wrong or incomplete without saying so: a protocol binding that indexes
 //! nothing, an inline `field:value` filter searched as text, a claim other machines cannot see,
-//! and lint warnings that bury errors.
+//! lint warnings that bury errors, and entry files left out because they do not parse.
 #![allow(clippy::unwrap_used)]
 
 use crate::common;
@@ -402,4 +402,55 @@ fn ungrouped_lists_every_entry_and_mcp_agrees() {
     assert!(text.contains("60 entries"), "{text}");
     let (_, sc) = mcp(&fx, "kb_lint", &json!({"ungrouped": true}));
     assert_eq!(sc["warning_count"], 121);
+}
+
+// --- entry files that do not parse ----------------------------------------------------------------
+
+/// An unquoted colon in `title` is a YAML error, so the index has no row for `dj.md`.
+fn unreadable_file_kb() -> Fixture {
+    let fx = Fixture::new(
+        "version: 2\nname: demo\ntypes:\n  task:\n    fields:\n      \
+         status: { type: select, options: [todo, done] }\n    protocols:\n      claimable:\n        \
+         state: status\n        dispatchable_states: [todo]\n",
+    );
+    fx.write(
+        "ice.md",
+        "---\nid: ice\ntype: task\ntitle: Buy ice\nstatus: todo\n---\nparty\n",
+    );
+    fx.write(
+        "dj.md",
+        "---\nid: dj\ntype: task\ntitle: Call the DJ: ask price\nstatus: todo\n---\nparty\n",
+    );
+    fx
+}
+
+#[test]
+fn ready_and_query_name_a_file_they_could_not_read() {
+    let fx = unreadable_file_kb();
+    let ready = fx.json(&["queue", "ready"]);
+    assert_eq!(ready["total_ready"], 1, "{ready}");
+    assert_eq!(strings(&ready["skipped_files"]), ["demo:dj.md"], "{ready}");
+    let query = fx.json(&["query", "party"]);
+    assert_eq!(query["total"], 1, "{query}");
+    assert_eq!(strings(&query["skipped_files"]), ["demo:dj.md"], "{query}");
+
+    for args in [&["queue", "ready"][..], &["query", "party"][..]] {
+        let text = fx.text(args);
+        assert!(
+            text.contains("skipped 1 unreadable file: demo:dj.md"),
+            "{text}"
+        );
+    }
+    let (text, sc) = mcp(&fx, "kb_query", &json!({"text": "party"}));
+    assert_eq!(strings(&sc["skipped_files"]), ["demo:dj.md"], "{sc}");
+    assert!(text.contains("demo:dj.md"), "{text}");
+
+    // Once the title is quoted, the task is back and nothing is reported.
+    fx.write(
+        "dj.md",
+        "---\nid: dj\ntype: task\ntitle: \"Call the DJ: ask price\"\nstatus: todo\n---\nparty\n",
+    );
+    let ready = fx.json(&["queue", "ready"]);
+    assert_eq!(ready["total_ready"], 2, "{ready}");
+    assert!(ready.get("skipped_files").is_none(), "{ready}");
 }

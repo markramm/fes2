@@ -245,6 +245,7 @@ fn tty_rendering_no_debug_dumps_help_headings_and_non_tty_cas_refusal() -> TestR
             facets: BTreeMap::new(),
             aggregations: BTreeMap::new(),
             unreadable_kbs: Vec::new(),
+            skipped_files: Vec::new(),
             filters_applied: Vec::new(),
             filters_dropped: Vec::new(),
             truncated_by: None,

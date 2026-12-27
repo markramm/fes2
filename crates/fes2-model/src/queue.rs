@@ -346,6 +346,9 @@ pub struct QueueReadyOutcome {
     pub library: String,
     pub total_ready: usize,
     pub items: Vec<QueueItem>,
+    /// `<kb>:<path>` of each entry file left out because it could not be parsed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_files: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

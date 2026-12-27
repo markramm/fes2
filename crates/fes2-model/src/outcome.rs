@@ -130,6 +130,9 @@ pub struct QueryOutcome {
     pub aggregations: BTreeMap<String, QuantityAggregation>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unreadable_kbs: Vec<UnreadableKb>,
+    /// `<kb>:<path>` of each entry file left out because it could not be parsed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_files: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub filters_applied: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

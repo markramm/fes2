@@ -17,7 +17,25 @@ pub(crate) fn hit_model_truncation_tag(hit: &EntryHit) -> &'static str {
     }
 }
 
+/// One line that names the files a read left out, so a missing entry is not a silent one.
+pub(crate) fn skipped_files_note(skipped: &[String]) -> Option<String> {
+    const SHOWN: usize = 3;
+    if skipped.is_empty() {
+        return None;
+    }
+    let noun = if skipped.len() == 1 { "file" } else { "files" };
+    let mut names = join_sanitized(&skipped[..skipped.len().min(SHOWN)]);
+    if skipped.len() > SHOWN {
+        names.push_str(&format!(" and {} more", skipped.len() - SHOWN));
+    }
+    Some(format!(
+        "skipped {} unreadable {noun}: {names} (run lint to see what is wrong)",
+        skipped.len()
+    ))
+}
+
 pub(crate) fn append_query_transparency_text(lines: &mut Vec<String>, q: &QueryOutcome) {
+    lines.extend(skipped_files_note(&q.skipped_files));
     if !q.filters_applied.is_empty() {
         lines.push(format!("filters: {}", join_sanitized(&q.filters_applied)));
     }
@@ -44,6 +62,7 @@ pub(crate) fn append_query_transparency_text(lines: &mut Vec<String>, q: &QueryO
 }
 
 pub(crate) fn append_query_transparency_markdown(lines: &mut Vec<String>, q: &QueryOutcome) {
+    lines.extend(skipped_files_note(&q.skipped_files).map(|note| format!("- {note}")));
     if !q.filters_applied.is_empty() {
         lines.push(format!(
             "- Filters applied: `{}`",

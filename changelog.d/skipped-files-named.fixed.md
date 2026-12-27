@@ -1,0 +1,1 @@
+`fes query` and `fes queue ready` now name the files they left out because they could not be parsed (`skipped_files` in JSON). Before, a typo in the frontmatter, such as an unquoted colon in a title, made an entry vanish from both without a word.
