@@ -11,6 +11,7 @@
 //! - Work: `queue`, `lease`, `authz`.
 //! - Queries: `where_clause`, `glob`, `param_bounds`.
 //! - Text formats: `yaml`, `yaml12`, `jcs`, `json_schema`, `sha256`, `version`.
+//! - Opening files without following symlinks: `safe_fs`.
 
 pub mod artifact;
 pub mod authz;
