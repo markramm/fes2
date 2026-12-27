@@ -11,6 +11,7 @@ import subprocess
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 INSTALL_SH = REPO_ROOT / "scripts" / "install.sh"
@@ -167,3 +168,34 @@ class TestInstallScript(unittest.TestCase):
             )
             self.assertEqual(ver_res.returncode, 2, msg=f"bad_ver={bad_ver}: {ver_res.stderr}")
             self.assertIn("invalid --version", ver_res.stderr)
+
+    def test_path_step_prints_a_line_that_works_when_pasted(self) -> None:
+        for shell, rc_file in (("/bin/zsh", "~/.zshrc"), ("/usr/bin/bash", "~/.bashrc")):
+            with self.subTest(shell=shell), tempfile.TemporaryDirectory() as tmp:
+                tmp_path = pathlib.Path(tmp)
+                with mock.patch.dict(os.environ, {"SHELL": shell}):
+                    res = self.run_with_fakes(tmp_path, "Linux", "x86_64", "echo it runs")
+                self.assertEqual(res.returncode, 0, msg=res.stderr)
+                pasted = [line for line in res.stdout.splitlines() if line.endswith(f">> {rc_file}")]
+                self.assertEqual(len(pasted), 1, msg=res.stdout)
+
+                home = tmp_path / "home"
+                home.mkdir()
+                env = {**os.environ, "HOME": str(home)}
+                subprocess.run(["sh", "-c", pasted[0]], env=env, check=True)
+                out = subprocess.check_output(["sh", "-c", f". {rc_file}; fes"], env=env, text=True)
+                self.assertEqual(out, "it runs\n")
+
+    def test_path_step_for_another_shell_and_when_already_on_path(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            with mock.patch.dict(os.environ, {"SHELL": "/usr/bin/fish"}):
+                other = self.run_with_fakes(tmp_path, "Linux", "x86_64", "true")
+            self.assertIn("startup file", other.stdout)
+            self.assertNotIn(">>", other.stdout)
+
+            on_path = f"{tmp_path / 'prefix' / 'bin'}{os.pathsep}{os.environ['PATH']}"
+            with mock.patch.dict(os.environ, {"PATH": on_path, "SHELL": "/bin/zsh"}):
+                ready = self.run_with_fakes(tmp_path, "Linux", "x86_64", "true")
+            self.assertEqual(ready.returncode, 0, msg=ready.stderr)
+            self.assertNotIn("One more step", ready.stdout)
