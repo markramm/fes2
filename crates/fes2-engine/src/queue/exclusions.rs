@@ -1,4 +1,4 @@
-use crate::queue::helpers::ClaimableSlots;
+use crate::queue::slots::ClaimableSlots;
 use fes2_model::{ClaimableBinding, ExcludeScalarValue, QueueItem};
 use serde_json::Value;
 

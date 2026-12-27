@@ -5,9 +5,10 @@ use crate::queue::durable::{
     active_durable_claim_holder, inspect_disk_claim_state, is_disk_status_claimable_for,
     latest_durable_claim_released_after, DiskClaimQuery, DiskClaimState, DurableHolderQuery,
 };
-use crate::queue::helpers::{missing_board_gates, ClaimableSlots};
 use crate::queue::inspect::latest_submitter_for_review;
+use crate::queue::readiness::missing_board_gates;
 use crate::queue::rules::check_claim_retest_and_exclusions;
+use crate::queue::slots::ClaimableSlots;
 pub(crate) use crate::queue::write_through::require_claimable_entry;
 use crate::queue::write_through::{claim_write_through_locked, WriteThroughClaimParams};
 use chrono::SecondsFormat;

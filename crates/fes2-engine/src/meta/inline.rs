@@ -3,13 +3,15 @@
 //! extract -> inline round-trips every entry to an equal parsed YAML value (ADR-0055).
 
 use crate::authz::ScopedLibrary;
-use crate::files::lock::{atomic_write_str, copy_non_entry_files, KbWriteLock};
+use crate::files::atomic::atomic_write_str;
+use crate::files::copy::copy_non_entry_files;
+use crate::files::lock::KbWriteLock;
 use crate::library::KbHandle;
 use crate::meta::require_supported_meta_format_for_write;
 use crate::migrate::io::{
     copy_existing_meta_files, resolve_contained_dest_dir, write_library_toml_entries,
 };
-use crate::migrate::util::{collect_markdown_files, diff_label};
+use crate::migrate::walk::{collect_markdown_files, diff_label};
 use crate::migrate::DiscoveredKb;
 use crate::read::locate_entry;
 use crate::undo_log::UndoLog;

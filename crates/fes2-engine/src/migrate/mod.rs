@@ -1,18 +1,21 @@
 //! ADR-0055 declared `meta_fields:` extract and `--inline` orchestrator for `fes migrate`.
 
+pub(crate) mod config;
 pub(crate) mod declared;
 pub(crate) mod extract;
+pub(crate) mod frontmatter;
 pub(crate) mod io;
+pub(crate) mod records;
 pub(crate) mod schema_synth;
-pub(crate) mod util;
+pub(crate) mod walk;
 
-use crate::files::lock::copy_non_entry_files;
+use crate::files::copy::copy_non_entry_files;
 use crate::migrate::io::{
     check_ancestors_contained, check_git_worktree_state, copy_existing_meta_files,
     copy_skipped_entries_to_out, infer_single_kb_name, resolve_contained_source_dir,
     write_library_toml_entries, write_meta_file_merged, GitWorktreeState,
 };
-use crate::migrate::util::diff_label;
+use crate::migrate::walk::diff_label;
 use crate::undo_log::UndoLog;
 use fes2_model::{ErrorCode, FesError, MetaRecord, MigrateOutcome, MigrateRequest};
 use fes2_patch::render_unified_diff;
@@ -153,7 +156,7 @@ fn validate_migrate_request(req: &MigrateRequest) -> Result<(), FesError> {
         }
     }
     if let Some(out_dir) = &req.out {
-        crate::files::lock::validate_out_not_nested_in_source(&req.source, out_dir)?;
+        crate::files::copy::validate_out_not_nested_in_source(&req.source, out_dir)?;
         if !req.dry_run && !req.force && dir_is_non_empty(out_dir)? {
             return Err(FesError::new(
                 ErrorCode::Conflict,

@@ -1,19 +1,21 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
+use crate::queue::collect::CollectedQueue;
 use crate::queue::collect::{collect_queue, sort_queue_items, target_handles};
 use crate::queue::durable::{
     inspect_disk_claim_state, is_disk_status_claimable_for, latest_durable_claim_released_after,
     DiskClaimQuery, DiskClaimState,
 };
 use crate::queue::gates::ClaimableEntryInfo;
-use crate::queue::helpers::{
-    blocker_is_settled, claimable_slots_for, dep_is_settled_or_absent, extract_blocked_by,
-    is_item_ready, missing_board_gates, ClaimableSlots, CollectedQueue,
+use crate::queue::readiness::{
+    blocker_is_settled, dep_is_settled_or_absent, is_item_ready, missing_board_gates,
 };
+use crate::queue::rules::extract_blocked_by;
 use crate::queue::rules::{
     claimable_exclusion_reasons, future_retest_reason, is_excluded_for_retest_due,
     parse_ask_or_fallback, parse_naive_date, AskExtractInput,
 };
+use crate::queue::slots::{claimable_slots_for, ClaimableSlots};
 use crate::read::locate_entry;
 use chrono::{DateTime, NaiveDate, Utc};
 use fes2_index::SqliteIndex;

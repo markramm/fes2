@@ -22,7 +22,9 @@ mod claims;
 mod commit;
 pub mod complete;
 pub mod edit;
+mod feedback;
 mod files;
+mod init;
 mod lease_scope;
 mod library;
 mod lint;
@@ -40,10 +42,10 @@ pub mod undo_log;
 mod validate;
 mod write;
 
+pub use crate::init::ensure_kb_gitignore_entries;
 pub use authz::{AllowAllAuthorizer, Authorizer, ScopedLibrary};
 pub use complete::{complete_candidates, CompleteCandidate, CompleteKind, CompleteQuery};
 pub use edit::EditableEntryInfo;
-pub use files::lock::ensure_kb_gitignore_entries;
 pub use lease_scope::{dir_has_git_remote, lease_last_activity};
 pub use library::archives::{
     resolve_configured_archive_hash, verify_configured_archive_blob, BlobVerification,
@@ -223,14 +225,14 @@ impl Engine {
         match request {
             Request::Init(req) => {
                 self.authorize_host_op(principal, "init")?;
-                files::lock::exec_init(&req).map(Outcome::Init)
+                crate::init::exec_init(&req).map(Outcome::Init)
             }
             Request::Feedback(req) => {
                 let maybe_ctx = self.authorize_host_op_with_ctx(principal, "feedback")?;
                 if let Some(ctx) = maybe_ctx.as_ref() {
-                    files::lock::reject_feedback_into_read_only_mount(ctx, &req.dir)?;
+                    crate::feedback::reject_feedback_into_read_only_mount(ctx, &req.dir)?;
                 }
-                files::lock::exec_feedback(&req).map(Outcome::Feedback)
+                crate::feedback::exec_feedback(&req).map(Outcome::Feedback)
             }
             Request::Migrate(req) => {
                 self.authorize_host_op(principal, "migrate")?;

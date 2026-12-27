@@ -10,11 +10,12 @@ use crate::queue::gates::{
     effective_worker, enforce_review_approve_gates, enforce_submit_gates,
     ensure_lease_owner_or_force, require_claimable_entry, LeaseOwnerCheck, ReviewApproveGateCheck,
 };
-use crate::queue::helpers::{
-    append_queue_meta_record, append_transition_work_log, is_item_ready, next_queue_meta_id,
-    ClaimableSlots, TransitionLogParams,
-};
+use crate::queue::readiness::is_item_ready;
 use crate::queue::rules::apply_queue_item_filters;
+use crate::queue::slots::ClaimableSlots;
+use crate::queue::work_log::{
+    append_queue_meta_record, append_transition_work_log, next_queue_meta_id, TransitionLogParams,
+};
 use crate::queue::write_through::{claim_write_through_locked, WriteThroughClaimParams};
 use crate::read::locate_entry;
 use crate::read::meta::read_meta_with_status_and_warnings;
@@ -36,7 +37,7 @@ fn collect_pull_next_candidates(
     req: &QueuePullNextRequest,
 ) -> Result<
     (
-        crate::queue::helpers::CollectedQueue,
+        crate::queue::collect::CollectedQueue,
         Vec<fes2_model::QueueItem>,
     ),
     FesError,
@@ -80,7 +81,7 @@ pub fn exec_queue_pull_next(
             .schema()
             .types
             .values()
-            .filter_map(crate::queue::helpers::claimable_slots_for)
+            .filter_map(crate::queue::slots::claimable_slots_for)
             .any(|sl| sl.write_through);
         if req.durable || any_wt {
             let _ = scoped.resolve_kb_for(Some(kb), Capability::Write)?;
@@ -575,7 +576,7 @@ fn record_review_meta(
 #[cfg(test)]
 mod tests {
     use super::pick_changes_requested_target;
-    use crate::queue::helpers::claimable_slots_for;
+    use crate::queue::slots::claimable_slots_for;
     use fes2_model::KbSchema;
 
     #[test]
