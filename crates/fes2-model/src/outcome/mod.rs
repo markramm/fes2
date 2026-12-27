@@ -1,3 +1,8 @@
+//! What each request returns: one `Outcome` variant per command, as surfaces render it.
+
+pub(crate) mod lint;
+pub(crate) mod write;
+
 use crate::artifact::{ArtifactAttachOutcome, ArtifactSliceOutcome, ArtifactVerifyOutcome};
 use crate::authz::{RetentionPolicy, StorageKind};
 use crate::claims::ClaimsOutcome;
@@ -5,19 +10,19 @@ use crate::epistemic::{EpistemicState, EpistemicSummary, MatchVerdict};
 use crate::error::{ErrorCode, FesError};
 use crate::lease::LeaseRecord;
 use crate::meta::{MetaInlineOutcome, MetaStaleDiffOutcome};
-pub use crate::outcome_lint::{
+pub use crate::outcome::lint::{
     BrokenLinkBreakdown, BrokenLinkClassification, KbLintSummary, LintFinding, LintOutcome,
     LintSeverity, QualifiedLinkDetail,
 };
-pub use crate::outcome_write::{
+pub use crate::outcome::write::{
     CacheGcEntry, CacheGcOutcome, EntryOutline, EntryProjection, MetaRecordWithStatus,
     OutlineBlockAnchor, OutlineHeading, WriteOutcome,
 };
-use crate::queue::{CommitOutcome, QueueBoardOutcome, QueuePulseOutcome, QueueReadyOutcome};
-use crate::queue_workflows::{
+use crate::queue::workflows::{
     QueueAsksOutcome, QueueCheckReadyOutcome, QueueOldestOutcome, QueuePullNextOutcome,
     QueueRetestDueOutcome, QueueReviewOutcome, QueueReviewQueueOutcome,
 };
+use crate::queue::{CommitOutcome, QueueBoardOutcome, QueuePulseOutcome, QueueReadyOutcome};
 use crate::request::InitTemplate;
 use crate::schema::{DedupeSpec, OrientProfileSpec, StateMachineSpec};
 use schemars::JsonSchema;
@@ -154,7 +159,7 @@ pub struct KbTypeSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unique_while_open: Option<DedupeSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub protocols: Option<crate::schema_protocols::TypeProtocolsSummary>,
+    pub protocols: Option<crate::schema::protocols::TypeProtocolsSummary>,
     /// Declarations in effect for the type, with `meta_fields: defaults` expanded.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub meta_fields: Vec<String>,
@@ -402,7 +407,7 @@ pub struct SchemaKbDetail {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub orient_profile_details: BTreeMap<String, OrientProfileSpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub refused_meta_fields: Vec<crate::meta_decl_tolerant::RefusedMetaDecl>,
+    pub refused_meta_fields: Vec<crate::meta::decl_tolerant::RefusedMetaDecl>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

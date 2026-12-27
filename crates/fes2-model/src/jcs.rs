@@ -8,7 +8,7 @@
 //! - Closed split-list key exclusion for `sources[]` and `claims[]` item hashing (ADR-0055).
 
 use crate::error::{ErrorCode, FesError};
-use crate::meta_decl::closed_split_keys_for_field;
+use crate::meta::decl::closed_split_keys_for_field;
 use crate::sha256::sha256_bytes_hex;
 use serde_json::{Map, Number, Value};
 
@@ -89,8 +89,8 @@ pub fn compute_entry_content_hash_from_parts(
 ) -> Result<String, FesError> {
     let mut kept = serde_json::Map::new();
     for (key, value) in frontmatter {
-        if !crate::meta_decl::NEVER_META_FIELDS.contains(&key.as_str())
-            || crate::meta_decl::CONTENT_HASH_EXCLUDED_NEVER_META.contains(&key.as_str())
+        if !crate::meta::decl::NEVER_META_FIELDS.contains(&key.as_str())
+            || crate::meta::decl::CONTENT_HASH_EXCLUDED_NEVER_META.contains(&key.as_str())
         {
             continue;
         }
