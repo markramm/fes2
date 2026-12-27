@@ -1,17 +1,23 @@
-#[path = "project_types.rs"]
-mod types;
+//! Projects an entry's frontmatter into the rows each protocol stores in the index.
 
-pub use types::{
+pub(crate) mod connective;
+pub(crate) mod fields;
+pub(crate) mod normalize;
+mod rows;
+pub(crate) mod verification;
+
+pub use rows::{
     AliasRow, EdgeRow, HubSpokeRow, IdentifierRow, LocationRow, ProtocolProjections, QuantityRow,
     TemporalRow, VerificationEvalContext, VerificationRow,
 };
 
-use crate::project_connective::project_connective;
-use crate::project_helpers::{
-    each_item_slot, eval_verification_state, field_as_f64, field_as_str, field_as_string_list,
-    is_promoting_verification_with_kbs, item_matches_when, json_val_to_str, normalize_address,
-    parse_temporal_bounds, resolve_slot_or_literal_opt, scale_to_micros,
+use crate::project::connective::project_connective;
+use crate::project::fields::{
+    each_item_slot, field_as_f64, field_as_str, field_as_string_list, item_matches_when,
+    json_val_to_str, resolve_slot_or_literal_opt, scale_to_micros,
 };
+use crate::project::normalize::{normalize_address, parse_temporal_bounds};
+use crate::project::verification::{eval_verification_state, is_promoting_verification_with_kbs};
 use fes2_model::{
     split_entry_ref, EpistemicPolicySpec, IdentifiableBinding, LocatableBinding, MetaKind,
     MetaRecord, QuantifiableBinding, QuantitySlotBinding, SynthesizingBinding, TemporalBinding,
