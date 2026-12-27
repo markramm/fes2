@@ -1,4 +1,6 @@
-//! Copying a KB tree to a new directory without following symlinks out of it.
+//! Copying a KB tree, or only its non-entry files, to a new directory.
+//!
+//! Symlinks are never copied. One that points outside the KB root stops the copy with an error.
 
 use crate::undo_log::UndoLog;
 use fes2_model::glob::{is_dir_ignored_by_globs, is_ignored_by_globs, is_readme_path};

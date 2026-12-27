@@ -10,9 +10,9 @@
 //! - Requests in: `session` routes a request; `authz` scopes it to a principal.
 //! - Where KBs come from: `library` mounts them; `registry` is the user's list of them.
 //! - Reads: `read`, `orient`, `schema`, `claims`, `complete`, `lint`.
-//! - Writes: `write`, `meta`, `artifact`, `queue`, `commit`, `migrate`, `edit`; `validate`
-//!   checks them first.
-//! - Underneath: `files` (atomic writes, locks), `sync` and `cache` (the index), `undo_log`
+//! - Writes: `write`, `meta`, `artifact`, `queue`, `commit`, `migrate`, `edit`, `init`,
+//!   `feedback`; `validate` checks them first.
+//! - Underneath: `files` (atomic writes, tree copies, locks), `sync` and `cache` (the index), `undo_log`
 //!   (rollback for multi-step writes), `lease_scope`.
 
 mod artifact;
