@@ -2,7 +2,7 @@
 
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
-use crate::ops_queue_durable::active_claim_meta_holder;
+use crate::queue::durable::active_claim_meta_holder;
 use chrono::{DateTime, Utc};
 use fes2_index::IndexedDurableClaim;
 use fes2_model::{

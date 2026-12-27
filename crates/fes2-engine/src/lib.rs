@@ -1,128 +1,83 @@
-//! Single application facade enforcing `KbHandle` library containment, per-KB write locks,
-//! whole-file `blake3` CAS, capability-scoped authorization, and persona projections.
+//! The FeS2 engine: every surface (CLI, daemon, MCP) calls [`Engine::execute`] with a
+//! [`Request`] and a [`Principal`], and gets an [`Outcome`] or a [`FesError`].
+//!
+//! The engine owns what must hold for every caller: a KB is only reached through its
+//! [`KbHandle`], a write takes the KB's lock and checks the caller's `blake3` hash of the file,
+//! and each request is authorized for the principal that sent it.
+//!
+//! Modules, by what they do:
+//!
+//! - Requests in: `session` routes a request; `authz` scopes it to a principal.
+//! - Where KBs come from: `library` mounts them; `registry` is the user's list of them.
+//! - Reads: `read`, `orient`, `schema`, `claims`, `complete`, `lint`.
+//! - Writes: `write`, `meta`, `artifact`, `queue`, `commit`, `migrate`, `edit`; `validate`
+//!   checks them first.
+//! - Underneath: `files` (atomic writes, locks), `sync` and `cache` (the index), `undo_log`
+//!   (rollback for multi-step writes), `lease_scope`.
 
+mod artifact;
 mod authz;
-mod fs_atomic;
-mod fs_lock;
+mod cache;
+mod claims;
+mod commit;
+pub mod complete;
+pub mod edit;
+mod files;
 mod lease_scope;
 mod library;
-pub mod library_archives;
-mod library_archives_parse;
-mod library_cache;
-mod library_discover;
-pub mod library_drift;
-mod library_drift_shadow;
-mod library_schemaless;
-mod lint_blockers;
-mod lint_links;
-mod lint_protocol_slots;
-mod lint_readme;
-mod lint_schema;
-mod lint_topology;
-mod ops_artifact;
-mod ops_artifact_proviso;
-mod ops_artifact_proviso_parse;
-mod ops_artifact_slice;
-mod ops_artifact_store;
-mod ops_artifact_verify;
-mod ops_cache;
-mod ops_claims;
-mod ops_commit;
-mod ops_commit_git;
-mod ops_commit_path;
-pub mod ops_complete;
-mod ops_delete_journal;
-pub mod ops_edit;
-mod ops_lint;
-mod ops_meta;
-mod ops_meta_inline;
-mod ops_meta_proviso;
-mod ops_meta_proviso_common;
-mod ops_meta_proviso_sweep;
-mod ops_migrate;
-mod ops_migrate_declared;
-mod ops_migrate_extract;
-mod ops_migrate_io;
-mod ops_migrate_schema_synth;
-mod ops_migrate_util;
-mod ops_orient;
-mod ops_orient_budget;
-mod ops_orient_file;
-mod ops_orient_focal;
-mod ops_orient_index;
-mod ops_orient_pack_cards;
-mod ops_orient_relations;
-mod ops_orient_sources;
-mod ops_queue;
-mod ops_queue_durable;
-mod ops_queue_gates;
-mod ops_queue_helpers;
-mod ops_queue_inspect;
-mod ops_queue_rollback;
-mod ops_queue_unpark;
-mod ops_queue_workflows;
-mod ops_queue_write_through;
-mod ops_read;
-mod ops_read_locate;
-mod ops_read_meta;
-mod ops_read_not_found;
-mod ops_read_query_types;
-mod ops_schema;
-mod ops_sync;
-mod ops_write;
-mod ops_write_cas;
-mod ops_write_lock;
-mod ops_write_meta;
-mod ops_write_paths;
+mod lint;
+mod meta;
+mod migrate;
+mod orient;
+mod queue;
+mod read;
 pub mod registry;
-mod registry_doc;
-mod registry_helpers;
-pub mod registry_import_v1;
-mod session_dispatch;
-mod session_scope;
+mod schema;
+mod session;
 pub mod sha256;
+mod sync;
 pub mod undo_log;
 mod validate;
-mod validate_patch;
-mod validate_state_rules;
+mod write;
 
 pub use authz::{AllowAllAuthorizer, Authorizer, ScopedLibrary};
-pub use fs_lock::ensure_kb_gitignore_entries;
+pub use complete::{complete_candidates, CompleteCandidate, CompleteKind, CompleteQuery};
+pub use edit::EditableEntryInfo;
+pub use files::lock::ensure_kb_gitignore_entries;
 pub use lease_scope::{dir_has_git_remote, lease_last_activity};
-pub use library::{
-    declared_list_fields_for_create, discover_library, discover_library_roots,
-    discover_library_with_explicit_cwd, KbHandle, LibraryContext,
-};
-pub use library_archives::{
+pub use library::archives::{
     resolve_configured_archive_hash, verify_configured_archive_blob, BlobVerification,
     BlobVerifyStatus, ConfiguredArchiveRoot, ManifestRowError, ProvisoCaptureTriple,
     ProvisoLayerKind, ProvisoManifestArchive, ProvisoManifestEntry, ResolvedArchiveBlob,
 };
-pub use library_cache::KbSyncCounts;
-pub use library_drift::{library_diff, library_which};
-pub use ops_complete::{complete_candidates, CompleteCandidate, CompleteKind, CompleteQuery};
-pub use ops_edit::EditableEntryInfo;
-pub use ops_meta_inline::{inline_entry_markdown, InlineEntryResult};
-pub use ops_migrate_extract::{extract_declared_meta_from_markdown, DeclaredExtractResult};
+pub use library::cache::KbSyncCounts;
+pub use library::drift::{library_diff, library_which};
+pub use library::{archives as library_archives, drift as library_drift};
+pub use library::{
+    declared_list_fields_for_create, discover_library, discover_library_roots,
+    discover_library_with_explicit_cwd, KbHandle, LibraryContext,
+};
+pub use meta::inline::{inline_entry_markdown, InlineEntryResult};
+pub use migrate::extract::{extract_declared_meta_from_markdown, DeclaredExtractResult};
+pub use registry::import_v1::import_v1_registry;
 pub use registry::{
     add_registered_kb, add_registered_kb_with_force, discover_and_register_kbs,
     list_registered_kbs, list_registered_libraries, remove_registered_kb, save_user_config,
     trust_library_file, untrust_library_file,
 };
-pub use registry_import_v1::import_v1_registry;
-pub use session_dispatch::{
+pub use session::dispatch::{
     is_read_only_request, AssetKbAccess, EngineReadSession, MountedKbSummary,
 };
 pub use undo_log::{blake3_hex, read_regular_file_nofollow, LeftBehindItem, UndoEntry, UndoLog};
 
 use fes2_index::{SqliteIndex, SqliteReadPool};
 use fes2_model::{FesError, Outcome, Principal, Request};
-use library_cache::{sync_all_kbs, sync_specific_kbs};
-use ops_sync::SyncDispatchMeta;
-use session_dispatch::{build_semantic_ctx, dispatch_with_index};
-use session_scope::extract_scoped_kbs;
+use library::cache::{sync_all_kbs, sync_specific_kbs};
+use session::dispatch::{build_semantic_ctx, dispatch_with_index};
+use session::scope::extract_scoped_kbs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
+use sync::SyncDispatchMeta;
 
 pub struct Engine {
     cwd: PathBuf,
@@ -206,7 +161,8 @@ impl Engine {
     /// `FES2_CONFIG`, user config, or ancestor `.fes2-library.toml` manifests.
     pub fn open_standalone_session(&self) -> Result<EngineSession, FesError> {
         let canon = std::fs::canonicalize(&self.cwd).unwrap_or_else(|_| self.cwd.clone());
-        let ctx = library_discover::load_standalone_kb(&canon, self.cache_dir_override.as_deref())?;
+        let ctx =
+            library::discover::load_standalone_kb(&canon, self.cache_dir_override.as_deref())?;
         self.open_session_with_ctx(ctx)
     }
 
@@ -253,7 +209,7 @@ impl Engine {
         kind: CompleteKind,
         query: &CompleteQuery<'_>,
     ) -> Result<Vec<CompleteCandidate>, FesError> {
-        ops_complete::complete_candidates_with_authz(self, principal, kind, query)
+        complete::complete_candidates_with_authz(self, principal, kind, query)
     }
 
     /// Single request chokepoint shared across CLI, REST, MCP, and LSP surfaces (ADR-0006 §1).
@@ -267,27 +223,26 @@ impl Engine {
         match request {
             Request::Init(req) => {
                 self.authorize_host_op(principal, "init")?;
-                fs_lock::exec_init(&req).map(Outcome::Init)
+                files::lock::exec_init(&req).map(Outcome::Init)
             }
             Request::Feedback(req) => {
                 let maybe_ctx = self.authorize_host_op_with_ctx(principal, "feedback")?;
                 if let Some(ctx) = maybe_ctx.as_ref() {
-                    fs_lock::reject_feedback_into_read_only_mount(ctx, &req.dir)?;
+                    files::lock::reject_feedback_into_read_only_mount(ctx, &req.dir)?;
                 }
-                fs_lock::exec_feedback(&req).map(Outcome::Feedback)
+                files::lock::exec_feedback(&req).map(Outcome::Feedback)
             }
             Request::Migrate(req) => {
                 self.authorize_host_op(principal, "migrate")?;
-                library_cache::with_scoped_cache_dir_override(
+                library::cache::with_scoped_cache_dir_override(
                     self.cache_dir_override.as_deref(),
-                    || ops_migrate::exec_migrate(&req),
+                    || migrate::exec_migrate(&req),
                 )
                 .map(Outcome::Migrate)
             }
             Request::CacheGc(req) => {
                 self.authorize_host_op(principal, "cache_gc")?;
-                ops_cache::exec_cache_gc(self.cache_dir_override.as_deref(), &req)
-                    .map(Outcome::CacheGc)
+                cache::exec_cache_gc(self.cache_dir_override.as_deref(), &req).map(Outcome::CacheGc)
             }
             other @ (Request::Orient(_)
             | Request::Query(_)
@@ -375,7 +330,7 @@ impl Engine {
             self.cache_dir_override.as_deref(),
             self.explicit_cwd,
         )?;
-        let mut index = if session_dispatch::request_needs_leases(&request) {
+        let mut index = if session::dispatch::request_needs_leases(&request) {
             SqliteIndex::open(&ctx.cache_db_path)?
         } else {
             SqliteIndex::open_without_leases(&ctx.cache_db_path)?
@@ -467,7 +422,7 @@ impl EngineSession {
         id: &str,
     ) -> Result<EditableEntryInfo, FesError> {
         let scoped = ScopedLibrary::new(&self.ctx, principal, self.authorizer.as_ref());
-        ops_edit::resolve_editable_entry_in_session(&scoped, &self.index, kb, id)
+        edit::resolve_editable_entry_in_session(&scoped, &self.index, kb, id)
     }
 
     /// Re-validates containment and regular-file (non-symlink) safety for an edited entry path.
@@ -477,7 +432,7 @@ impl EngineSession {
         rel_path: &str,
     ) -> Result<PathBuf, FesError> {
         let handle = self.ctx.resolve_kb(Some(kb))?;
-        ops_edit::validate_editable_path_for_handle(handle, rel_path)
+        edit::validate_editable_path_for_handle(handle, rel_path)
     }
 
     /// Looks up the currently indexed entry ID for `(kb, rel_path)` after an incremental sync.

@@ -1,5 +1,5 @@
 use crate::query::{LexicalCandidate, LexicalSearchResult, SearchBackend};
-use crate::schema_sql::SqliteIndex;
+use crate::schema::sql::SqliteIndex;
 use fes2_model::{ErrorCode, FesError};
 use rusqlite::{params_from_iter, types::Value as SqlValue};
 

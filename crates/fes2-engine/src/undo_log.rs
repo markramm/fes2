@@ -11,8 +11,8 @@
 //! - Never touches any pre-existing file or ancestor directory that was not recorded.
 //! - Reports every resource that could not be safely unwound as a structured [`LeftBehindItem`].
 
-use crate::fs_atomic::{atomic_write_bytes_direct, sync_dir};
-use crate::ops_write_paths::{apply_nofollow, is_symlink_loop_io_error};
+use crate::files::atomic::{atomic_write_bytes_direct, sync_dir};
+use crate::write::paths::{apply_nofollow, is_symlink_loop_io_error};
 use fes2_model::{ErrorCode, FesError};
 use std::fmt;
 use std::fs::OpenOptions;

@@ -1,5 +1,5 @@
 use crate::epistemic::compute_epistemic_summary;
-use crate::schema_sql::SqliteIndex;
+use crate::schema::sql::SqliteIndex;
 use fes2_model::param_bounds::{
     validate_neighbor_depth, validate_neighbor_direction, validate_neighbor_limit,
 };

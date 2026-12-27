@@ -1,5 +1,5 @@
-use crate::schema_sql::SqliteIndex;
-use crate::sync_entry::{dt_to_sortable_ns, sql_err};
+use crate::schema::sql::SqliteIndex;
+use crate::sync::entry::{dt_to_sortable_ns, sql_err};
 use chrono::{DateTime, Utc};
 use fes2_model::{FesError, MetaRecord, PulseEvent};
 use rusqlite::{params_from_iter, types::Value as SqlValue};

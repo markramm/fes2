@@ -1,4 +1,4 @@
-use crate::schema_sql::{LeaseStore, SqliteIndex};
+use crate::schema::sql::{LeaseStore, SqliteIndex};
 use fes2_model::{ErrorCode, FesError};
 use rusqlite::{Connection, OpenFlags};
 use std::path::{Path, PathBuf};
@@ -35,7 +35,7 @@ fn try_open_read_only_lease_store(db_path: &Path) -> Result<LeaseStore, FesError
     let lease_path = parent.join("leases.db");
     if lease_path.is_file() {
         let conn = open_read_only_conn(&lease_path, "lease DB")?;
-        match crate::schema_upgrade::check_readable_lease_schema_version(&conn) {
+        match crate::schema::upgrade::check_readable_lease_schema_version(&conn) {
             Ok(()) => Ok(LeaseStore::External(conn)),
             Err(err) if err.code == ErrorCode::SchemaMismatch => Ok(LeaseStore::Unavailable(err)),
             Err(err) => Err(err),
@@ -50,7 +50,7 @@ impl SqliteIndex {
     /// with `PRAGMA busy_timeout = 5000` and `PRAGMA query_only = ON`.
     pub fn open_read_only(db_path: &Path) -> Result<Self, FesError> {
         let conn = open_read_only_conn(db_path, "index")?;
-        crate::schema_upgrade::check_readable_index_schema_version(&conn)?;
+        crate::schema::upgrade::check_readable_index_schema_version(&conn)?;
         let lease_store = try_open_read_only_lease_store(db_path)?;
         Ok(Self::from_read_only_conns(conn, lease_store))
     }
