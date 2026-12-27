@@ -254,6 +254,8 @@ fes batch <<'EOF'
 EOF
 ```
 
+Every line runs in the outer command's directory and daemon mode, so `-C` and `--no-daemon` go on `fes batch` itself (`fes -C other-kb batch`). On a line they fail that step with `INVALID_ARGUMENT`. Output flags on a line are accepted and have no effect: each step's result is JSON.
+
 ### Key Environment Variables
 
 | Variable | Effect |

@@ -494,7 +494,19 @@ fn parse_req_params<T: serde::de::DeserializeOwned>(
     params: Option<serde_json::Value>,
 ) -> Result<T, String> {
     let val = params.ok_or_else(|| "missing field `params`".to_owned())?;
-    serde_json::from_value(val).map_err(|e| e.to_string())
+    // A misspelled field must not be dropped: `expectHash` for `expect_hash` would otherwise
+    // write without its conflict check.
+    let mut unknown: Vec<String> = Vec::new();
+    let parsed = serde_ignored::deserialize(val, |path| unknown.push(path.to_string()))
+        .map_err(|e: serde_json::Error| e.to_string())?;
+    match unknown.as_slice() {
+        [] => Ok(parsed),
+        [one] => Err(format!("unknown field `{one}` in `params`")),
+        many => Err(format!(
+            "unknown fields in `params`: `{}`",
+            many.join("`, `")
+        )),
+    }
 }
 
 fn decode_unit_op(
