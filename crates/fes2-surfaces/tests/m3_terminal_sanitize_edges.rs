@@ -367,6 +367,7 @@ fn tty_truncation_never_splits_escape_literals_mid_sequence() {
         searched: vec!["kb".to_owned()],
         not_searched: Vec::new(),
         unreadable_kbs: Vec::new(),
+        skipped_files: Vec::new(),
         tag_matches: Vec::new(),
         identifier_matches: Vec::new(),
         hits: vec![EntryHit {

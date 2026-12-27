@@ -145,6 +145,7 @@ On failure, `ok` is `false`, `kind`/`result` are omitted, and `error` holds the 
   - `truncated_by`: explicit truncation reason when hits were capped (`"limit"`, `"offset"`, or `"facets_only"`), omitted when null.
   - `body_truncated_by_model` (on both `EntryHit` and `QueryOutcome`, omitted when `false`): `true` when semantic/hybrid embedding or cross-encoder reranking windowed/chunked a hit's body beyond the single-passage model cap.
 - `unreadable_kbs`: `[{ "kb": "...", "path": "...", "error_code": "PERMISSION_DENIED", "reason": "..." }]` (omitted when empty; strictly filtered by `ReadScope`).
+- `skipped_files`: `["<kb>:<path>"]`, the entry files in the searched KBs that could not be parsed, so no hit can come from them (omitted when empty; filtered by `ReadScope`). `queue ready` (`QueueReadyOutcome`) has the same field. `lint` gives the error for each file.
 
 ---
 
