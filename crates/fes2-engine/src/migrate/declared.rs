@@ -4,15 +4,16 @@
 //! A KB with no `meta_fields:` moves zero frontmatter fields, keeps `version:` unchanged
 //! (`1` stays `1`), and leaves untouched entry bytes identical.
 
+use crate::migrate::config::load_kb_migrate_config;
 use crate::migrate::extract::{extract_declared_meta_from_markdown, DeclaredExtractResult};
+use crate::migrate::frontmatter::{
+    parse_yaml_frontmatter_jcs, split_frontmatter_bytes, value_as_trimmed_string,
+};
 use crate::migrate::io::{filter_unencodable_meta_entries, resolve_contained_dest_dir};
 use crate::migrate::schema_synth::{
     raw_yaml_declares_meta_fields, synthesize_or_augment_kb_yaml, DeclaredSchemaObservation,
 };
-use crate::migrate::util::{
-    collect_markdown_files, load_kb_migrate_config, parse_yaml_frontmatter_jcs, rel_display,
-    split_frontmatter_bytes, value_as_trimmed_string,
-};
+use crate::migrate::walk::{collect_markdown_files, rel_display};
 use crate::migrate::{DiscoveredKb, PreparedEntry, PreparedKb};
 use fes2_model::{ErrorCode, FesError, KbSchema, MigrateOutcome, MigrateRequest};
 use std::collections::{BTreeMap, BTreeSet};

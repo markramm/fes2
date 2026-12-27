@@ -6,7 +6,7 @@ use crate::queue::durable::{
     can_set_in_progress_state, frontmatter_fallback_claim_state, is_disk_status_claimable_for,
     parse_rfc3339_utc, DiskClaimState,
 };
-use crate::queue::helpers::ClaimableSlots;
+use crate::queue::slots::ClaimableSlots;
 use chrono::{DateTime, Utc};
 use fes2_index::{IndexedDurableClaim, SqliteIndex};
 use fes2_model::{Capability, QueueItem, TypeSpec};

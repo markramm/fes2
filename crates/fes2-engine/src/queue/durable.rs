@@ -5,9 +5,8 @@ pub(crate) use super::durable_index::{
 
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
-use crate::queue::helpers::{
-    append_queue_meta_record, claimable_slots_for, next_queue_meta_id, ClaimableSlots,
-};
+use crate::queue::slots::{claimable_slots_for, ClaimableSlots};
+use crate::queue::work_log::{append_queue_meta_record, next_queue_meta_id};
 use chrono::{DateTime, SecondsFormat, Utc};
 use fes2_index::SqliteIndex;
 use fes2_model::{Capability, FesError, FieldType, MetaKind, MetaRecord, PatchOp, TypeSpec};

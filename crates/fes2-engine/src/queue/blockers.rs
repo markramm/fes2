@@ -1,7 +1,9 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::queue::gates::ClaimableEntryInfo;
-use crate::queue::helpers::{claimable_slots_for, extract_blocked_by, is_work_item};
+use crate::queue::readiness::is_work_item;
+use crate::queue::rules::extract_blocked_by;
+use crate::queue::slots::claimable_slots_for;
 use fes2_index::SqliteIndex;
 use fes2_model::{is_default_settled_status, split_entry_ref, Capability, FesError};
 use serde_json::Value;

@@ -3,9 +3,9 @@
 //! Moves ONLY fields/sub-keys declared in `kb.yaml` `meta_fields:` into `.kb/meta/` records
 //! with RFC 8785 JCS `sha256:` `value_hash` and preserves all untouched entry bytes verbatim.
 
-use crate::migrate::util::{
-    disambiguate_record_ids, entry_default_ts, make_meta_record, object_timestamp,
-    split_frontmatter_bytes, value_as_trimmed_string, NewMetaSpec,
+use crate::migrate::frontmatter::{split_frontmatter_bytes, value_as_trimmed_string};
+use crate::migrate::records::{
+    disambiguate_record_ids, entry_default_ts, make_meta_record, object_timestamp, NewMetaSpec,
 };
 use chrono::{DateTime, Utc};
 use fes2_model::{

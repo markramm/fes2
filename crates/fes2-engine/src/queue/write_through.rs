@@ -14,8 +14,8 @@ use crate::queue::durable::{
 use crate::queue::gates::{
     enforce_claim_readiness_gates, ensure_renewable_claim_state, ClaimableEntryInfo,
 };
-use crate::queue::helpers::claimable_slots_for;
 use crate::queue::rollback::UnrecordedPatch;
+use crate::queue::slots::claimable_slots_for;
 use crate::write::lock::resolve_locked_write_through_path;
 use crate::write::paths::resolve_contained_md_path;
 use crate::write::{exec_patch_locked, LockedPatchTarget};

@@ -1,7 +1,7 @@
 //! Comment-, whitespace-, and inline-table-preserving TOML editing helpers for user `config.toml`.
 
 use crate::library::resolve_config_kb_path;
-use crate::registry::helpers::{collect_registered_kb_pairs, read_host_config_utf8_nofollow};
+use crate::registry::config_file::{collect_registered_kb_pairs, read_host_config_utf8_nofollow};
 use crate::undo_log::{blake3_hex, UndoLog};
 use fes2_model::{ErrorCode, FesError};
 use std::collections::BTreeSet;
