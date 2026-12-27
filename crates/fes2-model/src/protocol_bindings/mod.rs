@@ -1,8 +1,11 @@
 //! Strongly-typed protocol bindings parsed from `TypeSpec.protocols` (and optional ADR-0056 `slots:`).
 
+pub(crate) mod claimable;
+pub(crate) mod parse;
+
 use crate::error::{ErrorCode, FesError};
-pub use crate::protocol_bindings_claimable::ClaimableBinding;
-pub use crate::protocol_bindings_parse::known_slot_keys_for;
+pub use crate::protocol_bindings::claimable::ClaimableBinding;
+pub use crate::protocol_bindings::parse::known_slot_keys_for;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::BTreeMap;

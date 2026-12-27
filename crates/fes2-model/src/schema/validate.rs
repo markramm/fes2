@@ -17,7 +17,7 @@ impl KbSchema {
         self.validate_strictness_flags()?;
         self.validate_unknown_field_types()?;
         if strict_meta_fields {
-            crate::meta_decl::validate_meta_fields_config("kb.yaml", self.meta_fields.as_ref())?;
+            crate::meta::decl::validate_meta_fields_config("kb.yaml", self.meta_fields.as_ref())?;
         }
         self.validate_type_aliases()?;
         crate::glob::validate_ignore_globs(&self.ignore_globs)?;
@@ -43,9 +43,9 @@ impl KbSchema {
             self.validate_type_spec(type_name, tspec, strict_meta_fields)?;
         }
         for (prof_name, prof) in &self.orient_profiles {
-            crate::schema_validate_orient::validate_orient_profile(prof_name, prof)?;
+            crate::schema::validate_orient::validate_orient_profile(prof_name, prof)?;
         }
-        crate::schema_archive::validate_archive_roots(&self.archives)?;
+        crate::schema::archive::validate_archive_roots(&self.archives)?;
         self.pack()?;
         Ok(())
     }
@@ -99,12 +99,12 @@ impl KbSchema {
             validate_dedupe_spec(type_name, tspec, dedupe)?;
         }
         if strict_meta_fields {
-            crate::meta_decl::validate_meta_fields_config(
+            crate::meta::decl::validate_meta_fields_config(
                 &format!("type '{type_name}'"),
                 tspec.meta_fields.as_ref(),
             )?;
         }
-        crate::schema_validate_claimable::validate_claimable_protocol(type_name, tspec)?;
+        crate::schema::validate_claimable::validate_claimable_protocol(type_name, tspec)?;
         Ok(())
     }
 

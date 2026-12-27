@@ -4,7 +4,7 @@
 //! The write lock keeps other `fes` processes out of the file, but not an editor. The original
 //! bytes go back only while the file still holds what `fes` wrote.
 
-use crate::files::lock::atomic_write_bytes;
+use crate::files::atomic::atomic_write_bytes;
 use fes2_model::FesError;
 use fes2_patch::compute_blake3_hex;
 use std::path::Path;

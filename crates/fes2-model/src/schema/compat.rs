@@ -212,7 +212,7 @@ struct RawTypeSpec {
     #[serde(default)]
     unique_while_open: Option<crate::schema::DedupeSpec>,
     #[serde(default)]
-    meta_fields: Option<crate::meta_decl::MetaFieldsConfig>,
+    meta_fields: Option<crate::meta::decl::MetaFieldsConfig>,
     #[serde(default)]
     fields: BTreeMap<String, FieldSpec>,
     #[serde(flatten, default)]
@@ -226,7 +226,7 @@ impl<'de> Deserialize<'de> for TypeSpec {
     {
         let raw = RawTypeSpec::deserialize(deserializer)?;
         let protocols =
-            crate::protocol_bindings_parse::parse_protocol_bindings(raw.protocols, raw.slots)
+            crate::protocol_bindings::parse::parse_protocol_bindings(raw.protocols, raw.slots)
                 .map_err(serde::de::Error::custom)?;
         Ok(Self {
             description: raw.description,
@@ -486,20 +486,20 @@ impl KbSchema {
     pub fn effective_meta_fields(
         &self,
         entry_type: Option<&str>,
-    ) -> Vec<crate::meta_decl::MetaFieldDecl> {
+    ) -> Vec<crate::meta::decl::MetaFieldDecl> {
         let tspec = entry_type.and_then(|t| self.types.get(t));
         let is_task = entry_type.is_some_and(|t| t.eq_ignore_ascii_case("task"));
         let chosen = tspec
             .and_then(|t| t.meta_fields.as_ref())
             .or(self.meta_fields.as_ref());
         let raw = match chosen {
-            None | Some(crate::meta_decl::MetaFieldsConfig::Invalid { .. }) => return Vec::new(),
-            Some(crate::meta_decl::MetaFieldsConfig::Defaults) => {
-                crate::meta_decl::default_meta_fields_for_type(is_task)
+            None | Some(crate::meta::decl::MetaFieldsConfig::Invalid { .. }) => return Vec::new(),
+            Some(crate::meta::decl::MetaFieldsConfig::Defaults) => {
+                crate::meta::decl::default_meta_fields_for_type(is_task)
             }
-            Some(crate::meta_decl::MetaFieldsConfig::Explicit(list)) => list.clone(),
+            Some(crate::meta::decl::MetaFieldsConfig::Explicit(list)) => list.clone(),
         };
-        crate::meta_decl_tolerant::parse_meta_field_list_tolerant("kb.yaml", &raw).0
+        crate::meta::decl_tolerant::parse_meta_field_list_tolerant("kb.yaml", &raw).0
     }
 
     /// Returns `true` when any KB-level or per-type `meta_fields` opt-in is active.
@@ -591,5 +591,5 @@ fn check_strictness_pair(
 }
 
 #[cfg(test)]
-#[path = "schema_compat_tests.rs"]
+#[path = "compat_tests.rs"]
 mod tests;

@@ -1,6 +1,6 @@
 use crate::epistemic::EpistemicState;
 use crate::error::{ErrorCode, FesError};
-use crate::queue_workflows::ReviewVerdict;
+use crate::queue::workflows::ReviewVerdict;
 use crate::request::SearchMode;
 use chrono::{DateTime, NaiveDate, Utc};
 

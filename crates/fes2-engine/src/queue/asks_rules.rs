@@ -1,6 +1,6 @@
 use super::rules::ClaimableAskSlots;
 use crate::queue::durable::{active_durable_claim_holder_from_index, IndexedClaimQuery};
-use crate::queue::helpers::ClaimableSlots;
+use crate::queue::slots::ClaimableSlots;
 use fes2_index::IndexedDurableClaim;
 use fes2_model::{QueueAskSpec, TypeSpec};
 use serde_json::Value;

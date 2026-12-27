@@ -5,7 +5,7 @@
 //!   `FieldType::Any` for heterogeneous fields and reporting `rare_fields` (`< 3` entries).
 //! - Preserves numeric `priority` (`type: number`) when source KB uses numbers.
 
-use crate::migrate::util::KbMigrateConfig;
+use crate::migrate::config::KbMigrateConfig;
 use chrono::{DateTime, NaiveDate};
 use fes2_model::{
     EpistemicPolicySpec, ErrorCode, FesError, FieldSpec, FieldType, KbSchema, RareFieldReport,

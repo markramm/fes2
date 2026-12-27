@@ -1,3 +1,7 @@
+//! What a surface can ask the engine to do: one `Request` variant per command.
+
+pub(crate) mod types;
+
 use crate::artifact::{
     ArtifactAttachLayerRequest, ArtifactAttachRequest, ArtifactIngestProvisoRequest,
     ArtifactSliceRequest, ArtifactVerifyRequest,
@@ -5,16 +9,16 @@ use crate::artifact::{
 use crate::claims::ClaimsRequest;
 use crate::epistemic::EpistemicState;
 use crate::meta::{MetaIngestProvisoRequest, MetaInlineRequest, MetaKind, MetaStaleDiffRequest};
-use crate::queue::{
-    CommitRequest, QueueBoardRequest, QueueClaimRequest, QueueHeartbeatRequest, QueuePulseRequest,
-    QueueReadyRequest, QueueReleaseRequest, QueueTransitionRequest,
-};
-use crate::queue_workflows::{
+use crate::queue::workflows::{
     QueueAbsorbRequest, QueueAsksRequest, QueueCheckReadyRequest, QueueOldestRequest,
     QueueParkRequest, QueuePullNextRequest, QueueRetestDueRequest, QueueReviewQueueRequest,
     QueueReviewRequest, QueueSubmitRequest, QueueUnparkRequest,
 };
-pub use crate::request_types::{
+use crate::queue::{
+    CommitRequest, QueueBoardRequest, QueueClaimRequest, QueueHeartbeatRequest, QueuePulseRequest,
+    QueueReadyRequest, QueueReleaseRequest, QueueTransitionRequest,
+};
+pub use crate::request::types::{
     CacheGcRequest, FeedbackRequest, InitRequest, InitTemplate, MigrateRequest, PatchOp,
 };
 use crate::where_clause::WhereClause;

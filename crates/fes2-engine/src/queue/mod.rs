@@ -2,23 +2,27 @@
 
 pub(crate) mod asks_rules;
 pub(crate) mod blockers;
+pub(crate) mod board;
 pub(crate) mod collect;
 pub(crate) mod durable;
 pub(crate) mod durable_index;
 pub(crate) mod exclusions;
 pub(crate) mod gates;
-pub(crate) mod helpers;
 pub(crate) mod inspect;
 pub(crate) mod pull_orient;
+pub(crate) mod readiness;
 pub(crate) mod rollback;
 pub(crate) mod rules;
+pub(crate) mod slots;
 pub(crate) mod unpark;
+pub(crate) mod work_log;
 pub(crate) mod workflows;
 pub(crate) mod write_through;
 pub(crate) mod write_through_lifecycle;
 
 use crate::authz::ScopedLibrary;
 use crate::lease_scope::{lease_outcome, local_lease_warnings};
+use crate::queue::board::project_board_lanes;
 use crate::queue::collect::{collect_queue, sort_queue_items, target_handles};
 use crate::queue::durable::{
     latest_durable_claim_meta_holder, record_durable_claim_released_meta, DurableReleaseMeta,
@@ -27,9 +31,8 @@ use crate::queue::gates::{
     claim_entry_with_gates, effective_worker, ensure_lease_owner_or_force, require_claimable_entry,
     validate_keep_lease_transition, ClaimGateParams, LeaseOwnerCheck,
 };
-use crate::queue::helpers::{
-    append_transition_work_log, is_item_ready, project_board_lanes, TransitionLogParams,
-};
+use crate::queue::readiness::is_item_ready;
+use crate::queue::work_log::{append_transition_work_log, TransitionLogParams};
 use crate::queue::write_through::{
     heartbeat_claim_with_durable_refresh, release_disk_claim_locked, HeartbeatClaimParams,
     WriteThroughReleaseParams,

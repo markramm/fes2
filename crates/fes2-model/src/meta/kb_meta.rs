@@ -11,13 +11,13 @@
 use crate::jcs::{
     compute_entry_content_hash_from_parts, compute_field_value_hash, compute_item_value_hash,
 };
-use crate::meta::{MetaKind, MetaRecord};
-use crate::meta_decl::MetaFieldDecl;
-use crate::meta_ledger::active_records_after_delete;
-use crate::meta_rebuild::{
+use crate::meta::decl::MetaFieldDecl;
+use crate::meta::ledger::active_records_after_delete;
+use crate::meta::rebuild::{
     extract_item_id, extract_source_ref, get_nested_key, insert_nested_key,
     is_internal_meta_record, value_as_key_str,
 };
+use crate::meta::{MetaKind, MetaRecord};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};

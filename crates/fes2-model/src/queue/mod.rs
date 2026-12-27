@@ -1,3 +1,7 @@
+//! Wire types for the work queue: items, the board, claims and transitions.
+
+pub mod workflows;
+
 use crate::epistemic::EpistemicState;
 use crate::error::FesError;
 use crate::lease::LeaseRecord;

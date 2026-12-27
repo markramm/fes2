@@ -1,11 +1,12 @@
 use crate::files::lock::ConfigWriteLock;
 use crate::library::expand_tilde;
+use crate::registry::config_file::require_config_path_in;
 use crate::registry::doc::{
     doc_has_default_library, doc_has_no_libraries, ensure_doc_library_table,
     extract_doc_kb_path_str, read_or_empty_config_doc, resolve_target_library_for_write_doc,
     save_user_config_doc,
 };
-use crate::registry::helpers::{require_config_path_in, resolve_input_path, validate_kb_name};
+use crate::registry::paths::{resolve_input_path, validate_kb_name};
 use crate::undo_log::UndoLog;
 use fes2_model::{ErrorCode, FesError, ImportedKbEntry, KbImportV1Outcome, KbSchema};
 use serde::Deserialize;

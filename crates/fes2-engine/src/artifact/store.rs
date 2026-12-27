@@ -199,7 +199,7 @@ pub(crate) fn append_artifact_manifest_records(
     } else {
         batch
     };
-    crate::files::lock::atomic_write_str(&manifest_path, &updated)
+    crate::files::atomic::atomic_write_str(&manifest_path, &updated)
 }
 
 pub(crate) struct StoredLocalBlob {
@@ -233,7 +233,7 @@ pub(crate) fn store_local_blob_from_file(
         return Ok(existing);
     }
     let mut reader = File::open(src_path).map_err(|e| map_artifact_io_err(src_path, &e))?;
-    let (tmp_path, mut writer) = crate::files::lock::create_unique_tmp_file(&shard_dir)?;
+    let (tmp_path, mut writer) = crate::files::atomic::create_unique_tmp_file(&shard_dir)?;
     let mut hasher = crate::sha256::Sha256Hasher::new();
     let mut buf = [0u8; 16 * 1024];
     let mut copied = 0u64;
@@ -292,7 +292,7 @@ pub(crate) fn store_local_blob_from_bytes(
     {
         return Ok(existing);
     }
-    let (tmp_path, mut writer) = crate::files::lock::create_unique_tmp_file(&shard_dir)?;
+    let (tmp_path, mut writer) = crate::files::atomic::create_unique_tmp_file(&shard_dir)?;
     let write_res = writer
         .write_all(bytes)
         .and_then(|()| writer.sync_all())
