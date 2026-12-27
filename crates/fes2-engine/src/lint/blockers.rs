@@ -1,8 +1,8 @@
 //! `unclearable_blocker` lint: queue links that wait for a state their target can never reach.
 
-use crate::queue::helpers::{
-    claimable_slots_for, extract_blocked_by, is_work_item, ClaimableSlots,
-};
+use crate::queue::readiness::is_work_item;
+use crate::queue::rules::extract_blocked_by;
+use crate::queue::slots::{claimable_slots_for, ClaimableSlots};
 use crate::validate::LintValidationContext;
 use fes2_model::{
     is_default_settled_status, split_entry_ref, Capability, LintFinding, LintSeverity,

@@ -1,11 +1,17 @@
 //! The user's KB registry (`config.toml`) and trusted `.fes2-library.toml` files.
 
+pub(crate) mod config_file;
 pub(crate) mod doc;
-pub(crate) mod helpers;
 pub mod import_v1;
+pub(crate) mod paths;
 
 use crate::files::lock::ConfigWriteLock;
 use crate::library::{resolve_config_kb_path, LocalLibraryToml};
+pub use crate::registry::config_file::save_user_config;
+use crate::registry::config_file::{
+    extract_kb_path_str, extract_string_array, read_config_table, require_config_path,
+    require_config_path_in,
+};
 use crate::registry::doc::{
     canonicalize_best_effort, canonicalize_config_kb_path, doc_has_default_library,
     doc_has_no_libraries, ensure_doc_library_table, extract_doc_kb_path_str, read_config_doc,
@@ -13,10 +19,8 @@ use crate::registry::doc::{
     resolve_target_library_for_remove_doc, resolve_target_library_for_write_doc,
     save_user_config_doc, upsert_doc_kb_entry, UpsertDocKbParams,
 };
-pub use crate::registry::helpers::save_user_config;
-use crate::registry::helpers::{
-    collect_kb_dirs_recursive, extract_kb_path_str, extract_string_array, read_config_table,
-    require_config_path, require_config_path_in, resolve_and_validate_kb_dir, resolve_input_path,
+use crate::registry::paths::{
+    collect_kb_dirs_recursive, resolve_and_validate_kb_dir, resolve_input_path,
     resolve_library_toml_target, validate_kb_name,
 };
 use crate::undo_log::UndoLog;

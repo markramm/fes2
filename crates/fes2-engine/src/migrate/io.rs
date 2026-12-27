@@ -1,4 +1,4 @@
-use crate::migrate::util::rel_display;
+use crate::migrate::walk::rel_display;
 use crate::migrate::{PreparedEntry, PreparedKb};
 use crate::undo_log::UndoLog;
 use fes2_model::{EntryId, ErrorCode, FesError, MetaRecord, MigrateOutcome};

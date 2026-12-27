@@ -2,7 +2,7 @@
 
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
-use crate::queue::helpers::claimable_slots_for;
+use crate::queue::slots::claimable_slots_for;
 use fes2_index::SqliteIndex;
 use fes2_model::{
     Capability, ClaimableProtocolSummary, ErrorCode, FesError, FieldItemSpec, FieldSpec, FieldType,

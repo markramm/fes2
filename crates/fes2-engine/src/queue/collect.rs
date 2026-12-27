@@ -3,10 +3,9 @@
 use crate::authz::ScopedLibrary;
 use crate::lease_scope::set_indexed_lease_scopes;
 use crate::library::KbHandle;
-use crate::queue::helpers::{
-    claimable_slots_for, has_unresolved_blocker, ClaimableSlots, CollectedQueue,
-};
+use crate::queue::readiness::has_unresolved_blocker;
 use crate::queue::rules::build_queue_item_from_row;
+use crate::queue::slots::{claimable_slots_for, ClaimableSlots};
 use fes2_index::{list_entries_with_epistemic_by_types, SqliteIndex};
 use fes2_model::{Capability, FesError, LeaseRecord, QueueItem};
 use std::collections::{HashMap, HashSet};
@@ -187,4 +186,17 @@ pub(crate) fn sort_queue_items(items: &mut [QueueItem]) {
             .then_with(|| a.kb.cmp(&b.kb))
             .then_with(|| a.id.cmp(&b.id))
     });
+}
+
+/// Every claimable item in scope, with the lookups the queue commands share.
+pub(crate) struct CollectedQueue {
+    pub items: Vec<QueueItem>,
+    pub settled_by_type: HashMap<(String, String), Vec<String>>,
+    pub slots_by_type: HashMap<(String, String), ClaimableSlots>,
+    pub status_by_ref: HashMap<(String, String), (String, String)>,
+    pub depends_on_by_ref: HashMap<(String, String), Vec<String>>,
+    pub parked_by_ref: HashMap<(String, String), String>,
+    pub excluded_by_ref: HashMap<(String, String), Vec<String>>,
+    pub active_leases: Vec<LeaseRecord>,
+    pub durable_claims: HashMap<(String, String), fes2_index::IndexedDurableClaim>,
 }

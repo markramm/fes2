@@ -5,11 +5,12 @@ pub(crate) use super::exclusions::{
 };
 
 use crate::library::KbHandle;
+use crate::queue::board::BoardLaneSpec;
 use crate::queue::durable::{
     inspect_indexed_claim_state, latest_indexed_claim_released_after, DiskClaimState,
     IndexedClaimQuery,
 };
-use crate::queue::helpers::{BoardLaneSpec, ClaimableSlots};
+use crate::queue::slots::ClaimableSlots;
 use chrono::{DateTime, NaiveDate, Utc};
 use fes2_index::{IndexedDurableClaim, QueueEntryRow, SqliteIndex};
 use fes2_model::{

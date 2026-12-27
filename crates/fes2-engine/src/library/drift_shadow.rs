@@ -7,7 +7,7 @@ use crate::library::drift::{
     ResolvedLibraryDef,
 };
 use crate::library::{KbPathConfig, LocalLibraryToml, UserConfigToml};
-use crate::registry::helpers::resolve_input_path;
+use crate::registry::paths::resolve_input_path;
 use fes2_model::{ErrorCode, FesError, ShadowedLibraryConfig};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;

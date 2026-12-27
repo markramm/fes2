@@ -2,7 +2,7 @@ use crate::authz::{Authorizer, ScopedLibrary};
 use crate::library::LibraryContext;
 use crate::sync::{exec_sync, SyncDispatchMeta};
 use crate::{
-    artifact, cache, claims, commit, files, lint, meta, migrate, orient, queue, read, schema, write,
+    artifact, cache, claims, commit, lint, meta, migrate, orient, queue, read, schema, write,
 };
 use fes2_index::{SemanticQueryContext, SqliteIndex, SqliteReadPool};
 use fes2_model::{Capability, ErrorCode, FesError, Outcome, Principal, Request};
@@ -442,12 +442,12 @@ pub(crate) fn dispatch_with_index(
         }
         Request::Init(req) => {
             scoped.require_host_admin("init")?;
-            files::lock::exec_init(&req).map(Outcome::Init)
+            crate::init::exec_init(&req).map(Outcome::Init)
         }
         Request::Feedback(req) => {
             scoped.require_host_admin("feedback")?;
-            files::lock::reject_feedback_into_read_only_mount(ctx, &req.dir)?;
-            files::lock::exec_feedback(&req).map(Outcome::Feedback)
+            crate::feedback::reject_feedback_into_read_only_mount(ctx, &req.dir)?;
+            crate::feedback::exec_feedback(&req).map(Outcome::Feedback)
         }
         Request::Migrate(req) => dispatch_migrate_request(ctx, scoped, &req),
         Request::CacheGc(req) => {

@@ -7,7 +7,8 @@ pub(crate) mod meta;
 pub(crate) mod paths;
 
 use crate::authz::ScopedLibrary;
-use crate::files::lock::{atomic_write_str, sync_dir, KbWriteLock};
+use crate::files::atomic::{atomic_write_str, sync_dir};
+use crate::files::lock::KbWriteLock;
 use crate::library::KbHandle;
 use crate::validate::state_rules::check_unique_while_open;
 use crate::validate::{
