@@ -26,7 +26,7 @@ tags:
 
 ## Scope
 
-1. When an unqualified `target_type` is unknown, suggest the `<kb>:<type>` form (`validate_target_types` in `crates/fes2-model/src/schema_validate.rs`).
+1. When an unqualified `target_type` is unknown, suggest the `<kb>:<type>` form (`validate_target_types` in `crates/fes2-model/src/schema/validate.rs`).
 2. Add the qualified form, with an example, to `fes guide schema`.
 
 ## Acceptance Criteria
