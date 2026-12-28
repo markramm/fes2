@@ -1,6 +1,7 @@
 //! Markdown renderers for all queue and lease outcome variants.
 
 use crate::render::markdown::esc_cell;
+use crate::render::outline::skipped_files_note;
 use crate::render::queue::format_epoch_ns_utc_date;
 use crate::render::queue::summarize_lease_scopes;
 use crate::render::sanitize::sanitize_terminal_inline as s_in;
@@ -77,6 +78,10 @@ pub(crate) fn render_queue_ready_markdown(r: &QueueReadyOutcome) -> String {
         ),
         String::new(),
     ];
+    if let Some(note) = skipped_files_note(&r.skipped_files) {
+        lines.push(format!("- {note}"));
+        lines.push(String::new());
+    }
     if r.items.is_empty() {
         lines.push("_No ready items._".to_owned());
         return lines.join("\n");
