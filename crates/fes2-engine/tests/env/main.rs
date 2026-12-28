@@ -5,6 +5,8 @@
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+#[path = "../artifact_verify_hardening.rs"]
+mod artifact_verify_hardening;
 #[path = "../common/mod.rs"]
 mod common;
 #[path = "../discover_and_feedback.rs"]
@@ -17,8 +19,6 @@ mod import_v1_regressions;
 mod large_corpus_engine;
 #[path = "../large_corpus_regressions.rs"]
 mod large_corpus_regressions;
-#[path = "../m2b4_review_hardening_verify.rs"]
-mod m2b4_review_hardening_verify;
 #[path = "../registry_and_link_regressions.rs"]
 mod registry_and_link_regressions;
 #[path = "../registry_and_templates.rs"]

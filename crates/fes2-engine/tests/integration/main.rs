@@ -3,6 +3,8 @@
 //! Declare each new file under `tests/` here. `scripts/check-code-health` fails if one is missing.
 //! Tests that change environment variables go in `tests/env/main.rs` instead.
 
+#[path = "../artifact_hardening.rs"]
+mod artifact_hardening;
 #[path = "../cache_and_migrate_path_containment.rs"]
 mod cache_and_migrate_path_containment;
 #[path = "../case_folded_links.rs"]
@@ -45,16 +47,12 @@ mod init_template_role_profiles;
 mod init_templates_and_editorial_queue;
 #[path = "../jcs_and_nested_objects.rs"]
 mod jcs_and_nested_objects;
+#[path = "../layered_artifacts.rs"]
+mod layered_artifacts;
 #[path = "../lossless_migrate_oracle.rs"]
 mod lossless_migrate_oracle;
 #[path = "../lossless_migrate_regressions.rs"]
 mod lossless_migrate_regressions;
-#[path = "../m2b3_topology_lint.rs"]
-mod m2b3_topology_lint;
-#[path = "../m2b4_layered_artifacts.rs"]
-mod m2b4_layered_artifacts;
-#[path = "../m2b4_review_hardening.rs"]
-mod m2b4_review_hardening;
 #[path = "../meta_inline_block_yaml.rs"]
 mod meta_inline_block_yaml;
 #[path = "../meta_symlink_utf8.rs"]
@@ -133,6 +131,8 @@ mod shadow_queue_ready_asks;
 mod state_rules_dedupe;
 #[path = "../supersedes_and_meta_list.rs"]
 mod supersedes_and_meta_list;
+#[path = "../topology_lint.rs"]
+mod topology_lint;
 #[path = "../unreadable_edge_cases.rs"]
 mod unreadable_edge_cases;
 #[path = "../unreadable_regressions.rs"]
