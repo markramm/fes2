@@ -1,12 +1,13 @@
+//! Anchors: the hash a meta record keeps of the text it is about, and the check that the text has not changed since.
+
 use crate::document::ParsedEntry;
 use fes2_model::{
     ErrorCode, FesError, MetaAnchorTarget, MetaKind, MetaRecord, SupersededLayerIndex,
     VerificationStatus,
 };
 
-#[path = "anchor_diff.rs"]
-mod anchor_diff;
-pub use anchor_diff::compute_stale_anchor_diff;
+mod diff;
+pub use diff::compute_stale_anchor_diff;
 
 /// Maximum UTF-8 byte length stored in `MetaRecord::anchored_excerpt`.
 pub const MAX_ANCHORED_EXCERPT_BYTES: usize = 8192;
@@ -582,5 +583,4 @@ pub fn parse_meta_jsonl(raw: &str) -> Result<Vec<MetaRecord>, FesError> {
 }
 
 #[cfg(test)]
-#[path = "anchor_tests.rs"]
 mod tests;

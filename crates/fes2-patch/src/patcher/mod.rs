@@ -1,13 +1,23 @@
+//! Applies patch operations to an entry's text, changing only the bytes the operations name.
+
+mod body;
+mod list;
+pub(crate) mod list_split;
+mod list_split_flow;
+#[cfg(test)]
+mod tests;
+mod wikilinks;
+
 use crate::document::{
     assemble_parsed_entry_from_frontmatter, parse_frontmatter_only, parse_frontmatter_values,
     split_lines_with_offsets_at, FrontmatterKeySpan, ParsedEntry, ParsedFrontmatter,
 };
 use crate::markdown_scan::{scan_markdown_body, ScannedMarkdownBody};
-use crate::patcher_body::{
+use crate::patcher::body::{
     append_section_in_body, replace_block_in_body, replace_section_in_body, AppendSectionEdit,
 };
-use crate::patcher_list::{try_surgical_block_list_append, try_surgical_block_list_remove};
-pub use crate::patcher_wikilinks::{
+use crate::patcher::list::{try_surgical_block_list_append, try_surgical_block_list_remove};
+pub use crate::patcher::wikilinks::{
     qualify_bare_wikilinks, RewrittenWikilinks, WikilinkResolution, WikilinkRewrite,
 };
 use crate::yaml_emit::{format_yaml_top_level_field, is_inline_yaml_value};

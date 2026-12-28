@@ -3,7 +3,7 @@
 //! comments, quoting, and numeric representations (e.g. `2935308.00`) verbatim.
 
 use crate::document::parse_frontmatter_only;
-use crate::patcher_list_split_flow::{strip_flow_mapping_in_text, try_strip_flow_sequence_field};
+use crate::patcher::list_split_flow::{strip_flow_mapping_in_text, try_strip_flow_sequence_field};
 use fes2_model::FesError;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
