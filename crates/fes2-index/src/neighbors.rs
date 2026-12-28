@@ -3,7 +3,9 @@ use crate::schema::sql::SqliteIndex;
 use fes2_model::param_bounds::{
     validate_neighbor_depth, validate_neighbor_direction, validate_neighbor_limit,
 };
-use fes2_model::{ErrorCode, FesError, KbSchema, NeighborEdge, NeighborsRequest, ReadScope};
+use fes2_model::{
+    EntryKey, ErrorCode, FesError, KbSchema, NeighborEdge, NeighborsRequest, ReadScope,
+};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub struct NeighborsQuery<'a> {
@@ -51,7 +53,7 @@ struct BfsState<'a> {
     max_depth: usize,
     limit: Option<usize>,
     rel_filter: BTreeSet<&'a str>,
-    visited_nodes: BTreeSet<(String, String)>,
+    visited_nodes: BTreeSet<EntryKey>,
     seen_edges: BTreeSet<(String, String, String, String)>,
     queue: VecDeque<(String, String, usize)>,
     edges: Vec<NeighborEdge>,
@@ -109,11 +111,11 @@ impl<'a> BfsState<'a> {
                 Vec::new()
             } else {
                 let mut cands = BTreeSet::new();
-                for (cand_kb, _) in
+                for cand in
                     self.index
                         .resolve_link_target_across_scope(&dst_kb, &dst_id, self.query.scope)
                 {
-                    cands.insert(cand_kb);
+                    cands.insert(cand.kb);
                 }
                 cands.into_iter().collect()
             };
@@ -145,7 +147,9 @@ impl<'a> BfsState<'a> {
             }
             if resolved
                 && depth + 1 < self.max_depth
-                && self.visited_nodes.insert((dst_kb.clone(), dst_id.clone()))
+                && self
+                    .visited_nodes
+                    .insert(EntryKey::new(dst_kb.clone(), dst_id.clone()))
             {
                 self.queue.push_back((dst_kb, dst_id, depth + 1));
             }
@@ -212,7 +216,9 @@ impl<'a> BfsState<'a> {
             }
             if resolved
                 && depth + 1 < self.max_depth
-                && self.visited_nodes.insert((src_kb.clone(), src_id.clone()))
+                && self
+                    .visited_nodes
+                    .insert(EntryKey::new(src_kb.clone(), src_id.clone()))
             {
                 self.queue.push_back((src_kb, src_id, depth + 1));
             }
@@ -292,7 +298,7 @@ pub fn traverse_neighbors(
         .collect();
 
     let mut visited_nodes = BTreeSet::new();
-    visited_nodes.insert((query.root_kb.to_owned(), query.root_id.to_owned()));
+    visited_nodes.insert(EntryKey::new(query.root_kb, query.root_id));
     let mut queue = VecDeque::new();
     queue.push_back((query.root_kb.to_owned(), query.root_id.to_owned(), 0));
 
@@ -389,14 +395,14 @@ impl SqliteIndex {
         source_kb: &str,
         raw_id: &str,
         scope: &ReadScope,
-    ) -> Vec<(String, String)> {
+    ) -> Vec<EntryKey> {
         let mut matches = Vec::new();
         for kb in scope.kbs() {
             if kb == source_kb {
                 continue;
             }
             if let Some(resolved_id) = self.resolve_link_target(&kb, raw_id) {
-                matches.push((kb, resolved_id));
+                matches.push(EntryKey::new(kb, resolved_id));
             }
         }
         matches
@@ -407,7 +413,7 @@ impl SqliteIndex {
     pub fn referenced_parent_targets_in_scope(
         &self,
         scope: &ReadScope,
-    ) -> Result<BTreeSet<(String, String)>, FesError> {
+    ) -> Result<BTreeSet<EntryKey>, FesError> {
         let mut parents = BTreeSet::new();
         if scope.is_empty() {
             return Ok(parents);
@@ -436,7 +442,7 @@ impl SqliteIndex {
                 && via_kb.as_deref().is_none_or(|v| scope.contains(v))
             {
                 let resolved = self.resolve_link_target(&dst_kb, &dst_id).unwrap_or(dst_id);
-                parents.insert((dst_kb, resolved));
+                parents.insert(EntryKey::new(dst_kb, resolved));
             }
         }
         for sql in [
@@ -469,7 +475,7 @@ impl SqliteIndex {
                     let resolved = self
                         .resolve_link_target(dst_kb, bare_id)
                         .unwrap_or_else(|| bare_id.to_owned());
-                    parents.insert((dst_kb.to_owned(), resolved));
+                    parents.insert(EntryKey::new(dst_kb.to_owned(), resolved));
                 }
             }
         }

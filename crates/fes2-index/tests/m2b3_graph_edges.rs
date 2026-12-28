@@ -1,7 +1,9 @@
 use fes2_index::{
     canonical_index_dump, find_relation_cycles, KbDiskSource, QueryPlanner, SqliteIndex,
 };
-use fes2_model::{ErrorCode, KbSchema, QueryOutcome, QueryRequest, ReadScope, WhereClause};
+use fes2_model::{
+    EntryKey, ErrorCode, KbSchema, QueryOutcome, QueryRequest, ReadScope, WhereClause,
+};
 use std::path::Path;
 use tempfile::TempDir;
 
@@ -245,8 +247,8 @@ fn idx_edge_deletion_rebuild_parity_and_scc_api() -> TestResult {
     assert_eq!(
         sccs[0],
         vec![
-            ("corp".to_owned(), "loop-a".to_owned()),
-            ("corp".to_owned(), "loop-b".to_owned()),
+            EntryKey::new("corp", "loop-a"),
+            EntryKey::new("corp", "loop-b"),
         ]
     );
     Ok(())

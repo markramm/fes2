@@ -1,6 +1,6 @@
 use crate::schema::sql::SqliteIndex;
 use crate::sync::entry::sql_err;
-use fes2_model::{ErrorCode, FesError, ReadScope};
+use fes2_model::{EntryKey, ErrorCode, FesError, ReadScope};
 use fes2_patch::collapse_ascii_whitespace;
 use fes2_protocols::{
     normalize_address, AliasRow, HubSpokeRow, IdentifierRow, LocationRow, QuantityRow, TemporalRow,
@@ -122,7 +122,7 @@ impl SqliteIndex {
         let min_lat = (lat - lat_deg).max(-90.0);
         let max_lat = (lat + lat_deg).min(90.0);
         let has_rtree = self.has_rtree_support();
-        let mut min_dist_by_entry: BTreeMap<(String, String), f64> = BTreeMap::new();
+        let mut min_dist_by_entry: BTreeMap<EntryKey, f64> = BTreeMap::new();
 
         for (min_lo, max_lo) in lon_ranges_for_radius(lat, lon, radius_km) {
             let mut args = base_args.clone();
@@ -159,7 +159,7 @@ impl SqliteIndex {
                 let dist = haversine_km(lat, lon, rlat, rlon);
                 if dist <= radius_km {
                     min_dist_by_entry
-                        .entry((kb, id))
+                        .entry(EntryKey::new(kb, id))
                         .and_modify(|d| *d = d.min(dist))
                         .or_insert(dist);
                 }
@@ -167,7 +167,7 @@ impl SqliteIndex {
         }
         let mut out: Vec<(String, String, f64)> = min_dist_by_entry
             .into_iter()
-            .map(|((kb, id), d)| (kb, id, d))
+            .map(|(key, d)| (key.kb, key.id, d))
             .collect();
         out.sort_by(|a, b| {
             a.2.total_cmp(&b.2)

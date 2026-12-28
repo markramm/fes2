@@ -4,7 +4,7 @@ use crate::query::protocol_agg::{append_quantity_group_sql, kb_in_sql};
 use crate::query::sql::SqlFilterPlan;
 use crate::schema::sql::SqliteIndex;
 use crate::sync::entry::sql_err;
-use fes2_model::{EpistemicState, FesError, QuantityAggregation};
+use fes2_model::{EntryKey, EpistemicState, FesError, QuantityAggregation};
 use rusqlite::{params_from_iter, types::Value as SqlValue};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,7 +12,7 @@ struct AggAccum {
     unit: String,
     kind: String,
     count: usize,
-    entries: BTreeSet<(String, String)>,
+    entries: BTreeSet<EntryKey>,
     sum_micros: i128,
     min_micros: i64,
     max_micros: i64,
@@ -95,7 +95,7 @@ pub(crate) fn compute_quantity_aggregations(
             max_micros: micros,
         });
         entry.count += 1;
-        entry.entries.insert((kb, id));
+        entry.entries.insert(EntryKey::new(kb, id));
         entry.sum_micros += i128::from(micros);
         entry.min_micros = entry.min_micros.min(micros);
         entry.max_micros = entry.max_micros.max(micros);

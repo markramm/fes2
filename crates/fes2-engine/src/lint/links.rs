@@ -1,6 +1,8 @@
 use crate::library::KbHandle;
 use fes2_index::SqliteIndex;
-use fes2_model::{split_entry_ref, BrokenLinkClassification, LintFinding, LintSeverity, ReadScope};
+use fes2_model::{
+    split_entry_ref, BrokenLinkClassification, EntryKey, LintFinding, LintSeverity, ReadScope,
+};
 use fes2_patch::ParsedEntry;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,7 +37,10 @@ pub(crate) fn classify_broken_link(
         [] => {
             finding.classification = Some(BrokenLinkClassification::Missing);
         }
-        [(target_kb, resolved_id)] => {
+        [EntryKey {
+            kb: target_kb,
+            id: resolved_id,
+        }] => {
             let hint = if rel == "wikilink" {
                 format!(
                     "qualify as [[{target_kb}:{resolved_id}]] (or run `scripts/fes2-legacy-tools.py qualify-cross-kb-links . --dry-run` from a FeS2 source checkout)"
@@ -52,7 +57,7 @@ pub(crate) fn classify_broken_link(
             finding.hint = Some(hint);
         }
         many => {
-            let cands: Vec<String> = many.iter().map(|(kb, _)| kb.clone()).collect();
+            let cands: Vec<String> = many.iter().map(|EntryKey { kb, .. }| kb.clone()).collect();
             let hint = format!(
                 "disambiguate target across candidate KBs [{}] using '<kb>:{dst_id}'",
                 cands.join(", ")

@@ -10,10 +10,11 @@ use chrono::{DateTime, Duration, Utc};
 use clap::Args;
 use fes2_engine::Engine;
 use fes2_model::{
-    FesError, GetRequest, LeaseRecord, LintOutcome, LintRequest, OrientOutcome, OrientRequest,
-    Outcome, Principal, QueueAskItem, QueueAsksOutcome, QueueAsksRequest, QueueBoardOutcome,
-    QueueBoardRequest, QueueItem, QueueReadyOutcome, QueueReadyRequest, QueueRetestDueOutcome,
-    QueueRetestDueRequest, QueueReviewQueueOutcome, QueueReviewQueueRequest, Request, UnreadableKb,
+    EntryKey, FesError, GetRequest, LeaseRecord, LintOutcome, LintRequest, OrientOutcome,
+    OrientRequest, Outcome, Principal, QueueAskItem, QueueAsksOutcome, QueueAsksRequest,
+    QueueBoardOutcome, QueueBoardRequest, QueueItem, QueueReadyOutcome, QueueReadyRequest,
+    QueueRetestDueOutcome, QueueRetestDueRequest, QueueReviewQueueOutcome, QueueReviewQueueRequest,
+    Request, UnreadableKb,
 };
 use serde::Serialize;
 use std::collections::HashMap;
@@ -292,7 +293,7 @@ fn evaluate_flagged_leases(
         let mut reasons = Vec::new();
         if let Some(stale_thresh) = stale_mins {
             let last_active = last_activity_map
-                .get(&(lease.kb.clone(), lease.id.clone()))
+                .get(&lease.key())
                 .copied()
                 .unwrap_or(lease.claimed_at);
             let idle = now.signed_duration_since(last_active);
@@ -341,7 +342,7 @@ fn collect_lease_last_activity(
     principal: &Principal,
     leases: &[LeaseRecord],
     kb_paths: &HashMap<String, PathBuf>,
-) -> HashMap<(String, String), DateTime<Utc>> {
+) -> HashMap<EntryKey, DateTime<Utc>> {
     let mut engine = Engine::new(cwd).with_explicit_cwd(explicit_cwd);
     if let Some(dir) = cache_dir_override {
         engine = engine.with_cache_dir(dir);
@@ -369,7 +370,7 @@ fn collect_lease_last_activity(
             _ => None,
         };
         let latest = activity.map_or(lease.claimed_at, |at| at.max(lease.claimed_at));
-        out.insert((lease.kb.clone(), lease.id.clone()), latest);
+        out.insert(lease.key(), latest);
     }
     out
 }

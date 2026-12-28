@@ -1,7 +1,7 @@
 use crate::migrate::walk::rel_display;
 use crate::migrate::{PreparedEntry, PreparedKb};
 use crate::undo_log::UndoLog;
-use fes2_model::{EntryId, ErrorCode, FesError, MetaRecord, MigrateOutcome};
+use fes2_model::{EntryId, EntryKey, ErrorCode, FesError, MetaRecord, MigrateOutcome};
 use fes2_patch::{encode_meta_jsonl_line, parse_meta_jsonl};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -520,7 +520,7 @@ pub(crate) fn filter_unencodable_meta_entries(
     entries: &mut Vec<(PathBuf, PreparedEntry)>,
     skipped_paths: &mut Vec<PathBuf>,
     outcome: &mut MigrateOutcome,
-    migrated_ids: &mut BTreeSet<(String, String)>,
+    migrated_ids: &mut BTreeSet<EntryKey>,
 ) {
     let mut kept = Vec::with_capacity(entries.len());
     for (rel_path, entry) in entries.drain(..) {
@@ -544,7 +544,7 @@ pub(crate) fn filter_unencodable_meta_entries(
                 outcome.meta_records_written = outcome
                     .meta_records_written
                     .saturating_sub(entry.meta_records.len());
-                migrated_ids.remove(&(kb_name.to_owned(), entry.id));
+                migrated_ids.remove(&EntryKey::new(kb_name.to_owned(), entry.id));
                 skipped_paths.push(rel_path);
                 continue;
             }

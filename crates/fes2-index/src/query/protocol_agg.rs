@@ -9,7 +9,7 @@ use crate::query::validate_protocol::{
 };
 use crate::schema::sql::SqliteIndex;
 use crate::sync::entry::sql_err;
-use fes2_model::{EpistemicState, ErrorCode, FesError};
+use fes2_model::{EntryKey, EpistemicState, ErrorCode, FesError};
 use rusqlite::{params_from_iter, types::Value as SqlValue};
 use std::collections::BTreeMap;
 
@@ -136,11 +136,11 @@ pub(crate) fn sort_by_protocol(
             };
             filtered.sort_by(|(a, _), (b, _)| {
                 let da = dist_map
-                    .get(&(a.kb.clone(), a.id.clone()))
+                    .get(&EntryKey::new(a.kb.clone(), a.id.clone()))
                     .copied()
                     .map(OrdF64);
                 let db = dist_map
-                    .get(&(b.kb.clone(), b.id.clone()))
+                    .get(&EntryKey::new(b.kb.clone(), b.id.clone()))
                     .copied()
                     .map(OrdF64);
                 cmp_opt_ord(da, db, desc).then_with(|| cmp_tie_break(a, b))
@@ -150,8 +150,8 @@ pub(crate) fn sort_by_protocol(
         ProtocolSortTarget::QuantityValue { slot } => {
             let map = load_quantity_sort_map(index, searched, plan, slot.as_deref(), desc)?;
             filtered.sort_by(|(a, _), (b, _)| {
-                let va = map.get(&(a.kb.clone(), a.id.clone())).copied();
-                let vb = map.get(&(b.kb.clone(), b.id.clone())).copied();
+                let va = map.get(&EntryKey::new(a.kb.clone(), a.id.clone())).copied();
+                let vb = map.get(&EntryKey::new(b.kb.clone(), b.id.clone())).copied();
                 cmp_opt_ord(va, vb, desc).then_with(|| cmp_tie_break(a, b))
             });
             Ok(())
@@ -160,8 +160,8 @@ pub(crate) fn sort_by_protocol(
             let is_end = matches!(target, ProtocolSortTarget::TemporalEnd { .. });
             let map = load_temporal_sort_map(index, searched, slot.as_deref(), is_end, desc)?;
             filtered.sort_by(|(a, _), (b, _)| {
-                let va = map.get(&(a.kb.clone(), a.id.clone())).copied();
-                let vb = map.get(&(b.kb.clone(), b.id.clone())).copied();
+                let va = map.get(&EntryKey::new(a.kb.clone(), a.id.clone())).copied();
+                let vb = map.get(&EntryKey::new(b.kb.clone(), b.id.clone())).copied();
                 cmp_opt_ord(va, vb, desc).then_with(|| cmp_tie_break(a, b))
             });
             Ok(())
@@ -169,8 +169,12 @@ pub(crate) fn sort_by_protocol(
         ProtocolSortTarget::LocationField(col) => {
             let map = load_location_text_sort_map(index, searched, *col, desc)?;
             filtered.sort_by(|(a, _), (b, _)| {
-                let va = map.get(&(a.kb.clone(), a.id.clone())).map(String::as_str);
-                let vb = map.get(&(b.kb.clone(), b.id.clone())).map(String::as_str);
+                let va = map
+                    .get(&EntryKey::new(a.kb.clone(), a.id.clone()))
+                    .map(String::as_str);
+                let vb = map
+                    .get(&EntryKey::new(b.kb.clone(), b.id.clone()))
+                    .map(String::as_str);
                 cmp_opt_ord(va, vb, desc).then_with(|| cmp_tie_break(a, b))
             });
             Ok(())
@@ -184,7 +188,7 @@ fn load_quantity_sort_map(
     plan: &ProtocolWherePlan,
     slot: Option<&str>,
     desc: bool,
-) -> Result<BTreeMap<(String, String), i64>, FesError> {
+) -> Result<BTreeMap<EntryKey, i64>, FesError> {
     let mut conds = vec![kb_in_sql(searched.len())];
     let mut args: Vec<SqlValue> = searched.iter().cloned().map(SqlValue::Text).collect();
     if let Some(s) = slot {
@@ -223,7 +227,7 @@ fn load_quantity_sort_map(
         .map_err(sql_err)?;
     for row in rows {
         let (kb, id, v) = row.map_err(sql_err)?;
-        out.insert((kb, id), v);
+        out.insert(EntryKey::new(kb, id), v);
     }
     Ok(out)
 }
@@ -234,7 +238,7 @@ fn load_temporal_sort_map(
     slot: Option<&str>,
     is_end: bool,
     desc: bool,
-) -> Result<BTreeMap<(String, String), i64>, FesError> {
+) -> Result<BTreeMap<EntryKey, i64>, FesError> {
     let mut conds = vec![kb_in_sql(searched.len())];
     let mut args: Vec<SqlValue> = searched.iter().cloned().map(SqlValue::Text).collect();
     if let Some(s) = slot {
@@ -264,7 +268,7 @@ fn load_temporal_sort_map(
         .map_err(sql_err)?;
     for row in rows {
         let (kb, id, v) = row.map_err(sql_err)?;
-        out.insert((kb, id), v);
+        out.insert(EntryKey::new(kb, id), v);
     }
     Ok(out)
 }
@@ -274,7 +278,7 @@ fn load_location_text_sort_map(
     searched: &[String],
     col: LocSortCol,
     desc: bool,
-) -> Result<BTreeMap<(String, String), String>, FesError> {
+) -> Result<BTreeMap<EntryKey, String>, FesError> {
     let col_name = match col {
         LocSortCol::Address => "normalized_address",
         LocSortCol::Country => "country",
@@ -303,7 +307,7 @@ fn load_location_text_sort_map(
         .map_err(sql_err)?;
     for row in rows {
         let (kb, id, v) = row.map_err(sql_err)?;
-        out.insert((kb, id), v);
+        out.insert(EntryKey::new(kb, id), v);
     }
     Ok(out)
 }
@@ -369,7 +373,7 @@ pub(crate) fn load_protocol_facet_map(
         .map_err(sql_err)?;
     for row in rows {
         let (kb, id, val) = row.map_err(sql_err)?;
-        map.entry((kb, id)).or_default().push(val);
+        map.entry(EntryKey::new(kb, id)).or_default().push(val);
     }
     Ok(Some(map))
 }

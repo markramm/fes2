@@ -3,7 +3,7 @@
 use crate::schema::sql::SqliteIndex;
 use crate::sync::entry::{dt_to_sortable_ns, sql_err};
 use chrono::{DateTime, Utc};
-use fes2_model::{EntryId, FesError, MetaKind, MetaRecord};
+use fes2_model::{EntryId, EntryKey, FesError, MetaKind, MetaRecord};
 use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -332,7 +332,7 @@ impl SqliteIndex {
     pub fn list_durable_claims_for_kbs(
         &self,
         kbs: &[&str],
-    ) -> Result<HashMap<(String, String), IndexedDurableClaim>, FesError> {
+    ) -> Result<HashMap<EntryKey, IndexedDurableClaim>, FesError> {
         if kbs.is_empty() {
             return Ok(HashMap::new());
         }
@@ -354,7 +354,7 @@ impl SqliteIndex {
         let mut out = HashMap::new();
         for item in rows {
             let row = item.map_err(sql_err)?;
-            out.insert((row.kb.clone(), row.id.clone()), row);
+            out.insert(EntryKey::new(row.kb.clone(), row.id.clone()), row);
         }
         Ok(out)
     }

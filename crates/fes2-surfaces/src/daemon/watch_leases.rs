@@ -2,13 +2,13 @@
 
 use crate::daemon::events::DaemonEvent;
 use crate::daemon::DaemonState;
-use fes2_model::{LeaseRecord, Outcome, Principal, QueueBoardRequest, Request};
+use fes2_model::{EntryKey, LeaseRecord, Outcome, Principal, QueueBoardRequest, Request};
 use notify::Event;
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-pub(crate) type LeaseSnapshot = BTreeMap<(String, String), LeaseRecord>;
+pub(crate) type LeaseSnapshot = BTreeMap<EntryKey, LeaseRecord>;
 
 pub(crate) fn is_leases_db_event(leases_dir: Option<&Path>, event: &Event) -> bool {
     let Some(dir) = leases_dir else {
@@ -36,7 +36,7 @@ pub(crate) fn snapshot_active_leases(state: &DaemonState) -> LeaseSnapshot {
     board
         .active_leases
         .into_iter()
-        .map(|rec| ((rec.kb.clone(), rec.id.clone()), rec))
+        .map(|rec| (rec.key(), rec))
         .collect()
 }
 

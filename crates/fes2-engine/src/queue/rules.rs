@@ -14,8 +14,8 @@ use crate::queue::slots::ClaimableSlots;
 use chrono::{DateTime, NaiveDate, Utc};
 use fes2_index::{IndexedDurableClaim, QueueEntryRow, SqliteIndex};
 use fes2_model::{
-    is_default_settled_status, ClaimableBinding, ErrorCode, FesError, FieldType, LeaseRecord,
-    QueueItem, ReadScope, TypeSpec,
+    is_default_settled_status, ClaimableBinding, EntryKey, ErrorCode, FesError, FieldType,
+    LeaseRecord, QueueItem, ReadScope, TypeSpec,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -363,7 +363,7 @@ pub(crate) fn apply_queue_item_filters(
     if clean_prefixes.is_empty() && !leaf_only {
         return Ok(());
     }
-    let parent_targets: BTreeSet<(String, String)> = if leaf_only {
+    let parent_targets: BTreeSet<EntryKey> = if leaf_only {
         index.referenced_parent_targets_in_scope(scope)?
     } else {
         BTreeSet::new()
@@ -377,7 +377,7 @@ pub(crate) fn apply_queue_item_filters(
             if lower_id.starts_with("epic-") {
                 return false;
             }
-            if parent_targets.contains(&(item.kb.clone(), item.id.clone())) {
+            if parent_targets.contains(&EntryKey::new(item.kb.clone(), item.id.clone())) {
                 return false;
             }
             if let Some(kind) = index.scalar_field_value(&item.kb, &item.id, "kind") {

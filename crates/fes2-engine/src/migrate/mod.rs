@@ -17,7 +17,7 @@ use crate::migrate::io::{
 };
 use crate::migrate::walk::diff_label;
 use crate::undo_log::UndoLog;
-use fes2_model::{ErrorCode, FesError, MetaRecord, MigrateOutcome, MigrateRequest};
+use fes2_model::{EntryKey, ErrorCode, FesError, MetaRecord, MigrateOutcome, MigrateRequest};
 use fes2_patch::render_unified_diff;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -73,7 +73,7 @@ pub fn exec_migrate(req: &MigrateRequest) -> Result<MigrateOutcome, FesError> {
     };
 
     let mut prepared = Vec::with_capacity(kbs.len());
-    let mut migrated_ids: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut migrated_ids: BTreeSet<EntryKey> = BTreeSet::new();
 
     for kb in &kbs {
         let prep = crate::migrate::declared::prepare_kb_declared(

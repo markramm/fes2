@@ -2,7 +2,9 @@ use crate::library::KbHandle;
 use fes2_index::{
     find_edge_cycles, find_relation_cycles, list_relation_edges_in_scope, ScopedEdge, SqliteIndex,
 };
-use fes2_model::{FesError, LintFinding, LintSeverity, ReadScope, RelationTopology, TreeParent};
+use fes2_model::{
+    EntryKey, FesError, LintFinding, LintSeverity, ReadScope, RelationTopology, TreeParent,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Validates declared relation topology invariants (`tree`, `dag`, `network`, `symmetric`)
@@ -107,14 +109,21 @@ fn emit_cycle_findings(
     kb: &str,
     rel_name: &str,
     topo_label: &str,
-    cycles: &[Vec<(String, String)>],
+    cycles: &[Vec<EntryKey>],
     index: &SqliteIndex,
     findings: &mut Vec<LintFinding>,
 ) {
     for scc in cycles {
-        let members: Vec<String> = scc.iter().map(|(k, id)| format!("{k}:{id}")).collect();
+        let members: Vec<String> = scc
+            .iter()
+            .map(|EntryKey { kb: k, id }| format!("{k}:{id}"))
+            .collect();
         let cycle_desc = members.join(", ");
-        for (node_kb, node_id) in scc {
+        for EntryKey {
+            kb: node_kb,
+            id: node_id,
+        } in scc
+        {
             if node_kb != kb {
                 continue;
             }

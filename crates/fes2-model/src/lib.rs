@@ -1,13 +1,15 @@
 //! Pure domain types, `kb.yaml` v2 schema specs, epistemic status projections,
 //! persona request/outcome envelopes, and canonical `FesError` definitions.
 //!
-//! Leaf crate of the FeS2 DAG: zero filesystem, SQLite, Git, or network I/O.
+//! Leaf crate of the FeS2 DAG: no SQLite, Git or network I/O. The one place it touches the
+//! filesystem is `safe_fs`, which opens files without following symlinks; it lives here because
+//! this is the only crate the engine, the index and the surfaces all depend on.
 //!
 //! Modules, by what they describe:
 //!
 //! - The wire: `request` (what a surface asks), `outcome` (what it gets back), `error`.
 //! - A KB's declaration: `schema` (`kb.yaml`), `protocol_bindings`, `templates`, `registry`.
-//! - Entries and what hangs off them: `id`, `meta`, `artifact`, `claims`, `epistemic`.
+//! - Entries and what hangs off them: `id`, `entry_key`, `meta`, `artifact`, `claims`, `epistemic`.
 //! - Work: `queue`, `lease`, `authz`.
 //! - Queries: `where_clause`, `glob`, `param_bounds`.
 //! - Text formats: `yaml`, `yaml12`, `jcs`, `json_schema`, `sha256`, `version`.
@@ -16,6 +18,7 @@
 pub mod artifact;
 pub mod authz;
 pub mod claims;
+pub mod entry_key;
 pub mod epistemic;
 pub mod error;
 pub mod glob;
@@ -52,6 +55,7 @@ pub use authz::{Capability, ReadScope, RetentionPolicy, StorageKind};
 pub use claims::{
     is_detail_field, ClaimItem, ClaimVerificationState, ClaimsOutcome, ClaimsRequest,
 };
+pub use entry_key::EntryKey;
 pub use epistemic::{CompromisedDep, EpistemicState, EpistemicSummary, MatchVerdict, SpanInfo};
 pub use error::{ErrorCode, ExitCategory, FesError, FieldViolation};
 pub use id::{

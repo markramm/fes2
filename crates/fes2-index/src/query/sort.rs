@@ -5,7 +5,7 @@ use crate::query::validate_protocol::{
     any_searched_kb_binds_protocol, is_declared_nested_object_path, protocol_sort_target_table,
 };
 use crate::schema::sql::SqliteIndex;
-use fes2_model::{ErrorCode, FesError, KbSchema};
+use fes2_model::{EntryKey, ErrorCode, FesError, KbSchema};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
@@ -163,11 +163,11 @@ pub(crate) fn sort_filtered_candidates(
             let desc = matches!(spec, SortSpec::DateDesc);
             filtered.sort_by(|(a, _), (b, _)| {
                 let da = map
-                    .get(&(a.kb.clone(), a.id.clone()))
+                    .get(&EntryKey::new(a.kb.clone(), a.id.clone()))
                     .map(|(t, _)| t.as_str())
                     .filter(|s| !s.trim().is_empty());
                 let db = map
-                    .get(&(b.kb.clone(), b.id.clone()))
+                    .get(&EntryKey::new(b.kb.clone(), b.id.clone()))
                     .map(|(t, _)| t.as_str())
                     .filter(|s| !s.trim().is_empty());
                 cmp_opt_ord(da, db, desc).then_with(|| cmp_tie_break(a, b))
@@ -187,14 +187,18 @@ pub(crate) fn sort_filtered_candidates(
             let map = load_scalar_sort_map(index, searched, "importance")?;
             let desc = matches!(spec, SortSpec::ImportanceDesc);
             filtered.sort_by(|(a, _), (b, _)| {
-                let na = map.get(&(a.kb.clone(), a.id.clone())).and_then(|(t, n)| {
-                    n.or_else(|| t.parse::<f64>().ok().filter(|v| v.is_finite()))
-                        .map(OrdF64)
-                });
-                let nb = map.get(&(b.kb.clone(), b.id.clone())).and_then(|(t, n)| {
-                    n.or_else(|| t.parse::<f64>().ok().filter(|v| v.is_finite()))
-                        .map(OrdF64)
-                });
+                let na = map
+                    .get(&EntryKey::new(a.kb.clone(), a.id.clone()))
+                    .and_then(|(t, n)| {
+                        n.or_else(|| t.parse::<f64>().ok().filter(|v| v.is_finite()))
+                            .map(OrdF64)
+                    });
+                let nb = map
+                    .get(&EntryKey::new(b.kb.clone(), b.id.clone()))
+                    .and_then(|(t, n)| {
+                        n.or_else(|| t.parse::<f64>().ok().filter(|v| v.is_finite()))
+                            .map(OrdF64)
+                    });
                 cmp_opt_ord(na, nb, desc).then_with(|| cmp_tie_break(a, b))
             });
             Ok(())
@@ -240,10 +244,10 @@ fn sort_by_scalar_field(
     let map = load_scalar_sort_map(index, searched, field)?;
     filtered.sort_by(|(a, _), (b, _)| {
         let va = map
-            .get(&(a.kb.clone(), a.id.clone()))
+            .get(&EntryKey::new(a.kb.clone(), a.id.clone()))
             .filter(|(t, n)| n.is_some() || !t.trim().is_empty());
         let vb = map
-            .get(&(b.kb.clone(), b.id.clone()))
+            .get(&EntryKey::new(b.kb.clone(), b.id.clone()))
             .filter(|(t, n)| n.is_some() || !t.trim().is_empty());
         let ord = match (va, vb) {
             (Some((_, Some(na))), Some((_, Some(nb)))) => {
