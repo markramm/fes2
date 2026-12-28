@@ -31,6 +31,10 @@ A type in `kb.yaml` can bind protocols such as `temporal`, `locatable` or `claim
 - Aliases and verification rows are projected for every entry, whether or not its type binds a protocol.
 - A verification record promotes an entry only when it passes the KB's epistemic policy, which can refuse a citation that points back into a KB. See [[adr-0008]].
 
+## Where the rest of a protocol lives
+
+[[adr-0002]] planned a Rust `Protocol` trait with one file per protocol. That was not built: a protocol is a name in `KNOWN_PROTOCOLS` plus the code that handles it in four crates. Binding structs and slot parsing are in [[fes2-model]] (`protocol_bindings/`). Tables and `--where` predicates are in [[fes2-index]] (`protocol/`, `query/`). Claims, leases, gates and queue verbs are in [[fes2-engine]] (`queue/`). Adding a protocol means touching all four.
+
 ## Layout
 
 - `lib.rs`: validates the bindings in a schema (`validate_schema_protocols`) and evaluates `claimable` ready-gates for lint (`lint_protocol_gates`).
