@@ -423,6 +423,7 @@ fn try_execute_fast_paged_query(
         facets: BTreeMap::new(),
         aggregations,
         unreadable_kbs: Vec::new(),
+        skipped_files: Vec::new(),
         filters_applied: tr.filters_applied,
         filters_dropped: tr.filters_dropped,
         truncated_by: tr.truncated_by,

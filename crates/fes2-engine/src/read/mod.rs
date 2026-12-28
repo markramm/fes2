@@ -4,6 +4,7 @@ pub(crate) mod locate;
 pub(crate) mod meta;
 pub(crate) mod not_found;
 pub(crate) mod query_types;
+pub(crate) mod skipped;
 
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
@@ -95,6 +96,9 @@ pub fn exec_query(
         }
         outcome.unreadable_kbs = unreadable;
     }
+    let mut searched = scoped.authorized_handles(Capability::Read);
+    searched.retain(|h| outcome.searched.iter().any(|kb| kb == h.name()));
+    outcome.skipped_files = skipped::list_skipped_files(index, searched)?;
     Ok(outcome)
 }
 

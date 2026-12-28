@@ -10,6 +10,10 @@ mod epistemic_parity_and_rtree_upgrade;
 mod fts5_epistemic_regressions;
 #[path = "../fts5_phrase_alias.rs"]
 mod fts5_phrase_alias;
+#[path = "../graph_edge_cases.rs"]
+mod graph_edge_cases;
+#[path = "../graph_edges.rs"]
+mod graph_edges;
 #[path = "../incoming_link_labels.rs"]
 mod incoming_link_labels;
 #[path = "../index_neighbors.rs"]
@@ -22,24 +26,20 @@ mod large_corpus_query_parity;
 mod large_corpus_regressions;
 #[path = "../large_corpus_sync_upgrade.rs"]
 mod large_corpus_sync_upgrade;
-#[path = "../m2b1_protocol_edge_cases.rs"]
-mod m2b1_protocol_edge_cases;
-#[path = "../m2b1_protocol_projections.rs"]
-mod m2b1_protocol_projections;
-#[path = "../m2b2_query_algebra.rs"]
-mod m2b2_query_algebra;
-#[path = "../m2b2_query_algebra_edges.rs"]
-mod m2b2_query_algebra_edges;
-#[path = "../m2b3_graph_edge_cases.rs"]
-mod m2b3_graph_edge_cases;
-#[path = "../m2b3_graph_edges.rs"]
-mod m2b3_graph_edges;
 #[path = "../meta_tolerant_sync_and_delete_boundary.rs"]
 mod meta_tolerant_sync_and_delete_boundary;
 #[path = "../mtime_migration.rs"]
 mod mtime_migration;
 #[path = "../nested_ref_edges.rs"]
 mod nested_ref_edges;
+#[path = "../protocol_edge_cases.rs"]
+mod protocol_edge_cases;
+#[path = "../protocol_projections.rs"]
+mod protocol_projections;
+#[path = "../query_algebra.rs"]
+mod query_algebra;
+#[path = "../query_algebra_edges.rs"]
+mod query_algebra_edges;
 #[path = "../query_errors.rs"]
 mod query_errors;
 #[path = "../query_errors_edges.rs"]

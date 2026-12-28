@@ -12,6 +12,8 @@ mod adr0055_interop_rerun_fixes;
 mod agent_format_pull_orient_pulse;
 #[path = "../agent_json_output.rs"]
 mod agent_json_output;
+#[path = "../artifacts_integration.rs"]
+mod artifacts_integration;
 #[path = "../assets_and_vibecheck.rs"]
 mod assets_and_vibecheck;
 #[path = "../authz_seam_integration.rs"]
@@ -90,12 +92,6 @@ mod large_corpus_regressions;
 mod leases_watch_and_daemons_registry;
 #[path = "../link_replace_body_and_proviso_regressions.rs"]
 mod link_replace_body_and_proviso_regressions;
-#[path = "../m2b2_surfaces_query.rs"]
-mod m2b2_surfaces_query;
-#[path = "../m2b3_surfaces_graph.rs"]
-mod m2b3_surfaces_graph;
-#[path = "../m2b4_artifacts_integration.rs"]
-mod m2b4_artifacts_integration;
 #[path = "../markdown_queue_and_orient_polish.rs"]
 mod markdown_queue_and_orient_polish;
 #[path = "../mcp_action_matrix.rs"]
@@ -196,8 +192,12 @@ mod silent_answers;
 mod stale_diff_and_proviso_rpc;
 #[path = "../supersedes_cli_and_daemon_defaults.rs"]
 mod supersedes_cli_and_daemon_defaults;
+#[path = "../surfaces_graph.rs"]
+mod surfaces_graph;
 #[path = "../surfaces_orient.rs"]
 mod surfaces_orient;
+#[path = "../surfaces_query.rs"]
+mod surfaces_query;
 #[path = "../surfaces_queue.rs"]
 mod surfaces_queue;
 #[path = "../surfaces_semantic.rs"]
