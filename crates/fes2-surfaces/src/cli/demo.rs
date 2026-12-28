@@ -89,7 +89,7 @@ fn build_demo_steps(dir_str: &str) -> Vec<DemoStep> {
             &["status"],
         ),
         (
-            "Search plain Markdown with sub-5ms structured queries",
+            "Search plain Markdown with structured queries",
             &["query", "blake3"],
         ),
         (
