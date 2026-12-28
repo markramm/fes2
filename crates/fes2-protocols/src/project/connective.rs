@@ -1,4 +1,4 @@
-use crate::project_helpers::{field_as_f64, field_as_str, field_as_string_list};
+use crate::project::fields::{field_as_f64, field_as_str, field_as_string_list};
 use fes2_model::{split_entry_ref, ConnectiveBinding, ConnectiveEndpoint};
 use fes2_patch::ParsedEntry;
 use std::collections::BTreeSet;

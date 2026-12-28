@@ -1,6 +1,6 @@
 //! Canonical projected protocol row structs shared across `fes2-protocols` and `fes2-index`.
 
-pub use crate::project_connective::EdgeRow;
+pub use crate::project::connective::EdgeRow;
 use fes2_model::{EpistemicPolicySpec, SupersededLayerIndex};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
