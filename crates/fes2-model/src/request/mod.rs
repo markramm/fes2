@@ -58,7 +58,7 @@ pub struct OrientRequest {
     pub from_index: bool,
 }
 
-/// Retrieval mode for `QueryRequest` (ADR-0004).
+/// How a query finds entries: by text, by embedding, or both.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SearchMode {

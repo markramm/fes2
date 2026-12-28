@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 /// A single `meta_fields` declaration in `kb.yaml` that was refused and ignored on read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RefusedMetaDecl {
-    /// Scope string matching ADR-0055 conformance protocol: `"kb"` or `"types.<name>"`.
+    /// Where the declaration sits in `kb.yaml`: `"kb"` or `"types.<name>"`.
     pub scope: String,
     /// Raw declaration text from `kb.yaml`.
     pub declaration: String,

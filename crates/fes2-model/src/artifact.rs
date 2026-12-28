@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-/// Kind of record persisted in `.kb/artifacts/manifest.jsonl` (ADR-0008 §4, ADR-0009 §3).
+/// Whether a manifest line records a raw source file or a layer derived from one.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -24,7 +24,7 @@ impl ArtifactRecordKind {
     }
 }
 
-/// Kind of immutable derived artifact layer keyed by `(source_hash, layer_hash)` (ADR-0009 §3).
+/// What a layer derived from a source artifact holds. A layer is immutable once stored.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]

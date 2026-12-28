@@ -15,7 +15,7 @@ use serde::ser::{SerializeMap, SerializeStruct};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
-/// Authentication channel asserting the caller's identity (ADR-0009 §1).
+/// How the caller's identity was established.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AuthMode {
@@ -396,7 +396,7 @@ pub struct CommitOutcome {
     pub dry_run: bool,
 }
 
-/// Tagged RPC / daemon response envelope wrapping `Outcome` or `FesError` (ADR-0009 §1).
+/// The daemon's response to a request: an `Outcome` when `ok` is true, a `FesError` when not.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct RpcEnvelope {
     pub ok: bool,

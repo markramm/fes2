@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Canonical ADR-0055 rebuilt meta view returned on opted-in entries (`kb_meta`).
+/// An entry's meta fields as rebuilt from its frontmatter and its `.kb/meta/` records (`kb_meta`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct KbMetaView {
     pub fields: BTreeMap<String, Value>,
