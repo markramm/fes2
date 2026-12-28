@@ -1,9 +1,17 @@
+//! Breadth-first walk of the link graph around one entry: outgoing links, incoming links or both,
+//! to a given depth.
+//!
+//! Also resolves a link target as written to an entry id, and picks the label for the far end of a
+//! relation when the walk follows an edge backwards.
+
 use crate::epistemic::compute_epistemic_summary;
-use crate::schema_sql::SqliteIndex;
+use crate::schema::sql::SqliteIndex;
 use fes2_model::param_bounds::{
     validate_neighbor_depth, validate_neighbor_direction, validate_neighbor_limit,
 };
-use fes2_model::{ErrorCode, FesError, KbSchema, NeighborEdge, NeighborsRequest, ReadScope};
+use fes2_model::{
+    EntryKey, ErrorCode, FesError, KbSchema, NeighborEdge, NeighborsRequest, ReadScope,
+};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub struct NeighborsQuery<'a> {
@@ -51,7 +59,7 @@ struct BfsState<'a> {
     max_depth: usize,
     limit: Option<usize>,
     rel_filter: BTreeSet<&'a str>,
-    visited_nodes: BTreeSet<(String, String)>,
+    visited_nodes: BTreeSet<EntryKey>,
     seen_edges: BTreeSet<(String, String, String, String)>,
     queue: VecDeque<(String, String, usize)>,
     edges: Vec<NeighborEdge>,
@@ -109,11 +117,11 @@ impl<'a> BfsState<'a> {
                 Vec::new()
             } else {
                 let mut cands = BTreeSet::new();
-                for (cand_kb, _) in
+                for cand in
                     self.index
                         .resolve_link_target_across_scope(&dst_kb, &dst_id, self.query.scope)
                 {
-                    cands.insert(cand_kb);
+                    cands.insert(cand.kb);
                 }
                 cands.into_iter().collect()
             };
@@ -145,7 +153,9 @@ impl<'a> BfsState<'a> {
             }
             if resolved
                 && depth + 1 < self.max_depth
-                && self.visited_nodes.insert((dst_kb.clone(), dst_id.clone()))
+                && self
+                    .visited_nodes
+                    .insert(EntryKey::new(dst_kb.clone(), dst_id.clone()))
             {
                 self.queue.push_back((dst_kb, dst_id, depth + 1));
             }
@@ -171,8 +181,8 @@ impl<'a> BfsState<'a> {
                 .schemas
                 .get(src_kb.as_str())
                 .or_else(|| self.query.schemas.get(cur_kb))
-                .and_then(|s| s.relations.get(&rel))
-                .map_or_else(|| format!("{rel}_from"), |r| r.inverse.clone());
+                .and_then(|s| declared_inverse_relation(s, &rel))
+                .unwrap_or_else(|| default_inverse_relation(&rel));
             if !self.matches_relation(&rel, &inv_rel) {
                 continue;
             }
@@ -212,12 +222,63 @@ impl<'a> BfsState<'a> {
             }
             if resolved
                 && depth + 1 < self.max_depth
-                && self.visited_nodes.insert((src_kb.clone(), src_id.clone()))
+                && self
+                    .visited_nodes
+                    .insert(EntryKey::new(src_kb.clone(), src_id.clone()))
             {
                 self.queue.push_back((src_kb, src_id, depth + 1));
             }
         }
         Ok(())
+    }
+}
+
+/// The label for the other end of `rel`, when `kb.yaml` declares it in either direction.
+fn declared_inverse_relation(schema: &KbSchema, rel: &str) -> Option<String> {
+    if let Some(spec) = schema.relations.get(rel) {
+        return Some(spec.inverse.clone());
+    }
+    let (forward, _) = schema.relations.iter().find(|(_, s)| s.inverse == rel)?;
+    Some(forward.clone())
+}
+
+/// Default inverse label for common relations when a KB's `kb.yaml` omits a `relations:` entry.
+/// Declared schema inverses always win. Unknown `*_by` names never append `_from`.
+fn default_inverse_relation(rel: &str) -> String {
+    match rel {
+        "amends" => return "amended_by".to_owned(),
+        "amended_by" => return "amends".to_owned(),
+        "supersedes" => return "superseded_by".to_owned(),
+        "superseded_by" => return "supersedes".to_owned(),
+        "implements" => return "implemented_by".to_owned(),
+        "implemented_by" => return "implements".to_owned(),
+        "supports" => return "supported_by".to_owned(),
+        "supported_by" => return "supports".to_owned(),
+        "contradicts" => return "contradicted_by".to_owned(),
+        "contradicted_by" => return "contradicts".to_owned(),
+        "depends_on" => return "depended_on_by".to_owned(),
+        "depended_on_by" => return "depends_on".to_owned(),
+        "blocked_by" => return "blocks".to_owned(),
+        "blocks" => return "blocked_by".to_owned(),
+        "tracks" => return "tracked_by".to_owned(),
+        "tracked_by" => return "tracks".to_owned(),
+        "touches" => return "touched_by".to_owned(),
+        "touched_by" => return "touches".to_owned(),
+        "validates" => return "validated_by".to_owned(),
+        "validated_by" => return "validates".to_owned(),
+        "governs" => return "governed_by".to_owned(),
+        "governed_by" => return "governs".to_owned(),
+        "documents" => return "documented_by".to_owned(),
+        "documented_by" => return "documents".to_owned(),
+        "subtask_of" => return "has_subtask".to_owned(),
+        "has_subtask" => return "subtask_of".to_owned(),
+        "related_adrs" => return "related_adrs".to_owned(),
+        _ => {}
+    }
+    if rel.ends_with("_by") {
+        rel.to_owned()
+    } else {
+        format!("{rel}_from")
     }
 }
 
@@ -243,7 +304,7 @@ pub fn traverse_neighbors(
         .collect();
 
     let mut visited_nodes = BTreeSet::new();
-    visited_nodes.insert((query.root_kb.to_owned(), query.root_id.to_owned()));
+    visited_nodes.insert(EntryKey::new(query.root_kb, query.root_id));
     let mut queue = VecDeque::new();
     queue.push_back((query.root_kb.to_owned(), query.root_id.to_owned(), 0));
 
@@ -340,14 +401,14 @@ impl SqliteIndex {
         source_kb: &str,
         raw_id: &str,
         scope: &ReadScope,
-    ) -> Vec<(String, String)> {
+    ) -> Vec<EntryKey> {
         let mut matches = Vec::new();
         for kb in scope.kbs() {
             if kb == source_kb {
                 continue;
             }
             if let Some(resolved_id) = self.resolve_link_target(&kb, raw_id) {
-                matches.push((kb, resolved_id));
+                matches.push(EntryKey::new(kb, resolved_id));
             }
         }
         matches
@@ -358,7 +419,7 @@ impl SqliteIndex {
     pub fn referenced_parent_targets_in_scope(
         &self,
         scope: &ReadScope,
-    ) -> Result<BTreeSet<(String, String)>, FesError> {
+    ) -> Result<BTreeSet<EntryKey>, FesError> {
         let mut parents = BTreeSet::new();
         if scope.is_empty() {
             return Ok(parents);
@@ -387,7 +448,7 @@ impl SqliteIndex {
                 && via_kb.as_deref().is_none_or(|v| scope.contains(v))
             {
                 let resolved = self.resolve_link_target(&dst_kb, &dst_id).unwrap_or(dst_id);
-                parents.insert((dst_kb, resolved));
+                parents.insert(EntryKey::new(dst_kb, resolved));
             }
         }
         for sql in [
@@ -420,10 +481,53 @@ impl SqliteIndex {
                     let resolved = self
                         .resolve_link_target(dst_kb, bare_id)
                         .unwrap_or_else(|| bare_id.to_owned());
-                    parents.insert((dst_kb.to_owned(), resolved));
+                    parents.insert(EntryKey::new(dst_kb.to_owned(), resolved));
                 }
             }
         }
         Ok(parents)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::{declared_inverse_relation, default_inverse_relation};
+    use fes2_model::KbSchema;
+
+    #[test]
+    fn a_declared_relation_labels_links_stored_under_either_name() {
+        let schema = KbSchema::parse_yaml(
+            "version: 2\nname: kb\ntypes: { note: {} }\nrelations:\n  parent: { inverse: child }\n",
+        )
+        .unwrap();
+        assert_eq!(
+            declared_inverse_relation(&schema, "parent").as_deref(),
+            Some("child")
+        );
+        assert_eq!(
+            declared_inverse_relation(&schema, "child").as_deref(),
+            Some("parent")
+        );
+        assert_eq!(declared_inverse_relation(&schema, "cites"), None);
+    }
+
+    #[test]
+    fn default_inverse_handles_undeclared_standard_relations() {
+        assert_eq!(default_inverse_relation("amends"), "amended_by");
+        assert_eq!(default_inverse_relation("amended_by"), "amends");
+        assert_eq!(default_inverse_relation("supersedes"), "superseded_by");
+        assert_eq!(default_inverse_relation("superseded_by"), "supersedes");
+        assert_eq!(default_inverse_relation("implements"), "implemented_by");
+        assert_eq!(default_inverse_relation("blocked_by"), "blocks");
+        assert_eq!(default_inverse_relation("blocks"), "blocked_by");
+        assert_eq!(default_inverse_relation("subtask_of"), "has_subtask");
+    }
+
+    #[test]
+    fn default_inverse_never_produces_by_from() {
+        assert_eq!(default_inverse_relation("reviewed_by"), "reviewed_by");
+        assert_eq!(default_inverse_relation("custom_rel"), "custom_rel_from");
+        assert_eq!(default_inverse_relation("wikilink"), "wikilink_from");
     }
 }

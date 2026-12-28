@@ -1,0 +1,1 @@
+`fes neighbors` labels incoming links with a readable inverse when the relation is not declared in `kb.yaml`: `implements` now shows as `implemented_by`, not `implements_from`. Filters on the old `_from` names stop matching for those relations.

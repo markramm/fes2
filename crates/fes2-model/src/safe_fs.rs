@@ -1,9 +1,9 @@
-//! Audited symlink-refusal (`O_NOFOLLOW`) file-open helpers shared across all FeS2 crates.
+//! Opens files without following symlinks (`O_NOFOLLOW`), for every FeS2 crate.
 //!
-//! Centralizes platform-specific `O_NOFOLLOW` constants (including Linux ARM/AArch64 `0x8000`
-//! vs. x86_64 `0x20000` and BSD/macOS `0x0100`) and `ELOOP` / `EMLINK` detection so KB reads,
-//! writes, index scans, `.kb/meta/` ledgers, and HTTP asset serving enforce identical TOCTOU
-//! symlink guarantees.
+//! Holds the platform-specific `O_NOFOLLOW` constants (Linux ARM/AArch64 `0x8000`, x86_64
+//! `0x20000`, BSD/macOS `0x0100`) and `ELOOP` / `EMLINK` detection in one place, so KB reads,
+//! writes, index scans, `.kb/meta/` ledgers and HTTP asset serving all refuse a symlink that
+//! was swapped in between a check and the open.
 
 use std::fs::{File, OpenOptions};
 use std::io::Read;

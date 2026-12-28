@@ -1,4 +1,5 @@
-//! Canonical API, MCP, `kb.yaml`, and SQLite index schema version constants and diagnostics.
+//! Version numbers for the HTTP API, MCP, `kb.yaml`, the meta record format and the SQLite
+//! index, and the check that refuses a `kb.yaml` whose `version` this binary does not support.
 
 use crate::error::{ErrorCode, FesError};
 use serde::Deserialize;
@@ -18,10 +19,10 @@ pub const DEPRECATION_HEADERS: &[&str] = &["Deprecation", "Sunset", "Link"];
 /// MCP JSON-RPC protocol revision announced by `initialize`.
 pub const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
 
-/// Static 15-tool MCP contract version (`ADR-0003`).
+/// Version of the fixed 15-tool MCP contract. See ADR-0003.
 pub const MCP_TOOL_CONTRACT_VERSION: &str = "2";
 
-/// Fixed static MCP tool count enforced by `ADR-0003`.
+/// Number of MCP tools; the set is fixed. See ADR-0003.
 pub const MCP_STATIC_TOOL_COUNT: usize = 15;
 
 /// Minimum `kb.yaml` format version supported by this binary (`v1`).
@@ -30,7 +31,7 @@ pub const KB_SCHEMA_VERSION_MIN: u32 = 1;
 /// Maximum `kb.yaml` format version supported by this binary (`v2`).
 pub const KB_SCHEMA_VERSION_MAX: u32 = 2;
 
-/// Current `.kb/meta/` record format version understood by this binary (ADR-0055 #4).
+/// Current `.kb/meta/` record format version understood by this binary. See ADR-0055.
 pub const CURRENT_META_FORMAT_VERSION: u32 = 1;
 
 /// Derived SQLite index `PRAGMA user_version` without R-Tree support.
@@ -40,7 +41,7 @@ pub const INDEX_SCHEMA_VERSION_BASE: i64 = 304;
 pub const INDEX_SCHEMA_VERSION: i64 = 305;
 
 /// Shared SQLite WAL lease DB (`leases.db`) `PRAGMA user_version`.
-pub const LEASE_SCHEMA_VERSION: i64 = 1;
+pub const LEASE_SCHEMA_VERSION: i64 = 2;
 
 #[derive(Deserialize)]
 struct KbYamlVersionProbe {

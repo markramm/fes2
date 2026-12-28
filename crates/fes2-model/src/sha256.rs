@@ -1,4 +1,4 @@
-//! Pure-Rust streaming FIPS 180-4 SHA-256 hasher (zero unsafe, zero external deps).
+//! Streaming SHA-256 (FIPS 180-4) with no `unsafe` code and no external dependencies.
 
 use std::io::Read;
 

@@ -1,3 +1,6 @@
+//! Scans an entry's Markdown body for headings, `^block-id` blocks, wikilinks and asset embeds,
+//! ignoring fenced and indented code and HTML comments.
+
 use crate::document::{split_lines_with_offsets, BlockSpan, HeadingSpan, RawLine, WikilinkRef};
 use crate::markdown_embeds::{
     scan_line_links_and_embeds, scan_line_wikilink_spans, AssetEmbedRef, WikilinkSpan,

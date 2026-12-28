@@ -1,14 +1,16 @@
-//! RFC 8785 (JSON Canonicalization Scheme, JCS) serializer and `sha256:` `value_hash` helper.
+//! Canonical JSON (RFC 8785, the JSON Canonicalization Scheme) and the `sha256:` hashes taken
+//! over it: of a field value, of one list item, and of an entry's whole content.
 //!
-//! Pure-Rust, zero-unsafe, zero external crypto deps. Implements:
+//! Implements:
 //! - RFC 8785 §3.2.2.2 string escaping
 //! - RFC 8785 §3.2.2.3 ES6 `Number::toString` number formatting (rejecting `NaN`/`Infinity`)
 //! - RFC 8785 §3.2.3 UTF-16 code-unit object key sorting
 //! - YAML 1.2 core schema -> JCS JSON mapping (dates stay strings; non-finite floats rejected)
-//! - Closed split-list key exclusion for `sources[]` and `claims[]` item hashing (ADR-0055).
+//! - Hashes of `sources[]` and `claims[]` items that leave out the sub-keys a KB may keep in
+//!   `.kb/meta/`, so moving or editing those sub-keys never changes the hash. See ADR-0055 §3.2.
 
 use crate::error::{ErrorCode, FesError};
-use crate::meta_decl::closed_split_keys_for_field;
+use crate::meta::decl::closed_split_keys_for_field;
 use crate::sha256::sha256_bytes_hex;
 use serde_json::{Map, Number, Value};
 
@@ -57,7 +59,7 @@ pub fn compute_item_value_hash(parent_field: &str, item: &Value) -> Result<Strin
     jcs_sha256_value_hash(&cleaned)
 }
 
-/// Computes the ADR-0055 §3.2 `sha256:` `value_hash` for a whole frontmatter field value.
+/// Computes the `sha256:` `value_hash` for a whole frontmatter field value (ADR-0055 §3.2).
 /// When `field` has a closed split-list (`sources` or `claims`) and `value` is a JSON array,
 /// closed split-list keys are stripped from every item before RFC 8785 JCS hashing so moving
 /// or editing split check keys never changes the field's content hash.
@@ -74,7 +76,7 @@ pub fn compute_field_value_hash(field: &str, value: &Value) -> Result<String, Fe
     jcs_sha256_value_hash(value)
 }
 
-/// Computes the ADR-0055 §3.2 `sha256:` entry-content hash over `{"body", "fields"}`
+/// Computes the `sha256:` entry-content hash (ADR-0055 §3.2) over `{"body", "fields"}`
 /// (body trimmed with contract whitespace + never-meta keys less workflow/operational keys,
 /// with closed split-list keys stripped from `sources[]` and `claims[]`).
 pub fn compute_entry_content_hash(raw_entry: &str) -> Result<String, FesError> {
@@ -82,15 +84,15 @@ pub fn compute_entry_content_hash(raw_entry: &str) -> Result<String, FesError> {
     jcs_sha256_value_hash(&content)
 }
 
-/// Computes the ADR-0055 §3.2 `sha256:` entry-content hash from already-parsed frontmatter and body.
+/// Computes the same entry-content hash from already-parsed frontmatter and body.
 pub fn compute_entry_content_hash_from_parts(
     frontmatter: &std::collections::BTreeMap<String, Value>,
     body: &str,
 ) -> Result<String, FesError> {
     let mut kept = serde_json::Map::new();
     for (key, value) in frontmatter {
-        if !crate::meta_decl::NEVER_META_FIELDS.contains(&key.as_str())
-            || crate::meta_decl::CONTENT_HASH_EXCLUDED_NEVER_META.contains(&key.as_str())
+        if !crate::meta::decl::NEVER_META_FIELDS.contains(&key.as_str())
+            || crate::meta::decl::CONTENT_HASH_EXCLUDED_NEVER_META.contains(&key.as_str())
         {
             continue;
         }
@@ -120,7 +122,7 @@ pub fn compute_entry_content_hash_from_parts(
     jcs_sha256_value_hash(&Value::Object(root))
 }
 
-/// Parses a YAML 1.2 document into `serde_json::Value` under strict RFC 8785 / ADR-0055 JCS rules:
+/// Parses a YAML 1.2 document into `serde_json::Value` under the strict rules for RFC 8785 hashing:
 /// dates/timestamps remain strings; non-finite floats (`NaN`, `Infinity`, `-Infinity`) are rejected.
 pub fn parse_yaml_to_jcs_json(raw: &str) -> Result<Value, FesError> {
     crate::yaml12::parse_yaml12_for_jcs(raw).map_err(FesError::from)

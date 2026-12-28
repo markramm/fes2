@@ -252,6 +252,22 @@ jobs:
 
 Inputs, outputs and the `install-method: source` fallback are in [`docs/fes-lint-action.md`](docs/fes-lint-action.md).
 
+### Offline Utilities: `fes schema export` & `fes meta merge-driver`
+
+Both commands run completely offline (no daemon, KB, or cache directory required):
+
+<!-- doc-test: skip -->
+```bash
+# Emit the deterministic JSON contract snapshot (ops, error codes, SSE events, versions)
+fes schema export --format json
+
+# Configure Git to merge append-only .kb/meta/*.jsonl ledgers as a deduplicated union
+git config merge.fes-meta.driver "fes meta merge-driver %O %A %B"
+echo "**/.kb/meta/*.jsonl merge=fes-meta" >> .gitattributes
+```
+
+`fes meta merge-driver <base> <ours> <theirs>` writes every distinct record, sorted by `(timestamp, id, raw_line)`, to `<ours>` and exits `0`. Two different records that share an `id` are both kept; a record edited on one side replaces the `base` version.
+
 ---
 
 ## Capabilities: Shipped Today vs. Roadmap

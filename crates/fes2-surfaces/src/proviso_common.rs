@@ -1,3 +1,6 @@
+//! Reads a Proviso JSON payload from a file, or from stdin when the path is `-`. Shared by the
+//! `fes meta` and `fes artifact` commands that ingest one.
+
 use fes2_model::{ErrorCode, FesError};
 use serde_json::Value;
 use std::io::Read;

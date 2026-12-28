@@ -63,7 +63,7 @@ Dependencies flow strictly upward from leaf models to thin transport surfaces, e
      - **Dynamic facets (`idx_field_*`) & Protocol tables (`ADR-0007`):** `idx_temporal`, `idx_location` + `idx_location_rtree` (antimeridian-safe Haversine), `idx_quantity` (unit-partitioned summable aggregations), `idx_identifier`, `idx_alias`, `idx_hub_spoke`, `idx_verification`.
      - **Unified graph (`idx_edge`):** Consolidates typed `ref`/`ref_list` fields, reified `connective` hyperedges (`via_kb`, `via_id`), and Markdown `[[wikilinks]]` with `tree`/`dag`/`network`/`symmetric` topology lint and bounded BFS / Tarjan SCC `graph.*` predicates.
      - **Semantic vectors (`idx_vec_chunk`):** Opt-in passage chunks embedded by `fes sync --embed` (`AllMiniLML6V2Q`, cached in `$FES2_MODEL_CACHE_DIR` or `~/.cache/fes2/models/`), queried with exact pure-Rust cosine scan, RRF hybrid fusion, and optional `--rerank` cross-encoder rescoring.
-     - **Shared WAL lease store (`<cache_dir>/leases.db`):** Ephemeral worker claim leases keyed by `(blake3(canonical_kb_root), id)` so distinct library aliases pointing at the same KB share contention without dirtying `.md` files in Git.
+     - **Shared WAL lease store (`<cache_dir>/leases.db`):** Ephemeral worker claim leases keyed by `(blake3(kb_root), id)`, where a linked Git worktree uses the main checkout's KB path. Library aliases and worktrees of the same KB therefore share contention without dirtying `.md` files in Git.
 
 ---
 

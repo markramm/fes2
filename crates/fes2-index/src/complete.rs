@@ -1,7 +1,11 @@
-//! Fast read-only prefix queries over the warm SQLite WAL index for `<5ms` shell tab-completion.
+//! Prefix lookups for shell tab-completion: the entry ids, tags and entry types that start with
+//! what the user has typed.
+//!
+//! Each lookup is a single read-only query with a row limit, so completion does not stall the
+//! shell.
 
 use crate::read_ops::escape_like_literal;
-use crate::schema_sql::SqliteIndex;
+use crate::schema::sql::SqliteIndex;
 use fes2_model::{ErrorCode, FesError};
 use rusqlite::params_from_iter;
 use rusqlite::types::Value as SqlValue;

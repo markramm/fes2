@@ -1,3 +1,6 @@
+//! An entry's epistemic state (`verified`, `stale`, `contested` and so on), the counts and links
+//! that explain it, and the smaller types reported beside it.
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 

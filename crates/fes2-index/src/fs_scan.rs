@@ -1,4 +1,10 @@
-use crate::schema_sql::SqliteIndex;
+//! Finds a KB's files on disk for sync: entry Markdown files, `.kb/meta/` ledgers and the artifact
+//! manifest, each with its size and modification time.
+//!
+//! Symlinks, dot-files and ignored paths are skipped. `canonical_index_dump` prints the index
+//! tables in a fixed order, so that tests can compare two indexes as text.
+
+use crate::schema::sql::SqliteIndex;
 pub(crate) use fes2_model::safe_fs::{read_file_nofollow_to_bytes, read_file_nofollow_to_string};
 use fes2_model::{EntryId, ErrorCode, FesError, KbSchema, MetaRecord};
 use std::path::{Path, PathBuf};
@@ -14,7 +20,7 @@ pub(crate) struct DiskFileStat {
     pub(crate) mtime_ns: i64,
     pub(crate) size: i64,
     /// Content hash, taken before the file is indexed, when `mtime_ns` is too recent to tell this
-    /// content from a later write (see [`crate::sync_racy`]). Empty when the timestamp is enough.
+    /// content from a later write (see [`crate::sync::racy`]). Empty when the timestamp is enough.
     pub(crate) racy_hash: String,
 }
 
@@ -234,8 +240,8 @@ fn stat_for_path(base: &Path, abs_path: PathBuf, meta: &std::fs::Metadata) -> Di
         .and_then(|d| i64::try_from(d.as_nanos()).ok())
         .unwrap_or(0);
     let size = i64::try_from(meta.len()).unwrap_or(0);
-    let racy_hash = if crate::sync_racy::is_racy(mtime_ns) {
-        crate::sync_racy::hash_file(&abs_path)
+    let racy_hash = if crate::sync::racy::is_racy(mtime_ns) {
+        crate::sync::racy::hash_file(&abs_path)
     } else {
         String::new()
     };
@@ -252,7 +258,8 @@ fn sql_err(err: rusqlite::Error) -> FesError {
     FesError::new(ErrorCode::IndexError, format!("SQLite index error: {err}"))
 }
 
-/// Deterministic dump of derived SQLite tables for rebuild-equivalence testing (`val-patch-and-rebuild-oracles`).
+/// Prints the index tables in a fixed order. Tests compare the dump of an incrementally synced
+/// index with the dump of one rebuilt from the files.
 pub fn canonical_index_dump(index: &SqliteIndex) -> Result<String, FesError> {
     let conn = index.connection();
     let mut lines = Vec::new();
@@ -320,7 +327,7 @@ pub fn canonical_index_dump(index: &SqliteIndex) -> Result<String, FesError> {
     }
 
     append_edge_and_rel_dump(conn, &mut lines)?;
-    crate::protocol_store::append_protocol_dump_lines(conn, &mut lines)?;
+    crate::protocol::store::append_protocol_dump_lines(conn, &mut lines)?;
     let mut s6 = conn
         .prepare(
             "SELECT kb, id, seq, record_id, ts_ns, kind FROM idx_meta_record ORDER BY kb, id, seq",

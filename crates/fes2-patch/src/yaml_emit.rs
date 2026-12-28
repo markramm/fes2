@@ -1,3 +1,6 @@
+//! Writes YAML for frontmatter: scalars and keys quoted so YAML 1.1 and YAML 1.2 parsers read
+//! them the same way, block-style fields and list items, and the text of a new entry.
+
 use std::collections::BTreeMap;
 
 const YAML_11_AMBIGUOUS_LITERALS: &[&str] = &[
@@ -25,7 +28,8 @@ fn double_quote_yaml(s: &str) -> String {
     escaped
 }
 
-/// Emits a string scalar safely across both YAML 1.1 and YAML 1.2 parsers (ADR-0001 §3).
+/// Emits a string scalar, quoted when a YAML 1.1 or YAML 1.2 parser would otherwise read it as
+/// something other than the same string. See ADR-0001 §3.
 pub fn format_yaml_scalar(s: &str) -> String {
     if needs_double_quoting(s) {
         double_quote_yaml(s)
@@ -34,7 +38,7 @@ pub fn format_yaml_scalar(s: &str) -> String {
     }
 }
 
-/// Emits a YAML mapping key safely across both YAML 1.1 and YAML 1.2 parsers.
+/// Emits a YAML mapping key, quoted when a YAML 1.1 or YAML 1.2 parser could misread it.
 pub fn format_yaml_key(key: &str) -> String {
     if needs_double_quoting(key)
         || key.chars().any(char::is_whitespace)
@@ -268,7 +272,7 @@ fn write_yaml_block_list_item(
     }
 }
 
-/// Parameters for rendering a brand-new Markdown entry (`ADR-0006` <=6-arg struct pattern).
+/// What `create_entry_markdown` needs to render a new Markdown entry.
 pub struct NewEntrySpec<'a> {
     pub id: &'a str,
     pub title: &'a str,
@@ -279,7 +283,7 @@ pub struct NewEntrySpec<'a> {
     pub body: &'a str,
 }
 
-/// Renders a clean new Markdown entry without emitting empty/null placeholder keys (ADR-0001 Principle 2).
+/// Renders a new Markdown entry, leaving out keys whose value is empty or null.
 pub fn create_entry_markdown(spec: &NewEntrySpec<'_>) -> String {
     let nl = "\n";
     let mut out = String::from("---\n");

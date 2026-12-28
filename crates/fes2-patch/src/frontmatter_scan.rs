@@ -1,3 +1,7 @@
+//! Scans frontmatter lines for the byte span of each top-level key and its value, without a
+//! YAML parser, and refuses constructs a byte-level edit cannot preserve: a flow-style root,
+//! merge keys, anchors and aliases.
+
 use crate::document::{FrontmatterKeySpan, RawLine};
 use fes2_model::{ErrorCode, FesError};
 use std::collections::BTreeSet;

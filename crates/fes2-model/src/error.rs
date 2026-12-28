@@ -1,8 +1,11 @@
+//! `FesError`, the error every surface returns: a code, a message, whether a retry can help, and
+//! optional details such as suggestions and field violations. Each code maps to an exit category.
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// Canonical error codes across CLI, REST, MCP, and LSP (ADR-0003 §6).
+/// The error codes every surface returns: the CLI, the HTTP API and MCP use the same set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ErrorCode {

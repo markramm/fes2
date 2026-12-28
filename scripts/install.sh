@@ -185,6 +185,26 @@ echo "Installed fes and fes2 to ${BIN_DIR}."
 case ":${PATH}:" in
   *":${BIN_DIR}:"*) ;;
   *)
-    echo "Note: add ${BIN_DIR} to your PATH to invoke \`fes\` and \`fes2\` directly."
+    # `curl | sh` runs in sh, so take the shell that the user types in from SHELL.
+    RC_FILE=""
+    case "${SHELL:-}" in
+      */zsh) RC_FILE="~/.zshrc" ;;
+      */bash)
+        # A macOS terminal opens login shells, which do not read ~/.bashrc.
+        if [ "$OS" = "Darwin" ]; then RC_FILE="~/.bash_profile"; else RC_FILE="~/.bashrc"; fi
+        ;;
+    esac
+    PATH_LINE="export PATH=\"${BIN_DIR}:\$PATH\""
+    echo ""
+    echo "One more step: your shell does not look in ${BIN_DIR} yet, so it cannot find \`fes\`."
+    if [ -n "$RC_FILE" ]; then
+      echo "Paste this line and press Return, then open a new terminal window:"
+      echo ""
+      echo "  echo '${PATH_LINE}' >> ${RC_FILE}"
+    else
+      echo "Add ${BIN_DIR} to your PATH in your shell's startup file. In most shells the line is:"
+      echo ""
+      echo "  ${PATH_LINE}"
+    fi
     ;;
 esac

@@ -8,7 +8,7 @@ kind: feature
 milestone: M4
 priority: medium
 rank: 41
-status: review
+status: done
 touches:
   - fes2-protocols
   - fes2-engine

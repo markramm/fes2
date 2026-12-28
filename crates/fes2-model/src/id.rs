@@ -1,3 +1,6 @@
+//! Entry ids: which characters an id may hold, how one is derived from a file path, and how an
+//! id maps to the name of its ledger file under `.kb/meta/`.
+
 use crate::error::{ErrorCode, FesError};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -10,7 +13,7 @@ const HASHED_META_PREFIX_MAX: usize = 96;
 /// themselves, or a code span. An id holding one cannot be the target of a link.
 const LINK_SYNTAX_CHARS: [char; 7] = [':', '#', '^', '|', '[', ']', '`'];
 
-/// Validated entry identifier obeying ADR-0001 §2 (`^[a-z0-9][a-z0-9._/-]*$`).
+/// Validated entry identifier matching `^[a-z0-9][a-z0-9._/-]*$`. See ADR-0001 §2.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct EntryId(String);
@@ -70,7 +73,7 @@ impl EntryId {
         Ok(Self(raw.to_owned()))
     }
 
-    /// Lenient parser for pre-existing on-disk explicit IDs (ADR-0042 / ADR-0055 §4.x):
+    /// Lenient parser for explicit IDs already on disk (see ADR-0042 and ADR-0055 §4):
     /// preserves uppercase letters, leading `_`, `:`, and other non-control printable characters
     /// verbatim (up to `MAX_LENIENT_ENTRY_ID_LEN`) while still rejecting path-traversal segments
     /// (`..`, empty or `.`-prefixed segments, leading/trailing `/`), backslashes, and control chars.
@@ -113,7 +116,7 @@ impl EntryId {
 
     /// Returns true when this ID maps to a bounded hashed `.kb/meta/` filename rather than a
     /// direct `%2F`-encoded filename (long IDs, overly long encoded names, or direct stems ending
-    /// in `--h<32 hex>` per ADR-0055 §3.2).
+    /// in `--h<32 hex>`). See ADR-0055 §3.2.
     pub fn uses_hashed_meta_filename(&self) -> bool {
         let direct = encode_direct_meta_stem(&self.0);
         self.0.len() > MAX_ENTRY_ID_LEN
@@ -154,9 +157,9 @@ impl EntryId {
         Self::parse_lenient(&decoded)
     }
 
-    /// Derives an ADR-0042 entry ID from a KB-relative Markdown path without `.md` extension
+    /// Derives an entry ID from a KB-relative Markdown path without `.md` extension
     /// (e.g. `sub/My-Note.md` -> `sub/My-Note`, `foo.md` -> `foo`), keeping letter case
-    /// (ADR-0055 §4.4). A segment is slugified only when it cannot be an id, such as one with a
+    /// (ADR-0042, ADR-0055 §4.4). A segment is slugified only when it cannot be an id, such as one with a
     /// space, or when a link could not name it, such as one with `:` or `#`.
     pub fn from_rel_path(rel_path: &str) -> String {
         let normalized = rel_path.replace('\\', "/");
@@ -236,7 +239,8 @@ pub fn split_entry_ref(raw: &str) -> (Option<&str>, &str) {
     }
 }
 
-/// Classification of a `.kb/meta/` filename under ADR-0055 §3.2.
+/// What a `.kb/meta/` filename is: the direct encoding of an id, a hashed name, or refused.
+/// See ADR-0055 §3.2.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LedgerNameKind {
     Direct(String),
@@ -252,9 +256,9 @@ fn is_hashed_meta_stem_any_case(stem: &str) -> bool {
 }
 
 /// Encodes an arbitrary UTF-8 entry ID string into its `.kb/meta/<filename>.jsonl` name
-/// per ADR-0055 §3.2 (`%`->`%25` / `/`->`%2F` when `<= 180` UTF-8 bytes, encoded filename
+/// (`%`->`%25` / `/`->`%2F` when `<= 180` UTF-8 bytes, encoded filename
 /// `<= 240` bytes, and direct stem does not end in `--h<32 hex>`; otherwise
-/// `<prefix>--h<32-hex fnv1a_128>.jsonl`).
+/// `<prefix>--h<32-hex fnv1a_128>.jsonl`). See ADR-0055 §3.2.
 pub fn encode_meta_filename_str(raw: &str) -> String {
     let direct = encode_direct_meta_stem(raw);
     if raw.len() <= MAX_ENTRY_ID_LEN
@@ -284,7 +288,7 @@ pub fn encode_meta_filename_str(raw: &str) -> String {
     format!("{prefix}--h{digest:032x}.jsonl")
 }
 
-/// Strictly classifies and decodes a `.kb/meta/` filename under ADR-0055 §3.2:
+/// Strictly classifies and decodes a `.kb/meta/` filename (see ADR-0055 §3.2):
 /// only `%25` and uppercase `%2F` are accepted in direct names (other `%` escapes including
 /// lowercase `%2f`, raw `/`, missing `.jsonl`, or over-limit direct names are refused).
 pub fn read_adr0055_ledger_name(name: &str) -> LedgerNameKind {

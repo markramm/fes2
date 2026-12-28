@@ -1,5 +1,8 @@
-use crate::schema_sql::SqliteIndex;
-use fes2_model::{ErrorCode, FesError, KbSchema, ReadScope};
+//! Point reads and listings on the index: whether an entry exists, its path, title and type, the
+//! links into and out of it, duplicate ids, and corrupt or orphaned files.
+
+use crate::schema::sql::SqliteIndex;
+use fes2_model::{EntryKey, ErrorCode, FesError, KbSchema, ReadScope};
 use fes2_protocols::LintIndexLookup;
 use rusqlite::params;
 use std::collections::{BTreeMap, BTreeSet};
@@ -436,7 +439,7 @@ impl SqliteIndex {
         from_id: &str,
         hop_name: &str,
         scope: &ReadScope,
-    ) -> Vec<(String, String)> {
+    ) -> Vec<EntryKey> {
         if !scope.contains(kb) {
             return Vec::new();
         }
@@ -457,7 +460,7 @@ impl SqliteIndex {
                             scope.contains(dst_kb)
                                 && via_kb.as_deref().is_none_or(|v| scope.contains(v))
                         })
-                        .map(|(dst_kb, dst_id, _)| (dst_kb, dst_id)),
+                        .map(|(dst_kb, dst_id, _)| EntryKey::new(dst_kb, dst_id)),
                 );
             }
         }
@@ -479,7 +482,7 @@ impl SqliteIndex {
                                     scope.contains(src_kb)
                                         && via_kb.as_deref().is_none_or(|v| scope.contains(v))
                                 })
-                                .map(|(src_kb, src_id, _)| (src_kb, src_id)),
+                                .map(|(src_kb, src_id, _)| EntryKey::new(src_kb, src_id)),
                         );
                     }
                 }
@@ -517,7 +520,7 @@ impl SqliteIndex {
         field: &str,
         raw_value: &str,
         scope: &ReadScope,
-    ) -> Result<Vec<(String, String)>, FesError> {
+    ) -> Result<Vec<EntryKey>, FesError> {
         let trimmed = raw_value.trim();
         if trimmed.is_empty() {
             return Ok(Vec::new());
@@ -550,7 +553,7 @@ impl SqliteIndex {
                     && (kb != focal_kb || id != focal_id)
                     && (val == qualified_val || kb == target_kb)
                 {
-                    matched.insert((kb, id));
+                    matched.insert(EntryKey::new(kb, id));
                 }
             }
         }

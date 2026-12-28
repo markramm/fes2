@@ -1,8 +1,8 @@
 ---
 id: fes2-model
-title: "fes2-model: Pure domain types, schema specs, interface envelopes, and FesError"
+title: "fes2-model: the types every FeS2 crate shares"
 type: component
-summary: "Zero-I/O leaf crate holding TypeSpec, entry/meta structs, persona request/outcome projections, and the exhaustive FesError enum."
+summary: "Requests and outcomes on the wire, the kb.yaml schema, meta records, ids, errors, and YAML and JSON canonicalisation; depends on no other FeS2 crate."
 kind: crate
 repo_path: "crates/fes2-model"
 owner: core
@@ -22,19 +22,27 @@ tags:
 
 # `fes2-model`
 
-Leaf crate of the workspace DAG (`depends_on: []`). Holds **zero** filesystem, SQLite, Git, or network dependencies and compiles in under one second.
+The types every other FeS2 crate shares: requests and outcomes on the wire, the `kb.yaml` schema, meta records, entry ids, errors, and the YAML and JSON canonicalisation used for hashing. It is the bottom of the dependency order: it depends on no other FeS2 crate, and every other crate depends on it.
 
-## Public Seam (`src/lib.rs`)
+## What it promises
 
-- **Domain & Schema Types:** `EntryId` (enforcing `ADR-0001` §2 ID grammar), `KbSchema` (with optional top-level `read_only: bool`, `ignore_globs: Vec<String>`, `is_ignored_path`, and `is_ignored_dir`), `TypeSpec` (with optional `unique_while_open: Option<DedupeSpec>`, canonical `settled_states`, `effective_settled_states`, and `is_status_settled` alongside `DEFAULT_SETTLED_STATES` / `is_default_settled_status`), `FieldSpec` (recursive `properties` for `object` and `items: Option<Box<FieldItemSpec>>` for `list`), `FieldItemSpec` (`item_type`, `options`, `target_types`, `properties`, `items`), `RelationSpec` (including `RelationTopology` `tree|dag|network|symmetric` and `TreeParent` `dst|src` with `effective_topology`), `StateMachineSpec` (including `state_requirements: BTreeMap<String, Vec<StateRequirementSpec>>`), `StateRequirementSpec` (`path`, `non_empty`, `message`, `any_item_matches`), `DedupeSpec` (`path`, `settled_states`, `effective_settled_states`), `OrientProfileSpec` (`budget_words`, `meta_tail_cap_words` / `meta_tail_words`, `priority_kinds`, `sections`), `OrientSectionSpec` (`source: entry|refs|siblings|hubs|file`, `id`, `from`, `path`/`file`, `fallback_glob`, `section`/`heading`, `follow`, `keep`, `max`, `cap_words`, `meta_tail`, `meta_tail_cap_words`, `priority_kinds`), `ProtocolBinding`, `MetaRecord`, `MetaTarget` (`Field`, `Block`, `Heading`, `Quote`).
-- **Declarative Glob Matcher & Schema Self-Validation (`glob.rs`, `schema_validate.rs`, `schema_validate_orient.rs`):** `glob.rs` implements zero-dependency KB-relative glob matching (`glob_matches`, `dir_could_match_glob`, `is_ignored_by_globs`, `is_dir_ignored_by_globs`, `is_relative_kb_pattern`, `validate_ignore_globs`, `has_unclosed_glob_bracket`) supporting `*`, `?`, `[...]`/`[!...]`/`[^...]` character classes, and `**`. `KbSchema::validate_self` validates `version: 2`, `ignore_globs` (non-empty relative patterns without `..`, leading `/`, or unclosed/empty `[...]`), `TypeSpec::default_path` containment (rejecting `..`, `.`, leading/trailing `/`, backslashes, NUL bytes, and Windows drive prefixes), relation topology/`parent` invariants, recursive `FieldSpec.properties` / `FieldItemSpec` shapes (non-empty `select` options, `properties` on `object` only, `items` on `list` only, local/cross-KB `target_types`), `state_requirements` declared states, declared paths, and `any_item_matches` criteria, `unique_while_open` declared paths and `settled_states`, and `orient_profiles` (`validate_orient_profile`: non-empty names, `budget_words >= 1`, per-`source` required keys, non-zero `max`/`cap_words`/`meta_tail_cap_words`, and valid `MetaKind` names).
-- **Persona Interface Envelopes (`ADR-0005`):** Typed `Request` and `Outcome` structs for `orient` (`OrientRequest.cold_copy`, `OrientRequest.from_index`, `OrientOutcome.cold_copy`, `OrientOutcome.from_index`, and `EntryProjection.meta_tail_omitted`), `query` (including epistemic `MatchVerdict`, `searched`, `not_searched`), `get` (`GetRequest.from_index`, `EntryProjection.from_index`), `section`, `neighbors`, `create`, `patch`, `move`, `delete`, `meta`, `queue`, `lint` (`KNOWN_LINT_RULES` including `"duplicate_dedupe_key"`, `LintRequest.summary`, `LintOutcome.{summary, per_kb, broken_links}`, `KbLintSummary`, `BrokenLinkBreakdown`, and `LintFinding.{classification, target_kb, candidate_kbs, hint}` with `BrokenLinkClassification`), `schema` (`SchemaOutcome`, `KbTypeSummary` carrying `state_machine` and `unique_while_open`), `commit`, `feedback`, and `migrate` (`MigrateRequest.{pin_ids, normalize_types, type_map, qualify_cross_kb_links}`, `MigrateOutcome.{types_normalized, qualify_cross_kb_links, links_qualified, links_ambiguous_skipped, links_missing_skipped, qualified_links}`, and `QualifiedLinkDetail`). `UnreadableKb { kb, path, error_code, reason }` is surfaced via `unreadable_kbs` on `HealthOutcome`, `OrientOutcome`, `QueryOutcome`, and `LintOutcome` (exposed via `Outcome::unreadable_kbs()`).
-- **Queue Workflow Contracts (`queue.rs`, `queue_workflows.rs`, `request.rs`, `templates.rs`):** Adds typed inspection requests/outcomes (`QueueCheckReadyRequest`/`QueueCheckReadyOutcome`, `QueueReviewQueueRequest`/`QueueReviewQueueOutcome`, `QueueOldestRequest`/`QueueOldestOutcome` with `QueueOldestItem`, `QueueRetestDueRequest`/`QueueRetestDueOutcome` with `QueueParkedItem`, `QueueAsksRequest`/`QueueAsksOutcome` with `QueueAskSpec` and `QueueAskItem`), action requests/outcomes (`QueueClaimRequest.durable`, `QueueReleaseRequest.force`, `QueueTransitionRequest.{worker_id, force}`, `QueuePullNextRequest.durable`/`QueuePullNextOutcome`, `QueueSubmitRequest.force`, `QueueReviewRequest`/`QueueReviewOutcome` with `ReviewVerdict::{Approved, ChangesRequested}`, `QueueParkRequest.{worker_id, force}`, `QueueAbsorbRequest`, and `OrientRequest.claim_durable`), and `parked_awaiting`/`retest_after`/`ask` schema fields on `InitTemplate::{Research, Software}`.
-- **Registry Outcomes & Software Template Parity (`registry.rs`, `templates.rs`, M3.5):** Defines operator registry outcomes (`RegistryOutcome::{List, Write, Discover, ImportV1, Trust}`, `KbListOutcome`, `RegisteredKbEntry`, `KbRegistryWriteOutcome`, `KbDiscoverOutcome`, `DiscoveredKbEntry`, `KbImportV1Outcome`, `ImportedKbEntry`, `LibraryTrustOutcome`). `InitTemplate::Software` includes `validation` and `convention` entry types (`standards/{id}.md`, `enforce_path: true`), `validates` / `governs` relations (`inverse: validated_by` / `governed_by`), `standards` sections in `dev` / `reviewer` `orient_profiles`, and `default: today` on `adr.date`.
-- **Hybrid Semantic Search & Embedding Sync Contracts (`request.rs`, `outcome.rs`, M3.6):** Adds `SearchMode::{Lexical, Semantic, Hybrid}` and `rerank: bool` to `QueryRequest`, `embed: bool` to `Request::Sync`, and `entries_embedded`, `chunks_embedded`, `chunks_skipped`, and `chunks_pruned` counts to `SyncOutcome` (with `#[serde(default)]` backward wire compatibility).
-- **Canonical Refusals:** Exhaustive `FesError` and `ErrorCode` enums (including `ErrorCode::OutsideKbRoot` and `ErrorCode::ProtocolNotBound` in `ExitCategory::DomainRefusal`) carrying `retryable`, `suggestion`, `did_you_mean`, `candidate_kbs`, and per-field `FieldViolation` items.
+- It does no SQLite, Git or network I/O. The only place it touches the filesystem is `safe_fs`, which opens files without following symlinks.
+- Every surface gets the same error type, `FesError`: a code, a message, whether a retry can help, and optional recovery details.
+- The JSON schema published for the HTTP API is generated from these types, so a doc comment on a wire type is part of the published contract.
+- Hashes of field values and entry content are `sha256:` over canonical JSON (RFC 8785). YAML is read by the YAML 1.2 Core Schema.
 
-## Query Algebra & Aggregation Contracts (`where_clause.rs`, `outcome.rs`)
+## Layout
 
-- **Structured `WhereClause` & `WhereOperator` (`[[adr-0007]]` §4):** Deserializes transparently from structured `{target, op, value}` objects (snake_case operators plus symbolic aliases `=`, `!=`, `<`, `<=`, `>`, `>=`), string expressions (`TARGET>=VAL`, `IN`, `WITHIN`, `OVERLAPS`), and legacy `(field, op_val)` pairs, normalizing `.overlaps` / `.within` sugar, validating parenthesized graph target syntax (`graph.<op>(<rel1>,<rel2>)`), and rejecting unsupported operators (`==`, `~`, empty `IN []`).
-- **Fixed-Point `QuantityAggregation` (`outcome.rs`):** `QueryOutcome.aggregations` maps `"<UNIT>:<kind>"` keys to `QuantityAggregation { unit, kind, count, entry_count, sum_micros, sum, avg, min_micros, min, max_micros, max }`.
+- `request/`, `outcome/`, `queue/`, `claims.rs`, `artifact.rs`, `registry.rs`: what a surface can ask and what it gets back.
+- `schema/`, `protocol_bindings/`, `templates/`: the `kb.yaml` schema, its validation, and the starter files `fes init` writes.
+- `meta/`: meta records, `meta_fields` declarations, ledger parsing, and rebuilding field values from a ledger.
+- `id.rs`, `entry_key.rs`, `epistemic.rs`, `lease.rs`, `authz.rs`: entry ids and the state attached to an entry or a KB.
+- `where_clause.rs`, `glob.rs`, `param_bounds.rs`, `param_validate.rs`: query filters, path globs and parameter limits.
+- `yaml.rs`, `yaml12/`, `jcs.rs`, `sha256.rs`, `json_schema.rs`, `version.rs`: text formats, hashing and version numbers.
+- `error.rs`, `safe_fs.rs`: the error type and symlink-refusing file opens.
+
+## Where to start reading
+
+1. `crates/fes2-model/src/lib.rs`: the module list, grouped by what each module describes.
+2. `crates/fes2-model/src/request/mod.rs`, then `crates/fes2-model/src/outcome/mod.rs`: one `Request` variant per command and the `Outcome` it returns.
+3. `crates/fes2-model/src/schema/mod.rs`: `KbSchema`, the parsed `kb.yaml`.
