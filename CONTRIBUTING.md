@@ -82,6 +82,7 @@ Every change is checked against [`kb/adrs/0006-rust-anti-sprawl-and-test-archite
 - **Protected pins stop-rule (`scripts/protected_pins.json`):** Security/write-safety `guards`, conformance/schema `goldens`, wire/architecture `contract_tests`, and shrink-only `ratchets` are declared in [`scripts/protected_pins.json`](scripts/protected_pins.json) and enforced in CI by [`scripts/check-protected-pins.py`](scripts/check-protected-pins.py).
   - Verify manifest integrity locally with `python3 scripts/check-protected-pins.py --verify-manifest`.
   - Check a branch diff with `python3 scripts/check-protected-pins.py --diff main..HEAD`.
+  - Renaming a protected file is allowed when the manifest names the new path under the same kind; the renamed file is still checked for removed or ignored tests.
   - **Stop-rule:** Additive tests and tighter assertions are allowed, but deleting a protected pin, removing a `#[test]` function, adding `#[ignore]`, or introducing new entries into a shrink-only ratchet allowlist fails CI. Stop and ask a maintainer rather than weakening a pin; intentional breaking changes require an explicit maintainer override (`--allow-pin-change` or `PR_ALLOW_PIN_CHANGE=1`) documented in the PR description.
 
 ## Red-First Verification (`scripts/verify-red`)

@@ -618,6 +618,21 @@ def _ratchet_signature(spec: dict[str, Any]) -> tuple[str, str, str | None]:
     return (spec["path"], spec["format"], spec.get("key"))
 
 
+def _renamed_paths(repo_root: pathlib.Path, base_ref: str, head_ref: str) -> dict[str, str]:
+    """Map each path git reports as renamed between the two refs to its new path."""
+    diff_args = ["diff", "--name-status", base_ref]
+    if head_ref != "WORKTREE":
+        diff_args.append(head_ref)
+    res = run_git(repo_root, diff_args, check=False)
+    if res.returncode != 0:
+        return {}
+    return {
+        path: new_path
+        for status, path, new_path in parse_diff_name_status(res.stdout)
+        if status == "R" and new_path
+    }
+
+
 def check_diff(
     repo_root: pathlib.Path,
     manifest_rel: str,
@@ -677,6 +692,8 @@ def check_diff(
         {r["path"]: r for r in head_manifest.get("ratchets", [])} if head_manifest is not None else {}
     )
 
+    renamed_paths = _renamed_paths(repo_root, base_ref, head_ref)
+
     # Check manifest tampering: removed pins, loosened policy flags, or mutated ratchet (format/key) specs
     if base_manifest is not None and head_manifest is not None:
         for kind in ALL_POLICY_KINDS:
@@ -694,6 +711,13 @@ def check_diff(
 
         for kind in PIN_KINDS:
             removed_patterns = set(base_manifest.get(kind, [])) - set(head_manifest.get(kind, []))
+            # A pin that git reports as renamed to a path the head manifest pins under the same
+            # kind has moved, not gone. The per-file checks below still compare its tests.
+            removed_patterns -= {
+                old_path
+                for old_path, new_path in renamed_paths.items()
+                if new_path in set(head_manifest.get(kind, []))
+            }
             if removed_patterns:
                 msg = f"manifest '{manifest_rel}' removed {kind} pin(s): {sorted(removed_patterns)}"
                 if allow_pin_change:

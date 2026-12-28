@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 #[cfg(all(feature = "semantic", unix))]
-mod m3_6_engine_semantic_unreadable;
+mod engine_semantic_unreadable;
 
 #[cfg(feature = "semantic")]
 use fes2_engine::Authorizer;

@@ -56,7 +56,7 @@ Auditing `crates/*` shows that **entry emission is already 100% independent of `
 Although `yaml-rust2 = "0.9.0"` is already in `Cargo.lock`, promoting it to the sole production parser has two drawbacks:
 
 1. **No `serde` implementation:** `KbSchema` (`crates/fes2-model`) and `--format yaml` (`crates/fes2-surfaces`) rely heavily on `#[derive(Serialize, Deserialize)]` with `#[serde(flatten)]`, `#[serde(untagged)]`, and enum tagging. Bridging `yaml_rust2::Yaml` through `serde_json::Value` loses YAML line/column error locations on `kb.yaml` syntax/schema errors and still leaves `--format yaml` needing a serializer.
-2. **Collapsing the differential oracle (`ADR-0006` §3.2):** `patch_oracle.rs`, `m3_patcher_hardening.rs`, `m3_patcher_edge_cases.rs`, and `m3_patcher_stage3.rs` currently achieve high confidence specifically because production frontmatter parsing and emitted YAML are cross-checked by **two independent parser implementations** (`libyaml` vs `yaml-rust2`). Making `yaml-rust2` both the parser-under-test and the test oracle would turn differential tests into tautologies, and `yaml-rust2`'s own maintainers recommend `saphyr` / `serde-saphyr` for new `serde` workloads.
+2. **Collapsing the differential oracle (`ADR-0006` §3.2):** `patch_oracle.rs`, `patcher_hardening.rs`, `patcher_edge_cases.rs`, and `patcher_regressions.rs` currently achieve high confidence specifically because production frontmatter parsing and emitted YAML are cross-checked by **two independent parser implementations** (`libyaml` vs `yaml-rust2`). Making `yaml-rust2` both the parser-under-test and the test oracle would turn differential tests into tautologies, and `yaml-rust2`'s own maintainers recommend `saphyr` / `serde-saphyr` for new `serde` workloads.
 
 ### Why Not `serde_yaml_ng`?
 
@@ -95,5 +95,5 @@ Execute in a dedicated dependency PR with network access to crates.io:
    - Switch `--format yaml` CLI output in `fes2-surfaces` to `serde_saphyr::to_string`.
    - Remove `serde_yaml` from all `Cargo.toml` manifests and verify `cargo tree` contains zero `serde_yaml` or `unsafe-libyaml` nodes.
 4. **Verification Gate:**
-   - All `fes2-patch` proptests (`patch_oracle.rs`, `replace_body_proptest.rs`, `wave_d_patcher_block_yaml.rs`) must pass with `yaml-rust2` retained as an independent differential parser.
-   - All 15 `tests/conformance/meta/` vectors (`meta_format_conformance.rs`) and `m4_user_kb_compat_corpus.rs` fixtures (BOM, CRLF, PyYAML zero-indented lists, YAML 1.1 scalar round-trips) must pass unchanged.
+   - All `fes2-patch` proptests (`patch_oracle.rs`, `replace_body_proptest.rs`, `patcher_block_yaml.rs`) must pass with `yaml-rust2` retained as an independent differential parser.
+   - All 15 `tests/conformance/meta/` vectors (`meta_format_conformance.rs`) and `user_kb_compat_corpus.rs` fixtures (BOM, CRLF, PyYAML zero-indented lists, YAML 1.1 scalar round-trips) must pass unchanged.

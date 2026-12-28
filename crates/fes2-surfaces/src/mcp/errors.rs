@@ -9,7 +9,7 @@
 //! 3. a structural rewrite of any remaining `--long-flag` into its parameter name.
 //!
 //! Layers 2 and 3 are generic, so a new engine hint can never leak a CLI flag or
-//! command name; the `wave_e_mcp_error_hygiene` contract test enforces that by
+//! command name; the `mcp_error_hygiene` contract test enforces that by
 //! sanitizing every string literal in the engine sources.
 
 use fes2_model::FesError;

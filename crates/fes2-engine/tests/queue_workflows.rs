@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 #[macro_use]
-#[path = "m3_4_queue_workflows_helpers/mod.rs"]
+#[path = "queue_workflows_helpers/mod.rs"]
 mod helpers;
 
 use chrono::{Duration, Utc};

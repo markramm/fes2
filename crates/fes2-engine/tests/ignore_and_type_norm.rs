@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-#[path = "m3_ignore_and_type_norm_edge/mod.rs"]
+#[path = "ignore_and_type_norm_edge/mod.rs"]
 mod edge_cases;
 
 use fes2_engine::Engine;

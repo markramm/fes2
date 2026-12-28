@@ -215,7 +215,7 @@ fn apply_pending_delete_record(
             }
         }
         // `remove_file` unlinks only the leaf inside `.kb/meta/` (including dangling symlinks,
-        // per `m3_commit_stage3`) without ever following or touching any symlink target.
+        // per `commit_regressions`) without ever following or touching any symlink target.
         if meta_path.symlink_metadata().is_ok() && !is_other_record {
             match std::fs::remove_file(&meta_path) {
                 Ok(()) => sync_dir(&meta_dir)?,

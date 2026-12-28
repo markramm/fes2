@@ -40,7 +40,7 @@ Details for items 1 to 6:
 
 ## Tests
 
-- **No test for candidates 1 to 6.** I searched `crates/*/tests` for `/dev/full`, `Transfer-Encoding`, `expectHash`, "unknown field" and daemon fallback cases. The closest are `m4_param_parity_matrix.rs:523`, which checks unknown properties for MCP only, and `m4_leases_watch_and_daemons_registry.rs`, which checks routing to a healthy daemon.
+- **No test for candidates 1 to 6.** I searched `crates/*/tests` for `/dev/full`, `Transfer-Encoding`, `expectHash`, "unknown field" and daemon fallback cases. The closest are `param_parity_matrix.rs:523`, which checks unknown properties for MCP only, and `leases_watch_and_daemons_registry.rs`, which checks routing to a healthy daemon.
 - **JSON success shapes are not pinned as a whole.** Tests assert single fields. There is no snapshot of each command's top-level keys or of `/api/v2/schema.json`, so a renamed field fails only if some test happens to read it. ADR-0006 plans `insta` parity snapshots (`kb/adrs/0006-...md:82`); `insta` is not a dependency.
 - **Daemon registry.** Concurrent registration and dead-process pruning are tested. A file from a newer version, or an unreadable one, is not. I tried both: a `version: 2` file was rewritten as version 1 with its unknown fields removed, and a truncated file was replaced, dropping any other daemon it listed (`daemon_registry.rs:193-197`).
 - **Conformance suite.** The Rust runners cover file naming, parsing, rebuild, conversion, inlining and value hashing. Gaps:
@@ -50,12 +50,12 @@ Details for items 1 to 6:
   - Writes, search, the queue and the HTTP API are not covered. PR #31 proposes extending it past reads.
 - **`extensions/fes2-worker.ts`** (669 lines) has no tests and no type check. It parses `fes status --json`, so a renamed field fails silently in its `catch`.
 - **Tests that depend on the machine.**
-  - Six permission tests fail when run as root: `cutover_cache_gc::cache_gc_keeps_db_when_kb_root_is_permission_denied`, four in `m3_unreadable_cli` and one in `m3_unreadable_stage3_cli`. They should skip, or say why they failed.
+  - Six permission tests fail when run as root: `cache_gc::cache_gc_keeps_db_when_kb_root_is_permission_denied`, four in `unreadable_cli` and one in `unreadable_regressions_cli`. They should skip, or say why they failed.
   - Two release-script tests failed in my clone, which has no tags. The reported cause was that `CHANGELOG.md` already has a 0.1.0 section. They pass in CI, which fetches tags.
 
 ## CI
 
-- **`main` is red at the reviewed commit.** `wave_e_mcp_error_hygiene::tools_list_is_on_a_schema_diet_with_read_only_orient` fails on Linux and Windows. The MCP tool list is 20,082 bytes against a limit of 20,000. I reproduced it locally.
+- **`main` is red at the reviewed commit.** `mcp_error_hygiene::tools_list_is_on_a_schema_diet_with_read_only_orient` fails on Linux and Windows. The MCP tool list is 20,082 bytes against a limit of 20,000. I reproduced it locally.
 - **No check is required before merging.** There is no branch rule or ruleset that names one. `ci.yml` was written so that `CI Result` could be the single required check.
 - **macOS often does not run.** Three of the last six pushes to `main` ended with "The job was not acquired by Runner". macOS is a release platform, so a regression there can sit unseen until tagging. `CONTRIBUTING.md` tells the maintainer to check by hand.
 - **The minimum Rust version is not tested.** `Cargo.toml` says 1.89 and every job uses `stable`. A user on 1.89 would be the first to find a break. The unpinned toolchain also means a new Clippy release can turn CI red with no code change.
