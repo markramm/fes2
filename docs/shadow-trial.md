@@ -120,7 +120,7 @@ Freshly initialized (`fes init --template research|editorial`) and migrated KBs 
 
 - **Research worker (`research-worker`):**
   ```bash
-  fes orient research-worker <ticket-or-claim-id> --claim worker-1
+  fes orient research-worker <ticket-id> --claim worker-1
   fes meta verify <id> --target ^b1 --source-tier 1A --source "<primary-url>" --note "Confirmed figure"
   fes meta sweep <id> --from-proviso sweep.json
   ```

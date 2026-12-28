@@ -24,9 +24,9 @@ tags:
 
 # M4: Cold-start vault adoption (`fes adopt`), embedded Web Inspector a11y, and org-transfer metadata prep
 
-## Status (checked 2026-12-21, main @ 927d761)
+## Status
 
-`fes adopt` is not started. The Web Inspector has ARIA labels on its panes and filters, but its only key handler is Enter in the search box. Repository URLs still point at `markramm/fes2`, as expected before the transfer.
+**Shipped:** `fes adopt` and keyboard access in the Web Inspector. The state before this work: there was no `fes adopt`, and the Web Inspector had ARIA labels on its panes and filters, but its only key handler was Enter in the search box. Repository URLs still point at `markramm/fes2` until the transfer.
 
 ## Goal
 
