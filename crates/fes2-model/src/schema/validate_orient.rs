@@ -1,3 +1,6 @@
+//! Checks the orient profiles declared in `kb.yaml`, and that a KB, library or archive name
+//! holds no path separators or control characters.
+
 use crate::error::{ErrorCode, FesError};
 use crate::glob::has_unclosed_glob_bracket;
 use crate::schema::{OrientProfileSpec, OrientSectionSpec};

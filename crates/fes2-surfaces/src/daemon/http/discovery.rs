@@ -1,4 +1,5 @@
-//! HTTP API v2 route discovery (`GET /api/v2`) and JSON Schema endpoint (`GET /api/v2/schema.json`).
+//! `GET /api/v2` lists the routes and RPC operations. `GET /api/v2/schema.json` returns the JSON
+//! Schema of the API.
 
 use crate::daemon::http::wire::{write_json_response, write_raw_response, HttpStream};
 use crate::daemon::DaemonState;

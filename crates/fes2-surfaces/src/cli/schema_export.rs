@@ -1,4 +1,7 @@
-//! Offline `fes schema export` — deterministic machine-readable contract snapshot.
+//! `fes schema export`: print a JSON description of the interface: operation names, HTTP RPC
+//! operations, server-sent event names, error codes and the error envelope.
+//!
+//! It reads no KB and needs no daemon, and one build always prints the same document.
 
 use crate::cli::meta_args::OutputFormat;
 use fes2_model::{

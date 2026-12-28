@@ -1,3 +1,8 @@
+//! `--sort`: parses the sort key and orders candidates by score, date, modification time,
+//! importance, title, id, a protocol value or a frontmatter field.
+//!
+//! Ties are broken by score, then KB name, then entry id, so the order is the same on every run.
+
 use crate::query::facets::load_scalar_sort_map;
 use crate::query::protocol::ProtocolWherePlan;
 use crate::query::protocol_agg::{parse_protocol_sort, sort_by_protocol, ProtocolSortTarget};

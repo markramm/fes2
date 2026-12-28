@@ -1,6 +1,8 @@
-//! Inverse operation (`fes meta inline` and `fes migrate --inline`): writes declared
-//! `.kb/meta/<encoded>.jsonl` fields and split sub-keys back into entry frontmatter so
-//! extract -> inline round-trips every entry to an equal parsed YAML value (ADR-0055).
+//! `fes meta inline` and `fes migrate --inline`: write the fields stored in `.kb/meta/` ledgers
+//! back into entry frontmatter.
+//!
+//! This is the inverse of the extract that `fes migrate` does. Extract followed by inline gives
+//! frontmatter that parses to the same YAML value as before. See ADR-0055.
 
 use crate::authz::ScopedLibrary;
 use crate::files::atomic::atomic_write_str;

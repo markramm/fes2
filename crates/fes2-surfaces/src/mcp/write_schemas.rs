@@ -1,3 +1,6 @@
+//! Schemas of the MCP tools that write: `kb_create`, `kb_patch`, `kb_move`, `kb_delete`,
+//! `kb_meta_append`, `queue_act` and `kb_feedback`.
+
 use crate::mcp::schemas::{bool_prop, list_prop, str_prop, tool_def};
 use fes2_model::param_bounds::{
     MAX_LEASE_TTL_SECS, MIN_LEASE_TTL_SECS, VALID_QUEUE_ACT_ACTIONS, VALID_SOURCE_TIERS,

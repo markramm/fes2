@@ -1,3 +1,6 @@
+//! Facet counts for `--group-by`, the field values used to sort by a frontmatter field, and the
+//! tags and entry ids that contain the query text.
+
 use crate::query::protocol_agg::load_protocol_facet_map;
 use crate::query::validate_protocol::parse_protocol_group_by_table_with_schemas;
 use crate::read_ops::escape_like_literal;

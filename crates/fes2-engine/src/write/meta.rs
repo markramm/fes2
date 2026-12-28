@@ -1,13 +1,16 @@
-//! Safe bounded-read writeback preservation for `fes patch` (ADR-0055 #9, #11, #12).
+//! Keeps meta records attached when `fes patch` replaces a whole list field whose items have
+//! sub-keys stored in `.kb/meta/`.
 //!
 //! When a caller performs a whole-field `PatchOp::Set` on a list field that has declared split
 //! sub-keys (e.g. `sources[].verified`, `claims[].outcome`) or existing active meta records:
-//! - Items matched by `source_ref` / `item_id` with identical JCS `sha256:` hash keep their
-//!   split sub-keys intact (zero data loss on bounded-read writeback).
+//! - Items matched by `source_ref` / `item_id` with an identical JCS `sha256:` hash keep their
+//!   split sub-keys.
 //! - Items whose JCS `sha256:` hash changed have old check keys moved out into a stale meta
 //!   record in `.kb/meta/<encoded>.jsonl` with a reported warning.
-//! - Existing items with meta that are missing from the incoming payload—or ambiguous same-key
-//!   duplicates without explicit `id:`—are refused with `ErrorCode::MetaItemUnmatched`.
+//! - Existing items with meta that are missing from the incoming payload, or ambiguous same-key
+//!   duplicates without explicit `id:`, are refused with `ErrorCode::MetaItemUnmatched`.
+//!
+//! See ADR-0055.
 
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;

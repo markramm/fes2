@@ -1,3 +1,6 @@
+//! Reads answered from the index alone, without opening the KB's files: one whole entry with its
+//! body and spans, the relations a KB declares, and which entry types are present.
+
 use crate::schema::sql::SqliteIndex;
 use fes2_model::{ErrorCode, FesError, SpanInfo};
 use rusqlite::{params, OptionalExtension};

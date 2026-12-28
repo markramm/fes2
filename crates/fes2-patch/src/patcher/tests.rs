@@ -1,3 +1,6 @@
+//! Tests that a batch of patch operations parses the frontmatter and scans the body no more
+//! often than it needs to.
+
 use crate::document::thread_parse_counters;
 use crate::patcher::apply_patch_ops;
 use fes2_model::PatchOp;

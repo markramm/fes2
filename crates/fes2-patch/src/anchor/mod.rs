@@ -1,4 +1,5 @@
-//! Anchors: the hash a meta record keeps of the text it is about, and the check that the text has not changed since.
+//! Anchors: the hash a meta record keeps of the text it is about, and the check that the text
+//! has not changed since.
 
 use crate::document::ParsedEntry;
 use fes2_model::{
@@ -142,7 +143,7 @@ fn lookup_field_in_map<'a>(
     fes2_model::get_nested_key(root_val, &path)
 }
 
-/// Resolves `field` under strict ADR-0055 §3.2 YAML 1.2 JCS rules (normalizing offset datetimes
+/// Resolves `field` under the strict YAML 1.2 rules for JCS hashing (normalizing offset datetimes
 /// to UTC RFC 3339 and refusing non-finite floats, `|i| > 2^53-1`, naive datetimes, non-string
 /// keys, and duplicate keys). Falls back to parsing only the target root key's YAML span if an
 /// unrelated frontmatter field fails strict JCS checks.
@@ -182,7 +183,7 @@ fn resolve_strict_jcs_field_value(
     }
 }
 
-/// Computes `value_hash` for an anchor target inside `doc` (ADR-0001 §4, ADR-0055 §3.2).
+/// Computes `value_hash` for an anchor target inside `doc`. See ADR-0001 §4 and ADR-0055 §3.2.
 pub fn compute_target_hash(
     doc: &ParsedEntry,
     target: &MetaAnchorTarget,

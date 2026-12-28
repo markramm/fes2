@@ -1,3 +1,6 @@
+//! Turns a `fes meta` subcommand into its engine request. Meta records are the notes about an
+//! entry (verifications, work logs, reviews, comments) kept in `.kb/meta/*.jsonl`.
+
 use crate::cli::args::MetaSubcommand;
 use crate::cli::convert::resolve_actor;
 use crate::cli::meta_args::MetaVerifyArgs;

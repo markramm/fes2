@@ -1,3 +1,6 @@
+//! Outcomes that describe one entry: its projection (fields, hashes, outline, meta records), the
+//! result of a write, and the report from cache garbage collection.
+
 use crate::epistemic::{EpistemicState, EpistemicSummary, SpanInfo};
 use crate::meta::kb_meta::KbMetaView;
 use crate::meta::rebuild::MetaRebuildDiagnostic;

@@ -1,3 +1,7 @@
+//! Text and Markdown lines that describe a type's `claimable` protocol: which states can be
+//! pulled, the review and approved states, and the fields that hold assignee, priority and
+//! blockers.
+
 use crate::render::sanitize::sanitize_terminal_inline as s_in;
 use fes2_model::{ClaimableProtocolSummary, SchemaKbDetail};
 

@@ -1,6 +1,6 @@
-//! Surgical line-level and flow-mapping removal of declared split sub-keys inside YAML
-//! sequence frontmatter fields (`sources:`, `claims:`) preserving untouched bytes, key order,
-//! comments, quoting, and numeric representations (e.g. `2935308.00`) verbatim.
+//! Removes named sub-keys from items of a frontmatter list field such as `sources:` or
+//! `claims:`. Every other byte stays as written: key order, comments, quoting and the spelling
+//! of numbers (`2935308.00`). The result is re-parsed and checked against the expected items.
 
 use crate::document::parse_frontmatter_only;
 use crate::patcher::list_split_flow::{strip_flow_mapping_in_text, try_strip_flow_sequence_field};

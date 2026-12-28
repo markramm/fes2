@@ -1,3 +1,6 @@
+//! Query filters: parses expressions such as `status!=done` or
+//! `locatable WITHIN 35.6,139.7,10km` into a target, an operator and a value.
+
 use crate::error::{ErrorCode, FesError};
 use schemars::{json_schema, JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Deserializer, Serialize};

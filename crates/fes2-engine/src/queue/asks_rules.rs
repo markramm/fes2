@@ -1,3 +1,6 @@
+//! Reads the question a parked item is waiting on: from its `ask` object, or from flat frontmatter
+//! fields when it has none.
+
 use super::rules::ClaimableAskSlots;
 use crate::queue::durable::{active_durable_claim_holder_from_index, IndexedClaimQuery};
 use crate::queue::slots::ClaimableSlots;

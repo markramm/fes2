@@ -1,4 +1,4 @@
-//! Shared pure JSON helpers for parsing Proviso sweep and verification payloads.
+//! JSON helpers shared by the parsers of Proviso sweep and verification payloads.
 
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;

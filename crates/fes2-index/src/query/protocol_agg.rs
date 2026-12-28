@@ -1,3 +1,6 @@
+//! Sorting and grouping by protocol values: `--sort` on a quantity, a start or end time, or a
+//! location, and `--group-by` on a protocol column.
+
 pub(crate) use super::quantity_agg::{
     compute_quantity_aggregations, compute_sql_quantity_aggregations,
 };

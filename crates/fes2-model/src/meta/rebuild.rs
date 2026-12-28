@@ -1,5 +1,6 @@
-//! Canonical meta-field rebuild, delete-boundary slicing, tolerant JSONL parsing, and
-//! list-item key extraction for `.kb/meta/<encoded-id>.jsonl` (ADR-0055).
+//! Rebuilds the values of an entry's declared `meta_fields` from its `.kb/meta/` records, and
+//! reports records whose hash no longer matches the file (stale) or whose target is gone
+//! (orphaned). See ADR-0055.
 
 use crate::error::FesError;
 use crate::jcs::{compute_item_value_hash, jcs_sha256_value_hash};
@@ -82,7 +83,7 @@ pub fn is_internal_meta_record(rec: &MetaRecord) -> bool {
         .is_some_and(|k| k == "v1_snapshot" || k.starts_with('_'))
 }
 
-/// Rebuilds all declared `meta_fields` from `frontmatter` and `records` per ADR-0055:
+/// Rebuilds all declared `meta_fields` from `frontmatter` and `records` (see ADR-0055):
 /// - Stops at latest `work_log` record with `verdict: "deleted"`.
 /// - Ignores internal snapshot records (`source_key: "v1_snapshot"` or `_`-prefixed).
 /// - Rebuilds whole fields (list ordered by `pass_index`/`source_index`, mapping, string/scalar,
@@ -187,7 +188,7 @@ fn rebuild_whole_field(
     let all_value_history =
         !has_explicit_indices && matched.iter().all(|(_, r)| r.data.contains_key("value"));
     if all_value_history {
-        // ADR-0055 whole-field history (#2628 rules 1 & 3): `shape: "value"` marks a single
+        // Whole-field history (see ADR-0055): `shape: "value"` marks a single
         // non-list value (last line wins); otherwise collect `data.value` in line order.
         // Unknown `data` keys (e.g. `data.restore`) are ignored.
         if let Some((_, last_rec)) = matched.last() {
@@ -349,8 +350,8 @@ fn rebuild_list_split_field(
                 let file_obj = items[idx].as_object();
                 if let Some(obj) = rebuilt_items[idx].as_object_mut() {
                     for subkey in subkeys {
-                        // ADR-0055 ruling (2026-12-19, #2620): the file wins whenever the key is
-                        // present in the file item, including an explicit `null` (`verified: ~`).
+                        // The file wins whenever the key is present in the file item,
+                        // including an explicit `null` (`verified: ~`). See ADR-0055.
                         if file_obj.is_some_and(|fo| fo.contains_key(subkey)) {
                             continue;
                         }
@@ -462,7 +463,7 @@ fn rebuild_object_split_field(
                 .and_then(|fm_obj| get_nested_key(fm_obj, path))
                 .is_some()
             {
-                // File wins on presence (including explicit `null`, ADR-0055 #2620).
+                // File wins on presence (including explicit `null`). See ADR-0055.
                 continue;
             }
             if let Some(val) = rec.data.get("value").or_else(|| rec.data.get(leaf)) {

@@ -37,7 +37,7 @@ use fes2_model::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-/// Ranked lexical candidate emitted by a `SearchBackend` leg (ADR-0004 §1).
+/// One ranked full-text hit returned by a `SearchBackend`.
 #[derive(Debug, Clone)]
 pub struct LexicalCandidate {
     pub entry_rowid: i64,
@@ -51,8 +51,8 @@ pub struct LexicalSearchResult {
     pub relaxed_or: bool,
 }
 
-/// Pluggable ranked retrieval leg (ADR-0004 §1); structural filtering, facets, and epistemic checks
-/// stay unified inside `QueryPlanner`.
+/// A source of ranked full-text hits. A backend only ranks text matches; filters, facets and
+/// epistemic checks are applied by `QueryPlanner` whatever the backend. See ADR-0004 §1.
 pub trait SearchBackend {
     fn search_lexical(
         &self,
@@ -62,7 +62,8 @@ pub trait SearchBackend {
     ) -> Result<LexicalSearchResult, FesError>;
 }
 
-/// Unified relational + epistemic + facet query planner over any `SearchBackend` leg (ADR-0004).
+/// Runs a query: takes ranked text hits from a `SearchBackend`, then applies field filters,
+/// epistemic filters and facets in one place. See ADR-0004.
 #[derive(Debug, Clone, Copy)]
 pub struct QueryPlanner<B: SearchBackend = FtsSearchBackend> {
     backend: B,

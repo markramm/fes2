@@ -1,4 +1,5 @@
-//! Shadowed and explicit competing library configuration discovery for `fes library which` / `diff`.
+//! Finds the library configurations that apply to a directory but lose to the active one, for
+//! `fes library which` and `fes library diff`.
 
 use crate::library::cache::{default_user_config_path, resolve_config_kb_path};
 use crate::library::discover::find_ancestor_file;

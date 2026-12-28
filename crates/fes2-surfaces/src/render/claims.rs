@@ -1,4 +1,5 @@
-//! Text, Markdown, and MCP summary renderers for `ClaimsOutcome` and entry `meta_tail`.
+//! Text, Markdown and MCP summary output for an entry's claims, and the text form of the meta
+//! records listed after an entry.
 
 use crate::mcp::summary::ep_label;
 use crate::render::epistemic_badge;

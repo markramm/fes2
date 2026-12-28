@@ -1,4 +1,5 @@
-//! Shell-specific completion script renderers (`bash`, `zsh`, `fish`) wired to `fes __complete`.
+//! Writes the `bash`, `zsh` and `fish` completion scripts from the clap command tree. The scripts
+//! call `fes __complete` for values that depend on the KB, such as entry ids and tags.
 
 use crate::cli::help_guides::HELP_TOPIC_NAMES;
 use clap::Command;

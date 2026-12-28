@@ -1,4 +1,8 @@
-//! Bounded in-memory SSE replay ring buffer with monotonic sequence numbers and authz filtering.
+//! Keeps the most recent events in memory, numbered in order, so that a client that reconnects can
+//! ask for what it missed.
+//!
+//! A client is sent only the events for KBs it may read. One that asks for events already dropped
+//! from the buffer is told to resynchronize.
 
 use crate::daemon::events::DaemonEvent;
 use crate::daemon::SseEvent;

@@ -1,4 +1,5 @@
-//! JSON payload parsing for `fes artifact ingest --from-proviso <PATH|->`.
+//! Reads the JSON payload given to `fes artifact ingest --from-proviso <PATH|->`: the source
+//! hash, the capture id, the text layer and any extra layers.
 
 use crate::library::archives::normalize_sha256_hex;
 use fes2_model::{normalize_sha256_ref, ArtifactLayerKind, ErrorCode, FesError};

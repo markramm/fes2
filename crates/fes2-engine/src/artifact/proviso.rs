@@ -1,4 +1,8 @@
-//! Zero-copy `$PROVISO_ARCHIVE` ingest (`fes artifact ingest --from-proviso <PATH|->`).
+//! `fes artifact ingest --from-proviso <PATH|->`: records the files of a Proviso capture in the
+//! KB's artifact manifest.
+//!
+//! Files found in a configured Proviso archive (`$PROVISO_ARCHIVE`) are referenced where they are,
+//! not copied into the KB.
 
 use crate::artifact::proviso_parse::{parse_proviso_ingest_payload, ParsedProvisoIngest};
 use crate::artifact::store::{

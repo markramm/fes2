@@ -1,4 +1,5 @@
-//! Code-mode `fes batch` stdin NDJSON argv runner.
+//! `fes batch`: run many commands in one process. Each stdin line is a JSON array of arguments,
+//! and each step writes one JSON result line to stdout.
 
 use crate::cli::args::Cli;
 use crate::cli::convert::into_engine_request;

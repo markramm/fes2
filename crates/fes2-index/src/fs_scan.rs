@@ -1,3 +1,9 @@
+//! Finds a KB's files on disk for sync: entry Markdown files, `.kb/meta/` ledgers and the artifact
+//! manifest, each with its size and modification time.
+//!
+//! Symlinks, dot-files and ignored paths are skipped. `canonical_index_dump` prints the index
+//! tables in a fixed order, so that tests can compare two indexes as text.
+
 use crate::schema::sql::SqliteIndex;
 pub(crate) use fes2_model::safe_fs::{read_file_nofollow_to_bytes, read_file_nofollow_to_string};
 use fes2_model::{EntryId, ErrorCode, FesError, KbSchema, MetaRecord};
@@ -252,7 +258,8 @@ fn sql_err(err: rusqlite::Error) -> FesError {
     FesError::new(ErrorCode::IndexError, format!("SQLite index error: {err}"))
 }
 
-/// Deterministic dump of derived SQLite tables for rebuild-equivalence testing (`val-patch-and-rebuild-oracles`).
+/// Prints the index tables in a fixed order. Tests compare the dump of an incrementally synced
+/// index with the dump of one rebuilt from the files.
 pub fn canonical_index_dump(index: &SqliteIndex) -> Result<String, FesError> {
     let conn = index.connection();
     let mut lines = Vec::new();

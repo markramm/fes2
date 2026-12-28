@@ -1,3 +1,6 @@
+//! Reads the policy in a type's `claimable:` block (claimable states, lease TTL, reclaim, ask
+//! fields) and builds queue items from index rows.
+
 pub(crate) use super::asks_rules::{parse_ask_or_fallback, AskExtractInput};
 pub(crate) use super::exclusions::{
     claimable_exclusion_reasons, is_excluded_for_retest_due, parse_claimable_exclusions,

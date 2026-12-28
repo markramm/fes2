@@ -1,3 +1,6 @@
+//! Arguments of `fes query`, `lint`, `create`, `patch`, `migrate`, `tags`, `timeline` and `link`,
+//! and the value enums they use.
+
 use crate::cli::meta_args::CliEpistemic;
 use clap::{Args, ValueEnum};
 use fes2_model::SearchMode;

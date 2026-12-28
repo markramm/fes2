@@ -1,5 +1,7 @@
-//! Non-destructive `fes adopt` command: inspect an existing Markdown / Obsidian / Pyrite folder
-//! and propose a valid starter `kb.yaml` v2 without modifying any `.md` files.
+//! `fes adopt`: inspect an existing Markdown, Obsidian or Pyrite folder and propose a starter
+//! `kb.yaml` for it.
+//!
+//! It never modifies a `.md` file and never overwrites an existing `kb.yaml`.
 
 use crate::cli::adopt_scan::{scan_vault, ScanAcc, MAX_SCAN_FILES};
 use crate::cli::meta_args::OutputFormat;

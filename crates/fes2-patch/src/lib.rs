@@ -1,6 +1,8 @@
-//! Pure byte-preserving YAML/Markdown span patcher and `.kb/meta/` JSONL codec.
+//! Parses an entry's Markdown and frontmatter and applies patch operations to its text, changing
+//! only the bytes an operation names. Also hashes the text a meta record is anchored to, and
+//! reads and writes `.kb/meta/` JSONL lines.
 //!
-//! Zero filesystem or SQLite I/O: operates strictly on in-memory `&str` buffers.
+//! Nothing here touches the filesystem or the index: every function works on in-memory strings.
 
 pub mod anchor;
 pub mod document;

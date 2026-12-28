@@ -1,3 +1,7 @@
+//! Turns a `fes queue` subcommand into its engine request: the read-only views, the lease
+//! operations (pull, claim, heartbeat, release, transition) and the workflow steps (submit,
+//! review, park, unpark, absorb).
+
 use crate::cli::convert::resolve_actor;
 use crate::cli::queue_args::QueueSubcommand;
 use fes2_model::{

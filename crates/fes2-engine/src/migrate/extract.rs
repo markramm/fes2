@@ -1,7 +1,8 @@
-//! Pure per-entry ADR-0055 declared `meta_fields:` extractor.
+//! Moves the fields that `kb.yaml` declares under `meta_fields:` out of one entry's frontmatter
+//! and into `.kb/meta/` records.
 //!
-//! Moves ONLY fields/sub-keys declared in `kb.yaml` `meta_fields:` into `.kb/meta/` records
-//! with RFC 8785 JCS `sha256:` `value_hash` and preserves all untouched entry bytes verbatim.
+//! Each record carries a `sha256:` `value_hash` of the value in RFC 8785 (JCS) form. The bytes of
+//! the entry that are not moved stay as they were. See ADR-0055.
 
 use crate::migrate::frontmatter::{split_frontmatter_bytes, value_as_trimmed_string};
 use crate::migrate::records::{
@@ -102,7 +103,7 @@ pub fn extract_declared_meta_from_markdown(
         })?;
     }
 
-    // F7 & F8: apply surgical in-place sub-key line stripping first so untouched keys, quoting,
+    // Apply surgical in-place sub-key line stripping first so untouched keys, quoting,
     // comments, and floats (e.g. `2935308.00`) stay byte-for-byte identical; fall back to
     // `PatchOp::Set` only for flow-syntax lists or unsupported layouts.
     let mut working = raw_str.to_owned();
@@ -156,7 +157,7 @@ fn extract_whole_fields(
     acc: &mut SplitAccum<'_>,
 ) {
     for field in whole_fields {
-        // N6 (#2653): writer tokens (`reviews`, `checkpoints`, `qa_assessments`) name a writer,
+        // Writer tokens (`reviews`, `checkpoints`, `qa_assessments`) name a writer,
         // never a frontmatter key. A file's own `reviews:` stays content.
         if fes2_model::is_meta_writer_token(field) {
             continue;
@@ -164,7 +165,7 @@ fn extract_whole_fields(
         let Some(val) = fm_map.get(field).filter(|v| !v.is_null()) else {
             continue;
         };
-        // N5 (#2653): double spelling (top-level + nested under `metadata:`) leaves the field
+        // A double spelling (top-level + nested under `metadata:`) leaves the field
         // alone on this entry, reports `spelled_twice`, and moves nothing.
         if is_spelled_twice(fm_map, field) {
             acc.warnings.push(format!(
@@ -260,8 +261,8 @@ fn extract_list_split_field(
             ));
             continue;
         };
-        // F9 (ADR-0055 §3a.6): refuse migrating split sub-keys on duplicate-key items because
-        // ambiguous keys cannot reattach cleanly on rebuild; require explicit disambiguating `id:`.
+        // Refuse migrating split sub-keys on duplicate-key items because ambiguous keys cannot
+        // reattach cleanly on rebuild; require explicit disambiguating `id:` (ADR-0055 §3a.6).
         if key_counts.get(&item_key).copied().unwrap_or(0) > 1 {
             return Err(FesError::new(
                 ErrorCode::ValidationFailed,
@@ -435,7 +436,7 @@ fn emit_whole_field_records(
     records.len().saturating_sub(before)
 }
 
-/// Builds a whole-field meta record per ADR-0055 §3.2 & #2628 ruling 1:
+/// Builds a whole-field meta record (see ADR-0055 §3.2):
 /// - List fields write one record per item: `data = {"source_key": key, "value": item}`.
 /// - Non-list values mark `shape: "value"`: `data = {"source_key": key, "value": item, "shape": "value"}`.
 fn build_whole_record(

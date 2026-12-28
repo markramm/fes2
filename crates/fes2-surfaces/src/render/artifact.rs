@@ -1,3 +1,5 @@
+//! Text, Markdown and MCP summary output for artifact attach, verify and slice outcomes.
+
 use crate::render::markdown::esc_cell;
 use crate::render::sanitize::{
     sanitize_terminal_inline as s_in, sanitize_terminal_multiline as s_ml,

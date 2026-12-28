@@ -1,7 +1,6 @@
-//! MCP tool catalog. `tool_definitions()` is the advertised (diet) `tools/list`
-//! payload; `validation_definitions()` additionally carries the hidden
-//! backward-compatible alias properties (e.g. singular `tag` next to `tags`)
-//! that argument validation still accepts.
+//! The MCP tool catalog. `tool_definitions()` is what `tools/list` advertises.
+//! `validation_definitions()` adds the hidden alias properties (such as singular `tag` next to
+//! `tags`) that argument validation still accepts.
 
 use crate::mcp::write_schemas::{write_coord_tools, write_entry_tools};
 use fes2_model::param_bounds::{

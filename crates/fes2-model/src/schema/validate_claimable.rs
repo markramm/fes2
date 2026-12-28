@@ -1,3 +1,7 @@
+//! Checks a type's `claimable` binding against the type itself: the states it names exist in
+//! the state machine, a written-through assignee field holds a single value, and the default
+//! lease TTL is in range.
+
 use crate::error::{ErrorCode, FesError};
 use crate::param_bounds::validate_lease_ttl_secs;
 use crate::protocol_bindings::ClaimableBinding;

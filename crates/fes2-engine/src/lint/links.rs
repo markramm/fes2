@@ -1,3 +1,8 @@
+//! Link findings for `fes lint`.
+//!
+//! A broken link is classified as missing, or as an unqualified id that matches an entry in one
+//! or several other KBs. Embedded asset paths are checked to exist inside the KB root.
+
 use crate::library::KbHandle;
 use fes2_index::SqliteIndex;
 use fes2_model::{

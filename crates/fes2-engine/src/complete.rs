@@ -1,5 +1,7 @@
-//! Fast warm-cache completion queries (`ids`, `kbs`, `types`, `tags`, `profiles`) for CLI shells,
-//! strictly enforced through `ScopedLibrary` (`Capability::Read`).
+//! Shell completion candidates (`ids`, `kbs`, `types`, `tags`, `profiles`), read from the index
+//! database as it stands when one exists.
+//!
+//! Only KBs the principal may read are consulted.
 
 use crate::authz::{Authorizer, ScopedLibrary};
 use crate::library::cache::sync_specific_kbs;

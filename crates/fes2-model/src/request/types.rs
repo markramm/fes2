@@ -1,3 +1,6 @@
+//! Request types that need no module of their own: the `init` templates, the patch operations,
+//! and the `init`, `migrate`, `feedback` and cache garbage-collection requests.
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 

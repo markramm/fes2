@@ -1,4 +1,5 @@
-//! Proviso verification/sweep JSON ingest for `.kb/meta/` (shared by CLI and HTTP RPC).
+//! Turns a Proviso verification or sweep payload into a record appended to an entry's `.kb/meta/`
+//! ledger. The CLI and the HTTP RPC both use it.
 
 use crate::authz::ScopedLibrary;
 use crate::meta::exec_meta_append;

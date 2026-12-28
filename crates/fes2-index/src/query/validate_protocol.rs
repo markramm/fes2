@@ -1,3 +1,6 @@
+//! Checks on protocol names in `--where`, `--sort` and `--group-by`: whether the column exists,
+//! whether any searched KB binds the protocol, and the error to return when not.
+
 use crate::query::protocol::ProtoTable;
 use crate::query::protocol_agg::ProtocolSortTarget;
 use crate::query::sort::SortSpec;

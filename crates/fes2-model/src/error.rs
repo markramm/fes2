@@ -1,3 +1,6 @@
+//! `FesError`, the error every surface returns: a code, a message, whether a retry can help, and
+//! optional details such as suggestions and field violations. Each code maps to an exit category.
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt;

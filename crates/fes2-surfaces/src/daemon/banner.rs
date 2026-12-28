@@ -1,4 +1,7 @@
-//! Startup banner formatting (TTY vs. `--json`/`--jsonl`) and `--open` browser launcher for `fes2 serve`.
+//! What `fes serve` prints at startup: a banner for a terminal, or one JSON object with `--json`
+//! or `--jsonl`. Also opens the browser for `--open`.
+//!
+//! The banner names the token file and never prints the token.
 
 use crate::cli::args::OutputFormat;
 use crate::daemon::http::cors::same_site_cookie_mismatch_note;

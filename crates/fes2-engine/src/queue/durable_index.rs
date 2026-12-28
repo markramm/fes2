@@ -1,5 +1,5 @@
-//! SQLite-backed read helpers for projected durable-claim state (`idx_durable_claim`),
-//! avoiding per-entry `.kb/meta/*.jsonl` disk reads in `collect_queue` / `queue ready` / `queue board`.
+//! Reads durable-claim state from the index table `idx_durable_claim`, so that `queue ready` and
+//! `queue board` do not read a `.kb/meta/*.jsonl` file for every entry.
 
 use crate::authz::ScopedLibrary;
 use crate::queue::durable::{

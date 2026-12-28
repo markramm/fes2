@@ -1,4 +1,4 @@
-//! Markdown renderers for all queue and lease outcome variants.
+//! Markdown output for queue and lease outcomes.
 
 use crate::render::markdown::esc_cell;
 use crate::render::outline::skipped_files_note;

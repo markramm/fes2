@@ -1,4 +1,4 @@
-//! Markdown renderers for operational, graph, schema, lint, and queue outcomes.
+//! Markdown output for migrate, sync, tags, neighbors, lint and schema outcomes.
 
 use crate::render::markdown::esc_cell;
 use crate::render::sanitize::sanitize_terminal_inline as s_in;

@@ -1,3 +1,8 @@
+//! Maps each `Request` variant to the function that runs it.
+//!
+//! `EngineReadSession` runs read-only requests concurrently on a pool of read connections, so
+//! they do not wait behind writes or syncs.
+
 use crate::authz::{Authorizer, ScopedLibrary};
 use crate::library::LibraryContext;
 use crate::sync::{exec_sync, SyncDispatchMeta};

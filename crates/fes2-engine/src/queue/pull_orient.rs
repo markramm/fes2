@@ -1,3 +1,6 @@
+//! The orient brief that `queue pull-next` can return with the item it claims. The profile is
+//! checked before the claim, and the brief is loaded after it.
+
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::orient::exec_orient_read_only;

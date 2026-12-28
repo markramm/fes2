@@ -1,8 +1,8 @@
-//! Standalone entry claims inspection (`Request::Claims` / `fes claims <id>`).
+//! `fes claims <id>`: lists an entry's claims with the verification state of each.
 //!
-//! Joins frontmatter `claims[]` entries with their active `.kb/meta/` verification state
-//! (and falls back to inline claim keys when not split out), supporting filtering by
-//! outcome, read status, and claim type.
+//! Joins the frontmatter `claims[]` items with their active verification records in `.kb/meta/`,
+//! falling back to keys written inline in the claim. Results can be filtered by outcome, read
+//! status and claim type.
 
 use crate::authz::ScopedLibrary;
 use crate::read::locate_entry;

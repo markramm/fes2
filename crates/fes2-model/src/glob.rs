@@ -1,3 +1,6 @@
+//! Glob matching on KB-relative paths (`*`, `?`, `[...]`, `**`): validates `ignore_globs` from
+//! `kb.yaml` and decides which Markdown files are not entries (`README.md` and ignored paths).
+
 use crate::error::{ErrorCode, FesError};
 
 /// Returns `true` when `glob` contains an unclosed `[` character class.
@@ -96,8 +99,8 @@ impl crate::schema::KbSchema {
     }
 }
 
-/// Returns `true` when the file name is `README.md` in any letter case. ADR-0055 §2 excludes it
-/// from the entries in every folder, so it is never indexed and never a write target.
+/// Returns `true` when the file name is `README.md` in any letter case. A README is never an
+/// entry in any folder, so it is never indexed and never a write target. See ADR-0055 §2.
 pub fn is_readme_path(rel_path: &str) -> bool {
     rel_path
         .rsplit(['/', '\\'])

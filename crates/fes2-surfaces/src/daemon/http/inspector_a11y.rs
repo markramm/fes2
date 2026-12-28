@@ -1,4 +1,4 @@
-//! Keyboard navigation, roving tabindex, and ARIA live-announcement helpers for the `GET /` inspector.
+//! JavaScript for the inspector page's keyboard navigation and screen-reader announcements.
 
 pub(crate) const INSPECTOR_A11Y_JS: &str = r#"
   function announce(msg) {

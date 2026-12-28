@@ -67,7 +67,8 @@ impl RelationSpec {
             .or_else(|| crate::schema::compat::default_epistemic_role(relation_name))
     }
 
-    /// Resolves explicit `topology` or ADR-0007 §3 default (`symmetric` if `inverse == name`, else `network`).
+    /// Resolves explicit `topology`, or the default: `symmetric` if `inverse == name`, else
+    /// `network`. See ADR-0007 §3.
     pub fn effective_topology(&self, relation_name: &str) -> RelationTopology {
         if let Some(explicit) = self.topology {
             return explicit;

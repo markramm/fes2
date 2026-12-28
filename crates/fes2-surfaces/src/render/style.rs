@@ -1,5 +1,6 @@
-//! Shared human-terminal styling (`NO_COLOR`/`CLICOLOR`), relative lease expiry formatting,
-//! and invoked binary-name detection (`fes` vs `fes2`).
+//! Terminal styling for text output: when to use color (`NO_COLOR`, `CLICOLOR`, `TERM`, TTY),
+//! colored badges, relative lease expiry such as `expires in 28m`, and whether the program was
+//! started as `fes` or `fes2`.
 
 use chrono::{DateTime, Utc};
 use fes2_model::EpistemicState;

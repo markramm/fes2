@@ -1,4 +1,5 @@
-//! `fes serve`: one warm engine session behind loopback HTTP, server-sent events and an optional Unix socket.
+//! `fes serve`: one warm engine session behind loopback HTTP, server-sent events and an optional
+//! Unix socket.
 
 pub(crate) mod auth;
 pub(crate) mod banner;

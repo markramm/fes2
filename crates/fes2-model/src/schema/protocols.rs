@@ -1,3 +1,6 @@
+//! A type's protocol bindings as `fes schema` and `fes orient` report them, and the map from
+//! each field name to the protocols that use it.
+
 use crate::protocol_bindings::ProtocolBindings;
 use crate::schema::{FieldSpec, TypeSpec};
 use schemars::JsonSchema;

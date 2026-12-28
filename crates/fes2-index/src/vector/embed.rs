@@ -1,3 +1,7 @@
+//! The `Embedder` and `Reranker` traits and their implementations: ONNX models loaded on first use
+//! through `fastembed`, and hash-based stand-ins that need no model files (chosen with
+//! `FES2_EMBEDDER=hash`).
+
 use crate::vector::chunker::{dot_product, l2_normalize};
 use fes2_model::{ErrorCode, FesError};
 #[cfg(any(feature = "semantic", test))]
@@ -12,7 +16,8 @@ pub const DEFAULT_RERANK_MODEL_ID: &str = "Xenova/ms-marco-MiniLM-L-6-v2";
 pub const DEFAULT_TAU_COS: f64 = 0.38;
 pub const STRONG_COS_THRESHOLD: f64 = 0.50;
 
-/// Dense vector embedder seam (ADR-0004).
+/// Turns text into dense vectors. Implemented by the ONNX model and by the hash stand-in used in
+/// tests. See ADR-0004.
 pub trait Embedder: Send + Sync {
     fn model_id(&self) -> &str;
     fn dim(&self) -> usize;
@@ -27,7 +32,8 @@ pub struct RerankScore {
     pub score: f32,
 }
 
-/// Opt-in cross-encoder reranking seam (ADR-0004 `--rerank`).
+/// Re-scores candidate passages against the query with a cross-encoder. Used only when a query
+/// asks for `--rerank`. See ADR-0004.
 pub trait Reranker: Send + Sync {
     fn model_id(&self) -> &str;
     fn rerank(&self, query: &str, documents: &[&str]) -> Result<Vec<RerankScore>, FesError>;

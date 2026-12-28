@@ -1,5 +1,8 @@
-//! Pure TSV manifest parsing (`MANIFEST-proviso.txt` / `MANIFEST-evidence-search.txt`)
-//! and archive config path expansion + ADR-0003 trust containment helpers.
+//! Parses a Proviso archive manifest (`MANIFEST-proviso.txt`, a TSV file) and resolves the archive
+//! roots that `.fes2-library.toml` and `kb.yaml` declare.
+//!
+//! A `.fes2-library.toml` the user has not trusted may not name an archive outside its own
+//! directory. See ADR-0003.
 
 use crate::library::archives::ConfiguredArchiveRoot;
 use crate::library::cache::{expand_tilde, resolve_config_kb_path};
@@ -379,7 +382,8 @@ fn parse_method_capture(method: &str) -> (Option<String>, ProvisoLayerKind) {
     (cap_id, kind)
 }
 
-/// Resolves `[archives]` declared in `.fes2-library.toml`, enforcing ADR-0003 trust boundaries.
+/// Resolves `[archives]` declared in `.fes2-library.toml`. Unless the file is trusted, an
+/// archive root outside `contain_root` is refused (ADR-0003).
 pub(crate) fn resolve_archive_roots_for_toml(
     archives: &BTreeMap<String, ArchiveRootSpec>,
     contain_root: &Path,

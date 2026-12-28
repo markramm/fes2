@@ -1,3 +1,6 @@
+//! Limits and allowed values for request parameters, shared by every surface: numeric ranges,
+//! closed lists of enum values, date formats, and "did you mean" suggestions for unknown names.
+
 use crate::epistemic::EpistemicState;
 use crate::error::{ErrorCode, FesError};
 use crate::queue::workflows::ReviewVerdict;

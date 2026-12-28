@@ -1,4 +1,8 @@
-//! SQLite projection and read helpers for active `.kb/meta/` `durable_claim` state.
+//! The `idx_durable_claim` table: for each entry, the current state of its claim, worked out from
+//! the `durable_claim` records in the entry's `.kb/meta/` ledger.
+//!
+//! A claim ends at a release record or at a review record written after it. Sync rewrites an
+//! entry's row whenever its ledger file changes.
 
 use crate::schema::sql::SqliteIndex;
 use crate::sync::entry::{dt_to_sortable_ns, sql_err};

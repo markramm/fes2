@@ -1,6 +1,7 @@
-//! Per-KB write-lock target resolution and patch op coercion helpers.
+//! Takes the KB write lock and resolves the entry to write while holding it. Also coerces the
+//! values of patch ops to their declared field types.
 //!
-//! Lock-order invariant: `KbWriteLock` (`.kb/.write.lock` advisory `flock`) is ALWAYS acquired
+//! Lock order: `KbWriteLock` (an advisory `flock` on `.kb/.write.lock`) is ALWAYS acquired
 //! before any `SqliteIndex::sync_kb` (`BEGIN IMMEDIATE` writer transaction, skipped via read-only
 //! `is_ro_snapshot_unchanged` preflight when disk matches index). No code path holds a SQLite
 //! writer transaction while acquiring `KbWriteLock`.

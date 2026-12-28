@@ -1,3 +1,9 @@
+//! Tracks `.kb/artifacts/manifest.jsonl` during sync.
+//!
+//! A manifest record can supersede an artifact layer, which turns verifications that cite the
+//! layer stale. When the manifest changes, the entries whose verifications cite an affected source
+//! or layer hash are marked for re-indexing.
+
 use crate::fs_scan::{read_file_nofollow_to_string, DiskFileStat};
 use crate::schema::sql::SqliteIndex;
 use crate::sync::entry::sql_err;

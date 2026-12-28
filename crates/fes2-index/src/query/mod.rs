@@ -1,4 +1,5 @@
-//! Queries: text search, filters, facets, graph and protocol predicates, and what each query did not cover.
+//! Queries: text search, filters, facets, graph and protocol predicates, and what each query did
+//! not cover.
 
 pub(crate) mod date_sql;
 pub(crate) mod facets;

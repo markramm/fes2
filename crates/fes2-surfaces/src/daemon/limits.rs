@@ -1,3 +1,7 @@
+//! Caps on concurrent connections and event-stream subscribers, and the hub that sends each event
+//! to the subscribers allowed to see it. A caller over a cap gets `503` over HTTP or a retryable
+//! error over the Unix socket.
+
 use crate::daemon::events::DaemonEvent;
 use crate::daemon::http::cors::append_cors_headers;
 use crate::daemon::replay::{ReplayPlan, SseReplayBuffer, DEFAULT_SSE_REPLAY_CAPACITY};

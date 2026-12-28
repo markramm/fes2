@@ -1,9 +1,13 @@
-/// Default maximum characters per passage chunk (ADR-0004 §2).
+//! Splits an entry into overlapping passages for embedding, and the vector arithmetic the store
+//! needs: L2 normalisation, dot products and the byte encoding of `f32` vectors.
+
+/// Default maximum characters per passage chunk. See ADR-0004 §2.
 pub const DEFAULT_CHUNK_MAX_CHARS: usize = 800;
-/// Default character overlap between consecutive passage chunks (ADR-0004 §2).
+/// Default character overlap between consecutive passage chunks. See ADR-0004 §2.
 pub const DEFAULT_CHUNK_OVERLAP_CHARS: usize = 160;
 
-/// Overlapping whole-entry passage chunk with exact body char offsets (ADR-0004 §1).
+/// One passage of an entry, with its character offsets into the entry body. Consecutive passages
+/// overlap. See ADR-0004 §1.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PassageChunk {
     pub chunk_index: usize,

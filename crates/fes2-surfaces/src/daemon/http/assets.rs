@@ -1,4 +1,8 @@
-//! Path-contained HTTP static asset endpoints (`GET` / `POST /api/v2/assets/<kb>/<rel_path>`).
+//! `GET` and `POST /api/v2/assets/<kb>/<rel_path>`: serve and store non-entry files inside a KB.
+//!
+//! The path is checked segment by segment, and a Markdown entry cannot be written through this
+//! route. File types a browser could run (HTML, SVG, XML, scripts, stylesheets) are served under
+//! a sandboxing `Content-Security-Policy`, most of them as downloads.
 
 use crate::daemon::events::DaemonEvent;
 use crate::daemon::http::assets_fs::{read_contained_asset, write_contained_asset, AssetError};

@@ -1,3 +1,7 @@
+//! `fes skill install` writes the bundled skill file for a coding agent (`claude`, `codex`,
+//! `cursor`, `antigravity`, `pi`). `fes mcp-setup` prints or updates `.mcp.json` with a
+//! `fes2 mcp` server entry.
+
 use crate::cli::args::OutputFormat;
 use crate::render::render_error;
 use crate::render::sanitize::sanitize_terminal_inline as s_in;

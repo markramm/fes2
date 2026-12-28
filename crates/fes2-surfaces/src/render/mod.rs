@@ -1,4 +1,5 @@
-//! Turns an [`Outcome`] into what the caller asked for: text, JSON, JSONL, ids, YAML, Markdown or the agent format.
+//! Turns an [`Outcome`] into what the caller asked for: text, JSON, JSONL, ids, YAML, Markdown or
+//! the agent format.
 
 pub(crate) mod agent;
 pub(crate) mod artifact;

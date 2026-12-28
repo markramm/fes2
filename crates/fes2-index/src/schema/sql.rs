@@ -1,3 +1,7 @@
+//! `SqliteIndex`, the handle every other module works through. Opening one creates or upgrades the
+//! index tables, turns on WAL mode, and attaches the lease database `leases.db` unless the caller
+//! asks to leave it closed.
+
 use crate::schema::ddl::SCHEMA_DDL;
 use crate::schema::upgrade::{
     apply_legacy_schema_upgrades, ensure_lease_schema_upgraded, ensure_location_rtree_upgraded,

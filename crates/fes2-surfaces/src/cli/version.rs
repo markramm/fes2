@@ -1,4 +1,5 @@
-//! CLI `fes version` subcommand and enriched `--version` banner.
+//! `fes version` and the `--version` banner: the build's version, git commit and target, the API,
+//! MCP and schema versions it supports, its feature flags and the path of the executable.
 
 use crate::cli::args::OutputFormat;
 use crate::mcp::schemas::tool_definitions;

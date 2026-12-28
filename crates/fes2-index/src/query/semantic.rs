@@ -1,3 +1,9 @@
+//! The semantic and hybrid legs of a text query: embeds the query, searches the vector store,
+//! fuses those hits with full-text hits by reciprocal rank, and reranks with a cross-encoder on
+//! request.
+//!
+//! Also classifies the result as a strong, weak, filtered or absent match.
+
 use crate::query::sort::{CandidateRow, SortSpec};
 use crate::query::sql::SqlFilterPlan;
 use crate::query::{LexicalCandidate, SearchBackend};

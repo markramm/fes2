@@ -1,4 +1,6 @@
-//! Out-of-band `leases.db` change detection for `fes serve` SSE broadcasting.
+//! Notices leases claimed, renewed or released by another process. When `leases.db` changes on
+//! disk, it compares the active leases with the previous snapshot and broadcasts a `lease.changed`
+//! event for each difference.
 
 use crate::daemon::events::DaemonEvent;
 use crate::daemon::DaemonState;

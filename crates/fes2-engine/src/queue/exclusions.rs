@@ -1,3 +1,6 @@
+//! The `exclude_*` rules of a type's `claimable:` block: which items dispatch leaves out, by id
+//! prefix, type, assignee or field value, and the reason given for each.
+
 use crate::queue::slots::ClaimableSlots;
 use fes2_model::{ClaimableBinding, ExcludeScalarValue, QueueItem};
 use serde_json::Value;

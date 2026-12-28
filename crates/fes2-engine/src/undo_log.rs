@@ -1,15 +1,15 @@
-//! Reusable guest-in-host-state rollback journal (`UndoLog`) for multi-step compound writes.
+//! `UndoLog`: a rollback journal for writes that take several steps.
 //!
-//! Records newly created files, newly created directories, and modified pre-existing host files
-//! in creation order, and unwinds them in reverse order if the compound operation fails before
+//! Records newly created files, newly created directories, and modified pre-existing files in
+//! creation order, and unwinds them in reverse order if the operation fails before
 //! [`UndoLog::commit`].
 //!
-//! Safety guarantees:
+//! What rollback will and will not do:
 //! - Never unlinks a created file whose current `blake3` digest differs from what was written.
 //! - Never calls `remove_dir_all`: removes created directories with `remove_dir` ONLY while empty.
 //! - Never overwrites a modified file whose current `blake3` digest differs from what was written.
 //! - Never touches any pre-existing file or ancestor directory that was not recorded.
-//! - Reports every resource that could not be safely unwound as a structured [`LeftBehindItem`].
+//! - Reports every resource that could not be unwound as a structured [`LeftBehindItem`].
 
 use crate::files::atomic::{atomic_write_bytes_direct, sync_dir};
 use crate::write::paths::{apply_nofollow, is_symlink_loop_io_error};

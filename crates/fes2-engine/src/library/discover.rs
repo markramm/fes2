@@ -1,3 +1,7 @@
+//! Works out which library a command runs against. In order: `FES2_LIBRARY`, a `kb.yaml` at or
+//! above the working directory, a `.fes2-library.toml` at or above it, then the default in the
+//! user's `config.toml`. An untrusted `.fes2-library.toml` may not name KBs outside its directory.
+
 use crate::library::archives_parse::{lexically_clean_path, shell_single_quote};
 use crate::library::cache::{
     active_config_path_hint, compute_cache_db_path, env_non_empty, io_kind_to_error_code,

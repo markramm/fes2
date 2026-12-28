@@ -1,3 +1,6 @@
+//! Releases a claim that was written to the KB's files, and renews one on heartbeat. Both run
+//! under the KB write lock.
+
 use super::write_through::{
     compute_planned_expiry, current_assignee_from_fields, load_live_entry_under_lock,
 };

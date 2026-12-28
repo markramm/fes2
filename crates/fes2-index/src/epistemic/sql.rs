@@ -1,3 +1,9 @@
+//! Epistemic state computed inside SQLite: a recursive CTE and a `CASE` expression that a query
+//! joins to filter or count entries by state.
+//!
+//! Also the per-KB entry counts and the queue's candidate listing built on them. The SQL must give
+//! the same state as `compute_epistemic_summary`.
+
 use crate::schema::sql::SqliteIndex;
 use crate::sync::entry::sql_err;
 use fes2_model::{EpistemicState, FesError, ReadScope};

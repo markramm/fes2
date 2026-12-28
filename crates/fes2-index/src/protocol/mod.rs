@@ -1,4 +1,5 @@
-//! Protocol tables: the typed projections (temporal, claimable, hub and spoke) a KB's schema binds fields to.
+//! Protocol tables: the typed projections a KB's schema binds fields to (times, locations,
+//! quantities, identifiers, aliases, hub and spoke, verifications).
 
 pub mod read;
 pub(crate) mod store;

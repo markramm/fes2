@@ -1,3 +1,9 @@
+//! Hash checks before a write: the caller's expected hash of the whole file, the frontmatter or
+//! the body must match the file on disk.
+//!
+//! A hash that came from a truncated read is refused. So is a body replacement that carries
+//! no hash, unless it is forced.
+
 use fes2_model::{ErrorCode, FesError, PatchOp, PatchRequest};
 use fes2_patch::{compute_blake3_hex, compute_layer_hashes};
 

@@ -1,3 +1,6 @@
+//! Maps an MCP tool call to an engine `Request`: checks the arguments against the tool's schema,
+//! then dispatches by tool name. Also holds the builders for the read tools.
+
 use crate::mcp::args::{
     merge_single_and_list, opt_bool, opt_str, opt_str_list, opt_usize, parse_mcp_where_clauses,
     reject_unknown_for_action, req_str, validate_mcp_args_against_schema, Obj,

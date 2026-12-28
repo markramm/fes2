@@ -27,7 +27,8 @@ use fes2_patch::{collapse_ascii_whitespace, ParsedEntry};
 use serde_json::Value as JsonValue;
 use std::collections::BTreeSet;
 
-/// Projects protocol bindings and verification records for one entry into canonical row structs (ADR-0007).
+/// Projects one entry's protocol bindings and verification records into index rows, under the
+/// default epistemic policy. See ADR-0007.
 pub fn project_entry_protocols(
     kb: &str,
     id: &str,
@@ -50,7 +51,8 @@ pub fn project_entry_protocols(
     )
 }
 
-/// Projects protocol bindings and verification records honoring `kb.yaml` `epistemic` policy (ADR-0007, ADR-0008).
+/// Projects one entry's protocol bindings and verification records into index rows, under the
+/// `epistemic` policy from `kb.yaml`. See ADR-0007 and ADR-0008.
 pub fn project_entry_protocols_with_policy(
     kb: &str,
     id: &str,

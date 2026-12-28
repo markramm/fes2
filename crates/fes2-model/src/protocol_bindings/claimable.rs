@@ -1,4 +1,5 @@
-//! Strongly-typed `claimable` protocol binding structs and YAML parser.
+//! The `claimable` binding: the fields and states of a type that the work queue uses to offer,
+//! claim, park and release its entries, and the parser that reads the binding from `kb.yaml`.
 
 use crate::protocol_bindings::{
     BoardBinding, BoardGatesBinding, BoardLaneBinding, ClaimableParseError, ExcludeScalarValue,

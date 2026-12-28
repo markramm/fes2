@@ -1,3 +1,6 @@
+//! Compiles plain `--where` clauses (equality, ordering and `in` lists) into SQL conditions on
+//! scalar fields, list fields and the built-in entry columns.
+
 use fes2_model::{ErrorCode, FesError, WhereClause, WhereOperator};
 use rusqlite::types::Value as SqlValue;
 

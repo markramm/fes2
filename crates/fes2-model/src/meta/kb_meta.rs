@@ -1,12 +1,17 @@
-//! Canonical ADR-0055 §3.2 / §3a.4 `kb_meta` rebuild projection (`KbMetaView`).
+//! Builds `kb_meta`, the view of what an entry's `.kb/meta/` ledger says about its declared
+//! `meta_fields`: the values rebuilt from records, and the ids of the records that are current,
+//! history, stale, orphaned or duplicates.
 //!
-//! Matches `conformance/ADAPTER.md` (`meta` / `meta_deleted`) and Pyrite's shared
-//! `conformance/meta/rebuild/*.json` vectors byte-for-byte:
-//! - `fields` contains ONLY values rebuilt from `.kb/meta/` (never file values).
-//! - Explicit `null` in the file wins over ledger records (`#2620`, reported in `both`).
+//! The output matches `conformance/ADAPTER.md` (`meta` / `meta_deleted`) and the shared
+//! `conformance/meta/rebuild/*.json` vectors byte for byte:
+//! - `fields` contains only values rebuilt from `.kb/meta/`, never file values.
+//! - A key present in the file wins over ledger records, even when its value is an explicit
+//!   `null`; the field is then reported in `both`.
 //! - Whole-field history collects `data.value` in line order (leaving room for optional `shape`).
 //! - Unattached, stale, orphaned, duplicate, current, history, and unknown states are classified
 //!   explicitly without fabricating defaults.
+//!
+//! See ADR-0055 §3.2 and §3a.4.
 
 use crate::jcs::{
     compute_entry_content_hash_from_parts, compute_field_value_hash, compute_item_value_hash,
@@ -131,8 +136,8 @@ fn index_file_list_items(
     (indexed, slots)
 }
 
-/// Rebuilds the canonical ADR-0055 `KbMetaView` from file frontmatter, body, ledger records,
-/// and the type's declared `meta_fields`.
+/// Rebuilds the `KbMetaView` from file frontmatter, body, ledger records,
+/// and the type's declared `meta_fields`. See ADR-0055.
 pub fn rebuild_kb_meta(
     frontmatter: &BTreeMap<String, Value>,
     body: &str,
@@ -164,8 +169,8 @@ pub fn rebuild_kb_meta(
     };
 
     let active = active_records_after_delete(records);
-    // ADR-0055 §3.2 ruling (#2628 rule 4): a superseded record is always history, never stale,
-    // current, orphaned, duplicate, or attached to rebuilt fields.
+    // A superseded record is always history, never stale, current, orphaned, duplicate, or
+    // attached to rebuilt fields. See ADR-0055 §3.2.
     let superseded: BTreeSet<&str> = active
         .iter()
         .filter_map(|r| r.supersedes.as_deref())
@@ -213,9 +218,9 @@ fn process_whole_record(acc: &mut RebuildAcc<'_>, sk: &str, rec: &MetaRecord) {
     if acc.frontmatter.contains_key(sk) {
         push_unique(&mut acc.out.both, sk.to_owned());
     } else if let Some(val) = rec.data.get("value") {
-        // ADR-0055 §3.2 (#2628 rules 1 & 3): optional `data.shape == "value"` marks a single
-        // non-list value (last line wins); list fields omit `shape` and append `data.value` in
-        // line order. Unknown `data` keys (e.g. `data.restore`) are ignored.
+        // Optional `data.shape == "value"` marks a single non-list value (last line wins);
+        // list fields omit `shape` and append `data.value` in line order. Unknown `data` keys
+        // (e.g. `data.restore`) are ignored. See ADR-0055 §3.2.
         if rec.data.get("shape").and_then(Value::as_str) == Some("value") {
             acc.whole_values.remove(sk);
             acc.whole_scalars.insert(sk.to_owned(), val.clone());

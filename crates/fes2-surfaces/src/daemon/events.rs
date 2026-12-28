@@ -1,3 +1,6 @@
+//! The events the daemon broadcasts after a request changes something: the event name for each
+//! kind of request, the KBs a subscriber must be able to read to receive it, and its payload.
+
 use fes2_model::{Outcome, Request};
 use serde_json::Value;
 

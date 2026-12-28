@@ -1,3 +1,6 @@
+//! Who may call the daemon: the bearer token kept in an owner-only file, the browser sessions
+//! minted from it, and the header checks (loopback `Host`, allowed `Origin`, JSON content type).
+
 use fes2_model::{ErrorCode, FesError, Principal};
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;

@@ -1,3 +1,6 @@
+//! Outcomes of the `fes kb` and `fes library` commands, which manage the KBs and libraries
+//! registered in the operator's config and the library files it trusts.
+
 use serde::{Deserialize, Serialize};
 
 /// A single KB entry registered under `[libraries.<library>]` in operator config.

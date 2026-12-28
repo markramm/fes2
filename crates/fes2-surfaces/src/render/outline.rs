@@ -1,6 +1,7 @@
-//! Rendering helpers for `QueryOutcome` filter/truncation transparency and `EntryOutline` views.
+//! Lines that tell the reader what a query result leaves out (filters applied or dropped,
+//! truncation, skipped files), and the rendering of an entry's outline.
 //!
-//! Every inline string is sanitized via `sanitize_terminal_inline` (`s_in`) for human formats.
+//! Every string is escaped with `sanitize_terminal_inline` (`s_in`) first.
 
 use crate::render::sanitize::sanitize_terminal_inline as s_in;
 use fes2_model::{EntryHit, EntryOutline, QueryOutcome};

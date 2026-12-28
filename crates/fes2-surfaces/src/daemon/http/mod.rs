@@ -1,4 +1,5 @@
-//! The daemon's HTTP side: routing, authentication, the RPC endpoint, events, static assets and the inspector page.
+//! The daemon's HTTP side: routing, authentication, the RPC endpoint, events, static assets and
+//! the inspector page.
 
 pub(crate) mod assets;
 pub(crate) mod assets_fs;

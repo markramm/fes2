@@ -1,3 +1,6 @@
+//! Arguments of `fes queue`: viewing the work board, claiming items under a lease, and moving
+//! them through review.
+
 use crate::cli::queue_actions::queue_subcommand_to_request;
 use clap::Subcommand;
 use fes2_model::{FesError, Request};

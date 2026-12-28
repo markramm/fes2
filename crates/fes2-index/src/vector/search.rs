@@ -1,3 +1,6 @@
+//! Cosine search over stored passage vectors. The query's SQL filters run first, so the vectors of
+//! entries that cannot match are never loaded.
+
 use crate::query::sql::SqlFilterPlan;
 use crate::schema::sql::SqliteIndex;
 use crate::sync::entry::sql_err;

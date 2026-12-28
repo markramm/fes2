@@ -1,3 +1,6 @@
+//! Arguments of `fes artifact` and their conversion to engine requests. An artifact is a source
+//! file kept unchanged, either under `.kb/artifacts/` or by reference to an external archive.
+
 use crate::proviso_common::parse_proviso_json;
 use clap::{Subcommand, ValueEnum};
 use fes2_model::{

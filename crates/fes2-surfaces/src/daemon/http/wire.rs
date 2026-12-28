@@ -1,4 +1,5 @@
-//! Low-level HTTP/1.1 stream wrapper, header parser, and CORS-aware response writers.
+//! A small HTTP/1.1 layer for the daemon: reads the request line, headers and body within size
+//! limits, decodes query strings, and writes JSON and error responses with CORS headers.
 
 use crate::daemon::auth::parse_http_headers;
 use crate::daemon::http::cors::append_cors_headers;

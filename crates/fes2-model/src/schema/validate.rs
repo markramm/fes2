@@ -1,3 +1,6 @@
+//! `KbSchema::validate_self`: the checks a parsed `kb.yaml` must pass, covering types, fields,
+//! relation inverses, path templates, state requirements and dedupe rules.
+
 use crate::error::{ErrorCode, FesError};
 use crate::schema::{
     FieldItemSpec, FieldSpec, FieldType, KbSchema, RelationTopology, TypeSpec,

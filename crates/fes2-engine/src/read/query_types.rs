@@ -1,4 +1,5 @@
-//! Query type-alias expansion, `exclude_types` resolution, and unknown-type rejection (ADR-0055 §5.3).
+//! Expands the type names in a query's `-t` and `exclude_types` filters through declared aliases,
+//! and rejects a `-t` type that no searched KB knows. See ADR-0055 §5.3.
 
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;

@@ -1,5 +1,5 @@
-//! Library resolution inspection (`fes library which`) and competing-config drift diagnostics
-//! (`fes library diff`).
+//! `fes library which` and `fes library diff`: report which library configuration is active for
+//! a directory and why, and how it differs from another configuration.
 
 use crate::library::cache::{
     active_config_path_hint, env_non_empty, load_user_config, resolve_config_kb_path,

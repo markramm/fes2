@@ -1,3 +1,9 @@
+//! Breadth-first walk of the link graph around one entry: outgoing links, incoming links or both,
+//! to a given depth.
+//!
+//! Also resolves a link target as written to an entry id, and picks the label for the far end of a
+//! relation when the walk follows an edge backwards.
+
 use crate::epistemic::compute_epistemic_summary;
 use crate::schema::sql::SqliteIndex;
 use fes2_model::param_bounds::{

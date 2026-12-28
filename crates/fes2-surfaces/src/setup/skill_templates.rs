@@ -1,4 +1,5 @@
-//! Unified bundled agent skill templates for `fes skill install`.
+//! The text of the skill file that `fes skill install` writes, assembled for each target agent
+//! from shared sections.
 
 use crate::setup::skill::SkillTarget;
 

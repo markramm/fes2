@@ -1,5 +1,6 @@
-//! YAML deserialization and normalization of `TypeSpec.protocols` (mapping form and ADR-0056
-//! `protocols: [...]` + `slots:` form) into strongly-typed [`ProtocolBindings`].
+//! Parses a type's `protocols:` from `kb.yaml` into `ProtocolBindings`. Accepts both forms: a
+//! mapping of protocol name to slots, and a list of names with a sibling `slots:` mapping
+//! (see ADR-0056).
 
 use crate::protocol_bindings::claimable::{parse_claimable, ALLOWED_CLAIMABLE_KEYS};
 use crate::protocol_bindings::{
@@ -10,8 +11,8 @@ use crate::protocol_bindings::{
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
-/// Parses `protocols:` (either a mapping or an ADR-0056 sequence of names) combined with optional
-/// sibling `slots:` mapping into strongly-typed [`ProtocolBindings`].
+/// Parses `protocols:` (either a mapping or a sequence of names) combined with an optional
+/// sibling `slots:` mapping into [`ProtocolBindings`]. See ADR-0056 for the sequence form.
 pub(crate) fn parse_protocol_bindings(
     protocols_val: Option<Value>,
     slots_val: Option<Value>,

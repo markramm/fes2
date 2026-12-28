@@ -1,3 +1,6 @@
+//! Point reads and listings on the index: whether an entry exists, its path, title and type, the
+//! links into and out of it, duplicate ids, and corrupt or orphaned files.
+
 use crate::schema::sql::SqliteIndex;
 use fes2_model::{EntryKey, ErrorCode, FesError, KbSchema, ReadScope};
 use fes2_protocols::LintIndexLookup;

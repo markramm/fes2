@@ -1,3 +1,6 @@
+//! The daemon's Unix socket: creating it with owner-only (`0600`) permissions, and answering one
+//! JSON request line per connection.
+
 use crate::daemon::auth::generate_short_hex_id;
 use crate::daemon::{DaemonState, RpcWireRequest};
 use fes2_model::{ErrorCode, FesError, Principal, Request, RpcEnvelope};

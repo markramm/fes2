@@ -1,3 +1,7 @@
+//! Parses an entry's text into a `ParsedEntry`: frontmatter fields with the byte span of each
+//! key, and the body's headings, blocks, wikilinks and embeds. Also computes the hashes of the
+//! frontmatter and body layers and builds the entry outline.
+
 use crate::frontmatter_scan::{check_unsafe_yaml_constructs, scan_frontmatter_key_spans};
 use crate::markdown_embeds::AssetEmbedRef;
 use crate::markdown_scan::scan_markdown_body;
@@ -464,7 +468,8 @@ pub fn parse_entry(raw: &str) -> Result<ParsedEntry, FesError> {
     Ok(assemble_parsed_entry_from_frontmatter(raw.to_owned(), fm))
 }
 
-/// Parses an entry with YAML frontmatter OR a Stage-0 plain Markdown file (inferring fallback `id`/`title`/`type`).
+/// Parses an entry with YAML frontmatter, or a plain Markdown file with none. Fills in a missing
+/// `id` (from `fallback_id`), `type` (`note`) and `title` (first heading, else the id).
 pub fn parse_entry_lenient(raw: &str, fallback_id: &str) -> Result<ParsedEntry, FesError> {
     let has_bom = raw.starts_with('\u{feff}');
     let bom_len = if has_bom { '\u{feff}'.len_utf8() } else { 0 };

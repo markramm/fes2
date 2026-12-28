@@ -1,4 +1,4 @@
-//! Comment-, whitespace-, and inline-table-preserving TOML editing helpers for user `config.toml`.
+//! Edits the user's `config.toml` in place, keeping its comments, whitespace and inline tables.
 
 use crate::library::resolve_config_kb_path;
 use crate::registry::config_file::{collect_registered_kb_pairs, read_host_config_utf8_nofollow};

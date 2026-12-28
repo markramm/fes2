@@ -1,3 +1,6 @@
+//! Builds the SQL `WHERE` clause for a query's filters (KBs, types, tags, dates, meta records and
+//! `--where` clauses) and runs it, over all entries or over a batch of search candidates.
+
 use crate::epistemic::sql::{
     build_epistemic_cte_for_scope, parse_epistemic_state_str, EPISTEMIC_STATE_CASE_SQL,
 };

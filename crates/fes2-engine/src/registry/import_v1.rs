@@ -1,3 +1,6 @@
+//! Imports the `knowledge_bases` list of a v1 `config.yaml` into a library in the user's
+//! `config.toml`.
+
 use crate::files::lock::ConfigWriteLock;
 use crate::library::expand_tilde;
 use crate::registry::config_file::require_config_path_in;

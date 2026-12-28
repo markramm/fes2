@@ -1,9 +1,9 @@
-//! Pure domain types, `kb.yaml` v2 schema specs, epistemic status projections,
-//! persona request/outcome envelopes, and canonical `FesError` definitions.
+//! The types every FeS2 crate shares: requests and outcomes on the wire, the `kb.yaml` schema,
+//! meta records, entry ids, errors, and the YAML and JSON canonicalisation used for hashing.
 //!
-//! Leaf crate of the FeS2 DAG: no SQLite, Git or network I/O. The one place it touches the
-//! filesystem is `safe_fs`, which opens files without following symlinks; it lives here because
-//! this is the only crate the engine, the index and the surfaces all depend on.
+//! It depends on no other FeS2 crate and does no SQLite, Git or network I/O. The one place it
+//! touches the filesystem is `safe_fs`, which opens files without following symlinks; it lives
+//! here because this is the only crate the engine, the index and the surfaces all depend on.
 //!
 //! Modules, by what they describe:
 //!

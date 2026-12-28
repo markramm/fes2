@@ -1,3 +1,6 @@
+//! `fes queue unpark`: clears the fields that park an item, and can record the answer to its
+//! question in `.kb/meta/`.
+
 use crate::authz::ScopedLibrary;
 use crate::meta::{
     append_meta_record_line, next_meta_record_id, require_supported_meta_format_for_write,

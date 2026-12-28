@@ -1,3 +1,6 @@
+//! Queue commands that move an item through its states: `pull-next`, `submit`, `review`, `park`
+//! and `absorb`.
+
 use crate::authz::ScopedLibrary;
 use crate::lease_scope::{lease_outcome, local_lease_warnings, with_lease_scope};
 use crate::library::KbHandle;

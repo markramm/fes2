@@ -1,3 +1,9 @@
+//! Parses the date range of `fes timeline`: a year, a month, a day, an RFC 3339 timestamp,
+//! `START..END`, or a relative duration such as `7d`.
+//!
+//! Each bound comes back as its date text with the start and the exclusive end of that period in
+//! epoch seconds.
+
 use fes2_model::param_bounds::parse_relative_duration_secs;
 use fes2_model::{ErrorCode, FesError};
 

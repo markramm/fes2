@@ -1,3 +1,8 @@
+//! The top-level `fes` argument parser: the global flags, the list of subcommands, and how the
+//! output format is chosen from flags, `FES2_FORMAT` and whether stdout is a terminal.
+//!
+//! The `///` comments on these types are the `--help` text.
+
 pub use crate::cli::adopt::AdoptArgs;
 pub use crate::cli::artifact_args::{ArtifactSubcommand, CliArtifactLayerKind};
 pub use crate::cli::completions::{CliCompleteKind, CompleteArgs, CompletionShell};

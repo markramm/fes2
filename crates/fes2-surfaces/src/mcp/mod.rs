@@ -1,4 +1,5 @@
-//! The MCP server: a fixed set of tools over stdio or HTTP, each a thin wrapper around one engine request.
+//! The MCP server: a fixed set of tools over stdio or HTTP, each a thin wrapper around one engine
+//! request.
 
 pub(crate) mod args;
 pub(crate) mod errors;

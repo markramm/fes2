@@ -1,7 +1,10 @@
-//! Interactive TTY `[y/N]` confirmation for `fes move` and `fes delete` without `--expect-hash`.
+//! The `[y/N]` prompt shown before `fes move` and `fes delete` when `--expect-hash`, `--force` and
+//! `--dry-run` are all absent.
 //!
-//! Strictly gated on interactive terminals (`stdin && stdout` are TTYs) AND text output mode:
-//! all non-TTY, piped, `--json`, MCP, and HTTP callers keep mandatory `--expect-hash` CAS refusal.
+//! The prompt appears only for text output on an interactive terminal. On "yes", the content hash
+//! of the entry that was shown becomes the `--expect-hash` value, so the engine still refuses if
+//! the file changes before the command runs. Every other caller (a pipe, `--json`, MCP, HTTP)
+//! gets no prompt, and the request goes to the engine as given.
 
 use crate::cli::args::{Commands, OutputFormat};
 use crate::render::sanitize::sanitize_terminal_inline as s_in;

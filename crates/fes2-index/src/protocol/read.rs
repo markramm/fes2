@@ -1,3 +1,8 @@
+//! Queries over the protocol tables: time overlap, locations within a radius or at an address,
+//! quantities, identifiers, aliases, hub spokes and verifications.
+//!
+//! Every query is limited to the KBs in the caller's `ReadScope`.
+
 use crate::schema::sql::SqliteIndex;
 use crate::sync::entry::sql_err;
 use fes2_model::{EntryKey, ErrorCode, FesError, ReadScope};

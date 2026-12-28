@@ -1,3 +1,9 @@
+//! Validates `--where` targets before a query runs. A field must be declared in a searched KB's
+//! schema or set by one of its entries, a numeric field needs a numeric operand, and a protocol
+//! column needs a KB that binds the protocol.
+//!
+//! An unknown name is rejected with the closest known names as suggestions.
+
 use crate::query::protocol::{ProtoTable, ProtocolWherePlan};
 use crate::query::semantic::SemanticQueryContext;
 use crate::query::sort::SortSpec;

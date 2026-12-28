@@ -1,3 +1,7 @@
+//! Requests and outcomes for the queue commands that act on one item or one view: readiness
+//! checks, the review queue, oldest items, retests due, asks, pull-next, submit, review, park,
+//! unpark and absorb.
+
 use crate::lease::LeaseRecord;
 use crate::queue::QueueItem;
 use schemars::JsonSchema;

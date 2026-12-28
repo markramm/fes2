@@ -1,5 +1,8 @@
-//! Layered source artifacts (`attach`, `attach-layer`, `slice`) and shared artifact helpers
-//! (ADR-0008 §4, ADR-0009 §3).
+//! `fes artifact attach` and `attach-layer`: record a source file, and the layers derived from it
+//! such as extracted text, in a KB's artifact manifest. Also holds helpers that the other
+//! artifact commands share.
+//!
+//! See ADR-0008 §4 and ADR-0009 §3.
 
 pub(crate) mod proviso;
 pub(crate) mod proviso_parse;

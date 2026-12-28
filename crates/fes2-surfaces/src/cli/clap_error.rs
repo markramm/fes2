@@ -1,3 +1,9 @@
+//! What happens when argument parsing fails: the error is printed as JSON when the caller asked
+//! for JSON output, and as clap's own message otherwise.
+//!
+//! Also rewrites a bare `fes query --has-meta <text>` before parsing, so that the text is read as
+//! search terms and not as the flag's value.
+
 use crate::cli::args::OutputFormat;
 use fes2_model::{ErrorCode, FesError, MetaKind};
 use std::ffi::OsString;

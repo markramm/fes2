@@ -1,3 +1,8 @@
+//! Deletes an entry so that a crash midway can be finished later.
+//!
+//! The delete is first written to a journal in `.kb/.pending-delete/`. Then the file is unlinked
+//! and its meta ledger gets a tombstone or is purged. Leftover journals are replayed later.
+
 use crate::files::atomic::{atomic_write_bytes, ensure_self_ignored_dir, sync_dir};
 use crate::files::lock::KbWriteLock;
 use crate::library::KbHandle;

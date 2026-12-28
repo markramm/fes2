@@ -1,4 +1,7 @@
-//! Verified loopback CORS validation, DNS-rebinding guards, and `OPTIONS` preflight handling.
+//! Decides which browser origins may call the daemon, and answers `OPTIONS` preflight requests.
+//!
+//! Only loopback origins and a fixed set of desktop webview origins are accepted. A request whose
+//! `Host` header is not loopback is refused, which blocks DNS rebinding.
 
 use crate::daemon::auth::{is_allowed_origin, is_loopback_authority};
 use fes2_model::{ErrorCode, FesError};
