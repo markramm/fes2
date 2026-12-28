@@ -1,4 +1,6 @@
-//! Declarative protocol slot-binding validators and entry projection engines (ADR-0002).
+//! Checks the protocol bindings each type declares in `kb.yaml` against that type's fields,
+//! evaluates `claimable` ready-gates for lint, and projects an entry's frontmatter into the rows
+//! the index stores for each protocol. See ADR-0002.
 
 use fes2_model::{
     param_bounds::rank_suggestions, ErrorCode, FesError, FieldType, KbSchema, LintFinding,
@@ -32,7 +34,7 @@ pub const KNOWN_PROTOCOLS: &[&str] = &[
     "synthesizing",
 ];
 
-/// Read-only index lookup abstraction so `fes2-protocols` stays decoupled from `fes2-index` (ADR-0006 §1).
+/// The one index read lint gates need, as a trait so this crate does not depend on `fes2-index`.
 pub trait LintIndexLookup {
     fn scalar_field_value(&self, kb: &str, id: &str, field: &str) -> Option<String>;
 }
@@ -223,7 +225,8 @@ fn validate_quantity_and_claimable_slots(
     Ok(())
 }
 
-/// Evaluates declarative `claimable` ready-gates during `fes2 lint` (e.g., `has_section:Acceptance Criteria`, `no_unresolved_blockers`).
+/// Evaluates the ready-gates a `claimable` binding declares, during `fes2 lint`: for example
+/// `has_section:Acceptance Criteria` and `no_unresolved_blockers`.
 pub fn lint_protocol_gates(
     index: &dyn LintIndexLookup,
     kb: &str,

@@ -1,5 +1,5 @@
-//! Dynamic grouped root `--help` layout (**Core**, **Workflows**, **Setup & Plumbing**)
-//! with invoked `argv[0]` (`fes` vs `fes2`) reflection.
+//! Builds the root `--help` screen: subcommands grouped under Core, Workflows, and Setup &
+//! Plumbing, with the program shown under the name it was started as (`fes` or `fes2`).
 
 use crate::cli::args::Cli;
 use clap::{Command, CommandFactory};

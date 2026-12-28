@@ -1,5 +1,8 @@
-//! Single-process `fes query --batch` runner reading newline-delimited plain-text queries
-//! or JSON `QueryRequest` override objects from stdin over one warm `EngineSession`.
+//! `fes query --batch`: run one query per stdin line over a single engine session. A line is
+//! plain search text, or a JSON object that overrides fields of the base query.
+//!
+//! Also holds the multi-id `fes get` runner, which skips ids it cannot resolve and returns the
+//! rest.
 
 use crate::cli::args::OutputFormat;
 use crate::cli::convert::resolve_actor;
@@ -417,9 +420,9 @@ pub(crate) struct GetManyRunOpts<'a> {
     pub(crate) view: RenderView,
 }
 
-/// F6: when a batch `fes get -` / `fes get a b ...` encounters a per-item lookup failure
-/// (such as an ambiguous duplicate ID or missing ID), continue hydrating all resolvable
-/// entries over a single warm session instead of aborting the batch with 0 records.
+/// Runs a multi-id `fes get -` / `fes get a b ...` over one session. When one id fails to
+/// resolve (it is missing, or two entries share it), the other entries are still returned
+/// instead of the whole command failing with no records.
 ///
 /// Resolved entries go to stdout; every skipped item is reported on stderr as one document in the
 /// requested format, so `--json` callers can parse both streams.

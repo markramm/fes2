@@ -1,3 +1,6 @@
+//! Builds the before-and-after report for a stale anchor: the recorded and current hashes and
+//! excerpts, a unified diff when both excerpts exist, and the reason the anchor went stale.
+
 use crate::anchor::{evaluate_verification, extract_target_excerpt};
 use crate::document::ParsedEntry;
 use crate::patcher::render_unified_diff;

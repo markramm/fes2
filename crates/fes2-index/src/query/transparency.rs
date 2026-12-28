@@ -1,3 +1,7 @@
+//! Builds the part of a query reply that reports on the query itself: which filters were applied,
+//! which were dropped and why, which KBs were not searched, and whether `limit`, `offset` or
+//! `facets_only` cut the hits short.
+
 use crate::query::sort::SortSpec;
 use fes2_model::{
     EntryHit, FacetBucket, MatchVerdict, QuantityAggregation, QueryOutcome, QueryRequest,

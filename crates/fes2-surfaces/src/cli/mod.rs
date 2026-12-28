@@ -1,4 +1,5 @@
-//! The `fes` command line: argument definitions, their conversion to engine requests, and the commands that run outside the engine (`demo`, `status`, `pulse`, `adopt`, completions).
+//! The `fes` command line: argument definitions, their conversion to engine requests, and the
+//! commands that run outside the engine (`demo`, `status`, `pulse`, `adopt`, completions).
 
 pub(crate) mod adopt;
 pub(crate) mod adopt_scan;

@@ -1,5 +1,5 @@
-//! `fes status` — scannable 10-line workspace overview (active library, KB counts, leases,
-//! stale verifications, lint summary, and next-command hints).
+//! `fes status`: a short overview of the workspace: the active library, entry counts per KB,
+//! active leases, stale verifications, a lint summary and suggested next commands.
 
 use crate::cli::args::OutputFormat;
 use crate::cli::status_render::render_status_report;

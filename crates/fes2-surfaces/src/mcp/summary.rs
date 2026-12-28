@@ -1,4 +1,4 @@
-//! Rich, token-compact `content[0].text` projections for MCP tool responses.
+//! Builds the short text in an MCP response's `content[0].text` for each kind of outcome.
 
 use crate::mcp::summary_detail::{
     summarize_lint, summarize_meta, summarize_meta_stale_diff, summarize_neighbors,

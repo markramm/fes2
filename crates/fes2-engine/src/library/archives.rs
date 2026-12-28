@@ -1,4 +1,7 @@
-//! Read-only external archive root resolution (`cas_sha256` and Proviso `proviso_manifest`).
+//! Read-only access to external archives of source files: a directory of files named by SHA-256
+//! (`cas_sha256`), or a Proviso archive with a manifest (`proviso_manifest`).
+//!
+//! Resolves a hash to a file inside the archive root and verifies the file's SHA-256.
 
 use crate::library::archives_parse::parse_manifest_tsv;
 pub use crate::library::archives_parse::{

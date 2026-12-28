@@ -1,3 +1,9 @@
+//! Leases on queue entries: claim, heartbeat, release and list.
+//!
+//! A lease records which worker holds an entry and when the hold expires; an expired lease counts
+//! as absent. Leases are keyed by KB root and entry id, and are stored apart from the per-KB index
+//! (in `leases.db` for an index on disk).
+
 use crate::schema::sql::SqliteIndex;
 use crate::sync::entry::sql_err;
 use chrono::{DateTime, Duration, SecondsFormat, Utc};

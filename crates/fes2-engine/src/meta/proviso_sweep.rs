@@ -1,4 +1,7 @@
-//! Pure Proviso sweep JSON payload parsing and truth-functional absence validation.
+//! Parses a Proviso sweep payload into the scope, verdict and note of a sweep record.
+//!
+//! A result that says something is absent is accepted only when the payload shows clean and
+//! complete coverage.
 
 use crate::meta::proviso_common::{
     clean_opt, compute_effective_is_clean, copy_structured_coverage, explicit_is_clean,

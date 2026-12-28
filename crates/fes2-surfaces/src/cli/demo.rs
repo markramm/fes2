@@ -1,4 +1,5 @@
-//! 30-second self-contained `fes demo` walkthrough seeder.
+//! `fes demo`: create a small sample KB and print a six-step walkthrough of commands to run
+//! against it.
 
 use crate::cli::args::OutputFormat;
 use crate::cli::convert::resolve_actor;

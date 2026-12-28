@@ -70,8 +70,8 @@ fn find_closing_fence(rest: &[u8]) -> Option<(usize, usize, &[u8])> {
     None
 }
 
-/// Parses frontmatter enforcing all ADR-0055 §3.2 strict JCS refusals while preserving YAML
-/// float vs. integer number kinds for ledger `data.value` storage (#2653 N4; `value_hash` stays JCS).
+/// Parses frontmatter with the strict JCS refusals of ADR-0055 §3.2 while preserving YAML
+/// float vs. integer number kinds for ledger `data.value` storage (`value_hash` stays JCS).
 pub(crate) fn parse_yaml_frontmatter_jcs(
     fm_str: &str,
     rel_path: &Path,

@@ -1,3 +1,9 @@
+//! Turns a parsed `fes` subcommand into the engine `Request` it stands for, checking numeric
+//! bounds on the way.
+//!
+//! `resolve_actor` picks the name a write is attributed to: an explicit flag, then `FES2_ACTOR`,
+//! `FES2_AUTHOR` and `USER`, then `agent`.
+
 use crate::cli::args::{CacheSubcommand, Commands};
 use crate::cli::artifact_args::build_artifact_request;
 use crate::cli::meta_convert::build_meta_request;

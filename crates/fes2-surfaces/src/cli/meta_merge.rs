@@ -1,6 +1,7 @@
-//! Offline git merge driver for append-only `.kb/meta/*.jsonl` ledgers.
+//! A git merge driver for the append-only `.kb/meta/*.jsonl` ledgers, so that two branches that
+//! both appended records merge without a conflict. It reads no KB and needs no index.
 //!
-//! Standard Git merge driver contract:
+//! It follows git's merge driver contract:
 //! `fes meta merge-driver <base> <ours> <theirs>`
 //! Writes the deduplicated union sorted by `(timestamp, id, raw_line)` to `<ours>` and exits `0`.
 

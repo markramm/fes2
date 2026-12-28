@@ -1,3 +1,5 @@
+//! Unit tests for anchor hashing, stale-anchor diffs and reading `.kb/meta/` JSONL lines.
+
 use super::{
     collapse_ascii_whitespace, compute_blake3_hex, compute_stale_anchor_diff, compute_target_hash,
     evaluate_verification, legacy_blake3_canonical_json, parse_meta_jsonl,

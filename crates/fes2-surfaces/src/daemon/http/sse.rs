@@ -1,4 +1,5 @@
-//! HTTP SSE `/api/v2/events` streaming, `Last-Event-ID` / `?since_seq=` replay, and `: ping` keepalives.
+//! `GET /api/v2/events`: the server-sent event stream. A client resumes with `Last-Event-ID` or
+//! `?since_seq=`, and a quiet stream gets `: ping` comments to stay open.
 
 use crate::daemon::http::cors::append_cors_headers;
 use crate::daemon::http::wire::{write_json_response, HttpRequest, HttpStream};

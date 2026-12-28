@@ -1,5 +1,5 @@
-//! MCP request builders for `kb_get` and `kb_meta_list` (including `view: "claims"`,
-//! `stale_only`, and `stale_diff`).
+//! Builds engine requests for the MCP tools `kb_get` and `kb_meta_list`, including the latter's
+//! `view: "claims"`, `stale_only` and `stale_diff` modes.
 
 use crate::mcp::args::{
     opt_bool, opt_str, opt_str_list, opt_usize, reject_unknown_for_action, req_str, Obj,

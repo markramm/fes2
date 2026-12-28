@@ -1,5 +1,7 @@
-//! Zero-dependency shell completion generator (`bash`, `zsh`, `fish`) and `<5ms` warm-cache
-//! dynamic completion callback (`fes __complete <kind> [prefix]`).
+//! `fes completions <shell>` prints a completion script. The hidden `fes __complete <kind>
+//! [prefix]` lists the matching ids, KB names, types, tags or profiles for that script.
+//!
+//! A failed lookup prints nothing and exits `0`, so a broken KB never breaks tab completion.
 
 use crate::cli::args::{Cli, OutputFormat};
 use crate::cli::completions_scripts::{render_bash, render_fish, render_zsh};

@@ -1,4 +1,5 @@
-//! Built-in CLI topic reference guides (`fes help <topic>` and `fes guide <topic>`).
+//! The built-in guides printed by `fes help <topic>` and `fes guide <topic>`, one for each name in
+//! `HELP_TOPIC_NAMES`.
 
 use crate::cli::args::OutputFormat;
 use crate::render::render_error;

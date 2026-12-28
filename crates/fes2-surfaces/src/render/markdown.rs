@@ -1,3 +1,6 @@
+//! Markdown output: sends each outcome to its renderer, and holds the renderers for health,
+//! writes, queries, entries and orient. `esc_cell` escapes text for a table cell.
+
 use crate::render::artifact::{
     render_artifact_attach_markdown, render_artifact_slice_markdown,
     render_artifact_verify_markdown,

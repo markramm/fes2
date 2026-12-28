@@ -1,4 +1,5 @@
-//! Zero-dependency embedded CSS and XSS-safe (`textContent`-only) JS for the `GET /` inspector.
+//! The inspector page's CSS and JavaScript, embedded as strings. The script writes KB text with
+//! `textContent` only, so entry content cannot inject markup.
 
 pub(crate) const INSPECTOR_CSS: &str = r#"
 :root {

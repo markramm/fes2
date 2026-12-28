@@ -1,4 +1,5 @@
-//! `--with-meta-fields` hydration for `exec_get` and `exec_query` (ADR-0055).
+//! `--with-meta-fields` for `get` and `query`: rebuilds the fields stored in `.kb/meta/` ledgers
+//! and returns them in `meta_fields`, apart from the frontmatter `fields`. See ADR-0055.
 
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;

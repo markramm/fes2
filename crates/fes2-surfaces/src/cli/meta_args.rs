@@ -1,3 +1,6 @@
+//! Arguments of `fes meta`, `fes claims`, `fes kb`, `fes library` and `fes cache`, and the value
+//! enums shared across commands: output format, init template, epistemic state, meta record kind.
+
 use clap::{Args, Subcommand, ValueEnum};
 use fes2_model::{EpistemicState, InitTemplate, MetaKind};
 use std::path::PathBuf;

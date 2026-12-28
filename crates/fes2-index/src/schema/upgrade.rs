@@ -1,3 +1,8 @@
+//! Schema version checks, and in-place upgrades for index and lease databases written by older
+//! versions of FeS2.
+//!
+//! A database written by a newer version is refused with an error, not downgraded.
+
 use fes2_model::{ErrorCode, FesError, INDEX_SCHEMA_VERSION, INDEX_SCHEMA_VERSION_BASE};
 use fes2_protocols::parse_temporal_bounds;
 use rusqlite::{params, Connection};

@@ -1,4 +1,5 @@
-//! JSON/JSONL/RPC serialization and `include_fields` projection masking helpers.
+//! JSON and JSONL output of outcomes and RPC envelopes. An entry's `fields` are left out when the
+//! request set `include_fields` to false.
 
 use crate::render::RenderView;
 use fes2_model::{EntryProjection, Outcome, Request, RpcEnvelope};

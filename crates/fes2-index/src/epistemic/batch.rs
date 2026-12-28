@@ -1,3 +1,9 @@
+//! Epistemic state for a whole page of query hits, from a few batched queries instead of one graph
+//! walk per hit.
+//!
+//! Each result must equal what `compute_epistemic_summary` returns for that entry: the same read
+//! scope rules, and the same spread of a failed premise along `depends_on`.
+
 use crate::schema::sql::SqliteIndex;
 use crate::sync::entry::sql_err;
 use fes2_model::{EntryKey, EpistemicState, FesError, ReadScope};

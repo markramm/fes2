@@ -5,7 +5,7 @@ pub(crate) mod vibecheck;
 
 use crate::request::InitTemplate;
 
-/// Renders a domain-neutral `kb.yaml` Format-1 starter file for `fes2 init` (ADR-0055 #16).
+/// Renders the starter `kb.yaml` (Format 1) that `fes init` writes for `template`.
 pub fn render_init_kb_yaml(kb_name: &str, template: InitTemplate) -> String {
     match template {
         InitTemplate::Empty => render_empty_template(kb_name),

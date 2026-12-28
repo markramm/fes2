@@ -1,4 +1,8 @@
-//! HTTP RPC (`POST /api/v2/rpc`), ordered batch RPC (`POST /api/v2/rpc/batch`), and HTTP MCP (`POST /mcp`).
+//! `POST /api/v2/rpc` runs one engine request, `POST /api/v2/rpc/batch` runs up to 64 in order,
+//! and `POST /mcp` carries MCP over HTTP.
+//!
+//! Over HTTP a move, a delete or a body or section replacement must supply `expect_hash`, and
+//! `force` is refused.
 
 use crate::daemon::auth::is_json_content_type;
 use crate::daemon::http::cors::append_cors_headers;

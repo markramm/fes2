@@ -1,5 +1,7 @@
-//! Entry resolution, Option-A duplicate-ID ambiguity detection, and path disambiguation
-//! (ADR-0055 §4.5).
+//! Resolves an entry reference (`id`, `<kb>:<id>` or a `.md` path) to one file.
+//!
+//! An id that more than one file in a KB uses is refused as ambiguous, with the candidate paths
+//! listed. A path picks one of them. See ADR-0055 §4.5.
 
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
@@ -47,7 +49,7 @@ pub(crate) fn locate_entry<'a>(
     cap: Capability,
 ) -> Result<(&'a KbHandle, String, String), FesError> {
     let (prefix_kb, split_tail) = fes2_model::split_entry_ref(raw_id);
-    // An explicit ADR-0042 entry ID may itself contain `:` (e.g. `draft-conductor:foo:0`).
+    // An explicit entry ID (ADR-0042) may itself contain `:` (e.g. `draft-conductor:foo:0`).
     // Treat `<prefix>:<tail>` as a KB-qualified handle only when `<prefix>` is a readable KB;
     // otherwise resolve `raw_id` as a bare ID first, falling back to `<prefix>` resolution on miss.
     let prefix_is_readable_kb =

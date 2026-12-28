@@ -1,9 +1,10 @@
-//! Terminal output sanitization and non-TTY width options for human-readable CLI formats.
+//! Escapes terminal control characters in text shown to a person, and holds the width settings
+//! for text output that is not going to a terminal.
 //!
 //! Untrusted KB fields (titles, bodies, paths, tags, lint findings, error diagnostics) are
-//! escaped before writing to `--format text`, `--format markdown`, or human stderr diagnostics,
-//! while structured outputs (`--format json`, `--format jsonl`, `--format yaml`, MCP, HTTP)
-//! remain byte-faithful.
+//! escaped before writing to `--format text`, `--format markdown`, or human stderr diagnostics.
+//! Structured outputs (`--format json`, `--format jsonl`, `--format yaml`, MCP, HTTP) are left
+//! byte for byte as they are.
 
 use crate::cli::args::OutputFormat;
 use fes2_model::{EntryId, FesError};

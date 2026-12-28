@@ -1,3 +1,6 @@
+//! Who may do what to a KB: the capability an operation needs, the set of KBs a read may touch,
+//! and each KB's storage kind and retention policy.
+
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 

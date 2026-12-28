@@ -1,4 +1,7 @@
-//! ADR-0055 declared `meta_fields:` extract and `--inline` orchestrator for `fes migrate`.
+//! `fes migrate`: moves the fields declared under `meta_fields:` from entry frontmatter into
+//! `.kb/meta/` ledgers, or back again with `--inline`, for one KB or for every KB of a library.
+//!
+//! See ADR-0055.
 
 pub(crate) mod config;
 pub(crate) mod declared;

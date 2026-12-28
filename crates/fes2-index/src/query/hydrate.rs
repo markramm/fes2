@@ -1,3 +1,6 @@
+//! Turns one page of filtered candidates into `EntryHit`s: loads each hit's snippet, requested
+//! fields and epistemic state. Also names the `match_basis` reported for the query.
+
 use crate::epistemic::batch::batch_resolve_epistemic_states;
 use crate::fts_backend::fix_snippet_brackets;
 use crate::query::protocol::ProtocolWherePlan;

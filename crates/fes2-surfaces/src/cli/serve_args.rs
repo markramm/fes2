@@ -1,3 +1,5 @@
+//! Arguments and help text of `fes serve` and `fes mcp`.
+
 use clap::Args;
 use std::path::PathBuf;
 

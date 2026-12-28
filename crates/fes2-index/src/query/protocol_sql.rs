@@ -1,3 +1,7 @@
+//! SQL fragments for predicates on protocol columns (text, number and boolean), the parsers for
+//! time intervals and `lat,lon,radius` circles, and the errors for unknown columns and unsupported
+//! operators.
+
 use crate::query::protocol::{ProtoGroup, WithinCircle};
 use crate::query::where_clause::parse_in_list;
 use fes2_model::{ErrorCode, FesError, WhereClause, WhereOperator};

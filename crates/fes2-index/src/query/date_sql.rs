@@ -1,3 +1,9 @@
+//! SQL for `--since` and `--until`: parses each bound (a relative duration, a date or an RFC 3339
+//! timestamp) and adds the matching `WHERE` condition.
+//!
+//! A bound finer than a day is compared with timestamps only, so an entry that carries a bare
+//! `YYYY-MM-DD` date does not match just because its day touches the window.
+
 use fes2_model::param_bounds::parse_relative_duration_secs;
 use fes2_model::{ErrorCode, FesError, QueryRequest};
 use fes2_protocols::parse_temporal_bounds;

@@ -1,3 +1,8 @@
+//! Indexes one Markdown entry file: parses it, deletes the entry's old rows, and writes its entry
+//! row, full-text row, fields, tags, links, spans, meta-record signals and protocol rows.
+//!
+//! When two files share an id, only the one whose path sorts first is indexed.
+
 use crate::fs_scan::DiskFileStat;
 use crate::protocol::store::{delete_entry_protocol_rows, insert_protocol_projections};
 use fes2_model::{

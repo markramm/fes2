@@ -1,3 +1,6 @@
+//! What `lint` returns: findings with a severity and rule, counts per KB, and broken links
+//! counted by cause.
+
 use crate::outcome::UnreadableKb;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

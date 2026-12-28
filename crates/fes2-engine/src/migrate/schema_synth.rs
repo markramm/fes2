@@ -1,9 +1,14 @@
-//! ADR-0055 minimal schema synthesis & augmentation for `fes migrate`:
-//! - Stays on `version: 1` (or preserves existing `version:`; never bumps `1 -> 2`).
+//! Writes a `kb.yaml` for a migrated KB that has none, from the fields its entries use. An
+//! existing `kb.yaml` is returned byte for byte.
+//!
+//! The synthesized schema:
+//! - Uses `version: 1`.
 //! - Sets `meta_format_version: 1` when `meta_fields` are declared or meta records exist.
-//! - Declares EVERY observed frontmatter field on every type (no frequency cutoff), using
-//!   `FieldType::Any` for heterogeneous fields and reporting `rare_fields` (`< 3` entries).
-//! - Preserves numeric `priority` (`type: number`) when source KB uses numbers.
+//! - Declares every observed frontmatter field on every type (no frequency cutoff), using
+//!   `FieldType::Any` for fields of mixed type and reporting `rare_fields` (`< 3` entries).
+//! - Keeps a numeric `priority` (`type: number`) when the source KB uses numbers.
+//!
+//! See ADR-0055.
 
 use crate::migrate::config::KbMigrateConfig;
 use chrono::{DateTime, NaiveDate};
@@ -110,7 +115,7 @@ pub(crate) fn synthesize_or_augment_kb_yaml(
     observations: &[DeclaredSchemaObservation],
     had_meta_records: bool,
 ) -> Result<SynthesizedDeclaredSchema, FesError> {
-    // ADR-0055 §3a.7.3 (F4): `fes migrate` moves ONLY declared meta fields and must NEVER
+    // `fes migrate` moves ONLY declared meta fields (ADR-0055 §3a.7.3) and must NEVER
     // rewrite, strip comments from, re-serialize, or infer new field schemas into an existing
     // `kb.yaml`. Return existing `kb.yaml` bytes verbatim with `unchanged = true`.
     if let Some(raw) = existing_raw_yaml {

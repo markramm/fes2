@@ -1,5 +1,5 @@
-//! Protocol slot-key warnings on `kb.yaml` and frontmatter value checks for `temporal` dates
-//! and `locatable` coordinates during `fes lint`.
+//! `fes lint` checks for protocols: unknown slot keys in `kb.yaml`, `temporal` dates that do not
+//! parse, and `locatable` coordinates that are not numbers or are out of range.
 
 use crate::library::KbHandle;
 use fes2_model::param_bounds::rank_suggestions;

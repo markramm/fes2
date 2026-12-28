@@ -1,3 +1,9 @@
+//! Claims an entry by writing the claim to the KB's files: state and assignee in frontmatter, and
+//! a record in `.kb/meta/`.
+//!
+//! The KB write lock is held from reading the file to appending the record, so two workers with
+//! separate cache directories cannot both claim the entry.
+
 pub(crate) use super::write_through_lifecycle::{
     heartbeat_claim_with_durable_refresh, release_disk_claim_locked, HeartbeatClaimParams,
     WriteThroughReleaseParams,

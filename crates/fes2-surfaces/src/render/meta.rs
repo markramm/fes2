@@ -1,3 +1,6 @@
+//! Text and Markdown output for meta records, stale-verification diffs, neighbors and inlined
+//! meta fields, and the helpers that shorten field values for one-line display.
+
 use crate::render::markdown::esc_cell;
 use crate::render::sanitize::{
     is_id_or_ref_value, looks_like_entry_ref, sanitize_terminal_inline as s_in,

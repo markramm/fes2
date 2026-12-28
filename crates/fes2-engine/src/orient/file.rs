@@ -1,3 +1,8 @@
+//! `file` sections of an orient profile: reads the files that a section's `path:` or fallback glob
+//! names, inside the KB root, and returns them as hits.
+//!
+//! Also checks the file paths of orient profiles for `fes lint`.
+
 use crate::library::KbHandle;
 use crate::orient::sources::interpolate_scalar_placeholders;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};

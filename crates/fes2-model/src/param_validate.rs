@@ -1,3 +1,5 @@
+//! Checks a `Request` against the limits in `param_bounds` before the engine runs it.
+
 use crate::claims::ClaimsRequest;
 use crate::error::{ErrorCode, FesError};
 use crate::meta::{MetaIngestProvisoRequest, MetaKind};

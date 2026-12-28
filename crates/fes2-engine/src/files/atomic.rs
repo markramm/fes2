@@ -1,3 +1,9 @@
+//! Writes a file by writing a temp file and renaming it over the destination, so a reader never
+//! sees a half-written file.
+//!
+//! Temp files have unpredictable names and are created with `O_EXCL`. Inside a KB they go in
+//! `.kb/.tmp/`, a directory whose own `.gitignore` hides it from Git.
+
 use fes2_model::{ErrorCode, FesError};
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Write};

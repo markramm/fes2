@@ -1,4 +1,7 @@
-//! Schema-less KB detection and naming helpers (Format-1 Markdown directories with no `kb.yaml`).
+//! Recognizes a directory of Markdown files with no `kb.yaml` as a KB, and derives its name.
+//!
+//! A directory that looks like a code repository root is only opened this way when it is named
+//! explicitly.
 
 use fes2_model::EntryId;
 use std::path::Path;

@@ -1,5 +1,5 @@
-//! Safe `.kb/artifacts/` manifest ledger and immutable content-addressed local blob storage
-//! (`O_NOFOLLOW` + canonical KB-root containment + never-overwrite CAS).
+//! The artifact manifest (`.kb/artifacts/manifest.jsonl`) and the blobs beside it, named by their
+//! SHA-256. A blob is never overwritten; files open with `O_NOFOLLOW` and must be inside the KB.
 
 use crate::library::archives::{normalize_sha256_hex, BlobVerification, BlobVerifyStatus};
 use crate::library::KbHandle;

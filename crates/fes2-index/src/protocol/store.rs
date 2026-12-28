@@ -1,3 +1,6 @@
+//! Writes one entry's protocol rows during sync, deletes them when the entry or its KB is removed,
+//! and prints the protocol tables for the index dump.
+
 use crate::sync::entry::sql_err;
 use fes2_model::FesError;
 use fes2_protocols::ProtocolProjections;

@@ -1,3 +1,6 @@
+//! The `idx_vec_chunk` table: embeds entries whose content or embedding model changed, counts the
+//! entries not yet embedded, checks stored vector dimensions, and searches by cosine similarity.
+
 pub(crate) use super::search::search_cosine_chunks_with_plan;
 
 use crate::schema::sql::SqliteIndex;

@@ -1,8 +1,8 @@
-//! Tolerant `meta_fields` validation for read/serve paths (N1 / ADR-0055).
+//! Reads `meta_fields` declarations from `kb.yaml` without failing on a bad one.
 //!
-//! A refused `meta_fields` declaration is reported and ignored on reads and writes rather than
-//! refusing every entry in the KB, while strict `KbSchema::parse_yaml` still rejects invalid
-//! declarations during `init` and `migrate`.
+//! A declaration that breaks the rules is reported and ignored on reads and writes, so one bad
+//! line does not make every entry in the KB unreadable. The strict `KbSchema::parse_yaml` still
+//! rejects it during `init` and `migrate`.
 
 use crate::error::{ErrorCode, FesError};
 use crate::meta::decl::{parse_and_validate_meta_field_decl, MetaFieldDecl, MetaFieldsConfig};
@@ -108,7 +108,7 @@ pub(crate) fn collect_all_refused_meta_fields(schema: &KbSchema) -> Vec<RefusedM
 
 impl KbSchema {
     /// Parses `kb.yaml` for serving/reading: refused `meta_fields` declarations are recorded in
-    /// `schema.refused_meta_fields` and ignored instead of refusing every read in the KB (N1).
+    /// `schema.refused_meta_fields` and ignored instead of refusing every read in the KB.
     pub fn parse_yaml_for_read(raw: &str) -> Result<Self, FesError> {
         crate::version::check_raw_kb_yaml_version(raw)?;
         let mut schema: Self = crate::yaml::from_str(raw).map_err(|err| {

@@ -1,3 +1,5 @@
+//! Text output for queue, lease and commit outcomes.
+
 use crate::render::outline::skipped_files_note;
 use crate::render::sanitize::sanitize_terminal_inline as s_in;
 use crate::render::style::{format_lease_expiry, styled_status_label};

@@ -1,4 +1,5 @@
-//! Canonical projected protocol row structs shared across `fes2-protocols` and `fes2-index`.
+//! The row types a projection produces, one per protocol table in the index, and the context
+//! used to evaluate verification records.
 
 pub use crate::project::connective::EdgeRow;
 use fes2_model::{EpistemicPolicySpec, SupersededLayerIndex};

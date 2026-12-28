@@ -1,4 +1,5 @@
-//! Polymorphic MCP `queue_inspect` and `queue_act` builders with strict per-action validation.
+//! Builds engine requests for the MCP tools `queue_inspect` and `queue_act`. The `action` argument
+//! selects the operation, and arguments that do not belong to that operation are refused.
 
 use crate::mcp::args::{
     merge_single_and_list, opt_bool, opt_str, opt_str_list, opt_u64, opt_usize,

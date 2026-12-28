@@ -1,5 +1,6 @@
-//! Format-1 & schema compatibility lint checks: `meta_format_version`, unknown field types,
-//! unknown `kb.yaml` keys, opt-in strict vs permissive undeclared fields/types, and `links:` shape.
+//! `fes lint` schema checks: an unsupported `meta_format_version`, unknown field types and
+//! `kb.yaml` keys, fields and types that entries use but the schema does not declare, and the
+//! shape of `links:`.
 
 use crate::library::KbHandle;
 use crate::validate::{

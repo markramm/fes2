@@ -1,4 +1,4 @@
-//! Surface-aware MCP error hygiene.
+//! Rewrites engine error text for MCP callers, replacing CLI flags and commands with MCP names.
 //!
 //! Engine errors are phrased once, with CLI affordances (`--flag`, `fes <cmd>`,
 //! `-k <kb>`). Over MCP those would be meaningless or misleading, so every

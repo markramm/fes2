@@ -1,4 +1,6 @@
-//! Streaming, live-SHA-256-verified artifact line/row slicing (`fes artifact slice`).
+//! `fes artifact slice`: returns a range of lines or rows from an artifact file.
+//!
+//! The file's SHA-256 is computed while it is read and must match the recorded hash.
 
 use crate::artifact::store::{
     map_artifact_io_err, read_artifact_manifest_records, resolve_contained_local_artifact_path,

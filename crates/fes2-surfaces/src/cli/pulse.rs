@@ -1,6 +1,7 @@
-//! Native multi-KB `fes pulse` triage summary — aggregates Tier-1 blockers (`asks`,
-//! `retest_due`, active leases, `lint` errors, stale verifications) and Tier-2 ready/review
-//! queues across every KB in the active library in a single Rust Engine pass.
+//! `fes pulse`: one triage report across every KB in the active library.
+//!
+//! It lists what needs attention first (open asks, retests due, leases that are stale or about to
+//! expire, lint errors, stale verifications), then what is ready to pull and what awaits review.
 
 use crate::cli::args::OutputFormat;
 use crate::cli::pulse_render::render_pulse_report;

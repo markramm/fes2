@@ -1,3 +1,5 @@
+//! Splits `--where` clauses into field filters, protocol-table predicates and graph predicates.
+
 use crate::protocol::read::haversine_km;
 use crate::query::facets::CandidateRow;
 use crate::query::graph::{build_graph_where_plan, is_graph_target, GraphWherePlan};

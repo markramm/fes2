@@ -1,3 +1,6 @@
+//! Shortens a rendered field description: a long `select[...]` option list or a large
+//! `Object{...}` property tree collapses to a preview.
+
 const COMPACT_SELECT_MAX_OPTIONS: usize = 8;
 const COMPACT_OBJECT_MAX_FIELDS: usize = 4;
 const COMPACT_INLINE_MAX_CHARS: usize = 120;

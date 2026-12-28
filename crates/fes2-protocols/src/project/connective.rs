@@ -1,9 +1,14 @@
+//! Projects a `connective` binding into graph edges: one edge for each pair of entries its
+//! endpoint fields reference (and the reverse edge when the binding is symmetric), each naming
+//! the connecting entry it came from.
+
 use crate::project::fields::{field_as_f64, field_as_str, field_as_string_list};
 use fes2_model::{split_entry_ref, ConnectiveBinding, ConnectiveEndpoint};
 use fes2_patch::ParsedEntry;
 use std::collections::BTreeSet;
 
-/// Canonical edge row projected into SQLite `idx_edge` for `connective` hyperedges (`ADR-0007` §3).
+/// One edge between two entries that a `connective` entry joins, as stored in the SQLite
+/// `idx_edge` table. `via_kb` and `via_id` name the connecting entry. See ADR-0007 §3.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EdgeRow {
     pub src_kb: String,

@@ -1,3 +1,8 @@
+//! Finds the entries an orient section draws on: references named by a field template, siblings
+//! that share a field value, and hub fields.
+//!
+//! Also picks the meta records of an entry that fit a word limit.
+
 use crate::library::KbHandle;
 use fes2_index::SqliteIndex;
 use fes2_model::{

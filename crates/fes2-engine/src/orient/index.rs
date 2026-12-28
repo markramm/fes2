@@ -1,3 +1,6 @@
+//! The parts of `fes orient` that read the index: the summary of a library or KB when no entry is
+//! given, the brief for one entry, and the lease taken with `--claim`.
+
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::orient::budget::{

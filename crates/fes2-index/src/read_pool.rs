@@ -1,3 +1,6 @@
+//! A bounded pool of read-only index connections, so that reads on several threads run in parallel
+//! and do not wait for the writer.
+
 use crate::schema::sql::{LeaseStore, SqliteIndex};
 use fes2_model::{ErrorCode, FesError};
 use rusqlite::{Connection, OpenFlags};

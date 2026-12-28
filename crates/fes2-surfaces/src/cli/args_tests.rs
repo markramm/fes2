@@ -1,3 +1,6 @@
+//! Tests for the top-level argument parser: the command tree is valid, the output format resolves
+//! from flags, `FES2_FORMAT` and the terminal, and `create` and `patch` accept their field flags.
+
 use super::{Cli, OutputFormat};
 use clap::{CommandFactory, Parser};
 

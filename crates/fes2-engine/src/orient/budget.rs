@@ -1,3 +1,8 @@
+//! Keeps an orient brief within its word budget.
+//!
+//! Sections are capped by item count and words, hits are truncated or dropped, and the focal
+//! entry's fields, body and meta records are trimmed. Everything dropped is listed as left out.
+
 use crate::orient::sources::{
     filter_meta_tail_with_caps, meta_record_words, normalize_meta_kind,
     record_omitted_meta_left_out, select_meta_within_words,

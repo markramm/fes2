@@ -1,4 +1,7 @@
-//! CSP-hardened, zero-dependency, read-only local HTML web inspector served at `GET /`.
+//! `GET /`: a read-only web page for browsing the KBs the daemon serves.
+//!
+//! The page loads nothing from other hosts, and its `Content-Security-Policy` runs only the
+//! script and style that carry the nonce generated for that response.
 
 use crate::daemon::auth::{extract_header_token, generate_random_hex_token};
 use crate::daemon::http::cors::append_cors_headers;

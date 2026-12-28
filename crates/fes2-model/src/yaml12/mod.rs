@@ -1,10 +1,11 @@
-//! YAML 1.2 Core Schema parser and ADR-0055 strict JCS value/entry-content canonicalizer.
+//! Parses YAML 1.2 (Core Schema) into JSON values, and builds the canonical form of an entry's
+//! content that content hashes are taken over.
 //!
-//! Built on `yaml_rust2::parser::Parser` (pure Rust, zero unsafe) so we preserve plain vs. quoted
-//! scalar styles, expand `&anchor` / `*alias`, enforce YAML 1.2 Core Schema scalar resolution
-//! (`012` -> `12`, `0o7` -> `7`, `0x1F` -> `31`, `yes`/`no`/`on`/`off` -> strings), and enforce
-//! all five ADR-0055 §3.2 refusal classes (`non_finite`, `integer_out_of_range`,
-//! `datetime_without_offset`, `non_string_key`, `duplicate_key`).
+//! Built on `yaml_rust2::parser::Parser`, so plain and quoted scalars stay distinct, `&anchor` /
+//! `*alias` are expanded, and scalars resolve by the YAML 1.2 Core Schema (`012` -> `12`,
+//! `0o7` -> `7`, `0x1F` -> `31`, `yes`/`no`/`on`/`off` -> strings). Strict parsing refuses the
+//! five kinds of value with no canonical JSON form (`non_finite`, `integer_out_of_range`,
+//! `datetime_without_offset`, `non_string_key`, `duplicate_key`). See ADR-0055 §3.2.
 
 pub(crate) mod scalar;
 
@@ -23,7 +24,7 @@ pub const MAX_SAFE_JCS_INT: i128 = 9_007_199_254_740_991;
 const MAX_ALIAS_EXPANSIONS: usize = 10_000;
 const MAX_NESTING_DEPTH: usize = 128;
 
-/// ADR-0055 §3.2 reason classes for values with no canonical JCS representation.
+/// Why a value has no canonical JCS representation and is refused. See ADR-0055 §3.2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Yaml12Refusal {
     NonFinite,
@@ -79,7 +80,7 @@ pub(crate) enum ParseMode {
     Frontmatter,
     StrictJcs,
     /// Identical to `StrictJcs` except YAML floats keep their floating-point kind (e.g. `1.0`
-    /// stays `1.0` rather than collapsing to integer `1`) per #2653 N4 ruling.
+    /// stays `1.0` rather than collapsing to integer `1`).
     StrictPreserveFloat,
 }
 
@@ -209,18 +210,19 @@ fn advance_yaml_flow_quote_state(
     }
 }
 
-/// Parses a YAML 1.2 document under strict ADR-0055 §3.2 JCS rules.
+/// Parses a YAML 1.2 document, refusing values with no canonical JCS form. See ADR-0055 §3.2.
 pub fn parse_yaml12_for_jcs(raw: &str) -> Result<Value, Yaml12Error> {
     parse_yaml12_doc(raw, ParseMode::StrictJcs)
 }
 
-/// Parses a YAML 1.2 document enforcing all ADR-0055 §3.2 strict refusals while preserving YAML
-/// float vs. integer number kinds for ledger `data.value` storage (#2653 N4).
+/// Parses a YAML 1.2 document with the refusals of `parse_yaml12_for_jcs` while preserving YAML
+/// float vs. integer number kinds for ledger `data.value` storage.
 pub fn parse_yaml12_for_meta_value(raw: &str) -> Result<Value, Yaml12Error> {
     parse_yaml12_doc(raw, ParseMode::StrictPreserveFloat)
 }
 
-/// Returns `true` if `ch` belongs to the ADR-0055 / ADAPTER.md fixed body-trim whitespace set.
+/// Returns `true` if `ch` is in the fixed set of whitespace trimmed from an entry body before
+/// hashing (see ADR-0055 and `ADAPTER.md`).
 /// Zero-width space (U+200B) and BOM (U+FEFF) are intentionally excluded.
 pub fn is_contract_whitespace(ch: char) -> bool {
     matches!(
@@ -240,13 +242,13 @@ pub fn is_contract_whitespace(ch: char) -> bool {
     )
 }
 
-/// Trims leading and trailing ADR-0055 contract whitespace from an entry body.
+/// Trims leading and trailing whitespace (`is_contract_whitespace`) from an entry body.
 pub fn trim_contract_body(body: &str) -> &str {
     body.trim_matches(is_contract_whitespace)
 }
 
-/// Builds the canonical ADR-0055 §3.2 entry-content JSON object (`{"body": ..., "fields": ...}`)
-/// from a raw Markdown entry file with YAML frontmatter.
+/// Builds the canonical entry-content JSON object (`{"body": ..., "fields": ...}`)
+/// from a raw Markdown entry file with YAML frontmatter. See ADR-0055 §3.2.
 pub fn compute_entry_content_value(raw_entry: &str) -> Result<Value, Yaml12Error> {
     let (fm_slice, body_slice) = split_entry_frontmatter_and_body(raw_entry);
     let parsed_fm = if fm_slice.trim().is_empty() {

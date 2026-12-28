@@ -1,5 +1,6 @@
-//! `kb.yaml` `meta_fields` declaration parser, canonical key folding, never-meta list,
-//! and closed split-list validation (ADR-0055).
+//! `meta_fields` declarations in `kb.yaml`: which frontmatter fields, sub-keys and list-item
+//! keys a KB keeps in `.kb/meta/` instead of in the entry file, and which may never move there.
+//! See ADR-0055.
 
 use crate::error::{ErrorCode, FesError};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -54,15 +55,15 @@ pub const CONTENT_HASH_EXCLUDED_NEVER_META: &[&str] = &[
     "_schema_version",
 ];
 
-/// Named writer tokens permitted in `meta_fields` (ADR-0055 #15).
+/// Named writer tokens permitted in `meta_fields`. See ADR-0055.
 pub const META_WRITER_TOKENS: &[&str] = &["checkpoints", "reviews", "qa_assessments"];
 
 /// Core default `meta_fields` declarations applied by `meta_fields: defaults` on every type
-/// (ADR-0055 ruling 2026-12-20 / Pyrite PR #2640: conservative list, zero split sub-keys).
+/// (a deliberately short list with no list-item sub-keys). See ADR-0055.
 pub const DEFAULT_META_FIELDS: &[&str] = &["created_at", "updated_at", "reviews", "qa_assessments"];
 
 /// Additional default `meta_fields` declarations applied by `meta_fields: defaults` on `task`
-/// entries (ADR-0055 ruling 2026-12-20 / Pyrite PR #2640).
+/// entries. See ADR-0055.
 pub const DEFAULT_TASK_META_FIELDS: &[&str] = &[
     "status_change_log",
     "agent_context",
@@ -70,7 +71,7 @@ pub const DEFAULT_TASK_META_FIELDS: &[&str] = &[
     "checkpoints",
 ];
 
-/// Returns `true` when `token` names one of the three ADR-0055 #15 writer defaults
+/// Returns `true` when `token` names one of the three writer tokens
 /// (`checkpoints`, `reviews`, `qa_assessments`).
 pub fn is_meta_writer_token(token: &str) -> bool {
     let folded = fold_canonical_key(token);
@@ -95,7 +96,7 @@ pub fn default_meta_fields_for_type(is_task: bool) -> Vec<String> {
     out
 }
 
-/// Configuration value for top-level or per-type `meta_fields:` in `kb.yaml` (ADR-0055 #15):
+/// Configuration value for top-level or per-type `meta_fields:` in `kb.yaml` (see ADR-0055):
 /// - Omitted (`None`): no opt-in; nothing moves out of frontmatter.
 /// - `defaults`: opts into the core and plugin defaults (`checkpoints` on tasks/claimable types,
 ///   `reviews`, `qa_assessments`, and standard split/log defaults).
@@ -192,7 +193,7 @@ impl MetaFieldDecl {
     }
 }
 
-/// Returns `true` when canonical key `field` is on the ADR-0055 never-meta list.
+/// Returns `true` when canonical key `field` is on the never-meta list (`NEVER_META_FIELDS`).
 pub fn is_never_meta_field(field: &str) -> bool {
     let folded = fold_canonical_key(field);
     NEVER_META_FIELDS.contains(&folded.as_str())
@@ -224,8 +225,8 @@ pub fn fold_canonical_key(raw: &str) -> String {
     s
 }
 
-/// Parses and validates a single `meta_fields` declaration string against ADR-0055 rules
-/// (canonical key folding, never-meta refusal, and closed split-lists).
+/// Parses and validates a single `meta_fields` declaration string
+/// (canonical key folding, never-meta refusal, and closed split-lists). See ADR-0055.
 pub fn parse_and_validate_meta_field_decl(
     scope: &str,
     raw: &str,

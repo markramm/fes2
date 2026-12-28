@@ -1,3 +1,8 @@
+//! `fes orient --cold-copy`: reduces the focal entry to its subtitle and body text.
+//!
+//! Ids, paths, hashes, other fields and meta records are cleared. HTML comments and the sections
+//! named by `kb.yaml` or `--strip-section` are removed from the body.
+
 use crate::library::KbHandle;
 use fes2_model::schema::{parse_cold_copy_strip_sections_yaml, DEFAULT_COLD_COPY_STRIP_SECTIONS};
 use fes2_model::{

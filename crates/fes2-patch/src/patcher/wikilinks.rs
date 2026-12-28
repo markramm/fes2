@@ -1,3 +1,6 @@
+//! Rewrites bare `[[slug]]` wikilinks in an entry's body to name their KB, and reports each
+//! rewrite and each link skipped as ambiguous or missing.
+
 use crate::markdown_scan::scan_body_wikilink_spans;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

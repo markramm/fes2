@@ -1,4 +1,5 @@
-//! Deciding whether a verification record promotes an entry, and whether its citation points back into a KB.
+//! Deciding whether a verification record promotes an entry, and whether its citation points
+//! back into a KB.
 
 use fes2_model::{
     split_entry_ref, EntryId, EpistemicPolicySpec, MetaKind, MetaRecord, VerificationStatus,

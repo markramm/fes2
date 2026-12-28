@@ -1,4 +1,8 @@
-//! Native Format-1 `links: [{target, relation, kb?, note?}]` frontmatter graph edge indexing.
+//! Sync helpers for graph edges and meta records. Edges come from `ref` and `ref_list` fields and
+//! from a frontmatter `links:` list of `{target, relation, kb?, note?}` objects.
+//!
+//! Also reads and parses an entry file for sync, hashes the schema, inserts `.kb/meta/` records,
+//! and lists the paths that changed since the last sync.
 
 use crate::fs_scan::{collect_meta_files, DiskFileStat};
 use crate::sync::entry::{epistemic_role_str, sql_err};
@@ -90,7 +94,8 @@ pub(crate) fn read_and_parse_md_for_sync(
 }
 
 /// Returns `true` when `idx_entry` already holds a primary row for `(kb, id)` at a
-/// lexicographically earlier KB-relative path (Option A deterministic duplicate tie-breaking).
+/// lexicographically earlier KB-relative path. Of several files with one id, the earliest path
+/// wins, so the choice does not depend on the order files are indexed in.
 pub(crate) fn has_earlier_indexed_path(
     tx: &Transaction<'_>,
     kb: &str,
@@ -318,8 +323,8 @@ fn extract_ref_strings(val: &serde_json::Value) -> Vec<String> {
     }
 }
 
-/// Indexes Format-1 `links:` list-of-objects frontmatter entries directly into `idx_edge`
-/// without requiring migration or frontmatter rewrites.
+/// Indexes the frontmatter `links:` list of `{target, relation, kb?, note?}` objects into
+/// `idx_edge`. The files are read as they are; nothing is rewritten.
 pub(crate) fn index_format1_links(
     tx: &Transaction<'_>,
     kb_name: &str,

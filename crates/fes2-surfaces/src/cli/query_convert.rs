@@ -1,3 +1,6 @@
+//! Turns the arguments of `fes query`, `tags`, `timeline`, `link` and `migrate` into engine
+//! requests.
+
 use crate::cli::query_args::{LinkArgs, MigrateArgs, QueryArgs, TagsArgs, TimelineArgs};
 use crate::cli::timeline_parse::{parse_timeline_bound, parse_timeline_range};
 use fes2_model::param_bounds::{validate_query_limit, validate_query_offset};

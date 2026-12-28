@@ -1,4 +1,5 @@
-//! Byte-tolerant `.kb/meta/<encoded-id>.jsonl` ledger parsing and delete-boundary slicing.
+//! Reads a `.kb/meta/<encoded-id>.jsonl` ledger without failing on a damaged line, and finds
+//! the records still in force after the latest deletion marker.
 
 use crate::meta::{MetaKind, MetaRecord};
 use schemars::JsonSchema;
@@ -72,7 +73,7 @@ fn looks_like_corrupt_delete_tombstone(raw_line: &str) -> bool {
 /// - Skips blank/whitespace-only lines silently.
 /// - Records non-UTF-8 lines (e.g. a crash-torn multibyte UTF-8 sequence) and malformed JSON lines
 ///   in `skipped_lines` without dropping valid records on other lines.
-/// - Enforces ADR-0055 §3.2 duplicate-id handling: an identical repeated record id is skipped
+/// - Handles a repeated record id as ADR-0055 §3.2 specifies: an identical repeat is skipped
 ///   silently, while a differing repeat with the same id is skipped and reported.
 /// - Slices `active_records` strictly after the latest delete boundary (including a corrupted
 ///   tombstone line carrying `"verdict": "deleted"` or `"tombstone": true`).

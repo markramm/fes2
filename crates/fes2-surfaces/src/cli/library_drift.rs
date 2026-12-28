@@ -1,4 +1,4 @@
-//! Human-readable (text, markdown, ids) rendering for `fes library which` and `fes library diff`.
+//! Text, Markdown and id-list output for `fes library which` and `fes library diff`.
 
 use crate::render::markdown::esc_cell;
 use crate::render::sanitize::sanitize_terminal_inline as s_in;

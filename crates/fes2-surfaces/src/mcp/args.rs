@@ -1,4 +1,5 @@
-//! Schema-driven JSON argument validation and typed extractors for MCP tool calls.
+//! Checks MCP tool arguments against the tool's declared schema and reads typed values out of the
+//! JSON object. An unknown argument is refused with the closest valid names.
 
 use crate::mcp::schemas::{is_alias, validation_definitions};
 use fes2_model::param_bounds::{rank_suggestions, unknown_argument_error};

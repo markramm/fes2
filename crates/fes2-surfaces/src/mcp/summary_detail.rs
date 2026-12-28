@@ -1,4 +1,5 @@
-//! Detailed compact MCP `content[0].text` projections for schema, meta, graph, lint, and queue outcomes.
+//! Builds the short text in an MCP response's `content[0].text` for meta, neighbors, schema, lint
+//! and queue outcomes.
 
 use crate::mcp::summary::ep_label;
 use crate::render::outline::skipped_files_note;

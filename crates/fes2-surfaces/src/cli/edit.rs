@@ -1,5 +1,5 @@
-//! `fes edit <id>` and `fes create --edit` — launch `$VISUAL`/`$EDITOR` safely on a contained
-//! entry `.md` file, then run incremental sync, schema/state validation, and stale-verification alerts.
+//! `fes edit <id>` and `fes create --edit`: open an entry's file in `$VISUAL` or `$EDITOR`, then
+//! re-index it and report lint findings and any verification records the edit made stale.
 
 use crate::cli::args::{CreateArgs, OutputFormat};
 use crate::cli::write_convert::build_create_request;

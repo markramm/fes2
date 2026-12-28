@@ -1,3 +1,7 @@
+//! Appends to and removes items from a block-style YAML list in frontmatter by editing only the
+//! affected item lines. Each edit is re-parsed and compared with the expected list; on any
+//! mismatch the caller falls back to rewriting the whole field.
+
 use crate::document::split_lines_with_offsets;
 use crate::frontmatter_scan::{split_top_level_key_colon, YamlContinuationState};
 use crate::yaml_emit::format_yaml_block_list_item;

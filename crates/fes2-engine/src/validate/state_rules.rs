@@ -1,3 +1,6 @@
+//! Checks a field value against its declared type, the fields an entry's state requires
+//! (`state_requirements`), and that no two open entries share a `unique_while_open` key.
+
 use crate::library::KbHandle;
 use chrono::{DateTime, NaiveDate};
 use fes2_index::SqliteIndex;

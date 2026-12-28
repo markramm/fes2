@@ -1,3 +1,6 @@
+//! The `claims` request and its outcome: each item of an entry's `claims` frontmatter list, with
+//! the verification state recorded for it in `.kb/meta/`.
+
 use crate::epistemic::EpistemicSummary;
 use chrono::{DateTime, Utc};
 use schemars::JsonSchema;

@@ -1,3 +1,8 @@
+//! Locations on this machine: the user's `config.toml`, the cache directory, and the index
+//! database path for a library.
+//!
+//! Also syncs the index for a library's KBs and maps I/O errors to error codes.
+
 use crate::library::{LibraryContext, UserConfigToml};
 use fes2_index::SqliteIndex;
 use fes2_model::{ErrorCode, FesError};

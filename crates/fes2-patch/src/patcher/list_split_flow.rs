@@ -1,8 +1,6 @@
-//! Surgical flow-mapping and flow-sequence sub-key stripping (N2 + F8 + F7).
-//!
-//! Removes only declared split sub-keys from YAML flow-style sequence items
-//! (`- {id: c1, value: 2935308.00, read: fetched}`) and flow sequences (`[{...}]`)
-//! while preserving untouched key order, quoting, comments, and float representations verbatim.
+//! Removes named sub-keys from flow-style YAML list items (`- {id: c1, value: 2935308.00}`) and
+//! flow lists (`[{...}]`). Every other byte stays as written: key order, quoting, comments and
+//! the spelling of numbers.
 
 use std::collections::{BTreeMap, BTreeSet};
 

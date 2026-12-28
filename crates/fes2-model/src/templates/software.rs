@@ -1,3 +1,6 @@
+//! The `software` starter `kb.yaml`: ADRs, components, standards and a pull backlog, with orient
+//! profiles for development work.
+
 fn software_orient_profiles_yaml() -> &'static str {
     r#"
 orient_profiles:

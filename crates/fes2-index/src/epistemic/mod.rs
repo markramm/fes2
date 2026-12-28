@@ -1,4 +1,5 @@
-//! Works out each entry's epistemic state from its meta records: verified, stale, contested or unknown.
+//! Works out each entry's epistemic state from its meta records: verified, stale, contested or
+//! unknown.
 
 pub(crate) mod batch;
 pub(crate) mod sql;
@@ -147,7 +148,8 @@ impl DirectNodeSignals {
 }
 
 /// Computes truth-functional `EpistemicSummary` for `(kb, id)` within `scope`, propagating premise
-/// failures across `depends_on` while redacting out-of-scope `<kb>:<id>` references (ADR-0008, ADR-0010 §3.6).
+/// failures across `depends_on` while redacting out-of-scope `<kb>:<id>` references.
+/// See ADR-0008 and ADR-0010 §3.6.
 pub fn compute_epistemic_summary(
     index: &SqliteIndex,
     kb: &str,

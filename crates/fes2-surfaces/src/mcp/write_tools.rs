@@ -1,3 +1,6 @@
+//! Builds engine requests for the MCP write tools: create, patch, move, delete, meta append
+//! (including a Proviso payload) and feedback.
+
 use crate::mcp::args::{
     opt_bool, opt_str, opt_str_list, reject_unknown, reject_unknown_for_action, req_str, Obj,
 };

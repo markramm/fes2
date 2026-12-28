@@ -1,3 +1,6 @@
+//! Queue commands that only read: `check-ready`, `review-queue`, `oldest`, `retest-due` and
+//! `asks`.
+
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::queue::collect::CollectedQueue;

@@ -1,3 +1,6 @@
+//! `fes kb` and `fes library`: list, add, remove, discover and import registered KBs, and trust
+//! or compare library files. Runs the registry call and prints the result in the chosen format.
+
 use crate::cli::args::{KbSubcommand, LibrarySubcommand, OutputFormat};
 use crate::cli::library_drift::{
     render_diff_ids, render_diff_markdown, render_diff_text, render_which_ids,

@@ -1,3 +1,6 @@
+//! Checks the edges in the index against the topology each relation declares: a `tree` relation
+//! gives an entry at most one parent and has no cycles, and a `dag` relation has no cycles.
+
 use crate::library::KbHandle;
 use fes2_index::{
     find_edge_cycles, find_relation_cycles, list_relation_edges_in_scope, ScopedEdge, SqliteIndex,

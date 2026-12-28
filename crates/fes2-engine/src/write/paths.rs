@@ -1,3 +1,6 @@
+//! Path checks for writes: an entry file or a `.kb/meta/` file must be a real file inside the KB
+//! root, never reached through a symlink, and an entry may not be a `README.md`.
+
 use crate::library::cache::io_entry_read_error;
 use crate::library::KbHandle;
 use fes2_index::stored_case_variant;

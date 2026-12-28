@@ -1,5 +1,5 @@
-//! Format-1 `kb.yaml` compatibility helpers: field-type synonyms, unknown field-type fallback,
-//! opt-in strict field resolution, `meta_format_version` degradation, and schema-less defaults.
+//! Reading `kb.yaml` leniently: field-type synonyms, unknown field types read as text, whether
+//! undeclared fields are refused, `meta_fields` defaults, and the schema of a folder with none.
 
 use crate::error::{ErrorCode, FesError};
 use crate::schema::{EpistemicRole, FieldItemSpec, FieldSpec, FieldType, KbSchema, TypeSpec};
@@ -7,8 +7,8 @@ use crate::version::CURRENT_META_FORMAT_VERSION;
 use serde::{Deserialize, Deserializer};
 use std::collections::BTreeMap;
 
-/// Known top-level `kb.yaml` keys stored in `KbSchema.extra` that are recognized by FeS2 or
-/// ADR-0055 and therefore should NOT trigger an `unknown_schema_key` lint warning.
+/// Known top-level `kb.yaml` keys stored in `KbSchema.extra` that FeS2 recognizes (see
+/// ADR-0055) and that therefore should NOT trigger an `unknown_schema_key` lint warning.
 const RECOGNIZED_EXTRA_TOP_LEVEL_KEYS: &[&str] = &["cold_copy_strip_sections", "pack", "search"];
 
 /// Recorded unknown `type:` name encountered on a Format-1 `kb.yaml` field (degraded to `Text`).
@@ -476,7 +476,7 @@ impl KbSchema {
     }
 
     /// Returns parsed, deduplicated effective `meta_fields` declarations for `entry_type`
-    /// per ADR-0055 #15 & 2026-12-20 ruling:
+    /// (see ADR-0055):
     /// - Omitted on both KB and type -> empty (no opt-in; nothing moves).
     /// - Per-type `meta_fields` overrides KB-level `meta_fields` (`[]` opts a type back out even
     ///   when top-level `meta_fields: defaults` is configured).
@@ -522,7 +522,7 @@ impl KbSchema {
             .is_some_and(|v| v == 0 || v > CURRENT_META_FORMAT_VERSION)
     }
 
-    /// Formats a clear degradation warning when `meta_format_version` is unsupported (ADR-0055 #4).
+    /// Formats a clear degradation warning when `meta_format_version` is unsupported. See ADR-0055.
     pub fn unsupported_meta_format_warning(&self, kb_name: &str) -> Option<String> {
         let ver = self.meta_format_version?;
         if ver >= 1 && ver <= CURRENT_META_FORMAT_VERSION {
@@ -535,7 +535,7 @@ impl KbSchema {
         ))
     }
 
-    /// Returns unrecognized top-level keys preserved in `extra` (excluding FeS2/ADR-0055 keys).
+    /// Returns unrecognized top-level keys preserved in `extra` (excluding the keys FeS2 recognizes).
     pub fn unknown_top_level_keys(&self) -> Vec<&str> {
         self.extra
             .keys()

@@ -1,3 +1,10 @@
+//! The CLI side of the daemon's Unix socket: send a request to a running `fes serve` instead of
+//! opening the KB in this process.
+//!
+//! `try_execute_via_daemon` returns `None` when no daemon applies, and the caller then runs the
+//! request locally. A write that was sent but not answered is not run again locally, because the
+//! daemon may have applied it.
+
 #[cfg(unix)]
 use fes2_model::{ErrorCode, RpcEnvelope};
 use fes2_model::{FesError, Outcome, Principal, Request};

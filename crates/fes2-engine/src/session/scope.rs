@@ -1,3 +1,5 @@
+//! Works out which KBs a request touches, so that only those are synced before it runs.
+
 use fes2_model::{split_entry_ref, Request};
 use std::collections::BTreeSet;
 

@@ -1,4 +1,5 @@
-//! Strongly-typed protocol bindings parsed from `TypeSpec.protocols` (and optional ADR-0056 `slots:`).
+//! The protocol bindings a type declares in `kb.yaml` under `protocols:` (and `slots:`), parsed
+//! into one struct per protocol that names the fields the protocol reads.
 
 pub(crate) mod claimable;
 pub(crate) mod parse;

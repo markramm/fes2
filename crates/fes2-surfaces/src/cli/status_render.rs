@@ -1,4 +1,4 @@
-//! Output formatters (text, markdown, JSON, YAML, IDs) for `fes status`.
+//! Formats the `fes status` report as text, Markdown, JSON, YAML or ids.
 
 use crate::cli::args::OutputFormat;
 use crate::cli::status::StatusReport;

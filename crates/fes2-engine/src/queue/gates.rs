@@ -1,3 +1,6 @@
+//! The checks a claim, a submit or a review approval must pass: who holds the lease, whether the
+//! item is parked, its blockers, and the gates on its board lane.
+
 use super::blockers::collect_unresolved_blockers;
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;

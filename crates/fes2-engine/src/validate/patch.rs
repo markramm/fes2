@@ -1,3 +1,6 @@
+//! Validation for `patch`: checks only the fields the caller touched, checks that link targets
+//! exist and have an allowed type, and expands `{slug}` and `{field}` templates.
+
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::validate::state_rules::{

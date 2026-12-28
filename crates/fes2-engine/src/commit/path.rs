@@ -1,3 +1,8 @@
+//! Checks that a path given to `fes commit` stays inside the KB root, following symlinks one hop
+//! at a time.
+//!
+//! A path whose file was deleted passes, so the deletion can be committed.
+
 use fes2_model::{ErrorCode, FesError};
 use std::collections::VecDeque;
 use std::ffi::OsString;

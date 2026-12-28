@@ -1,7 +1,8 @@
-//! Zero-touch compact footgun/decision card injection from mounted `read_only` Seam packs.
+//! Adds short cards to an orient brief from mounted read-only KBs that declare the `footgun` or
+//! `decision_matrix` type.
 //!
-//! Strictly enforces a `<= 350`-word (`<= 500`-token) cap so mounted reference packs inject
-//! high-signal stack/tag-matched warnings during `fes orient` without bloating context budgets.
+//! Cards are ranked by keyword overlap with the focal entry, or with the library when there is
+//! none. Together they never exceed 350 words.
 
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;

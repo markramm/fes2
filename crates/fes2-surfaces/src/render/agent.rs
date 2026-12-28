@@ -1,8 +1,8 @@
-//! Compact, token-efficient `--format agent` renderer for CLI-first coding agents.
+//! The `--format agent` output: short prose followed by a `key=value` footer with the entry ref,
+//! content hashes and epistemic state.
 //!
-//! Emits clean Markdown/text prose paired with a terse machine-parseable `key=value`
-//! footer carrying `entry_ref`, CAS hashes, and epistemic state — avoiding the 2.7x–5.9x
-//! byte inflation of pretty-printed JSON on piped non-TTY stdout.
+//! It is for coding agents that read piped output, where pretty-printed JSON costs several times
+//! the bytes.
 
 use crate::render::orient::render_orient_text;
 use crate::render::outline::skipped_files_note;

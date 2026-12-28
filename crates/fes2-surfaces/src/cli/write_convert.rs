@@ -1,3 +1,6 @@
+//! Turns `fes create` and `fes patch` arguments into engine requests: parses `key=value` fields
+//! and reads body text from a flag, a file or stdin.
+
 use crate::cli::query_args::{CreateArgs, PatchArgs};
 use fes2_model::{CreateRequest, ErrorCode, FesError, PatchOp, PatchRequest, Request};
 use std::collections::{BTreeMap, BTreeSet};

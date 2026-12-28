@@ -1,3 +1,8 @@
+//! Runs `git` for `fes commit`, retrying while another process holds Git's index lock.
+//!
+//! Also checks that no merge, rebase or similar is in progress, finds deleted entry files by id,
+//! and lists staged paths.
+
 use crate::commit::path::ensure_path_within_kb;
 use crate::library::KbHandle;
 use fes2_model::{EntryId, ErrorCode, FesError};

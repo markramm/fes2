@@ -1,4 +1,4 @@
-//! Copy-pasteable `EXAMPLES` (`after_long_help`) blocks for CLI commands.
+//! The example blocks shown at the end of each command's `--help`.
 
 pub(crate) const ROOT_AFTER_LONG_HELP: &str = "\
 EXAMPLES:

@@ -1,4 +1,5 @@
-//! Contained filesystem read/write helpers for HTTP static asset routes.
+//! Reads and writes asset files for the HTTP asset routes without leaving the KB root. Symlinks
+//! are refused, and a write goes to a temporary file that is then linked or renamed into place.
 
 use crate::daemon::auth::generate_random_hex_token;
 use fes2_model::ErrorCode;

@@ -1,3 +1,9 @@
+//! Watches KB directories for edits made outside the daemon, re-indexes the KBs that changed and
+//! broadcasts an `fs.synced` event for each.
+//!
+//! File events are debounced, and a periodic full sync covers events the OS dropped. Cache files,
+//! `.git/` and any path that passes through a symlink are ignored.
+
 use crate::daemon::events::DaemonEvent;
 use crate::daemon::watch_leases::{
     diff_and_broadcast_leases, is_leases_db_event, snapshot_active_leases,

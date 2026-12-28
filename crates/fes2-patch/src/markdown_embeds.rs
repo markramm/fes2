@@ -1,3 +1,6 @@
+//! Finds `[[wikilinks]]` and `![[embeds]]` on one body line, skipping code spans and escaped
+//! brackets, and tells embeds of asset files apart from embeds of other entries.
+
 use crate::document::RawLine;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

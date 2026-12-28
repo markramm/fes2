@@ -1,3 +1,5 @@
+//! Lists the blockers and dependencies of an item that are not yet in a settled state.
+
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::queue::gates::ClaimableEntryInfo;

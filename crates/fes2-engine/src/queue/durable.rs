@@ -1,3 +1,9 @@
+//! Durable claims: claims recorded in the KB's files (frontmatter and a `.kb/meta/` record), so
+//! workers with separate cache directories see them.
+//!
+//! Reads who holds a claim and whether it has expired, and builds the patch and the records that
+//! release one.
+
 pub(crate) use super::durable_index::{
     active_durable_claim_holder_from_index, inspect_indexed_claim_state,
     item_status_and_claim_ready, latest_indexed_claim_released_after, IndexedClaimQuery,

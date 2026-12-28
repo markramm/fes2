@@ -1,3 +1,6 @@
+//! Totals over the quantities of matched entries: count, sum, average, minimum and maximum for
+//! each `(unit, kind)` pair, so amounts in different units are never added together.
+
 use crate::query::facets::CandidateRow;
 use crate::query::protocol::ProtocolWherePlan;
 use crate::query::protocol_agg::{append_quantity_group_sql, kb_in_sql};
@@ -39,8 +42,8 @@ pub(crate) fn has_summable_quantities_in_kbs(
     }
 }
 
-/// Computes `(unit, kind)`-partitioned rollups over matched entries' `summable` rows (ADR-0007 §4)
-/// in a single bulk SQL query instead of per-entry N+1 lookups.
+/// Computes `(unit, kind)`-partitioned rollups over matched entries' `summable` rows in a single
+/// bulk SQL query instead of per-entry N+1 lookups. See ADR-0007 §4.
 pub(crate) fn compute_quantity_aggregations(
     index: &SqliteIndex,
     searched: &[String],

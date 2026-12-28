@@ -1,4 +1,5 @@
-//! Artifact integrity verification (`fes artifact verify`) and `fes lint` integration.
+//! `fes artifact verify`: hashes the files that the artifact manifest and meta records name, and
+//! reports any that are missing or changed. `fes lint` runs the same check.
 
 use crate::artifact::store::{
     read_artifact_manifest_records, verify_local_blob, ARTIFACTS_MANIFEST_REL,

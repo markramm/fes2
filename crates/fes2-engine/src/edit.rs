@@ -1,4 +1,5 @@
-//! Safe entry resolution and symlink/containment checks for interactive `fes edit`.
+//! Resolves the file that `fes edit` opens in the user's editor. A symlink, a file that is not a
+//! regular file, or a path that resolves outside the KB root is refused.
 
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;

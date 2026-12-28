@@ -1,3 +1,7 @@
+//! File work for `fes migrate`: checks the Git state of the source, copies and merges
+//! `.kb/meta/` ledgers, keeps source and output directories contained, and writes the output
+//! `.fes2-library.toml`.
+
 use crate::migrate::walk::rel_display;
 use crate::migrate::{PreparedEntry, PreparedKb};
 use crate::undo_log::UndoLog;

@@ -1,5 +1,5 @@
-//! YAML 1.2 Core Schema scalar resolution, IEEE-754 float/int lexers, and RFC 3339
-//! offset-datetime canonicalization for `yaml12.rs`.
+//! Resolves one YAML scalar to a JSON value by the YAML 1.2 Core Schema: lexes integers and
+//! floats, and parses plain ISO 8601 date-times for the parser in `yaml12`.
 
 use crate::yaml12::{ParseMode, Yaml12Error, Yaml12Refusal, MAX_SAFE_JCS_INT};
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};

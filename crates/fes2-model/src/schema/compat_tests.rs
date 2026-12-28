@@ -1,3 +1,6 @@
+//! Tests for lenient `kb.yaml` parsing: version fields, strict fields, ignore globs, a null
+//! `types:` block and type aliases.
+
 use super::parse_known_field_type;
 use crate::{ErrorCode, FieldType, KbSchema, CURRENT_META_FORMAT_VERSION};
 

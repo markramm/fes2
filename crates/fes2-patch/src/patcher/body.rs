@@ -1,3 +1,6 @@
+//! Body edits: replace or append to the section under a heading, and replace the block that
+//! carries a `^block-id`, keeping the entry's line endings and the block's marker.
+
 use crate::document::{find_unique_block_in_slice, BlockSpan, HeadingSpan};
 use crate::markdown_scan::{find_trailing_thematic_break_offset, is_closing_fence_line};
 use fes2_model::{EntryId, ErrorCode, FesError};

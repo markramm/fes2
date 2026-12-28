@@ -1,3 +1,6 @@
+//! Text output for `fes orient`: the KB summary, the focal entry with its linked sections, and
+//! what was left out. Also formats an entry as prose only (title, subtitle, body).
+
 use crate::render::sanitize::{
     is_id_or_ref_value, sanitize_terminal_inline as s_in, sanitize_terminal_multiline as s_ml,
 };

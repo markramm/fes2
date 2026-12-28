@@ -1,3 +1,10 @@
+//! `graph.*` predicates in `--where`: `reachable`, `descendants`, `ancestors`, `downstream`,
+//! `upstream` and `cycles`.
+//!
+//! Each predicate is evaluated once, before the main query, into a set of entries that a hit must
+//! be in (or, when negated, must not be in). Also lists a relation's edges and its cycles for
+//! callers outside a query.
+
 use crate::query::graph_algo::{
     bfs_traverse, compute_tarjan_sccs, load_distinct_scope_relations, load_edges_with_via,
     load_relation_meta, resolve_seeds, scope_has_relation_in_index, EdgeTraversal, RelationMetaMap,

@@ -1,4 +1,5 @@
-//! Full DDL for a fresh derived index. Upgrades for older caches live in `schema_upgrade.rs`.
+//! The `CREATE TABLE` statements for a new index database. `upgrade.rs` brings a database written
+//! by an older version up to this shape.
 
 pub(crate) const SCHEMA_DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS idx_kb_state (

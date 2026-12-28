@@ -1,3 +1,8 @@
+//! Lists the KB root paths recorded in a SQLite file, when the file is a FeS2 index database.
+//!
+//! The file is opened read-only. One with no `idx_kb_state` table, such as `leases.db`, is
+//! reported as not an index.
+
 use rusqlite::{Connection, OpenFlags};
 use std::path::{Path, PathBuf};
 

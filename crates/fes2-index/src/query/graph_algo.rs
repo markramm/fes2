@@ -1,3 +1,8 @@
+//! Graph work behind `graph.*` predicates: loads the edges a read scope allows, walks them
+//! breadth-first from seed entries, and finds cycles with Tarjan's algorithm.
+//!
+//! A walk stops adding entries once it has visited `MAX_GRAPH_VISITED` of them.
+
 use crate::protocol::read::scope_in_clause;
 use crate::query::graph::{GraphViaFilter, ScopedEdge};
 use crate::schema::sql::SqliteIndex;

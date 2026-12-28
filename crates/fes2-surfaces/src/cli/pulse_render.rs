@@ -1,4 +1,4 @@
-//! Output formatters for native multi-KB `fes pulse`.
+//! Formats the `fes pulse` report for each output format, including the one-line status summary.
 
 use crate::cli::args::OutputFormat;
 use crate::cli::pulse::PulseReport;

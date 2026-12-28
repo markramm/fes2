@@ -1,3 +1,6 @@
+//! External archive roots declared in `kb.yaml` or `.fes2-library.toml`: a path, a layout kind
+//! and whether it is read-only, with the checks a declaration must pass.
+
 use crate::error::{ErrorCode, FesError};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

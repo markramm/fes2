@@ -1,8 +1,8 @@
-//! ADR-0055 move-only-declared KB preparation for `fes migrate`.
+//! Prepares one KB for `fes migrate`: for each entry, moves the frontmatter fields that `kb.yaml`
+//! declares under `meta_fields:` into meta records.
 //!
-//! Moves ONLY fields and sub-keys explicitly declared in `kb.yaml` `meta_fields:`.
-//! A KB with no `meta_fields:` moves zero frontmatter fields, keeps `version:` unchanged
-//! (`1` stays `1`), and leaves untouched entry bytes identical.
+//! Only declared fields and sub-keys move. A KB with no `meta_fields:` moves nothing, keeps its
+//! `version:` (`1` stays `1`), and keeps the bytes of every entry. See ADR-0055.
 
 use crate::migrate::config::load_kb_migrate_config;
 use crate::migrate::extract::{extract_declared_meta_from_markdown, DeclaredExtractResult};
@@ -19,7 +19,7 @@ use fes2_model::{EntryKey, ErrorCode, FesError, KbSchema, MigrateOutcome, Migrat
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// Prepares a single KB under the ADR-0055 move-only-declared migration policy.
+/// Prepares a single KB for migration, moving only the fields declared under `meta_fields:`.
 pub(crate) fn prepare_kb_declared(
     req: &MigrateRequest,
     kb: &DiscoveredKb,
@@ -161,7 +161,7 @@ fn ledger_collision_key(eid: &str) -> String {
     fes2_model::ledger_casefold_key(eid)
 }
 
-/// N9: pre-scans all Markdown files in the KB to find IDs (or case-folded ledger filenames)
+/// Pre-scans all Markdown files in the KB to find IDs (or case-folded ledger filenames)
 /// shared by more than one file, so migrate refuses to write two files' meta into one ledger.
 fn scan_duplicate_id_groups(
     source_dir: &Path,
