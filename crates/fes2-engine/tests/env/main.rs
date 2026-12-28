@@ -7,30 +7,30 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 #[path = "../common/mod.rs"]
 mod common;
+#[path = "../discover_and_feedback.rs"]
+mod discover_and_feedback;
+#[path = "../import_v1.rs"]
+mod import_v1;
+#[path = "../import_v1_regressions.rs"]
+mod import_v1_regressions;
+#[path = "../large_corpus_engine.rs"]
+mod large_corpus_engine;
+#[path = "../large_corpus_regressions.rs"]
+mod large_corpus_regressions;
 #[path = "../m2b4_review_hardening_verify.rs"]
 mod m2b4_review_hardening_verify;
-#[path = "../m3_5_edge_cases.rs"]
-mod m3_5_edge_cases;
-#[path = "../m3_5_registry_and_templates.rs"]
-mod m3_5_registry_and_templates;
-#[path = "../m3_5_stage3_fixes.rs"]
-mod m3_5_stage3_fixes;
-#[path = "../m3_import_v1.rs"]
-mod m3_import_v1;
-#[path = "../m3_import_v1_stage3.rs"]
-mod m3_import_v1_stage3;
-#[path = "../m3_large_corpus_engine.rs"]
-mod m3_large_corpus_engine;
-#[path = "../m3_large_corpus_stage3.rs"]
-mod m3_large_corpus_stage3;
-#[path = "../m3_registry_and_link_review_fixes.rs"]
-mod m3_registry_and_link_review_fixes;
-#[path = "../m3_registry_toml_edit_and_validation.rs"]
-mod m3_registry_toml_edit_and_validation;
-#[path = "../m3_undolog_and_library_drift.rs"]
-mod m3_undolog_and_library_drift;
-#[path = "../wave1_1_discover_and_feedback.rs"]
-mod wave1_1_discover_and_feedback;
+#[path = "../registry_and_link_regressions.rs"]
+mod registry_and_link_regressions;
+#[path = "../registry_and_templates.rs"]
+mod registry_and_templates;
+#[path = "../registry_and_templates_edge_cases.rs"]
+mod registry_and_templates_edge_cases;
+#[path = "../registry_regressions.rs"]
+mod registry_regressions;
+#[path = "../registry_toml_edit_and_validation.rs"]
+mod registry_toml_edit_and_validation;
+#[path = "../undolog_and_library_drift.rs"]
+mod undolog_and_library_drift;
 
 /// Held by every test in this program. A failed test does not make the others fail.
 pub(crate) fn env_lock() -> MutexGuard<'static, ()> {
