@@ -1,0 +1,1 @@
+A write sent to a daemon that does not answer (a timeout or a closed connection) is no longer run again locally, where it could be applied twice. It fails with `IO_ERROR` and says the daemon may have applied it. Reads still fall back to a local run.

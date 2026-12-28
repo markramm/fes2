@@ -33,13 +33,13 @@ Every CI job passed on `main` at 2bd2586, `Build & Test (windows-latest)` includ
 Four of five CI jobs (`Format, Code Health & Hygiene`, `ubuntu-latest`, `macos-latest`, and `macOS Case-Insensitive FS & Locking`) pass cleanly, while `Build & Test (windows-latest)` is red.
 
 Wave E (`747917a`..`f4c8eb7`) merged PR #3's `cfg(unix)` gates, Waves A–D daemon test gates, initial Windows path/symlink runtime fixes, and the 8 MiB MSVC stack fix (`x86_64-pc-windows-gnu clippy -D warnings` clean). Two CI regressions remain:
-1. `crates/fes2-surfaces/tests/m4_leases_watch_and_daemons_registry.rs` needs `#[cfg(unix)]` gating for Windows daemon tests.
-2. `crates/fes2-surfaces/tests/m3_guest_write_and_no_env.rs:412` fails on Windows and needs runtime investigation/fix.
+1. `crates/fes2-surfaces/tests/leases_watch_and_daemons_registry.rs` needs `#[cfg(unix)]` gating for Windows daemon tests.
+2. `crates/fes2-surfaces/tests/guest_write_and_no_env.rs:412` fails on Windows and needs runtime investigation/fix.
 
 ## Scope
 
-- Gate Unix-only daemon assertions in `m4_leases_watch_and_daemons_registry.rs` with `#[cfg(unix)]` (keeping Windows parity on daemon-less client code).
-- Fix the failing Windows test at `crates/fes2-surfaces/tests/m3_guest_write_and_no_env.rs:412` and any remaining Windows path/lock assumptions surfaced on `windows-latest`.
+- Gate Unix-only daemon assertions in `leases_watch_and_daemons_registry.rs` with `#[cfg(unix)]` (keeping Windows parity on daemon-less client code).
+- Fix the failing Windows test at `crates/fes2-surfaces/tests/guest_write_and_no_env.rs:412` and any remaining Windows path/lock assumptions surfaced on `windows-latest`.
 - Verify `Build & Test (windows-latest)` passes green on `main` without weakening security invariants or protected pins.
 - *(Out of scope for this ticket: porting `fes2 serve` daemon token generation from `/dev/urandom` to `getrandom` and replacing Unix `socketpair` in the HTTP test harness for full Windows daemon support.)*
 

@@ -42,7 +42,7 @@ Three architectural needs clarify how FeS2 sits underneath applications and upst
   - A typed event stream (SSE / WebSocket) notifying connected apps and UIs on entry, `.kb/meta/`, or lease changes;
   - Both Streamable HTTP `/mcp` (alongside stdio `fes2 mcp`) and `/api/v2/*` REST routes over the single `Engine::execute` chokepoint.
 - **Zero-ceremony CLI fallback & remote mode:**
-  - When a matching local daemon socket is active, CLI invocations (`fes` / `fes2`) route through it with zero directory stat-walks; when stopped (CI, fresh clone, offline sandbox), CLI opens the local SQLite WAL directly using the identical request/outcome semantics.
+  - When a matching local daemon socket is active, CLI invocations (`fes` / `fes2`) route through it with zero directory stat-walks; when stopped (CI, fresh clone, offline sandbox), CLI opens the local SQLite WAL directly using the identical request/outcome semantics. ^daemon-cli-fallback
   - When `FES2_URL` (or `--remote`) is set, CLI operates purely as a thin client over HTTPS/Tailscale with zero local disk access.
 - **Wire-serializable contract & explicit `Principal` context:**
   - `Request` implements `Serialize + Deserialize` and daemon/RPC responses wrap `Outcome` in a tagged envelope (`kind` + payload).

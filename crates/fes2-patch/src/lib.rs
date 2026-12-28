@@ -1,6 +1,8 @@
-//! Pure byte-preserving YAML/Markdown span patcher and `.kb/meta/` JSONL codec.
+//! Parses an entry's Markdown and frontmatter and applies patch operations to its text, changing
+//! only the bytes an operation names. Also hashes the text a meta record is anchored to, and
+//! reads and writes `.kb/meta/` JSONL lines.
 //!
-//! Zero filesystem or SQLite I/O: operates strictly on in-memory `&str` buffers.
+//! Nothing here touches the filesystem or the index: every function works on in-memory strings.
 
 pub mod anchor;
 pub mod document;
@@ -8,13 +10,6 @@ mod frontmatter_scan;
 mod markdown_embeds;
 mod markdown_scan;
 pub mod patcher;
-mod patcher_body;
-mod patcher_list;
-mod patcher_list_split;
-mod patcher_list_split_flow;
-#[cfg(test)]
-mod patcher_tests;
-mod patcher_wikilinks;
 pub mod yaml_emit;
 
 pub use anchor::{
@@ -28,12 +23,12 @@ pub use document::{
     FrontmatterKeySpan, HeadingSpan, ParsedEntry, WikilinkRef,
 };
 pub use markdown_embeds::AssetEmbedRef;
+pub use patcher::list_split::try_surgical_strip_list_item_subkeys;
 pub use patcher::{
     apply_patch_ops, qualify_bare_wikilinks, render_unified_diff,
     verify_untouched_frontmatter_keys, LazyParsedEntry, PatchedDocument, RewrittenWikilinks,
     WikilinkResolution, WikilinkRewrite,
 };
-pub use patcher_list_split::try_surgical_strip_list_item_subkeys;
 pub use yaml_emit::{
     create_entry_markdown, format_yaml_key, format_yaml_scalar, format_yaml_top_level_field,
     NewEntrySpec,

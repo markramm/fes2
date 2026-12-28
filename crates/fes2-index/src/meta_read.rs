@@ -1,5 +1,8 @@
-use crate::schema_sql::SqliteIndex;
-use crate::sync_entry::{dt_to_sortable_ns, sql_err};
+//! Reads of indexed `.kb/meta/` records: the most recent records across KBs, and one entry's
+//! records in ledger order.
+
+use crate::schema::sql::SqliteIndex;
+use crate::sync::entry::{dt_to_sortable_ns, sql_err};
 use chrono::{DateTime, Utc};
 use fes2_model::{FesError, MetaRecord, PulseEvent};
 use rusqlite::{params_from_iter, types::Value as SqlValue};

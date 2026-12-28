@@ -1,4 +1,6 @@
-//! Declarative protocol slot-binding validators and entry projection engines (ADR-0002).
+//! Checks the protocol bindings each type declares in `kb.yaml` against that type's fields,
+//! evaluates `claimable` ready-gates for lint, and projects an entry's frontmatter into the rows
+//! the index stores for each protocol. See ADR-0002.
 
 use fes2_model::{
     param_bounds::rank_suggestions, ErrorCode, FesError, FieldType, KbSchema, LintFinding,
@@ -7,18 +9,17 @@ use fes2_model::{
 use fes2_patch::ParsedEntry;
 
 pub mod project;
-mod project_connective;
-mod project_helpers;
 
+pub use project::normalize::{normalize_address, parse_temporal_bounds};
+pub use project::verification::{
+    is_kb_self_citation_ref, is_kb_self_citation_ref_with_kbs, is_promoting_verification,
+    is_promoting_verification_with_kbs,
+};
 pub use project::{
     project_entry_protocols, project_entry_protocols_with_context,
     project_entry_protocols_with_policy, AliasRow, EdgeRow, HubSpokeRow, IdentifierRow,
     LocationRow, ProtocolProjections, QuantityRow, TemporalRow, VerificationEvalContext,
     VerificationRow,
-};
-pub use project_helpers::{
-    is_kb_self_citation_ref, is_kb_self_citation_ref_with_kbs, is_promoting_verification,
-    is_promoting_verification_with_kbs, normalize_address, parse_temporal_bounds,
 };
 
 pub const KNOWN_PROTOCOLS: &[&str] = &[
@@ -33,7 +34,7 @@ pub const KNOWN_PROTOCOLS: &[&str] = &[
     "synthesizing",
 ];
 
-/// Read-only index lookup abstraction so `fes2-protocols` stays decoupled from `fes2-index` (ADR-0006 §1).
+/// The one index read lint gates need, as a trait so this crate does not depend on `fes2-index`.
 pub trait LintIndexLookup {
     fn scalar_field_value(&self, kb: &str, id: &str, field: &str) -> Option<String>;
 }
@@ -224,7 +225,8 @@ fn validate_quantity_and_claimable_slots(
     Ok(())
 }
 
-/// Evaluates declarative `claimable` ready-gates during `fes2 lint` (e.g., `has_section:Acceptance Criteria`, `no_unresolved_blockers`).
+/// Evaluates the ready-gates a `claimable` binding declares, during `fes2 lint`: for example
+/// `has_section:Acceptance Criteria` and `no_unresolved_blockers`.
 pub fn lint_protocol_gates(
     index: &dyn LintIndexLookup,
     kb: &str,

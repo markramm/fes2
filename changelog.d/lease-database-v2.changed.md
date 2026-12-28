@@ -1,0 +1,1 @@
+The lease database (`leases.db`) moves to version 2. The first v0.1.1 command that uses leases drops the active ones, so workers must claim again. After that, v0.1.0 refuses to open the same cache directory: upgrade every `fes` on the machine together and restart any running `fes serve`.

@@ -1,8 +1,9 @@
-//! Pure-Rust YAML 1.2 Core Schema deserialization and block-style serialization.
+//! Reads YAML 1.2 (Core Schema) into `serde_json::Value` or any `Deserialize` type, and writes
+//! values back as block-style YAML.
 //!
-//! Backed solely by `yaml-rust2` (via `crate::yaml12`), eliminating `serde_yaml` and its
-//! unmaintained C dependency `unsafe-libyaml` while keeping every crate on one YAML stack
-//! and `serde_json::Value` as the sole dynamic value representation.
+//! Parsing goes through `crate::yaml12`, which is built on `yaml-rust2`. Every crate therefore
+//! shares one YAML stack with `serde_json::Value` as the only dynamic value type, and none
+//! needs `serde_yaml` or its unmaintained C dependency `unsafe-libyaml`.
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;

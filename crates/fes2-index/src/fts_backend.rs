@@ -1,9 +1,15 @@
+//! Full-text search over SQLite FTS5, ranked by BM25.
+//!
+//! The query text is parsed into terms, quoted phrases, `AND`, `OR`, `NOT` and parentheses, then
+//! rewritten as an FTS5 expression. When a query that requires several terms finds nothing, the
+//! terms are retried joined by `OR` and the result is marked as relaxed.
+
 use crate::query::{LexicalCandidate, LexicalSearchResult, SearchBackend};
-use crate::schema_sql::SqliteIndex;
+use crate::schema::sql::SqliteIndex;
 use fes2_model::{ErrorCode, FesError};
 use rusqlite::{params_from_iter, types::Value as SqlValue};
 
-/// Milestone 1 bundled SQLite `FTS5` BM25 lexical retrieval leg.
+/// Full-text search backend: SQLite `FTS5` with BM25 ranking.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct FtsSearchBackend;
 

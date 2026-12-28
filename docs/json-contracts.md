@@ -37,7 +37,11 @@ All structured surfaces serialize `FesError` with `SCREAMING_SNAKE_CASE` error c
 
 ## 2. HTTP `/api/v2/rpc` & Unix Socket `RpcEnvelope`
 
-Requests use tagged `{"op": "<snake_case>", "params": { ... }}` JSON:
+Requests use tagged `{"op": "<snake_case>", "params": { ... }}` JSON. A field in `params` that the op does not define fails with `INVALID_ARGUMENT` and names the field; it is never ignored, so `expectHash` for `expect_hash` cannot skip a conflict check.
+
+The CLI sends a request to a running daemon when it finds one. If the request was sent and no answer came back (a timeout, a closed connection), a read runs again locally. A write does not: it fails with `IO_ERROR`, `retryable: false`, and a message that the daemon may have applied it, so the caller checks before retrying.
+
+Ops and their params:
 
 - **Query (`op: "query"`):**
   - `mode`: `"lexical"` (default) | `"semantic"` | `"hybrid"`
@@ -141,6 +145,7 @@ On failure, `ok` is `false`, `kind`/`result` are omitted, and `error` holds the 
   - `truncated_by`: explicit truncation reason when hits were capped (`"limit"`, `"offset"`, or `"facets_only"`), omitted when null.
   - `body_truncated_by_model` (on both `EntryHit` and `QueryOutcome`, omitted when `false`): `true` when semantic/hybrid embedding or cross-encoder reranking windowed/chunked a hit's body beyond the single-passage model cap.
 - `unreadable_kbs`: `[{ "kb": "...", "path": "...", "error_code": "PERMISSION_DENIED", "reason": "..." }]` (omitted when empty; strictly filtered by `ReadScope`).
+- `skipped_files`: `["<kb>:<path>"]`, the entry files in the searched KBs that could not be parsed, so no hit can come from them (omitted when empty; filtered by `ReadScope`). `queue ready` (`QueueReadyOutcome`) has the same field. `lint` gives the error for each file.
 
 ---
 

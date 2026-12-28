@@ -8,7 +8,7 @@ kind: feature
 milestone: M4
 priority: high
 rank: 27
-status: review
+status: done
 subtask_of: m4-api-ui-readiness-and-public-launch
 touches:
   - fes2-surfaces

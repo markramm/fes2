@@ -4,7 +4,7 @@ Single-switch checklist for updating repository metadata, package manifests, rel
 
 ## Pre-Transfer Audit
 
-List every remaining reference (current baseline: 47 occurrences across 24 files):
+List every remaining reference:
 
 ```bash
 git grep -n "markramm/fes2"
@@ -22,6 +22,9 @@ git grep -n "markramm/fes2"
 - `scripts/render-homebrew-formula.py` — Homebrew formula repo constant
 - `scripts/tests/test_install_sh.py` — expected URLs in unit tests
 
+### Agent Skill
+- `skills/fes2/SKILL.md` and `crates/fes2-surfaces/src/setup_skill_templates.rs` — install link; the two must stay the same text
+
 ### GitHub Templates & Community Files
 - `.github/ISSUE_TEMPLATE/bug_report.yml`
 - `.github/ISSUE_TEMPLATE/config.yml`
@@ -32,13 +35,14 @@ git grep -n "markramm/fes2"
 
 ### Public Docs
 - `README.md` — install commands (`curl`, `cargo binstall`, `brew tap`, `cargo install`), badges, and links
+- `docs/README.md`
 - `docs/agent-integrations.md`
 - `docs/api-versioning.md`
 - `docs/fes-lint-action.md` — `uses:` example pointing at `pyrite-wiki/fes2/.github/actions/fes-lint@<tag>`
 
 ### Leave As Historical (Optional Review)
-- `changelog.d/homebrew-prebuilt.changed.md`
-- `kb/backlog/*.md` (5 files referencing the original repo slug in historical context)
+- `changelog.d/*.md`
+- `kb/backlog/*.md`
 
 ## Single-Switch Update Command (Run on a Transfer Branch)
 

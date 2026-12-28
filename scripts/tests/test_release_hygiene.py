@@ -504,6 +504,67 @@ class TestProtectedPins(unittest.TestCase):
             payload = json.loads(res.stdout)
             self.assertTrue(any("removed guards pin" in err for err in payload["diff"]["errors"]))
 
+    def _rename_guard(self, repo: pathlib.Path, *, pin_new_path_as: str | None, drop_test: bool = False) -> None:
+        guard = repo / "tests" / "security_guard.rs"
+        if drop_test:
+            # Enough tests that git still sees a rename after one is dropped.
+            extra = "".join(f"\n#[test]\nfn extra_guard_{i}() {{\n    assert!(true);\n}}\n" for i in range(8))
+            guard.write_text(guard.read_text(encoding="utf-8") + extra, encoding="utf-8")
+            git_commit_all(repo, ["tests/security_guard.rs"], "add guard tests")
+        run_cmd(["git", "mv", "tests/security_guard.rs", "tests/path_guard.rs"], cwd=repo)
+        if drop_test:
+            moved = repo / "tests" / "path_guard.rs"
+            src = moved.read_text(encoding="utf-8")
+            dropped = "\n#[test]\nfn extra_guard_7() {\n    assert!(true);\n}\n"
+            assert dropped in src
+            moved.write_text(src.replace(dropped, ""), encoding="utf-8")
+        manifest_path = repo / "scripts" / "protected_pins.json"
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        data["guards"] = []
+        if pin_new_path_as is not None:
+            data[pin_new_path_as].append("tests/path_guard.rs")
+        manifest_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        git_commit_all(repo, ["scripts/protected_pins.json", "tests/path_guard.rs"], "rename guard")
+
+    def _diff_last_commit(self, repo: pathlib.Path) -> tuple[int, dict]:
+        res = run_cmd(
+            [sys.executable, str(CHECK_PINS), "--repo-root", str(repo), "--diff", "HEAD~1..HEAD", "--format", "json"]
+        )
+        return res.returncode, json.loads(res.stdout)
+
+    def test_diff_allows_renaming_a_pin_when_the_manifest_follows_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._make_pins_repo(pathlib.Path(tmp))
+            self._rename_guard(repo, pin_new_path_as="guards")
+            code, payload = self._diff_last_commit(repo)
+            self.assertEqual(code, 0, msg=payload["diff"]["errors"])
+            touched = payload["diff"]["touched_pins"]
+            self.assertEqual([(t["old_path"], t["path"]) for t in touched], [("tests/security_guard.rs", "tests/path_guard.rs")])
+
+    def test_diff_blocks_a_renamed_pin_that_lost_a_test(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._make_pins_repo(pathlib.Path(tmp))
+            self._rename_guard(repo, pin_new_path_as="guards", drop_test=True)
+            code, payload = self._diff_last_commit(repo)
+            self.assertNotEqual(code, 0)
+            self.assertTrue(any("removed #[test] function" in err for err in payload["diff"]["errors"]))
+
+    def test_diff_blocks_a_renamed_pin_the_manifest_dropped(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._make_pins_repo(pathlib.Path(tmp))
+            self._rename_guard(repo, pin_new_path_as=None)
+            code, payload = self._diff_last_commit(repo)
+            self.assertNotEqual(code, 0)
+            self.assertTrue(any("removed guards pin" in err for err in payload["diff"]["errors"]))
+
+    def test_diff_blocks_a_renamed_pin_moved_to_another_kind(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._make_pins_repo(pathlib.Path(tmp))
+            self._rename_guard(repo, pin_new_path_as="contract_tests")
+            code, payload = self._diff_last_commit(repo)
+            self.assertNotEqual(code, 0)
+            self.assertTrue(any("removed guards pin" in err for err in payload["diff"]["errors"]))
+
 
 class TestReleaseScript(unittest.TestCase):
     def test_dry_run_succeeds_against_real_repo(self) -> None:

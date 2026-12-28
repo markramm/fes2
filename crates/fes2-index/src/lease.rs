@@ -1,5 +1,11 @@
-use crate::schema_sql::SqliteIndex;
-use crate::sync_entry::sql_err;
+//! Leases on queue entries: claim, heartbeat, release and list.
+//!
+//! A lease records which worker holds an entry and when the hold expires; an expired lease counts
+//! as absent. Leases are keyed by KB root and entry id, and are stored apart from the per-KB index
+//! (in `leases.db` for an index on disk).
+
+use crate::schema::sql::SqliteIndex;
+use crate::sync::entry::sql_err;
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use fes2_model::{
     param_bounds::validate_lease_ttl_secs, ErrorCode, FesError, LeaseRecord, LeaseScope,
@@ -349,7 +355,7 @@ impl SqliteIndex {
     }
 
     pub fn active_lease_for(&self, key: &LeaseKey<'_>) -> Result<Option<LeaseRecord>, FesError> {
-        let Some(conn) = self.lease_conn_ref() else {
+        let Some(conn) = self.lease_conn_ref()? else {
             return Ok(None);
         };
         let row_opt = conn
@@ -377,7 +383,7 @@ impl SqliteIndex {
         &self,
         kb_roots: &[(&str, &str)],
     ) -> Result<Vec<LeaseRecord>, FesError> {
-        let Some(conn) = self.lease_conn_ref() else {
+        let Some(conn) = self.lease_conn_ref()? else {
             return Ok(Vec::new());
         };
         let mut stmt = conn
