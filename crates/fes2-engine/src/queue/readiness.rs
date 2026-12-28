@@ -8,8 +8,8 @@ use crate::validate::validate_entry_fields;
 use chrono::Utc;
 use fes2_index::SqliteIndex;
 use fes2_model::{
-    is_default_settled_status, split_entry_ref, Capability, EntryId, MetaRecord, QueueItem,
-    TypeSpec,
+    is_default_settled_status, split_entry_ref, Capability, EntryId, EntryKey, MetaRecord,
+    QueueItem, TypeSpec,
 };
 use fes2_patch::parse_entry_lenient;
 
@@ -20,10 +20,7 @@ pub(crate) fn blocker_is_settled(
     bkb: &str,
     bid: &str,
 ) -> bool {
-    if let Some((btype, bstatus)) = collected
-        .status_by_ref
-        .get(&(bkb.to_owned(), bid.to_owned()))
-    {
+    if let Some((btype, bstatus)) = collected.status_by_ref.get(&EntryKey::new(bkb, bid)) {
         return collected
             .settled_by_type
             .get(&(bkb.to_owned(), btype.clone()))
@@ -72,11 +69,11 @@ pub(crate) fn dep_is_settled_or_absent(
     dkb: &str,
     did: &str,
 ) -> bool {
-    let key = (dkb.to_owned(), did.to_owned());
+    let key = EntryKey::new(dkb, did);
     if let Some((dtype, _)) = collected.status_by_ref.get(&key) {
         let is_work_item = collected
             .slots_by_type
-            .contains_key(&(key.0, dtype.clone()));
+            .contains_key(&(key.kb, dtype.clone()));
         return !is_work_item || blocker_is_settled(scoped, index, collected, dkb, did);
     }
     let Ok(dep_kb) = scoped.resolve_kb_for(Some(dkb), Capability::Read) else {
@@ -104,7 +101,7 @@ pub(crate) fn has_unresolved_blocker(
     }
     if let Some(deps) = collected
         .depends_on_by_ref
-        .get(&(item.kb.clone(), item.id.clone()))
+        .get(&EntryKey::new(item.kb.clone(), item.id.clone()))
     {
         for raw_dep in deps {
             let (kb_opt, did) = split_entry_ref(raw_dep);
@@ -218,7 +215,7 @@ pub(crate) fn is_item_ready(
     }
     if collected
         .parked_by_ref
-        .contains_key(&(item.kb.clone(), item.id.clone()))
+        .contains_key(&EntryKey::new(item.kb.clone(), item.id.clone()))
     {
         return false;
     }
@@ -230,7 +227,7 @@ pub(crate) fn is_item_ready(
     }
     if collected
         .excluded_by_ref
-        .contains_key(&(item.kb.clone(), item.id.clone()))
+        .contains_key(&EntryKey::new(item.kb.clone(), item.id.clone()))
     {
         return false;
     }
@@ -245,7 +242,7 @@ pub(crate) fn is_item_ready(
         Some(slots) => {
             let indexed_claim = collected
                 .durable_claims
-                .get(&(item.kb.clone(), item.id.clone()));
+                .get(&EntryKey::new(item.kb.clone(), item.id.clone()));
             if !crate::queue::durable::item_status_and_claim_ready(
                 scoped,
                 index,

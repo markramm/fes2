@@ -5,7 +5,7 @@ use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::read::not_found::{entry_not_found_in_library, with_letter_case_hint};
 use fes2_index::SqliteIndex;
-use fes2_model::{Capability, ErrorCode, FesError};
+use fes2_model::{Capability, EntryKey, ErrorCode, FesError};
 use std::collections::BTreeSet;
 
 fn is_md_path_ref(raw: &str) -> bool {
@@ -188,7 +188,7 @@ pub(crate) fn locate_indexed_entry(
     kb_opt: Option<&str>,
     raw_id: &str,
     cap: Capability,
-) -> Result<(String, String), FesError> {
+) -> Result<EntryKey, FesError> {
     let (prefix_kb, split_tail) = fes2_model::split_entry_ref(raw_id);
     let prefix_is_accessible = prefix_kb.is_some_and(|pkb| {
         ensure_indexed_kb_accessible(scoped, index, pkb, Capability::Read).is_ok()
@@ -215,21 +215,24 @@ pub(crate) fn locate_indexed_entry(
     }
     if is_md_path_ref(id_or_path) {
         let rel_path = normalize_rel_path_ref(id_or_path);
-        let path_matches: Vec<(String, String)> = permitted_kbs
+        let path_matches: Vec<EntryKey> = permitted_kbs
             .iter()
             .filter_map(|kb| {
                 index
                     .entry_id_by_rel_path(kb, &rel_path)
-                    .map(|eid| (kb.clone(), eid))
+                    .map(|eid| EntryKey::new(kb.clone(), eid))
             })
             .collect();
         if path_matches.len() == 1 {
-            let (kb, eid) = path_matches[0].clone();
+            let EntryKey { kb, id: eid } = path_matches[0].clone();
             scoped.require_capability(&kb, cap)?;
             return verify_indexed_path_matches_primary(index, &kb, &eid, &rel_path);
         }
         if path_matches.len() > 1 {
-            let cands: Vec<String> = path_matches.into_iter().map(|(kb, _)| kb).collect();
+            let cands: Vec<String> = path_matches
+                .into_iter()
+                .map(|EntryKey { kb, .. }| kb)
+                .collect();
             return Err(FesError::new(
                 ErrorCode::InvalidArgument,
                 format!(
@@ -348,7 +351,7 @@ fn resolve_single_indexed_kb(
     index: &SqliteIndex,
     kb: &str,
     id_or_path: &str,
-) -> Result<(String, String), FesError> {
+) -> Result<EntryKey, FesError> {
     if is_md_path_ref(id_or_path) {
         let rel_path = normalize_rel_path_ref(id_or_path);
         if let Some(eid) = index.entry_id_by_rel_path(kb, &rel_path) {
@@ -364,7 +367,7 @@ fn resolve_single_indexed_kb(
             );
             Err(with_letter_case_hint(err, index, [kb], id_or_path))
         }
-        [_only] => Ok((kb.to_owned(), id_or_path.to_owned())),
+        [_only] => Ok(EntryKey::new(kb, id_or_path)),
         many => Err(ambiguous_id_error(kb, id_or_path, many)),
     }
 }
@@ -374,9 +377,9 @@ fn verify_indexed_path_matches_primary(
     kb: &str,
     entry_id: &str,
     rel_path: &str,
-) -> Result<(String, String), FesError> {
+) -> Result<EntryKey, FesError> {
     if index.entry_rel_path(kb, entry_id).as_deref() == Some(rel_path) {
-        return Ok((kb.to_owned(), entry_id.to_owned()));
+        return Ok(EntryKey::new(kb, entry_id));
     }
     Err(FesError::new(
         ErrorCode::NotFound,

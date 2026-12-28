@@ -5,8 +5,8 @@ pub(crate) mod sql;
 
 use crate::schema::sql::SqliteIndex;
 use fes2_model::{
-    CompromisedDep, EpistemicPolicySpec, EpistemicState, EpistemicSummary, ErrorCode, FesError,
-    MetaRecord, ReadScope,
+    CompromisedDep, EntryKey, EpistemicPolicySpec, EpistemicState, EpistemicSummary, ErrorCode,
+    FesError, MetaRecord, ReadScope,
 };
 use fes2_patch::collapse_ascii_whitespace;
 use rusqlite::params;
@@ -282,15 +282,15 @@ fn find_compromised_premises(
     scope: &ReadScope,
 ) -> Result<Vec<CompromisedDep>, FesError> {
     let conn = index.connection();
-    let mut visited_visible: BTreeSet<(String, String)> = BTreeSet::new();
-    let mut visited_restricted: BTreeSet<(String, String)> = BTreeSet::new();
-    visited_visible.insert((root_kb.to_owned(), root_id.to_owned()));
+    let mut visited_visible: BTreeSet<EntryKey> = BTreeSet::new();
+    let mut visited_restricted: BTreeSet<EntryKey> = BTreeSet::new();
+    visited_visible.insert(EntryKey::new(root_kb, root_id));
     let mut queue: VecDeque<(String, String, bool)> = VecDeque::new();
 
     for (dep_kb, dep_id, via_kb) in outgoing_dependencies(conn, root_kb, root_id)? {
         let is_restricted =
             !scope.contains(&dep_kb) || via_kb.as_deref().is_some_and(|v| !scope.contains(v));
-        let key = (dep_kb.clone(), dep_id.clone());
+        let key = EntryKey::new(dep_kb.clone(), dep_id.clone());
         let inserted = if is_restricted {
             !visited_visible.contains(&key) && visited_restricted.insert(key)
         } else {
@@ -302,8 +302,8 @@ fn find_compromised_premises(
     }
 
     let mut visible_compromised = Vec::new();
-    let mut visible_compromised_keys: BTreeSet<(String, String)> = BTreeSet::new();
-    let mut restricted_failures: Vec<((String, String), EpistemicState)> = Vec::new();
+    let mut visible_compromised_keys: BTreeSet<EntryKey> = BTreeSet::new();
+    let mut restricted_failures: Vec<(EntryKey, EpistemicState)> = Vec::new();
     while let Some((dep_kb, dep_id, is_restricted)) = queue.pop_front() {
         let exists: bool = conn
             .query_row(
@@ -314,7 +314,7 @@ fn find_compromised_premises(
             .unwrap_or(false);
         if !exists {
             if !is_restricted {
-                visible_compromised_keys.insert((dep_kb.clone(), dep_id.clone()));
+                visible_compromised_keys.insert(EntryKey::new(dep_kb.clone(), dep_id.clone()));
                 visible_compromised.push(CompromisedDep {
                     kb: dep_kb,
                     id: dep_id,
@@ -332,9 +332,10 @@ fn find_compromised_premises(
         let signals = load_direct_signals(index, &dep_kb, &dep_id, sig_scope)?;
         if let Some((fail_state, reason)) = signals.local_failure_state() {
             if is_restricted {
-                restricted_failures.push(((dep_kb.clone(), dep_id.clone()), fail_state));
+                restricted_failures
+                    .push((EntryKey::new(dep_kb.clone(), dep_id.clone()), fail_state));
             } else {
-                visible_compromised_keys.insert((dep_kb.clone(), dep_id.clone()));
+                visible_compromised_keys.insert(EntryKey::new(dep_kb.clone(), dep_id.clone()));
                 visible_compromised.push(CompromisedDep {
                     kb: dep_kb.clone(),
                     id: dep_id.clone(),
@@ -347,7 +348,7 @@ fn find_compromised_premises(
             let next_restricted = is_restricted
                 || !scope.contains(&next_kb)
                 || next_via.as_deref().is_some_and(|v| !scope.contains(v));
-            let key = (next_kb.clone(), next_id.clone());
+            let key = EntryKey::new(next_kb.clone(), next_id.clone());
             let should_enqueue = if next_restricted {
                 !visited_visible.contains(&key) && visited_restricted.insert(key)
             } else {
@@ -368,8 +369,8 @@ fn find_compromised_premises(
 
 fn append_redacted_compromised_premises(
     visible: &mut Vec<CompromisedDep>,
-    visible_keys: &BTreeSet<(String, String)>,
-    restricted_failures: Vec<((String, String), EpistemicState)>,
+    visible_keys: &BTreeSet<EntryKey>,
+    restricted_failures: Vec<(EntryKey, EpistemicState)>,
 ) {
     let mut seen_redacted_states: BTreeSet<EpistemicState> = BTreeSet::new();
     for (key, fail_state) in restricted_failures {

@@ -8,7 +8,7 @@ use crate::validate::{
 };
 use fes2_index::SqliteIndex;
 use fes2_model::{
-    split_entry_ref, ErrorCode, FesError, FieldType, FieldViolation, PatchOp, TypeSpec,
+    split_entry_ref, EntryKey, ErrorCode, FesError, FieldType, FieldViolation, PatchOp, TypeSpec,
     UNIVERSAL_OPTIONAL_FIELDS, UNIVERSAL_REQUIRED_FIELDS,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -441,13 +441,16 @@ fn build_missing_link_suggestion(
     if is_bare {
         let matches = index.resolve_link_target_across_scope(source_kb, raw_id, scope);
         match matches.as_slice() {
-            [(other_kb, resolved_id)] => {
+            [EntryKey {
+                kb: other_kb,
+                id: resolved_id,
+            }] => {
                 return format!(
                     "Qualify as '{other_kb}:{resolved_id}', create '{target_kb}:{raw_id}' first, or pass --force to allow a forward link."
                 );
             }
             many if many.len() > 1 => {
-                let cands: Vec<&str> = many.iter().map(|(kb, _)| kb.as_str()).collect();
+                let cands: Vec<&str> = many.iter().map(|EntryKey { kb, .. }| kb.as_str()).collect();
                 return format!(
                     "Disambiguate as '<kb>:{raw_id}' across [{}], or pass --force to allow a forward link.",
                     cands.join(", ")

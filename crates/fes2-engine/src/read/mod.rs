@@ -16,8 +16,8 @@ use fes2_index::{
     SemanticQueryContext, SqliteIndex,
 };
 use fes2_model::{
-    is_detail_field, Capability, EntryId, EntryProjection, ErrorCode, FesError, GetRequest,
-    KbSchema, MetaAnchorTarget, MetaListRequest, MetaOutcome, MetaRecordWithStatus,
+    is_detail_field, Capability, EntryId, EntryKey, EntryProjection, ErrorCode, FesError,
+    GetRequest, KbSchema, MetaAnchorTarget, MetaListRequest, MetaOutcome, MetaRecordWithStatus,
     NeighborsOutcome, NeighborsRequest, QueryOutcome, QueryRequest, ReadScope, SectionOutcome,
     SectionRequest,
 };
@@ -140,8 +140,10 @@ pub fn exec_get(
         outline: req.outline,
     };
     if req.from_index {
-        let (kb_name, clean_id) =
-            locate_indexed_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Read)?;
+        let EntryKey {
+            kb: kb_name,
+            id: clean_id,
+        } = locate_indexed_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Read)?;
         let mut proj =
             load_entry_projection_from_index_with_opts(scoped, index, &kb_name, &clean_id, opts)?;
         if req.with_meta_fields {

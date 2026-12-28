@@ -1,5 +1,6 @@
 //! Worker claim leases on queue entries, and where each one is recorded.
 
+use crate::entry_key::EntryKey;
 use chrono::{DateTime, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -38,4 +39,11 @@ pub struct LeaseRecord {
     pub expires_at: DateTime<Utc>,
     #[serde(default)]
     pub scope: LeaseScope,
+}
+
+impl LeaseRecord {
+    /// The entry this lease is on.
+    pub fn key(&self) -> EntryKey {
+        EntryKey::new(self.kb.as_str(), self.id.as_str())
+    }
 }

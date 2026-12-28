@@ -7,7 +7,7 @@ use crate::queue::readiness::has_unresolved_blocker;
 use crate::queue::rules::build_queue_item_from_row;
 use crate::queue::slots::{claimable_slots_for, ClaimableSlots};
 use fes2_index::{list_entries_with_epistemic_by_types, SqliteIndex};
-use fes2_model::{Capability, FesError, LeaseRecord, QueueItem};
+use fes2_model::{Capability, EntryKey, FesError, LeaseRecord, QueueItem};
 use std::collections::{HashMap, HashSet};
 
 pub(crate) fn target_handles<'a>(
@@ -55,10 +55,8 @@ pub(crate) fn collect_queue(
     let mut active_leases = index.list_active_leases_for_roots(&kb_roots)?;
     let durable_claims = index.list_durable_claims_for_kbs(&kb_names)?;
     set_indexed_lease_scopes(&mut active_leases, &durable_claims);
-    let lease_map: HashMap<(String, String), LeaseRecord> = active_leases
-        .iter()
-        .map(|l| ((l.kb.clone(), l.id.clone()), l.clone()))
-        .collect();
+    let lease_map: HashMap<EntryKey, LeaseRecord> =
+        active_leases.iter().map(|l| (l.key(), l.clone())).collect();
 
     let mut settled_by_type = HashMap::new();
     let mut slots_by_type = HashMap::new();
@@ -68,7 +66,7 @@ pub(crate) fn collect_queue(
     let mut excluded_by_ref = HashMap::new();
     let mut items = Vec::new();
 
-    let mut valid_leases: HashSet<(String, String)> = HashSet::new();
+    let mut valid_leases: HashSet<EntryKey> = HashSet::new();
     for h in handles {
         let relevant_types = register_kb_queue_types(h, &mut settled_by_type, &mut slots_by_type);
         if relevant_types.is_empty() {
@@ -78,26 +76,23 @@ pub(crate) fn collect_queue(
         for row in list_entries_with_epistemic_by_types(index, h.name(), &relevant_types, &scope)? {
             let key = (h.name().to_owned(), row.entry_type.clone());
             if let Some(slots) = slots_by_type.get(&key) {
-                let eid = row.id.clone();
+                let entry = EntryKey::new(h.name(), row.id.clone());
                 let etype = row.entry_type.clone();
-                let lease = lease_map.get(&(h.name().to_owned(), eid.clone())).cloned();
-                let indexed_claim = durable_claims.get(&(h.name().to_owned(), eid.clone()));
+                let lease = lease_map.get(&entry).cloned();
+                let indexed_claim = durable_claims.get(&entry);
                 let built = build_queue_item_from_row(h, row, slots, lease, indexed_claim);
                 if built.item.lease.is_some() {
-                    valid_leases.insert((h.name().to_owned(), eid.clone()));
+                    valid_leases.insert(entry.clone());
                 }
-                status_by_ref.insert(
-                    (h.name().to_owned(), eid.clone()),
-                    (etype, built.item.disk_status.clone()),
-                );
+                status_by_ref.insert(entry.clone(), (etype, built.item.disk_status.clone()));
                 if !built.depends_on.is_empty() {
-                    depends_on_by_ref.insert((h.name().to_owned(), eid.clone()), built.depends_on);
+                    depends_on_by_ref.insert(entry.clone(), built.depends_on);
                 }
                 if let Some(parked) = built.parked_awaiting {
-                    parked_by_ref.insert((h.name().to_owned(), eid.clone()), parked);
+                    parked_by_ref.insert(entry.clone(), parked);
                 }
                 if !built.exclusion_reasons.is_empty() {
-                    excluded_by_ref.insert((h.name().to_owned(), eid), built.exclusion_reasons);
+                    excluded_by_ref.insert(entry, built.exclusion_reasons);
                 }
                 items.push(built.item);
             } else if let Some(sm) = h
@@ -109,7 +104,7 @@ pub(crate) fn collect_queue(
                     serde_json::from_str(&row.fields_json).unwrap_or_default();
                 if let Some(status) = fields.get(&sm.field).and_then(serde_json::Value::as_str) {
                     status_by_ref.insert(
-                        (h.name().to_owned(), row.id),
+                        EntryKey::new(h.name(), row.id),
                         (row.entry_type, status.to_owned()),
                     );
                 }
@@ -119,7 +114,7 @@ pub(crate) fn collect_queue(
 
     let active_leases: Vec<LeaseRecord> = active_leases
         .into_iter()
-        .filter(|l| valid_leases.contains(&(l.kb.clone(), l.id.clone())))
+        .filter(|l| valid_leases.contains(&l.key()))
         .collect();
 
     let mut collected = CollectedQueue {
@@ -193,10 +188,10 @@ pub(crate) struct CollectedQueue {
     pub items: Vec<QueueItem>,
     pub settled_by_type: HashMap<(String, String), Vec<String>>,
     pub slots_by_type: HashMap<(String, String), ClaimableSlots>,
-    pub status_by_ref: HashMap<(String, String), (String, String)>,
-    pub depends_on_by_ref: HashMap<(String, String), Vec<String>>,
-    pub parked_by_ref: HashMap<(String, String), String>,
-    pub excluded_by_ref: HashMap<(String, String), Vec<String>>,
+    pub status_by_ref: HashMap<EntryKey, (String, String)>,
+    pub depends_on_by_ref: HashMap<EntryKey, Vec<String>>,
+    pub parked_by_ref: HashMap<EntryKey, String>,
+    pub excluded_by_ref: HashMap<EntryKey, Vec<String>>,
     pub active_leases: Vec<LeaseRecord>,
-    pub durable_claims: HashMap<(String, String), fes2_index::IndexedDurableClaim>,
+    pub durable_claims: HashMap<EntryKey, fes2_index::IndexedDurableClaim>,
 }

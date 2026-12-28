@@ -15,7 +15,7 @@ use crate::migrate::schema_synth::{
 };
 use crate::migrate::walk::{collect_markdown_files, rel_display};
 use crate::migrate::{DiscoveredKb, PreparedEntry, PreparedKb};
-use fes2_model::{ErrorCode, FesError, KbSchema, MigrateOutcome, MigrateRequest};
+use fes2_model::{EntryKey, ErrorCode, FesError, KbSchema, MigrateOutcome, MigrateRequest};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -24,7 +24,7 @@ pub(crate) fn prepare_kb_declared(
     req: &MigrateRequest,
     kb: &DiscoveredKb,
     outcome: &mut MigrateOutcome,
-    migrated_ids: &mut BTreeSet<(String, String)>,
+    migrated_ids: &mut BTreeSet<EntryKey>,
 ) -> Result<PreparedKb, FesError> {
     let cfg = load_kb_migrate_config(&kb.source_dir)?;
     let existing_raw = cfg.raw_yaml;
@@ -154,7 +154,7 @@ type DeclaredMetrics<'a> = (
     &'a mut BTreeMap<String, usize>,
     &'a mut bool,
     &'a mut MigrateOutcome,
-    &'a mut BTreeSet<(String, String)>,
+    &'a mut BTreeSet<EntryKey>,
 );
 
 fn ledger_collision_key(eid: &str) -> String {
@@ -249,7 +249,7 @@ fn process_declared_file(
                 *kb_moved.entry(field).or_insert(0) += count;
             }
             outcome.warnings.extend(res.warnings);
-            migrated_ids.insert((kb.name.clone(), res.id.clone()));
+            migrated_ids.insert(EntryKey::new(kb.name.clone(), res.id.clone()));
             observations.push(DeclaredSchemaObservation {
                 entry_type: res.entry_type,
                 fields: res.clean_fields,

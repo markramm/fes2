@@ -5,7 +5,7 @@ use crate::query::graph_algo::{
 use crate::query::protocol_sql::parse_overlap_interval;
 use crate::query::validate::{collect_schema_relations, rank_close_suggestions};
 use crate::schema::sql::SqliteIndex;
-use fes2_model::{ErrorCode, FesError, KbSchema, ReadScope, WhereClause, WhereOperator};
+use fes2_model::{EntryKey, ErrorCode, FesError, KbSchema, ReadScope, WhereClause, WhereOperator};
 use std::collections::{BTreeMap, BTreeSet};
 
 const DEFAULT_MAX_GRAPH_DEPTH: usize = 32;
@@ -40,8 +40,8 @@ impl GraphViaFilter {
 pub(crate) struct GraphWherePlan {
     pub(crate) has_predicates: bool,
     pub(crate) uses_via_temporal: bool,
-    allowed_sets: Vec<BTreeSet<(String, String)>>,
-    excluded_sets: Vec<BTreeSet<(String, String)>>,
+    allowed_sets: Vec<BTreeSet<EntryKey>>,
+    excluded_sets: Vec<BTreeSet<EntryKey>>,
 }
 
 impl GraphWherePlan {
@@ -49,7 +49,7 @@ impl GraphWherePlan {
         if !self.has_predicates {
             return true;
         }
-        let key = (kb.to_owned(), id.to_owned());
+        let key = EntryKey::new(kb, id);
         self.allowed_sets.iter().all(|s| s.contains(&key))
             && self.excluded_sets.iter().all(|s| !s.contains(&key))
     }
@@ -276,7 +276,7 @@ fn eval_graph_pred(
     Ok(())
 }
 
-fn push_node_set(plan: &mut GraphWherePlan, set: BTreeSet<(String, String)>, negated: bool) {
+fn push_node_set(plan: &mut GraphWherePlan, set: BTreeSet<EntryKey>, negated: bool) {
     if negated {
         plan.excluded_sets.push(set);
     } else {
@@ -517,7 +517,7 @@ pub fn list_relation_edges_in_scope(
 }
 
 /// Returns strongly connected components (length >= 2 or self-loop) over preloaded `ScopedEdge`s.
-pub fn find_edge_cycles(edges: &[ScopedEdge]) -> Vec<Vec<(String, String)>> {
+pub fn find_edge_cycles(edges: &[ScopedEdge]) -> Vec<Vec<EntryKey>> {
     compute_tarjan_sccs(edges)
 }
 
@@ -526,7 +526,7 @@ pub fn find_relation_cycles(
     index: &SqliteIndex,
     scope: &ReadScope,
     relation: &str,
-) -> Result<Vec<Vec<(String, String)>>, FesError> {
+) -> Result<Vec<Vec<EntryKey>>, FesError> {
     let edges = list_relation_edges_in_scope(index, scope, relation)?;
     Ok(compute_tarjan_sccs(&edges))
 }

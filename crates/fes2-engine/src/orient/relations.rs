@@ -3,7 +3,7 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use fes2_index::SqliteIndex;
-use fes2_model::{Capability, ReadScope};
+use fes2_model::{Capability, EntryKey, ReadScope};
 use std::collections::BTreeSet;
 
 pub(crate) fn follow_relation_paths(
@@ -13,30 +13,27 @@ pub(crate) fn follow_relation_paths(
     start_handle: &KbHandle,
     start_id: &str,
     paths: &[String],
-) -> Vec<(String, String)> {
+) -> Vec<EntryKey> {
     let mut seen = BTreeSet::new();
     let mut ordered = Vec::new();
-    let start_pair = (start_handle.name().to_owned(), start_id.to_owned());
+    let start = EntryKey::new(start_handle.name(), start_id);
     for path_expr in paths {
         let hops: Vec<&str> = path_expr.split("->").map(str::trim).collect();
-        let mut frontier = vec![start_pair.clone()];
+        let mut frontier = vec![start.clone()];
         for hop in hops {
             let mut next_frontier = BTreeSet::new();
-            for (cur_kb, cur_id) in &frontier {
+            for cur in &frontier {
                 let schema = scoped
-                    .resolve_kb_for(Some(cur_kb), Capability::Read)
+                    .resolve_kb_for(Some(&cur.kb), Capability::Read)
                     .map_or_else(|_| start_handle.schema(), KbHandle::schema);
-                for (nxt_kb, nxt_id) in
-                    index.step_relation_hop_in_scope(cur_kb, schema, cur_id, hop, scope)
-                {
-                    next_frontier.insert((nxt_kb, nxt_id));
-                }
+                next_frontier
+                    .extend(index.step_relation_hop_in_scope(&cur.kb, schema, &cur.id, hop, scope));
             }
             frontier = next_frontier.into_iter().collect();
         }
-        for pair in frontier {
-            if pair != start_pair && seen.insert(pair.clone()) {
-                ordered.push(pair);
+        for key in frontier {
+            if key != start && seen.insert(key.clone()) {
+                ordered.push(key);
             }
         }
     }

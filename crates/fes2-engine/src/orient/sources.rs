@@ -1,7 +1,8 @@
 use crate::library::KbHandle;
 use fes2_index::SqliteIndex;
 use fes2_model::{
-    split_entry_ref, FesError, LeftOutItem, MetaRecordWithStatus, OrientSectionSpec, ReadScope,
+    split_entry_ref, EntryKey, FesError, LeftOutItem, MetaRecordWithStatus, OrientSectionSpec,
+    ReadScope,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,7 +16,7 @@ pub(crate) fn resolve_entry_refs_from_template(
     focal_id: &str,
     raw_fields: &BTreeMap<String, Value>,
     template: &str,
-) -> Vec<(String, String)> {
+) -> Vec<EntryKey> {
     let trimmed = template.trim();
     if trimmed.is_empty() {
         return Vec::new();
@@ -33,7 +34,7 @@ pub(crate) fn resolve_entry_refs_from_template(
         return Vec::new();
     }
     let (kb_opt, id) = split_entry_ref(clean);
-    vec![(kb_opt.unwrap_or(default_kb).to_owned(), id.to_owned())]
+    vec![EntryKey::new(kb_opt.unwrap_or(default_kb), id)]
 }
 
 fn expand_single_field_refs(
@@ -41,9 +42,9 @@ fn expand_single_field_refs(
     focal_id: &str,
     raw_fields: &BTreeMap<String, Value>,
     field: &str,
-) -> Vec<(String, String)> {
+) -> Vec<EntryKey> {
     if field == "id" {
-        return vec![(default_kb.to_owned(), focal_id.to_owned())];
+        return vec![EntryKey::new(default_kb, focal_id)];
     }
     let Some(val) = raw_fields.get(field) else {
         return Vec::new();
@@ -52,7 +53,7 @@ fn expand_single_field_refs(
         .into_iter()
         .map(|raw| {
             let (kb_opt, id) = split_entry_ref(&raw);
-            (kb_opt.unwrap_or(default_kb).to_owned(), id.to_owned())
+            EntryKey::new(kb_opt.unwrap_or(default_kb), id)
         })
         .collect()
 }
@@ -121,7 +122,7 @@ pub(crate) fn resolve_sibling_refs(
     focal_id: &str,
     raw_fields: &BTreeMap<String, Value>,
     sec: &OrientSectionSpec,
-) -> Result<Vec<(String, String)>, FesError> {
+) -> Result<Vec<EntryKey>, FesError> {
     let Some(from_field) = sec.from.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(Vec::new());
     };
@@ -187,7 +188,7 @@ pub(crate) fn extract_direct_field_refs(
     focal_id: &str,
     raw_fields: &BTreeMap<String, Value>,
     field_name: &str,
-) -> Vec<(String, String)> {
+) -> Vec<EntryKey> {
     let Some(val) = raw_fields.get(field_name) else {
         return Vec::new();
     };
@@ -201,7 +202,7 @@ pub(crate) fn extract_direct_field_refs(
         if tkb == default_kb && resolved_id == focal_id {
             continue;
         }
-        out.push((tkb, resolved_id));
+        out.push(EntryKey::new(tkb, resolved_id));
     }
     out
 }

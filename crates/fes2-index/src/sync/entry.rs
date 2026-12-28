@@ -1,8 +1,8 @@
 use crate::fs_scan::DiskFileStat;
 use crate::protocol::store::{delete_entry_protocol_rows, insert_protocol_projections};
 use fes2_model::{
-    EpistemicPolicySpec, EpistemicRole, ErrorCode, FesError, FieldSpec, FieldType, KbSchema,
-    MetaKind, MetaRecord, SupersededLayerIndex, VerificationStatus,
+    EntryKey, EpistemicPolicySpec, EpistemicRole, ErrorCode, FesError, FieldSpec, FieldType,
+    KbSchema, MetaKind, MetaRecord, SupersededLayerIndex, VerificationStatus,
 };
 use fes2_patch::{evaluate_verification_with_superseded_layers, ParsedEntry};
 use fes2_protocols::{
@@ -517,11 +517,11 @@ fn index_wikilinks_and_spans(
     entry_id: &str,
     parsed: &ParsedEntry,
 ) -> Result<(), FesError> {
-    let mut seen_wikilinks: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut seen_wikilinks: BTreeSet<EntryKey> = BTreeSet::new();
     for wl in &parsed.wikilinks {
         let dst_kb = wl.kb.as_deref().unwrap_or(kb_name);
         let target_id = wl.target_id.strip_suffix(".md").unwrap_or(&wl.target_id);
-        if !seen_wikilinks.insert((dst_kb.to_owned(), target_id.to_owned())) {
+        if !seen_wikilinks.insert(EntryKey::new(dst_kb, target_id)) {
             continue;
         }
         tx.execute(

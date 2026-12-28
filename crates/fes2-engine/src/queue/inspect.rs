@@ -20,8 +20,8 @@ use crate::read::locate_entry;
 use chrono::{DateTime, NaiveDate, Utc};
 use fes2_index::SqliteIndex;
 use fes2_model::{
-    is_default_settled_status, split_entry_ref, Capability, ErrorCode, FesError, MetaKind,
-    QueueAskItem, QueueAsksOutcome, QueueAsksRequest, QueueCheckReadyOutcome,
+    is_default_settled_status, split_entry_ref, Capability, EntryKey, ErrorCode, FesError,
+    MetaKind, QueueAskItem, QueueAsksOutcome, QueueAsksRequest, QueueCheckReadyOutcome,
     QueueCheckReadyRequest, QueueItem, QueueOldestItem, QueueOldestOutcome, QueueOldestRequest,
     QueueParkedItem, QueueRetestDueOutcome, QueueRetestDueRequest, QueueReviewQueueOutcome,
     QueueReviewQueueRequest,
@@ -428,7 +428,7 @@ pub fn exec_queue_asks(
     let mut items = Vec::new();
     for handle in handles {
         for (eid, etype, _) in index.list_kb_entries_with_paths(handle.name())? {
-            let claim = durable_claims.get(&(handle.name().to_owned(), eid.clone()));
+            let claim = durable_claims.get(&EntryKey::new(handle.name(), eid.clone()));
             if let Some(item) = extract_ask_item(handle, index, &eid, &etype, req, claim) {
                 items.push(item);
             }

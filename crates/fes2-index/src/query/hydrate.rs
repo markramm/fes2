@@ -7,7 +7,9 @@ use crate::schema::sql::SqliteIndex;
 use crate::sync::entry::sql_err;
 use crate::vector::chunker::DEFAULT_CHUNK_MAX_CHARS;
 use crate::vector::store::SemanticEntryHit;
-use fes2_model::{EntryHit, EpistemicState, FesError, QueryRequest, ReadScope, SearchMode};
+use fes2_model::{
+    EntryHit, EntryKey, EpistemicState, FesError, QueryRequest, ReadScope, SearchMode,
+};
 use rusqlite::{params, params_from_iter, types::Value as SqlValue};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -91,10 +93,10 @@ pub(crate) fn materialize_hits_slice(
     }
     let want_fields = req.include_fields || !req.fields.is_empty();
     let requested_keys: BTreeSet<&str> = req.fields.iter().map(|s| s.trim()).collect();
-    let missing_ep_keys: Vec<(String, String)> = page
+    let missing_ep_keys: Vec<EntryKey> = page
         .iter()
         .filter(|(_, ep_opt)| ep_opt.is_none())
-        .map(|(cand, _)| (cand.kb.clone(), cand.id.clone()))
+        .map(|(cand, _)| EntryKey::new(cand.kb.clone(), cand.id.clone()))
         .collect();
     let batched_ep = batch_resolve_epistemic_states(index, &missing_ep_keys, scope)?;
     let batched_fields = if want_fields {
@@ -107,7 +109,7 @@ pub(crate) fn materialize_hits_slice(
     for (cand, ep_opt) in page {
         let ep_state = ep_opt.unwrap_or_else(|| {
             batched_ep
-                .get(&(cand.kb.clone(), cand.id.clone()))
+                .get(&EntryKey::new(cand.kb.clone(), cand.id.clone()))
                 .copied()
                 .unwrap_or(EpistemicState::Unverified)
         });

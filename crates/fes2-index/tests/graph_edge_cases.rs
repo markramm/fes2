@@ -1,7 +1,7 @@
 use chrono::Utc;
 use fes2_index::{KbDiskSource, QueryPlanner, SqliteIndex};
 use fes2_model::{
-    EntryId, ErrorCode, KbSchema, MetaAnchorTarget, MetaKind, MetaRecord, QueryOutcome,
+    EntryId, EntryKey, ErrorCode, KbSchema, MetaAnchorTarget, MetaKind, MetaRecord, QueryOutcome,
     QueryRequest, ReadScope, WhereClause, WhereOperator,
 };
 use fes2_patch::{compute_target_hash, encode_meta_jsonl_line, parse_entry};
@@ -468,12 +468,12 @@ fn link_and_hop_readers_enforce_via_kb_read_scope() -> TestResult {
 
     let hop_fwd_corp =
         idx.step_relation_hop_in_scope("corp", &corp_schema, "holding", "owns", &corp_only);
-    assert!(!hop_fwd_corp.contains(&("corp".into(), "isolated".into())));
-    assert!(hop_fwd_corp.contains(&("corp".into(), "mid-co".into())));
+    assert!(!hop_fwd_corp.contains(&EntryKey::new("corp", "isolated")));
+    assert!(hop_fwd_corp.contains(&EntryKey::new("corp", "mid-co")));
 
     let hop_fwd_full =
         idx.step_relation_hop_in_scope("corp", &corp_schema, "holding", "owns", &full_scope);
-    assert!(hop_fwd_full.contains(&("corp".into(), "isolated".into())));
+    assert!(hop_fwd_full.contains(&EntryKey::new("corp", "isolated")));
 
     // Inverse hop (`owned_via`) also enforces via_kb ReadScope.
     let hop_inv_corp =
@@ -481,6 +481,6 @@ fn link_and_hop_readers_enforce_via_kb_read_scope() -> TestResult {
     assert!(hop_inv_corp.is_empty());
     let hop_inv_full =
         idx.step_relation_hop_in_scope("corp", &corp_schema, "isolated", "owned_via", &full_scope);
-    assert_eq!(hop_inv_full, vec![("corp".into(), "holding".into())]);
+    assert_eq!(hop_inv_full, vec![EntryKey::new("corp", "holding")]);
     Ok(())
 }

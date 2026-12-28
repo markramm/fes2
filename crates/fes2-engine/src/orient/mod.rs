@@ -33,8 +33,8 @@ use crate::read::{
 };
 use fes2_index::SqliteIndex;
 use fes2_model::{
-    Capability, EntryHit, ErrorCode, FesError, OrientOutcome, OrientProfileSpec, OrientRequest,
-    OrientSectionSpec, ReadScope,
+    Capability, EntryHit, EntryKey, ErrorCode, FesError, OrientOutcome, OrientProfileSpec,
+    OrientRequest, OrientSectionSpec, ReadScope,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -311,7 +311,7 @@ fn evaluate_profile_section(
     } else {
         let target_refs = resolve_section_targets(scoped, index, scope, focal, sec)?;
         let mut loaded = Vec::new();
-        for (tkb, tid) in target_refs {
+        for EntryKey { kb: tkb, id: tid } in target_refs {
             if !scope.contains(&tkb) {
                 continue;
             }
@@ -330,7 +330,7 @@ fn resolve_section_targets(
     scope: &ReadScope,
     focal: &FocalOrientCtx<'_>,
     sec: &OrientSectionSpec,
-) -> Result<Vec<(String, String)>, FesError> {
+) -> Result<Vec<EntryKey>, FesError> {
     match sec.source.as_str() {
         "entry" => Ok(sec
             .id
@@ -365,7 +365,7 @@ fn resolve_hub_targets(
     scope: &ReadScope,
     focal: &FocalOrientCtx<'_>,
     sec: &OrientSectionSpec,
-) -> Vec<(String, String)> {
+) -> Vec<EntryKey> {
     let field_names = collect_hub_field_names(focal.handle, focal.entry_type, sec);
     let mut seen = BTreeSet::new();
     let mut ordered = Vec::new();
@@ -423,7 +423,10 @@ fn exec_single_arg_orient(
             single_arg,
             Capability::Read,
         ) {
-            Ok((kb_name, clean_id)) => {
+            Ok(EntryKey {
+                kb: kb_name,
+                id: clean_id,
+            }) => {
                 let lease = maybe_claim_orient_lease(
                     scoped,
                     index.as_mut(),

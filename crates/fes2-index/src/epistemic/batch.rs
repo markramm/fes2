@@ -1,6 +1,6 @@
 use crate::schema::sql::SqliteIndex;
 use crate::sync::entry::sql_err;
-use fes2_model::{EpistemicState, FesError, ReadScope};
+use fes2_model::{EntryKey, EpistemicState, FesError, ReadScope};
 use rusqlite::{params_from_iter, types::Value as SqlValue};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
@@ -18,8 +18,8 @@ struct BatchNodeSignals {
     has_unscoped_contradicts: bool,
 }
 
-type DepEdgeMap = HashMap<(String, String), Vec<(String, String, Option<String>)>>;
-type NodeSignalMap = HashMap<(String, String), Option<BatchNodeSignals>>;
+type DepEdgeMap = HashMap<EntryKey, Vec<(String, String, Option<String>)>>;
+type NodeSignalMap = HashMap<EntryKey, Option<BatchNodeSignals>>;
 
 fn is_refuted_status(status: Option<&str>) -> bool {
     status.is_some_and(|s| {
@@ -50,9 +50,9 @@ impl BatchNodeSignals {
 /// propagation) identically.
 pub(crate) fn batch_resolve_epistemic_states(
     index: &SqliteIndex,
-    keys: &[(String, String)],
+    keys: &[EntryKey],
     scope: &ReadScope,
-) -> Result<BTreeMap<(String, String), EpistemicState>, FesError> {
+) -> Result<BTreeMap<EntryKey, EpistemicState>, FesError> {
     if keys.is_empty() {
         return Ok(BTreeMap::new());
     }
@@ -67,7 +67,7 @@ pub(crate) fn batch_resolve_epistemic_states(
     let mut nodes: NodeSignalMap = HashMap::with_capacity(unique_roots.len() * 2);
     load_batch_node_signals(index, &unique_roots, scope, &mut nodes)?;
 
-    let mut frontier: Vec<(String, String)> = unique_roots
+    let mut frontier: Vec<EntryKey> = unique_roots
         .iter()
         .filter(|pair| {
             nodes
@@ -84,7 +84,7 @@ pub(crate) fn batch_resolve_epistemic_states(
         .collect();
 
     let mut dep_edges: DepEdgeMap = HashMap::new();
-    let mut expanded: HashSet<(String, String)> = frontier.iter().cloned().collect();
+    let mut expanded: HashSet<EntryKey> = frontier.iter().cloned().collect();
     while !frontier.is_empty() {
         let unseen_targets = load_batch_outgoing_deps(index, &frontier, &nodes, &mut dep_edges)?;
         if unseen_targets.is_empty() {
@@ -96,7 +96,7 @@ pub(crate) fn batch_resolve_epistemic_states(
             let should_expand = nodes
                 .get(&target)
                 .and_then(Option::as_ref)
-                .is_some_and(|sig| !sig.has_local_failure(scope.contains(&target.0)));
+                .is_some_and(|sig| !sig.has_local_failure(scope.contains(&target.kb)));
             if should_expand && expanded.insert(target.clone()) {
                 next_frontier.push(target);
             }
@@ -118,7 +118,7 @@ pub(crate) fn batch_resolve_epistemic_states(
 }
 
 fn evaluate_root_state(
-    root: &(String, String),
+    root: &EntryKey,
     sig: &BatchNodeSignals,
     scope: &ReadScope,
     nodes: &NodeSignalMap,
@@ -142,7 +142,7 @@ fn evaluate_root_state(
 }
 
 fn root_has_compromised_premise(
-    root: &(String, String),
+    root: &EntryKey,
     scope: &ReadScope,
     nodes: &NodeSignalMap,
     dep_edges: &DepEdgeMap,
@@ -150,15 +150,15 @@ fn root_has_compromised_premise(
     let Some(first_edges) = dep_edges.get(root).filter(|v| !v.is_empty()) else {
         return false;
     };
-    let mut visited_visible: BTreeSet<(String, String)> = BTreeSet::new();
-    let mut visited_restricted: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut visited_visible: BTreeSet<EntryKey> = BTreeSet::new();
+    let mut visited_restricted: BTreeSet<EntryKey> = BTreeSet::new();
     visited_visible.insert(root.clone());
     let mut queue: VecDeque<(String, String, bool)> = VecDeque::new();
 
     for (dep_kb, dep_id, via_kb) in first_edges {
         let is_restricted =
             !scope.contains(dep_kb) || via_kb.as_deref().is_some_and(|v| !scope.contains(v));
-        let key = (dep_kb.clone(), dep_id.clone());
+        let key = EntryKey::new(dep_kb.clone(), dep_id.clone());
         let inserted = if is_restricted {
             !visited_visible.contains(&key) && visited_restricted.insert(key)
         } else {
@@ -170,7 +170,7 @@ fn root_has_compromised_premise(
     }
 
     while let Some((dep_kb, dep_id, is_restricted)) = queue.pop_front() {
-        let key = (dep_kb.clone(), dep_id.clone());
+        let key = EntryKey::new(dep_kb.clone(), dep_id.clone());
         let Some(Some(sig)) = nodes.get(&key) else {
             if !is_restricted {
                 return true;
@@ -185,7 +185,7 @@ fn root_has_compromised_premise(
                 let next_restricted = is_restricted
                     || !scope.contains(next_kb)
                     || next_via.as_deref().is_some_and(|v| !scope.contains(v));
-                let next_key = (next_kb.clone(), next_id.clone());
+                let next_key = EntryKey::new(next_kb.clone(), next_id.clone());
                 let should_enqueue = if next_restricted {
                     !visited_visible.contains(&next_key) && visited_restricted.insert(next_key)
                 } else {
@@ -202,7 +202,7 @@ fn root_has_compromised_premise(
 
 fn load_batch_node_signals(
     index: &SqliteIndex,
-    pairs: &[(String, String)],
+    pairs: &[EntryKey],
     scope: &ReadScope,
     nodes: &mut NodeSignalMap,
 ) -> Result<(), FesError> {
@@ -220,7 +220,7 @@ fn load_batch_node_signals(
         let rows = stmt
             .query_map(params_from_iter(entry_args), |r| {
                 Ok((
-                    (r.get::<_, String>(0)?, r.get::<_, String>(1)?),
+                    EntryKey::new(r.get::<_, String>(0)?, r.get::<_, String>(1)?),
                     BatchNodeSignals {
                         direct_status: r.get(2)?,
                         verified_anchors: r.get(3)?,
@@ -251,7 +251,7 @@ fn load_batch_node_signals(
         let erows = estmt
             .query_map(params_from_iter(edge_args), |r| {
                 Ok((
-                    (r.get::<_, String>(0)?, r.get::<_, String>(1)?),
+                    EntryKey::new(r.get::<_, String>(0)?, r.get::<_, String>(1)?),
                     r.get::<_, String>(2)?,
                     r.get::<_, Option<String>>(3)?,
                     r.get::<_, String>(4)?,
@@ -285,10 +285,10 @@ fn load_batch_node_signals(
 
 fn load_batch_outgoing_deps(
     index: &SqliteIndex,
-    frontier: &[(String, String)],
+    frontier: &[EntryKey],
     known_nodes: &NodeSignalMap,
     dep_edges: &mut DepEdgeMap,
-) -> Result<Vec<(String, String)>, FesError> {
+) -> Result<Vec<EntryKey>, FesError> {
     let conn = index.connection();
     let mut unseen = Vec::new();
     let mut unseen_set = HashSet::new();
@@ -305,7 +305,7 @@ fn load_batch_outgoing_deps(
         let rows = stmt
             .query_map(params_from_iter(args), |r| {
                 Ok((
-                    (r.get::<_, String>(0)?, r.get::<_, String>(1)?),
+                    EntryKey::new(r.get::<_, String>(0)?, r.get::<_, String>(1)?),
                     r.get::<_, String>(2)?,
                     r.get::<_, String>(3)?,
                     r.get::<_, Option<String>>(4)?,
@@ -318,7 +318,7 @@ fn load_batch_outgoing_deps(
             if is_refuted_status(via_st.as_deref()) {
                 continue;
             }
-            let dst_key = (dst_kb.clone(), dst_id.clone());
+            let dst_key = EntryKey::new(dst_kb.clone(), dst_id.clone());
             if !known_nodes.contains_key(&dst_key) && unseen_set.insert(dst_key.clone()) {
                 unseen.push(dst_key);
             }
@@ -331,17 +331,13 @@ fn load_batch_outgoing_deps(
     Ok(unseen)
 }
 
-fn build_pair_or_sql(
-    kb_col: &str,
-    id_col: &str,
-    pairs: &[(String, String)],
-) -> (String, Vec<SqlValue>) {
+fn build_pair_or_sql(kb_col: &str, id_col: &str, pairs: &[EntryKey]) -> (String, Vec<SqlValue>) {
     let mut parts = Vec::with_capacity(pairs.len());
     let mut args = Vec::with_capacity(pairs.len() * 2);
-    for (kb, id) in pairs {
+    for key in pairs {
         parts.push(format!("({kb_col} = ? AND {id_col} = ?)"));
-        args.push(SqlValue::Text(kb.clone()));
-        args.push(SqlValue::Text(id.clone()));
+        args.push(SqlValue::Text(key.kb.clone()));
+        args.push(SqlValue::Text(key.id.clone()));
     }
     (parts.join(" OR "), args)
 }

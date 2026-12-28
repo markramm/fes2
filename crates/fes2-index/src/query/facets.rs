@@ -2,7 +2,7 @@ use crate::query::protocol_agg::load_protocol_facet_map;
 use crate::query::validate_protocol::parse_protocol_group_by_table_with_schemas;
 use crate::read_ops::escape_like_literal;
 use crate::schema::sql::SqliteIndex;
-use fes2_model::{ErrorCode, FacetBucket, FesError, KbSchema};
+use fes2_model::{EntryKey, ErrorCode, FacetBucket, FesError, KbSchema};
 use rusqlite::{params_from_iter, types::Value as SqlValue};
 use std::collections::BTreeMap;
 
@@ -11,8 +11,8 @@ pub(crate) use crate::query::sort::{
     CandidateRow, OrdF64,
 };
 
-pub(crate) type CustomFacetMap = BTreeMap<(String, String), Vec<String>>;
-pub(crate) type ScalarSortMap = BTreeMap<(String, String), (String, Option<f64>)>;
+pub(crate) type CustomFacetMap = BTreeMap<EntryKey, Vec<String>>;
+pub(crate) type ScalarSortMap = BTreeMap<EntryKey, (String, Option<f64>)>;
 
 fn kb_in_clause(searched_kbs: &[String]) -> (String, Vec<SqlValue>) {
     if searched_kbs.len() == 1 {
@@ -59,7 +59,7 @@ pub(crate) fn load_scalar_sort_map(
     for row in rows {
         let (kb, id, val_text, val_num) =
             row.map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
-        out.insert((kb, id), (val_text, val_num));
+        out.insert(EntryKey::new(kb, id), (val_text, val_num));
     }
     Ok(out)
 }
@@ -123,7 +123,7 @@ fn collect_facet_rows(
         .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?
     {
         let (kb, id, val) = row.map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
-        map.entry((kb, id)).or_default().push(val);
+        map.entry(EntryKey::new(kb, id)).or_default().push(val);
     }
     Ok(())
 }
@@ -143,9 +143,10 @@ pub(crate) fn extract_facet_values(
     if group_field == "type" || group_field == "entry_type" {
         return vec![cand.entry_type.clone()];
     }
-    if let Some(vals) =
-        facet_lookup.and_then(|m| m.get(&(cand.kb.clone(), cand.id.clone())).cloned())
-    {
+    if let Some(vals) = facet_lookup.and_then(|m| {
+        m.get(&EntryKey::new(cand.kb.clone(), cand.id.clone()))
+            .cloned()
+    }) {
         if !vals.is_empty() {
             return vals;
         }

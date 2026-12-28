@@ -11,7 +11,7 @@ use crate::query::validate_protocol::{
 };
 use crate::schema::sql::SqliteIndex;
 use crate::sync::entry::sql_err;
-use fes2_model::{ErrorCode, FesError, KbSchema, ReadScope, WhereClause, WhereOperator};
+use fes2_model::{EntryKey, ErrorCode, FesError, KbSchema, ReadScope, WhereClause, WhereOperator};
 use fes2_patch::collapse_ascii_whitespace;
 use fes2_protocols::{normalize_address, parse_temporal_bounds};
 use rusqlite::{params_from_iter, types::Value as SqlValue};
@@ -61,7 +61,7 @@ pub(crate) struct ProtoGroup {
 #[derive(Debug, Default)]
 pub(crate) struct ProtocolWherePlan {
     groups: BTreeMap<(ProtoTable, Option<String>), ProtoGroup>,
-    within_distances: Option<BTreeMap<(String, String), f64>>,
+    within_distances: Option<BTreeMap<EntryKey, f64>>,
     graph: GraphWherePlan,
     used_financial_alias: bool,
 }
@@ -75,7 +75,7 @@ impl ProtocolWherePlan {
         self.graph.has_predicates
     }
 
-    pub(crate) fn within_distances(&self) -> Option<&BTreeMap<(String, String), f64>> {
+    pub(crate) fn within_distances(&self) -> Option<&BTreeMap<EntryKey, f64>> {
         self.within_distances.as_ref()
     }
 
@@ -279,7 +279,7 @@ fn compile_group_predicate(
     clause: &WhereClause,
     index: &SqliteIndex,
     scope: &ReadScope,
-    within_dist: &mut Option<BTreeMap<(String, String), f64>>,
+    within_dist: &mut Option<BTreeMap<EntryKey, f64>>,
 ) -> Result<(), FesError> {
     match group.table {
         ProtoTable::Quantity => compile_quantity_pred(group, col, clause),
@@ -418,7 +418,7 @@ fn compile_location_pred(
     clause: &WhereClause,
     index: &SqliteIndex,
     scope: &ReadScope,
-    within_dist: &mut Option<BTreeMap<(String, String), f64>>,
+    within_dist: &mut Option<BTreeMap<EntryKey, f64>>,
 ) -> Result<(), FesError> {
     if clause.op == WhereOperator::Within || col == "within" {
         if clause.op != WhereOperator::Within {
@@ -428,7 +428,7 @@ fn compile_location_pred(
         let hits = index.query_locations_within(scope, circle.lat, circle.lon, circle.radius_km)?;
         let mut map = BTreeMap::new();
         for (kb, id, dist) in hits {
-            map.insert((kb, id), dist);
+            map.insert(EntryKey::new(kb, id), dist);
         }
         *within_dist = Some(match within_dist.take() {
             None => map,
@@ -543,7 +543,7 @@ pub(crate) fn entry_matches_protocol_plan(
         return Ok(false);
     }
     if let Some(dist_map) = &plan.within_distances {
-        if !dist_map.contains_key(&(cand.kb.clone(), cand.id.clone())) {
+        if !dist_map.contains_key(&EntryKey::new(cand.kb.clone(), cand.id.clone())) {
             return Ok(false);
         }
     }

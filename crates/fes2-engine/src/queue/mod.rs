@@ -41,7 +41,7 @@ use crate::read::locate_entry;
 use crate::write::lock::exec_patch_for_expected_id;
 use fes2_index::SqliteIndex;
 use fes2_model::{
-    is_default_settled_status, Capability, ErrorCode, FesError, LeaseOutcome, PatchOp,
+    is_default_settled_status, Capability, EntryKey, ErrorCode, FesError, LeaseOutcome, PatchOp,
     PatchRequest, QueryRequest, QueueBoardOutcome, QueueBoardRequest, QueueClaimRequest,
     QueueHeartbeatRequest, QueueItem, QueuePulseOutcome, QueuePulseRequest, QueueReadyOutcome,
     QueueReadyRequest, QueueReleaseRequest, QueueTransitionRequest,
@@ -134,7 +134,7 @@ fn resolve_ready_filter_matches(
     scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     req: &QueueReadyRequest,
-) -> Result<Option<HashSet<(String, String)>>, FesError> {
+) -> Result<Option<HashSet<EntryKey>>, FesError> {
     if req.entry_types.is_empty() && req.tags.is_empty() && req.where_clauses.is_empty() {
         return Ok(None);
     }
@@ -157,7 +157,12 @@ fn resolve_ready_filter_matches(
     }
     let sem = fes2_index::SemanticQueryContext::default();
     let out = crate::read::run_scoped_query(scoped, index, &scope, &query_req, &sem)?;
-    Ok(Some(out.hits.into_iter().map(|h| (h.kb, h.id)).collect()))
+    Ok(Some(
+        out.hits
+            .into_iter()
+            .map(|h| EntryKey::new(h.kb, h.id))
+            .collect(),
+    ))
 }
 
 pub fn exec_queue_ready(
@@ -174,7 +179,7 @@ pub fn exec_queue_ready(
         .filter(|i| {
             allowed_refs
                 .as_ref()
-                .is_none_or(|set| set.contains(&(i.kb.clone(), i.id.clone())))
+                .is_none_or(|set| set.contains(&EntryKey::new(i.kb.clone(), i.id.clone())))
         })
         .cloned()
         .collect();

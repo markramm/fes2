@@ -6,7 +6,8 @@ use crate::queue::durable::active_claim_meta_holder;
 use chrono::{DateTime, Utc};
 use fes2_index::IndexedDurableClaim;
 use fes2_model::{
-    parse_meta_jsonl_bytes_tolerant, Capability, EntryId, LeaseOutcome, LeaseRecord, LeaseScope,
+    parse_meta_jsonl_bytes_tolerant, Capability, EntryId, EntryKey, LeaseOutcome, LeaseRecord,
+    LeaseScope,
 };
 use std::collections::{BTreeSet, HashMap};
 use std::io::Read as _;
@@ -26,10 +27,10 @@ pub(crate) fn with_lease_scope(handle: &KbHandle, mut lease: LeaseRecord) -> Lea
 /// Sets every lease's `scope` from the indexed claim records, without reading the KB's files.
 pub(crate) fn set_indexed_lease_scopes(
     leases: &mut [LeaseRecord],
-    claims: &HashMap<(String, String), IndexedDurableClaim>,
+    claims: &HashMap<EntryKey, IndexedDurableClaim>,
 ) {
     for lease in leases {
-        let claim = claims.get(&(lease.kb.clone(), lease.id.clone()));
+        let claim = claims.get(&EntryKey::new(lease.kb.clone(), lease.id.clone()));
         if claim.is_some_and(|c| c.is_held_by(&lease.worker_id)) {
             lease.scope = LeaseScope::Durable;
         }

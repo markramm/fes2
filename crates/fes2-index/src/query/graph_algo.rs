@@ -2,7 +2,7 @@ use crate::protocol::read::scope_in_clause;
 use crate::query::graph::{GraphViaFilter, ScopedEdge};
 use crate::schema::sql::SqliteIndex;
 use crate::sync::entry::sql_err;
-use fes2_model::{split_entry_ref, ErrorCode, FesError, ReadScope};
+use fes2_model::{split_entry_ref, EntryKey, ErrorCode, FesError, ReadScope};
 use rusqlite::{params, params_from_iter, types::Value as SqlValue};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
@@ -133,14 +133,14 @@ pub(crate) fn load_edges_with_via(
         .map_err(sql_err)?;
 
     let mut out = Vec::new();
-    let mut via_cache: HashMap<(String, String), bool> = HashMap::new();
+    let mut via_cache: HashMap<EntryKey, bool> = HashMap::new();
     for row in rows {
         let e = row.map_err(sql_err)?;
         if via_filter.is_active() {
             let (Some(vkb), Some(vid)) = (&e.via_kb, &e.via_id) else {
                 continue;
             };
-            let key = (vkb.clone(), vid.clone());
+            let key = EntryKey::new(vkb.clone(), vid.clone());
             let allowed = if let Some(&cached) = via_cache.get(&key) {
                 cached
             } else {
@@ -306,7 +306,7 @@ pub(crate) fn resolve_seeds(
     index: &SqliteIndex,
     scope: &ReadScope,
     raw_seed: &str,
-) -> Result<Vec<(String, String)>, FesError> {
+) -> Result<Vec<EntryKey>, FesError> {
     let (kb_opt, id) = split_entry_ref(raw_seed);
     if id.is_empty() {
         return Err(FesError::new(
@@ -324,7 +324,7 @@ pub(crate) fn resolve_seeds(
         if !scope.contains(kb) || !index.entry_exists(kb, id) {
             return Err(not_found());
         }
-        return Ok(vec![(kb.to_owned(), id.to_owned())]);
+        return Ok(vec![EntryKey::new(kb, id)]);
     }
     let Some((kb_in, kb_args)) = scope_in_clause(scope, "kb") else {
         return Err(not_found());
@@ -338,7 +338,7 @@ pub(crate) fn resolve_seeds(
         .map_err(sql_err)?;
     let mut out = Vec::new();
     for row in rows {
-        out.push((row.map_err(sql_err)?, id.to_owned()));
+        out.push(EntryKey::new(row.map_err(sql_err)?, id));
     }
     if out.is_empty() {
         return Err(not_found());
@@ -349,10 +349,10 @@ pub(crate) fn resolve_seeds(
 pub(crate) fn bfs_traverse(
     edges: &[ScopedEdge],
     meta: &RelationMetaMap,
-    seeds: &[(String, String)],
+    seeds: &[EntryKey],
     max_depth: usize,
     mode: EdgeTraversal,
-) -> BTreeSet<(String, String)> {
+) -> BTreeSet<EntryKey> {
     let mut adj: HashMap<(&str, &str), Vec<(&str, &str)>> = HashMap::new();
     for e in edges {
         let src = (e.src_kb.as_str(), e.src_id.as_str());
@@ -379,14 +379,14 @@ pub(crate) fn bfs_traverse(
 
 fn run_bounded_bfs(
     adj: &HashMap<(&str, &str), Vec<(&str, &str)>>,
-    seeds: &[(String, String)],
+    seeds: &[EntryKey],
     max_depth: usize,
-) -> BTreeSet<(String, String)> {
+) -> BTreeSet<EntryKey> {
     let mut reached = BTreeSet::new();
-    let mut seen: HashSet<(String, String)> = seeds.iter().cloned().collect();
+    let mut seen: HashSet<EntryKey> = seeds.iter().cloned().collect();
     let mut queue: VecDeque<(String, String, usize)> = seeds
         .iter()
-        .map(|(k, i)| (k.clone(), i.clone(), 0))
+        .map(|key| (key.kb.clone(), key.id.clone(), 0))
         .collect();
 
     while let Some((kb, id, depth)) = queue.pop_front() {
@@ -400,11 +400,11 @@ fn run_bounded_bfs(
             if seen.len() >= MAX_GRAPH_VISITED {
                 break;
             }
-            let next_key = (nkb.to_owned(), nid.to_owned());
+            let next_key = EntryKey::new(nkb, nid);
             if seen.insert(next_key.clone()) {
                 reached.insert(next_key.clone());
                 if seen.len() < MAX_GRAPH_VISITED {
-                    queue.push_back((next_key.0, next_key.1, depth + 1));
+                    queue.push_back((next_key.kb, next_key.id, depth + 1));
                 }
             }
         }
@@ -413,28 +413,28 @@ fn run_bounded_bfs(
 }
 
 struct SccGraph {
-    nodes: Vec<(String, String)>,
+    nodes: Vec<EntryKey>,
     adj: Vec<Vec<usize>>,
-    self_loops: BTreeSet<(String, String)>,
+    self_loops: BTreeSet<EntryKey>,
 }
 
 fn build_scc_graph(edges: &[ScopedEdge]) -> SccGraph {
-    let mut nodes_set: BTreeSet<(String, String)> = BTreeSet::new();
-    let mut self_loops: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut nodes_set: BTreeSet<EntryKey> = BTreeSet::new();
+    let mut self_loops: BTreeSet<EntryKey> = BTreeSet::new();
     for e in edges {
-        let u = (e.src_kb.clone(), e.src_id.clone());
-        let v = (e.dst_kb.clone(), e.dst_id.clone());
+        let u = EntryKey::new(e.src_kb.clone(), e.src_id.clone());
+        let v = EntryKey::new(e.dst_kb.clone(), e.dst_id.clone());
         if u == v {
             self_loops.insert(u.clone());
         }
         nodes_set.insert(u);
         nodes_set.insert(v);
     }
-    let nodes: Vec<(String, String)> = nodes_set.into_iter().collect();
+    let nodes: Vec<EntryKey> = nodes_set.into_iter().collect();
     let idx_map: HashMap<(&str, &str), usize> = nodes
         .iter()
         .enumerate()
-        .map(|(i, (k, id))| ((k.as_str(), id.as_str()), i))
+        .map(|(i, key)| ((key.kb.as_str(), key.id.as_str()), i))
         .collect();
     let mut adj: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
     for e in edges {
@@ -453,7 +453,7 @@ fn build_scc_graph(edges: &[ScopedEdge]) -> SccGraph {
 }
 
 /// Iterative Tarjan SCC algorithm returning every cyclic SCC (`len >= 2` or self-loop).
-pub(crate) fn compute_tarjan_sccs(edges: &[ScopedEdge]) -> Vec<Vec<(String, String)>> {
+pub(crate) fn compute_tarjan_sccs(edges: &[ScopedEdge]) -> Vec<Vec<EntryKey>> {
     let SccGraph {
         nodes,
         adj,

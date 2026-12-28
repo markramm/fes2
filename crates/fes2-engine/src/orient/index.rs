@@ -8,8 +8,8 @@ use crate::read::{locate_entry, locate_indexed_entry};
 use crate::schema::{summarize_schema_relations, summarize_schema_types};
 use fes2_index::{compute_epistemic_summary, summarize_kb_counts, SqliteIndex};
 use fes2_model::{
-    Capability, EntryHit, EntryProjection, ErrorCode, FesError, KbOrientSummary, KbSchema,
-    KbTypeSummary, LeaseRecord, OrientOutcome, OrientRequest, ReadScope, UnreadableKb,
+    Capability, EntryHit, EntryKey, EntryProjection, ErrorCode, FesError, KbOrientSummary,
+    KbSchema, KbTypeSummary, LeaseRecord, OrientOutcome, OrientRequest, ReadScope, UnreadableKb,
 };
 use std::collections::BTreeMap;
 
@@ -109,7 +109,7 @@ pub(crate) fn resolve_profile_orient_entry<'a>(
                     focal_id,
                     Capability::Read,
                 ) {
-                    Ok((idx_kb, _)) => {
+                    Ok(EntryKey { kb: idx_kb, .. }) => {
                         if let Some(u) = scoped.find_unreadable(&idx_kb) {
                             return Err(FesError::new(
                                 u.error_code,
