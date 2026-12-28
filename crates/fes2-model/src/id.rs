@@ -13,7 +13,9 @@ const HASHED_META_PREFIX_MAX: usize = 96;
 /// themselves, or a code span. An id holding one cannot be the target of a link.
 const LINK_SYNTAX_CHARS: [char; 7] = [':', '#', '^', '|', '[', ']', '`'];
 
-/// Validated entry identifier matching `^[a-z0-9][a-z0-9._/-]*$`. See ADR-0001 §2.
+/// An entry id. `parse` accepts only `^[a-z0-9][a-z0-9._/-]*$`, the form new ids take.
+/// `parse_lenient` also accepts ids already on disk that fall outside it, so the type does not
+/// guarantee the pattern. See ADR-0001 §2.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct EntryId(String);

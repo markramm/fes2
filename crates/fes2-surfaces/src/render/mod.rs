@@ -12,6 +12,7 @@ pub(crate) mod meta;
 pub(crate) mod orient;
 pub(crate) mod outline;
 pub mod queue;
+pub(crate) mod reports;
 pub mod sanitize;
 pub mod schema;
 pub(crate) mod schema_compact;

@@ -11,7 +11,7 @@ use crate::migrate::frontmatter::{
 };
 use crate::migrate::io::{filter_unencodable_meta_entries, resolve_contained_dest_dir};
 use crate::migrate::schema_synth::{
-    raw_yaml_declares_meta_fields, synthesize_or_augment_kb_yaml, DeclaredSchemaObservation,
+    existing_or_synthesized_kb_yaml, raw_yaml_declares_meta_fields, DeclaredSchemaObservation,
 };
 use crate::migrate::walk::{collect_markdown_files, rel_display};
 use crate::migrate::{DiscoveredKb, PreparedEntry, PreparedKb};
@@ -82,9 +82,8 @@ pub(crate) fn prepare_kb_declared(
             .insert(kb.name.clone(), kb_moved);
     }
 
-    let synth = synthesize_or_augment_kb_yaml(
+    let synth = existing_or_synthesized_kb_yaml(
         &kb.name,
-        existing_schema.as_ref(),
         existing_raw.as_deref(),
         &ignore_globs,
         &observations,
