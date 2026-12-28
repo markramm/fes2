@@ -92,7 +92,7 @@ pub struct FacetBucket {
     pub count: usize,
 }
 
-/// Fixed-point quantity aggregation bucket partitioned by `(unit, kind)` over summable hits (ADR-0007 §4).
+/// Count, sum, average, minimum and maximum of the matching quantities for one `(unit, kind)` pair.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct QuantityAggregation {
     pub unit: String,
@@ -307,7 +307,7 @@ pub struct RareFieldReport {
     pub count: usize,
 }
 
-/// Record of an id-less file whose pinned ID differs from its ADR-0042 path-derived ID.
+/// A file with no `id:` whose pinned ID differs from the ID its path gives it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PinIdChange {
     pub kb: String,
@@ -373,7 +373,7 @@ pub struct MigrateOutcome {
     /// Deterministic unified diffs generated under `--pin-ids --dry-run`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub diffs: Vec<String>,
-    /// Files whose pinned ID differs from their ADR-0042 path-derived ID.
+    /// Files whose pinned ID differs from the ID their path gives them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub id_changes: Vec<PinIdChange>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

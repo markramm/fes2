@@ -18,7 +18,7 @@ fn is_false(v: &bool) -> bool {
     !*v
 }
 
-/// Append-only record types stored in `.kb/meta/<encoded-id>.jsonl` (ADR-0001 §4).
+/// The kinds of append-only record kept in `.kb/meta/<encoded-id>.jsonl`.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -32,11 +32,11 @@ pub enum MetaKind {
     Challenge,
     /// Session or workflow pass log entry.
     WorkLog,
-    /// Structured workflow pass telemetry record (ADR-0001 §4).
+    /// What one workflow pass over the entry did.
     PassLog,
     /// Independent review verdict (`approved`, `changes_requested`, `comment`).
     Review,
-    /// Queue or triage absorption outcome record (ADR-0001 §4).
+    /// How a queue or triage step absorbed the entry.
     Absorption,
     /// General human or agent note about the entry.
     Comment,
@@ -87,7 +87,7 @@ impl MetaKind {
     }
 }
 
-/// Content anchor target inside an `.md` entry (ADR-0001 §4).
+/// The part of an entry a meta record is about.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", content = "selector", rename_all = "snake_case")]
 pub enum MetaAnchorTarget {

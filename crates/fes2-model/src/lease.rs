@@ -26,7 +26,7 @@ impl LeaseScope {
     }
 }
 
-/// Ephemeral worker claim lease stored strictly in SQLite WAL (ADR-0001 §1, ADR-0002 §2).
+/// A worker's claim on an entry until `expires_at`. Leases live in SQLite only, never in the KB.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct LeaseRecord {
     pub kb: String,
