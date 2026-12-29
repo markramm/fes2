@@ -6,7 +6,7 @@ summary: "Sibling CLI commands use inconsistent top-level keys (`hits` vs `items
 effort: S
 kind: docs
 priority: medium
-rank: 0
+rank: 60
 status: accepted
 touches:
   - fes2-surfaces

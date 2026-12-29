@@ -43,8 +43,9 @@ pub(crate) fn set_cli_no_daemon(disabled: bool) {
 }
 
 #[cfg(not(unix))]
-pub fn try_execute_via_daemon(
+pub(crate) fn try_execute_via_daemon(
     _cwd: &Path,
+    _explicit_cwd: bool,
     _principal: &Principal,
     _request: &Request,
 ) -> Option<Result<Outcome, FesError>> {
@@ -52,8 +53,9 @@ pub fn try_execute_via_daemon(
 }
 
 #[cfg(unix)]
-pub fn try_execute_via_daemon(
+pub(crate) fn try_execute_via_daemon(
     cwd: &Path,
+    explicit_cwd: bool,
     principal: &Principal,
     request: &Request,
 ) -> Option<Result<Outcome, FesError>> {
@@ -68,11 +70,22 @@ pub fn try_execute_via_daemon(
     ) {
         return None;
     }
+    let resolved_cwd = if cwd.is_absolute() {
+        cwd.to_path_buf()
+    } else {
+        std::env::current_dir().ok()?.join(cwd)
+    };
     if let Some(explicit_sock) = std::env::var_os("FES2_DAEMON_SOCKET")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
     {
-        return match execute_over_unix_socket(&explicit_sock, cwd, principal, request) {
+        return match execute_over_unix_socket(
+            &explicit_sock,
+            &resolved_cwd,
+            explicit_cwd,
+            principal,
+            request,
+        ) {
             Ok(Some(outcome)) => Some(Ok(outcome)),
             Ok(None) => None,
             Err(DaemonFailure::NotSent(err) | DaemonFailure::Answered(err)) => Some(Err(err)),
@@ -80,9 +93,15 @@ pub fn try_execute_via_daemon(
         };
     }
 
-    let discovered_sock = crate::daemon::registry::discover_matching_socket(cwd)?;
+    let discovered_sock = crate::daemon::registry::discover_matching_socket(&resolved_cwd)?;
     let read_only = fes2_engine::is_read_only_request(request);
-    match execute_over_unix_socket(&discovered_sock, cwd, principal, request) {
+    match execute_over_unix_socket(
+        &discovered_sock,
+        &resolved_cwd,
+        explicit_cwd,
+        principal,
+        request,
+    ) {
         Ok(Some(outcome)) => Some(Ok(outcome)),
         Ok(None) | Err(DaemonFailure::NotSent(_)) => None,
         // A read can run again locally. A write cannot: the daemon may have applied it, or may
@@ -118,6 +137,7 @@ fn unanswered_error(err: FesError, request: &Request) -> FesError {
 fn execute_over_unix_socket(
     sock_path: &Path,
     cwd: &Path,
+    explicit_cwd: bool,
     principal: &Principal,
     request: &Request,
 ) -> Result<Option<Outcome>, DaemonFailure> {
@@ -138,7 +158,7 @@ fn execute_over_unix_socket(
     let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
 
-    write_wire_request(&stream, sock_path, cwd, principal, request)?;
+    write_wire_request(&stream, sock_path, cwd, explicit_cwd, principal, request)?;
     read_wire_response(stream, sock_path)
 }
 
@@ -147,6 +167,7 @@ fn write_wire_request(
     stream: &UnixStream,
     sock_path: &Path,
     cwd: &Path,
+    explicit_cwd: bool,
     principal: &Principal,
     request: &Request,
 ) -> Result<(), DaemonFailure> {
@@ -156,6 +177,7 @@ fn write_wire_request(
         .filter(|s| !s.is_empty());
     let wire = crate::daemon::RpcWireRequest {
         cwd: cwd.to_path_buf(),
+        explicit_cwd,
         principal: Some(principal.clone()),
         library_override,
         id: None,

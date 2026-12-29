@@ -62,7 +62,7 @@ pub(crate) fn run_batch_stdin(cwd: &Path, explicit_cwd: bool) -> i32 {
         full_argv.push(std::ffi::OsString::from("fes2"));
         full_argv.extend(argv.into_iter().map(std::ffi::OsString::from));
 
-        match exec_batch_step(cwd, &engine, &mut session, full_argv) {
+        match exec_batch_step(cwd, explicit_cwd, &engine, &mut session, full_argv) {
             Ok((hide_mask, outcome)) => {
                 if exit_code == 0 {
                     exit_code = crate::outcome_exit_code(&outcome);
@@ -95,6 +95,7 @@ pub(crate) fn run_batch_stdin(cwd: &Path, explicit_cwd: bool) -> i32 {
 
 fn exec_batch_step(
     cwd: &Path,
+    explicit_cwd: bool,
     engine: &Engine,
     session: &mut Option<fes2_engine::EngineSession>,
     full_argv: Vec<std::ffi::OsString>,
@@ -106,7 +107,7 @@ fn exec_batch_step(
     refuse_dropped_global_flags(&sub_cli)?;
     let req = into_engine_request(sub_cli.command, cwd)?;
     let hide_mask = json::entry_fields_hide_mask(&req);
-    if let Some(daemon_res) = client::try_execute_via_daemon(cwd, &principal, &req) {
+    if let Some(daemon_res) = client::try_execute_via_daemon(cwd, explicit_cwd, &principal, &req) {
         return daemon_res.map(|outcome| (hide_mask, outcome));
     }
     let outcome = match req {
