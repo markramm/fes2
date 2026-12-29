@@ -4,7 +4,7 @@ title: Decide whether a check that an inlined marker names still counts while it
 type: backlog_item
 kind: bug
 priority: medium
-status: proposed
+status: done
 ---
 
 # Decide whether a check that an inlined marker names still counts while it is fresh
@@ -28,6 +28,9 @@ Decide [[marked-check-hides-an-older-one-still-in-force]] together with this.
 3. **Have `inline` restate the check** in a new record without the value, with `supersedes`. The check stays in force and can still go stale. Pyrite would need the same rule.
 
 Option 3 looks best: it keeps the check and its warning, and readers need no special case.
+## Decision
+
+Option 1, by the maintainer on 2026-12-29: a check that an inlined marker names is history and no longer counts. Whoever runs `fes meta inline` verifies again. PR #87 does this, states it in `docs/meta-format.md` §5.1 and pins it with a test.
 
 ## Acceptance Criteria
 
