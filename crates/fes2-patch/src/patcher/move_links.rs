@@ -92,14 +92,36 @@ fn encode_bare_md_dest(path: &str) -> String {
     let mut out = String::with_capacity(path.len());
     for ch in path.chars() {
         match ch {
+            '%' => out.push_str("%25"),
+            '#' => out.push_str("%23"),
             ' ' => out.push_str("%20"),
             '\t' => out.push_str("%09"),
             '(' => out.push_str("%28"),
             ')' => out.push_str("%29"),
+            '<' => out.push_str("%3C"),
+            '>' => out.push_str("%3E"),
             _ => out.push(ch),
         }
     }
     out
+}
+
+fn encode_angle_md_dest(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for ch in path.chars() {
+        match ch {
+            '%' => out.push_str("%25"),
+            '#' => out.push_str("%23"),
+            '<' => out.push_str("%3C"),
+            '>' => out.push_str("%3E"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn parent_dir_posix(rel: &str) -> &str {
+    rel.rsplit_once('/').map_or("", |(dir, _)| dir)
 }
 
 fn rewrite_wikilink_span(
@@ -169,6 +191,10 @@ fn rewrite_markdown_link_span(
     };
     let resolved = resolve_relative_markdown_path(base_from, &link.path)?;
     let new_rel = if is_moved_file {
+        let same_dir = parent_dir_posix(spec.old_rel_path) == parent_dir_posix(spec.new_rel_path);
+        if same_dir && resolved != spec.old_rel_path {
+            return None;
+        }
         let target_after = if resolved == spec.old_rel_path {
             spec.new_rel_path
         } else {
@@ -186,7 +212,7 @@ fn rewrite_markdown_link_span(
     let in_angles =
         link.target_byte_start > 0 && raw.as_bytes().get(link.target_byte_start - 1) == Some(&b'<');
     let encoded_path = if in_angles {
-        new_rel
+        encode_angle_md_dest(&new_rel)
     } else {
         encode_bare_md_dest(&new_rel)
     };
@@ -347,5 +373,38 @@ Code: `[[old]]` and `[x](../old.md)` stay.
         assert!(res.content.contains(
             "[sib](../../notes/peer.md#h) and [top](../../top.md) and [self](moved.md#s) and [web](https://example.com/a.md)."
         ));
+    }
+
+    #[test]
+    fn preserves_unchanged_links_on_same_folder_move_and_encodes_hash_and_percent() {
+        let same_dir_raw = "---\ntitle: A\n---\n[p](./peer.md) and [s](./a.md#h).\n";
+        let same_dir_spec = MoveLinkSpec {
+            moved_kb: "kb",
+            old_id: "notes/a",
+            new_id: "notes/b",
+            old_rel_path: "notes/a.md",
+            new_rel_path: "notes/b.md",
+        };
+        let same =
+            rewrite_links_for_moved_entry(same_dir_raw, "kb", "notes/a.md", true, &same_dir_spec);
+        assert!(same.content.contains("[p](./peer.md) and [s](b.md#h)."));
+
+        let special_raw = "---\ntitle: Caller\n---\n[h](old.md#sec) and [ang](<old.md#sec>).\n";
+        let special_spec = MoveLinkSpec {
+            moved_kb: "kb",
+            old_id: "old",
+            new_id: "c#/a%20b",
+            old_rel_path: "old.md",
+            new_rel_path: "c#/a%20b.md",
+        };
+        let special =
+            rewrite_links_for_moved_entry(special_raw, "kb", "caller.md", false, &special_spec);
+        assert!(
+            special
+                .content
+                .contains("[h](c%23/a%2520b.md#sec) and [ang](<c%23/a%2520b.md#sec>)."),
+            "{}",
+            special.content
+        );
     }
 }

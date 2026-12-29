@@ -152,14 +152,16 @@ fn move_rewrites_wikilinks_markdown_links_and_own_links_with_dry_run_and_change_
     assert_eq!(lint.error_count, 0, "{lint:?}");
     assert_eq!(lint.broken_links.total, 0, "{lint:?}");
 
-    // 4. Change feed attributes both the move and every rewritten file to the mover (`ochre`).
+    // 4. Change feed attributes both the move and every rewritten file to the mover (`ochre`),
+    //    with no bogus entry.patched or fs.removed row for the deleted old ID.
     let Outcome::Changes(ch) = eng.execute(Request::Changes(ChangesRequest::default()))? else {
         return Err("expected Changes".into());
     };
+    assert_eq!(ch.changes.len(), 3, "{ch:?}");
     assert!(
-        ch.changes
-            .iter()
-            .any(|r| r.op == "entry.moved" && r.actor == "ochre"),
+        ch.changes.iter().any(|r| r.op == "entry.moved"
+            && r.id.as_deref() == Some("archive/moved")
+            && r.actor == "ochre"),
         "{ch:?}"
     );
     assert!(
@@ -173,6 +175,10 @@ fn move_rewrites_wikilinks_markdown_links_and_own_links_with_dry_run_and_change_
             && r.id.as_deref() == Some("leaf")
             && r.actor == "ochre"),
         "{ch:?}"
+    );
+    assert!(
+        !ch.changes.iter().any(|r| r.id.as_deref() == Some("old")),
+        "deleted old id must not appear as bogus entry.patched/fs.removed: {ch:?}"
     );
     assert!(
         !ch.changes.iter().any(|r| r.actor == "external"),
@@ -254,24 +260,37 @@ fn move_rewrites_writable_sibling_kb_and_reports_readonly_sibling_kb() -> TestRe
     std::fs::write(sib_ro.join("ref.md"), ro_orig)?;
 
     let eng = Engine::new(tmp.path()).with_cache_dir(&cache);
-    eng.execute(Request::Lint(LintRequest::default()))?;
+    // Prime index, then add an unindexed file in sib_rw and an outside edit in main so we verify
+    // `move` syncs sibling KBs AND preserves `external` attribution for outside edits.
+    eng.execute(Request::Changes(ChangesRequest::default()))?;
+    std::fs::write(
+        sib_rw.join("added-later.md"),
+        "---\nid: added-later\ntitle: Added Later\ntype: note\n---\nAlso [[main:old]].\n",
+    )?;
+    std::fs::write(
+        main_kb.join("outside.md"),
+        "---\nid: outside\ntitle: Outside\ntype: note\n---\nHand-written.\n",
+    )?;
 
-    let Outcome::Write(out) = eng.execute(Request::Move(MoveRequest {
-        kb: Some("main".into()),
-        id: "old".into(),
-        new_rel_path: "moved/new.md".into(),
-        expect_hash: None,
-        dry_run: false,
-        force: true,
-    }))?
+    let Outcome::Write(out) = eng.execute_as(
+        &Principal::local("mover"),
+        Request::Move(MoveRequest {
+            kb: Some("main".into()),
+            id: "old".into(),
+            new_rel_path: "moved/new.md".into(),
+            expect_hash: None,
+            dry_run: false,
+            force: true,
+        }),
+    )?
     else {
         return Err("expected Write".into());
     };
     assert!(
         out.link_rewrites
             .iter()
-            .any(|r| r.kb == "sib_rw" && r.from == "main:old" && r.to == "main:moved/new"),
-        "{out:?}"
+            .any(|r| r.kb == "sib_rw" && r.path == "added-later.md" && r.to == "main:moved/new"),
+        "unindexed sibling file must be synced and rewritten: {out:?}"
     );
     assert!(
         out.warnings
@@ -281,7 +300,19 @@ fn move_rewrites_writable_sibling_kb_and_reports_readonly_sibling_kb() -> TestRe
     );
     assert!(std::fs::read_to_string(sib_rw.join("ref.md"))?
         .contains("See [[main:moved/new#sec|Cross]]."));
+    assert!(std::fs::read_to_string(sib_rw.join("added-later.md"))?
+        .contains("Also [[main:moved/new]]."));
     assert_eq!(std::fs::read_to_string(sib_ro.join("ref.md"))?, ro_orig);
+
+    let Outcome::Changes(ch) = eng.execute(Request::Changes(ChangesRequest::default()))? else {
+        return Err("expected Changes".into());
+    };
+    assert!(
+        ch.changes
+            .iter()
+            .any(|r| r.id.as_deref() == Some("outside") && r.actor == "external"),
+        "pre-existing outside edit must remain external, not mover: {ch:?}"
+    );
     Ok(())
 }
 

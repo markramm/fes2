@@ -155,7 +155,12 @@ fn render_write_text(w: &fes2_model::WriteOutcome, view: RenderView) -> String {
         out.push_str(&s_ml(diff.trim_end()));
     }
     if !w.link_rewrites.is_empty() {
-        out.push_str(&format!("\n  rewrote {} link(s):", w.link_rewrites.len()));
+        let verb = if w.dry_run {
+            "would rewrite"
+        } else {
+            "rewrote"
+        };
+        out.push_str(&format!("\n  {verb} {} link(s):", w.link_rewrites.len()));
         for rw in &w.link_rewrites {
             out.push_str(&format!(
                 "\n    {}:{} L{}: {} -> {}",

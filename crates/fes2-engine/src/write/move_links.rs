@@ -266,19 +266,34 @@ pub(crate) fn apply_move_with_rewrites(
     ensure_contained_parent_dir(target.handle, target.new_abs, "destination")?;
     std::fs::rename(target.old_abs, target.new_abs)
         .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
-    if let Some(new_parent) = target.new_abs.parent() {
-        sync_dir(new_parent)?;
-    }
-    if let Some(old_parent) = target.old_abs.parent() {
-        if Some(old_parent) != target.new_abs.parent() {
-            sync_dir(old_parent)?;
-        }
-    }
     applied.push(format!(
         "{kb_name}:{} -> {}",
         target.old_rel, target.new_rel
     ));
     touched_kbs.insert(kb_name.to_owned());
+
+    if let Some(new_parent) = target.new_abs.parent() {
+        if let Err(err) = sync_dir(new_parent) {
+            sync_touched_kbs(scoped, index, &touched_kbs);
+            return Err(partial_move_error(
+                &format!("{kb_name}:{}", target.new_rel),
+                err,
+                &applied,
+            ));
+        }
+    }
+    if let Some(old_parent) = target.old_abs.parent() {
+        if Some(old_parent) != target.new_abs.parent() {
+            if let Err(err) = sync_dir(old_parent) {
+                sync_touched_kbs(scoped, index, &touched_kbs);
+                return Err(partial_move_error(
+                    &format!("{kb_name}:{}", target.old_rel),
+                    err,
+                    &applied,
+                ));
+            }
+        }
+    }
 
     if plan.moved_content_changed {
         if let Err(err) = atomic_write_str(target.new_abs, &plan.moved_content) {
@@ -308,8 +323,13 @@ pub(crate) fn apply_move_with_rewrites(
 
     for kb in &touched_kbs {
         if let Ok(h) = scoped.resolve_kb_for(Some(kb), Capability::Write) {
-            index.sync_kb(&h.as_disk_source())?;
+            if let Err(err) = index.sync_kb(&h.as_disk_source()) {
+                return Err(partial_move_error(kb, err, &applied));
+            }
         }
+    }
+    if plan.new_id != target.old_id {
+        index.discard_held_found_change(kb_name, target.old_id);
     }
     Ok(())
 }
