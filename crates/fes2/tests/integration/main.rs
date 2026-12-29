@@ -44,6 +44,8 @@ mod common;
 mod completions_and_status_regressions;
 #[path = "../daemon_mcp_integration.rs"]
 mod daemon_mcp_integration;
+#[path = "../daemon_nearest_kb.rs"]
+mod daemon_nearest_kb;
 #[path = "../daemon_notify_wal.rs"]
 mod daemon_notify_wal;
 #[path = "../daemon_routing_and_batch.rs"]

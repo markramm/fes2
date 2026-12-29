@@ -1,0 +1,1 @@
+A daemon on an outer KB no longer intercepts requests meant for a nested KB or a missing `cwd` over the Unix socket; `cwd_belongs_to_library` now resolves the caller's directory using the same nearest-KB discovery rules as the CLI and returns `library_mismatch` when it does not match the served library.
