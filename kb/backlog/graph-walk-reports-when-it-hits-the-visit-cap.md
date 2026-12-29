@@ -6,8 +6,8 @@ summary: "A walk that reaches 50,000 entries returns a partial result with no si
 effort: S
 kind: bug
 priority: medium
-rank: 0
-status: proposed
+rank: 13
+status: accepted
 touches:
   - fes2-index
 tags:
@@ -25,7 +25,7 @@ tags:
 
 The walk reports that it hit the cap, and every surface that shows the result (CLI text and JSON, MCP, REST) passes that on, in the same way other bounded results already carry a `truncated` flag.
 
-## Acceptance
+## Acceptance Criteria
 
 - A test builds a graph larger than the cap (with the cap lowered for the test) and sees the truncation reported.
 - A walk that stays under the cap reports no truncation, and its output is unchanged.
