@@ -13,6 +13,9 @@ use serde_json::Value;
 #[derive(Clone, Debug)]
 pub struct DaemonEvent {
     pub seq: u64,
+    /// First change-log sequence number covered by this event (equal to `seq` for single-row
+    /// changes, or the first row for a multi-file `fs.synced` or multi-KB `commit.created`).
+    pub covers_from_seq: u64,
     pub name: &'static str,
     pub kb: Option<String>,
     pub required_kbs: Vec<String>,
@@ -26,6 +29,7 @@ impl DaemonEvent {
     pub fn for_kb(name: &'static str, kb: String, payload: Value) -> Self {
         Self {
             seq: 0,
+            covers_from_seq: 0,
             name,
             kb: Some(kb.clone()),
             required_kbs: vec![kb],
@@ -44,6 +48,7 @@ impl DaemonEvent {
         };
         Self {
             seq: 0,
+            covers_from_seq: 0,
             name,
             kb,
             required_kbs: kbs,
@@ -56,6 +61,13 @@ impl DaemonEvent {
 
     pub fn with_seq(mut self, seq: u64) -> Self {
         self.seq = seq;
+        self.covers_from_seq = seq;
+        self
+    }
+
+    pub fn with_seq_span(mut self, first: u64, last: u64) -> Self {
+        self.seq = last;
+        self.covers_from_seq = first.min(last);
         self
     }
 
@@ -386,16 +398,20 @@ pub fn event_for_request(req: &Request, outcome: &Outcome) -> Option<DaemonEvent
     }
 }
 
-fn record_event_change(session: &EngineSession, event: &DaemonEvent) -> Option<u64> {
-    let kb = event
-        .kb
-        .as_deref()
-        .or_else(|| event.required_kbs.first().map(String::as_str))?;
+fn record_event_change(session: &EngineSession, event: &DaemonEvent) -> Option<(u64, u64)> {
     let actor = event.actor.as_deref().unwrap_or("local");
-    session
-        .record_change(kb, event.id.as_deref(), None, event.name, actor)
-        .ok()
-        .flatten()
+    let mut span: Option<(u64, u64)> = None;
+    for kb in &event.required_kbs {
+        if let Ok(Some(seq)) =
+            session.record_change(kb, event.id.as_deref(), None, event.name, actor)
+        {
+            span = Some(match span {
+                Some((first, _)) => (first, seq),
+                None => (seq, seq),
+            });
+        }
+    }
+    span
 }
 
 /// Runs `request` against `state`, committing its change-log row and broadcasting both any
@@ -420,12 +436,12 @@ pub(crate) fn execute_and_broadcast_state(
     if touches_leases {
         watch_leases::diff_and_broadcast_leases_locked(state, &session);
     }
-    let (outcome, change_seq) = session.execute_as_with_seq(principal, request)?;
+    let (outcome, change_span) = session.execute_as_with_seq(principal, request)?;
     if let Some(event) = event_for_request(&req_snapshot, &outcome) {
         let event = event.with_actor(principal.actor.clone());
-        let seq = change_seq.or_else(|| record_event_change(&session, &event));
-        let event = match seq {
-            Some(s) => event.with_seq(s),
+        let span = change_span.or_else(|| record_event_change(&session, &event));
+        let event = match span {
+            Some((first, last)) => event.with_seq_span(first, last),
             None => event,
         };
         state.broadcast(event);

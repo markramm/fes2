@@ -30,17 +30,20 @@ pub(crate) fn is_leases_db_event(leases_dir: Option<&Path>, event: &Event) -> bo
     })
 }
 
-pub(crate) fn snapshot_active_leases_from_session(session: &EngineSession) -> LeaseSnapshot {
-    let Ok(leases) = session.active_leases() else {
-        return LeaseSnapshot::new();
-    };
-    leases.into_iter().map(|rec| (rec.key(), rec)).collect()
+pub(crate) fn snapshot_active_leases_from_session(
+    session: &EngineSession,
+) -> Option<LeaseSnapshot> {
+    let leases = session.active_leases().ok()?;
+    Some(leases.into_iter().map(|rec| (rec.key(), rec)).collect())
 }
 
 /// Replaces the daemon's lease snapshot without broadcasting; called under `state.session` lock
 /// right after the daemon handles a lease-mutating request so `watch_leases` ignores it.
+/// Skips the update on transient SQLite read error so active leases are never falsely cleared.
 pub(crate) fn refresh_lease_snapshot_locked(state: &DaemonState, session: &EngineSession) {
-    let current = snapshot_active_leases_from_session(session);
+    let Some(current) = snapshot_active_leases_from_session(session) else {
+        return;
+    };
     if let Ok(mut guard) = state.lease_snapshot.lock() {
         *guard = current;
     }
@@ -55,8 +58,11 @@ pub(crate) fn diff_and_broadcast_leases(state: &DaemonState) {
 
 /// Compares `leases.db` against `state.lease_snapshot` under the caller's held `state.session`
 /// lock, recording a change-log row and broadcasting one `lease.changed` event per external diff.
+/// Skips diffing on transient SQLite read error to avoid spurious mass release/claim churn.
 pub(crate) fn diff_and_broadcast_leases_locked(state: &DaemonState, session: &EngineSession) {
-    let current = snapshot_active_leases_from_session(session);
+    let Some(current) = snapshot_active_leases_from_session(session) else {
+        return;
+    };
     let Ok(mut prev) = state.lease_snapshot.lock() else {
         return;
     };

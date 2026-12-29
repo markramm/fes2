@@ -7,7 +7,7 @@
 use fes2::daemon::{start_daemon, DaemonConfig, DaemonHandle};
 use fes2_engine::Engine;
 use fes2_model::{
-    ChangesRequest, CreateRequest, InitRequest, InitTemplate, QueueClaimRequest,
+    ChangesRequest, CreateRequest, InitRequest, InitTemplate, QueueClaimRequest, QueueParkRequest,
     QueueReleaseRequest, Request,
 };
 use serde_json::{json, Value};
@@ -403,6 +403,175 @@ fn asset_upload_appends_to_change_log_and_shares_seq() -> TestResult {
     let found = rows.iter().find(|r| r["op"] == "asset.uploaded");
     assert!(found.is_some(), "asset.uploaded missing from log: {ch}");
     assert_eq!(found.and_then(|r| r["seq"].as_u64()), Some(live_seq));
+
+    fx.daemon.shutdown();
+    Ok(())
+}
+
+#[test]
+fn park_on_claimed_item_does_not_emit_spurious_external_watch_release() -> TestResult {
+    let fx = start_with_template(InitTemplate::Software, 150)?;
+    let mut client = Session::open(&fx.sock)?;
+    let mut fields = BTreeMap::new();
+    fields.insert("kind".into(), json!("bug"));
+    fields.insert("status".into(), json!("accepted"));
+    fields.insert("priority".into(), json!("high"));
+    client.send(&rpc(
+        &fx.kb,
+        Some("planner"),
+        Request::Create(CreateRequest {
+            kb: Some("kb".into()),
+            entry_type: "backlog_item".into(),
+            id: Some("task-park".into()),
+            title: "Task Park".into(),
+            summary: None,
+            tags: Vec::new(),
+            fields,
+            body: "Body.".into(),
+            dry_run: false,
+        }),
+    ))?;
+    assert_eq!(client.recv()?["ok"], true);
+    client.send(&rpc(
+        &fx.kb,
+        Some("worker-1"),
+        Request::QueueClaim(QueueClaimRequest {
+            kb: Some("kb".into()),
+            id: "task-park".into(),
+            worker_id: "worker-1".into(),
+            run_id: None,
+            ttl_secs: Some(300),
+            durable: false,
+        }),
+    ))?;
+    assert_eq!(client.recv()?["ok"], true);
+
+    let mut events = Session::open(&fx.sock)?;
+    events.send(&json!({ "subscribe": {} }))?;
+    assert_eq!(events.recv()?["op"], "stream.subscribed");
+
+    client.send(&rpc(
+        &fx.kb,
+        Some("worker-1"),
+        Request::QueuePark(QueueParkRequest {
+            kb: Some("kb".into()),
+            id: "task-park".into(),
+            awaiting: "human review".into(),
+            retest_after: None,
+            worker_id: Some("worker-1".into()),
+            expect_hash: None,
+            force: false,
+        }),
+    ))?;
+    assert_eq!(client.recv()?["ok"], true);
+
+    let got = events.events_for(Duration::from_millis(600))?;
+    assert!(
+        got.iter().any(|e| e["op"] == "entry.patched"),
+        "expected entry.patched from park: {got:?}"
+    );
+    assert!(
+        !got.iter()
+            .any(|e| e["op"] == "lease.changed" && e["source"] == "external_watch"),
+        "daemon-initiated park must not trigger external_watch lease.changed: {got:?}"
+    );
+
+    fx.daemon.shutdown();
+    Ok(())
+}
+
+#[test]
+fn multifile_external_sync_replay_coalesces_without_duplicating_fs_changed() -> TestResult {
+    let fx = start_with_template(InitTemplate::Notes, 150)?;
+    let mut live = Session::open(&fx.sock)?;
+    live.send(&json!({ "subscribe": {} }))?;
+    assert_eq!(live.recv()?["op"], "stream.subscribed");
+
+    std::fs::write(
+        fx.kb.join("ext-a.md"),
+        "---\nid: ext-a\ntitle: Ext A\ntype: note\n---\nA.\n",
+    )?;
+    std::fs::write(
+        fx.kb.join("ext-b.md"),
+        "---\nid: ext-b\ntitle: Ext B\ntype: note\n---\nB.\n",
+    )?;
+    let _ = live.recv_event(|e| {
+        e["op"] == "fs.synced"
+            && e["changed_ids"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|v| v == "ext-b"))
+    })?;
+
+    let mut replayed = Session::open(&fx.sock)?;
+    replayed.send(&json!({ "subscribe": { "since_seq": 0 } }))?;
+    assert_eq!(replayed.recv()?["op"], "stream.subscribed");
+    let got = replayed.events_for(Duration::from_millis(300))?;
+    assert!(
+        !got.iter().any(|e| e["op"] == "fs.changed"),
+        "un-evicted ring replay must not duplicate fs.changed alongside fs.synced: {got:?}"
+    );
+    assert!(
+        got.iter().any(|e| e["op"] == "fs.synced"),
+        "expected fs.synced on replay: {got:?}"
+    );
+
+    fx.daemon.shutdown();
+    Ok(())
+}
+
+#[test]
+fn sse_accepts_epoch_seq_cursor_and_rejects_foreign_epoch() -> TestResult {
+    let fx = start_with_template(InitTemplate::Notes, 60_000)?;
+    let mut client = Session::open(&fx.sock)?;
+    client.send(&rpc(&fx.kb, Some("ochre"), create_note("s-1")))?;
+    assert_eq!(client.recv()?["ok"], true);
+    client.send(&rpc(
+        &fx.kb,
+        None,
+        Request::Changes(ChangesRequest::default()),
+    ))?;
+    let next = client.recv()?["result"]["next"]
+        .as_str()
+        .ok_or("next")?
+        .to_owned();
+    client.send(&rpc(&fx.kb, Some("ochre"), create_note("s-2")))?;
+    assert_eq!(client.recv()?["ok"], true);
+
+    let read_one_sse = |cursor: &str| -> Result<(String, Value), Box<dyn Error>> {
+        let host = fx.daemon.http_addr();
+        let tok = fx.daemon.token();
+        let req = format!(
+            "GET /api/v2/events HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {tok}\r\nLast-Event-ID: {cursor}\r\n\r\n"
+        );
+        let mut s = fx.daemon.open_http_pair_stream()?;
+        s.write_all(req.as_bytes())?;
+        s.flush()?;
+        let mut r = BufReader::new(s);
+        r.get_ref().set_read_timeout(Some(Duration::from_secs(2)))?;
+        let (mut ev_name, mut line) = (String::new(), String::new());
+        for _ in 0..40 {
+            line.clear();
+            if r.read_line(&mut line)? == 0 {
+                break;
+            }
+            let t = line.trim_end_matches(['\r', '\n']);
+            if let Some(n) = t.strip_prefix("event: ") {
+                ev_name = n.to_owned();
+            } else if let Some(d) = t.strip_prefix("data: ") {
+                return Ok((ev_name, serde_json::from_str(d)?));
+            }
+        }
+        Err("no SSE frame received".into())
+    };
+
+    let (ev_ok, data_ok) = read_one_sse(&next)?;
+    assert_eq!(ev_ok, "entry.created");
+    assert_eq!(data_ok["id"], "s-2");
+    assert_eq!(data_ok["seq"], 2);
+
+    let (ev_bad, data_bad) = read_one_sse("000000000000:1")?;
+    assert_eq!(ev_bad, "stream.resync_required");
+    assert_eq!(data_bad["seq"], 2);
 
     fx.daemon.shutdown();
     Ok(())

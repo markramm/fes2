@@ -68,6 +68,7 @@ pub struct DaemonConfig {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SseEvent {
     pub seq: u64,
+    pub covers_from_seq: u64,
     pub name: String,
     pub kb: Option<String>,
     pub required_kbs: Vec<String>,
@@ -364,7 +365,8 @@ pub fn start_daemon_with_origins(
     }
     let session = engine.open_session()?;
     let read_session = session.open_read_session()?;
-    let initial_leases = snapshot_active_leases_from_session(&session);
+    let startup_seq = session.latest_change_seq().unwrap_or(0);
+    let initial_leases = snapshot_active_leases_from_session(&session).unwrap_or_default();
     let armed_watcher = arm_kb_watcher(&session.kb_root_map(), session.cache_dir());
     let mut kb_roots = session.kb_roots();
     kb_roots.sort();
@@ -396,7 +398,7 @@ pub fn start_daemon_with_origins(
         bind_host_is_localhost,
         allowed_origins: Mutex::new(validated_origins),
         auth: DaemonAuthStore::new(token.clone()),
-        concurrency: DaemonConcurrency::new(),
+        concurrency: DaemonConcurrency::new_with_startup_seq(startup_seq),
         shutdown: AtomicBool::new(false),
     });
 

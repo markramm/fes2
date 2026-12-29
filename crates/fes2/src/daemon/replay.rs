@@ -80,12 +80,14 @@ pub(crate) enum ReplayPlan {
 pub(crate) struct RingReplaySnapshot {
     pub(crate) plan: ReplayPlan,
     pub(crate) visible_after: Vec<SseEvent>,
-    pub(crate) visible_oldest: u64,
-    pub(crate) visible_latest: u64,
+    pub(crate) visible_oldest_covered: u64,
+    pub(crate) startup_seq: u64,
+    pub(crate) global_latest: u64,
 }
 
 pub(crate) struct SseReplayBuffer {
     capacity: usize,
+    startup_seq: u64,
     last_seq: u64,
     events: VecDeque<SseEvent>,
     evicted_max_seq_by_kbs: BTreeMap<Vec<String>, u64>,
@@ -110,11 +112,17 @@ fn permits_kbs(
 }
 
 impl SseReplayBuffer {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn new(capacity: usize) -> Self {
+        Self::new_with_startup_seq(capacity, 0)
+    }
+
+    pub(crate) fn new_with_startup_seq(capacity: usize, startup_seq: u64) -> Self {
         let cap = capacity.max(1);
         Self {
             capacity: cap,
-            last_seq: 0,
+            startup_seq,
+            last_seq: startup_seq,
             events: VecDeque::with_capacity(cap.min(DEFAULT_SSE_REPLAY_CAPACITY)),
             evicted_max_seq_by_kbs: BTreeMap::new(),
         }
@@ -145,11 +153,17 @@ impl SseReplayBuffer {
         } else {
             self.last_seq.saturating_add(1)
         };
+        let covers_from_seq = if event.covers_from_seq > 0 {
+            event.covers_from_seq.min(seq)
+        } else {
+            seq
+        };
         self.last_seq = self.last_seq.max(seq);
         let enriched = enrich_event_payload(seq, &event);
         let data_json = serde_json::to_string(&enriched).unwrap_or_else(|_| "{}".to_owned());
         let sse = SseEvent {
             seq,
+            covers_from_seq,
             name: event.name.to_owned(),
             kb: event.kb,
             required_kbs: event.required_kbs,
@@ -175,8 +189,7 @@ impl SseReplayBuffer {
             .filter(|evt| permits_kbs(&evt.required_kbs, authorizer, principal))
             .filter(|evt| kb_filter.is_none_or(|f| evt.matches_kb_filter(f)))
             .collect();
-        let visible_oldest = visible_buffered.first().map_or(0, |e| e.seq);
-        let visible_latest = visible_buffered.last().map_or(0, |e| e.seq);
+        let visible_oldest_covered = visible_buffered.first().map_or(0, |e| e.covers_from_seq);
         let visible_after = visible_buffered
             .into_iter()
             .filter(|evt| evt.seq > since_seq)
@@ -186,8 +199,9 @@ impl SseReplayBuffer {
         RingReplaySnapshot {
             plan,
             visible_after,
-            visible_oldest,
-            visible_latest,
+            visible_oldest_covered,
+            startup_seq: self.startup_seq,
+            global_latest: self.last_seq,
         }
     }
 
@@ -260,6 +274,7 @@ pub(crate) fn sse_event_from_change_record(rec: ChangeRecord) -> SseEvent {
     let data_json = serde_json::to_string(&Value::Object(obj)).unwrap_or_else(|_| "{}".to_owned());
     SseEvent {
         seq: rec.seq,
+        covers_from_seq: rec.seq,
         name: rec.op,
         kb: Some(rec.kb.clone()),
         required_kbs: vec![rec.kb],
@@ -267,29 +282,28 @@ pub(crate) fn sse_event_from_change_record(rec: ChangeRecord) -> SseEvent {
     }
 }
 
-/// Combines the in-memory ring snapshot with the SQLite change-log page. The ring serves frames
-/// it still holds (with their full payloads); the log fills gaps evicted from the ring or
-/// recorded before daemon startup. `ResyncRequired` is returned only when the epoch mismatches
-/// or the log itself cannot reach `since`.
+/// Combines the in-memory ring snapshot with the SQLite change-log page.
+///
+/// When `since` is at or after the daemon's startup sequence and the ring has not evicted past
+/// `since`, the ring is authoritative (preserving full payloads, multi-file `fs.synced`
+/// coalescing, and multi-KB `commit.created` `ReadScope` rules, while concurrent writes after
+/// registration arrive with full payloads through `rx`). Otherwise, the SQLite change log fills
+/// only sequences strictly older than what the ring covers and at or below `ring.global_latest`.
+/// `ResyncRequired` is returned only when the epoch mismatches or the log cannot reach `since`.
 pub(crate) fn resolve_replay_with_log(
     ring: RingReplaySnapshot,
     log: ReplayLogPage,
     since: &ReplayCursor,
 ) -> ReplayPlan {
     if let Some(expected) = since.epoch() {
-        if !log.epoch.is_empty() && expected != log.epoch {
+        if log.epoch.is_empty() || expected != log.epoch {
             return ReplayPlan::ResyncRequired {
                 latest_seq: log.latest_seq,
                 oldest_available: log.oldest_available,
             };
         }
     }
-    let log_has_before_ring = ring.visible_oldest > 0
-        && log
-            .records
-            .first()
-            .is_some_and(|r| r.seq < ring.visible_oldest);
-    if !log_has_before_ring && log.latest_seq <= ring.visible_latest {
+    if since.seq() >= ring.startup_seq && (ring.global_latest > 0 || log.latest_seq == 0) {
         match ring.plan {
             ReplayPlan::UpToDate => return ReplayPlan::UpToDate,
             ReplayPlan::Frames(frames) => return ReplayPlan::Frames(frames),
@@ -302,21 +316,22 @@ pub(crate) fn resolve_replay_with_log(
             oldest_available: log.oldest_available,
         };
     }
-    let mut frames: Vec<SseEvent> = if ring.visible_after.is_empty() {
-        log.records
-            .into_iter()
-            .map(sse_event_from_change_record)
-            .collect()
-    } else {
+    let mut frames: Vec<SseEvent> = if ring.visible_oldest_covered > 0 {
         let mut combined: Vec<SseEvent> = log
             .records
             .into_iter()
-            .filter(|r| r.seq < ring.visible_oldest || r.seq > ring.visible_latest)
+            .filter(|r| r.seq < ring.visible_oldest_covered)
             .map(sse_event_from_change_record)
             .collect();
         combined.extend(ring.visible_after);
         combined.sort_by_key(|e| e.seq);
         combined
+    } else {
+        log.records
+            .into_iter()
+            .filter(|r| ring.global_latest == 0 || r.seq <= ring.global_latest)
+            .map(sse_event_from_change_record)
+            .collect()
     };
     frames.dedup_by_key(|e| e.seq);
     if frames.is_empty() {
@@ -347,253 +362,5 @@ pub(crate) fn enrich_event_payload(seq: u64, event: &DaemonEvent) -> Value {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{
-        resolve_replay_with_log, ReplayCursor, ReplayPlan, SseReplayBuffer,
-        DEFAULT_SSE_REPLAY_CAPACITY,
-    };
-    use crate::daemon::events::DaemonEvent;
-    use fes2_engine::{AllowAllAuthorizer, Authorizer, ReplayLogPage};
-    use fes2_model::{Capability, ChangeRecord, Principal};
-    use serde_json::{json, Value};
-
-    struct PublicOnlyAuth;
-
-    impl Authorizer for PublicOnlyAuth {
-        fn permits(&self, principal: &Principal, kb: &str, cap: Capability) -> bool {
-            principal.actor == "admin" || (kb == "public" && matches!(cap, Capability::Read))
-        }
-    }
-
-    #[test]
-    fn replay_buffer_enforces_capacity_eviction_and_authz_filtering() {
-        assert_eq!(DEFAULT_SSE_REPLAY_CAPACITY, 1024);
-        let mut buf = SseReplayBuffer::new(3);
-        let e1 = buf.record(
-            DaemonEvent::for_kb("entry.created", "public".into(), json!({"extra": 1}))
-                .with_id(Some("p-1".into()))
-                .with_actor("admin")
-                .with_changed_layers(vec!["body".into()]),
-        );
-        let e2 = buf.record(
-            DaemonEvent::for_kb("entry.created", "secret".into(), json!({"extra": 2}))
-                .with_id(Some("s-1".into()))
-                .with_actor("admin"),
-        );
-        let e3 = buf.record(
-            DaemonEvent::for_kb("entry.patched", "public".into(), json!({"extra": 3}))
-                .with_id(Some("p-1".into()))
-                .with_actor("admin"),
-        );
-        assert_eq!((e1.seq, e2.seq, e3.seq), (1, 2, 3));
-
-        let parsed: Value = serde_json::from_str(&e1.data_json).unwrap();
-        assert_eq!(parsed["seq"], 1);
-        assert_eq!(parsed["op"], "entry.created");
-        assert_eq!(parsed["kb"], "public");
-        assert_eq!(parsed["id"], "p-1");
-        assert_eq!(parsed["actor"], "admin");
-        assert_eq!(parsed["changed_layers"], json!(["body"]));
-        assert_eq!(parsed["extra"], 1);
-        assert!(parsed["ts"].as_str().is_some());
-
-        let reader = Principal::token("reader");
-        let plan = buf.plan_replay(1, &PublicOnlyAuth, &reader, None);
-        let ReplayPlan::Frames(frames) = plan else {
-            panic!("expected frames");
-        };
-        assert_eq!(frames.len(), 1);
-        assert_eq!(frames[0].seq, 3);
-        assert!(!frames[0].data_json.contains("secret"));
-
-        // Push 2 more events -> ring retains [3, 4, 5], evicting 1 and 2.
-        let _ = buf.record(DaemonEvent::for_kb(
-            "entry.patched",
-            "public".into(),
-            json!({}),
-        ));
-        let _ = buf.record(DaemonEvent::for_kb(
-            "entry.patched",
-            "public".into(),
-            json!({}),
-        ));
-        assert_eq!(
-            buf.plan_replay(1, &AllowAllAuthorizer, &reader, None),
-            ReplayPlan::ResyncRequired {
-                latest_seq: 5,
-                oldest_available: 3,
-            }
-        );
-        // For PublicOnlyAuth, evicted seq 2 belonged to `secret`, so since_seq=1 must NOT
-        // trigger a spurious resync or leak secret seqs.
-        let ReplayPlan::Frames(pub_from_1) = buf.plan_replay(1, &PublicOnlyAuth, &reader, None)
-        else {
-            panic!("reader since_seq=1 should replay [3, 4, 5] without spurious resync");
-        };
-        assert_eq!(
-            pub_from_1.iter().map(|e| e.seq).collect::<Vec<_>>(),
-            vec![3, 4, 5]
-        );
-        let ReplayPlan::Frames(from_2) = buf.plan_replay(2, &AllowAllAuthorizer, &reader, None)
-        else {
-            panic!("since_seq=2 with oldest=3 must replay [3, 4, 5]");
-        };
-        assert_eq!(
-            from_2.iter().map(|e| e.seq).collect::<Vec<_>>(),
-            vec![3, 4, 5]
-        );
-    }
-
-    #[test]
-    fn replay_resync_clamps_sequences_to_authorized_view() {
-        let reader = Principal::token("reader");
-
-        // Secret-only daemon must never leak global sequence numbers to an unauthorized reader.
-        let mut secret_only = SseReplayBuffer::new(2);
-        for i in 1..=4 {
-            let _ = secret_only.record(DaemonEvent::for_kb(
-                "entry.created",
-                "secret".into(),
-                json!({ "i": i }),
-            ));
-        }
-        assert_eq!(
-            secret_only.plan_replay(0, &PublicOnlyAuth, &reader, None),
-            ReplayPlan::UpToDate
-        );
-        assert_eq!(
-            secret_only.plan_replay(5, &PublicOnlyAuth, &reader, None),
-            ReplayPlan::ResyncRequired {
-                latest_seq: 0,
-                oldest_available: 0,
-            }
-        );
-
-        // Secret burst evicting a public event: reader caught up at seq 1 is UpToDate;
-        // reader behind at seq 0 gets ResyncRequired clamped to latest_seq=1 (never seq 3).
-        let mut mixed = SseReplayBuffer::new(2);
-        let _ = mixed.record(DaemonEvent::for_kb(
-            "entry.created",
-            "public".into(),
-            json!({}),
-        ));
-        let _ = mixed.record(DaemonEvent::for_kb(
-            "entry.created",
-            "secret".into(),
-            json!({}),
-        ));
-        let _ = mixed.record(DaemonEvent::for_kb(
-            "entry.created",
-            "secret".into(),
-            json!({}),
-        ));
-        assert_eq!(
-            mixed.plan_replay(1, &PublicOnlyAuth, &reader, None),
-            ReplayPlan::UpToDate
-        );
-        assert_eq!(
-            mixed.plan_replay(0, &PublicOnlyAuth, &reader, None),
-            ReplayPlan::ResyncRequired {
-                latest_seq: 1,
-                oldest_available: 0,
-            }
-        );
-    }
-
-    #[test]
-    fn record_uses_event_seq_and_cursor_parser_accepts_epoch_and_bare_seq() {
-        assert_eq!(
-            ReplayCursor::parse_str("42").unwrap(),
-            ReplayCursor::Seq(42)
-        );
-        assert_eq!(
-            ReplayCursor::parse_str("ab12cd34ef56:7").unwrap(),
-            ReplayCursor::EpochSeq {
-                epoch: "ab12cd34ef56".into(),
-                seq: 7,
-            }
-        );
-        assert!(ReplayCursor::parse_str("soon").is_err());
-        assert!(ReplayCursor::parse_str("zzzz:7").is_err());
-
-        let mut buf = SseReplayBuffer::new(2);
-        let e10 = buf
-            .record(DaemonEvent::for_kb("entry.created", "public".into(), json!({})).with_seq(10));
-        let e15 = buf
-            .record(DaemonEvent::for_kb("entry.patched", "public".into(), json!({})).with_seq(15));
-        assert_eq!((e10.seq, e15.seq), (10, 15));
-
-        let reader = Principal::token("reader");
-        let snap = buf.snapshot_replay(5, &AllowAllAuthorizer, &reader, None);
-        let log = ReplayLogPage {
-            epoch: "ab12cd34ef56".into(),
-            records: vec![
-                ChangeRecord {
-                    seq: 6,
-                    ts: "2026-12-29T00:00:00.000Z".into(),
-                    kb: "public".into(),
-                    id: Some("p-6".into()),
-                    path: Some("p-6.md".into()),
-                    op: "entry.created".into(),
-                    actor: "a".into(),
-                    changed_layers: Vec::new(),
-                },
-                ChangeRecord {
-                    seq: 10,
-                    ts: "2026-12-29T00:00:01.000Z".into(),
-                    kb: "public".into(),
-                    id: Some("p-10".into()),
-                    path: None,
-                    op: "entry.created".into(),
-                    actor: "a".into(),
-                    changed_layers: Vec::new(),
-                },
-                ChangeRecord {
-                    seq: 15,
-                    ts: "2026-12-29T00:00:02.000Z".into(),
-                    kb: "public".into(),
-                    id: Some("p-15".into()),
-                    path: None,
-                    op: "entry.patched".into(),
-                    actor: "a".into(),
-                    changed_layers: Vec::new(),
-                },
-            ],
-            oldest_available: 6,
-            latest_seq: 15,
-            gap: false,
-            more: false,
-        };
-        let merged = resolve_replay_with_log(
-            snap,
-            log.clone(),
-            &ReplayCursor::EpochSeq {
-                epoch: "ab12cd34ef56".into(),
-                seq: 5,
-            },
-        );
-        let ReplayPlan::Frames(frames) = merged else {
-            panic!("expected frames");
-        };
-        assert_eq!(
-            frames.iter().map(|f| f.seq).collect::<Vec<_>>(),
-            vec![6, 10, 15]
-        );
-
-        let foreign = resolve_replay_with_log(
-            buf.snapshot_replay(5, &AllowAllAuthorizer, &reader, None),
-            log,
-            &ReplayCursor::EpochSeq {
-                epoch: "000000000000".into(),
-                seq: 5,
-            },
-        );
-        assert_eq!(
-            foreign,
-            ReplayPlan::ResyncRequired {
-                latest_seq: 15,
-                oldest_available: 6,
-            }
-        );
-    }
-}
+#[path = "replay_tests.rs"]
+mod tests;

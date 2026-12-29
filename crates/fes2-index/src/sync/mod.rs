@@ -36,8 +36,8 @@ pub struct KbSyncStats {
     pub removed_ids: Vec<String>,
     pub changed_paths: Vec<String>,
     pub warnings: Vec<String>,
-    /// The newest change-log sequence number written for external changes found by this sync.
-    pub last_change_seq: Option<u64>,
+    /// The `(first, last)` change-log sequence numbers written for external changes found by this sync.
+    pub change_seq_span: Option<(u64, u64)>,
 }
 
 impl SqliteIndex {
@@ -146,7 +146,7 @@ impl SqliteIndex {
             let found = self.found_changes(src.kb_name, force_full, &stats);
             // The index is already committed; a change log that cannot be written must not
             // fail the sync, or the change would never be found again.
-            stats.last_change_seq = self.note_found_changes(found).ok().flatten();
+            stats.change_seq_span = self.note_found_changes(found).ok().flatten();
         }
         Ok(stats)
     }

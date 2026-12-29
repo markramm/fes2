@@ -443,16 +443,17 @@ pub(crate) fn broadcast_external_changes_locked(
             || !delta.changed_paths.is_empty()
         {
             let kb = delta.kb.clone();
-            let seq = delta.last_change_seq.or_else(|| {
+            let span = delta.change_seq_span.or_else(|| {
                 session
                     .record_change(&kb, None, None, "fs.synced", EXTERNAL_ACTOR)
                     .ok()
                     .flatten()
+                    .map(|s| (s, s))
             });
             let payload = build_fs_synced_payload(delta);
             let mut ev = DaemonEvent::for_kb("fs.synced", kb, payload).with_actor(EXTERNAL_ACTOR);
-            if let Some(s) = seq {
-                ev = ev.with_seq(s);
+            if let Some((first, last)) = span {
+                ev = ev.with_seq_span(first, last);
             }
             state.broadcast(ev);
         }
@@ -477,7 +478,7 @@ mod tests {
             changed_ids: vec!["a".into()],
             removed_ids: Vec::new(),
             changed_paths: vec!["a.md".into()],
-            last_change_seq: None,
+            change_seq_span: None,
         });
         assert!(small.get("truncated").is_none());
 
@@ -491,7 +492,7 @@ mod tests {
             changed_ids: big_ids,
             removed_ids: Vec::new(),
             changed_paths: vec!["kb.yaml".into()],
-            last_change_seq: None,
+            change_seq_span: None,
         });
         assert_eq!(capped["truncated"], true);
         assert_eq!(

@@ -84,10 +84,18 @@ pub(crate) struct DaemonConcurrency {
 }
 
 impl DaemonConcurrency {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn new() -> Self {
+        Self::new_with_startup_seq(0)
+    }
+
+    pub(crate) fn new_with_startup_seq(startup_seq: u64) -> Self {
         Self {
             hub: Arc::new(Mutex::new(SseHub {
-                replay: SseReplayBuffer::new(DEFAULT_SSE_REPLAY_CAPACITY),
+                replay: SseReplayBuffer::new_with_startup_seq(
+                    DEFAULT_SSE_REPLAY_CAPACITY,
+                    startup_seq,
+                ),
                 subscribers: Vec::new(),
             })),
             next_sub_id: AtomicU64::new(1),

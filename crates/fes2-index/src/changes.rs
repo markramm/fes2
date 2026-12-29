@@ -100,9 +100,12 @@ impl SqliteIndex {
             .map_err(sql_err)
     }
 
-    /// Appends `changes` and returns the last sequence number given, or `None` if nothing was
-    /// appended (no changes, or a read-only cache).
-    pub fn record_changes(&self, changes: &[NewChange<'_>]) -> Result<Option<u64>, FesError> {
+    /// Appends `changes` and returns the `(first, last)` sequence numbers assigned, or `None` if
+    /// nothing was appended (no changes, or a read-only cache).
+    pub fn record_changes_span(
+        &self,
+        changes: &[NewChange<'_>],
+    ) -> Result<Option<(u64, u64)>, FesError> {
         if changes.is_empty() || self.read_only {
             return Ok(None);
         }
@@ -115,6 +118,7 @@ impl SqliteIndex {
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             )
             .map_err(sql_err)?;
+        let mut first = 0i64;
         let mut last = 0i64;
         for c in changes {
             stmt.execute(params![
@@ -128,13 +132,36 @@ impl SqliteIndex {
             ])
             .map_err(sql_err)?;
             last = tx.last_insert_rowid();
+            if first == 0 {
+                first = last;
+            }
         }
         drop(stmt);
         tx.commit().map_err(sql_err)?;
         if last % PRUNE_EVERY < changes.len() as i64 {
             self.prune_change_log(ts)?;
         }
-        Ok(u64::try_from(last).ok())
+        match (u64::try_from(first).ok(), u64::try_from(last).ok()) {
+            (Some(f), Some(l)) => Ok(Some((f, l))),
+            _ => Ok(None),
+        }
+    }
+
+    /// Appends `changes` and returns the last sequence number given, or `None` if nothing was
+    /// appended (no changes, or a read-only cache).
+    pub fn record_changes(&self, changes: &[NewChange<'_>]) -> Result<Option<u64>, FesError> {
+        Ok(self.record_changes_span(changes)?.map(|(_, last)| last))
+    }
+
+    /// The newest sequence number currently in the change log (`0` when empty).
+    pub fn latest_change_seq(&self) -> Result<u64, FesError> {
+        let latest: i64 = self
+            .conn
+            .query_row("SELECT COALESCE(MAX(seq), 0) FROM idx_change", [], |r| {
+                r.get(0)
+            })
+            .map_err(sql_err)?;
+        Ok(u64::try_from(latest).unwrap_or(0))
     }
 
     fn prune_change_log(&self, now: i64) -> Result<(), FesError> {
@@ -361,11 +388,11 @@ impl SqliteIndex {
     }
 
     /// Logs `found` as changes made outside FeS2, or holds them while a request runs. Returns the
-    /// newest sequence number appended, if rows were written immediately.
+    /// `(first, last)` sequence numbers appended, if rows were written immediately.
     pub(crate) fn note_found_changes(
         &mut self,
         found: Vec<FoundChange>,
-    ) -> Result<Option<u64>, FesError> {
+    ) -> Result<Option<(u64, u64)>, FesError> {
         if found.is_empty() {
             return Ok(None);
         }
@@ -376,7 +403,7 @@ impl SqliteIndex {
         self.record_found(&found)
     }
 
-    fn record_found(&self, found: &[FoundChange]) -> Result<Option<u64>, FesError> {
+    fn record_found(&self, found: &[FoundChange]) -> Result<Option<(u64, u64)>, FesError> {
         let rows: Vec<NewChange<'_>> = found
             .iter()
             .map(|f| NewChange {
@@ -388,7 +415,7 @@ impl SqliteIndex {
                 changed_layers: &[],
             })
             .collect();
-        self.record_changes(&rows)
+        self.record_changes_span(&rows)
     }
 
     /// Starts holding the changes sync finds, because a request is about to write: the writes
@@ -401,12 +428,13 @@ impl SqliteIndex {
     /// Found changes go in as `external`, unless `absorb` names the `(op, actor)` of a request
     /// whose effects sync discovers rather than the request reporting them (`meta_inline`
     /// rewrites many entries; an artifact attach re-checks the entries citing it): then they are
-    /// that request's. Returns the last sequence number given to `own`, if any.
+    /// that request's. Returns the `(first, last)` sequence numbers given to `own` (or absorbed
+    /// rows if `own` is empty), if any.
     pub fn finish_request_changes(
         &mut self,
         own: &[NewChange<'_>],
         absorb: Option<(&str, &str)>,
-    ) -> Result<Option<u64>, FesError> {
+    ) -> Result<Option<(u64, u64)>, FesError> {
         let held = self.request_changes.take().unwrap_or_default();
         let covered = |f: &FoundChange| {
             own.iter().any(|o| {
@@ -416,7 +444,7 @@ impl SqliteIndex {
             })
         };
         let outside: Vec<FoundChange> = held.into_iter().filter(|f| !covered(f)).collect();
-        let absorbed_seq = match absorb {
+        let absorbed_span = match absorb {
             Some((op, actor)) => {
                 let rows: Vec<NewChange<'_>> = outside
                     .iter()
@@ -429,15 +457,15 @@ impl SqliteIndex {
                         changed_layers: &[],
                     })
                     .collect();
-                self.record_changes(&rows)?
+                self.record_changes_span(&rows)?
             }
             None => {
                 self.record_found(&outside)?;
                 None
             }
         };
-        let own_seq = self.record_changes(own)?;
-        Ok(own_seq.or(absorbed_seq))
+        let own_span = self.record_changes_span(own)?;
+        Ok(own_span.or(absorbed_span))
     }
 }
 

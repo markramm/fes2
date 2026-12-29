@@ -20,6 +20,8 @@ pub fn request_touches_leases(request: &Request) -> bool {
             | Request::QueueRelease(_)
             | Request::QueueSubmit(_)
             | Request::QueueReview(_)
+            | Request::QueuePark(_)
+            | Request::QueueUnpark(_)
             | Request::QueueTransition(_)
     ) || matches!(request, Request::Orient(req) if req.claim_worker.is_some())
 }
@@ -181,14 +183,14 @@ fn own_changes(outcome: &Outcome) -> Vec<OwnChange> {
 
 /// Runs `request` and logs the change it made. Changes sync finds on disk while it runs are
 /// held, and logged as `external` unless the request's own change accounts for them. Returns the
-/// outcome alongside the newest change-log sequence number written for the request, if any.
+/// outcome alongside the `(first, last)` change-log sequence numbers written for it, if any.
 pub(crate) fn dispatch_recording_changes(
     ctx: &LibraryContext,
     scoped: &ScopedLibrary<'_>,
     index: &mut SqliteIndex,
     request: Request,
     meta: &SyncDispatchMeta<'_>,
-) -> Result<(Outcome, Option<u64>), FesError> {
+) -> Result<(Outcome, Option<(u64, u64)>), FesError> {
     if is_read_only_request(&request) || matches!(request, Request::Sync { .. }) {
         return dispatch_with_index(ctx, scoped, index, request, meta).map(|o| (o, None));
     }
@@ -221,18 +223,18 @@ pub(crate) fn dispatch_recording_changes(
         .collect();
     // The write is already on disk: a change log that cannot be written must not turn its
     // success into an error a caller might retry.
-    let seq = index.finish_request_changes(&own, absorb).ok().flatten();
-    result.map(|o| (o, seq))
+    let seq_span = index.finish_request_changes(&own, absorb).ok().flatten();
+    result.map(|o| (o, seq_span))
 }
 
 impl EngineSession {
-    /// Executes `request` and returns both its [`Outcome`] and the newest change-log sequence
-    /// number written for it, if any.
+    /// Executes `request` and returns both its [`Outcome`] and the `(first, last)` change-log
+    /// sequence numbers written for it, if any.
     pub fn execute_as_with_seq(
         &mut self,
         principal: &Principal,
         request: Request,
-    ) -> Result<(Outcome, Option<u64>), FesError> {
+    ) -> Result<(Outcome, Option<(u64, u64)>), FesError> {
         fes2_model::param_bounds::validate_request_params(&request)?;
         let scoped = ScopedLibrary::new(&self.ctx, principal, self.authorizer.as_ref());
         let sem = build_semantic_ctx(
@@ -278,6 +280,11 @@ impl EngineSession {
     /// Returns the change log's cache epoch identifier.
     pub fn change_log_epoch(&self) -> Result<String, FesError> {
         self.index.change_log_epoch()
+    }
+
+    /// Returns the newest sequence number currently in the change log (`0` when empty).
+    pub fn latest_change_seq(&self) -> Result<u64, FesError> {
+        self.index.latest_change_seq()
     }
 
     /// Lists all active ephemeral leases across the session's mounted KBs.
