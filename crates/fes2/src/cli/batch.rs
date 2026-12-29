@@ -102,8 +102,10 @@ fn exec_batch_step(
 ) -> Result<(Option<json::EntryFieldsHideMask>, Outcome), FesError> {
     let principal = fes2_model::Principal::local(convert::resolve_actor(None));
     let normalized = clap_error::normalize_query_has_meta_args(&full_argv);
-    let sub_cli =
-        Cli::try_parse_from(&normalized).map_err(|ce| clap_error::clap_error_to_fes_error(&ce))?;
+    let sub_cli = Cli::try_parse_from(&normalized).map_err(|ce| {
+        clap_error::timeline_from_to_hint_error(&normalized, &ce)
+            .unwrap_or_else(|| clap_error::clap_error_to_fes_error(&ce))
+    })?;
     refuse_dropped_global_flags(&sub_cli)?;
     let req = into_engine_request(sub_cli.command, cwd)?;
     let hide_mask = json::entry_fields_hide_mask(&req);
