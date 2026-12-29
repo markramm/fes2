@@ -5,7 +5,7 @@ type: backlog_item
 kind: bug
 priority: medium
 rank: 6
-status: accepted
+status: review
 ---
 
 # Lint, meta list and the epistemic state must honour inlined markers
@@ -16,7 +16,7 @@ A record named by a `work_log` / `verdict: "inlined"` marker is history and neve
 
 Reproduced in the cold review of PR #61. The file has `provenance: {model: m1, agent_confidence: 0.5}`, `r-1` is a verification of `field:provenance` recorded over `{model: m1}`, and `r-2` is a marker with `data.inlined: ["r-1"]`. `kb_meta` gives `history: [r-1, r-2]`, but `fes meta list` counts one stale anchor, the state is `stale`, and `fes lint` warns `stale_verification`.
 
-`fes` does not write markers yet, so this shows only on ledgers that Pyrite wrote. It will show on `fes` ledgers too once [[inline-marks-the-records-it-writes-back]] is done.
+Both Pyrite and `fes meta inline` write markers ([[inline-marks-the-records-it-writes-back]]), so this shows on ledgers from either.
 
 ## Fix
 

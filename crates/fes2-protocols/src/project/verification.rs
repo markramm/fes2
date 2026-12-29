@@ -5,7 +5,6 @@ use fes2_model::{
     split_entry_ref, EntryId, EpistemicPolicySpec, MetaKind, MetaRecord, VerificationStatus,
 };
 use serde_json::Value as JsonValue;
-use std::collections::BTreeSet;
 
 const EXTERNAL_REF_SCHEMES: &[&str] = &[
     "archive",
@@ -221,10 +220,10 @@ pub fn retires_superseded_record(
 pub(crate) fn eval_verification_state(
     parsed: &fes2_patch::ParsedEntry,
     rec: &MetaRecord,
-    superseded_ids: &BTreeSet<&str>,
+    is_retired: bool,
     superseded_layers: Option<&fes2_model::SupersededLayerIndex>,
 ) -> &'static str {
-    if superseded_ids.contains(rec.id.as_str()) {
+    if is_retired {
         return "superseded";
     }
     match fes2_patch::evaluate_verification_with_superseded_layers(parsed, rec, superseded_layers) {
