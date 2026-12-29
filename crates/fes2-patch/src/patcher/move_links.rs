@@ -5,17 +5,26 @@
 //! identical.
 
 use crate::markdown_embeds::WikilinkSpan;
+use crate::markdown_file_links::{file_link_suffix_start, FileLinkSpan};
 use crate::markdown_links::MarkdownLinkRef;
 use crate::markdown_scan::scan_body_link_spans;
+use fes2_model::EntryId;
 
 /// Describes an entry move within `moved_kb`.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct MoveLinkSpec<'a> {
     pub moved_kb: &'a str,
     pub old_id: &'a str,
     pub new_id: &'a str,
     pub old_rel_path: &'a str,
     pub new_rel_path: &'a str,
+    /// Write `new_id` in place of a wikilink to the old path, because the new path would not
+    /// resolve to the moved entry.
+    pub link_by_id_only: bool,
+    /// Whether a wikilink target in `moved_kb` resolves to the moved entry before the move.
+    pub resolves_to_moved: &'a dyn Fn(&str) -> bool,
+    /// Whether a path relative to the root of `moved_kb` exists.
+    pub file_exists: &'a dyn Fn(&str) -> bool,
 }
 
 /// One link target rewritten in a single file.
@@ -34,23 +43,30 @@ pub struct RewrittenLinks {
     pub rewrites: Vec<LinkEdit>,
 }
 
-/// Resolves a relative Markdown link `link_path` from `from_rel` to a normalized POSIX path
-/// relative to the KB root, or `None` if it climbs out of the KB.
-pub fn resolve_relative_markdown_path(from_rel: &str, link_path: &str) -> Option<String> {
-    let normalized_from = from_rel.replace('\\', "/");
-    let normalized_link = link_path.replace('\\', "/");
-    let mut parts: Vec<&str> = normalized_from.split('/').collect();
+/// The path that `link_path`, written in the file `from_rel`, names relative to the KB root, with
+/// `.` and `..` removed. A path outside the KB starts with `..`.
+fn normalize_relative_path(from_rel: &str, link_path: &str) -> String {
+    let from = from_rel.replace('\\', "/");
+    let link = link_path.replace('\\', "/");
+    let mut parts: Vec<&str> = from.split('/').collect();
     parts.pop();
-    for seg in normalized_link.split('/') {
+    for seg in link.split('/') {
         match seg {
             "" | "." => {}
-            ".." => {
-                parts.pop()?;
+            ".." if parts.last().is_some_and(|last| *last != "..") => {
+                parts.pop();
             }
             other => parts.push(other),
         }
     }
-    Some(parts.join("/"))
+    parts.join("/")
+}
+
+/// Resolves a relative Markdown link `link_path` from `from_rel` to a normalized POSIX path
+/// relative to the KB root, or `None` if it climbs out of the KB.
+pub fn resolve_relative_markdown_path(from_rel: &str, link_path: &str) -> Option<String> {
+    let path = normalize_relative_path(from_rel, link_path);
+    (path != ".." && !path.starts_with("../")).then_some(path)
 }
 
 /// Computes the shortest POSIX relative path from the directory containing `from_rel` to `to_rel`.
@@ -94,6 +110,7 @@ fn encode_bare_md_dest(path: &str) -> String {
         match ch {
             '%' => out.push_str("%25"),
             '#' => out.push_str("%23"),
+            '?' => out.push_str("%3F"),
             ' ' => out.push_str("%20"),
             '\t' => out.push_str("%09"),
             '(' => out.push_str("%28"),
@@ -112,6 +129,7 @@ fn encode_angle_md_dest(path: &str) -> String {
         match ch {
             '%' => out.push_str("%25"),
             '#' => out.push_str("%23"),
+            '?' => out.push_str("%3F"),
             '<' => out.push_str("%3C"),
             '>' => out.push_str("%3E"),
             _ => out.push(ch),
@@ -124,57 +142,89 @@ fn parent_dir_posix(rel: &str) -> &str {
     rel.rsplit_once('/').map_or("", |(dir, _)| dir)
 }
 
+/// Whether a wikilink or frontmatter reference `target` (without its KB prefix) names the entry
+/// with id `id` stored at `rel_path`: by id, by path, or by a last path segment that is the id.
+/// This is what link resolution matches on; which entry wins when several match is for the index
+/// to say.
+pub fn link_target_names_entry(target: &str, id: &str, rel_path: &str) -> bool {
+    let stem = strip_md_ext(target.trim());
+    if stem.eq_ignore_ascii_case(id) || stem.eq_ignore_ascii_case(strip_md_ext(rel_path)) {
+        return true;
+    }
+    stem.rsplit_once('/')
+        .is_some_and(|(_, base)| base.eq_ignore_ascii_case(id) || EntryId::slugify(base) == id)
+}
+
 fn rewrite_wikilink_span(
     span: &WikilinkSpan,
     file_kb: &str,
     spec: &MoveLinkSpec<'_>,
 ) -> Option<String> {
-    let (kb_prefix, target_body) = match span.kb.as_deref() {
-        Some(k) => {
-            if k != spec.moved_kb {
-                return None;
-            }
-            let body = span
-                .raw_target
-                .split_once(':')
-                .map_or(span.raw_target.as_str(), |(_, rhs)| rhs.trim());
-            (Some(k), body)
-        }
-        None => {
-            if file_kb != spec.moved_kb {
-                return None;
-            }
-            (None, span.raw_target.as_str())
-        }
+    if span.kb.as_deref().unwrap_or(file_kb) != spec.moved_kb {
+        return None;
+    }
+    let target = match span.kb {
+        Some(_) => span.raw_target.split_once(':')?.1.trim(),
+        None => span.raw_target.as_str(),
     };
-
-    let has_ext = has_md_extension(target_body);
-    let body_no_ext = strip_md_ext(target_body);
-    let old_stem = strip_md_ext(spec.old_rel_path);
-    let new_stem = strip_md_ext(spec.new_rel_path);
-
-    let new_body = if has_ext && target_body.eq_ignore_ascii_case(spec.old_rel_path) {
-        spec.new_rel_path
-    } else if !has_ext
-        && spec.old_id != spec.new_id
-        && body_no_ext.eq_ignore_ascii_case(spec.old_id)
+    if !link_target_names_entry(target, spec.old_id, spec.old_rel_path)
+        || !(spec.resolves_to_moved)(target)
     {
+        return None;
+    }
+
+    let has_ext = has_md_extension(target);
+    let stem = strip_md_ext(target);
+    let id_changed = spec.old_id != spec.new_id;
+    let names_old_path = stem.eq_ignore_ascii_case(strip_md_ext(spec.old_rel_path));
+    let new_target = if !has_ext && id_changed && stem.eq_ignore_ascii_case(spec.old_id) {
         spec.new_id
-    } else if spec.old_rel_path != spec.new_rel_path && body_no_ext.eq_ignore_ascii_case(old_stem) {
-        if has_ext {
+    } else if names_old_path && spec.old_rel_path != spec.new_rel_path {
+        if spec.link_by_id_only {
+            spec.new_id
+        } else if has_ext {
             spec.new_rel_path
         } else {
-            new_stem
+            strip_md_ext(spec.new_rel_path)
         }
+    } else if id_changed && !link_target_names_entry(target, spec.new_id, spec.new_rel_path) {
+        spec.new_id
     } else {
         return None;
     };
 
-    let replacement = match kb_prefix {
-        Some(k) => format!("{k}:{new_body}"),
-        None => new_body.to_owned(),
+    let replacement = match span.kb.as_deref() {
+        Some(kb) => format!("{kb}:{new_target}"),
+        None => new_target.to_owned(),
     };
     (replacement != span.raw_target).then_some(replacement)
+}
+
+/// The new destination, relative to `spec.new_rel_path`, of a link the moved file makes to
+/// `link_path`. `None` when the link keeps working as it is.
+fn own_link_after_move(link_path: &str, spec: &MoveLinkSpec<'_>) -> Option<String> {
+    let target = normalize_relative_path(spec.old_rel_path, link_path);
+    let to_itself = target == spec.old_rel_path;
+    if !to_itself && parent_dir_posix(spec.old_rel_path) == parent_dir_posix(spec.new_rel_path) {
+        return None;
+    }
+    let target_after = if to_itself {
+        spec.new_rel_path
+    } else {
+        &target
+    };
+    Some(relative_markdown_path(spec.new_rel_path, target_after))
+}
+
+/// `new_path`, percent-encoded for the link destination at `start..end`, followed by `suffix`.
+fn encode_destination(raw: &str, start: usize, new_path: &str, suffix: &str) -> String {
+    let in_angles = start > 0 && raw.as_bytes().get(start - 1) == Some(&b'<');
+    let path = if in_angles {
+        encode_angle_md_dest(new_path)
+    } else {
+        encode_bare_md_dest(new_path)
+    };
+    format!("{path}{suffix}")
 }
 
 fn rewrite_markdown_link_span(
@@ -184,39 +234,42 @@ fn rewrite_markdown_link_span(
     is_moved_file: bool,
     spec: &MoveLinkSpec<'_>,
 ) -> Option<String> {
-    let base_from = if is_moved_file {
-        spec.old_rel_path
-    } else {
-        file_rel_path
-    };
-    let resolved = resolve_relative_markdown_path(base_from, &link.path)?;
     let new_rel = if is_moved_file {
-        let same_dir = parent_dir_posix(spec.old_rel_path) == parent_dir_posix(spec.new_rel_path);
-        if same_dir && resolved != spec.old_rel_path {
-            return None;
-        }
-        let target_after = if resolved == spec.old_rel_path {
-            spec.new_rel_path
-        } else {
-            resolved.as_str()
-        };
-        relative_markdown_path(spec.new_rel_path, target_after)
-    } else if resolved == spec.old_rel_path {
+        own_link_after_move(&link.path, spec)?
+    } else if resolve_relative_markdown_path(file_rel_path, &link.path)? == spec.old_rel_path {
         relative_markdown_path(file_rel_path, spec.new_rel_path)
     } else {
         return None;
     };
-
     let raw_dest = raw.get(link.target_byte_start..link.target_byte_end)?;
-    let raw_anchor_suffix = raw_dest.find('#').map_or("", |pos| &raw_dest[pos..]);
-    let in_angles =
-        link.target_byte_start > 0 && raw.as_bytes().get(link.target_byte_start - 1) == Some(&b'<');
-    let encoded_path = if in_angles {
-        encode_angle_md_dest(&new_rel)
-    } else {
-        encode_bare_md_dest(&new_rel)
-    };
-    let replacement = format!("{encoded_path}{raw_anchor_suffix}");
+    let suffix = raw_dest.find('#').map_or("", |pos| &raw_dest[pos..]);
+    let replacement = encode_destination(raw, link.target_byte_start, &new_rel, suffix);
+    (replacement != raw_dest).then_some(replacement)
+}
+
+/// Rewrites the moved file's link to an image or another file that is not an entry. A target
+/// inside the KB must exist, because text such as `![x](img/a.png)` may be meant relative to some
+/// other folder; a target outside the KB is never looked up.
+fn rewrite_file_link_span(
+    raw: &str,
+    link: &FileLinkSpan,
+    spec: &MoveLinkSpec<'_>,
+) -> Option<String> {
+    let mut new_rel = own_link_after_move(&link.path, spec)?;
+    let target = normalize_relative_path(spec.old_rel_path, &link.path);
+    let in_kb = target != ".." && !target.starts_with("../");
+    if in_kb && !(spec.file_exists)(&target) {
+        return None;
+    }
+    if new_rel.is_empty() {
+        new_rel.push('.');
+    }
+    if link.path.ends_with('/') && !new_rel.ends_with('/') {
+        new_rel.push('/');
+    }
+    let raw_dest = raw.get(link.target_byte_start..link.target_byte_end)?;
+    let suffix = &raw_dest[file_link_suffix_start(raw_dest)..];
+    let replacement = encode_destination(raw, link.target_byte_start, &new_rel, suffix);
     (replacement != raw_dest).then_some(replacement)
 }
 
@@ -229,10 +282,10 @@ pub fn rewrite_links_for_moved_entry(
     is_moved_file: bool,
     spec: &MoveLinkSpec<'_>,
 ) -> RewrittenLinks {
-    let (wikilinks, markdown_links) = scan_body_link_spans(raw);
+    let links = scan_body_link_spans(raw);
     let mut edits: Vec<(usize, usize, usize, String, String)> = Vec::new();
 
-    for span in wikilinks {
+    for span in links.wikilinks {
         if let Some(replacement) = rewrite_wikilink_span(&span, file_kb, spec) {
             edits.push((
                 span.target_byte_start,
@@ -244,20 +297,21 @@ pub fn rewrite_links_for_moved_entry(
         }
     }
 
+    let mut push_destination = |start: usize, end: usize, line: usize, to: Option<String>| {
+        if let Some(to) = to {
+            edits.push((start, end, line, raw[start..end].to_owned(), to));
+        }
+    };
     if file_kb == spec.moved_kb {
-        for link in markdown_links {
-            if let Some(replacement) =
-                rewrite_markdown_link_span(raw, &link, file_rel_path, is_moved_file, spec)
-            {
-                let from = raw[link.target_byte_start..link.target_byte_end].to_owned();
-                edits.push((
-                    link.target_byte_start,
-                    link.target_byte_end,
-                    link.line,
-                    from,
-                    replacement,
-                ));
-            }
+        for link in &links.markdown_links {
+            let to = rewrite_markdown_link_span(raw, link, file_rel_path, is_moved_file, spec);
+            push_destination(link.target_byte_start, link.target_byte_end, link.line, to);
+        }
+    }
+    if is_moved_file {
+        for link in &links.file_links {
+            let to = rewrite_file_link_span(raw, link, spec);
+            push_destination(link.target_byte_start, link.target_byte_end, link.line, to);
         }
     }
 
@@ -296,6 +350,17 @@ mod tests {
     use super::{
         relative_markdown_path, resolve_relative_markdown_path, rewrite_links_for_moved_entry,
         MoveLinkSpec,
+    };
+
+    const ANY: MoveLinkSpec<'static> = MoveLinkSpec {
+        moved_kb: "kb",
+        old_id: "",
+        new_id: "",
+        old_rel_path: "",
+        new_rel_path: "",
+        link_by_id_only: false,
+        resolves_to_moved: &|_| true,
+        file_exists: &|_| true,
     };
 
     #[test]
@@ -340,6 +405,7 @@ Code: `[[old]]` and `[x](../old.md)` stay.
             new_id: "archive/new",
             old_rel_path: "old.md",
             new_rel_path: "archive/new.md",
+            ..ANY
         };
         let res = rewrite_links_for_moved_entry(raw, "kb", "sub/caller.md", false, &spec);
         assert!(res.changed);
@@ -367,6 +433,7 @@ Code: `[[old]]` and `[x](../old.md)` stay.
             new_id: "deep/sub/moved",
             old_rel_path: "notes/moved.md",
             new_rel_path: "deep/sub/moved.md",
+            ..ANY
         };
         let res = rewrite_links_for_moved_entry(raw, "kb", "notes/moved.md", true, &spec);
         assert!(res.changed);
@@ -384,6 +451,7 @@ Code: `[[old]]` and `[x](../old.md)` stay.
             new_id: "notes/b",
             old_rel_path: "notes/a.md",
             new_rel_path: "notes/b.md",
+            ..ANY
         };
         let same =
             rewrite_links_for_moved_entry(same_dir_raw, "kb", "notes/a.md", true, &same_dir_spec);
@@ -396,6 +464,7 @@ Code: `[[old]]` and `[x](../old.md)` stay.
             new_id: "c#/a%20b",
             old_rel_path: "old.md",
             new_rel_path: "c#/a%20b.md",
+            ..ANY
         };
         let special =
             rewrite_links_for_moved_entry(special_raw, "kb", "caller.md", false, &special_spec);
@@ -405,6 +474,37 @@ Code: `[[old]]` and `[x](../old.md)` stay.
                 .contains("[h](c%23/a%2520b.md#sec) and [ang](<c%23/a%2520b.md#sec>)."),
             "{}",
             special.content
+        );
+    }
+
+    #[test]
+    fn rewrites_only_wikilinks_that_resolve_to_the_moved_entry() {
+        let spec = MoveLinkSpec {
+            old_id: "old",
+            new_id: "arch/new",
+            old_rel_path: "old.md",
+            new_rel_path: "arch/new.md",
+            resolves_to_moved: &|target| target != "OLD",
+            ..ANY
+        };
+        let res = rewrite_links_for_moved_entry("[[old]] [[OLD]]\n", "kb", "a.md", false, &spec);
+        assert_eq!(res.content, "[[arch/new]] [[OLD]]\n");
+    }
+
+    #[test]
+    fn a_folder_link_keeps_its_slash_and_never_becomes_empty() {
+        let spec = MoveLinkSpec {
+            old_id: "notes/a",
+            new_id: "a",
+            old_rel_path: "notes/a.md",
+            new_rel_path: "a.md",
+            ..ANY
+        };
+        let raw = "[root](../) [bare](..) [img](img/) [out](../../x/)\n";
+        let res = rewrite_links_for_moved_entry(raw, "kb", "notes/a.md", true, &spec);
+        assert_eq!(
+            res.content,
+            "[root](./) [bare](.) [img](notes/img/) [out](../x/)\n"
         );
     }
 }

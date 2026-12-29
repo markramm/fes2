@@ -5,6 +5,7 @@ pub(crate) mod delete_journal;
 pub(crate) mod lock;
 pub(crate) mod meta;
 pub(crate) mod move_links;
+pub(crate) mod move_warnings;
 pub(crate) mod paths;
 
 use crate::authz::ScopedLibrary;

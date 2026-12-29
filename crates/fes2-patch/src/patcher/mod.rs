@@ -10,8 +10,8 @@ mod tests;
 mod wikilinks;
 
 pub use crate::patcher::move_links::{
-    relative_markdown_path, resolve_relative_markdown_path, rewrite_links_for_moved_entry,
-    LinkEdit, MoveLinkSpec, RewrittenLinks,
+    link_target_names_entry, relative_markdown_path, resolve_relative_markdown_path,
+    rewrite_links_for_moved_entry, LinkEdit, MoveLinkSpec, RewrittenLinks,
 };
 
 use crate::document::{

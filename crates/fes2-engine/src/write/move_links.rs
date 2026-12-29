@@ -5,6 +5,7 @@
 use crate::files::atomic::{atomic_write_str, sync_dir};
 use crate::files::lock::KbWriteLock;
 use crate::library::KbHandle;
+use crate::write::move_warnings::{kb_file_exists, move_warnings};
 use crate::write::paths::{ensure_contained_parent_dir, resolve_contained_md_path};
 use crate::ScopedLibrary;
 use fes2_index::SqliteIndex;
@@ -102,12 +103,18 @@ pub(crate) fn plan_move_link_rewrites(
         }
     }
 
+    let resolves_to_moved =
+        |link: &str| index.resolve_link_target(kb_name, link).as_deref() == Some(target.old_id);
+    let file_exists = |rel: &str| kb_file_exists(target.handle, rel);
     let spec = MoveLinkSpec {
         moved_kb: kb_name,
         old_id: target.old_id,
         new_id: &new_id,
         old_rel_path: target.old_rel,
         new_rel_path: target.new_rel,
+        link_by_id_only: new_path_is_not_a_link(index, kb_name, &new_id, target.new_rel),
+        resolves_to_moved: &resolves_to_moved,
+        file_exists: &file_exists,
     };
 
     let moved_res =
@@ -144,6 +151,9 @@ pub(crate) fn plan_move_link_rewrites(
         }
     }
 
+    acc.warnings
+        .extend(move_warnings(scoped, index, target, &new_id)?);
+
     acc.records.sort_by(|a, b| {
         (&a.kb, &a.path, a.line, &a.from, &a.to).cmp(&(&b.kb, &b.path, b.line, &b.from, &b.to))
     });
@@ -158,6 +168,14 @@ pub(crate) fn plan_move_link_rewrites(
     })
 }
 
+/// Whether `[[new path]]` would not find the moved entry: an entry id wins over a path, and some
+/// characters end the link target.
+fn new_path_is_not_a_link(index: &SqliteIndex, kb: &str, new_id: &str, new_rel: &str) -> bool {
+    let stem = strip_md_ext(new_rel);
+    stem != new_id
+        && (index.entry_exists(kb, stem) || stem.contains([':', '#', '^', '|', '[', ']', '`']))
+}
+
 fn scan_kb_for_rewrites(
     kb: &KbHandle,
     index: &SqliteIndex,
@@ -166,17 +184,19 @@ fn scan_kb_for_rewrites(
     writable: bool,
     acc: &mut ScanAcc,
 ) -> Result<(), FesError> {
-    let entries = index.list_kb_entries_with_paths(kb.name())?;
-    let mut seen_paths = BTreeSet::new();
-    for (_id, _etype, rel_path) in entries {
-        if skip_rel == Some(rel_path.as_str()) || !seen_paths.insert(rel_path.clone()) {
+    warn_of_links_in_unindexed_files(kb, index, spec, acc)?;
+    for rel_path in index.list_entry_files(kb.name())? {
+        if skip_rel == Some(rel_path.as_str()) {
             continue;
         }
-        let Ok(abs_path) = resolve_contained_md_path(kb, &rel_path, "linking entry") else {
-            continue;
-        };
-        let Ok(raw) = kb.read_entry_raw(&rel_path) else {
-            continue;
+        let read = resolve_contained_md_path(kb, &rel_path, "linking entry")
+            .and_then(|abs| Ok((abs, kb.read_entry_raw(&rel_path)?)));
+        let (abs_path, raw) = match read {
+            Ok(found) => found,
+            Err(err) => {
+                acc.warnings.push(unread_file_warning(kb, &rel_path, &err));
+                continue;
+            }
         };
         if kb.name() != spec.moved_kb && !raw.contains(spec.moved_kb) {
             continue;
@@ -218,6 +238,46 @@ fn scan_kb_for_rewrites(
             before_raw: raw,
             after_raw: res.content,
         });
+    }
+    Ok(())
+}
+
+fn unread_file_warning(kb: &KbHandle, rel_path: &str, err: &FesError) -> String {
+    format!(
+        "could not read '{}:{rel_path}', so any links in it to the moved entry are unchanged: {}",
+        kb.name(),
+        err.message
+    )
+}
+
+/// Files that sync could not index (not UTF-8, or broken frontmatter) are left alone; the ones
+/// that link to the moved entry are reported.
+fn warn_of_links_in_unindexed_files(
+    kb: &KbHandle,
+    index: &SqliteIndex,
+    spec: &MoveLinkSpec<'_>,
+    acc: &mut ScanAcc,
+) -> Result<(), FesError> {
+    for rel_path in index.list_corrupt_files(kb.name())? {
+        let read = resolve_contained_md_path(kb, &rel_path, "linking file").and_then(|abs| {
+            std::fs::read(abs).map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))
+        });
+        let bytes = match read {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                acc.warnings.push(unread_file_warning(kb, &rel_path, &err));
+                continue;
+            }
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        let found = rewrite_links_for_moved_entry(&text, kb.name(), &rel_path, false, spec);
+        if found.changed {
+            acc.warnings.push(format!(
+                "left {} link(s) to the moved entry unchanged in '{}:{rel_path}', which is not a readable entry",
+                found.rewrites.len(),
+                kb.name()
+            ));
+        }
     }
     Ok(())
 }

@@ -6,6 +6,7 @@ use crate::document::{split_lines_with_offsets, BlockSpan, HeadingSpan, RawLine,
 use crate::markdown_embeds::{
     scan_line_links_and_embeds, scan_line_wikilink_spans, AssetEmbedRef, WikilinkSpan,
 };
+use crate::markdown_file_links::{scan_line_file_links, FileLinkSpan};
 use crate::markdown_links::{scan_line_markdown_links, MarkdownLinkRef};
 use fes2_model::EntryId;
 
@@ -447,11 +448,18 @@ fn extract_line_links_and_embeds(
     out_embeds.extend(scanned.asset_embeds);
 }
 
-pub(crate) fn scan_body_link_spans(raw: &str) -> (Vec<WikilinkSpan>, Vec<MarkdownLinkRef>) {
+/// Every link in an entry's body, with the byte range of its target.
+#[derive(Default)]
+pub(crate) struct BodyLinkSpans {
+    pub(crate) wikilinks: Vec<WikilinkSpan>,
+    pub(crate) markdown_links: Vec<MarkdownLinkRef>,
+    pub(crate) file_links: Vec<FileLinkSpan>,
+}
+
+pub(crate) fn scan_body_link_spans(raw: &str) -> BodyLinkSpans {
     let lines = split_lines_with_offsets(raw);
     let body_start_idx = find_body_start_line_idx(raw, &lines);
-    let mut wikilinks = Vec::new();
-    let mut markdown_links = Vec::new();
+    let mut out = BodyLinkSpans::default();
     let mut fence = None;
     let mut prev_blank = true;
     let mut in_indented = false;
@@ -476,14 +484,15 @@ pub(crate) fn scan_body_link_spans(raw: &str) -> (Vec<WikilinkSpan>, Vec<Markdow
             in_indented = false;
             continue;
         }
-        wikilinks.extend(scan_line_wikilink_spans(line));
-        markdown_links.extend(scan_line_markdown_links(line));
+        out.wikilinks.extend(scan_line_wikilink_spans(line));
+        out.markdown_links.extend(scan_line_markdown_links(line));
+        out.file_links.extend(scan_line_file_links(line));
     }
-    (wikilinks, markdown_links)
+    out
 }
 
 pub(crate) fn scan_body_wikilink_spans(raw: &str) -> Vec<WikilinkSpan> {
-    scan_body_link_spans(raw).0
+    scan_body_link_spans(raw).wikilinks
 }
 
 fn find_body_start_line_idx(raw: &str, lines: &[RawLine<'_>]) -> usize {
