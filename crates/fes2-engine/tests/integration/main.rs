@@ -85,6 +85,8 @@ mod orient_profiles;
 mod orient_queue_ux;
 #[path = "../orient_regressions.rs"]
 mod orient_regressions;
+#[path = "../patch_id_and_reason.rs"]
+mod patch_id_and_reason;
 #[path = "../patch_legacy_validation.rs"]
 mod patch_legacy_validation;
 #[path = "../protocols_and_claims.rs"]

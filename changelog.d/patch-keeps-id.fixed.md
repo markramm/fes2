@@ -1,0 +1,1 @@
+`fes patch --set id=...` no longer changes an entry's id. It could give two files the same id or write an invalid one, and it left the entry's records under the old id. One of several files that already share an id can still be given an unused one, by its path.

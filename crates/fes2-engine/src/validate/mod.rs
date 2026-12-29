@@ -1,5 +1,6 @@
 //! Checks entry fields, ids and state transitions against the KB schema before a write.
 
+pub(crate) mod id_kept;
 pub(crate) mod patch;
 pub(crate) mod state_rules;
 

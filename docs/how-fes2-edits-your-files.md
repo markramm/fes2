@@ -12,6 +12,7 @@ When `fes patch` updates a frontmatter key:
 
 - Unrelated YAML keys keep their original ordering, indentation, quoting, and inline comments.
 - The key you set keeps the comment on its own line (`refs: # why`), whether the old and new values are scalars, lists or mappings. Comments inside a list or mapping go with the value you replace.
+- `id` stays as it is: records in `.kb/meta/` and links use it. A new `id` is refused with `VALIDATION_FAILED`, except to give one of several files that share an id an unused one (name the file by its path).
 - Original line endings (`LF` or `CRLF`) and UTF-8 BOMs are preserved.
 - YAML 1.1/1.2 hazard scalars (`yes`, `no`, `on`, `off`, `null`, leading-zero numeric codes such as `0123`, or float-like strings such as `1.0`) are safely quoted when emitted as strings.
 
