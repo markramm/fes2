@@ -18,7 +18,7 @@ tags:
 
 ## Problem
 
-On 2026-12-29 the Windows job of PR #82 failed in `change_feed::a_sync_in_another_process_does_not_claim_a_write_as_external` with:
+On 2026-12-29 the Windows job of PR #82 failed ([attempt 1](https://github.com/markramm/fes2/actions/runs/52543511102/attempts/1); attempt 2 of the same commit passed) in `change_feed::a_sync_in_another_process_does_not_claim_a_write_as_external` with:
 
 ```text
 IndexError: failed to set SQLite connection pragmas: database is locked

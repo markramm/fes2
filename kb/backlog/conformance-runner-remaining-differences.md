@@ -2,7 +2,7 @@
 id: conformance-runner-remaining-differences
 title: Settle the small differences left between the two conformance runners
 type: backlog_item
-summary: "Five inputs no suite uses today get a different verdict from fes2-conformance and Pyrite's run.py, and an interrupted run is slow to end."
+summary: "Eight inputs no suite uses today get a different verdict from fes2-conformance and Pyrite's run.py, and an interrupted run is slow to end."
 effort: S
 kind: chore
 milestone: M5
@@ -26,6 +26,11 @@ tags:
 | An entry in `read.json` has `"type": null` | grades it | exits 2 | `suite.rs` |
 | A `filename/` vector's id ends in `--h`, 32 hex digits and a newline | takes the tail for a hash | does not | `ledger.rs` |
 | An answer is nested 400 deep | reads it | no answer | `json_read.rs` |
+| A correct answer comes with bytes on stderr that are not UTF-8 | stops with `UnicodeDecodeError`, exit 1 | passes | `command.rs` |
+| A `list`, `read` or `declarations` answer has an extra member `_adapter_error` | fails the cases that rest on it | ignores it | `fixture.rs` |
+| An extra member holds an integer of more than 4,300 digits | stops with `ValueError`, exit 1 | passes | `json_read.rs` |
+
+The last three came from the review of PR #82 and were run again at L0 and L0+ on macOS. They look like faults in `run.py`: the answer is correct each time. The crate's README lists them.
 
 Also, after Ctrl-C the program still prepares the copies that are left, which took up to 4.3 seconds, and a second Ctrl-C ends it at once but leaves the temporary folder.
 
