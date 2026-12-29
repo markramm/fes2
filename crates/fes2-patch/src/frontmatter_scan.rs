@@ -365,6 +365,8 @@ fn scan_key_value_extent(
     (last_value_end, lookahead)
 }
 
+/// Returns the `# ...` comment on a key's own line, with one space before it. The value may be on
+/// that line, or start on the next one: after `key:`, or after a block scalar's `|` or `>`.
 pub(crate) fn extract_inline_comment(after_colon: &str) -> Option<String> {
     let mut in_single = false;
     let mut in_double = false;
@@ -390,13 +392,7 @@ pub(crate) fn extract_inline_comment(after_colon: &str) -> Option<String> {
                     .get(pos - 1)
                     .is_some_and(|(_, prev)| prev.is_ascii_whitespace());
             if preceded_by_space {
-                let value_before = after_colon[..byte_idx].trim();
-                if !value_before.is_empty()
-                    && !value_before.starts_with('|')
-                    && !value_before.starts_with('>')
-                {
-                    return Some(format!(" {}", after_colon[byte_idx..].trim_end()));
-                }
+                return Some(format!(" {}", after_colon[byte_idx..].trim_end()));
             }
         }
     }
