@@ -3,8 +3,8 @@
 
 use crate::meta_inline_markers::Kb;
 use fes2_model::{
-    compute_item_value_hash, EntryProjection, GetRequest, MetaListRequest, Outcome, QueryRequest,
-    Request, VerificationStatus,
+    compute_item_value_hash, EntryProjection, ErrorCode, FesError, GetRequest, MetaAppendRequest,
+    MetaKind, MetaListRequest, Outcome, QueryRequest, Request, VerificationStatus,
 };
 use serde_json::{json, Value};
 
@@ -305,6 +305,77 @@ fn inline_keeps_a_later_value_whose_source_ref_is_not_the_source() {
             kb.inline();
             kb.declare(&["sources[].verified", "sources[].verified_by"]);
             assert_eq!(s1(&kb, "verified_by"), "new", "{}", kb.ledger());
+        }
+    }
+}
+
+/// Records a check of one source of `n1`, as `kb_meta_append` does.
+fn check(kb: &Kb, kind: MetaKind, index: Option<Value>) -> Result<(), FesError> {
+    let mut data = json!({"source_key": "sources", "item_id": URL, "verified": true});
+    if let Some(index) = index {
+        data["source_index"] = index;
+    }
+    kb.engine()
+        .execute(Request::MetaAppend(MetaAppendRequest {
+            id: "n1".into(),
+            kind,
+            author: "checker".into(),
+            target: "field:sources".into(),
+            source_ref: Some(URL.into()),
+            verdict: (kind == MetaKind::Verification).then(|| "verified".to_owned()),
+            data: serde_json::from_value(data).unwrap(),
+            kb: None,
+            quote: None,
+            scope: None,
+            resolved: false,
+            supersedes: None,
+            note: "Checked.".into(),
+        }))
+        .map(|_| ())
+}
+
+#[test]
+fn a_new_check_is_recorded_for_the_source_that_source_index_picks() {
+    for (index, want) in [(0, [Some(true), None]), (1, [None, Some(true)])] {
+        let kb = Kb::new(&["sources[].verified"], TWO);
+        check(&kb, MetaKind::Verification, Some(json!(index))).unwrap();
+        assert_eq!(verified(&kb.get()), [want, want]);
+        assert!(stale_in_meta_list(&kb).is_empty());
+    }
+}
+
+#[test]
+fn a_new_check_that_picks_neither_source_is_refused() {
+    let with_other = format!("{TWO}  - title: C\n    url: https://example.org/c\n");
+    for kind in [
+        MetaKind::Verification,
+        MetaKind::Challenge,
+        MetaKind::Review,
+    ] {
+        // The third source has another URL, and there is no tenth.
+        for index in [None, Some(json!(2)), Some(json!(9)), Some(json!("1"))] {
+            let kb = Kb::new(&["sources[].verified"], &with_other);
+            let err = check(&kb, kind, index.clone()).unwrap_err();
+            assert_eq!(err.code, ErrorCode::MetaItemUnmatched, "{kind:?} {index:?}");
+            let how = err.suggestion().unwrap_or_default();
+            assert!(how.contains("data.source_index"), "{how}");
+            assert!(kb.records().is_empty(), "{}", kb.ledger());
+        }
+    }
+}
+
+/// Nothing is recorded about the wrong source when the key fits only one, or when all are equal.
+#[test]
+fn a_new_check_needs_no_index_when_the_hash_is_certain() {
+    let one = "sources:\n  - title: A\n    url: https://example.org/a\n";
+    for sources in [one.to_owned(), TWO.replace("title: B", "title: A")] {
+        for index in [None, Some(json!(7))] {
+            let kb = Kb::new(&["sources[].verified"], &sources);
+            check(&kb, MetaKind::Verification, index).unwrap();
+            assert_eq!(
+                kb.records()[0]["value_hash"],
+                record("r", "", 0, "A")["value_hash"]
+            );
         }
     }
 }
