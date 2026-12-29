@@ -5,7 +5,7 @@ type: backlog_item
 kind: bug
 priority: high
 rank: 5
-status: accepted
+status: review
 ---
 
 # fes meta inline must mark the records it writes back

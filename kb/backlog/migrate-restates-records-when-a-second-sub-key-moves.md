@@ -5,7 +5,7 @@ type: backlog_item
 kind: bug
 priority: medium
 rank: 3
-status: accepted
+status: review
 ---
 
 # Moving a second mapping sub-key must not strand the first

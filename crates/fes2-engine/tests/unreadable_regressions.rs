@@ -355,3 +355,36 @@ fn scoped_library_write_resolution_enforces_write_cap_over_unreadable_kbs() {
         err.message
     );
 }
+
+/// An unreadable KB that the actor may not write to is neither a candidate nor named.
+#[test]
+fn an_unreadable_kb_outside_the_write_scope_does_not_make_a_write_ambiguous() {
+    struct WritesAlphaOnly;
+    impl Authorizer for WritesAlphaOnly {
+        fn permits(&self, _principal: &Principal, kb: &str, _capability: Capability) -> bool {
+            kb == "alpha"
+        }
+    }
+
+    let tmp = TempDir::new().unwrap();
+    std::fs::create_dir(tmp.path().join("alpha")).unwrap();
+    std::fs::write(
+        tmp.path().join(".fes2-library.toml"),
+        "library = \"lib\"\n[kbs]\nalpha = \"alpha\"\ngone = \"gone\"\n",
+    )
+    .unwrap();
+    let ctx = discover_library(tmp.path(), Some(&tmp.path().join("cache"))).unwrap();
+    let principal = Principal::local("writer");
+
+    let scoped = ScopedLibrary::new(&ctx, &principal, &WritesAlphaOnly);
+    let handle = scoped.resolve_kb_for(None, Capability::Write).unwrap();
+    assert_eq!(handle.name(), "alpha");
+
+    let unscoped = ScopedLibrary::new(&ctx, &principal, &fes2_engine::AllowAllAuthorizer);
+    let err = unscoped
+        .resolve_kb_for(None, Capability::Write)
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidArgument);
+    let handle = unscoped.resolve_kb_for(None, Capability::Read).unwrap();
+    assert_eq!(handle.name(), "alpha");
+}

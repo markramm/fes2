@@ -94,6 +94,16 @@ pub struct MetaRecordWithStatus {
     pub stale_diff: Option<StaleAnchorDiff>,
 }
 
+/// One wikilink or relative Markdown link rewritten (or previewed on `--dry-run`) during `move`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LinkRewriteRecord {
+    pub kb: String,
+    pub path: String,
+    pub line: usize,
+    pub from: String,
+    pub to: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct WriteOutcome {
     pub library: String,
@@ -115,6 +125,8 @@ pub struct WriteOutcome {
     pub epistemic_state: EpistemicState,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub link_rewrites: Vec<LinkRewriteRecord>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

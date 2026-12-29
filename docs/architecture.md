@@ -44,6 +44,8 @@ Dependencies flow strictly upward from leaf models to thin transport surfaces, e
 | **`fes2-engine`** | `fes2-model`, `fes2-patch`, `fes2-protocols`, `fes2-index` | Single `Engine::execute(Request, Principal)` chokepoint, `.fes2-library.toml` containment & trust, per-KB `flock`, shared `<cache_dir>/leases.db`, role `orient`, `queue`, path-scoped `commit`, `lint`, `migrate`, `Authorizer`/`ScopedLibrary`. |
 | **`fes2`** (the surfaces) | `fes2-engine`, `fes2-model` | Thin transport adapters with zero business logic: `fes2`/`fes` CLI, `batch`, loopback `fes2 serve` (HTTP `/api/v2/rpc`, SSE, Streamable HTTP `/mcp`, Unix socket), static 15-tool stdio MCP, `proviso` ingest adapter, `mcp-setup`, `skill install`. |
 
+A seventh crate, [`fes2-conformance`](../crates/fes2-conformance/README.md), stands outside this DAG. It grades any tool, FeS2 included, against the shared KB format conformance suite. It depends on no `fes2` crate and none depends on it, so a FeS2 bug cannot pass its own test.
+
 ---
 
 ## 2. Three-Tier Storage Model (`ADR-0001`, `ADR-0009`)

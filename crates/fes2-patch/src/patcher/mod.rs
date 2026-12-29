@@ -4,9 +4,15 @@ mod body;
 mod list;
 pub(crate) mod list_split;
 mod list_split_flow;
+pub mod move_links;
 #[cfg(test)]
 mod tests;
 mod wikilinks;
+
+pub use crate::patcher::move_links::{
+    link_target_names_entry, relative_markdown_path, resolve_relative_markdown_path,
+    rewrite_links_for_moved_entry, LinkEdit, MoveLinkSpec, RewrittenLinks,
+};
 
 use crate::document::{
     assemble_parsed_entry_from_frontmatter, parse_frontmatter_only, parse_frontmatter_values,

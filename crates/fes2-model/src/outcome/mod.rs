@@ -18,8 +18,8 @@ pub use crate::outcome::lint::{
 };
 pub use crate::outcome::migrate::{MigrateOutcome, PinIdChange, RareFieldReport};
 pub use crate::outcome::write::{
-    CacheGcEntry, CacheGcOutcome, EntryOutline, EntryProjection, MetaRecordWithStatus,
-    OutlineBlockAnchor, OutlineHeading, WriteOutcome,
+    CacheGcEntry, CacheGcOutcome, EntryOutline, EntryProjection, LinkRewriteRecord,
+    MetaRecordWithStatus, OutlineBlockAnchor, OutlineHeading, WriteOutcome,
 };
 use crate::queue::workflows::{
     QueueAsksOutcome, QueueCheckReadyOutcome, QueueOldestOutcome, QueuePullNextOutcome,

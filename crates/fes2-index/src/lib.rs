@@ -20,6 +20,7 @@ mod fts_backend;
 mod index_fallback;
 mod lease;
 mod meta_read;
+mod move_lookup;
 pub mod neighbors;
 pub mod protocol;
 pub mod query;
@@ -31,7 +32,7 @@ pub mod sync;
 pub mod vector;
 
 pub use cache_inspect::inspect_cache_db_kb_roots;
-pub use changes::{ChangePage, NewChange};
+pub use changes::{ChangePage, NewChange, ReplayLogPage};
 pub use durable_claim_store::IndexedDurableClaim;
 pub use epistemic::compute_epistemic_summary;
 pub use epistemic::sql::{

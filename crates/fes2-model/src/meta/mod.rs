@@ -4,6 +4,7 @@ pub mod decl;
 pub(crate) mod decl_tolerant;
 pub mod kb_meta;
 pub mod ledger;
+pub mod mapping;
 pub mod rebuild;
 
 use crate::epistemic::EpistemicSummary;
@@ -285,6 +286,9 @@ pub struct MetaInlineOutcome {
     pub kbs_processed: Vec<String>,
     pub entries_scanned: usize,
     pub entries_updated: usize,
+    /// Records appended to ledgers: `inlined` markers, and restatements of values not written back.
+    #[serde(default)]
+    pub meta_records_written: usize,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub inlined_fields: BTreeMap<String, usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

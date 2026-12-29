@@ -7,7 +7,7 @@ use crate::library::cache::{
     active_config_path_hint, compute_cache_db_path, env_non_empty, io_kind_to_error_code,
     load_user_config, resolve_config_kb_path,
 };
-use crate::library::locked::{is_locked_dir, plan_for_locked_dir};
+use crate::library::locked::{hides_kb_yaml, hides_notes, is_locked_dir, plan_for_locked_dir};
 use crate::library::{
     load_kb_handle, try_insert_kb_handle, KbMountOptions, KbPathConfig, LibraryContext,
     LocalLibraryToml, UserConfigToml,
@@ -163,6 +163,10 @@ pub(crate) fn resolve_discovery_plan_for_library(
     }
 
     let kb_subdir = canonical_cwd.join("kb");
+    if hides_kb_yaml(&kb_subdir) {
+        let dir = std::fs::canonicalize(&kb_subdir).unwrap_or(kb_subdir);
+        return Ok(plan_for_locked_dir(dir, user_cfg, missing_config_err));
+    }
     if kb_subdir.join("kb.yaml").is_file() {
         let canon_kb_dir = std::fs::canonicalize(&kb_subdir).unwrap_or(kb_subdir);
         return Ok(plan_for_kb_dir(canon_kb_dir, user_cfg, missing_config_err));
@@ -170,6 +174,11 @@ pub(crate) fn resolve_discovery_plan_for_library(
 
     if explicit_cwd && crate::library::schemaless::dir_contains_kb_markdown_files(&canonical_cwd) {
         return Ok(plan_for_kb_dir(canonical_cwd, user_cfg, missing_config_err));
+    }
+
+    if explicit_cwd && hides_notes(&kb_subdir) {
+        let dir = std::fs::canonicalize(&kb_subdir).unwrap_or(kb_subdir);
+        return Ok(plan_for_locked_dir(dir, user_cfg, missing_config_err));
     }
 
     if let Some(plan) = resolve_default_library_plan(&user_cfg)? {
@@ -467,6 +476,7 @@ pub(crate) fn load_from_library_toml(
     let cache_db_path = compute_cache_db_path(&parsed.library, &contain_root, cache_dir_override)?;
     Ok(
         LibraryContext::new(parsed.library, cache_db_path, kbs, unreadable_kbs)
+            .with_read_only_mounts(&parsed.kbs)
             .with_archives(archives)
             .with_kb_archives(kb_archives),
     )
@@ -575,6 +585,7 @@ fn load_named_user_library(
     let cache_db_path = compute_cache_db_path(lib_name, Path::new(lib_name), cache_dir_override)?;
     Ok(
         LibraryContext::new(lib_name.to_owned(), cache_db_path, kbs, unreadable_kbs)
+            .with_read_only_mounts(kb_map)
             .with_archives(archives)
             .with_kb_archives(kb_archives),
     )

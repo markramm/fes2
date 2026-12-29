@@ -40,17 +40,10 @@ struct PendingEntry {
     body_text: String,
 }
 
-struct ChunkToInsert {
-    kb: String,
-    id: String,
-    content_hash: String,
-    chunk_idx: usize,
-    char_start: usize,
-    char_end: usize,
-    text: String,
-}
-
 /// Incrementally embeds unembedded/stale entries across `kb_names` keyed by `(kb, id, content_hash, model_id)`.
+///
+/// Each entry is stored in its own transaction once all of its passages are embedded, so a run that
+/// is stopped keeps the finished entries and the next run embeds only the rest.
 pub fn sync_kb_embeddings(
     index: &mut SqliteIndex,
     kb_names: &[String],
@@ -64,33 +57,10 @@ pub fn sync_kb_embeddings(
         stats.chunks_pruned += prune_stale_chunks(index, kb, model_id, expected_dim)?;
         let (pending, skipped) = collect_pending_entries(index, kb, model_id)?;
         stats.chunks_skipped += skipped;
-        if pending.is_empty() {
-            continue;
-        }
-        let mut to_insert = Vec::new();
-        for entry in pending {
+        for entry in &pending {
+            stats.chunks_embedded += embed_and_store_entry(index, kb, entry, embedder)?;
             stats.entries_embedded += 1;
-            let chunks = chunk_entry_passages(
-                kb,
-                &entry.entry_type,
-                &entry.title,
-                entry.summary.as_deref(),
-                &entry.body_text,
-                (DEFAULT_CHUNK_MAX_CHARS, DEFAULT_CHUNK_OVERLAP_CHARS),
-            );
-            for ch in chunks {
-                to_insert.push(ChunkToInsert {
-                    kb: kb.clone(),
-                    id: entry.id.clone(),
-                    content_hash: entry.content_hash.clone(),
-                    chunk_idx: ch.chunk_index,
-                    char_start: ch.char_start,
-                    char_end: ch.char_end,
-                    text: ch.text,
-                });
-            }
         }
-        stats.chunks_embedded += embed_and_store_chunks(index, model_id, embedder, &to_insert)?;
     }
 
     if stats.chunks_embedded + stats.chunks_pruned >= 250 {
@@ -176,34 +146,33 @@ fn collect_pending_entries(
     Ok((pending, skipped_chunks))
 }
 
-fn embed_and_store_chunks(
+/// Embeds every passage of `entry`, then stores them in one transaction: `collect_pending_entries`
+/// takes any stored passage to mean that the whole entry is embedded.
+fn embed_and_store_entry(
     index: &mut SqliteIndex,
-    model_id: &str,
+    kb: &str,
+    entry: &PendingEntry,
     embedder: &dyn Embedder,
-    chunks: &[ChunkToInsert],
 ) -> Result<usize, FesError> {
-    if chunks.is_empty() {
-        return Ok(0);
-    }
-    let mut encoded: Vec<(&ChunkToInsert, Vec<u8>, usize)> = Vec::with_capacity(chunks.len());
-    for batch in chunks.chunks(64) {
-        let texts: Vec<&str> = batch.iter().map(|c| c.text.as_str()).collect();
-        let embs = embedder.embed_passages(&texts)?;
-        if embs.len() != batch.len() {
-            return Err(FesError::new(
-                ErrorCode::IndexError,
-                format!(
-                    "embedder returned {} vectors for {} chunks",
-                    embs.len(),
-                    batch.len()
-                ),
-            ));
-        }
-        for (chunk, mut emb) in batch.iter().zip(embs) {
-            l2_normalize(&mut emb);
-            let dim = emb.len();
-            encoded.push((chunk, f32_slice_to_le_bytes(&emb), dim));
-        }
+    let chunks = chunk_entry_passages(
+        kb,
+        &entry.entry_type,
+        &entry.title,
+        entry.summary.as_deref(),
+        &entry.body_text,
+        (DEFAULT_CHUNK_MAX_CHARS, DEFAULT_CHUNK_OVERLAP_CHARS),
+    );
+    let texts: Vec<&str> = chunks.iter().map(|c| c.text.as_str()).collect();
+    let embs = embedder.embed_passages(&texts)?;
+    if embs.len() != chunks.len() {
+        return Err(FesError::new(
+            ErrorCode::IndexError,
+            format!(
+                "embedder returned {} vectors for {} chunks",
+                embs.len(),
+                chunks.len()
+            ),
+        ));
     }
 
     let tx = index
@@ -212,29 +181,30 @@ fn embed_and_store_chunks(
         .map_err(sql_err)?;
     {
         let mut stmt = tx
-            .prepare(
+            .prepare_cached(
                 "INSERT OR REPLACE INTO idx_vec_chunk (
                     kb, id, content_hash, chunk_idx, model_id, dim, char_start, char_end, vec_blob
                  ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             )
             .map_err(sql_err)?;
-        for (chunk, blob, dim) in &encoded {
+        for (chunk, mut emb) in chunks.iter().zip(embs) {
+            l2_normalize(&mut emb);
             stmt.execute(params![
-                chunk.kb,
-                chunk.id,
-                chunk.content_hash,
-                i64::try_from(chunk.chunk_idx).unwrap_or(0),
-                model_id,
-                i64::try_from(*dim).unwrap_or(0),
+                kb,
+                entry.id,
+                entry.content_hash,
+                i64::try_from(chunk.chunk_index).unwrap_or(0),
+                embedder.model_id(),
+                i64::try_from(emb.len()).unwrap_or(0),
                 i64::try_from(chunk.char_start).unwrap_or(0),
                 i64::try_from(chunk.char_end).unwrap_or(0),
-                blob,
+                f32_slice_to_le_bytes(&emb),
             ])
             .map_err(sql_err)?;
         }
     }
     tx.commit().map_err(sql_err)?;
-    Ok(encoded.len())
+    Ok(chunks.len())
 }
 
 /// Counts entries in `searched_kbs` lacking current `(content_hash, model_id)` rows in `idx_vec_chunk`.

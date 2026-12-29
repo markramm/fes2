@@ -339,7 +339,7 @@ pub enum Commands {
     #[command(after_long_help = crate::cli::help_topics::EXAMPLES_PATCH)]
     Patch(PatchArgs),
 
-    /// Move an entry to a new relative `.md` path inside its KB
+    /// Move an entry to a new relative `.md` path inside its KB and rewrite wikilinks and relative Markdown links pointing to it
     Move {
         /// Entry ID or `<kb>:<id>` handle
         id: String,
@@ -354,7 +354,7 @@ pub enum Commands {
         /// Bypass required `--expect-hash` CAS check on the CLI
         #[arg(long)]
         force: bool,
-        /// Preview move destination and checks without touching disk
+        /// Preview destination, link rewrites, and checks without touching disk
         #[arg(long = "dry-run")]
         dry_run: bool,
     },

@@ -192,8 +192,14 @@ pub(crate) fn summarize_schema(s: &SchemaOutcome) -> String {
 }
 
 pub(crate) fn summarize_lint(l: &LintOutcome) -> String {
+    let unreadable = if l.unreadable_kbs.is_empty() {
+        String::new()
+    } else {
+        let names: Vec<&str> = l.unreadable_kbs.iter().map(|u| u.kb.as_str()).collect();
+        format!(" unreadable=[{}]", names.join(", "))
+    };
     let mut lines = vec![format!(
-        "[{}] lint checked={} errors={} warnings={}",
+        "[{}] lint checked={} errors={} warnings={}{unreadable}",
         l.library, l.checked_entries, l.error_count, l.warning_count
     )];
     if l.broken_links.total > 0 || l.summary {

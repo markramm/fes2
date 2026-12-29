@@ -47,16 +47,26 @@ mod ignore_regressions;
 mod init_template_role_profiles;
 #[path = "../init_templates_and_editorial_queue.rs"]
 mod init_templates_and_editorial_queue;
+#[path = "../inlined_records_are_never_stale.rs"]
+mod inlined_records_are_never_stale;
 #[path = "../jcs_and_nested_objects.rs"]
 mod jcs_and_nested_objects;
+#[path = "../kb_meta_field_hash.rs"]
+mod kb_meta_field_hash;
 #[path = "../layered_artifacts.rs"]
 mod layered_artifacts;
 #[path = "../lossless_migrate_oracle.rs"]
 mod lossless_migrate_oracle;
 #[path = "../lossless_migrate_regressions.rs"]
 mod lossless_migrate_regressions;
+#[path = "../mapping_record_shapes.rs"]
+mod mapping_record_shapes;
 #[path = "../meta_inline_block_yaml.rs"]
 mod meta_inline_block_yaml;
+#[path = "../meta_inline_markers.rs"]
+mod meta_inline_markers;
+#[path = "../meta_inline_outputs.rs"]
+mod meta_inline_outputs;
 #[path = "../meta_sha256_anchors.rs"]
 mod meta_sha256_anchors;
 #[path = "../meta_symlink_utf8.rs"]
@@ -67,8 +77,16 @@ mod meta_tolerant_and_delete_boundary;
 mod migrate;
 #[path = "../migrate_meta_ux.rs"]
 mod migrate_meta_ux;
+#[path = "../migrate_restates_records.rs"]
+mod migrate_restates_records;
 #[path = "../mounts_and_embeds.rs"]
 mod mounts_and_embeds;
+#[path = "../move_link_targets.rs"]
+mod move_link_targets;
+#[path = "../move_rewrites_links.rs"]
+mod move_rewrites_links;
+#[path = "../moved_records_are_not_checks.rs"]
+mod moved_records_are_not_checks;
 #[path = "../nested_ref_lint_and_graph.rs"]
 mod nested_ref_lint_and_graph;
 #[path = "../optin_claims_edges.rs"]

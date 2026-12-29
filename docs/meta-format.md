@@ -178,7 +178,7 @@ value_hash = "sha256:" + lowercase_hex(SHA-256(utf8(JCS(normalized_value))))
 ### 4.1 YAML 1.2 Core Schema -> JSON Mapping
 
 1. Parse frontmatter under the YAML 1.2 core schema.
-2. **Dates and timestamps stay JSON strings** (e.g. `2026-04-12` -> `"2026-04-12"`).
+2. **Dates and timestamps stay JSON strings** (e.g. `2026-04-12` -> `"2026-04-12"`). A plain (unquoted) timestamp with an offset becomes that instant in UTC (`2026-01-01T10:00:00+02:00` -> `"2026-01-01T08:00:00Z"`); a quoted one is a string and stays as written. `kb_meta` therefore hashes values from the file's text, not from parsed frontmatter.
 3. **Non-finite floats (`NaN`, `.inf`, `-.inf`) MUST be rejected** — never emit `Infinity`, `-Infinity`, or `NaN`.
 4. Numbers serialize per RFC 8785 §3.2.2.3 (ECMAScript `Number::toString`: `-0.0` -> `0`, `1.0` -> `1`, `118.50` -> `118.5`, fixed decimal for `[1e-6, 1e21)`, exponential `e+`/`e-` otherwise).
 5. Strings serialize per RFC 8785 §3.2.2.2 (`\"`, `\\`, `\b`, `\f`, `\n`, `\r`, `\t`, `< 0x20` as `\u00xx`, all other Unicode scalar values emitted literally without escaping `/`).
@@ -213,12 +213,12 @@ Every new meta record carrying a `value_hash` writes `sha256:<64-hex>` regardles
 ### 5.1 Public vs. Internal `data` Keys
 
 - **Public envelope keys in `data`:**
-  - `source_key`: top-level frontmatter field name (e.g. `"revision_log"`, `"sources"`, `"claims"`) or dotted object path (`"provenance.agent_confidence"`).
+  - `source_key`: top-level frontmatter field name (e.g. `"revision_log"`, `"sources"`, `"claims"`) or, for a mapping sub-key in the older shape (§5.2, step 5), its dotted path (`"provenance.agent_confidence"`).
   - `pass_index` / `source_index`: 0-based integer ordering index for list elements.
   - `item_id`: explicit item `id:` for `claims[]` and any non-source list item (replaces legacy `v1_claim_id`).
-  - `subkey`: sub-key path for dotted object splits.
+  - `subkey`: sub-key path, only beside a dotted `source_key`.
   - `raw_text`: original string scalar payload for string-valued whole fields/items.
-  - `value`: original scalar payload (`bool`/`number`) or dotted sub-key value.
+  - `value`: original scalar payload (`bool`/`number`) or the sub-key's value beside a dotted `source_key`.
   - `items`: nested array element payload.
 - **Record key rules for list items:**
   - `sources[]`: keyed by top-level `source_ref` = item's trimmed `url`, or trimmed `title` when no `url` is present.
@@ -228,7 +228,15 @@ Every new meta record carrying a `value_hash` writes `sha256:<64-hex>` regardles
   - Any record where `data.source_key == "v1_snapshot"` or `data.source_key` begins with `"_"`.
   - Delete boundary records (`kind == "work_log"` and `verdict == "deleted"`).
   - Superseded records (any record whose `id` is referenced by a later active record's `supersedes`).
-  - Inlined records and `inlined` markers: a `work_log` record with `verdict == "inlined"` names plain string record IDs in `data.inlined` (non-string elements are ignored). Every named earlier record reads as `history` (never attached, never stale/orphaned/duplicate, never under `both`, supplies no value), and the `inlined` marker itself reads as `history`.
+  - Inlined records and `inlined` markers: a `work_log` record with `verdict == "inlined"` names plain string record IDs in `data.inlined` (non-string elements are ignored). Every named earlier record reads as `history` (never attached, never stale/orphaned/duplicate, never under `both`, supplies no value), and the `inlined` marker itself reads as `history`. `fes meta list` and `verification.state` give a named verification as `superseded` (by the marker's `id`), and it counts neither as a passed nor as a stale check in the epistemic state or `fes lint`.
+
+#### A moved record is not a check
+
+A record written only to move values out of the entry file holds those values and nothing more. It supplies them to `meta_fields` and `kb_meta` like any other record, but it is not a check: a reader **MUST NOT** count it as a passed, stale or failed verification, so the entry's epistemic state is the same before the move, after it, and after `inline`. Its `value_hash` still decides whether its values attach (§5.2), and its `supersedes` still retires the record it restates.
+
+- `fes` treats a record as moved when its `author` is `"fes-migrate"` or `"pyrite kb meta"`, or its `id` starts with `m-mig-`, and its `data` has a `source_key` (or a `v1_*` key, from early `fes migrate` releases).
+- Whoever wrote it, a `verification` record with `data.verified: false` never counts as a passed check.
+- A check made after the move is a new record by the person or agent who made it, for example with `fes meta verify`.
 
 ### 5.2 Deterministic `rebuild_meta_fields(frontmatter, records, declared)` and `kb_meta`
 
@@ -256,8 +264,13 @@ Every new meta record carrying a `value_hash` writes `sha256:<64-hex>` regardles
      - If fresh, merge each declared `subkey` present in `record.data` into the corresponding rebuilt item (`rebuild_meta_fields` omits explicit `null` sub-key values; `kb_meta` preserves them). Whenever the file item already carries `subkey` (including explicit `null`), the file's value wins: `<field>[<idx>].<subkey>` is reported under `both`, the record is reported under `history`, and any other non-overridden sub-keys on the same record still attach.
    - **Unknown != `false`:** If a declared split sub-key has no fresh meta record (and is absent in frontmatter), **omit the key completely**. Never fabricate `false` or `"unverified"`.
 5. **Dotted object sub-keys (`<field>.<subkey>`):**
+   - A record gives a mapping sub-key in one of two shapes, and every reader **MUST** give the same value for both:
+     - `{"source_key": "provenance", "agent_confidence": 0.92}`: names the mapping and holds each value under its sub-key (a nested one under its dotted path, `"b.c"`). One record may hold several. `fes migrate` and Pyrite write this shape. `source_key` and `restore` are never read as sub-keys.
+     - `{"source_key": "provenance.agent_confidence", "subkey": "agent_confidence", "value": 0.92}`: names one sub-key. Earlier `fes migrate` releases wrote it. `fes migrate` still does for a sub-key named `source_key`, `restore`, `item_id`, `source_hash`, `layer_hash`, `durable_claim` or `transition`, because those names mean something else directly in `data`, and for a mapping named `v1_snapshot`, because an undotted `source_key` of that name marks an internal record.
+     - `subkey` and `value` beside an undotted `source_key` are ordinary sub-keys with those names.
+   - A record without `value_hash` is **history** and gives no value. A record without `data.source_key` is a verdict on its target and gives no value.
    - Compute `expected` over the whole of `frontmatter[field]`, including any declared sub-key still in the file. If the field is absent or not a mapping, the record is **stale**.
-   - Check `record.value_hash == expected` (report stale and exclude on mismatch), then merge fresh sub-key values into a cloned view of `frontmatter[field]`. Whenever the file object already carries a declared sub-key (including explicit `null`), the file's value wins, the path is reported under `both`, and the record is reported under `history`.
+   - Check `record.value_hash == expected` (report stale and exclude on mismatch), then merge fresh sub-key values into a cloned view of `frontmatter[field]`. Whenever the file object already carries a declared sub-key (including explicit `null`), the file's value wins, the path is reported under `both`, and the record is reported under `history`. A hash mismatch is reported as stale whether or not the file carries the sub-key.
 
 ---
 
@@ -266,11 +279,18 @@ Every new meta record carrying a `value_hash` writes `sha256:<64-hex>` regardles
 - **Move-only-declared (`fes migrate`):**
   - Moves **only** fields/sub-keys declared in `kb.yaml` `meta_fields:`.
   - Leaves a mapping in the file, with a warning, when moving its declared sub-keys would empty it: the records would have no value to be checked against.
+  - Reuses a record already in the ledger only while it is in force and is the one that gives the value. Any other move is a new record with its own `id`, so a value that returns after an inline is recorded again. With `--out` into a directory used before, records that only the output copy retired are in force again, because its entry files are replaced.
+  - When a move changes a mapping's hash, restates the records that give its other sub-keys under the new hash, with `supersedes`.
   - A KB with no `meta_fields:` moves zero frontmatter fields, keeps `version:` unchanged (`1` stays `1`), and leaves untouched entry bytes identical.
   - Preserves numeric `priority` (e.g. `1..=10`) as `type: number` and declares every observed field on every type (reporting fields seen on `< 3` entries as `rare_fields`).
 - **Inverse (`fes meta inline` / `fes migrate --inline`):**
   - Runs `rebuild_meta_fields` and byte-preservingly patches rebuilt declared fields/sub-keys back into entry frontmatter.
   - Also restores a mapping that an earlier `fes migrate` removed after moving out its last key. Those records hold the hash of `{}`, and every other reader reports them as **stale**.
+  - Writes the entry file first, then appends to the ledger one `work_log` record with `verdict: "inlined"` whose `data.inlined` names every record that gave a value now in the file. Those records are history from then on (§5.1).
+  - Restates what a named record still gives (a sub-key that is no longer declared) in a new record whose `supersedes` names the old one. When writing a sub-key changes a mapping's hash, restates every record that gives another sub-key of that mapping under the new hash.
+  - Also marks records whose values the file already holds unchanged, as an earlier release or an interrupted run left them. A record whose value differs from the file's is left alone.
+  - A second run appends nothing.
+  - Leaves entries that share an `id` alone, with a warning, as `fes migrate` does: they share one ledger.
   - Extract followed by `inline` round-trips every entry (split `sources[]`/`claims[]`, list/mapping/string pass logs, dotted object sub-keys, and entries with no declared fields) to an equal parsed YAML/JSON value.
 - **Safe bounded-read writeback (`fes patch` whole-field `Set`):**
   - When replacing a list field that has declared split sub-keys or active item meta records:

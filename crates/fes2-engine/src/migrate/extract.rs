@@ -11,8 +11,8 @@ use crate::migrate::records::{
 use chrono::{DateTime, Utc};
 use fes2_model::{
     compute_field_value_hash, compute_item_value_hash, extract_item_id, extract_list_item_key,
-    extract_source_ref, get_nested_key, remove_nested_key, EntryId, ErrorCode, FesError,
-    MetaFieldDecl, MetaKind, MetaRecord, PatchOp,
+    extract_source_ref, get_nested_key, mapping_record_data, remove_nested_key, EntryId, ErrorCode,
+    FesError, MetaFieldDecl, MetaKind, MetaRecord, PatchOp,
 };
 use fes2_patch::{apply_patch_ops, try_surgical_strip_list_item_subkeys};
 use serde_json::Value;
@@ -377,10 +377,7 @@ fn extract_object_split_field(
     let target = format!("field:{field}");
     for (sub_joined, val) in extracted {
         let full_key = format!("{field}.{sub_joined}");
-        let mut data = BTreeMap::new();
-        data.insert("source_key".to_owned(), Value::String(full_key.clone()));
-        data.insert("subkey".to_owned(), Value::String(sub_joined));
-        data.insert("value".to_owned(), val);
+        let data = mapping_record_data(field, &sub_joined, val);
         acc.records.push(make_meta_record(NewMetaSpec {
             kind: MetaKind::Comment,
             target: &target,
@@ -439,6 +436,7 @@ fn emit_whole_field_records(
 
 /// Builds a whole-field meta record (see ADR-0055 §3.2):
 /// - List fields write one record per item: `data = {"source_key": key, "value": item}`.
+///   An empty item is recorded too, because the whole list leaves the file.
 /// - Non-list values mark `shape: "value"`: `data = {"source_key": key, "value": item, "shape": "value"}`.
 fn build_whole_record(
     key: &str,
@@ -449,14 +447,14 @@ fn build_whole_record(
 ) -> Option<MetaRecord> {
     let (note, rec_ts) = match item {
         Value::Object(map) => {
-            if map.is_empty() {
+            if map.is_empty() && !from_list {
                 return None;
             }
             let ts = object_timestamp(map, LOG_TS_KEYS).or(entry_ts);
             (format!("Moved declared {key}"), ts)
         }
         Value::String(s) => {
-            if s.trim().is_empty() {
+            if s.trim().is_empty() && !from_list {
                 return None;
             }
             (format!("Moved declared {key}: {}", s.trim()), entry_ts)
@@ -464,7 +462,7 @@ fn build_whole_record(
         Value::Bool(b) => (format!("Moved declared {key}: {b}"), entry_ts),
         Value::Number(n) => (format!("Moved declared {key}: {n}"), entry_ts),
         Value::Array(arr) => {
-            if arr.is_empty() {
+            if arr.is_empty() && !from_list {
                 return None;
             }
             (
@@ -472,6 +470,7 @@ fn build_whole_record(
                 entry_ts,
             )
         }
+        Value::Null if from_list => (format!("Moved declared {key}"), entry_ts),
         Value::Null => return None,
     };
     let mut data = BTreeMap::new();

@@ -4,8 +4,8 @@
 
 use fes2_model::{
     encode_meta_filename_str, ledger_casefold_key, parse_and_validate_meta_field_list,
-    parse_meta_jsonl_tolerant, parse_yaml12_frontmatter, read_adr0055_ledger_name, rebuild_kb_meta,
-    rebuild_meta_fields, LedgerNameKind,
+    parse_meta_field_list_tolerant, parse_meta_jsonl_tolerant, parse_yaml12_frontmatter,
+    read_adr0055_ledger_name, rebuild_kb_meta, rebuild_meta_fields, LedgerNameKind, MetaFieldDecl,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -158,21 +158,38 @@ fn json_string_set(val: &Value) -> BTreeSet<String> {
         .collect()
 }
 
-/// Pyrite rebuild vectors that FeS2 intentionally refuses per maintainer decision, with reason.
-/// Each entry MUST fail `parse_and_validate_meta_field_list`; the test fails if it starts passing
-/// so this list is removed once Pyrite updates the vector.
-const KNOWN_REFUSED_REBUILD_VECTORS: &[&str] = &[
-    // Maintainer decision (2026-12-29): `steps[].done` has no closed split-list, so FeS2 keeps
-    // refusing it (`docs/meta-format.md` §1.1) to preserve the invariant that `value_hash` never
-    // depends on `kb.yaml`. Pyrite's vector is the side that changes; superseded-as-history is
-    // covered on a declarable field in `superseded_record_is_history_on_declarable_field`.
-    "superseded-is-history",
-];
+/// Reads a vector's `declared` list as FeS2 reads `kb.yaml`: a refused declaration is ignored and
+/// the others stand. The only refusal a shared vector may rely on is a sub-key of a list that has
+/// no split list in Pyrite's `meta-lists.json`; any other refusal fails the vector.
+fn read_vector_declarations(
+    name: &str,
+    raw_decls: &[String],
+    split_lists: &serde_json::Map<String, Value>,
+) -> Vec<MetaFieldDecl> {
+    let (decls, refused) = parse_meta_field_list_tolerant("rebuild", raw_decls);
+    for r in &refused {
+        let list = r.declaration.split_once("[].").map(|(field, _)| field);
+        assert!(
+            list.is_some_and(|field| !split_lists.contains_key(field)),
+            "rebuild/{name}: FeS2 refused '{}': {}",
+            r.declaration,
+            r.reason
+        );
+    }
+    assert_eq!(
+        parse_and_validate_meta_field_list("rebuild", raw_decls).is_err(),
+        !refused.is_empty(),
+        "rebuild/{name}: the strict parser must refuse the list exactly when a declaration is refused"
+    );
+    decls
+}
 
 #[test]
 fn all_pyrite_meta_rebuild_vectors_pass() {
     let vectors = load_vectors("rebuild");
-    let mut seen_known_gaps = BTreeSet::new();
+    let lists_raw = fs::read_to_string(pyrite_meta_dir("../meta-lists.json")).expect("meta-lists");
+    let lists: Value = serde_json::from_str(&lists_raw).expect("parse meta-lists");
+    let split_lists = lists["split_lists"].as_object().expect("split_lists");
     for (name, vec_doc) in &vectors {
         let given = &vec_doc["input"];
         let want = &vec_doc["expected"];
@@ -180,22 +197,7 @@ fn all_pyrite_meta_rebuild_vectors_pass() {
         let (fm, body) = split_entry_frontmatter_and_body(entry_raw);
         let raw_decls: Vec<String> =
             serde_json::from_value(given["declared"].clone()).expect("input.declared");
-        if KNOWN_REFUSED_REBUILD_VECTORS.contains(&name.as_str()) {
-            let err = parse_and_validate_meta_field_list("rebuild", &raw_decls).expect_err(
-                &format!(
-                    "rebuild/{name}: known gap now accepted — remove from KNOWN_REFUSED_REBUILD_VECTORS"
-                ),
-            );
-            assert!(
-                err.message.contains("steps"),
-                "rebuild/{name}: unexpected refusal reason: {}",
-                err.message
-            );
-            seen_known_gaps.insert(name.as_str());
-            continue;
-        }
-        let decls = parse_and_validate_meta_field_list("rebuild", &raw_decls)
-            .unwrap_or_else(|e| panic!("rebuild/{name}: decl parse failed: {}", e.message));
+        let decls = read_vector_declarations(name, &raw_decls, split_lists);
         let ledger_text = given["ledger"].as_str().expect("input.ledger");
         let parsed = parse_meta_jsonl_tolerant(ledger_text);
         assert!(
@@ -246,11 +248,6 @@ fn all_pyrite_meta_rebuild_vectors_pass() {
             "rebuild/{name}: both mismatch"
         );
     }
-    assert_eq!(
-        seen_known_gaps.len(),
-        KNOWN_REFUSED_REBUILD_VECTORS.len(),
-        "stale KNOWN_REFUSED_REBUILD_VECTORS entry no longer present in vendored vectors"
-    );
 }
 
 #[test]

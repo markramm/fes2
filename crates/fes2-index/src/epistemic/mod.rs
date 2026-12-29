@@ -6,8 +6,8 @@ pub(crate) mod sql;
 
 use crate::schema::sql::SqliteIndex;
 use fes2_model::{
-    CompromisedDep, EntryKey, EpistemicPolicySpec, EpistemicState, EpistemicSummary, ErrorCode,
-    FesError, MetaRecord, ReadScope,
+    records_retired_by_inline, CompromisedDep, EntryKey, EpistemicPolicySpec, EpistemicState,
+    EpistemicSummary, ErrorCode, FesError, MetaRecord, ReadScope,
 };
 use fes2_patch::collapse_ascii_whitespace;
 use rusqlite::params;
@@ -20,10 +20,6 @@ pub fn normalize_anchor_quote(quote: Option<&str>) -> Option<String> {
     quote
         .map(collapse_ascii_whitespace)
         .filter(|s| !s.is_empty())
-}
-
-pub fn is_migrated_meta_record(record: &MetaRecord) -> bool {
-    record.author == "fes-migrate" || record.id.starts_with("m-mig-")
 }
 
 pub fn entry_level_supersede_key(source_ref: Option<&str>) -> Option<String> {
@@ -46,8 +42,9 @@ pub fn verification_anchor_key(rec: &MetaRecord) -> (String, Option<String>, Opt
 }
 
 pub use fes2_protocols::{
-    is_kb_self_citation_ref, is_kb_self_citation_ref_with_kbs, is_promoting_verification,
-    is_promoting_verification_with_kbs,
+    is_kb_self_citation_ref, is_kb_self_citation_ref_with_kbs, is_migrated_meta_record,
+    is_promoting_verification, is_promoting_verification_with_kbs, only_carries_moved_values,
+    retires_superseded_record,
 };
 
 /// Returns the indices of active (latest, non-superseded) promoting `Verification` records per anchor.
@@ -58,7 +55,8 @@ pub fn active_verification_indices(
     active_verification_indices_with_kbs(records, policy, None)
 }
 
-/// Library-aware variant of `active_verification_indices`.
+/// Library-aware variant of `active_verification_indices`. A record that an `inlined` marker names
+/// is not active, and neither is an older one that it replaced.
 pub fn active_verification_indices_with_kbs(
     records: &[MetaRecord],
     policy: &EpistemicPolicySpec,
@@ -66,7 +64,7 @@ pub fn active_verification_indices_with_kbs(
 ) -> BTreeSet<usize> {
     let superseded_ids: BTreeSet<&str> = records
         .iter()
-        .filter(|r| r.resolved || is_promoting_verification_with_kbs(r, policy, known_kbs))
+        .filter(|r| retires_superseded_record(r, policy, known_kbs))
         .filter_map(|r| r.supersedes.as_deref())
         .collect();
     let mut active = BTreeSet::new();
@@ -86,6 +84,8 @@ pub fn active_verification_indices_with_kbs(
         latest_by_anchor.insert(verification_anchor_key(rec), idx);
     }
     active.extend(latest_by_anchor.into_values());
+    let inlined = records_retired_by_inline(records);
+    active.retain(|idx| !inlined.contains_key(idx));
     active
 }
 

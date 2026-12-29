@@ -15,10 +15,12 @@
 //! See ADR-0055 §3.2 and §3a.4.
 
 use crate::jcs::{
-    compute_entry_content_hash_from_parts, compute_field_value_hash, compute_item_value_hash,
+    compute_entry_content_hash, compute_entry_content_hash_from_parts, compute_field_value_hash,
+    compute_item_value_hash,
 };
 use crate::meta::decl::MetaFieldDecl;
 use crate::meta::ledger::active_records_after_delete;
+use crate::meta::mapping::MappingRecord;
 use crate::meta::rebuild::{
     extract_item_id, extract_source_ref, get_nested_key, insert_nested_key,
     is_internal_meta_record, value_as_key_str,
@@ -48,13 +50,24 @@ struct PartitionedSpecs {
     map_subkeys: BTreeMap<String, Vec<Vec<String>>>,
 }
 
-type ItemKeyHash = (Option<String>, Option<String>, Option<String>);
+/// An entry's file, for the values parsed frontmatter does not keep. A plain timestamp is hashed
+/// in UTC and a quoted one as written, and once parsed both are the same string.
+#[derive(Clone, Copy)]
+pub struct EntryText<'a> {
+    pub raw: &'a str,
+    /// Gives the value of a field, or of a dotted path, as `fes meta verify` hashes it.
+    pub hashed_value: &'a dyn Fn(&str) -> Option<Value>,
+}
+
+/// A list item's primary key, its explicit id, and the hashes a record of it may hold.
+type ItemKeyHashes = (Option<String>, Option<String>, Vec<String>);
 
 struct RebuildAcc<'a> {
     frontmatter: &'a BTreeMap<String, Value>,
     body: &'a str,
+    text: Option<EntryText<'a>>,
     spec: PartitionedSpecs,
-    item_index: BTreeMap<String, Vec<ItemKeyHash>>,
+    item_index: BTreeMap<String, Vec<ItemKeyHashes>>,
     rebuilt_items: BTreeMap<String, Vec<Map<String, Value>>>,
     rebuilt_maps: BTreeMap<String, Value>,
     whole_rebuilt: BTreeMap<String, Value>,
@@ -63,14 +76,15 @@ struct RebuildAcc<'a> {
 }
 
 /// Returns `true` when `rec` is an `inlined` marker (`kind == "work_log"` and `verdict == "inlined"`).
-pub(crate) fn is_inlined_marker(rec: &MetaRecord) -> bool {
+pub fn is_inlined_marker(rec: &MetaRecord) -> bool {
     rec.kind == MetaKind::WorkLog && rec.verdict.as_deref() == Some("inlined")
 }
 
-/// Returns indices in `active` retired by a later `inlined` marker's `data.inlined` plain string IDs.
-/// Non-string entries in `data.inlined` are ignored per ADR-0055 §3.2.
-pub(crate) fn collect_inlined_record_indices(active: &[MetaRecord]) -> BTreeSet<usize> {
-    let mut retired = BTreeSet::new();
+/// Returns the index in `active` of each record that a later `inlined` marker names in
+/// `data.inlined`, with that marker's id. Such a record is history and never stale. Entries of
+/// `data.inlined` that are not strings are ignored. See ADR-0055 §3.2.
+pub fn records_retired_by_inline(active: &[MetaRecord]) -> BTreeMap<usize, &str> {
+    let mut retired = BTreeMap::new();
     for (marker_idx, rec) in active.iter().enumerate() {
         if !is_inlined_marker(rec) {
             continue;
@@ -84,11 +98,34 @@ pub(crate) fn collect_inlined_record_indices(active: &[MetaRecord]) -> BTreeSet<
         }
         for (prev_idx, prev) in active[..marker_idx].iter().enumerate() {
             if plain_ids.contains(prev.id.as_str()) {
-                retired.insert(prev_idx);
+                retired.entry(prev_idx).or_insert(rec.id.as_str());
             }
         }
     }
     retired
+}
+
+/// Returns the records still in force, in line order: those after the latest delete boundary that
+/// are not internal, not `inlined` markers, and not retired by a marker or by `supersedes`.
+/// See ADR-0055 §3.2.
+pub fn live_meta_records(records: &[MetaRecord]) -> Vec<&MetaRecord> {
+    let active = active_records_after_delete(records);
+    let superseded: BTreeSet<&str> = active
+        .iter()
+        .filter_map(|r| r.supersedes.as_deref())
+        .collect();
+    let inlined = records_retired_by_inline(active);
+    active
+        .iter()
+        .enumerate()
+        .filter(|(idx, r)| {
+            !is_internal_meta_record(r)
+                && !is_inlined_marker(r)
+                && !inlined.contains_key(idx)
+                && !superseded.contains(r.id.as_str())
+        })
+        .map(|(_, r)| r)
+        .collect()
 }
 
 fn partition_specs(declared: &[MetaFieldDecl]) -> PartitionedSpecs {
@@ -147,18 +184,26 @@ fn adr0055_record_item_key(field: &str, rec: &MetaRecord) -> Option<(String, boo
 fn index_file_list_items(
     field: &str,
     items: &[Value],
-) -> (Vec<ItemKeyHash>, Vec<Map<String, Value>>) {
+    text: Option<EntryText<'_>>,
+) -> (Vec<ItemKeyHashes>, Vec<Map<String, Value>>) {
+    let from_text = text.and_then(|t| (t.hashed_value)(field));
+    let from_text = from_text.as_ref().and_then(Value::as_array);
     let indexed = items
         .iter()
-        .map(|item| {
+        .enumerate()
+        .map(|(idx, item)| {
             let explicit_id = extract_item_id(item);
             let primary_key = if field.eq_ignore_ascii_case("sources") {
                 extract_source_ref(item)
             } else {
                 explicit_id.clone()
             };
-            let hash = compute_item_value_hash(field, item).ok();
-            (primary_key, explicit_id, hash)
+            let hashes = [Some(item), from_text.and_then(|arr| arr.get(idx))]
+                .into_iter()
+                .flatten()
+                .filter_map(|v| compute_item_value_hash(field, v).ok())
+                .collect();
+            (primary_key, explicit_id, hashes)
         })
         .collect();
     let slots = vec![Map::new(); items.len()];
@@ -167,18 +212,32 @@ fn index_file_list_items(
 
 /// Rebuilds the `KbMetaView` from file frontmatter, body, ledger records,
 /// and the type's declared `meta_fields`. See ADR-0055.
+///
+/// Without the file's text, a record over a timestamp with an offset reads as stale. Use
+/// [`rebuild_kb_meta_with_text`] when the text is at hand.
 pub fn rebuild_kb_meta(
     frontmatter: &BTreeMap<String, Value>,
     body: &str,
     records: &[MetaRecord],
     declared: &[MetaFieldDecl],
 ) -> KbMetaView {
+    rebuild_kb_meta_with_text(frontmatter, body, records, declared, None)
+}
+
+/// [`rebuild_kb_meta`], with hashes taken over the file's `text` as `fes meta verify` takes them.
+pub fn rebuild_kb_meta_with_text(
+    frontmatter: &BTreeMap<String, Value>,
+    body: &str,
+    records: &[MetaRecord],
+    declared: &[MetaFieldDecl],
+    text: Option<EntryText<'_>>,
+) -> KbMetaView {
     let spec = partition_specs(declared);
     let mut item_index = BTreeMap::new();
     let mut rebuilt_items = BTreeMap::new();
     for field in spec.list_subkeys.keys() {
         if let Some(Value::Array(items)) = frontmatter.get(field) {
-            let (idx, slots) = index_file_list_items(field, items);
+            let (idx, slots) = index_file_list_items(field, items, text);
             item_index.insert(field.clone(), idx);
             rebuilt_items.insert(field.clone(), slots);
         }
@@ -187,6 +246,7 @@ pub fn rebuild_kb_meta(
     let mut acc = RebuildAcc {
         frontmatter,
         body,
+        text,
         spec,
         item_index,
         rebuilt_items,
@@ -203,14 +263,14 @@ pub fn rebuild_kb_meta(
         .iter()
         .filter_map(|r| r.supersedes.as_deref())
         .collect();
-    let inlined_indices = collect_inlined_record_indices(active);
+    let inlined = records_retired_by_inline(active);
 
     for (idx, rec) in active.iter().enumerate() {
         if is_internal_meta_record(rec) {
             continue;
         }
         if is_inlined_marker(rec)
-            || inlined_indices.contains(&idx)
+            || inlined.contains_key(&idx)
             || superseded.contains(rec.id.as_str())
         {
             push_unique(&mut acc.out.history, rec.id.clone());
@@ -235,9 +295,11 @@ fn process_single_record(acc: &mut RebuildAcc<'_>, rec: &MetaRecord) {
             process_list_split_record(acc, sk, rec);
             return;
         }
-        if acc.spec.map_subkeys.contains_key(sk) {
-            process_map_split_record(acc, sk, rec);
-            return;
+        if let Some(record) = MappingRecord::parse(rec) {
+            if let Some(paths) = acc.spec.map_subkeys.get(record.field).cloned() {
+                process_map_split_record(acc, record, &paths, rec);
+                return;
+            }
         }
         acc.out.history.push(rec.id.clone());
         return;
@@ -301,7 +363,7 @@ fn process_list_split_record(acc: &mut RebuildAcc<'_>, sk: &str, rec: &MetaRecor
     }
     let hits: Vec<usize> = with_key
         .into_iter()
-        .filter(|&i| items[i].2.as_deref() == Some(recorded_hash))
+        .filter(|&i| items[i].2.iter().any(|h| h == recorded_hash))
         .collect();
     if hits.is_empty() {
         acc.out.stale.push(rec.id.clone());
@@ -342,36 +404,41 @@ fn process_list_split_record(acc: &mut RebuildAcc<'_>, sk: &str, rec: &MetaRecor
     }
 }
 
-fn process_map_split_record(acc: &mut RebuildAcc<'_>, sk: &str, rec: &MetaRecord) {
-    let Some(recorded_hash) = rec.value_hash.as_deref() else {
-        push_unique(&mut acc.out.history, rec.id.clone());
+fn process_map_split_record(
+    acc: &mut RebuildAcc<'_>,
+    record: MappingRecord<'_>,
+    paths: &[Vec<String>],
+    rec: &MetaRecord,
+) {
+    let sk = record.field;
+    // A dotted `source_key` names one sub-key. When that one is not declared, nothing reads it.
+    if record.dotted_subkey.is_some() && !paths.iter().any(|p| record.value(p).is_some()) {
+        acc.out.history.push(rec.id.clone());
         return;
-    };
-    let Some(paths) = acc.spec.map_subkeys.get(sk) else {
-        return;
-    };
+    }
     let Some(file_val @ Value::Object(_)) = acc.frontmatter.get(sk) else {
         acc.out.stale.push(rec.id.clone());
         return;
     };
-    let current_hash = compute_field_value_hash(sk, file_val).ok();
-    if current_hash.as_deref() != Some(recorded_hash) {
+    // Pyrite and `fes migrate` hash a plain timestamp in UTC. A record may instead hold the hash of
+    // the time as written, which `rebuild_meta_fields` accepts. Each is a hash of what the file
+    // says now, so either one lets the values attach.
+    let from_text = acc.text.and_then(|t| (t.hashed_value)(sk));
+    let fresh = [Some(file_val), from_text.as_ref()]
+        .into_iter()
+        .flatten()
+        .any(|v| compute_field_value_hash(sk, v).ok() == rec.value_hash);
+    if !fresh {
         acc.out.stale.push(rec.id.clone());
         return;
     }
     let mut overridden = false;
     for path in paths {
-        let joined = path.join(".");
-        let val = rec.data.get(&joined).or_else(|| {
-            (rec.data.get("subkey").and_then(Value::as_str) == Some(joined.as_str()))
-                .then(|| rec.data.get("value"))
-                .flatten()
-        });
-        let Some(val) = val else {
+        let Some(val) = record.value(path) else {
             continue;
         };
         if get_nested_key(file_val, path).is_some() {
-            push_unique(&mut acc.out.both, format!("{sk}.{joined}"));
+            push_unique(&mut acc.out.both, format!("{sk}.{}", path.join(".")));
             overridden = true;
             continue;
         }
@@ -384,6 +451,19 @@ fn process_map_split_record(acc: &mut RebuildAcc<'_>, sk: &str, rec: &MetaRecord
     if overridden {
         push_unique(&mut acc.out.history, rec.id.clone());
     }
+}
+
+/// The value of the field called `name`, or else the one at the dotted path `name`.
+fn field_or_dotted_value<'a>(
+    frontmatter: &'a BTreeMap<String, Value>,
+    name: &str,
+) -> Option<&'a Value> {
+    if let Some(value) = frontmatter.get(name) {
+        return Some(value);
+    }
+    let (root, rest) = name.split_once('.')?;
+    let path: Vec<String> = rest.split('.').map(str::to_owned).collect();
+    get_nested_key(frontmatter.get(root)?, &path)
 }
 
 fn process_entry_or_field_record(acc: &mut RebuildAcc<'_>, rec: &MetaRecord) {
@@ -402,13 +482,18 @@ fn process_entry_or_field_record(acc: &mut RebuildAcc<'_>, rec: &MetaRecord) {
         return;
     }
     let current_hash = if let Some(fname) = rec.target.strip_prefix("field:") {
-        acc.frontmatter
-            .get(fname)
-            .and_then(|v| compute_field_value_hash(fname, v).ok())
+        let value = match acc.text {
+            Some(text) => (text.hashed_value)(fname),
+            None => field_or_dotted_value(acc.frontmatter, fname).cloned(),
+        };
+        value.and_then(|v| compute_field_value_hash(fname, &v).ok())
     } else {
         if acc.content_hash.is_none() {
-            acc.content_hash =
-                Some(compute_entry_content_hash_from_parts(acc.frontmatter, acc.body).ok());
+            let hash = match acc.text {
+                Some(text) => compute_entry_content_hash(text.raw),
+                None => compute_entry_content_hash_from_parts(acc.frontmatter, acc.body),
+            };
+            acc.content_hash = Some(hash.ok());
         }
         acc.content_hash.as_ref().and_then(Clone::clone)
     };

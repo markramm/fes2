@@ -1,0 +1,33 @@
+[package]
+name = "fes2-conformance"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+exclude.workspace = true
+keywords = ["knowledge-base", "markdown", "conformance", "testing"]
+categories = ["development-tools::testing"]
+description = "Grades any knowledge-base tool against the shared KB format conformance suite, from outside."
+# The name may still change (kb/backlog/conformance-runner-as-a-rust-library.md).
+publish = false
+autotests = false
+
+[lints]
+workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
+# No `fes2-*` crate here, in any section: a grader that shares code with what it grades passes its
+# bugs. No JSON crate either, because Cargo would merge its features into the FeS2 build.
+# `scripts/check-code-health` enforces the first rule.
+[dependencies]
+clap.workspace = true
+ctrlc.workspace = true
+process-wrap.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+unicase.workspace = true

@@ -26,9 +26,9 @@ This configures `core.hooksPath` to `.githooks/` so formatting, code-health guar
 
 ```bash
 git worktree add ../worktrees/<slug> -b feat/<slug> main
-# Optional: share target/ across worktrees to avoid recompiling dependencies
-export CARGO_TARGET_DIR="$(pwd)/target"
 ```
+
+Let each worktree keep its own `target/`. Do not point `CARGO_TARGET_DIR` at one folder for several worktrees: it has led to testing the wrong branch.
 
 ### The cycle for every change
 
@@ -74,6 +74,15 @@ scripts/heavy_lock --non-blocking -- cargo test --workspace
 
 `scripts/heavy_lock` uses POSIX `fcntl.flock`, writes PID/command diagnostics after acquiring the lock, forwards the child exit code, and releases automatically on normal exit or crash/`SIGKILL` (override the lock path in tests via `FES2_HEAVY_LOCK_PATH`).
 
+### Keeping build output small
+
+A full check run (Clippy and tests, with and without default features) leaves several GB in `target/debug`, and it grows as you work.
+
+- **Clean debug output:** `cargo clean --profile dev` removes `target/debug` and keeps `target/release`. Plain `cargo clean` deletes both, including a release `fes` that your `PATH` may reach through a symlink.
+- **Short-lived worktrees and agent runs:** `export CARGO_INCREMENTAL=0` skips the state cargo saves to speed up small rebuilds. Leave it unset where you edit and rebuild often.
+- **Builds outside the repository:** if you point a build at a temporary folder, delete the folder when you finish.
+- **Debug info:** workspace crates build with `debug = "line-tables-only"`, so backtraces show file and line, but a debugger cannot show local variables. For a debugger session, build with `CARGO_PROFILE_DEV_DEBUG=full`.
+
 ## Using the Dogfooded Project KB (`fes -C kb`)
 
 FeS2 maintains its own design documents, ADRs, component specs, standards, and pull-kanban backlog inside [`kb/`](kb/). Use the built `fes` binary to inspect and validate it before and after changes:
@@ -104,7 +113,7 @@ fes-dev -C kb lint --format text
 Every change is checked against [`kb/adrs/0006-rust-anti-sprawl-and-test-architecture.md`](kb/adrs/0006-rust-anti-sprawl-and-test-architecture.md):
 
 - **Respect user bytes:** Existing `.md` entries are never deserialized into structs and re-serialized. All mutations go through `crates/fes2-patch/` under per-KB advisory `flock` and whole-file `blake3` `content_hash` CAS.
-- **Strict 6-crate DAG:** Dependencies flow strictly leaf-to-top (`fes2-model -> fes2-patch -> fes2-protocols -> fes2-index -> fes2-engine -> fes2`). Surface crates never depend on `rusqlite`, `fes2-index`, or `fes2-patch`. Enforced by `python3 scripts/check-code-health`.
+- **Strict 6-crate DAG:** Dependencies flow strictly leaf-to-top (`fes2-model -> fes2-patch -> fes2-protocols -> fes2-index -> fes2-engine -> fes2`). Surface crates never depend on `rusqlite`, `fes2-index`, or `fes2-patch`. `fes2-conformance` stands outside it: it depends on no `fes2` crate and none depends on it. Enforced by `python3 scripts/check-code-health`.
 - **Boring, Go-legible Rust:** Workspace `[workspace.lints]` forbids `unsafe_code` and denies `unused_must_use`, `unwrap_used`, `expect_used`, `panic`, `todo`, `unimplemented`, `dbg_macro`, `too_many_lines` (`<= 100` lines), `too_many_arguments` (`<= 6` args), and `wildcard_enum_match_arm` in non-test code. Every `.rs` source file must stay `<= 600` lines (`scripts/check-code-health`).
 - **No internal mocks:** `mockall` and internal service mocks are banned. Write integration tests against real `TempDir` KBs, real SQLite WAL databases, and real CLI/daemon processes, plus `proptest` patcher and rebuild-equivalence oracles.
 - **One integration test program per crate:** Add a new file under `crates/<crate>/tests/` and declare it in `tests/integration/main.rs`, or it never runs (`scripts/check-code-health` fails until you do). Tests that change environment variables belong in `fes2-engine`'s `tests/env/main.rs` and must hold its `env_lock`. Run one file with `cargo test -p <crate> --test integration <file_name>::`.
@@ -166,6 +175,14 @@ cargo run --locked -p fes2 --bin fes -- -C kb lint --format text
 ```
 
 In CI, a pull request that changes only prose or KB records (`*.md` at the root, in `docs/`, `kb/`, `changelog.d/` or `feedback/`, plus `kb/.kb/meta/*.jsonl`) skips the build matrix and runs only the hygiene, KB lint and doc-test jobs, on Linux. `scripts/ci_scope.py` holds the rule. Any other file runs clippy and all tests on Linux and Windows, as does every push to `main`. `CI Result` reports the outcome in both cases. Branch protection on `main` requires it, and requires the branch to be up to date with `main`, so two pull requests that each pass alone cannot break `main` together.
+
+Each system in the build matrix also grades the built `fes` against the shared KB format conformance suite, mirrored from Pyrite in `tests/conformance/pyrite/`. To do the same locally:
+
+```bash
+cargo build -p fes2 -p fes2-conformance --bin fes --bin fes2-conformance
+FES2_CONFORMANCE_CLI=target/debug/fes target/debug/fes2-conformance \
+  --suite tests/conformance/pyrite --adapter "python3 scripts/conformance-adapter.py" --level L0
+```
 
 `.github/workflows/deps.yml` runs `cargo deny` against [`deny.toml`](deny.toml) when dependencies change and once a week: known vulnerabilities, yanked versions, licences and sources. It is separate from `CI Result`. A new licence fails until it is added to `deny.toml`.
 

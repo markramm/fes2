@@ -320,7 +320,8 @@ fn verify_long_id_sync_meta_and_lint(engine: &Engine, long_id_a: &str) {
     else {
         panic!("expected Entry");
     };
-    assert_eq!(ent_a.epistemic.state, EpistemicState::Verified);
+    // The move carried `outcome: verified`, but moving it checked nothing.
+    assert_eq!(ent_a.epistemic.state, EpistemicState::Unverified);
 
     let Outcome::Meta(meta_a) = engine
         .execute(Request::MetaList(MetaListRequest {
