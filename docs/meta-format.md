@@ -142,7 +142,7 @@ Each non-empty line in `.kb/meta/<encoded>.jsonl` is a compact UTF-8 JSON object
 | `kind` | `string` | Yes | One of `"verification"`, `"sweep"`, `"challenge"`, `"work_log"`, `"pass_log"`, `"review"`, `"absorption"`, `"comment"`. |
 | `target` | `string` | Yes | Compact target string: `"entry"`, `"field:<name>"`, `"block:^<id>"`, `"heading:<slug>"`, or `"quote"`. |
 | `quote` | `string` | No | Exact body quote when `target == "quote"`. |
-| `value_hash` | `string` | No | Content hash anchoring the checked value (`sha256:<64-hex>` over RFC 8785 JCS for field/item records; `blake3:<64-hex>` for body/block/heading/quote anchors). |
+| `value_hash` | `string` | No | Content hash anchoring the checked value (`sha256:<64-hex>` for every target kind: entry, field/item, block, heading, and quote; legacy `blake3:<64-hex>` records remain verified read-only without rewriting). |
 | `anchored_excerpt` | `string` | No | Optional bounded (<= 8 KiB) prior text snapshot for stale diffs. |
 | `anchored_excerpt_truncated` | `bool` | No | Omitted when `false`; `true` if `anchored_excerpt` was truncated. |
 | `source_ref` | `string` | No | External citation or **`sources[]` item key** (`url`, or `title` when item has no `url`). |
@@ -167,9 +167,9 @@ When an entry is deleted (without `--purge-meta`), `.kb/meta/<encoded>.jsonl` is
 
 ---
 
-## 4. RFC 8785 (JCS) `sha256:` `value_hash` & YAML 1.2 Core Schema Mapping
+## 4. `sha256:` `value_hash`, RFC 8785 (JCS) & YAML 1.2 Core Schema Mapping
 
-Field and list-item meta records anchor their checked value with:
+Field, list-item, and entry meta records anchor their checked value with:
 
 ```text
 value_hash = "sha256:" + lowercase_hex(SHA-256(utf8(JCS(normalized_value))))
@@ -192,6 +192,19 @@ Before canonicalizing a list item for `value_hash`:
 - For dotted object splits (e.g. `provenance.agent_confidence`): strip the declared sub-keys for that parent object before calling JCS + SHA-256 (if all keys were stripped, hash `{}`).
 
 Because the entire closed split-list is excluded, editing `kb.yaml`'s `meta_fields` to add or remove a split sub-key **never turns existing meta records stale**.
+
+### 4.3 Passage Anchor Hashing (`entry`, `block:^<id>`, `heading:<slug>`, `quote`)
+
+Every new meta record carrying a `value_hash` writes `sha256:<64-hex>` regardless of target kind. The exact bytes hashed for each passage target are:
+
+- **`entry`:** `sha256:` over the canonical RFC 8785 JCS entry-content object `{"fields": {...}, "body": "..."}` containing only the content-bearing `NEVER_META_FIELDS` (excluding `status`, `assignee`, `assigned_at`, `lifecycle`, `_schema_version`, and all non-never-meta fields, with closed split-keys stripped from `sources[]` and `claims[]`) and the entry body with leading/trailing contract whitespace trimmed (not collapsed); see `tests/conformance/pyrite/meta/hash/entry-*.json`.
+- **`block:^<id>`:** Take the enclosing Markdown block span (`start_line..=end_line`), strip the trailing or standalone `^<id>` marker (and any empty blockquote prefix line left behind by a standalone marker), trim trailing whitespace, collapse every run of ASCII whitespace (`' '`, `'\t'`, `'\r'`, `'\n'`, `'\x0C'`) to a single ASCII space (`0x20`) and trim leading/trailing ASCII whitespace, then hash the resulting UTF-8 bytes with SHA-256.
+- **`heading:<slug>`:** Take the heading line through the end of its section subtree (stopping before the next heading of equal or higher level outside code fences), collapse every run of ASCII whitespace (`' '`, `'\t'`, `'\r'`, `'\n'`, `'\x0C'`) to a single ASCII space (`0x20`) and trim leading/trailing ASCII whitespace, then hash the resulting UTF-8 bytes with SHA-256.
+- **`quote`:** Collapse every run of ASCII whitespace (`' '`, `'\t'`, `'\r'`, `'\n'`, `'\x0C'`) in the `--quote` string to a single ASCII space (`0x20`) and trim leading/trailing ASCII whitespace (verifying it occurs as a substring of the ASCII-whitespace-collapsed entry body), then hash the resulting UTF-8 bytes of the collapsed quote with SHA-256.
+
+**Legacy `blake3:` compatibility (read-only):** Historical meta records whose `value_hash` begins with `blake3:` continue to be verified read-only with BLAKE3 (against the exact same normalized bytes for `block`/`heading`/`quote`, the raw entry bytes for `entry`, and legacy UTF-8-sorted canonical JSON for `field:<name>`). Unchanged passages stay fresh; changed passages turn stale; existing ledgers are never rewritten.
+
+**Non-meta hashes unchanged:** Optimistic concurrency hashes (`content_hash`, `frontmatter_hash`, `body_hash`) and cache keys are not meta records and remain `blake3:`.
 
 ---
 

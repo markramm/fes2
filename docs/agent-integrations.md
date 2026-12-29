@@ -221,7 +221,7 @@ fes query "latency" --ids | fes get -
 # Stream one JSON hit per line into jq
 fes query -t claim --include-fields --jsonl | jq -r '[.entry_ref, .epistemic_state, .title] | @tsv'
 
-# Extract a specific block and its blake3 value_hash before verifying
+# Extract a specific block and its sha256 value_hash before verifying
 fes section claim-1 ^bench1 --json | jq '{start_line, end_line, value_hash}'
 ```
 
