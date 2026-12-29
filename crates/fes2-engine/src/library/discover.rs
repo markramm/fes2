@@ -467,6 +467,7 @@ pub(crate) fn load_from_library_toml(
     let cache_db_path = compute_cache_db_path(&parsed.library, &contain_root, cache_dir_override)?;
     Ok(
         LibraryContext::new(parsed.library, cache_db_path, kbs, unreadable_kbs)
+            .with_read_only_mounts(&parsed.kbs)
             .with_archives(archives)
             .with_kb_archives(kb_archives),
     )
@@ -575,6 +576,7 @@ fn load_named_user_library(
     let cache_db_path = compute_cache_db_path(lib_name, Path::new(lib_name), cache_dir_override)?;
     Ok(
         LibraryContext::new(lib_name.to_owned(), cache_db_path, kbs, unreadable_kbs)
+            .with_read_only_mounts(kb_map)
             .with_archives(archives)
             .with_kb_archives(kb_archives),
     )

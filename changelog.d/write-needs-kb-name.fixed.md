@@ -1,0 +1,1 @@
+`fes create` and `fes artifact` writes without `--kb` are refused when the library lists a second writable KB that cannot be read. Before, the write went to the readable KB, even with `-C` naming the other one. The error names the unreadable KB.

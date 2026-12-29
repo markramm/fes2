@@ -27,7 +27,7 @@ use fes2_model::{
 };
 use fes2_protocols::validate_schema_protocols;
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// Opaque compile-time capability token proving library scope, containment, and `kb.yaml` validity (ADR-0006 §1).
@@ -154,6 +154,8 @@ pub struct LibraryContext {
     pub cache_db_path: PathBuf,
     kbs: BTreeMap<String, KbHandle>,
     unreadable_kbs: Vec<UnreadableKb>,
+    /// KBs known to be read-only without their handle, which an unreadable KB does not have.
+    read_only_kbs: BTreeSet<String>,
     archives: BTreeMap<String, ConfiguredArchiveRoot>,
     kb_archives: BTreeMap<String, BTreeMap<String, ConfiguredArchiveRoot>>,
 }
@@ -170,9 +172,23 @@ impl LibraryContext {
             cache_db_path,
             kbs,
             unreadable_kbs,
+            read_only_kbs: BTreeSet::new(),
             archives: BTreeMap::new(),
             kb_archives: BTreeMap::new(),
         }
+    }
+
+    /// Records which KBs in `configured` the library mounts `read_only`.
+    pub(crate) fn with_read_only_mounts(
+        mut self,
+        configured: &BTreeMap<String, KbPathConfig>,
+    ) -> Self {
+        self.read_only_kbs = configured
+            .iter()
+            .filter(|(_, cfg)| cfg.is_mount_read_only())
+            .map(|(name, _)| name.clone())
+            .collect();
+        self
     }
 
     pub(crate) fn with_archives(
@@ -222,6 +238,14 @@ impl LibraryContext {
         self.unreadable_kbs.iter().find(|u| u.kb == name)
     }
 
+    /// Unreadable KBs that may accept writes once they can be read. One whose `kb.yaml` could not
+    /// be read counts, because `read_only` may be unset there.
+    pub(crate) fn unreadable_writable_kbs(&self) -> impl Iterator<Item = &UnreadableKb> {
+        self.unreadable_kbs
+            .iter()
+            .filter(|u| !self.read_only_kbs.contains(&u.kb))
+    }
+
     pub(crate) fn refresh_kb_schema(&mut self, kb_name: &str) -> bool {
         let Some(existing) = self.kbs.get(kb_name) else {
             return false;
@@ -249,6 +273,9 @@ impl LibraryContext {
 
     pub(crate) fn mark_kb_unreadable(&mut self, name: &str, err: &FesError) {
         if let Some(handle) = self.kbs.remove(name) {
+            if handle.is_read_only() {
+                self.read_only_kbs.insert(name.to_owned());
+            }
             if !self.unreadable_kbs.iter().any(|u| u.kb == name) {
                 self.unreadable_kbs.push(UnreadableKb {
                     kb: name.to_owned(),
