@@ -20,7 +20,15 @@ status: proposed
 
 In the same way, a list that replaces a text value is moved out of the file but reads as history behind the older `shape: "value"` record.
 
-Found while implementing [[inline-marks-the-records-it-writes-back]]. It is older than that change, and does not happen when `fes meta inline` ran in between.
+Found while implementing [[inline-marks-the-records-it-writes-back]]. It is older than that change. It does not happen when a `fes meta inline` that marks its records ran in between.
+
+It does happen when the inline in between came from an earlier release, which wrote no marks:
+
+1. With the earlier release, write `log: [one, z]`, run `fes migrate` and `fes meta inline`.
+2. Edit the file to `log: [two, z]`.
+3. With the current release, run `fes meta inline`, `fes migrate` and `fes meta inline`. The file has `log: [one, z, two]`.
+
+Running the current `fes meta inline` once before the edit avoids this.
 
 ## Fix
 
