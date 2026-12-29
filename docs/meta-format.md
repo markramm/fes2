@@ -73,7 +73,7 @@ Only the following sub-keys may be declared using `<field>[].<subkey>` on never-
 
 Non-never-meta fields (e.g. `status_change_log`, `revision_log`, `fact_check_log`, `manuscript_review`, `publish_audit`, `editorial_notes`, `provenance.agent_confidence`, plus named writer tokens `checkpoints`, `reviews`, `qa_assessments`) may be declared whole or by dotted object sub-key (`field.subkey`). List-item `[].<subkey>` syntax is **refused** on any field without a closed split-list (only `sources[]` and `claims[]` allow `[].<subkey>`), preserving the invariant that `value_hash` never depends on `kb.yaml`'s `meta_fields`.
 
-When two `sources[]` items share the same `url`, give each item an explicit `id:` field; extract, rebuild, writeback, and verification prefer `id:` (`data.item_id`) alongside `source_ref` to disambiguate them cleanly.
+Two `sources[]` items may share a `url`, as when one page is cited twice. Every reader (`meta_fields`, `kb_meta`, `meta list`, `inline`) finds the item by its key and then by `value_hash`, so an explicit `id:` is needed only when the two items are otherwise equal. A record that has `data.item_id` is matched by `id:`; one that has only `source_ref`, as Pyrite writes, is matched by `url` or `title` even when the item has an `id:`. `fes migrate` and a whole-field `fes patch --set` are stricter: they still refuse items that share a key and hold or have meta values, and ask for an `id:`.
 
 ---
 
@@ -258,10 +258,11 @@ A record written only to move values out of the entry file holds those values an
    - Look up `frontmatter[field]`. If missing or not an array, every matching record is reported once as **orphaned** and excluded.
    - Clone the frontmatter array as the rebuilt view.
    - For each active record matching `field`:
-     - Extract item key (`source_ref` for `sources`, `data.item_id` for `claims`/others). If missing, not found in current frontmatter list, or ambiguous (duplicate key without distinct `id:`), report once as **orphaned** and exclude.
-     - Compute `expected = compute_item_value_hash(field, current_item)`.
-     - If `record.value_hash != expected`, report as **stale** and exclude (NEVER apply stale sub-keys as current!).
-     - If fresh, merge each declared `subkey` present in `record.data` into the corresponding rebuilt item (`rebuild_meta_fields` omits explicit `null` sub-key values; `kb_meta` preserves them). Whenever the file item already carries `subkey` (including explicit `null`), the file's value wins: `<field>[<idx>].<subkey>` is reported under `both`, the record is reported under `history`, and any other non-overridden sub-keys on the same record still attach.
+     - Extract item key (`source_ref` for `sources`, `data.item_id` for `claims`/others). If missing, or no item in the current frontmatter list has it, report once as **orphaned** and exclude.
+     - Compute `expected = compute_item_value_hash(field, item)` for each item with that key.
+     - If `record.value_hash` equals none of them, report as **stale** and exclude (NEVER apply stale sub-keys as current!).
+     - If it equals more than one, the items are **duplicates**: exclude the record, and report it under `duplicates` in `kb_meta` and as orphaned in `rebuild_meta_fields`. `source_index` never decides between them.
+     - If it equals exactly one, merge each declared `subkey` present in `record.data` into the corresponding rebuilt item (`rebuild_meta_fields` omits explicit `null` sub-key values; `kb_meta` preserves them). Whenever the file item already carries `subkey` (including explicit `null`), the file's value wins: `<field>[<idx>].<subkey>` is reported under `both`, the record is reported under `history`, and any other non-overridden sub-keys on the same record still attach.
    - **Unknown != `false`:** If a declared split sub-key has no fresh meta record (and is absent in frontmatter), **omit the key completely**. Never fabricate `false` or `"unverified"`.
 5. **Dotted object sub-keys (`<field>.<subkey>`):**
    - A record gives a mapping sub-key in one of two shapes, and every reader **MUST** give the same value for both:

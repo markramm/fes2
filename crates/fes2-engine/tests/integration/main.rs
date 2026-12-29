@@ -149,6 +149,8 @@ mod security_regressions;
 mod shadow_orient_lint;
 #[path = "../shadow_queue_ready_asks.rs"]
 mod shadow_queue_ready_asks;
+#[path = "../sources_that_share_a_url.rs"]
+mod sources_that_share_a_url;
 #[path = "../state_rules_dedupe.rs"]
 mod state_rules_dedupe;
 #[path = "../supersedes_and_meta_list.rs"]

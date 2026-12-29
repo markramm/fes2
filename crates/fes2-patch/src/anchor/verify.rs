@@ -7,7 +7,8 @@ use super::{
 };
 use crate::document::ParsedEntry;
 use fes2_model::{
-    MetaAnchorTarget, MetaKind, MetaRecord, SupersededLayerIndex, VerificationStatus,
+    find_record_item, FesError, ItemKeys, MetaAnchorTarget, MetaKind, MetaRecord, RecordItem,
+    SupersededLayerIndex, VerificationStatus,
 };
 
 fn stale_removed_field(field: &str, recorded_hash: &str) -> VerificationStatus {
@@ -16,6 +17,49 @@ fn stale_removed_field(field: &str, recorded_hash: &str) -> VerificationStatus {
         current_hash: None,
         reason: format!("frontmatter field '{field}' removed since verification"),
     }
+}
+
+/// Evaluates a record about one list item. `None` when it is about the whole field.
+fn evaluate_item_verification(
+    field: &str,
+    value: &serde_json::Value,
+    record: &MetaRecord,
+    recorded_hash: &str,
+) -> Option<VerificationStatus> {
+    let has_split_item_meta = ["item_id", "source_key", "source_index"]
+        .iter()
+        .any(|k| record.data.contains_key(*k));
+    if field.eq_ignore_ascii_case("sources") && !has_split_item_meta {
+        return None;
+    }
+    let items = value.as_array()?;
+    let keys: Vec<ItemKeys> = items.iter().map(|it| ItemKeys::of(field, it)).collect();
+    let hash = |i: usize| fes2_model::compute_item_value_hash(field, &items[i]);
+    let has_hash = |i: usize| hash(i).is_ok_and(|h| h == recorded_hash);
+    let idx = match find_record_item(field, record, &keys, has_hash) {
+        RecordItem::NoKey => return None,
+        RecordItem::Missing => {
+            let key = fes2_model::extract_record_item_key(field, record).unwrap_or_default();
+            return Some(VerificationStatus::Stale {
+                recorded_hash: recorded_hash.to_owned(),
+                current_hash: None,
+                reason: format!("item '{key}' removed from '{field}' since verification"),
+            });
+        }
+        RecordItem::Found(idx) => idx,
+        // The content that was checked is still there, whichever of the equal items it was.
+        RecordItem::Duplicates(equal) => *equal.first()?,
+        // Position never decides a match. It only picks which changed item to report.
+        RecordItem::Changed(with_key) => {
+            let index = record.data.get("source_index");
+            let index = index.and_then(serde_json::Value::as_u64);
+            *with_key
+                .iter()
+                .find(|&&i| u64::try_from(i).ok() == index)
+                .or_else(|| with_key.first())?
+        }
+    };
+    Some(compare_field_hash(field, hash(idx), recorded_hash))
 }
 
 fn evaluate_sha256_field_verification(
@@ -50,30 +94,19 @@ fn evaluate_sha256_field_verification(
                 };
             }
         };
-        let has_split_item_meta = record.data.contains_key("item_id")
-            || record.data.contains_key("source_key")
-            || record.data.contains_key("source_index");
-        let item_key = if field.eq_ignore_ascii_case("sources") && !has_split_item_meta {
-            None
-        } else {
-            fes2_model::extract_record_item_key(field, record)
-        };
-        if let (Some(key), Some(items)) = (item_key.as_deref(), val.as_array()) {
-            let Some(matched) = items
-                .iter()
-                .find(|it| fes2_model::extract_list_item_key(field, it).as_deref() == Some(key))
-            else {
-                return VerificationStatus::Stale {
-                    recorded_hash: recorded_hash.to_owned(),
-                    current_hash: None,
-                    reason: format!("item '{key}' removed from '{field}' since verification"),
-                };
-            };
-            fes2_model::compute_item_value_hash(field, matched)
-        } else {
-            fes2_model::compute_field_value_hash(field, &val)
+        if let Some(status) = evaluate_item_verification(field, &val, record, recorded_hash) {
+            return status;
         }
+        fes2_model::compute_field_value_hash(field, &val)
     };
+    compare_field_hash(field, current, recorded_hash)
+}
+
+fn compare_field_hash(
+    field: &str,
+    current: Result<String, FesError>,
+    recorded_hash: &str,
+) -> VerificationStatus {
     match current {
         Ok(cur) if cur == recorded_hash => VerificationStatus::Fresh,
         Ok(cur) => VerificationStatus::Stale {

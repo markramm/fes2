@@ -1,0 +1,216 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! One page cited twice is two sources with one key. Every reader tells them apart by `value_hash`.
+
+use crate::meta_inline_markers::Kb;
+use fes2_model::{
+    compute_item_value_hash, EntryProjection, GetRequest, MetaListRequest, Outcome, QueryRequest,
+    Request, VerificationStatus,
+};
+use serde_json::{json, Value};
+
+const URL: &str = "https://example.org/a";
+const TWO: &str = "sources:\n  - title: A\n    url: https://example.org/a\n  - title: B\n    url: https://example.org/a\n";
+
+/// The record that says the source called `title` was checked.
+fn record(id: &str, author: &str, index: usize, title: &str) -> Value {
+    let item = json!({"title": title, "url": URL});
+    json!({
+        "id": id, "ts": "2026-02-01T09:00:00Z", "author": author, "kind": "verification",
+        "target": "field:sources", "note": "", "source_ref": URL, "verdict": "verified",
+        "value_hash": compute_item_value_hash("sources", &item).unwrap(),
+        "data": {"source_key": "sources", "source_index": index, "verified": true}
+    })
+}
+
+/// A KB with the two sources and a record of each, as `pyrite kb meta move` leaves it.
+fn moved(fields: &str) -> Kb {
+    let kb = Kb::new(&["sources[].verified"], fields);
+    let author = "pyrite kb meta";
+    kb.write_ledger(&[record("r-a", author, 0, "A"), record("r-b", author, 1, "B")]);
+    kb
+}
+
+fn from_index(kb: &Kb) -> EntryProjection {
+    kb.engine()
+        .execute(Request::Sync {
+            kb: None,
+            embed: false,
+        })
+        .unwrap();
+    let Outcome::Entry(got) = kb
+        .engine()
+        .execute(Request::Get(GetRequest {
+            id: "n1".into(),
+            with_meta_fields: true,
+            from_index: true,
+            ..Default::default()
+        }))
+        .unwrap()
+    else {
+        panic!("expected Outcome::Entry");
+    };
+    *got
+}
+
+fn query_sources(kb: &Kb) -> Value {
+    let Outcome::Query(out) = kb
+        .engine()
+        .execute(Request::Query(QueryRequest {
+            with_meta_fields: true,
+            ..Default::default()
+        }))
+        .unwrap()
+    else {
+        panic!("expected Outcome::Query");
+    };
+    out.hits[0].meta_fields.as_ref().unwrap()["sources"].clone()
+}
+
+/// The ids of the records `fes meta list` calls stale.
+fn stale_in_meta_list(kb: &Kb) -> Vec<String> {
+    let Outcome::Meta(out) = kb
+        .engine()
+        .execute(Request::MetaList(MetaListRequest {
+            kb: None,
+            id: "n1".into(),
+            kind: None,
+            stale_only: false,
+        }))
+        .unwrap()
+    else {
+        panic!("expected Outcome::Meta");
+    };
+    out.records
+        .into_iter()
+        .filter(|r| {
+            matches!(
+                r.verification_status,
+                Some(VerificationStatus::Stale { .. })
+            )
+        })
+        .map(|r| r.record.id)
+        .collect()
+}
+
+/// The value of `verified` for each source, in `meta_fields` and in `kb_meta`.
+fn verified(got: &EntryProjection) -> [Vec<Option<bool>>; 2] {
+    let of = |sources: Option<&Value>| {
+        (0..2)
+            .map(|i| sources?.get(i)?.get("verified")?.as_bool())
+            .collect()
+    };
+    [
+        of(got.meta_fields.as_ref().unwrap().get("sources")),
+        of(got.kb_meta.as_ref().unwrap().fields.get("sources")),
+    ]
+}
+
+#[test]
+fn both_sources_keep_their_values() {
+    let kb = moved(TWO);
+    for got in [kb.get(), from_index(&kb)] {
+        assert_eq!(verified(&got), [[Some(true); 2], [Some(true); 2]]);
+        assert!(got.meta_field_stale.is_empty(), "{got:?}");
+        assert!(got.meta_field_orphaned.is_empty(), "{got:?}");
+        assert!(got.warnings.is_empty(), "{:?}", got.warnings);
+    }
+    assert_eq!(query_sources(&kb)[1]["verified"], true);
+    assert!(stale_in_meta_list(&kb).is_empty());
+}
+
+#[test]
+fn an_edit_of_one_source_makes_only_its_record_stale() {
+    for (from, id, want) in [
+        ("title: A", "r-a", [None, Some(true)]),
+        ("title: B", "r-b", [Some(true), None]),
+    ] {
+        let kb = moved(TWO);
+        kb.edit(from, "title: C");
+        let got = kb.get();
+        assert_eq!(verified(&got), [want, want]);
+        assert_eq!(got.kb_meta.as_ref().unwrap().stale, [id]);
+        let stale: Vec<&str> = got
+            .meta_field_stale
+            .iter()
+            .map(|d| d.record_id.as_str())
+            .collect();
+        assert_eq!(stale, [id]);
+        assert!(got.meta_field_orphaned.is_empty(), "{got:?}");
+        assert_eq!(stale_in_meta_list(&kb), [id]);
+    }
+}
+
+/// `fes meta list` shows the hash the edited source has now, not that of the one beside it.
+#[test]
+fn a_stale_record_shows_the_current_hash_of_its_own_source() {
+    let kb = moved(TWO);
+    kb.edit("title: B", "title: C");
+    let Outcome::Meta(out) = kb
+        .engine()
+        .execute(Request::MetaList(MetaListRequest {
+            kb: None,
+            id: "n1".into(),
+            kind: None,
+            stale_only: true,
+        }))
+        .unwrap()
+    else {
+        panic!("expected Outcome::Meta");
+    };
+    let edited = json!({"title": "C", "url": URL});
+    let Some(VerificationStatus::Stale { current_hash, .. }) = &out.records[0].verification_status
+    else {
+        panic!("expected a stale record: {:?}", out.records);
+    };
+    assert_eq!(
+        current_hash.as_deref(),
+        Some(compute_item_value_hash("sources", &edited).unwrap()).as_deref()
+    );
+}
+
+#[test]
+fn equal_sources_are_duplicates_and_get_no_value() {
+    let kb = moved(&TWO.replace("title: B", "title: A"));
+    kb.write_ledger(&[record("r-a", "pyrite kb meta", 0, "A")]);
+    let got = kb.get();
+    assert_eq!(verified(&got), [[None; 2], [None; 2]]);
+    assert_eq!(got.kb_meta.as_ref().unwrap().duplicates, ["r-a"]);
+    assert_eq!(got.meta_field_orphaned.len(), 1);
+    let reason = &got.meta_field_orphaned[0].reason;
+    assert!(reason.contains("ambiguous duplicate"), "{reason}");
+    assert!(got.meta_field_stale.is_empty(), "{got:?}");
+}
+
+/// A check a person made, unlike a moved value, counts towards the entry's state.
+#[test]
+fn a_check_of_the_second_source_does_not_make_the_entry_stale() {
+    let kb = Kb::new(&["sources[].verified"], TWO);
+    kb.write_ledger(&[record("r-b", "checker", 1, "B")]);
+    let state = |kb: &Kb| {
+        let e = from_index(kb).epistemic;
+        (e.verified_anchors, e.stale_anchors)
+    };
+    assert_eq!(state(&kb), (1, 0));
+    kb.edit("title: A", "title: C");
+    assert_eq!(state(&kb), (1, 0));
+    kb.edit("title: B", "title: D");
+    assert_eq!(state(&kb), (0, 1));
+}
+
+#[test]
+fn inline_writes_each_value_back_to_its_own_source() {
+    let kb = moved(TWO);
+    let mut records = kb.records();
+    records[1]["data"]["verified"] = json!(false);
+    kb.write_ledger(&records);
+    kb.inline();
+    let file = kb.file();
+    let at = |s: &str| {
+        file.find(s)
+            .unwrap_or_else(|| panic!("'{s}' not in:\n{file}"))
+    };
+    assert!(at("title: A") < at("verified: true"), "{file}");
+    assert!(at("verified: true") < at("title: B"), "{file}");
+    assert!(at("title: B") < at("verified: false"), "{file}");
+    assert_eq!(kb.inline().meta_records_written, 0);
+}

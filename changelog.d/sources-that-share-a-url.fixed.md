@@ -1,0 +1,2 @@
+`meta_fields`, `fes meta list`, `fes meta inline` and the epistemic state now tell apart two sources with the same `url` by their content, as `kb_meta` and Pyrite do. Before, `meta_fields` dropped the values of both, and a check of the second source read as stale. An `id:` is needed only when the two sources are otherwise equal.
+A record that names a source only by its `url`, as Pyrite writes, is now also found when the source has an `id:`.

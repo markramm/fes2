@@ -7,7 +7,7 @@ effort: S
 kind: bug
 priority: medium
 rank: 7
-status: accepted
+status: review
 touches:
   - fes2-model
   - fes2-patch

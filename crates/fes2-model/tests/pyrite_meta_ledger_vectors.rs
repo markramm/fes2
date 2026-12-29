@@ -250,6 +250,139 @@ fn all_pyrite_meta_rebuild_vectors_pass() {
     }
 }
 
+/// `meta_fields` is each file item with the values `kb_meta` gives it, without explicit nulls.
+/// Returns how many list fields it compared.
+fn assert_meta_fields_agree_with_kb_meta(
+    name: &str,
+    fm: &BTreeMap<String, Value>,
+    records: &[fes2_model::MetaRecord],
+    decls: &[MetaFieldDecl],
+) -> usize {
+    let view = rebuild_kb_meta(fm, "", records, decls);
+    let rebuilt = rebuild_meta_fields(fm, records, decls);
+    let lists: BTreeSet<&str> = decls
+        .iter()
+        .filter_map(|d| match d {
+            MetaFieldDecl::ListItemSubKey { field, .. } => Some(field.as_str()),
+            MetaFieldDecl::Whole(_) | MetaFieldDecl::SubKey { .. } => None,
+        })
+        .filter(|field| fm.get(*field).is_some_and(Value::is_array))
+        .collect();
+    for field in &lists {
+        let mut want = fm[*field].clone();
+        for (idx, item) in want.as_array_mut().expect("list").iter_mut().enumerate() {
+            let given = view.fields.get(*field).and_then(|v| v[idx].as_object());
+            for (sub, value) in given.into_iter().flatten().filter(|(_, v)| !v.is_null()) {
+                item[sub] = value.clone();
+            }
+        }
+        assert_eq!(rebuilt.fields[*field], want, "{name}: {field}");
+    }
+    let of_lists = |diags: &[fes2_model::MetaRebuildDiagnostic]| -> BTreeSet<String> {
+        diags
+            .iter()
+            .filter(|d| lists.contains(d.field.as_str()))
+            .map(|d| d.record_id.clone())
+            .collect()
+    };
+    let is_of_lists = |id: &&String| {
+        records.iter().any(|r| {
+            let key = r.data.get("source_key").and_then(Value::as_str);
+            r.id == **id && key.is_some_and(|k| lists.contains(k))
+        })
+    };
+    let ids = |lists: &[&Vec<String>]| -> BTreeSet<String> {
+        let all = lists.iter().flat_map(|l| l.iter());
+        all.filter(is_of_lists).cloned().collect()
+    };
+    assert_eq!(
+        of_lists(&rebuilt.stale_records),
+        ids(&[&view.stale]),
+        "{name}: stale"
+    );
+    assert_eq!(
+        of_lists(&rebuilt.orphaned_records),
+        ids(&[&view.orphaned, &view.duplicates]),
+        "{name}: orphaned and duplicates"
+    );
+    lists.len()
+}
+
+#[test]
+fn meta_fields_agree_with_kb_meta_on_every_rebuild_vector_with_a_list() {
+    let mut compared = 0;
+    for (name, vec_doc) in load_vectors("rebuild") {
+        let given = &vec_doc["input"];
+        let (fm, _) = split_entry_frontmatter_and_body(given["entry"].as_str().expect("entry"));
+        let raw: Vec<String> = serde_json::from_value(given["declared"].clone()).expect("declared");
+        let (decls, _) = parse_meta_field_list_tolerant("rebuild", &raw);
+        let ledger = parse_meta_jsonl_tolerant(given["ledger"].as_str().expect("ledger"));
+        compared += assert_meta_fields_agree_with_kb_meta(&name, &fm, &ledger.all_records, &decls);
+    }
+    assert!(compared > 10, "only {compared} list fields compared");
+}
+
+/// The ways a record can name a source. Pyrite writes only `source_ref`, also for a source that has
+/// an `id:`; `fes` adds `data.item_id` for one.
+#[test]
+fn meta_fields_and_kb_meta_find_a_source_by_the_same_key() {
+    use serde_json::json;
+    let url = "https://example.org/a";
+    let plain = json!({"url": url, "title": "A"});
+    let with_id = json!({"id": "s1", "url": url, "title": "A"});
+    let decls = parse_and_validate_meta_field_list("rebuild", &["sources[].verified".to_owned()])
+        .expect("decls");
+    for (name, item, source_ref, item_id, attaches) in [
+        ("url", &plain, Some(url), None, true),
+        (
+            "url with spaces",
+            &plain,
+            Some(" https://example.org/a "),
+            None,
+            true,
+        ),
+        ("url as item_id", &plain, None, Some(url), true),
+        (
+            "url of a source with an id",
+            &with_id,
+            Some(url),
+            None,
+            true,
+        ),
+        ("id", &with_id, Some(url), Some("s1"), true),
+        ("another id", &with_id, Some(url), Some("s2"), false),
+        (
+            "another url",
+            &plain,
+            Some("https://example.org/b"),
+            None,
+            false,
+        ),
+    ] {
+        let hash = fes2_model::compute_item_value_hash("sources", item).expect("hash");
+        let mut data = json!({"source_key": "sources", "verified": true});
+        if let Some(id) = item_id {
+            data["item_id"] = json!(id);
+        }
+        let line = json!({
+            "id": "r-1", "ts": "2026-02-01T09:00:00Z", "author": "checker", "kind": "verification",
+            "target": "field:sources", "note": "", "source_ref": source_ref, "value_hash": hash,
+            "data": data,
+        });
+        let ledger = parse_meta_jsonl_tolerant(&format!("{line}\n"));
+        let other = json!({"url": url, "title": "B"});
+        let fm = BTreeMap::from([("sources".to_owned(), json!([other, item]))]);
+        assert_meta_fields_agree_with_kb_meta(name, &fm, &ledger.all_records, &decls);
+        let got = rebuild_meta_fields(&fm, &ledger.all_records, &decls);
+        assert_eq!(
+            got.fields["sources"][1].get("verified").is_some(),
+            attaches,
+            "{name}: {got:?}"
+        );
+        assert!(got.fields["sources"][0].get("verified").is_none(), "{name}");
+    }
+}
+
 #[test]
 fn superseded_record_is_history_on_declarable_field() {
     let entry_raw = "---\nid: river-survey\ntype: source_note\ntitle: River survey\nclaims:\n  - id: c1\n    assertion: The gauge read 7.\n---\nThe river rose.\n";
