@@ -18,7 +18,7 @@ tags:
 
 ## Problem
 
-An entry has two sources with different URLs. Append a verification of each through MCP `kb_meta_append`, with `target: "field:sources"` and `data: {"source_key": "sources", "item_id": "<url>", "verified": true}`:
+An entry has two sources with different URLs. Append a verification of each through MCP `kb_meta_append`, with `target: "field:sources"`, `verdict: "verified"`, the URL as `source_ref`, and `data: {"source_key": "sources", "item_id": "<url>", "verified": true}`:
 
 1. The second record is written with `supersedes` naming the first, although it is about another source.
 2. `fes meta list` shows the first as superseded, and `meta_fields` and `kb_meta` give `verified` only for the second source.

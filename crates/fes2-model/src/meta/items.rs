@@ -1,8 +1,8 @@
 //! Finds the list item a meta record is about: by the key the record names, then by `value_hash`.
 //!
 //! Two items may share a key, as when one page is cited twice. The hash then tells them apart, and
-//! only items equal in both are duplicates. Every reader goes through [`find_record_item`], so that
-//! they all give the same answer. See ADR-0055 3a.4.
+//! only items equal in both are duplicates. `meta_fields`, `kb_meta` and the check of a verification
+//! all go through [`find_record_item`], so that they give the same answer. See ADR-0055 3a.4.
 
 use crate::meta::rebuild::{extract_item_id, extract_source_ref, value_as_key_str};
 use crate::meta::MetaRecord;
@@ -49,9 +49,7 @@ pub fn find_record_item(
     items: &[ItemKeys],
     has_hash: impl Fn(usize) -> bool,
 ) -> RecordItem {
-    let item_id = rec.data.get("item_id").and_then(value_as_key_str);
-    let source_ref = rec.source_ref.as_deref().map(str::trim);
-    let source_ref = source_ref.filter(|s| is_sources(field) && !s.is_empty());
+    let (item_id, source_ref) = record_keys(field, rec);
     if item_id.is_none() && source_ref.is_none() {
         return RecordItem::NoKey;
     }
@@ -70,6 +68,30 @@ pub fn find_record_item(
         [one] => RecordItem::Found(*one),
         _ => RecordItem::Duplicates(hits),
     }
+}
+
+/// `true` when two records are about one item of the list `field` as it is now or once was: they
+/// name it by a common key and hold the same hash.
+pub fn same_record_item(field: &str, a: &MetaRecord, b: &MetaRecord) -> bool {
+    if a.value_hash.is_none() || a.value_hash != b.value_hash {
+        return false;
+    }
+    let ((id_a, ref_a), (id_b, ref_b)) = (record_keys(field, a), record_keys(field, b));
+    match (id_a.as_deref(), id_b.as_deref()) {
+        (Some(a), Some(b)) => a == b,
+        (Some(id), None) => ref_b.is_some() && (ref_b == ref_a || ref_b == Some(id)),
+        (None, Some(id)) => ref_a.is_some() && (ref_a == ref_b || ref_a == Some(id)),
+        (None, None) => ref_a.is_some() && ref_a == ref_b,
+    }
+}
+
+/// The `data.item_id` and, for `sources`, the `source_ref` of a record.
+fn record_keys<'a>(field: &str, rec: &'a MetaRecord) -> (Option<String>, Option<&'a str>) {
+    let source_ref = rec.source_ref.as_deref().map(str::trim);
+    (
+        rec.data.get("item_id").and_then(value_as_key_str),
+        source_ref.filter(|s| is_sources(field) && !s.is_empty()),
+    )
 }
 
 fn is_sources(field: &str) -> bool {

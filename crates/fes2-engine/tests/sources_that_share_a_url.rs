@@ -214,3 +214,71 @@ fn inline_writes_each_value_back_to_its_own_source() {
     assert!(at("title: B") < at("verified: false"), "{file}");
     assert_eq!(kb.inline().meta_records_written, 0);
 }
+
+const WITH_ID: &str = "sources:\n  - id: s1\n    title: A\n    url: https://example.org/a\n";
+
+/// A record of the source in [`WITH_ID`]. Pyrite names it only by its URL, `fes` also by its id.
+fn record_of_s1(id: &str, item_id: Option<&str>, values: Value) -> Value {
+    let mut rec = record(id, "checker", 0, "A");
+    let item = json!({"id": "s1", "title": "A", "url": URL});
+    rec["value_hash"] = json!(compute_item_value_hash("sources", &item).unwrap());
+    rec["data"] = json!({"source_key": "sources", "source_index": 0});
+    if let Some(item_id) = item_id {
+        rec["data"]["item_id"] = json!(item_id);
+    }
+    let data = rec["data"].as_object_mut().unwrap();
+    data.extend(values.as_object().unwrap().clone());
+    rec
+}
+
+fn s1(kb: &Kb, sub: &str) -> Value {
+    kb.get().meta_fields.unwrap()["sources"][0][sub].clone()
+}
+
+#[test]
+fn migrate_records_a_value_again_when_a_later_record_names_the_source_by_url() {
+    let in_file = format!("{WITH_ID}    verified: true\n");
+    let kb = Kb::new(&["sources[].verified"], &in_file);
+    kb.migrate();
+    let mut records = kb.records();
+    records.push(record_of_s1("r-p", None, json!({"verified": false})));
+    kb.write_ledger(&records);
+    assert_eq!(s1(&kb, "verified"), false);
+
+    kb.write(&in_file);
+    assert_eq!(kb.migrate().meta_records_written, 1);
+    assert_eq!(s1(&kb, "verified"), true);
+    // The new record is now the last one, so the same move again adds nothing.
+    kb.write(&in_file);
+    assert_eq!(kb.migrate().meta_records_written, 0);
+    assert_eq!(s1(&kb, "verified"), true);
+}
+
+/// The two sources share a URL, but neither record says anything about the other source.
+#[test]
+fn migrate_reuses_the_records_of_two_sources_when_one_has_an_id() {
+    let in_file = format!("{WITH_ID}    verified: true\n  - title: B\n    url: https://example.org/a\n    verified: false\n");
+    let kb = Kb::new(&["sources[].verified"], &in_file);
+    assert_eq!(kb.migrate().meta_records_written, 2);
+    for _ in 0..2 {
+        assert_eq!(verified(&kb.get())[0], [Some(true), Some(false)]);
+        kb.write(&in_file);
+        assert_eq!(kb.migrate().meta_records_written, 0);
+    }
+}
+
+#[test]
+fn inline_keeps_a_later_value_of_a_source_named_in_another_way() {
+    for (first, second) in [(None, Some("s1")), (Some("s1"), None)] {
+        let kb = Kb::new(&["sources[].verified"], WITH_ID);
+        let old = json!({"verified": true, "verified_by": "old"});
+        kb.write_ledger(&[
+            record_of_s1("r-1", first, old),
+            record_of_s1("r-2", second, json!({"verified_by": "new"})),
+        ]);
+        kb.inline();
+        assert!(kb.file().contains("verified: true"), "{}", kb.file());
+        kb.declare(&["sources[].verified", "sources[].verified_by"]);
+        assert_eq!(s1(&kb, "verified_by"), "new", "{}", kb.ledger());
+    }
+}

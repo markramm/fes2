@@ -25,6 +25,8 @@ Readers tell two sources with one `url` apart by `value_hash` since `meta-fields
 - MCP `kb_meta_append` with `data.item_id` set to the shared URL records the hash of the first source, also when `data.source_index` is 1. A check of the second source is so recorded as a check of the first. Reproduced through MCP.
 - `fes claims` does not show ledger values for two claims with one `id`, though `kb_meta` does. Read from `crates/fes2-engine/src/claims.rs`, not tried.
 
+- `fes patch --set sources=...` does not see that a source with an `id:` has meta values when their record names it only by `source_ref`, as Pyrite writes. So it does not refuse a payload that leaves that source out. Read from `item_has_meta` in `crates/fes2-engine/src/write/meta.rs`, not tried.
+
 The first two lose nothing. The third records a check of the wrong source.
 
 ## Proposal

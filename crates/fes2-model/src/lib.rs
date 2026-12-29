@@ -81,7 +81,7 @@ pub use meta::decl::{
     META_WRITER_TOKENS, NEVER_META_FIELDS, SOURCES_CLOSED_SPLIT_KEYS,
 };
 pub use meta::decl_tolerant::{parse_meta_field_list_tolerant, RefusedMetaDecl};
-pub use meta::items::{find_record_item, ItemKeys, RecordItem};
+pub use meta::items::{find_record_item, same_record_item, ItemKeys, RecordItem};
 pub use meta::kb_meta::{
     is_inlined_marker, live_meta_records, rebuild_kb_meta, rebuild_kb_meta_with_text, EntryText,
     KbMetaView,

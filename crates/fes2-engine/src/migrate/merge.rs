@@ -3,7 +3,7 @@
 use crate::meta::inline_ledger::{is_restatement, restate_changed_mappings, source_key, Change};
 use fes2_model::{
     closed_split_keys_for_field, extract_record_item_key, is_inlined_marker, live_meta_records,
-    mapping_record_data, MappingRecord, MetaRecord,
+    mapping_record_data, same_record_item, MappingRecord, MetaRecord,
 };
 use fes2_patch::parse_entry_lenient;
 use serde_json::Value;
@@ -157,9 +157,12 @@ pub(crate) fn add_moved_records(
 
     let mut updated = false;
     for rec in incoming {
-        let same = reusable
-            .iter()
-            .position(|&pos| is_same_move(&existing[pos], rec));
+        let same = reusable.iter().position(|&pos| {
+            is_same_move(&existing[pos], rec)
+                && !existing[pos + 1..]
+                    .iter()
+                    .any(|later| live.contains(&later.id) && gives_same_item(later, rec))
+        });
         if let Some(at) = same {
             let pos = reusable.remove(at);
             updated |= take_hash(&mut existing[pos], rec);
@@ -176,6 +179,16 @@ pub(crate) fn add_moved_records(
         added += 1;
     }
     (added, updated)
+}
+
+/// `true` when both give values for one list item. They can name it in different ways, which
+/// [`slots`] cannot see: Pyrite names a source only by its URL, also when it has an `id:`.
+fn gives_same_item(a: &MetaRecord, b: &MetaRecord) -> bool {
+    source_key(a).is_some_and(|field| {
+        source_key(b) == Some(field)
+            && !closed_split_keys_for_field(field).is_empty()
+            && same_record_item(field, a, b)
+    })
 }
 
 /// The value a record gives, for records where a later one replaces an earlier one.
