@@ -7,7 +7,7 @@ effort: M
 kind: feature
 priority: high
 rank: 9
-status: accepted
+status: planned
 blocked_by:
   - shared-vectors-follow-pyrite-dev
 touches:
