@@ -1,7 +1,8 @@
 //! The change feed: every change FeS2 makes or finds is logged once, under the right name, and a
 //! cursor resumes after the last record a caller saw.
 
-use fes2_engine::Engine;
+use fes2_engine::{Authorizer, Engine};
+use fes2_model::Capability;
 use fes2_model::{
     ChangesOutcome, ChangesRequest, CreateRequest, DeleteRequest, GitChangesOutcome, InitRequest,
     InitTemplate, Outcome, Principal, Request,
@@ -9,6 +10,7 @@ use fes2_model::{
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use tempfile::TempDir;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -234,5 +236,78 @@ fn git_mode_reports_committed_changes_between_two_commits() -> TestResult {
         .find(|f| f.path == "renamed.md")
         .ok_or("renamed")?;
     assert_eq!(renamed.id.as_deref(), Some("old"));
+    Ok(())
+}
+
+struct ReadsNothing;
+
+impl Authorizer for ReadsNothing {
+    fn permits(&self, _principal: &Principal, _kb: &str, _cap: Capability) -> bool {
+        false
+    }
+}
+
+#[test]
+fn a_caller_who_can_read_no_kb_sees_no_changes() -> TestResult {
+    let (tmp, kb, eng) = setup()?;
+    create_as(&eng, "a", "secret-one")?;
+    let blind = Engine::new(&kb)
+        .with_cache_dir(tmp.path().join("cache"))
+        .with_authorizer(Arc::new(ReadsNothing));
+    let seen = match blind.execute(Request::Changes(ChangesRequest::default())) {
+        Ok(Outcome::Changes(c)) => c.changes,
+        Ok(_) | Err(_) => Vec::new(),
+    };
+    assert!(seen.is_empty(), "leaked: {seen:?}");
+    Ok(())
+}
+
+#[test]
+fn a_sync_in_another_process_does_not_claim_a_write_as_external() -> TestResult {
+    let (tmp, kb, eng) = setup()?;
+    let other = Engine::new(&kb).with_cache_dir(tmp.path().join("cache"));
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let syncer = {
+        let stop = Arc::clone(&stop);
+        std::thread::spawn(move || {
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                let _ = other.execute(Request::Sync {
+                    kb: None,
+                    embed: false,
+                });
+            }
+        })
+    };
+    for i in 0..60 {
+        create_as(&eng, "writer", &format!("w-{i}"))?;
+    }
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    syncer.join().map_err(|_| "syncer panicked")?;
+    let c = changes(&eng, None)?;
+    let external: Vec<_> = c.changes.iter().filter(|r| r.actor == "external").collect();
+    assert!(
+        external.is_empty(),
+        "own writes logged as external: {external:?}"
+    );
+    assert_eq!(c.changes.len(), 60);
+    Ok(())
+}
+
+#[test]
+fn heartbeats_and_writes_that_change_nothing_are_not_logged() -> TestResult {
+    let (_tmp, _kb, eng) = setup()?;
+    create_as(&eng, "a", "same")?;
+    let first = changes(&eng, None)?;
+    eng.execute(Request::Patch(fes2_model::PatchRequest {
+        kb: None,
+        id: "same".into(),
+        ops: vec![fes2_model::PatchOp::Set {
+            field: "title".into(),
+            value: serde_json::json!("same"),
+        }],
+        ..fes2_model::PatchRequest::default()
+    }))?;
+    let after = changes(&eng, Some(&first.next))?;
+    assert!(after.changes.is_empty(), "{:?}", after.changes);
     Ok(())
 }

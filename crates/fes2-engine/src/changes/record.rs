@@ -104,6 +104,7 @@ fn own_changes(outcome: &Outcome) -> Vec<OwnChange> {
         layers: Vec::new(),
     };
     match outcome {
+        Outcome::Write(w) if !w.changed => Vec::new(),
         Outcome::Write(w) => vec![OwnChange {
             kb: w.kb.clone(),
             id: Some(w.id.clone()),
@@ -177,14 +178,19 @@ pub(crate) fn dispatch_recording_changes(
     let snapshot = request.clone();
     index.begin_request_changes();
     let result = dispatch_with_index(ctx, scoped, index, request, meta);
-    let rows = match (
-        &result,
-        result.as_ref().ok().and_then(|o| change_op(&snapshot, o)),
-    ) {
+    let op = result.as_ref().ok().and_then(|o| change_op(&snapshot, o));
+    let rows = match (&result, op) {
+        // A heartbeat only renews a lease; logging each would crowd real changes out of the log.
+        (Ok(_), Some(_)) if matches!(snapshot, Request::QueueHeartbeat(_)) => Vec::new(),
         (Ok(outcome), Some(op)) => own_changes(outcome).into_iter().map(|c| (op, c)).collect(),
         _ => Vec::new(),
     };
     let actor = scoped.principal().actor.as_str();
+    let absorb = result
+        .is_ok()
+        .then(|| absorbed_op(&snapshot, op))
+        .flatten()
+        .map(|op| (op, actor));
     let own: Vec<NewChange<'_>> = rows
         .iter()
         .map(|(op, c)| NewChange {
@@ -196,6 +202,23 @@ pub(crate) fn dispatch_recording_changes(
             changed_layers: &c.layers,
         })
         .collect();
-    index.finish_request_changes(&own)?;
+    // The write is already on disk: a change log that cannot be written must not turn its
+    // success into an error a caller might retry.
+    let _ = index.finish_request_changes(&own, absorb);
     result
+}
+
+/// The op under which to log what sync finds during `req`, for requests whose effects sync
+/// discovers rather than the outcome listing them.
+fn absorbed_op(req: &Request, op: Option<&'static str>) -> Option<&'static str> {
+    if let Request::MetaInline(m) = req {
+        return (!m.dry_run).then_some("entry.patched");
+    }
+    let artifact = matches!(
+        req,
+        Request::ArtifactAttach(_)
+            | Request::ArtifactAttachLayer(_)
+            | Request::ArtifactIngestProviso(_)
+    );
+    op.filter(|_| artifact)
 }

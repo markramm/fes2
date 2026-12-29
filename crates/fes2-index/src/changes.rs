@@ -93,8 +93,8 @@ impl SqliteIndex {
         }
         self.change_log_epoch()?;
         let ts = now_ms();
-        let mut stmt = self
-            .conn
+        let tx = self.conn.unchecked_transaction().map_err(sql_err)?;
+        let mut stmt = tx
             .prepare_cached(
                 "INSERT INTO idx_change (ts_ms, kb, id, path, op, actor, layers)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -112,8 +112,10 @@ impl SqliteIndex {
                 c.changed_layers.join(",")
             ])
             .map_err(sql_err)?;
-            last = self.conn.last_insert_rowid();
+            last = tx.last_insert_rowid();
         }
+        drop(stmt);
+        tx.commit().map_err(sql_err)?;
         if last % PRUNE_EVERY < changes.len() as i64 {
             self.prune_change_log(ts)?;
         }
@@ -132,8 +134,9 @@ impl SqliteIndex {
         Ok(())
     }
 
-    /// The records after `after_seq` in `kbs` (all KBs when empty), at or after `since_ms` if
-    /// given, oldest first, at most `limit`.
+    /// The records after `after_seq` in `kbs`, at or after `since_ms` if given, oldest first,
+    /// at most `limit`. `kbs` is always a filter: an empty list matches nothing, so a caller
+    /// who may read no KB is never shown every KB.
     pub fn changes_after(
         &self,
         after_seq: u64,
@@ -164,12 +167,10 @@ impl SqliteIndex {
             sql.push_str(" AND ts_ms >= ?");
             args.push(ms.into());
         }
-        if !kbs.is_empty() {
-            sql.push_str(" AND kb IN (");
-            sql.push_str(&vec!["?"; kbs.len()].join(", "));
-            sql.push(')');
-            args.extend(kbs.iter().map(|kb| kb.clone().into()));
-        }
+        sql.push_str(" AND kb IN (");
+        sql.push_str(&vec!["?"; kbs.len()].join(", "));
+        sql.push(')');
+        args.extend(kbs.iter().map(|kb| kb.clone().into()));
         sql.push_str(" ORDER BY seq LIMIT ?");
         args.push(
             i64::try_from(limit.saturating_add(1))
@@ -291,11 +292,15 @@ impl SqliteIndex {
         self.request_changes = Some(Vec::new());
     }
 
-    /// Ends a request: logs what sync found that `own` does not account for as `external`, then
-    /// `own`. Returns the last sequence number given to `own`, if any.
+    /// Ends a request: logs what sync found that `own` does not account for, then `own`.
+    /// Found changes go in as `external`, unless `absorb` names the `(op, actor)` of a request
+    /// whose effects sync discovers rather than the request reporting them (`meta_inline`
+    /// rewrites many entries; an artifact attach re-checks the entries citing it): then they are
+    /// that request's. Returns the last sequence number given to `own`, if any.
     pub fn finish_request_changes(
         &mut self,
         own: &[NewChange<'_>],
+        absorb: Option<(&str, &str)>,
     ) -> Result<Option<u64>, FesError> {
         let held = self.request_changes.take().unwrap_or_default();
         let covered = |f: &FoundChange| {
@@ -306,7 +311,25 @@ impl SqliteIndex {
             })
         };
         let outside: Vec<FoundChange> = held.into_iter().filter(|f| !covered(f)).collect();
-        self.record_found(&outside)?;
+        match absorb {
+            Some((op, actor)) => {
+                let rows: Vec<NewChange<'_>> = outside
+                    .iter()
+                    .map(|f| NewChange {
+                        kb: &f.kb,
+                        id: f.id.as_deref(),
+                        path: f.path.as_deref(),
+                        op,
+                        actor,
+                        changed_layers: &[],
+                    })
+                    .collect();
+                self.record_changes(&rows)?;
+            }
+            None => {
+                self.record_found(&outside)?;
+            }
+        }
         self.record_changes(own)
     }
 }
@@ -333,13 +356,19 @@ mod tests {
         idx.conn
             .execute("DELETE FROM idx_change WHERE seq <= 2", [])
             .unwrap();
-        assert!(idx.changes_after(1, None, &[], 10).unwrap().gap);
-        let from_two = idx.changes_after(2, None, &[], 10).unwrap();
+        let k = ["k".to_owned()];
+        assert!(idx.changes_after(1, None, &k, 10).unwrap().gap);
+        assert!(idx
+            .changes_after(0, None, &[], 10)
+            .unwrap()
+            .records
+            .is_empty());
+        let from_two = idx.changes_after(2, None, &k, 10).unwrap();
         assert!(!from_two.gap);
         assert_eq!(from_two.records.len(), 1);
-        let caught_up = idx.changes_after(3, None, &[], 10).unwrap();
+        let caught_up = idx.changes_after(3, None, &k, 10).unwrap();
         assert!(!caught_up.gap && caught_up.records.is_empty());
-        let limited = idx.changes_after(2, None, &[], 0).unwrap();
+        let limited = idx.changes_after(2, None, &k, 0).unwrap();
         assert!(limited.more);
     }
 }
