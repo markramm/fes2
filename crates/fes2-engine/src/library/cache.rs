@@ -345,6 +345,8 @@ pub struct KbSyncCounts {
     pub changed_ids: Vec<String>,
     pub removed_ids: Vec<String>,
     pub changed_paths: Vec<String>,
+    /// The `(first, last)` change-log sequence numbers logged for this KB during the sync, if any.
+    pub change_seq_span: Option<(u64, u64)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -411,6 +413,7 @@ pub(crate) fn sync_specific_kbs(
                         changed_ids: st.changed_ids,
                         removed_ids: st.removed_ids,
                         changed_paths: st.changed_paths,
+                        change_seq_span: st.change_seq_span,
                     });
                 }
                 out.warnings.extend(st.warnings);

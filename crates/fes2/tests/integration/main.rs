@@ -20,6 +20,10 @@ mod assets_and_vibecheck;
 mod authz_seam_integration;
 #[path = "../cache_gc.rs"]
 mod cache_gc;
+#[path = "../change_feed_live_seq.rs"]
+mod change_feed_live_seq;
+#[path = "../change_feed_replay.rs"]
+mod change_feed_replay;
 #[path = "../change_feed_surfaces.rs"]
 mod change_feed_surfaces;
 #[path = "../cli_edge_cases.rs"]
@@ -230,6 +234,8 @@ mod v1_compat;
 mod v1_compat_regressions;
 #[path = "../versioning_and_cli_help.rs"]
 mod versioning_and_cli_help;
+#[path = "../write_default_kb.rs"]
+mod write_default_kb;
 #[path = "../write_safety.rs"]
 mod write_safety;
 #[path = "../write_through_cli.rs"]
