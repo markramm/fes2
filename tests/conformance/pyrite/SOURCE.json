@@ -1,6 +1,6 @@
 {
   "source_repo": "pyrite-wiki/pyrite",
-  "source_commit": "d33280e76aa067d4be153fef66166fc142bb81da",
+  "source_commit": "4536cb2da35b5f20c6db5511d822f267d832f66f",
   "paths": [
     "conformance/meta-lists.json",
     "conformance/meta/hash/*.json",
@@ -109,7 +109,8 @@
     "meta/rebuild/source-keyed-by-title.json": "eaa3e616f447543cb1593bbba19bf008291ae7d15a2358e1c36eb3f709ef308d",
     "meta/rebuild/stale-and-current.json": "eee2cc5a2bbf760e038d94457f93602b326d0ed9933a7886a8000fb1a89a683f",
     "meta/rebuild/stale-claim-value-edited.json": "5a4a5f80b598d05e162739f6fbb07a82553cf71b151cd950021356f7758db783",
-    "meta/rebuild/superseded-is-history.json": "c546ac859967cd05f792fb1d16f468de9bedbb2e3d27f9650d13ffbbdf770d3b",
+    "meta/rebuild/sub-key-without-a-split-list-refused.json": "574512446e7e728aaf0bfc3c610640788bad6cc9f0be7f0a3c0dd83ffc9b09d0",
+    "meta/rebuild/superseded-is-history.json": "5897ca30b9e52c1361a810fff76db0151133b5cfa5ff64ab1b188c4450600950",
     "meta/rebuild/undeclared-sub-key-is-history.json": "67c73b287f5987b1aae1b37279cfab9e2df91b11e799f9f79081baa10f7c418c",
     "meta/rebuild/whole-field-history.json": "eb11ff515f032855066f2309c4c54e88dfc23598159e5b3bc76dd799e81f3de0",
     "meta/rebuild/whole-field-in-the-file.json": "cabe01dae3e56c76027c1086c79efa1e95042d76463727a3753693a6d09a9666",
