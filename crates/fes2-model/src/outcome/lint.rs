@@ -150,19 +150,20 @@ impl LintOutcome {
     }
 
     /// The failure when every KB in scope was unreadable, so that no findings does not read as
-    /// clean. It carries the first KB's error code, as `lint --kb <name>` does for that KB.
+    /// clean. It carries the first KB's error code, as `lint --kb <name>` does for that KB, and names them all.
     pub fn nothing_readable_error(&self) -> Option<FesError> {
         let first = self.unreadable_kbs.first()?;
         if !self.per_kb.is_empty() {
             return None;
         }
+        let names: Vec<&str> = self.unreadable_kbs.iter().map(|u| u.kb.as_str()).collect();
         Some(
             FesError::new(
                 first.error_code,
                 format!(
-                    "lint checked nothing: no KB in library '{}' could be read ({} unreadable); '{}' at '{}': {}",
+                    "lint checked nothing: no KB in library '{}' could be read (unreadable: {}); '{}' at '{}': {}",
                     self.library,
-                    self.unreadable_kbs.len(),
+                    names.join(", "),
                     first.kb,
                     first.path,
                     first.reason

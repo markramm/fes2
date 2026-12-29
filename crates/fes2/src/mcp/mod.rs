@@ -201,13 +201,23 @@ where
                 }
                 structured["skipped"] = json!(skipped);
             }
+            // A lint that read nothing fails, as on the CLI, but still returns its report.
+            let failure = if let Outcome::Lint(lint) = &outcome {
+                lint.nothing_readable_error()
+            } else {
+                None
+            };
+            let is_error = failure.is_some();
+            if let Some(err) = failure {
+                text = error_text(&sanitize_mcp_error(err));
+            }
             McpDispatchResult {
                 response: Some(json_rpc_ok(
                     req_id,
                     json!({
                         "content": [{ "type": "text", "text": text }],
                         "structuredContent": structured,
-                        "isError": false
+                        "isError": is_error
                     }),
                 )),
                 event,
@@ -221,8 +231,7 @@ where
                     json!({
                         "content": [{
                             "type": "text",
-                            "text": serde_json::to_string_pretty(&clean_err)
-                                .unwrap_or_else(|_| clean_err.to_string())
+                            "text": error_text(&clean_err)
                         }],
                         "isError": true
                     }),
@@ -231,6 +240,11 @@ where
             }
         }
     }
+}
+
+/// The text of every failed tool call: the error as one JSON document.
+fn error_text(err: &FesError) -> String {
+    serde_json::to_string_pretty(err).unwrap_or_else(|_| err.to_string())
 }
 
 /// One requested ID that a batch `kb_get` could not resolve.
