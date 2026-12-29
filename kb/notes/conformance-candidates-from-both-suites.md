@@ -48,7 +48,7 @@ The tools differ, or the rule is not written down. A vector now would pick a win
 
 | Question | Pyrite | FeS2 |
 |---|---|---|
-| What does reading an entry with broken frontmatter answer? | `ENTRY_UNREADABLE`: the file is there but cannot be read | *ran*: `NOT_FOUND`, exit 1 |
+| What does reading an entry with broken frontmatter answer? | `ENTRY_UNREADABLE`: the file is there but cannot be read | *ran*: `NOT_FOUND`, exit 1; see [[an-unreadable-entry-is-not-a-missing-one]] |
 | Shape of an error | flat: `error` is text, beside `error_code` | nested: `error.code`, `error.message` |
 | Name for "id already exists" | `ENTRY_EXISTS` | `DUPLICATE_ID` |
 | Name for "this KB is read-only" | `KB_READ_ONLY` | *ran*: `PERMISSION_DENIED` |

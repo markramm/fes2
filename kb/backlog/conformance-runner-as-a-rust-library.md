@@ -6,8 +6,8 @@ summary: "Port Pyrite's Python conformance runner to a separate Rust library and
 effort: L
 kind: feature
 priority: high
-rank: 0
-status: proposed
+rank: 14
+status: accepted
 subtask_of: conformance-suite-as-a-versioned-standard
 blocked_by:
   - shared-vectors-follow-pyrite-dev
@@ -31,11 +31,13 @@ A Rust library gives FeS2 that check in `cargo test`, gives other Rust tools a c
 
 Baseline on 2026-12-29, Pyrite's suite at `06f7beff`, FeS2 at `223b051`, level L0+: 229 pass, 3 fail (the adapter has no `pin` yet), in about 4 seconds. The suite's own stub adapter passes all 247.
 
-## Decisions for the maintainer
+## Decisions
 
-1. **Where it lives.** ADR-0006 fixes six crates. *Recommended:* a seventh workspace crate, `crates/fes2-conformance`, with no `fes2-*` dependency and nothing depending on it, plus a short ADR-0006 amendment. A separate repository would be more neutral, but adds a second CI and release while the suite still changes often. The name is cheap to change until it is published, so start with `publish = false`.
-2. **Which runner decides.** *Recommended:* the vectors and `run.py` in Pyrite stay the reference, as Pyrite's proposed ADR-0061 says. The Rust library must match them. A difference is a bug in one of the two, and is settled from the written format, not by editing a vector.
-3. **When.** The direction recorded in [[conformance-suite-as-a-versioned-standard]] was to do this shortly after FeS2 is announced. *Recommended:* start now. This ticket covers only levels that already ship, so it does not wait for Pyrite's engine spike.
+Maintainer, 2026-12-29:
+
+1. **It lives here,** as a seventh workspace crate, `crates/fes2-conformance`, with no `fes2-*` dependency and nothing depending on it. ADR-0006 fixes six crates, so the first pull request also makes a short amendment to it. A separate repository would be more neutral, but adds a second CI and release while the suite still changes often. The crate starts with `publish = false`, so its name can still change.
+2. **Pyrite's vectors and `run.py` stay the reference,** as Pyrite's proposed ADR-0061 says. The Rust library must match them. A difference is a bug in one of the two, and is settled from the written format, not by editing a vector.
+3. **Start now,** not after FeS2 is announced as [[conformance-suite-as-a-versioned-standard]] first had it. This ticket covers only levels that already ship, so it does not wait for Pyrite's engine spike.
 
 ## Design
 
