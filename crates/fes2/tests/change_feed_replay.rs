@@ -307,6 +307,12 @@ fn parking_a_claimed_item_announces_the_released_lease_once() -> TestResult {
     assert_eq!(released["actor"], "ochre");
     assert!(released["lease"].is_null() && released.get("source").is_none());
     assert_eq!(seqs(&got), vec![3, 4], "each has its own log row");
+
+    // Parking it again changes nothing, so nothing is announced or logged.
+    lib.ask(park("t1", "worker-1"))?;
+    let got = events.events_for(QUIET)?;
+    assert!(got.is_empty(), "{got:?}");
+    assert!(lib.next(None, None)?.ends_with(":4"));
     lib.daemon.shutdown();
     Ok(())
 }

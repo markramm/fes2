@@ -22,7 +22,7 @@ tags:
 
 The daemon's event stream and the change log share one `seq` (PR #58), and a subscriber that resumes gets every row it may read. A subscriber that is already connected does not. These rows are logged with no live event:
 
-- A write by another FeS2 process that uses the same cache: `--no-daemon`, stdio MCP, `fes edit`. That process updates the shared index, so the daemon's own sync finds nothing changed. (Lease changes are the exception: the lease watcher announces them.)
+- A write by another FeS2 process that uses the same cache: `--no-daemon`, stdio MCP, `fes edit`. That process updates the shared index, so the daemon's own sync finds nothing changed. (Lease changes are the exception: the lease watcher announces them. It compares states, so a claim and release in quick succession still go unannounced.)
 - `meta_inline`, and `sync` sent to the daemon.
 - The files in which a `move` rewrote links. The `entry.moved` event lists those in its own KB only.
 - An outside edit found while a request runs, after the sync that runs before it.

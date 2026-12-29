@@ -60,7 +60,9 @@ pub fn change_op(req: &Request, outcome: &Outcome) -> Option<&'static str> {
         Request::Orient(o) if o.claim_worker.is_some() => {
             matches!(outcome, Outcome::Orient(oo) if oo.lease.is_some()).then_some("lease.changed")
         }
-        Request::QueuePark(_) => Some("entry.patched"),
+        Request::QueuePark(_) => {
+            matches!(outcome, Outcome::Write(w) if w.changed).then_some("entry.patched")
+        }
         Request::QueueUnpark(u) if !u.dry_run => {
             matches!(outcome, Outcome::Write(w) if w.changed).then_some("entry.patched")
         }

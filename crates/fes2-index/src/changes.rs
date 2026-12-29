@@ -139,7 +139,8 @@ impl SqliteIndex {
         drop(stmt);
         tx.commit().map_err(sql_err)?;
         if last % PRUNE_EVERY < changes.len() as i64 {
-            self.prune_change_log(ts)?;
+            // The rows are committed: an error here would make the caller log them again.
+            let _ = self.prune_change_log(ts);
         }
         match (u64::try_from(first).ok(), u64::try_from(last).ok()) {
             (Some(f), Some(l)) => Ok(Some((f, l))),
