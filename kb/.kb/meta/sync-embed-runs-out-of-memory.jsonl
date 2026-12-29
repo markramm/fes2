@@ -1,1 +1,2 @@
 {"id":"m-1798551091849-0","ts":"2026-12-29T13:31:31.849110Z","author":"loop-1229-082155","kind":"work_log","target":"entry","resolved":false,"data":{"transition":{"from":"accepted","to":"review"}},"note":"accepted -> review"}
+{"id":"m-1798554380472-0","ts":"2026-12-29T14:26:20.472461Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"data":{"reason":"Merged in PR #80","transition":{"from":"review","to":"done"}},"note":"review -> done: Merged in PR #80"}
