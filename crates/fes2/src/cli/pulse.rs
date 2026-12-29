@@ -191,15 +191,15 @@ pub fn collect_pulse_report_with_thresholds(
     });
 
     let parts = if cache_dir_override.is_none() {
-        if let Some(first) = try_execute_via_daemon(cwd, &principal, &orient_req) {
+        if let Some(first) = try_execute_via_daemon(cwd, explicit_cwd, &principal, &orient_req) {
             PulseParts {
                 orient: expect_orient(first?)?,
-                board: expect_board(exec_daemon(cwd, &principal, &board_req)?)?,
-                asks: expect_asks(exec_daemon(cwd, &principal, &asks_req)?)?,
-                retest: expect_retest(exec_daemon(cwd, &principal, &retest_req)?)?,
-                ready: expect_ready(exec_daemon(cwd, &principal, &ready_req)?)?,
-                review: expect_review(exec_daemon(cwd, &principal, &review_req)?)?,
-                lint: expect_lint(exec_daemon(cwd, &principal, &lint_req)?)?,
+                board: expect_board(exec_daemon(cwd, explicit_cwd, &principal, &board_req)?)?,
+                asks: expect_asks(exec_daemon(cwd, explicit_cwd, &principal, &asks_req)?)?,
+                retest: expect_retest(exec_daemon(cwd, explicit_cwd, &principal, &retest_req)?)?,
+                ready: expect_ready(exec_daemon(cwd, explicit_cwd, &principal, &ready_req)?)?,
+                review: expect_review(exec_daemon(cwd, explicit_cwd, &principal, &review_req)?)?,
+                lint: expect_lint(exec_daemon(cwd, explicit_cwd, &principal, &lint_req)?)?,
             }
         } else {
             collect_local(
@@ -396,8 +396,13 @@ struct PulseParts {
     lint: LintOutcome,
 }
 
-fn exec_daemon(cwd: &Path, principal: &Principal, req: &Request) -> Result<Outcome, FesError> {
-    try_execute_via_daemon(cwd, principal, req).ok_or_else(|| {
+fn exec_daemon(
+    cwd: &Path,
+    explicit_cwd: bool,
+    principal: &Principal,
+    req: &Request,
+) -> Result<Outcome, FesError> {
+    try_execute_via_daemon(cwd, explicit_cwd, principal, req).ok_or_else(|| {
         FesError::new(
             fes2_model::ErrorCode::IoError,
             "daemon routing unavailable during pulse",

@@ -124,9 +124,12 @@ fn fetch_current_entry(
         ..GetRequest::default()
     });
     let outcome = if ctx.cache_dir.is_none() {
-        if let Some(daemon_res) =
-            crate::daemon::client::try_execute_via_daemon(ctx.cwd, ctx.principal, &req)
-        {
+        if let Some(daemon_res) = crate::daemon::client::try_execute_via_daemon(
+            ctx.cwd,
+            ctx.explicit_cwd,
+            ctx.principal,
+            &req,
+        ) {
             daemon_res?
         } else {
             Engine::new(ctx.cwd)

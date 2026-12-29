@@ -98,13 +98,14 @@ pub(crate) fn run_query_batch(
     };
     let engine = Engine::new(cwd).with_explicit_cwd(has_explicit_cwd);
     let principal = Principal::local(resolve_actor(None));
-    let (items, exit_code) = match execute_batch_specs(cwd, &engine, &principal, specs) {
-        Ok(res) => res,
-        Err(err) => {
-            emit_batch_error(&err, format);
-            return err.code.exit_category().exit_code();
-        }
-    };
+    let (items, exit_code) =
+        match execute_batch_specs(cwd, has_explicit_cwd, &engine, &principal, specs) {
+            Ok(res) => res,
+            Err(err) => {
+                emit_batch_error(&err, format);
+                return err.code.exit_category().exit_code();
+            }
+        };
 
     if matches!(format, OutputFormat::Ids) {
         for item in &items {
@@ -128,6 +129,7 @@ pub(crate) fn run_query_batch(
 
 fn execute_batch_specs(
     cwd: &Path,
+    explicit_cwd: bool,
     engine: &Engine,
     principal: &Principal,
     specs: Vec<(String, QueryRequest)>,
@@ -138,7 +140,7 @@ fn execute_batch_specs(
     for (idx, (label, req)) in specs.into_iter().enumerate() {
         let request = Request::Query(req);
         let outcome_res = if let Some(daemon_res) =
-            crate::daemon::client::try_execute_via_daemon(cwd, principal, &request)
+            crate::daemon::client::try_execute_via_daemon(cwd, explicit_cwd, principal, &request)
         {
             daemon_res
         } else {

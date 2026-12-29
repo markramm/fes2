@@ -139,17 +139,19 @@ pub fn collect_status_report_with_cache(
     });
 
     let (orient, board, lint) = if cache_dir_override.is_none() {
-        if let Some(daemon_orient) = try_execute_via_daemon(cwd, &principal, &orient_req) {
+        if let Some(daemon_orient) =
+            try_execute_via_daemon(cwd, explicit_cwd, &principal, &orient_req)
+        {
             let orient = expect_orient(daemon_orient?)?;
-            let board_res =
-                try_execute_via_daemon(cwd, &principal, &board_req).ok_or_else(|| {
+            let board_res = try_execute_via_daemon(cwd, explicit_cwd, &principal, &board_req)
+                .ok_or_else(|| {
                     FesError::new(
                         ErrorCode::IoError,
                         "daemon routing unavailable for queue board during status",
                     )
                 })??;
-            let lint_res =
-                try_execute_via_daemon(cwd, &principal, &lint_req).ok_or_else(|| {
+            let lint_res = try_execute_via_daemon(cwd, explicit_cwd, &principal, &lint_req)
+                .ok_or_else(|| {
                     FesError::new(
                         ErrorCode::IoError,
                         "daemon routing unavailable for lint during status",

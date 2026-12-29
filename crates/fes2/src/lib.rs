@@ -174,7 +174,7 @@ fn execute_engine_command(mut cmd: Commands, verbose: bool, ctx: &TransportCtx<'
     };
 
     let exec_result = if let Some(daemon_res) =
-        daemon::client::try_execute_via_daemon(ctx.cwd, &principal, &request)
+        daemon::client::try_execute_via_daemon(ctx.cwd, ctx.explicit_cwd, &principal, &request)
     {
         daemon_res
     } else {
