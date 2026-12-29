@@ -16,6 +16,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Fields = BTreeMap<String, Value>;
 
+const RESTATED_ID_PREFIX: &str = "m-rst-";
+
 /// `data` keys that describe a record rather than hold a sub-key's value.
 const DESCRIBING_KEYS: &[&str] = &[
     "source_key",
@@ -24,9 +26,6 @@ const DESCRIBING_KEYS: &[&str] = &[
     "item_index",
     "pass_index",
     "item_id",
-    "subkey",
-    "value",
-    "shape",
     "restore",
 ];
 
@@ -117,7 +116,9 @@ pub(crate) fn restate_changed_mappings(
         if old_hash == new_hash || rec.value_hash.as_deref() != Some(old_hash.as_str()) {
             continue;
         }
-        let in_file = |sub: &str| get_nested_key(new, &split_path(sub)).is_some();
+        // An explicit null is not the value, so what it hides is kept.
+        let in_file =
+            |sub: &str| get_nested_key(new, &split_path(sub)).is_some_and(|v| !v.is_null());
         let single = key
             .split_once('.')
             .map(|(_, sub)| sub)
@@ -126,6 +127,11 @@ pub(crate) fn restate_changed_mappings(
             if !in_file(sub) && given_value(rec, &split_path(sub)).is_some() {
                 out.push(restated(rec, new_hash, &BTreeSet::new()));
             }
+            continue;
+        }
+        // Without `source_key` this is a verdict on the whole mapping. It goes stale, because a
+        // tool must not vouch for the changed mapping.
+        if !rec.data.contains_key("source_key") {
             continue;
         }
         let (gone, kept): (BTreeSet<&str>, BTreeSet<&str>) = rec
@@ -153,6 +159,11 @@ pub(crate) fn ledger_with(raw: &[u8], records: &[MetaRecord]) -> Result<Vec<u8>,
     Ok(out)
 }
 
+/// `true` for a record [`restated`] made.
+pub(crate) fn is_restatement(rec: &MetaRecord) -> bool {
+    rec.id.starts_with(RESTATED_ID_PREFIX)
+}
+
 fn inlined_marker(retired: &[&str]) -> MetaRecord {
     let (ts, id) = next_meta_record_id();
     let mut marker = MetaRecord::simple(
@@ -174,7 +185,7 @@ fn inlined_marker(retired: &[&str]) -> MetaRecord {
 fn restated(rec: &MetaRecord, value_hash: String, gone: &BTreeSet<&str>) -> MetaRecord {
     let mut new = rec.clone();
     let digest = blake3::hash(format!("{}\n{value_hash}", rec.id).as_bytes()).to_hex();
-    new.id = format!("m-rst-{}", &digest[..16]);
+    new.id = format!("{RESTATED_ID_PREFIX}{}", &digest[..16]);
     new.value_hash = Some(value_hash);
     new.supersedes = Some(rec.id.clone());
     new.data.retain(|k, _| !gone.contains(k.as_str()));
@@ -210,7 +221,7 @@ fn restate_item_rest(
         .iter()
         .copied()
         .filter(|k| rec.data.contains_key(*k))
-        .partition(|k| item.get(k).is_none() && !given_later(k));
+        .partition(|k| item.get(k).is_none_or(Value::is_null) && !given_later(k));
     let hash = rec.value_hash.clone()?;
     (!kept.is_empty()).then(|| restated(rec, hash, &gone))
 }

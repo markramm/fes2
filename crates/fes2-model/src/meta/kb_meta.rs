@@ -63,7 +63,7 @@ struct RebuildAcc<'a> {
 }
 
 /// Returns `true` when `rec` is an `inlined` marker (`kind == "work_log"` and `verdict == "inlined"`).
-fn is_inlined_marker(rec: &MetaRecord) -> bool {
+pub fn is_inlined_marker(rec: &MetaRecord) -> bool {
     rec.kind == MetaKind::WorkLog && rec.verdict.as_deref() == Some("inlined")
 }
 

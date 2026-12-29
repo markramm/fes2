@@ -10,6 +10,7 @@ use crate::files::lock::KbWriteLock;
 use crate::library::KbHandle;
 use crate::meta::inline_ledger::{ledger_with, settle_values_already_back, settle_values_back};
 use crate::meta::require_supported_meta_format_for_write;
+use crate::migrate::declared::{files_sharing_ledger, scan_duplicate_id_groups};
 use crate::migrate::io::{
     copy_existing_meta_files, resolve_contained_dest_dir, write_library_toml_entries,
 };
@@ -29,8 +30,8 @@ use fes2_model::{
 };
 use fes2_patch::{apply_patch_ops, parse_entry_lenient, render_unified_diff};
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 /// Result of inlining declared meta fields back into a single Markdown document.
 pub struct InlineEntryResult {
@@ -65,30 +66,69 @@ pub fn inline_entry_markdown(
     }
     let mut file = parse_entry_lenient(raw_str, entry_id)?.fields;
     let mut ledger = records.to_vec();
-    ledger.extend(settle_values_already_back(&file, records, declared));
-
-    let mut base = file.clone();
-    restore_mappings_removed_by_migrate(&mut base, &ledger, declared)?;
-    let mut ops = Vec::new();
-    for (field, val) in rebuild_meta_fields(&base, &ledger, declared).fields {
-        if base.get(&field) != Some(&val) {
-            res.inlined_fields.push(field.clone());
-            ops.push(PatchOp::Set { field, value: val });
+    let mut inlined_fields = BTreeSet::new();
+    // A value written back can give a mapping the hash of another record, which then attaches. Each
+    // pass but the last retires a record, so there are never more passes than records.
+    for _ in 0..=records.len() {
+        let already_back = settle_values_already_back(&file, &ledger, declared);
+        ledger.extend(already_back);
+        let mut base = file.clone();
+        restore_mappings_removed_by_migrate(&mut base, &ledger, declared)?;
+        let mut ops = Vec::new();
+        for (field, val) in rebuild_meta_fields(&base, &ledger, declared).fields {
+            if base.get(&field) != Some(&val) {
+                inlined_fields.insert(field.clone());
+                ops.push(PatchOp::Set { field, value: val });
+            }
         }
-    }
-    if !ops.is_empty() {
-        let patched = apply_patch_ops(raw_str, &ops)?;
+        if ops.is_empty() {
+            break;
+        }
+        let patched = apply_patch_ops(&res.content, &ops)?;
+        res.changed |= patched.changed;
         res.content = patched.content;
-        res.changed = patched.changed;
         file = parse_entry_lenient(&res.content, entry_id)?.fields;
         let settled = settle_values_back(&base, &file, &ledger, declared);
         ledger.extend(settled);
     }
+    res.inlined_fields = inlined_fields.into_iter().collect();
     let left = rebuild_meta_fields(&file, &ledger, declared);
     res.stale_records = left.stale_records;
     res.orphaned_records = left.orphaned_records;
     res.ledger_records = ledger.split_off(records.len());
     Ok(res)
+}
+
+/// The files of each entry id that more than one file has.
+type SharedIds = BTreeMap<String, Vec<String>>;
+
+/// Undoes `res` and returns a warning when another file has the same entry id. Both files read one
+/// ledger, so marking its records for one file would take the values from the other.
+fn leave_shared_entry_alone(
+    res: &mut InlineEntryResult,
+    raw: &str,
+    shared: &SharedIds,
+    (kb, eid, rel): (&str, &str, &str),
+) -> Option<String> {
+    if !res.changed && res.ledger_records.is_empty() {
+        return None;
+    }
+    let others = files_sharing_ledger(shared, eid, rel)?;
+    raw.clone_into(&mut res.content);
+    res.changed = false;
+    res.inlined_fields.clear();
+    res.ledger_records.clear();
+    Some(format!(
+        "skipped '{kb}:{rel}': duplicate entry id '{eid}' shared with {others}; refusing to inline from a shared ledger"
+    ))
+}
+
+fn markdown_files(handle: &KbHandle) -> Result<Vec<PathBuf>, FesError> {
+    let root = handle.root_dir();
+    let mut files = Vec::new();
+    collect_markdown_files(root, root, &handle.schema().ignore_globs, &mut files)?;
+    files.sort();
+    Ok(files)
 }
 
 /// Adds an empty mapping for each one an earlier `fes migrate` removed after moving out every key.
@@ -143,7 +183,9 @@ pub fn exec_meta_inline(
             .transpose()?;
         require_supported_meta_format_for_write(handle)?;
         outcome.kbs_processed.push(handle.name().to_owned());
-        inline_single_entry(handle, &clean_id, &rel_path, req.dry_run, &mut outcome)?;
+        let shared = scan_duplicate_id_groups(handle.root_dir(), &markdown_files(handle)?);
+        let at = (clean_id.as_str(), rel_path.as_str());
+        inline_single_entry(handle, at, &shared, req.dry_run, &mut outcome)?;
         if !req.dry_run && outcome.meta_records_written + outcome.entries_updated > 0 {
             index.sync_kb(&handle.as_disk_source())?;
         }
@@ -169,14 +211,8 @@ pub fn exec_meta_inline(
             .then(|| KbWriteLock::acquire(handle))
             .transpose()?;
         outcome.kbs_processed.push(handle.name().to_owned());
-        let mut md_files = Vec::new();
-        collect_markdown_files(
-            handle.root_dir(),
-            handle.root_dir(),
-            &handle.schema().ignore_globs,
-            &mut md_files,
-        )?;
-        md_files.sort();
+        let md_files = markdown_files(handle)?;
+        let shared = scan_duplicate_id_groups(handle.root_dir(), &md_files);
         let written_before = outcome.meta_records_written + outcome.entries_updated;
         for rel_pb in md_files {
             let rel_str = rel_pb.to_string_lossy().replace('\\', "/");
@@ -191,7 +227,13 @@ pub fn exec_meta_inline(
                 .filter(|s| !s.is_empty())
                 .unwrap_or(&fallback_id)
                 .to_owned();
-            inline_single_entry(handle, &eid_str, &rel_str, req.dry_run, &mut outcome)?;
+            inline_single_entry(
+                handle,
+                (&eid_str, &rel_str),
+                &shared,
+                req.dry_run,
+                &mut outcome,
+            )?;
         }
         if !req.dry_run && outcome.meta_records_written + outcome.entries_updated > written_before {
             index.sync_kb(&handle.as_disk_source())?;
@@ -202,8 +244,8 @@ pub fn exec_meta_inline(
 
 fn inline_single_entry(
     handle: &KbHandle,
-    clean_id: &str,
-    rel_path: &str,
+    (clean_id, rel_path): (&str, &str),
+    shared: &SharedIds,
     dry_run: bool,
     outcome: &mut MetaInlineOutcome,
 ) -> Result<(), FesError> {
@@ -234,6 +276,11 @@ fn inline_single_entry(
         ));
     }
     let mut res = inline_entry_markdown(clean_id, &raw, &ledger.active_records, &declared)?;
+    let at = (handle.name(), clean_id, rel_path);
+    if let Some(warning) = leave_shared_entry_alone(&mut res, &raw, shared, at) {
+        outcome.warnings.push(warning);
+        return Ok(());
+    }
     outcome.stale_records.append(&mut res.stale_records);
     outcome.orphaned_records.append(&mut res.orphaned_records);
     outcome.meta_records_written += res.ledger_records.len();
@@ -395,6 +442,7 @@ fn inline_one_migrate_kb(
             undo.write_file_atomic(&dest_dir.join("kb.yaml"), &raw_yaml)?;
         }
     }
+    let shared = scan_duplicate_id_groups(&kb.source_dir, &md_files);
     let mut kb_inlined: BTreeMap<String, usize> = BTreeMap::new();
     for rel_pb in md_files {
         inline_one_migrate_entry(
@@ -402,7 +450,7 @@ fn inline_one_migrate_kb(
             kb,
             &schema,
             &dest_dir,
-            (&rel_pb, multi_kb),
+            (&rel_pb, multi_kb, &shared),
             (&mut kb_inlined, outcome, undo),
         )?;
     }
@@ -420,7 +468,7 @@ fn inline_one_migrate_entry(
     kb: &DiscoveredKb,
     schema: &KbSchema,
     dest_dir: &Path,
-    (rel_pb, multi_kb): (&Path, bool),
+    (rel_pb, multi_kb, shared): (&Path, bool, &SharedIds),
     (kb_inlined, outcome, undo): (
         &mut BTreeMap<String, usize>,
         &mut MigrateOutcome,
@@ -459,7 +507,10 @@ fn inline_one_migrate_entry(
             kb.name, eid_str, skipped.line_number, skipped.error
         ));
     }
-    let res = inline_entry_markdown(&eid_str, &raw, &ledger.active_records, &declared)?;
+    let mut res = inline_entry_markdown(&eid_str, &raw, &ledger.active_records, &declared)?;
+    let at = (kb.name.as_str(), eid_str.as_str(), rel_str.as_str());
+    let skipped = leave_shared_entry_alone(&mut res, &raw, shared, at);
+    outcome.warnings.extend(skipped);
     for st in res.stale_records {
         outcome.warnings.push(format!(
             "{}:{}: stale meta record '{}' on '{}': {}",

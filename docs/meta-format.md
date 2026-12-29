@@ -266,7 +266,7 @@ Every new meta record carrying a `value_hash` writes `sha256:<64-hex>` regardles
 - **Move-only-declared (`fes migrate`):**
   - Moves **only** fields/sub-keys declared in `kb.yaml` `meta_fields:`.
   - Leaves a mapping in the file, with a warning, when moving its declared sub-keys would empty it: the records would have no value to be checked against.
-  - Reuses a record already in the ledger only while it is in force and is the one that gives the value. Any other move is a new record with its own `id`, so a value that returns after an inline is recorded again.
+  - Reuses a record already in the ledger only while it is in force and is the one that gives the value. Any other move is a new record with its own `id`, so a value that returns after an inline is recorded again. With `--out` into a directory used before, records that only the output copy retired are in force again, because its entry files are replaced.
   - When a move changes a mapping's hash, restates the records that give its other sub-keys under the new hash, with `supersedes`.
   - A KB with no `meta_fields:` moves zero frontmatter fields, keeps `version:` unchanged (`1` stays `1`), and leaves untouched entry bytes identical.
   - Preserves numeric `priority` (e.g. `1..=10`) as `type: number` and declares every observed field on every type (reporting fields seen on `< 3` entries as `rare_fields`).
@@ -277,6 +277,7 @@ Every new meta record carrying a `value_hash` writes `sha256:<64-hex>` regardles
   - Restates what a named record still gives (a sub-key that is no longer declared) in a new record whose `supersedes` names the old one. When writing a sub-key changes a mapping's hash, restates every record that gives another sub-key of that mapping under the new hash.
   - Also marks records whose values the file already holds unchanged, as an earlier release or an interrupted run left them. A record whose value differs from the file's is left alone.
   - A second run appends nothing.
+  - Leaves entries that share an `id` alone, with a warning, as `fes migrate` does: they share one ledger.
   - Extract followed by `inline` round-trips every entry (split `sources[]`/`claims[]`, list/mapping/string pass logs, dotted object sub-keys, and entries with no declared fields) to an equal parsed YAML/JSON value.
 - **Safe bounded-read writeback (`fes patch` whole-field `Set`):**
   - When replacing a list field that has declared split sub-keys or active item meta records:

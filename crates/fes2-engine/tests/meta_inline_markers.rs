@@ -452,3 +452,160 @@ fn inline_appends_to_the_ledger_without_rewriting_it() {
     );
     kb.assert_nothing_stale();
 }
+
+fn migrate_out(kb: &Kb, dest: &std::path::Path, inline: bool) {
+    kb.migrate_with(MigrateRequest {
+        out: Some(dest.to_path_buf()),
+        inline,
+        ..Default::default()
+    });
+}
+
+fn inline_kb_at(kb: &Kb, root: &std::path::Path) -> Value {
+    Engine::new(root)
+        .with_cache_dir(&kb.cache)
+        .execute(Request::MetaInline(MetaInlineRequest::default()))
+        .unwrap();
+    frontmatter(&std::fs::read_to_string(root.join("n1.md")).unwrap())
+}
+
+/// The output's entry files are replaced, so what an earlier inline did there no longer holds.
+#[test]
+fn an_output_directory_used_again_keeps_the_values_of_the_source() {
+    let kb = Kb::new(EVERY_SHAPE, EVERY_SHAPE_FIELDS);
+    let before = frontmatter(&kb.file());
+    kb.migrate();
+    let dest = kb.root.parent().unwrap().join("out");
+    for _ in 0..2 {
+        migrate_out(&kb, &dest, true);
+        migrate_out(&kb, &dest, false);
+    }
+    assert_eq!(inline_kb_at(&kb, &dest), before);
+}
+
+#[test]
+fn an_output_directory_used_again_drops_the_restatements_made_there() {
+    let kb = Kb::new(&["prov.a"], "prov:\n  model: m\n  a: 0.9\n  b: note\n");
+    let before = frontmatter(&kb.file());
+    kb.migrate();
+    let dest = kb.root.parent().unwrap().join("out");
+    kb.declare(&["prov.a", "prov.b"]);
+    migrate_out(&kb, &dest, false);
+    kb.declare(&["prov.a"]);
+    migrate_out(&kb, &dest, false);
+    assert_eq!(inline_kb_at(&kb, &dest), before);
+}
+
+#[test]
+fn inline_leaves_entries_that_share_an_id_alone() {
+    let kb = Kb::new(&["prov.a"], "prov:\n  model: m\n  a: 0.9\n");
+    let before = frontmatter(&kb.file());
+    kb.migrate();
+    std::fs::copy(kb.root.join("n1.md"), kb.root.join("a-copy.md")).unwrap();
+    let state = (kb.file(), kb.ledger());
+    let out = kb.inline();
+    assert_eq!((kb.file(), kb.ledger()), state);
+    assert_eq!((out.entries_updated, out.meta_records_written), (0, 0));
+    assert!(
+        out.warnings
+            .iter()
+            .any(|w| w.contains("a-copy.md") && w.contains("n1.md")),
+        "{:?}",
+        out.warnings
+    );
+    let out = kb.migrate_with(MigrateRequest {
+        in_place: true,
+        inline: true,
+        ..Default::default()
+    });
+    assert_eq!((kb.file(), kb.ledger()), state);
+    assert!(!out.warnings.is_empty());
+
+    std::fs::remove_file(kb.root.join("a-copy.md")).unwrap();
+    kb.inline();
+    assert_eq!(frontmatter(&kb.file()), before);
+}
+
+/// Writing `a` back gives the mapping the hash the record for `b` was made with.
+#[test]
+fn one_inline_writes_every_value_it_can() {
+    let kb = Kb::new(&["prov.a", "prov.b"], "prov:\n  model: m\n");
+    kb.write_ledger(&[
+        moved("r-1", "b", json!("note"), &json!({"model": "m", "a": 0.9})),
+        moved("r-2", "a", json!(0.9), &json!({"model": "m"})),
+    ]);
+    let out = kb.inline();
+    assert_eq!(out.inlined_fields["prov"], 1);
+    assert_eq!(
+        frontmatter(&kb.file())["prov"],
+        json!({"model": "m", "a": 0.9, "b": "note"})
+    );
+    let ledger = kb.ledger();
+    assert_eq!(kb.inline().meta_records_written, 0);
+    assert_eq!(kb.ledger(), ledger);
+}
+
+#[test]
+fn a_value_behind_an_explicit_null_is_restated() {
+    let kb = Kb::new(
+        &["sources[].verified", "sources[].confidence"],
+        "sources:\n  - url: https://example.org/1\n    verified: true\n    confidence: high\n",
+    );
+    let before = frontmatter(&kb.file());
+    kb.migrate();
+    kb.write("sources:\n  - url: https://example.org/1\n    verified: ~\n");
+    kb.inline();
+    assert!(kb.file().contains("confidence: high"), "{}", kb.file());
+    let raw = kb.file();
+    let without: String = raw
+        .lines()
+        .filter(|l| !l.contains("verified:"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    std::fs::write(kb.root.join("n1.md"), without).unwrap();
+    kb.inline();
+    assert_eq!(frontmatter(&kb.file()), before);
+}
+
+/// Pyrite names the mapping in `source_key` and holds each sub-key under its own name.
+#[test]
+fn inline_restates_records_in_the_pyrite_shape_but_not_a_verdict_on_the_mapping() {
+    let bare = json!({"model": "m"});
+    let hash = fes2_model::compute_field_value_hash("prov", &bare).unwrap();
+    let kb = Kb::new(&["prov.a", "prov.value"], "prov:\n  model: m\n");
+    let record = |id: &str, data: Value| {
+        json!({
+            "id": id, "ts": "2026-02-01T09:00:00Z", "author": "checker", "kind": "verification",
+            "target": "field:prov", "note": "", "verdict": "verified", "value_hash": hash,
+            "data": data
+        })
+    };
+    kb.write_ledger(&[
+        moved("r-1", "a", json!(0.9), &bare),
+        record("p-1", json!({"source_key": "prov", "value": 3})),
+        record("v-1", json!({"locator": "page 3"})),
+    ]);
+    kb.inline();
+    let named: Vec<Value> = kb
+        .records()
+        .iter()
+        .filter_map(|r| r.get("supersedes").cloned())
+        .collect();
+    assert_eq!(named, [json!("p-1")]);
+    let view = kb.get().kb_meta.unwrap();
+    assert_eq!(view.fields["prov"]["value"], 3);
+    assert_eq!(view.stale, ["v-1"], "a verdict is not refreshed by a tool");
+}
+
+#[test]
+fn empty_list_items_are_moved_and_restored() {
+    let kb = Kb::new(
+        &["log"],
+        "log:\n  - a\n  - ''\n  - ~\n  - {}\n  - []\n  - b\n",
+    );
+    let before = frontmatter(&kb.file());
+    kb.migrate();
+    assert_eq!(kb.get().meta_fields.unwrap()["log"], before["log"]);
+    kb.inline();
+    assert_eq!(frontmatter(&kb.file()), before);
+}
