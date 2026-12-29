@@ -218,6 +218,8 @@ mod surfaces_queue;
 mod surfaces_semantic;
 #[path = "../surfaces_semantic_edge_cases.rs"]
 mod surfaces_semantic_edge_cases;
+#[path = "../sync_embed_killed.rs"]
+mod sync_embed_killed;
 #[path = "../terminal_sanitize_and_non_tty.rs"]
 mod terminal_sanitize_and_non_tty;
 #[path = "../terminal_sanitize_edges.rs"]

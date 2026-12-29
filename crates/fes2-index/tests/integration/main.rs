@@ -60,6 +60,8 @@ mod semantic_edge_cases;
 mod semantic_min_score;
 #[path = "../semantic_regressions.rs"]
 mod semantic_regressions;
+#[path = "../semantic_resume.rs"]
+mod semantic_resume;
 #[path = "../semantic_search.rs"]
 mod semantic_search;
 #[path = "../subday_since_date_handling.rs"]

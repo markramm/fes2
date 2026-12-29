@@ -161,43 +161,34 @@ impl Embedder for FastEmbedEmbedder {
         DEFAULT_EMBED_DIM
     }
 
+    /// Runs the model on one passage at a time. Memory for a run grows with the number of passages
+    /// in it, and the quantized model scales its values to the whole run, so batching would also
+    /// make a passage's vector depend on its neighbours.
     fn embed_passages(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, FesError> {
-        if texts.is_empty() {
-            return Ok(Vec::new());
-        }
-        let owned: Vec<String> = texts.iter().map(|s| (*s).to_owned()).collect();
-        LAZY_EMBEDDER.with_mut(
-            init_fastembed_embedder,
-            "semantic embedder mutex poisoned",
-            |model| {
-                let mut vecs = model.embed(owned, None).map_err(|e| {
-                    FesError::new(ErrorCode::IndexError, format!("embed passages: {e}"))
-                })?;
-                for v in &mut vecs {
-                    l2_normalize(v);
-                }
-                Ok(vecs)
-            },
-        )
+        texts.iter().map(|text| embed_one_text(text)).collect()
     }
 
     fn embed_query(&self, text: &str) -> Result<Vec<f32>, FesError> {
-        let query_owned = vec![text.to_owned()];
-        LAZY_EMBEDDER.with_mut(
-            init_fastembed_embedder,
-            "semantic embedder mutex poisoned",
-            |model| {
-                let mut vecs = model.embed(query_owned, None).map_err(|e| {
-                    FesError::new(ErrorCode::IndexError, format!("embed query: {e}"))
-                })?;
-                let mut vec = vecs.pop().ok_or_else(|| {
-                    FesError::new(ErrorCode::IndexError, "empty embedding output")
-                })?;
-                l2_normalize(&mut vec);
-                Ok(vec)
-            },
-        )
+        embed_one_text(text)
     }
+}
+
+#[cfg(feature = "semantic")]
+fn embed_one_text(text: &str) -> Result<Vec<f32>, FesError> {
+    LAZY_EMBEDDER.with_mut(
+        init_fastembed_embedder,
+        "semantic embedder mutex poisoned",
+        |model| {
+            let mut vecs = model
+                .embed([text], None)
+                .map_err(|e| FesError::new(ErrorCode::IndexError, format!("embed text: {e}")))?;
+            let mut vec = vecs
+                .pop()
+                .ok_or_else(|| FesError::new(ErrorCode::IndexError, "empty embedding output"))?;
+            l2_normalize(&mut vec);
+            Ok(vec)
+        },
+    )
 }
 
 /// Production lazy ONNX cross-encoder reranker (`Xenova/ms-marco-MiniLM-L-6-v2`) backed by `RetryableLazy`.
@@ -311,7 +302,9 @@ fn init_fastembed_embedder() -> Result<fastembed::TextEmbedding, FesError> {
     fastembed::TextEmbedding::try_new(
         fastembed::TextInitOptions::new(fastembed::EmbeddingModel::AllMiniLML6V2Q)
             .with_cache_dir(cache_dir)
-            .with_show_download_progress(false),
+            .with_show_download_progress(false)
+            // On macOS the default policy picks CoreML, which used several GB and ran slower.
+            .with_auto_device(fastembed::AutoDevicePolicy::PreferCPU),
     )
     .map_err(|e| {
         FesError::new(
