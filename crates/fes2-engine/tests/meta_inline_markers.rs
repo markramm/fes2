@@ -11,14 +11,14 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use tempfile::TempDir;
 
-struct Kb {
+pub(crate) struct Kb {
     _tmp: TempDir,
-    root: PathBuf,
-    cache: PathBuf,
+    pub(crate) root: PathBuf,
+    pub(crate) cache: PathBuf,
 }
 
 impl Kb {
-    fn new(declared: &[&str], fields: &str) -> Self {
+    pub(crate) fn new(declared: &[&str], fields: &str) -> Self {
         let tmp = TempDir::new().unwrap();
         let (root, cache) = (tmp.path().join("kb"), tmp.path().join("cache"));
         std::fs::create_dir_all(&root).unwrap();
@@ -32,7 +32,7 @@ impl Kb {
         kb
     }
 
-    fn declare(&self, declared: &[&str]) {
+    pub(crate) fn declare(&self, declared: &[&str]) {
         let list: String = declared
             .iter()
             .map(|d| format!("      - \"{d}\"\n"))
@@ -44,7 +44,7 @@ impl Kb {
         .unwrap();
     }
 
-    fn write(&self, fields: &str) {
+    pub(crate) fn write(&self, fields: &str) {
         std::fs::write(
             self.root.join("n1.md"),
             format!("---\nid: n1\ntype: note\ntitle: Note\n{fields}---\nBody.\n"),
@@ -52,38 +52,38 @@ impl Kb {
         .unwrap();
     }
 
-    fn file(&self) -> String {
+    pub(crate) fn file(&self) -> String {
         std::fs::read_to_string(self.root.join("n1.md")).unwrap()
     }
 
-    fn edit(&self, from: &str, to: &str) {
+    pub(crate) fn edit(&self, from: &str, to: &str) {
         let raw = self.file();
         assert!(raw.contains(from), "'{from}' not in:\n{raw}");
         std::fs::write(self.root.join("n1.md"), raw.replace(from, to)).unwrap();
     }
 
-    fn ledger(&self) -> String {
+    pub(crate) fn ledger(&self) -> String {
         std::fs::read_to_string(self.root.join(".kb/meta/n1.jsonl")).unwrap_or_default()
     }
 
-    fn records(&self) -> Vec<Value> {
+    pub(crate) fn records(&self) -> Vec<Value> {
         self.ledger()
             .lines()
             .map(|l| serde_json::from_str(l).unwrap())
             .collect()
     }
 
-    fn write_ledger(&self, records: &[Value]) {
+    pub(crate) fn write_ledger(&self, records: &[Value]) {
         std::fs::create_dir_all(self.root.join(".kb/meta")).unwrap();
         let lines: String = records.iter().map(|r| format!("{r}\n")).collect();
         std::fs::write(self.root.join(".kb/meta/n1.jsonl"), lines).unwrap();
     }
 
-    fn engine(&self) -> Engine {
+    pub(crate) fn engine(&self) -> Engine {
         Engine::new(&self.root).with_cache_dir(&self.cache)
     }
 
-    fn migrate_with(&self, req: MigrateRequest) -> MigrateOutcome {
+    pub(crate) fn migrate_with(&self, req: MigrateRequest) -> MigrateOutcome {
         let Outcome::Migrate(out) = self
             .engine()
             .execute(Request::Migrate(MigrateRequest {
@@ -98,14 +98,14 @@ impl Kb {
         out
     }
 
-    fn migrate(&self) -> MigrateOutcome {
+    pub(crate) fn migrate(&self) -> MigrateOutcome {
         self.migrate_with(MigrateRequest {
             in_place: true,
             ..Default::default()
         })
     }
 
-    fn inline_with(&self, req: MetaInlineRequest) -> MetaInlineOutcome {
+    pub(crate) fn inline_with(&self, req: MetaInlineRequest) -> MetaInlineOutcome {
         let Outcome::MetaInline(out) = self.engine().execute(Request::MetaInline(req)).unwrap()
         else {
             panic!("expected Outcome::MetaInline");
@@ -113,11 +113,11 @@ impl Kb {
         out
     }
 
-    fn inline(&self) -> MetaInlineOutcome {
+    pub(crate) fn inline(&self) -> MetaInlineOutcome {
         self.inline_with(MetaInlineRequest::default())
     }
 
-    fn get(&self) -> EntryProjection {
+    pub(crate) fn get(&self) -> EntryProjection {
         let Outcome::Entry(got) = self
             .engine()
             .execute(Request::Get(GetRequest {
@@ -132,7 +132,7 @@ impl Kb {
         *got
     }
 
-    fn assert_nothing_stale(&self) {
+    pub(crate) fn assert_nothing_stale(&self) {
         let got = self.get();
         assert!(
             got.meta_field_stale.is_empty(),
@@ -145,7 +145,7 @@ impl Kb {
     }
 }
 
-fn frontmatter(raw: &str) -> Value {
+pub(crate) fn frontmatter(raw: &str) -> Value {
     let parsed = fes2_patch::parse_entry_lenient(raw, "n1").unwrap();
     serde_json::to_value(parsed.fields).unwrap()
 }
@@ -250,7 +250,7 @@ fn case_4_a_deleted_mapping_does_not_return() {
     assert!(!kb.file().contains("prov"), "{}", kb.file());
 }
 
-const EVERY_SHAPE: &[&str] = &[
+pub(crate) const EVERY_SHAPE: &[&str] = &[
     "log",
     "audit",
     "review_note",
@@ -260,7 +260,7 @@ const EVERY_SHAPE: &[&str] = &[
     "prov.a",
     "prov.deep.b",
 ];
-const EVERY_SHAPE_FIELDS: &str = "log:\n  - same\n  - same\n  - other\naudit:\n  by: lead\nreview_note: checked\nsources:\n  - url: https://example.org/1\n    verified: true\n    verified_date: 2026-02-01\n  - url: https://example.org/2\n    verified: false\nclaims:\n  - id: c1\n    assertion: It rose.\n    outcome: supported\nprov:\n  model: m\n  a: 0.9\n  deep:\n    b: x\n";
+pub(crate) const EVERY_SHAPE_FIELDS: &str = "log:\n  - same\n  - same\n  - other\naudit:\n  by: lead\nreview_note: checked\nsources:\n  - url: https://example.org/1\n    verified: true\n    verified_date: 2026-02-01\n  - url: https://example.org/2\n    verified: false\nclaims:\n  - id: c1\n    assertion: It rose.\n    outcome: supported\nprov:\n  model: m\n  a: 0.9\n  deep:\n    b: x\n";
 
 #[test]
 fn inline_twice_changes_nothing_and_reports_nothing_stale() {
@@ -397,33 +397,6 @@ fn migrate_records_a_value_again_for_an_entry_created_again() {
 }
 
 #[test]
-fn migrate_inline_marks_the_ledger_it_writes_and_leaves_the_source_alone() {
-    let kb = Kb::new(EVERY_SHAPE, EVERY_SHAPE_FIELDS);
-    let before = frontmatter(&kb.file());
-    kb.migrate();
-    let source_ledger = kb.ledger();
-    let dest = kb.root.parent().unwrap().join("out");
-    kb.migrate_with(MigrateRequest {
-        out: Some(dest.clone()),
-        inline: true,
-        ..Default::default()
-    });
-    assert_eq!(kb.ledger(), source_ledger);
-    let ledger = std::fs::read_to_string(dest.join(".kb/meta/n1.jsonl")).unwrap();
-    assert!(ledger.starts_with(&source_ledger));
-    assert_eq!(ledger.matches("\"verdict\":\"inlined\"").count(), 1);
-    let raw = std::fs::read_to_string(dest.join("n1.md")).unwrap();
-    assert_eq!(frontmatter(&raw), before);
-
-    kb.migrate_with(MigrateRequest {
-        in_place: true,
-        inline: true,
-        ..Default::default()
-    });
-    kb.assert_nothing_stale();
-}
-
-#[test]
 fn an_inline_dry_run_writes_neither_file_nor_ledger() {
     let kb = Kb::new(&["prov.a"], "prov:\n  model: m\n  a: 0.9\n");
     kb.migrate();
@@ -451,49 +424,6 @@ fn inline_appends_to_the_ledger_without_rewriting_it() {
         kb.ledger()
     );
     kb.assert_nothing_stale();
-}
-
-fn migrate_out(kb: &Kb, dest: &std::path::Path, inline: bool) {
-    kb.migrate_with(MigrateRequest {
-        out: Some(dest.to_path_buf()),
-        inline,
-        ..Default::default()
-    });
-}
-
-fn inline_kb_at(kb: &Kb, root: &std::path::Path) -> Value {
-    Engine::new(root)
-        .with_cache_dir(&kb.cache)
-        .execute(Request::MetaInline(MetaInlineRequest::default()))
-        .unwrap();
-    frontmatter(&std::fs::read_to_string(root.join("n1.md")).unwrap())
-}
-
-/// The output's entry files are replaced, so what an earlier inline did there no longer holds.
-#[test]
-fn an_output_directory_used_again_keeps_the_values_of_the_source() {
-    let kb = Kb::new(EVERY_SHAPE, EVERY_SHAPE_FIELDS);
-    let before = frontmatter(&kb.file());
-    kb.migrate();
-    let dest = kb.root.parent().unwrap().join("out");
-    for _ in 0..2 {
-        migrate_out(&kb, &dest, true);
-        migrate_out(&kb, &dest, false);
-    }
-    assert_eq!(inline_kb_at(&kb, &dest), before);
-}
-
-#[test]
-fn an_output_directory_used_again_drops_the_restatements_made_there() {
-    let kb = Kb::new(&["prov.a"], "prov:\n  model: m\n  a: 0.9\n  b: note\n");
-    let before = frontmatter(&kb.file());
-    kb.migrate();
-    let dest = kb.root.parent().unwrap().join("out");
-    kb.declare(&["prov.a", "prov.b"]);
-    migrate_out(&kb, &dest, false);
-    kb.declare(&["prov.a"]);
-    migrate_out(&kb, &dest, false);
-    assert_eq!(inline_kb_at(&kb, &dest), before);
 }
 
 #[test]
@@ -524,6 +454,21 @@ fn inline_leaves_entries_that_share_an_id_alone() {
     std::fs::remove_file(kb.root.join("a-copy.md")).unwrap();
     kb.inline();
     assert_eq!(frontmatter(&kb.file()), before);
+}
+
+/// The record for `a` made over `b` is older than the one in force, so it must not come back.
+#[test]
+fn marking_a_value_already_back_does_not_bring_back_an_older_one() {
+    let (bare, full) = (json!({"model": "m"}), json!({"model": "m", "b": "note"}));
+    let kb = Kb::new(&["prov.a", "prov.b"], "prov:\n  model: m\n  b: note\n");
+    kb.write_ledger(&[
+        moved("r-1", "a", json!("old"), &bare),
+        moved("r-2", "b", json!("note"), &bare),
+        moved("r-3", "a", json!("new"), &full),
+    ]);
+    assert_eq!(kb.get().meta_fields.unwrap()["prov"]["a"], "new");
+    kb.inline();
+    assert_eq!(frontmatter(&kb.file())["prov"]["a"], "new");
 }
 
 /// Writing `a` back gives the mapping the hash the record for `b` was made with.

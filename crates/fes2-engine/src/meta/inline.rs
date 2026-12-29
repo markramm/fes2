@@ -8,7 +8,9 @@ use crate::authz::ScopedLibrary;
 use crate::files::copy::copy_non_entry_files;
 use crate::files::lock::KbWriteLock;
 use crate::library::KbHandle;
-use crate::meta::inline_ledger::{ledger_with, settle_values_already_back, settle_values_back};
+use crate::meta::inline_ledger::{
+    ledger_with, settle_values_already_back, settle_values_back, Change,
+};
 use crate::meta::require_supported_meta_format_for_write;
 use crate::migrate::declared::{files_sharing_ledger, scan_duplicate_id_groups};
 use crate::migrate::io::{
@@ -88,7 +90,7 @@ pub fn inline_entry_markdown(
         res.changed |= patched.changed;
         res.content = patched.content;
         file = parse_entry_lenient(&res.content, entry_id)?.fields;
-        let settled = settle_values_back(&base, &file, &ledger, declared);
+        let settled = settle_values_back(&base, &file, Change::Ahead, &ledger, declared);
         ledger.extend(settled);
     }
     res.inlined_fields = inlined_fields.into_iter().collect();

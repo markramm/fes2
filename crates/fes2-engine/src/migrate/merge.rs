@@ -1,6 +1,6 @@
 //! Merges the records a migration makes into a ledger that already holds some.
 
-use crate::meta::inline_ledger::{is_restatement, restate_changed_mappings, source_key};
+use crate::meta::inline_ledger::{is_restatement, restate_changed_mappings, source_key, Change};
 use fes2_model::{extract_record_item_key, is_inlined_marker, live_meta_records, MetaRecord};
 use fes2_patch::parse_entry_lenient;
 use serde_json::Value;
@@ -58,6 +58,7 @@ fn drop_later_inlines(
     incoming_ids: &BTreeSet<&str>,
     incoming_live: &BTreeSet<String>,
 ) -> bool {
+    let live_before = live_ids(existing);
     let mut changed = false;
     let mut in_force = incoming_live.clone();
     existing.retain_mut(|rec| {
@@ -85,7 +86,28 @@ fn drop_later_inlines(
         changed |= named.len() != before;
         !named.is_empty() || before == 0
     });
-    changed
+    if !changed {
+        return false;
+    }
+    // A migrate after that inline recorded the same move again under a new id. The record put back
+    // in force already stands for it, so keeping both would repeat a list item.
+    let live = live_ids(existing);
+    let reopened: Vec<MetaRecord> = existing
+        .iter()
+        .filter(|r| live.contains(&r.id) && !live_before.contains(&r.id))
+        .cloned()
+        .collect();
+    for back in &reopened {
+        let again = existing.iter().position(|r| {
+            live_before.contains(&r.id)
+                && !incoming_ids.contains(r.id.as_str())
+                && is_same_move(r, back)
+        });
+        if let Some(pos) = again {
+            existing.remove(pos);
+        }
+    }
+    true
 }
 
 /// Adds the records one migration makes for an entry it changes from `before` to `after`.
@@ -104,7 +126,9 @@ pub(crate) fn add_moved_records(
             Some(parse_entry_lenient(text, entry_id).ok()?.fields)
         };
         match (fields(before), fields(after)) {
-            (Some(b), Some(a)) => restate_changed_mappings(&b, &a, &live_meta_records(existing)),
+            (Some(b), Some(a)) => {
+                restate_changed_mappings(&b, &a, Change::Ahead, &live_meta_records(existing))
+            }
             _ => Vec::new(),
         }
     };

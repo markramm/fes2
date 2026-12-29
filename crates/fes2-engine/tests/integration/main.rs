@@ -59,6 +59,8 @@ mod lossless_migrate_regressions;
 mod meta_inline_block_yaml;
 #[path = "../meta_inline_markers.rs"]
 mod meta_inline_markers;
+#[path = "../meta_inline_outputs.rs"]
+mod meta_inline_outputs;
 #[path = "../meta_sha256_anchors.rs"]
 mod meta_sha256_anchors;
 #[path = "../meta_symlink_utf8.rs"]

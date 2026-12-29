@@ -29,11 +29,21 @@ const DESCRIBING_KEYS: &[&str] = &[
     "restore",
 ];
 
+/// Which side of a change the entry file is on when the records are planned.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Change {
+    /// The caller is about to write it, so readers see the state before it.
+    Ahead,
+    /// An earlier run wrote it, so readers see the state after it.
+    Done,
+}
+
 /// Returns the records to append when `after` holds values that `base` lacks and `records` give.
 /// Empty when no record gave any of them.
 pub(crate) fn settle_values_back(
     base: &Fields,
     after: &Fields,
+    change: Change,
     records: &[MetaRecord],
     declared: &[MetaFieldDecl],
 ) -> Vec<MetaRecord> {
@@ -64,7 +74,7 @@ pub(crate) fn settle_values_back(
         .map(|a| a.field.as_str())
         .collect();
     out.extend(
-        restate_changed_mappings(base, after, &live)
+        restate_changed_mappings(base, after, change, &live)
             .into_iter()
             .filter(|r| source_key(r).is_some_and(|k| mappings.contains(root(k)))),
     );
@@ -82,7 +92,7 @@ pub(crate) fn settle_values_already_back(
     // Each pass retires a record, so there are never more passes than records.
     for _ in 0..records.len() {
         let base = without_values_already_back(file, &all, declared);
-        let new = settle_values_back(&base, file, &all, declared);
+        let new = settle_values_back(&base, file, Change::Done, &all, declared);
         if new.is_empty() {
             break;
         }
@@ -93,9 +103,13 @@ pub(crate) fn settle_values_already_back(
 
 /// Restates each record that gives a sub-key of a mapping under the mapping's new hash. The caller
 /// changes the mapping from `before` to `after`; without this those records would go stale.
+///
+/// A restatement goes to the end of the ledger and outranks every record before it. When the change
+/// is already done, a record under the new hash gives the value readers see, so that one stands.
 pub(crate) fn restate_changed_mappings(
     before: &Fields,
     after: &Fields,
+    change: Change,
     live: &[&MetaRecord],
 ) -> Vec<MetaRecord> {
     let mut out = Vec::new();
@@ -119,12 +133,18 @@ pub(crate) fn restate_changed_mappings(
         // An explicit null is not the value, so what it hides is kept.
         let in_file =
             |sub: &str| get_nested_key(new, &split_path(sub)).is_some_and(|v| !v.is_null());
+        let stands = |sub: &str| {
+            change == Change::Done
+                && live.iter().any(|r| {
+                    r.value_hash.as_ref().is_none_or(|h| *h == new_hash) && gives(r, field, sub)
+                })
+        };
         let single = key
             .split_once('.')
             .map(|(_, sub)| sub)
             .or_else(|| rec.data.get("subkey").and_then(Value::as_str));
         if let Some(sub) = single {
-            if !in_file(sub) && given_value(rec, &split_path(sub)).is_some() {
+            if !in_file(sub) && !stands(sub) && given_value(rec, &split_path(sub)).is_some() {
                 out.push(restated(rec, new_hash, &BTreeSet::new()));
             }
             continue;
@@ -139,7 +159,7 @@ pub(crate) fn restate_changed_mappings(
             .keys()
             .map(String::as_str)
             .filter(|k| !DESCRIBING_KEYS.contains(k))
-            .partition(|k| in_file(k));
+            .partition(|k| in_file(k) || stands(k));
         if !kept.is_empty() {
             out.push(restated(rec, new_hash, &gone));
         }
@@ -313,6 +333,16 @@ fn gives_sub_key(rec: &MetaRecord, field: &str, full: &str) -> bool {
         || (source_key(rec) == Some(field)
             && rec.data.get("subkey").and_then(Value::as_str)
                 == full.strip_prefix(field).and_then(|s| s.strip_prefix('.')))
+}
+
+/// `true` when `rec` gives a value for `field.sub`, in the shape `fes` or Pyrite writes.
+fn gives(rec: &MetaRecord, field: &str, sub: &str) -> bool {
+    if gives_sub_key(rec, field, &format!("{field}.{sub}")) {
+        return given_value(rec, &split_path(sub)).is_some();
+    }
+    rec.data.get("source_key").and_then(Value::as_str) == Some(field)
+        && !rec.data.contains_key("subkey")
+        && rec.data.get(sub).is_some_and(|v| !v.is_null())
 }
 
 fn given_value<'a>(rec: &'a MetaRecord, path: &[String]) -> Option<&'a Value> {
