@@ -12,6 +12,7 @@ use fes2_patch::{
     compute_blake3_hex, compute_stale_anchor_diff, evaluate_verification_with_superseded_layers,
     parse_entry_lenient, resolve_strict_jcs_field_value, ParsedEntry,
 };
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 pub(crate) fn truncate_body_lines(
@@ -68,9 +69,14 @@ fn build_kb_meta(
     declared: &[MetaFieldDecl],
 ) -> KbMetaView {
     let parsed = read_projected_file(handle, proj);
+    // Each lookup parses the frontmatter, and many records can be about one field.
+    let seen: RefCell<BTreeMap<String, Option<serde_json::Value>>> = RefCell::default();
     let hashed_value = |field: &str| {
         let parsed = parsed.as_ref()?;
-        resolve_strict_jcs_field_value(parsed, field).ok().flatten()
+        seen.borrow_mut()
+            .entry(field.to_owned())
+            .or_insert_with(|| resolve_strict_jcs_field_value(parsed, field).ok().flatten())
+            .clone()
     };
     let text = parsed.as_ref().map(|p| EntryText {
         raw: &p.raw,
