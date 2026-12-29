@@ -81,7 +81,10 @@ pub use meta::decl::{
     META_WRITER_TOKENS, NEVER_META_FIELDS, SOURCES_CLOSED_SPLIT_KEYS,
 };
 pub use meta::decl_tolerant::{parse_meta_field_list_tolerant, RefusedMetaDecl};
-pub use meta::kb_meta::{is_inlined_marker, live_meta_records, rebuild_kb_meta, KbMetaView};
+pub use meta::kb_meta::{
+    is_inlined_marker, live_meta_records, rebuild_kb_meta, rebuild_kb_meta_with_text, EntryText,
+    KbMetaView,
+};
 pub use meta::mapping::{mapping_record_data, MappingRecord};
 pub use meta::rebuild::{
     active_records_after_delete, extract_item_id, extract_list_item_key, extract_record_item_key,
