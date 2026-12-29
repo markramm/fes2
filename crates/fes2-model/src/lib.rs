@@ -82,8 +82,8 @@ pub use meta::decl::{
 };
 pub use meta::decl_tolerant::{parse_meta_field_list_tolerant, RefusedMetaDecl};
 pub use meta::kb_meta::{
-    is_inlined_marker, live_meta_records, rebuild_kb_meta, rebuild_kb_meta_with_text, EntryText,
-    KbMetaView,
+    is_inlined_marker, live_meta_records, rebuild_kb_meta, rebuild_kb_meta_with_text,
+    records_retired_by_inline, EntryText, KbMetaView,
 };
 pub use meta::mapping::{mapping_record_data, MappingRecord};
 pub use meta::rebuild::{
