@@ -2,7 +2,7 @@
 //! the old id, and embedded assets that were found beside the moved note.
 
 use crate::library::KbHandle;
-use crate::write::move_links::MoveTargetCtx;
+use crate::write::move_links::{resolves_to_moved_file, MoveTargetCtx};
 use crate::write::paths::{keep_records_hint, read_meta_file_bytes_safe};
 use crate::ScopedLibrary;
 use fes2_index::SqliteIndex;
@@ -26,7 +26,7 @@ pub(crate) fn move_warnings(
 ) -> Result<Vec<String>, FesError> {
     let mut out = Vec::new();
     out.extend(broken_frontmatter_refs(scoped, index, target, new_id)?);
-    out.extend(stranded_meta_ledger(target, new_id));
+    out.extend(stranded_meta_ledger(index, target, new_id));
     out.extend(assets_left_behind(target));
     Ok(out)
 }
@@ -52,7 +52,7 @@ fn broken_frontmatter_refs(
         let breaks = *broken.entry(r.target).or_insert_with_key(|written| {
             link_target_names_entry(written, target.old_id, target.old_rel)
                 && !link_target_names_entry(written, new_id, target.new_rel)
-                && index.resolve_link_target(kb_name, written).as_deref() == Some(target.old_id)
+                && resolves_to_moved_file(index, target, written)
         });
         if !breaks {
             continue;
@@ -77,8 +77,13 @@ fn broken_frontmatter_refs(
 }
 
 /// The ledger stays under the old id, so the moved entry no longer has its records.
-fn stranded_meta_ledger(target: &MoveTargetCtx<'_>, new_id: &str) -> Option<String> {
-    if new_id == target.old_id {
+fn stranded_meta_ledger(
+    index: &SqliteIndex,
+    target: &MoveTargetCtx<'_>,
+    new_id: &str,
+) -> Option<String> {
+    let id_owner = index.entry_rel_path(target.handle.name(), target.old_id);
+    if new_id == target.old_id || id_owner.as_deref() != Some(target.old_rel) {
         return None;
     }
     let old = EntryId::parse_lenient(target.old_id).ok()?;
@@ -112,11 +117,7 @@ fn assets_left_behind(target: &MoveTargetCtx<'_>) -> Vec<String> {
     for embed in &parsed.asset_embeds {
         let asset = embed.raw_path.strip_prefix("./").unwrap_or(&embed.raw_path);
         let beside_note = format!("{old_dir}{asset}");
-        if seen.insert(asset)
-            && !exists(asset)
-            && exists(&beside_note)
-            && !exists(&format!("{new_dir}{asset}"))
-        {
+        if seen.insert(asset) && !exists(asset) && exists(&beside_note) {
             out.push(format!(
                 "embedded asset '{asset}' on line {} is in the folder the note leaves; embed it as '{beside_note}'",
                 embed.line

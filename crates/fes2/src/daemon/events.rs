@@ -2,7 +2,7 @@
 //! kind of request, the KBs a subscriber must be able to read to receive it, and its payload.
 
 use fes2_engine::change_op;
-use fes2_model::{Outcome, Request};
+use fes2_model::{Outcome, Request, WriteOutcome};
 use serde_json::Value;
 
 #[derive(Clone, Debug)]
@@ -234,6 +234,15 @@ fn sanitized_event_payload(outcome: &Outcome) -> Value {
     }
 }
 
+/// A move reports links it changed, or could not change, in other KBs. The event's authz gate
+/// only checks the moved entry's KB, so those are left out.
+fn moved_event_payload(write: &WriteOutcome) -> Value {
+    let mut safe = write.clone();
+    safe.link_rewrites.retain(|rw| rw.kb == write.kb);
+    safe.warnings.clear();
+    serde_json::to_value(Outcome::Write(safe)).unwrap_or(Value::Null)
+}
+
 fn make_lease_event(kb: String, id: String, payload: Value) -> DaemonEvent {
     DaemonEvent::for_kb("lease.changed", kb, payload).with_id(Some(id))
 }
@@ -366,7 +375,12 @@ pub fn event_for_request(req: &Request, outcome: &Outcome) -> Option<DaemonEvent
             ))
         }
         name => outcome_kb(outcome).map(|kb| {
-            DaemonEvent::for_kb(name, kb, sanitized_event_payload(outcome))
+            let payload = if let (Outcome::Write(write), "entry.moved") = (outcome, name) {
+                moved_event_payload(write)
+            } else {
+                sanitized_event_payload(outcome)
+            };
+            DaemonEvent::for_kb(name, kb, payload)
                 .with_id(outcome_entry_id(outcome))
                 .with_changed_layers(outcome_changed_layers(outcome))
         }),
@@ -376,7 +390,42 @@ pub fn event_for_request(req: &Request, outcome: &Outcome) -> Option<DaemonEvent
 #[cfg(test)]
 mod tests {
     use super::event_for_request;
-    use fes2_model::{EpistemicState, Outcome, QueueUnparkRequest, Request, WriteOutcome};
+    use fes2_model::{
+        EpistemicState, LinkRewriteRecord, MoveRequest, Outcome, QueueUnparkRequest, Request,
+        WriteOutcome,
+    };
+
+    #[test]
+    fn a_move_event_does_not_name_other_kbs() -> Result<(), String> {
+        let Outcome::Write(mut write) = sample_write(true, false) else {
+            return Err("expected Write".to_owned());
+        };
+        for kb in ["kb", "secret"] {
+            write.link_rewrites.push(LinkRewriteRecord {
+                kb: kb.to_owned(),
+                path: format!("{kb}-ref.md"),
+                line: 1,
+                from: "old".to_owned(),
+                to: "new".to_owned(),
+            });
+        }
+        write.warnings.push("left a link in secret:x.md".to_owned());
+        let req = Request::Move(MoveRequest {
+            kb: None,
+            id: "t-1".to_owned(),
+            new_rel_path: "tasks/t-1.md".to_owned(),
+            expect_hash: None,
+            dry_run: false,
+            force: true,
+        });
+        let event = event_for_request(&req, &Outcome::Write(write)).ok_or("no event")?;
+        let text = event.payload.to_string();
+        assert!(
+            text.contains("kb-ref.md") && !text.contains("secret"),
+            "{text}"
+        );
+        Ok(())
+    }
 
     fn sample_write(changed: bool, dry_run: bool) -> Outcome {
         Outcome::Write(WriteOutcome {

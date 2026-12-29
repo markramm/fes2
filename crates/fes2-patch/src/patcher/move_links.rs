@@ -1,12 +1,12 @@
 //! Byte-span-preserving rewriter for wikilinks and relative Markdown links when an entry moves.
 //!
 //! Only the target span of each matching link changes; frontmatter, comments, anchors, aliases,
-//! code spans, fenced/indented code blocks, HTML comments, and untouched prose stay byte-for-byte
+//! code spans, fenced/indented code blocks, HTML comments that start a line, and untouched prose stay byte-for-byte
 //! identical.
 
 use crate::markdown_embeds::WikilinkSpan;
 use crate::markdown_file_links::{file_link_suffix_start, FileLinkSpan};
-use crate::markdown_links::MarkdownLinkRef;
+use crate::markdown_links::{unescape, MarkdownLinkRef};
 use crate::markdown_scan::scan_body_link_spans;
 use fes2_model::EntryId;
 
@@ -104,34 +104,22 @@ fn strip_md_ext(path: &str) -> &str {
     path
 }
 
-fn encode_bare_md_dest(path: &str) -> String {
+/// Percent-encodes what would end a link destination or change its meaning. Characters in `keep`
+/// stay as they are.
+fn encode_md_dest(path: &str, in_angles: bool, keep: &[char]) -> String {
     let mut out = String::with_capacity(path.len());
     for ch in path.chars() {
         match ch {
-            '%' => out.push_str("%25"),
-            '#' => out.push_str("%23"),
-            '?' => out.push_str("%3F"),
-            ' ' => out.push_str("%20"),
-            '\t' => out.push_str("%09"),
-            '(' => out.push_str("%28"),
-            ')' => out.push_str("%29"),
-            '<' => out.push_str("%3C"),
-            '>' => out.push_str("%3E"),
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
-fn encode_angle_md_dest(path: &str) -> String {
-    let mut out = String::with_capacity(path.len());
-    for ch in path.chars() {
-        match ch {
+            _ if keep.contains(&ch) => out.push(ch),
             '%' => out.push_str("%25"),
             '#' => out.push_str("%23"),
             '?' => out.push_str("%3F"),
             '<' => out.push_str("%3C"),
             '>' => out.push_str("%3E"),
+            ' ' if !in_angles => out.push_str("%20"),
+            '\t' if !in_angles => out.push_str("%09"),
+            '(' if !in_angles => out.push_str("%28"),
+            ')' if !in_angles => out.push_str("%29"),
             _ => out.push(ch),
         }
     }
@@ -176,6 +164,9 @@ fn rewrite_wikilink_span(
     let has_ext = has_md_extension(target);
     let stem = strip_md_ext(target);
     let id_changed = spec.old_id != spec.new_id;
+    if !id_changed && stem.eq_ignore_ascii_case(spec.old_id) {
+        return None;
+    }
     let names_old_path = stem.eq_ignore_ascii_case(strip_md_ext(spec.old_rel_path));
     let new_target = if !has_ext && id_changed && stem.eq_ignore_ascii_case(spec.old_id) {
         spec.new_id
@@ -216,15 +207,28 @@ fn own_link_after_move(link_path: &str, spec: &MoveLinkSpec<'_>) -> Option<Strin
     Some(relative_markdown_path(spec.new_rel_path, target_after))
 }
 
-/// `new_path`, percent-encoded for the link destination at `start..end`, followed by `suffix`.
-fn encode_destination(raw: &str, start: usize, new_path: &str, suffix: &str) -> String {
+/// Replaces the path in the link destination `raw_dest`, which starts at byte `start` of `raw`
+/// and is followed there by a `suffix_len`-byte query or fragment. `old_path` is the decoded old
+/// path. A `?` written bare stays bare, and so does a `%` that is not a readable escape.
+fn replace_destination_path(
+    raw: &str,
+    (start, end): (usize, usize),
+    suffix_len: usize,
+    old_path: &str,
+    new_path: &str,
+) -> Option<String> {
+    let raw_dest = raw.get(start..end)?;
+    let (raw_path, suffix) = raw_dest.split_at(raw_dest.len() - suffix_len);
+    let mut keep = Vec::new();
+    if raw_path.contains('?') {
+        keep.push('?');
+    }
+    if raw_path.contains('%') && unescape(raw_path) == old_path {
+        keep.push('%');
+    }
     let in_angles = start > 0 && raw.as_bytes().get(start - 1) == Some(&b'<');
-    let path = if in_angles {
-        encode_angle_md_dest(new_path)
-    } else {
-        encode_bare_md_dest(new_path)
-    };
-    format!("{path}{suffix}")
+    let replacement = format!("{}{suffix}", encode_md_dest(new_path, in_angles, &keep));
+    (replacement != raw_dest).then_some(replacement)
 }
 
 fn rewrite_markdown_link_span(
@@ -242,9 +246,11 @@ fn rewrite_markdown_link_span(
         return None;
     };
     let raw_dest = raw.get(link.target_byte_start..link.target_byte_end)?;
-    let suffix = raw_dest.find('#').map_or("", |pos| &raw_dest[pos..]);
-    let replacement = encode_destination(raw, link.target_byte_start, &new_rel, suffix);
-    (replacement != raw_dest).then_some(replacement)
+    let suffix_len = raw_dest.find('#').map_or(0, |pos| raw_dest.len() - pos);
+    let span = (link.target_byte_start, link.target_byte_end);
+    // Only the moved file's own links keep parts of the path they had.
+    let old_path = if is_moved_file { &link.path } else { "" };
+    replace_destination_path(raw, span, suffix_len, old_path, &new_rel)
 }
 
 /// Rewrites the moved file's link to an image or another file that is not an entry. A target
@@ -268,9 +274,9 @@ fn rewrite_file_link_span(
         new_rel.push('/');
     }
     let raw_dest = raw.get(link.target_byte_start..link.target_byte_end)?;
-    let suffix = &raw_dest[file_link_suffix_start(raw_dest)..];
-    let replacement = encode_destination(raw, link.target_byte_start, &new_rel, suffix);
-    (replacement != raw_dest).then_some(replacement)
+    let suffix_len = raw_dest.len() - file_link_suffix_start(raw_dest);
+    let span = (link.target_byte_start, link.target_byte_end);
+    replace_destination_path(raw, span, suffix_len, &link.path, &new_rel)
 }
 
 /// Rewrites every wikilink and relative Markdown link in `raw` affected by `spec`, preserving all
@@ -505,6 +511,40 @@ Code: `[[old]]` and `[x](../old.md)` stay.
         assert_eq!(
             res.content,
             "[root](./) [bare](.) [img](notes/img/) [out](../x/)\n"
+        );
+    }
+
+    #[test]
+    fn a_link_by_an_unchanged_id_is_left_alone_even_when_it_equals_the_old_path() {
+        let spec = MoveLinkSpec {
+            old_id: "foo",
+            new_id: "foo",
+            old_rel_path: "foo.md",
+            new_rel_path: "arch/foo.md",
+            ..ANY
+        };
+        let raw = "[[foo]] [[kb:foo|A]] [[foo.md]] [p](foo.md)\n";
+        let res = rewrite_links_for_moved_entry(raw, "kb", "a.md", false, &spec);
+        assert_eq!(
+            res.content,
+            "[[foo]] [[kb:foo|A]] [[foo.md]] [p](arch/foo.md)\n"
+        );
+    }
+
+    #[test]
+    fn own_links_keep_bare_queries_and_escapes_that_are_not_utf8() {
+        let spec = MoveLinkSpec {
+            old_id: "notes/o",
+            new_id: "a/b/o",
+            old_rel_path: "notes/o.md",
+            new_rel_path: "a/b/o.md",
+            ..ANY
+        };
+        let raw = "[a](../../x/caf%E9.png) [b](a.png?f=b.md) [c](50%.png) [d](a%3Fb%20c.png)\n";
+        let res = rewrite_links_for_moved_entry(raw, "kb", "notes/o.md", true, &spec);
+        assert_eq!(
+            res.content,
+            "[a](../../../x/caf%E9.png) [b](../../notes/a.png?f=b.md) [c](../../notes/50%.png) [d](../../notes/a%3Fb%20c.png)\n"
         );
     }
 }

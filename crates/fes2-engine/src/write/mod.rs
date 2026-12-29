@@ -5,6 +5,7 @@ pub(crate) mod delete_journal;
 pub(crate) mod lock;
 pub(crate) mod meta;
 pub(crate) mod move_links;
+pub(crate) mod move_locks;
 pub(crate) mod move_warnings;
 pub(crate) mod paths;
 
@@ -34,6 +35,7 @@ use crate::write::meta::{
 use crate::write::move_links::{
     apply_move_with_rewrites, plan_move_link_rewrites, render_move_dry_run_diff, MoveTargetCtx,
 };
+use crate::write::move_locks::{ensure_destination_free, lock_planned_kbs};
 use crate::write::paths::{
     archive_stale_meta_ledger, ensure_contained_parent_dir, ensure_entry_file_name,
     resolve_contained_md_path, validate_move_destination,
@@ -421,12 +423,7 @@ pub fn exec_move(
         req.force,
     )?;
     let new_abs = validate_move_destination(handle, &clean_id, &source_raw, &req.new_rel_path)?;
-    if std::fs::symlink_metadata(&new_abs).is_ok() {
-        return Err(FesError::new(
-            ErrorCode::DuplicateId,
-            format!("destination '{}' already exists", req.new_rel_path),
-        ));
-    }
+    ensure_destination_free(&new_abs, &req.new_rel_path)?;
     let normalized_dest = req.new_rel_path.replace('\\', "/");
     let source_cas_hash = hashes.content_hash.clone();
     let target = MoveTargetCtx {
@@ -439,7 +436,11 @@ pub fn exec_move(
         source_raw: &source_raw,
         source_cas_hash: &source_cas_hash,
     };
-    let plan = plan_move_link_rewrites(scoped, index, &target)?;
+    let mut plan = plan_move_link_rewrites(scoped, index, &target)?;
+    let mut guards = Vec::new();
+    if !req.dry_run {
+        (guards, plan) = lock_planned_kbs(scoped, index, &target, guard, plan)?;
+    }
     let after_hashes = if plan.moved_content_changed {
         compute_entry_hashes(&plan.moved_content)
     } else {
@@ -473,7 +474,7 @@ pub fn exec_move(
             link_rewrites: plan.link_records,
         });
     }
-    apply_move_with_rewrites(scoped, index, &target, guard, &plan)?;
+    apply_move_with_rewrites(scoped, index, &target, &guards, &plan)?;
     let scope = scoped.read_scope();
     let ep = compute_epistemic_summary(index, handle.name(), &plan.new_id, &scope)?;
 

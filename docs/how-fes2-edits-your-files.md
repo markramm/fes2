@@ -134,7 +134,7 @@ fes lint --summary --json
 
 ## 4. Moving Entries and Rewriting Links
 
-When you move an entry with `fes move <id> <new-path>`, FeS2 rewrites the body links below, by byte span. Everything else in each file stays byte-for-byte the same, including frontmatter, comments, code spans and fenced code blocks.
+When you move an entry with `fes move <id> <new-path>`, FeS2 rewrites the body links below, by byte span. Everything else in each file stays byte-for-byte the same, including frontmatter, code spans, code blocks, and HTML comments that start a line.
 
 - **Wikilinks:** `[[old]]`, `[[kb:old]]`, `[[old#heading]]`, `[[old^block]]`, and `[[old|alias]]` keep their `#heading`, `^block`, and `|alias`. A link is rewritten only if it resolved to the moved entry before the move. Qualified `[[kb:old]]` links in writable sibling KBs are rewritten too, and reported in `warnings` when the sibling KB is read-only.
 - **Relative Markdown links:** `[text](../old.md)` and `[text](../old.md#anchor)` are recomputed for each linking file's folder.
@@ -146,6 +146,6 @@ When you move an entry with `fes move <id> <new-path>`, FeS2 rewrites the body l
 - **Frontmatter references** that no longer resolve: `ref` and `ref_list` fields, `links[].target`, and the ends of a connecting entry. An entry without `id:` takes its id from its path, so moving it changes its id. Add `id:` before the move to keep the id.
 - **The meta ledger**, `.kb/meta/<encoded-id>.jsonl`, which stays under the old id when the id changes.
 - **Embedded assets** (`![[pic.png]]`) found in the folder the entry leaves.
-- **Files that link to the entry but could not be read as entries**, such as a file that is not UTF-8 or has broken frontmatter.
+- **Files that link to the entry but are not indexed as entries**: a `README.md`, a file that is not UTF-8, or one with broken frontmatter.
 
 Reference definitions (`[x]: old.md`) and HTML links (`<a href="old.md">`, `<img src="a.png">`) are neither rewritten nor reported.

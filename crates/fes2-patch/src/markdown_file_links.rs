@@ -18,18 +18,21 @@ pub(crate) struct FileLinkSpan {
     pub(crate) target_byte_end: usize,
 }
 
-pub(crate) fn scan_line_file_links(line: &RawLine<'_>) -> Vec<FileLinkSpan> {
-    let mut out = Vec::new();
-    scan_range(line, 0, line.text.len(), &mut out);
-    out
-}
+/// How deep to look for links inside link labels. `[![alt](a.png)](b.pdf)` needs one level.
+const MAX_LABEL_DEPTH: usize = 4;
 
-/// Scans `from..to` of the line. A link's label is scanned too: `[![alt](a.png)](b.pdf)`.
-fn scan_range(line: &RawLine<'_>, from: usize, to: usize, out: &mut Vec<FileLinkSpan>) {
+pub(crate) fn scan_line_file_links(line: &RawLine<'_>) -> Vec<FileLinkSpan> {
     let text = line.text;
     let bytes = text.as_bytes();
-    let mut i = from;
-    while i < to {
+    let mut out = Vec::new();
+    // The labels around `i`: where each closes, and where scanning goes on after it.
+    let mut labels: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if let Some((_, resume)) = labels.pop_if(|(close, _)| *close <= i) {
+            i = i.max(resume);
+            continue;
+        }
         match bytes[i] {
             b'`' => {
                 let run = bytes[i..].iter().take_while(|&&b| b == b'`').count();
@@ -40,21 +43,29 @@ fn scan_range(line: &RawLine<'_>, from: usize, to: usize, out: &mut Vec<FileLink
             }
             b'[' if text[i..].starts_with("[[") => i += 2,
             b'[' if !is_escaped(bytes, i) => {
-                let link = label_end(bytes, i)
-                    .filter(|&close| bytes.get(close + 1) == Some(&b'('))
-                    .and_then(|close| Some((close, destination(text, close + 2)?)));
-                let Some((close, (start, end, link_end))) = link else {
+                let Some(close) = label_end(bytes, i) else {
                     i += 1;
                     continue;
                 };
-                scan_range(line, i + 1, close, out);
-                let is_image = i > 0 && bytes[i - 1] == b'!' && !is_escaped(bytes, i - 1);
-                out.extend(to_file_link(line, start, end, is_image));
-                i = link_end + 1;
+                let mut resume = close + 1;
+                if bytes.get(close + 1) == Some(&b'(') {
+                    if let Some((start, end, link_end)) = destination(text, close + 2) {
+                        let is_image = i > 0 && bytes[i - 1] == b'!' && !is_escaped(bytes, i - 1);
+                        out.extend(to_file_link(line, start, end, is_image));
+                        resume = link_end + 1;
+                    }
+                }
+                if labels.len() < MAX_LABEL_DEPTH {
+                    labels.push((close, resume));
+                    i += 1;
+                } else {
+                    i = resume;
+                }
             }
             _ => i += 1,
         }
     }
+    out
 }
 
 fn to_file_link(
@@ -130,8 +141,8 @@ mod tests {
         assert_eq!(
             found("[![a](a.png)](b.pdf) [![c](c.png)](note.md) ![n](note.md)"),
             vec![
-                pair("a.png", "a.png"),
                 pair("b.pdf", "b.pdf"),
+                pair("a.png", "a.png"),
                 pair("c.png", "c.png"),
                 pair("note.md", "note.md"),
             ]
@@ -143,5 +154,11 @@ mod tests {
         let line = "[m](a.md#h) [u](https://x.org/a.png) [r](/a.png) [h](#top) `![c](c.png)` \
                     \\[e](e.png) [[w]] [no](a b) [p](data:image/png;base64,AA)";
         assert_eq!(found(line), Vec::new());
+    }
+
+    #[test]
+    fn deeply_nested_labels_do_not_exhaust_the_stack() {
+        let line = format!("{}{}", "[a".repeat(20_000), "](p.png)".repeat(20_000));
+        assert!(!found(&line).is_empty());
     }
 }

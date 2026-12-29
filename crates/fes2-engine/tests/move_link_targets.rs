@@ -151,6 +151,7 @@ Kept: ![vault](img/a.png) [gone](nowhere.pdf) [web](https://x.org/a.png) [top](/
 fn an_embedded_asset_found_beside_the_moved_note_is_reported() -> TestResult {
     let f = fixture(&[
         ("notes/pic.png", "png"),
+        ("archive/pic.png", "another picture"),
         ("assets/ok.png", "png"),
         (
             "notes/old.md",
@@ -240,6 +241,7 @@ fn a_linking_file_that_is_not_a_readable_entry_is_reported() -> TestResult {
     let f = fixture(&[
         ("old.md", &note(None, "Moved.")),
         ("broken.md", "---\ntitle: [unclosed\n---\nSee [[old]].\n"),
+        ("README.md", "See [o](old.md).\n"),
         ("unrelated.md", "---\ntitle: [unclosed\n---\nNothing.\n"),
     ])?;
     write(
@@ -248,7 +250,7 @@ fn a_linking_file_that_is_not_a_readable_entry_is_reported() -> TestResult {
         b"---\ntitle: L\n---\nCaf\xe9 [o](old.md).\n",
     )?;
     let out = f.relocate("old", "arch/new.md")?;
-    for rel in ["kb:broken.md", "kb:latin1.md"] {
+    for rel in ["kb:README.md", "kb:broken.md", "kb:latin1.md"] {
         assert!(
             out.warnings.iter().any(|w| w.contains(rel)),
             "missing {rel}: {out:?}"
@@ -270,5 +272,101 @@ fn a_file_that_shares_its_id_with_another_has_its_links_rewritten_too() -> TestR
     for rel in ["a.md", "b.md"] {
         assert!(f.read(rel)?.contains("See [[arch/new]]."), "{rel}");
     }
+    Ok(())
+}
+
+#[test]
+fn moving_a_file_whose_id_belongs_to_another_file_keeps_that_files_links() -> TestResult {
+    let reference = note(None, "See [[old]].");
+    let f = fixture(&[
+        ("a/thing.md", &note(Some("old"), "Owns the id.")),
+        ("old.md", &note(None, "Moved.")),
+        ("ref.md", &reference),
+    ])?;
+    f.relocate("old.md", "arch/new.md")?;
+    assert_eq!(f.read("ref.md")?, reference);
+    Ok(())
+}
+
+fn library(kbs: &[(&str, &str)]) -> Result<(TempDir, Engine), Box<dyn Error>> {
+    let tmp = TempDir::new()?;
+    let mut toml = String::from("library = \"multi\"\n\n[kbs]\n");
+    for (name, folder) in kbs {
+        let dir = tmp.path().join(folder);
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(
+            dir.join("kb.yaml"),
+            SCHEMA.replace("name: kb", &format!("name: {folder}")),
+        )?;
+        toml.push_str(&format!("{name} = \"{folder}\"\n"));
+    }
+    std::fs::write(tmp.path().join(".fes2-library.toml"), toml)?;
+    let eng = Engine::new(tmp.path()).with_cache_dir(tmp.path().join("cache"));
+    Ok((tmp, eng))
+}
+
+fn move_in(kb: &str, id: &str, dest: &str) -> Request {
+    Request::Move(MoveRequest {
+        kb: Some(kb.into()),
+        id: id.into(),
+        new_rel_path: dest.into(),
+        expect_hash: None,
+        dry_run: false,
+        force: true,
+    })
+}
+
+#[test]
+fn a_kb_mounted_under_two_names_is_locked_and_rewritten_once() -> TestResult {
+    let (tmp, eng) = library(&[("a", "main"), ("b", "main")])?;
+    let main = tmp.path().join("main");
+    write(&main, "old.md", note(None, "Moved.").as_bytes())?;
+    write(&main, "ref.md", note(None, "See [[a:old]].").as_bytes())?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let done = eng.execute(move_in("a", "old", "arch/new.md"));
+        let _ = tx.send(done.map(|_| ()).map_err(|e| e.message));
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(60))??;
+    assert!(std::fs::read_to_string(main.join("ref.md"))?.contains("See [[a:arch/new]]."));
+    Ok(())
+}
+
+#[test]
+fn a_link_written_while_the_move_waits_for_a_lock_is_rewritten() -> TestResult {
+    let (tmp, eng) = library(&[("asib", "asib"), ("zmain", "zmain")])?;
+    let (asib, zmain) = (tmp.path().join("asib"), tmp.path().join("zmain"));
+    write(&zmain, "old.md", note(None, "Moved.").as_bytes())?;
+    write(&asib, "ref.md", note(None, "See [[zmain:old]].").as_bytes())?;
+    eng.execute(Request::Lint(LintRequest::default()))?;
+
+    std::fs::create_dir_all(asib.join(".kb"))?;
+    let lock = std::fs::File::create(asib.join(".kb/.write.lock"))?;
+    lock.lock()?;
+    let mover = std::thread::spawn(move || {
+        eng.execute(move_in("zmain", "old", "arch/new.md"))
+            .map(|_| ())
+            .map_err(|e| e.message)
+    });
+    // The move lets go of its own KB's lock only after planning, while it waits for `asib`.
+    let own_lock = zmain.join(".kb/.write.lock");
+    let started = std::time::Instant::now();
+    let mut was_held = false;
+    loop {
+        assert!(started.elapsed().as_secs() < 60, "move never waited");
+        if let Ok(file) = std::fs::File::open(&own_lock) {
+            match file.try_lock() {
+                // After five seconds the move is waiting, even if its lock was never seen held.
+                Ok(()) if was_held || started.elapsed().as_secs() >= 5 => break,
+                Ok(()) => {}
+                Err(_) => was_held = true,
+            }
+        }
+        std::thread::yield_now();
+    }
+    write(&zmain, "late.md", note(None, "See [[old]].").as_bytes())?;
+    lock.unlock()?;
+    mover.join().map_err(|_| "move panicked")??;
+    assert!(std::fs::read_to_string(zmain.join("late.md"))?.contains("See [[arch/new]]."));
     Ok(())
 }

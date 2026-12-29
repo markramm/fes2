@@ -5,6 +5,7 @@
 use crate::files::atomic::{atomic_write_str, sync_dir};
 use crate::files::lock::KbWriteLock;
 use crate::library::KbHandle;
+use crate::write::move_locks::kb_folder;
 use crate::write::move_warnings::{kb_file_exists, move_warnings};
 use crate::write::paths::{ensure_contained_parent_dir, resolve_contained_md_path};
 use crate::ScopedLibrary;
@@ -103,8 +104,7 @@ pub(crate) fn plan_move_link_rewrites(
         }
     }
 
-    let resolves_to_moved =
-        |link: &str| index.resolve_link_target(kb_name, link).as_deref() == Some(target.old_id);
+    let resolves_to_moved = |link: &str| resolves_to_moved_file(index, target, link);
     let file_exists = |rel: &str| kb_file_exists(target.handle, rel);
     let spec = MoveLinkSpec {
         moved_kb: kb_name,
@@ -142,11 +142,17 @@ pub(crate) fn plan_move_link_rewrites(
     let cross_kb_relevant = target.old_id != new_id
         || !strip_md_ext(target.old_rel).eq_ignore_ascii_case(strip_md_ext(target.new_rel));
     if cross_kb_relevant {
-        for sib in scoped.authorized_handles(Capability::Read) {
-            if sib.name() == kb_name {
+        let is_writable =
+            |kb: &KbHandle| !kb.is_read_only() && scoped.permits(kb.name(), Capability::Write);
+        let mut siblings = scoped.authorized_handles(Capability::Read);
+        // Of two names for one folder, use the one that can be written.
+        siblings.sort_by_key(|kb| !is_writable(kb));
+        let mut scanned = BTreeSet::from([kb_folder(target.handle)]);
+        for sib in siblings {
+            if !scanned.insert(kb_folder(sib)) {
                 continue;
             }
-            let writable = !sib.is_read_only() && scoped.permits(sib.name(), Capability::Write);
+            let writable = is_writable(sib);
             scan_kb_for_rewrites(sib, index, None, &spec, writable, &mut acc)?;
         }
     }
@@ -166,6 +172,17 @@ pub(crate) fn plan_move_link_rewrites(
         link_records: acc.records,
         warnings: acc.warnings,
     })
+}
+
+/// Whether `link` resolves to the file being moved, and not to another file with the same id.
+pub(crate) fn resolves_to_moved_file(
+    index: &SqliteIndex,
+    target: &MoveTargetCtx<'_>,
+    link: &str,
+) -> bool {
+    let kb = target.handle.name();
+    index.resolve_link_target(kb, link).as_deref() == Some(target.old_id)
+        && index.entry_rel_path(kb, target.old_id).as_deref() == Some(target.old_rel)
 }
 
 /// Whether `[[new path]]` would not find the moved entry: an entry id wins over a path, and some
@@ -250,7 +267,7 @@ fn unread_file_warning(kb: &KbHandle, rel_path: &str, err: &FesError) -> String 
     )
 }
 
-/// Files that sync could not index (not UTF-8, or broken frontmatter) are left alone; the ones
+/// READMEs, and files that sync could not index (not UTF-8, or broken frontmatter), are left alone; the ones
 /// that link to the moved entry are reported.
 fn warn_of_links_in_unindexed_files(
     kb: &KbHandle,
@@ -258,7 +275,10 @@ fn warn_of_links_in_unindexed_files(
     spec: &MoveLinkSpec<'_>,
     acc: &mut ScanAcc,
 ) -> Result<(), FesError> {
-    for rel_path in index.list_corrupt_files(kb.name())? {
+    let mut unindexed = index.list_corrupt_files(kb.name())?;
+    let readmes = fes2_index::readme_files(kb.root_dir(), kb.schema())?;
+    unindexed.extend(readmes.into_iter().map(|(rel_path, _)| rel_path));
+    for rel_path in unindexed {
         let read = resolve_contained_md_path(kb, &rel_path, "linking file").and_then(|abs| {
             std::fs::read(abs).map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))
         });
@@ -273,7 +293,7 @@ fn warn_of_links_in_unindexed_files(
         let found = rewrite_links_for_moved_entry(&text, kb.name(), &rel_path, false, spec);
         if found.changed {
             acc.warnings.push(format!(
-                "left {} link(s) to the moved entry unchanged in '{}:{rel_path}', which is not a readable entry",
+                "left {} link(s) to the moved entry unchanged in '{}:{rel_path}', which is not indexed as an entry",
                 found.rewrites.len(),
                 kb.name()
             ));
@@ -303,18 +323,18 @@ pub(crate) fn render_move_dry_run_diff(
     diff
 }
 
-/// Applies the move and all planned link rewrites under sorted KB locks with per-file CAS checks.
+/// Applies the move and all planned link rewrites with per-file CAS checks. `_guards` are the locks
+/// of every KB the plan changes.
 /// If any step fails partway, syncs already-touched KBs and returns an error naming every file
 /// already changed on disk.
 pub(crate) fn apply_move_with_rewrites(
     scoped: &ScopedLibrary<'_>,
     index: &mut SqliteIndex,
     target: &MoveTargetCtx<'_>,
-    initial_guard: KbWriteLock,
+    _guards: &[KbWriteLock],
     plan: &MoveRewritePlan,
 ) -> Result<(), FesError> {
     let kb_name = target.handle.name();
-    let _guards = acquire_sorted_move_locks(scoped, target, initial_guard, plan)?;
 
     for rw in &plan.linking_rewrites {
         verify_linking_file_cas(rw, &[])?;
@@ -392,49 +412,6 @@ pub(crate) fn apply_move_with_rewrites(
         index.discard_held_found_change(kb_name, target.old_id);
     }
     Ok(())
-}
-
-fn acquire_sorted_move_locks(
-    scoped: &ScopedLibrary<'_>,
-    target: &MoveTargetCtx<'_>,
-    initial_guard: KbWriteLock,
-    plan: &MoveRewritePlan,
-) -> Result<Vec<KbWriteLock>, FesError> {
-    let mut needed_kbs: BTreeSet<String> = BTreeSet::new();
-    needed_kbs.insert(target.handle.name().to_owned());
-    for rw in &plan.linking_rewrites {
-        needed_kbs.insert(rw.kb.clone());
-    }
-    if needed_kbs.len() <= 1 {
-        return Ok(vec![initial_guard]);
-    }
-    drop(initial_guard);
-    let mut guards = Vec::with_capacity(needed_kbs.len());
-    for kb_name in &needed_kbs {
-        let h = scoped.resolve_kb_for(Some(kb_name), Capability::Write)?;
-        guards.push(KbWriteLock::acquire(h)?);
-    }
-    let disk_src = target.handle.read_entry_raw(target.old_rel)?;
-    let disk_hash = compute_blake3_hex(disk_src.as_bytes());
-    if disk_hash != target.source_cas_hash {
-        return Err(FesError::new(
-            ErrorCode::Conflict,
-            format!(
-                "entry '{}:{}' changed concurrently before move (expected {}, found {})",
-                target.handle.name(),
-                target.old_rel,
-                target.source_cas_hash,
-                disk_hash
-            ),
-        ));
-    }
-    if std::fs::symlink_metadata(target.new_abs).is_ok() {
-        return Err(FesError::new(
-            ErrorCode::DuplicateId,
-            format!("destination '{}' already exists", target.new_rel),
-        ));
-    }
-    Ok(guards)
 }
 
 fn verify_linking_file_cas(rw: &PlannedFileRewrite, applied: &[String]) -> Result<(), FesError> {
