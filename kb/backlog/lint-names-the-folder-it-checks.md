@@ -24,7 +24,7 @@ tags:
 From an uncoached first-use test on 2026-12-29. The task was a nightly script that checks a list of folders and must never report a folder as fine when it was not checked. It took about 45 lines, most of them working around `lint`:
 
 - **It can check another KB.** `fes -C recipes/sub lint`, where `sub` is an existing folder with no KB, checks `recipes` and exits 0. With a default library configured, a folder outside any KB gets that library checked, also with exit 0. `create` picks its target the same way.
-- **It does not say what it checked.** No output format of `lint` gives the KB's path; only `status --json` does.
+- **It does not say what it checked.** No output format of `lint` gives the KB's path; you have to ask `status --json` or `library which`.
 - **Checking nothing passes.** An empty KB, or one whose `kb.yaml` is a zero-byte file, gives `checked=0` and exit 0. So does a library with one unreadable KB and one empty KB.
 
 `refuse-a-directory-that-does-not-exist` covers folders that do not exist. This is about folders that do. Finding the KB from a folder inside it is useful when a person runs `fes`, so this does not ask to remove it.
