@@ -3,9 +3,9 @@
 #![allow(clippy::expect_used, clippy::panic)]
 
 use fes2_model::{
-    compute_object_split_value_hash, encode_meta_filename_str, ledger_casefold_key,
-    parse_and_validate_meta_field_list, parse_meta_jsonl_tolerant, parse_yaml12_frontmatter,
-    read_adr0055_ledger_name, rebuild_kb_meta, rebuild_meta_fields, LedgerNameKind,
+    encode_meta_filename_str, ledger_casefold_key, parse_and_validate_meta_field_list,
+    parse_meta_jsonl_tolerant, parse_yaml12_frontmatter, read_adr0055_ledger_name, rebuild_kb_meta,
+    rebuild_meta_fields, LedgerNameKind,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -287,10 +287,15 @@ fn superseded_record_is_history_on_declarable_field() {
     );
 }
 
-#[test]
-fn map_split_file_override_reports_both_and_history_and_attaches_siblings() {
-    let entry_raw = "---\nid: e1\ntype: claim\ntitle: Map Split\nprovenance:\n  model: m1\n  agent_confidence: ~\n---\nBody.\n";
-    let (fm, body) = split_entry_frontmatter_and_body(entry_raw);
+/// Rebuilds one entry whose `provenance` mapping is `provenance_yaml`, with one record that gives
+/// both declared sub-keys and was recorded over `hashed`.
+fn rebuild_map_split(
+    provenance_yaml: &str,
+    hashed: serde_json::Value,
+) -> (fes2_model::KbMetaView, fes2_model::RebuiltMetaFields) {
+    let entry_raw =
+        format!("---\nid: e1\ntype: claim\ntitle: Map Split\n{provenance_yaml}---\nBody.\n");
+    let (fm, body) = split_entry_frontmatter_and_body(&entry_raw);
     let decls = parse_and_validate_meta_field_list(
         "rebuild",
         &[
@@ -299,26 +304,85 @@ fn map_split_file_override_reports_both_and_history_and_attaches_siblings() {
         ],
     )
     .expect("decls");
-    let stripped_hash = compute_object_split_value_hash(
-        fm.get("provenance"),
-        &[
-            vec!["agent_confidence".to_owned()],
-            vec!["review_note".to_owned()],
-        ],
-    )
-    .expect("stripped hash");
-    let ledger = format!(
-        "{{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"a\",\"kind\":\"verification\",\"target\":\"field:provenance\",\"note\":\"\",\"value_hash\":\"{stripped_hash}\",\"data\":{{\"source_key\":\"provenance\",\"agent_confidence\":0.9,\"review_note\":\"checked\"}}}}\n"
+    let hash = fes2_model::compute_field_value_hash("provenance", &hashed).expect("hash");
+    let kb_line = format!(
+        "{{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"a\",\"kind\":\"verification\",\"target\":\"field:provenance\",\"note\":\"\",\"value_hash\":\"{hash}\",\"data\":{{\"source_key\":\"provenance\",\"agent_confidence\":0.9,\"review_note\":\"checked\"}}}}\n"
     );
-    let parsed = parse_meta_jsonl_tolerant(&ledger);
-    let got = rebuild_kb_meta(&fm, &body, &parsed.all_records, &decls);
-    assert!(got.stale.is_empty(), "stripped hash must match: {got:?}");
-    assert_eq!(got.both, vec!["provenance.agent_confidence"]);
-    assert_eq!(got.history, vec!["r-1"]);
-    assert_eq!(
-        serde_json::to_value(&got.fields).expect("fields"),
-        serde_json::json!({ "provenance": { "review_note": "checked" } })
+    let fes_line = format!(
+        "{{\"id\":\"r-2\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"a\",\"kind\":\"comment\",\"target\":\"field:provenance\",\"note\":\"\",\"value_hash\":\"{hash}\",\"data\":{{\"source_key\":\"provenance.review_note\",\"subkey\":\"review_note\",\"value\":\"checked\"}}}}\n"
     );
+    let view = rebuild_kb_meta(
+        &fm,
+        &body,
+        &parse_meta_jsonl_tolerant(&kb_line).all_records,
+        &decls,
+    );
+    let fields = rebuild_meta_fields(
+        &fm,
+        &parse_meta_jsonl_tolerant(&fes_line).all_records,
+        &decls,
+    );
+    (view, fields)
+}
+
+/// ADR-0055 3.2: a mapping has no closed split list, so its hash covers every key in the file,
+/// declared or not, and a declaration never changes it.
+#[test]
+fn map_split_file_override_reports_both_and_history_and_attaches_siblings() {
+    use serde_json::json;
+    for (yaml, whole) in [
+        (
+            "provenance:\n  model: m1\n  agent_confidence: ~\n",
+            json!({"model": "m1", "agent_confidence": null}),
+        ),
+        (
+            "provenance:\n  model: m1\n  agent_confidence: 0.5\n",
+            json!({"model": "m1", "agent_confidence": 0.5}),
+        ),
+    ] {
+        let (got, fields) = rebuild_map_split(yaml, whole);
+        assert!(got.stale.is_empty(), "{yaml}: {got:?}");
+        assert_eq!(got.both, vec!["provenance.agent_confidence"], "{yaml}");
+        assert_eq!(got.history, vec!["r-1"], "{yaml}");
+        assert_eq!(
+            serde_json::to_value(&got.fields).expect("fields"),
+            json!({ "provenance": { "review_note": "checked" } }),
+            "{yaml}"
+        );
+        assert!(fields.stale_records.is_empty(), "{yaml}");
+        assert_eq!(
+            fields.fields["provenance"]["review_note"], "checked",
+            "{yaml}"
+        );
+    }
+
+    let (got, fields) = rebuild_map_split("provenance:\n  model: m1\n", json!({"model": "m1"}));
+    assert!(got.stale.is_empty() && got.both.is_empty(), "{got:?}");
+    assert!(fields.stale_records.is_empty());
+}
+
+#[test]
+fn map_split_record_is_stale_when_hash_omits_file_keys_or_mapping_is_absent() {
+    use serde_json::json;
+    for (yaml, hashed) in [
+        (
+            "provenance:\n  model: m1\n  agent_confidence: ~\n",
+            json!({"model": "m1"}),
+        ),
+        (
+            "provenance:\n  model: m1\n  agent_confidence: 0.5\n",
+            json!({"model": "m1"}),
+        ),
+        ("", json!({})),
+        ("provenance: text\n", json!({})),
+    ] {
+        let (got, fields) = rebuild_map_split(yaml, hashed);
+        assert_eq!(got.stale, vec!["r-1"], "{yaml:?}: {got:?}");
+        assert!(got.both.is_empty() && got.history.is_empty(), "{yaml:?}");
+        assert!(got.fields.is_empty(), "{yaml:?}");
+        assert_eq!(fields.stale_records.len(), 1, "{yaml:?}");
+        assert_eq!(fields.stale_records[0].record_id, "r-2");
+    }
 }
 
 #[test]

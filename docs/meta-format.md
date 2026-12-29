@@ -189,9 +189,9 @@ value_hash = "sha256:" + lowercase_hex(SHA-256(utf8(JCS(normalized_value))))
 Before canonicalizing a list item for `value_hash`:
 - For **`sources[]`** items (JSON objects): strip all closed split-list keys (`verified`, `verified_date`, `verified_by`, `archive_url`, `confidence`) before calling JCS + SHA-256.
 - For **`claims[]`** items (JSON objects): strip all closed split-list keys (`outcome`, `checked`, `read`, `found_by`, `verified_by`) before calling JCS + SHA-256.
-- For dotted object splits (e.g. `provenance.agent_confidence`): strip the declared sub-keys for that parent object before calling JCS + SHA-256 (if all keys were stripped, hash `{}`).
+- For **mappings** with declared sub-keys (e.g. `provenance.agent_confidence`): strip nothing. A mapping has no closed split-list, so the hash covers every key the file holds, declared or not.
 
-Because the entire closed split-list is excluded, editing `kb.yaml`'s `meta_fields` to add or remove a split sub-key **never turns existing meta records stale**.
+Because the hash depends only on the file and the closed split-lists, editing `kb.yaml`'s `meta_fields` to add or remove a split sub-key **never turns existing meta records stale**.
 
 ---
 
@@ -243,7 +243,7 @@ Because the entire closed split-list is excluded, editing `kb.yaml`'s `meta_fiel
      - If fresh, merge each declared `subkey` present in `record.data` into the corresponding rebuilt item (`rebuild_meta_fields` omits explicit `null` sub-key values; `kb_meta` preserves them). Whenever the file item already carries `subkey` (including explicit `null`), the file's value wins: `<field>[<idx>].<subkey>` is reported under `both`, the record is reported under `history`, and any other non-overridden sub-keys on the same record still attach.
    - **Unknown != `false`:** If a declared split sub-key has no fresh meta record (and is absent in frontmatter), **omit the key completely**. Never fabricate `false` or `"unverified"`.
 5. **Dotted object sub-keys (`<field>.<subkey>`):**
-   - Compute `expected` over `frontmatter[field]` with declared sub-keys stripped (or `{}` if absent).
+   - Compute `expected` over the whole of `frontmatter[field]`, including any declared sub-key still in the file. If the field is absent or not a mapping, the record is **stale**.
    - Check `record.value_hash == expected` (report stale and exclude on mismatch), then merge fresh sub-key values into a cloned view of `frontmatter[field]`. Whenever the file object already carries a declared sub-key (including explicit `null`), the file's value wins, the path is reported under `both`, and the record is reported under `history`.
 
 ---
@@ -252,10 +252,12 @@ Because the entire closed split-list is excluded, editing `kb.yaml`'s `meta_fiel
 
 - **Move-only-declared (`fes migrate`):**
   - Moves **only** fields/sub-keys declared in `kb.yaml` `meta_fields:`.
+  - Leaves a mapping in the file, with a warning, when moving its declared sub-keys would empty it: the records would have no value to be checked against.
   - A KB with no `meta_fields:` moves zero frontmatter fields, keeps `version:` unchanged (`1` stays `1`), and leaves untouched entry bytes identical.
   - Preserves numeric `priority` (e.g. `1..=10`) as `type: number` and declares every observed field on every type (reporting fields seen on `< 3` entries as `rare_fields`).
 - **Inverse (`fes meta inline` / `fes migrate --inline`):**
   - Runs `rebuild_meta_fields` and byte-preservingly patches rebuilt declared fields/sub-keys back into entry frontmatter.
+  - Also restores a mapping that an earlier `fes migrate` removed after moving out its last key. Those records hold the hash of `{}`, and every other reader reports them as **stale**.
   - Extract followed by `inline` round-trips every entry (split `sources[]`/`claims[]`, list/mapping/string pass logs, dotted object sub-keys, and entries with no declared fields) to an equal parsed YAML/JSON value.
 - **Safe bounded-read writeback (`fes patch` whole-field `Set`):**
   - When replacing a list field that has declared split sub-keys or active item meta records:

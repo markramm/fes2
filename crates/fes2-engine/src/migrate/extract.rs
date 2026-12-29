@@ -10,8 +10,8 @@ use crate::migrate::records::{
 };
 use chrono::{DateTime, Utc};
 use fes2_model::{
-    compute_item_value_hash, compute_object_split_value_hash, extract_item_id,
-    extract_list_item_key, extract_source_ref, remove_nested_key, EntryId, ErrorCode, FesError,
+    compute_field_value_hash, compute_item_value_hash, extract_item_id, extract_list_item_key,
+    extract_source_ref, get_nested_key, remove_nested_key, EntryId, ErrorCode, FesError,
     MetaFieldDecl, MetaKind, MetaRecord, PatchOp,
 };
 use fes2_patch::{apply_patch_ops, try_surgical_strip_list_item_subkeys};
@@ -85,7 +85,7 @@ pub fn extract_declared_meta_from_markdown(
                 ));
                 continue;
             }
-            extract_object_split_field(field, paths, fm_map, entry_ts, &mut acc)?;
+            extract_object_split_field(eid, field, paths, fm_map, entry_ts, &mut acc)?;
         }
     }
 
@@ -343,6 +343,7 @@ fn infer_split_record_kind_and_verdict(
 }
 
 fn extract_object_split_field(
+    eid: &str,
     field: &str,
     paths: &[Vec<String>],
     fm_map: &BTreeMap<String, Value>,
@@ -355,16 +356,24 @@ fn extract_object_split_field(
     let mut remaining = orig.clone();
     let mut extracted: Vec<(String, Value)> = Vec::new();
     for path in paths {
+        // An explicit null is not a value to record, so it stays in the file.
+        if get_nested_key(&remaining, path).is_none_or(Value::is_null) {
+            continue;
+        }
         if let Some(val) = remove_nested_key(&mut remaining, path) {
-            if !val.is_null() {
-                extracted.push((path.join("."), val));
-            }
+            extracted.push((path.join("."), val));
         }
     }
     if extracted.is_empty() {
         return Ok(());
     }
-    let value_hash = compute_object_split_value_hash(Some(&remaining), paths)?;
+    if remaining.as_object().is_some_and(serde_json::Map::is_empty) {
+        acc.warnings.push(format!(
+            "entry '{eid}': every key of '{field}' is declared meta; moving them would leave an empty mapping that its records could not be checked against, so '{field}' stays in the file"
+        ));
+        return Ok(());
+    }
+    let value_hash = compute_field_value_hash(field, &remaining)?;
     let target = format!("field:{field}");
     for (sub_joined, val) in extracted {
         let full_key = format!("{field}.{sub_joined}");
@@ -385,19 +394,11 @@ fn extract_object_split_field(
         }));
         *acc.moved_counts.entry(full_key).or_insert(0) += 1;
     }
-    let is_empty_obj = remaining.as_object().is_some_and(serde_json::Map::is_empty);
-    if is_empty_obj {
-        acc.clean_fields.remove(field);
-        acc.patch_ops.push(PatchOp::Unset {
-            field: field.to_owned(),
-        });
-    } else {
-        acc.clean_fields.insert(field.to_owned(), remaining.clone());
-        acc.patch_ops.push(PatchOp::Set {
-            field: field.to_owned(),
-            value: remaining,
-        });
-    }
+    acc.clean_fields.insert(field.to_owned(), remaining.clone());
+    acc.patch_ops.push(PatchOp::Set {
+        field: field.to_owned(),
+        value: remaining,
+    });
     Ok(())
 }
 

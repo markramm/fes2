@@ -365,14 +365,10 @@ fn evaluate_sha256_field_verification(
             .and_then(serde_json::Value::as_str)
             == Some(field);
     let current = if is_object_split {
-        let Some((root, tail)) = field.split_once('.') else {
-            return stale_removed_field(field, recorded_hash);
-        };
-        let sub_path: Vec<String> = tail.split('.').map(str::to_owned).collect();
+        let root = field.split('.').next().unwrap_or(field);
         match resolve_strict_jcs_field_value(doc, root) {
-            Ok(root_val) => {
-                fes2_model::compute_object_split_value_hash(root_val.as_ref(), &[sub_path])
-            }
+            Ok(Some(root_val)) => fes2_model::compute_field_value_hash(root, &root_val),
+            Ok(None) => return stale_removed_field(root, recorded_hash),
             Err(err) => Err(err),
         }
     } else {

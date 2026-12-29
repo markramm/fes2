@@ -2,8 +2,7 @@
 //! reports records whose hash no longer matches the file (stale) or whose target is gone
 //! (orphaned). See ADR-0055.
 
-use crate::error::FesError;
-use crate::jcs::{compute_item_value_hash, jcs_sha256_value_hash};
+use crate::jcs::{compute_field_value_hash, compute_item_value_hash};
 use crate::meta::decl::MetaFieldDecl;
 use crate::meta::kb_meta::{collect_inlined_record_indices, is_inlined_marker};
 pub use crate::meta::ledger::{
@@ -416,22 +415,6 @@ pub fn extract_record_item_key(field: &str, rec: &MetaRecord) -> Option<String> 
     }
 }
 
-/// Computes the canonical remaining-object hash for an object field with declared dotted sub-keys
-/// stripped (so adding/editing declared sub-keys stays stable).
-pub fn compute_object_split_value_hash(
-    obj_val: Option<&Value>,
-    subkey_paths: &[Vec<String>],
-) -> Result<String, FesError> {
-    let mut base = match obj_val {
-        Some(Value::Object(map)) => Value::Object(map.clone()),
-        _ => Value::Object(Map::new()),
-    };
-    for path in subkey_paths {
-        remove_nested_key(&mut base, path);
-    }
-    jcs_sha256_value_hash(&base)
-}
-
 fn rebuild_object_split_field(
     field: &str,
     subkey_paths: &[Vec<String>],
@@ -439,7 +422,11 @@ fn rebuild_object_split_field(
     live: &[&MetaRecord],
     out: &mut RebuiltMetaFields,
 ) {
-    let expected_hash = compute_object_split_value_hash(frontmatter.get(field), subkey_paths).ok();
+    // A mapping has no closed split list, so its hash covers every key in the file (ADR-0055 §3.2).
+    let expected_hash = frontmatter
+        .get(field)
+        .filter(|v| v.is_object())
+        .and_then(|v| compute_field_value_hash(field, v).ok());
     let mut rebuilt = match frontmatter.get(field) {
         Some(Value::Object(map)) => Value::Object(map.clone()),
         _ => Value::Object(Map::new()),
@@ -447,6 +434,15 @@ fn rebuild_object_split_field(
     let mut merged_any = false;
 
     for path in subkey_paths {
+        if frontmatter
+            .get(field)
+            .and_then(|v| get_nested_key(v, path))
+            .is_some()
+        {
+            // File wins on presence (including explicit `null`), so these records are history and
+            // not stale. `meta inline` leaves them behind this way. See ADR-0055.
+            continue;
+        }
         let joined = path.join(".");
         let full_key = format!("{field}.{joined}");
         for rec in live {
@@ -464,21 +460,13 @@ fn rebuild_object_split_field(
                         item_key: None,
                         reason: format!(
                             "value_hash mismatch (recorded {vh}, current {})",
-                            expected_hash.as_deref().unwrap_or("unhashable")
+                            expected_hash.as_deref().unwrap_or("absent or unhashable")
                         ),
                     });
                     continue;
                 }
             }
             let leaf = path.last().map(String::as_str).unwrap_or("");
-            if frontmatter
-                .get(field)
-                .and_then(|fm_obj| get_nested_key(fm_obj, path))
-                .is_some()
-            {
-                // File wins on presence (including explicit `null`). See ADR-0055.
-                continue;
-            }
             if let Some(val) = rec.data.get("value").or_else(|| rec.data.get(leaf)) {
                 if !val.is_null() {
                     insert_nested_key(&mut rebuilt, path, val.clone());

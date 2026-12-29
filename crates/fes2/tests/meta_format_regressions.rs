@@ -56,6 +56,126 @@ fn overlapping_whole_and_subkey_meta_fields_refused() {
     assert!(err.message.contains("meta_fields"));
 }
 
+/// Writes a one-entry KB declaring two `provenance` sub-keys, migrates it, and returns the
+/// migrated KB, an engine on it, and the migrate outcome.
+fn migrate_provenance_kb(
+    tmp: &TempDir,
+    provenance: &str,
+) -> (std::path::PathBuf, Engine, fes2_model::MigrateOutcome) {
+    let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
+    std::fs::create_dir_all(src.join("notes")).unwrap();
+    std::fs::write(
+        src.join("kb.yaml"),
+        "version: 1\nmeta_format_version: 1\nname: maps\ntypes:\n  note:\n    dir: notes\n    meta_fields:\n      - provenance.agent_confidence\n      - provenance.review_note\n",
+    )
+    .unwrap();
+    std::fs::write(src.join("notes/n1.md"), provenance_entry(provenance)).unwrap();
+    let cache = tmp.path().join("cache");
+    let out = Engine::new(tmp.path())
+        .with_cache_dir(&cache)
+        .execute(Request::Migrate(MigrateRequest {
+            source: src,
+            out: Some(dst.clone()),
+            ..Default::default()
+        }))
+        .unwrap();
+    let Outcome::Migrate(out) = out else {
+        panic!("expected Outcome::Migrate");
+    };
+    (dst.clone(), Engine::new(&dst).with_cache_dir(&cache), out)
+}
+
+fn provenance_entry(provenance: &str) -> String {
+    format!("---\nid: n1\ntype: note\ntitle: Mapping\n{provenance}---\nBody.\n")
+}
+
+fn inline_all(eng: &Engine) -> fes2_model::MetaInlineOutcome {
+    let Outcome::MetaInline(out) = eng
+        .execute(Request::MetaInline(fes2_model::MetaInlineRequest::default()))
+        .unwrap()
+    else {
+        panic!("expected Outcome::MetaInline");
+    };
+    out
+}
+
+#[test]
+fn migrate_keeps_a_mapping_whose_every_sub_key_is_declared() {
+    let tmp = TempDir::new().unwrap();
+    let yaml = "provenance:\n  agent_confidence: 0.9\n";
+    let (dst, _eng, out) = migrate_provenance_kb(&tmp, yaml);
+    assert!(out.moved_fields.is_empty(), "{:?}", out.moved_fields);
+    assert!(
+        out.warnings
+            .iter()
+            .any(|w| w.contains("n1") && w.contains("provenance") && w.contains("empty mapping")),
+        "{:?}",
+        out.warnings
+    );
+    assert_eq!(
+        std::fs::read_to_string(dst.join("notes/n1.md")).unwrap(),
+        provenance_entry(yaml)
+    );
+    assert!(!dst.join(".kb/meta/n1.jsonl").exists());
+}
+
+#[test]
+fn migrate_leaves_an_explicit_null_sub_key_in_the_file() {
+    let tmp = TempDir::new().unwrap();
+    let (dst, _eng, out) = migrate_provenance_kb(
+        &tmp,
+        "provenance:\n  agent_confidence: 0.9\n  review_note: ~\n",
+    );
+    assert_eq!(out.moved_fields["provenance.agent_confidence"], 1);
+    let raw = std::fs::read_to_string(dst.join("notes/n1.md")).unwrap();
+    assert!(raw.contains("  review_note:"), "{raw}");
+    assert!(!raw.contains("agent_confidence"), "{raw}");
+}
+
+#[test]
+fn inline_restores_mapping_sub_keys_and_leaves_no_stale_record() {
+    let tmp = TempDir::new().unwrap();
+    let (dst, eng, _) =
+        migrate_provenance_kb(&tmp, "provenance:\n  model: m1\n  agent_confidence: 0.9\n");
+    let first = inline_all(&eng);
+    assert_eq!(first.entries_updated, 1);
+    let raw = std::fs::read_to_string(dst.join("notes/n1.md")).unwrap();
+    assert!(raw.contains("agent_confidence: 0.9"), "{raw}");
+    let again = inline_all(&eng);
+    assert_eq!(again.entries_updated, 0);
+    assert!(again.stale_records.is_empty(), "{:?}", again.stale_records);
+}
+
+/// Earlier releases removed a mapping that a move emptied, and recorded the hash of `{}`.
+#[test]
+fn inline_restores_a_mapping_an_earlier_migrate_removed() {
+    let tmp = TempDir::new().unwrap();
+    let (dst, eng, _) = migrate_provenance_kb(&tmp, "");
+    let empty = fes2_model::compute_field_value_hash("provenance", &json!({})).unwrap();
+    std::fs::create_dir_all(dst.join(".kb/meta")).unwrap();
+    std::fs::write(
+        dst.join(".kb/meta/n1.jsonl"),
+        format!(
+            "{}\n",
+            json!({
+                "id": "m-mig-0000000000000001", "ts": "2026-02-01T09:00:00Z",
+                "author": "fes-migrate", "kind": "comment", "target": "field:provenance",
+                "note": "Moved declared sub-key provenance.agent_confidence", "value_hash": empty,
+                "data": {"source_key": "provenance.agent_confidence", "subkey": "agent_confidence", "value": 0.9}
+            })
+        ),
+    )
+    .unwrap();
+    let out = inline_all(&eng);
+    assert_eq!(out.entries_updated, 1, "{out:?}");
+    assert!(out.stale_records.is_empty(), "{:?}", out.stale_records);
+    let raw = std::fs::read_to_string(dst.join("notes/n1.md")).unwrap();
+    assert!(
+        raw.contains("provenance:\n  agent_confidence: 0.9\n"),
+        "{raw}"
+    );
+}
+
 fn setup_duplicate_url_sources_kb(src: &std::path::Path) {
     std::fs::create_dir_all(src.join("reports")).unwrap();
     std::fs::write(

@@ -20,8 +20,8 @@ use crate::jcs::{
 use crate::meta::decl::MetaFieldDecl;
 use crate::meta::ledger::active_records_after_delete;
 use crate::meta::rebuild::{
-    compute_object_split_value_hash, extract_item_id, extract_source_ref, get_nested_key,
-    insert_nested_key, is_internal_meta_record, value_as_key_str,
+    extract_item_id, extract_source_ref, get_nested_key, insert_nested_key,
+    is_internal_meta_record, value_as_key_str,
 };
 use crate::meta::{MetaKind, MetaRecord};
 use schemars::JsonSchema;
@@ -350,8 +350,11 @@ fn process_map_split_record(acc: &mut RebuildAcc<'_>, sk: &str, rec: &MetaRecord
     let Some(paths) = acc.spec.map_subkeys.get(sk) else {
         return;
     };
-    let file_val = acc.frontmatter.get(sk);
-    let current_hash = compute_object_split_value_hash(file_val, paths).ok();
+    let Some(file_val @ Value::Object(_)) = acc.frontmatter.get(sk) else {
+        acc.out.stale.push(rec.id.clone());
+        return;
+    };
+    let current_hash = compute_field_value_hash(sk, file_val).ok();
     if current_hash.as_deref() != Some(recorded_hash) {
         acc.out.stale.push(rec.id.clone());
         return;
@@ -367,7 +370,7 @@ fn process_map_split_record(acc: &mut RebuildAcc<'_>, sk: &str, rec: &MetaRecord
         let Some(val) = val else {
             continue;
         };
-        if file_val.is_some_and(|fv| get_nested_key(fv, path).is_some()) {
+        if get_nested_key(file_val, path).is_some() {
             push_unique(&mut acc.out.both, format!("{sk}.{joined}"));
             overridden = true;
             continue;

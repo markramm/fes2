@@ -122,11 +122,8 @@ fn stale_diff_handles_legacy_record_without_prior_excerpt_and_superseded_layer()
 fn evaluates_object_split_dotted_field_and_rejects_unknown_hash_prefix() {
     let md = "---\nid: e1\ntitle: Test\ntype: claim\nprovenance:\n  model: editor-v1\n---\nBody.\n";
     let doc = crate::parse_entry(md).unwrap();
-    let expected = fes2_model::compute_object_split_value_hash(
-        doc.fields.get("provenance"),
-        &[vec!["agent_confidence".into()]],
-    )
-    .unwrap();
+    let expected =
+        fes2_model::compute_field_value_hash("provenance", &doc.fields["provenance"]).unwrap();
     let mut rec = MetaRecord::simple(
         "m-prov-1".into(),
         chrono::Utc::now(),
@@ -148,6 +145,23 @@ fn evaluates_object_split_dotted_field_and_rejects_unknown_hash_prefix() {
         evaluate_verification(&edited, &rec),
         Some(VerificationStatus::Stale { .. })
     ));
+
+    // The hash covers the sub-key itself once the file holds it, and an absent mapping is stale.
+    let with_sub = crate::parse_entry(&md.replace(
+        "  model: editor-v1\n",
+        "  model: editor-v1\n  agent_confidence: 0.5\n",
+    ))
+    .unwrap();
+    let absent = crate::parse_entry(&md.replace("provenance:\n  model: editor-v1\n", "")).unwrap();
+    let mut empty_hash = rec.clone();
+    empty_hash.value_hash =
+        Some(fes2_model::compute_field_value_hash("provenance", &json!({})).unwrap());
+    for (doc, rec) in [(&with_sub, &rec), (&absent, &empty_hash)] {
+        assert!(matches!(
+            evaluate_verification(doc, rec),
+            Some(VerificationStatus::Stale { .. })
+        ));
+    }
 
     let mut bad_prefix = rec.clone();
     bad_prefix.target = "field:provenance.model".into();
