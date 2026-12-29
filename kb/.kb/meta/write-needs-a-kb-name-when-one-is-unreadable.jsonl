@@ -1,0 +1,2 @@
+{"id":"m-1798542318760-0","ts":"2026-12-29T11:05:18.760944Z","author":"loop-1229-060152","kind":"work_log","target":"entry","resolved":false,"data":{"transition":{"from":"accepted","to":"in_progress"}},"note":"accepted -> in_progress"}
+{"id":"m-1798542318813-0","ts":"2026-12-29T11:05:18.813728Z","author":"loop-1229-060152","kind":"work_log","target":"entry","resolved":false,"data":{"transition":{"from":"in_progress","to":"review"}},"note":"in_progress -> review"}

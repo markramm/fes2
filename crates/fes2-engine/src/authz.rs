@@ -217,6 +217,9 @@ impl<'a> ScopedLibrary<'a> {
         require_host_admin_access(self.auth, self.principal, op, Some(self.ctx))
     }
 
+    /// Resolves the KB for one operation. Without a requested name, it is the only KB that `cap`
+    /// allows. For a write, KBs that cannot be read right now count too, so a passing permission
+    /// problem never changes where the write lands.
     pub fn resolve_kb_for(
         &self,
         requested: Option<&str>,
@@ -251,8 +254,9 @@ impl<'a> ScopedLibrary<'a> {
         }
 
         let candidates = self.authorized_handles(cap);
+        let unreadable = self.unreadable_write_targets(cap);
         match candidates.len() {
-            1 => Ok(candidates[0]),
+            1 if unreadable.is_empty() => Ok(candidates[0]),
             0 if self.ctx.kb_names().is_empty() => {
                 if let Some(first) = self.unreadable_kbs_for(cap).first() {
                     return Err(FesError::new(
@@ -291,19 +295,50 @@ impl<'a> ScopedLibrary<'a> {
                     self.ctx.library_name
                 ),
             )),
-            _ => {
-                let names: Vec<String> = candidates.iter().map(|h| h.name().to_owned()).collect();
-                Err(FesError::new(
-                    ErrorCode::InvalidArgument,
-                    format!(
-                        "library '{}' contains multiple KBs ({}); specify one with -k <kb>",
-                        self.ctx.library_name,
-                        names.join(", ")
-                    ),
-                )
-                .with_candidate_kbs(names))
-            }
+            _ => Err(self.several_kbs_error(&candidates, &unreadable)),
         }
+    }
+
+    /// Names of the unreadable KBs that `cap` could write to; none for a read.
+    fn unreadable_write_targets(&self, cap: Capability) -> Vec<&'a str> {
+        if cap == Capability::Read {
+            return Vec::new();
+        }
+        self.ctx
+            .unreadable_writable_kbs()
+            .map(|u| u.kb.as_str())
+            .filter(|kb| self.auth.permits(self.principal, kb, cap))
+            .collect()
+    }
+
+    fn several_kbs_error(&self, readable: &[&KbHandle], unreadable: &[&str]) -> FesError {
+        let mut names: Vec<String> = readable
+            .iter()
+            .map(|h| h.name())
+            .chain(unreadable.iter().copied())
+            .map(str::to_owned)
+            .collect();
+        names.sort_unstable();
+        let skipped = if unreadable.is_empty() {
+            String::new()
+        } else {
+            format!(", and '{}' cannot be read", unreadable.join("', '"))
+        };
+        let err = FesError::new(
+            ErrorCode::InvalidArgument,
+            format!(
+                "library '{}' contains multiple KBs ({}){skipped}; specify one with -k <kb>",
+                self.ctx.library_name,
+                names.join(", ")
+            ),
+        )
+        .with_candidate_kbs(names);
+        if unreadable.is_empty() {
+            return err;
+        }
+        err.with_suggestion(
+            "Pass --kb <kb> to choose. A write does not pick the only readable KB by itself.",
+        )
     }
 }
 
