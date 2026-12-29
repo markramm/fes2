@@ -64,5 +64,10 @@ too_many_lines = "deny"
 too_many_arguments = "deny"
 wildcard_enum_match_arm = "deny"
 
+# File and line in backtraces, without the rest of the debug info. For a debugger session, build
+# with CARGO_PROFILE_DEV_DEBUG=full.
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.dev.package."*"]
 debug = false
