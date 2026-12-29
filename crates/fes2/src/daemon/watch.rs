@@ -382,6 +382,10 @@ fn has_symlink_component(kb_root: &Path, components: &[String]) -> bool {
 /// into a single `fs.synced` SSE frame before capping and setting `"truncated": true`.
 pub const MAX_FS_SYNC_DELTA_ITEMS: usize = 500;
 
+/// The `actor` on events for changes the watcher found on disk: an editor, `git`, or an agent
+/// writing files directly, rather than a request to this daemon.
+pub const EXTERNAL_ACTOR: &str = "external";
+
 fn truncate_delta_list(items: &mut Vec<String>) -> bool {
     if items.len() > MAX_FS_SYNC_DELTA_ITEMS {
         items.truncate(MAX_FS_SYNC_DELTA_ITEMS);
@@ -432,7 +436,10 @@ fn sync_and_broadcast_kbs(state: &DaemonState, target_kbs: Option<&[String]>) {
             {
                 let kb = delta.kb.clone();
                 let payload = build_fs_synced_payload(delta);
-                state.broadcast(DaemonEvent::for_kb("fs.synced", kb, payload));
+                // The watcher found these changes on disk, so they were not made by a request to this daemon.
+                state.broadcast(
+                    DaemonEvent::for_kb("fs.synced", kb, payload).with_actor(EXTERNAL_ACTOR),
+                );
             }
         }
     }

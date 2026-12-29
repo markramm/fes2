@@ -1,0 +1,219 @@
+//! A connection to the daemon's Unix socket. The client sends one JSON object per line and gets
+//! one back per line, in order, for as long as it keeps the connection open.
+//!
+//! A line is either a request (`{"cwd", "request", "principal"?, "id"?}`), answered with an
+//! `RpcEnvelope` that carries the same `id`, or a subscription (`{"subscribe": {"kb"?,
+//! "since_seq"?}}`), after which the connection carries only events, one JSON object per line.
+//! The socket is owner-only, so the client's `principal` names the writer but proves nothing;
+//! under policy auth every caller is `unix-local`.
+
+use crate::daemon::event_stream::{stream_live_events, write_replay_plan, Framing};
+use crate::daemon::{DaemonState, RpcWireRequest};
+use fes2_model::{ErrorCode, FesError, Principal, Request, RpcEnvelope};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
+/// How long a connection may sit without a request before the daemon closes it.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+
+enum Line {
+    Text(String),
+    TooLong,
+    Closed,
+}
+
+fn read_line(reader: &mut BufReader<UnixStream>) -> Line {
+    let mut line = String::new();
+    match reader
+        .by_ref()
+        .take((MAX_LINE_BYTES + 1) as u64)
+        .read_line(&mut line)
+    {
+        Ok(0) | Err(_) => Line::Closed,
+        Ok(n) if n > MAX_LINE_BYTES => Line::TooLong,
+        Ok(_) => Line::Text(line),
+    }
+}
+
+fn write_line(writer: &mut UnixStream, value: &Value) -> bool {
+    let text = serde_json::to_string(value).unwrap_or_else(|_| "{}".to_owned());
+    writeln!(writer, "{text}").is_ok() && writer.flush().is_ok()
+}
+
+fn failure(code: ErrorCode, message: impl Into<String>) -> Value {
+    serde_json::to_value(RpcEnvelope::failure(FesError::new(code, message)))
+        .unwrap_or_else(|_| json!({ "ok": false }))
+}
+
+pub(crate) fn handle_unix_connection(stream: UnixStream, state: Arc<DaemonState>) {
+    let _ = stream.set_read_timeout(Some(IDLE_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
+    let Ok(mut writer) = stream.try_clone() else {
+        return;
+    };
+    let mut reader = BufReader::new(stream);
+    while !state.is_shutting_down() {
+        let line = match read_line(&mut reader) {
+            Line::Closed => return,
+            Line::TooLong => {
+                // The rest of the line is still unread, so the stream cannot be resynchronized.
+                let _ = write_line(
+                    &mut writer,
+                    &failure(
+                        ErrorCode::InvalidArgument,
+                        "RPC request exceeds 4 MiB line limit",
+                    ),
+                );
+                return;
+            }
+            Line::Text(line) if line.trim().is_empty() => continue,
+            Line::Text(line) => line,
+        };
+        match serde_json::from_str::<Value>(&line) {
+            Ok(Value::Object(obj)) if obj.contains_key("subscribe") => {
+                match Subscription::parse(obj.get("subscribe")) {
+                    Ok(sub) => return stream_subscription(&mut writer, &state, sub),
+                    Err(err) => {
+                        if !write_line(&mut writer, &failure(ErrorCode::InvalidArgument, err)) {
+                            return;
+                        }
+                    }
+                }
+            }
+            _ => {
+                if !write_line(&mut writer, &answer_request(&line, &state)) {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Subscription {
+    #[serde(default)]
+    kb: Option<String>,
+    #[serde(default)]
+    since_seq: Option<u64>,
+}
+
+impl Subscription {
+    fn parse(raw: Option<&Value>) -> Result<Self, String> {
+        let raw = raw.cloned().unwrap_or(Value::Null);
+        let raw = if raw.is_null() { json!({}) } else { raw };
+        serde_json::from_value(raw).map_err(|e| format!("invalid subscription: {e}"))
+    }
+}
+
+fn stream_subscription(writer: &mut UnixStream, state: &DaemonState, sub: Subscription) {
+    let principal = if state.policy_auth {
+        Principal::local("unix-local")
+    } else {
+        Principal::local_default()
+    };
+    let kb_filter = sub
+        .kb
+        .map(|kb| kb.trim().to_owned())
+        .filter(|kb| !kb.is_empty());
+    let Some(live) = state.try_subscribe_with_replay(principal, kb_filter.clone(), sub.since_seq)
+    else {
+        let _ = write_line(
+            writer,
+            &failure(
+                ErrorCode::IoError,
+                "daemon subscriber limit reached; retry later",
+            ),
+        );
+        return;
+    };
+    if !write_line(writer, &json!({ "op": "stream.subscribed" })) {
+        return;
+    }
+    let mut last_sent_seq = 0;
+    if !write_replay_plan(writer, Framing::JsonLines, &live.replay, &mut last_sent_seq) {
+        return;
+    }
+    stream_live_events(
+        writer,
+        Framing::JsonLines,
+        &live.rx,
+        kb_filter.as_deref(),
+        state,
+        last_sent_seq,
+    );
+}
+
+fn answer_request(line: &str, state: &DaemonState) -> Value {
+    let wire = match serde_json::from_str::<RpcWireRequest>(line) {
+        Ok(wire) => wire,
+        Err(err) => {
+            return failure(
+                ErrorCode::InvalidArgument,
+                format!("invalid RPC wire request: {err}"),
+            )
+        }
+    };
+    let id = wire.id.clone();
+    let mut answer = execute_wire_request(wire, state);
+    if let (Some(id), Some(obj)) = (id, answer.as_object_mut()) {
+        obj.insert("id".to_owned(), id);
+    }
+    answer
+}
+
+fn execute_wire_request(wire: RpcWireRequest, state: &DaemonState) -> Value {
+    if matches!(
+        wire.request,
+        Request::Init(_) | Request::Feedback(_) | Request::Migrate(_) | Request::CacheGc(_)
+    ) {
+        return failure(
+            ErrorCode::PermissionDenied,
+            "host filesystem operations ('init', 'migrate', 'feedback', 'cache_gc') are disabled over the daemon Unix socket; run locally via CLI",
+        );
+    }
+    let other_library = wire
+        .library_override
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_some_and(|req_lib| req_lib != state.library_name);
+    if other_library || !cwd_belongs_to_library(&wire.cwd, &state.kb_roots) {
+        return json!({ "library_mismatch": true });
+    }
+    let principal = if state.policy_auth {
+        Principal::local("unix-local")
+    } else {
+        match wire.principal {
+            Some(p) => Principal::local(p.actor),
+            None => Principal::local_default(),
+        }
+    };
+    let hide_mask = crate::render::json::entry_fields_hide_mask(&wire.request);
+    let env = match state.execute_and_broadcast(&principal, wire.request) {
+        Ok(out) => RpcEnvelope::success(out),
+        Err(err) => RpcEnvelope::failure(err),
+    };
+    match hide_mask {
+        Some(mask) => crate::render::json::rpc_envelope_to_json_value_with_mask(&env, Some(&mask)),
+        None => serde_json::to_value(&env).unwrap_or_else(|_| json!({ "ok": false })),
+    }
+}
+
+fn cwd_belongs_to_library(cwd: &Path, kb_roots: &[PathBuf]) -> bool {
+    let cand = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+    if kb_roots.iter().any(|r| cand.starts_with(r)) {
+        return true;
+    }
+    let Ok(discovered) = fes2_engine::discover_library_roots(&cand) else {
+        return false;
+    };
+    !discovered.is_empty() && discovered == kb_roots
+}

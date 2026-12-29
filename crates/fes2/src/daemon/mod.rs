@@ -4,6 +4,7 @@
 pub(crate) mod auth;
 pub(crate) mod banner;
 pub(crate) mod client;
+pub(crate) mod event_stream;
 pub(crate) mod events;
 pub mod http;
 pub(crate) mod limits;
@@ -11,6 +12,8 @@ pub mod registry;
 pub(crate) mod replay;
 #[cfg(unix)]
 pub(crate) mod unix;
+#[cfg(unix)]
+pub(crate) mod unix_session;
 pub mod watch;
 pub(crate) mod watch_leases;
 
@@ -32,7 +35,9 @@ use crate::daemon::registry::{
 };
 pub use crate::daemon::replay::DEFAULT_SSE_REPLAY_CAPACITY;
 #[cfg(unix)]
-use crate::daemon::unix::{bind_unix_socket, handle_unix_connection};
+use crate::daemon::unix::bind_unix_socket;
+#[cfg(unix)]
+use crate::daemon::unix_session::handle_unix_connection;
 use crate::daemon::watch::{arm_kb_watcher, run_watch_loop};
 use fes2_engine::{
     is_read_only_request, AllowAllAuthorizer, Authorizer, Engine, EngineReadSession, EngineSession,
@@ -83,6 +88,9 @@ pub(crate) struct RpcWireRequest {
     pub principal: Option<Principal>,
     #[serde(default)]
     pub library_override: Option<String>,
+    /// Echoed back on the response so a client can match answers to requests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<serde_json::Value>,
     pub request: Request,
 }
 
