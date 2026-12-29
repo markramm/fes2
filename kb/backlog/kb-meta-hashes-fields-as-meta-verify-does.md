@@ -5,7 +5,7 @@ type: backlog_item
 kind: bug
 priority: medium
 rank: 5
-status: accepted
+status: review
 ---
 
 # kb_meta must hash a field the way fes meta verify does
