@@ -8,7 +8,7 @@ kind: milestone
 milestone: M4
 priority: high
 rank: 16
-status: planned
+status: done
 tracks:
   - adr-0003
   - adr-0006

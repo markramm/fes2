@@ -2,7 +2,7 @@
 id: m4-daemon-http-server-and-crate-submodule-reorg
 title: "M4: Replace hand-rolled HTTP/1.1 accept loop + global session Mutex, and group flat crates into submodules"
 type: backlog_item
-summary: "Replace the hand-rolled HTTP/1.1 parser, 15ms polling accept loop, and coarse global Mutex<EngineSession> in fes2-surfaces with proper HTTP/1.1 keep-alive/chunked framing and per-KB locking, and organize the flat 75+ file fes2-engine and fes2-surfaces crates into coherent submodules."
+summary: "Replace the hand-rolled HTTP/1.1 parser, 15ms polling accept loop, and coarse global write Mutex<EngineSession> with proper HTTP/1.1 keep-alive/chunked framing and per-KB locking (crate submodule reorg has shipped)."
 effort: L
 kind: refactor
 milestone: M5
@@ -32,8 +32,10 @@ Deferred to M5. The daemon accepts only loopback connections, and reads no longe
 
 ## Status (checked 2026-12-21, main @ 927d761)
 
-- **Shipped:** read-only requests run on a separate `EngineReadSession` (`SqliteReadPool`), so they no longer take the session mutex (`crates/fes2-surfaces/src/daemon.rs`, `execute_and_broadcast`).
-- **Remaining:** writes to every KB still share one `Mutex<EngineSession>`; the accept loop still sleeps 15 ms between polls; responses still send `Connection: close`, with no keep-alive or chunked request bodies; both crates are still flat (about 85 source files each).
+- **Shipped:**
+  - Read-only requests run on a separate `EngineReadSession` (`SqliteReadPool`), so they no longer take the session mutex.
+  - Crate submodule reorganization has shipped: `crates/fes2-engine/src/` and `crates/fes2/src/` are organized into topic submodules (`changes/`, `lint/`, `meta/`, `queue/`, `cli/`, `daemon/`, `mcp/`, `render/`, etc.).
+- **Remaining (checked 2026-12-29):** writes to every KB still share one `Mutex<EngineSession>`; the accept loop still sleeps 15 ms between polls; responses still send `Connection: close`, with no keep-alive or chunked request bodies (chunked MCP bodies also noted in [[finish-the-mcp-http-transport]]).
 
 ## Goal
 

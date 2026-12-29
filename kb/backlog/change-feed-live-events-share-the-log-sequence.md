@@ -6,8 +6,8 @@ summary: "Change feed part two: one sequence for fes changes and the live stream
 effort: M
 kind: feature
 priority: high
-rank: 0
-status: accepted
+rank: 10
+status: review
 touches:
   - fes2-engine
   - fes2-index
