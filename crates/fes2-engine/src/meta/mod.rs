@@ -553,7 +553,8 @@ fn find_superseded_verification_id(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .is_none_or(|v| v.eq_ignore_ascii_case("verified"));
+        .is_none_or(|v| v.eq_ignore_ascii_case("verified"))
+        && req.data.get("verified") != Some(&serde_json::Value::Bool(false));
     if !is_positive {
         return Ok(None);
     }

@@ -4,9 +4,9 @@
 
 use fes2_engine::Engine;
 use fes2_model::{
-    compute_item_value_hash, ClaimsRequest, EpistemicState, EpistemicSummary, GetRequest,
-    MetaAppendRequest, MetaInlineRequest, MetaKind, MigrateRequest, Outcome, PatchOp, PatchRequest,
-    Request,
+    compute_item_value_hash, ClaimVerificationState, ClaimsRequest, EpistemicState,
+    EpistemicSummary, GetRequest, MetaAppendRequest, MetaInlineRequest, MetaKind, MigrateRequest,
+    Outcome, PatchOp, PatchRequest, Request,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -248,6 +248,19 @@ fn a_record_that_says_verified_false_is_not_a_passed_check() {
     assert_eq!(passed.epistemic.state, EpistemicState::Verified);
 }
 
+fn claim_state(engine: &Engine) -> ClaimVerificationState {
+    let Outcome::Claims(out) = engine
+        .execute(Request::Claims(ClaimsRequest {
+            id: "claim-verified".into(),
+            ..ClaimsRequest::default()
+        }))
+        .unwrap()
+    else {
+        panic!("expected Claims");
+    };
+    out.claims[0].verification.clone()
+}
+
 #[test]
 fn claims_do_not_name_the_moving_tool_as_the_verifier() {
     for tool in ["fes", "pyrite"] {
@@ -257,16 +270,7 @@ fn claims_do_not_name_the_moving_tool_as_the_verifier() {
         } else {
             move_like_pyrite(&dir);
         }
-        let Outcome::Claims(out) = engine
-            .execute(Request::Claims(ClaimsRequest {
-                id: "claim-verified".into(),
-                ..ClaimsRequest::default()
-            }))
-            .unwrap()
-        else {
-            panic!("expected Claims");
-        };
-        let state = &out.claims[0].verification;
+        let state = claim_state(&engine);
         assert_eq!(state.outcome.as_deref(), Some("verified"), "{tool}");
         assert_eq!(state.verifier, None, "{tool}");
         assert_eq!(
@@ -295,4 +299,38 @@ fn a_dry_run_patch_after_a_move_predicts_no_stale_state() {
         panic!("expected Write");
     };
     assert_ne!(out.epistemic_state, EpistemicState::Stale);
+}
+
+#[test]
+fn a_failed_check_does_not_replace_the_passed_one_it_follows() {
+    let (_tmp, _dir, engine) = fixture();
+    let passed = verify(&engine, "ana", BTreeMap::new());
+    assert_eq!(passed.epistemic.verified_anchors, 1);
+    let data = BTreeMap::from([("verified".to_owned(), Value::Bool(false))]);
+    let failed = verify(&engine, "bob", data);
+    let added = &failed.records.last().unwrap().record;
+    assert_eq!(added.supersedes, None, "as with verdict 'unconfirmed'");
+    assert_eq!(failed.epistemic.verified_anchors, 1);
+}
+
+#[test]
+fn a_stale_moved_outcome_does_not_take_the_time_of_another_record() {
+    let (_tmp, dir, engine) = fixture();
+    move_like_pyrite(&dir);
+    let path = dir.join("events/claim-verified.md");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, text.replace("value: \"V\"", "value: \"W\"")).unwrap();
+    let ledger = dir.join(".kb/meta/claim-verified.jsonl");
+    let comment = json!({
+        "id": "c-1", "ts": "2026-03-05T09:00:00Z", "author": "ana", "kind": "comment",
+        "target": "field:claims", "note": "", "data": {"source_key": "claims", "item_id": "c1", "read": "full"},
+    });
+    let moved = std::fs::read_to_string(&ledger).unwrap();
+    std::fs::write(&ledger, format!("{moved}{comment}\n")).unwrap();
+
+    let state = claim_state(&engine);
+    assert!(state.stale);
+    assert_eq!(state.read.as_deref(), Some("full"));
+    assert_ne!(state.record_id.as_deref(), Some("c-1"));
+    assert_eq!(state.verified_at, None);
 }
