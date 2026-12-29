@@ -10,7 +10,7 @@ Dependencies flow strictly upward from leaf models to thin transport surfaces, e
 
 ```text
                        ┌───────────────────┐
-                       │   fes2-surfaces   │  CLI (`fes2`/`fes`), `batch`, `fes2 serve`
+                       │       fes2        │  CLI (`fes2`/`fes`), `batch`, `fes2 serve`
                        │                   │  (HTTP/SSE/Unix + /mcp), stdio 15-tool MCP
                        └────┬─────────┬────┘
                             │         │
@@ -42,7 +42,7 @@ Dependencies flow strictly upward from leaf models to thin transport surfaces, e
 | **`fes2-protocols`** | `fes2-model`, `fes2-patch` | Compiled Rust protocols (`temporal`, `locatable`, `quantifiable`/`financial`, `identifiable`, `claimable`, `verifiable`, `connective`, `synthesizing`), typed row projections, and gate validators. |
 | **`fes2-index`** | `fes2-model`, `fes2-patch`, `fes2-protocols` | Disposable SQLite WAL cache: 8-column FTS5 (`idx_fts`), dynamic `idx_field_*`, protocol projection tables + `idx_location_rtree`, unified `idx_edge`, `idx_vec_chunk` passage embeddings + lazy ONNX `fastembed`, `QueryPlanner`, and `ReadScope` filtering. |
 | **`fes2-engine`** | `fes2-model`, `fes2-patch`, `fes2-protocols`, `fes2-index` | Single `Engine::execute(Request, Principal)` chokepoint, `.fes2-library.toml` containment & trust, per-KB `flock`, shared `<cache_dir>/leases.db`, role `orient`, `queue`, path-scoped `commit`, `lint`, `migrate`, `Authorizer`/`ScopedLibrary`. |
-| **`fes2-surfaces`** | `fes2-engine`, `fes2-model` | Thin transport adapters with zero business logic: `fes2`/`fes` CLI, `batch`, loopback `fes2 serve` (HTTP `/api/v2/rpc`, SSE, Streamable HTTP `/mcp`, Unix socket), static 15-tool stdio MCP, `proviso` ingest adapter, `mcp-setup`, `skill install`. |
+| **`fes2`** (the surfaces) | `fes2-engine`, `fes2-model` | Thin transport adapters with zero business logic: `fes2`/`fes` CLI, `batch`, loopback `fes2 serve` (HTTP `/api/v2/rpc`, SSE, Streamable HTTP `/mcp`, Unix socket), static 15-tool stdio MCP, `proviso` ingest adapter, `mcp-setup`, `skill install`. |
 
 ---
 

@@ -797,6 +797,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
+name = "fes2"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "clap",
+ "fes2-engine",
+ "fes2-model",
+ "getrandom 0.4.4",
+ "notify",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "fes2-engine"
 version = "0.1.0"
 dependencies = [
@@ -866,21 +881,6 @@ dependencies = [
  "fes2-model",
  "fes2-patch",
  "serde_json",
-]
-
-[[package]]
-name = "fes2-surfaces"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "clap",
- "fes2-engine",
- "fes2-model",
- "getrandom 0.4.4",
- "notify",
- "serde",
- "serde_json",
- "tempfile",
 ]
 
 [[package]]

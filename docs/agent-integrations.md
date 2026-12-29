@@ -8,7 +8,7 @@ All commands below assume `fes2` and `fes` are installed on `PATH` (see [`README
 # Prebuilt binary install (macOS & Linux):
 curl -fsSL https://raw.githubusercontent.com/markramm/fes2/main/scripts/install.sh | sh
 # Or build from source:
-# cargo install --path crates/fes2-surfaces
+# cargo install --path crates/fes2
 which fes fes2 && fes --version
 ```
 

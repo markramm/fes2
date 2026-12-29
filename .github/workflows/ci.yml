@@ -87,7 +87,7 @@ jobs:
           shared-key: checks
           save-if: false
       - name: Build fes
-        run: cargo build --locked -p fes2-surfaces --bin fes --bin fes2
+        run: cargo build --locked -p fes2 --bin fes --bin fes2
       - name: Lint dogfooded project KB
         run: target/debug/fes -C kb lint --format text
       - name: Run executable documentation tests

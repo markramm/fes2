@@ -92,7 +92,7 @@ case "$OS" in
       arm64|aarch64) TARGET="aarch64-apple-darwin" ;;
       x86_64)
         echo "error: there is no prebuilt download for Intel Macs; build from source with Rust:" >&2
-        echo "  cargo install --locked --no-default-features --git https://github.com/${REPO} fes2-surfaces" >&2
+        echo "  cargo install --locked --no-default-features --git https://github.com/${REPO} fes2" >&2
         exit 1
         ;;
       *)

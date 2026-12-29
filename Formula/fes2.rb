@@ -29,7 +29,7 @@ class Fes2 < Formula
 
   def install
     if build.head?
-      args = std_cargo_args(path: "crates/fes2-surfaces")
+      args = std_cargo_args(path: "crates/fes2")
       args << "--no-default-features" if OS.mac? && Hardware::CPU.intel?
       system "cargo", "install", *args
     else

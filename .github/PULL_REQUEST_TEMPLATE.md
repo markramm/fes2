@@ -18,5 +18,5 @@
 - [ ] `cargo test --workspace --no-default-features` passes
 - [ ] `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` pass
 - [ ] Red-first verification run (`./scripts/verify-red <test_filter>`) for bugfixes / behavioral changes (or noted why `--bootstrap` / `--refactor` / docs-only)
-- [ ] Dogfooded KB lint passes (`cargo run --locked -p fes2-surfaces --bin fes -- -C kb lint --format text`)
+- [ ] Dogfooded KB lint passes (`cargo run --locked -p fes2 --bin fes -- -C kb lint --format text`)
 - [ ] Public-hygiene check: zero local absolute paths, secrets, or unredacted private data; staged via explicit `git add <path>`

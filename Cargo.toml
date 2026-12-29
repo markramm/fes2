@@ -6,7 +6,7 @@ members = [
     "crates/fes2-index",
     "crates/fes2-protocols",
     "crates/fes2-engine",
-    "crates/fes2-surfaces",
+    "crates/fes2",
 ]
 exclude = [
     "benches/search-spike",
