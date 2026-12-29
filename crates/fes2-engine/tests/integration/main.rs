@@ -9,6 +9,8 @@ mod artifact_hardening;
 mod cache_and_migrate_path_containment;
 #[path = "../case_folded_links.rs"]
 mod case_folded_links;
+#[path = "../change_feed.rs"]
+mod change_feed;
 #[path = "../chaos_hardening.rs"]
 mod chaos_hardening;
 #[path = "../commit_move_delete.rs"]

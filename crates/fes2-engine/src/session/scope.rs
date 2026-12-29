@@ -29,6 +29,7 @@ pub(crate) fn extract_scoped_kbs(req: &Request) -> Option<Vec<String>> {
                 .or_else(|| m.kb.as_ref().map(|k| vec![k.clone()]))
         }
         Request::Schema(s) => s.kb.as_ref().map(|k| vec![k.clone()]),
+        Request::Changes(c) => c.kb.as_ref().map(|k| vec![k.clone()]),
         Request::QueueAsks(q) => q.kb.as_ref().map(|k| vec![k.clone()]),
         Request::QueueHeartbeat(q) => single(&q.kb, &q.id),
         Request::QueueRelease(q) => single(&q.kb, &q.id),

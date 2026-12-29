@@ -33,6 +33,8 @@ pub(crate) fn render_agent_outcome(outcome: &Outcome, view: RenderView) -> Strin
         | Outcome::Neighbors(_)
         | Outcome::Section(_)
         | Outcome::Claims(_)
+        | Outcome::Changes(_)
+        | Outcome::GitChanges(_)
         | Outcome::Meta(_)
         | Outcome::MetaStaleDiff(_)
         | Outcome::MetaInline(_)

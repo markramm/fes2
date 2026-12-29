@@ -18,6 +18,7 @@
 mod artifact;
 mod authz;
 mod cache;
+mod changes;
 mod claims;
 mod commit;
 pub mod complete;
@@ -44,6 +45,7 @@ mod write;
 
 pub use crate::init::ensure_kb_gitignore_entries;
 pub use authz::{AllowAllAuthorizer, Authorizer, ScopedLibrary};
+pub use changes::change_op;
 pub use complete::{complete_candidates, CompleteCandidate, CompleteKind, CompleteQuery};
 pub use edit::EditableEntryInfo;
 pub use lease_scope::{dir_has_git_remote, lease_last_activity};
@@ -75,7 +77,7 @@ pub use undo_log::{blake3_hex, read_regular_file_nofollow, LeftBehindItem, UndoE
 use fes2_index::{SqliteIndex, SqliteReadPool};
 use fes2_model::{FesError, Outcome, Principal, Request};
 use library::cache::{sync_all_kbs, sync_specific_kbs};
-use session::dispatch::{build_semantic_ctx, dispatch_with_index};
+use session::dispatch::build_semantic_ctx;
 use session::scope::extract_scoped_kbs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
@@ -259,6 +261,7 @@ impl Engine {
             | Request::MetaResolve(_)
             | Request::MetaList(_)
             | Request::Claims(_)
+            | Request::Changes(_)
             | Request::MetaStaleDiff(_)
             | Request::MetaIngestProviso(_)
             | Request::MetaInline(_)
@@ -355,7 +358,7 @@ impl Engine {
             #[cfg(feature = "semantic")]
             self.reranker.as_deref(),
         );
-        dispatch_with_index(
+        changes::record::dispatch_recording_changes(
             &ctx,
             &scoped,
             &mut index,
@@ -537,7 +540,7 @@ impl EngineSession {
             #[cfg(feature = "semantic")]
             self.reranker.as_deref(),
         );
-        dispatch_with_index(
+        changes::record::dispatch_recording_changes(
             &self.ctx,
             &scoped,
             &mut self.index,

@@ -270,4 +270,23 @@ CREATE TABLE IF NOT EXISTS idx_vec_chunk (
     PRIMARY KEY (kb, id, content_hash, chunk_idx)
 );
 CREATE INDEX IF NOT EXISTS idx_vec_chunk_kb_model ON idx_vec_chunk (kb, model_id, id, content_hash);
+
+CREATE TABLE IF NOT EXISTS idx_change (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts_ms INTEGER NOT NULL,
+    kb TEXT NOT NULL,
+    id TEXT,
+    path TEXT,
+    op TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    layers TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_change_kb_seq ON idx_change (kb, seq);
+CREATE INDEX IF NOT EXISTS idx_change_ts ON idx_change (ts_ms);
+
+CREATE TABLE IF NOT EXISTS idx_change_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+INSERT OR IGNORE INTO idx_change_meta (key, value) VALUES ('epoch', lower(hex(randomblob(6))));
 "#;

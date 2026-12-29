@@ -1,5 +1,6 @@
 //! Checks a `Request` against the limits in `param_bounds` before the engine runs it.
 
+use crate::changes::ChangesRequest;
 use crate::claims::ClaimsRequest;
 use crate::error::{ErrorCode, FesError};
 use crate::meta::{MetaIngestProvisoRequest, MetaKind};
@@ -36,6 +37,7 @@ pub fn validate_request_params(request: &Request) -> Result<(), FesError> {
             Ok(())
         }
         Request::Claims(req) => validate_claims_request(req),
+        Request::Changes(req) => validate_changes_request(req),
         Request::Create(req) => {
             validate_non_empty_title(&req.title)?;
             Ok(())
@@ -118,6 +120,25 @@ fn validate_get_request(req: &GetRequest) -> Result<(), FesError> {
         return Err(FesError::new(
             ErrorCode::InvalidArgument,
             "get 'fields' entries must be non-empty strings",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_changes_request(req: &ChangesRequest) -> Result<(), FesError> {
+    if req.limit == 0 || req.limit > crate::param_bounds::MAX_QUERY_LIMIT {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!(
+                "changes limit must be between 1 and {}",
+                crate::param_bounds::MAX_QUERY_LIMIT
+            ),
+        ));
+    }
+    if req.git.is_some() && req.since.is_some() {
+        return Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "changes takes 'since' (the change log) or 'git' (a commit range), not both",
         ));
     }
     Ok(())
@@ -260,6 +281,7 @@ fn validate_queue_request_params(request: &Request) -> Result<(), FesError> {
         | Request::MetaResolve(_)
         | Request::MetaList(_)
         | Request::Claims(_)
+        | Request::Changes(_)
         | Request::MetaStaleDiff(_)
         | Request::MetaIngestProviso(_)
         | Request::MetaInline(_)

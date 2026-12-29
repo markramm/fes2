@@ -387,7 +387,14 @@ pub(crate) fn sync_specific_kbs(
             }
             return Err(err);
         }
-        match index.sync_kb(&handle.as_disk_source()) {
+        // Lock order: the write lock before `sync_kb`, as every write takes it (`write/lock.rs`).
+        let indexed = index.has_indexed_kb(name);
+        let Ok(guard) = crate::files::lock::KbWriteLock::for_sync(handle, indexed) else {
+            continue;
+        };
+        let synced = index.sync_kb(&handle.as_disk_source());
+        drop(guard);
+        match synced {
             Ok(st) => {
                 out.files_indexed += st.files_indexed;
                 out.files_removed += st.files_removed;

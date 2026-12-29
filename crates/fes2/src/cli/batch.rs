@@ -134,6 +134,7 @@ fn exec_batch_step(
         | Request::MetaResolve(_)
         | Request::MetaList(_)
         | Request::Claims(_)
+        | Request::Changes(_)
         | Request::MetaStaleDiff(_)
         | Request::MetaIngestProviso(_)
         | Request::MetaInline(_)

@@ -294,6 +294,20 @@ struct TransportCtx<'a> {
     bin_name: &'a str,
 }
 
+fn run_pulse(args: &cli::args::PulseArgs, ctx: &TransportCtx<'_>) -> i32 {
+    cli::pulse::run_pulse_command(&cli::pulse::PulseCliCtx {
+        cwd: ctx.cwd,
+        explicit_cwd: ctx.explicit_cwd,
+        kb_filter: args.kb.as_deref(),
+        limit: args.limit,
+        oneline: args.oneline,
+        stale_mins: args.stale_mins,
+        expiring_mins: args.expiring_mins,
+        format: ctx.format,
+        color: ctx.color,
+    })
+}
+
 fn dispatch_transport_command(cmd: &Commands, ctx: &TransportCtx<'_>) -> Option<i32> {
     match cmd {
         Commands::Status(args) => Some(cli::status::run_status_command(
@@ -306,17 +320,7 @@ fn dispatch_transport_command(cmd: &Commands, ctx: &TransportCtx<'_>) -> Option<
                 bin_name: ctx.bin_name,
             },
         )),
-        Commands::Pulse(args) => Some(cli::pulse::run_pulse_command(&cli::pulse::PulseCliCtx {
-            cwd: ctx.cwd,
-            explicit_cwd: ctx.explicit_cwd,
-            kb_filter: args.kb.as_deref(),
-            limit: args.limit,
-            oneline: args.oneline,
-            stale_mins: args.stale_mins,
-            expiring_mins: args.expiring_mins,
-            format: ctx.format,
-            color: ctx.color,
-        })),
+        Commands::Pulse(args) => Some(run_pulse(args, ctx)),
         Commands::Edit(args) => Some(cli::edit::run_edit_command(
             &cli::edit::EditCliCtx {
                 cwd: ctx.cwd,
@@ -385,6 +389,7 @@ fn dispatch_transport_command(cmd: &Commands, ctx: &TransportCtx<'_>) -> Option<
         | Commands::Delete { .. }
         | Commands::Meta(_)
         | Commands::Claims(_)
+        | Commands::Changes(_)
         | Commands::Artifact(_)
         | Commands::Queue(_)
         | Commands::Commit { .. }
@@ -471,6 +476,7 @@ fn dispatch_setup_and_daemon(cmd: &Commands, ctx: &TransportCtx<'_>) -> Option<i
         | Commands::Delete { .. }
         | Commands::Meta(_)
         | Commands::Claims(_)
+        | Commands::Changes(_)
         | Commands::Artifact(_)
         | Commands::Queue(_)
         | Commands::Commit { .. }

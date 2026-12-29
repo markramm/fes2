@@ -139,6 +139,23 @@ impl From<CliMetaKind> for MetaKind {
 }
 
 #[derive(Debug, Args)]
+pub struct ChangesArgs {
+    /// Start after this point: the `next` cursor from an earlier run, a duration (`2h`, `7d`),
+    /// or a date (`2026-12-28`). Without it, the whole log that is kept
+    #[arg(long = "since", conflicts_with = "git")]
+    pub since: Option<String>,
+    /// Only changes in this knowledge base
+    #[arg(short = 'k', long = "kb")]
+    pub kb: Option<String>,
+    /// The most log records to read
+    #[arg(long = "limit", default_value_t = 500)]
+    pub limit: usize,
+    /// Ask git instead of the log: `<rev>` (to HEAD) or `<rev>..<rev>`. Committed changes only
+    #[arg(long = "git", value_name = "REV[..REV]")]
+    pub git: Option<String>,
+}
+
+#[derive(Debug, Args)]
 pub struct ClaimsArgs {
     /// Entry ID or `<kb>:<id>` handle
     pub id: String,
