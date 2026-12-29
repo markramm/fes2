@@ -4,11 +4,27 @@
 //! events use; [`dispatch_recording_changes`] runs a request and logs that change under the
 //! caller's name, after any change sync found on disk that the request did not make.
 
-use crate::session::dispatch::{dispatch_with_index, is_read_only_request};
+use crate::session::dispatch::{build_semantic_ctx, dispatch_with_index, is_read_only_request};
 use crate::sync::SyncDispatchMeta;
-use crate::{LibraryContext, ScopedLibrary};
+use crate::{EngineSession, LibraryContext, ScopedLibrary};
 use fes2_index::{NewChange, SqliteIndex};
-use fes2_model::{FesError, Outcome, Request};
+use fes2_model::{EntryKey, FesError, LeaseRecord, Outcome, Principal, Request};
+
+/// Returns `true` for requests that may mutate ephemeral lease state in `leases.db`.
+pub fn request_touches_leases(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::QueuePullNext(_)
+            | Request::QueueClaim(_)
+            | Request::QueueHeartbeat(_)
+            | Request::QueueRelease(_)
+            | Request::QueueSubmit(_)
+            | Request::QueueReview(_)
+            | Request::QueuePark(_)
+            | Request::QueueUnpark(_)
+            | Request::QueueTransition(_)
+    ) || matches!(request, Request::Orient(req) if req.claim_worker.is_some())
+}
 
 /// The name of the change `req` made, given its `outcome`, or `None` if it changed nothing.
 pub fn change_op(req: &Request, outcome: &Outcome) -> Option<&'static str> {
@@ -19,7 +35,9 @@ pub fn change_op(req: &Request, outcome: &Outcome) -> Option<&'static str> {
     };
     match req {
         Request::Create(c) if !c.dry_run => Some("entry.created"),
-        Request::Patch(p) if !p.dry_run => Some("entry.patched"),
+        Request::Patch(p) if !p.dry_run => {
+            matches!(outcome, Outcome::Write(w) if w.changed).then_some("entry.patched")
+        }
         Request::Move(m) if !m.dry_run => Some("entry.moved"),
         Request::Delete(d) if !d.dry_run => Some("entry.deleted"),
         Request::MetaAppend(_) | Request::MetaIngestProviso(_) | Request::QueueAbsorb(_) => {
@@ -42,7 +60,9 @@ pub fn change_op(req: &Request, outcome: &Outcome) -> Option<&'static str> {
         Request::Orient(o) if o.claim_worker.is_some() => {
             matches!(outcome, Outcome::Orient(oo) if oo.lease.is_some()).then_some("lease.changed")
         }
-        Request::QueuePark(_) => Some("entry.patched"),
+        Request::QueuePark(_) => {
+            matches!(outcome, Outcome::Write(w) if w.changed).then_some("entry.patched")
+        }
         Request::QueueUnpark(u) if !u.dry_run => {
             matches!(outcome, Outcome::Write(w) if w.changed).then_some("entry.patched")
         }
@@ -164,16 +184,18 @@ fn own_changes(outcome: &Outcome) -> Vec<OwnChange> {
 }
 
 /// Runs `request` and logs the change it made. Changes sync finds on disk while it runs are
-/// held, and logged as `external` unless the request's own change accounts for them.
+/// held, and logged as `external` unless the request's own change accounts for them. Returns the
+/// outcome alongside the `(first, last)` change-log sequence numbers of the rows that record the
+/// request itself, if any.
 pub(crate) fn dispatch_recording_changes(
     ctx: &LibraryContext,
     scoped: &ScopedLibrary<'_>,
     index: &mut SqliteIndex,
     request: Request,
     meta: &SyncDispatchMeta<'_>,
-) -> Result<Outcome, FesError> {
+) -> Result<(Outcome, Option<(u64, u64)>), FesError> {
     if is_read_only_request(&request) || matches!(request, Request::Sync { .. }) {
-        return dispatch_with_index(ctx, scoped, index, request, meta);
+        return dispatch_with_index(ctx, scoped, index, request, meta).map(|o| (o, None));
     }
     let snapshot = request.clone();
     index.begin_request_changes();
@@ -228,8 +250,118 @@ pub(crate) fn dispatch_recording_changes(
         .collect();
     // The write is already on disk: a change log that cannot be written must not turn its
     // success into an error a caller might retry.
-    let _ = index.finish_request_changes(&own, absorb);
-    result
+    let logged = index.finish_request_changes(&own, absorb).ok().flatten();
+    // The rows named for the request come first; those for links a move rewrote follow.
+    let named = rows
+        .iter()
+        .filter(|(row_op, _)| Some(*row_op) == op)
+        .count() as u64;
+    let seq_span = logged.map(|(first, last)| match named {
+        0 => (first, last),
+        n => (first, last.min(first + n - 1)),
+    });
+    result.map(|o| (o, seq_span))
+}
+
+impl EngineSession {
+    /// Executes `request` and returns both its [`Outcome`] and the `(first, last)` change-log
+    /// sequence numbers of the rows that record it under [`change_op`]'s name, if any. The rows
+    /// for links a move rewrote in other files are not among them.
+    pub fn execute_as_with_seq(
+        &mut self,
+        principal: &Principal,
+        request: Request,
+    ) -> Result<(Outcome, Option<(u64, u64)>), FesError> {
+        fes2_model::param_bounds::validate_request_params(&request)?;
+        let scoped = ScopedLibrary::new(&self.ctx, principal, self.authorizer.as_ref());
+        let sem = build_semantic_ctx(
+            #[cfg(feature = "semantic")]
+            self.embedder.as_deref(),
+            #[cfg(feature = "semantic")]
+            self.reranker.as_deref(),
+        );
+        dispatch_recording_changes(
+            &self.ctx,
+            &scoped,
+            &mut self.index,
+            request,
+            &SyncDispatchMeta {
+                files_indexed: 0,
+                files_removed: 0,
+                warnings: Vec::new(),
+                already_synced: false,
+                semantic: &sem,
+            },
+        )
+    }
+
+    /// Appends one change-log row and returns its assigned sequence number.
+    pub fn record_change(
+        &self,
+        kb: &str,
+        id: Option<&str>,
+        path: Option<&str>,
+        op: &str,
+        actor: &str,
+    ) -> Result<Option<u64>, FesError> {
+        let kbs = [kb.to_owned()];
+        let span = self.record_change_in_kbs(&kbs, id, path, op, actor)?;
+        Ok(span.map(|(_, last)| last))
+    }
+
+    /// Appends one change-log row per KB, all together so that no other process's row falls
+    /// between them, and returns the `(first, last)` sequence numbers assigned.
+    pub fn record_change_in_kbs(
+        &self,
+        kbs: &[String],
+        id: Option<&str>,
+        path: Option<&str>,
+        op: &str,
+        actor: &str,
+    ) -> Result<Option<(u64, u64)>, FesError> {
+        let rows: Vec<NewChange<'_>> = kbs
+            .iter()
+            .map(|kb| NewChange {
+                kb,
+                id,
+                path,
+                op,
+                actor,
+                changed_layers: &[],
+            })
+            .collect();
+        self.index.record_changes_span(&rows)
+    }
+
+    /// The newest change-log row after `after_seq` that records `op` on the entry `key`.
+    pub fn latest_entry_change(
+        &self,
+        key: &EntryKey,
+        op: &str,
+        after_seq: u64,
+    ) -> Result<Option<u64>, FesError> {
+        self.index.latest_entry_change(key, op, after_seq)
+    }
+
+    /// Returns the change log's cache epoch identifier.
+    pub fn change_log_epoch(&self) -> Result<String, FesError> {
+        self.index.change_log_epoch()
+    }
+
+    /// Returns the newest sequence number currently in the change log (`0` when empty).
+    pub fn latest_change_seq(&self) -> Result<u64, FesError> {
+        self.index.latest_change_seq()
+    }
+
+    /// Lists all active ephemeral leases across the session's mounted KBs.
+    pub fn active_leases(&self) -> Result<Vec<LeaseRecord>, FesError> {
+        let kb_roots: Vec<(&str, &str)> = self
+            .ctx
+            .handles()
+            .map(|h| (h.root_key(), h.name()))
+            .collect();
+        self.index.list_active_leases_for_roots(&kb_roots)
+    }
 }
 
 /// The op under which to log what sync finds during `req`, for requests whose effects sync

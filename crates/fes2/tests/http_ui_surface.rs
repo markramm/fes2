@@ -465,17 +465,19 @@ fn sse_enriched_envelope_keepalive_ping_and_last_event_id_replay() -> TestResult
     });
     assert_eq!(post_rpc(&daemon, &admin, &patch)?["ok"], true);
 
-    // Last-Event-ID: 1 replays seq 3 & 4 for reader-agent, withholding secret seq 2.
-    let (_rs, mut rr, _) = open_sse_raw(&daemon, &reader, "", "Last-Event-ID: 1\r\n")?;
-    let (rep, _) = read_sse(&mut rr, Duration::from_secs(2), |f, _| f.len() >= 2);
-    assert_eq!(rep.len(), 2);
+    let replay = |q: &str, hdr: &str, n: usize| -> Result<Vec<SseFrame>, Box<dyn Error>> {
+        let (_s, mut r, _) = open_sse_raw(&daemon, &reader, q, hdr)?;
+        Ok(read_sse(&mut r, Duration::from_secs(2), |f, _| f.len() >= n).0)
+    };
+    // `p-seed` is seq 1; daemon writes are 2..=5. Last-Event-ID: 2 replays 4 & 5, omitting secret 3.
+    let rep = replay("", "Last-Event-ID: 2\r\n", 2)?;
     assert_eq!(
-        (rep[0].id, rep[0].event.as_str()),
-        (Some(3), "entry.created")
+        (rep.len(), rep[0].id, rep[0].event.as_str()),
+        (2, Some(4), "entry.created")
     );
     assert_eq!(
         (rep[0].data["seq"].as_u64(), rep[0].data["op"].as_str()),
-        (Some(3), Some("entry.created"))
+        (Some(4), Some("entry.created"))
     );
     assert_eq!(
         (rep[0].data["kb"].as_str(), rep[0].data["id"].as_str()),
@@ -486,34 +488,30 @@ fn sse_enriched_envelope_keepalive_ping_and_last_event_id_replay() -> TestResult
     assert!(chrono::DateTime::parse_from_rfc3339(rep[0].data["ts"].as_str().expect("ts")).is_ok());
     assert_eq!(
         (rep[1].id, rep[1].event.as_str()),
-        (Some(4), "entry.patched")
+        (Some(5), "entry.patched")
     );
     assert!(rep
         .iter()
         .all(|f| !f.data.to_string().contains("s-hidden") && f.event != "entry.moved"));
-    drop((rr, _rs));
-
-    let (_qs, mut qr, _) = open_sse_raw(&daemon, &reader, "?since_seq=3&kb=public", "")?;
-    let (qsf, _) = read_sse(&mut qr, Duration::from_secs(2), |f, _| !f.is_empty());
-    assert_eq!((qsf.len(), qsf[0].id), (1, Some(4)));
-    drop((qr, _qs));
-
+    let qsf = replay("?since_seq=4&kb=public", "", 1)?;
+    assert_eq!((qsf.len(), qsf[0].id), (1, Some(5)));
     daemon.set_sse_replay_capacity(2);
-    // Evicted seq 2 is `secret`, so reader at Last-Event-ID: 1 missed nothing visible and replays [3, 4].
-    let (_ns, mut nr, _) = open_sse_raw(&daemon, &reader, "", "Last-Event-ID: 1\r\n")?;
-    let (no_spurious, _) = read_sse(&mut nr, Duration::from_secs(2), |f, _| f.len() >= 2);
-    assert_eq!((no_spurious.len(), no_spurious[0].id), (2, Some(3)));
-    drop((nr, _ns));
-
-    // Reader at Last-Event-ID: 0 missed evicted public seq 1 -> stream.resync_required.
-    let (_es, mut er, _) = open_sse_raw(&daemon, &reader, "", "Last-Event-ID: 0\r\n")?;
-    let (resync, _) = read_sse(&mut er, Duration::from_secs(2), |f, _| !f.is_empty());
+    let no_spurious = replay("", "Last-Event-ID: 2\r\n", 2)?;
+    assert_eq!((no_spurious.len(), no_spurious[0].id), (2, Some(4)));
+    // Ring-evicted public seq 2 replays from idx_change alongside [4, 5], withholding secret seq 3.
+    let from_log = replay("", "Last-Event-ID: 1\r\n", 3)?;
+    let ids: Vec<Option<u64>> = from_log.iter().map(|f| f.id).collect();
+    assert_eq!(ids, vec![Some(2), Some(4), Some(5)]);
+    assert!(from_log
+        .iter()
+        .all(|f| !f.data.to_string().contains("s-hidden")));
+    // Beyond latest_seq emits `stream.resync_required` clamped to authorized KBs.
+    let resync = replay("", "Last-Event-ID: 99\r\n", 1)?;
     assert_eq!(
         (resync.len(), resync[0].event.as_str()),
         (1, "stream.resync_required")
     );
-    assert_eq!(resync[0].data, json!({ "seq": 4, "oldest_available": 3 }));
-    drop((er, _es));
+    assert_eq!(resync[0].data, json!({ "seq": 5, "oldest_available": 1 }));
     daemon.shutdown();
     Ok(())
 }

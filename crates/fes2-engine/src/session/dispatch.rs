@@ -104,9 +104,9 @@ pub fn is_read_only_request(request: &Request) -> bool {
 /// while preserving full [`Authorizer`] / [`ScopedLibrary`] enforcement.
 #[derive(Clone)]
 pub struct EngineReadSession {
-    shared_ctx: Arc<RwLock<Arc<LibraryContext>>>,
-    read_pool: Arc<SqliteReadPool>,
-    authorizer: Arc<dyn Authorizer>,
+    pub(crate) shared_ctx: Arc<RwLock<Arc<LibraryContext>>>,
+    pub(crate) read_pool: Arc<SqliteReadPool>,
+    pub(crate) authorizer: Arc<dyn Authorizer>,
     #[cfg(feature = "semantic")]
     embedder: Option<Arc<dyn fes2_index::Embedder>>,
     #[cfg(feature = "semantic")]

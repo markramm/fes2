@@ -8,6 +8,7 @@
 //! under policy auth every caller is `unix-local`.
 
 use crate::daemon::event_stream::{stream_live_events, write_replay_plan, Framing};
+use crate::daemon::replay::ReplayCursor;
 use crate::daemon::{DaemonState, RpcWireRequest};
 use fes2_model::{ErrorCode, FesError, Principal, Request, RpcEnvelope};
 use serde::Deserialize;
@@ -109,18 +110,45 @@ pub(crate) fn handle_unix_connection(stream: UnixStream, state: Arc<DaemonState>
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Subscription {
+struct RawSubscription {
     #[serde(default)]
     kb: Option<String>,
     #[serde(default)]
-    since_seq: Option<u64>,
+    since_seq: Option<Value>,
+}
+
+struct Subscription {
+    kb: Option<String>,
+    since: Option<ReplayCursor>,
 }
 
 impl Subscription {
     fn parse(raw: Option<&Value>) -> Result<Self, String> {
         let raw = raw.cloned().unwrap_or(Value::Null);
         let raw = if raw.is_null() { json!({}) } else { raw };
-        serde_json::from_value(raw).map_err(|e| format!("invalid subscription: {e}"))
+        let parsed: RawSubscription =
+            serde_json::from_value(raw).map_err(|e| format!("invalid subscription: {e}"))?;
+        let since = match parsed.since_seq {
+            None | Some(Value::Null) => None,
+            Some(Value::Number(n)) => Some(
+                n.as_u64()
+                    .map(ReplayCursor::Seq)
+                    .ok_or_else(|| format!("invalid subscription since_seq '{n}'; expected u64"))?,
+            ),
+            Some(Value::String(s)) => Some(
+                ReplayCursor::parse_str(&s)
+                    .map_err(|e| format!("invalid subscription since_seq: {e}"))?,
+            ),
+            Some(other) => {
+                return Err(format!(
+                    "invalid subscription since_seq '{other}'; expected u64 or '<epoch>:<seq>'"
+                ));
+            }
+        };
+        Ok(Self {
+            kb: parsed.kb,
+            since,
+        })
     }
 }
 
@@ -134,7 +162,7 @@ fn stream_subscription(writer: &mut UnixStream, state: &DaemonState, sub: Subscr
         .kb
         .map(|kb| kb.trim().to_owned())
         .filter(|kb| !kb.is_empty());
-    let Some(live) = state.try_subscribe_with_replay(principal, kb_filter.clone(), sub.since_seq)
+    let Some(live) = state.try_subscribe_with_replay(principal, kb_filter.clone(), sub.since)
     else {
         let _ = write_line(
             writer,
@@ -142,10 +170,16 @@ fn stream_subscription(writer: &mut UnixStream, state: &DaemonState, sub: Subscr
         );
         return;
     };
-    if !write_line(writer, &json!({ "op": "stream.subscribed" })) {
+    let epoch = state.read_session.change_log_epoch().unwrap_or_default();
+    let ack = if epoch.is_empty() {
+        json!({ "op": "stream.subscribed" })
+    } else {
+        json!({ "op": "stream.subscribed", "epoch": epoch })
+    };
+    if !write_line(writer, &ack) {
         return;
     }
-    let mut last_sent_seq = 0;
+    let mut last_sent_seq = live.initial_seq;
     if !write_replay_plan(writer, Framing::JsonLines, &live.replay, &mut last_sent_seq) {
         return;
     }

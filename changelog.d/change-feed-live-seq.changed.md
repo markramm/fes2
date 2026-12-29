@@ -1,0 +1,1 @@
+Daemon live events (SSE `/api/v2/events` and Unix-socket `subscribe`) now share the change log's `seq`. A client can resume from the `next` cursor of `fes changes`, and gets every logged change it may read since then, including those made by other FeS2 processes. Each lease change is announced once, including the release when a claimed item is parked.

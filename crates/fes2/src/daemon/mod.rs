@@ -4,6 +4,7 @@
 pub(crate) mod auth;
 pub(crate) mod banner;
 pub(crate) mod client;
+pub(crate) mod dispatch;
 pub(crate) mod event_stream;
 pub(crate) mod events;
 pub mod http;
@@ -21,6 +22,7 @@ use crate::cli::args::OutputFormat;
 use crate::daemon::auth::{default_token_path, load_or_create_token, DaemonAuthStore};
 pub use crate::daemon::banner::ServeRunOptions;
 use crate::daemon::banner::{format_serve_startup_output, launch_browser_best_effort};
+use crate::daemon::dispatch::{execute_and_broadcast_state, subscribe_with_log_replay};
 pub use crate::daemon::events::{event_for_request, DaemonEvent};
 use crate::daemon::http::cors::{validate_allowed_origins, validate_loopback_origin};
 use crate::daemon::http::handle_http_connection;
@@ -33,15 +35,15 @@ pub use crate::daemon::limits::{
 use crate::daemon::registry::{
     register_daemon_for_handle, registry_path_for_token_file, DaemonRegistryGuard,
 };
+use crate::daemon::replay::ReplayCursor;
 pub use crate::daemon::replay::DEFAULT_SSE_REPLAY_CAPACITY;
 #[cfg(unix)]
 use crate::daemon::unix::bind_unix_socket;
 #[cfg(unix)]
 use crate::daemon::unix_session::handle_unix_connection;
 use crate::daemon::watch::{arm_kb_watcher, run_watch_loop};
-use fes2_engine::{
-    is_read_only_request, AllowAllAuthorizer, Authorizer, Engine, EngineReadSession, EngineSession,
-};
+use crate::daemon::watch_leases::LeaseView;
+use fes2_engine::{AllowAllAuthorizer, Authorizer, Engine, EngineReadSession, EngineSession};
 use fes2_model::{ErrorCode, FesError, Outcome, Principal, Request};
 #[cfg(unix)]
 use serde::{Deserialize, Serialize};
@@ -66,8 +68,10 @@ pub struct DaemonConfig {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SseEvent {
+    /// The change-log row, or `0` for an event sent outside the log's order (see `replay`).
     pub seq: u64,
-    pub name: &'static str,
+    pub covers_from_seq: u64,
+    pub name: String,
     pub kb: Option<String>,
     pub required_kbs: Vec<String>,
     pub data_json: String,
@@ -99,6 +103,7 @@ pub(crate) struct RpcWireRequest {
 pub(crate) struct DaemonState {
     pub session: Mutex<EngineSession>,
     pub read_session: EngineReadSession,
+    pub lease_view: Mutex<LeaseView>,
     pub authorizer: Arc<dyn Authorizer>,
     // Read only by the Unix-socket RPC path.
     #[cfg_attr(not(unix), allow(dead_code))]
@@ -124,14 +129,9 @@ impl DaemonState {
         &self,
         principal: Principal,
         kb_filter: Option<String>,
-        since_seq: Option<u64>,
+        since: Option<ReplayCursor>,
     ) -> Option<SseSubscription> {
-        self.concurrency.try_subscribe_with_replay(
-            self.authorizer.as_ref(),
-            principal,
-            kb_filter,
-            since_seq,
-        )
+        subscribe_with_log_replay(self, principal, kb_filter, since)
     }
 
     pub(crate) fn broadcast(&self, event: DaemonEvent) {
@@ -143,23 +143,7 @@ impl DaemonState {
         principal: &Principal,
         request: Request,
     ) -> Result<Outcome, FesError> {
-        if is_read_only_request(&request) {
-            return self.read_session.execute_as(principal, request);
-        }
-        let req_snapshot = request.clone();
-        let (found_on_disk, outcome) = {
-            let mut session = self
-                .session
-                .lock()
-                .map_err(|_| FesError::new(ErrorCode::IoError, "daemon session lock poisoned"))?;
-            let found = session.sync_for_request_per_kb(principal, &request)?;
-            (found, session.execute_as(principal, request)?)
-        };
-        watch::broadcast_external_changes(self, found_on_disk);
-        if let Some(event) = event_for_request(&req_snapshot, &outcome) {
-            self.broadcast(event.with_actor(principal.actor.clone()));
-        }
-        Ok(outcome)
+        execute_and_broadcast_state(self, principal, request)
     }
 
     pub(crate) fn is_shutting_down(&self) -> bool {
@@ -385,6 +369,8 @@ pub fn start_daemon_with_origins(
     }
     let session = engine.open_session()?;
     let read_session = session.open_read_session()?;
+    let startup_seq = session.latest_change_seq().unwrap_or(0);
+    let lease_view = LeaseView::read(&session);
     let armed_watcher = arm_kb_watcher(&session.kb_root_map(), session.cache_dir());
     let mut kb_roots = session.kb_roots();
     kb_roots.sort();
@@ -406,6 +392,7 @@ pub fn start_daemon_with_origins(
     let state = Arc::new(DaemonState {
         session: Mutex::new(session),
         read_session,
+        lease_view: Mutex::new(lease_view),
         authorizer,
         policy_auth,
         library_name: library_name.clone(),
@@ -415,7 +402,7 @@ pub fn start_daemon_with_origins(
         bind_host_is_localhost,
         allowed_origins: Mutex::new(validated_origins),
         auth: DaemonAuthStore::new(token.clone()),
-        concurrency: DaemonConcurrency::new(),
+        concurrency: DaemonConcurrency::new_with_startup_seq(startup_seq),
         shutdown: AtomicBool::new(false),
     });
 

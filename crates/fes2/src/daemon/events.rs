@@ -7,6 +7,12 @@ use serde_json::Value;
 
 #[derive(Clone, Debug)]
 pub struct DaemonEvent {
+    /// The number of the change-log row this event reports, or `0` when the log could not
+    /// record it.
+    pub seq: u64,
+    /// First change-log sequence number covered by this event (equal to `seq` for single-row
+    /// changes, or the first row for a multi-file `fs.synced` or multi-KB `commit.created`).
+    pub covers_from_seq: u64,
     pub name: &'static str,
     pub kb: Option<String>,
     pub required_kbs: Vec<String>,
@@ -19,6 +25,8 @@ pub struct DaemonEvent {
 impl DaemonEvent {
     pub fn for_kb(name: &'static str, kb: String, payload: Value) -> Self {
         Self {
+            seq: 0,
+            covers_from_seq: 0,
             name,
             kb: Some(kb.clone()),
             required_kbs: vec![kb],
@@ -36,6 +44,8 @@ impl DaemonEvent {
             None
         };
         Self {
+            seq: 0,
+            covers_from_seq: 0,
             name,
             kb,
             required_kbs: kbs,
@@ -44,6 +54,18 @@ impl DaemonEvent {
             changed_layers: Vec::new(),
             payload,
         }
+    }
+
+    pub fn with_seq(mut self, seq: u64) -> Self {
+        self.seq = seq;
+        self.covers_from_seq = seq;
+        self
+    }
+
+    pub fn with_seq_span(mut self, first: u64, last: u64) -> Self {
+        self.seq = last;
+        self.covers_from_seq = first.min(last);
+        self
     }
 
     pub fn with_id(mut self, id: Option<String>) -> Self {
