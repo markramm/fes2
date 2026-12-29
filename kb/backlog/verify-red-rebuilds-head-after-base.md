@@ -4,8 +4,8 @@ title: verify-red must not test HEAD with code built from the base
 type: backlog_item
 kind: bug
 priority: medium
-rank: 0
-status: proposed
+rank: 9
+status: accepted
 ---
 
 # verify-red must not test HEAD with code built from the base
@@ -20,7 +20,7 @@ The likely cause: both trees map to the same artifacts, and the working tree's f
 
 Give the base run its own target directory, or force the workspace crates to rebuild before the working-tree run and after the script ends.
 
-## Acceptance criteria
+## Acceptance Criteria
 
 - [ ] `verify-red` passes for a test that fails on the base and passes on the working tree, when the working tree was built before and not touched since.
 - [ ] After `verify-red`, `cargo test` in the working tree runs the working tree's code.

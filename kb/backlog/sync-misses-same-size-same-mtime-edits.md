@@ -6,8 +6,8 @@ summary: "Change detection compares only mtime and size, so some edits leave the
 effort: S
 kind: bug
 priority: medium
-rank: 0
-status: proposed
+rank: 16
+status: accepted
 touches:
   - fes2-index
 tags:
@@ -29,7 +29,11 @@ Decide and write down what `fes sync` promises here. Options, cheapest first:
 2. Treat files whose mtime is within the filesystem's timestamp resolution of the last sync as changed (the "racy git" rule).
 3. Compare a content hash when mtime and size match, for files below a size limit.
 
-## Acceptance
+## Decision
+
+Maintainer, 2026-12-29: Option 2, and document the cases it still misses, such as tools that preserve an old mtime, with the full rebuild as the remedy.
+
+## Acceptance Criteria
 
 - The chosen promise is stated in the sync documentation.
 - If option 2 or 3 is chosen: a test rewrites a file with the same size and mtime and sees it re-indexed.

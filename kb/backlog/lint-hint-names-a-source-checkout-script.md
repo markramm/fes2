@@ -6,8 +6,8 @@ summary: "The hint points at scripts/fes2-legacy-tools.py, which exists only in 
 effort: XS
 kind: bug
 priority: low
-rank: 0
-status: proposed
+rank: 17
+status: accepted
 touches:
   - fes2-engine
 tags:
@@ -25,7 +25,11 @@ When `fes lint` finds an unqualified cross-KB wikilink, the hint in `crates/fes2
 
 The hint names only things a binary install can do. Either it stops at "qualify as `[[kb:id]]`", or `fes` gains a command that does the qualification and the hint names that.
 
-## Acceptance
+## Decision
+
+Maintainer, 2026-12-29: The hint stops at "qualify as `[[kb:id]]`". No new command.
+
+## Acceptance Criteria
 
 - No lint hint refers to a file under `scripts/`.
 - The golden for this finding is updated in the same change.

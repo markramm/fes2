@@ -4,8 +4,8 @@ title: Moving a second mapping sub-key must not strand the first
 type: backlog_item
 kind: bug
 priority: medium
-rank: 0
-status: proposed
+rank: 3
+status: accepted
 ---
 
 # Moving a second mapping sub-key must not strand the first
@@ -24,7 +24,7 @@ The first value stays in the ledger. Found in the cold review of PR #61. It is o
 
 ADR-0055 3.2 rule 4: restate every record that still gives the mapping's values under the new hash, with `supersedes` naming the old one. Pyrite's converter does this in `_restated`.
 
-## Acceptance criteria
+## Acceptance Criteria
 
 - [ ] After the steps above, both values are returned and `fes meta inline` restores both.
 - [ ] The old records read as `history`, not `stale`.

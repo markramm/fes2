@@ -6,8 +6,8 @@ summary: "With two KBs and one unreadable, a write goes to the readable one with
 effort: S
 kind: bug
 priority: high
-rank: 0
-status: proposed
+rank: 1
+status: accepted
 touches:
   - fes2-engine
 tags:

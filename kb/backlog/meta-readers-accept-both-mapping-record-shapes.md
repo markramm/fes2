@@ -4,8 +4,8 @@ title: Read a mapping sub-key record the same way in kb_meta and --with-meta-fie
 type: backlog_item
 kind: bug
 priority: medium
-rank: 0
-status: proposed
+rank: 2
+status: accepted
 ---
 
 # Read a mapping sub-key record the same way in kb_meta and --with-meta-fields
@@ -23,7 +23,7 @@ Found in the cold review of PR #61. It is older than that PR.
 
 Use one matcher for both readers that accepts both shapes, and have `fes migrate` write the Pyrite shape.
 
-## Acceptance criteria
+## Acceptance Criteria
 
 - [ ] A record of either shape gives the same value through `--with-meta-fields`, `kb_meta` and `fes meta inline`.
 - [ ] `fes migrate` writes the shared shape, and ledgers already written in the old shape still read.
