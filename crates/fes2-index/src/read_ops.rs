@@ -58,13 +58,7 @@ impl SqliteIndex {
 
     /// Returns an existing entry ID colliding with `id` (exact or case-only) in `kb`.
     pub fn entry_exists_case_insensitive(&self, kb: &str, id: &str) -> Option<String> {
-        self.conn
-            .query_row(
-                "SELECT id FROM idx_entry WHERE kb = ?1 AND LOWER(id) = LOWER(?2) ORDER BY id LIMIT 1",
-                params![kb, id],
-                |r| r.get(0),
-            )
-            .ok()
+        self.id_by_folded_id(kb, id)
     }
 
     pub fn entry_rel_path(&self, kb: &str, id: &str) -> Option<String> {

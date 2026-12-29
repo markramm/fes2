@@ -369,32 +369,18 @@ impl SqliteIndex {
             return Some(clean.to_owned());
         }
         let rel_with_md = format!("{clean}.md");
-        if let Ok(found_id) = self.conn.query_row(
-            "SELECT id FROM idx_entry WHERE kb = ?1 AND (rel_path = ?2 OR rel_path = ?3)",
-            rusqlite::params![kb, rel_with_md, clean],
-            |r| r.get::<_, String>(0),
-        ) {
-            return Some(found_id);
-        }
-        if let Ok(found_id) = self.conn.query_row(
-            "SELECT id FROM idx_entry
-             WHERE kb = ?1
-               AND (LOWER(id) = LOWER(?2) OR LOWER(rel_path) = LOWER(?3) OR LOWER(rel_path) = LOWER(?2))
-             ORDER BY CASE WHEN LOWER(id) = LOWER(?2) THEN 0 ELSE 1 END, id LIMIT 1",
-            rusqlite::params![kb, clean, rel_with_md],
-            |r| r.get::<_, String>(0),
-        ) {
+        if let Some(found_id) = self
+            .id_by_rel_path(kb, &rel_with_md, clean)
+            .or_else(|| self.id_by_folded_id(kb, clean))
+            .or_else(|| self.id_by_folded_rel_path(kb, &rel_with_md, clean))
+        {
             return Some(found_id);
         }
         if let Some((_, base)) = clean.rsplit_once('/') {
             if self.entry_exists(kb, base) {
                 return Some(base.to_owned());
             }
-            if let Ok(found_id) = self.conn.query_row(
-                "SELECT id FROM idx_entry WHERE kb = ?1 AND LOWER(id) = LOWER(?2) ORDER BY id LIMIT 1",
-                rusqlite::params![kb, base],
-                |r| r.get::<_, String>(0),
-            ) {
+            if let Some(found_id) = self.id_by_folded_id(kb, base) {
                 return Some(found_id);
             }
             let slug = fes2_model::EntryId::slugify(base);
