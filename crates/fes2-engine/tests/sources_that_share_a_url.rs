@@ -379,3 +379,23 @@ fn a_new_check_needs_no_index_when_the_hash_is_certain() {
         }
     }
 }
+
+/// A source with an `id:` is named by it, so its URL names only the source beside it. An index that
+/// points at the source with the `id:` contradicts that.
+#[test]
+fn a_new_check_is_refused_when_source_index_points_at_a_source_with_an_id() {
+    let b = "  - title: B\n    url: https://example.org/a\n";
+    for others in [b.to_owned(), b.repeat(2)] {
+        let kb = Kb::new(&["sources[].verified"], &format!("{WITH_ID}{others}"));
+        let err = check(&kb, MetaKind::Verification, Some(json!(0))).unwrap_err();
+        assert_eq!(err.code, ErrorCode::MetaItemUnmatched);
+        let how = err.suggestion().unwrap_or_default();
+        assert!(how.contains("data.item_id to 's1'"), "{how}");
+        assert!(kb.records().is_empty(), "{}", kb.ledger());
+        check(&kb, MetaKind::Verification, Some(json!(1))).unwrap();
+        assert_eq!(
+            kb.records()[0]["value_hash"],
+            record("r", "", 1, "B")["value_hash"]
+        );
+    }
+}

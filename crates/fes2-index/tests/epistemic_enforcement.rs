@@ -4,8 +4,8 @@ use fes2_index::epistemic::{
 };
 use fes2_index::{compute_epistemic_summary, KbDiskSource, SqliteIndex};
 use fes2_model::{
-    compute_item_value_hash, render_init_kb_yaml, EntryId, EpistemicPolicySpec, EpistemicState,
-    InitTemplate, KbSchema, MetaAnchorTarget, MetaKind, MetaRecord, ReadScope,
+    render_init_kb_yaml, EntryId, EpistemicPolicySpec, EpistemicState, InitTemplate, KbSchema,
+    MetaAnchorTarget, MetaKind, MetaRecord, ReadScope,
 };
 use fes2_patch::{
     compute_target_hash, create_entry_markdown, encode_meta_jsonl_line, parse_entry, NewEntrySpec,
@@ -561,54 +561,5 @@ fn an_index_built_while_moved_records_counted_is_counted_again() -> TestResult {
     idx.sync_kb(&src)?;
     let recounted = compute_epistemic_summary(&idx, "moves", "c1", &scope)?;
     assert_eq!(recounted.verified_anchors, 0);
-    Ok(())
-}
-
-/// An index built when a record of a source was matched by its URL alone counts a check of the
-/// second of two sources with one URL as stale (`meta2`, `meta3`). Its files are unchanged too.
-#[test]
-fn an_index_built_when_sources_were_matched_by_url_alone_is_counted_again() -> TestResult {
-    let tmp = TempDir::new()?;
-    let root = tmp.path();
-    let kb_yaml = render_init_kb_yaml("urls", InitTemplate::Research);
-    std::fs::write(root.join("kb.yaml"), &kb_yaml)?;
-    let schema = KbSchema::parse_yaml(&kb_yaml)?;
-    let url = "https://example.org/a";
-    let second = json!({"title": "B", "url": url});
-    let sources = json!([{"title": "A", "url": url}, second]);
-    write_claim_entry(root, "c1", BTreeMap::from([("sources".into(), sources)]))?;
-    let hash = compute_item_value_hash("sources", &second)?;
-    let mut rec = make_verif("m-1", hash, Some(url), None);
-    rec.target = "field:sources".into();
-    rec.data = BTreeMap::from([
-        ("source_key".into(), json!("sources")),
-        ("item_id".into(), json!(url)),
-        ("source_index".into(), json!(1)),
-    ]);
-    write_meta(root, "c1", &rec)?;
-    let src = KbDiskSource {
-        kb_name: "urls",
-        root_dir: root,
-        schema: &schema,
-        schema_raw: &kb_yaml,
-    };
-    let mut idx = SqliteIndex::open_in_memory()?;
-    idx.sync_kb(&src)?;
-    let scope = ReadScope::from_kbs(["urls"]);
-    for old in ["meta2", "meta3"] {
-        idx.connection().execute(
-            "UPDATE idx_entry SET verified_anchors = 0, stale_anchors = 1",
-            [],
-        )?;
-        idx.connection().execute(
-            "UPDATE idx_kb_state SET schema_hash = 'v6-fts3-' || ?1 || '-links3-nested1-dc1-paths2:'
-                 || substr(schema_hash, instr(schema_hash, ':') + 1)",
-            [old],
-        )?;
-        idx.sync_kb(&src)?;
-        let got = compute_epistemic_summary(&idx, "urls", "c1", &scope)?;
-        assert_eq!((got.verified_anchors, got.stale_anchors), (1, 0), "{old}");
-        assert_eq!(got.state, EpistemicState::Verified, "{old}");
-    }
     Ok(())
 }

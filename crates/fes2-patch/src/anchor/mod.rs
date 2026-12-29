@@ -304,10 +304,11 @@ fn compute_keyed_item_hash(
             format!("cannot anchor to missing item '{item_key}' in field '{field}'"),
         ));
     };
+    let index = data.get("source_index").and_then(serde_json::Value::as_u64);
+    refuse_index_of_item_with_id(field, items, item_key, index)?;
     if with_key.len() == 1 {
         return hash(first);
     }
-    let index = data.get("source_index").and_then(serde_json::Value::as_u64);
     if let Some(&picked) = with_key.iter().find(|&&i| u64::try_from(i).ok() == index) {
         return hash(picked);
     }
@@ -326,6 +327,34 @@ fn compute_keyed_item_hash(
     )
     .with_suggestion(format!(
         "Set data.source_index to the position of the item you mean ({places}, counted from 0), or give each item its own 'id:'."
+    )))
+}
+
+/// Refuses an `index` that points at a source with the URL `item_key` and an `id:` of its own. The
+/// `id:` is its key, so the URL names another source and the request contradicts itself.
+fn refuse_index_of_item_with_id(
+    field: &str,
+    items: &[serde_json::Value],
+    item_key: &str,
+    index: Option<u64>,
+) -> Result<(), FesError> {
+    let item = index
+        .and_then(|i| usize::try_from(i).ok())
+        .and_then(|i| items.get(i))
+        .filter(|_| field.eq_ignore_ascii_case("sources"));
+    let id = item
+        .filter(|it| fes2_model::extract_source_ref(it).as_deref() == Some(item_key))
+        .and_then(fes2_model::extract_item_id)
+        .filter(|id| id != item_key);
+    let Some(id) = id else {
+        return Ok(());
+    };
+    Err(FesError::new(
+        ErrorCode::MetaItemUnmatched,
+        format!("data.source_index points at the item '{id}' in '{field}', which '{item_key}' does not name because it has an 'id:'"),
+    )
+    .with_suggestion(format!(
+        "Set data.item_id to '{id}' if you mean that item, or correct data.source_index."
     )))
 }
 
