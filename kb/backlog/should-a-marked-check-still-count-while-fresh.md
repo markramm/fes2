@@ -17,6 +17,10 @@ One record can be both a person's check and the holder of a declared value: a ve
 
 A record that only moved values is not affected: it never counted as a check.
 
+What is lost is the stale warning. If the checked value changes after `inline`, the entry stays `unverified` and `fes lint` says nothing, where it used to report a stale check. `fes claims` still shows `outcome: verified`, with `stale: true`. No case gave a false `verified` (maintainer's review of PR #87).
+
+Decide [[marked-check-hides-an-older-one-still-in-force]] together with this.
+
 ## Options
 
 1. **Keep it.** History counts for nothing, as with `supersedes`. Whoever runs `inline` verifies again.
