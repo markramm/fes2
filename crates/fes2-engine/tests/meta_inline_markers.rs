@@ -517,7 +517,8 @@ fn a_value_behind_an_explicit_null_is_restated() {
 fn inline_restates_records_in_the_pyrite_shape_but_not_a_verdict_on_the_mapping() {
     let bare = json!({"model": "m"});
     let hash = fes2_model::compute_field_value_hash("prov", &bare).unwrap();
-    let kb = Kb::new(&["prov.a", "prov.value"], "prov:\n  model: m\n");
+    // `value` is not declared yet, so inline leaves it in the ledger.
+    let kb = Kb::new(&["prov.a"], "prov:\n  model: m\n");
     let record = |id: &str, data: Value| {
         json!({
             "id": id, "ts": "2026-02-01T09:00:00Z", "author": "checker", "kind": "verification",
@@ -537,6 +538,7 @@ fn inline_restates_records_in_the_pyrite_shape_but_not_a_verdict_on_the_mapping(
         .filter_map(|r| r.get("supersedes").cloned())
         .collect();
     assert_eq!(named, [json!("p-1")]);
+    kb.declare(&["prov.a", "prov.value"]);
     let view = kb.get().kb_meta.unwrap();
     assert_eq!(view.fields["prov"]["value"], 3);
     assert_eq!(view.stale, ["v-1"], "a verdict is not refreshed by a tool");

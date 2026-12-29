@@ -1,0 +1,2 @@
+Read a mapping sub-key record (such as `provenance.agent_confidence`) the same way in `kb_meta`, `--with-meta-fields` and `fes meta inline`, whether `fes` or Pyrite wrote it. Before, `kb_meta` missed the records `fes migrate` wrote, and the other two missed Pyrite's.
+`fes migrate` now writes these records in the shape Pyrite uses. Ledgers in the earlier shape still read. An earlier `fes` release does not show the new records in `--with-meta-fields`, so upgrade every machine that shares a KB.
