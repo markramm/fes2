@@ -1,0 +1,1 @@
+`fes sync --embed` no longer runs out of memory on macOS: it embeds on the CPU, one passage at a time, and peaks at about 135 MB on a 231-entry KB. It saves each entry as it finishes, so a stopped run resumes where it left off.
