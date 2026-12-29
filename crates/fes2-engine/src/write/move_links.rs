@@ -52,6 +52,8 @@ struct ScanAcc {
     writes: Vec<PlannedFileRewrite>,
     records: Vec<LinkRewriteRecord>,
     warnings: Vec<String>,
+    /// Files already looked at. A KB can lie inside another, and then both list its files.
+    seen: BTreeSet<PathBuf>,
 }
 
 /// Computes the entry's post-move ID: unchanged when frontmatter explicitly declares `id:`, or
@@ -120,6 +122,8 @@ pub(crate) fn plan_move_link_rewrites(
     let moved_res =
         rewrite_links_for_moved_entry(target.source_raw, kb_name, target.old_rel, true, &spec);
     let mut acc = ScanAcc::default();
+    acc.seen
+        .insert(kb_folder(target.handle).join(target.old_rel));
     for rw in &moved_res.rewrites {
         acc.records.push(LinkRewriteRecord {
             kb: kb_name.to_owned(),
@@ -130,14 +134,7 @@ pub(crate) fn plan_move_link_rewrites(
         });
     }
 
-    scan_kb_for_rewrites(
-        target.handle,
-        index,
-        Some(target.old_rel),
-        &spec,
-        true,
-        &mut acc,
-    )?;
+    scan_kb_for_rewrites(target.handle, index, &spec, true, &mut acc)?;
 
     let cross_kb_relevant = target.old_id != new_id
         || !strip_md_ext(target.old_rel).eq_ignore_ascii_case(strip_md_ext(target.new_rel));
@@ -153,7 +150,7 @@ pub(crate) fn plan_move_link_rewrites(
                 continue;
             }
             let writable = is_writable(sib);
-            scan_kb_for_rewrites(sib, index, None, &spec, writable, &mut acc)?;
+            scan_kb_for_rewrites(sib, index, &spec, writable, &mut acc)?;
         }
     }
 
@@ -196,14 +193,14 @@ fn new_path_is_not_a_link(index: &SqliteIndex, kb: &str, new_id: &str, new_rel: 
 fn scan_kb_for_rewrites(
     kb: &KbHandle,
     index: &SqliteIndex,
-    skip_rel: Option<&str>,
     spec: &MoveLinkSpec<'_>,
     writable: bool,
     acc: &mut ScanAcc,
 ) -> Result<(), FesError> {
     warn_of_links_in_unindexed_files(kb, index, spec, acc)?;
+    let folder = kb_folder(kb);
     for rel_path in index.list_entry_files(kb.name())? {
-        if skip_rel == Some(rel_path.as_str()) {
+        if !acc.seen.insert(folder.join(&rel_path)) {
             continue;
         }
         let read = resolve_contained_md_path(kb, &rel_path, "linking entry")
@@ -278,7 +275,11 @@ fn warn_of_links_in_unindexed_files(
     let mut unindexed = index.list_corrupt_files(kb.name())?;
     let readmes = fes2_index::readme_files(kb.root_dir(), kb.schema())?;
     unindexed.extend(readmes.into_iter().map(|(rel_path, _)| rel_path));
+    let folder = kb_folder(kb);
     for rel_path in unindexed {
+        if !acc.seen.insert(folder.join(&rel_path)) {
+            continue;
+        }
         let read = resolve_contained_md_path(kb, &rel_path, "linking file").and_then(|abs| {
             std::fs::read(abs).map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))
         });

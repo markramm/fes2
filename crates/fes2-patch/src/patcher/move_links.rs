@@ -104,6 +104,12 @@ fn strip_md_ext(path: &str) -> &str {
     path
 }
 
+fn has_percent_escape(path: &str) -> bool {
+    path.as_bytes()
+        .windows(3)
+        .any(|w| w[0] == b'%' && w[1].is_ascii_hexdigit() && w[2].is_ascii_hexdigit())
+}
+
 /// Percent-encodes what would end a link destination or change its meaning. Characters in `keep`
 /// stay as they are.
 fn encode_md_dest(path: &str, in_angles: bool, keep: &[char]) -> String {
@@ -209,7 +215,7 @@ fn own_link_after_move(link_path: &str, spec: &MoveLinkSpec<'_>) -> Option<Strin
 
 /// Replaces the path in the link destination `raw_dest`, which starts at byte `start` of `raw`
 /// and is followed there by a `suffix_len`-byte query or fragment. `old_path` is the decoded old
-/// path. A `?` written bare stays bare, and so does a `%` that is not a readable escape.
+/// path. A `?` written bare stays bare, and so does the `%` of an escape that is not UTF-8.
 fn replace_destination_path(
     raw: &str,
     (start, end): (usize, usize),
@@ -223,11 +229,20 @@ fn replace_destination_path(
     if raw_path.contains('?') {
         keep.push('?');
     }
-    if raw_path.contains('%') && unescape(raw_path) == old_path {
+    // Decoding gave up on these escapes because they are not UTF-8, so `old_path` has them too.
+    if has_percent_escape(old_path) && unescape(raw_path) == old_path {
         keep.push('%');
     }
     let in_angles = start > 0 && raw.as_bytes().get(start - 1) == Some(&b'<');
-    let replacement = format!("{}{suffix}", encode_md_dest(new_path, in_angles, &keep));
+    // A colon in the first segment would read as a URL scheme.
+    let first_segment = new_path.split('/').next().unwrap_or(new_path);
+    let here = if first_segment.contains(':') {
+        "./"
+    } else {
+        ""
+    };
+    let path = encode_md_dest(new_path, in_angles, &keep);
+    let replacement = format!("{here}{path}{suffix}");
     (replacement != raw_dest).then_some(replacement)
 }
 
@@ -544,7 +559,34 @@ Code: `[[old]]` and `[x](../old.md)` stay.
         let res = rewrite_links_for_moved_entry(raw, "kb", "notes/o.md", true, &spec);
         assert_eq!(
             res.content,
-            "[a](../../../x/caf%E9.png) [b](../../notes/a.png?f=b.md) [c](../../notes/50%.png) [d](../../notes/a%3Fb%20c.png)\n"
+            "[a](../../../x/caf%E9.png) [b](../../notes/a.png?f=b.md) [c](../../notes/50%25.png) [d](../../notes/a%3Fb%20c.png)\n"
+        );
+    }
+
+    #[test]
+    fn a_new_path_is_escaped_so_that_it_still_names_the_same_file() {
+        let colon = MoveLinkSpec {
+            old_id: "old",
+            new_id: "re-x",
+            old_rel_path: "old.md",
+            new_rel_path: "Re: x.md",
+            ..ANY
+        };
+        let res = rewrite_links_for_moved_entry("[x](old.md)\n", "kb", "c.md", false, &colon);
+        assert_eq!(res.content, "[x](./Re:%20x.md)\n");
+
+        let percent = MoveLinkSpec {
+            old_id: "o",
+            new_id: "o",
+            old_rel_path: "a%20b/o.md",
+            new_rel_path: "o.md",
+            ..ANY
+        };
+        let raw = "[m](50%.md) [i](50%.png)\n";
+        let res = rewrite_links_for_moved_entry(raw, "kb", "a%20b/o.md", true, &percent);
+        assert_eq!(
+            res.content,
+            "[m](a%2520b/50%25.md) [i](a%2520b/50%25.png)\n"
         );
     }
 }

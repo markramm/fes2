@@ -296,7 +296,7 @@ fn library(kbs: &[(&str, &str)]) -> Result<(TempDir, Engine), Box<dyn Error>> {
         std::fs::create_dir_all(&dir)?;
         std::fs::write(
             dir.join("kb.yaml"),
-            SCHEMA.replace("name: kb", &format!("name: {folder}")),
+            SCHEMA.replace("name: kb", &format!("name: {name}")),
         )?;
         toml.push_str(&format!("{name} = \"{folder}\"\n"));
     }
@@ -368,5 +368,21 @@ fn a_link_written_while_the_move_waits_for_a_lock_is_rewritten() -> TestResult {
     lock.unlock()?;
     mover.join().map_err(|_| "move panicked")??;
     assert!(std::fs::read_to_string(zmain.join("late.md"))?.contains("See [[arch/new]]."));
+    Ok(())
+}
+
+#[test]
+fn files_shared_by_a_kb_and_one_nested_in_it_are_rewritten_once() -> TestResult {
+    let (tmp, eng) = library(&[("outer", "outer"), ("inner", "outer/inner")])?;
+    let outer = tmp.path().join("outer");
+    let link = note(None, "See [[inner:old]].");
+    write(&outer, "inner/old.md", link.as_bytes())?;
+    write(&outer, "inner/c.md", link.as_bytes())?;
+    write(&outer, "z.md", link.as_bytes())?;
+    eng.execute(move_in("inner", "old", "new.md"))?;
+    for rel in ["inner/new.md", "inner/c.md", "z.md"] {
+        let text = std::fs::read_to_string(outer.join(rel))?;
+        assert!(text.contains("See [[inner:new]]."), "{rel}: {text}");
+    }
     Ok(())
 }
