@@ -1,0 +1,254 @@
+//! Compare a tool's answers with the expected ones, and with each other.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::adapter::AdapterError;
+use crate::jcs::sha256_hex;
+use crate::json::{Json, Object};
+use crate::suite::{Expected, ExpectedRead};
+
+/// One case and, when it failed, why.
+#[derive(Debug, Clone)]
+pub(crate) struct Graded {
+    pub(crate) case: String,
+    pub(crate) problem: Option<String>,
+}
+
+impl Graded {
+    pub(crate) fn new(case: impl Into<String>, problem: Option<String>) -> Self {
+        Self {
+            case: case.into(),
+            problem,
+        }
+    }
+
+    pub(crate) fn failed(case: impl Into<String>, why: impl Into<String>) -> Self {
+        Self::new(case, Some(why.into()))
+    }
+}
+
+/// What came of asking for one entry.
+#[derive(Debug)]
+pub(crate) enum Reading {
+    /// The tool could not even list the KB, so nobody asked.
+    NotAsked,
+    Failed(AdapterError),
+    Answer(Object),
+}
+
+pub(crate) const READ_ASPECTS: [&str; 5] = ["id", "type", "frontmatter", "body", "links"];
+/// The members of `meta`. All but `fields` are lists in which order does not count.
+pub(crate) const META_KEYS: [&str; 8] = [
+    "fields",
+    "unknown",
+    "current",
+    "history",
+    "stale",
+    "orphaned",
+    "duplicates",
+    "both",
+];
+
+type Aspects = Vec<(&'static str, Option<String>)>;
+
+/// Text for a list in a message.
+pub(crate) fn listed<T: std::fmt::Display>(items: impl IntoIterator<Item = T>) -> String {
+    let items: Vec<_> = items.into_iter().map(|item| item.to_string()).collect();
+    format!("[{}]", items.join(", "))
+}
+
+/// Join the parts that say something; `None` when no part does.
+pub(crate) fn joined(parts: Vec<String>) -> Option<String> {
+    (!parts.is_empty()).then(|| parts.join("; "))
+}
+
+/// `value` as text, with a missing one as `null`.
+fn shown(value: Option<&Json>) -> String {
+    value.unwrap_or(&Json::Null).to_string()
+}
+
+/// The verdict on every aspect of one entry.
+pub(crate) fn compare_reading(expected: &Expected, reading: &Reading) -> Aspects {
+    let failed = match reading {
+        Reading::Answer(answer) => return compare_answer(expected, answer),
+        Reading::NotAsked => "not read".to_owned(),
+        Reading::Failed(error) => error.to_string(),
+    };
+    match expected {
+        Expected::Refuse(_) => vec![("refuse", Some(failed))],
+        Expected::Read(want) => all_failed(want, &failed),
+    }
+}
+
+fn all_failed(want: &ExpectedRead, why: &str) -> Aspects {
+    let meta = want.meta.is_some().then_some("meta");
+    let aspects = READ_ASPECTS.into_iter().chain(meta);
+    aspects.map(|a| (a, Some(why.to_owned()))).collect()
+}
+
+fn compare_answer(expected: &Expected, answer: &Object) -> Aspects {
+    let refusal = answer.get("refuse");
+    let want = match expected {
+        Expected::Refuse(reason) => {
+            let read = || format!("the tool read the file; a refusal is expected ({reason})");
+            return vec![("refuse", refusal.is_none().then(read))];
+        }
+        Expected::Read(want) => want,
+    };
+    if let Some(reason) = refusal {
+        if want.may_refuse {
+            return vec![("refuse", None)];
+        }
+        return all_failed(want, &format!("the tool refused the file: {reason}"));
+    }
+    let same_text = |key: &str, want: &str| {
+        let got = answer.get(key);
+        let differs = got.and_then(Json::as_str) != Some(want);
+        differs.then(|| format!("got {}, expected {want:?}", shown(got)))
+    };
+    let (got_links, want_links) = (links(answer.get("links")), links(Some(&want.links)));
+    let links_differ = got_links != want_links;
+    let mut aspects = vec![
+        ("id", same_text("id", &want.id)),
+        ("type", same_text("type", &want.entry_type)),
+        ("frontmatter", compare_frontmatter(want, answer)),
+        ("body", compare_body(want, answer)),
+        (
+            "links",
+            links_differ
+                .then(|| format!("got {}, expected {}", listed(got_links), listed(want_links))),
+        ),
+    ];
+    if let Some(meta) = &want.meta {
+        aspects.push(("meta", compare_meta(meta, answer.get("meta"))));
+    }
+    aspects
+}
+
+fn compare_frontmatter(want: &ExpectedRead, answer: &Object) -> Option<String> {
+    let got = answer.get("frontmatter");
+    let Some(got) = got.and_then(Json::as_object) else {
+        return Some(format!("got {}, expected a mapping", shown(got)));
+    };
+    let want = &want.frontmatter;
+    let keys: BTreeSet<_> = got.keys().chain(want.keys()).collect();
+    let mut differences = Vec::new();
+    for key in keys {
+        match (got.get(key), want.get(key)) {
+            (None, _) => differences.push(format!("{key}: missing")),
+            (Some(got), None) => differences.push(format!("{key}: not in the file ({got})")),
+            (Some(got), Some(want)) if got != want => {
+                differences.push(format!("{key}: got {got}, expected {want}"));
+            }
+            (Some(_), Some(_)) => {}
+        }
+    }
+    joined(differences)
+}
+
+fn compare_body(want: &ExpectedRead, answer: &Object) -> Option<String> {
+    let got = match body_sha256(answer) {
+        Ok(hash) => hash,
+        Err(other) => return Some(format!("got {other}, expected a string")),
+    };
+    (got != want.body_sha256).then(|| format!("body sha256 {got}, expected {}", want.body_sha256))
+}
+
+/// The hash of the body, which a tool may answer in place of the text; or what it answered that
+/// is neither.
+fn body_sha256(answer: &Object) -> Result<String, String> {
+    match answer.get("body").unwrap_or(&Json::Null) {
+        Json::Str(body) => Ok(sha256_hex(body.as_bytes())),
+        Json::Null => answer
+            .get("body_sha256")
+            .and_then(Json::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| "no body".to_owned()),
+        other @ (Json::Bool(_)
+        | Json::Int(_)
+        | Json::Float(_)
+        | Json::Array(_)
+        | Json::Object(_)) => Err(other.to_string()),
+    }
+}
+
+/// Links as a set, each with exactly the four members that are part of the reading.
+fn links(links: Option<&Json>) -> BTreeSet<String> {
+    let Some(items) = links.and_then(Json::as_array) else {
+        return BTreeSet::from([shown(links)]);
+    };
+    let one = |link: &Json| match link.as_object() {
+        None => link.to_string(),
+        Some(link) => ["via", "target", "kb", "relation"]
+            .map(|key| format!("{key}: {}", shown(link.get(key))))
+            .join(", "),
+    };
+    items.iter().map(one).collect()
+}
+
+/// Compare a rebuilt `meta`. In `fields` a position is an identity, so it compares exactly; the
+/// other members are lists of ids or paths in any order.
+pub(crate) fn compare_meta(want: &Object, got: Option<&Json>) -> Option<String> {
+    let Some(got) = got.and_then(Json::as_object) else {
+        return Some(format!("got {}, expected a `meta` mapping", shown(got)));
+    };
+    let mut differences = Vec::new();
+    for key in META_KEYS {
+        let empty = if key == "fields" {
+            Json::Object(Object::new())
+        } else {
+            Json::Array(Vec::new())
+        };
+        let (have, need) = (got.get(key), want.get(key).unwrap_or(&empty));
+        let same = if key == "fields" {
+            have == Some(need)
+        } else {
+            let sorted = |value: &Json| Some(in_any_order(value.as_array()?));
+            have.and_then(sorted)
+                .is_some_and(|have| Some(have) == sorted(need))
+        };
+        if !same {
+            differences.push(format!("{key}: got {}, expected {need}", shown(have)));
+        }
+    }
+    joined(differences)
+}
+
+/// A list as text that is equal for two lists with the same items, repeats counted.
+pub(crate) fn in_any_order(items: &[Json]) -> Vec<String> {
+    let mut items: Vec<_> = items.iter().map(Json::to_string).collect();
+    items.sort();
+    items
+}
+
+/// Every aspect of an answer as one text, for comparing two answers of the same tool.
+pub(crate) fn aspects_of(answer: &Object) -> BTreeMap<&'static str, String> {
+    if let Some(reason) = answer.get("refuse") {
+        return BTreeMap::from([("refuse", reason.to_string())]);
+    }
+    let body = body_sha256(answer).unwrap_or_else(|other| format!("no text: {other}"));
+    BTreeMap::from([
+        ("id", shown(answer.get("id"))),
+        ("type", shown(answer.get("type"))),
+        ("frontmatter", shown(answer.get("frontmatter"))),
+        ("body", body),
+        ("links", listed(links(answer.get("links")))),
+    ])
+}
+
+/// The aspects in which two answers of the same tool differ, each with both texts.
+pub(crate) fn changed_aspects(before: &Object, after: &Object) -> Vec<(&'static str, String)> {
+    let (before, after) = (aspects_of(before), aspects_of(after));
+    let names: BTreeSet<_> = before.keys().chain(after.keys()).copied().collect();
+    let text = |of: &BTreeMap<_, String>, name| of.get(name).cloned().unwrap_or("nothing".into());
+    names
+        .into_iter()
+        .filter(|name| before.get(name) != after.get(name))
+        .map(|name| {
+            (
+                name,
+                format!("{} became {}", text(&before, name), text(&after, name)),
+            )
+        })
+        .collect()
+}

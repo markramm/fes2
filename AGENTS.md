@@ -7,7 +7,7 @@ Entry point for any AI agent working on **FeS2** (`fes2`, interactive CLI alias 
 This repository contains both the Rust implementation and its own dogfooded project knowledge base (`kb/`):
 
 - **`kb/`** — Project knowledge base: design principles, ADRs, component specs, programmatic validations, conventions, and pull-kanban backlog.
-- **`crates/`** — 6-crate Rust workspace (`fes2-model`, `fes2-patch`, `fes2-protocols`, `fes2-index`, `fes2-engine`, `fes2`).
+- **`crates/`** — 6-crate Rust workspace (`fes2-model`, `fes2-patch`, `fes2-protocols`, `fes2-index`, `fes2-engine`, `fes2`), plus `fes2-conformance`, which grades FeS2 from outside and shares no code with it.
 - **`docs/`** — Public architecture, agent integration, Proviso integration, wire-contract, and migration guides ([`docs/README.md`](docs/README.md)).
 - **`feedback/`** — Agent hallway usability friction reports (`feedback/README.md`).
 

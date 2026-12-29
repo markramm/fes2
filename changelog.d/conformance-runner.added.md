@@ -1,0 +1,1 @@
+Add the `fes2-conformance` crate and program, which grade any tool against the shared KB format conformance suite at levels L0 and L0+ with the same verdicts as Pyrite's `run.py`. It shares no code with FeS2. CI now grades the built `fes` at L0.

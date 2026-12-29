@@ -19,7 +19,10 @@ ALLOWED_INTERNAL_DEPS: dict[str, set[str]] = {
     "fes2-index": {"fes2-model", "fes2-patch", "fes2-protocols"},
     "fes2-engine": {"fes2-model", "fes2-patch", "fes2-index", "fes2-protocols"},
     "fes2": {"fes2-model", "fes2-engine"},
+    # Grades FeS2 from outside, so it shares no code with it (ADR-0006, amendment of 2026-12-29).
+    "fes2-conformance": set(),
 }
+GRADER = "fes2-conformance"
 
 FORBIDDEN_EXTERNAL_DEPS: dict[str, set[str]] = {
     "fes2-model": {"rusqlite", "clap", "notify"},
@@ -27,12 +30,49 @@ FORBIDDEN_EXTERNAL_DEPS: dict[str, set[str]] = {
     "fes2-protocols": {"rusqlite"},
     "fes2-engine": {"rusqlite"},
     "fes2": {"rusqlite"},
+    # Cargo builds a shared crate once with everyone's features, which would change the program graded.
+    "fes2-conformance": {"rusqlite", "serde_json"},
 }
 
 
 TEST_MODULE = re.compile(r'^#\[path = "\.\./([^"/]+\.rs)"\]$', re.MULTILINE)
 CHANGES_ENV = re.compile(r"\benv::(set_var|remove_var)\b")
 ENV_PROGRAM = "env"
+
+
+def dependency_names(manifest: dict, sections: tuple[str, ...]) -> set[str]:
+    """The crates named in these sections, on every platform, under their real names."""
+    names: set[str] = set()
+    for table in (manifest, *(manifest.get("target") or {}).values()):
+        for section in sections:
+            for name, spec in (table.get(section) or {}).items():
+                names.add(spec.get("package", name) if isinstance(spec, dict) else name)
+    return names
+
+
+def check_dependencies(crate_name: str, manifest: dict) -> list[str]:
+    """Check a crate's dependencies against the layers.
+
+    Tests of a layer may reach further down than its code, so only `dependencies` count, except
+    where the grader is concerned: it may share nothing with FeS2, tests included.
+    """
+    where = f"crates/{crate_name}/Cargo.toml"
+    if crate_name not in ALLOWED_INTERNAL_DEPS:
+        return [f"{where}: no dependency rules for this crate; add it to ALLOWED_INTERNAL_DEPS"]
+    errors: list[str] = []
+    every_section = ("dependencies", "dev-dependencies", "build-dependencies")
+    deps = dependency_names(manifest, ("dependencies",))
+    all_deps = dependency_names(manifest, every_section)
+
+    allowed = ALLOWED_INTERNAL_DEPS[crate_name]
+    internal = {d for d in (all_deps if crate_name == GRADER else deps) if d == "fes2" or d.startswith("fes2-")}
+    disallowed = (internal | (all_deps & {GRADER})) - allowed
+    if disallowed:
+        errors.append(f"{where}: forbidden internal dependencies {sorted(disallowed)} (allowed: {sorted(allowed)})")
+    forbidden = deps & FORBIDDEN_EXTERNAL_DEPS.get(crate_name, set())
+    if forbidden:
+        errors.append(f"{where}: forbidden boundary-leaking dependencies {sorted(forbidden)}")
+    return errors
 
 
 def check_test_programs(crate_dir: pathlib.Path) -> list[str]:
@@ -87,25 +127,13 @@ def main() -> int:
             errors.append(f"{rel}: {len(lines)} lines exceeds {MAX_RS_LINES}-line limit (ADR-0006)")
 
     # 2. Check crate dependency DAG
-    for crate_name, allowed_internal in ALLOWED_INTERNAL_DEPS.items():
+    crates = {path.parent.name for path in CRATES_DIR.glob("*/Cargo.toml")}
+    for crate_name in sorted(crates | ALLOWED_INTERNAL_DEPS.keys()):
         manifest = CRATES_DIR / crate_name / "Cargo.toml"
         if not manifest.exists():
             errors.append(f"missing expected crate manifest: crates/{crate_name}/Cargo.toml")
             continue
-        data = tomllib.loads(manifest.read_text(encoding="utf-8"))
-        deps = set((data.get("dependencies") or {}).keys())
-        internal_deps = {d for d in deps if d.startswith("fes2-")}
-        disallowed_internal = internal_deps - allowed_internal
-        if disallowed_internal:
-            errors.append(
-                f"crates/{crate_name}/Cargo.toml: forbidden internal dependencies {sorted(disallowed_internal)} "
-                f"(allowed: {sorted(allowed_internal)})"
-            )
-        forbidden_ext = deps & FORBIDDEN_EXTERNAL_DEPS.get(crate_name, set())
-        if forbidden_ext:
-            errors.append(
-                f"crates/{crate_name}/Cargo.toml: forbidden boundary-leaking dependencies {sorted(forbidden_ext)}"
-            )
+        errors.extend(check_dependencies(crate_name, tomllib.loads(manifest.read_text(encoding="utf-8"))))
 
     # 3. Check that every integration test file is built and run
     for crate_name in ALLOWED_INTERNAL_DEPS:
@@ -117,7 +145,7 @@ def main() -> int:
             print(f"ERROR: {err}", file=sys.stderr)
         return 1
 
-    print("check-code-health: OK (line limits, 6-crate DAG and test programs verified)")
+    print("check-code-health: OK (line limits, crate DAG and test programs verified)")
     return 0
 
 

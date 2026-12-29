@@ -91,6 +91,15 @@ Enforced across the workspace from commit 1 (`[workspace.lints]` + `clippy.toml`
 - Architectural drift, oversized files, and swallowed errors fail compilation or pre-push in under 5 seconds.
 - A non-Rust architect can audit every architectural change by reading crate `lib.rs` diffs and KB ADRs without wading through implementation noise.
 
+## Amendment, 2026-12-29: a seventh crate that grades from outside
+
+The workspace gains `fes2-conformance`, which runs the shared KB format conformance suite against any tool ([[conformance-runner-as-a-rust-library]]). It is not a layer. A grader that shares code with what it grades passes its bugs, so:
+
+- it depends on no `fes2` crate, in its tests included, and no crate depends on it;
+- it does not use `serde_json`, because Cargo builds a shared crate once with everyone's features, which could change the program being graded.
+
+`scripts/check-code-health` enforces both, and fails for a crate it has no rules for. The six-crate DAG and every other rule here stand.
+
 ## Implementation Status
 
 - **Shipped (`M1`–`M3`):** 6-crate Cargo DAG (`fes2-model` -> `fes2-surfaces`), `[workspace.lints]` (`unsafe_code = "forbid"`, `unwrap_used`/`expect_used`/`panic`/`todo`/`unimplemented`/`too_many_lines`/`too_many_arguments`/`wildcard_enum_match_arm = "deny"`), `clippy.toml` size thresholds, `scripts/check-code-health` (600-line `.rs` cap + crate DAG + forbidden external dep check), `scripts/verify-red`, zero internal mocking, real `TempDir` + SQLite WAL integration suites, and `proptest` patcher / rebuild-equivalence oracles.

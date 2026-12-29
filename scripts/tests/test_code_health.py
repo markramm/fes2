@@ -1,4 +1,4 @@
-"""Tests for the rule that every integration test file belongs to a declared test program."""
+"""Tests for the crate dependency rules and for the rule that every test file is built and run."""
 
 from __future__ import annotations
 
@@ -68,6 +68,44 @@ class TestPrograms(unittest.TestCase):
 
     def test_a_crate_without_test_files_passes(self) -> None:
         self.assertEqual(self.check({}), [])
+
+
+class Dependencies(unittest.TestCase):
+    def errors(self, crate: str, manifest: str) -> list[str]:
+        return code_health.check_dependencies(crate, code_health.tomllib.loads(manifest))
+
+    def test_the_grader_may_not_use_a_fes2_crate_in_any_section(self) -> None:
+        for section in (
+            "dependencies",
+            "dev-dependencies",
+            "build-dependencies",
+            "target.'cfg(unix)'.dependencies",
+            "target.'cfg(windows)'.dev-dependencies",
+        ):
+            for name in ("fes2-model", "fes2"):
+                errors = self.errors("fes2-conformance", f"[{section}]\n{name}.workspace = true\n")
+                self.assertEqual(len(errors), 1, section)
+                self.assertIn(name, errors[0])
+        renamed = '[dependencies]\nmodel = { package = "fes2-model", path = "../fes2-model" }\n'
+        self.assertEqual(len(self.errors("fes2-conformance", renamed)), 1)
+        self.assertEqual(self.errors("fes2-conformance", '[dependencies]\nsha2 = "0.11"\n'), [])
+
+    def test_the_grader_may_not_use_a_json_crate_whose_features_fes2_would_share(self) -> None:
+        errors = self.errors("fes2-conformance", '[dependencies]\nserde_json = "1"\n')
+        self.assertIn("serde_json", errors[0])
+
+    def test_no_crate_may_use_the_grader_even_in_tests(self) -> None:
+        for crate in code_health.ALLOWED_INTERNAL_DEPS:
+            if crate != "fes2-conformance":
+                manifest = "[dev-dependencies]\nfes2-conformance.workspace = true\n"
+                self.assertIn("fes2-conformance", self.errors(crate, manifest)[0])
+
+    def test_test_dependencies_may_still_point_down_the_layers(self) -> None:
+        manifest = "[dev-dependencies]\nfes2-index.workspace = true\n"
+        self.assertEqual(self.errors("fes2", manifest), [])
+
+    def test_a_crate_without_rules_fails(self) -> None:
+        self.assertIn("no dependency rules", self.errors("fes2-new", "")[0])
 
 
 if __name__ == "__main__":
