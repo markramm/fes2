@@ -48,6 +48,8 @@ mod daemon_notify_wal;
 mod daemon_routing_and_batch;
 #[path = "../daemon_rpc_meta_batch.rs"]
 mod daemon_rpc_meta_batch;
+#[path = "../daemon_socket_sessions.rs"]
+mod daemon_socket_sessions;
 #[path = "../daemon_sse_authz.rs"]
 mod daemon_sse_authz;
 #[path = "../ergonomics_integration.rs"]

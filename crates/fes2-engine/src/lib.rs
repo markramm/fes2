@@ -482,6 +482,19 @@ impl EngineSession {
         principal: &Principal,
         request: &Request,
     ) -> Result<(usize, usize), FesError> {
+        let per_kb = self.sync_for_request_per_kb(principal, request)?;
+        Ok(per_kb.iter().fold((0, 0), |(indexed, removed), kb| {
+            (indexed + kb.files_indexed, removed + kb.files_removed)
+        }))
+    }
+
+    /// Like [`Self::sync_for_request`], with what changed on disk in each KB, so a caller can
+    /// report changes it picked up that no request made.
+    pub fn sync_for_request_per_kb(
+        &mut self,
+        principal: &Principal,
+        request: &Request,
+    ) -> Result<Vec<KbSyncCounts>, FesError> {
         if matches!(
             request,
             Request::Init(_)
@@ -490,7 +503,7 @@ impl EngineSession {
                 | Request::CacheGc(_)
                 | Request::Sync { .. }
         ) {
-            return Ok((0, 0));
+            return Ok(Vec::new());
         }
         let allowed_kbs: Vec<String> = {
             let scoped = ScopedLibrary::new(&self.ctx, principal, self.authorizer.as_ref());
@@ -504,7 +517,7 @@ impl EngineSession {
         };
         let res = sync_specific_kbs(&mut self.ctx, &mut self.index, &allowed_kbs)?;
         self.publish_ctx_snapshot();
-        Ok((res.files_indexed, res.files_removed))
+        Ok(res.per_kb)
     }
 
     pub fn execute(&mut self, request: Request) -> Result<Outcome, FesError> {
