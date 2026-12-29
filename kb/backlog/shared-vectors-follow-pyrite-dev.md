@@ -7,7 +7,7 @@ effort: S
 kind: chore
 priority: high
 rank: 8
-status: accepted
+status: review
 touches:
   - fes2-model
 tags:
