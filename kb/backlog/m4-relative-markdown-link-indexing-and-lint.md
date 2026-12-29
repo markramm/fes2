@@ -8,7 +8,7 @@ kind: feature
 milestone: M5
 priority: medium
 rank: 3
-status: deferred
+status: done
 subtask_of: m4-editor-lsp-and-polish
 touches:
   - fes2-patch
@@ -43,3 +43,7 @@ Make standard Git/Markdown/Obsidian relative file links (`[label](../dir/entry.m
 - Relative Markdown links across sibling and nested folders resolve into `idx_edge` and appear in `fes neighbors` and `graph.neighbors` queries.
 - Broken relative `.md` links are reported by `fes lint`, while code-fenced examples and external URLs produce zero false positives.
 - `cargo fmt`, `check-code-health`, `clippy -- -D warnings`, `cargo test --workspace`, and `fes lint` are green.
+
+## Shipped
+
+Shipped in PR #53 (`5f29d18`) on 2026-12-28: relative Markdown link extraction, `idx_edge` indexing, `fes neighbors`/`graph.neighbors` parity, and broken-link lint diagnostics.
