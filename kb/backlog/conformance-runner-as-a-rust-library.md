@@ -9,8 +9,6 @@ priority: high
 rank: 14
 status: accepted
 subtask_of: conformance-suite-as-a-versioned-standard
-blocked_by:
-  - shared-vectors-follow-pyrite-dev
 tracks:
   - adr-0001
   - adr-0006
@@ -65,6 +63,8 @@ It parses no YAML, like `run.py`: expected answers are JSON, and reading YAML is
 - The CRLF fixtures need Pyrite's `.gitattributes` rules, or a Windows checkout changes the bytes being tested.
 
 ## Scope: three pull requests
+
+Do [[shared-vectors-follow-pyrite-dev]] first if it is still open: it moves the pinned Pyrite commit, and both tickets change the sync script.
 
 1. **The library at L0.** Suite loading, the vector checks, the read, declarations, defaults and `meta-deleted` cases, `rebuild/<vector>:meta`, known gaps, the binary. Extend `scripts/sync-pyrite-conformance.py` to mirror `fixtures/`, `expected/`, `known-gaps/`, the stub adapter and `run.py` at the same pinned commit.
 2. **L0+ and the tests of the grader.** `pin`, and the port described under "Testing the grader".
