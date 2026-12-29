@@ -208,6 +208,14 @@ const WRONG: [Wrong; 22] = [
     ),
 ];
 
+const AT_BOTH_LEVELS: [&str; 5] = [
+    "number-kind",
+    "ledger-key",
+    "non-entry",
+    "wrong-declaration",
+    "pin-other-byte",
+];
+
 #[test]
 fn both_graders_fail_a_wrong_adapter_on_the_case_it_was_built_to_fail() {
     let Some(python) = python() else { return };
@@ -219,7 +227,13 @@ fn both_graders_fail_a_wrong_adapter_on_the_case_it_was_built_to_fail() {
             let (suite, stub, wrong) = (&suite, &stub, &wrong);
             scope.spawn(move || {
                 let adapter = script(python, &[wrong, mode, stub]);
-                for level in LEVELS {
+                // L0+ repeats every L0 case, so only some modes are run at both.
+                let levels = if AT_BOTH_LEVELS.contains(&mode) {
+                    &LEVELS[..]
+                } else {
+                    &["L0+"]
+                };
+                for &level in levels {
                     let options = ["--level", level, "--no-known-gaps", "--fixture", fixture];
                     let verdicts = both(python, suite, &adapter, &options);
                     let more = if level == "L0+" { more } else { &[] };
@@ -232,22 +246,20 @@ fn both_graders_fail_a_wrong_adapter_on_the_case_it_was_built_to_fail() {
     });
 }
 
-/// A tool that lists nothing, and one that rebuilds no meta, on the whole suite.
+/// A tool that cannot list one fixture, and one that rebuilds no meta anywhere.
 #[test]
 fn both_graders_agree_when_much_is_missing() {
     let Some(python) = python() else { return };
     let suite = mirror();
     let stub = word(&suite.join("adapters/stub"));
     let wrong = word(&in_tests("adapters/wrong.py"));
-    for (mode, case) in [
-        ("list-crash", "typed/list"),
-        ("no-meta", "rebuild/orphaned-key:meta"),
-    ] {
-        let adapter = script(python, &[&wrong, mode, &stub]);
-        let options = ["--level", "L0+", "--no-known-gaps"];
-        let verdicts = both(python, &suite, &adapter, &options);
-        assert!(failed(&verdicts).contains(case), "{mode}");
-    }
+    let adapter = |mode| script(python, &[&wrong, mode, &stub]);
+    let options = ["--level", "L0+", "--no-known-gaps"];
+    let everything = both(python, &suite, &adapter("no-meta"), &options);
+    assert!(failed(&everything).contains("rebuild/orphaned-key:meta"));
+    let typed = [&options[..], &["--fixture", "typed"]].concat();
+    let typed = both(python, &suite, &adapter("list-crash"), &typed);
+    assert!(failed(&typed).contains("typed/list"));
 }
 
 #[test]
@@ -281,14 +293,16 @@ fn both_graders_agree_on_known_gaps_and_on_a_broken_suite() {
     let adapter = script(python, &[&wrong, "ledger-key", &stub]);
     let gaps = suite.path().join("known-gaps/gaps.txt");
     let gaps = ["--known-gaps", gaps.to_str().expect("UTF-8")];
-    for level in LEVELS {
-        let options = [&["--level", level][..], &gaps].concat();
+    // Everything at one level and one fixture at the other: a gap out of scope is left alone.
+    for scope in [
+        &["--level", "L0+"][..],
+        &["--level", "L0", "--fixture", "typed"],
+    ] {
+        let options = [scope, &gaps].concat();
         let verdicts = both(python, suite.path(), &adapter, &options);
         let gap = "GAP typed/notes/river-survey.md:frontmatter";
         assert!(verdicts.0.contains(gap), "{verdicts:?}");
         assert!(failed(&verdicts).contains("typed/meta-deleted"));
-        let one_fixture = [&options[..], &["--fixture", "typed"]].concat();
-        both(python, suite.path(), &adapter, &one_fixture);
     }
 }
 
@@ -318,10 +332,8 @@ fn both_graders_agree_on_a_loosely_written_suite() {
     let wrong = word(&in_tests("adapters/wrong.py"));
     for mode in ["refuses", "crash"] {
         let adapter = script(python, &[&wrong, mode, &stub]);
-        for level in LEVELS {
-            let options = ["--level", level, "--fixture", "typed"];
-            both(python, suite.path(), &adapter, &options);
-        }
+        let options = ["--level", "L0+", "--fixture", "typed"];
+        both(python, suite.path(), &adapter, &options);
     }
     both(
         python,

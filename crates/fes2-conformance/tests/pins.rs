@@ -4,7 +4,9 @@ use std::fs;
 
 use fes2_conformance::{Json, Level, Verdict};
 
-use crate::support::{all, assert_failed, at, entry, json, names, only, Question, SuiteCopy, Tool};
+use crate::support::{
+    assert_failed, at, entry, fixtures, json, names, only, Question, SuiteCopy, Tool,
+};
 
 const TARGETS: [&str; 5] = [
     "2026.md",
@@ -28,7 +30,7 @@ fn also_edits(path: &'static str, old: &'static str, new: &'static str) -> Tool 
 
 #[test]
 fn a_right_tool_passes_and_a_kb_that_needs_no_pin_gets_no_write() {
-    let report = SuiteCopy::new().grade(&Tool::right(), &all(Level::L0Plus, ""));
+    let report = SuiteCopy::new().grade(&Tool::right(), &fixtures(Level::L0Plus));
     assert_failed(&report, &[]);
     let passed = names(&report, Verdict::Pass);
     let typed: Vec<_> = passed
@@ -253,7 +255,7 @@ fn a_tool_that_cannot_pin_fails_one_case_per_fixture() {
             *answer = Json::Null;
         }
     });
-    let report = SuiteCopy::new().grade(&tool, &all(Level::L0Plus, ""));
+    let report = SuiteCopy::new().grade(&tool, &fixtures(Level::L0Plus));
     assert_failed(
         &report,
         &[

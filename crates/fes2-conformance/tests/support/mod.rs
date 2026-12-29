@@ -253,6 +253,15 @@ pub fn only(fixture: &str, level: Level, gaps: &str) -> Options {
     }
 }
 
+/// Grade every fixture at `level`, without the slow part of a full run, the `rebuild/` values.
+pub fn fixtures(level: Level) -> Options {
+    let names = ["defaults", "hand-written", "typed"];
+    Options {
+        fixtures: names.map(str::to_owned).into(),
+        ..all(level, "")
+    }
+}
+
 /// Grade everything at `level`, with these known gaps.
 pub fn all(level: Level, gaps: &str) -> Options {
     Options {

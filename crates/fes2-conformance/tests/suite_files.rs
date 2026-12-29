@@ -2,7 +2,7 @@
 
 use fes2_conformance::{run, Error, Json, Level, Options, Suite};
 
-use crate::support::{all, assert_failed, at, json, only, push, SuiteCopy, Tool};
+use crate::support::{assert_failed, at, json, only, push, SuiteCopy, Tool};
 
 #[test]
 fn a_wrong_vector_fails_its_own_case() {
@@ -109,7 +109,7 @@ fn a_file_that_is_not_a_vector_is_reported_and_a_hidden_one_is_skipped() {
     }
     suite.write("meta/hash/.DS_Store", "\u{0}Bud1");
     suite.write("meta/hash/._river.json", "junk");
-    let report = suite.grade(&Tool::right(), &all(Level::L0, ""));
+    let report = suite.grade(&Tool::right(), &only("defaults", Level::L0, ""));
     let why = assert_failed(&report, &files.map(|(_, _, case)| case));
     assert!(why.contains("not a vector"), "{why}");
 }

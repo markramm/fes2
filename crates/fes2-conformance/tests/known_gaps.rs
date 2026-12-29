@@ -59,7 +59,7 @@ fn no_line_excuses_a_mistake_in_the_suite() {
     let mut cases = vectors.to_vec();
     cases.push("typed/manifest");
     let gaps: String = cases.iter().map(|case| format!("{case}  #1\n")).collect();
-    let report = suite.grade(&Tool::right(), &all(Level::L0, &gaps));
+    let report = suite.grade(&Tool::right(), &only("typed", Level::L0, &gaps));
     assert_failed(&report, &cases);
     assert_eq!(names(&report, Verdict::Gap), BTreeSet::new());
 }

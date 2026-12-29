@@ -311,13 +311,14 @@ fn a_rebuild_vector_is_graded_by_its_values() {
     });
     let cases = wrong.map(|(vector, ..)| format!("rebuild/{vector}:meta"));
     let cases: Vec<_> = cases.iter().map(String::as_str).collect();
-    let report = suite.grade(&tool, &all(Level::L0, ""));
-    assert_failed(&report, &cases);
-    let gaps: String = cases
+    // Half of them are known gaps, which is the one kind of vector case that can be.
+    let (known, new) = cases.split_at(2);
+    let gaps: String = known
         .iter()
         .map(|case| format!("{case}  #2652\n"))
         .collect();
     let report = suite.grade(&tool, &all(Level::L0, &gaps));
-    assert_failed(&report, &[]);
-    assert_eq!(names(&report, Verdict::Gap), cases.into_iter().collect());
+    assert_failed(&report, new);
+    let known = known.iter().copied().collect();
+    assert_eq!(names(&report, Verdict::Gap), known);
 }
