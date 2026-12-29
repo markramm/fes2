@@ -476,7 +476,9 @@ fn rebuild_object_split_field(
         }
     }
 
-    if merged_any || frontmatter.contains_key(field) {
+    // Never return a mapping in place of a file value that is not one: inline would overwrite it.
+    let file_val = frontmatter.get(field);
+    if file_val.is_none_or(Value::is_object) && (merged_any || file_val.is_some()) {
         out.fields.insert(field.to_owned(), rebuilt);
     }
 }

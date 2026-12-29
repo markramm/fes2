@@ -99,7 +99,10 @@ fn restore_mappings_removed_by_migrate(
         let MetaFieldDecl::SubKey { field, .. } = decl else {
             continue;
         };
-        if fields.contains_key(field) {
+        let under_metadata = fields
+            .get("metadata")
+            .is_some_and(|m| m.get(field).is_some());
+        if fields.contains_key(field) || under_metadata {
             continue;
         }
         let empty_hash = compute_field_value_hash(field, &empty)?;

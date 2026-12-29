@@ -89,6 +89,19 @@ fn provenance_entry(provenance: &str) -> String {
     format!("---\nid: n1\ntype: note\ntitle: Mapping\n{provenance}---\nBody.\n")
 }
 
+/// Writes the ledger record `fes migrate` makes for `agent_confidence`, hashed over `mapping`.
+fn write_moved_confidence_record(kb: &std::path::Path, mapping: &serde_json::Value) {
+    let hash = fes2_model::compute_field_value_hash("provenance", mapping).unwrap();
+    let record = json!({
+        "id": "m-mig-0000000000000001", "ts": "2026-02-01T09:00:00Z",
+        "author": "fes-migrate", "kind": "comment", "target": "field:provenance",
+        "note": "Moved declared sub-key provenance.agent_confidence", "value_hash": hash,
+        "data": {"source_key": "provenance.agent_confidence", "subkey": "agent_confidence", "value": 0.9}
+    });
+    std::fs::create_dir_all(kb.join(".kb/meta")).unwrap();
+    std::fs::write(kb.join(".kb/meta/n1.jsonl"), format!("{record}\n")).unwrap();
+}
+
 fn inline_all(eng: &Engine) -> fes2_model::MetaInlineOutcome {
     let Outcome::MetaInline(out) = eng
         .execute(Request::MetaInline(fes2_model::MetaInlineRequest::default()))
@@ -146,26 +159,51 @@ fn inline_restores_mapping_sub_keys_and_leaves_no_stale_record() {
     assert!(again.stale_records.is_empty(), "{:?}", again.stale_records);
 }
 
+#[test]
+fn inline_never_replaces_a_value_that_is_not_a_mapping() {
+    for value in [
+        "provenance: From the archivist\n",
+        "provenance:\n  - a\n  - b\n",
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let (dst, eng, _) = migrate_provenance_kb(&tmp, value);
+        write_moved_confidence_record(&dst, &json!({"model": "m1"}));
+        let out = inline_all(&eng);
+        assert_eq!(out.entries_updated, 0, "{value}");
+        assert_eq!(out.stale_records.len(), 1, "{value}: {out:?}");
+
+        let ledger = dst.join(".kb/meta/n1.jsonl");
+        let mut record: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&ledger).unwrap()).unwrap();
+        record.as_object_mut().unwrap().remove("value_hash");
+        std::fs::write(&ledger, format!("{record}\n")).unwrap();
+        assert_eq!(inline_all(&eng).entries_updated, 0, "no hash: {value}");
+        assert_eq!(
+            std::fs::read_to_string(dst.join("notes/n1.md")).unwrap(),
+            provenance_entry(value)
+        );
+    }
+}
+
+#[test]
+fn inline_does_not_spell_a_removed_mapping_twice() {
+    let tmp = TempDir::new().unwrap();
+    let nested = "metadata:\n  provenance:\n    model: m1\n";
+    let (dst, eng, _) = migrate_provenance_kb(&tmp, nested);
+    write_moved_confidence_record(&dst, &json!({}));
+    assert_eq!(inline_all(&eng).entries_updated, 0);
+    assert_eq!(
+        std::fs::read_to_string(dst.join("notes/n1.md")).unwrap(),
+        provenance_entry(nested)
+    );
+}
+
 /// Earlier releases removed a mapping that a move emptied, and recorded the hash of `{}`.
 #[test]
 fn inline_restores_a_mapping_an_earlier_migrate_removed() {
     let tmp = TempDir::new().unwrap();
     let (dst, eng, _) = migrate_provenance_kb(&tmp, "");
-    let empty = fes2_model::compute_field_value_hash("provenance", &json!({})).unwrap();
-    std::fs::create_dir_all(dst.join(".kb/meta")).unwrap();
-    std::fs::write(
-        dst.join(".kb/meta/n1.jsonl"),
-        format!(
-            "{}\n",
-            json!({
-                "id": "m-mig-0000000000000001", "ts": "2026-02-01T09:00:00Z",
-                "author": "fes-migrate", "kind": "comment", "target": "field:provenance",
-                "note": "Moved declared sub-key provenance.agent_confidence", "value_hash": empty,
-                "data": {"source_key": "provenance.agent_confidence", "subkey": "agent_confidence", "value": 0.9}
-            })
-        ),
-    )
-    .unwrap();
+    write_moved_confidence_record(&dst, &json!({}));
     let out = inline_all(&eng);
     assert_eq!(out.entries_updated, 1, "{out:?}");
     assert!(out.stale_records.is_empty(), "{:?}", out.stale_records);
