@@ -4,8 +4,9 @@
 use fes2_engine::{Authorizer, Engine};
 use fes2_model::Capability;
 use fes2_model::{
-    ChangesOutcome, ChangesRequest, CreateRequest, DeleteRequest, GitChangesOutcome, InitRequest,
-    InitTemplate, Outcome, Principal, Request,
+    ArtifactAttachLayerRequest, ArtifactAttachRequest, ArtifactLayerKind, ChangesOutcome,
+    ChangesRequest, CreateRequest, DeleteRequest, GitChangesOutcome, InitRequest, InitTemplate,
+    MetaAppendRequest, MetaInlineRequest, MetaKind, Outcome, Principal, Request,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -309,5 +310,221 @@ fn heartbeats_and_writes_that_change_nothing_are_not_logged() -> TestResult {
     }))?;
     let after = changes(&eng, Some(&first.next))?;
     assert!(after.changes.is_empty(), "{:?}", after.changes);
+    Ok(())
+}
+
+#[test]
+fn meta_inline_logs_rewritten_entries_under_caller_not_external() -> TestResult {
+    let tmp = TempDir::new()?;
+    let kb = tmp.path().join("kb");
+    let cache = tmp.path().join("cache");
+    std::fs::create_dir_all(kb.join(".kb/meta"))?;
+    std::fs::write(
+        kb.join("kb.yaml"),
+        "version: 1\nmeta_format_version: 1\nname: notes\ntypes:\n  note:\n    meta_fields:\n      - review_note\n",
+    )?;
+    std::fs::write(
+        kb.join("n1.md"),
+        "---\nid: n1\ntitle: Note 1\ntype: note\n---\nBody.\n",
+    )?;
+    std::fs::write(
+        kb.join(".kb/meta/n1.jsonl"),
+        "{\"id\":\"r-1\",\"ts\":\"2026-02-01T00:00:00Z\",\"author\":\"checker\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"\",\"data\":{\"source_key\":\"review_note\",\"shape\":\"value\",\"value\":\"checked\"}}\n",
+    )?;
+
+    let eng = Engine::new(&kb).with_cache_dir(&cache);
+    let baseline = changes(&eng, None)?;
+    eng.execute_as(
+        &Principal::local("inliner"),
+        Request::MetaInline(MetaInlineRequest {
+            kb: Some("notes".into()),
+            id: Some("n1".into()),
+            dry_run: false,
+        }),
+    )?;
+
+    let after = changes(&eng, Some(&baseline.next))?;
+    assert!(
+        after.changes.iter().any(|r| r.op == "entry.patched"
+            && r.id.as_deref() == Some("n1")
+            && r.actor == "inliner"),
+        "meta_inline must log entry.patched under caller: {:?}",
+        after.changes
+    );
+    assert!(
+        !after.changes.iter().any(|r| r.actor == "external"),
+        "meta_inline must not log external rows: {:?}",
+        after.changes
+    );
+    Ok(())
+}
+
+fn attach_ocr_layer(
+    eng: &Engine,
+    actor: &str,
+    source_hash: &str,
+    file: PathBuf,
+    processor: &str,
+    supersedes: Option<String>,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let Outcome::ArtifactAttach(out) = eng.execute_as(
+        &Principal::local(actor),
+        Request::ArtifactAttachLayer(ArtifactAttachLayerRequest {
+            kb: Some("notes".into()),
+            source_hash: source_hash.to_owned(),
+            layer_kind: ArtifactLayerKind::OcrText,
+            file: Some(file),
+            content: None,
+            archive_root: None,
+            layer_hash: None,
+            processor: Some(processor.to_owned()),
+            verbatim_text_layer: Some(false),
+            supersedes_layer_hash: supersedes,
+            source_ref: None,
+            capture_id: None,
+            data: BTreeMap::new(),
+        }),
+    )?
+    else {
+        return Err("expected ArtifactAttachLayer".into());
+    };
+    Ok(out.layer_hash.ok_or("missing layer_hash")?)
+}
+
+#[test]
+fn artifact_attach_layer_recheck_logs_affected_entries_under_caller() -> TestResult {
+    let (tmp, _kb, eng) = setup()?;
+    let src_file = tmp.path().join("filing.txt");
+    std::fs::write(&src_file, "Original filing text.\n")?;
+    let Outcome::ArtifactAttach(attached) = eng.execute_as(
+        &Principal::local("ingestor"),
+        Request::ArtifactAttach(ArtifactAttachRequest {
+            kb: Some("notes".into()),
+            file: Some(src_file),
+            source_ref: Some("https://example.org/filing".into()),
+            ..ArtifactAttachRequest::default()
+        }),
+    )?
+    else {
+        return Err("expected ArtifactAttach".into());
+    };
+    let layer1_file = tmp.path().join("ocr-v1.txt");
+    std::fs::write(&layer1_file, "OCR v1\n")?;
+    let layer1_hash = attach_ocr_layer(
+        &eng,
+        "ingestor",
+        &attached.source_hash,
+        layer1_file,
+        "ocr-v1",
+        None,
+    )?;
+    create_as(&eng, "writer", "cited")?;
+    let mut data = BTreeMap::new();
+    data.insert("source_tier".into(), serde_json::json!("1A"));
+    data.insert(
+        "source_hash".into(),
+        serde_json::json!(attached.source_hash),
+    );
+    data.insert("layer_hash".into(), serde_json::json!(layer1_hash));
+    eng.execute_as(
+        &Principal::local("verifier"),
+        Request::MetaAppend(MetaAppendRequest {
+            kb: Some("notes".into()),
+            id: "cited".into(),
+            kind: MetaKind::Verification,
+            author: "verifier".into(),
+            target: "entry".into(),
+            quote: None,
+            note: "verified against ocr v1".into(),
+            source_ref: Some("https://example.org/filing".into()),
+            scope: None,
+            verdict: None,
+            resolved: false,
+            supersedes: None,
+            data,
+        }),
+    )?;
+
+    let baseline = changes(&eng, None)?;
+    // Supersede layer1 with layer2 -> re-checks `cited` during sync inside the attach request.
+    let layer2_file = tmp.path().join("ocr-v2.txt");
+    std::fs::write(&layer2_file, "OCR v2\n")?;
+    attach_ocr_layer(
+        &eng,
+        "re-ocr",
+        &attached.source_hash,
+        layer2_file,
+        "ocr-v2",
+        Some(layer1_hash),
+    )?;
+
+    let after = changes(&eng, Some(&baseline.next))?;
+    assert!(
+        after
+            .changes
+            .iter()
+            .any(|r| r.id.as_deref() == Some("cited") && r.actor == "re-ocr"),
+        "affected entry must be logged under artifact caller: {:?}",
+        after.changes
+    );
+    assert!(
+        !after.changes.iter().any(|r| r.actor == "external"),
+        "artifact attach re-check must not log external rows: {:?}",
+        after.changes
+    );
+    Ok(())
+}
+
+#[test]
+fn git_changes_preserves_trailing_spaces_in_file_paths() -> TestResult {
+    let (tmp, kb, eng) = setup()?;
+    let git = |args: &[&str]| -> TestResult {
+        let out = Command::new("git").current_dir(&kb).args(args).output()?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).into_owned().into());
+        }
+        Ok(())
+    };
+    git(&["init"])?;
+    git(&["config", "user.name", "Tester"])?;
+    git(&["config", "user.email", "t@example.org"])?;
+    git(&["add", "kb.yaml"])?;
+    git(&["commit", "-m", "init"])?;
+
+    std::fs::write(
+        kb.join("trailing .md"),
+        "---\nid: trailing-space\ntitle: Trailing\ntype: note\n---\nBody.\n",
+    )?;
+    #[cfg(unix)]
+    std::fs::write(kb.join("ends-space "), "raw\n")?;
+    git(&["add", "."])?;
+    git(&["commit", "-m", "add trailing space files"])?;
+    eng.execute(Request::Sync {
+        kb: None,
+        embed: false,
+    })?;
+
+    let Outcome::GitChanges(git_out) = eng.execute(Request::Changes(ChangesRequest {
+        git: Some("HEAD~1..HEAD".into()),
+        ..ChangesRequest::default()
+    }))?
+    else {
+        return Err("expected GitChanges".into());
+    };
+    assert!(
+        git_out
+            .files
+            .iter()
+            .any(|f| f.path == "trailing .md" && f.id.as_deref() == Some("trailing-space")),
+        "expected 'trailing .md': {:?}",
+        git_out.files
+    );
+    #[cfg(unix)]
+    assert!(
+        git_out.files.iter().any(|f| f.path == "ends-space "),
+        "trailing space in path must not be trimmed: {:?}",
+        git_out.files
+    );
+    let _ = tmp;
     Ok(())
 }

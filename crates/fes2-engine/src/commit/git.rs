@@ -179,6 +179,11 @@ pub(crate) fn run_git_ro(repo_root: &Path, args: &[&str]) -> Result<String, FesE
     Ok(String::from_utf8_lossy(&raw).trim().to_owned())
 }
 
+pub(crate) fn run_git_ro_untrimmed(repo_root: &Path, args: &[&str]) -> Result<String, FesError> {
+    let raw = run_git_raw(repo_root, args, true, DEFAULT_LOCK_RETRY_BUDGET)?;
+    Ok(String::from_utf8_lossy(&raw).into_owned())
+}
+
 pub(crate) fn run_git_rw(repo_root: &Path, args: &[&str]) -> Result<String, FesError> {
     let raw = run_git_raw(repo_root, args, false, DEFAULT_LOCK_RETRY_BUDGET)?;
     Ok(String::from_utf8_lossy(&raw).trim().to_owned())
