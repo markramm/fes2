@@ -1,0 +1,1 @@
+Rewrite `README.md` in plain sentences: what FeS2 is and the problem it solves first, then a thirty-second example, install, a tour, three adoption steps, and how it works. Every tested example is unchanged.
