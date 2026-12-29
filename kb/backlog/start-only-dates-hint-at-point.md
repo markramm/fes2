@@ -7,7 +7,7 @@ kind: docs
 milestone: M4
 priority: medium
 rank: 50
-status: accepted
+status: done
 summary: "Binding only start: makes an entry open-ended, so a snapshot dated 2026 matches temporal.overlaps=2051. Users expect a single date."
 touches:
   - fes2-surfaces

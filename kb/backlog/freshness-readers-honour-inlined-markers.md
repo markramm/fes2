@@ -4,8 +4,8 @@ title: Lint, meta list and the epistemic state must honour inlined markers
 type: backlog_item
 kind: bug
 priority: medium
-rank: 0
-status: proposed
+rank: 6
+status: accepted
 ---
 
 # Lint, meta list and the epistemic state must honour inlined markers
@@ -22,7 +22,7 @@ Reproduced in the cold review of PR #61. The file has `provenance: {model: m1, a
 
 Skip marked records in `active_verification_indices_with_kbs` (`crates/fes2-index/src/epistemic/mod.rs`) and in the record status that `crates/fes2-engine/src/read/meta.rs` builds, using the same function as `kb_meta`.
 
-## Acceptance criteria
+## Acceptance Criteria
 
 - [ ] The case above gives no stale anchor in `fes meta list`, the epistemic state and `fes lint`.
 - [ ] A record written after the marker is still checked.

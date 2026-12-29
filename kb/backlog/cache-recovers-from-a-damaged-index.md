@@ -6,8 +6,8 @@ summary: cache gc keeps a damaged live DB; sync --help names a rebuild that does
 effort: S
 kind: bug
 priority: medium
-rank: 0
-status: proposed
+rank: 10
+status: accepted
 touches:
   - fes2-engine
   - fes2-index
@@ -26,6 +26,10 @@ From `notes/hardening-review-2026-12-26.md` item 6, still true on `main` (2026-1
 ## Wanted
 
 A damaged or unreadable index is a cache, so FeS2 rebuilds it: either automatically (move the bad file aside, rebuild, warn), or with a documented command that does it (`fes cache rebuild [-k kb]`), and the error names that command. The help text describes what actually works.
+
+## Decision
+
+Maintainer, 2026-12-29: Rebuild automatically: move the damaged file aside, never delete it, rebuild, and warn. If the database held anything that a sync cannot rebuild, the warning says so. No new command.
 
 ## Acceptance Criteria
 

@@ -6,8 +6,8 @@ summary: "A locked `kb/` subfolder falls back to the default library; MCP lint t
 effort: S
 kind: bug
 priority: medium
-rank: 0
-status: proposed
+rank: 4
+status: accepted
 touches:
   - fes2-engine
   - fes2-surfaces

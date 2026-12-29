@@ -4,8 +4,8 @@ title: kb_meta must hash a field the way fes meta verify does
 type: backlog_item
 kind: bug
 priority: medium
-rank: 0
-status: proposed
+rank: 5
+status: accepted
 ---
 
 # kb_meta must hash a field the way fes meta verify does
@@ -23,7 +23,7 @@ Both reproduced through the CLI, MCP and HTTP in the review of PR #61. They are 
 
 Resolve and normalize the field in `process_entry_or_field_record` (`crates/fes2-model/src/meta/kb_meta.rs`) as `resolve_strict_jcs_field_value` (`crates/fes2-patch/src/anchor/mod.rs`) does. Check the mapping and list-item hashes in the same file for the timestamp case.
 
-## Acceptance criteria
+## Acceptance Criteria
 
 - [ ] Both records are `current` in `kb_meta` until the value changes, and `stale` after.
 - [ ] Pyrite's hash vectors still pass.
