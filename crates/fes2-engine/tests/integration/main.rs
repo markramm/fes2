@@ -51,6 +51,8 @@ mod init_templates_and_editorial_queue;
 mod inlined_records_are_never_stale;
 #[path = "../jcs_and_nested_objects.rs"]
 mod jcs_and_nested_objects;
+#[path = "../kb_meta_field_hash.rs"]
+mod kb_meta_field_hash;
 #[path = "../layered_artifacts.rs"]
 mod layered_artifacts;
 #[path = "../lossless_migrate_oracle.rs"]

@@ -1,0 +1,3 @@
+`kb_meta` now agrees with `fes meta list` on a check of a dotted target (`--target field:provenance.model`) and of a value with a timestamp that has an offset. Before, it called such a check stale right after `fes meta verify` wrote it.
+`kb_meta` also shows values that `fes migrate` or Pyrite moved out of a list item or mapping holding such a timestamp.
+A check of a field can also turn from current to stale in `kb_meta`: when its record holds the hash of a timestamp as written, not in UTC, or of a value `fes meta verify` refuses, such as a timestamp without an offset. `fes meta list` already called it stale.
