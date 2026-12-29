@@ -9,6 +9,7 @@
 //! - `lease` and `durable_claim_store` hold queue claims, which live beside the index.
 
 mod cache_inspect;
+pub mod changes;
 mod complete;
 mod durable_claim_store;
 pub mod epistemic;
@@ -28,6 +29,7 @@ pub mod sync;
 pub mod vector;
 
 pub use cache_inspect::inspect_cache_db_kb_roots;
+pub use changes::{ChangePage, NewChange};
 pub use durable_claim_store::IndexedDurableClaim;
 pub use epistemic::compute_epistemic_summary;
 pub use epistemic::sql::{

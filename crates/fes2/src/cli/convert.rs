@@ -17,9 +17,9 @@ use fes2_model::param_bounds::{
     validate_neighbor_depth, validate_neighbor_limit,
 };
 use fes2_model::{
-    CacheGcRequest, ClaimsRequest, CommitRequest, DeleteRequest, ErrorCode, FeedbackRequest,
-    FesError, GetRequest, InitRequest, LintRequest, MoveRequest, NeighborsRequest, OrientRequest,
-    Request, SchemaRequest, SectionRequest,
+    CacheGcRequest, ChangesRequest, ClaimsRequest, CommitRequest, DeleteRequest, ErrorCode,
+    FeedbackRequest, FesError, GetRequest, InitRequest, LintRequest, MoveRequest, NeighborsRequest,
+    OrientRequest, Request, SchemaRequest, SectionRequest,
 };
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -33,6 +33,12 @@ pub fn into_engine_request(cmd: Commands, base_cwd: &Path) -> Result<Request, Fe
         Commands::Create(c) => build_create_request(c, base_cwd),
         Commands::Patch(p) => build_patch_request(p),
         Commands::Meta(m) => build_meta_request(m, base_cwd),
+        Commands::Changes(c) => Ok(Request::Changes(ChangesRequest {
+            since: c.since,
+            kb: c.kb,
+            limit: c.limit,
+            git: c.git,
+        })),
         Commands::Claims(c) => Ok(Request::Claims(ClaimsRequest {
             kb: c.kb,
             id: c.id,
@@ -171,6 +177,7 @@ fn into_core_request(cmd: Commands, base_cwd: &Path) -> Result<Request, FesError
         | Commands::Patch(_)
         | Commands::Meta(_)
         | Commands::Claims(_)
+        | Commands::Changes(_)
         | Commands::Artifact(_)
         | Commands::Queue(_)
         | Commands::Migrate(_)

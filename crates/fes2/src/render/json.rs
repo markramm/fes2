@@ -51,6 +51,7 @@ pub(crate) fn entry_fields_hide_mask(request: &Request) -> Option<EntryFieldsHid
         | Request::MetaResolve(_)
         | Request::MetaList(_)
         | Request::Claims(_)
+        | Request::Changes(_)
         | Request::MetaStaleDiff(_)
         | Request::MetaIngestProviso(_)
         | Request::MetaInline(_)
@@ -217,6 +218,8 @@ pub(crate) fn render_jsonl_outcome(
         Outcome::Neighbors(n) => join_jsonl(&n.edges),
         Outcome::Meta(m) => join_jsonl(&m.records),
         Outcome::Claims(c) => join_jsonl(&c.claims),
+        Outcome::Changes(c) => join_jsonl(&c.changes),
+        Outcome::GitChanges(g) => join_jsonl(&g.files),
         Outcome::MetaStaleDiff(m) => join_jsonl(&m.diffs),
         Outcome::QueueReady(r) => join_jsonl(&r.items),
         Outcome::QueueReviewQueue(r) => join_jsonl(&r.items),

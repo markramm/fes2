@@ -308,6 +308,8 @@ pub(crate) fn summarize_queue_outcome(outcome: &Outcome) -> String {
         | Outcome::Write(_)
         | Outcome::Meta(_)
         | Outcome::Claims(_)
+        | Outcome::Changes(_)
+        | Outcome::GitChanges(_)
         | Outcome::MetaStaleDiff(_)
         | Outcome::MetaInline(_)
         | Outcome::Neighbors(_)

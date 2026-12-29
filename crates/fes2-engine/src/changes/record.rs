@@ -1,0 +1,201 @@
+//! What a request changed, for the change log and the daemon's events.
+//!
+//! [`change_op`] names the change a finished request made, with the same names the daemon's
+//! events use; [`dispatch_recording_changes`] runs a request and logs that change under the
+//! caller's name, after any change sync found on disk that the request did not make.
+
+use crate::session::dispatch::{dispatch_with_index, is_read_only_request};
+use crate::sync::SyncDispatchMeta;
+use crate::{LibraryContext, ScopedLibrary};
+use fes2_index::{NewChange, SqliteIndex};
+use fes2_model::{FesError, Outcome, Request};
+
+/// The name of the change `req` made, given its `outcome`, or `None` if it changed nothing.
+pub fn change_op(req: &Request, outcome: &Outcome) -> Option<&'static str> {
+    let lease_changed = || {
+        matches!(outcome, Outcome::Lease(_) | Outcome::QueueReview(_))
+            || matches!(outcome, Outcome::Orient(o) if o.lease.is_some())
+            || matches!(outcome, Outcome::QueuePullNext(p) if p.claimed && p.lease.is_some())
+    };
+    match req {
+        Request::Create(c) if !c.dry_run => Some("entry.created"),
+        Request::Patch(p) if !p.dry_run => Some("entry.patched"),
+        Request::Move(m) if !m.dry_run => Some("entry.moved"),
+        Request::Delete(d) if !d.dry_run => Some("entry.deleted"),
+        Request::MetaAppend(_) | Request::MetaIngestProviso(_) | Request::QueueAbsorb(_) => {
+            Some("meta.appended")
+        }
+        Request::MetaResolve(_) => Some("meta.resolved"),
+        Request::ArtifactAttach(_) => Some("artifact.attached"),
+        Request::ArtifactAttachLayer(_) => Some("artifact.layer_attached"),
+        Request::ArtifactIngestProviso(_) => Some("artifact.ingested"),
+        Request::QueueClaim(_)
+        | Request::QueueHeartbeat(_)
+        | Request::QueueTransition(_)
+        | Request::QueueSubmit(_)
+        | Request::QueueReview(_)
+        | Request::QueuePullNext(_) => lease_changed().then_some("lease.changed"),
+        Request::QueueRelease(_) => {
+            let noop = matches!(outcome, Outcome::Lease(l) if l.action == "noop");
+            (!noop && lease_changed()).then_some("lease.changed")
+        }
+        Request::Orient(o) if o.claim_worker.is_some() => {
+            matches!(outcome, Outcome::Orient(oo) if oo.lease.is_some()).then_some("lease.changed")
+        }
+        Request::QueuePark(_) => Some("entry.patched"),
+        Request::QueueUnpark(u) if !u.dry_run => {
+            matches!(outcome, Outcome::Write(w) if w.changed).then_some("entry.patched")
+        }
+        Request::Commit(c) if !c.dry_run => {
+            matches!(outcome, Outcome::Commit(co) if co.commit_sha.is_some())
+                .then_some("commit.created")
+        }
+        Request::Init(_)
+        | Request::Feedback(_)
+        | Request::Migrate(_)
+        | Request::CacheGc(_)
+        | Request::Orient(_)
+        | Request::Query(_)
+        | Request::Get(_)
+        | Request::GetMany(_)
+        | Request::Section(_)
+        | Request::Create(_)
+        | Request::Patch(_)
+        | Request::Move(_)
+        | Request::Delete(_)
+        | Request::MetaList(_)
+        | Request::Claims(_)
+        | Request::Changes(_)
+        | Request::MetaStaleDiff(_)
+        | Request::MetaInline(_)
+        | Request::Neighbors(_)
+        | Request::Schema(_)
+        | Request::Lint(_)
+        | Request::QueueBoard(_)
+        | Request::QueueReady(_)
+        | Request::QueueCheckReady(_)
+        | Request::QueueReviewQueue(_)
+        | Request::QueueOldest(_)
+        | Request::QueueRetestDue(_)
+        | Request::QueueAsks(_)
+        | Request::QueueUnpark(_)
+        | Request::QueuePulse(_)
+        | Request::Commit(_)
+        | Request::ArtifactVerify(_)
+        | Request::ArtifactSlice(_)
+        | Request::Sync { .. }
+        | Request::Health => None,
+    }
+}
+
+/// One row the log gets for a request's change.
+struct OwnChange {
+    kb: String,
+    id: Option<String>,
+    path: Option<String>,
+    layers: Vec<String>,
+}
+
+fn own_changes(outcome: &Outcome) -> Vec<OwnChange> {
+    let entry = |kb: &str, id: &str| OwnChange {
+        kb: kb.to_owned(),
+        id: Some(id.to_owned()),
+        path: None,
+        layers: Vec::new(),
+    };
+    match outcome {
+        Outcome::Write(w) => vec![OwnChange {
+            kb: w.kb.clone(),
+            id: Some(w.id.clone()),
+            path: Some(w.path.clone()),
+            layers: w.changed_layers.clone(),
+        }],
+        Outcome::Meta(m) => vec![entry(&m.kb, &m.id)],
+        Outcome::Lease(l) => vec![entry(&l.kb, &l.id)],
+        Outcome::QueueReview(r) => vec![entry(&r.kb, &r.id)],
+        Outcome::QueuePullNext(p) => p.lease.iter().map(|l| entry(&l.kb, &l.id)).collect(),
+        Outcome::Orient(o) => o.lease.iter().map(|l| entry(&l.kb, &l.id)).collect(),
+        Outcome::ArtifactAttach(a) => vec![OwnChange {
+            kb: a.kb.clone(),
+            id: None,
+            path: None,
+            layers: Vec::new(),
+        }],
+        Outcome::Commit(c) => c
+            .committed_kbs
+            .iter()
+            .map(|kb| OwnChange {
+                kb: kb.clone(),
+                id: None,
+                path: None,
+                layers: Vec::new(),
+            })
+            .collect(),
+        Outcome::Init(_)
+        | Outcome::Query(_)
+        | Outcome::Entry(_)
+        | Outcome::Entries(_)
+        | Outcome::Section(_)
+        | Outcome::Claims(_)
+        | Outcome::Changes(_)
+        | Outcome::GitChanges(_)
+        | Outcome::MetaStaleDiff(_)
+        | Outcome::MetaInline(_)
+        | Outcome::Neighbors(_)
+        | Outcome::Schema(_)
+        | Outcome::Lint(_)
+        | Outcome::Feedback(_)
+        | Outcome::QueueBoard(_)
+        | Outcome::QueueReady(_)
+        | Outcome::QueueCheckReady(_)
+        | Outcome::QueueReviewQueue(_)
+        | Outcome::QueueOldest(_)
+        | Outcome::QueueRetestDue(_)
+        | Outcome::QueueAsks(_)
+        | Outcome::QueuePulse(_)
+        | Outcome::ArtifactVerify(_)
+        | Outcome::ArtifactSlice(_)
+        | Outcome::Migrate(_)
+        | Outcome::CacheGc(_)
+        | Outcome::Sync(_)
+        | Outcome::Health(_) => Vec::new(),
+    }
+}
+
+/// Runs `request` and logs the change it made. Changes sync finds on disk while it runs are
+/// held, and logged as `external` unless the request's own change accounts for them.
+pub(crate) fn dispatch_recording_changes(
+    ctx: &LibraryContext,
+    scoped: &ScopedLibrary<'_>,
+    index: &mut SqliteIndex,
+    request: Request,
+    meta: &SyncDispatchMeta<'_>,
+) -> Result<Outcome, FesError> {
+    if is_read_only_request(&request) || matches!(request, Request::Sync { .. }) {
+        return dispatch_with_index(ctx, scoped, index, request, meta);
+    }
+    let snapshot = request.clone();
+    index.begin_request_changes();
+    let result = dispatch_with_index(ctx, scoped, index, request, meta);
+    let rows = match (
+        &result,
+        result.as_ref().ok().and_then(|o| change_op(&snapshot, o)),
+    ) {
+        (Ok(outcome), Some(op)) => own_changes(outcome).into_iter().map(|c| (op, c)).collect(),
+        _ => Vec::new(),
+    };
+    let actor = scoped.principal().actor.as_str();
+    let own: Vec<NewChange<'_>> = rows
+        .iter()
+        .map(|(op, c)| NewChange {
+            kb: &c.kb,
+            id: c.id.as_deref(),
+            path: c.path.as_deref(),
+            op,
+            actor,
+            changed_layers: &c.layers,
+        })
+        .collect();
+    index.finish_request_changes(&own)?;
+    result
+}

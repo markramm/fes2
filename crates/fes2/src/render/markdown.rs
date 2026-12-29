@@ -48,6 +48,8 @@ pub(crate) fn render_markdown_outcome(outcome: &Outcome, view: RenderView) -> St
         Outcome::Neighbors(n) => render_neighbors_markdown(n),
         Outcome::Meta(m) => render_meta_markdown(m, view),
         Outcome::Claims(c) => render_claims_markdown(c),
+        Outcome::Changes(c) => crate::render::changes::render_changes_markdown(c),
+        Outcome::GitChanges(g) => crate::render::changes::render_git_changes_markdown(g),
         Outcome::MetaStaleDiff(m) => render_meta_stale_diff_markdown(m),
         Outcome::MetaInline(m) => render_meta_inline_markdown(m),
         Outcome::Lint(l) => render_lint_markdown(l),

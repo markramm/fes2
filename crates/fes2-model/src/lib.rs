@@ -17,6 +17,7 @@
 
 pub mod artifact;
 pub mod authz;
+pub mod changes;
 pub mod claims;
 pub mod entry_key;
 pub mod epistemic;
@@ -52,6 +53,10 @@ pub use artifact::{
     SupersededLayerIndex,
 };
 pub use authz::{Capability, ReadScope, RetentionPolicy, StorageKind};
+pub use changes::{
+    ChangeRecord, ChangedEntry, ChangesOutcome, ChangesRequest, GitChangesOutcome,
+    GitCommitSummary, GitFileChange,
+};
 pub use claims::{
     is_detail_field, ClaimItem, ClaimVerificationState, ClaimsOutcome, ClaimsRequest,
 };

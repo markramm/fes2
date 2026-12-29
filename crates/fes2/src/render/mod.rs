@@ -3,6 +3,7 @@
 
 pub(crate) mod agent;
 pub(crate) mod artifact;
+pub(crate) mod changes;
 pub(crate) mod claims;
 pub(crate) mod json;
 pub(crate) mod markdown;
@@ -192,12 +193,9 @@ fn render_ids_outcome(outcome: &Outcome, tags_only: bool) -> String {
                 String::new()
             }
         }
-        Outcome::Claims(c) => c
-            .claims
-            .iter()
-            .filter_map(|item| item.id.as_deref().map(s_in))
-            .collect::<Vec<_>>()
-            .join("\n"),
+        Outcome::Changes(c) => changes::changes_ids(c),
+        Outcome::GitChanges(g) => changes::git_changes_ids(g),
+        Outcome::Claims(c) => claims::claim_ids(c, s_in),
         Outcome::Init(_)
         | Outcome::Meta(_)
         | Outcome::MetaStaleDiff(_)

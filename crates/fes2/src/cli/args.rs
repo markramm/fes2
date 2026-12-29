@@ -8,7 +8,7 @@ pub use crate::cli::artifact_args::{ArtifactSubcommand, CliArtifactLayerKind};
 pub use crate::cli::completions::{CliCompleteKind, CompleteArgs, CompletionShell};
 pub use crate::cli::edit::EditArgs;
 pub use crate::cli::meta_args::{
-    CacheSubcommand, ClaimsArgs, CliEpistemic, CliMetaKind, CliTemplate, KbSubcommand,
+    CacheSubcommand, ChangesArgs, ClaimsArgs, CliEpistemic, CliMetaKind, CliTemplate, KbSubcommand,
     LibrarySubcommand, MetaSubcommand, OutputFormat,
 };
 pub use crate::cli::pulse::PulseArgs;
@@ -283,6 +283,10 @@ pub enum Commands {
         #[arg(long = "fields", value_delimiter = ',')]
         fields: Vec<String>,
     },
+
+    /// What changed since a cursor, a duration or a date, and who changed it; or, with `--git`,
+    /// between two commits
+    Changes(ChangesArgs),
 
     /// Inspect an entry's claims joined with their active `.kb/meta/` verification state
     Claims(ClaimsArgs),

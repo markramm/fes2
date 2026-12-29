@@ -30,6 +30,9 @@ pub struct SqliteIndex {
     pub(crate) read_only: bool,
     write_tx_count: usize,
     pub(crate) known_library_kbs: BTreeSet<String>,
+    /// While a request runs, the changes sync finds wait here to be told apart from the
+    /// request's own (see `changes.rs`).
+    pub(crate) request_changes: Option<Vec<crate::changes::FoundChange>>,
 }
 impl SqliteIndex {
     pub fn open(db_path: &Path) -> Result<Self, FesError> {
@@ -109,6 +112,7 @@ impl SqliteIndex {
                 read_only: false,
                 write_tx_count: 0,
                 known_library_kbs: BTreeSet::new(),
+                request_changes: None,
             });
         }
 
@@ -140,6 +144,7 @@ impl SqliteIndex {
             read_only: false,
             write_tx_count: 0,
             known_library_kbs: BTreeSet::new(),
+            request_changes: None,
         })
     }
 
@@ -161,6 +166,7 @@ impl SqliteIndex {
             read_only: true,
             write_tx_count: 0,
             known_library_kbs: BTreeSet::new(),
+            request_changes: None,
         }
     }
 

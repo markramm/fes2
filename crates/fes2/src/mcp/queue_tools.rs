@@ -10,11 +10,11 @@ use fes2_model::param_bounds::{
     VALID_QUEUE_ACT_ACTIONS, VALID_QUEUE_INSPECT_ACTIONS,
 };
 use fes2_model::{
-    CommitRequest, ErrorCode, FesError, QueueAbsorbRequest, QueueAsksRequest, QueueBoardRequest,
-    QueueCheckReadyRequest, QueueClaimRequest, QueueHeartbeatRequest, QueueOldestRequest,
-    QueueParkRequest, QueuePullNextRequest, QueuePulseRequest, QueueReadyRequest,
-    QueueReleaseRequest, QueueRetestDueRequest, QueueReviewQueueRequest, QueueReviewRequest,
-    QueueSubmitRequest, QueueTransitionRequest, QueueUnparkRequest, Request,
+    ChangesRequest, CommitRequest, ErrorCode, FesError, QueueAbsorbRequest, QueueAsksRequest,
+    QueueBoardRequest, QueueCheckReadyRequest, QueueClaimRequest, QueueHeartbeatRequest,
+    QueueOldestRequest, QueueParkRequest, QueuePullNextRequest, QueuePulseRequest,
+    QueueReadyRequest, QueueReleaseRequest, QueueRetestDueRequest, QueueReviewQueueRequest,
+    QueueReviewRequest, QueueSubmitRequest, QueueTransitionRequest, QueueUnparkRequest, Request,
 };
 
 pub(crate) fn build_queue_inspect(obj: &Obj) -> Result<Request, FesError> {
@@ -57,6 +57,7 @@ pub(crate) fn build_queue_inspect(obj: &Obj) -> Result<Request, FesError> {
         "retest_due" => build_queue_inspect_retest_due(obj, kb),
         "asks" => build_queue_inspect_asks(obj, kb),
         "pulse" => build_queue_inspect_pulse(obj, kb),
+        "changes" => build_queue_inspect_changes(obj, kb),
         _ => Err(invalid_enum_error(
             "queue_inspect action",
             &action,
@@ -134,6 +135,21 @@ fn build_queue_inspect_pulse(obj: &Obj, kb: Option<String>) -> Result<Request, F
             .map(QueuePulseRequest::parse_since)
             .transpose()?,
         limit: opt_queue_limit(obj, 50)?,
+    }))
+}
+
+fn build_queue_inspect_changes(obj: &Obj, kb: Option<String>) -> Result<Request, FesError> {
+    reject_unknown_for_action(
+        obj,
+        "queue_inspect",
+        "changes",
+        &["action", "kb", "limit", "since", "git"],
+    )?;
+    Ok(Request::Changes(ChangesRequest {
+        since: opt_str(obj, "since")?,
+        kb,
+        limit: opt_usize(obj, "limit")?.unwrap_or(500),
+        git: opt_str(obj, "git")?,
     }))
 }
 
