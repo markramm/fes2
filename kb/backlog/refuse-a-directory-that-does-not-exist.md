@@ -7,7 +7,7 @@ effort: S
 kind: bug
 priority: high
 rank: 0
-status: accepted
+status: done
 touches:
   - fes2-engine
   - fes2-surfaces
@@ -45,3 +45,12 @@ An existing directory with no KB in it keeps today's behaviour.
 - Test: `lint` with every KB in scope unreadable exits non-zero; with some readable and some not, behaviour is unchanged.
 - The exit code used is one the docs already define; `docs/json-contracts.md` and help text match.
 - fmt, clippy (both feature sets), `cargo test --workspace` (both), check-code-health, pins and `fes lint` green.
+
+## Outcome (2026-12-29)
+
+- The check runs once, where the CLI reads `-C`, before any library, cache or daemon is used. `mcp`, `serve` and the commands that do not go through the engine (`status`, `adopt`, `library`, `feedback`, `mcp-setup`) all pass there. It fails with `INVALID_ARGUMENT`, exit 2.
+- `init` and `demo` accept a `-C` directory that does not exist, because they create it. They refuse a file.
+- A directory that cannot be inspected for lack of permission is not refused, because it may exist. It is reported as unreadable, as before, and `lint` now fails on it.
+- `lint` with no readable KB still prints its report, then fails with the first unreadable KB's error, as `lint --kb <name>` does. That is exit 1 for the codes that mark a KB unreadable. `fes batch` uses the same exit code.
+- Not covered: the `cwd` a client sends in a request on the daemon's Unix socket. It selects the library of a daemon that is already running and does not start `fes`. A missing `cwd` there can still resolve to the default library.
+
