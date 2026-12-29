@@ -5,7 +5,7 @@ type: backlog_item
 kind: bug
 priority: low
 rank: 0
-status: proposed
+status: accepted
 ---
 
 # A check still in force goes stale with no warning when a marker names the one that replaced it
@@ -27,6 +27,10 @@ status: proposed
 2. **Retire marked records first, then let the newest remaining check count.** `r-1` is in force again and goes stale with a warning, as in `kb_meta`. An `r-1` that was already out of date would then come back as stale, and the test `a_check_that_a_marked_one_replaced_stays_replaced` pins the opposite.
 
 Decide this together with [[should-a-marked-check-still-count-while-fresh]].
+
+## Decision
+
+Option 2, by the maintainer on 2026-12-29: retire marked records first, then let the newest remaining check count. In the case above `r-1` is in force again and goes stale with a warning. The test `a_check_that_a_marked_one_replaced_stays_replaced` pins the opposite and changes with it.
 
 ## Acceptance Criteria
 
