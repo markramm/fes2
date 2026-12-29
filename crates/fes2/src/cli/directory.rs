@@ -8,33 +8,32 @@ use fes2_model::{ErrorCode, FesError};
 use std::io::ErrorKind;
 use std::path::Path;
 
-/// Refuses a `-C` directory that does not exist or is not a directory.
+/// Refuses a `-C` path that is not confirmed to be a directory, whatever the reason.
 ///
-/// A directory that cannot be inspected for lack of permission passes: it may exist, and the KBs
-/// in it are then reported as unreadable.
+/// A directory that is itself locked passes: it exists, and discovery reports it as unreadable.
 pub(crate) fn require_directory(dir: &Path, cmd: &Commands) -> Result<(), FesError> {
     let problem = match std::fs::metadata(dir) {
         Ok(meta) if meta.is_dir() => return Ok(()),
-        Ok(_) => "is not a directory",
-        Err(err) if err.kind() == ErrorKind::PermissionDenied => return Ok(()),
+        Ok(_) => "is not a directory".to_owned(),
         Err(err) if err.kind() == ErrorKind::NotFound => {
             if creates_directory(cmd) {
                 return Ok(());
             }
-            "does not exist"
+            "does not exist".to_owned()
         }
-        Err(_) => "is not a usable directory",
+        Err(err) => format!("cannot be inspected: {err}"),
     };
     Err(FesError::new(
         ErrorCode::InvalidArgument,
         format!("`-C` directory '{}' {problem}", dir.display()),
     )
     .with_suggestion(
-        "Check the path; a relative one starts at the current directory. To create a KB there, run `fes init <dir>`.",
+        "Check the path and that you may open every folder above it; a relative one starts at the current directory. To create a KB, run `fes init <dir>`.",
     ))
 }
 
-/// `init` and `demo` create their target, which may be inside a `-C` directory that is not there yet.
+/// `init <dir>` and `demo --dir <dir>` create their target, which may be below a `-C` directory that
+/// is not there yet. `demo` alone uses a scratch directory and ignores `-C`.
 fn creates_directory(cmd: &Commands) -> bool {
     matches!(cmd, Commands::Init { .. } | Commands::Demo { .. })
 }

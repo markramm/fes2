@@ -9,6 +9,7 @@ use crate::library::discover::find_ancestor_file;
 use crate::library::drift_shadow::{
     collect_shadowed_configs, find_ancestor_library_toml_listing_dir, load_explicit_other_library,
 };
+use crate::library::locked::{is_locked_dir, names_only_itself};
 use crate::library::{KbPathConfig, LocalLibraryToml, UserConfigToml};
 use fes2_model::{
     ErrorCode, FesError, KbSchema, LibraryDiffOutcome, LibraryKbDrift, LibraryKbInfo,
@@ -208,6 +209,16 @@ fn resolve_active_library(
 ) -> Result<ResolvedLibraryDef, FesError> {
     if let Some(env_lib) = env_non_empty("FES2_LIBRARY") {
         return library_from_env(env_lib, user_cfg, cfg_path, missing_cfg_err);
+    }
+
+    if is_locked_dir(canonical_cwd) {
+        let reason = "unreadable directory (standalone KB)";
+        let def = resolve_for_kb_dir(canonical_cwd, user_cfg, cfg_path, false, reason)?;
+        let roots: Vec<PathBuf> = def.kbs.iter().map(|kb| PathBuf::from(&kb.path)).collect();
+        if names_only_itself(&roots, canonical_cwd) {
+            return Ok(def);
+        }
+        return load_standalone_kb_def(&canonical_cwd.join("kb.yaml"), reason);
     }
 
     if let Some(kb_yaml_path) = find_ancestor_file(canonical_cwd, "kb.yaml") {
