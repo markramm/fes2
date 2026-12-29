@@ -213,12 +213,7 @@ fn resolve_active_library(
 
     if is_locked_dir(canonical_cwd) {
         let reason = "unreadable directory (standalone KB)";
-        let def = resolve_for_kb_dir(canonical_cwd, user_cfg, cfg_path, false, reason)?;
-        let roots: Vec<PathBuf> = def.kbs.iter().map(|kb| PathBuf::from(&kb.path)).collect();
-        if names_only_itself(&roots, canonical_cwd) {
-            return Ok(def);
-        }
-        return load_standalone_kb_def(&canonical_cwd.join("kb.yaml"), reason);
+        return resolve_for_locked_dir(canonical_cwd, user_cfg, cfg_path, reason);
     }
 
     if let Some(kb_yaml_path) = find_ancestor_file(canonical_cwd, "kb.yaml") {
@@ -248,6 +243,11 @@ fn resolve_active_library(
     }
 
     let kb_subdir = canonical_cwd.join("kb");
+    if is_locked_dir(&kb_subdir) {
+        let dir = canonical_or_self(&kb_subdir);
+        let reason = "unreadable directory ./kb (standalone KB)";
+        return resolve_for_locked_dir(&dir, user_cfg, cfg_path, reason);
+    }
     if kb_subdir.join("kb.yaml").is_file() {
         let canon_kb_dir = canonical_or_self(&kb_subdir);
         return resolve_for_kb_dir(
@@ -314,6 +314,21 @@ fn resolve_active_library(
             canonical_cwd.display()
         ),
     ))
+}
+
+/// The counterpart of `plan_for_locked_dir`.
+fn resolve_for_locked_dir(
+    dir: &Path,
+    user_cfg: &UserConfigToml,
+    cfg_path: Option<&Path>,
+    reason: &str,
+) -> Result<ResolvedLibraryDef, FesError> {
+    let def = resolve_for_kb_dir(dir, user_cfg, cfg_path, false, reason)?;
+    let roots: Vec<PathBuf> = def.kbs.iter().map(|kb| PathBuf::from(&kb.path)).collect();
+    if names_only_itself(&roots, dir) {
+        return Ok(def);
+    }
+    load_standalone_kb_def(&dir.join("kb.yaml"), reason)
 }
 
 fn resolve_for_kb_dir(

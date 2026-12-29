@@ -419,4 +419,83 @@ mod locked {
         assert_eq!(val["error"]["code"], "PERMISSION_DENIED");
         assert_eq!(notes(&fx), 1);
     }
+
+    /// A project whose `kb` folder is locked: `-C proj` means that KB, as when it can be read.
+    fn project_with_locked_kb(fx: &Fixture) -> Option<(PathBuf, Locked)> {
+        let proj = fx.tmp.path().join("proj");
+        let locked = Locked::new(proj.join("kb"))?;
+        Some((proj, locked))
+    }
+
+    #[test]
+    fn a_locked_kb_subfolder_does_not_fall_back_to_the_default_library() {
+        let fx = Fixture::new();
+        let Some((proj, _locked)) = project_with_locked_kb(&fx) else {
+            return;
+        };
+        let main = fx.tmp.path().join("main");
+        let entry = main.join("notes/main-1.md");
+        let bytes = std::fs::read(&entry).unwrap();
+        for args in [
+            LINT,
+            QUERY,
+            CREATE,
+            &["get", "main-1"],
+            &["patch", "main-1", "--set", "title=Changed"],
+            &["delete", "main-1"],
+            &["orient"],
+            &["schema"],
+            &["health"],
+            &["status"],
+            &["pulse"],
+            &["queue", "ready"],
+            &["sync"],
+            &["__complete", "ids"],
+        ] {
+            let from_proj = fx.fes(args).current_dir(&proj);
+            for cmd in [fx.fes(&["-C", "../proj"]).args(args), from_proj] {
+                let (_, stdout, stderr) = cmd.text();
+                let ctx = format!("{args:?}\nstdout: {stdout}\nstderr: {stderr}");
+                assert!(!stdout.contains("Secret of main"), "{ctx}");
+                assert!(!stdout.contains("\"lib\""), "{ctx}");
+                assert!(!stdout.contains("main-1"), "{ctx}");
+                assert_eq!(std::fs::read(&entry).unwrap(), bytes, "{ctx}");
+                assert_eq!(
+                    std::fs::read_dir(main.join("notes")).unwrap().count(),
+                    1,
+                    "{ctx}"
+                );
+            }
+        }
+        for args in [LINT, CREATE] {
+            let (code, _, stderr) = fx.fes(&["-C", "../proj"]).args(args).text();
+            assert_eq!(code, 1, "{args:?}: {stderr}");
+            assert!(stderr.contains("PERMISSION_DENIED"), "{args:?}: {stderr}");
+        }
+        let (_, report, _) = fx.fes(&["-C", "../proj"]).args(QUERY).json();
+        assert_eq!(report["unreadable_kbs"][0]["kb"], "kb", "{report}");
+        let (_, which, _) = fx.fes(&["-C", "../proj", "library", "which"]).json();
+        assert_eq!(which["kbs"].as_array().unwrap().len(), 1, "{which}");
+        assert_eq!(which["kbs"][0]["kb"], "kb", "{which}");
+    }
+
+    #[test]
+    fn a_locked_kb_subfolder_keeps_the_library_that_lists_it() {
+        let fx = Fixture::new();
+        let Some((_, _locked)) = project_with_locked_kb(&fx) else {
+            return;
+        };
+        fx.write_config(&["main", "proj/kb"]);
+        let config = fx.tmp.path().join("config.toml");
+        let text = std::fs::read_to_string(&config).unwrap();
+        std::fs::write(&config, text.replace("proj/kb = ", "mine = ")).unwrap();
+        let (code, report, _) = fx.fes(&["-C", "../proj", "lint"]).json();
+        assert_eq!(code, 0, "{report}");
+        assert_eq!(report["library"], "lib");
+        assert_eq!(report["unreadable_kbs"][0]["kb"], "mine");
+        // The write names no KB, and the locked one may be the one meant.
+        let (code, val, _) = fx.fes(&["-C", "../proj"]).args(CREATE).json();
+        assert_eq!(code, 2, "{val}");
+        assert_eq!(val["error"]["code"], "INVALID_ARGUMENT", "{val}");
+    }
 }

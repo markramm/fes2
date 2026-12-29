@@ -163,6 +163,10 @@ pub(crate) fn resolve_discovery_plan_for_library(
     }
 
     let kb_subdir = canonical_cwd.join("kb");
+    if is_locked_dir(&kb_subdir) {
+        let dir = std::fs::canonicalize(&kb_subdir).unwrap_or(kb_subdir);
+        return Ok(plan_for_locked_dir(dir, user_cfg, missing_config_err));
+    }
     if kb_subdir.join("kb.yaml").is_file() {
         let canon_kb_dir = std::fs::canonicalize(&kb_subdir).unwrap_or(kb_subdir);
         return Ok(plan_for_kb_dir(canon_kb_dir, user_cfg, missing_config_err));

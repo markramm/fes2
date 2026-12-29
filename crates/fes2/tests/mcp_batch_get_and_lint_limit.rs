@@ -126,3 +126,49 @@ fn lint_defaults_to_a_bounded_reply_that_keeps_errors() {
         61
     );
 }
+
+/// A library of `names`, of which only those in `present` have a folder. A missing folder counts as
+/// unreadable on every platform.
+fn library(names: &[&str], present: &[&str]) -> (TempDir, EngineSession) {
+    let tmp = TempDir::new().unwrap();
+    let mut toml = "library = \"lib\"\n[kbs]\n".to_owned();
+    for name in names {
+        toml.push_str(&format!("{name} = \"{name}\"\n"));
+    }
+    std::fs::write(tmp.path().join(".fes2-library.toml"), toml).unwrap();
+    for name in present {
+        std::fs::create_dir(tmp.path().join(name)).unwrap();
+        write_note(&tmp.path().join(name), "a", "Alpha.");
+    }
+    let sess = Engine::new(tmp.path())
+        .with_cache_dir(tmp.path().join("cache"))
+        .open_session()
+        .unwrap();
+    (tmp, sess)
+}
+
+#[test]
+fn lint_text_names_every_unreadable_kb() {
+    let (tmp, mut sess) = library(&["gone", "here", "lost"], &["here"]);
+    for args in [json!({}), json!({"summary": true})] {
+        let res = call(&mut sess, tmp.path(), "kb_lint", &args);
+        assert_eq!(res["isError"], false, "{res}");
+        assert!(text(&res).contains("unreadable=[gone, lost]"), "{res}");
+        assert_eq!(res["structuredContent"]["checked_entries"], 1);
+    }
+}
+
+#[test]
+fn lint_is_an_error_when_no_kb_could_be_read() {
+    let (tmp, mut sess) = library(&["gone", "lost"], &[]);
+    let res = call(&mut sess, tmp.path(), "kb_lint", &json!({}));
+    assert_eq!(res["isError"], true, "{res}");
+    // The text of every MCP error is one error document.
+    let err: Value = serde_json::from_str(text(&res)).unwrap();
+    let report = &res["structuredContent"];
+    assert_eq!(err["code"], report["unreadable_kbs"][0]["error_code"]);
+    let message = err["message"].as_str().unwrap();
+    assert!(message.contains("gone, lost"), "{message}");
+    assert_eq!(report["checked_entries"], 0);
+    assert_eq!(report["unreadable_kbs"].as_array().unwrap().len(), 2);
+}

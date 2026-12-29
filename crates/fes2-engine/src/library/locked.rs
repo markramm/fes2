@@ -1,5 +1,5 @@
 //! A directory whose contents may not be read. A `kb.yaml` in it cannot be seen, so it must not be
-//! mistaken for a plain subfolder of the KB around it.
+//! mistaken for a plain subfolder of the KB around it, nor a locked `kb` subfolder for no KB.
 
 use crate::library::cache::resolve_config_kb_path;
 use crate::library::discover::{
