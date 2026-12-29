@@ -158,6 +158,7 @@ fn write_wire_request(
         cwd: cwd.to_path_buf(),
         principal: Some(principal.clone()),
         library_override,
+        id: None,
         request: request.clone(),
     };
     // An encoding failure is the caller's request, not the transport: report it as answered so
