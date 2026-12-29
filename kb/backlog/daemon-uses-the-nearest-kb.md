@@ -6,8 +6,8 @@ summary: "With a daemon on `here`, `fes -C here/inner create` writes into `here`
 effort: S
 kind: bug
 priority: high
-rank: 0
-status: proposed
+rank: 5
+status: accepted
 touches:
   - fes2-surfaces
 tags:

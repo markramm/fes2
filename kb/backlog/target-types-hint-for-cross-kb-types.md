@@ -6,7 +6,7 @@ effort: S
 kind: feature
 milestone: M4
 priority: medium
-rank: 0
+rank: 40
 status: accepted
 summary: "The error for an unknown target_type does not mention the qualified kb:type form, so users drop the constraint."
 touches:

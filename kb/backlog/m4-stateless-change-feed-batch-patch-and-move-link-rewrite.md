@@ -2,7 +2,7 @@
 id: m4-stateless-change-feed-batch-patch-and-move-link-rewrite
 title: "M4: Stateless change feed (changes --since), pre-validated patch --batch, move link rewrites, and dated {slug} templates"
 type: backlog_item
-summary: "Add stateless delta queries (fes changes --since <cursor>) for periodic conductors, pre-validated CLI fes patch --batch, comprehensive link rewriting on move/rename, and distinct {slug} vs {id} path templates with static-site ignore presets."
+summary: "Pre-validated atomic CLI fes patch --batch and distinct {slug} vs {id} path templates with static-site ignore presets (fes changes shipped in #54; move link rewrites split to move-rewrites-links-to-the-moved-entry)."
 effort: M
 kind: feature
 milestone: M5
@@ -36,13 +36,10 @@ Give periodic conductors, offline sync pipelines, and bulk editorial workflows r
 
 ## Scope
 
-- **Stateless change feed (`fes2-index`, `fes2-engine`, `fes2-surfaces`):**
-  - Add `fes changes --since <cursor>` (CLI + HTTP RPC) returning `{created, updated, deleted, next_cursor}` without requiring a persistent SSE connection.
-  - Include `.kb/meta/` activity grouped by entry, so one call replaces `queue pulse --since` plus `query --since` (folded in from [[delta-since-unified-feed]] on 2026-12-22). Settle first: one command or two, and how it relates to `fes pulse` and `queue pulse`. `--since` accepts the same durations and dates as `query`.
+- ~~**Stateless change feed (`fes2-index`, `fes2-engine`, `fes2-surfaces`):**~~ **Shipped** in PR #54 (`15b28bb`) as `fes changes` (live-stream sequence unification tracked in [[change-feed-live-events-share-the-log-sequence]]).
+- ~~**Comprehensive `move`/rename link rewriting (`fes2-patch`, `fes2-engine`):**~~ **Split out** and accepted as [[move-rewrites-links-to-the-moved-entry]].
 - **Pre-validated `fes patch --batch` (`fes2-engine`, `fes2-surfaces`):**
-  - Validate every patch operation against schema and CAS preconditions before writing any file, reporting structured per-item validation failures without partial mutations.
-- **Comprehensive `move`/rename link rewriting (`fes2-patch`, `fes2-engine`):**
-  - Rewrite all link forms (`[[kb:old]]`, `[[old#heading]]`, `[[old^block]]`, `[[old|alias]]`, and relative Markdown links) under per-file locks when moving or renaming entries, with `--dry-run` preview.
+  - Validate every patch operation against schema and CAS preconditions before writing any file, reporting structured per-item validation failures without partial mutations (distinct from sequential stdin `fes batch`).
 - **Path template `{slug}` separation & static-site ignore presets (`fes2-engine`):**
   - Expose `{slug}` distinctly from `{id}` in `default_path` templates (e.g. `{date}--{slug}.md`) to avoid doubled dates, handle long-title slug collisions cleanly, and offer optional static-site ignore presets (such as `_index.md` for Hugo-shaped KBs).
 
