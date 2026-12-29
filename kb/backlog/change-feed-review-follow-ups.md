@@ -5,9 +5,9 @@ type: backlog_item
 summary: Tests for absorbed_op attribution; keep trailing spaces in git -z paths.
 effort: XS
 kind: bug
-priority: low
-rank: 0
-status: accepted
+priority: medium
+rank: 30
+status: done
 touches:
   - fes2-engine
 tags:

@@ -7,6 +7,7 @@ use crate::library::cache::{
     active_config_path_hint, compute_cache_db_path, env_non_empty, io_kind_to_error_code,
     load_user_config, resolve_config_kb_path,
 };
+use crate::library::locked::{is_locked_dir, plan_for_locked_dir};
 use crate::library::{
     load_kb_handle, try_insert_kb_handle, KbMountOptions, KbPathConfig, LibraryContext,
     LocalLibraryToml, UserConfigToml,
@@ -73,33 +74,9 @@ pub fn discover_library_with_explicit_cwd(
 /// Resolves canonical KB root directories for `cwd` using the exact same library discovery rules
 /// as `discover_library`, without opening or parsing any `kb.yaml` files.
 pub fn discover_library_roots(cwd: &Path) -> Result<Vec<PathBuf>, FesError> {
-    let mut roots = match resolve_discovery_plan(cwd, false)? {
-        DiscoveryPlan::NamedUserLibrary {
-            kb_map, config_dir, ..
-        } => collect_user_library_roots(&kb_map, config_dir.as_deref()),
-        DiscoveryPlan::LocalLibraryToml {
-            toml_path,
-            user_cfg,
-            missing_config_err,
-        } => match collect_toml_library_roots(&toml_path, &user_cfg) {
-            Ok(list) => list,
-            Err(err) if err.code == ErrorCode::LibraryTrustViolation => {
-                return Err(missing_config_err.unwrap_or(err));
-            }
-            Err(err) => return Err(err),
-        },
-        DiscoveryPlan::StandaloneKb { kb_dir } => {
-            let canon = std::fs::canonicalize(&kb_dir).unwrap_or(kb_dir);
-            if crate::library::schemaless::is_readable_kb_dir(&canon) {
-                vec![canon]
-            } else {
-                Vec::new()
-            }
-        }
-    };
-    roots.sort();
-    roots.dedup();
-    Ok(roots)
+    let env_lib = env_non_empty("FES2_LIBRARY");
+    crate::library::locked::discover_library_identity(cwd, false, env_lib.as_deref())
+        .map(|(_, roots)| roots)
 }
 
 fn load_user_config_tolerant() -> Result<(UserConfigToml, Option<FesError>), FesError> {
@@ -126,10 +103,17 @@ pub(crate) fn resolve_discovery_plan(
     cwd: &Path,
     explicit_cwd: bool,
 ) -> Result<DiscoveryPlan, FesError> {
+    resolve_discovery_plan_for_library(cwd, explicit_cwd, env_non_empty("FES2_LIBRARY"))
+}
+
+pub(crate) fn resolve_discovery_plan_for_library(
+    cwd: &Path,
+    explicit_cwd: bool,
+    library_override: Option<String>,
+) -> Result<DiscoveryPlan, FesError> {
     let canonical_cwd = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
     let (user_cfg, missing_config_err) = load_user_config_tolerant()?;
-
-    if let Some(env_lib) = env_non_empty("FES2_LIBRARY") {
+    if let Some(env_lib) = library_override {
         if let Some(kb_map) = user_cfg.libraries.get(&env_lib).cloned() {
             return Ok(DiscoveryPlan::NamedUserLibrary {
                 lib_name: env_lib,
@@ -152,6 +136,10 @@ pub(crate) fn resolve_discovery_plan(
         )));
     }
 
+    if is_locked_dir(&canonical_cwd) {
+        let dir = canonical_cwd;
+        return Ok(plan_for_locked_dir(dir, user_cfg, missing_config_err));
+    }
     if let Some(kb_yaml_path) = find_ancestor_file(&canonical_cwd, "kb.yaml") {
         let kb_dir = kb_yaml_path.parent().unwrap_or(&canonical_cwd);
         let canon_kb_dir = std::fs::canonicalize(kb_dir).unwrap_or_else(|_| kb_dir.to_path_buf());
@@ -164,12 +152,6 @@ pub(crate) fn resolve_discovery_plan(
             user_cfg,
             missing_config_err,
         });
-    }
-
-    if let Err(err) = std::fs::metadata(canonical_cwd.join("kb.yaml")) {
-        if err.kind() == ErrorKind::PermissionDenied {
-            return Ok(plan_for_kb_dir(canonical_cwd, user_cfg, missing_config_err));
-        }
     }
 
     if let Some((def_lib, kb_map)) = default_library_containing_kb(&user_cfg, &canonical_cwd) {
@@ -248,7 +230,7 @@ fn resolve_default_library_plan(
     )))
 }
 
-fn plan_for_kb_dir(
+pub(crate) fn plan_for_kb_dir(
     canon_kb_dir: PathBuf,
     user_cfg: UserConfigToml,
     missing_config_err: Option<FesError>,
@@ -490,7 +472,7 @@ pub(crate) fn load_from_library_toml(
     )
 }
 
-fn collect_toml_library_roots(
+pub(crate) fn collect_toml_library_roots(
     toml_path: &Path,
     user_cfg: &UserConfigToml,
 ) -> Result<Vec<PathBuf>, FesError> {
@@ -515,7 +497,7 @@ fn collect_toml_library_roots(
     Ok(roots)
 }
 
-fn collect_user_library_roots(
+pub(crate) fn collect_user_library_roots(
     kb_map: &BTreeMap<String, KbPathConfig>,
     config_dir: Option<&Path>,
 ) -> Vec<PathBuf> {

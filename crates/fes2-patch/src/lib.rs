@@ -8,6 +8,7 @@ pub mod anchor;
 pub mod document;
 mod frontmatter_scan;
 mod markdown_embeds;
+mod markdown_file_links;
 mod markdown_links;
 mod markdown_scan;
 pub mod patcher;
@@ -27,9 +28,10 @@ pub use markdown_embeds::AssetEmbedRef;
 pub use markdown_links::MarkdownLinkRef;
 pub use patcher::list_split::try_surgical_strip_list_item_subkeys;
 pub use patcher::{
-    apply_patch_ops, qualify_bare_wikilinks, render_unified_diff,
-    verify_untouched_frontmatter_keys, LazyParsedEntry, PatchedDocument, RewrittenWikilinks,
-    WikilinkResolution, WikilinkRewrite,
+    apply_patch_ops, link_target_names_entry, qualify_bare_wikilinks, relative_markdown_path,
+    render_unified_diff, resolve_relative_markdown_path, rewrite_links_for_moved_entry,
+    verify_untouched_frontmatter_keys, LazyParsedEntry, LinkEdit, MoveLinkSpec, PatchedDocument,
+    RewrittenLinks, RewrittenWikilinks, WikilinkResolution, WikilinkRewrite,
 };
 pub use yaml_emit::{
     create_entry_markdown, format_yaml_key, format_yaml_scalar, format_yaml_top_level_field,

@@ -227,7 +227,15 @@ fn execute_wire_request(wire: RpcWireRequest, state: &DaemonState) -> Value {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .is_some_and(|req_lib| req_lib != state.library_name);
-    if other_library || !cwd_belongs_to_library(&wire.cwd, &state.kb_roots) {
+    if other_library
+        || !cwd_belongs_to_library(
+            &wire.cwd,
+            wire.explicit_cwd,
+            wire.library_override.as_deref(),
+            &state.library_name,
+            &state.kb_roots,
+        )
+    {
         return json!({ "library_mismatch": true });
     }
     let principal = if state.policy_auth {
@@ -249,13 +257,35 @@ fn execute_wire_request(wire: RpcWireRequest, state: &DaemonState) -> Value {
     }
 }
 
-fn cwd_belongs_to_library(cwd: &Path, kb_roots: &[PathBuf]) -> bool {
-    let cand = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
-    if kb_roots.iter().any(|r| cand.starts_with(r)) {
-        return true;
+fn cwd_belongs_to_library(
+    cwd: &Path,
+    explicit_cwd: bool,
+    library_override: Option<&str>,
+    library_name: &str,
+    kb_roots: &[PathBuf],
+) -> bool {
+    if !cwd.is_absolute() {
+        return false;
     }
-    let Ok(discovered) = fes2_engine::discover_library_roots(&cand) else {
+    let Ok(cand) = std::fs::canonicalize(cwd) else {
         return false;
     };
+    if !cand.is_dir() {
+        return false;
+    }
+    // It may hold a KB of its own; the client then runs the request itself and reports that.
+    if fes2_engine::is_locked_dir(&cand) {
+        return false;
+    }
+    let Ok((resolved_name, discovered)) =
+        fes2_engine::discover_library_identity(&cand, explicit_cwd, library_override)
+    else {
+        return false;
+    };
+    if let Some(name) = resolved_name {
+        if name != library_name {
+            return false;
+        }
+    }
     !discovered.is_empty() && discovered == kb_roots
 }

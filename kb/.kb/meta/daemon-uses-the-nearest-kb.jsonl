@@ -1,0 +1,2 @@
+{"id":"m-1798524497982-0","ts":"2026-12-29T06:08:17.982361Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"data":{"transition":{"from":"proposed","to":"accepted"}},"note":"proposed -> accepted"}
+{"id":"m-1798533617148-0","ts":"2026-12-29T08:40:17.148375Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"data":{"reason":"Merged","transition":{"from":"accepted","to":"done"}},"note":"accepted -> done: Merged"}

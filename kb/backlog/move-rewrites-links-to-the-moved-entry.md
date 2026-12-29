@@ -6,8 +6,8 @@ summary: "Rewrite every link form to a moved entry, by byte span, with --dry-run
 effort: M
 kind: feature
 priority: high
-rank: 0
-status: accepted
+rank: 20
+status: review
 touches:
   - fes2-patch
   - fes2-engine

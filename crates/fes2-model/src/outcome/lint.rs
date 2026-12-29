@@ -1,6 +1,7 @@
 //! What `lint` returns: findings with a severity and rule, counts per KB, and broken links
 //! counted by cause.
 
+use crate::error::FesError;
 use crate::outcome::UnreadableKb;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -146,5 +147,30 @@ impl LintOutcome {
     /// True when a listed finding covers more than one entry, so `ungrouped` would list more.
     pub fn has_grouped_findings(&self) -> bool {
         self.findings.iter().any(|f| f.count.is_some())
+    }
+
+    /// The failure when every KB in scope was unreadable, so that no findings does not read as
+    /// clean. It carries the first KB's error code, as `lint --kb <name>` does for that KB.
+    pub fn nothing_readable_error(&self) -> Option<FesError> {
+        let first = self.unreadable_kbs.first()?;
+        if !self.per_kb.is_empty() {
+            return None;
+        }
+        Some(
+            FesError::new(
+                first.error_code,
+                format!(
+                    "lint checked nothing: no KB in library '{}' could be read ({} unreadable); '{}' at '{}': {}",
+                    self.library,
+                    self.unreadable_kbs.len(),
+                    first.kb,
+                    first.path,
+                    first.reason
+                ),
+            )
+            .with_suggestion(
+                "Check that each KB folder exists and that you may read it; `unreadable_kbs` in the report lists them.",
+            ),
+        )
     }
 }

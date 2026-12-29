@@ -34,6 +34,8 @@ mod cli_ergonomics;
 mod cli_ergonomics_edges;
 #[path = "../cli_flags_and_skills.rs"]
 mod cli_flags_and_skills;
+#[path = "../cli_hints_and_guides.rs"]
+mod cli_hints_and_guides;
 #[path = "../cli_integration.rs"]
 mod cli_integration;
 #[path = "../cli_registry_and_templates.rs"]
@@ -46,6 +48,8 @@ mod common;
 mod completions_and_status_regressions;
 #[path = "../daemon_mcp_integration.rs"]
 mod daemon_mcp_integration;
+#[path = "../daemon_nearest_kb.rs"]
+mod daemon_nearest_kb;
 #[path = "../daemon_notify_wal.rs"]
 mod daemon_notify_wal;
 #[path = "../daemon_routing_and_batch.rs"]
@@ -166,6 +170,8 @@ mod queue_commit_integration;
 mod queue_neighbors_timeline;
 #[path = "../queue_polish_surfaces.rs"]
 mod queue_polish_surfaces;
+#[path = "../refuse_missing_directory.rs"]
+mod refuse_missing_directory;
 #[path = "../registry_and_link_cli.rs"]
 mod registry_and_link_cli;
 #[path = "../replace_body_surfaces.rs"]

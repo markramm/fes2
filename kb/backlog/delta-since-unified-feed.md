@@ -7,7 +7,7 @@ kind: feature
 milestone: M4
 priority: low
 rank: 0
-status: deferred
+status: wont_do
 tags:
   - delta
   - pulse

@@ -6,8 +6,8 @@ summary: "`fes timeline --from ... --to ...` suggests `--format` instead of posi
 effort: XS
 kind: docs
 priority: low
-rank: 0
-status: accepted
+rank: 70
+status: done
 touches:
   - fes2-surfaces
 tags:

@@ -30,6 +30,36 @@ git worktree add ../worktrees/<slug> -b feat/<slug> main
 export CARGO_TARGET_DIR="$(pwd)/target"
 ```
 
+### The cycle for every change
+
+1. **Code** on a branch in its own worktree.
+2. **Review and test:** get a cold review of the diff and, from inside the worktree, run every check in [Verification & PR Checklist](#verification--pr-checklist). `scripts/heavy_lock -- bash .githooks/pre-push` is a quick first pass, not the whole list. Git runs that hook on push only if you set `git config core.hooksPath .githooks`, so do not assume it ran.
+3. **Fix** what the review and tests find, then test again.
+4. **Push** the branch and open or update the PR.
+5. **Remove the worktree**, every time, without waiting for the merge. Each one can hold several GB of build output.
+
+From the main checkout:
+
+```bash
+git fetch origin
+git -C ../worktrees/<slug> status --short                       # must print nothing
+git -C ../worktrees/<slug> log --oneline origin/<branch>..HEAD  # must print nothing
+git -C ../worktrees/<slug> status --short --ignored             # deleted too: copy out anything but build output
+git worktree remove ../worktrees/<slug>                         # never --force
+```
+
+The branch stays. When a PR needs more changes, add a worktree for it again, from the main checkout, and repeat the cycle:
+
+```bash
+git fetch origin
+git worktree add ../worktrees/<slug> <branch>
+git -C ../worktrees/<slug> merge --ff-only origin/<branch>
+```
+
+Remove only worktrees you created; others may belong to a running agent.
+
+### Working in a worktree
+
 - **Always stage explicit file paths:** Use `git add path/to/file` — never `git add -A`, `git add -u`, or `git add .`. This prevents accidental commits of untracked scratch files, editor state, or stray local fixtures.
 - **Serialize heavy runs across worktrees (`scripts/heavy_lock`):** Full workspace test runs, `scripts/verify-red`, and benchmarks can saturate workstation CPU, RAM, or disk when multiple worktrees run simultaneously. Wrap heavy invocations with [`scripts/heavy_lock`](scripts/heavy_lock):
 

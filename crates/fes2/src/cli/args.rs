@@ -32,7 +32,7 @@ use std::path::PathBuf;
     after_long_help = crate::cli::help_topics::ROOT_AFTER_LONG_HELP
 )]
 pub struct Cli {
-    /// Working directory override
+    /// Run in this directory instead of the current one; it must exist, except for `init` and `demo`
     #[arg(
         short = 'C',
         long = "cwd",
@@ -244,6 +244,7 @@ pub enum Commands {
     Tags(TagsArgs),
 
     /// Query entries within a date or temporal range
+    #[command(after_long_help = crate::cli::help_topics::EXAMPLES_TIMELINE)]
     Timeline(TimelineArgs),
 
     /// Append a typed relation link between two entries (`<SRC> <REL> <DST>`)
@@ -338,7 +339,7 @@ pub enum Commands {
     #[command(after_long_help = crate::cli::help_topics::EXAMPLES_PATCH)]
     Patch(PatchArgs),
 
-    /// Move an entry to a new relative `.md` path inside its KB
+    /// Move an entry to a new relative `.md` path inside its KB and rewrite wikilinks and relative Markdown links pointing to it
     Move {
         /// Entry ID or `<kb>:<id>` handle
         id: String,
@@ -353,7 +354,7 @@ pub enum Commands {
         /// Bypass required `--expect-hash` CAS check on the CLI
         #[arg(long)]
         force: bool,
-        /// Preview move destination and checks without touching disk
+        /// Preview destination, link rewrites, and checks without touching disk
         #[arg(long = "dry-run")]
         dry_run: bool,
     },
@@ -408,6 +409,8 @@ pub enum Commands {
     },
 
     /// Validate schema conformance, paths, links, gates, and epistemic staleness
+    ///
+    /// Exits 5 when there are errors, and 1 when no KB in scope could be read.
     Lint(LintArgs),
 
     /// Extract declared `meta_fields:` into `.kb/meta/` ledgers or `--inline` them back into frontmatter (ADR-0055)
@@ -505,10 +508,10 @@ pub enum Commands {
     /// Print structured binary, API, MCP, kb.yaml, and SQLite index schema version metadata
     Version,
 
-    /// Read built-in topic reference guides (`schema`, `query-syntax`, `epistemics`, `queues`, `libraries-and-trust`)
+    /// Read built-in topic reference guides (`schema`, `query-syntax`, `json-shapes`, `epistemics`, `queues`, `libraries-and-trust`)
     #[command(after_long_help = crate::cli::help_topics::EXAMPLES_GUIDE)]
     Guide {
-        /// Topic slug (`schema`, `query-syntax`, `epistemics`, `queues`, `libraries-and-trust`, or `topics`)
+        /// Topic slug (`schema`, `query-syntax`, `json-shapes`, `epistemics`, `queues`, `libraries-and-trust`, or `topics`)
         topic: Option<String>,
     },
 

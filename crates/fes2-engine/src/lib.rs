@@ -57,6 +57,7 @@ pub use library::archives::{
 };
 pub use library::cache::KbSyncCounts;
 pub use library::drift::{library_diff, library_which};
+pub use library::locked::{discover_library_identity, is_locked_dir};
 pub use library::{archives as library_archives, drift as library_drift};
 pub use library::{
     declared_list_fields_for_create, discover_library, discover_library_roots,

@@ -20,11 +20,12 @@ use crate::undo_log::UndoLog;
 use crate::write::paths::resolve_contained_md_path;
 use fes2_index::SqliteIndex;
 use fes2_model::{
-    parse_meta_jsonl_bytes_tolerant, rebuild_meta_fields, Capability, EntryId, ErrorCode, FesError,
-    KbSchema, MetaFieldDecl, MetaInlineOutcome, MetaInlineRequest, MetaRebuildDiagnostic,
-    MetaRecord, MigrateOutcome, MigrateRequest, PatchOp,
+    compute_field_value_hash, parse_meta_jsonl_bytes_tolerant, rebuild_meta_fields, Capability,
+    EntryId, ErrorCode, FesError, KbSchema, MetaFieldDecl, MetaInlineOutcome, MetaInlineRequest,
+    MetaRebuildDiagnostic, MetaRecord, MigrateOutcome, MigrateRequest, PatchOp,
 };
 use fes2_patch::{apply_patch_ops, parse_entry_lenient, render_unified_diff};
+use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -55,11 +56,13 @@ pub fn inline_entry_markdown(
         });
     }
     let parsed = parse_entry_lenient(raw_str, entry_id)?;
-    let rebuilt = rebuild_meta_fields(&parsed.fields, records, declared);
+    let mut fields = parsed.fields.clone();
+    restore_mappings_removed_by_migrate(&mut fields, records, declared)?;
+    let rebuilt = rebuild_meta_fields(&fields, records, declared);
     let mut ops = Vec::new();
     let mut inlined_fields = Vec::new();
     for (field, val) in rebuilt.fields {
-        if parsed.fields.get(&field) != Some(&val) {
+        if fields.get(&field) != Some(&val) {
             inlined_fields.push(field.clone());
             ops.push(PatchOp::Set { field, value: val });
         }
@@ -81,6 +84,38 @@ pub fn inline_entry_markdown(
         stale_records: rebuilt.stale_records,
         orphaned_records: rebuilt.orphaned_records,
     })
+}
+
+/// Adds an empty mapping for each one an earlier `fes migrate` removed after moving out every key.
+/// Its records hold the hash of `{}`. Reads call them stale because the mapping is absent, but
+/// inline must still be able to undo that move.
+fn restore_mappings_removed_by_migrate(
+    fields: &mut BTreeMap<String, Value>,
+    records: &[MetaRecord],
+    declared: &[MetaFieldDecl],
+) -> Result<(), FesError> {
+    let empty = Value::Object(Map::new());
+    for decl in declared {
+        let MetaFieldDecl::SubKey { field, .. } = decl else {
+            continue;
+        };
+        let under_metadata = fields
+            .get("metadata")
+            .is_some_and(|m| m.get(field).is_some());
+        if fields.contains_key(field) || under_metadata {
+            continue;
+        }
+        let empty_hash = compute_field_value_hash(field, &empty)?;
+        let removed = records.iter().any(|r| {
+            r.author == "fes-migrate"
+                && r.target.strip_prefix("field:") == Some(field.as_str())
+                && r.value_hash.as_deref() == Some(empty_hash.as_str())
+        });
+        if removed {
+            fields.insert(field.clone(), empty.clone());
+        }
+    }
+    Ok(())
 }
 
 /// Executes `Request::MetaInline` (`fes meta inline`) across a single entry, a KB, or the library.

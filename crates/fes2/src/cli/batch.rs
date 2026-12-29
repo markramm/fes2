@@ -62,18 +62,10 @@ pub(crate) fn run_batch_stdin(cwd: &Path, explicit_cwd: bool) -> i32 {
         full_argv.push(std::ffi::OsString::from("fes2"));
         full_argv.extend(argv.into_iter().map(std::ffi::OsString::from));
 
-        match exec_batch_step(cwd, &engine, &mut session, full_argv) {
+        match exec_batch_step(cwd, explicit_cwd, &engine, &mut session, full_argv) {
             Ok((hide_mask, outcome)) => {
                 if exit_code == 0 {
-                    if let Outcome::Lint(lint) = &outcome {
-                        if lint.error_count > 0 {
-                            exit_code = 5;
-                        }
-                    } else if let Outcome::ArtifactVerify(v) = &outcome {
-                        if v.error_count > 0 {
-                            exit_code = 5;
-                        }
-                    }
+                    exit_code = crate::outcome_exit_code(&outcome);
                 }
                 let result_val =
                     json::outcome_to_json_value_with_mask(&outcome, hide_mask.as_ref());
@@ -103,18 +95,21 @@ pub(crate) fn run_batch_stdin(cwd: &Path, explicit_cwd: bool) -> i32 {
 
 fn exec_batch_step(
     cwd: &Path,
+    explicit_cwd: bool,
     engine: &Engine,
     session: &mut Option<fes2_engine::EngineSession>,
     full_argv: Vec<std::ffi::OsString>,
 ) -> Result<(Option<json::EntryFieldsHideMask>, Outcome), FesError> {
     let principal = fes2_model::Principal::local(convert::resolve_actor(None));
     let normalized = clap_error::normalize_query_has_meta_args(&full_argv);
-    let sub_cli =
-        Cli::try_parse_from(&normalized).map_err(|ce| clap_error::clap_error_to_fes_error(&ce))?;
+    let sub_cli = Cli::try_parse_from(&normalized).map_err(|ce| {
+        clap_error::timeline_from_to_hint_error(&normalized, &ce)
+            .unwrap_or_else(|| clap_error::clap_error_to_fes_error(&ce))
+    })?;
     refuse_dropped_global_flags(&sub_cli)?;
     let req = into_engine_request(sub_cli.command, cwd)?;
     let hide_mask = json::entry_fields_hide_mask(&req);
-    if let Some(daemon_res) = client::try_execute_via_daemon(cwd, &principal, &req) {
+    if let Some(daemon_res) = client::try_execute_via_daemon(cwd, explicit_cwd, &principal, &req) {
         return daemon_res.map(|outcome| (hide_mask, outcome));
     }
     let outcome = match req {

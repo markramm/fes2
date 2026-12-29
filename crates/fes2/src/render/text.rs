@@ -154,6 +154,24 @@ fn render_write_text(w: &fes2_model::WriteOutcome, view: RenderView) -> String {
         out.push('\n');
         out.push_str(&s_ml(diff.trim_end()));
     }
+    if !w.link_rewrites.is_empty() {
+        let verb = if w.dry_run {
+            "would rewrite"
+        } else {
+            "rewrote"
+        };
+        out.push_str(&format!("\n  {verb} {} link(s):", w.link_rewrites.len()));
+        for rw in &w.link_rewrites {
+            out.push_str(&format!(
+                "\n    {}:{} L{}: {} -> {}",
+                s_in(&rw.kb),
+                s_in(&rw.path),
+                rw.line,
+                s_in(&rw.from),
+                s_in(&rw.to)
+            ));
+        }
+    }
     for warn in &w.warnings {
         out.push_str(&format!("\n  warning: {}", s_in(warn)));
     }

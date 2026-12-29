@@ -12,6 +12,7 @@ pub(crate) mod completions_scripts;
 pub(crate) mod confirm;
 pub mod convert;
 pub mod demo;
+pub(crate) mod directory;
 pub mod edit;
 pub mod help_guides;
 pub mod help_layout;

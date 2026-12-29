@@ -26,6 +26,8 @@ All structured surfaces serialize `FesError` with `SCREAMING_SNAKE_CASE` error c
 - `CONFLICT` from a stale `--expect-*` hash also carries the hashes to retry with: `current_hash`, `current_body_hash` and `current_frontmatter_hash`. Other conflicts, such as a Git ref race, carry none.
 - Batch `fes get <id> <id> ...` / `fes get -` writes the entries it resolved to stdout and, when any item was skipped, one error document to stderr: `error` is the first failure, and `skipped` lists every skipped item as `{ "id", "error" }`. The exit code is the first failure's.
 - `fes lint --summary` returns the rollup only: `findings` is empty, and `truncated: true` is set when findings were omitted. Add `--limit N` to include up to `N` findings.
+- `-C <dir>` (`--cwd`) must name an existing directory. If it is missing, is not a directory, or cannot be inspected (a folder above it is locked, for example), every command, including `mcp` and `serve`, fails with `INVALID_ARGUMENT`, naming the path as given and the reason, before any library, cache or daemon is used. `init` and `demo` do not refuse a missing directory: `init <dir>` and `demo --dir <dir>` create their target below it, and `demo` alone does not use it. A directory that exists but is itself locked is reported in `unreadable_kbs`, and is never taken for a subfolder of the KB around it.
+- `fes lint` with every KB in scope unreadable prints its report (`checked_entries: 0`, `unreadable_kbs`) to stdout and one error document to stderr. The error and the exit code are the first unreadable KB's, as with `fes lint --kb <name>`. If at least one KB was read, unreadable ones are only listed. In `fes batch` the step stays `ok: true` with `unreadable_kbs` in its result, and the exit code is the same.
 - CLI exit code categories:
   - `0`: success (`Outcome`)
   - `1`: domain refusal (`NOT_FOUND`, `AMBIGUOUS`, `DUPLICATE_ID`, `VALIDATION_FAILED`, `TRANSITION_DENIED`, `PROTOCOL_NOT_BOUND`, `CONFLICT`, `TRUNCATED_READ_WRITE_REFUSED`, `META_ITEM_UNMATCHED`, `UNSAFE_YAML_CONSTRUCT`, `SCHEMA_MISMATCH`, `LIBRARY_TRUST_VIOLATION`, `OUTSIDE_KB_ROOT`, `KB_NOT_FOUND`, `PERMISSION_DENIED`)
@@ -180,13 +182,13 @@ Every event says who made the change. For a request to the daemon, `actor` is th
   "start_line": 8,
   "end_line": 10,
   "content_hash": "blake3:...",
-  "value_hash": "blake3:...",
+  "value_hash": "sha256:...",
   "content": "First wrapped line\nsecond middle line\nthird closing line. ^para-1\n"
 }
 ```
 
 - For `block:^<id>` selectors, `start_line..=end_line` spans the full enclosing Markdown block (multi-line paragraph, blockquote, table, list item for trailing `^id`, whole list or immediately preceding fenced code block for standalone `^id`), not only the marker line. `get` (`spans`) emits the same 1-based `start_line`/`end_line` range.
-- `value_hash` for `block:^<id>` strips the trailing or standalone `^<id>` marker and collapses ASCII whitespace (`' '`, `'\t'`, `'\r'`, `'\n'`) before hashing with `blake3`, so pure line-wrap reflows or LF/CRLF changes preserve the hash while edits anywhere inside the block mark verifications `stale`.
+- `value_hash` for `block:^<id>` strips the trailing or standalone `^<id>` marker and collapses ASCII whitespace (`' '`, `'\t'`, `'\r'`, `'\n'`) before hashing with `sha256`, so pure line-wrap reflows or LF/CRLF changes preserve the hash while edits anywhere inside the block mark verifications `stale` (historical `blake3:` records remain verified read-only). `content_hash` stays `blake3:`.
 - Inline math expressions such as `x ^2`, `10 ^6`, `x ^-1`, and `a^b` (and any `^id` inside backtick or tilde code fences, including 4-backtick/tilde nested fences) are never parsed as `^block-id` anchors.
 
 ### `Patch` (`patch`, `kb_patch`)

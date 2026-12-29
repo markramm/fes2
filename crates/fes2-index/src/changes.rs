@@ -424,6 +424,14 @@ impl SqliteIndex {
         self.request_changes = Some(Vec::new());
     }
 
+    /// Drops a held `FoundChange` for `(kb, id)` (for example, the `fs.removed` row emitted when a
+    /// path-derived entry is renamed by `fes move`, which is already represented by `entry.moved`).
+    pub fn discard_held_found_change(&mut self, kb: &str, id: &str) {
+        if let Some(held) = self.request_changes.as_mut() {
+            held.retain(|f| !(f.kb == kb && f.id.as_deref() == Some(id) && f.op == FS_REMOVED));
+        }
+    }
+
     /// Ends a request: logs what sync found that `own` does not account for, then `own`.
     /// Found changes go in as `external`, unless `absorb` names the `(op, actor)` of a request
     /// whose effects sync discovers rather than the request reporting them (`meta_inline`

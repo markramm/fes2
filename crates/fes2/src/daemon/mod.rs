@@ -87,6 +87,8 @@ impl SseEvent {
 pub(crate) struct RpcWireRequest {
     pub cwd: PathBuf,
     #[serde(default)]
+    pub explicit_cwd: bool,
+    #[serde(default)]
     pub principal: Option<Principal>,
     #[serde(default)]
     pub library_override: Option<String>,

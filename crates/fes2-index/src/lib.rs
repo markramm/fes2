@@ -20,6 +20,7 @@ mod fts_backend;
 mod index_fallback;
 mod lease;
 mod meta_read;
+mod move_lookup;
 pub mod neighbors;
 pub mod protocol;
 pub mod query;

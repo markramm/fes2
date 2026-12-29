@@ -1,0 +1,1 @@
+{"id":"m-1798521420411-0","ts":"2026-12-29T05:17:00.411616Z","author":"agent","kind":"work_log","target":"entry","resolved":false,"data":{"reason":"Implemented with tests that run the binary.","transition":{"from":"accepted","to":"done"}},"note":"accepted -> done: Implemented with tests that run the binary."}

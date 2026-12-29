@@ -6,8 +6,8 @@ summary: "Streamable HTTP gaps from the 2026-12-26 hardening review, still open.
 effort: S
 kind: bug
 priority: medium
-rank: 0
-status: proposed
+rank: 11
+status: accepted
 touches:
   - fes2-surfaces
 tags:
