@@ -7,7 +7,7 @@ effort: S
 kind: docs
 priority: medium
 rank: 60
-status: accepted
+status: done
 touches:
   - fes2-surfaces
 tags:
