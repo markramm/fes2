@@ -230,6 +230,14 @@ Every new meta record carrying a `value_hash` writes `sha256:<64-hex>` regardles
   - Superseded records (any record whose `id` is referenced by a later active record's `supersedes`).
   - Inlined records and `inlined` markers: a `work_log` record with `verdict == "inlined"` names plain string record IDs in `data.inlined` (non-string elements are ignored). Every named earlier record reads as `history` (never attached, never stale/orphaned/duplicate, never under `both`, supplies no value), and the `inlined` marker itself reads as `history`.
 
+#### A moved record is not a check
+
+A record written only to move values out of the entry file holds those values and nothing more. It supplies them to `meta_fields` and `kb_meta` like any other record, but it is not a check: a reader **MUST NOT** count it as a passed, stale or failed verification, so the entry's epistemic state is the same before the move, after it, and after `inline`. Its `value_hash` still decides whether its values attach (§5.2), and its `supersedes` still retires the record it restates.
+
+- `fes` treats a record as moved when its `author` is `"fes-migrate"` or `"pyrite kb meta"`, or its `id` starts with `m-mig-`, and its `data` has a `source_key` (or a `v1_*` key, from early `fes migrate` releases).
+- Whoever wrote it, a `verification` record with `data.verified: false` never counts as a passed check.
+- A check made after the move is a new record by the person or agent who made it, for example with `fes meta verify`.
+
 ### 5.2 Deterministic `rebuild_meta_fields(frontmatter, records, declared)` and `kb_meta`
 
 1. Slice `records` to only records strictly after the latest `"deleted"` boundary.
@@ -257,7 +265,7 @@ Every new meta record carrying a `value_hash` writes `sha256:<64-hex>` regardles
    - **Unknown != `false`:** If a declared split sub-key has no fresh meta record (and is absent in frontmatter), **omit the key completely**. Never fabricate `false` or `"unverified"`.
 5. **Dotted object sub-keys (`<field>.<subkey>`):**
    - Compute `expected` over the whole of `frontmatter[field]`, including any declared sub-key still in the file. If the field is absent or not a mapping, the record is **stale**.
-   - Check `record.value_hash == expected` (report stale and exclude on mismatch), then merge fresh sub-key values into a cloned view of `frontmatter[field]`. Whenever the file object already carries a declared sub-key (including explicit `null`), the file's value wins, the path is reported under `both`, and the record is reported under `history`.
+   - Check `record.value_hash == expected` (report stale and exclude on mismatch), then merge fresh sub-key values into a cloned view of `frontmatter[field]`. Whenever the file object already carries a declared sub-key (including explicit `null`), the file's value wins, the path is reported under `both`, and the record is reported under `history`. A hash mismatch is reported as stale whether or not the file carries the sub-key.
 
 ---
 
@@ -266,11 +274,18 @@ Every new meta record carrying a `value_hash` writes `sha256:<64-hex>` regardles
 - **Move-only-declared (`fes migrate`):**
   - Moves **only** fields/sub-keys declared in `kb.yaml` `meta_fields:`.
   - Leaves a mapping in the file, with a warning, when moving its declared sub-keys would empty it: the records would have no value to be checked against.
+  - Reuses a record already in the ledger only while it is in force and is the one that gives the value. Any other move is a new record with its own `id`, so a value that returns after an inline is recorded again. With `--out` into a directory used before, records that only the output copy retired are in force again, because its entry files are replaced.
+  - When a move changes a mapping's hash, restates the records that give its other sub-keys under the new hash, with `supersedes`.
   - A KB with no `meta_fields:` moves zero frontmatter fields, keeps `version:` unchanged (`1` stays `1`), and leaves untouched entry bytes identical.
   - Preserves numeric `priority` (e.g. `1..=10`) as `type: number` and declares every observed field on every type (reporting fields seen on `< 3` entries as `rare_fields`).
 - **Inverse (`fes meta inline` / `fes migrate --inline`):**
   - Runs `rebuild_meta_fields` and byte-preservingly patches rebuilt declared fields/sub-keys back into entry frontmatter.
   - Also restores a mapping that an earlier `fes migrate` removed after moving out its last key. Those records hold the hash of `{}`, and every other reader reports them as **stale**.
+  - Writes the entry file first, then appends to the ledger one `work_log` record with `verdict: "inlined"` whose `data.inlined` names every record that gave a value now in the file. Those records are history from then on (§5.1).
+  - Restates what a named record still gives (a sub-key that is no longer declared) in a new record whose `supersedes` names the old one. When writing a sub-key changes a mapping's hash, restates every record that gives another sub-key of that mapping under the new hash.
+  - Also marks records whose values the file already holds unchanged, as an earlier release or an interrupted run left them. A record whose value differs from the file's is left alone.
+  - A second run appends nothing.
+  - Leaves entries that share an `id` alone, with a warning, as `fes migrate` does: they share one ledger.
   - Extract followed by `inline` round-trips every entry (split `sources[]`/`claims[]`, list/mapping/string pass logs, dotted object sub-keys, and entries with no declared fields) to an equal parsed YAML/JSON value.
 - **Safe bounded-read writeback (`fes patch` whole-field `Set`):**
   - When replacing a list field that has declared split sub-keys or active item meta records:

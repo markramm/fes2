@@ -162,7 +162,7 @@ fn ledger_collision_key(eid: &str) -> String {
 
 /// Pre-scans all Markdown files in the KB to find IDs (or case-folded ledger filenames)
 /// shared by more than one file, so migrate refuses to write two files' meta into one ledger.
-fn scan_duplicate_id_groups(
+pub(crate) fn scan_duplicate_id_groups(
     source_dir: &Path,
     md_files: &[PathBuf],
 ) -> BTreeMap<String, Vec<String>> {
@@ -192,6 +192,21 @@ fn scan_duplicate_id_groups(
     by_key
 }
 
+/// Names the other files that share the ledger of the entry `eid` at `rel`, if there are any.
+pub(crate) fn files_sharing_ledger(
+    groups: &BTreeMap<String, Vec<String>>,
+    eid: &str,
+    rel: &str,
+) -> Option<String> {
+    let others: Vec<&str> = groups
+        .get(&ledger_collision_key(eid))?
+        .iter()
+        .map(String::as_str)
+        .filter(|p| *p != rel)
+        .collect();
+    (!others.is_empty()).then(|| others.join(", "))
+}
+
 fn process_declared_file(
     kb: &DiscoveredKb,
     existing_schema: Option<&KbSchema>,
@@ -218,20 +233,15 @@ fn process_declared_file(
     };
     match extract_declared_for_file(&rel_path, &raw, existing_schema) {
         Ok(res) => {
-            if let Some(siblings) = dup_id_groups.get(&ledger_collision_key(&res.id)) {
+            let cur_rel = rel_display(&rel_path);
+            if let Some(others) = files_sharing_ledger(dup_id_groups, &res.id, &cur_rel) {
                 if !res.meta_records.is_empty() || res.cleaned_bytes != raw {
-                    let cur_rel = rel_display(&rel_path);
-                    let others: Vec<&str> = siblings
-                        .iter()
-                        .map(String::as_str)
-                        .filter(|p| *p != cur_rel)
-                        .collect();
                     outcome.skipped.push(format!("{}:{cur_rel}", kb.name));
                     outcome.warnings.push(format!(
                         "skipped '{}:{cur_rel}': duplicate entry id '{}' shared with {}; refusing to move meta to a shared ledger",
                         kb.name,
                         res.id,
-                        others.join(", ")
+                        others
                     ));
                     skipped_paths.push(rel_path);
                     return;

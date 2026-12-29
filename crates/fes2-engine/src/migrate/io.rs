@@ -2,12 +2,13 @@
 //! `.kb/meta/` ledgers, keeps source and output directories contained, and writes the output
 //! `.fes2-library.toml`.
 
+use crate::migrate::merge::{add_moved_records, merge_ledger_copies};
 use crate::migrate::walk::rel_display;
 use crate::migrate::{PreparedEntry, PreparedKb};
 use crate::undo_log::UndoLog;
 use fes2_model::{EntryId, EntryKey, ErrorCode, FesError, MetaRecord, MigrateOutcome};
 use fes2_patch::{encode_meta_jsonl_line, parse_meta_jsonl};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
@@ -139,7 +140,7 @@ fn merge_meta_file_paths(
             ),
         )
     })?;
-    let (added, updated) = merge_meta_records(&mut dst_recs, &src_recs);
+    let (added, updated) = merge_ledger_copies(&mut dst_recs, &src_recs);
     if added == 0 && !updated {
         return Ok(());
     }
@@ -203,7 +204,7 @@ pub(crate) fn write_meta_file_merged(
         if prep.source_dir != prep.dest_dir && src_is_file {
             let (_, src_recs) =
                 load_existing_meta_records(&src_meta_path, prep, &entry.id, outcome)?;
-            let (sa, su) = merge_meta_records(&mut recs, &src_recs);
+            let (sa, su) = merge_ledger_copies(&mut recs, &src_recs);
             src_added = sa;
             src_updated = su;
         }
@@ -214,7 +215,12 @@ pub(crate) fn write_meta_file_merged(
         (None, Vec::new())
     };
 
-    let (added, updated) = merge_meta_records(&mut merged, &entry.meta_records);
+    let (added, updated) = add_moved_records(
+        &mut merged,
+        &entry.meta_records,
+        &entry.id,
+        (&entry.raw_bytes, &entry.cleaned_bytes),
+    );
     let total_added = src_added + added;
     let any_updated = src_updated || updated;
     if existing_raw.is_some() && total_added == 0 && !any_updated && dest_meta_path.is_file() {
@@ -252,64 +258,6 @@ fn load_existing_meta_records(
         ));
     }
     Ok((String::from_utf8(raw_bytes).ok(), ledger.all_records))
-}
-
-fn merge_meta_records(existing: &mut Vec<MetaRecord>, incoming: &[MetaRecord]) -> (usize, bool) {
-    let mut id_index: BTreeMap<String, usize> = BTreeMap::new();
-    let mut fp_index: BTreeMap<String, usize> = BTreeMap::new();
-    for (idx, rec) in existing.iter().enumerate() {
-        id_index.insert(rec.id.clone(), idx);
-        if rec.author == "fes-migrate" {
-            fp_index.insert(migrated_record_fingerprint(rec), idx);
-        }
-    }
-
-    let mut added = 0usize;
-    let mut updated = false;
-    for rec in incoming {
-        let fp = migrated_record_fingerprint(rec);
-        let found = id_index.get(&rec.id).copied().or_else(|| {
-            (rec.author == "fes-migrate")
-                .then(|| fp_index.get(&fp).copied())
-                .flatten()
-        });
-
-        if let Some(pos) = found {
-            if existing[pos].value_hash != rec.value_hash && rec.value_hash.is_some() {
-                existing[pos].value_hash = rec.value_hash.clone();
-                updated = true;
-            }
-            continue;
-        }
-
-        let new_idx = existing.len();
-        id_index.insert(rec.id.clone(), new_idx);
-        if rec.author == "fes-migrate" {
-            fp_index.insert(fp, new_idx);
-        }
-        existing.push(rec.clone());
-        added += 1;
-    }
-    (added, updated)
-}
-
-fn migrated_record_fingerprint(rec: &MetaRecord) -> String {
-    let payload = serde_json::json!({
-        "author": rec.author,
-        "kind": rec.kind,
-        "target": rec.target,
-        "quote": rec.quote,
-        "source_ref": rec.source_ref,
-        "scope": rec.scope,
-        "verdict": rec.verdict,
-        "resolved": rec.resolved,
-        "supersedes": rec.supersedes,
-        "data": rec.data,
-        "note": rec.note,
-    });
-    blake3::hash(payload.to_string().as_bytes())
-        .to_hex()
-        .to_string()
 }
 
 pub(crate) fn infer_single_kb_name(kb_dir: &Path, override_name: Option<&str>) -> String {

@@ -212,13 +212,7 @@ pub(crate) fn read_meta_with_status_and_warnings(
         std::collections::HashMap::new();
     let policy = &handle.schema().epistemic;
     for rec in &recs {
-        if rec.resolved
-            || fes2_index::epistemic::is_promoting_verification_with_kbs(
-                rec,
-                policy,
-                Some(known_kbs),
-            )
-        {
+        if fes2_index::epistemic::retires_superseded_record(rec, policy, Some(known_kbs)) {
             if let Some(old_id) = &rec.supersedes {
                 superseded_by.insert(old_id.clone(), rec.id.clone());
             }

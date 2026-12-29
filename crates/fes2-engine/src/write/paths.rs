@@ -374,6 +374,21 @@ pub(crate) fn read_meta_filename_bytes_safe(
     Ok(Some(buf))
 }
 
+/// Resolves an entry's ledger for a whole-file write, with the checks an append makes.
+pub(crate) fn resolve_meta_file_for_write(
+    handle: &KbHandle,
+    eid: &EntryId,
+) -> Result<PathBuf, FesError> {
+    crate::meta::require_supported_meta_format_for_write(handle)?;
+    match resolve_contained_meta_file(handle, &eid.encoded_meta_filename(), true)? {
+        Some((_, meta_path)) => Ok(meta_path),
+        None => Err(FesError::new(
+            ErrorCode::IoError,
+            "failed resolving .kb/meta directory for write",
+        )),
+    }
+}
+
 pub(crate) fn open_meta_file_for_append_safe(
     handle: &KbHandle,
     eid: &EntryId,

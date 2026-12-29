@@ -62,8 +62,8 @@ fn summarize_outcome_with_mask(
         Outcome::GitChanges(g) => crate::render::changes::render_git_changes_text(g),
         Outcome::MetaStaleDiff(m) => summarize_meta_stale_diff(m),
         Outcome::MetaInline(m) => format!(
-            "[{}] meta inline (dry_run={}): scanned={}, updated={}",
-            m.library, m.dry_run, m.entries_scanned, m.entries_updated
+            "[{}] meta inline (dry_run={}): scanned={}, updated={}, records_written={}",
+            m.library, m.dry_run, m.entries_scanned, m.entries_updated, m.meta_records_written
         ),
         Outcome::Neighbors(n) => summarize_neighbors(n),
         Outcome::Schema(s) => summarize_schema(s),

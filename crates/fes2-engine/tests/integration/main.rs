@@ -57,6 +57,10 @@ mod lossless_migrate_oracle;
 mod lossless_migrate_regressions;
 #[path = "../meta_inline_block_yaml.rs"]
 mod meta_inline_block_yaml;
+#[path = "../meta_inline_markers.rs"]
+mod meta_inline_markers;
+#[path = "../meta_inline_outputs.rs"]
+mod meta_inline_outputs;
 #[path = "../meta_sha256_anchors.rs"]
 mod meta_sha256_anchors;
 #[path = "../meta_symlink_utf8.rs"]
@@ -73,6 +77,8 @@ mod mounts_and_embeds;
 mod move_link_targets;
 #[path = "../move_rewrites_links.rs"]
 mod move_rewrites_links;
+#[path = "../moved_records_are_not_checks.rs"]
+mod moved_records_are_not_checks;
 #[path = "../nested_ref_lint_and_graph.rs"]
 mod nested_ref_lint_and_graph;
 #[path = "../optin_claims_edges.rs"]
