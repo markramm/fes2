@@ -200,6 +200,86 @@ fn engine_verifies_historical_blake3_passage_records_readonly_without_rewriting(
         return Err("expected MetaStaleDiff".into());
     };
     assert_eq!(stale.stale_count, 3, "{stale:?}");
+    for item in &stale.diffs {
+        assert!(
+            item.diff.prior_hash.starts_with("blake3:"),
+            "legacy prior_hash should stay blake3: {item:?}"
+        );
+        if item.target != "quote" {
+            assert!(
+                item.diff
+                    .current_hash
+                    .as_deref()
+                    .is_some_and(|h| h.starts_with("blake3:")),
+                "legacy blake3 diff current_hash should stay blake3: {item:?}"
+            );
+        } else {
+            assert_eq!(item.diff.reason, "anchor_removed");
+        }
+    }
     assert_eq!(std::fs::read_to_string(&ledger_path)?, seeded);
+    Ok(())
+}
+
+#[test]
+fn sha256_quote_verification_supersedes_legacy_blake3_quote() -> TestResult {
+    let tmp = TempDir::new()?;
+    let kb = tmp.path().join("kb");
+    let cache = tmp.path().join("cache");
+    let eng = Engine::new(&kb).with_cache_dir(&cache);
+    eng.execute(Request::Init(InitRequest {
+        dir: kb.clone(),
+        name: Some("notes".into()),
+        template: InitTemplate::Notes,
+    }))?;
+    eng.execute(Request::Create(CreateRequest {
+        kb: None,
+        entry_type: "note".into(),
+        id: Some("cross-alg".into()),
+        title: "Cross Alg".into(),
+        summary: None,
+        tags: Vec::new(),
+        fields: BTreeMap::new(),
+        body: "Original claim text.\n".into(),
+        dry_run: false,
+    }))?;
+
+    let meta_dir = kb.join(".kb/meta");
+    std::fs::create_dir_all(&meta_dir)?;
+    let b3_quote = compute_blake3_hex(b"Original claim");
+    std::fs::write(
+        meta_dir.join("cross-alg.jsonl"),
+        format!(
+            "{{\"id\":\"m-q\",\"ts\":\"2026-01-01T00:00:00Z\",\"author\":\"old\",\"kind\":\"verification\",\"target\":\"quote\",\"quote\":\"Original claim\",\"value_hash\":\"{b3_quote}\",\"source_ref\":\"https://example.org/r\",\"data\":{{\"source_tier\":\"1A\"}},\"note\":\"ok\"}}\n"
+        ),
+    )?;
+
+    let mut data = BTreeMap::new();
+    data.insert("source_tier".into(), serde_json::json!("1A"));
+    let Outcome::Meta(superseded) = eng.execute(Request::MetaAppend(MetaAppendRequest {
+        kb: None,
+        id: "cross-alg".into(),
+        kind: MetaKind::Verification,
+        author: "auditor".into(),
+        target: "quote".into(),
+        quote: Some("Original  claim".into()),
+        note: "re-verified as sha256".into(),
+        source_ref: Some("https://example.org/r".into()),
+        scope: None,
+        verdict: None,
+        resolved: false,
+        supersedes: None,
+        data,
+    }))?
+    else {
+        return Err("expected Meta".into());
+    };
+    let latest_q = superseded.records.last().ok_or("latest")?;
+    assert_eq!(latest_q.record.supersedes.as_deref(), Some("m-q"));
+    assert!(latest_q
+        .record
+        .value_hash
+        .as_deref()
+        .is_some_and(|h| h.starts_with("sha256:")));
     Ok(())
 }

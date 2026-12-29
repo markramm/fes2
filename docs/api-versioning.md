@@ -70,6 +70,7 @@ When a route, RPC operation, or field is scheduled for removal in a future major
 
 - **Supported versions (`1..=2`):** FeS2 opens both `version: 1` (Format-1, including schemas omitting `version:`) and `version: 2` knowledge bases natively in place. Freshly initialized KBs (`fes init`) emit `version: 1` with `strict_fields: true` for seamless Format-1 interoperability.
 - **Declared `meta_fields:` extraction:** Move declared frontmatter metadata fields out of `.md` files into `.kb/meta/` via `fes migrate <source> --out <dest>` without bumping `kb.yaml` `version:` (see [`docs/shadow-trial.md`](shadow-trial.md) and [`docs/meta-format.md`](meta-format.md)).
+- **Meta `value_hash` algorithm unification (`meta_format_version: 1`):** New meta records and `section` (`kb_section`) `value_hash` outputs emit `sha256:<64-hex>` for every target kind (`entry`, `field:<name>`, `block:^<id>`, `heading:<slug>`, `quote`) per ADR-0055 §3a without bumping `/api/v2` or `meta_format_version`; historical `blake3:` records remain verified read-only without rewriting ledgers, and CAS hashes (`content_hash`, `frontmatter_hash`, `body_hash`) stay `blake3:`.
 - **Future versions (`> 2`):** Opening a `kb.yaml` declaring `version` or `schema_version` greater than `2` fails closed with `SCHEMA_MISMATCH`, stating the detected version, supported range (`1..=2`), current binary version, and upgrade/downgrade guidance.
 
 ### Derived SQLite Index (`PRAGMA user_version`)
