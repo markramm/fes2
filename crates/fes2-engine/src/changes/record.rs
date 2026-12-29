@@ -179,10 +179,34 @@ pub(crate) fn dispatch_recording_changes(
     index.begin_request_changes();
     let result = dispatch_with_index(ctx, scoped, index, request, meta);
     let op = result.as_ref().ok().and_then(|o| change_op(&snapshot, o));
-    let rows = match (&result, op) {
+    let rows: Vec<(&'static str, OwnChange)> = match (&result, op) {
         // A heartbeat only renews a lease; logging each would crowd real changes out of the log.
         (Ok(_), Some(_)) if matches!(snapshot, Request::QueueHeartbeat(_)) => Vec::new(),
-        (Ok(outcome), Some(op)) => own_changes(outcome).into_iter().map(|c| (op, c)).collect(),
+        (Ok(outcome), Some(op)) => {
+            let mut list: Vec<(&'static str, OwnChange)> =
+                own_changes(outcome).into_iter().map(|c| (op, c)).collect();
+            if let Outcome::Write(w) = outcome {
+                if !w.dry_run && !w.link_rewrites.is_empty() {
+                    let mut seen = std::collections::BTreeSet::new();
+                    seen.insert((w.kb.as_str(), w.path.as_str()));
+                    for rw in &w.link_rewrites {
+                        if seen.insert((rw.kb.as_str(), rw.path.as_str())) {
+                            let id = index.entry_id_by_rel_path(&rw.kb, &rw.path);
+                            list.push((
+                                "entry.patched",
+                                OwnChange {
+                                    kb: rw.kb.clone(),
+                                    id,
+                                    path: Some(rw.path.clone()),
+                                    layers: vec!["body".to_owned()],
+                                },
+                            ));
+                        }
+                    }
+                }
+            }
+            list
+        }
         _ => Vec::new(),
     };
     let actor = scoped.principal().actor.as_str();
