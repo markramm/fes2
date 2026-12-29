@@ -23,7 +23,7 @@ pub struct MarkdownLinkRef {
     pub target_byte_end: usize,
 }
 
-fn is_escaped(bytes: &[u8], idx: usize) -> bool {
+pub(crate) fn is_escaped(bytes: &[u8], idx: usize) -> bool {
     bytes[..idx]
         .iter()
         .rev()
@@ -34,7 +34,7 @@ fn is_escaped(bytes: &[u8], idx: usize) -> bool {
 }
 
 /// Byte index of the `]` that closes the label opened at `open`, allowing nested brackets.
-fn label_end(bytes: &[u8], open: usize) -> Option<usize> {
+pub(crate) fn label_end(bytes: &[u8], open: usize) -> Option<usize> {
     let mut depth = 0usize;
     let mut i = open;
     while i < bytes.len() {
@@ -67,7 +67,7 @@ fn label_end(bytes: &[u8], open: usize) -> Option<usize> {
 /// The destination that starts right after `(` at `start`: its byte range, and where the link
 /// ends. Follows CommonMark: `<...>` may hold spaces; a bare destination ends at whitespace or at
 /// the `)` that balances it, and may be followed by a title.
-fn destination(text: &str, start: usize) -> Option<(usize, usize, usize)> {
+pub(crate) fn destination(text: &str, start: usize) -> Option<(usize, usize, usize)> {
     let bytes = text.as_bytes();
     let mut i = start;
     while i < bytes.len() && bytes[i] == b' ' {
@@ -99,7 +99,7 @@ fn destination(text: &str, start: usize) -> Option<(usize, usize, usize)> {
     None
 }
 
-fn has_scheme(dest: &str) -> bool {
+pub(crate) fn has_scheme(dest: &str) -> bool {
     let Some((scheme, _)) = dest.split_once(':') else {
         return false;
     };
@@ -136,7 +136,7 @@ fn after_destination(text: &str, start: usize) -> Option<usize> {
 }
 
 /// Removes CommonMark backslash escapes: `\)` is `)`, for any ASCII punctuation.
-fn unescape(raw: &str) -> String {
+pub(crate) fn unescape(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut chars = raw.chars().peekable();
     while let Some(c) = chars.next() {
@@ -148,7 +148,7 @@ fn unescape(raw: &str) -> String {
     out
 }
 
-fn percent_decode(raw: &str) -> String {
+pub(crate) fn percent_decode(raw: &str) -> String {
     let bytes = raw.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -168,7 +168,7 @@ fn percent_decode(raw: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| raw.to_owned())
 }
 
-fn is_markdown_path(path: &str) -> bool {
+pub(crate) fn is_markdown_path(path: &str) -> bool {
     let file = path.rsplit('/').next().unwrap_or(path);
     file.rsplit_once('.').is_some_and(|(stem, ext)| {
         !stem.is_empty() && matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown")

@@ -97,8 +97,8 @@ pub use meta::{
 pub use outcome::{
     BrokenLinkBreakdown, BrokenLinkClassification, CacheGcEntry, CacheGcOutcome, EntryHit,
     EntryOutline, EntryProjection, FacetBucket, FeedbackOutcome, HealthOutcome, InitOutcome,
-    KbLintSummary, KbOrientSummary, KbTypeSummary, LeftOutItem, LintFinding, LintOutcome,
-    LintSeverity, MetaOutcome, MetaRecordWithStatus, MigrateOutcome, NeighborEdge,
+    KbLintSummary, KbOrientSummary, KbTypeSummary, LeftOutItem, LinkRewriteRecord, LintFinding,
+    LintOutcome, LintSeverity, MetaOutcome, MetaRecordWithStatus, MigrateOutcome, NeighborEdge,
     NeighborsOutcome, OrientOutcome, Outcome, OutlineBlockAnchor, OutlineHeading, PinIdChange,
     QualifiedLinkDetail, QuantityAggregation, QueryOutcome, RareFieldReport, SchemaKbDetail,
     SchemaOutcome, SectionOutcome, SyncOutcome, UnreadableKb, WriteOutcome, KNOWN_LINT_RULES,

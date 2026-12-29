@@ -129,3 +129,23 @@ Finally, confirm the knowledge base passes `fes lint` cleanly:
 ```bash
 fes lint --summary --json
 ```
+
+---
+
+## 4. Moving Entries and Rewriting Links
+
+When you move an entry with `fes move <id> <new-path>`, FeS2 rewrites the body links below, by byte span. Everything else in each file stays byte-for-byte the same, including frontmatter, code spans, code blocks, and HTML comments that start a line.
+
+- **Wikilinks:** `[[old]]`, `[[kb:old]]`, `[[old#heading]]`, `[[old^block]]`, and `[[old|alias]]` keep their `#heading`, `^block`, and `|alias`. A link is rewritten only if it resolved to the moved entry before the move. Qualified `[[kb:old]]` links in writable sibling KBs are rewritten too, and reported in `warnings` when the sibling KB is read-only.
+- **Relative Markdown links:** `[text](../old.md)` and `[text](../old.md#anchor)` are recomputed for each linking file's folder.
+- **The moved entry's own links:** when its folder changes, its relative links to other entries, images (`![pic](../img/a.png)`), files and folders are recomputed. A link to an image, file or folder inside the KB is recomputed only if the target exists; a link out of the KB is recomputed without looking at the target.
+- **Dry-run & CAS safety:** Pass `--dry-run` to preview every file and link that would change without touching disk. Every rewritten file is verified with a per-file `blake3` CAS check, written atomically, and recorded in `fes changes` under the mover's actor.
+
+`fes move` does not fix these. It lists them in `warnings`, also under `--dry-run`:
+
+- **Frontmatter references** that no longer resolve: `ref` and `ref_list` fields, `links[].target`, and the ends of a connecting entry. An entry without `id:` takes its id from its path, so moving it changes its id. Add `id:` before the move to keep the id.
+- **The meta ledger**, `.kb/meta/<encoded-id>.jsonl`, which stays under the old id when the id changes.
+- **Embedded assets** (`![[pic.png]]`) found in the folder the entry leaves.
+- **Files that link to the entry but are not indexed as entries**: a `README.md`, a file that is not UTF-8, or one with broken frontmatter.
+
+Reference definitions (`[x]: old.md`) and HTML links (`<a href="old.md">`, `<img src="a.png">`) are neither rewritten nor reported. Nor are links from other entries with a `?query` after the Markdown file name (`[x](./old.md?y#z)`).
