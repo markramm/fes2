@@ -1,0 +1,1 @@
+`fes status` and `fes lint` no longer take minutes on a large library with many broken links. Looking up a link target that does not exist read every entry of each knowledge base; it now uses an index. Results are the same.
