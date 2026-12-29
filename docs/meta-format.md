@@ -213,12 +213,12 @@ Every new meta record carrying a `value_hash` writes `sha256:<64-hex>` regardles
 ### 5.1 Public vs. Internal `data` Keys
 
 - **Public envelope keys in `data`:**
-  - `source_key`: top-level frontmatter field name (e.g. `"revision_log"`, `"sources"`, `"claims"`) or dotted object path (`"provenance.agent_confidence"`).
+  - `source_key`: top-level frontmatter field name (e.g. `"revision_log"`, `"sources"`, `"claims"`) or, for a mapping sub-key in the older shape (§5.2, step 5), its dotted path (`"provenance.agent_confidence"`).
   - `pass_index` / `source_index`: 0-based integer ordering index for list elements.
   - `item_id`: explicit item `id:` for `claims[]` and any non-source list item (replaces legacy `v1_claim_id`).
-  - `subkey`: sub-key path for dotted object splits.
+  - `subkey`: sub-key path, only beside a dotted `source_key`.
   - `raw_text`: original string scalar payload for string-valued whole fields/items.
-  - `value`: original scalar payload (`bool`/`number`) or dotted sub-key value.
+  - `value`: original scalar payload (`bool`/`number`) or the sub-key's value beside a dotted `source_key`.
   - `items`: nested array element payload.
 - **Record key rules for list items:**
   - `sources[]`: keyed by top-level `source_ref` = item's trimmed `url`, or trimmed `title` when no `url` is present.
@@ -264,6 +264,11 @@ A record written only to move values out of the entry file holds those values an
      - If fresh, merge each declared `subkey` present in `record.data` into the corresponding rebuilt item (`rebuild_meta_fields` omits explicit `null` sub-key values; `kb_meta` preserves them). Whenever the file item already carries `subkey` (including explicit `null`), the file's value wins: `<field>[<idx>].<subkey>` is reported under `both`, the record is reported under `history`, and any other non-overridden sub-keys on the same record still attach.
    - **Unknown != `false`:** If a declared split sub-key has no fresh meta record (and is absent in frontmatter), **omit the key completely**. Never fabricate `false` or `"unverified"`.
 5. **Dotted object sub-keys (`<field>.<subkey>`):**
+   - A record gives a mapping sub-key in one of two shapes, and every reader **MUST** give the same value for both:
+     - `{"source_key": "provenance", "agent_confidence": 0.92}`: names the mapping and holds each value under its sub-key (a nested one under its dotted path, `"b.c"`). One record may hold several. `fes migrate` and Pyrite write this shape. `source_key` and `restore` are never read as sub-keys.
+     - `{"source_key": "provenance.agent_confidence", "subkey": "agent_confidence", "value": 0.92}`: names one sub-key. Earlier `fes migrate` releases wrote it. `fes migrate` still does for a sub-key named `source_key`, `restore`, `item_id`, `source_hash`, `layer_hash`, `durable_claim` or `transition`, because those names mean something else directly in `data`, and for a mapping named `v1_snapshot`, because an undotted `source_key` of that name marks an internal record.
+     - `subkey` and `value` beside an undotted `source_key` are ordinary sub-keys with those names.
+   - A record without `value_hash` is **history** and gives no value. A record without `data.source_key` is a verdict on its target and gives no value.
    - Compute `expected` over the whole of `frontmatter[field]`, including any declared sub-key still in the file. If the field is absent or not a mapping, the record is **stale**.
    - Check `record.value_hash == expected` (report stale and exclude on mismatch), then merge fresh sub-key values into a cloned view of `frontmatter[field]`. Whenever the file object already carries a declared sub-key (including explicit `null`), the file's value wins, the path is reported under `both`, and the record is reported under `history`. A hash mismatch is reported as stale whether or not the file carries the sub-key.
 

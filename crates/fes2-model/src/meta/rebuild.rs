@@ -9,6 +9,7 @@ pub use crate::meta::ledger::{
     active_records_after_delete, is_delete_boundary_record, parse_meta_jsonl_bytes_tolerant,
     parse_meta_jsonl_tolerant, ParsedMetaLedger, SkippedMetaLine,
 };
+use crate::meta::mapping::MappingRecord;
 use crate::meta::MetaRecord;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -453,39 +454,31 @@ fn rebuild_object_split_field(
             .get(field)
             .and_then(|v| get_nested_key(v, path))
             .is_some();
-        let joined = path.join(".");
-        let full_key = format!("{field}.{joined}");
+        let full_key = format!("{field}.{}", path.join("."));
         for rec in live {
-            let matches_full = record_source_key(rec) == Some(full_key.as_str());
-            let matches_split = record_source_key(rec) == Some(field)
-                && rec.data.get("subkey").and_then(Value::as_str) == Some(joined.as_str());
-            if !matches_full && !matches_split {
+            let Some(val) = MappingRecord::parse(rec)
+                .filter(|m| m.field == field)
+                .and_then(|m| m.value(path))
+            else {
+                continue;
+            };
+            if rec.value_hash != expected_hash {
+                out.stale_records.push(MetaRebuildDiagnostic {
+                    record_id: rec.id.clone(),
+                    field: full_key.clone(),
+                    item_key: None,
+                    reason: format!(
+                        "value_hash mismatch (recorded {}, current {})",
+                        rec.value_hash.as_deref().unwrap_or("none"),
+                        expected_hash.as_deref().unwrap_or("absent or unhashable")
+                    ),
+                });
                 continue;
             }
-            if let Some(vh) = rec.value_hash.as_deref() {
-                if expected_hash.as_deref() != Some(vh) {
-                    out.stale_records.push(MetaRebuildDiagnostic {
-                        record_id: rec.id.clone(),
-                        field: full_key.clone(),
-                        item_key: None,
-                        reason: format!(
-                            "value_hash mismatch (recorded {vh}, current {})",
-                            expected_hash.as_deref().unwrap_or("absent or unhashable")
-                        ),
-                    });
-                    continue;
-                }
-            }
-            if in_file {
-                continue;
-            }
-            let leaf = path.last().map(String::as_str).unwrap_or("");
-            if let Some(val) = rec.data.get("value").or_else(|| rec.data.get(leaf)) {
-                if !val.is_null() {
-                    out.attach(rec, field, None, path);
-                    insert_nested_key(&mut rebuilt, path, val.clone());
-                    merged_any = true;
-                }
+            if !in_file && !val.is_null() {
+                out.attach(rec, field, None, path);
+                insert_nested_key(&mut rebuilt, path, val.clone());
+                merged_any = true;
             }
         }
     }

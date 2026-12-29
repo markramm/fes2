@@ -82,6 +82,7 @@ pub use meta::decl::{
 };
 pub use meta::decl_tolerant::{parse_meta_field_list_tolerant, RefusedMetaDecl};
 pub use meta::kb_meta::{is_inlined_marker, live_meta_records, rebuild_kb_meta, KbMetaView};
+pub use meta::mapping::{mapping_record_data, MappingRecord};
 pub use meta::rebuild::{
     active_records_after_delete, extract_item_id, extract_list_item_key, extract_record_item_key,
     extract_source_ref, filter_list_items_for_remove, get_nested_key, insert_nested_key,

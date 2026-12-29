@@ -19,6 +19,7 @@ use crate::jcs::{
 };
 use crate::meta::decl::MetaFieldDecl;
 use crate::meta::ledger::active_records_after_delete;
+use crate::meta::mapping::MappingRecord;
 use crate::meta::rebuild::{
     extract_item_id, extract_source_ref, get_nested_key, insert_nested_key,
     is_internal_meta_record, value_as_key_str,
@@ -258,9 +259,11 @@ fn process_single_record(acc: &mut RebuildAcc<'_>, rec: &MetaRecord) {
             process_list_split_record(acc, sk, rec);
             return;
         }
-        if acc.spec.map_subkeys.contains_key(sk) {
-            process_map_split_record(acc, sk, rec);
-            return;
+        if let Some(record) = MappingRecord::parse(rec) {
+            if let Some(paths) = acc.spec.map_subkeys.get(record.field).cloned() {
+                process_map_split_record(acc, record, &paths, rec);
+                return;
+            }
         }
         acc.out.history.push(rec.id.clone());
         return;
@@ -365,36 +368,34 @@ fn process_list_split_record(acc: &mut RebuildAcc<'_>, sk: &str, rec: &MetaRecor
     }
 }
 
-fn process_map_split_record(acc: &mut RebuildAcc<'_>, sk: &str, rec: &MetaRecord) {
-    let Some(recorded_hash) = rec.value_hash.as_deref() else {
-        push_unique(&mut acc.out.history, rec.id.clone());
+fn process_map_split_record(
+    acc: &mut RebuildAcc<'_>,
+    record: MappingRecord<'_>,
+    paths: &[Vec<String>],
+    rec: &MetaRecord,
+) {
+    let sk = record.field;
+    // A dotted `source_key` names one sub-key. When that one is not declared, nothing reads it.
+    if record.dotted_subkey.is_some() && !paths.iter().any(|p| record.value(p).is_some()) {
+        acc.out.history.push(rec.id.clone());
         return;
-    };
-    let Some(paths) = acc.spec.map_subkeys.get(sk) else {
-        return;
-    };
+    }
     let Some(file_val @ Value::Object(_)) = acc.frontmatter.get(sk) else {
         acc.out.stale.push(rec.id.clone());
         return;
     };
     let current_hash = compute_field_value_hash(sk, file_val).ok();
-    if current_hash.as_deref() != Some(recorded_hash) {
+    if current_hash != rec.value_hash {
         acc.out.stale.push(rec.id.clone());
         return;
     }
     let mut overridden = false;
     for path in paths {
-        let joined = path.join(".");
-        let val = rec.data.get(&joined).or_else(|| {
-            (rec.data.get("subkey").and_then(Value::as_str) == Some(joined.as_str()))
-                .then(|| rec.data.get("value"))
-                .flatten()
-        });
-        let Some(val) = val else {
+        let Some(val) = record.value(path) else {
             continue;
         };
         if get_nested_key(file_val, path).is_some() {
-            push_unique(&mut acc.out.both, format!("{sk}.{joined}"));
+            push_unique(&mut acc.out.both, format!("{sk}.{}", path.join(".")));
             overridden = true;
             continue;
         }

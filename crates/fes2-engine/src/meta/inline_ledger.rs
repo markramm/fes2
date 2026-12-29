@@ -7,8 +7,8 @@
 use crate::meta::next_meta_record_id;
 use fes2_model::{
     closed_split_keys_for_field, compute_field_value_hash, extract_record_item_key, get_nested_key,
-    live_meta_records, rebuild_meta_fields, remove_nested_key, FesError, MetaAttachment,
-    MetaFieldDecl, MetaKind, MetaRecord,
+    live_meta_records, rebuild_meta_fields, remove_nested_key, FesError, MappingRecord,
+    MetaAttachment, MetaFieldDecl, MetaKind, MetaRecord,
 };
 use fes2_patch::encode_meta_jsonl_line;
 use serde_json::Value;
@@ -17,17 +17,6 @@ use std::collections::{BTreeMap, BTreeSet};
 type Fields = BTreeMap<String, Value>;
 
 const RESTATED_ID_PREFIX: &str = "m-rst-";
-
-/// `data` keys that describe a record rather than hold a sub-key's value.
-const DESCRIBING_KEYS: &[&str] = &[
-    "source_key",
-    "source_index",
-    "claim_index",
-    "item_index",
-    "pass_index",
-    "item_id",
-    "restore",
-];
 
 /// Which side of a change the entry file is on when the records are planned.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -114,8 +103,12 @@ pub(crate) fn restate_changed_mappings(
 ) -> Vec<MetaRecord> {
     let mut out = Vec::new();
     for rec in live {
-        let Some(key) = source_key(rec) else { continue };
-        let field = root(key);
+        // A verdict on the whole mapping has no `source_key`, so it is not one of these. It goes
+        // stale, because a tool must not vouch for the changed mapping.
+        let Some(record) = MappingRecord::parse(rec) else {
+            continue;
+        };
+        let field = record.field;
         let (Some(old @ Value::Object(_)), Some(new @ Value::Object(_))) =
             (before.get(field), after.get(field))
         else {
@@ -136,29 +129,13 @@ pub(crate) fn restate_changed_mappings(
         let stands = |sub: &str| {
             change == Change::Done
                 && live.iter().any(|r| {
-                    r.value_hash.as_ref().is_none_or(|h| *h == new_hash) && gives(r, field, sub)
+                    r.value_hash.as_ref() == Some(&new_hash)
+                        && given_value(r, field, &split_path(sub)).is_some()
                 })
         };
-        let single = key
-            .split_once('.')
-            .map(|(_, sub)| sub)
-            .or_else(|| rec.data.get("subkey").and_then(Value::as_str));
-        if let Some(sub) = single {
-            if !in_file(sub) && !stands(sub) && given_value(rec, &split_path(sub)).is_some() {
-                out.push(restated(rec, new_hash, &BTreeSet::new()));
-            }
-            continue;
-        }
-        // Without `source_key` this is a verdict on the whole mapping. It goes stale, because a
-        // tool must not vouch for the changed mapping.
-        if !rec.data.contains_key("source_key") {
-            continue;
-        }
-        let (gone, kept): (BTreeSet<&str>, BTreeSet<&str>) = rec
-            .data
-            .keys()
-            .map(String::as_str)
-            .filter(|k| !DESCRIBING_KEYS.contains(k))
+        let (gone, kept): (BTreeSet<&str>, BTreeSet<&str>) = record
+            .subkeys()
+            .into_iter()
             .partition(|k| in_file(k) || stands(k));
         if !kept.is_empty() {
             out.push(restated(rec, new_hash, &gone));
@@ -286,12 +263,10 @@ fn without_values_already_back(
                 }
             }
             MetaFieldDecl::SubKey { field, subkeys } => {
-                let full = format!("{field}.{}", subkeys.join("."));
                 let theirs = live
                     .iter()
                     .rev()
-                    .filter(|r| gives_sub_key(r, field, &full))
-                    .find_map(|r| given_value(r, subkeys));
+                    .find_map(|r| given_value(r, field, subkeys));
                 let ours = file.get(field).and_then(|v| get_nested_key(v, subkeys));
                 if let (true, Some(mapping)) = (
                     ours.is_some_and(|v| !v.is_null()) && ours == theirs,
@@ -328,27 +303,11 @@ pub(crate) fn source_key(rec: &MetaRecord) -> Option<&str> {
         .or_else(|| rec.target.strip_prefix("field:"))
 }
 
-fn gives_sub_key(rec: &MetaRecord, field: &str, full: &str) -> bool {
-    source_key(rec) == Some(full)
-        || (source_key(rec) == Some(field)
-            && rec.data.get("subkey").and_then(Value::as_str)
-                == full.strip_prefix(field).and_then(|s| s.strip_prefix('.')))
-}
-
-/// `true` when `rec` gives a value for `field.sub`, in the shape `fes` or Pyrite writes.
-fn gives(rec: &MetaRecord, field: &str, sub: &str) -> bool {
-    if gives_sub_key(rec, field, &format!("{field}.{sub}")) {
-        return given_value(rec, &split_path(sub)).is_some();
-    }
-    rec.data.get("source_key").and_then(Value::as_str) == Some(field)
-        && !rec.data.contains_key("subkey")
-        && rec.data.get(sub).is_some_and(|v| !v.is_null())
-}
-
-fn given_value<'a>(rec: &'a MetaRecord, path: &[String]) -> Option<&'a Value> {
-    rec.data
-        .get("value")
-        .or_else(|| rec.data.get(path.last()?))
+/// The value `rec` gives for the sub-key of the mapping `field` at `path`, unless it is null.
+fn given_value<'a>(rec: &'a MetaRecord, field: &str, path: &[String]) -> Option<&'a Value> {
+    MappingRecord::parse(rec)
+        .filter(|m| m.field == field)?
+        .value(path)
         .filter(|v| !v.is_null())
 }
 
