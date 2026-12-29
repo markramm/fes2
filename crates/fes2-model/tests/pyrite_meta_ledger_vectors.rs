@@ -158,9 +158,21 @@ fn json_string_set(val: &Value) -> BTreeSet<String> {
         .collect()
 }
 
+/// Pyrite rebuild vectors that FeS2 intentionally refuses per maintainer decision, with reason.
+/// Each entry MUST fail `parse_and_validate_meta_field_list`; the test fails if it starts passing
+/// so this list is removed once Pyrite updates the vector.
+const KNOWN_REFUSED_REBUILD_VECTORS: &[&str] = &[
+    // Maintainer decision (2026-12-29): `steps[].done` has no closed split-list, so FeS2 keeps
+    // refusing it (`docs/meta-format.md` §1.1) to preserve the invariant that `value_hash` never
+    // depends on `kb.yaml`. Pyrite's vector is the side that changes; superseded-as-history is
+    // covered on a declarable field in `superseded_record_is_history_on_declarable_field`.
+    "superseded-is-history",
+];
+
 #[test]
 fn all_pyrite_meta_rebuild_vectors_pass() {
     let vectors = load_vectors("rebuild");
+    let mut seen_known_gaps = BTreeSet::new();
     for (name, vec_doc) in &vectors {
         let given = &vec_doc["input"];
         let want = &vec_doc["expected"];
@@ -168,6 +180,20 @@ fn all_pyrite_meta_rebuild_vectors_pass() {
         let (fm, body) = split_entry_frontmatter_and_body(entry_raw);
         let raw_decls: Vec<String> =
             serde_json::from_value(given["declared"].clone()).expect("input.declared");
+        if KNOWN_REFUSED_REBUILD_VECTORS.contains(&name.as_str()) {
+            let err = parse_and_validate_meta_field_list("rebuild", &raw_decls).expect_err(
+                &format!(
+                    "rebuild/{name}: known gap now accepted — remove from KNOWN_REFUSED_REBUILD_VECTORS"
+                ),
+            );
+            assert!(
+                err.message.contains("steps"),
+                "rebuild/{name}: unexpected refusal reason: {}",
+                err.message
+            );
+            seen_known_gaps.insert(name.as_str());
+            continue;
+        }
         let decls = parse_and_validate_meta_field_list("rebuild", &raw_decls)
             .unwrap_or_else(|e| panic!("rebuild/{name}: decl parse failed: {}", e.message));
         let ledger_text = given["ledger"].as_str().expect("input.ledger");
@@ -220,4 +246,38 @@ fn all_pyrite_meta_rebuild_vectors_pass() {
             "rebuild/{name}: both mismatch"
         );
     }
+    assert_eq!(
+        seen_known_gaps.len(),
+        KNOWN_REFUSED_REBUILD_VECTORS.len(),
+        "stale KNOWN_REFUSED_REBUILD_VECTORS entry no longer present in vendored vectors"
+    );
+}
+
+#[test]
+fn superseded_record_is_history_on_declarable_field() {
+    let entry_raw = "---\nid: river-survey\ntype: source_note\ntitle: River survey\nclaims:\n  - id: c1\n    assertion: The gauge read 7.\n---\nThe river rose.\n";
+    let (fm, body) = split_entry_frontmatter_and_body(entry_raw);
+    let item_hash =
+        fes2_model::compute_item_value_hash("claims", &fm["claims"].as_array().expect("claims")[0])
+            .expect("hash");
+    let decls = parse_and_validate_meta_field_list(
+        "rebuild",
+        &["claims[].outcome".to_owned(), "claims[].checked".to_owned()],
+    )
+    .expect("decls");
+    let ledger = format!(
+        "{{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"checker\",\"kind\":\"verification\",\"target\":\"field:claims\",\"note\":\"\",\"value_hash\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"data\":{{\"source_key\":\"claims\",\"item_id\":\"c1\",\"outcome\":\"wrong\"}}}}\n\
+         {{\"id\":\"r-2\",\"ts\":\"2026-02-02T09:00:00Z\",\"author\":\"checker\",\"kind\":\"verification\",\"target\":\"field:claims\",\"note\":\"\",\"value_hash\":\"{item_hash}\",\"supersedes\":\"r-1\",\"data\":{{\"source_key\":\"claims\",\"item_id\":\"c1\",\"outcome\":\"verified\"}}}}\n\
+         {{\"id\":\"r-3\",\"ts\":\"2026-02-03T09:00:00Z\",\"author\":\"checker\",\"kind\":\"verification\",\"target\":\"field:claims\",\"note\":\"\",\"value_hash\":\"{item_hash}\",\"data\":{{\"source_key\":\"claims\",\"item_id\":\"c1\",\"checked\":\"2026-02-03\"}}}}\n"
+    );
+    let parsed = parse_meta_jsonl_tolerant(&ledger);
+    let got = rebuild_kb_meta(&fm, &body, &parsed.all_records, &decls);
+    assert_eq!(got.history, vec!["r-1"]);
+    assert!(got.stale.is_empty());
+    assert_eq!(
+        serde_json::to_value(&got.fields).expect("fields"),
+        serde_json::json!({
+            "claims": [{ "outcome": "verified", "checked": "2026-02-03" }]
+        })
+    );
 }

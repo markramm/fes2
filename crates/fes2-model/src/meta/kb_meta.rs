@@ -56,10 +56,38 @@ struct RebuildAcc<'a> {
     item_index: BTreeMap<String, Vec<ItemKeyHash>>,
     rebuilt_items: BTreeMap<String, Vec<Map<String, Value>>>,
     rebuilt_maps: BTreeMap<String, Value>,
-    whole_values: BTreeMap<String, Vec<Value>>,
-    whole_scalars: BTreeMap<String, Value>,
+    whole_rebuilt: BTreeMap<String, Value>,
     content_hash: Option<Option<String>>,
     out: KbMetaView,
+}
+
+/// Returns `true` when `rec` is an `inlined` marker (`kind == "work_log"` and `verdict == "inlined"`).
+pub(crate) fn is_inlined_marker(rec: &MetaRecord) -> bool {
+    rec.kind == MetaKind::WorkLog && rec.verdict.as_deref() == Some("inlined")
+}
+
+/// Returns indices in `active` retired by a later `inlined` marker's `data.inlined` plain string IDs.
+/// Non-string entries in `data.inlined` are ignored per ADR-0055 §3.2.
+pub(crate) fn collect_inlined_record_indices(active: &[MetaRecord]) -> BTreeSet<usize> {
+    let mut retired = BTreeSet::new();
+    for (marker_idx, rec) in active.iter().enumerate() {
+        if !is_inlined_marker(rec) {
+            continue;
+        }
+        let Some(Value::Array(ids)) = rec.data.get("inlined") else {
+            continue;
+        };
+        let plain_ids: BTreeSet<&str> = ids.iter().filter_map(Value::as_str).collect();
+        if plain_ids.is_empty() {
+            continue;
+        }
+        for (prev_idx, prev) in active[..marker_idx].iter().enumerate() {
+            if plain_ids.contains(prev.id.as_str()) {
+                retired.insert(prev_idx);
+            }
+        }
+    }
+    retired
 }
 
 fn partition_specs(declared: &[MetaFieldDecl]) -> PartitionedSpecs {
@@ -162,26 +190,29 @@ pub fn rebuild_kb_meta(
         item_index,
         rebuilt_items,
         rebuilt_maps: BTreeMap::new(),
-        whole_values: BTreeMap::new(),
-        whole_scalars: BTreeMap::new(),
+        whole_rebuilt: BTreeMap::new(),
         content_hash: None,
         out: KbMetaView::default(),
     };
 
     let active = active_records_after_delete(records);
-    // A superseded record is always history, never stale, current, orphaned, duplicate, or
-    // attached to rebuilt fields. See ADR-0055 §3.2.
+    // A superseded or inlined record is always history, never stale, current, orphaned,
+    // duplicate, or attached to rebuilt fields. See ADR-0055 §3.2.
     let superseded: BTreeSet<&str> = active
         .iter()
         .filter_map(|r| r.supersedes.as_deref())
         .collect();
+    let inlined_indices = collect_inlined_record_indices(active);
 
-    for rec in active {
+    for (idx, rec) in active.iter().enumerate() {
         if is_internal_meta_record(rec) {
             continue;
         }
-        if superseded.contains(rec.id.as_str()) {
-            acc.out.history.push(rec.id.clone());
+        if is_inlined_marker(rec)
+            || inlined_indices.contains(&idx)
+            || superseded.contains(rec.id.as_str())
+        {
+            push_unique(&mut acc.out.history, rec.id.clone());
             continue;
         }
         process_single_record(&mut acc, rec);
@@ -217,22 +248,25 @@ fn process_single_record(acc: &mut RebuildAcc<'_>, rec: &MetaRecord) {
 fn process_whole_record(acc: &mut RebuildAcc<'_>, sk: &str, rec: &MetaRecord) {
     if acc.frontmatter.contains_key(sk) {
         push_unique(&mut acc.out.both, sk.to_owned());
+        push_unique(&mut acc.out.history, rec.id.clone());
     } else if let Some(val) = rec.data.get("value") {
-        // Optional `data.shape == "value"` marks a single non-list value (last line wins);
-        // list fields omit `shape` and append `data.value` in line order. Unknown `data` keys
-        // (e.g. `data.restore`) are ignored. See ADR-0055 §3.2.
+        // Optional `data.shape == "value"` replaces any earlier value for the field;
+        // list item records omit `shape` and append to a list (or read as `history` without
+        // replacing a non-list whole value). See ADR-0055 §3.2.
         if rec.data.get("shape").and_then(Value::as_str) == Some("value") {
-            acc.whole_values.remove(sk);
-            acc.whole_scalars.insert(sk.to_owned(), val.clone());
+            acc.whole_rebuilt.insert(sk.to_owned(), val.clone());
         } else {
-            acc.whole_scalars.remove(sk);
-            acc.whole_values
-                .entry(sk.to_owned())
-                .or_default()
-                .push(val.clone());
+            match acc.whole_rebuilt.get_mut(sk) {
+                None => {
+                    acc.whole_rebuilt
+                        .insert(sk.to_owned(), Value::Array(vec![val.clone()]));
+                }
+                Some(Value::Array(items)) => items.push(val.clone()),
+                Some(_) => push_unique(&mut acc.out.history, rec.id.clone()),
+            }
         }
     } else {
-        acc.out.history.push(rec.id.clone());
+        push_unique(&mut acc.out.history, rec.id.clone());
     }
 }
 
@@ -290,15 +324,20 @@ fn process_list_split_record(acc: &mut RebuildAcc<'_>, sk: &str, rec: &MetaRecor
     let Some(slot_list) = acc.rebuilt_items.get_mut(sk) else {
         return;
     };
+    let mut overridden = false;
     for sub in declared_subs {
         let Some(val) = rec.data.get(sub) else {
             continue;
         };
         if file_item_obj.is_some_and(|fo| fo.contains_key(sub)) {
             push_unique(&mut acc.out.both, format!("{sk}[{idx}].{sub}"));
+            overridden = true;
             continue;
         }
         slot_list[idx].insert(sub.clone(), val.clone());
+    }
+    if overridden {
+        push_unique(&mut acc.out.history, rec.id.clone());
     }
 }
 
@@ -319,6 +358,7 @@ fn process_map_split_record(acc: &mut RebuildAcc<'_>, sk: &str, rec: &MetaRecord
     let Some(paths) = acc.spec.map_subkeys.get(sk) else {
         return;
     };
+    let mut overridden = false;
     for path in paths {
         let joined = path.join(".");
         let val = rec.data.get(&joined).or_else(|| {
@@ -331,6 +371,7 @@ fn process_map_split_record(acc: &mut RebuildAcc<'_>, sk: &str, rec: &MetaRecord
         };
         if get_nested_key(file_val, path).is_some() {
             push_unique(&mut acc.out.both, format!("{sk}.{joined}"));
+            overridden = true;
             continue;
         }
         let target_map = acc
@@ -338,6 +379,9 @@ fn process_map_split_record(acc: &mut RebuildAcc<'_>, sk: &str, rec: &MetaRecord
             .entry(sk.to_owned())
             .or_insert_with(|| Value::Object(Map::new()));
         insert_nested_key(target_map, path, val.clone());
+    }
+    if overridden {
+        push_unique(&mut acc.out.history, rec.id.clone());
     }
 }
 
@@ -375,11 +419,8 @@ fn process_entry_or_field_record(acc: &mut RebuildAcc<'_>, rec: &MetaRecord) {
 }
 
 fn finalize_kb_meta(mut acc: RebuildAcc<'_>) -> KbMetaView {
-    for (name, items) in acc.whole_values {
-        acc.out.fields.insert(name, Value::Array(items));
-    }
-    for (name, scalar_val) in acc.whole_scalars {
-        acc.out.fields.insert(name, scalar_val);
+    for (name, val) in acc.whole_rebuilt {
+        acc.out.fields.insert(name, val);
     }
     for (name, slots) in acc.rebuilt_items {
         if slots.iter().any(|m| !m.is_empty()) {

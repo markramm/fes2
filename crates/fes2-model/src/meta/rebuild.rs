@@ -5,6 +5,7 @@
 use crate::error::FesError;
 use crate::jcs::{compute_item_value_hash, jcs_sha256_value_hash};
 use crate::meta::decl::MetaFieldDecl;
+use crate::meta::kb_meta::{collect_inlined_record_indices, is_inlined_marker};
 pub use crate::meta::ledger::{
     active_records_after_delete, is_delete_boundary_record, parse_meta_jsonl_bytes_tolerant,
     parse_meta_jsonl_tolerant, ParsedMetaLedger, SkippedMetaLine,
@@ -106,9 +107,17 @@ pub fn rebuild_meta_fields(
         .iter()
         .filter_map(|r| r.supersedes.as_deref())
         .collect();
+    let inlined_indices = collect_inlined_record_indices(active);
     let live: Vec<&MetaRecord> = active
         .iter()
-        .filter(|r| !is_internal_meta_record(r) && !superseded.contains(r.id.as_str()))
+        .enumerate()
+        .filter(|(idx, r)| {
+            !is_internal_meta_record(r)
+                && !is_inlined_marker(r)
+                && !inlined_indices.contains(idx)
+                && !superseded.contains(r.id.as_str())
+        })
+        .map(|(_, r)| r)
         .collect();
 
     let mut whole_fields = BTreeSet::new();
@@ -188,22 +197,26 @@ fn rebuild_whole_field(
     let all_value_history =
         !has_explicit_indices && matched.iter().all(|(_, r)| r.data.contains_key("value"));
     if all_value_history {
-        // Whole-field history (see ADR-0055): `shape: "value"` marks a single
-        // non-list value (last line wins); otherwise collect `data.value` in line order.
-        // Unknown `data` keys (e.g. `data.restore`) are ignored.
-        if let Some((_, last_rec)) = matched.last() {
-            if last_rec.data.get("shape").and_then(Value::as_str) == Some("value") {
-                if let Some(val) = last_rec.data.get("value") {
-                    out.fields.insert(field.to_owned(), val.clone());
-                    return;
+        // Whole-field history (see ADR-0055): `shape: "value"` replaces earlier values;
+        // item records without `shape` append to a list and do not overwrite a non-list value.
+        let mut rebuilt: Option<Value> = None;
+        for (_, r) in &matched {
+            let Some(val) = r.data.get("value") else {
+                continue;
+            };
+            if r.data.get("shape").and_then(Value::as_str) == Some("value") {
+                rebuilt = Some(val.clone());
+            } else {
+                match rebuilt.as_mut() {
+                    None => rebuilt = Some(Value::Array(vec![val.clone()])),
+                    Some(Value::Array(items)) => items.push(val.clone()),
+                    Some(_) => {}
                 }
             }
         }
-        let items: Vec<Value> = matched
-            .iter()
-            .filter_map(|(_, r)| r.data.get("value").cloned())
-            .collect();
-        out.fields.insert(field.to_owned(), Value::Array(items));
+        if let Some(val) = rebuilt {
+            out.fields.insert(field.to_owned(), val);
+        }
     } else if has_explicit_indices {
         matched.sort_by_key(|(pos, r)| (record_list_index(r).unwrap_or(u64::MAX), *pos));
         let mut by_idx: BTreeMap<u64, Value> = BTreeMap::new();

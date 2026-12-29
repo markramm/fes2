@@ -215,13 +215,16 @@ Because the entire closed split-list is excluded, editing `kb.yaml`'s `meta_fiel
   - Any record where `data.source_key == "v1_snapshot"` or `data.source_key` begins with `"_"`.
   - Delete boundary records (`kind == "work_log"` and `verdict == "deleted"`).
   - Superseded records (any record whose `id` is referenced by a later active record's `supersedes`).
+  - Inlined records and `inlined` markers: a `work_log` record with `verdict == "inlined"` names plain string record IDs in `data.inlined` (non-string elements are ignored). Every named earlier record reads as `history` (never attached, never stale/orphaned/duplicate, never under `both`, supplies no value), and the `inlined` marker itself reads as `history`.
 
-### 5.2 Deterministic `rebuild_meta_fields(frontmatter, records, declared)`
+### 5.2 Deterministic `rebuild_meta_fields(frontmatter, records, declared)` and `kb_meta`
 
 1. Slice `records` to only records strictly after the latest `"deleted"` boundary.
-2. Filter out internal records and superseded records.
+2. Filter out internal records, `inlined` markers and earlier records named by a plain string ID in an `inlined` marker's `data.inlined`, and superseded records (all of which read as `history`).
 3. **Whole declared fields (`<field>`):**
    - Select active records with `data.source_key == field` (or `target == "field:<field>"` when `source_key` absent).
+   - **File wins (`both` + `history`):** When the entry file carries `<field>` (including an explicit `null`), the file's value wins, `<field>` is reported under `both`, and the overridden ledger record is reported as `history` (never `current`).
+   - **Whole-value shape (`data.shape == "value"`):** A whole-field record with `data.shape == "value"` holds the field's whole value (replacing any earlier value). A record without `data.shape` is a list-item record that appends to a list in line order; if an item record follows a `data.shape == "value"` record whose value is **not** a list, the item record reads as `history` and the whole value stands unchanged.
    - If the field also exists in `frontmatter` and the record carries a `value_hash` that differs from `jcs_sha256(frontmatter[field])`, report it as **stale** and exclude it.
    - Strip envelope keys (`source_key`, `pass_index`, `source_index`, `item_id`, `v1_claim_id`, `claim_index`, `item_index`) from `data` (restoring `v1_*` backup keys if present).
    - Reconstruct item value:
@@ -237,11 +240,11 @@ Because the entire closed split-list is excluded, editing `kb.yaml`'s `meta_fiel
      - Extract item key (`source_ref` for `sources`, `data.item_id` for `claims`/others). If missing, not found in current frontmatter list, or ambiguous (duplicate key without distinct `id:`), report once as **orphaned** and exclude.
      - Compute `expected = compute_item_value_hash(field, current_item)`.
      - If `record.value_hash != expected`, report as **stale** and exclude (NEVER apply stale sub-keys as current!).
-     - If fresh, merge each declared `subkey` present (and non-null) in `record.data` into the corresponding rebuilt item.
+     - If fresh, merge each declared `subkey` present in `record.data` into the corresponding rebuilt item. Whenever the file item already carries `subkey` (including explicit `null`), the file's value wins: `<field>[<idx>].<subkey>` is reported under `both`, the record is reported under `history`, and any other non-overridden sub-keys on the same record still attach.
    - **Unknown != `false`:** If a declared split sub-key has no fresh meta record (and is absent in frontmatter), **omit the key completely**. Never fabricate `false` or `"unverified"`.
 5. **Dotted object sub-keys (`<field>.<subkey>`):**
    - Compute `expected` over `frontmatter[field]` with declared sub-keys stripped (or `{}` if absent).
-   - Check `record.value_hash == expected` (report stale and exclude on mismatch), then merge fresh sub-key values into a cloned view of `frontmatter[field]`.
+   - Check `record.value_hash == expected` (report stale and exclude on mismatch), then merge fresh sub-key values into a cloned view of `frontmatter[field]`. Whenever the file object already carries a declared sub-key (including explicit `null`), the file's value wins, the path is reported under `both`, and the record is reported under `history`.
 
 ---
 
