@@ -20,6 +20,7 @@ EXAMPLES:
 TOPIC GUIDES (run `fes help <topic>` or `fes guide <topic>`):
   schema                kb.yaml v2 fields, protocols, relations, orient_profiles, state_machine
   query-syntax          --where predicates, operators, --sort, --group-by, --has-meta, --mode
+  json-shapes           --json top-level and item field names across query, timeline, queue, orient, neighbors
   epistemics            verify, sweep, challenge, resolve, source tiers (1A/1B/2/3), staleness
   queues                board, ready, pull-next, claim, heartbeat, submit, review, park, absorb, release
   libraries-and-trust   .fes2-library.toml, read_only mounts, $PROVISO_ARCHIVE, fes library trust
@@ -69,10 +70,20 @@ pub(crate) const EXAMPLES_QUERY: &str = "\
 EXAMPLES:
   fes query \"budget\" --type claim --where status=open
   fes query --where \"priority IN high,critical\" --where \"rank<=5\" --sort -date
+  fes query --type metric --include-fields --json # JSON returns top-level `hits` (item key: `entry_type`)
   fes query --type adr --group-by status --limit 50
   fes query \"supply chain\" --mode hybrid --rerank
   fes query --epistemic stale --format ids | fes get -
-  fes help query-syntax                           # Full predicate, protocol, and sort syntax";
+  fes help query-syntax                           # Full predicate, protocol, and sort syntax
+  fes guide json-shapes                           # Exact --json envelope keys across read commands";
+
+pub(crate) const EXAMPLES_TIMELINE: &str = "\
+EXAMPLES:
+  fes timeline 2045-01-01..2065-12-31             # Positional START..END range
+  fes timeline --since 2045-01-01 --until 2065-12-31
+  fes timeline 2026 --type event --include-fields --json
+  fes timeline 7d --fields start_date,status --json
+  fes guide json-shapes                           # JSON returns top-level `hits` (item key: `entry_type`)";
 
 pub(crate) const EXAMPLES_ORIENT: &str = "\
 EXAMPLES:
@@ -95,7 +106,8 @@ EXAMPLES:
   fes queue park task-42 --awaiting external-review --retest-after 2026-06-01
   fes queue unpark task-42                        # Clear parked_awaiting and retest_after
   fes queue release task-42 --worker worker-a
-  fes help queues                                 # Full queue lifecycle & lease semantics";
+  fes help queues                                 # Full queue lifecycle & lease semantics
+  fes guide json-shapes                           # Queue JSON returns top-level `items` (`disk_status`/`effective_status`)";
 
 pub(crate) const EXAMPLES_KB: &str = "\
 EXAMPLES:
@@ -138,6 +150,7 @@ EXAMPLES:
   fes guide                                       # List all built-in topic guides
   fes guide schema
   fes guide query-syntax
+  fes guide json-shapes
   fes guide epistemics
   fes guide queues
   fes guide libraries-and-trust";

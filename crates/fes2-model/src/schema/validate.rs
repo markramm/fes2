@@ -258,7 +258,10 @@ impl KbSchema {
                     format!(
                         "type '{type_name}' field '{field_path}' references unknown target_type '{target_t}'"
                     ),
-                ));
+                )
+                .with_suggestion(format!(
+                    "Declare '{target_t}' under `types` in this kb.yaml, or qualify a type from another KB as `<kb>:{target_t}` (for example `\"lore:{target_t}\"`)."
+                )));
             }
         }
         Ok(())
