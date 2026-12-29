@@ -182,13 +182,13 @@ Every event says who made the change. For a request to the daemon, `actor` is th
   "start_line": 8,
   "end_line": 10,
   "content_hash": "blake3:...",
-  "value_hash": "blake3:...",
+  "value_hash": "sha256:...",
   "content": "First wrapped line\nsecond middle line\nthird closing line. ^para-1\n"
 }
 ```
 
 - For `block:^<id>` selectors, `start_line..=end_line` spans the full enclosing Markdown block (multi-line paragraph, blockquote, table, list item for trailing `^id`, whole list or immediately preceding fenced code block for standalone `^id`), not only the marker line. `get` (`spans`) emits the same 1-based `start_line`/`end_line` range.
-- `value_hash` for `block:^<id>` strips the trailing or standalone `^<id>` marker and collapses ASCII whitespace (`' '`, `'\t'`, `'\r'`, `'\n'`) before hashing with `blake3`, so pure line-wrap reflows or LF/CRLF changes preserve the hash while edits anywhere inside the block mark verifications `stale`.
+- `value_hash` for `block:^<id>` strips the trailing or standalone `^<id>` marker and collapses ASCII whitespace (`' '`, `'\t'`, `'\r'`, `'\n'`) before hashing with `sha256`, so pure line-wrap reflows or LF/CRLF changes preserve the hash while edits anywhere inside the block mark verifications `stale` (historical `blake3:` records remain verified read-only). `content_hash` stays `blake3:`.
 - Inline math expressions such as `x ^2`, `10 ^6`, `x ^-1`, and `a^b` (and any `^id` inside backtick or tilde code fences, including 4-backtick/tilde nested fences) are never parsed as `^block-id` anchors.
 
 ### `Patch` (`patch`, `kb_patch`)

@@ -158,3 +158,103 @@ fn evaluates_object_split_dotted_field_and_rejects_unknown_hash_prefix() {
         Some(VerificationStatus::Stale { .. })
     ));
 }
+
+#[test]
+fn all_meta_anchor_targets_write_sha256_and_verify_legacy_blake3_readonly() {
+    let md = "---\nid: e1\ntitle: River Survey\ntype: note\nstatus: open\n---\n# Findings\n\nThe river rose 7 feet yesterday. ^para-1\n\nStill rising.\n";
+    let doc = crate::parse_entry(md).unwrap();
+
+    let cases: Vec<(MetaAnchorTarget, Option<&str>, String, String)> = vec![
+        (
+            MetaAnchorTarget::Entry,
+            None,
+            compute_blake3_hex(doc.raw.as_bytes()),
+            md.replace("Still rising.", "Receding now."),
+        ),
+        (
+            MetaAnchorTarget::Field("status".into()),
+            None,
+            compute_blake3_hex(legacy_blake3_canonical_json(&doc.fields["status"]).as_bytes()),
+            md.replace("status: open", "status: closed"),
+        ),
+        (
+            MetaAnchorTarget::Block("para-1".into()),
+            None,
+            compute_blake3_hex(b"The river rose 7 feet yesterday."),
+            md.replace("7 feet", "8 feet"),
+        ),
+        (
+            MetaAnchorTarget::Heading("findings".into()),
+            None,
+            compute_blake3_hex(
+                b"# Findings The river rose 7 feet yesterday. ^para-1 Still rising.",
+            ),
+            md.replace("Still rising.", "Dropped."),
+        ),
+        (
+            MetaAnchorTarget::Quote,
+            Some("river rose\n  7 feet"),
+            compute_blake3_hex(b"river rose 7 feet"),
+            md.replace("7 feet", "9 feet"),
+        ),
+    ];
+
+    for (target, quote, legacy_b3, edited_md) in cases {
+        let h = compute_target_hash(&doc, &target, quote).unwrap();
+        assert!(
+            h.starts_with("sha256:") && h.len() == "sha256:".len() + 64,
+            "target {:?} must write sha256:, got {h}",
+            target
+        );
+
+        let mut rec = MetaRecord::simple(
+            "m-new".into(),
+            chrono::Utc::now(),
+            "auditor".into(),
+            MetaKind::Verification,
+            "verified".into(),
+        );
+        rec.target = target.to_compact_string();
+        rec.quote = quote.map(str::to_owned);
+        rec.value_hash = Some(h);
+        assert_eq!(
+            evaluate_verification(&doc, &rec),
+            Some(VerificationStatus::Fresh),
+            "new sha256 record should be Fresh for {:?}",
+            target
+        );
+
+        let edited = crate::parse_entry(&edited_md).unwrap();
+        assert!(
+            matches!(
+                evaluate_verification(&edited, &rec),
+                Some(VerificationStatus::Stale { .. })
+            ),
+            "new sha256 record should be Stale after edit for {:?}",
+            target
+        );
+
+        // Legacy blake3 record stays Fresh on unchanged entry and turns Stale on edit.
+        rec.value_hash = Some(legacy_b3);
+        assert_eq!(
+            evaluate_verification(&doc, &rec),
+            Some(VerificationStatus::Fresh),
+            "legacy blake3 record must remain Fresh for {:?}",
+            target
+        );
+        assert!(
+            matches!(
+                evaluate_verification(&edited, &rec),
+                Some(VerificationStatus::Stale { .. })
+            ),
+            "legacy blake3 record must turn Stale after edit for {:?}",
+            target
+        );
+    }
+
+    // Optimistic concurrency hashes (`content_hash`, `frontmatter_hash`, `body_hash`) stay blake3:.
+    assert!(compute_blake3_hex(doc.raw.as_bytes()).starts_with("blake3:"));
+    let (fm_h, body_h) = crate::compute_layer_hashes(&doc.raw);
+    assert!(fm_h.starts_with("blake3:"));
+    assert!(body_h.starts_with("blake3:"));
+}
