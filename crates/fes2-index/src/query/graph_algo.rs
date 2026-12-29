@@ -13,6 +13,9 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 const MAX_GRAPH_VISITED: usize = 50_000;
 
+/// The `source_kind`s of links written in an entry's body rather than declared in its fields.
+pub(crate) const BODY_LINK_KINDS: [&str; 2] = ["wikilink", crate::sync::body_links::MARKDOWN_LINK];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EdgeTraversal {
     Forward,
@@ -70,7 +73,12 @@ fn build_edges_sql(
     let (dst_in, dst_args) = scope_in_clause(scope, "dst_kb")?;
     let (via_in, via_args) = scope_in_clause(scope, "via_kb")?;
 
-    let wants_wikilink = !force_exclude_wikilinks && relations.iter().any(|r| r == "wikilink");
+    // Links written in the body carry no declared relation; a walk follows them only when asked.
+    let skipped_body_links: Vec<&str> = BODY_LINK_KINDS
+        .iter()
+        .copied()
+        .filter(|kind| force_exclude_wikilinks || !relations.iter().any(|r| r == kind))
+        .collect();
     let mut conds = Vec::new();
     let mut args: Vec<SqlValue> = Vec::new();
     if !relations.is_empty() {
@@ -80,8 +88,12 @@ fn build_edges_sql(
             args.push(SqlValue::Text(r.clone()));
         }
     }
-    if !wants_wikilink {
-        conds.push("source_kind != 'wikilink'".to_owned());
+    if !skipped_body_links.is_empty() {
+        let quoted: Vec<String> = skipped_body_links
+            .iter()
+            .map(|k| format!("'{k}'"))
+            .collect();
+        conds.push(format!("source_kind NOT IN ({})", quoted.join(", ")));
     }
     conds.push(src_in);
     args.extend(src_args);

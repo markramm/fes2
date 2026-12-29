@@ -115,6 +115,8 @@ mod queue_workflows;
 mod queue_write_consistency;
 #[path = "../ref_types_and_unique_while_open.rs"]
 mod ref_types_and_unique_while_open;
+#[path = "../relative_markdown_links.rs"]
+mod relative_markdown_links;
 #[path = "../replace_body_cas.rs"]
 mod replace_body_cas;
 #[path = "../scaling_engine.rs"]

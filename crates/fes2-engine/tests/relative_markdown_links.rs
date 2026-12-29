@@ -1,0 +1,119 @@
+//! Relative Markdown links (`[text](../other.md)`) are graph edges like `[[wikilinks]]`: they show
+//! up in `neighbors` both ways, resolve by path even when the target sets its own `id:`, and a
+//! link to a file that does not exist is a `broken_link`.
+
+use fes2_engine::Engine;
+use fes2_model::{InitRequest, InitTemplate, LintRequest, NeighborsRequest, Outcome, Request};
+use std::path::Path;
+use tempfile::TempDir;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+/// `(relation, id, resolved)` for each edge.
+type Edges = Vec<(String, String, bool)>;
+
+fn write(root: &Path, rel: &str, text: &str) -> TestResult {
+    let path = root.join(rel);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, text)?;
+    Ok(())
+}
+
+fn note(id: &str, body: &str) -> String {
+    format!("---\nid: {id}\ntitle: {id}\ntype: note\n---\n{body}\n")
+}
+
+fn seeded() -> Result<(TempDir, Engine), Box<dyn std::error::Error>> {
+    let tmp = TempDir::new()?;
+    let kb = tmp.path().join("kb");
+    let eng = Engine::new(&kb).with_cache_dir(tmp.path().join("cache"));
+    eng.execute(Request::Init(InitRequest {
+        dir: kb.clone(),
+        name: Some("docs".into()),
+        template: InitTemplate::Notes,
+    }))?;
+    write(
+        &kb,
+        "notes/a.md",
+        &note(
+            "a",
+            concat!(
+                "See [b](../ops/b.md), [c](c.md#part) and [the named one](../ops/named-file.md).\n",
+                "Also [the readme](../README.md), [gone](missing.md) and `[code](code.md)`.\n",
+                "\n```\n[fenced](fenced.md)\n```\n",
+            ),
+        ),
+    )?;
+    write(&kb, "ops/b.md", &note("b", "Target B."))?;
+    write(&kb, "notes/c.md", &note("c", "## Part\nTarget C."))?;
+    write(&kb, "ops/named-file.md", &note("bee", "Has its own id."))?;
+    write(&kb, "README.md", "# Docs\n")?;
+    Ok((tmp, eng))
+}
+
+fn neighbors(eng: &Engine, id: &str, direction: &str) -> Result<Edges, Box<dyn std::error::Error>> {
+    let Outcome::Neighbors(out) = eng.execute(Request::Neighbors(NeighborsRequest {
+        id: id.into(),
+        direction: Some(direction.into()),
+        ..NeighborsRequest::default()
+    }))?
+    else {
+        return Err("expected neighbors".into());
+    };
+    let mut edges: Vec<_> = out
+        .edges
+        .into_iter()
+        .map(|e| (e.relation, e.id, e.resolved))
+        .collect();
+    edges.sort();
+    Ok(edges)
+}
+
+#[test]
+fn relative_links_are_outgoing_edges_resolved_by_path() -> TestResult {
+    let (_tmp, eng) = seeded()?;
+    let out = neighbors(&eng, "a", "out")?;
+    let resolved: Vec<_> = out
+        .iter()
+        .filter(|(rel, _, ok)| rel == "markdown_link" && *ok)
+        .map(|(_, id, _)| id.as_str())
+        .collect();
+    assert_eq!(resolved, vec!["b", "bee", "c"], "edges: {out:?}");
+    assert!(
+        !out.iter()
+            .any(|(_, id, _)| id.contains("code") || id.contains("fenced")),
+        "links in code were indexed: {out:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_target_sees_the_link_as_incoming() -> TestResult {
+    let (_tmp, eng) = seeded()?;
+    for target in ["b", "bee", "c"] {
+        let incoming = neighbors(&eng, target, "in")?;
+        assert!(
+            incoming.iter().any(|(_, id, _)| id == "a"),
+            "{target} should list a as incoming: {incoming:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_link_to_a_missing_file_is_broken_and_a_link_to_a_non_entry_file_is_not() -> TestResult {
+    let (_tmp, eng) = seeded()?;
+    let Outcome::Lint(lint) = eng.execute(Request::Lint(LintRequest::default()))? else {
+        return Err("expected lint".into());
+    };
+    let broken: Vec<_> = lint
+        .findings
+        .iter()
+        .filter(|f| f.rule == "broken_link")
+        .map(|f| f.message.as_str())
+        .collect();
+    assert_eq!(broken.len(), 1, "broken: {broken:?}");
+    assert!(broken[0].contains("missing.md"), "{broken:?}");
+    Ok(())
+}

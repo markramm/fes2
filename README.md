@@ -10,7 +10,7 @@ It is a Rust rewrite of [Pyrite](https://github.com/pyrite-wiki/pyrite). One bin
 
 Coding agents already keep notes, plans and tickets in Markdown. Then they `grep` and read whole files, cannot tell which notes are still true, and two of them can start the same ticket. FeS2 gives them three things:
 
-1. **Search and links instead of reading files.** Ranked search, tags, `[[wikilinks]]` and backlinks over the files you already have. In our [benchmark](docs/adr-0005-benchmark.md), finding notes and their backlinks used 25× fewer tokens than reading every matching file. A query takes about 10 ms on 170 entries and about 80 ms on 28,000.
+1. **Search and links instead of reading files.** Ranked search, tags, `[[wikilinks]]`, ordinary `[text](other.md)` links and backlinks over the files you already have. In our [benchmark](docs/adr-0005-benchmark.md), finding notes and their backlinks used 25× fewer tokens than reading every matching file. A query takes about 10 ms on 170 entries and about 80 ms on 28,000.
 2. **Claims that know when they are out of date.** Record that a sentence, heading or field was checked against a source. When anyone edits it, in any editor, FeS2 marks that claim stale and shows what changed.
 3. **Task claims that expire.** An agent claims a task with a time limit. The claim lives in a local cache, not in Git, so an agent that crashes leaves no stuck ticket and no stray diff.
 
@@ -221,7 +221,7 @@ echo "**/.kb/meta/*.jsonl merge=fes-meta" >> .gitattributes
 
 ### Lint in CI
 
-A GitHub Action fails a pull request on broken `[[wikilinks]]`, schema errors or stale claims, and annotates the lines. It works on a plain Markdown folder too.
+A GitHub Action fails a pull request on broken links, schema errors or stale claims, and annotates the lines. It works on a plain Markdown folder too.
 
 ```yaml
 # .github/workflows/kb-lint.yml

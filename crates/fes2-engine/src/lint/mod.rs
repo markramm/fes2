@@ -2,6 +2,7 @@
 
 pub(crate) mod blockers;
 pub(crate) mod links;
+pub(crate) mod markdown_links;
 pub(crate) mod protocol_slots;
 pub(crate) mod readme;
 pub(crate) mod schema;
@@ -12,6 +13,7 @@ use crate::library::cache::{io_entry_read_error, is_unreadable_error};
 use crate::library::KbHandle;
 use crate::lint::blockers::lint_unclearable_blockers;
 use crate::lint::links::{classify_broken_link, lint_asset_embeds};
+use crate::lint::markdown_links::lint_markdown_links;
 use crate::lint::schema::{lint_entry_schema_and_links, lint_kb_schema_compat, UndeclaredFields};
 use crate::lint::topology::lint_kb_topology;
 use crate::orient::file::lint_orient_profile_file_paths;
@@ -20,6 +22,7 @@ use crate::validate::LintValidationContext;
 use crate::write::paths::{
     keep_records_hint, read_meta_rel_path_bytes_safe, validate_kb_meta_tree_no_symlinks,
 };
+use fes2_index::sync::body_links::MARKDOWN_LINK;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
     BrokenLinkBreakdown, Capability, EpistemicState, ErrorCode, FesError, KbLintSummary,
@@ -428,6 +431,8 @@ fn lint_single_kb(
             .map(str::trim)
             .filter(|s| !s.is_empty());
         check_links_and_epistemic(vctx, &parsed, (&id, &rel_path, direct_status), findings)?;
+        // Checked against the files on disk; `check_links_and_epistemic` skips these edges.
+        lint_markdown_links(handle, &parsed, (&id, &rel_path), findings);
     }
     undeclared.report(handle.name(), ungrouped, findings);
     Ok(())
@@ -445,11 +450,12 @@ fn check_links_and_epistemic(
         .all_library_kb_names()
         .iter()
         .all(|name| scope.contains(name));
-    let outgoing = if all_kbs_readable {
+    let mut outgoing = if all_kbs_readable {
         index.outgoing_links_including_external(handle.name(), id, scope)?
     } else {
         index.outgoing_links_in_scope(handle.name(), id, scope)?
     };
+    outgoing.retain(|(rel, _, _)| rel != MARKDOWN_LINK);
     for (rel, dst_kb, dst_id) in outgoing {
         if scope.contains(&dst_kb) {
             if index.resolve_link_target(&dst_kb, &dst_id).is_none() {
