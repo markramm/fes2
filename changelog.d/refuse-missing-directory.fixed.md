@@ -1,0 +1,2 @@
+`-C` with a directory that does not exist, or with a file, fails with `INVALID_ARGUMENT` (exit 2) for every command, `mcp` and `serve` included. Before, `fes` could fall back to the KB around the current directory or to the default library, and read or write there. `init` and `demo` may still create the directory.
+`fes lint` exits non-zero, with an error on stderr, when no KB in its scope could be read. Before, it reported no findings and exited 0.

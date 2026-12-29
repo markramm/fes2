@@ -14,7 +14,7 @@ Use `fes` (or `fes2`) directly from the shell. Output defaults to JSON when pipe
    - Use whole-file `--expect-hash <content_hash>`, or disjoint layer guards `--expect-body-hash <body_hash>` (prose edits) and `--expect-frontmatter-hash <frontmatter_hash>` (metadata edits) so concurrent frontmatter/body work never false-conflicts.
    - Search with `fes query "<terms>" --where status=open` (`--ids | fes get -` for batch hydration).
 4. **Surgical writes & scoped commits:** Use `fes patch <id> --expect-hash <hash> ...` (preview with `--dry-run`) rather than rewriting whole files. Commit entry Markdown and `.kb/meta/` atomically with `fes commit <id> -m "..."`.
-5. **Lint and inspect findings:** Run `fes lint --summary --json` for a per-KB rollup (including broken-link breakdown), or `fes lint --json || true` to inspect full findings without aborting a shell step (`fes lint` exits `5` when `error_count > 0`, and `0` when clean or warning-only).
+5. **Lint and inspect findings:** Run `fes lint --summary --json` for a per-KB rollup (including broken-link breakdown), or `fes lint --json || true` to inspect full findings without aborting a shell step (`fes lint` exits `5` when `error_count > 0`, `1` when no KB in scope could be read, and `0` when clean or warning-only).
 6. **Truth-functional verification & Proviso handoffs:**
    - Positive verification: pass `--source-tier 1A|1B|2` and an external `--source <primary-ref>` to `fes meta verify <id> --target <anchor> ...` (never cite `kb:*` alone or Tier `3` commentary as `verified`). Inspect stale verification anchors with `fes meta stale-diff <id>`.
    - Lockstep `proviso` sweeps: invoke `proviso` with `--exit-zero` (or `PROVISO_EXIT_ZERO=1`) and `--out <path>`, then import clean `VerifiedAbsence` or `Hit` records with `fes meta sweep <id> --from-proviso <path>` (or `--from-proviso -` from stdin).
@@ -23,8 +23,8 @@ Use `fes` (or `fes2`) directly from the shell. Output defaults to JSON when pipe
 ## Exit Codes
 
 - `0`: Healthy success (including zero-hit `fes query` and warning-only `fes lint`).
-- `1`: Domain refusal (`NOT_FOUND`, `CONFLICT`, `PERMISSION_DENIED`, `VALIDATION_FAILED`).
-- `2`: Usage or invalid argument error.
+- `1`: Domain refusal (`NOT_FOUND`, `CONFLICT`, `PERMISSION_DENIED`, `VALIDATION_FAILED`), including `fes lint` when no KB in scope could be read.
+- `2`: Usage or invalid argument error, including a `-C` directory that does not exist.
 - `3`: Operational I/O or index error.
 - `4`: `LEASE_HELD` (claim race lost; pick another ready item).
 - `5`: Lint or artifact integrity findings (`fes lint` or `fes artifact verify` with `error_count > 0`; use `fes lint --json || true` to inspect findings).
