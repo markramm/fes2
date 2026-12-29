@@ -63,13 +63,13 @@ struct RebuildAcc<'a> {
 }
 
 /// Returns `true` when `rec` is an `inlined` marker (`kind == "work_log"` and `verdict == "inlined"`).
-pub(crate) fn is_inlined_marker(rec: &MetaRecord) -> bool {
+fn is_inlined_marker(rec: &MetaRecord) -> bool {
     rec.kind == MetaKind::WorkLog && rec.verdict.as_deref() == Some("inlined")
 }
 
 /// Returns indices in `active` retired by a later `inlined` marker's `data.inlined` plain string IDs.
 /// Non-string entries in `data.inlined` are ignored per ADR-0055 §3.2.
-pub(crate) fn collect_inlined_record_indices(active: &[MetaRecord]) -> BTreeSet<usize> {
+fn collect_inlined_record_indices(active: &[MetaRecord]) -> BTreeSet<usize> {
     let mut retired = BTreeSet::new();
     for (marker_idx, rec) in active.iter().enumerate() {
         if !is_inlined_marker(rec) {
@@ -89,6 +89,29 @@ pub(crate) fn collect_inlined_record_indices(active: &[MetaRecord]) -> BTreeSet<
         }
     }
     retired
+}
+
+/// Returns the records still in force, in line order: those after the latest delete boundary that
+/// are not internal, not `inlined` markers, and not retired by a marker or by `supersedes`.
+/// See ADR-0055 §3.2.
+pub fn live_meta_records(records: &[MetaRecord]) -> Vec<&MetaRecord> {
+    let active = active_records_after_delete(records);
+    let superseded: BTreeSet<&str> = active
+        .iter()
+        .filter_map(|r| r.supersedes.as_deref())
+        .collect();
+    let inlined = collect_inlined_record_indices(active);
+    active
+        .iter()
+        .enumerate()
+        .filter(|(idx, r)| {
+            !is_internal_meta_record(r)
+                && !is_inlined_marker(r)
+                && !inlined.contains(idx)
+                && !superseded.contains(r.id.as_str())
+        })
+        .map(|(_, r)| r)
+        .collect()
 }
 
 fn partition_specs(declared: &[MetaFieldDecl]) -> PartitionedSpecs {

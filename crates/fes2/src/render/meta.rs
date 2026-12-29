@@ -454,11 +454,12 @@ pub(crate) fn render_neighbors_text(n: &NeighborsOutcome) -> String {
 pub(crate) fn render_meta_inline_text(m: &MetaInlineOutcome) -> String {
     let kbs: Vec<String> = m.kbs_processed.iter().map(|k| s_in(k)).collect();
     let mut lines = vec![format!(
-        "[{}] meta inline (dry_run={}): scanned={} updated={} kbs=[{}]",
+        "[{}] meta inline (dry_run={}): scanned={} updated={} records_written={} kbs=[{}]",
         s_in(&m.library),
         m.dry_run,
         m.entries_scanned,
         m.entries_updated,
+        m.meta_records_written,
         kbs.join(", ")
     )];
     if !m.inlined_fields.is_empty() {
@@ -501,10 +502,11 @@ pub(crate) fn render_meta_inline_markdown(m: &MetaInlineOutcome) -> String {
         format!("## Meta Inline (`{}`)", s_in(&m.library)),
         String::new(),
         format!(
-            "- Dry run: `{}` | Scanned: {} | Updated: {} | KBs: `{}`",
+            "- Dry run: `{}` | Scanned: {} | Updated: {} | Records written: {} | KBs: `{}`",
             m.dry_run,
             m.entries_scanned,
             m.entries_updated,
+            m.meta_records_written,
             kbs.join("`, `")
         ),
     ];

@@ -4,7 +4,7 @@
 
 use crate::jcs::{compute_field_value_hash, compute_item_value_hash};
 use crate::meta::decl::MetaFieldDecl;
-use crate::meta::kb_meta::{collect_inlined_record_indices, is_inlined_marker};
+use crate::meta::kb_meta::live_meta_records;
 pub use crate::meta::ledger::{
     active_records_after_delete, is_delete_boundary_record, parse_meta_jsonl_bytes_tolerant,
     parse_meta_jsonl_tolerant, ParsedMetaLedger, SkippedMetaLine,
@@ -25,6 +25,17 @@ pub struct MetaRebuildDiagnostic {
     pub reason: String,
 }
 
+/// One declared value that a record in force gives, whether or not a later record replaces it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MetaAttachment {
+    pub record_id: String,
+    pub field: String,
+    /// The item's position, for a value that belongs to a list item.
+    pub item_index: Option<usize>,
+    /// The path of the sub-key, empty for a whole field.
+    pub subkey: Vec<String>,
+}
+
 /// Result of canonical `rebuild_meta_fields` over frontmatter + `.kb/meta/` records.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct RebuiltMetaFields {
@@ -33,6 +44,21 @@ pub struct RebuiltMetaFields {
     pub stale_records: Vec<MetaRebuildDiagnostic>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub orphaned_records: Vec<MetaRebuildDiagnostic>,
+    /// Which records gave the rebuilt values. Internal: never serialized.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub attachments: Vec<MetaAttachment>,
+}
+
+impl RebuiltMetaFields {
+    fn attach(&mut self, rec: &MetaRecord, field: &str, item: Option<usize>, subkey: &[String]) {
+        self.attachments.push(MetaAttachment {
+            record_id: rec.id.clone(),
+            field: field.to_owned(),
+            item_index: item,
+            subkey: subkey.to_vec(),
+        });
+    }
 }
 
 /// Extracts a trimmed non-empty string key from a JSON scalar (`String` or `Number`).
@@ -101,23 +127,7 @@ pub fn rebuild_meta_fields(
     if declared.is_empty() {
         return out;
     }
-    let active = active_records_after_delete(records);
-    let superseded: BTreeSet<&str> = active
-        .iter()
-        .filter_map(|r| r.supersedes.as_deref())
-        .collect();
-    let inlined_indices = collect_inlined_record_indices(active);
-    let live: Vec<&MetaRecord> = active
-        .iter()
-        .enumerate()
-        .filter(|(idx, r)| {
-            !is_internal_meta_record(r)
-                && !is_inlined_marker(r)
-                && !inlined_indices.contains(idx)
-                && !superseded.contains(r.id.as_str())
-        })
-        .map(|(_, r)| r)
-        .collect();
+    let live = live_meta_records(records);
 
     let mut whole_fields = BTreeSet::new();
     let mut list_splits: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -190,6 +200,9 @@ fn rebuild_whole_field(
     }
     if matched.is_empty() {
         return;
+    }
+    for (_, rec) in &matched {
+        out.attach(rec, field, None, &[]);
     }
 
     let has_explicit_indices = matched.iter().any(|(_, r)| record_list_index(r).is_some());
@@ -369,6 +382,7 @@ fn rebuild_list_split_field(
                         }
                         if let Some(val) = rec.data.get(subkey) {
                             if !val.is_null() {
+                                out.attach(rec, field, Some(idx), std::slice::from_ref(subkey));
                                 obj.insert(subkey.clone(), val.clone());
                             }
                         }
@@ -434,15 +448,11 @@ fn rebuild_object_split_field(
     let mut merged_any = false;
 
     for path in subkey_paths {
-        if frontmatter
+        // The file wins on presence, including an explicit `null`. See ADR-0055.
+        let in_file = frontmatter
             .get(field)
             .and_then(|v| get_nested_key(v, path))
-            .is_some()
-        {
-            // File wins on presence (including explicit `null`), so these records are history and
-            // not stale. `meta inline` leaves them behind this way. See ADR-0055.
-            continue;
-        }
+            .is_some();
         let joined = path.join(".");
         let full_key = format!("{field}.{joined}");
         for rec in live {
@@ -466,9 +476,13 @@ fn rebuild_object_split_field(
                     continue;
                 }
             }
+            if in_file {
+                continue;
+            }
             let leaf = path.last().map(String::as_str).unwrap_or("");
             if let Some(val) = rec.data.get("value").or_else(|| rec.data.get(leaf)) {
                 if !val.is_null() {
+                    out.attach(rec, field, None, path);
                     insert_nested_key(&mut rebuilt, path, val.clone());
                     merged_any = true;
                 }

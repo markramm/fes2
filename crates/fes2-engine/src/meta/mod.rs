@@ -1,6 +1,7 @@
 //! Appends to and reads the `.kb/meta/*.jsonl` ledgers: verifications, comments, resolutions and stale diffs.
 
 pub(crate) mod inline;
+pub(crate) mod inline_ledger;
 pub(crate) mod proviso;
 pub(crate) mod proviso_common;
 pub(crate) mod proviso_sweep;

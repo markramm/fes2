@@ -5,10 +5,10 @@
 //! frontmatter that parses to the same YAML value as before. See ADR-0055.
 
 use crate::authz::ScopedLibrary;
-use crate::files::atomic::atomic_write_str;
 use crate::files::copy::copy_non_entry_files;
 use crate::files::lock::KbWriteLock;
 use crate::library::KbHandle;
+use crate::meta::inline_ledger::{ledger_with, settle_values_already_back, settle_values_back};
 use crate::meta::require_supported_meta_format_for_write;
 use crate::migrate::io::{
     copy_existing_meta_files, resolve_contained_dest_dir, write_library_toml_entries,
@@ -17,12 +17,15 @@ use crate::migrate::walk::{collect_markdown_files, diff_label};
 use crate::migrate::DiscoveredKb;
 use crate::read::locate_entry;
 use crate::undo_log::UndoLog;
-use crate::write::paths::resolve_contained_md_path;
+use crate::write::paths::{
+    read_meta_file_bytes_safe, resolve_contained_md_path, resolve_meta_file_for_write,
+};
 use fes2_index::SqliteIndex;
 use fes2_model::{
-    compute_field_value_hash, parse_meta_jsonl_bytes_tolerant, rebuild_meta_fields, Capability,
-    EntryId, ErrorCode, FesError, KbSchema, MetaFieldDecl, MetaInlineOutcome, MetaInlineRequest,
-    MetaRebuildDiagnostic, MetaRecord, MigrateOutcome, MigrateRequest, PatchOp,
+    compute_field_value_hash, live_meta_records, parse_meta_jsonl_bytes_tolerant,
+    rebuild_meta_fields, Capability, EntryId, ErrorCode, FesError, KbSchema, MetaFieldDecl,
+    MetaInlineOutcome, MetaInlineRequest, MetaRebuildDiagnostic, MetaRecord, MigrateOutcome,
+    MigrateRequest, PatchOp,
 };
 use fes2_patch::{apply_patch_ops, parse_entry_lenient, render_unified_diff};
 use serde_json::{Map, Value};
@@ -34,6 +37,9 @@ pub struct InlineEntryResult {
     pub content: String,
     pub changed: bool,
     pub inlined_fields: Vec<String>,
+    /// Records to append to the ledger, after `content` is written (ADR-0055 3.2, rules 2 and 4).
+    pub ledger_records: Vec<MetaRecord>,
+    /// Records that are stale or orphaned once `content` and `ledger_records` are written.
     pub stale_records: Vec<MetaRebuildDiagnostic>,
     pub orphaned_records: Vec<MetaRebuildDiagnostic>,
 }
@@ -46,44 +52,43 @@ pub fn inline_entry_markdown(
     records: &[MetaRecord],
     declared: &[MetaFieldDecl],
 ) -> Result<InlineEntryResult, FesError> {
+    let mut res = InlineEntryResult {
+        content: raw_str.to_owned(),
+        changed: false,
+        inlined_fields: Vec::new(),
+        ledger_records: Vec::new(),
+        stale_records: Vec::new(),
+        orphaned_records: Vec::new(),
+    };
     if declared.is_empty() || records.is_empty() {
-        return Ok(InlineEntryResult {
-            content: raw_str.to_owned(),
-            changed: false,
-            inlined_fields: Vec::new(),
-            stale_records: Vec::new(),
-            orphaned_records: Vec::new(),
-        });
+        return Ok(res);
     }
-    let parsed = parse_entry_lenient(raw_str, entry_id)?;
-    let mut fields = parsed.fields.clone();
-    restore_mappings_removed_by_migrate(&mut fields, records, declared)?;
-    let rebuilt = rebuild_meta_fields(&fields, records, declared);
+    let mut file = parse_entry_lenient(raw_str, entry_id)?.fields;
+    let mut ledger = records.to_vec();
+    ledger.extend(settle_values_already_back(&file, records, declared));
+
+    let mut base = file.clone();
+    restore_mappings_removed_by_migrate(&mut base, &ledger, declared)?;
     let mut ops = Vec::new();
-    let mut inlined_fields = Vec::new();
-    for (field, val) in rebuilt.fields {
-        if fields.get(&field) != Some(&val) {
-            inlined_fields.push(field.clone());
+    for (field, val) in rebuild_meta_fields(&base, &ledger, declared).fields {
+        if base.get(&field) != Some(&val) {
+            res.inlined_fields.push(field.clone());
             ops.push(PatchOp::Set { field, value: val });
         }
     }
-    if ops.is_empty() {
-        return Ok(InlineEntryResult {
-            content: raw_str.to_owned(),
-            changed: false,
-            inlined_fields,
-            stale_records: rebuilt.stale_records,
-            orphaned_records: rebuilt.orphaned_records,
-        });
+    if !ops.is_empty() {
+        let patched = apply_patch_ops(raw_str, &ops)?;
+        res.content = patched.content;
+        res.changed = patched.changed;
+        file = parse_entry_lenient(&res.content, entry_id)?.fields;
+        let settled = settle_values_back(&base, &file, &ledger, declared);
+        ledger.extend(settled);
     }
-    let patched = apply_patch_ops(raw_str, &ops)?;
-    Ok(InlineEntryResult {
-        content: patched.content,
-        changed: patched.changed,
-        inlined_fields,
-        stale_records: rebuilt.stale_records,
-        orphaned_records: rebuilt.orphaned_records,
-    })
+    let left = rebuild_meta_fields(&file, &ledger, declared);
+    res.stale_records = left.stale_records;
+    res.orphaned_records = left.orphaned_records;
+    res.ledger_records = ledger.split_off(records.len());
+    Ok(res)
 }
 
 /// Adds an empty mapping for each one an earlier `fes migrate` removed after moving out every key.
@@ -106,7 +111,7 @@ fn restore_mappings_removed_by_migrate(
             continue;
         }
         let empty_hash = compute_field_value_hash(field, &empty)?;
-        let removed = records.iter().any(|r| {
+        let removed = live_meta_records(records).iter().any(|r| {
             r.author == "fes-migrate"
                 && r.target.strip_prefix("field:") == Some(field.as_str())
                 && r.value_hash.as_deref() == Some(empty_hash.as_str())
@@ -139,7 +144,7 @@ pub fn exec_meta_inline(
         require_supported_meta_format_for_write(handle)?;
         outcome.kbs_processed.push(handle.name().to_owned());
         inline_single_entry(handle, &clean_id, &rel_path, req.dry_run, &mut outcome)?;
-        if !req.dry_run && outcome.entries_updated > 0 {
+        if !req.dry_run && outcome.meta_records_written + outcome.entries_updated > 0 {
             index.sync_kb(&handle.as_disk_source())?;
         }
         return Ok(outcome);
@@ -172,7 +177,7 @@ pub fn exec_meta_inline(
             &mut md_files,
         )?;
         md_files.sort();
-        let before_updated = outcome.entries_updated;
+        let written_before = outcome.meta_records_written + outcome.entries_updated;
         for rel_pb in md_files {
             let rel_str = rel_pb.to_string_lossy().replace('\\', "/");
             let raw = handle.read_entry_raw(&rel_str)?;
@@ -188,7 +193,7 @@ pub fn exec_meta_inline(
                 .to_owned();
             inline_single_entry(handle, &eid_str, &rel_str, req.dry_run, &mut outcome)?;
         }
-        if !req.dry_run && outcome.entries_updated > before_updated {
+        if !req.dry_run && outcome.meta_records_written + outcome.entries_updated > written_before {
             index.sync_kb(&handle.as_disk_source())?;
         }
     }
@@ -228,23 +233,56 @@ fn inline_single_entry(
             skipped.error
         ));
     }
-    let res = inline_entry_markdown(clean_id, &raw, &ledger.active_records, &declared)?;
-    outcome.stale_records.extend(res.stale_records);
-    outcome.orphaned_records.extend(res.orphaned_records);
-    if !res.changed {
+    let mut res = inline_entry_markdown(clean_id, &raw, &ledger.active_records, &declared)?;
+    outcome.stale_records.append(&mut res.stale_records);
+    outcome.orphaned_records.append(&mut res.orphaned_records);
+    outcome.meta_records_written += res.ledger_records.len();
+    if res.changed {
+        outcome.entries_updated += 1;
+        for field in &res.inlined_fields {
+            *outcome.inlined_fields.entry(field.clone()).or_insert(0) += 1;
+        }
+        if dry_run {
+            outcome
+                .diffs
+                .push(render_unified_diff(rel_path, &raw, &res.content));
+        }
+    }
+    if dry_run || (!res.changed && res.ledger_records.is_empty()) {
         return Ok(());
     }
-    outcome.entries_updated += 1;
-    for field in res.inlined_fields {
-        *outcome.inlined_fields.entry(field).or_insert(0) += 1;
+    let mut undo = UndoLog::new();
+    match write_inlined_entry(handle, &eid, rel_path, &res, &mut undo) {
+        Ok(()) => {
+            undo.commit();
+            Ok(())
+        }
+        Err(err) => Err(undo.attach_rollback_to_error(err)),
     }
-    if dry_run {
-        outcome
-            .diffs
-            .push(render_unified_diff(rel_path, &raw, &res.content));
+}
+
+/// Writes the entry file first: if the run stops there, the next inline finds the values in the
+/// file and marks their records. The other order could retire a value the file never got.
+fn write_inlined_entry(
+    handle: &KbHandle,
+    eid: &EntryId,
+    rel_path: &str,
+    res: &InlineEntryResult,
+    undo: &mut UndoLog,
+) -> Result<(), FesError> {
+    let ledger = if res.ledger_records.is_empty() {
+        None
     } else {
+        let path = resolve_meta_file_for_write(handle, eid)?;
+        let raw = read_meta_file_bytes_safe(handle, eid)?.unwrap_or_default();
+        Some((path, ledger_with(&raw, &res.ledger_records)?))
+    };
+    if res.changed {
         let abs = resolve_contained_md_path(handle, rel_path, "inline")?;
-        atomic_write_str(&abs, &res.content)?;
+        undo.write_file_atomic(&abs, res.content.as_bytes())?;
+    }
+    if let Some((path, bytes)) = ledger {
+        undo.write_file_atomic(&path, &bytes)?;
     }
     Ok(())
 }
@@ -449,6 +487,19 @@ fn inline_one_migrate_entry(
     }
     if !req.dry_run && (!req.in_place || res.changed) {
         undo.write_file_atomic(&dest_dir.join(rel_pb), res.content.as_bytes())?;
+    }
+    outcome.meta_records_written += res.ledger_records.len();
+    if !req.dry_run && !res.ledger_records.is_empty() {
+        let filename = EntryId::parse_lenient(&eid_str)?.encoded_meta_filename();
+        let path = dest_dir.join(".kb").join("meta").join(filename);
+        crate::write::paths::refuse_case_variant_record(&path)?;
+        let ledger = std::fs::read(&path).map_err(|e| {
+            FesError::new(
+                ErrorCode::IoError,
+                format!("failed reading '{}': {e}", path.display()),
+            )
+        })?;
+        undo.write_file_atomic(&path, &ledger_with(&ledger, &res.ledger_records)?)?;
     }
     Ok(())
 }
