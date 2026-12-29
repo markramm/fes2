@@ -230,6 +230,8 @@ mod v1_compat;
 mod v1_compat_regressions;
 #[path = "../versioning_and_cli_help.rs"]
 mod versioning_and_cli_help;
+#[path = "../write_default_kb.rs"]
+mod write_default_kb;
 #[path = "../write_safety.rs"]
 mod write_safety;
 #[path = "../write_through_cli.rs"]
