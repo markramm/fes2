@@ -148,4 +148,4 @@ When you move an entry with `fes move <id> <new-path>`, FeS2 rewrites the body l
 - **Embedded assets** (`![[pic.png]]`) found in the folder the entry leaves.
 - **Files that link to the entry but are not indexed as entries**: a `README.md`, a file that is not UTF-8, or one with broken frontmatter.
 
-Reference definitions (`[x]: old.md`) and HTML links (`<a href="old.md">`, `<img src="a.png">`) are neither rewritten nor reported.
+Reference definitions (`[x]: old.md`) and HTML links (`<a href="old.md">`, `<img src="a.png">`) are neither rewritten nor reported. Nor are links from other entries with a `?query` after the Markdown file name (`[x](./old.md?y#z)`).
