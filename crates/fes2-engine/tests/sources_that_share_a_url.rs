@@ -282,3 +282,29 @@ fn inline_keeps_a_later_value_of_a_source_named_in_another_way() {
         assert_eq!(s1(&kb, "verified_by"), "new", "{}", kb.ledger());
     }
 }
+
+/// With an `item_id`, `source_ref` may be the evidence for the check, or absent.
+#[test]
+fn inline_keeps_a_later_value_whose_source_ref_is_not_the_source() {
+    for other in [json!("https://evidence.example.org/x"), Value::Null] {
+        for by_id_is_later in [true, false] {
+            let kb = Kb::new(&["sources[].verified"], WITH_ID);
+            let old = json!({"verified": true, "verified_by": "old"});
+            let new = json!({"verified_by": "new"});
+            let (id_first, id_second) = if by_id_is_later {
+                (None, Some("s1"))
+            } else {
+                (Some("s1"), None)
+            };
+            let mut records = [
+                record_of_s1("r-1", id_first, old),
+                record_of_s1("r-2", id_second, new),
+            ];
+            records[usize::from(by_id_is_later)]["source_ref"] = other.clone();
+            kb.write_ledger(&records);
+            kb.inline();
+            kb.declare(&["sources[].verified", "sources[].verified_by"]);
+            assert_eq!(s1(&kb, "verified_by"), "new", "{}", kb.ledger());
+        }
+    }
+}

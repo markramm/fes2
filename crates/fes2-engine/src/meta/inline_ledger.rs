@@ -6,9 +6,9 @@
 
 use crate::meta::next_meta_record_id;
 use fes2_model::{
-    closed_split_keys_for_field, compute_field_value_hash, get_nested_key, live_meta_records,
-    rebuild_meta_fields, remove_nested_key, same_record_item, FesError, MappingRecord,
-    MetaAttachment, MetaFieldDecl, MetaKind, MetaRecord,
+    closed_split_keys_for_field, compute_field_value_hash, find_record_item, get_nested_key,
+    live_meta_records, rebuild_meta_fields, remove_nested_key, FesError, ItemKeys, MappingRecord,
+    MetaAttachment, MetaFieldDecl, MetaKind, MetaRecord, RecordItem,
 };
 use fes2_patch::encode_meta_jsonl_line;
 use serde_json::Value;
@@ -204,11 +204,13 @@ fn restate_item_rest(
     later: &[&MetaRecord],
 ) -> Option<MetaRecord> {
     let item = after.get(&at.field)?.get(at.item_index?)?;
+    let keys = [ItemKeys::of(&at.field, item)];
     // A restatement goes to the end of the ledger, so it must not outrank a later record.
     let given_later = |sub: &str| {
         later.iter().any(|r| {
             source_key(r) == source_key(rec)
-                && same_record_item(&at.field, r, rec)
+                && find_record_item(&at.field, r, &keys, |_| r.value_hash == rec.value_hash)
+                    == RecordItem::Found(0)
                 && r.data.get(sub).is_some_and(|v| !v.is_null())
         })
     };
