@@ -165,6 +165,7 @@ fes query "rate policy" --mode semantic --rerank   # Cosine scan + cross-encoder
 ```
 
 - **Lazy ML initialization & model cache:** `get`, `patch`, `queue`, `sync` (without `--embed`), and `query --mode lexical` never initialize ONNX models. Semantic/hybrid queries and `sync --embed` cache ONNX weights in `$FES2_MODEL_CACHE_DIR`, `$XDG_CACHE_HOME/fes2/models/`, or `~/.cache/fes2/models/` (with temp fallback). Set `FES2_EMBEDDER=hash` for deterministic offline smoke runs without model downloads.
+- **Embedding cost:** `fes sync --embed` runs the model on the CPU, one passage (up to about 800 characters) at a time, so the model's memory does not grow with the KB. This repository's `kb/` (231 entries, 1,601 passages) took 13 seconds and peaked at 135 MB on an Apple silicon Mac with 16 GB; the first run also downloads the model. Each entry is saved when all its passages are done, so if a run is stopped, run the same command again and it embeds only the rest.
 - **Unembedded-KB honesty:** If any authorized KB in scope contains unembedded or modified entries, `--mode semantic` and `--mode hybrid` cap `match_verdict` at `weak` and list the unembedded counts in `not_searched` (`semantic_vectors:<kb> (<n> unembedded)`).
 - **Lean lexical-only builds (`--no-default-features`):** Reject `--mode semantic`, `--mode hybrid`, `--rerank`, and `sync --embed` with `INVALID_ARGUMENT` (exit code `2`).
 - **Running the loopback daemon (`fes2 serve`) safely:**
