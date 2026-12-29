@@ -75,6 +75,8 @@ mod meta_tolerant_and_delete_boundary;
 mod migrate;
 #[path = "../migrate_meta_ux.rs"]
 mod migrate_meta_ux;
+#[path = "../migrate_restates_records.rs"]
+mod migrate_restates_records;
 #[path = "../mounts_and_embeds.rs"]
 mod mounts_and_embeds;
 #[path = "../move_link_targets.rs"]
