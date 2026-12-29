@@ -2,9 +2,9 @@
 //! reports records whose hash no longer matches the file (stale) or whose target is gone
 //! (orphaned). See ADR-0055.
 
-use crate::error::FesError;
-use crate::jcs::{compute_item_value_hash, jcs_sha256_value_hash};
+use crate::jcs::{compute_field_value_hash, compute_item_value_hash};
 use crate::meta::decl::MetaFieldDecl;
+use crate::meta::kb_meta::{collect_inlined_record_indices, is_inlined_marker};
 pub use crate::meta::ledger::{
     active_records_after_delete, is_delete_boundary_record, parse_meta_jsonl_bytes_tolerant,
     parse_meta_jsonl_tolerant, ParsedMetaLedger, SkippedMetaLine,
@@ -106,9 +106,17 @@ pub fn rebuild_meta_fields(
         .iter()
         .filter_map(|r| r.supersedes.as_deref())
         .collect();
+    let inlined_indices = collect_inlined_record_indices(active);
     let live: Vec<&MetaRecord> = active
         .iter()
-        .filter(|r| !is_internal_meta_record(r) && !superseded.contains(r.id.as_str()))
+        .enumerate()
+        .filter(|(idx, r)| {
+            !is_internal_meta_record(r)
+                && !is_inlined_marker(r)
+                && !inlined_indices.contains(idx)
+                && !superseded.contains(r.id.as_str())
+        })
+        .map(|(_, r)| r)
         .collect();
 
     let mut whole_fields = BTreeSet::new();
@@ -188,22 +196,26 @@ fn rebuild_whole_field(
     let all_value_history =
         !has_explicit_indices && matched.iter().all(|(_, r)| r.data.contains_key("value"));
     if all_value_history {
-        // Whole-field history (see ADR-0055): `shape: "value"` marks a single
-        // non-list value (last line wins); otherwise collect `data.value` in line order.
-        // Unknown `data` keys (e.g. `data.restore`) are ignored.
-        if let Some((_, last_rec)) = matched.last() {
-            if last_rec.data.get("shape").and_then(Value::as_str) == Some("value") {
-                if let Some(val) = last_rec.data.get("value") {
-                    out.fields.insert(field.to_owned(), val.clone());
-                    return;
+        // Whole-field history (see ADR-0055): `shape: "value"` replaces earlier values;
+        // item records without `shape` append to a list and do not overwrite a non-list value.
+        let mut rebuilt: Option<Value> = None;
+        for (_, r) in &matched {
+            let Some(val) = r.data.get("value") else {
+                continue;
+            };
+            if r.data.get("shape").and_then(Value::as_str) == Some("value") {
+                rebuilt = Some(val.clone());
+            } else {
+                match rebuilt.as_mut() {
+                    None => rebuilt = Some(Value::Array(vec![val.clone()])),
+                    Some(Value::Array(items)) => items.push(val.clone()),
+                    Some(_) => {}
                 }
             }
         }
-        let items: Vec<Value> = matched
-            .iter()
-            .filter_map(|(_, r)| r.data.get("value").cloned())
-            .collect();
-        out.fields.insert(field.to_owned(), Value::Array(items));
+        if let Some(val) = rebuilt {
+            out.fields.insert(field.to_owned(), val);
+        }
     } else if has_explicit_indices {
         matched.sort_by_key(|(pos, r)| (record_list_index(r).unwrap_or(u64::MAX), *pos));
         let mut by_idx: BTreeMap<u64, Value> = BTreeMap::new();
@@ -403,22 +415,6 @@ pub fn extract_record_item_key(field: &str, rec: &MetaRecord) -> Option<String> 
     }
 }
 
-/// Computes the canonical remaining-object hash for an object field with declared dotted sub-keys
-/// stripped (so adding/editing declared sub-keys stays stable).
-pub fn compute_object_split_value_hash(
-    obj_val: Option<&Value>,
-    subkey_paths: &[Vec<String>],
-) -> Result<String, FesError> {
-    let mut base = match obj_val {
-        Some(Value::Object(map)) => Value::Object(map.clone()),
-        _ => Value::Object(Map::new()),
-    };
-    for path in subkey_paths {
-        remove_nested_key(&mut base, path);
-    }
-    jcs_sha256_value_hash(&base)
-}
-
 fn rebuild_object_split_field(
     field: &str,
     subkey_paths: &[Vec<String>],
@@ -426,7 +422,11 @@ fn rebuild_object_split_field(
     live: &[&MetaRecord],
     out: &mut RebuiltMetaFields,
 ) {
-    let expected_hash = compute_object_split_value_hash(frontmatter.get(field), subkey_paths).ok();
+    // A mapping has no closed split list, so its hash covers every key in the file (ADR-0055 §3.2).
+    let expected_hash = frontmatter
+        .get(field)
+        .filter(|v| v.is_object())
+        .and_then(|v| compute_field_value_hash(field, v).ok());
     let mut rebuilt = match frontmatter.get(field) {
         Some(Value::Object(map)) => Value::Object(map.clone()),
         _ => Value::Object(Map::new()),
@@ -434,6 +434,15 @@ fn rebuild_object_split_field(
     let mut merged_any = false;
 
     for path in subkey_paths {
+        if frontmatter
+            .get(field)
+            .and_then(|v| get_nested_key(v, path))
+            .is_some()
+        {
+            // File wins on presence (including explicit `null`), so these records are history and
+            // not stale. `meta inline` leaves them behind this way. See ADR-0055.
+            continue;
+        }
         let joined = path.join(".");
         let full_key = format!("{field}.{joined}");
         for rec in live {
@@ -451,21 +460,13 @@ fn rebuild_object_split_field(
                         item_key: None,
                         reason: format!(
                             "value_hash mismatch (recorded {vh}, current {})",
-                            expected_hash.as_deref().unwrap_or("unhashable")
+                            expected_hash.as_deref().unwrap_or("absent or unhashable")
                         ),
                     });
                     continue;
                 }
             }
             let leaf = path.last().map(String::as_str).unwrap_or("");
-            if frontmatter
-                .get(field)
-                .and_then(|fm_obj| get_nested_key(fm_obj, path))
-                .is_some()
-            {
-                // File wins on presence (including explicit `null`). See ADR-0055.
-                continue;
-            }
             if let Some(val) = rec.data.get("value").or_else(|| rec.data.get(leaf)) {
                 if !val.is_null() {
                     insert_nested_key(&mut rebuilt, path, val.clone());
@@ -475,7 +476,9 @@ fn rebuild_object_split_field(
         }
     }
 
-    if merged_any || frontmatter.contains_key(field) {
+    // Never return a mapping in place of a file value that is not one: inline would overwrite it.
+    let file_val = frontmatter.get(field);
+    if file_val.is_none_or(Value::is_object) && (merged_any || file_val.is_some()) {
         out.fields.insert(field.to_owned(), rebuilt);
     }
 }
