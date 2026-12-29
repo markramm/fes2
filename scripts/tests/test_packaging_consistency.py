@@ -16,7 +16,7 @@ RELEASE_YML = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(en
 INSTALL_SH = (REPO_ROOT / "scripts" / "install.sh").read_text(encoding="utf-8")
 ACTION_YML = (REPO_ROOT / ".github" / "actions" / "fes-lint" / "action.yml").read_text(encoding="utf-8")
 FORMULA = (REPO_ROOT / "Formula" / "fes2.rb").read_text(encoding="utf-8")
-SURFACES_TOML = (REPO_ROOT / "crates" / "fes2-surfaces" / "Cargo.toml").read_text(encoding="utf-8")
+SURFACES_TOML = (REPO_ROOT / "crates" / "fes2" / "Cargo.toml").read_text(encoding="utf-8")
 RENDERER = REPO_ROOT / "scripts" / "render-homebrew-formula.py"
 
 

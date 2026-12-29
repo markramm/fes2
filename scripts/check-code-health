@@ -18,7 +18,7 @@ ALLOWED_INTERNAL_DEPS: dict[str, set[str]] = {
     "fes2-protocols": {"fes2-model", "fes2-patch"},
     "fes2-index": {"fes2-model", "fes2-patch", "fes2-protocols"},
     "fes2-engine": {"fes2-model", "fes2-patch", "fes2-index", "fes2-protocols"},
-    "fes2-surfaces": {"fes2-model", "fes2-engine"},
+    "fes2": {"fes2-model", "fes2-engine"},
 }
 
 FORBIDDEN_EXTERNAL_DEPS: dict[str, set[str]] = {
@@ -26,7 +26,7 @@ FORBIDDEN_EXTERNAL_DEPS: dict[str, set[str]] = {
     "fes2-patch": {"rusqlite", "clap", "notify"},
     "fes2-protocols": {"rusqlite"},
     "fes2-engine": {"rusqlite"},
-    "fes2-surfaces": {"rusqlite"},
+    "fes2": {"rusqlite"},
 }
 
 

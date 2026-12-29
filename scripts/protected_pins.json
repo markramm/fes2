@@ -24,14 +24,14 @@
     }
   },
   "guards": [
-    "crates/fes2-surfaces/tests/security_daemon_hardening.rs",
-    "crates/fes2-surfaces/tests/security_daemon_edge_cases.rs",
-    "crates/fes2-surfaces/tests/security_regressions_daemon.rs",
-    "crates/fes2-surfaces/tests/authz_seam_integration.rs",
-    "crates/fes2-surfaces/tests/write_safety.rs",
-    "crates/fes2-surfaces/tests/sigkill_crash.rs",
-    "crates/fes2-surfaces/tests/cache_gc.rs",
-    "crates/fes2-surfaces/tests/daemon_sse_authz.rs",
+    "crates/fes2/tests/security_daemon_hardening.rs",
+    "crates/fes2/tests/security_daemon_edge_cases.rs",
+    "crates/fes2/tests/security_regressions_daemon.rs",
+    "crates/fes2/tests/authz_seam_integration.rs",
+    "crates/fes2/tests/write_safety.rs",
+    "crates/fes2/tests/sigkill_crash.rs",
+    "crates/fes2/tests/cache_gc.rs",
+    "crates/fes2/tests/daemon_sse_authz.rs",
     "crates/fes2-engine/tests/security_containment_and_authz.rs",
     "crates/fes2-engine/tests/security_regressions.rs",
     "crates/fes2-index/tests/rebuild_oracle.rs",
@@ -40,17 +40,17 @@
   ],
   "goldens": [
     "tests/conformance/meta/**/*.json",
-    "crates/fes2-surfaces/tests/meta_format_conformance.rs",
-    "crates/fes2-surfaces/tests/meta_format_conformance_convert/mod.rs",
-    "crates/fes2-surfaces/tests/param_parity_matrix.rs",
+    "crates/fes2/tests/meta_format_conformance.rs",
+    "crates/fes2/tests/meta_format_conformance_convert/mod.rs",
+    "crates/fes2/tests/param_parity_matrix.rs",
     "docs/json-contracts.md",
     "docs/meta-format.md"
   ],
   "contract_tests": [
-    "crates/fes2-surfaces/tests/http_ui_surface.rs",
-    "crates/fes2-surfaces/tests/http_regressions.rs",
-    "crates/fes2-surfaces/tests/proviso_contract_integration.rs",
-    "crates/fes2-surfaces/tests/versioning_and_cli_help.rs",
+    "crates/fes2/tests/http_ui_surface.rs",
+    "crates/fes2/tests/http_regressions.rs",
+    "crates/fes2/tests/proviso_contract_integration.rs",
+    "crates/fes2/tests/versioning_and_cli_help.rs",
     "scripts/check-code-health"
   ],
   "ratchets": []

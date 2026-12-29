@@ -23,7 +23,7 @@ echo "[pre-push] cargo test --workspace --no-default-features"
 cargo test --workspace --no-default-features
 
 echo "[pre-push] fes -C kb lint (via built --no-default-features binary)"
-cargo run -q --no-default-features -p fes2-surfaces --bin fes -- -C kb lint --format text
+cargo run -q --no-default-features -p fes2 --bin fes -- -C kb lint --format text
 
 if [[ "${FES2_PREPUSH_FULL:-0}" == "1" ]]; then
   echo "[pre-push] cargo clippy --workspace --all-targets -- -D warnings (default features)"

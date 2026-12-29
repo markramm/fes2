@@ -67,14 +67,14 @@ curl -fsSL https://raw.githubusercontent.com/markramm/fes2/main/scripts/install.
 # curl -fsSL https://raw.githubusercontent.com/markramm/fes2/main/scripts/install.sh | sh -s -- --variant lexical
 
 # 2. Or via cargo-binstall (prebuilt binary without compiling)
-cargo binstall --git https://github.com/markramm/fes2 fes2-surfaces
+cargo binstall --git https://github.com/markramm/fes2 fes2
 
 # 3. Or via Homebrew (add --HEAD to build the latest source instead; requires Rust)
 brew tap markramm/fes2 https://github.com/markramm/fes2
 brew install markramm/fes2/fes2
 
 # 4. Or build from source (requires Rust 1.89+ and a C toolchain for bundled SQLite)
-cargo install --locked --git https://github.com/markramm/fes2 fes2-surfaces
+cargo install --locked --git https://github.com/markramm/fes2 fes2
 ```
 
 Intel Macs have no prebuilt binary, because the ONNX runtime has no Intel Mac build. Use option 3 with `--HEAD`, or option 4 with `--no-default-features`; both leave out semantic search. On Linux the semantic build needs glibc 2.39 (Ubuntu 24.04, Debian 13); the lexical build runs from glibc 2.35 (Ubuntu 22.04, Debian 12).

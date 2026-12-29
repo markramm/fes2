@@ -1,0 +1,51 @@
+[package]
+name = "fes2"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+exclude.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "CLI (fes2/fes), loopback REST+SSE daemon, and MCP server surfaces for the FeS2 knowledge engine."
+default-run = "fes2"
+autotests = false
+
+[lints]
+workspace = true
+
+[features]
+default = ["semantic"]
+semantic = ["fes2-engine/semantic"]
+
+[[bin]]
+name = "fes2"
+path = "src/bin/fes2.rs"
+
+[[bin]]
+name = "fes"
+path = "src/bin/fes.rs"
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
+[dependencies]
+chrono.workspace = true
+clap.workspace = true
+fes2-engine.workspace = true
+fes2-model.workspace = true
+getrandom.workspace = true
+notify.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/fes2-v{ version }-{ target }-semantic-binstall.tar.xz"
+pkg-fmt = "txz"
+bin-dir = "fes2-v{ version }-{ target }-semantic/{ bin }{ binary-ext }"

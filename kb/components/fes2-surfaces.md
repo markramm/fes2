@@ -1,10 +1,10 @@
 ---
 id: fes2-surfaces
-title: "fes2-surfaces: the CLI, daemon, MCP server and output rendering that people and agents use"
+title: "fes2: the CLI, daemon, MCP server and output rendering that people and agents use"
 type: component
 summary: "Turns CLI arguments, HTTP requests and MCP tool calls into engine requests and renders the outcomes; it never opens the index itself."
 kind: crate
-repo_path: "crates/fes2-surfaces"
+repo_path: crates/fes2
 owner: core
 implements:
   - adr-0003
@@ -23,7 +23,7 @@ tags:
   - lsp
 ---
 
-# `fes2-surfaces`
+# `fes2` (the surfaces crate)
 
 Everything a person or an agent touches: the `fes` and `fes2` binaries, the `fes serve` daemon with its HTTP server and Unix socket, the MCP server, output rendering, and agent setup. Each surface turns its input into a `Request`, hands it to `fes2-engine`, and renders the `Outcome` that comes back. The crate depends on `fes2-model` and `fes2-engine` and has no SQLite dependency, so it never opens the index itself. A few commands touch files on their own: `fes adopt` scans a folder, `fes edit` reads the file back after the editor closes, `fes meta merge-driver` merges ledger files for git, the asset routes serve non-entry files, and the setup commands write agent configuration.
 
@@ -40,7 +40,7 @@ Everything a person or an agent touches: the `fes` and `fes2` binaries, the `fes
 
 ## Layout
 
-All paths are under `crates/fes2-surfaces/src/`.
+All paths are under `crates/fes2/src/`.
 
 - `lib.rs`: `run_cli`, which parses arguments, picks the output format and dispatches.
 - `bin/`: the `fes` and `fes2` binaries, which both call `run_cli`.
@@ -54,7 +54,7 @@ All paths are under `crates/fes2-surfaces/src/`.
 
 ## Where to start reading
 
-Paths are again under `crates/fes2-surfaces/src/`.
+Paths are again under `crates/fes2/src/`.
 
 1. `lib.rs`: follow `run_cli_from` from argument parsing to an exit code.
 2. `cli/convert.rs`: `into_engine_request` shows how each subcommand becomes a `Request`.

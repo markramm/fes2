@@ -148,7 +148,7 @@ jobs:
             EXTRA_ARGS+=(--no-default-features)
           fi
           cargo build --release --locked \
-            -p fes2-surfaces \
+            -p fes2 \
             --target "${TARGET}" \
             --bin fes \
             ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}

@@ -1,0 +1,1 @@
+The installable crate is now `fes2` (it was `fes2-surfaces`), so it has the same name as the binary: `cargo install --locked --git https://github.com/markramm/fes2 fes2`, and likewise for `cargo binstall`. The crate's folder moved from `crates/fes2-surfaces` to `crates/fes2`. The `v0.1.0` tag still uses the old name.

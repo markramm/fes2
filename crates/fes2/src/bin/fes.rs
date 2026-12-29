@@ -1,0 +1,5 @@
+//! The `fes` binary. It calls `fes2::run_cli` and exits with the code that returns.
+
+fn main() {
+    std::process::exit(fes2::run_cli());
+}

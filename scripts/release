@@ -190,13 +190,13 @@ def check_version_alignment(repo_root: pathlib.Path, target_version: str) -> dic
             verified.append(f"docs/api-versioning.md={target_version}")
 
     # CLI version constant (optional)
-    cli_ver_rs = repo_root / "crates" / "fes2-surfaces" / "src" / "cli_version.rs"
+    cli_ver_rs = repo_root / "crates" / "fes2" / "src" / "cli_version.rs"
     if cli_ver_rs.is_file():
         cli_text = cli_ver_rs.read_text(encoding="utf-8")
         if 'env!("CARGO_PKG_VERSION")' in cli_text:
             verified.append("cli_version.rs=CARGO_PKG_VERSION")
         else:
-            mismatches.append('crates/fes2-surfaces/src/cli_version.rs: expected env!("CARGO_PKG_VERSION")')
+            mismatches.append('crates/fes2/src/cli_version.rs: expected env!("CARGO_PKG_VERSION")')
 
     if mismatches:
         return {
