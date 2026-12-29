@@ -220,7 +220,7 @@ Because the entire closed split-list is excluded, editing `kb.yaml`'s `meta_fiel
 ### 5.2 Deterministic `rebuild_meta_fields(frontmatter, records, declared)` and `kb_meta`
 
 1. Slice `records` to only records strictly after the latest `"deleted"` boundary.
-2. Filter out internal records, `inlined` markers and earlier records named by a plain string ID in an `inlined` marker's `data.inlined`, and superseded records (all of which read as `history`).
+2. Skip internal records (`v1_snapshot`, `_`-prefixed, delete boundaries); retire `inlined` markers, earlier records named by a plain string ID in an `inlined` marker's `data.inlined`, and superseded records as `history`.
 3. **Whole declared fields (`<field>`):**
    - Select active records with `data.source_key == field` (or `target == "field:<field>"` when `source_key` absent).
    - **File wins (`both` + `history`):** When the entry file carries `<field>` (including an explicit `null`), the file's value wins, `<field>` is reported under `both`, and the overridden ledger record is reported as `history` (never `current`).
@@ -240,7 +240,7 @@ Because the entire closed split-list is excluded, editing `kb.yaml`'s `meta_fiel
      - Extract item key (`source_ref` for `sources`, `data.item_id` for `claims`/others). If missing, not found in current frontmatter list, or ambiguous (duplicate key without distinct `id:`), report once as **orphaned** and exclude.
      - Compute `expected = compute_item_value_hash(field, current_item)`.
      - If `record.value_hash != expected`, report as **stale** and exclude (NEVER apply stale sub-keys as current!).
-     - If fresh, merge each declared `subkey` present in `record.data` into the corresponding rebuilt item. Whenever the file item already carries `subkey` (including explicit `null`), the file's value wins: `<field>[<idx>].<subkey>` is reported under `both`, the record is reported under `history`, and any other non-overridden sub-keys on the same record still attach.
+     - If fresh, merge each declared `subkey` present in `record.data` into the corresponding rebuilt item (`rebuild_meta_fields` omits explicit `null` sub-key values; `kb_meta` preserves them). Whenever the file item already carries `subkey` (including explicit `null`), the file's value wins: `<field>[<idx>].<subkey>` is reported under `both`, the record is reported under `history`, and any other non-overridden sub-keys on the same record still attach.
    - **Unknown != `false`:** If a declared split sub-key has no fresh meta record (and is absent in frontmatter), **omit the key completely**. Never fabricate `false` or `"unverified"`.
 5. **Dotted object sub-keys (`<field>.<subkey>`):**
    - Compute `expected` over `frontmatter[field]` with declared sub-keys stripped (or `{}` if absent).

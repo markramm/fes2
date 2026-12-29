@@ -7,7 +7,8 @@
 //! - `fields` contains only values rebuilt from `.kb/meta/`, never file values.
 //! - A key present in the file wins over ledger records, even when its value is an explicit
 //!   `null`; the field is then reported in `both`.
-//! - Whole-field history collects `data.value` in line order (leaving room for optional `shape`).
+//! - Whole-field records with `data.shape == "value"` replace earlier values; item records without
+//!   `shape` append in line order (or read as `history` without replacing a non-list value).
 //! - Unattached, stale, orphaned, duplicate, current, history, and unknown states are classified
 //!   explicitly without fabricating defaults.
 //!
@@ -19,8 +20,8 @@ use crate::jcs::{
 use crate::meta::decl::MetaFieldDecl;
 use crate::meta::ledger::active_records_after_delete;
 use crate::meta::rebuild::{
-    extract_item_id, extract_source_ref, get_nested_key, insert_nested_key,
-    is_internal_meta_record, value_as_key_str,
+    compute_object_split_value_hash, extract_item_id, extract_source_ref, get_nested_key,
+    insert_nested_key, is_internal_meta_record, value_as_key_str,
 };
 use crate::meta::{MetaKind, MetaRecord};
 use schemars::JsonSchema;
@@ -343,21 +344,18 @@ fn process_list_split_record(acc: &mut RebuildAcc<'_>, sk: &str, rec: &MetaRecor
 
 fn process_map_split_record(acc: &mut RebuildAcc<'_>, sk: &str, rec: &MetaRecord) {
     let Some(recorded_hash) = rec.value_hash.as_deref() else {
-        acc.out.history.push(rec.id.clone());
+        push_unique(&mut acc.out.history, rec.id.clone());
         return;
     };
-    let Some(file_val @ Value::Object(_)) = acc.frontmatter.get(sk) else {
-        acc.out.stale.push(rec.id.clone());
+    let Some(paths) = acc.spec.map_subkeys.get(sk) else {
         return;
     };
-    let current_hash = compute_field_value_hash(sk, file_val).ok();
+    let file_val = acc.frontmatter.get(sk);
+    let current_hash = compute_object_split_value_hash(file_val, paths).ok();
     if current_hash.as_deref() != Some(recorded_hash) {
         acc.out.stale.push(rec.id.clone());
         return;
     }
-    let Some(paths) = acc.spec.map_subkeys.get(sk) else {
-        return;
-    };
     let mut overridden = false;
     for path in paths {
         let joined = path.join(".");
@@ -369,7 +367,7 @@ fn process_map_split_record(acc: &mut RebuildAcc<'_>, sk: &str, rec: &MetaRecord
         let Some(val) = val else {
             continue;
         };
-        if get_nested_key(file_val, path).is_some() {
+        if file_val.is_some_and(|fv| get_nested_key(fv, path).is_some()) {
             push_unique(&mut acc.out.both, format!("{sk}.{joined}"));
             overridden = true;
             continue;

@@ -3,9 +3,9 @@
 #![allow(clippy::expect_used, clippy::panic)]
 
 use fes2_model::{
-    encode_meta_filename_str, ledger_casefold_key, parse_and_validate_meta_field_list,
-    parse_meta_jsonl_tolerant, parse_yaml12_frontmatter, read_adr0055_ledger_name, rebuild_kb_meta,
-    LedgerNameKind,
+    compute_object_split_value_hash, encode_meta_filename_str, ledger_casefold_key,
+    parse_and_validate_meta_field_list, parse_meta_jsonl_tolerant, parse_yaml12_frontmatter,
+    read_adr0055_ledger_name, rebuild_kb_meta, rebuild_meta_fields, LedgerNameKind,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -274,10 +274,79 @@ fn superseded_record_is_history_on_declarable_field() {
     let got = rebuild_kb_meta(&fm, &body, &parsed.all_records, &decls);
     assert_eq!(got.history, vec!["r-1"]);
     assert!(got.stale.is_empty());
+    assert!(got.current.is_empty());
+    assert!(got.orphaned.is_empty());
+    assert!(got.duplicates.is_empty());
+    assert!(got.both.is_empty());
+    assert!(got.unknown.is_empty());
     assert_eq!(
         serde_json::to_value(&got.fields).expect("fields"),
         serde_json::json!({
             "claims": [{ "outcome": "verified", "checked": "2026-02-03" }]
+        })
+    );
+}
+
+#[test]
+fn map_split_file_override_reports_both_and_history_and_attaches_siblings() {
+    let entry_raw = "---\nid: e1\ntype: claim\ntitle: Map Split\nprovenance:\n  model: m1\n  agent_confidence: ~\n---\nBody.\n";
+    let (fm, body) = split_entry_frontmatter_and_body(entry_raw);
+    let decls = parse_and_validate_meta_field_list(
+        "rebuild",
+        &[
+            "provenance.agent_confidence".to_owned(),
+            "provenance.review_note".to_owned(),
+        ],
+    )
+    .expect("decls");
+    let stripped_hash = compute_object_split_value_hash(
+        fm.get("provenance"),
+        &[
+            vec!["agent_confidence".to_owned()],
+            vec!["review_note".to_owned()],
+        ],
+    )
+    .expect("stripped hash");
+    let ledger = format!(
+        "{{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"a\",\"kind\":\"verification\",\"target\":\"field:provenance\",\"note\":\"\",\"value_hash\":\"{stripped_hash}\",\"data\":{{\"source_key\":\"provenance\",\"agent_confidence\":0.9,\"review_note\":\"checked\"}}}}\n"
+    );
+    let parsed = parse_meta_jsonl_tolerant(&ledger);
+    let got = rebuild_kb_meta(&fm, &body, &parsed.all_records, &decls);
+    assert!(got.stale.is_empty(), "stripped hash must match: {got:?}");
+    assert_eq!(got.both, vec!["provenance.agent_confidence"]);
+    assert_eq!(got.history, vec!["r-1"]);
+    assert_eq!(
+        serde_json::to_value(&got.fields).expect("fields"),
+        serde_json::json!({ "provenance": { "review_note": "checked" } })
+    );
+}
+
+#[test]
+fn rebuild_meta_fields_matches_inlined_marker_and_shape_value_rules() {
+    let entry_raw = "---\nid: t1\ntype: task\ntitle: Task\n---\nBody.\n";
+    let (fm, _body) = split_entry_frontmatter_and_body(entry_raw);
+    let decls = parse_and_validate_meta_field_list(
+        "rebuild",
+        &["review_note".to_owned(), "revision_log".to_owned()],
+    )
+    .expect("decls");
+    // r-1 is retired by work_log verdict=inlined r-2; r-3 after r-2 survives;
+    // non-work_log comment r-4 with verdict=inlined does NOT retire r-3;
+    // review_note shape:value scalar r-5 survives item record r-6 after it.
+    let ledger = "\
+{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"a\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"\",\"data\":{\"source_key\":\"revision_log\",\"value\":{\"rev\":1}}}\n\
+{\"id\":\"r-2\",\"ts\":\"2026-02-02T09:00:00Z\",\"author\":\"a\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"\",\"verdict\":\"inlined\",\"data\":{\"inlined\":[\"r-1\",{\"id\":\"r-3\"},\"r-3\"]}}\n\
+{\"id\":\"r-3\",\"ts\":\"2026-02-03T09:00:00Z\",\"author\":\"a\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"\",\"data\":{\"source_key\":\"revision_log\",\"value\":{\"rev\":2}}}\n\
+{\"id\":\"r-4\",\"ts\":\"2026-02-04T09:00:00Z\",\"author\":\"a\",\"kind\":\"comment\",\"target\":\"entry\",\"note\":\"\",\"verdict\":\"inlined\",\"data\":{\"inlined\":[\"r-3\"]}}\n\
+{\"id\":\"r-5\",\"ts\":\"2026-02-05T09:00:00Z\",\"author\":\"a\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"\",\"data\":{\"source_key\":\"review_note\",\"shape\":\"value\",\"value\":\"checked\"}}\n\
+{\"id\":\"r-6\",\"ts\":\"2026-02-06T09:00:00Z\",\"author\":\"a\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"\",\"data\":{\"source_key\":\"review_note\",\"value\":\"stray item\"}}\n";
+    let parsed = parse_meta_jsonl_tolerant(ledger);
+    let rebuilt = rebuild_meta_fields(&fm, &parsed.all_records, &decls);
+    assert_eq!(
+        serde_json::to_value(&rebuilt.fields).expect("fields"),
+        serde_json::json!({
+            "revision_log": [{ "rev": 2 }],
+            "review_note": "checked"
         })
     );
 }
