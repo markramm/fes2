@@ -7,7 +7,7 @@ effort: XS
 kind: docs
 priority: low
 rank: 70
-status: accepted
+status: done
 touches:
   - fes2-surfaces
 tags:

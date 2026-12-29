@@ -7,7 +7,7 @@ effort: XS
 kind: bug
 priority: medium
 rank: 30
-status: accepted
+status: done
 touches:
   - fes2-engine
 tags:

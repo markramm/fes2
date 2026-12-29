@@ -7,7 +7,7 @@ effort: S
 kind: bug
 priority: high
 rank: 5
-status: accepted
+status: done
 touches:
   - fes2-surfaces
 tags:
