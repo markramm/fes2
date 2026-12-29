@@ -4,6 +4,7 @@
 //! dotted path and a `value`. Every reader must give the same value for both.
 
 use crate::meta_inline_markers::{frontmatter, Kb};
+use fes2_model::{ArtifactVerifyRequest, Outcome, Request};
 use serde_json::{json, Value};
 
 const BARE: &str = "prov:\n  model: m\n";
@@ -140,13 +141,35 @@ fn migrate_writes_the_pyrite_shape() {
 /// In the Pyrite shape these values would replace the keys that describe the record.
 #[test]
 fn migrate_keeps_a_sub_key_named_like_a_key_of_the_record() {
-    let kb = Kb::new(
-        &["prov.source_key", "prov.restore", "prov.item_id", "prov.a"],
-        "prov:\n  model: m\n  source_key: k\n  restore: r\n  item_id: i\n  a: 1\n",
-    );
+    let hash = format!("sha256:{}", "ab".repeat(32));
+    let names = [
+        ("source_key", "k"),
+        ("restore", "r"),
+        ("item_id", "i"),
+        ("source_hash", hash.as_str()),
+        ("layer_hash", hash.as_str()),
+        ("durable_claim", "{worker_id: w}"),
+        ("transition", "{from: a, to: b}"),
+    ];
+    let declared: Vec<String> = names.iter().map(|(n, _)| format!("prov.{n}")).collect();
+    let declared: Vec<&str> = declared.iter().map(String::as_str).collect();
+    let lines: String = names.iter().map(|(n, v)| format!("  {n}: {v}\n")).collect();
+    let kb = Kb::new(&declared, &format!("prov:\n  model: m\n{lines}"));
     let before = frontmatter(&kb.file());
     kb.migrate();
-    assert!(!kb.file().contains("source_key"), "{}", kb.file());
+    assert_eq!(frontmatter(&kb.file())["prov"], json!({"model": "m"}));
+    for data in data_of(&kb) {
+        assert_eq!(data.as_object().unwrap().len(), 3, "{data}");
+        assert!(data["subkey"].is_string(), "{data}");
+    }
+    let Outcome::ArtifactVerify(artifacts) = kb
+        .engine()
+        .execute(Request::ArtifactVerify(ArtifactVerifyRequest { kb: None }))
+        .unwrap()
+    else {
+        panic!("expected Outcome::ArtifactVerify");
+    };
+    assert!(artifacts.issues.is_empty(), "{:?}", artifacts.issues);
     let got = kb.get();
     assert_eq!(json!(got.meta_fields.unwrap()["prov"]), before["prov"]);
     let view = got.kb_meta.unwrap();
@@ -171,16 +194,18 @@ fn migrate_reuses_a_record_in_the_old_shape() {
 fn migrate_does_not_reuse_a_record_behind_one_of_the_other_shape() {
     let bare = json!({"model": "m"});
     for first in [dotted, pyrite] {
-        let kb = Kb::new(&["prov.a", "prov.b"], "prov:\n  model: m\n  a: 0.9\n");
-        let later = json!({"source_key": "prov", "a": 0.5, "b": 2});
-        kb.write_ledger(&[
-            record("m-mig-1", "fes-migrate", &bare, first("a", json!(0.9))),
-            record("p-1", "pyrite kb meta", &bare, later),
-        ]);
-        kb.migrate();
-        let got = kb.get();
-        assert_eq!(got.meta_fields.unwrap()["prov"]["a"], 0.9);
-        assert_eq!(got.kb_meta.unwrap().fields["prov"]["a"], 0.9);
+        for other in ["b", "item_id"] {
+            let kb = Kb::new(&["prov.a", "prov.b"], "prov:\n  model: m\n  a: 0.9\n");
+            let later = json!({"source_key": "prov", "a": 0.5, other: "x"});
+            kb.write_ledger(&[
+                record("m-mig-1", "fes-migrate", &bare, first("a", json!(0.9))),
+                record("p-1", "pyrite kb meta", &bare, later),
+            ]);
+            kb.migrate();
+            let got = kb.get();
+            assert_eq!(got.meta_fields.unwrap()["prov"]["a"], 0.9);
+            assert_eq!(got.kb_meta.unwrap().fields["prov"]["a"], 0.9);
+        }
     }
 }
 

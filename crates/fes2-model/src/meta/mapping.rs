@@ -18,6 +18,17 @@ use std::collections::BTreeMap;
 /// a move took out of the file.
 const NEVER_A_VALUE: &[&str] = &["source_key", "restore"];
 
+/// Sub-keys that [`mapping_record_data`] writes in the dotted shape: a value beside `source_key`
+/// under one of these names would read as something else about the record, such as a queue claim or
+/// a reference to an artifact.
+const READ_AS_SOMETHING_ELSE: &[&str] = &[
+    "item_id",
+    "source_hash",
+    "layer_hash",
+    "durable_claim",
+    "transition",
+];
+
 /// The values a record gives for sub-keys of a mapping.
 #[derive(Debug, Clone, Copy)]
 pub struct MappingRecord<'a> {
@@ -78,8 +89,7 @@ impl<'a> MappingRecord<'a> {
 /// Builds the `data` of a record that gives `value` for the sub-key `subkey` of `field`.
 pub fn mapping_record_data(field: &str, subkey: &str, value: Value) -> BTreeMap<String, Value> {
     let text = |s: &str| Value::String(s.to_owned());
-    // `item_id` would make it read as a record about a list item.
-    if NEVER_A_VALUE.contains(&subkey) || subkey == "item_id" {
+    if NEVER_A_VALUE.contains(&subkey) || READ_AS_SOMETHING_ELSE.contains(&subkey) {
         return BTreeMap::from([
             ("source_key".to_owned(), text(&format!("{field}.{subkey}"))),
             ("subkey".to_owned(), text(subkey)),

@@ -2,8 +2,8 @@
 
 use crate::meta::inline_ledger::{is_restatement, restate_changed_mappings, source_key, Change};
 use fes2_model::{
-    extract_record_item_key, is_inlined_marker, live_meta_records, mapping_record_data,
-    MappingRecord, MetaRecord,
+    closed_split_keys_for_field, extract_record_item_key, is_inlined_marker, live_meta_records,
+    mapping_record_data, MappingRecord, MetaRecord,
 };
 use fes2_patch::parse_entry_lenient;
 use serde_json::Value;
@@ -184,8 +184,10 @@ type Slot = (String, Option<String>, Option<String>);
 fn slots(rec: &MetaRecord) -> Vec<Slot> {
     if let Some(record) = MappingRecord::parse(rec) {
         let field = record.field.to_owned();
-        if let Some(item) = extract_record_item_key(record.field, rec) {
-            return vec![(field, Some(item), None)];
+        // Only a field with a split list holds items; a mapping may have a sub-key `item_id`.
+        if !closed_split_keys_for_field(record.field).is_empty() {
+            let item = extract_record_item_key(record.field, rec);
+            return vec![(field, item, None)];
         }
         return record
             .subkeys()
