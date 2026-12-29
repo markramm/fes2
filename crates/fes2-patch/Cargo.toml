@@ -9,7 +9,7 @@ readme.workspace = true
 exclude.workspace = true
 keywords.workspace = true
 categories = ["parsing", "text-processing"]
-description = "Surgical byte-preserving Markdown/YAML patcher, blake3 anchor hashing, and diff preview for FeS2."
+description = "Surgical byte-preserving Markdown/YAML patcher, sha256 meta anchor hashing, blake3 CAS hashes, and diff preview for FeS2."
 autotests = false
 
 [lints]

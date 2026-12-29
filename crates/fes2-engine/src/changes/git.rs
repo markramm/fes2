@@ -1,7 +1,7 @@
 //! `changes --git <from>[..<to>]`: what changed between two commits, from git itself. It reads
 //! no cache and sees only committed work.
 
-use crate::commit::git::{git_repo_root, path_to_posix, run_git_ro};
+use crate::commit::git::{git_repo_root, path_to_posix, run_git_ro, run_git_ro_untrimmed};
 use crate::library::KbHandle;
 use fes2_index::SqliteIndex;
 use fes2_model::{ErrorCode, FesError, GitChangesOutcome, GitCommitSummary, GitFileChange};
@@ -55,7 +55,7 @@ pub(super) fn exec_git_changes(
                 });
             }
         }
-        let diff = run_git_ro(
+        let diff = run_git_ro_untrimmed(
             &repo,
             &[
                 "diff",
