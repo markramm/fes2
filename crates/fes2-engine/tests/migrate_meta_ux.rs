@@ -246,7 +246,10 @@ fn migrated_entry_verifications_stay_fresh_and_respect_explicit_supersedes() -> 
     };
     assert_eq!(mlist.records.len(), 5, "3 claims + 2 sources");
     assert_eq!(count_fresh(&mlist), 5);
-    assert_eq!(mlist.epistemic.verified_anchors, 5);
+    assert_eq!(
+        mlist.epistemic.verified_anchors, 0,
+        "a moved value is not a check"
+    );
     assert_eq!(mlist.epistemic.stale_anchors, 0);
 
     // Manual verify with different sources keeps migrated records untouched & distinct sources FRESH
@@ -259,7 +262,7 @@ fn migrated_entry_verifications_stay_fresh_and_respect_explicit_supersedes() -> 
     )?;
     let manual_a = after_a.records.last().ok_or("missing a")?.record.clone();
     assert!(manual_a.supersedes.is_none());
-    assert_eq!(after_a.epistemic.verified_anchors, 6);
+    assert_eq!(after_a.epistemic.verified_anchors, 1);
 
     let after_b = append_verif(
         &engine,
@@ -275,7 +278,7 @@ fn migrated_entry_verifications_stay_fresh_and_respect_explicit_supersedes() -> 
         .record
         .supersedes
         .is_none());
-    assert_eq!(after_b.epistemic.verified_anchors, 7);
+    assert_eq!(after_b.epistemic.verified_anchors, 2);
 
     // Re-verifying with the SAME source as manual_a DOES auto-supersede manual_a
     let after_a2 = append_verif(
@@ -294,7 +297,7 @@ fn migrated_entry_verifications_stay_fresh_and_respect_explicit_supersedes() -> 
         .as_deref();
     assert_eq!(a2_sup, Some(manual_a.id.as_str()));
     assert_eq!(count_fresh(&after_a2), 7);
-    assert_eq!(after_a2.epistemic.verified_anchors, 7);
+    assert_eq!(after_a2.epistemic.verified_anchors, 2);
 
     // Explicit --supersedes on a migrated m-mig-* record supersedes ONLY that record
     let first_mig_id = mlist.records[0].record.id.clone();
@@ -324,7 +327,7 @@ fn migrated_entry_verifications_stay_fresh_and_respect_explicit_supersedes() -> 
         })
     );
     assert_eq!(count_fresh(&after_exp), 7);
-    assert_eq!(after_exp.epistemic.verified_anchors, 7);
+    assert_eq!(after_exp.epistemic.verified_anchors, 3);
     Ok(())
 }
 

@@ -230,6 +230,14 @@ Every new meta record carrying a `value_hash` writes `sha256:<64-hex>` regardles
   - Superseded records (any record whose `id` is referenced by a later active record's `supersedes`).
   - Inlined records and `inlined` markers: a `work_log` record with `verdict == "inlined"` names plain string record IDs in `data.inlined` (non-string elements are ignored). Every named earlier record reads as `history` (never attached, never stale/orphaned/duplicate, never under `both`, supplies no value), and the `inlined` marker itself reads as `history`.
 
+#### A moved record is not a check
+
+A record written only to move values out of the entry file holds those values and nothing more. It supplies them to `meta_fields` and `kb_meta` like any other record, but it is not a check: a reader **MUST NOT** count it as a passed, stale or failed verification, so the entry's epistemic state is the same before the move, after it, and after `inline`.
+
+- `fes` treats a record as moved when its `author` is `"fes-migrate"` or `"pyrite kb meta"`, or its `id` starts with `m-mig-`, and its `data` has a `source_key` (or a `v1_*` key, from early `fes migrate` releases).
+- Whoever wrote it, a `verification` record with `data.verified: false` never counts as a passed check.
+- A check made after the move is a new record by the person or agent who made it, for example with `fes meta verify`.
+
 ### 5.2 Deterministic `rebuild_meta_fields(frontmatter, records, declared)` and `kb_meta`
 
 1. Slice `records` to only records strictly after the latest `"deleted"` boundary.

@@ -22,10 +22,6 @@ pub fn normalize_anchor_quote(quote: Option<&str>) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-pub fn is_migrated_meta_record(record: &MetaRecord) -> bool {
-    record.author == "fes-migrate" || record.id.starts_with("m-mig-")
-}
-
 pub fn entry_level_supersede_key(source_ref: Option<&str>) -> Option<String> {
     source_ref
         .map(str::trim)
@@ -46,8 +42,8 @@ pub fn verification_anchor_key(rec: &MetaRecord) -> (String, Option<String>, Opt
 }
 
 pub use fes2_protocols::{
-    is_kb_self_citation_ref, is_kb_self_citation_ref_with_kbs, is_promoting_verification,
-    is_promoting_verification_with_kbs,
+    is_kb_self_citation_ref, is_kb_self_citation_ref_with_kbs, is_migrated_meta_record,
+    is_promoting_verification, is_promoting_verification_with_kbs, only_carries_moved_values,
 };
 
 /// Returns the indices of active (latest, non-superseded) promoting `Verification` records per anchor.

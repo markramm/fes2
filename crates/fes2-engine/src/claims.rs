@@ -290,7 +290,10 @@ fn apply_meta_record_fields(rec: &MetaRecord, state: &mut ClaimVerificationState
     }
 
     state.record_id = Some(rec.id.clone());
-    state.verified_at = Some(rec.ts);
+    // The time of a move is not the time of a check.
+    if !migrated {
+        state.verified_at = Some(rec.ts);
+    }
     if let Some(out) = outcome_opt {
         state.outcome = Some(out);
     }

@@ -12,8 +12,8 @@ pub mod project;
 
 pub use project::normalize::{normalize_address, parse_temporal_bounds};
 pub use project::verification::{
-    is_kb_self_citation_ref, is_kb_self_citation_ref_with_kbs, is_promoting_verification,
-    is_promoting_verification_with_kbs,
+    is_kb_self_citation_ref, is_kb_self_citation_ref_with_kbs, is_migrated_meta_record,
+    is_promoting_verification, is_promoting_verification_with_kbs, only_carries_moved_values,
 };
 pub use project::{
     project_entry_protocols, project_entry_protocols_with_context,
