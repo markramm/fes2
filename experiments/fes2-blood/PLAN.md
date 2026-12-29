@@ -1,6 +1,7 @@
 # Experiment: a slice of `fes2`, rebuilt in Blood from a spec
 
-Status: plan and spec written, nothing built. Written 2026-12-29 against `fes2` at `3e96491` and Blood 0.0.26.
+Status: plan and spec written, nothing built. Written 2026-12-29 against `fes2` at `3e96491`, with the four
+fixes below, and Blood 0.0.26.
 
 ## The question
 
@@ -26,16 +27,16 @@ does, in a form another program can be tested against.
 
 | Path | What | Who sees it |
 |---|---|---|
-| `builder/SPEC.md` | 83 rules in 15 areas, and what is left open on purpose | builder |
-| `builder/cases/` | 121 cases: 19 `format`, 84 `documented`, 18 `observed` | builder |
+| `builder/SPEC.md` | 84 rules in 15 areas, and what is left open on purpose | builder |
+| `builder/cases/` | 124 cases: 19 `format`, 87 `documented`, 18 `observed` | builder |
 | `builder/run_cases.py` | runs the cases against any program with the `fes` command line | builder |
-| `holdout/cases/` | 36 cases on the same rules with other inputs | nobody who builds |
+| `holdout/cases/` | 38 cases on the same rules with other inputs | nobody who builds |
 | `holdout/change-request/` | a feature none of the programs has, with 7 cases | nobody, until step 6 |
 
 The expected files were written from the rules and then run against `fes`. Where the two differed, the documents and
 the Rust decided whether the rule was wrong (then it was corrected and marked `observed`) or the point is open. `fes`
-now passes all 121 and all 36, and none of the 7. The runner was checked too: with one wrong expectation put in each
-of the 121 cases, every one failed, and four programs that misbehave on purpose passed none.
+now passes all 124 and all 38, and none of the 7. The runner was checked too: with one wrong expectation put in each
+of the 124 cases, every one failed, and four programs that misbehave on purpose passed none.
 
 Four rules have no case of their own. Every case checks **E1** and **L5**, and **W1** is only a definition. **L2**, safety
 when killed, needs a test of another kind (step 5).
@@ -61,7 +62,7 @@ cp -R experiments/fes2-blood/builder/. "$KIT"/ && mkdir -p "$KIT"/format/vectors
 
 If the Blood program is smaller and cleaner than `fes2`, that could be Blood, or the spec, or doing it a second time. A
 small Rust rebuild from the same spec separates them. `get` and `patch` are the right part: they are the hardest to do
-well, and 70 cases and 23 holdout cases use nothing else.
+well, and 72 cases and 24 holdout cases use nothing else.
 
 ## Steps
 
@@ -71,8 +72,8 @@ well, and 70 cases and 23 holdout cases use nothing else.
 2. **`get` and `patch`**, in Blood and in the Rust control. Done when
    `run_cases.py --commands get,patch` passes. Compare the two before going on.
    *Stop if Blood has used four times the control's tokens and is not done.*
-3. **`create`, `delete` and `meta`** (95 cases so far).
-4. **`query` and `queue`** (all 121).
+3. **`create`, `delete` and `meta`** (98 cases so far).
+4. **`query` and `queue`** (all 124).
 5. **Score**: the holdout; random edits run through `fes` and the new program, comparing the files; killing the program in the middle of
    writes; the measurements below.
 6. **Change request**: a fresh session adds the same feature to each of the three programs.
@@ -114,30 +115,28 @@ short expiry, because many will be fixed soon.
 
 ## Found in `fes2` while writing the spec
 
-Each was reproduced on a build of `3e96491`. None is filed or fixed. The spec leaves these open or follows
-the behaviour, so no case depends on the outcome.
+Four bugs, each reproduced on a build of `3e96491`, now fixed. Each fix has a rule and a case that the old build fails.
 
-Bugs, in my reading:
+1. **`patch ID --set id=OTHER` was accepted** (**P13**). It could give two files the same id, or an invalid one, and the entry's records
+   stayed under the old id. It is refused now, with one exception that the spec leaves open: a file that shares its id with another may
+   take an unused one, which is how to repair the two.
+2. **A required reason was thrown away** (**V4**). `patch --set status=… --reason …` insisted on a reason when the schema does, then stored
+   it nowhere. It is recorded now, as `queue transition` does.
+3. **A comment was lost** (**P3**). Setting a key whose value is a list or mapping over several lines dropped the comment on the key's own
+   line (`refs: # why`). It stays now.
+4. **A file that cannot be read looked as if it did not exist** (**W3**, **P11**). `get` and `patch` said `NOT_FOUND` and no more. They name
+   the file and the reason now, and answer `UNSAFE_YAML_CONSTRUCT` where ADR-0001 promises it for `patch`.
 
-1. **`patch ID --set id=OTHER` is accepted.** It can give two files the same id, after which both answer `AMBIGUOUS`, and the entry's
-   records stay under the old id. It also accepts an invalid id such as `Bad ID!`. *Suggest: refuse.*
-2. **A required reason is thrown away.** `patch --set status=… --reason …` insists on a reason when the schema does, then stores it
-   nowhere. `queue transition` does record it. *Suggest: record it the same way.*
-3. **A comment is lost.** Setting a key whose value is a list or mapping over several lines drops the comment on the key's own line
-   (`refs: # why`). With a one-line value the comment is kept. *Suggest: keep it.*
-4. **A file with unsafe YAML looks as if it does not exist.** ADR-0001 says such a file can be read and that `patch` refuses it with
-   `UNSAFE_YAML_CONSTRUCT`. In fact `get` and `patch` say `NOT_FOUND`, with no hint that the file was skipped. *Suggest: at least name the file and
-   the reason.*
+Still open in `fes2`:
 
 One case no document covers: when `^marker` stands alone after a blank line below a quote, `--replace-block` replaces only the marker's
 line and leaves the old quote above the new text.
 
-ADR-0001 is out of date in four places: ids may have 200 characters (the limit is 180); a link that leaves the KB is refused with
-`OUTSIDE_KB_ROOT` (it is skipped silently); a patch that changes nothing replies `outcome: "noop"` (it replies `changed: false`); the
-temporary file is beside the target (it is in `.kb/.tmp/`).
+ADR-0001 is out of date in five places: a file with unsafe YAML can be read (it is skipped); ids may have 200 characters (the
+limit is 180); a link that leaves the KB is refused with `OUTSIDE_KB_ROOT` (it is skipped silently); a patch that changes nothing
+replies `outcome: "noop"` (it replies `changed: false`); the temporary file is beside the target (it is in `.kb/.tmp/`).
 
 ## To decide before step 1
 
 1. **Where the build lives.** Suggest a new private repository, `fes2-blood`, so that the builder cannot see the Rust.
 2. **The stop rule in step 2.** Suggest four times the control's tokens. The number is a judgement.
-3. **The four bugs.** Suggest fixing them in `fes2` first, each with a case, so that Blood is not built to match a bug.

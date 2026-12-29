@@ -1,0 +1,65 @@
+{
+  "rule": [
+    "P3"
+  ],
+  "basis": "documented",
+  "why": "The comment on the line of a block text or an empty key stays too.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "extra: | # why",
+      "  # text",
+      "  more",
+      "status: # todo",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "extra=[\"b\"]"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "extra: # why",
+          "  - b",
+          "status: # todo",
+          "---",
+          "x"
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "status=s"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "extra: # why",
+          "  - b",
+          "status: s # todo",
+          "---",
+          "x"
+        ]
+      }
+    }
+  ]
+}

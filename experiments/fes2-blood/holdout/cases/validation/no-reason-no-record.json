@@ -1,0 +1,74 @@
+{
+  "rule": [
+    "V4",
+    "P5"
+  ],
+  "basis": "documented",
+  "why": "A reason is recorded only when the state changes.",
+  "files": {
+    "t.md": [
+      "---",
+      "id: t",
+      "title: T",
+      "type: task",
+      "status: accepted",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "t",
+        "--set",
+        "status=accepted",
+        "--reason",
+        "r"
+      ],
+      "out": {
+        "changed": false
+      },
+      "files": {
+        "t.md": [
+          "---",
+          "id: t",
+          "title: T",
+          "type: task",
+          "status: accepted",
+          "---",
+          "x"
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "t",
+        "--set",
+        "status=review"
+      ],
+      "files": {
+        "t.md": [
+          "---",
+          "id: t",
+          "title: T",
+          "type: task",
+          "status: review",
+          "---",
+          "x"
+        ]
+      }
+    },
+    {
+      "run": [
+        "meta",
+        "list",
+        "t"
+      ],
+      "out": {
+        "records": []
+      }
+    }
+  ]
+}

@@ -3,7 +3,7 @@
     "V4"
   ],
   "basis": "documented",
-  "why": "Some steps need `--reason`.",
+  "why": "Some steps need `--reason`, and the reason is recorded.",
   "files": {
     "t.md": [
       "---",
@@ -46,6 +46,20 @@
           "status: wont_do",
           "---",
           "x"
+        ]
+      },
+      "records": {
+        "t.jsonl": [
+          {
+            "kind": "work_log",
+            "data": {
+              "transition": {
+                "from": "accepted",
+                "to": "wont_do"
+              },
+              "reason": "not needed"
+            }
+          }
         ]
       }
     }

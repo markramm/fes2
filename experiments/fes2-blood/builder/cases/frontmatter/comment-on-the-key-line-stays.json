@@ -1,0 +1,92 @@
+{
+  "rule": [
+    "P3"
+  ],
+  "basis": "documented",
+  "why": "The comment on the key's line stays, whatever the shape of the old value and the new.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "refs: # why",
+      "  - one",
+      "extra: # how",
+      "  k: v",
+      "status: s",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "refs=[\"two\"]"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "refs: # why",
+          "  - two",
+          "extra: # how",
+          "  k: v",
+          "status: s",
+          "---",
+          "x"
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "extra=5"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "refs: # why",
+          "  - two",
+          "extra: 5 # how",
+          "status: s",
+          "---",
+          "x"
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "extra={\"k\":\"w\"}"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "refs: # why",
+          "  - two",
+          "extra: # how",
+          "  k: w",
+          "status: s",
+          "---",
+          "x"
+        ]
+      }
+    }
+  ]
+}

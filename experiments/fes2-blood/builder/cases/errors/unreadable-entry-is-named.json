@@ -1,0 +1,108 @@
+{
+  "rule": [
+    "W3"
+  ],
+  "basis": "documented",
+  "why": "Asking for an entry whose file cannot be read names the file, by the id it states or by its path.",
+  "files": {
+    "old.md": [
+      "---",
+      "id: bad",
+      "title: [unclosed",
+      "type: note",
+      "---",
+      "x"
+    ],
+    "twice.md": [
+      "---",
+      "title: T",
+      "title: U",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "get",
+        "bad"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "NOT_FOUND",
+        "candidate_paths": [
+          "old.md"
+        ]
+      }
+    },
+    {
+      "run": [
+        "get",
+        "old.md"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "NOT_FOUND",
+        "candidate_paths": [
+          "old.md"
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "bad",
+        "--set",
+        "status=x"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "NOT_FOUND",
+        "candidate_paths": [
+          "old.md"
+        ]
+      }
+    },
+    {
+      "run": [
+        "delete",
+        "bad",
+        "--force"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "NOT_FOUND",
+        "candidate_paths": [
+          "old.md"
+        ]
+      }
+    },
+    {
+      "run": [
+        "get",
+        "twice"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "UNSAFE_YAML_CONSTRUCT",
+        "candidate_paths": [
+          "twice.md"
+        ]
+      }
+    },
+    {
+      "run": [
+        "get",
+        "old"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "NOT_FOUND",
+        "candidate_paths": {
+          "$absent": true
+        }
+      }
+    }
+  ]
+}

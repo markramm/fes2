@@ -107,7 +107,9 @@ Every type also has `id`, `title`, `type`, `summary` (text), `tags` and `aliases
   with `.` and everything under such a folder; folders named `_templates`; files named `README.md` (both in any
   letter case); paths that match `ignore_globs`; and symbolic links.
 - **W3** A file whose frontmatter cannot be read (**R5**, **P11**) is not an entry. It stops nothing else, and
-  `query` names it in `skipped_files` as `"<kb>:<path>"`.
+  `query` names it in `skipped_files` as `"<kb>:<path>"`. A command that asks for that entry, by path or by the id on the
+  file's `id:` line (with no such line, by the id **I2** gives), fails with the path in `candidate_paths`: `UNSAFE_YAML_CONSTRUCT`
+  for the cases in **P11**, else `NOT_FOUND`.
 - **W4** When two files have the same id, any command that names that id fails with `AMBIGUOUS` and lists both in
   `candidate_paths`, sorted.
 
@@ -161,8 +163,8 @@ Every type also has `id`, `title`, `type`, `summary` (text), `tags` and `aliases
 - **P2** `KEY=VALUE` splits at the first `=`; with none, `INVALID_ARGUMENT`. For `--set` the value is trimmed, then: `[…]`
   and `{…}` are JSON; `true` and `false` are booleans; a number is a number, unless it has a leading zero (`007`);
   anything else, `null` included, is text. For `--append` and `--remove`, `{…}` is JSON and anything else is text.
-- **P3** Setting a key that exists replaces its value and nothing else. A comment after the value stays, one space
-  before it. If the new value takes several lines, that comment stays on the key's line. Comments and blank lines before the next
+- **P3** Setting a key that exists replaces its value and nothing else. A comment on the key's line stays there, one space
+  before it, whether the old and the new value take one line or several. Comments and blank lines before the next
   key stay. Only top-level keys count: not a nested key, nor a line inside a multi-line text.
 - **P4** A new key goes after the last key's value, before any comment or blank line that ends the frontmatter.
 - **P5** Setting a key to the value it already has changes nothing, however it is quoted. `1` and `1.0` are different
@@ -185,8 +187,9 @@ Every type also has `id`, `title`, `type`, `summary` (text), `tags` and `aliases
   - inside quotes: `\\`, `\"`, `\n`, `\r`, `\t`, and `\u` with four hex digits for other control characters;
   - keys follow the same rule, and are also quoted when they hold white space or `\`, or start with `+` or `.`.
 - **P11** A file whose frontmatter has an anchor or alias, a merge key (`<<`), a repeated key, or is one `{…}` mapping is
-  never edited: exit 1, file unchanged.
+  never edited: `UNSAFE_YAML_CONSTRUCT`, file unchanged.
 - **P12** A file with no frontmatter can be read but not patched: `VALIDATION_FAILED`.
+- **P13** An entry keeps its id. Setting `id` to anything but the id it has: `VALIDATION_FAILED`.
 
 ## B. Editing the body
 
@@ -244,7 +247,8 @@ Every type also has `id`, `title`, `type`, `summary` (text), `tags` and `aliases
 - **V3** Before the check, a number or boolean given for a `text`, `select` or `date` field becomes text, and a single value given for a
   list field becomes a list of one.
 - **V4** A `state_machine` names a `field`, its `states`, the `settled` ones and the allowed `transitions`. Any other move is
-  `TRANSITION_DENIED`. So is a move marked `reason_required` without a `--reason`.
+  `TRANSITION_DENIED`. So is a move marked `reason_required` without a `--reason`. When `patch` moves the state with a
+  `--reason`, it adds a `work_log` record with `data.transition` `{"from", "to"}` and `data.reason`.
 
 ## M. Records
 
@@ -312,8 +316,7 @@ Every type also has `id`, `title`, `type`, `summary` (text), `tags` and `aliases
 No case depends on these. Choose what is simplest and say what you chose.
 
 - The words of messages and suggestions; reply keys not named here; scores, snippets and the order of text search results.
-- The error code for **P7**'s refusal, for **P11** and for the second half of **C5**.
-- Changing `id` with `patch`.
-- A comment on the key's line when the old value was a list or mapping of several lines.
+- The error code for **P7**'s refusal and for the second half of **C5**.
+- Whether `patch` may repair files that share an id by giving one of them another (an exception to **P13**).
 - A marker alone on a line with a blank line above it.
 - Whether a `[a, b]` list keeps that form after `--remove`.

@@ -58,7 +58,12 @@
         "status=x"
       ],
       "exit": 1,
-      "err": {}
+      "err": {
+        "code": "UNSAFE_YAML_CONSTRUCT",
+        "candidate_paths": [
+          "anchor.md"
+        ]
+      }
     },
     {
       "run": [
@@ -68,7 +73,12 @@
         "status=x"
       ],
       "exit": 1,
-      "err": {}
+      "err": {
+        "code": "UNSAFE_YAML_CONSTRUCT",
+        "candidate_paths": [
+          "repeat.md"
+        ]
+      }
     },
     {
       "run": [
@@ -78,7 +88,12 @@
         "status=x"
       ],
       "exit": 1,
-      "err": {}
+      "err": {
+        "code": "UNSAFE_YAML_CONSTRUCT",
+        "candidate_paths": [
+          "flow.md"
+        ]
+      }
     },
     {
       "run": [
@@ -88,7 +103,12 @@
         "status=x"
       ],
       "exit": 1,
-      "err": {}
+      "err": {
+        "code": "UNSAFE_YAML_CONSTRUCT",
+        "candidate_paths": [
+          "merge.md"
+        ]
+      }
     },
     {
       "run": [
