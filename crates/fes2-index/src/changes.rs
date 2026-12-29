@@ -8,7 +8,7 @@
 use crate::sync::entry::sql_err;
 use crate::SqliteIndex;
 use chrono::{DateTime, SecondsFormat, Utc};
-use fes2_model::{ChangeRecord, FesError};
+use fes2_model::{ChangeRecord, EntryKey, FesError};
 use rusqlite::{params, params_from_iter, OptionalExtension};
 
 /// How long the log keeps a record.
@@ -39,6 +39,21 @@ pub struct ChangePage {
     pub gap: bool,
     /// The newest sequence number in the log (0 when it is empty).
     pub latest_seq: u64,
+}
+
+/// Change-log rows after a sequence number, scoped to authorized KBs for event-stream replay.
+#[derive(Debug, Clone, Default)]
+pub struct ReplayLogPage {
+    pub epoch: String,
+    pub records: Vec<ChangeRecord>,
+    /// Oldest sequence number currently in the log for the authorized KBs (`0` if none).
+    pub oldest_available: u64,
+    /// Newest sequence number currently in the log for the authorized KBs (`0` if none).
+    pub latest_seq: u64,
+    /// True when the log cannot guarantee every change after `after_seq` is still present.
+    pub gap: bool,
+    /// True when more than `limit` records matched after `after_seq`.
+    pub more: bool,
 }
 
 fn now_ms() -> i64 {
@@ -85,9 +100,12 @@ impl SqliteIndex {
             .map_err(sql_err)
     }
 
-    /// Appends `changes` and returns the last sequence number given, or `None` if nothing was
-    /// appended (no changes, or a read-only cache).
-    pub fn record_changes(&self, changes: &[NewChange<'_>]) -> Result<Option<u64>, FesError> {
+    /// Appends `changes` and returns the `(first, last)` sequence numbers assigned, or `None` if
+    /// nothing was appended (no changes, or a read-only cache).
+    pub fn record_changes_span(
+        &self,
+        changes: &[NewChange<'_>],
+    ) -> Result<Option<(u64, u64)>, FesError> {
         if changes.is_empty() || self.read_only {
             return Ok(None);
         }
@@ -100,6 +118,7 @@ impl SqliteIndex {
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             )
             .map_err(sql_err)?;
+        let mut first = 0i64;
         let mut last = 0i64;
         for c in changes {
             stmt.execute(params![
@@ -113,13 +132,56 @@ impl SqliteIndex {
             ])
             .map_err(sql_err)?;
             last = tx.last_insert_rowid();
+            if first == 0 {
+                first = last;
+            }
         }
         drop(stmt);
         tx.commit().map_err(sql_err)?;
         if last % PRUNE_EVERY < changes.len() as i64 {
-            self.prune_change_log(ts)?;
+            // The rows are committed: an error here would make the caller log them again.
+            let _ = self.prune_change_log(ts);
         }
-        Ok(u64::try_from(last).ok())
+        match (u64::try_from(first).ok(), u64::try_from(last).ok()) {
+            (Some(f), Some(l)) => Ok(Some((f, l))),
+            _ => Ok(None),
+        }
+    }
+
+    /// Appends `changes` and returns the last sequence number given, or `None` if nothing was
+    /// appended (no changes, or a read-only cache).
+    pub fn record_changes(&self, changes: &[NewChange<'_>]) -> Result<Option<u64>, FesError> {
+        Ok(self.record_changes_span(changes)?.map(|(_, last)| last))
+    }
+
+    /// The newest sequence number currently in the change log (`0` when empty).
+    pub fn latest_change_seq(&self) -> Result<u64, FesError> {
+        let latest: i64 = self
+            .conn
+            .query_row("SELECT COALESCE(MAX(seq), 0) FROM idx_change", [], |r| {
+                r.get(0)
+            })
+            .map_err(sql_err)?;
+        Ok(u64::try_from(latest).unwrap_or(0))
+    }
+
+    /// The newest row after `after_seq` that records `op` on the entry `key`.
+    pub fn latest_entry_change(
+        &self,
+        key: &EntryKey,
+        op: &str,
+        after_seq: u64,
+    ) -> Result<Option<u64>, FesError> {
+        let after = i64::try_from(after_seq).unwrap_or(i64::MAX);
+        let seq: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT MAX(seq) FROM idx_change WHERE kb = ?1 AND seq > ?2 AND id = ?3 AND op = ?4",
+                params![key.kb, after, key.id, op],
+                |r| r.get(0),
+            )
+            .map_err(sql_err)?;
+        Ok(seq.and_then(|s| u64::try_from(s).ok()))
     }
 
     fn prune_change_log(&self, now: i64) -> Result<(), FesError> {
@@ -208,6 +270,38 @@ impl SqliteIndex {
             latest_seq,
         })
     }
+
+    /// Reads the rows after `after_seq` in `kbs` for event-stream replay.
+    ///
+    /// `gap` is judged against the whole log, because a cursor from `changes` may name a row in a
+    /// KB outside `kbs`; the bounds returned cover only `kbs`, so they reveal nothing about others.
+    pub fn replay_changes_after(
+        &self,
+        after_seq: u64,
+        kbs: &[String],
+        limit: usize,
+    ) -> Result<ReplayLogPage, FesError> {
+        let epoch = self.change_log_epoch()?;
+        let page = self.changes_after(after_seq, None, kbs, limit)?;
+        let bounds_sql = format!(
+            "SELECT COALESCE(MIN(seq), 0), COALESCE(MAX(seq), 0) FROM idx_change WHERE kb IN ({})",
+            vec!["?"; kbs.len()].join(", ")
+        );
+        let (oldest, latest): (i64, i64) = self
+            .conn
+            .query_row(&bounds_sql, params_from_iter(kbs), |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .map_err(sql_err)?;
+        Ok(ReplayLogPage {
+            epoch,
+            records: page.records,
+            oldest_available: u64::try_from(oldest).unwrap_or(0),
+            latest_seq: u64::try_from(latest).unwrap_or(0),
+            gap: page.gap || after_seq > page.latest_seq,
+            more: page.more,
+        })
+    }
 }
 
 /// A change sync found on disk, waiting to be logged.
@@ -259,19 +353,23 @@ impl SqliteIndex {
         changed.chain(removed).collect()
     }
 
-    /// Logs `found` as changes made outside FeS2, or holds them while a request runs.
-    pub(crate) fn note_found_changes(&mut self, found: Vec<FoundChange>) -> Result<(), FesError> {
+    /// Logs `found` as changes made outside FeS2, or holds them while a request runs. Returns the
+    /// `(first, last)` sequence numbers appended, if rows were written immediately.
+    pub(crate) fn note_found_changes(
+        &mut self,
+        found: Vec<FoundChange>,
+    ) -> Result<Option<(u64, u64)>, FesError> {
         if found.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
         if let Some(held) = self.request_changes.as_mut() {
             held.extend(found);
-            return Ok(());
+            return Ok(None);
         }
-        self.record_found(&found).map(|_| ())
+        self.record_found(&found)
     }
 
-    fn record_found(&self, found: &[FoundChange]) -> Result<Option<u64>, FesError> {
+    fn record_found(&self, found: &[FoundChange]) -> Result<Option<(u64, u64)>, FesError> {
         let rows: Vec<NewChange<'_>> = found
             .iter()
             .map(|f| NewChange {
@@ -283,7 +381,7 @@ impl SqliteIndex {
                 changed_layers: &[],
             })
             .collect();
-        self.record_changes(&rows)
+        self.record_changes_span(&rows)
     }
 
     /// Starts holding the changes sync finds, because a request is about to write: the writes
@@ -304,12 +402,13 @@ impl SqliteIndex {
     /// Found changes go in as `external`, unless `absorb` names the `(op, actor)` of a request
     /// whose effects sync discovers rather than the request reporting them (`meta_inline`
     /// rewrites many entries; an artifact attach re-checks the entries citing it): then they are
-    /// that request's. Returns the last sequence number given to `own`, if any.
+    /// that request's. Returns the `(first, last)` sequence numbers given to `own` (or absorbed
+    /// rows if `own` is empty), if any.
     pub fn finish_request_changes(
         &mut self,
         own: &[NewChange<'_>],
         absorb: Option<(&str, &str)>,
-    ) -> Result<Option<u64>, FesError> {
+    ) -> Result<Option<(u64, u64)>, FesError> {
         let held = self.request_changes.take().unwrap_or_default();
         let covered = |f: &FoundChange| {
             own.iter().any(|o| {
@@ -319,7 +418,7 @@ impl SqliteIndex {
             })
         };
         let outside: Vec<FoundChange> = held.into_iter().filter(|f| !covered(f)).collect();
-        match absorb {
+        let absorbed_span = match absorb {
             Some((op, actor)) => {
                 let rows: Vec<NewChange<'_>> = outside
                     .iter()
@@ -332,13 +431,15 @@ impl SqliteIndex {
                         changed_layers: &[],
                     })
                     .collect();
-                self.record_changes(&rows)?;
+                self.record_changes_span(&rows)?
             }
             None => {
                 self.record_found(&outside)?;
+                None
             }
-        }
-        self.record_changes(own)
+        };
+        let own_span = self.record_changes_span(own)?;
+        Ok(own_span.or(absorbed_span))
     }
 }
 
@@ -378,5 +479,60 @@ mod tests {
         assert!(!caught_up.gap && caught_up.records.is_empty());
         let limited = idx.changes_after(2, None, &k, 0).unwrap();
         assert!(limited.more);
+    }
+
+    #[test]
+    fn replay_changes_after_clamps_bounds_to_authorized_kbs_and_flags_pruned_gaps() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let idx = SqliteIndex::open(&dir.path().join("index.db")).unwrap();
+        let row = |kb: &'static str, id: &'static str| NewChange {
+            kb,
+            id: Some(id),
+            path: None,
+            op: "entry.created",
+            actor: "a",
+            changed_layers: &[],
+        };
+        assert_eq!(
+            idx.record_changes(&[
+                row("public", "p1"),
+                row("secret", "s1"),
+                row("public", "p2"),
+                row("secret", "s2"),
+            ])
+            .unwrap(),
+            Some(4)
+        );
+        let pub_kbs = ["public".to_owned()];
+        let page = idx.replay_changes_after(0, &pub_kbs, 10).unwrap();
+        assert!(!page.gap && !page.more);
+        assert_eq!((page.oldest_available, page.latest_seq), (1, 3));
+        assert_eq!(
+            page.records.iter().map(|r| r.seq).collect::<Vec<_>>(),
+            vec![1, 3]
+        );
+
+        // A cursor from `changes` may name the last row of a KB this caller cannot read.
+        let past_visible = idx.replay_changes_after(4, &pub_kbs, 10).unwrap();
+        assert!(!past_visible.gap && past_visible.records.is_empty());
+        assert_eq!(past_visible.latest_seq, 3);
+
+        let ahead = idx.replay_changes_after(10, &pub_kbs, 10).unwrap();
+        assert!(ahead.gap);
+        assert_eq!((ahead.oldest_available, ahead.latest_seq), (1, 3));
+
+        idx.conn
+            .execute("DELETE FROM idx_change WHERE seq <= 2", [])
+            .unwrap();
+        let pruned = idx.replay_changes_after(0, &pub_kbs, 10).unwrap();
+        assert!(pruned.gap);
+        assert_eq!((pruned.oldest_available, pruned.latest_seq), (3, 3));
+
+        let empty_scope = idx.replay_changes_after(1, &[], 10).unwrap();
+        assert!(empty_scope.gap);
+        assert_eq!(
+            (empty_scope.oldest_available, empty_scope.latest_seq),
+            (0, 0)
+        );
     }
 }
