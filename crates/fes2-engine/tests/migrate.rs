@@ -150,7 +150,8 @@ fn migrate_dry_run_out_and_inline_roundtrip_preserve_bodies_and_pass_sync_lint()
     else {
         panic!("expected Entry");
     };
-    assert_eq!(got.epistemic.state, EpistemicState::Verified);
+    // The move carried `outcome: verified`, but moving it checked nothing.
+    assert_eq!(got.epistemic.state, EpistemicState::Unverified);
     assert_eq!(got.epistemic.stale_anchors, 0);
 
     let Outcome::Neighbors(nbrs) = mig_engine

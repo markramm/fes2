@@ -320,6 +320,9 @@ fn tally_meta_signals(
     let mut corr_sweeps = 0i64;
     let mut challenges = 0i64;
     for (idx, rec) in records.iter().enumerate() {
+        if crate::epistemic::only_carries_moved_values(rec) {
+            continue;
+        }
         let is_open = !rec.resolved && !resolved_superseded_ids.contains(rec.id.as_str());
         let verdict_lower = rec.verdict.as_deref().map(str::to_ascii_lowercase);
         match rec.kind {

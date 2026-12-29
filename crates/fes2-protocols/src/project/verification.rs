@@ -128,8 +128,25 @@ pub fn is_kb_self_citation_ref_with_kbs(raw: &str, known_kbs: &[String]) -> bool
         && EntryId::parse_lenient(target).is_ok()
 }
 
+/// Returns `true` for a record that a move out of the entry file wrote: `fes migrate`, or
+/// `pyrite kb meta move`, which marks its records only by author.
+pub fn is_migrated_meta_record(rec: &MetaRecord) -> bool {
+    matches!(rec.author.trim(), "fes-migrate" | "pyrite kb meta") || rec.id.starts_with("m-mig-")
+}
+
+/// Returns `true` for a migrated record that holds values from the entry file. Moving a value is
+/// not a check of it, so such a record says nothing about the entry's epistemic state.
+pub fn only_carries_moved_values(rec: &MetaRecord) -> bool {
+    // Early `fes migrate` releases wrote `v1_*` keys in place of `source_key`.
+    is_migrated_meta_record(rec)
+        && rec
+            .data
+            .keys()
+            .any(|k| k == "source_key" || k.starts_with("v1_"))
+}
+
 /// Returns `true` if a `MetaRecord` is a promoting verification record under `policy`
-/// (positive verdict, non-empty `source_ref` or `source_hash`, non-KB self-cite, and tier policy).
+/// (not a moved value, no `verified: false`, positive verdict, non-empty `source_ref` or `source_hash`, non-KB self-cite, and tier policy).
 pub fn is_promoting_verification(rec: &MetaRecord, policy: &EpistemicPolicySpec) -> bool {
     is_promoting_verification_with_kbs(rec, policy, None)
 }
@@ -140,7 +157,10 @@ pub fn is_promoting_verification_with_kbs(
     policy: &EpistemicPolicySpec,
     known_kbs: Option<&[String]>,
 ) -> bool {
-    if rec.kind != MetaKind::Verification {
+    if rec.kind != MetaKind::Verification
+        || only_carries_moved_values(rec)
+        || rec.data.get("verified") == Some(&JsonValue::Bool(false))
+    {
         return false;
     }
     let verdict_lower = rec
@@ -184,6 +204,18 @@ pub fn is_promoting_verification_with_kbs(
         Some(tier) => matches!(tier.to_ascii_uppercase().as_str(), "1A" | "1B" | "2"),
         None => !policy.require_primary_tier,
     }
+}
+
+/// Returns `true` when the record named in `rec.supersedes` is retired. A moved record retires the
+/// one it restates, though neither is a check.
+pub fn retires_superseded_record(
+    rec: &MetaRecord,
+    policy: &EpistemicPolicySpec,
+    known_kbs: Option<&[String]>,
+) -> bool {
+    rec.resolved
+        || only_carries_moved_values(rec)
+        || is_promoting_verification_with_kbs(rec, policy, known_kbs)
 }
 
 pub(crate) fn eval_verification_state(

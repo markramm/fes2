@@ -524,3 +524,42 @@ fn rejected_sources_non_positive_verdicts_and_redacted_state_dedup() -> TestResu
     );
     Ok(())
 }
+
+/// An index that an earlier release built holds anchor counts made while a moved record still
+/// counted as a check. Its files are unchanged, so only the rule version can force a recount.
+#[test]
+fn an_index_built_while_moved_records_counted_is_counted_again() -> TestResult {
+    let tmp = TempDir::new()?;
+    let root = tmp.path();
+    let kb_yaml = render_init_kb_yaml("moves", InitTemplate::Research);
+    std::fs::write(root.join("kb.yaml"), &kb_yaml)?;
+    let schema = KbSchema::parse_yaml(&kb_yaml)?;
+    write_claim_entry(root, "c1", BTreeMap::new())?;
+    let src = KbDiskSource {
+        kb_name: "moves",
+        root_dir: root,
+        schema: &schema,
+        schema_raw: &kb_yaml,
+    };
+    let mut idx = SqliteIndex::open_in_memory()?;
+    idx.sync_kb(&src)?;
+    idx.connection()
+        .execute("UPDATE idx_entry SET verified_anchors = 1", [])?;
+    let scope = ReadScope::from_kbs(["moves"]);
+    idx.sync_kb(&src)?;
+    let kept = compute_epistemic_summary(&idx, "moves", "c1", &scope)?;
+    assert_eq!(
+        kept.verified_anchors, 1,
+        "unchanged files are not recounted"
+    );
+
+    idx.connection().execute(
+        "UPDATE idx_kb_state SET schema_hash = 'v6-fts3-meta1-links3-nested1-dc1-paths2:'
+             || substr(schema_hash, instr(schema_hash, ':') + 1)",
+        [],
+    )?;
+    idx.sync_kb(&src)?;
+    let recounted = compute_epistemic_summary(&idx, "moves", "c1", &scope)?;
+    assert_eq!(recounted.verified_anchors, 0);
+    Ok(())
+}

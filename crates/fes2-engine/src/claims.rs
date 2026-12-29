@@ -5,6 +5,7 @@
 //! status and claim type.
 
 use crate::authz::ScopedLibrary;
+use crate::migrate::records::object_timestamp;
 use crate::read::locate_entry;
 use crate::read::meta::format_skipped_meta_warning;
 use fes2_index::epistemic::is_migrated_meta_record;
@@ -178,6 +179,11 @@ fn build_claim_item(
         }
     }
 
+    // A moved record gives no check time, but the item it came from may.
+    if state.record_id.is_some() && state.verified_at.is_none() {
+        state.verified_at = obj.and_then(|o| object_timestamp(o, &["verified_at", "reviewed_at"]));
+    }
+
     ClaimItem {
         index,
         id: item_id,
@@ -230,6 +236,12 @@ fn resolve_claim_meta_state(
         return fresh_state;
     }
 
+    // `verified_at` is the time of the record that `record_id` names.
+    let verified_at = if stale_state.record_id.is_some() {
+        stale_state.verified_at
+    } else {
+        fresh_state.verified_at
+    };
     ClaimVerificationState {
         outcome: stale_state.outcome,
         read: fresh_state.read.or(stale_state.read),
@@ -238,7 +250,7 @@ fn resolve_claim_meta_state(
         found_by: fresh_state.found_by.or(stale_state.found_by),
         stale: true,
         record_id: stale_state.record_id.or(fresh_state.record_id),
-        verified_at: stale_state.verified_at.or(fresh_state.verified_at),
+        verified_at,
         source_ref: stale_state.source_ref.or(fresh_state.source_ref),
         note: stale_state.note.or(fresh_state.note),
     }
@@ -290,7 +302,8 @@ fn apply_meta_record_fields(rec: &MetaRecord, state: &mut ClaimVerificationState
     }
 
     state.record_id = Some(rec.id.clone());
-    state.verified_at = Some(rec.ts);
+    // The time of a move is not the time of a check.
+    state.verified_at = (!migrated).then_some(rec.ts);
     if let Some(out) = outcome_opt {
         state.outcome = Some(out);
     }
