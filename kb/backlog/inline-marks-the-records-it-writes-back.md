@@ -4,8 +4,8 @@ title: fes meta inline must mark the records it writes back
 type: backlog_item
 kind: bug
 priority: high
-rank: 0
-status: proposed
+rank: 5
+status: accepted
 ---
 
 # fes meta inline must mark the records it writes back
