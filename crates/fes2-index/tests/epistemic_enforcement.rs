@@ -526,7 +526,8 @@ fn rejected_sources_non_positive_verdicts_and_redacted_state_dedup() -> TestResu
 }
 
 /// An index that an earlier release built holds anchor counts made while a moved record still
-/// counted as a check. Its files are unchanged, so only the rule version can force a recount.
+/// counted as a check (`meta1`) or a record named by an `inlined` marker did (`meta2`). Its files
+/// are unchanged, so only the rule version can force a recount.
 #[test]
 fn an_index_built_while_moved_records_counted_is_counted_again() -> TestResult {
     let tmp = TempDir::new()?;
@@ -553,13 +554,17 @@ fn an_index_built_while_moved_records_counted_is_counted_again() -> TestResult {
         "unchanged files are not recounted"
     );
 
-    idx.connection().execute(
-        "UPDATE idx_kb_state SET schema_hash = 'v6-fts3-meta1-links3-nested1-dc1-paths2:'
-             || substr(schema_hash, instr(schema_hash, ':') + 1)",
-        [],
-    )?;
-    idx.sync_kb(&src)?;
-    let recounted = compute_epistemic_summary(&idx, "moves", "c1", &scope)?;
-    assert_eq!(recounted.verified_anchors, 0);
+    for old in ["meta1", "meta2"] {
+        idx.connection()
+            .execute("UPDATE idx_entry SET verified_anchors = 1", [])?;
+        idx.connection().execute(
+            "UPDATE idx_kb_state SET schema_hash = 'v6-fts3-' || ?1 || '-links3-nested1-dc1-paths2:'
+                 || substr(schema_hash, instr(schema_hash, ':') + 1)",
+            [old],
+        )?;
+        idx.sync_kb(&src)?;
+        let recounted = compute_epistemic_summary(&idx, "moves", "c1", &scope)?;
+        assert_eq!(recounted.verified_anchors, 0, "{old}");
+    }
     Ok(())
 }
