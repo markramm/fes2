@@ -152,6 +152,13 @@ pub(crate) fn index_single_md_file(
         entry_type,
         &parsed,
     )?;
+    crate::sync::body_links::index_markdown_links(
+        tx,
+        src.kb_name,
+        eid.as_str(),
+        &f.rel_path,
+        &parsed,
+    )?;
     insert_protocol_projections(tx, &proj, has_rtree)?;
     Ok(Some(eid.as_str().to_owned()))
 }

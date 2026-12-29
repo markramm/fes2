@@ -29,7 +29,7 @@ use std::ops::Deref;
 use std::sync::OnceLock;
 
 /// Immutable post-patch entry snapshot holding parsed frontmatter state while deferring Markdown
-/// body scanning (`headings`, `blocks`, `wikilinks`, `asset_embeds`) until dereferenced.
+/// body scanning (`headings`, `blocks`, `wikilinks`, `markdown_links`, `asset_embeds`) until dereferenced.
 #[derive(Debug, Clone)]
 pub struct LazyParsedEntry {
     pub raw: String,

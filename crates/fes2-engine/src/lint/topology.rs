@@ -11,7 +11,7 @@ use fes2_model::{
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Validates declared relation topology invariants (`tree`, `dag`, `network`, `symmetric`)
-/// against `idx_edge` (`source_kind != 'wikilink'`) inside `ReadScope`.
+/// against `idx_edge` (leaving out links written in entry bodies) inside `ReadScope`.
 pub(crate) fn lint_kb_topology(
     handle: &KbHandle,
     index: &SqliteIndex,

@@ -8,6 +8,7 @@ pub mod anchor;
 pub mod document;
 mod frontmatter_scan;
 mod markdown_embeds;
+mod markdown_links;
 mod markdown_scan;
 pub mod patcher;
 pub mod yaml_emit;
@@ -23,6 +24,7 @@ pub use document::{
     FrontmatterKeySpan, HeadingSpan, ParsedEntry, WikilinkRef,
 };
 pub use markdown_embeds::AssetEmbedRef;
+pub use markdown_links::MarkdownLinkRef;
 pub use patcher::list_split::try_surgical_strip_list_item_subkeys;
 pub use patcher::{
     apply_patch_ops, qualify_bare_wikilinks, render_unified_diff,

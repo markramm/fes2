@@ -4,6 +4,7 @@
 
 use crate::frontmatter_scan::{check_unsafe_yaml_constructs, scan_frontmatter_key_spans};
 use crate::markdown_embeds::AssetEmbedRef;
+use crate::markdown_links::MarkdownLinkRef;
 use crate::markdown_scan::scan_markdown_body;
 use fes2_model::{EntryOutline, ErrorCode, FesError, OutlineBlockAnchor, OutlineHeading, SpanInfo};
 #[cfg(test)]
@@ -91,6 +92,8 @@ pub struct ParsedEntry {
     pub headings: Vec<HeadingSpan>,
     pub blocks: Vec<BlockSpan>,
     pub wikilinks: Vec<WikilinkRef>,
+    /// Relative links to other Markdown files: `[text](../other.md#heading)`.
+    pub markdown_links: Vec<MarkdownLinkRef>,
     pub asset_embeds: Vec<AssetEmbedRef>,
 }
 
@@ -459,6 +462,7 @@ pub(crate) fn assemble_parsed_entry_from_frontmatter(
         headings: scanned.headings,
         blocks: scanned.blocks,
         wikilinks: scanned.wikilinks,
+        markdown_links: scanned.markdown_links,
         asset_embeds: scanned.asset_embeds,
     }
 }
@@ -540,6 +544,7 @@ pub fn parse_entry_lenient(raw: &str, fallback_id: &str) -> Result<ParsedEntry, 
         headings: scanned.headings,
         blocks: scanned.blocks,
         wikilinks: scanned.wikilinks,
+        markdown_links: scanned.markdown_links,
         asset_embeds: scanned.asset_embeds,
     })
 }

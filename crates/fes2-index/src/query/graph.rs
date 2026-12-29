@@ -199,7 +199,7 @@ fn validate_graph_pred_relations(
     }
     for pred in preds {
         for rel in pred.relations() {
-            if rel == "wikilink"
+            if crate::query::graph_algo::BODY_LINK_KINDS.contains(&rel.as_str())
                 || schema_rels.contains(rel)
                 || scope_has_relation_in_index(index, scope, rel)?
             {
@@ -207,7 +207,11 @@ fn validate_graph_pred_relations(
             }
             let mut known = load_distinct_scope_relations(index, scope)?;
             known.extend(schema_rels.iter().cloned());
-            known.insert("wikilink".to_owned());
+            known.extend(
+                crate::query::graph_algo::BODY_LINK_KINDS
+                    .iter()
+                    .map(|kind| (*kind).to_owned()),
+            );
             let refs: Vec<&str> = known.iter().map(String::as_str).collect();
             let (best, ranked) = rank_close_suggestions(rel, &refs);
             let msg = match best {
@@ -508,7 +512,7 @@ fn split_func_and_args<'a>(rest: &'a str, full: &str) -> Result<(&'a str, Vec<St
     }
 }
 
-/// Lists non-wikilink directed edges for `relation` within `scope` (`src_kb`, `dst_kb`, and `via_kb`).
+/// Lists directed edges, other than links written in entry bodies, for `relation` within `scope` (`src_kb`, `dst_kb`, and `via_kb`).
 pub fn list_relation_edges_in_scope(
     index: &SqliteIndex,
     scope: &ReadScope,

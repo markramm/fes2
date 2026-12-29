@@ -1,16 +1,19 @@
-//! Scans an entry's Markdown body for headings, `^block-id` blocks, wikilinks and asset embeds,
+//! Scans an entry's Markdown body for headings, `^block-id` blocks, wikilinks, relative Markdown
+//! links and asset embeds,
 //! ignoring fenced and indented code and HTML comments.
 
 use crate::document::{split_lines_with_offsets, BlockSpan, HeadingSpan, RawLine, WikilinkRef};
 use crate::markdown_embeds::{
     scan_line_links_and_embeds, scan_line_wikilink_spans, AssetEmbedRef, WikilinkSpan,
 };
+use crate::markdown_links::{scan_line_markdown_links, MarkdownLinkRef};
 use fes2_model::EntryId;
 
 pub(crate) struct ScannedMarkdownBody {
     pub(crate) headings: Vec<HeadingSpan>,
     pub(crate) blocks: Vec<BlockSpan>,
     pub(crate) wikilinks: Vec<WikilinkRef>,
+    pub(crate) markdown_links: Vec<MarkdownLinkRef>,
     pub(crate) asset_embeds: Vec<AssetEmbedRef>,
 }
 
@@ -251,6 +254,7 @@ pub(crate) fn scan_markdown_body(
     let mut headings: Vec<HeadingSpan> = Vec::new();
     let mut blocks = Vec::new();
     let mut wikilinks = Vec::new();
+    let mut markdown_links = Vec::new();
     let mut asset_embeds = Vec::new();
     let mut fence = None;
     let mut prev_blank = true;
@@ -304,7 +308,12 @@ pub(crate) fn scan_markdown_body(
                 (level, title),
                 doc_byte_len,
             );
-            extract_line_links_and_embeds(line, &mut wikilinks, &mut asset_embeds);
+            extract_line_links_and_embeds(
+                line,
+                &mut wikilinks,
+                &mut markdown_links,
+                &mut asset_embeds,
+            );
             acc.reset_prose();
             continue;
         }
@@ -312,7 +321,7 @@ pub(crate) fn scan_markdown_body(
             acc.reset_prose();
             continue;
         }
-        extract_line_links_and_embeds(line, &mut wikilinks, &mut asset_embeds);
+        extract_line_links_and_embeds(line, &mut wikilinks, &mut markdown_links, &mut asset_embeds);
         if let Some(matched) = parse_block_id(line.text) {
             push_block_span(&mut blocks, &mut acc, line, matched);
         } else {
@@ -337,6 +346,7 @@ pub(crate) fn scan_markdown_body(
         headings,
         blocks,
         wikilinks,
+        markdown_links,
         asset_embeds,
     }
 }
@@ -421,8 +431,10 @@ fn parse_block_id(line: &str) -> Option<BlockIdMatch> {
 fn extract_line_links_and_embeds(
     line: &RawLine<'_>,
     out_links: &mut Vec<WikilinkRef>,
+    out_markdown_links: &mut Vec<MarkdownLinkRef>,
     out_embeds: &mut Vec<AssetEmbedRef>,
 ) {
+    out_markdown_links.extend(scan_line_markdown_links(line));
     let scanned = scan_line_links_and_embeds(line);
     for span in scanned.wikilinks {
         out_links.push(WikilinkRef {

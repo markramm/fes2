@@ -1,6 +1,7 @@
 //! Brings the index up to date with the files on disk: entries, links, artifacts and meta ledgers.
 
 pub(crate) mod artifact;
+pub mod body_links;
 pub(crate) mod entry;
 pub(crate) mod links;
 pub(crate) mod racy;
