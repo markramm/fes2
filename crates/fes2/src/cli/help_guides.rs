@@ -11,6 +11,7 @@ use std::ffi::OsString;
 pub const HELP_TOPIC_NAMES: &[&str] = &[
     "schema",
     "query-syntax",
+    "json-shapes",
     "epistemics",
     "queues",
     "libraries-and-trust",
@@ -24,6 +25,7 @@ Run `fes help <topic>` or `fes guide <topic>` to read a reference page:
 
   schema                kb.yaml v2 fields, protocols, relations, orient_profiles, state_machine
   query-syntax          --where predicates, operators, --sort, --group-by, --has-meta, --mode
+  json-shapes           --json top-level and item field names across query, timeline, queue, orient, neighbors
   epistemics            verify, sweep, challenge, resolve, source tiers (1A/1B/2/3), staleness
   queues                board, ready, pull-next, claim, heartbeat, submit, review, park, absorb, release
   libraries-and-trust   .fes2-library.toml, read_only mounts, $PROVISO_ARCHIVE, fes library trust
@@ -52,6 +54,7 @@ Every knowledge base is anchored by a `kb.yaml` (`version: 1` or `2`) at its roo
 2. FIELD TYPES (universal base fields: required id, title, type; optional summary, tags, aliases)
   text, select (options: [...]), number, boolean, date, timestamp, sequence, ref, ref_list, list, object, any
   Common attributes: required, default (top-level fields), options, target_types, inverse, items, properties.
+  Cross-KB refs:     Qualify `target_types` from another KB as `<kb>:<type>` (e.g. `target_types: [\"lore:faction\"]`).
   Nested schemas:
     object.properties: Closed sub-schema when non-empty (omit/empty for open object).
     list.items:        Typed list items (`{ type, options, target_types, properties, items }`), incl. list-of-object.
@@ -61,7 +64,10 @@ Every knowledge base is anchored by a `kb.yaml` (`version: 1` or `2`) at its roo
                        Nested defaults/coercion stay explicit; dotted `-f obj.prop=val` shorthands are not used.
 
 3. PROTOCOLS (attached to a type via YAML mapping `protocols: { ... }`)
-  temporal      Indexes date/range intervals (`temporal.overlaps=2025`, `fes timeline`)
+  temporal      Indexes date/range intervals (`temporal.overlaps=2025`, `fes timeline`).
+                - Use `point: <field>` for single dates or snapshots (matches only that date).
+                - Use `start: <field>` (with optional `end: <field>`) for intervals; binding only `start:`
+                  with no `end:` is open-ended (e.g. a 2026 start date overlaps 2051).
   locatable     Indexes coordinates/places (`locatable.within=35.6,139.7,50km`) with SQLite R-Tree
   quantifiable  Indexes numeric quantities + units (`quantifiable.value>=1000`, aggregations)
   identifiable  Indexes external identifiers/aliases for FTS5 lookup
@@ -131,16 +137,60 @@ USAGE:
   --epistemic <STATE>      Filter by epistemic state (unverified, verified, stale, contested, compromised)
   -k, --kb <KB>            Scope query to a single KB in a multi-KB library
 
-4. SORTING, GROUPING, AND OUTPUT FORMATS
+4. SORTING, GROUPING, FIELDS, AND OUTPUT FORMATS
   --sort <KEY>             Sort by score, date, mtime, updated, importance, title, id, or protocol column (`-` or `:desc` for descending)
   --group-by <FIELD>       Return facet bucket counts (e.g. --group-by status, --group-by type)
+  --include-fields         Include all frontmatter `fields` on each JSON hit (omitted by default)
+  --fields <A,B>           Include only named frontmatter `fields` on each JSON hit (comma-separated or repeatable)
   --limit <N>              Cap returned hits (default 25)
   --format text|json|jsonl|ids|yaml|markdown   (shorthands: -j/--json, --jsonl, --ids)
 
 EXAMPLES:
   fes query \"lease\" --type adr --where status=accepted --sort -date
   fes query --where \"status IN proposed,accepted\" --group-by priority
-  fes query --epistemic stale --ids | fes get -";
+  fes query --where \"temporal.overlaps=2051\" --type metric --include-fields --json
+  fes query --type metric --fields start_date,value --json
+  fes query --epistemic stale --ids | fes get -
+  fes guide json-shapes    # Top-level and item field names in --json envelopes";
+
+const GUIDE_JSON_SHAPES: &str = "\
+TOPIC: json-shapes — JSON Envelope Field Names Across Read Commands
+===================================================================
+
+Read this before scripting with `jq` or Python: collection and item keys differ by command.
+Keys marked `?` appear only when they have a value.
+
+  COMMAND                          TOP-LEVEL COLLECTION    ITEM / ENTRY KEYS
+  -------------------------------  ----------------------  ----------------------------------------------------
+  fes query --json                 hits: [...]             entry_ref, kb, id, title, entry_type, path,
+                                                           content_hash, epistemic_state, score?, snippet?,
+                                                           summary?, fields? (only with `--include-fields`/`--fields`)
+  fes timeline --json              hits: [...]             entry_ref, kb, id, title, entry_type, path,
+                                                           content_hash, epistemic_state, summary?, fields?
+                                                           (only `date` by default; all with `--include-fields`)
+  fes queue ready --json           items: [...]            entry_ref, kb, id, title, entry_type,
+  fes queue review-queue --json    items: [...]            disk_status, effective_status, priority?, rank?,
+  fes queue oldest --json          items: [...]            blocked_by?, lease?, epistemic_state, content_hash
+  fes queue retest-due --json      items: [...]
+  fes queue asks --json            items: [...]            entry_ref, kb, id, title, entry_type, status,
+                                                           ask: {...}, from_fallback, priority?, rank?,
+                                                           parked_awaiting?, retest_after?, content_hash?
+  fes queue board --json           lanes: {<lane>: [...]}  lane_order: [...], lane_totals: {<lane>: <n>},
+                                                           active_leases: [...]
+  fes orient <profile> [<id>]      focal_entry?: {...}     sections?: {<name>: [...]} (dict keyed by section
+                                                           name, NOT an array), left_out?: [...]
+  fes neighbors <id> --json        edges: [...]            Flat array; each edge has `direction` (\"outgoing\"
+                                                           or \"incoming\"), relation, kb, id, title
+  fes get <id> --json              (single object)         entry_ref, kb, id, title, entry_type, path,
+  fes get <id1> <id2> --json       [...] (bare array)      content_hash, body_hash, frontmatter_hash, fields,
+                                                           body (use `--include meta,claims` for opt-in keys)
+
+COMMON GOTCHAS:
+  - Type key is `entry_type` (never `type`) on query/timeline/queue/get objects.
+  - Queue items carry `disk_status` and `effective_status`, not `status`; only `queue asks` uses `status`.
+  - Query hits omit `fields` by default; timeline hits carry only the field named `date`, if any.
+    Pass `--include-fields` for all fields, or `--fields a,b` for exactly those.
+  - `orient` `sections` is a JSON object/dict keyed by section name, not a list.";
 
 const GUIDE_EPISTEMICS: &str = "\
 TOPIC: epistemics — Hash-Anchored Verification, Sweeps, and Staleness
@@ -262,6 +312,7 @@ pub fn lookup_help_topic(topic: &str) -> Option<&'static str> {
         "topics" => Some(GUIDE_TOPICS_INDEX),
         "schema" => Some(GUIDE_SCHEMA),
         "query-syntax" => Some(GUIDE_QUERY_SYNTAX),
+        "json-shapes" => Some(GUIDE_JSON_SHAPES),
         "epistemics" => Some(GUIDE_EPISTEMICS),
         "queues" => Some(GUIDE_QUEUES),
         "libraries-and-trust" => Some(GUIDE_LIBRARIES_AND_TRUST),

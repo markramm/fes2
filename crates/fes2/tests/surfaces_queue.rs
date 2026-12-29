@@ -333,6 +333,14 @@ fn cli_queue_park_retest_due_asks_and_absorb() {
         .collect();
     assert_eq!(ready_ids, vec!["t-ask"]);
 
+    // `fes guide json-shapes`: only `queue asks` items carry `status`.
+    assert!(v_ready["items"][0].get("status").is_none());
+    let (c_shape, v_shape, _) = run_fes(&kb_dir, &cache_dir, &["queue", "asks"]);
+    assert_eq!(c_shape, 0);
+    let ask = &v_shape["items"][0];
+    assert!(ask["status"].is_string() && ask["ask"].is_object());
+    assert!(ask.get("disk_status").is_none() && ask.get("effective_status").is_none());
+
     let (c_chk, v_chk, _) = run_fes(&kb_dir, &cache_dir, &["queue", "check-ready", "t-work"]);
     assert_eq!(c_chk, 0);
     assert_eq!(v_chk["ready"], false);

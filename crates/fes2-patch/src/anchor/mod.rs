@@ -2,13 +2,12 @@
 //! has not changed since.
 
 use crate::document::ParsedEntry;
-use fes2_model::{
-    ErrorCode, FesError, MetaAnchorTarget, MetaKind, MetaRecord, SupersededLayerIndex,
-    VerificationStatus,
-};
+use fes2_model::{ErrorCode, FesError, MetaAnchorTarget, MetaRecord};
 
 mod diff;
+mod verify;
 pub use diff::compute_stale_anchor_diff;
+pub use verify::{evaluate_verification, evaluate_verification_with_superseded_layers};
 
 /// Maximum UTF-8 byte length stored in `MetaRecord::anchored_excerpt`.
 pub const MAX_ANCHORED_EXCERPT_BYTES: usize = 8192;
@@ -27,6 +26,10 @@ pub fn truncate_anchored_excerpt(raw: &str, max_bytes: usize) -> (String, bool) 
 
 pub fn compute_blake3_hex(bytes: &[u8]) -> String {
     format!("blake3:{}", blake3::hash(bytes).to_hex())
+}
+
+pub fn compute_sha256_hex(bytes: &[u8]) -> String {
+    format!("sha256:{}", fes2_model::sha256::sha256_bytes_hex(bytes))
 }
 
 /// Collapses runs of ASCII whitespace (`' '`, `'\t'`, `'\r'`, `'\n'`) to a single `' '` and trims ends.
@@ -51,7 +54,7 @@ pub fn collapse_ascii_whitespace(input: &str) -> String {
 
 /// Legacy UTF-8 key-sorted JSON serializer retained ONLY for read-only verification of historical
 /// `blake3:` `field:<name>` meta records written prior to RFC 8785 JCS unification.
-fn legacy_blake3_canonical_json(value: &serde_json::Value) -> String {
+pub(crate) fn legacy_blake3_canonical_json(value: &serde_json::Value) -> String {
     match value {
         serde_json::Value::Object(map) => {
             let mut keys: Vec<&String> = map.keys().collect();
@@ -104,7 +107,10 @@ pub(crate) fn strip_trailing_block_marker<'a>(raw_block: &'a str, clean_id: &str
     prefix.trim_end()
 }
 
-fn resolve_doc_field_value<'a>(doc: &'a ParsedEntry, field: &str) -> Option<&'a serde_json::Value> {
+pub(crate) fn resolve_doc_field_value<'a>(
+    doc: &'a ParsedEntry,
+    field: &str,
+) -> Option<&'a serde_json::Value> {
     if let Some(val) = doc.fields.get(field) {
         return Some(val);
     }
@@ -147,7 +153,7 @@ fn lookup_field_in_map<'a>(
 /// to UTC RFC 3339 and refusing non-finite floats, `|i| > 2^53-1`, naive datetimes, non-string
 /// keys, and duplicate keys). Falls back to parsing only the target root key's YAML span if an
 /// unrelated frontmatter field fails strict JCS checks.
-fn resolve_strict_jcs_field_value(
+pub(crate) fn resolve_strict_jcs_field_value(
     doc: &ParsedEntry,
     field: &str,
 ) -> Result<Option<serde_json::Value>, FesError> {
@@ -183,7 +189,64 @@ fn resolve_strict_jcs_field_value(
     }
 }
 
-/// Computes `value_hash` for an anchor target inside `doc`. See ADR-0001 §4 and ADR-0055 §3.2.
+/// Extracts the exact ASCII-whitespace-normalized passage text hashed for `block:^<id>`,
+/// `heading:<slug>`, or `quote` anchors. See `docs/meta-format.md` §4.3.
+pub(crate) fn normalized_passage_anchor_text(
+    doc: &ParsedEntry,
+    target: &MetaAnchorTarget,
+    quote: Option<&str>,
+) -> Result<String, FesError> {
+    match target {
+        MetaAnchorTarget::Block(id) => {
+            let clean_id = id.trim_start_matches('^');
+            let blk = doc.find_unique_block(clean_id)?;
+            let raw_block = &doc.raw[blk.byte_start..blk.byte_end];
+            let without_marker = strip_trailing_block_marker(raw_block, clean_id);
+            Ok(collapse_ascii_whitespace(without_marker))
+        }
+        MetaAnchorTarget::Heading(slug) => {
+            let target_slug = fes2_model::EntryId::slugify(slug);
+            let Some(h) = doc
+                .headings
+                .iter()
+                .find(|h| h.slug == target_slug || h.title.eq_ignore_ascii_case(slug))
+            else {
+                return Err(FesError::new(
+                    ErrorCode::NotFound,
+                    format!("cannot anchor to missing heading '{slug}'"),
+                ));
+            };
+            let subtree = &doc.raw[h.heading_byte_start..h.subtree_byte_end];
+            Ok(collapse_ascii_whitespace(subtree))
+        }
+        MetaAnchorTarget::Quote => {
+            let Some(q) = quote
+                .map(collapse_ascii_whitespace)
+                .filter(|s| !s.is_empty())
+            else {
+                return Err(FesError::new(
+                    ErrorCode::InvalidArgument,
+                    "target 'quote' requires a non-empty --quote string",
+                ));
+            };
+            let norm_body = collapse_ascii_whitespace(doc.body_str());
+            if !norm_body.contains(&q) {
+                return Err(FesError::new(
+                    ErrorCode::NotFound,
+                    format!("quoted text not found in entry body: '{q}'"),
+                ));
+            }
+            Ok(q)
+        }
+        MetaAnchorTarget::Entry | MetaAnchorTarget::Field(_) => Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            "not a passage anchor target",
+        )),
+    }
+}
+
+/// Computes `value_hash` (`sha256:`) for an anchor target inside `doc`.
+/// See ADR-0001 §4, ADR-0055 §3.2, and `docs/meta-format.md` §4.
 pub fn compute_target_hash(
     doc: &ParsedEntry,
     target: &MetaAnchorTarget,
@@ -192,8 +255,8 @@ pub fn compute_target_hash(
     compute_target_hash_with_data(doc, target, quote, &std::collections::BTreeMap::new())
 }
 
-/// Computes `value_hash` for an anchor target inside `doc`, honoring item-scoped `data.item_id`
-/// for list fields (`field:claims`, `field:sources`, etc.) and dotted paths (`field:a.b`).
+/// Computes `value_hash` (`sha256:`) for an anchor target inside `doc`, honoring item-scoped
+/// `data.item_id` for list fields (`field:claims`, `field:sources`, etc.) and dotted paths (`field:a.b`).
 pub fn compute_target_hash_with_data(
     doc: &ParsedEntry,
     target: &MetaAnchorTarget,
@@ -222,48 +285,9 @@ pub fn compute_target_hash_with_data(
             }
             fes2_model::compute_field_value_hash(name, &val)
         }
-        MetaAnchorTarget::Block(id) => {
-            let clean_id = id.trim_start_matches('^');
-            let blk = doc.find_unique_block(clean_id)?;
-            let raw_block = &doc.raw[blk.byte_start..blk.byte_end];
-            let without_marker = strip_trailing_block_marker(raw_block, clean_id);
-            let normalized = collapse_ascii_whitespace(without_marker);
-            Ok(compute_blake3_hex(normalized.as_bytes()))
-        }
-        MetaAnchorTarget::Heading(slug) => {
-            let target_slug = fes2_model::EntryId::slugify(slug);
-            let Some(h) = doc
-                .headings
-                .iter()
-                .find(|h| h.slug == target_slug || h.title.eq_ignore_ascii_case(slug))
-            else {
-                return Err(FesError::new(
-                    ErrorCode::NotFound,
-                    format!("cannot anchor to missing heading '{slug}'"),
-                ));
-            };
-            let subtree = &doc.raw[h.heading_byte_start..h.subtree_byte_end];
-            let normalized = collapse_ascii_whitespace(subtree);
-            Ok(compute_blake3_hex(normalized.as_bytes()))
-        }
-        MetaAnchorTarget::Quote => {
-            let Some(q) = quote
-                .map(collapse_ascii_whitespace)
-                .filter(|s| !s.is_empty())
-            else {
-                return Err(FesError::new(
-                    ErrorCode::InvalidArgument,
-                    "target 'quote' requires a non-empty --quote string",
-                ));
-            };
-            let norm_body = collapse_ascii_whitespace(doc.body_str());
-            if !norm_body.contains(&q) {
-                return Err(FesError::new(
-                    ErrorCode::NotFound,
-                    format!("quoted text not found in entry body: '{q}'"),
-                ));
-            }
-            Ok(compute_blake3_hex(q.as_bytes()))
+        MetaAnchorTarget::Block(_) | MetaAnchorTarget::Heading(_) | MetaAnchorTarget::Quote => {
+            let normalized = normalized_passage_anchor_text(doc, target, quote)?;
+            Ok(compute_sha256_hex(normalized.as_bytes()))
         }
     }
 }
@@ -349,205 +373,6 @@ pub fn extract_target_excerpt(
             Ok(truncate_anchored_excerpt(raw_q, MAX_ANCHORED_EXCERPT_BYTES))
         }
     }
-}
-
-fn evaluate_sha256_field_verification(
-    doc: &ParsedEntry,
-    field: &str,
-    record: &MetaRecord,
-    recorded_hash: &str,
-) -> VerificationStatus {
-    let is_object_split = !doc.fields.contains_key(field)
-        && field.contains('.')
-        && record
-            .data
-            .get("source_key")
-            .and_then(serde_json::Value::as_str)
-            == Some(field);
-    let current = if is_object_split {
-        let root = field.split('.').next().unwrap_or(field);
-        match resolve_strict_jcs_field_value(doc, root) {
-            Ok(Some(root_val)) => fes2_model::compute_field_value_hash(root, &root_val),
-            Ok(None) => return stale_removed_field(root, recorded_hash),
-            Err(err) => Err(err),
-        }
-    } else {
-        let val = match resolve_strict_jcs_field_value(doc, field) {
-            Ok(Some(v)) => v,
-            Ok(None) => return stale_removed_field(field, recorded_hash),
-            Err(err) => {
-                return VerificationStatus::Stale {
-                    recorded_hash: recorded_hash.to_owned(),
-                    current_hash: None,
-                    reason: err.message,
-                };
-            }
-        };
-        let has_split_item_meta = record.data.contains_key("item_id")
-            || record.data.contains_key("source_key")
-            || record.data.contains_key("source_index");
-        let item_key = if field.eq_ignore_ascii_case("sources") && !has_split_item_meta {
-            None
-        } else {
-            fes2_model::extract_record_item_key(field, record)
-        };
-        if let (Some(key), Some(items)) = (item_key.as_deref(), val.as_array()) {
-            let Some(matched) = items
-                .iter()
-                .find(|it| fes2_model::extract_list_item_key(field, it).as_deref() == Some(key))
-            else {
-                return VerificationStatus::Stale {
-                    recorded_hash: recorded_hash.to_owned(),
-                    current_hash: None,
-                    reason: format!("item '{key}' removed from '{field}' since verification"),
-                };
-            };
-            fes2_model::compute_item_value_hash(field, matched)
-        } else {
-            fes2_model::compute_field_value_hash(field, &val)
-        }
-    };
-    match current {
-        Ok(cur) if cur == recorded_hash => VerificationStatus::Fresh,
-        Ok(cur) => VerificationStatus::Stale {
-            recorded_hash: recorded_hash.to_owned(),
-            current_hash: Some(cur),
-            reason: format!("content at 'field:{field}' changed since verification"),
-        },
-        Err(err) => VerificationStatus::Stale {
-            recorded_hash: recorded_hash.to_owned(),
-            current_hash: None,
-            reason: err.message,
-        },
-    }
-}
-
-fn stale_removed_field(field: &str, recorded_hash: &str) -> VerificationStatus {
-    VerificationStatus::Stale {
-        recorded_hash: recorded_hash.to_owned(),
-        current_hash: None,
-        reason: format!("frontmatter field '{field}' removed since verification"),
-    }
-}
-
-fn evaluate_legacy_blake3_field_verification(
-    doc: &ParsedEntry,
-    field: &str,
-    recorded_hash: &str,
-) -> VerificationStatus {
-    let Some(val) = resolve_doc_field_value(doc, field) else {
-        return stale_removed_field(field, recorded_hash);
-    };
-    let current = compute_blake3_hex(legacy_blake3_canonical_json(val).as_bytes());
-    if current == recorded_hash {
-        VerificationStatus::Fresh
-    } else {
-        VerificationStatus::Stale {
-            recorded_hash: recorded_hash.to_owned(),
-            current_hash: Some(current),
-            reason: format!("content at 'field:{field}' changed since verification"),
-        }
-    }
-}
-
-/// Evaluates whether a `MetaRecord` verification is still `Fresh` or `Stale` against current `doc`.
-pub fn evaluate_verification(doc: &ParsedEntry, record: &MetaRecord) -> Option<VerificationStatus> {
-    if record.kind != MetaKind::Verification {
-        return None;
-    }
-    let Some(recorded_hash) = &record.value_hash else {
-        return None;
-    };
-    let Ok(target) = MetaAnchorTarget::parse(&record.target) else {
-        return Some(VerificationStatus::Stale {
-            recorded_hash: recorded_hash.clone(),
-            current_hash: None,
-            reason: format!("malformed anchor target '{}'", record.target),
-        });
-    };
-    if matches!(target, MetaAnchorTarget::Entry) && recorded_hash.starts_with("blake3:") {
-        let legacy_cur = compute_blake3_hex(doc.raw.as_bytes());
-        return if legacy_cur == *recorded_hash {
-            Some(VerificationStatus::Fresh)
-        } else {
-            Some(VerificationStatus::Stale {
-                recorded_hash: recorded_hash.clone(),
-                current_hash: Some(legacy_cur),
-                reason: "content at 'entry' changed since verification".to_owned(),
-            })
-        };
-    }
-    if let MetaAnchorTarget::Field(name) = &target {
-        if recorded_hash.starts_with("sha256:") {
-            return Some(evaluate_sha256_field_verification(
-                doc,
-                name,
-                record,
-                recorded_hash,
-            ));
-        }
-        if recorded_hash.starts_with("blake3:") {
-            return Some(evaluate_legacy_blake3_field_verification(
-                doc,
-                name,
-                recorded_hash,
-            ));
-        }
-    }
-    match compute_target_hash(doc, &target, record.quote.as_deref()) {
-        Ok(current_hash) if &current_hash == recorded_hash => Some(VerificationStatus::Fresh),
-        Ok(current_hash) => Some(VerificationStatus::Stale {
-            recorded_hash: recorded_hash.clone(),
-            current_hash: Some(current_hash),
-            reason: format!("content at '{}' changed since verification", record.target),
-        }),
-        Err(err) => Some(VerificationStatus::Stale {
-            recorded_hash: recorded_hash.clone(),
-            current_hash: None,
-            reason: err.message,
-        }),
-    }
-}
-
-/// Evaluates whether a `MetaRecord` verification is still `Fresh` or `Stale` against current `doc`
-/// and any superseded derived `layer_hash`es recorded in `.kb/artifacts/manifest.jsonl`.
-pub fn evaluate_verification_with_superseded_layers(
-    doc: &ParsedEntry,
-    record: &MetaRecord,
-    superseded_layers: Option<&SupersededLayerIndex>,
-) -> Option<VerificationStatus> {
-    let status = evaluate_verification(doc, record)?;
-    if !matches!(status, VerificationStatus::Fresh) {
-        return Some(status);
-    }
-    let Some(idx) = superseded_layers.filter(|m| !m.is_empty()) else {
-        return Some(status);
-    };
-    let layer_hash = record
-        .data
-        .get("layer_hash")
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let Some(layer_raw) = layer_hash else {
-        return Some(status);
-    };
-    let source_hash = record
-        .data
-        .get("source_hash")
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    if let Some(newer_layer) = idx.replacement_for(source_hash, layer_raw) {
-        return Some(VerificationStatus::Stale {
-            recorded_hash: layer_raw.to_owned(),
-            current_hash: Some(newer_layer.to_owned()),
-            reason: format!(
-                "anchored artifact layer_hash '{layer_raw}' was superseded by '{newer_layer}'"
-            ),
-        });
-    }
-    Some(status)
 }
 
 pub fn encode_meta_jsonl_line(record: &MetaRecord) -> Result<String, FesError> {

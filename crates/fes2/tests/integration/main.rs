@@ -32,6 +32,8 @@ mod cli_ergonomics;
 mod cli_ergonomics_edges;
 #[path = "../cli_flags_and_skills.rs"]
 mod cli_flags_and_skills;
+#[path = "../cli_hints_and_guides.rs"]
+mod cli_hints_and_guides;
 #[path = "../cli_integration.rs"]
 mod cli_integration;
 #[path = "../cli_registry_and_templates.rs"]

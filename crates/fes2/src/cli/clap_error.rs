@@ -195,6 +195,10 @@ pub(crate) fn handle_clap_parse_error(raw_args: &[OsString], clap_err: clap::Err
         std::io::stdout().is_terminal(),
         env_format.as_deref(),
     );
+    if let Some(err) = timeline_from_to_hint_error(raw_args, &clap_err) {
+        crate::emit_error(&err, format);
+        return 2;
+    }
     if matches!(format, OutputFormat::Json | OutputFormat::Jsonl) {
         let err = clap_error_to_fes_error(&clap_err);
         crate::emit_error(&err, format);
@@ -202,6 +206,38 @@ pub(crate) fn handle_clap_parse_error(raw_args: &[OsString], clap_err: clap::Err
     }
     let _ = clap_err.print();
     2
+}
+
+/// Replaces clap's misleading `--format` suggestion for `fes timeline --from ...` / `--to ...`
+/// with a direct pointer to `START..END` or `--since`/`--until`.
+pub(crate) fn timeline_from_to_hint_error(
+    raw_args: &[OsString],
+    clap_err: &clap::Error,
+) -> Option<FesError> {
+    let subcmd_idx = find_subcommand_index(raw_args)?;
+    if raw_args[subcmd_idx].to_string_lossy() != "timeline"
+        || clap_err.kind() != clap::error::ErrorKind::UnknownArgument
+    {
+        return None;
+    }
+    let Some(clap::error::ContextValue::String(arg)) =
+        clap_err.get(clap::error::ContextKind::InvalidArg)
+    else {
+        return None;
+    };
+    let flag = arg.split('=').next().unwrap_or(arg);
+    if !matches!(flag, "--from" | "--to") {
+        return None;
+    }
+    Some(
+        FesError::new(
+            ErrorCode::InvalidArgument,
+            format!("unexpected argument '{flag}' for `fes timeline`"),
+        )
+        .with_suggestion(
+            "Pass a positional range `START..END` (for example `fes timeline 2045-01-01..2065-12-31`) or use `--since <DATE> --until <DATE>`.",
+        ),
+    )
 }
 
 pub(crate) fn resolve_clap_error_format(

@@ -244,6 +244,7 @@ pub enum Commands {
     Tags(TagsArgs),
 
     /// Query entries within a date or temporal range
+    #[command(after_long_help = crate::cli::help_topics::EXAMPLES_TIMELINE)]
     Timeline(TimelineArgs),
 
     /// Append a typed relation link between two entries (`<SRC> <REL> <DST>`)
@@ -507,10 +508,10 @@ pub enum Commands {
     /// Print structured binary, API, MCP, kb.yaml, and SQLite index schema version metadata
     Version,
 
-    /// Read built-in topic reference guides (`schema`, `query-syntax`, `epistemics`, `queues`, `libraries-and-trust`)
+    /// Read built-in topic reference guides (`schema`, `query-syntax`, `json-shapes`, `epistemics`, `queues`, `libraries-and-trust`)
     #[command(after_long_help = crate::cli::help_topics::EXAMPLES_GUIDE)]
     Guide {
-        /// Topic slug (`schema`, `query-syntax`, `epistemics`, `queues`, `libraries-and-trust`, or `topics`)
+        /// Topic slug (`schema`, `query-syntax`, `json-shapes`, `epistemics`, `queues`, `libraries-and-trust`, or `topics`)
         topic: Option<String>,
     },
 

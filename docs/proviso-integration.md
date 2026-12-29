@@ -104,7 +104,7 @@ EOF
 
 ## 4. Double-Ended Archive Digests (`source_hash` & `layer_hash`)
 
-Every primary-source verification in FeS2 can anchor **both** the claim inside Markdown (`--target entry|field:<name>|^block-id|#heading|quote` -> `blake3` `value_hash`) **and** the immutable primary source archived by Proviso outside Git:
+Every primary-source verification in FeS2 can anchor **both** the claim inside Markdown (`--target entry|field:<name>|^block-id|#heading|quote` -> `sha256` `value_hash`) **and** the immutable primary source archived by Proviso outside Git:
 
 ```bash
 fes meta verify contract-ceiling-claim \

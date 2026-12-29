@@ -38,7 +38,7 @@ Dependencies flow strictly upward from leaf models to thin transport surfaces, e
 | Crate | Direct Workspace Dependencies | Responsibilities |
 | :--- | :--- | :--- |
 | **`fes2-model`** | *(none — leaf crate)* | Pure domain structs, `kb.yaml` v2 schema & protocol descriptors, `Request`/`Outcome`/`FesError`, `WhereClause` AST, `EpistemicState`, `Principal`, `Capability`. |
-| **`fes2-patch`** | `fes2-model` | Byte-preserving YAML frontmatter + Markdown section/block patcher, YAML 1.1/1.2 hazard quoting, `blake3` whole-file and anchor `value_hash` computation, multi-line `^block-id` spans. |
+| **`fes2-patch`** | `fes2-model` | Byte-preserving YAML frontmatter + Markdown section/block patcher, YAML 1.1/1.2 hazard quoting, `blake3` CAS hashes and `sha256` meta anchor `value_hash` computation, multi-line `^block-id` spans. |
 | **`fes2-protocols`** | `fes2-model`, `fes2-patch` | Compiled Rust protocols (`temporal`, `locatable`, `quantifiable`/`financial`, `identifiable`, `claimable`, `verifiable`, `connective`, `synthesizing`), typed row projections, and gate validators. |
 | **`fes2-index`** | `fes2-model`, `fes2-patch`, `fes2-protocols` | Disposable SQLite WAL cache: 8-column FTS5 (`idx_fts`), dynamic `idx_field_*`, protocol projection tables + `idx_location_rtree`, unified `idx_edge`, `idx_vec_chunk` passage embeddings + lazy ONNX `fastembed`, `QueryPlanner`, and `ReadScope` filtering. |
 | **`fes2-engine`** | `fes2-model`, `fes2-patch`, `fes2-protocols`, `fes2-index` | Single `Engine::execute(Request, Principal)` chokepoint, `.fes2-library.toml` containment & trust, per-KB `flock`, shared `<cache_dir>/leases.db`, role `orient`, `queue`, path-scoped `commit`, `lint`, `migrate`, `Authorizer`/`ScopedLibrary`. |
@@ -87,7 +87,7 @@ Every entry's computed `EpistemicState` evaluates dynamically from disk hashes, 
 refuted  >  contested  >  stale  >  compromised  >  verified  >  supported  >  unverified
 ```
 
-- **Double-ended anchoring:** Verifications bind to a claim selector (`entry`, `field:<name>`, `^block-id`, `#heading`, or normalized `quote`) via `blake3` `value_hash` and to external primary provenance (`source_tier` in `1A`/`1B`/`2`, `source_ref`, optional `source_hash`, `layer_hash`, `source_locator`, `source_excerpt`, `as_of`). Editing verified text automatically marks only affected anchors `stale`.
+- **Double-ended anchoring:** Verifications bind to a claim selector (`entry`, `field:<name>`, `^block-id`, `#heading`, or normalized `quote`) via `sha256` `value_hash` (with read-only verification of historical `blake3:` records) and to external primary provenance (`source_tier` in `1A`/`1B`/`2`, `source_ref`, optional `source_hash`, `layer_hash`, `source_locator`, `source_excerpt`, `as_of`). Editing verified text automatically marks only affected anchors `stale`.
 - **Anti-laundering & primary-source policy:** Internal KB handles (`kb:<id>`) and Tier `3` commentary alone never promote an entry to `verified` (unless `epistemic.allow_kb_self_citation: true`). When `epistemic.require_primary_tier: true`, write and index paths both require explicit `1A`/`1B`/`2` tiering. Frontmatter `status: supported` never self-promotes without active supporting edges or corroborating sweeps.
 - **Transitive `depends_on` propagation:** If any transitive premise is `refuted`, `contested`, or `stale`, downstream entries compute `compromised` with causal `compromised_premises` attribution (redacted to `<restricted>` across unauthorized KB boundaries).
 
