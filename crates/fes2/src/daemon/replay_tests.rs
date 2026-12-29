@@ -1,9 +1,10 @@
 use super::{
-    resolve_replay_with_log, ReplayCursor, ReplayPlan, SseReplayBuffer, DEFAULT_SSE_REPLAY_CAPACITY,
+    plan_replay, ReplayCursor, ReplayPlan, SseReplayBuffer, DEFAULT_SSE_REPLAY_CAPACITY,
+    MAX_LOG_REPLAY_FRAMES,
 };
 use crate::daemon::events::DaemonEvent;
 use fes2_engine::{AllowAllAuthorizer, Authorizer, ReplayLogPage};
-use fes2_model::{Capability, ChangeRecord, Principal};
+use fes2_model::{Capability, ChangeRecord, ErrorCode, FesError, Principal};
 use serde_json::{json, Value};
 
 struct PublicOnlyAuth;
@@ -27,6 +28,58 @@ fn change_rec(seq: u64, kb: &str, op: &str, id: Option<&str>) -> ChangeRecord {
     }
 }
 
+/// The page the change log returns for `kbs` after `after`, given all its rows.
+fn log_page(rows: &[ChangeRecord], kbs: &[&str], after: u64, limit: usize) -> ReplayLogPage {
+    let mine: Vec<&ChangeRecord> = rows
+        .iter()
+        .filter(|r| kbs.contains(&r.kb.as_str()))
+        .collect();
+    let mut records: Vec<ChangeRecord> = mine
+        .iter()
+        .filter(|r| r.seq > after)
+        .map(|r| (*r).clone())
+        .collect();
+    let more = records.len() > limit;
+    records.truncate(limit);
+    ReplayLogPage {
+        epoch: "ab12cd34ef56".into(),
+        records,
+        oldest_available: mine.first().map_or(0, |r| r.seq),
+        latest_seq: mine.last().map_or(0, |r| r.seq),
+        gap: after > rows.last().map_or(0, |r| r.seq)
+            || rows.first().is_some_and(|r| after + 1 < r.seq),
+        more,
+    }
+}
+
+fn replay_from(
+    buf: &SseReplayBuffer,
+    rows: &[ChangeRecord],
+    reader: &str,
+    since: u64,
+) -> ReplayPlan {
+    let kbs: &[&str] = if reader == "admin" {
+        &["public", "secret"]
+    } else {
+        &["public"]
+    };
+    let ring = buf.snapshot_replay(since, &PublicOnlyAuth, &Principal::token(reader), None);
+    plan_replay(ring, &ReplayCursor::Seq(since), |after| {
+        Ok(log_page(rows, kbs, after, MAX_LOG_REPLAY_FRAMES))
+    })
+}
+
+fn frames(plan: ReplayPlan) -> Vec<(u64, String)> {
+    let ReplayPlan::Frames(frames) = plan else {
+        panic!("expected frames, got {plan:?}");
+    };
+    frames.into_iter().map(|f| (f.seq, f.name)).collect()
+}
+
+fn seqs(plan: ReplayPlan) -> Vec<u64> {
+    frames(plan).into_iter().map(|(seq, _)| seq).collect()
+}
+
 #[test]
 fn replay_buffer_enforces_capacity_eviction_and_authz_filtering() {
     assert_eq!(DEFAULT_SSE_REPLAY_CAPACITY, 1024);
@@ -35,17 +88,20 @@ fn replay_buffer_enforces_capacity_eviction_and_authz_filtering() {
         DaemonEvent::for_kb("entry.created", "public".into(), json!({"extra": 1}))
             .with_id(Some("p-1".into()))
             .with_actor("admin")
-            .with_changed_layers(vec!["body".into()]),
+            .with_changed_layers(vec!["body".into()])
+            .with_seq(1),
     );
     let e2 = buf.record(
         DaemonEvent::for_kb("entry.created", "secret".into(), json!({"extra": 2}))
             .with_id(Some("s-1".into()))
-            .with_actor("admin"),
+            .with_actor("admin")
+            .with_seq(2),
     );
     let e3 = buf.record(
         DaemonEvent::for_kb("entry.patched", "public".into(), json!({"extra": 3}))
             .with_id(Some("p-1".into()))
-            .with_actor("admin"),
+            .with_actor("admin")
+            .with_seq(3),
     );
     assert_eq!((e1.seq, e2.seq, e3.seq), (1, 2, 3));
 
@@ -59,103 +115,81 @@ fn replay_buffer_enforces_capacity_eviction_and_authz_filtering() {
     assert_eq!(parsed["extra"], 1);
     assert!(parsed["ts"].as_str().is_some());
 
-    let reader = Principal::token("reader");
-    let plan = buf.plan_replay(1, &PublicOnlyAuth, &reader, None);
-    let ReplayPlan::Frames(frames) = plan else {
+    let mut rows = vec![
+        change_rec(1, "public", "entry.created", Some("p-1")),
+        change_rec(2, "secret", "entry.created", Some("s-1")),
+        change_rec(3, "public", "entry.patched", Some("p-1")),
+    ];
+    let ReplayPlan::Frames(got) = replay_from(&buf, &rows, "reader", 1) else {
         panic!("expected frames");
     };
-    assert_eq!(frames.len(), 1);
-    assert_eq!(frames[0].seq, 3);
-    assert!(!frames[0].data_json.contains("secret"));
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].seq, 3);
+    assert!(!got[0].data_json.contains("secret"));
 
-    // Push 2 more events -> ring retains [3, 4, 5], evicting 1 and 2.
-    let _ = buf.record(DaemonEvent::for_kb(
-        "entry.patched",
-        "public".into(),
-        json!({}),
-    ));
-    let _ = buf.record(DaemonEvent::for_kb(
-        "entry.patched",
-        "public".into(),
-        json!({}),
-    ));
+    // Two more events: the buffer keeps [3, 4, 5], and the log supplies 2 to those who may read it.
+    for seq in [4, 5] {
+        buf.record(DaemonEvent::for_kb("entry.patched", "public".into(), json!({})).with_seq(seq));
+        rows.push(change_rec(seq, "public", "entry.patched", Some("p-1")));
+    }
+    assert_eq!(seqs(replay_from(&buf, &rows, "admin", 1)), [2, 3, 4, 5]);
+    assert_eq!(seqs(replay_from(&buf, &rows, "reader", 1)), [3, 4, 5]);
+    assert_eq!(seqs(replay_from(&buf, &rows, "admin", 2)), [3, 4, 5]);
+
+    // Once the log has dropped 2 as well, only a resync is honest; the buffer still covers 3 on.
+    rows.drain(..2);
     assert_eq!(
-        buf.plan_replay(1, &AllowAllAuthorizer, &reader, None),
+        replay_from(&buf, &rows, "admin", 1),
         ReplayPlan::ResyncRequired {
             latest_seq: 5,
             oldest_available: 3,
         }
     );
-    // For PublicOnlyAuth, evicted seq 2 belonged to `secret`, so since_seq=1 must NOT
-    // trigger a spurious resync or leak secret seqs.
-    let ReplayPlan::Frames(pub_from_1) = buf.plan_replay(1, &PublicOnlyAuth, &reader, None) else {
-        panic!("reader since_seq=1 should replay [3, 4, 5] without spurious resync");
-    };
-    assert_eq!(
-        pub_from_1.iter().map(|e| e.seq).collect::<Vec<_>>(),
-        vec![3, 4, 5]
-    );
-    let ReplayPlan::Frames(from_2) = buf.plan_replay(2, &AllowAllAuthorizer, &reader, None) else {
-        panic!("since_seq=2 with oldest=3 must replay [3, 4, 5]");
-    };
-    assert_eq!(
-        from_2.iter().map(|e| e.seq).collect::<Vec<_>>(),
-        vec![3, 4, 5]
-    );
+    assert_eq!(seqs(replay_from(&buf, &rows, "admin", 2)), [3, 4, 5]);
 }
 
 #[test]
 fn replay_resync_clamps_sequences_to_authorized_view() {
-    let reader = Principal::token("reader");
-
-    // Secret-only daemon must never leak global sequence numbers to an unauthorized reader.
+    // A daemon with only secret changes never tells an unauthorized reader their numbers.
     let mut secret_only = SseReplayBuffer::new(2);
-    for i in 1..=4 {
-        let _ = secret_only.record(DaemonEvent::for_kb(
-            "entry.created",
-            "secret".into(),
-            json!({ "i": i }),
-        ));
+    let mut rows = Vec::new();
+    for seq in 1..=4 {
+        secret_only
+            .record(DaemonEvent::for_kb("entry.created", "secret".into(), json!({})).with_seq(seq));
+        rows.push(change_rec(seq, "secret", "entry.created", None));
     }
     assert_eq!(
-        secret_only.plan_replay(0, &PublicOnlyAuth, &reader, None),
+        replay_from(&secret_only, &rows, "reader", 0),
         ReplayPlan::UpToDate
     );
     assert_eq!(
-        secret_only.plan_replay(5, &PublicOnlyAuth, &reader, None),
+        replay_from(&secret_only, &rows, "reader", 5),
         ReplayPlan::ResyncRequired {
             latest_seq: 0,
             oldest_available: 0,
         }
     );
 
-    // Secret burst evicting a public event: reader caught up at seq 1 is UpToDate;
-    // reader behind at seq 0 gets ResyncRequired clamped to latest_seq=1 (never seq 3).
+    // Secret changes push a public one out of the buffer: the reader gets it from the log, is up
+    // to date at any later point, and a resync names seq 1, never 3.
     let mut mixed = SseReplayBuffer::new(2);
-    let _ = mixed.record(DaemonEvent::for_kb(
-        "entry.created",
-        "public".into(),
-        json!({}),
-    ));
-    let _ = mixed.record(DaemonEvent::for_kb(
-        "entry.created",
-        "secret".into(),
-        json!({}),
-    ));
-    let _ = mixed.record(DaemonEvent::for_kb(
-        "entry.created",
-        "secret".into(),
-        json!({}),
-    ));
+    let mut rows = Vec::new();
+    for (seq, kb) in [(1, "public"), (2, "secret"), (3, "secret")] {
+        mixed.record(DaemonEvent::for_kb("entry.created", kb.into(), json!({})).with_seq(seq));
+        rows.push(change_rec(seq, kb, "entry.created", None));
+    }
+    assert_eq!(seqs(replay_from(&mixed, &rows, "reader", 0)), [1]);
+    for since in 1..=3 {
+        assert_eq!(
+            replay_from(&mixed, &rows, "reader", since),
+            ReplayPlan::UpToDate
+        );
+    }
     assert_eq!(
-        mixed.plan_replay(1, &PublicOnlyAuth, &reader, None),
-        ReplayPlan::UpToDate
-    );
-    assert_eq!(
-        mixed.plan_replay(0, &PublicOnlyAuth, &reader, None),
+        replay_from(&mixed, &rows, "reader", 4),
         ReplayPlan::ResyncRequired {
             latest_seq: 1,
-            oldest_available: 0,
+            oldest_available: 1,
         }
     );
 }
@@ -197,13 +231,13 @@ fn record_uses_event_seq_and_merges_pre_startup_log_and_rejects_foreign_or_empty
         gap: false,
         more: false,
     };
-    let merged = resolve_replay_with_log(
+    let merged = plan_replay(
         buf.snapshot_replay(5, &AllowAllAuthorizer, &reader, None),
-        log.clone(),
         &ReplayCursor::EpochSeq {
             epoch: "ab12cd34ef56".into(),
             seq: 5,
         },
+        |_| Ok(log.clone()),
     );
     let ReplayPlan::Frames(frames) = merged else {
         panic!("expected frames");
@@ -213,13 +247,13 @@ fn record_uses_event_seq_and_merges_pre_startup_log_and_rejects_foreign_or_empty
         vec![6, 10, 15]
     );
 
-    let foreign = resolve_replay_with_log(
+    let foreign = plan_replay(
         buf.snapshot_replay(5, &AllowAllAuthorizer, &reader, None),
-        log.clone(),
         &ReplayCursor::EpochSeq {
             epoch: "000000000000".into(),
             seq: 5,
         },
+        |_| Ok(log.clone()),
     );
     assert_eq!(
         foreign,
@@ -232,13 +266,13 @@ fn record_uses_event_seq_and_merges_pre_startup_log_and_rejects_foreign_or_empty
     // Empty epoch must fail closed when an explicit `<epoch>:<seq>` cursor is given.
     let mut empty_epoch = log;
     empty_epoch.epoch.clear();
-    let closed = resolve_replay_with_log(
+    let closed = plan_replay(
         buf.snapshot_replay(5, &AllowAllAuthorizer, &reader, None),
-        empty_epoch,
         &ReplayCursor::EpochSeq {
             epoch: "ab12cd34ef56".into(),
             seq: 5,
         },
+        |_| Ok(empty_epoch.clone()),
     );
     assert_eq!(
         closed,
@@ -251,10 +285,8 @@ fn record_uses_event_seq_and_merges_pre_startup_log_and_rejects_foreign_or_empty
 
 #[test]
 fn replay_preserves_concurrent_live_events_and_coalesced_spans_and_multi_kb_authz() {
-    let admin = Principal::token("admin");
-    let reader = Principal::token("reader");
-
-    // 1. Multi-file fs.synced covering seq 1..=2 and multi-KB commit covering seq 3..=4.
+    // One fs.synced for rows 1-2, one commit across two KBs for rows 3-4, and a row (5) that
+    // another process logged.
     let mut buf = SseReplayBuffer::new_with_startup_seq(8, 0);
     buf.record(
         DaemonEvent::for_kb(
@@ -272,65 +304,102 @@ fn replay_preserves_concurrent_live_events_and_coalesced_spans_and_multi_kb_auth
         )
         .with_seq_span(3, 4),
     );
-
-    // Log also already contains a concurrent write at seq 5 (already buffered in live `rx`).
-    let admin_log = ReplayLogPage {
-        epoch: "abcd".into(),
-        records: vec![
-            change_rec(1, "public", "fs.changed", Some("a")),
-            change_rec(2, "public", "fs.changed", Some("b")),
-            change_rec(3, "public", "commit.created", None),
-            change_rec(4, "secret", "commit.created", None),
-            change_rec(5, "public", "entry.created", Some("live-race")),
-        ],
-        oldest_available: 1,
-        latest_seq: 5,
-        gap: false,
-        more: false,
-    };
-    let ReplayPlan::Frames(admin_frames) = resolve_replay_with_log(
-        buf.snapshot_replay(0, &PublicOnlyAuth, &admin, None),
-        admin_log,
-        &ReplayCursor::Seq(0),
-    ) else {
-        panic!("expected admin frames");
-    };
-    // Admin gets exactly the 2 ring events [2 (fs.synced), 4 (commit.created)];
-    // seq 1 and 3 are covered by the ring spans, and seq 5 is left for live `rx`.
+    let rows = [
+        change_rec(1, "public", "fs.changed", Some("a")),
+        change_rec(2, "public", "fs.changed", Some("b")),
+        change_rec(3, "public", "commit.created", None),
+        change_rec(4, "secret", "commit.created", None),
+        change_rec(5, "public", "entry.created", Some("other-process")),
+    ];
+    let named = |seq: u64, name: &str| (seq, name.to_owned());
     assert_eq!(
-        admin_frames
-            .iter()
-            .map(|f| (f.seq, f.name.as_str()))
-            .collect::<Vec<_>>(),
-        vec![(2, "fs.synced"), (4, "commit.created")]
+        frames(replay_from(&buf, &rows, "admin", 0)),
+        [
+            named(2, "fs.synced"),
+            named(4, "commit.created"),
+            named(5, "entry.created"),
+        ]
+    );
+    // The reader is not told of the commit, although it may read row 3 in the log.
+    assert_eq!(
+        frames(replay_from(&buf, &rows, "reader", 0)),
+        [named(2, "fs.synced"), named(5, "entry.created")]
+    );
+}
+
+#[test]
+fn an_event_whose_row_is_out_of_order_is_sent_unnumbered_and_replayed_from_the_log() {
+    let mut buf = SseReplayBuffer::new(4);
+    let event =
+        |seq| DaemonEvent::for_kb("lease.changed", "public".into(), json!({})).with_seq(seq);
+    assert_eq!(buf.record(event(2)).seq, 2);
+    assert_eq!(buf.record(event(1)).seq, 0);
+    let rows = [
+        change_rec(1, "public", "lease.changed", Some("t")),
+        change_rec(2, "public", "lease.changed", Some("t")),
+    ];
+    assert_eq!(seqs(replay_from(&buf, &rows, "reader", 0)), [1, 2]);
+}
+
+#[test]
+fn a_change_across_more_files_than_the_replay_limit_replays_as_its_one_event() {
+    let last = MAX_LOG_REPLAY_FRAMES as u64 + 10;
+    let mut buf = SseReplayBuffer::new(4);
+    buf.record(DaemonEvent::for_kb("fs.synced", "public".into(), json!({})).with_seq_span(2, last));
+    let rows: Vec<ChangeRecord> = (1..=last + 1)
+        .map(|seq| change_rec(seq, "public", "fs.changed", Some("x")))
+        .collect();
+    assert_eq!(
+        seqs(replay_from(&buf, &rows, "reader", 0)),
+        [1, last, last + 1]
     );
 
-    // Restricted `reader` must NOT receive the withheld multi-KB commit (seq 3) from the log.
-    let reader_log = ReplayLogPage {
-        epoch: "abcd".into(),
-        records: vec![
-            change_rec(1, "public", "fs.changed", Some("a")),
-            change_rec(2, "public", "fs.changed", Some("b")),
-            change_rec(3, "public", "commit.created", None),
-            change_rec(5, "public", "entry.created", Some("live-race")),
-        ],
-        oldest_available: 1,
-        latest_seq: 5,
-        gap: false,
-        more: false,
-    };
-    let ReplayPlan::Frames(reader_frames) = resolve_replay_with_log(
-        buf.snapshot_replay(0, &PublicOnlyAuth, &reader, None),
-        reader_log,
-        &ReplayCursor::Seq(0),
-    ) else {
-        panic!("expected reader frames");
-    };
+    // Without the event, that is too many rows to send one by one.
+    let empty = SseReplayBuffer::new(4);
+    assert!(matches!(
+        replay_from(&empty, &rows, "reader", 0),
+        ReplayPlan::ResyncRequired { .. }
+    ));
+}
+
+#[test]
+fn an_unreadable_log_asks_for_a_resync_rather_than_hiding_a_gap() {
+    let mut buf = SseReplayBuffer::new(4);
+    buf.record(DaemonEvent::for_kb("entry.created", "public".into(), json!({})).with_seq(3));
+    let ring = buf.snapshot_replay(1, &PublicOnlyAuth, &Principal::token("reader"), None);
+    let plan = plan_replay(ring, &ReplayCursor::Seq(1), |_| {
+        Err(FesError::new(ErrorCode::IndexError, "busy"))
+    });
     assert_eq!(
-        reader_frames
-            .iter()
-            .map(|f| (f.seq, f.name.as_str()))
-            .collect::<Vec<_>>(),
-        vec![(2, "fs.synced")]
+        plan,
+        ReplayPlan::ResyncRequired {
+            latest_seq: 3,
+            oldest_available: 0,
+        }
     );
+}
+
+#[test]
+fn a_replayed_row_for_a_change_on_disk_is_an_fs_synced_event() {
+    let payload = |op: &str, id: Option<&str>| -> Value {
+        let evt = super::sse_event_from_change_record(change_rec(7, "public", op, id));
+        assert_eq!(evt.name, "fs.synced");
+        serde_json::from_str(&evt.data_json).unwrap()
+    };
+    let changed = payload("fs.changed", Some("a"));
+    assert_eq!(
+        (&changed["op"], &changed["seq"]),
+        (&json!("fs.synced"), &json!(7))
+    );
+    assert_eq!(
+        (&changed["changed_ids"], &changed["removed_ids"]),
+        (&json!(["a"]), &json!([]))
+    );
+    assert!(changed["id"].is_null() && changed.get("truncated").is_none());
+    assert_eq!(
+        payload("fs.removed", Some("a"))["removed_ids"],
+        json!(["a"])
+    );
+    // The log does not say which entries a full reindex touched, so the client must reload.
+    assert_eq!(payload("fs.reindexed", None)["truncated"], true);
 }

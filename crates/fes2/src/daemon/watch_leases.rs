@@ -1,9 +1,10 @@
-//! Notices leases claimed, renewed or released by another process. When `leases.db` changes on
-//! disk, it compares the active leases with the previous snapshot, logs a `lease.changed` row in
-//! the change log, and broadcasts each difference under the daemon session lock.
+//! Announces leases claimed, renewed or released by another process, and lease changes a request
+//! to this daemon makes that its own event does not report.
 //!
-//! Leases mutated by requests handled by this daemon refresh the shared snapshot before releasing
-//! the session lock so the watcher does not announce the daemon's own lease changes a second time.
+//! The daemon keeps a view of the active leases and compares `leases.db` with it, always under
+//! the session lock. Another FeS2 process that shares this cache logs its own `lease.changed`
+//! row, so a difference takes that row's `seq`; a row is added only when nobody logged one (a
+//! heartbeat, an expired lease, a process with another index).
 
 use crate::daemon::events::DaemonEvent;
 use crate::daemon::DaemonState;
@@ -14,7 +15,107 @@ use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-pub(crate) type LeaseSnapshot = BTreeMap<EntryKey, LeaseRecord>;
+const LEASE_CHANGED: &str = "lease.changed";
+
+/// The leases as last announced, and which log rows are already accounted for.
+#[derive(Debug, Default)]
+pub(crate) struct LeaseView {
+    leases: BTreeMap<EntryKey, LeaseRecord>,
+    /// The end of the log just before `leases` was last compared: older rows are accounted for.
+    log_seq: u64,
+    /// Later rows this daemon's own requests logged.
+    own_rows: BTreeMap<EntryKey, u64>,
+}
+
+/// What to do with a lease change that has no log row yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unlogged {
+    /// Log it now. For the watcher, which runs after a debounce.
+    Append,
+    /// Leave it: the process that made it may be about to log it.
+    LeaveForWatcher,
+}
+
+struct LeaseChange {
+    /// The lease as it is now, or as it was before it ended.
+    record: LeaseRecord,
+    action: &'static str,
+}
+
+impl LeaseChange {
+    fn between(before: Option<&LeaseRecord>, now: Option<&LeaseRecord>) -> Option<Self> {
+        let (record, action) = match (before, now) {
+            (None, Some(now)) => (now, "claimed"),
+            (Some(before), Some(now)) if before != now => (now, "renewed"),
+            (Some(before), None) => (before, "released"),
+            (Some(_), Some(_)) | (None, None) => return None,
+        };
+        Some(Self {
+            record: record.clone(),
+            action,
+        })
+    }
+
+    fn lease(&self) -> Option<&LeaseRecord> {
+        (self.action != "released").then_some(&self.record)
+    }
+
+    fn event(&self, library: &str, actor: &str, seq: Option<u64>) -> DaemonEvent {
+        let rec = &self.record;
+        let payload = json!({
+            "library": library,
+            "kb": rec.kb,
+            "id": rec.id,
+            "action": self.action,
+            "lease": self.lease(),
+            "worker_id": rec.worker_id,
+        });
+        let event = DaemonEvent::for_kb(LEASE_CHANGED, rec.kb.clone(), payload)
+            .with_id(Some(rec.id.clone()))
+            .with_actor(actor);
+        match seq {
+            Some(seq) => event.with_seq(seq),
+            None => event,
+        }
+    }
+}
+
+impl LeaseView {
+    pub(crate) fn read(session: &EngineSession) -> Self {
+        // The log first: a row it misses belongs to a change the leases may not show yet.
+        let log_seq = session.latest_change_seq().unwrap_or(0);
+        Self {
+            leases: active_leases(session).unwrap_or_default(),
+            log_seq,
+            own_rows: BTreeMap::new(),
+        }
+    }
+
+    fn set(&mut self, key: EntryKey, lease: Option<&LeaseRecord>) {
+        match lease {
+            Some(rec) => self.leases.insert(key, rec.clone()),
+            None => self.leases.remove(&key),
+        };
+    }
+
+    fn changes(&self, current: &BTreeMap<EntryKey, LeaseRecord>) -> Vec<LeaseChange> {
+        let ended = self.leases.keys().filter(|key| !current.contains_key(key));
+        current
+            .keys()
+            .chain(ended)
+            .filter_map(|key| LeaseChange::between(self.leases.get(key), current.get(key)))
+            .collect()
+    }
+
+    /// The row another process logged for a change to `key`, if it has.
+    fn logged_row(&self, session: &EngineSession, key: &EntryKey) -> Option<u64> {
+        let own = self.own_rows.get(key).copied().unwrap_or(0);
+        session
+            .latest_entry_change(key, LEASE_CHANGED, self.log_seq.max(own))
+            .ok()
+            .flatten()
+    }
+}
 
 pub(crate) fn is_leases_db_event(leases_dir: Option<&Path>, event: &Event) -> bool {
     let Some(dir) = leases_dir else {
@@ -30,106 +131,89 @@ pub(crate) fn is_leases_db_event(leases_dir: Option<&Path>, event: &Event) -> bo
     })
 }
 
-pub(crate) fn snapshot_active_leases_from_session(
-    session: &EngineSession,
-) -> Option<LeaseSnapshot> {
+/// `None` when `leases.db` cannot be read just now, so that no lease is reported as ended.
+fn active_leases(session: &EngineSession) -> Option<BTreeMap<EntryKey, LeaseRecord>> {
     let leases = session.active_leases().ok()?;
     Some(leases.into_iter().map(|rec| (rec.key(), rec)).collect())
 }
 
-/// Replaces the daemon's lease snapshot without broadcasting; called under `state.session` lock
-/// right after the daemon handles a lease-mutating request so `watch_leases` ignores it.
-/// Skips the update on transient SQLite read error so active leases are never falsely cleared.
-pub(crate) fn refresh_lease_snapshot_locked(state: &DaemonState, session: &EngineSession) {
-    let Some(current) = snapshot_active_leases_from_session(session) else {
-        return;
-    };
-    if let Ok(mut guard) = state.lease_snapshot.lock() {
-        *guard = current;
-    }
+fn append_row(session: &EngineSession, rec: &LeaseRecord, actor: &str) -> Option<u64> {
+    session
+        .record_change(&rec.kb, Some(&rec.id), None, LEASE_CHANGED, actor)
+        .ok()
+        .flatten()
 }
 
 pub(crate) fn diff_and_broadcast_leases(state: &DaemonState) {
     let Ok(session) = state.session.lock() else {
         return;
     };
-    diff_and_broadcast_leases_locked(state, &session);
+    diff_and_broadcast_leases_locked(state, &session, Unlogged::Append);
 }
 
-/// Compares `leases.db` against `state.lease_snapshot` under the caller's held `state.session`
-/// lock, recording a change-log row and broadcasting one `lease.changed` event per external diff.
-/// Skips diffing on transient SQLite read error to avoid spurious mass release/claim churn.
-pub(crate) fn diff_and_broadcast_leases_locked(state: &DaemonState, session: &EngineSession) {
-    let Some(current) = snapshot_active_leases_from_session(session) else {
+/// Broadcasts one `lease.changed` event, with `source: "external_watch"`, for each lease that
+/// changed since the last look. The caller holds `state.session`.
+pub(crate) fn diff_and_broadcast_leases_locked(
+    state: &DaemonState,
+    session: &EngineSession,
+    unlogged: Unlogged,
+) {
+    let Ok(log_seq) = session.latest_change_seq() else {
         return;
     };
-    let Ok(mut prev) = state.lease_snapshot.lock() else {
+    let Some(current) = active_leases(session) else {
         return;
     };
-    for (key, rec) in &current {
-        let changed = match prev.get(key) {
-            None => Some("claimed"),
-            Some(old) if old != rec => Some("renewed"),
-            Some(_) => None,
+    let Ok(mut view) = state.lease_view.lock() else {
+        return;
+    };
+    for change in view.changes(&current) {
+        let key = change.record.key();
+        let actor = change.record.worker_id.as_str();
+        let mut seq = view.logged_row(session, &key);
+        if seq.is_none() {
+            if unlogged == Unlogged::LeaveForWatcher {
+                continue;
+            }
+            seq = append_row(session, &change.record, actor);
+        }
+        let mut event = change.event(&state.library_name, actor, seq);
+        event.payload["source"] = json!("external_watch");
+        state.broadcast(event);
+        view.set(key, change.lease());
+    }
+    view.log_seq = log_seq;
+    view.own_rows.clear();
+}
+
+/// Accounts for the lease change made by the request that `own` reports, so the watcher does not
+/// announce it as another process's. When `own` is not itself a `lease.changed` event (parking a
+/// claimed item releases its lease), logs and broadcasts one. The caller holds `state.session`.
+pub(crate) fn settle_request_lease_locked(
+    state: &DaemonState,
+    session: &EngineSession,
+    own: &DaemonEvent,
+) {
+    let (Some(kb), Some(id)) = (&own.kb, &own.id) else {
+        return;
+    };
+    let key = EntryKey::new(kb.as_str(), id.as_str());
+    let Some(current) = active_leases(session) else {
+        return;
+    };
+    let Ok(mut view) = state.lease_view.lock() else {
+        return;
+    };
+    let mut row = own.seq;
+    if own.name != LEASE_CHANGED {
+        let Some(change) = LeaseChange::between(view.leases.get(&key), current.get(&key)) else {
+            return;
         };
-        if let Some(action) = changed {
-            let seq = session
-                .record_change(
-                    &rec.kb,
-                    Some(&rec.id),
-                    None,
-                    "lease.changed",
-                    &rec.worker_id,
-                )
-                .ok()
-                .flatten();
-            let payload = json!({
-                "library": state.library_name,
-                "kb": rec.kb,
-                "id": rec.id,
-                "action": action,
-                "lease": rec,
-                "worker_id": rec.worker_id,
-                "source": "external_watch",
-            });
-            let mut ev = DaemonEvent::for_kb("lease.changed", rec.kb.clone(), payload)
-                .with_id(Some(rec.id.clone()))
-                .with_actor(rec.worker_id.clone());
-            if let Some(s) = seq {
-                ev = ev.with_seq(s);
-            }
-            state.broadcast(ev);
-        }
+        let actor = own.actor.as_deref().unwrap_or("local");
+        let seq = append_row(session, &change.record, actor);
+        state.broadcast(change.event(&state.library_name, actor, seq));
+        row = seq.unwrap_or(0);
     }
-    for (key, old) in prev.iter() {
-        if !current.contains_key(key) {
-            let seq = session
-                .record_change(
-                    &old.kb,
-                    Some(&old.id),
-                    None,
-                    "lease.changed",
-                    &old.worker_id,
-                )
-                .ok()
-                .flatten();
-            let payload = json!({
-                "library": state.library_name,
-                "kb": old.kb,
-                "id": old.id,
-                "action": "released",
-                "lease": serde_json::Value::Null,
-                "worker_id": old.worker_id,
-                "source": "external_watch",
-            });
-            let mut ev = DaemonEvent::for_kb("lease.changed", old.kb.clone(), payload)
-                .with_id(Some(old.id.clone()))
-                .with_actor(old.worker_id.clone());
-            if let Some(s) = seq {
-                ev = ev.with_seq(s);
-            }
-            state.broadcast(ev);
-        }
-    }
-    *prev = current;
+    view.set(key.clone(), current.get(&key));
+    view.own_rows.insert(key, row);
 }

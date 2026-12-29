@@ -23,6 +23,10 @@ pub(crate) enum Framing {
 impl Framing {
     fn event(self, evt: &SseEvent) -> String {
         match self {
+            // An `id` would move the client's `Last-Event-ID`, so an event with no `seq` has none.
+            Self::ServerSentEvents if evt.seq == 0 => {
+                format!("event: {}\ndata: {}\n\n", evt.name, evt.data_json)
+            }
             Self::ServerSentEvents => format!(
                 "id: {}\nevent: {}\ndata: {}\n\n",
                 evt.seq, evt.name, evt.data_json
@@ -91,6 +95,11 @@ pub(crate) fn write_replay_plan<W: Write>(
     }
 }
 
+/// An event with no `seq` was never replayed, so it is always sent.
+fn already_sent(evt: &SseEvent, last_sent_seq: u64) -> bool {
+    evt.seq != 0 && evt.seq <= last_sent_seq
+}
+
 /// Writes live events until the subscriber disconnects or the daemon shuts down.
 pub(crate) fn stream_live_events<W: Write>(
     stream: &mut W,
@@ -106,7 +115,7 @@ pub(crate) fn stream_live_events<W: Write>(
     while !state.is_shutting_down() {
         match rx.recv_timeout(poll_slice) {
             Ok(evt) => {
-                if evt.seq <= last_sent_seq {
+                if already_sent(&evt, last_sent_seq) {
                     continue;
                 }
                 if kb_filter.is_some_and(|kb| !evt.matches_kb_filter(kb)) {
@@ -115,7 +124,7 @@ pub(crate) fn stream_live_events<W: Write>(
                 if !send(stream, &framing.event(&evt)) {
                     break;
                 }
-                last_sent_seq = evt.seq;
+                last_sent_seq = last_sent_seq.max(evt.seq);
                 last_write = Instant::now();
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
@@ -128,5 +137,34 @@ pub(crate) fn stream_live_events<W: Write>(
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{already_sent, Framing};
+    use crate::daemon::events::DaemonEvent;
+    use crate::daemon::replay::SseReplayBuffer;
+    use serde_json::json;
+
+    #[test]
+    fn an_event_the_log_could_not_record_does_not_hide_the_next_one() {
+        let mut buf = SseReplayBuffer::new(4);
+        let event = || DaemonEvent::for_kb("entry.created", "kb".into(), json!({}));
+        let logged = buf.record(event().with_seq(1));
+        let unlogged = buf.record(event());
+        let next = buf.record(event().with_seq(2));
+
+        let mut last_sent = 0;
+        for evt in [&logged, &unlogged, &next] {
+            assert!(!already_sent(evt, last_sent), "{evt:?}");
+            last_sent = last_sent.max(evt.seq);
+        }
+        assert_eq!(last_sent, 2);
+        assert!(already_sent(&next, last_sent));
+
+        let frame = Framing::ServerSentEvents.event(&unlogged);
+        assert!(frame.starts_with("event: entry.created\ndata: "), "{frame}");
+        assert!(frame.contains("\"seq\":null"), "{frame}");
     }
 }

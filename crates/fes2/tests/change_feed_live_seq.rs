@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
-type TestResult = Result<(), Box<dyn Error>>;
+pub(crate) type TestResult = Result<(), Box<dyn Error>>;
 
 struct Fixture {
     _tmp: TempDir,
@@ -61,13 +61,13 @@ fn start_with_template(
     })
 }
 
-struct Session {
+pub(crate) struct Session {
     writer: UnixStream,
     reader: BufReader<UnixStream>,
 }
 
 impl Session {
-    fn open(sock: &Path) -> Result<Self, Box<dyn Error>> {
+    pub(crate) fn open(sock: &Path) -> Result<Self, Box<dyn Error>> {
         let writer = UnixStream::connect(sock)?;
         writer.set_read_timeout(Some(Duration::from_secs(5)))?;
         writer.set_write_timeout(Some(Duration::from_secs(5)))?;
@@ -75,13 +75,13 @@ impl Session {
         Ok(Self { writer, reader })
     }
 
-    fn send(&mut self, value: &Value) -> TestResult {
+    pub(crate) fn send(&mut self, value: &Value) -> TestResult {
         writeln!(self.writer, "{value}")?;
         self.writer.flush()?;
         Ok(())
     }
 
-    fn recv(&mut self) -> Result<Value, Box<dyn Error>> {
+    pub(crate) fn recv(&mut self) -> Result<Value, Box<dyn Error>> {
         let mut line = String::new();
         let n = self.reader.read_line(&mut line)?;
         if n == 0 {
@@ -119,7 +119,7 @@ impl Session {
         Err("timed out waiting for matching event".into())
     }
 
-    fn events_for(&mut self, dur: Duration) -> Result<Vec<Value>, Box<dyn Error>> {
+    pub(crate) fn events_for(&mut self, dur: Duration) -> Result<Vec<Value>, Box<dyn Error>> {
         let deadline = Instant::now() + dur;
         self.reader
             .get_ref()
@@ -147,7 +147,7 @@ impl Session {
     }
 }
 
-fn rpc(kb: &Path, actor: Option<&str>, request: Request) -> Value {
+pub(crate) fn rpc(kb: &Path, actor: Option<&str>, request: Request) -> Value {
     let mut obj = json!({ "cwd": kb, "request": request });
     if let Some(name) = actor {
         obj["principal"] = json!({ "actor": name, "auth_mode": "local" });

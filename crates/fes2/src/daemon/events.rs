@@ -1,17 +1,14 @@
 //! The events the daemon broadcasts after a request changes something: the event name for each
 //! kind of request, the KBs a subscriber must be able to read to receive it, and its payload.
 
-use crate::daemon::limits::SseSubscription;
-use crate::daemon::replay::{
-    resolve_replay_with_log, ReplayCursor, ReplayPlan, MAX_LOG_REPLAY_FRAMES,
-};
-use crate::daemon::{watch, watch_leases, DaemonState};
-use fes2_engine::{change_op, is_read_only_request, request_touches_leases, EngineSession};
-use fes2_model::{ErrorCode, FesError, Outcome, Principal, Request, WriteOutcome};
+use fes2_engine::change_op;
+use fes2_model::{Outcome, Request, WriteOutcome};
 use serde_json::Value;
 
 #[derive(Clone, Debug)]
 pub struct DaemonEvent {
+    /// The number of the change-log row this event reports, or `0` when the log could not
+    /// record it.
     pub seq: u64,
     /// First change-log sequence number covered by this event (equal to `seq` for single-row
     /// changes, or the first row for a multi-file `fs.synced` or multi-KB `commit.created`).
@@ -410,98 +407,6 @@ pub fn event_for_request(req: &Request, outcome: &Outcome) -> Option<DaemonEvent
                 .with_changed_layers(outcome_changed_layers(outcome))
         }),
     }
-}
-
-fn record_event_change(session: &EngineSession, event: &DaemonEvent) -> Option<(u64, u64)> {
-    let actor = event.actor.as_deref().unwrap_or("local");
-    let mut span: Option<(u64, u64)> = None;
-    for kb in &event.required_kbs {
-        if let Ok(Some(seq)) =
-            session.record_change(kb, event.id.as_deref(), None, event.name, actor)
-        {
-            span = Some(match span {
-                Some((first, _)) => (first, seq),
-                None => (seq, seq),
-            });
-        }
-    }
-    span
-}
-
-/// Runs `request` against `state`, committing its change-log row and broadcasting both any
-/// external disk changes discovered during pre-sync and the request's own event while holding
-/// `state.session`, so live events leave in strict change-log `seq` order.
-pub(crate) fn execute_and_broadcast_state(
-    state: &DaemonState,
-    principal: &Principal,
-    request: Request,
-) -> Result<Outcome, FesError> {
-    if is_read_only_request(&request) {
-        return state.read_session.execute_as(principal, request);
-    }
-    let req_snapshot = request.clone();
-    let touches_leases = request_touches_leases(&req_snapshot);
-    let mut session = state
-        .session
-        .lock()
-        .map_err(|_| FesError::new(ErrorCode::IoError, "daemon session lock poisoned"))?;
-    let found_on_disk = session.sync_for_request_per_kb(principal, &request)?;
-    watch::broadcast_external_changes_locked(state, &session, found_on_disk);
-    if touches_leases {
-        watch_leases::diff_and_broadcast_leases_locked(state, &session);
-    }
-    let (outcome, change_span) = session.execute_as_with_seq(principal, request)?;
-    if let Some(event) = event_for_request(&req_snapshot, &outcome) {
-        let event = event.with_actor(principal.actor.clone());
-        let span = change_span.or_else(|| record_event_change(&session, &event));
-        let event = match span {
-            Some((first, last)) => event.with_seq_span(first, last),
-            None => event,
-        };
-        state.broadcast(event);
-    }
-    if touches_leases {
-        watch_leases::refresh_lease_snapshot_locked(state, &session);
-    }
-    Ok(outcome)
-}
-
-/// Registers a live subscriber and resolves any missed events from the in-memory ring plus the
-/// SQLite change log when the ring no longer holds the cursor.
-pub(crate) fn subscribe_with_log_replay(
-    state: &DaemonState,
-    principal: Principal,
-    kb_filter: Option<String>,
-    since: Option<ReplayCursor>,
-) -> Option<SseSubscription> {
-    let since_seq = since.as_ref().map(ReplayCursor::seq);
-    let pending = state.concurrency.try_register_subscriber(
-        state.authorizer.as_ref(),
-        principal.clone(),
-        kb_filter.clone(),
-        since_seq,
-    )?;
-    let (replay, initial_seq) = match (since, pending.ring) {
-        (Some(cursor), Some(ring)) => {
-            let plan = match state.read_session.replay_changes_after(
-                &principal,
-                kb_filter.as_deref(),
-                cursor.seq(),
-                MAX_LOG_REPLAY_FRAMES,
-            ) {
-                Ok(log_page) => resolve_replay_with_log(ring, log_page, &cursor),
-                Err(_) => ring.plan,
-            };
-            (plan, cursor.seq())
-        }
-        _ => (ReplayPlan::UpToDate, 0),
-    };
-    Some(SseSubscription {
-        replay,
-        initial_seq,
-        rx: pending.rx,
-        _permit: pending.permit,
-    })
 }
 
 #[cfg(test)]

@@ -8,7 +8,7 @@
 use crate::sync::entry::sql_err;
 use crate::SqliteIndex;
 use chrono::{DateTime, SecondsFormat, Utc};
-use fes2_model::{ChangeRecord, FesError};
+use fes2_model::{ChangeRecord, EntryKey, FesError};
 use rusqlite::{params, params_from_iter, OptionalExtension};
 
 /// How long the log keeps a record.
@@ -164,6 +164,25 @@ impl SqliteIndex {
         Ok(u64::try_from(latest).unwrap_or(0))
     }
 
+    /// The newest row after `after_seq` that records `op` on the entry `key`.
+    pub fn latest_entry_change(
+        &self,
+        key: &EntryKey,
+        op: &str,
+        after_seq: u64,
+    ) -> Result<Option<u64>, FesError> {
+        let after = i64::try_from(after_seq).unwrap_or(i64::MAX);
+        let seq: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT MAX(seq) FROM idx_change WHERE kb = ?1 AND seq > ?2 AND id = ?3 AND op = ?4",
+                params![key.kb, after, key.id, op],
+                |r| r.get(0),
+            )
+            .map_err(sql_err)?;
+        Ok(seq.and_then(|s| u64::try_from(s).ok()))
+    }
+
     fn prune_change_log(&self, now: i64) -> Result<(), FesError> {
         let cutoff = now - KEEP_DAYS * 86_400_000;
         self.conn
@@ -251,8 +270,10 @@ impl SqliteIndex {
         })
     }
 
-    /// Reads change-log rows after `after_seq` strictly scoped to `kbs`, returning bounds clamped
-    /// to those KBs so replay and `stream.resync_required` never leak unauthorized KB sequences.
+    /// Reads the rows after `after_seq` in `kbs` for event-stream replay.
+    ///
+    /// `gap` is judged against the whole log, because a cursor from `changes` may name a row in a
+    /// KB outside `kbs`; the bounds returned cover only `kbs`, so they reveal nothing about others.
     pub fn replay_changes_after(
         &self,
         after_seq: u64,
@@ -260,79 +281,23 @@ impl SqliteIndex {
         limit: usize,
     ) -> Result<ReplayLogPage, FesError> {
         let epoch = self.change_log_epoch()?;
-        if kbs.is_empty() {
-            return Ok(ReplayLogPage {
-                epoch,
-                gap: after_seq > 0,
-                ..ReplayLogPage::default()
-            });
-        }
-        let global_oldest: i64 = self
+        let page = self.changes_after(after_seq, None, kbs, limit)?;
+        let bounds_sql = format!(
+            "SELECT COALESCE(MIN(seq), 0), COALESCE(MAX(seq), 0) FROM idx_change WHERE kb IN ({})",
+            vec!["?"; kbs.len()].join(", ")
+        );
+        let (oldest, latest): (i64, i64) = self
             .conn
-            .query_row("SELECT COALESCE(MIN(seq), 0) FROM idx_change", [], |r| {
-                r.get(0)
+            .query_row(&bounds_sql, params_from_iter(kbs), |r| {
+                Ok((r.get(0)?, r.get(1)?))
             })
             .map_err(sql_err)?;
-        let placeholders = vec!["?"; kbs.len()].join(", ");
-        let bounds_sql = format!(
-            "SELECT COALESCE(MIN(seq), 0), COALESCE(MAX(seq), 0) FROM idx_change WHERE kb IN ({placeholders})"
-        );
-        let kb_args: Vec<rusqlite::types::Value> = kbs.iter().cloned().map(Into::into).collect();
-        let (vis_oldest, vis_latest): (i64, i64) = self
-            .conn
-            .query_row(
-                &bounds_sql,
-                params_from_iter(kb_args.iter().cloned()),
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .map_err(sql_err)?;
-        let oldest_available = u64::try_from(vis_oldest).unwrap_or(0);
-        let latest_seq = u64::try_from(vis_latest).unwrap_or(0);
-        if latest_seq == 0 {
-            return Ok(ReplayLogPage {
-                epoch,
-                gap: after_seq > 0,
-                ..ReplayLogPage::default()
-            });
-        }
-        if after_seq > latest_seq {
-            return Ok(ReplayLogPage {
-                epoch,
-                oldest_available,
-                latest_seq,
-                gap: true,
-                ..ReplayLogPage::default()
-            });
-        }
-        if after_seq == latest_seq {
-            return Ok(ReplayLogPage {
-                epoch,
-                oldest_available,
-                latest_seq,
-                ..ReplayLogPage::default()
-            });
-        }
-        let pruned_gap = global_oldest > 0
-            && i64::try_from(after_seq)
-                .unwrap_or(i64::MAX)
-                .saturating_add(1)
-                < global_oldest;
-        if pruned_gap {
-            return Ok(ReplayLogPage {
-                epoch,
-                oldest_available,
-                latest_seq,
-                gap: true,
-                ..ReplayLogPage::default()
-            });
-        }
-        let page = self.changes_after(after_seq, None, kbs, limit)?;
         Ok(ReplayLogPage {
             epoch,
             records: page.records,
-            oldest_available,
-            latest_seq,
-            gap: false,
+            oldest_available: u64::try_from(oldest).unwrap_or(0),
+            latest_seq: u64::try_from(latest).unwrap_or(0),
+            gap: page.gap || after_seq > page.latest_seq,
             more: page.more,
         })
     }
@@ -545,6 +510,11 @@ mod tests {
             page.records.iter().map(|r| r.seq).collect::<Vec<_>>(),
             vec![1, 3]
         );
+
+        // A cursor from `changes` may name the last row of a KB this caller cannot read.
+        let past_visible = idx.replay_changes_after(4, &pub_kbs, 10).unwrap();
+        assert!(!past_visible.gap && past_visible.records.is_empty());
+        assert_eq!(past_visible.latest_seq, 3);
 
         let ahead = idx.replay_changes_after(10, &pub_kbs, 10).unwrap();
         assert!(ahead.gap);

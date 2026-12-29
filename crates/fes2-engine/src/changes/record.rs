@@ -8,7 +8,7 @@ use crate::session::dispatch::{build_semantic_ctx, dispatch_with_index, is_read_
 use crate::sync::SyncDispatchMeta;
 use crate::{EngineSession, LibraryContext, ScopedLibrary};
 use fes2_index::{NewChange, SqliteIndex};
-use fes2_model::{FesError, LeaseRecord, Outcome, Principal, Request};
+use fes2_model::{EntryKey, FesError, LeaseRecord, Outcome, Principal, Request};
 
 /// Returns `true` for requests that may mutate ephemeral lease state in `leases.db`.
 pub fn request_touches_leases(request: &Request) -> bool {
@@ -291,14 +291,43 @@ impl EngineSession {
         op: &str,
         actor: &str,
     ) -> Result<Option<u64>, FesError> {
-        self.index.record_changes(&[NewChange {
-            kb,
-            id,
-            path,
-            op,
-            actor,
-            changed_layers: &[],
-        }])
+        let kbs = [kb.to_owned()];
+        let span = self.record_change_in_kbs(&kbs, id, path, op, actor)?;
+        Ok(span.map(|(_, last)| last))
+    }
+
+    /// Appends one change-log row per KB, all together so that no other process's row falls
+    /// between them, and returns the `(first, last)` sequence numbers assigned.
+    pub fn record_change_in_kbs(
+        &self,
+        kbs: &[String],
+        id: Option<&str>,
+        path: Option<&str>,
+        op: &str,
+        actor: &str,
+    ) -> Result<Option<(u64, u64)>, FesError> {
+        let rows: Vec<NewChange<'_>> = kbs
+            .iter()
+            .map(|kb| NewChange {
+                kb,
+                id,
+                path,
+                op,
+                actor,
+                changed_layers: &[],
+            })
+            .collect();
+        self.index.record_changes_span(&rows)
+    }
+
+    /// The newest change-log row after `after_seq` that records `op` on the entry `key`.
+    pub fn latest_entry_change(
+        &self,
+        key: &EntryKey,
+        op: &str,
+        after_seq: u64,
+    ) -> Result<Option<u64>, FesError> {
+        self.index.latest_entry_change(key, op, after_seq)
     }
 
     /// Returns the change log's cache epoch identifier.

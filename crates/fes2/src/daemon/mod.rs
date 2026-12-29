@@ -4,6 +4,7 @@
 pub(crate) mod auth;
 pub(crate) mod banner;
 pub(crate) mod client;
+pub(crate) mod dispatch;
 pub(crate) mod event_stream;
 pub(crate) mod events;
 pub mod http;
@@ -21,8 +22,8 @@ use crate::cli::args::OutputFormat;
 use crate::daemon::auth::{default_token_path, load_or_create_token, DaemonAuthStore};
 pub use crate::daemon::banner::ServeRunOptions;
 use crate::daemon::banner::{format_serve_startup_output, launch_browser_best_effort};
+use crate::daemon::dispatch::{execute_and_broadcast_state, subscribe_with_log_replay};
 pub use crate::daemon::events::{event_for_request, DaemonEvent};
-use crate::daemon::events::{execute_and_broadcast_state, subscribe_with_log_replay};
 use crate::daemon::http::cors::{validate_allowed_origins, validate_loopback_origin};
 use crate::daemon::http::handle_http_connection;
 #[cfg(unix)]
@@ -41,7 +42,7 @@ use crate::daemon::unix::bind_unix_socket;
 #[cfg(unix)]
 use crate::daemon::unix_session::handle_unix_connection;
 use crate::daemon::watch::{arm_kb_watcher, run_watch_loop};
-use crate::daemon::watch_leases::{snapshot_active_leases_from_session, LeaseSnapshot};
+use crate::daemon::watch_leases::LeaseView;
 use fes2_engine::{AllowAllAuthorizer, Authorizer, Engine, EngineReadSession, EngineSession};
 use fes2_model::{ErrorCode, FesError, Outcome, Principal, Request};
 #[cfg(unix)]
@@ -67,6 +68,7 @@ pub struct DaemonConfig {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SseEvent {
+    /// The change-log row, or `0` for an event sent outside the log's order (see `replay`).
     pub seq: u64,
     pub covers_from_seq: u64,
     pub name: String,
@@ -101,7 +103,7 @@ pub(crate) struct RpcWireRequest {
 pub(crate) struct DaemonState {
     pub session: Mutex<EngineSession>,
     pub read_session: EngineReadSession,
-    pub lease_snapshot: Mutex<LeaseSnapshot>,
+    pub lease_view: Mutex<LeaseView>,
     pub authorizer: Arc<dyn Authorizer>,
     // Read only by the Unix-socket RPC path.
     #[cfg_attr(not(unix), allow(dead_code))]
@@ -368,7 +370,7 @@ pub fn start_daemon_with_origins(
     let session = engine.open_session()?;
     let read_session = session.open_read_session()?;
     let startup_seq = session.latest_change_seq().unwrap_or(0);
-    let initial_leases = snapshot_active_leases_from_session(&session).unwrap_or_default();
+    let lease_view = LeaseView::read(&session);
     let armed_watcher = arm_kb_watcher(&session.kb_root_map(), session.cache_dir());
     let mut kb_roots = session.kb_roots();
     kb_roots.sort();
@@ -390,7 +392,7 @@ pub fn start_daemon_with_origins(
     let state = Arc::new(DaemonState {
         session: Mutex::new(session),
         read_session,
-        lease_snapshot: Mutex::new(initial_leases),
+        lease_view: Mutex::new(lease_view),
         authorizer,
         policy_auth,
         library_name: library_name.clone(),

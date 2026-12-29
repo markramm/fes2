@@ -5,7 +5,7 @@
 //! `.git/` and any path that passes through a symlink are ignored.
 
 use crate::daemon::events::DaemonEvent;
-use crate::daemon::watch_leases::{diff_and_broadcast_leases, is_leases_db_event};
+use crate::daemon::watch_leases::{self, is_leases_db_event, Unlogged};
 use crate::daemon::DaemonState;
 use fes2_engine::{EngineSession, KbSyncCounts};
 use notify::event::{CreateKind, ModifyKind};
@@ -187,13 +187,13 @@ pub(crate) fn run_watch_loop(
                 sync_and_broadcast_kbs(&state, Some(&kbs));
             }
             if check_leases {
-                diff_and_broadcast_leases(&state);
+                watch_leases::diff_and_broadcast_leases(&state);
             }
         } else if now >= next_fallback {
             next_fallback = now + fallback_interval;
             pending.clear();
             sync_and_broadcast_kbs(&state, None);
-            diff_and_broadcast_leases(&state);
+            watch_leases::diff_and_broadcast_leases(&state);
         }
     }
 
@@ -418,6 +418,7 @@ fn sync_and_broadcast_kbs(state: &DaemonState, target_kbs: Option<&[String]>) {
     let Ok(mut sess) = state.session.lock() else {
         return;
     };
+    watch_leases::diff_and_broadcast_leases_locked(state, &sess, Unlogged::LeaveForWatcher); // older rows first
     let per_kb = match target_kbs {
         Some(kbs) => sess.sync_kbs_per_kb(kbs).ok(),
         None => sess.sync_all_per_kb().ok(),

@@ -1,16 +1,17 @@
 //! Keeps the most recent events in memory, numbered in order, so that a client that reconnects can
 //! ask for what it missed.
 //!
-//! A client is sent only the events for KBs it may read. One that asks for events already dropped
-//! from the buffer is told to resynchronize.
+//! A client is sent only the events for KBs it may read. The change log supplies every row the
+//! buffer does not hold: older ones, and those another process wrote. A client is told to
+//! resynchronize only when the log no longer reaches its cursor.
 
 use crate::daemon::events::DaemonEvent;
 use crate::daemon::SseEvent;
 use chrono::{SecondsFormat, Utc};
 use fes2_engine::{Authorizer, ReplayLogPage};
-use fes2_model::{Capability, ChangeRecord, Principal};
+use fes2_model::{Capability, ChangeRecord, FesError, Principal};
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 
 pub const DEFAULT_SSE_REPLAY_CAPACITY: usize = 1024;
 /// Maximum number of change-log records replayed onto a resuming stream before asking the client
@@ -77,27 +78,37 @@ pub(crate) enum ReplayPlan {
     },
 }
 
+/// What the buffer holds after a resuming subscriber's cursor.
 pub(crate) struct RingReplaySnapshot {
-    pub(crate) plan: ReplayPlan,
-    pub(crate) visible_after: Vec<SseEvent>,
-    pub(crate) visible_oldest_covered: u64,
-    pub(crate) startup_seq: u64,
-    pub(crate) global_latest: u64,
+    /// The events the subscriber may see, oldest first.
+    pub(crate) visible: Vec<SseEvent>,
+    /// The log rows every buffered event reports, including events withheld from the subscriber,
+    /// as `(first, last)` spans in order.
+    pub(crate) covered: Vec<(u64, u64)>,
+}
+
+impl RingReplaySnapshot {
+    fn covering(&self, seq: u64) -> Option<(u64, u64)> {
+        let i = self.covered.partition_point(|&(_, last)| last < seq);
+        self.covered
+            .get(i)
+            .copied()
+            .filter(|&(first, _)| first <= seq)
+    }
+
+    /// The last row in the unbroken run of covered rows that follows `after`.
+    fn skip_covered(&self, mut after: u64) -> u64 {
+        while let Some((_, last)) = self.covering(after.saturating_add(1)) {
+            after = last;
+        }
+        after
+    }
 }
 
 pub(crate) struct SseReplayBuffer {
     capacity: usize,
-    startup_seq: u64,
     last_seq: u64,
     events: VecDeque<SseEvent>,
-    evicted_max_seq_by_kbs: BTreeMap<Vec<String>, u64>,
-}
-
-fn normalized_kb_key(required_kbs: &[String]) -> Vec<String> {
-    let mut kbs = required_kbs.to_vec();
-    kbs.sort();
-    kbs.dedup();
-    kbs
 }
 
 fn permits_kbs(
@@ -121,58 +132,46 @@ impl SseReplayBuffer {
         let cap = capacity.max(1);
         Self {
             capacity: cap,
-            startup_seq,
             last_seq: startup_seq,
             events: VecDeque::with_capacity(cap.min(DEFAULT_SSE_REPLAY_CAPACITY)),
-            evicted_max_seq_by_kbs: BTreeMap::new(),
-        }
-    }
-
-    fn evict_oldest(&mut self) {
-        if let Some(evicted) = self.events.pop_front() {
-            let key = normalized_kb_key(&evicted.required_kbs);
-            if !key.is_empty() {
-                self.evicted_max_seq_by_kbs
-                    .entry(key)
-                    .and_modify(|s| *s = (*s).max(evicted.seq))
-                    .or_insert(evicted.seq);
-            }
         }
     }
 
     pub(crate) fn set_capacity(&mut self, capacity: usize) {
         self.capacity = capacity.max(1);
         while self.events.len() > self.capacity {
-            self.evict_oldest();
+            self.events.pop_front();
         }
     }
 
+    /// Turns `event` into what subscribers are sent, and keeps it for replay.
+    ///
+    /// An event the log could not record, or whose row is older than one already sent, goes out
+    /// with no `seq` and is not kept: a made-up or repeated number would hide a later event. When
+    /// it has a row, replay reads that from the log.
     pub(crate) fn record(&mut self, event: DaemonEvent) -> SseEvent {
-        let seq = if event.seq > 0 {
+        let seq = if event.seq > self.last_seq {
             event.seq
         } else {
-            self.last_seq.saturating_add(1)
+            0
         };
-        let covers_from_seq = if event.covers_from_seq > 0 {
-            event.covers_from_seq.min(seq)
-        } else {
-            seq
-        };
-        self.last_seq = self.last_seq.max(seq);
         let enriched = enrich_event_payload(seq, &event);
         let data_json = serde_json::to_string(&enriched).unwrap_or_else(|_| "{}".to_owned());
         let sse = SseEvent {
             seq,
-            covers_from_seq,
+            covers_from_seq: event.covers_from_seq.min(seq),
             name: event.name.to_owned(),
             kb: event.kb,
             required_kbs: event.required_kbs,
             data_json,
         };
-        if self.events.len() >= self.capacity {
-            self.evict_oldest();
+        if seq > 0 {
+            self.last_seq = seq;
+            if self.events.len() >= self.capacity {
+                self.events.pop_front();
+            }
+            self.events.push_back(sse.clone());
         }
-        self.events.push_back(sse.clone());
         sse
     }
 
@@ -183,157 +182,116 @@ impl SseReplayBuffer {
         principal: &Principal,
         kb_filter: Option<&str>,
     ) -> RingReplaySnapshot {
-        let visible_buffered: Vec<&SseEvent> = self
-            .events
-            .iter()
-            .filter(|evt| permits_kbs(&evt.required_kbs, authorizer, principal))
-            .filter(|evt| kb_filter.is_none_or(|f| evt.matches_kb_filter(f)))
-            .collect();
-        let visible_oldest_covered = visible_buffered.first().map_or(0, |e| e.covers_from_seq);
-        let visible_after = visible_buffered
-            .into_iter()
-            .filter(|evt| evt.seq > since_seq)
-            .cloned()
-            .collect();
-        let plan = self.plan_replay(since_seq, authorizer, principal, kb_filter);
+        let after = || self.events.iter().filter(|evt| evt.seq > since_seq);
         RingReplaySnapshot {
-            plan,
-            visible_after,
-            visible_oldest_covered,
-            startup_seq: self.startup_seq,
-            global_latest: self.last_seq,
+            visible: after()
+                .filter(|evt| permits_kbs(&evt.required_kbs, authorizer, principal))
+                .filter(|evt| kb_filter.is_none_or(|f| evt.matches_kb_filter(f)))
+                .cloned()
+                .collect(),
+            covered: after().map(|evt| (evt.covers_from_seq, evt.seq)).collect(),
         }
-    }
-
-    pub(crate) fn plan_replay(
-        &self,
-        since_seq: u64,
-        authorizer: &dyn Authorizer,
-        principal: &Principal,
-        kb_filter: Option<&str>,
-    ) -> ReplayPlan {
-        let visible_buffered: Vec<&SseEvent> = self
-            .events
-            .iter()
-            .filter(|evt| permits_kbs(&evt.required_kbs, authorizer, principal))
-            .filter(|evt| kb_filter.is_none_or(|f| evt.matches_kb_filter(f)))
-            .collect();
-        let visible_oldest = visible_buffered.first().map_or(0, |e| e.seq);
-        let visible_latest_buffered = visible_buffered.last().map_or(0, |e| e.seq);
-        let visible_evicted_max = self
-            .evicted_max_seq_by_kbs
-            .iter()
-            .filter(|(kbs, _)| permits_kbs(kbs, authorizer, principal))
-            .filter(|(kbs, _)| kb_filter.is_none_or(|f| kbs.iter().any(|kb| kb == f)))
-            .map(|(_, &seq)| seq)
-            .max()
-            .unwrap_or(0);
-        let visible_latest = visible_latest_buffered.max(visible_evicted_max);
-
-        if visible_latest == 0 {
-            return if since_seq == 0 {
-                ReplayPlan::UpToDate
-            } else {
-                ReplayPlan::ResyncRequired {
-                    latest_seq: 0,
-                    oldest_available: 0,
-                }
-            };
-        }
-        if since_seq == visible_latest {
-            return ReplayPlan::UpToDate;
-        }
-        if since_seq > visible_latest || visible_evicted_max > since_seq {
-            return ReplayPlan::ResyncRequired {
-                latest_seq: visible_latest,
-                oldest_available: visible_oldest,
-            };
-        }
-
-        let frames = visible_buffered
-            .into_iter()
-            .filter(|evt| evt.seq > since_seq)
-            .cloned()
-            .collect();
-        ReplayPlan::Frames(frames)
     }
 }
 
-pub(crate) fn sse_event_from_change_record(rec: ChangeRecord) -> SseEvent {
+/// The payload of the `fs.synced` event for a change sync found on disk, which the log records
+/// per entry under names the stream does not use.
+fn fs_synced_fields(rec: &ChangeRecord) -> Map<String, Value> {
+    let ids: Vec<&String> = rec.id.iter().collect();
+    let none: Vec<&String> = Vec::new();
+    let removed = rec.op == "fs.removed";
     let mut obj = Map::new();
+    obj.insert("files_indexed".to_owned(), json!(usize::from(!removed)));
+    obj.insert("files_removed".to_owned(), json!(usize::from(removed)));
+    let (changed_ids, removed_ids) = if removed {
+        (&none, &ids)
+    } else {
+        (&ids, &none)
+    };
+    obj.insert("changed_ids".to_owned(), json!(changed_ids));
+    obj.insert("removed_ids".to_owned(), json!(removed_ids));
+    let paths: Vec<&String> = rec.path.iter().collect();
+    obj.insert("changed_paths".to_owned(), json!(paths));
+    if rec.id.is_none() {
+        // The whole KB was indexed again: the row does not say which entries changed.
+        obj.insert("truncated".to_owned(), json!(true));
+    }
+    obj
+}
+
+pub(crate) fn sse_event_from_change_record(rec: ChangeRecord) -> SseEvent {
+    let found_on_disk = rec.op.starts_with("fs.");
+    let (name, id, mut obj) = if found_on_disk {
+        ("fs.synced".to_owned(), None, fs_synced_fields(&rec))
+    } else {
+        let mut obj = Map::new();
+        if let Some(path) = &rec.path {
+            obj.insert("path".to_owned(), json!(path));
+        }
+        (rec.op, rec.id, obj)
+    };
     obj.insert("seq".to_owned(), json!(rec.seq));
     obj.insert("ts".to_owned(), json!(rec.ts));
-    obj.insert("op".to_owned(), json!(rec.op));
+    obj.insert("op".to_owned(), json!(name));
     obj.insert("kb".to_owned(), json!(rec.kb));
-    obj.insert("id".to_owned(), json!(rec.id));
+    obj.insert("id".to_owned(), json!(id));
     obj.insert("actor".to_owned(), json!(rec.actor));
     obj.insert("changed_layers".to_owned(), json!(rec.changed_layers));
-    if let Some(path) = rec.path {
-        obj.insert("path".to_owned(), json!(path));
-    }
     let data_json = serde_json::to_string(&Value::Object(obj)).unwrap_or_else(|_| "{}".to_owned());
     SseEvent {
         seq: rec.seq,
         covers_from_seq: rec.seq,
-        name: rec.op,
+        name,
         kb: Some(rec.kb.clone()),
         required_kbs: vec![rec.kb],
         data_json,
     }
 }
 
-/// Combines the in-memory ring snapshot with the SQLite change-log page.
+/// Combines the buffered events with every readable log row after `since` that none of them
+/// reports. `read_log` returns the rows after a sequence number, a page at a time.
 ///
-/// When `since` is at or after the daemon's startup sequence and the ring has not evicted past
-/// `since`, the ring is authoritative (preserving full payloads, multi-file `fs.synced`
-/// coalescing, and multi-KB `commit.created` `ReadScope` rules, while concurrent writes after
-/// registration arrive with full payloads through `rx`). Otherwise, the SQLite change log fills
-/// only sequences strictly older than what the ring covers and at or below `ring.global_latest`.
-/// `ResyncRequired` is returned only when the epoch mismatches or the log cannot reach `since`.
-pub(crate) fn resolve_replay_with_log(
+/// The caller must keep the daemon from broadcasting between taking `ring` and returning, so that
+/// a row with no buffered event is one the daemon will not broadcast. Rows a buffered event does
+/// report are left out even when the subscriber may not see that event (a commit across KBs).
+pub(crate) fn plan_replay(
     ring: RingReplaySnapshot,
-    log: ReplayLogPage,
     since: &ReplayCursor,
+    read_log: impl Fn(u64) -> Result<ReplayLogPage, FesError>,
 ) -> ReplayPlan {
-    if let Some(expected) = since.epoch() {
-        if log.epoch.is_empty() || expected != log.epoch {
+    let mut unbuffered: Vec<ChangeRecord> = Vec::new();
+    let mut after = ring.skip_covered(since.seq());
+    loop {
+        let Ok(page) = read_log(after) else {
+            // Without the log there is no telling what is missing.
             return ReplayPlan::ResyncRequired {
-                latest_seq: log.latest_seq,
-                oldest_available: log.oldest_available,
+                latest_seq: ring.visible.last().map_or(0, |e| e.seq),
+                oldest_available: 0,
+            };
+        };
+        let last_read = page.records.last().map(|r| r.seq);
+        let foreign = since
+            .epoch()
+            .is_some_and(|epoch| page.epoch.is_empty() || epoch != page.epoch);
+        unbuffered.extend(
+            page.records
+                .into_iter()
+                .filter(|r| ring.covering(r.seq).is_none()),
+        );
+        if foreign || page.gap || unbuffered.len() > MAX_LOG_REPLAY_FRAMES {
+            return ReplayPlan::ResyncRequired {
+                latest_seq: page.latest_seq,
+                oldest_available: page.oldest_available,
             };
         }
-    }
-    if since.seq() >= ring.startup_seq && (ring.global_latest > 0 || log.latest_seq == 0) {
-        match ring.plan {
-            ReplayPlan::UpToDate => return ReplayPlan::UpToDate,
-            ReplayPlan::Frames(frames) => return ReplayPlan::Frames(frames),
-            ReplayPlan::ResyncRequired { .. } => {}
+        match last_read {
+            Some(seq) if page.more => after = ring.skip_covered(seq),
+            _ => break,
         }
     }
-    if log.gap || log.more {
-        return ReplayPlan::ResyncRequired {
-            latest_seq: log.latest_seq,
-            oldest_available: log.oldest_available,
-        };
-    }
-    let mut frames: Vec<SseEvent> = if ring.visible_oldest_covered > 0 {
-        let mut combined: Vec<SseEvent> = log
-            .records
-            .into_iter()
-            .filter(|r| r.seq < ring.visible_oldest_covered)
-            .map(sse_event_from_change_record)
-            .collect();
-        combined.extend(ring.visible_after);
-        combined.sort_by_key(|e| e.seq);
-        combined
-    } else {
-        log.records
-            .into_iter()
-            .filter(|r| ring.global_latest == 0 || r.seq <= ring.global_latest)
-            .map(sse_event_from_change_record)
-            .collect()
-    };
-    frames.dedup_by_key(|e| e.seq);
+    let mut frames = ring.visible;
+    frames.extend(unbuffered.into_iter().map(sse_event_from_change_record));
+    frames.sort_by_key(|e| e.seq);
     if frames.is_empty() {
         ReplayPlan::UpToDate
     } else {
@@ -348,7 +306,7 @@ pub(crate) fn enrich_event_payload(seq: u64, event: &DaemonEvent) -> Value {
             Map::new()
         }
     };
-    obj.insert("seq".to_owned(), json!(seq));
+    obj.insert("seq".to_owned(), json!((seq > 0).then_some(seq)));
     obj.insert(
         "ts".to_owned(),
         json!(Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)),
