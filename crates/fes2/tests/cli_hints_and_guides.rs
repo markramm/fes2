@@ -38,6 +38,14 @@ types:
         "target_types: [\"lore:faction\"]",
     );
     assert!(KbSchema::parse_yaml(&ok_yaml).is_ok());
+
+    let half = bad_yaml.replace("target_types: [faction]", "target_types: [\"lore:\"]");
+    let err = KbSchema::parse_yaml(&half).expect_err("empty type after `<kb>:` must fail");
+    let suggestion = err.suggestion().unwrap_or("");
+    assert!(
+        suggestion.contains("<kb>:<type>") && !suggestion.contains("lore:lore"),
+        "{err:?}"
+    );
     Ok(())
 }
 
@@ -166,7 +174,7 @@ fn guides_document_cross_kb_target_types_temporal_point_json_shapes_and_include_
         "effective_status",
         "fes orient",
         "focal_entry",
-        "sections:",
+        "sections?:",
         "fes neighbors",
         "edges:",
         "direction",
@@ -218,6 +226,33 @@ fn timeline_from_to_flags_suggest_range_and_since_until_not_format() -> TestResu
     assert!(
         stderr2.contains("START..END") && stderr2.contains("--since"),
         "text error must point to START..END and --since/--until: {stderr2}"
+    );
+    Ok(())
+}
+
+#[test]
+fn timeline_hint_covers_batch_and_blames_only_the_rejected_flag() -> TestResult {
+    let tmp = TempDir::new()?;
+    let cache = tmp.path().join("cache");
+    let (_, out, err) = Fes::at(tmp.path(), &cache)
+        .env("FES2_NO_DAEMON", "1")
+        .stdin(Some("[\"timeline\",\"--from\",\"2045\"]\n"))
+        .args(["batch"])
+        .text();
+    assert!(
+        out.contains("START..END") && !out.contains("--format"),
+        "stdout={out} stderr={err}"
+    );
+
+    // Here `--to` is the value of `--sort`; clap rejects `--bogus`.
+    let (code, _, stderr) = Fes::at(tmp.path(), &cache)
+        .env("FES2_NO_DAEMON", "1")
+        .args(["timeline", "--sort", "--to", "--bogus", "--json"])
+        .text();
+    assert_eq!(code, 2);
+    assert!(
+        stderr.contains("--bogus") && !stderr.contains("START..END"),
+        "{stderr}"
     );
     Ok(())
 }

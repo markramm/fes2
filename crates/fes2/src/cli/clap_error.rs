@@ -195,7 +195,7 @@ pub(crate) fn handle_clap_parse_error(raw_args: &[OsString], clap_err: clap::Err
         std::io::stdout().is_terminal(),
         env_format.as_deref(),
     );
-    if let Some(err) = timeline_from_to_hint_error(raw_args) {
+    if let Some(err) = timeline_from_to_hint_error(raw_args, &clap_err) {
         crate::emit_error(&err, format);
         return 2;
     }
@@ -208,29 +208,27 @@ pub(crate) fn handle_clap_parse_error(raw_args: &[OsString], clap_err: clap::Err
     2
 }
 
-/// Detects `fes timeline --from ...` / `--to ...` and replaces clap's misleading `--format`
-/// suggestion with a direct pointer to `START..END` or `--since`/`--until`.
-fn timeline_from_to_hint_error(raw_args: &[OsString]) -> Option<FesError> {
+/// Replaces clap's misleading `--format` suggestion for `fes timeline --from ...` / `--to ...`
+/// with a direct pointer to `START..END` or `--since`/`--until`.
+pub(crate) fn timeline_from_to_hint_error(
+    raw_args: &[OsString],
+    clap_err: &clap::Error,
+) -> Option<FesError> {
     let subcmd_idx = find_subcommand_index(raw_args)?;
-    if raw_args[subcmd_idx].to_string_lossy() != "timeline" {
+    if raw_args[subcmd_idx].to_string_lossy() != "timeline"
+        || clap_err.kind() != clap::error::ErrorKind::UnknownArgument
+    {
         return None;
     }
-    let mut bad_flag: Option<&str> = None;
-    for arg in &raw_args[subcmd_idx + 1..] {
-        let s = arg.to_string_lossy();
-        if s == "--" {
-            break;
-        }
-        if s == "--from" || s.starts_with("--from=") {
-            bad_flag = Some("--from");
-            break;
-        }
-        if s == "--to" || s.starts_with("--to=") {
-            bad_flag = Some("--to");
-            break;
-        }
+    let Some(clap::error::ContextValue::String(arg)) =
+        clap_err.get(clap::error::ContextKind::InvalidArg)
+    else {
+        return None;
+    };
+    let flag = arg.split('=').next().unwrap_or(arg);
+    if !matches!(flag, "--from" | "--to") {
+        return None;
     }
-    let flag = bad_flag?;
     Some(
         FesError::new(
             ErrorCode::InvalidArgument,

@@ -249,19 +249,22 @@ impl KbSchema {
             return Ok(());
         }
         for target_t in target_types {
-            let is_cross_kb = target_t
-                .split_once(':')
-                .is_some_and(|(kb, ty)| !kb.is_empty() && !ty.is_empty());
+            let qualified = target_t.split_once(':');
+            let is_cross_kb = qualified.is_some_and(|(kb, ty)| !kb.is_empty() && !ty.is_empty());
             if !is_cross_kb && self.resolve_type_name(target_t).is_none() {
-                return Err(FesError::new(
-                    ErrorCode::SchemaMismatch,
+                let suggestion = if qualified.is_some() {
+                    "Write a type from another KB as `<kb>:<type>` with both parts filled in (for example `\"lore:faction\"`).".to_owned()
+                } else {
                     format!(
-                        "type '{type_name}' field '{field_path}' references unknown target_type '{target_t}'"
-                    ),
-                )
-                .with_suggestion(format!(
-                    "Declare '{target_t}' under `types` in this kb.yaml, or qualify a type from another KB as `<kb>:{target_t}` (for example `\"lore:{target_t}\"`)."
-                )));
+                        "Declare '{target_t}' under `types` in this kb.yaml, or qualify a type from another KB as `<kb>:{target_t}` (for example `\"lore:{target_t}\"`)."
+                    )
+                };
+                let message = format!(
+                    "type '{type_name}' field '{field_path}' references unknown target_type '{target_t}'"
+                );
+                return Err(
+                    FesError::new(ErrorCode::SchemaMismatch, message).with_suggestion(suggestion)
+                );
             }
         }
         Ok(())
