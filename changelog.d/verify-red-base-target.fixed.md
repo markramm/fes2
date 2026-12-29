@@ -1,0 +1,1 @@
+`scripts/verify-red` builds the base in its own `target/verify-red-base`. It used to share one target directory, so cargo could test the working tree with code built from the base, in that run and in a later `cargo test`. If you ran the old script, run `cargo clean --profile dev` once.

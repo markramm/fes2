@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Enforces ADR-0006 red-first test verification using a disposable git worktree sharing CARGO_TARGET_DIR.
+# Enforces ADR-0006 red-first test verification using a disposable git worktree.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -33,12 +33,23 @@ if [[ -z "${TEST_FILTER}" ]]; then
   exit 2
 fi
 
-SHARED_TARGET="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
+HEAD_TARGET="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
+# Cargo gives both trees the same artifact names and compares only file times, so in one directory
+# it would take the base's newer build as an up-to-date build of the working tree. The base directory
+# is kept between runs for its dependencies; each fresh checkout is newer than the last base build.
+# Two runs at once in one target directory break that: serialize them with scripts/heavy_lock.
+BASE_TARGET="${HEAD_TARGET}/verify-red-base"
 TMP_WT="$(mktemp -d "${TMPDIR:-/tmp}/fes2-verify-red.XXXXXX")"
 cleanup() {
   git -C "${REPO_ROOT}" worktree remove --force "${TMP_WT}" >/dev/null 2>&1 || rm -rf "${TMP_WT}"
 }
 trap cleanup EXIT
+
+# A configured `build.build-dir` holds the test programs too, so the base needs its own of both.
+base_cargo_test() {
+  CARGO_TARGET_DIR="${BASE_TARGET}" CARGO_BUILD_BUILD_DIR="${BASE_TARGET}" \
+    cargo test --offline --manifest-path "${TMP_WT}/Cargo.toml" "$@"
+}
 
 git -C "${REPO_ROOT}" worktree add --detach "${TMP_WT}" "${BASE_REF}" >/dev/null 2>&1
 
@@ -50,16 +61,16 @@ while IFS= read -r rel_test; do
   fi
 done < <(cd "${REPO_ROOT}" && find crates -path '*/tests/*.rs' -type f)
 
-if ! CARGO_TARGET_DIR="${SHARED_TARGET}" cargo test --offline --manifest-path "${TMP_WT}/Cargo.toml" --no-run "${TEST_FILTER}" >/dev/null 2>&1; then
+if ! base_cargo_test --no-run "${TEST_FILTER}" >/dev/null 2>&1; then
   echo "verify-red: test '${TEST_FILTER}' did not compile against base ${BASE_REF}; verify red on an assertion or record --bootstrap when introducing new public API." >&2
   exit 1
 fi
 
-if CARGO_TARGET_DIR="${SHARED_TARGET}" cargo test --offline --manifest-path "${TMP_WT}/Cargo.toml" "${TEST_FILTER}" >/dev/null 2>&1; then
+if base_cargo_test "${TEST_FILTER}" >/dev/null 2>&1; then
   echo "verify-red: FAILED — test '${TEST_FILTER}' unexpectedly passed on base ${BASE_REF}!" >&2
   exit 1
 fi
 
-CARGO_TARGET_DIR="${SHARED_TARGET}" cargo test --offline --manifest-path "${REPO_ROOT}/Cargo.toml" "${TEST_FILTER}"
+CARGO_TARGET_DIR="${HEAD_TARGET}" cargo test --offline --manifest-path "${REPO_ROOT}/Cargo.toml" "${TEST_FILTER}"
 printf '{"mode":"red-green","filter":"%s","base":"%s","head":"%s"}\n' "${TEST_FILTER}" "${BASE_REF}" "${HEAD_SHA}" > "${RECEIPT_FILE}"
 echo "verify-red: OK — '${TEST_FILTER}' compiled and failed on ${BASE_REF}, and passed on working tree."
