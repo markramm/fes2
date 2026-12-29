@@ -1,0 +1,175 @@
+{
+  "rule": [
+    "S4"
+  ],
+  "basis": "documented",
+  "why": "Filters narrow the result; repeated `--where` must all hold, repeated `--tag` need one.",
+  "files": {
+    "bonds.md": [
+      "---",
+      "id: bonds",
+      "title: Bond issue",
+      "type: note",
+      "status: open",
+      "count: 3",
+      "tags:",
+      "  - money",
+      "  - city",
+      "---",
+      "Revenue bonds pay for the bridge."
+    ],
+    "bridge.md": [
+      "---",
+      "id: bridge",
+      "title: Bridge works",
+      "type: note",
+      "status: done",
+      "count: 10",
+      "tags:",
+      "  - city",
+      "---",
+      "The bridge was running late. Café nearby."
+    ],
+    "school.md": [
+      "---",
+      "id: school",
+      "title: School roof",
+      "type: note",
+      "status: open",
+      "count: 7",
+      "---",
+      "A new roof for the school."
+    ],
+    "r.md": [
+      "---",
+      "id: r",
+      "title: North",
+      "type: report",
+      "region: north",
+      "---",
+      "Bridge report."
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "query",
+        "--type",
+        "note",
+        "--where",
+        "status=open"
+      ],
+      "out": {
+        "total": 2,
+        "hits": {
+          "$ids": [
+            "bonds",
+            "school"
+          ]
+        },
+        "match_verdict": "filtered"
+      }
+    },
+    {
+      "run": [
+        "query",
+        "--where",
+        "count>=7",
+        "--where",
+        "count<10"
+      ],
+      "out": {
+        "total": 1,
+        "hits": {
+          "$ids": [
+            "school"
+          ]
+        }
+      }
+    },
+    {
+      "run": [
+        "query",
+        "--where",
+        "status!=open",
+        "--type",
+        "note"
+      ],
+      "out": {
+        "total": 1,
+        "hits": {
+          "$ids": [
+            "bridge"
+          ]
+        }
+      }
+    },
+    {
+      "run": [
+        "query",
+        "--tag",
+        "money"
+      ],
+      "out": {
+        "total": 1,
+        "hits": {
+          "$ids": [
+            "bonds"
+          ]
+        }
+      }
+    },
+    {
+      "run": [
+        "query",
+        "--tag",
+        "money",
+        "--tag",
+        "city"
+      ],
+      "out": {
+        "total": 2,
+        "hits": {
+          "$ids": [
+            "bonds",
+            "bridge"
+          ]
+        }
+      }
+    },
+    {
+      "run": [
+        "query",
+        "bridge",
+        "--type",
+        "report"
+      ],
+      "out": {
+        "total": 1,
+        "hits": {
+          "$ids": [
+            "r"
+          ]
+        },
+        "match_verdict": "strong"
+      }
+    },
+    {
+      "run": [
+        "query",
+        "--where",
+        "status IN open,done"
+      ],
+      "out": {
+        "total": 3,
+        "hits": {
+          "$ids": [
+            "bonds",
+            "school",
+            "bridge"
+          ]
+        }
+      }
+    }
+  ]
+}

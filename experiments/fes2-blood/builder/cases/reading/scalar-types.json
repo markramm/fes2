@@ -1,0 +1,75 @@
+{
+  "rule": [
+    "R5"
+  ],
+  "basis": "format",
+  "why": "Plain scalars follow YAML 1.2: `yes`, `off` and dates are strings.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "v1: yes",
+      "v2: off",
+      "v3: true",
+      "v4: 12",
+      "v5: 2026-01-05",
+      "v6:",
+      "v7: ~",
+      "v8: \"5\"",
+      "v9: 12:30",
+      "w1: 1.5",
+      "w2: 1_000",
+      "w3: 0x1F",
+      "w4: 0o17",
+      "w5: |",
+      "  two",
+      "  lines",
+      "w6: >-",
+      "  fold",
+      "  ed",
+      "w7: { k: [1, two] }",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "get",
+        "a"
+      ],
+      "out": {
+        "fields": {
+          "$exact": {
+            "id": "a",
+            "title": "A",
+            "type": "note",
+            "v1": "yes",
+            "v2": "off",
+            "v3": true,
+            "v4": 12,
+            "v5": "2026-01-05",
+            "v6": null,
+            "v7": null,
+            "v8": "5",
+            "v9": "12:30",
+            "w1": 1.5,
+            "w2": "1_000",
+            "w3": 31,
+            "w4": 15,
+            "w5": "two\nlines\n",
+            "w6": "fold ed",
+            "w7": {
+              "k": [
+                1,
+                "two"
+              ]
+            }
+          }
+        }
+      }
+    }
+  ]
+}

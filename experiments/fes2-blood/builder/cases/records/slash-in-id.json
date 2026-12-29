@@ -1,0 +1,42 @@
+{
+  "rule": [
+    "M1"
+  ],
+  "basis": "format",
+  "why": "`/` in an id is written `%2F` in the record file's name.",
+  "files": {
+    "x/y.md": [
+      "---",
+      "id: x/y",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "meta",
+        "log",
+        "x/y",
+        "--kind",
+        "comment",
+        "--author",
+        "w",
+        "--note",
+        "hi"
+      ],
+      "records": {
+        "x%2Fy.jsonl": [
+          {
+            "kind": "comment",
+            "target": "entry",
+            "author": "w",
+            "note": "hi"
+          }
+        ]
+      }
+    }
+  ]
+}

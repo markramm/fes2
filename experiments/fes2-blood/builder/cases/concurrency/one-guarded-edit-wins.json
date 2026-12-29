@@ -1,0 +1,72 @@
+{
+  "rule": [
+    "L1",
+    "G1"
+  ],
+  "basis": "documented",
+  "why": "Four edits guarded by the same hash: one is written, three are told to retry.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "get",
+        "a"
+      ],
+      "save": {
+        "h": "content_hash"
+      }
+    },
+    {
+      "parallel": [
+        [
+          "patch",
+          "a",
+          "--set",
+          "status=s0",
+          "--expect-hash",
+          "${h}"
+        ],
+        [
+          "patch",
+          "a",
+          "--set",
+          "status=s1",
+          "--expect-hash",
+          "${h}"
+        ],
+        [
+          "patch",
+          "a",
+          "--set",
+          "status=s2",
+          "--expect-hash",
+          "${h}"
+        ],
+        [
+          "patch",
+          "a",
+          "--set",
+          "status=s3",
+          "--expect-hash",
+          "${h}"
+        ]
+      ],
+      "exits": {
+        "0": 1,
+        "1": 3
+      },
+      "any_bytes": [
+        "a.md"
+      ]
+    }
+  ]
+}

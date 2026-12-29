@@ -1,0 +1,126 @@
+{
+  "rule": [
+    "I3"
+  ],
+  "basis": "documented",
+  "why": "Ids that could leave the KB or not be a file name are refused.",
+  "steps": [
+    {
+      "run": [
+        "create",
+        "--title",
+        "T",
+        "--id",
+        "../up"
+      ],
+      "exit": 2,
+      "err": {
+        "code": "INVALID_ARGUMENT"
+      }
+    },
+    {
+      "run": [
+        "create",
+        "--title",
+        "T",
+        "--id",
+        "a//b"
+      ],
+      "exit": 2,
+      "err": {
+        "code": "INVALID_ARGUMENT"
+      }
+    },
+    {
+      "run": [
+        "create",
+        "--title",
+        "T",
+        "--id",
+        "/abs"
+      ],
+      "exit": 2,
+      "err": {
+        "code": "INVALID_ARGUMENT"
+      }
+    },
+    {
+      "run": [
+        "create",
+        "--title",
+        "T",
+        "--id",
+        "Upper"
+      ],
+      "exit": 2,
+      "err": {
+        "code": "INVALID_ARGUMENT"
+      }
+    },
+    {
+      "run": [
+        "create",
+        "--title",
+        "T",
+        "--id",
+        "a b"
+      ],
+      "exit": 2,
+      "err": {
+        "code": "INVALID_ARGUMENT"
+      }
+    },
+    {
+      "run": [
+        "create",
+        "--title",
+        "T",
+        "--id",
+        "a/../b"
+      ],
+      "exit": 2,
+      "err": {
+        "code": "INVALID_ARGUMENT"
+      }
+    },
+    {
+      "run": [
+        "create",
+        "--title",
+        "T",
+        "--id",
+        ".dot"
+      ],
+      "exit": 2,
+      "err": {
+        "code": "INVALID_ARGUMENT"
+      }
+    },
+    {
+      "run": [
+        "create",
+        "--title",
+        "T",
+        "--id",
+        ""
+      ],
+      "exit": 2,
+      "err": {
+        "code": "INVALID_ARGUMENT"
+      }
+    },
+    {
+      "run": [
+        "create",
+        "--title",
+        "T",
+        "--id",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      ],
+      "exit": 2,
+      "err": {
+        "code": "INVALID_ARGUMENT"
+      }
+    }
+  ]
+}

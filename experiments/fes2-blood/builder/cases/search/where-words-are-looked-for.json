@@ -1,0 +1,114 @@
+{
+  "rule": [
+    "S1"
+  ],
+  "basis": "documented",
+  "why": "Ids, titles, summaries, tags and aliases are searched as well as the body.",
+  "files": {
+    "deep/kiln.md": [
+      "---",
+      "id: deep/kiln",
+      "title: Pottery",
+      "type: note",
+      "summary: A glaze recipe",
+      "tags: [ceramic]",
+      "aliases: [firing]",
+      "---",
+      "Body."
+    ],
+    "o.md": [
+      "---",
+      "id: o",
+      "title: O",
+      "type: note",
+      "---",
+      "other"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "query",
+        "kiln"
+      ],
+      "out": {
+        "total": 1,
+        "hits": {
+          "$ids": [
+            "deep/kiln"
+          ]
+        }
+      }
+    },
+    {
+      "run": [
+        "query",
+        "pottery"
+      ],
+      "out": {
+        "total": 1,
+        "hits": {
+          "$ids": [
+            "deep/kiln"
+          ]
+        }
+      }
+    },
+    {
+      "run": [
+        "query",
+        "glaze"
+      ],
+      "out": {
+        "total": 1,
+        "hits": {
+          "$ids": [
+            "deep/kiln"
+          ]
+        }
+      }
+    },
+    {
+      "run": [
+        "query",
+        "ceramic"
+      ],
+      "out": {
+        "total": 1,
+        "hits": {
+          "$ids": [
+            "deep/kiln"
+          ]
+        }
+      }
+    },
+    {
+      "run": [
+        "query",
+        "firing"
+      ],
+      "out": {
+        "total": 1,
+        "hits": {
+          "$ids": [
+            "deep/kiln"
+          ]
+        }
+      }
+    },
+    {
+      "run": [
+        "query",
+        "body"
+      ],
+      "out": {
+        "total": 1,
+        "hits": {
+          "$ids": [
+            "deep/kiln"
+          ]
+        }
+      }
+    }
+  ]
+}

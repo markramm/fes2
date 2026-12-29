@@ -1,0 +1,77 @@
+{
+  "rule": [
+    "M5"
+  ],
+  "basis": "documented",
+  "why": "A check with no source, with commentary only, or with this KB as its source does not count.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "count: 5",
+      "---",
+      "Para  one. ^p1",
+      "",
+      "## Notes",
+      "",
+      "Some text."
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "meta",
+        "verify",
+        "a",
+        "--target",
+        "^p1",
+        "--source",
+        "s",
+        "--source-tier",
+        "3",
+        "--note",
+        "n"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "VALIDATION_FAILED"
+      }
+    },
+    {
+      "run": [
+        "meta",
+        "verify",
+        "a",
+        "--target",
+        "^p1",
+        "--note",
+        "n"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "VALIDATION_FAILED"
+      }
+    },
+    {
+      "run": [
+        "meta",
+        "verify",
+        "a",
+        "--target",
+        "^p1",
+        "--source",
+        "k:b",
+        "--source-tier",
+        "1A",
+        "--note",
+        "n"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "VALIDATION_FAILED"
+      }
+    }
+  ]
+}

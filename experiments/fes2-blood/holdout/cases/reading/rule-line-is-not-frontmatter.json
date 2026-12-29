@@ -1,0 +1,34 @@
+{
+  "rule": [
+    "R3"
+  ],
+  "basis": "observed",
+  "why": "A `---` further down does not start frontmatter.",
+  "files": {
+    "p.md": [
+      "text",
+      "",
+      "---",
+      "",
+      "id: no",
+      "",
+      "---"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "get",
+        "p"
+      ],
+      "out": {
+        "frontmatter_lines": [
+          0,
+          0
+        ],
+        "body": "text\n\n---\n\nid: no\n\n---\n",
+        "title": "p"
+      }
+    }
+  ]
+}

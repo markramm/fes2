@@ -1,0 +1,34 @@
+{
+  "rule": [
+    "I1",
+    "R2"
+  ],
+  "basis": "observed",
+  "why": "`id: 77` and `title: 5` are numbers, so the path and the id stand in for them.",
+  "files": {
+    "num.md": [
+      "---",
+      "id: 77",
+      "title: 5",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "get",
+        "num"
+      ],
+      "out": {
+        "id": "num",
+        "title": "num",
+        "fields": {
+          "id": 77,
+          "title": 5
+        }
+      }
+    }
+  ]
+}

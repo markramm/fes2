@@ -1,0 +1,62 @@
+{
+  "rule": [
+    "Q4"
+  ],
+  "basis": "documented",
+  "why": "A claim past its time can be taken by another worker.",
+  "files": {
+    "t.md": [
+      "---",
+      "id: t",
+      "title: T",
+      "type: task",
+      "status: accepted",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "queue",
+        "claim",
+        "t",
+        "--worker",
+        "w1",
+        "--ttl",
+        "1"
+      ]
+    },
+    {
+      "run": [
+        "queue",
+        "claim",
+        "t",
+        "--worker",
+        "w2"
+      ],
+      "exit": 4,
+      "err": {
+        "code": "LEASE_HELD"
+      }
+    },
+    {
+      "wait_seconds": 1.2
+    },
+    {
+      "run": [
+        "queue",
+        "claim",
+        "t",
+        "--worker",
+        "w2"
+      ],
+      "out": {
+        "action": "claimed",
+        "lease": {
+          "worker_id": "w2"
+        }
+      }
+    }
+  ]
+}

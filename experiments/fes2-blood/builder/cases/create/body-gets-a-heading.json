@@ -1,0 +1,53 @@
+{
+  "rule": [
+    "C3"
+  ],
+  "basis": "documented",
+  "why": "A body that starts with its own `# ` heading is kept as is; any other gets the title.",
+  "steps": [
+    {
+      "run": [
+        "create",
+        "--title",
+        "P",
+        "-b",
+        "text"
+      ],
+      "files": {
+        "p.md": [
+          "---",
+          "id: p",
+          "title: P",
+          "type: note",
+          "---",
+          "",
+          "# P",
+          "",
+          "text"
+        ]
+      }
+    },
+    {
+      "run": [
+        "create",
+        "--title",
+        "Q",
+        "-b",
+        "# Own\n\ntext\n"
+      ],
+      "files": {
+        "q.md": [
+          "---",
+          "id: q",
+          "title: Q",
+          "type: note",
+          "---",
+          "",
+          "# Own",
+          "",
+          "text"
+        ]
+      }
+    }
+  ]
+}

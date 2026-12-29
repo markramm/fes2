@@ -1,0 +1,82 @@
+{
+  "rule": [
+    "Q6"
+  ],
+  "basis": "documented",
+  "why": "The holder moves the task; the move is written to the file and recorded.",
+  "files": {
+    "t.md": [
+      "---",
+      "id: t",
+      "title: T",
+      "type: task",
+      "status: accepted # now",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "queue",
+        "claim",
+        "t",
+        "--worker",
+        "w1"
+      ]
+    },
+    {
+      "run": [
+        "queue",
+        "transition",
+        "t",
+        "in_progress",
+        "--worker",
+        "w2"
+      ],
+      "exit": 4,
+      "err": {
+        "code": "LEASE_HELD",
+        "retryable": true
+      }
+    },
+    {
+      "run": [
+        "queue",
+        "transition",
+        "t",
+        "in_progress",
+        "--worker",
+        "w1"
+      ],
+      "out": {
+        "action": "transition:in_progress"
+      },
+      "files": {
+        "t.md": [
+          "---",
+          "id: t",
+          "title: T",
+          "type: task",
+          "status: in_progress # now",
+          "---",
+          "x"
+        ]
+      },
+      "records": {
+        "t.jsonl": [
+          {
+            "kind": "work_log",
+            "author": "w1",
+            "data": {
+              "transition": {
+                "from": "accepted",
+                "to": "in_progress"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

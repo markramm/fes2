@@ -1,0 +1,39 @@
+{
+  "rule": [
+    "E5",
+    "V2"
+  ],
+  "basis": "documented",
+  "why": "Edits in one patch are all or nothing: the valid first edit is not written.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "status=ok",
+        "--set",
+        "count=many"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "VALIDATION_FAILED",
+        "violations": [
+          {
+            "field": "count"
+          }
+        ]
+      }
+    }
+  ]
+}

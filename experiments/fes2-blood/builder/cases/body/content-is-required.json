@@ -1,0 +1,45 @@
+{
+  "rule": [
+    "B6"
+  ],
+  "basis": "observed",
+  "why": "A section edit with no text is a usage error.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "# Top",
+      "",
+      "Intro",
+      "",
+      "## Notes",
+      "",
+      "old text",
+      "",
+      "### Sub",
+      "",
+      "deep",
+      "",
+      "## Next",
+      "",
+      "last"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--append-section",
+        "Notes"
+      ],
+      "exit": 2,
+      "err": {
+        "code": "INVALID_ARGUMENT"
+      }
+    }
+  ]
+}

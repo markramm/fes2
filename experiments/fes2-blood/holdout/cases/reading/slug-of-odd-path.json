@@ -1,0 +1,36 @@
+{
+  "rule": [
+    "I2",
+    "I4"
+  ],
+  "basis": "documented",
+  "why": "Only the segments that are not usable as written are changed.",
+  "files": {
+    "Keep_Me/A & B.md": [
+      "t"
+    ],
+    "2026.01/x.md": [
+      "t"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "get",
+        "Keep_Me/a-b"
+      ],
+      "out": {
+        "path": "Keep_Me/A & B.md"
+      }
+    },
+    {
+      "run": [
+        "get",
+        "2026.01/x"
+      ],
+      "out": {
+        "path": "2026.01/x.md"
+      }
+    }
+  ]
+}

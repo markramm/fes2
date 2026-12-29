@@ -1,0 +1,43 @@
+{
+  "rule": [
+    "P3"
+  ],
+  "basis": "format",
+  "why": "A nested key with the same name is not the key.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "extra:",
+      "  status: inner",
+      "status: old",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "status=new"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "extra:",
+          "  status: inner",
+          "status: new",
+          "---",
+          "x"
+        ]
+      }
+    }
+  ]
+}

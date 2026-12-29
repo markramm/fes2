@@ -1,0 +1,23 @@
+{
+  "rule": [
+    "H1"
+  ],
+  "basis": "documented",
+  "why": "The hashes cover raw bytes: the BOM and CRLF count.",
+  "files": {
+    "a.md": "﻿---\r\nid: a\r\ntitle: A\r\ntype: note\r\n---\r\nBody\r\n"
+  },
+  "steps": [
+    {
+      "run": [
+        "get",
+        "a"
+      ],
+      "out": {
+        "content_hash": "blake3:742a4d34fde70f9ffbeee1f9905503093feb4ad702cc82304eb7a52321ced01d",
+        "frontmatter_hash": "blake3:25f3c20ae676b7737e9ebdbed8b0485a32cd467dda53d5066bdaaa0503909c50",
+        "body_hash": "blake3:4b8706aadc854b1f72a798865b6560f6ea910503cb5a32157ba987924ae4263e"
+      }
+    }
+  ]
+}

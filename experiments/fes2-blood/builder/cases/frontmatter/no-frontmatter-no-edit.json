@@ -1,0 +1,51 @@
+{
+  "rule": [
+    "P12"
+  ],
+  "basis": "observed",
+  "why": "A file with no frontmatter can be read and not edited, not even its body.",
+  "files": {
+    "p.md": [
+      "# P",
+      "",
+      "text"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "get",
+        "p"
+      ],
+      "out": {
+        "id": "p"
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "p",
+        "--set",
+        "status=x"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "VALIDATION_FAILED"
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "p",
+        "--append-section",
+        "L",
+        "--content",
+        "x"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "VALIDATION_FAILED"
+      }
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "rule": [
+    "D1",
+    "G1"
+  ],
+  "basis": "documented",
+  "why": "An entry changed since it was read is not deleted.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "delete",
+        "a",
+        "--expect-hash",
+        "blake3:0000000000000000000000000000000000000000000000000000000000000000"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "CONFLICT"
+      }
+    }
+  ]
+}

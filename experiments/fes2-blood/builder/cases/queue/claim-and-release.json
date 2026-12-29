@@ -1,0 +1,122 @@
+{
+  "rule": [
+    "Q3",
+    "Q4"
+  ],
+  "basis": "documented",
+  "why": "One worker holds a task at a time, and the task's file does not change.",
+  "files": {
+    "t.md": [
+      "---",
+      "id: t",
+      "title: T",
+      "type: task",
+      "status: accepted",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "queue",
+        "claim",
+        "t",
+        "--worker",
+        "w1"
+      ],
+      "out": {
+        "id": "t",
+        "action": "claimed",
+        "lease": {
+          "worker_id": "w1"
+        }
+      }
+    },
+    {
+      "run": [
+        "queue",
+        "claim",
+        "t",
+        "--worker",
+        "w2"
+      ],
+      "exit": 4,
+      "err": {
+        "code": "LEASE_HELD",
+        "retryable": true
+      }
+    },
+    {
+      "run": [
+        "queue",
+        "claim",
+        "t",
+        "--worker",
+        "w1"
+      ],
+      "out": {
+        "action": "renewed"
+      }
+    },
+    {
+      "run": [
+        "queue",
+        "ready"
+      ],
+      "out": {
+        "total_ready": 0
+      }
+    },
+    {
+      "run": [
+        "queue",
+        "release",
+        "t",
+        "--worker",
+        "w2"
+      ],
+      "exit": 4,
+      "err": {
+        "code": "LEASE_HELD",
+        "retryable": true
+      }
+    },
+    {
+      "run": [
+        "queue",
+        "release",
+        "t",
+        "--worker",
+        "w1"
+      ],
+      "out": {
+        "action": "released"
+      }
+    },
+    {
+      "run": [
+        "queue",
+        "release",
+        "t",
+        "--worker",
+        "w1"
+      ],
+      "out": {
+        "action": "noop"
+      }
+    },
+    {
+      "run": [
+        "queue",
+        "claim",
+        "t",
+        "--worker",
+        "w2"
+      ],
+      "out": {
+        "action": "claimed"
+      }
+    }
+  ]
+}

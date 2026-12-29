@@ -1,0 +1,38 @@
+{
+  "rule": [
+    "R3"
+  ],
+  "basis": "documented",
+  "why": "A file with no frontmatter is still an entry, with inferred values.",
+  "files": {
+    "plain.md": [
+      "intro",
+      "",
+      "## Heading"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "get",
+        "plain"
+      ],
+      "out": {
+        "id": "plain",
+        "title": "Heading",
+        "entry_type": "note",
+        "fields": {
+          "$exact": {
+            "id": "plain",
+            "type": "note"
+          }
+        },
+        "frontmatter_lines": [
+          0,
+          0
+        ],
+        "body": "intro\n\n## Heading\n"
+      }
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+{
+  "rule": [
+    "B1"
+  ],
+  "basis": "documented",
+  "why": "With two headings of one name the first is edited.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "## N",
+      "",
+      "1",
+      "",
+      "## N",
+      "",
+      "2"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--append-section",
+        "N",
+        "--content",
+        "y"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "---",
+          "## N",
+          "",
+          "1",
+          "y",
+          "",
+          "## N",
+          "",
+          "2"
+        ]
+      }
+    }
+  ]
+}

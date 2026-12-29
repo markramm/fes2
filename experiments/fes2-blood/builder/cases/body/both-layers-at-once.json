@@ -1,0 +1,52 @@
+{
+  "rule": [
+    "P1"
+  ],
+  "basis": "documented",
+  "why": "Frontmatter and body edits in one patch are one write.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "t"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "status=x",
+        "--append-section",
+        "Log",
+        "--content",
+        "l"
+      ],
+      "out": {
+        "changed_layers": [
+          "frontmatter",
+          "body"
+        ]
+      },
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "status: x",
+          "---",
+          "t",
+          "",
+          "## Log",
+          "",
+          "l"
+        ]
+      }
+    }
+  ]
+}

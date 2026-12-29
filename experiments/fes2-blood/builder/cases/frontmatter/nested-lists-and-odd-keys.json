@@ -1,0 +1,68 @@
+{
+  "rule": [
+    "P10"
+  ],
+  "basis": "observed",
+  "why": "Keys follow the quoting rules too, and a list inside a list starts on its own line.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "extra={\"a key\":1,\"yes\":2,\"b\":{\"c\":[]},\"d\":[[1,2],{\"x\":{\"y\":1}}],\"e\":null}"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "extra:",
+          "  \"a key\": 1",
+          "  b:",
+          "    c: []",
+          "  d:",
+          "    -",
+          "      - 1",
+          "      - 2",
+          "    - x:",
+          "        \"y\": 1",
+          "  e: null",
+          "  \"yes\": 2",
+          "---",
+          "x"
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "extra=two\nlines\ttab \\ \"q\""
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "extra: \"two\\nlines\\ttab \\\\ \\\"q\\\"\"",
+          "---",
+          "x"
+        ]
+      }
+    }
+  ]
+}

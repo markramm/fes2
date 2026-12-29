@@ -1,0 +1,55 @@
+{
+  "rule": [
+    "P9"
+  ],
+  "basis": "format",
+  "why": "Only the item's own line goes.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "refs:",
+      "    - one  # first",
+      "    - two",
+      "    - three",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--remove",
+        "refs=two"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "refs:",
+          "    - one  # first",
+          "    - three",
+          "---",
+          "x"
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--remove",
+        "refs=nine"
+      ],
+      "out": {
+        "changed": false
+      }
+    }
+  ]
+}

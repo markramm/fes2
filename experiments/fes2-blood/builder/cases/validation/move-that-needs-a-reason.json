@@ -1,0 +1,53 @@
+{
+  "rule": [
+    "V4"
+  ],
+  "basis": "documented",
+  "why": "Some steps need `--reason`.",
+  "files": {
+    "t.md": [
+      "---",
+      "id: t",
+      "title: A",
+      "type: task",
+      "status: accepted",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "t",
+        "--set",
+        "status=wont_do"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "TRANSITION_DENIED"
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "t",
+        "--set",
+        "status=wont_do",
+        "--reason",
+        "not needed"
+      ],
+      "files": {
+        "t.md": [
+          "---",
+          "id: t",
+          "title: A",
+          "type: task",
+          "status: wont_do",
+          "---",
+          "x"
+        ]
+      }
+    }
+  ]
+}

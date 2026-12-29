@@ -1,0 +1,35 @@
+{
+  "rule": [
+    "E5",
+    "P8"
+  ],
+  "basis": "documented",
+  "why": "The append is not kept when the next edit fails.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "status: s",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--append",
+        "tags=t",
+        "--append",
+        "status=u"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "VALIDATION_FAILED"
+      }
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "rule": [
+    "G4"
+  ],
+  "basis": "documented",
+  "why": "A caller that saw part of the body cannot replace it; it can still edit frontmatter.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "1",
+      "2"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "get",
+        "a",
+        "--max-lines",
+        "1"
+      ],
+      "save": {
+        "cut": "content_hash",
+        "cutbody": "body_hash"
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--replace-body",
+        "--content",
+        "y",
+        "--expect-hash",
+        "${cut}"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "TRUNCATED_READ_WRITE_REFUSED"
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--replace-body",
+        "--content",
+        "y",
+        "--expect-body-hash",
+        "${cutbody}"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "TRUNCATED_READ_WRITE_REFUSED"
+      }
+    },
+    {
+      "run": [
+        "delete",
+        "a",
+        "--expect-hash",
+        "${cut}"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "TRUNCATED_READ_WRITE_REFUSED"
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "status=x",
+        "--expect-hash",
+        "${cut}"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "status: x",
+          "---",
+          "1",
+          "2"
+        ]
+      }
+    }
+  ]
+}

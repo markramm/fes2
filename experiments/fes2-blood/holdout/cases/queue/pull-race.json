@@ -1,0 +1,131 @@
+{
+  "rule": [
+    "Q5",
+    "L1"
+  ],
+  "basis": "documented",
+  "why": "Three tasks, six workers at once: every task is taken, and a worker that lost gets no task or is told to retry.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: task",
+      "status: accepted",
+      "---",
+      "x"
+    ],
+    "b.md": [
+      "---",
+      "id: b",
+      "title: B",
+      "type: task",
+      "status: accepted",
+      "---",
+      "x"
+    ],
+    "c.md": [
+      "---",
+      "id: c",
+      "title: C",
+      "type: task",
+      "status: accepted",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "parallel": [
+        [
+          "queue",
+          "pull-next",
+          "--worker",
+          "w0"
+        ],
+        [
+          "queue",
+          "pull-next",
+          "--worker",
+          "w1"
+        ],
+        [
+          "queue",
+          "pull-next",
+          "--worker",
+          "w2"
+        ],
+        [
+          "queue",
+          "pull-next",
+          "--worker",
+          "w3"
+        ],
+        [
+          "queue",
+          "pull-next",
+          "--worker",
+          "w4"
+        ],
+        [
+          "queue",
+          "pull-next",
+          "--worker",
+          "w5"
+        ]
+      ],
+      "exits": [
+        "0",
+        "4"
+      ]
+    },
+    {
+      "run": [
+        "queue",
+        "ready"
+      ],
+      "out": {
+        "total_ready": 0
+      }
+    },
+    {
+      "run": [
+        "queue",
+        "claim",
+        "a",
+        "--worker",
+        "late"
+      ],
+      "exit": 4,
+      "err": {
+        "code": "LEASE_HELD"
+      }
+    },
+    {
+      "run": [
+        "queue",
+        "claim",
+        "b",
+        "--worker",
+        "late"
+      ],
+      "exit": 4,
+      "err": {
+        "code": "LEASE_HELD"
+      }
+    },
+    {
+      "run": [
+        "queue",
+        "claim",
+        "c",
+        "--worker",
+        "late"
+      ],
+      "exit": 4,
+      "err": {
+        "code": "LEASE_HELD"
+      }
+    }
+  ]
+}

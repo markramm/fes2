@@ -1,0 +1,100 @@
+{
+  "rule": [
+    "M4"
+  ],
+  "basis": "documented",
+  "why": "Two checks, one out of date.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "count: 1",
+      "extra: {b: null, a: [1.0, é]}",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "meta",
+        "verify",
+        "a",
+        "--target",
+        "field:count",
+        "--source-tier",
+        "1B",
+        "--source",
+        "doc",
+        "--author",
+        "w",
+        "--note",
+        "n"
+      ],
+      "records": {
+        "a.jsonl": [
+          {}
+        ]
+      }
+    },
+    {
+      "run": [
+        "meta",
+        "verify",
+        "a",
+        "--target",
+        "field:extra",
+        "--source-tier",
+        "1B",
+        "--source",
+        "doc",
+        "--author",
+        "w",
+        "--note",
+        "n"
+      ],
+      "records": {
+        "a.jsonl": [
+          {
+            "value_hash": "sha256:1e02bc81a26af2f027329541e97eef36f3290bedc6dfe043dbe66b057ecb13ba"
+          }
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "count=2"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "count: 2",
+          "extra: {b: null, a: [1.0, é]}",
+          "---",
+          "x"
+        ]
+      }
+    },
+    {
+      "run": [
+        "get",
+        "a"
+      ],
+      "out": {
+        "epistemic": {
+          "state": "stale",
+          "verified_anchors": 1,
+          "stale_anchors": 1
+        }
+      }
+    }
+  ]
+}

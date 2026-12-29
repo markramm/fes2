@@ -1,0 +1,79 @@
+{
+  "rule": [
+    "B4"
+  ],
+  "basis": "documented",
+  "why": "The whole paragraph is replaced and its marker stays, whatever the marker's place.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "Old one",
+      "old two ^p1",
+      "",
+      "> quoted",
+      "> more",
+      "^q1",
+      "",
+      "end"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--replace-block",
+        "p1",
+        "--content",
+        "New\nlines"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "---",
+          "New",
+          "lines ^p1",
+          "",
+          "> quoted",
+          "> more",
+          "^q1",
+          "",
+          "end"
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--replace-block",
+        "^q1",
+        "--content",
+        "> new"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "---",
+          "New",
+          "lines ^p1",
+          "",
+          "> new",
+          "^q1",
+          "",
+          "end"
+        ]
+      }
+    }
+  ]
+}

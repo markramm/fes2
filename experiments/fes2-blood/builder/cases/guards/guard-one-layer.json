@@ -1,0 +1,63 @@
+{
+  "rule": [
+    "G2"
+  ],
+  "basis": "documented",
+  "why": "A frontmatter guard ignores body changes made by someone else.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "get",
+        "a"
+      ],
+      "save": {
+        "all": "content_hash",
+        "front": "frontmatter_hash",
+        "body": "body_hash"
+      }
+    },
+    {
+      "write": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "---",
+          "someone else"
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "status=x",
+        "--expect-frontmatter-hash",
+        "${front}"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "status: x",
+          "---",
+          "someone else"
+        ]
+      }
+    }
+  ]
+}

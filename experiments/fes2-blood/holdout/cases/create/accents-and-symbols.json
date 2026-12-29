@@ -1,0 +1,22 @@
+{
+  "rule": [
+    "I4"
+  ],
+  "basis": "observed",
+  "why": "Letters outside a-z are separators in an id.",
+  "steps": [
+    {
+      "run": [
+        "create",
+        "--title",
+        "Café № 5"
+      ],
+      "out": {
+        "id": "caf-5"
+      },
+      "any_bytes": [
+        "caf-5.md"
+      ]
+    }
+  ]
+}

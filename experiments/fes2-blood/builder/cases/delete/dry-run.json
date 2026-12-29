@@ -1,0 +1,30 @@
+{
+  "rule": [
+    "L4"
+  ],
+  "basis": "documented",
+  "why": "A dry run deletes nothing and records nothing.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "delete",
+        "a",
+        "--force",
+        "--dry-run"
+      ],
+      "out": {
+        "dry_run": true
+      }
+    }
+  ]
+}

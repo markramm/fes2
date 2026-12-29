@@ -1,0 +1,45 @@
+{
+  "rule": [
+    "C5"
+  ],
+  "basis": "observed",
+  "why": "A free id whose file is taken by another entry does not overwrite that file.",
+  "files": {
+    "b.md": [
+      "---",
+      "id: other",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "create",
+        "--title",
+        "New",
+        "--id",
+        "b"
+      ],
+      "exit": 1,
+      "err": {}
+    },
+    {
+      "run": [
+        "create",
+        "--title",
+        "New",
+        "--id",
+        "c"
+      ],
+      "out": {
+        "path": "c.md"
+      },
+      "any_bytes": [
+        "c.md"
+      ]
+    }
+  ]
+}

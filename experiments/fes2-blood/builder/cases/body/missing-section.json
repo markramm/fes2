@@ -1,0 +1,48 @@
+{
+  "rule": [
+    "B2"
+  ],
+  "basis": "documented",
+  "why": "Replacing a section that is not there fails; it does not add one.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "# Top",
+      "",
+      "Intro",
+      "",
+      "## Notes",
+      "",
+      "old text",
+      "",
+      "### Sub",
+      "",
+      "deep",
+      "",
+      "## Next",
+      "",
+      "last"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--replace-section",
+        "Nope",
+        "--content",
+        "x",
+        "--force"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "NOT_FOUND"
+      }
+    }
+  ]
+}

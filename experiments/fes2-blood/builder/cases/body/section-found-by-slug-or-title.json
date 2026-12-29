@@ -1,0 +1,96 @@
+{
+  "rule": [
+    "B1"
+  ],
+  "basis": "documented",
+  "why": "`next-part`, `Next: part!` and `NEXT: PART!` name the same heading.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "## Next: part!",
+      "",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--append-section",
+        "next-part",
+        "--content",
+        "0"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "---",
+          "## Next: part!",
+          "",
+          "x",
+          "0",
+          ""
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--append-section",
+        "Next: part!",
+        "--content",
+        "1"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "---",
+          "## Next: part!",
+          "",
+          "x",
+          "0",
+          "1",
+          ""
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--append-section",
+        "NEXT: PART!",
+        "--content",
+        "2"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "---",
+          "## Next: part!",
+          "",
+          "x",
+          "0",
+          "1",
+          "2",
+          ""
+        ]
+      }
+    }
+  ]
+}

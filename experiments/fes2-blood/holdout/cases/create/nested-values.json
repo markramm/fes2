@@ -1,0 +1,40 @@
+{
+  "rule": [
+    "C2",
+    "P10"
+  ],
+  "basis": "documented",
+  "why": "Lists and mappings in a new file.",
+  "steps": [
+    {
+      "run": [
+        "create",
+        "--title",
+        "N",
+        "-f",
+        "items=[\"p\",2,{\"b\":1,\"a\":[1,\"yes\"]}]",
+        "-f",
+        "done=false"
+      ],
+      "files": {
+        "n.md": [
+          "---",
+          "id: \"n\"",
+          "title: \"N\"",
+          "type: note",
+          "done: false",
+          "items:",
+          "  - p",
+          "  - 2",
+          "  - a:",
+          "      - 1",
+          "      - \"yes\"",
+          "    b: 1",
+          "---",
+          "",
+          "# N"
+        ]
+      }
+    }
+  ]
+}

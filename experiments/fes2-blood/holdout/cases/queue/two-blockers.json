@@ -1,0 +1,75 @@
+{
+  "rule": [
+    "Q2"
+  ],
+  "basis": "documented",
+  "why": "Every blocker must be settled; `wont_do` settles too.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: task",
+      "status: done",
+      "---",
+      "x"
+    ],
+    "b.md": [
+      "---",
+      "id: b",
+      "title: B",
+      "type: task",
+      "status: accepted",
+      "---",
+      "x"
+    ],
+    "t.md": [
+      "---",
+      "id: t",
+      "title: T",
+      "type: task",
+      "status: accepted",
+      "blocked_by: [a, b]",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "queue",
+        "check-ready",
+        "t"
+      ],
+      "out": {
+        "ready": false,
+        "unresolved_blocked_by": [
+          "b"
+        ]
+      }
+    },
+    {
+      "write": {
+        "b.md": [
+          "---",
+          "id: b",
+          "title: B",
+          "type: task",
+          "status: wont_do",
+          "---",
+          "x"
+        ]
+      }
+    },
+    {
+      "run": [
+        "queue",
+        "check-ready",
+        "t"
+      ],
+      "out": {
+        "ready": true
+      }
+    }
+  ]
+}

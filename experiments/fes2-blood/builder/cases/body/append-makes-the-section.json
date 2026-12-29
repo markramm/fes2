@@ -1,0 +1,43 @@
+{
+  "rule": [
+    "B3"
+  ],
+  "basis": "documented",
+  "why": "Appending to a section that is not there adds it at the end.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "text"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--append-section",
+        "Log",
+        "--content",
+        "first"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "---",
+          "text",
+          "",
+          "## Log",
+          "",
+          "first"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,79 @@
+{
+  "rule": [
+    "Q2"
+  ],
+  "basis": "documented",
+  "why": "Settling the blocker frees the task.",
+  "files": {
+    "b.md": [
+      "---",
+      "id: b",
+      "title: B",
+      "type: task",
+      "status: review",
+      "---",
+      "x"
+    ],
+    "t.md": [
+      "---",
+      "id: t",
+      "title: T",
+      "type: task",
+      "status: accepted",
+      "blocked_by:",
+      "  - b",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "queue",
+        "check-ready",
+        "t"
+      ],
+      "out": {
+        "ready": false,
+        "unresolved_blocked_by": [
+          "b"
+        ]
+      }
+    },
+    {
+      "write": {
+        "b.md": [
+          "---",
+          "id: b",
+          "title: B",
+          "type: task",
+          "status: done",
+          "---",
+          "x"
+        ]
+      }
+    },
+    {
+      "run": [
+        "queue",
+        "check-ready",
+        "t"
+      ],
+      "out": {
+        "ready": true
+      }
+    },
+    {
+      "run": [
+        "queue",
+        "claim",
+        "t",
+        "--worker",
+        "w"
+      ],
+      "out": {
+        "action": "claimed"
+      }
+    }
+  ]
+}

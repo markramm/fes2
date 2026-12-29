@@ -1,0 +1,44 @@
+{
+  "rule": [
+    "C4",
+    "V4"
+  ],
+  "basis": "documented",
+  "why": "A new task gets the default status, and claims refuse it until it is accepted.",
+  "steps": [
+    {
+      "run": [
+        "create",
+        "-t",
+        "task",
+        "--title",
+        "T"
+      ],
+      "files": {
+        "t.md": [
+          "---",
+          "id: t",
+          "title: T",
+          "type: task",
+          "status: proposed",
+          "---",
+          "",
+          "# T"
+        ]
+      }
+    },
+    {
+      "run": [
+        "queue",
+        "claim",
+        "t",
+        "--worker",
+        "w"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "TRANSITION_DENIED"
+      }
+    }
+  ]
+}

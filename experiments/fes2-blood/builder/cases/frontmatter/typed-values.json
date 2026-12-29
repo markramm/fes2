@@ -1,0 +1,72 @@
+{
+  "rule": [
+    "P2",
+    "P10"
+  ],
+  "basis": "documented",
+  "why": "Numbers, booleans and JSON keep their type.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "count=5",
+        "--set",
+        "done=true",
+        "--set",
+        "extra={\"b\":[1,\"no\"],\"a\":{}}"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "count: 5",
+          "done: true",
+          "extra:",
+          "  a: {}",
+          "  b:",
+          "    - 1",
+          "    - \"no\"",
+          "---",
+          "x"
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "count=2.5",
+        "--set",
+        "extra=[]"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "count: 2.5",
+          "done: true",
+          "extra: []",
+          "---",
+          "x"
+        ]
+      }
+    }
+  ]
+}

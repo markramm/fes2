@@ -1,0 +1,38 @@
+{
+  "rule": [
+    "C2",
+    "H3"
+  ],
+  "basis": "documented",
+  "why": "What create reports is what a read finds.",
+  "steps": [
+    {
+      "run": [
+        "create",
+        "--title",
+        "T",
+        "-f",
+        "status=007"
+      ],
+      "save": {
+        "h": "content_hash"
+      },
+      "any_bytes": [
+        "t.md"
+      ]
+    },
+    {
+      "run": [
+        "get",
+        "t"
+      ],
+      "out": {
+        "content_hash": "${h}",
+        "title": "T",
+        "fields": {
+          "status": "007"
+        }
+      }
+    }
+  ]
+}

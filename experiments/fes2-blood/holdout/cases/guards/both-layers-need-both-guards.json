@@ -1,0 +1,79 @@
+{
+  "rule": [
+    "G2"
+  ],
+  "basis": "documented",
+  "why": "A patch to both layers guarded on one is refused; guarded on both it is written.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "get",
+        "a"
+      ],
+      "save": {
+        "all": "content_hash",
+        "front": "frontmatter_hash",
+        "body": "body_hash"
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "status=x",
+        "--append-section",
+        "L",
+        "--content",
+        "l",
+        "--expect-frontmatter-hash",
+        "${front}"
+      ],
+      "exit": 2,
+      "err": {
+        "code": "INVALID_ARGUMENT"
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "status=x",
+        "--append-section",
+        "L",
+        "--content",
+        "l",
+        "--expect-frontmatter-hash",
+        "${front}",
+        "--expect-body-hash",
+        "${body}"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "status: x",
+          "---",
+          "x",
+          "",
+          "## L",
+          "",
+          "l"
+        ]
+      }
+    }
+  ]
+}

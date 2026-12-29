@@ -1,0 +1,33 @@
+{
+  "rule": [
+    "G1"
+  ],
+  "basis": "observed",
+  "why": "An empty guard, such as an unset shell variable, is an error and not \"no guard\".",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "status=x",
+        "--expect-hash",
+        ""
+      ],
+      "exit": 2,
+      "err": {
+        "code": "INVALID_ARGUMENT"
+      }
+    }
+  ]
+}

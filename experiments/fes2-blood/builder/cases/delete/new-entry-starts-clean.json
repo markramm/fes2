@@ -1,0 +1,94 @@
+{
+  "rule": [
+    "D3"
+  ],
+  "basis": "format",
+  "why": "A new entry under a deleted id does not inherit its records.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "meta",
+        "verify",
+        "a",
+        "--target",
+        "entry",
+        "--source-tier",
+        "1A",
+        "--source",
+        "s",
+        "--note",
+        "n"
+      ],
+      "records": {
+        "a.jsonl": [
+          {
+            "kind": "verification"
+          }
+        ]
+      }
+    },
+    {
+      "run": [
+        "delete",
+        "a",
+        "--force"
+      ],
+      "files": {
+        "a.md": null
+      },
+      "records": {
+        "a.jsonl": [
+          {
+            "verdict": "deleted"
+          }
+        ]
+      }
+    },
+    {
+      "run": [
+        "create",
+        "--title",
+        "A",
+        "--id",
+        "a"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "---",
+          "",
+          "# A"
+        ]
+      },
+      "any_records": [
+        "a.jsonl"
+      ]
+    },
+    {
+      "run": [
+        "meta",
+        "list",
+        "a"
+      ],
+      "out": {
+        "records": [],
+        "epistemic": {
+          "state": "unverified"
+        }
+      }
+    }
+  ]
+}

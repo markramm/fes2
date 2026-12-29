@@ -1,0 +1,59 @@
+{
+  "rule": [
+    "Q2"
+  ],
+  "basis": "observed",
+  "why": "Among equal priorities a task with a rank comes before one without.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: task",
+      "status: accepted",
+      "---",
+      "x"
+    ],
+    "b.md": [
+      "---",
+      "id: b",
+      "title: B",
+      "type: task",
+      "status: accepted",
+      "rank: 9",
+      "---",
+      "x"
+    ],
+    "c.md": [
+      "---",
+      "id: c",
+      "title: C",
+      "type: task",
+      "status: accepted",
+      "rank: 2",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "queue",
+        "ready"
+      ],
+      "out": {
+        "items": [
+          {
+            "id": "c"
+          },
+          {
+            "id": "b"
+          },
+          {
+            "id": "a"
+          }
+        ]
+      }
+    }
+  ]
+}

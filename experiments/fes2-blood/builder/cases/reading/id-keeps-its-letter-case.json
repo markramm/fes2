@@ -1,0 +1,43 @@
+{
+  "rule": [
+    "I1",
+    "I6"
+  ],
+  "basis": "documented",
+  "why": "An id already on disk is used as written; the wrong case is an error that names the right one.",
+  "files": {
+    "m.md": [
+      "---",
+      "id: Mixed",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "get",
+        "Mixed"
+      ],
+      "out": {
+        "id": "Mixed",
+        "path": "m.md"
+      }
+    },
+    {
+      "run": [
+        "get",
+        "mixed"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "NOT_FOUND",
+        "did_you_mean": [
+          "Mixed"
+        ]
+      }
+    }
+  ]
+}

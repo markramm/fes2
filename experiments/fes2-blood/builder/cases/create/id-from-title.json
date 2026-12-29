@@ -1,0 +1,31 @@
+{
+  "rule": [
+    "C1",
+    "I4"
+  ],
+  "basis": "documented",
+  "why": "The id is the title in lower case, with runs of anything else as one hyphen.",
+  "steps": [
+    {
+      "run": [
+        "create",
+        "--title",
+        "Hello   World (v2)"
+      ],
+      "out": {
+        "id": "hello-world-v2"
+      },
+      "files": {
+        "hello-world-v2.md": [
+          "---",
+          "id: hello-world-v2",
+          "title: Hello   World (v2)",
+          "type: note",
+          "---",
+          "",
+          "# Hello   World (v2)"
+        ]
+      }
+    }
+  ]
+}

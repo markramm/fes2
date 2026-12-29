@@ -1,0 +1,92 @@
+{
+  "rule": [
+    "M4"
+  ],
+  "basis": "documented",
+  "why": "Freshness comes from the file, so an edit made in any editor counts; reflowed spacing does not.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "Para one. ^p1"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "meta",
+        "verify",
+        "a",
+        "--target",
+        "^p1",
+        "--source-tier",
+        "1A",
+        "--source",
+        "https://example.org/a",
+        "--author",
+        "w",
+        "--note",
+        "n"
+      ],
+      "records": {
+        "a.jsonl": [
+          {}
+        ]
+      }
+    },
+    {
+      "write": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "---",
+          "Para",
+          "one. ^p1"
+        ]
+      }
+    },
+    {
+      "run": [
+        "get",
+        "a"
+      ],
+      "out": {
+        "epistemic": {
+          "state": "verified",
+          "verified_anchors": 1,
+          "stale_anchors": 0
+        }
+      }
+    },
+    {
+      "write": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "---",
+          "Para two. ^p1"
+        ]
+      }
+    },
+    {
+      "run": [
+        "get",
+        "a"
+      ],
+      "out": {
+        "epistemic": {
+          "state": "stale",
+          "verified_anchors": 0,
+          "stale_anchors": 1
+        }
+      }
+    }
+  ]
+}

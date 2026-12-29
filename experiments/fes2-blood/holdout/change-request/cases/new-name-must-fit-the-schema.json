@@ -1,0 +1,54 @@
+{
+  "rule": [
+    "N5"
+  ],
+  "basis": "documented",
+  "why": "The new name must be declared, and the value valid for it.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "status: s",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--rename-field",
+        "status=nope"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "VALIDATION_FAILED",
+        "violations": [
+          {
+            "field": "nope"
+          }
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--rename-field",
+        "status=count"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "VALIDATION_FAILED",
+        "violations": [
+          {
+            "field": "count"
+          }
+        ]
+      }
+    }
+  ]
+}

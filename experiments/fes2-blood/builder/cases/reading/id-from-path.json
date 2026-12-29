@@ -1,0 +1,37 @@
+{
+  "rule": [
+    "I2"
+  ],
+  "basis": "format",
+  "why": "A file with no `id` is known by its path without the extension.",
+  "files": {
+    "deep/plain.md": [
+      "text"
+    ],
+    "deep/My File.md": [
+      "text"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "get",
+        "deep/plain"
+      ],
+      "out": {
+        "id": "deep/plain",
+        "path": "deep/plain.md"
+      }
+    },
+    {
+      "run": [
+        "get",
+        "deep/my-file"
+      ],
+      "out": {
+        "id": "deep/my-file",
+        "path": "deep/My File.md"
+      }
+    }
+  ]
+}

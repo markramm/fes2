@@ -1,0 +1,30 @@
+{
+  "rule": [
+    "E3",
+    "P1"
+  ],
+  "basis": "observed",
+  "why": "A patch that asks for nothing is a mistake by the caller.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a"
+      ],
+      "exit": 2,
+      "err": {
+        "code": "INVALID_ARGUMENT"
+      }
+    }
+  ]
+}

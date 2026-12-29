@@ -1,0 +1,48 @@
+{
+  "rule": [
+    "N7",
+    "G1"
+  ],
+  "basis": "documented",
+  "why": "The hash guards apply.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "extra: e",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--rename-field",
+        "extra=status",
+        "--expect-hash",
+        "blake3:0000000000000000000000000000000000000000000000000000000000000000"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "CONFLICT"
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--rename-field",
+        "extra=status",
+        "--dry-run"
+      ],
+      "out": {
+        "dry_run": true,
+        "changed": true
+      }
+    }
+  ]
+}

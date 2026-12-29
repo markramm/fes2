@@ -1,0 +1,31 @@
+{
+  "rule": [
+    "E2",
+    "E3"
+  ],
+  "basis": "documented",
+  "why": "A flag with no value is a usage error.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set"
+      ],
+      "exit": 2,
+      "err": {
+        "code": "INVALID_ARGUMENT"
+      }
+    }
+  ]
+}

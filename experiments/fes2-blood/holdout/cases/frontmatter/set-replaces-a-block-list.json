@@ -1,0 +1,47 @@
+{
+  "rule": [
+    "P2",
+    "P3"
+  ],
+  "basis": "format",
+  "why": "The old items go; the comment before the next key stays.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "refs:",
+      "  - o1",
+      "  - o2",
+      "# next",
+      "status: s",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "refs=[\"new\"]"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "refs:",
+          "  - new",
+          "# next",
+          "status: s",
+          "---",
+          "x"
+        ]
+      }
+    }
+  ]
+}

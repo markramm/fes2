@@ -1,0 +1,43 @@
+{
+  "rule": [
+    "B4"
+  ],
+  "basis": "documented",
+  "why": "Only the marked item changes.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "- one",
+      "- two ^i2",
+      "- three"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--replace-block",
+        "i2",
+        "--content",
+        "- TWO"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "---",
+          "- one",
+          "- TWO ^i2",
+          "- three"
+        ]
+      }
+    }
+  ]
+}

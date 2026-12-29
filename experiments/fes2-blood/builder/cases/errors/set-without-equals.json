@@ -1,0 +1,32 @@
+{
+  "rule": [
+    "E3",
+    "P2"
+  ],
+  "basis": "observed",
+  "why": "`--set` needs a key and a value.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "status"
+      ],
+      "exit": 2,
+      "err": {
+        "code": "INVALID_ARGUMENT"
+      }
+    }
+  ]
+}

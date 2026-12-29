@@ -1,0 +1,44 @@
+{
+  "rule": [
+    "P2",
+    "P8",
+    "P10"
+  ],
+  "basis": "documented",
+  "why": "`--append` never guesses a type.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "tags:",
+      "  - a",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--append",
+        "tags=2026"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "tags:",
+          "  - a",
+          "  - \"2026\"",
+          "---",
+          "x"
+        ]
+      }
+    }
+  ]
+}

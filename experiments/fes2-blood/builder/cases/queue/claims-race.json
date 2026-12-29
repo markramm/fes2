@@ -1,0 +1,85 @@
+{
+  "rule": [
+    "Q3",
+    "L1"
+  ],
+  "basis": "documented",
+  "why": "Eight workers claim at once; one gets it.",
+  "files": {
+    "t.md": [
+      "---",
+      "id: t",
+      "title: T",
+      "type: task",
+      "status: accepted",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "parallel": [
+        [
+          "queue",
+          "claim",
+          "t",
+          "--worker",
+          "w0"
+        ],
+        [
+          "queue",
+          "claim",
+          "t",
+          "--worker",
+          "w1"
+        ],
+        [
+          "queue",
+          "claim",
+          "t",
+          "--worker",
+          "w2"
+        ],
+        [
+          "queue",
+          "claim",
+          "t",
+          "--worker",
+          "w3"
+        ],
+        [
+          "queue",
+          "claim",
+          "t",
+          "--worker",
+          "w4"
+        ],
+        [
+          "queue",
+          "claim",
+          "t",
+          "--worker",
+          "w5"
+        ],
+        [
+          "queue",
+          "claim",
+          "t",
+          "--worker",
+          "w6"
+        ],
+        [
+          "queue",
+          "claim",
+          "t",
+          "--worker",
+          "w7"
+        ]
+      ],
+      "exits": {
+        "0": 1,
+        "4": 7
+      }
+    }
+  ]
+}

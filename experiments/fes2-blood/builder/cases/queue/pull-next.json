@@ -1,0 +1,72 @@
+{
+  "rule": [
+    "Q5"
+  ],
+  "basis": "documented",
+  "why": "Takes the first ready task, or says there is none; an empty queue is not an error.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: task",
+      "status: accepted",
+      "---",
+      "x"
+    ],
+    "b.md": [
+      "---",
+      "id: b",
+      "title: B",
+      "type: task",
+      "status: accepted",
+      "priority: high",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "queue",
+        "pull-next",
+        "--worker",
+        "w1"
+      ],
+      "out": {
+        "claimed": true,
+        "item": {
+          "id": "b"
+        },
+        "lease": {
+          "worker_id": "w1"
+        }
+      }
+    },
+    {
+      "run": [
+        "queue",
+        "pull-next",
+        "--worker",
+        "w2"
+      ],
+      "out": {
+        "claimed": true,
+        "item": {
+          "id": "a"
+        }
+      }
+    },
+    {
+      "run": [
+        "queue",
+        "pull-next",
+        "--worker",
+        "w3"
+      ],
+      "out": {
+        "claimed": false
+      }
+    }
+  ]
+}

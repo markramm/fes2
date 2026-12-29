@@ -1,0 +1,81 @@
+{
+  "rule": [
+    "G1",
+    "H3"
+  ],
+  "basis": "documented",
+  "why": "The hash a write replies with guards the next write.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "status=1a"
+      ],
+      "save": {
+        "h": "content_hash"
+      },
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "status: 1a",
+          "---",
+          "x"
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "status=2a",
+        "--expect-hash",
+        "${h}"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "status: 2a",
+          "---",
+          "x"
+        ]
+      },
+      "save": {
+        "h2": "content_hash"
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "status=3a",
+        "--expect-hash",
+        "${h}"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "CONFLICT",
+        "current_hash": "${h2}"
+      }
+    }
+  ]
+}

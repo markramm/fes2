@@ -1,0 +1,27 @@
+{
+  "rule": [
+    "E3",
+    "E4"
+  ],
+  "basis": "documented",
+  "why": "Asking for an entry that is not there is a refusal (exit 1), not a usage error.",
+  "steps": [
+    {
+      "run": [
+        "get",
+        "nope"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "NOT_FOUND",
+        "retryable": false,
+        "candidate_kbs": {
+          "$absent": true
+        },
+        "violations": {
+          "$absent": true
+        }
+      }
+    }
+  ]
+}

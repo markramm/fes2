@@ -1,0 +1,58 @@
+{
+  "rule": [
+    "C1",
+    "C2"
+  ],
+  "basis": "documented",
+  "why": "Identity first, then the summary, fields by name, and tags last.",
+  "steps": [
+    {
+      "run": [
+        "create",
+        "--title",
+        "One",
+        "--id",
+        "x/one",
+        "--summary",
+        "S",
+        "--tag",
+        "t2",
+        "--tag",
+        "t1",
+        "-f",
+        "status=a",
+        "-f",
+        "count=2",
+        "-f",
+        "refs=[\"r\"]"
+      ],
+      "out": {
+        "id": "x/one",
+        "path": "x/one.md",
+        "changed_layers": [
+          "frontmatter",
+          "body"
+        ]
+      },
+      "files": {
+        "x/one.md": [
+          "---",
+          "id: x/one",
+          "title: One",
+          "type: note",
+          "summary: S",
+          "count: 2",
+          "refs:",
+          "  - r",
+          "status: a",
+          "tags:",
+          "  - t2",
+          "  - t1",
+          "---",
+          "",
+          "# One"
+        ]
+      }
+    }
+  ]
+}

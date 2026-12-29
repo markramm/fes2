@@ -1,0 +1,50 @@
+{
+  "rule": [
+    "P9"
+  ],
+  "basis": "observed",
+  "why": "A `[a, b]` list loses the item.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "tags: [t, u, v]",
+      "status: s",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--remove",
+        "tags=t"
+      ],
+      "out": {
+        "changed": true
+      },
+      "any_bytes": [
+        "a.md"
+      ]
+    },
+    {
+      "run": [
+        "get",
+        "a"
+      ],
+      "out": {
+        "fields": {
+          "tags": [
+            "u",
+            "v"
+          ],
+          "status": "s"
+        }
+      }
+    }
+  ]
+}

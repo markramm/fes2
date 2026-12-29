@@ -1,0 +1,39 @@
+{
+  "rule": [
+    "P3"
+  ],
+  "basis": "format",
+  "why": "`#` inside quotes is part of the value.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "extra: \"a # b\" # real",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "extra=m"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "extra: m # real",
+          "---",
+          "x"
+        ]
+      }
+    }
+  ]
+}

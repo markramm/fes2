@@ -1,0 +1,30 @@
+{
+  "rule": [
+    "N2"
+  ],
+  "basis": "documented",
+  "why": "Nothing to rename is not a change.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--rename-field",
+        "extra=refs"
+      ],
+      "out": {
+        "changed": false
+      }
+    }
+  ]
+}

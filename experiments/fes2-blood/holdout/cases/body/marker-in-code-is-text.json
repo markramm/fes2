@@ -1,0 +1,35 @@
+{
+  "rule": [
+    "B4"
+  ],
+  "basis": "documented",
+  "why": "`^p1` inside a code fence is not a marker.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "```",
+      "code ^p1",
+      "```"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--replace-block",
+        "p1",
+        "--content",
+        "x"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "NOT_FOUND"
+      }
+    }
+  ]
+}

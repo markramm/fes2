@@ -1,0 +1,131 @@
+{
+  "rule": [
+    "S6"
+  ],
+  "basis": "documented",
+  "why": "A search after an edit, in or outside the tool, finds the new text and not the old.",
+  "files": {
+    "bonds.md": [
+      "---",
+      "id: bonds",
+      "title: Bond issue",
+      "type: note",
+      "status: open",
+      "count: 3",
+      "tags:",
+      "  - money",
+      "  - city",
+      "---",
+      "Revenue bonds pay for the bridge."
+    ],
+    "bridge.md": [
+      "---",
+      "id: bridge",
+      "title: Bridge works",
+      "type: note",
+      "status: done",
+      "count: 10",
+      "tags:",
+      "  - city",
+      "---",
+      "The bridge was running late. Café nearby."
+    ],
+    "school.md": [
+      "---",
+      "id: school",
+      "title: School roof",
+      "type: note",
+      "status: open",
+      "count: 7",
+      "---",
+      "A new roof for the school."
+    ],
+    "r.md": [
+      "---",
+      "id: r",
+      "title: North",
+      "type: report",
+      "region: north",
+      "---",
+      "Bridge report."
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "query",
+        "roof"
+      ],
+      "out": {
+        "total": 1,
+        "hits": {
+          "$ids": [
+            "school"
+          ]
+        }
+      }
+    },
+    {
+      "write": {
+        "school.md": [
+          "---",
+          "id: school",
+          "title: School",
+          "type: note",
+          "---",
+          "Now about windows."
+        ]
+      }
+    },
+    {
+      "run": [
+        "query",
+        "roof"
+      ],
+      "out": {
+        "total": 0,
+        "hits": {
+          "$ids": []
+        }
+      }
+    },
+    {
+      "run": [
+        "query",
+        "windows"
+      ],
+      "out": {
+        "total": 1,
+        "hits": {
+          "$ids": [
+            "school"
+          ]
+        }
+      }
+    },
+    {
+      "write": {
+        "school.md": null,
+        "new.md": [
+          "# New",
+          "",
+          "windows too"
+        ]
+      }
+    },
+    {
+      "run": [
+        "query",
+        "windows"
+      ],
+      "out": {
+        "total": 1,
+        "hits": {
+          "$ids": [
+            "new"
+          ]
+        }
+      }
+    }
+  ]
+}

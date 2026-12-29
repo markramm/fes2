@@ -1,0 +1,52 @@
+{
+  "rule": [
+    "W3"
+  ],
+  "basis": "documented",
+  "why": "A file that cannot be read is named, and the rest still work.",
+  "files": {
+    "good.md": [
+      "---",
+      "id: good",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ],
+    "bad.md": [
+      "---",
+      "id: bad",
+      "title: [unclosed",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "query"
+      ],
+      "out": {
+        "total": 1,
+        "hits": {
+          "$ids": [
+            "good"
+          ]
+        },
+        "skipped_files": [
+          "k:bad.md"
+        ]
+      }
+    },
+    {
+      "run": [
+        "get",
+        "good"
+      ],
+      "out": {
+        "id": "good"
+      }
+    }
+  ]
+}

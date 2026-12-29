@@ -1,0 +1,32 @@
+{
+  "rule": [
+    "P8",
+    "P5"
+  ],
+  "basis": "documented",
+  "why": "An item already in the list is not added again.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "tags: [t, u]",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--append",
+        "tags=t"
+      ],
+      "out": {
+        "changed": false
+      }
+    }
+  ]
+}

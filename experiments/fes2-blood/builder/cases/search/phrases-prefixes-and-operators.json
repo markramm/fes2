@@ -1,0 +1,141 @@
+{
+  "rule": [
+    "S1"
+  ],
+  "basis": "documented",
+  "why": "The query language.",
+  "files": {
+    "bonds.md": [
+      "---",
+      "id: bonds",
+      "title: Bond issue",
+      "type: note",
+      "status: open",
+      "count: 3",
+      "tags:",
+      "  - money",
+      "  - city",
+      "---",
+      "Revenue bonds pay for the bridge."
+    ],
+    "bridge.md": [
+      "---",
+      "id: bridge",
+      "title: Bridge works",
+      "type: note",
+      "status: done",
+      "count: 10",
+      "tags:",
+      "  - city",
+      "---",
+      "The bridge was running late. Café nearby."
+    ],
+    "school.md": [
+      "---",
+      "id: school",
+      "title: School roof",
+      "type: note",
+      "status: open",
+      "count: 7",
+      "---",
+      "A new roof for the school."
+    ],
+    "r.md": [
+      "---",
+      "id: r",
+      "title: North",
+      "type: report",
+      "region: north",
+      "---",
+      "Bridge report."
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "query",
+        "\"revenue bonds\""
+      ],
+      "out": {
+        "total": 1,
+        "hits": {
+          "$ids": [
+            "bonds"
+          ]
+        }
+      }
+    },
+    {
+      "run": [
+        "query",
+        "\"bonds revenue\""
+      ],
+      "out": {
+        "total": 0,
+        "hits": {
+          "$ids": []
+        },
+        "match_verdict": "none"
+      }
+    },
+    {
+      "run": [
+        "query",
+        "scho*"
+      ],
+      "out": {
+        "total": 1,
+        "hits": {
+          "$ids": [
+            "school"
+          ]
+        }
+      }
+    },
+    {
+      "run": [
+        "query",
+        "roof OR revenue"
+      ],
+      "out": {
+        "total": 2,
+        "hits": {
+          "$ids": [
+            "school",
+            "bonds"
+          ]
+        }
+      }
+    },
+    {
+      "run": [
+        "query",
+        "bridge NOT revenue"
+      ],
+      "out": {
+        "total": 2,
+        "hits": {
+          "$ids": [
+            "bridge",
+            "r"
+          ]
+        }
+      }
+    },
+    {
+      "run": [
+        "query",
+        "bridge AND (late OR report)"
+      ],
+      "out": {
+        "total": 2,
+        "hits": {
+          "$ids": [
+            "bridge",
+            "r"
+          ]
+        }
+      }
+    }
+  ]
+}

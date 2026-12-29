@@ -1,0 +1,85 @@
+{
+  "rule": [
+    "M2"
+  ],
+  "basis": "documented",
+  "why": "A check of something that is not there is refused and leaves no record.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "count: 5",
+      "---",
+      "Para  one. ^p1",
+      "",
+      "## Notes",
+      "",
+      "Some text."
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "meta",
+        "verify",
+        "a",
+        "--target",
+        "^zz",
+        "--source-tier",
+        "1A",
+        "--source",
+        "https://example.org/a",
+        "--author",
+        "w",
+        "--note",
+        "n"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "NOT_FOUND"
+      }
+    },
+    {
+      "run": [
+        "meta",
+        "verify",
+        "a",
+        "--target",
+        "#nope",
+        "--source-tier",
+        "1A",
+        "--source",
+        "https://example.org/a",
+        "--author",
+        "w",
+        "--note",
+        "n"
+      ],
+      "exit": 1,
+      "err": {}
+    },
+    {
+      "run": [
+        "meta",
+        "verify",
+        "a",
+        "--target",
+        "quote",
+        "--source-tier",
+        "1A",
+        "--source",
+        "https://example.org/a",
+        "--author",
+        "w",
+        "--note",
+        "n",
+        "--quote",
+        "not there"
+      ],
+      "exit": 1,
+      "err": {}
+    }
+  ]
+}

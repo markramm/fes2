@@ -1,0 +1,44 @@
+{
+  "rule": [
+    "P7"
+  ],
+  "basis": "format",
+  "why": "Removing a list removes its items too.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "# about refs",
+      "refs:",
+      "  - one",
+      "  - two",
+      "status: s",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--unset",
+        "refs"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "# about refs",
+          "status: s",
+          "---",
+          "x"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "rule": [
+    "V3"
+  ],
+  "basis": "documented",
+  "why": "A number given for a text field is stored as text; one item given for a list becomes a list.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "status=5",
+        "--set",
+        "refs=one"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "status: \"5\"",
+          "refs:",
+          "  - one",
+          "---",
+          "x"
+        ]
+      }
+    }
+  ]
+}
