@@ -19,7 +19,7 @@ tags:
 
 ## Problem
 
-`[[arch/foo]]` resolves to the entry with id `foo` by its last path part when nothing has the id or path `arch/foo`. Move another entry to `arch/foo.md` and the same link resolves to that entry, because an exact path wins. No file changes, and nothing is reported. This follows from the resolution order in `resolve_link_target`; `fes create` can do the same. Found by reading the code while fixing PR #63, not reproduced.
+`[[arch/foo]]` resolves to the entry with id `foo` by its last path part when nothing has the id or path `arch/foo`. Move another entry to `arch/foo.md` and the same link resolves to that entry, because an exact path wins. No file changes, and nothing is reported. This follows from the resolution order in `resolve_link_target`; `fes create` should be able to do the same (from reading, not tried). Reproduced while fixing PR #63: `fes neighbors` on the linking note showed `foo` before the move and the moved entry after it.
 
 ## Acceptance Criteria
 
