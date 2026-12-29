@@ -10,6 +10,7 @@ use crate::daemon::http::cors::append_cors_headers;
 use crate::daemon::http::wire::{
     percent_decode_utf8, write_json_response, HttpRequest, HttpStream,
 };
+use crate::daemon::watch_leases::{diff_and_broadcast_leases_locked, Unlogged};
 use crate::daemon::DaemonState;
 use fes2_engine::sha256::sha256_bytes_hex;
 use fes2_model::{
@@ -117,6 +118,7 @@ pub(crate) fn handle_asset_post(
         "sha256": sha256_ref,
     });
     if let Ok(session) = state.session.lock() {
+        diff_and_broadcast_leases_locked(state, &session, Unlogged::LeaveForWatcher);
         let seq = session
             .record_change(
                 &target.kb,

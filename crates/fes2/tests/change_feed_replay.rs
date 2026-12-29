@@ -8,7 +8,7 @@ use crate::change_feed_live_seq::{rpc, Session, TestResult};
 use fes2::daemon::{start_daemon, DaemonConfig, DaemonHandle};
 use fes2_engine::{Authorizer, Engine};
 use fes2_model::{
-    Capability, ChangesRequest, CreateRequest, InitRequest, InitTemplate, Principal,
+    Capability, ChangesRequest, CreateRequest, InitRequest, InitTemplate, MoveRequest, Principal,
     QueueClaimRequest, QueueParkRequest, Request,
 };
 use serde_json::{json, Value};
@@ -336,6 +336,76 @@ fn a_lease_another_process_claims_is_logged_once_and_announced() -> TestResult {
     let ops: Vec<&str> = got.iter().filter_map(|e| e["op"].as_str()).collect();
     assert_eq!(ops, ["lease.changed", "entry.created"], "{got:?}");
     assert_eq!(lib.lease_rows()?.len(), 2);
+    lib.daemon.shutdown();
+    Ok(())
+}
+
+#[test]
+fn links_a_move_rewrites_in_another_kb_are_replayed() -> TestResult {
+    let lib = Library::start(None)?;
+    // With no `id` of its own, the entry is named by its path, so moving it breaks links to it.
+    std::fs::create_dir_all(lib.tmp.path().join("kb/backlog"))?;
+    std::fs::write(
+        lib.tmp.path().join("kb/backlog/target.md"),
+        "---\ntype: backlog_item\ntitle: T\nkind: bug\nstatus: accepted\npriority: high\n---\nX.\n",
+    )?;
+    let Request::Create(mut referrer) = create("other", "ref") else {
+        return Err("expected a create request".into());
+    };
+    referrer.body = "See [[kb:backlog/target]].".into();
+    lib.ask(Request::Create(referrer))?;
+    let moved = lib.ask(Request::Move(MoveRequest {
+        kb: Some("kb".into()),
+        id: "backlog/target".into(),
+        new_rel_path: "backlog/moved.md".into(),
+        force: true,
+        ..MoveRequest::default()
+    }))?;
+    assert_eq!(moved["link_rewrites"][0]["kb"], "other", "{moved}");
+
+    for params in [
+        json!({ "since_seq": 2, "kb": "other" }),
+        json!({ "since_seq": 2 }),
+    ] {
+        let got = lib.replay(params)?;
+        let last = got.last().ok_or("nothing replayed")?;
+        assert_eq!(
+            (&last["op"], &last["kb"], &last["id"], &last["seq"]),
+            (
+                &json!("entry.patched"),
+                &json!("other"),
+                &json!("ref"),
+                &json!(4)
+            ),
+            "{got:?}"
+        );
+    }
+    let got = lib.replay(json!({ "since_seq": 2 }))?;
+    assert_eq!(
+        (got.len(), &got[0]["op"], &got[0]["seq"]),
+        (2, &json!("entry.moved"), &json!(3))
+    );
+    lib.daemon.shutdown();
+    Ok(())
+}
+
+#[test]
+fn leases_other_processes_claim_are_announced_in_log_order_and_not_twice() -> TestResult {
+    let lib = Library::start(None)?;
+    for id in ["aa", "mm", "zz"] {
+        lib.ask(create("kb", id))?;
+    }
+    let mut connected = lib.subscribe(json!({}))?;
+    for id in ["zz", "mm", "aa"] {
+        lib.other_process().execute(claim(id, "outsider"))?;
+    }
+    // Resumes before the watcher has announced the claims.
+    let mut resumed = lib.subscribe(json!({ "since_seq": 3 }))?;
+    for (name, stream) in [("connected", &mut connected), ("resumed", &mut resumed)] {
+        let got = stream.events_for(WATCHED)?;
+        assert_eq!(got.len(), 3, "{name}: {got:?}");
+        assert_eq!(seqs(&got), [4, 5, 6], "{name}: {got:?}");
+    }
     lib.daemon.shutdown();
     Ok(())
 }

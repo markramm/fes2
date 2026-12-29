@@ -167,10 +167,16 @@ pub(crate) fn diff_and_broadcast_leases_locked(
     let Ok(mut view) = state.lease_view.lock() else {
         return;
     };
-    for change in view.changes(&current) {
+    let mut found: Vec<(Option<u64>, LeaseChange)> = view
+        .changes(&current)
+        .into_iter()
+        .map(|change| (view.logged_row(session, &change.record.key()), change))
+        .collect();
+    // In log order, then those with no row, which get the next ones.
+    found.sort_by_key(|(seq, _)| seq.unwrap_or(u64::MAX));
+    for (mut seq, change) in found {
         let key = change.record.key();
         let actor = change.record.worker_id.as_str();
-        let mut seq = view.logged_row(session, &key);
         if seq.is_none() {
             if unlogged == Unlogged::LeaveForWatcher {
                 continue;

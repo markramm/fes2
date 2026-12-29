@@ -2,8 +2,9 @@
 //! change log stay one sequence.
 //!
 //! Every event is broadcast while `state.session` is held, right after its log row is written. A
-//! resuming subscriber takes the same lock while it registers and reads the log, so each row it
-//! reads is either in the replay buffer already or will never be broadcast.
+//! resuming subscriber takes the same lock while it registers and reads the log, so no row it reads
+//! is about to be broadcast by a request. The one kind of row broadcast later, another process's
+//! lease change, is announced first.
 
 use crate::daemon::events::{event_for_request, DaemonEvent};
 use crate::daemon::limits::SseSubscription;
@@ -70,9 +71,11 @@ pub(crate) fn subscribe_with_log_replay(
     since: Option<ReplayCursor>,
 ) -> Option<SseSubscription> {
     // See the module comment. A poisoned lock still excludes writers, which all refuse to run.
-    let _no_broadcasts = since
-        .as_ref()
-        .map(|_| state.session.lock().unwrap_or_else(PoisonError::into_inner));
+    let _no_broadcasts = since.as_ref().map(|_| {
+        let session = state.session.lock().unwrap_or_else(PoisonError::into_inner);
+        watch_leases::diff_and_broadcast_leases_locked(state, &session, Unlogged::LeaveForWatcher);
+        session
+    });
     let pending = state.concurrency.try_register_subscriber(
         state.authorizer.as_ref(),
         principal.clone(),

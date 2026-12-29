@@ -183,7 +183,8 @@ fn own_changes(outcome: &Outcome) -> Vec<OwnChange> {
 
 /// Runs `request` and logs the change it made. Changes sync finds on disk while it runs are
 /// held, and logged as `external` unless the request's own change accounts for them. Returns the
-/// outcome alongside the `(first, last)` change-log sequence numbers written for it, if any.
+/// outcome alongside the `(first, last)` change-log sequence numbers of the rows that record the
+/// request itself, if any.
 pub(crate) fn dispatch_recording_changes(
     ctx: &LibraryContext,
     scoped: &ScopedLibrary<'_>,
@@ -247,13 +248,23 @@ pub(crate) fn dispatch_recording_changes(
         .collect();
     // The write is already on disk: a change log that cannot be written must not turn its
     // success into an error a caller might retry.
-    let seq_span = index.finish_request_changes(&own, absorb).ok().flatten();
+    let logged = index.finish_request_changes(&own, absorb).ok().flatten();
+    // The rows named for the request come first; those for links a move rewrote follow.
+    let named = rows
+        .iter()
+        .filter(|(row_op, _)| Some(*row_op) == op)
+        .count() as u64;
+    let seq_span = logged.map(|(first, last)| match named {
+        0 => (first, last),
+        n => (first, last.min(first + n - 1)),
+    });
     result.map(|o| (o, seq_span))
 }
 
 impl EngineSession {
     /// Executes `request` and returns both its [`Outcome`] and the `(first, last)` change-log
-    /// sequence numbers written for it, if any.
+    /// sequence numbers of the rows that record it under [`change_op`]'s name, if any. The rows
+    /// for links a move rewrote in other files are not among them.
     pub fn execute_as_with_seq(
         &mut self,
         principal: &Principal,
