@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Sync or verify FeS2's verbatim mirror of Pyrite's shared ADR-0055 conformance vectors.
+"""Sync or verify FeS2's verbatim mirror of Pyrite's shared ADR-0055 conformance suite.
 
-Pyrite's ``conformance/meta-lists.json`` and ``conformance/meta/hash/*.json`` are the
-single authoritative copies (ADR-0055 decision 8.7). FeS2 never hand-edits these
-files: this script mirrors them verbatim into ``tests/conformance/pyrite/`` alongside
-a SHA-256 manifest (``SOURCE.json``) pinned to the Pyrite commit, and ``--check``
-fails on any local edit or drift against a Pyrite checkout.
+Pyrite's ``conformance/`` directory is the single authoritative copy (ADR-0055 decision
+8.7). FeS2 never hand-edits these files: this script mirrors the vectors, the fixture KBs,
+their expected answers, the known gaps, the stub adapter and the Python runner verbatim
+into ``tests/conformance/pyrite/`` alongside a SHA-256 manifest (``SOURCE.json``) pinned to
+the Pyrite commit, and ``--check`` fails on any local edit or drift against a Pyrite
+checkout. ``run.py`` and ``fes2-conformance`` both run on the
+mirror. It leaves out ``meta/convert`` and ``meta/inline``, which FeS2 does not test against yet
+(kb/backlog/mirror-the-convert-and-inline-vectors.md), and Pyrite's own adapter.
 
 Usage:
     python3 scripts/sync-pyrite-conformance.py --sync --pyrite-dir /path/to/pyrite
@@ -32,25 +35,38 @@ def sha256_file(path: Path) -> str:
 
 
 VECTOR_CLASSES = ("hash", "filename", "parse", "rebuild")
+# `.gitattributes` keeps the CRLF fixtures CRLF in every checkout.
+SINGLE_FILES = (".gitattributes", "adapters/stub", "meta-lists.json", "run.py")
+TREES = ("expected", "fixtures", "known-gaps")
+MIRRORED = (
+    *(f"conformance/{name}" for name in SINGLE_FILES),
+    *(f"conformance/{name}/**" for name in TREES),
+    *(f"conformance/meta/{cls}/*.json" for cls in VECTOR_CLASSES),
+)
+
+
+def is_junk(path: Path) -> bool:
+    """A file an editor or the OS left behind. `.kb/` is a folder name, so ledgers are kept."""
+    return path.name.startswith(".") and path.name != ".gitattributes" or "__pycache__" in path.parts
 
 
 def collect_pyrite_files(pyrite_dir: Path) -> dict[str, Path]:
     conf = pyrite_dir / "conformance"
-    meta_lists = conf / "meta-lists.json"
-    hash_dir = conf / "meta" / "hash"
-    if not meta_lists.is_file() or not hash_dir.is_dir():
+    if not (conf / "meta-lists.json").is_file() or not (conf / "meta" / "hash").is_dir():
         raise SystemExit(
             f"error: '{pyrite_dir}' does not contain conformance/meta-lists.json and conformance/meta/hash/"
         )
-    files: dict[str, Path] = {"meta-lists.json": meta_lists}
+    files = {name: conf / name for name in SINGLE_FILES}
+    missing = [name for name, path in files.items() if not path.is_file()]
+    if missing:
+        raise SystemExit(f"error: '{conf}' has no {', '.join(missing)}")
+    for tree in TREES:
+        for p in sorted((conf / tree).rglob("*")):
+            if p.is_file() and not is_junk(p):
+                files[p.relative_to(conf).as_posix()] = p
     for cls in VECTOR_CLASSES:
-        cls_dir = conf / "meta" / cls
-        if not cls_dir.is_dir():
-            continue
-        for p in sorted(cls_dir.iterdir()):
-            if p.name.startswith("."):
-                continue
-            if p.is_file() and p.suffix == ".json":
+        for p in sorted((conf / "meta" / cls).glob("*.json")):
+            if p.is_file() and not is_junk(p):
                 files[f"meta/{cls}/{p.name}"] = p
     return files
 
@@ -73,8 +89,6 @@ def cmd_sync(pyrite_dir: Path) -> int:
 
     if DEST_ROOT.exists():
         shutil.rmtree(DEST_ROOT)
-    for cls in VECTOR_CLASSES:
-        (DEST_ROOT / "meta" / cls).mkdir(parents=True, exist_ok=True)
 
     digests: dict[str, str] = {}
     for rel, src in src_files.items():
@@ -86,13 +100,7 @@ def cmd_sync(pyrite_dir: Path) -> int:
     manifest = {
         "source_repo": "pyrite-wiki/pyrite",
         "source_commit": commit,
-        "paths": [
-            "conformance/meta-lists.json",
-            "conformance/meta/hash/*.json",
-            "conformance/meta/filename/*.json",
-            "conformance/meta/parse/*.json",
-            "conformance/meta/rebuild/*.json",
-        ],
+        "paths": list(MIRRORED),
         "files": digests,
     }
     MANIFEST_PATH.write_text(json.dumps(manifest, indent=2, sort_keys=False) + "\n", encoding="utf-8")
@@ -110,7 +118,7 @@ def cmd_check(pyrite_dir: Path | None) -> int:
 
     actual_paths: set[str] = set()
     for p in sorted(DEST_ROOT.rglob("*")):
-        if not p.is_file() or p.name == "SOURCE.json" or p.name.startswith("."):
+        if not p.is_file() or p == MANIFEST_PATH or is_junk(p.relative_to(DEST_ROOT)):
             continue
         actual_paths.add(p.relative_to(DEST_ROOT).as_posix())
 

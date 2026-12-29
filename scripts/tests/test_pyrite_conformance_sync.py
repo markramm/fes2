@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import pathlib
 import subprocess
@@ -40,6 +42,50 @@ class PyriteConformanceSyncTests(unittest.TestCase):
             f"sync-pyrite-conformance.py --check failed:\nstdout={proc.stdout}\nstderr={proc.stderr}",
         )
         self.assertIn("OK", proc.stdout)
+
+    def test_sync_mirrors_the_whole_runnable_suite_byte_for_byte(self) -> None:
+        suite = {
+            "run.py": b"# runner\n",
+            "adapters/stub": b"# stub\n",
+            "adapters/pyrite": b"# drives Pyrite's CLI: not mirrored\n",
+            ".gitattributes": b"fixtures/a/crlf.md -text\n",
+            "meta-lists.json": b"{}\n",
+            "meta/hash/one.json": b"{}\n",
+            "fixtures/a/crlf.md": b"---\r\nid: x\r\n---\r\n",
+            "fixtures/a/.kb/meta/x.jsonl": b"{}\n",
+            "fixtures/a/.DS_Store": b"junk",
+            "expected/a/pin/deep/x.md": b"x\n",
+            "known-gaps/pyrite.txt": b"# gaps\n",
+        }
+        not_mirrored = {"adapters/pyrite", "fixtures/a/.DS_Store"}
+        sync = _load_module("sync_pyrite_conformance_under_test", SYNC_SCRIPT)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            pyrite = root / "pyrite"
+            for rel, data in suite.items():
+                path = pyrite / "conformance" / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            sync.REPO_ROOT = root
+            sync.DEST_ROOT = root / "mirror"
+            sync.MANIFEST_PATH = sync.DEST_ROOT / "SOURCE.json"
+            sync.pyrite_git_commit = lambda _dir: "0" * 40
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(sync.cmd_sync(pyrite), 0)
+                mirrored = {
+                    p.relative_to(sync.DEST_ROOT).as_posix(): p.read_bytes()
+                    for p in sync.DEST_ROOT.rglob("*")
+                    if p.is_file() and p.name != "SOURCE.json"
+                }
+                self.assertEqual(mirrored, {r: d for r, d in suite.items() if r not in not_mirrored})
+                self.assertEqual(sync.cmd_check(pyrite), 0)
+
+                attributes = sync.DEST_ROOT / ".gitattributes"
+                attributes.write_bytes(b"# edited\n")
+                self.assertEqual(sync.cmd_check(None), 1, "an edited .gitattributes must be noticed")
+                attributes.write_bytes(suite[".gitattributes"])
+                (pyrite / "conformance/fixtures/a/.kb/meta/x.jsonl").write_bytes(b"{} \n")
+                self.assertEqual(sync.cmd_check(pyrite), 1, "a ledger changed upstream must be noticed")
 
     def test_legacy_tools_meta_lists_match_pyrite_single_copy(self) -> None:
         data = json.loads(META_LISTS.read_text(encoding="utf-8"))

@@ -84,6 +84,19 @@ jobs:
             echo "after=$after" >&2
             exit 1
           fi
+      # From outside, through the adapter any other tool would write. L0+ follows once the adapter
+      # answers `pin` (kb/backlog/conformance-adapter-answers-pin.md).
+      - name: Grade fes against the shared KB format conformance suite (L0)
+        shell: bash
+        run: |
+          set -euo pipefail
+          PY=python3
+          command -v python3 >/dev/null 2>&1 || PY=python
+          cargo build --locked -p fes2 -p fes2-conformance --bin fes --bin fes2-conformance
+          export FES2_CONFORMANCE_CLI="target/debug/fes"
+          if [ "$RUNNER_OS" = Windows ]; then FES2_CONFORMANCE_CLI="target/debug/fes.exe"; fi
+          target/debug/fes2-conformance --suite tests/conformance/pyrite --no-known-gaps \
+            --adapter "$PY -X utf8 scripts/conformance-adapter.py" --level L0
       - name: Lint dogfooded project KB via built fes binary
         run: cargo run --locked -p fes2 --bin fes -- -C kb lint --format text
       - name: Run executable documentation tests
