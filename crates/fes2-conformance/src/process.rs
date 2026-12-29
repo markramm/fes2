@@ -74,7 +74,12 @@ pub(crate) fn run<T>(
     if result.is_err() {
         // An error here means there was nothing left to stop.
         let _ = child.start_kill();
-        let _ = child.inner_mut().wait();
+        let program = child.inner_mut();
+        // It may have left its group. Once it was waited for, its number may be another's.
+        if let Ok(None) = program.try_wait() {
+            let _ = program.start_kill();
+        }
+        let _ = program.wait();
     }
     result
 }

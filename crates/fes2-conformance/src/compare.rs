@@ -178,11 +178,16 @@ fn links(links: Option<&Json>) -> BTreeSet<String> {
     let Some(items) = links.and_then(Json::as_array) else {
         return BTreeSet::from([shown(links)]);
     };
+    let member = |link: &Object, key: &str| {
+        let value = link.get(key).cloned().unwrap_or(Json::Null);
+        (key.to_owned(), value)
+    };
     let one = |link: &Json| match link.as_object() {
         None => link.to_string(),
-        Some(link) => ["via", "target", "kb", "relation"]
-            .map(|key| format!("{key}: {}", shown(link.get(key))))
-            .join(", "),
+        Some(link) => {
+            let kept = ["via", "target", "kb", "relation"].map(|key| member(link, key));
+            Json::Object(Object::from(kept)).to_string()
+        }
     };
     items.iter().map(one).collect()
 }

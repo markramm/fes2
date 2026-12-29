@@ -24,7 +24,7 @@ Runs a suite in the layout of Pyrite's `conformance/` against any tool, asks it 
 - `1`, `1.0` and `true` are three different answers.
 - A wrong answer, or none, is a failed case. An error means the run itself could not be done.
 - When an adapter call fails or runs out of time, everything it started is stopped.
-- The user's git hooks, templates and signing key do not reach the copies, nor does the repository of a git hook that started the run.
+- The user's git configuration does not reach the copies, nor does the repository of a git hook that started the run.
 
 ## Layout
 

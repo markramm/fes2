@@ -24,8 +24,23 @@ pub(crate) fn empty_copy(scratch: PathBuf, fixture: String) -> io::Result<KbCopy
     })
 }
 
+/// Copy the fixture in `from` into the new folder `to`.
+///
+/// The copy must not lead back out: git would commit to the repository a `.git` file names, and
+/// deleting `.kb/meta/` would delete the ledgers a linked `.kb` leads to.
+pub(crate) fn copy_fixture(from: &Path, to: &Path) -> io::Result<()> {
+    if from.join(".git").symlink_metadata().is_ok() {
+        return Err(io::Error::other("a fixture may not hold `.git`"));
+    }
+    let linked = |path: PathBuf| path.symlink_metadata().is_ok_and(|file| file.is_symlink());
+    if linked(from.join(".kb")) {
+        return Err(io::Error::other("a fixture's `.kb` may not be a link"));
+    }
+    copy_files(from, to)
+}
+
 /// Copy the files under `from` into the folder `to`. A symbolic link stays one.
-pub(crate) fn copy_files(from: &Path, to: &Path) -> io::Result<()> {
+fn copy_files(from: &Path, to: &Path) -> io::Result<()> {
     fs::create_dir_all(to)?;
     for entry in fs::read_dir(from)? {
         let entry = entry?;
@@ -61,8 +76,7 @@ fn copy_link(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Commit everything in `dir` to a new repository there, as nobody in particular.
 ///
-/// The user's own git setup must not change what is graded, so no hook, template, signature or
-/// background job of theirs runs.
+/// The user's own git setup must not change what is graded, so none of it is read.
 pub(crate) fn commit_all(dir: &Path) -> Result<(), String> {
     for args in [
         &["init", "--quiet", "--template="][..],
@@ -78,12 +92,15 @@ pub(crate) fn commit_all(dir: &Path) -> Result<(), String> {
                 command.env_remove(name);
             }
         }
+        command.env("GIT_CONFIG_NOSYSTEM", "1");
+        command.env("GIT_CONFIG_GLOBAL", dir.join(".git").join("no-config"));
         for setting in [
             "user.name=conformance",
             "user.email=conformance@invalid",
-            "commit.gpgsign=false",
             "core.hooksPath=.git/no-hooks",
-            "core.fsmonitor=false",
+            // These two are read from the user's folder even without a config file.
+            "core.attributesFile=.git/no-attributes",
+            "core.excludesFile=.git/no-excludes",
             "gc.auto=0",
             "maintenance.auto=false",
         ] {

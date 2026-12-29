@@ -205,3 +205,17 @@ fn an_interrupted_run_stops_its_adapter_and_removes_its_copies() {
     let left: Vec<_> = fs::read_dir(&copies).expect("a folder").collect();
     assert!(left.is_empty(), "{left:?}");
 }
+
+#[cfg(unix)]
+#[test]
+fn an_adapter_that_leaves_its_process_group_is_still_stopped_in_time() {
+    let Some(python) = python() else { return };
+    let started = Instant::now();
+    let (report, _child) = grade(python, "changes-group", SHORT);
+    let why = assert_failed(&report, &["typed/declarations"]);
+    assert!(why.contains("timed out"), "{why}");
+    assert!(
+        started.elapsed() < Duration::from_secs(50),
+        "it waited for the adapter"
+    );
+}

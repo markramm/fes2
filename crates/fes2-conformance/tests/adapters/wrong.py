@@ -22,6 +22,9 @@ has_meta = (kb_dir / ".kb" / "meta").is_dir()
 if mode == "cut-short" and river:  # ends inside a string that holds this copy's own path
     print('{"id": "river-survey", "path": "' + kb + " and more" * len(kb), end="")
     sys.exit(0)
+if mode == "crash-in-parts" and river:  # only the last five lines may count, not this path
+    print(kb, *"abcde", sep="\f", file=sys.stderr)
+    sys.exit(3)
 if mode == "crash" and river:
     print("the tool broke", file=sys.stderr)
     sys.exit(3)
@@ -77,6 +80,10 @@ elif mode == "text-then-hash" and river:
         body = "The river rose in March, as [[ada-example]] recorded."
         answer = {**answer, "body": body}
         del answer["body_sha256"]
+elif mode == "bare-link" and river:
+    answer["links"] = answer["links"][0]
+elif mode == "one-bare-link" and question == "read" and len(answer.get("links", [])) == 1:
+    answer["links"] = answer["links"][0]
 elif mode == "odd-hash" and river:
     answer["body_sha256"] = 1 if has_meta else 2
 elif mode == "odd-body" and river:

@@ -276,3 +276,36 @@ fn an_unknown_fixture_is_an_error() {
     };
     assert_eq!(why, "nope (have: defaults, hand-written, typed)");
 }
+
+/// Either would have the run change files outside its temporary folder.
+#[test]
+fn a_fixture_that_leads_out_of_its_copy_is_refused() {
+    let outside = SuiteCopy::new();
+    let refused = |suite: &SuiteCopy, level| {
+        let loaded = Suite::load(suite.path()).expect("the suite loads");
+        let result = run(&loaded, &Tool::right(), &only("typed", level, ""));
+        assert!(matches!(&result, Err(Error::Setup(_))), "{result:?}");
+    };
+    let suite = SuiteCopy::new();
+    let elsewhere = outside.path().join("repository.git");
+    suite.write(
+        "fixtures/typed/.git",
+        &format!("gitdir: {}\n", elsewhere.display()),
+    );
+    refused(&suite, Level::L0Plus);
+    assert!(!elsewhere.exists());
+
+    #[cfg(unix)]
+    {
+        let suite = SuiteCopy::new();
+        let mine = outside.path().join("fixtures/typed/.kb");
+        let kb = suite.path().join("fixtures/typed/.kb");
+        std::fs::remove_dir_all(&kb).expect("the ledgers");
+        std::os::unix::fs::symlink(&mine, &kb).expect("a link");
+        refused(&suite, Level::L0);
+        assert!(
+            mine.join("meta/river-survey.jsonl").is_file(),
+            "it was deleted"
+        );
+    }
+}

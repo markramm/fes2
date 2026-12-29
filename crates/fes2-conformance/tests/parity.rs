@@ -116,7 +116,7 @@ const RIVER: [&str; 7] = [
     "typed/meta-deleted/notes/river-survey.md:meta",
 ];
 
-const WRONG: [Wrong; 20] = [
+const WRONG: [Wrong; 22] = [
     (
         "number-kind",
         "typed",
@@ -176,7 +176,14 @@ const WRONG: [Wrong; 20] = [
     ),
     ("odd-extras", "typed", &[], &[]),
     ("leaves-a-pipe", "hand-written", &[], &[]),
-    ("list-crash", "defaults", &[], &[]),
+    (
+        "bare-link",
+        "typed",
+        &["typed/notes/river-survey.md:links"],
+        &[],
+    ),
+    ("one-bare-link", "typed", &[], &[]),
+    ("crash-in-parts", "typed", &RIVER, &["typed/pin/reads"]),
     (
         "pin-other-byte",
         "hand-written",

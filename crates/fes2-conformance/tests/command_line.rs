@@ -122,10 +122,13 @@ fn the_users_git_setup_does_not_reach_the_copies() {
             executable(&dir.join(name));
         }
     }
+    // A hook named in the config is not a file, so `core.hooksPath` does not turn it off.
     let config = format!(
-        "[core]\nhooksPath = {}\n[init]\ntemplateDir = {}\n[commit]\ngpgSign = true\n",
+        "[core]\nautocrlf = input\nsafecrlf = true\nhooksPath = {}\n[init]\ntemplateDir = {}\n\
+         [commit]\ngpgSign = true\n[hook \"x\"]\nevent = pre-commit\ncommand = touch {}\n",
         slashed(&hooks),
-        slashed(&template)
+        slashed(&template),
+        slashed(&mark)
     );
     fs::write(home.path().join(".gitconfig"), config).expect("a config");
     let elsewhere = home.path().join("elsewhere.git");
@@ -134,6 +137,7 @@ fn the_users_git_setup_does_not_reach_the_copies() {
     let stub = script(python, &[&word(&suite.path().join("adapters/stub"))]);
     let output = grader(suite.path())
         .args(["--adapter", &stub, "--level", "L0", "--fixture", "typed"])
+        .args(["--fixture", "hand-written"])
         .env("HOME", home.path())
         .env("GIT_DIR", &elsewhere)
         .output()

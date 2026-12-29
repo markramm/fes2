@@ -6,6 +6,7 @@ The second process adds to the heartbeat file while it lives, for at most a minu
 """
 
 import json
+import os
 import runpy
 import subprocess
 import sys
@@ -38,7 +39,9 @@ while True:  # so that a test never looks before the first beat
 
 if how == "crashes":
     sys.exit(3)
-if how == "hangs":
+if how == "changes-group":  # out of reach of a signal to the group it was started in
+    os.setpgid(0, os.getpgid(os.getppid()))
+if how in ("hangs", "changes-group"):
     time.sleep(60)
 if how == "prints-no-json":
     print("hello")

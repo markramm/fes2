@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use crate::adapter::{Adapter, AdapterError, KbCopy};
 use crate::error::Error;
+use crate::gaps::is_line_break;
 use crate::json::{Json, Object};
 use crate::process::{self, Ended, Limits};
 
@@ -150,7 +151,8 @@ pub(crate) fn last_words(ended: &Ended) -> String {
         &ended.stderr
     };
     let text = String::from_utf8_lossy(printed);
-    let lines: Vec<_> = text.trim().lines().collect();
+    let text = text.trim().replace("\r\n", "\n");
+    let lines: Vec<_> = text.split(is_line_break).collect();
     lines[lines.len().saturating_sub(5)..].join(" | ")
 }
 

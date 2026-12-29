@@ -12,7 +12,7 @@ use crate::fixture::{read_entries, Readings};
 use crate::gaps::is_line_break;
 use crate::json::{Json, Object};
 use crate::suite::{ExpectedReading, Fixture};
-use crate::workspace::{all_bytes, commit_all, copy_files, empty_copy};
+use crate::workspace::{all_bytes, commit_all, copy_fixture, empty_copy};
 
 type Files = BTreeMap<String, Vec<u8>>;
 
@@ -154,7 +154,7 @@ fn prepare(fixture: &Fixture, plan: &Plan, scratch: &Path) -> Result<(KbCopy, Fi
     let text = |e: std::io::Error| e.to_string();
     let scratch = scratch.join(&fixture.name).join("pin");
     let kb = empty_copy(scratch, fixture.name.clone()).map_err(text)?;
-    copy_files(&fixture.files, &kb.dir).map_err(text)?;
+    copy_fixture(&fixture.files, &kb.dir).map_err(text)?;
     for (path, (input, _)) in &plan.refusals {
         // `create_new`: a refusal may not replace a file of the fixture.
         let mut file = fs::File::create_new(kb.dir.join(path)).map_err(text)?;

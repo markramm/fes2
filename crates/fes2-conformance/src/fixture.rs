@@ -14,7 +14,7 @@ use crate::error::Error;
 use crate::json::{Json, Object};
 use crate::lists::{Defaults, MetaLists};
 use crate::suite::Fixture;
-use crate::workspace::{commit_all, copy_files, empty_copy};
+use crate::workspace::{commit_all, copy_fixture, empty_copy};
 
 pub(crate) type Readings = BTreeMap<String, Reading>;
 
@@ -61,7 +61,7 @@ fn copy(fixture: &Fixture, scratch: &Path, pass: &str) -> Result<KbCopy, Error> 
     let setup = |why: String| Error::Setup(format!("{} ({pass}): {why}", fixture.name));
     let prepare = || -> io::Result<KbCopy> {
         let kb = empty_copy(scratch.join(&fixture.name).join(pass), fixture.name.clone())?;
-        copy_files(&fixture.files, &kb.dir)?;
+        copy_fixture(&fixture.files, &kb.dir)?;
         let meta = kb.dir.join(".kb").join("meta");
         if pass == "meta-deleted" && meta.is_dir() {
             fs::remove_dir_all(meta)?;

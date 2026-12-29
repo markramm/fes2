@@ -77,15 +77,17 @@ A file with one `<case>  #<issue>` per line lists what a tool does not pass yet.
 
 ## Good to know
 
-- It needs `git` on the `PATH`. Each KB is committed to a new repository in a temporary folder, without the user's hooks, templates or signing key.
+- It needs `git` on the `PATH`. Each KB is committed to a new repository in a temporary folder, and none of the user's git configuration is read.
 - When an adapter call fails or runs out of time (120 seconds by default), everything it started is stopped. On Unix, a process that moved itself to a new session is out of reach. After a good answer nothing is stopped, so an adapter may keep a server running for its next call.
 - Each adapter call runs in a process group of its own, so Ctrl-C in a terminal does not reach it. The program handles that itself. In a program of your own, use `CommandAdapter::stopped_by`.
 
 ## Where it differs from `run.py`
 
-On the same suite and adapter, both give the same verdicts and exit code, but for these:
+On the same suite and adapter, both give the same verdicts and exit code, but for these and the smaller ones in `kb/backlog/conformance-runner-remaining-differences.md`:
 
 - **`run.py` stops with a traceback.** This crate goes on and reports a failed case, for example when an adapter prints bytes that are not UTF-8 or lists a path that is not a string. It exits with status 2 when a manifest cannot be used.
 - **An adapter script without a `#!` line.** On Unix it runs here, through the shell. `run.py` cannot start it.
 - **A declaration with a field name in a script that uses combining marks, such as Devanagari.** `run.py` finds it unparsable. The format allows an identifier in any script, so this crate reads it.
+- **An answer nested more than 350 levels deep** is no answer here.
+- **A fixture that holds `.git`, or whose `.kb` is a link,** is refused, because the run could then change files outside its copies.
 - **`{"hashed": 1}` in a `filename/` vector.** The format says `true`, so here it fails.
