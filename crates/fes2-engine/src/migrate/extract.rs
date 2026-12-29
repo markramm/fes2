@@ -439,6 +439,7 @@ fn emit_whole_field_records(
 
 /// Builds a whole-field meta record (see ADR-0055 §3.2):
 /// - List fields write one record per item: `data = {"source_key": key, "value": item}`.
+///   An empty item is recorded too, because the whole list leaves the file.
 /// - Non-list values mark `shape: "value"`: `data = {"source_key": key, "value": item, "shape": "value"}`.
 fn build_whole_record(
     key: &str,
@@ -449,14 +450,14 @@ fn build_whole_record(
 ) -> Option<MetaRecord> {
     let (note, rec_ts) = match item {
         Value::Object(map) => {
-            if map.is_empty() {
+            if map.is_empty() && !from_list {
                 return None;
             }
             let ts = object_timestamp(map, LOG_TS_KEYS).or(entry_ts);
             (format!("Moved declared {key}"), ts)
         }
         Value::String(s) => {
-            if s.trim().is_empty() {
+            if s.trim().is_empty() && !from_list {
                 return None;
             }
             (format!("Moved declared {key}: {}", s.trim()), entry_ts)
@@ -464,7 +465,7 @@ fn build_whole_record(
         Value::Bool(b) => (format!("Moved declared {key}: {b}"), entry_ts),
         Value::Number(n) => (format!("Moved declared {key}: {n}"), entry_ts),
         Value::Array(arr) => {
-            if arr.is_empty() {
+            if arr.is_empty() && !from_list {
                 return None;
             }
             (
@@ -472,6 +473,7 @@ fn build_whole_record(
                 entry_ts,
             )
         }
+        Value::Null if from_list => (format!("Moved declared {key}"), entry_ts),
         Value::Null => return None,
     };
     let mut data = BTreeMap::new();

@@ -8,6 +8,7 @@ pub(crate) mod declared;
 pub(crate) mod extract;
 pub(crate) mod frontmatter;
 pub(crate) mod io;
+pub(crate) mod merge;
 pub(crate) mod records;
 pub(crate) mod schema_synth;
 pub(crate) mod walk;
