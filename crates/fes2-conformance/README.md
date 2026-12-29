@@ -86,9 +86,9 @@ A file with one `<case>  #<issue>` per line lists what a tool does not pass yet.
 On the same suite and adapter, both give the same verdicts and exit code, but for these and the smaller ones in `kb/backlog/conformance-runner-remaining-differences.md`:
 
 - **`run.py` stops with a traceback.** This crate goes on and reports a failed case, for example when an adapter prints bytes that are not UTF-8 on standard output or lists a path that is not a string. It exits with status 2 when a manifest cannot be used. In two cases it passes a correct answer that stops `run.py`:
-  - The adapter also writes bytes that are not UTF-8 to standard error. This crate uses standard error only to explain a failed call.
+  - The adapter also writes bytes that are not UTF-8 to standard error. This crate uses standard error only to explain a failed call. (When only `pin` writes them, `run.py` goes on and fails `<fixture>/pin/adapter`.)
   - An extra member, which both ignore in every answer but `pin`, holds an integer of more than 4,300 digits. That is Python's default limit.
-- **An extra member named `_adapter_error`** in a `list`, `read` or `declarations` answer. `run.py` uses that name itself for a failed call, so it fails the cases that rest on the answer. Here it is ignored like any other extra member.
+- **An extra member named `_adapter_error`** in a `list`, `read` or `declarations` answer. `run.py` uses that name itself for a failed call, so it fails the cases that rest on the answer, except in `rebuild/`. If the value is `null`, it passes most of them instead, even when the answer is wrong. Here the member is ignored like any other extra one.
 - **An adapter script without a `#!` line.** On Unix it runs here, through the shell. `run.py` cannot start it.
 - **A declaration with a field name in a script that uses combining marks, such as Devanagari.** `run.py` finds it unparsable. The format allows an identifier in any script, so this crate reads it.
 - **An answer nested more than 350 levels deep** is no answer here.
