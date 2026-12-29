@@ -19,8 +19,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
-/// How long a connection may sit without a request before the daemon closes it.
-const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+/// How long a connection may sit without a request before the daemon closes it. Connections share
+/// the daemon's connection permits with HTTP, so an idle one must not hold its permit for long.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 enum Line {
@@ -52,6 +53,11 @@ fn failure(code: ErrorCode, message: impl Into<String>) -> Value {
         .unwrap_or_else(|_| json!({ "ok": false }))
 }
 
+fn retryable_failure(message: &str) -> Value {
+    let err = FesError::new(ErrorCode::IoError, message).with_retryable(true);
+    serde_json::to_value(RpcEnvelope::failure(err)).unwrap_or_else(|_| json!({ "ok": false }))
+}
+
 pub(crate) fn handle_unix_connection(stream: UnixStream, state: Arc<DaemonState>) {
     let _ = stream.set_read_timeout(Some(IDLE_TIMEOUT));
     let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
@@ -76,6 +82,11 @@ pub(crate) fn handle_unix_connection(stream: UnixStream, state: Arc<DaemonState>
             Line::Text(line) if line.trim().is_empty() => continue,
             Line::Text(line) => line,
         };
+        if state.is_shutting_down() {
+            // The read may have waited out the shutdown; do not run a request against it.
+            let _ = write_line(&mut writer, &retryable_failure("daemon is shutting down"));
+            return;
+        }
         match serde_json::from_str::<Value>(&line) {
             Ok(Value::Object(obj)) if obj.contains_key("subscribe") => {
                 match Subscription::parse(obj.get("subscribe")) {
@@ -127,10 +138,7 @@ fn stream_subscription(writer: &mut UnixStream, state: &DaemonState, sub: Subscr
     else {
         let _ = write_line(
             writer,
-            &failure(
-                ErrorCode::IoError,
-                "daemon subscriber limit reached; retry later",
-            ),
+            &retryable_failure("daemon subscriber limit reached; retry later"),
         );
         return;
     };
@@ -152,17 +160,17 @@ fn stream_subscription(writer: &mut UnixStream, state: &DaemonState, sub: Subscr
 }
 
 fn answer_request(line: &str, state: &DaemonState) -> Value {
-    let wire = match serde_json::from_str::<RpcWireRequest>(line) {
-        Ok(wire) => wire,
-        Err(err) => {
-            return failure(
-                ErrorCode::InvalidArgument,
-                format!("invalid RPC wire request: {err}"),
-            )
-        }
+    // Read the id first, so that even a request that fails to parse is answered with it.
+    let id = serde_json::from_str::<Value>(line)
+        .ok()
+        .and_then(|raw| raw.get("id").cloned());
+    let mut answer = match serde_json::from_str::<RpcWireRequest>(line) {
+        Ok(wire) => execute_wire_request(wire, state),
+        Err(err) => failure(
+            ErrorCode::InvalidArgument,
+            format!("invalid RPC wire request: {err}"),
+        ),
     };
-    let id = wire.id.clone();
-    let mut answer = execute_wire_request(wire, state);
     if let (Some(id), Some(obj)) = (id, answer.as_object_mut()) {
         obj.insert("id".to_owned(), id);
     }

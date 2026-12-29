@@ -9,6 +9,7 @@ use crate::daemon::watch_leases::{
     diff_and_broadcast_leases, is_leases_db_event, snapshot_active_leases,
 };
 use crate::daemon::DaemonState;
+use fes2_engine::KbSyncCounts;
 use notify::event::{CreateKind, ModifyKind};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::json;
@@ -427,20 +428,29 @@ fn sync_and_broadcast_kbs(state: &DaemonState, target_kbs: Option<&[String]>) {
         }
     };
     if let Some(changes) = per_kb {
-        for delta in changes {
-            if delta.files_indexed > 0
-                || delta.files_removed > 0
-                || !delta.changed_ids.is_empty()
-                || !delta.removed_ids.is_empty()
-                || !delta.changed_paths.is_empty()
-            {
-                let kb = delta.kb.clone();
-                let payload = build_fs_synced_payload(delta);
-                // The watcher found these changes on disk, so they were not made by a request to this daemon.
-                state.broadcast(
-                    DaemonEvent::for_kb("fs.synced", kb, payload).with_actor(EXTERNAL_ACTOR),
-                );
-            }
+        broadcast_external_changes(state, changes);
+    }
+}
+
+/// Broadcasts one `fs.synced` event, with actor [`EXTERNAL_ACTOR`], for each KB in which a sync
+/// found changes on disk. A sync finds only changes no request to this daemon made: the watcher's
+/// own, and the one each write runs first, which may beat the watcher to an outside edit.
+pub(crate) fn broadcast_external_changes(
+    state: &DaemonState,
+    changes: impl IntoIterator<Item = KbSyncCounts>,
+) {
+    for delta in changes {
+        if delta.files_indexed > 0
+            || delta.files_removed > 0
+            || !delta.changed_ids.is_empty()
+            || !delta.removed_ids.is_empty()
+            || !delta.changed_paths.is_empty()
+        {
+            let kb = delta.kb.clone();
+            let payload = build_fs_synced_payload(delta);
+            state.broadcast(
+                DaemonEvent::for_kb("fs.synced", kb, payload).with_actor(EXTERNAL_ACTOR),
+            );
         }
     }
 }

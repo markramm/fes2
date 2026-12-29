@@ -145,14 +145,15 @@ impl DaemonState {
             return self.read_session.execute_as(principal, request);
         }
         let req_snapshot = request.clone();
-        let outcome = {
+        let (found_on_disk, outcome) = {
             let mut session = self
                 .session
                 .lock()
                 .map_err(|_| FesError::new(ErrorCode::IoError, "daemon session lock poisoned"))?;
-            session.sync_for_request(principal, &request)?;
-            session.execute_as(principal, request)?
+            let found = session.sync_for_request_per_kb(principal, &request)?;
+            (found, session.execute_as(principal, request)?)
         };
+        watch::broadcast_external_changes(self, found_on_disk);
         if let Some(event) = event_for_request(&req_snapshot, &outcome) {
             self.broadcast(event.with_actor(principal.actor.clone()));
         }

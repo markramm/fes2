@@ -161,6 +161,19 @@ fn one_connection_answers_many_requests_and_echoes_ids() -> TestResult {
         third.get("id").is_none(),
         "no id sent, none echoed: {third}"
     );
+
+    s.send(&rpc(
+        &fx.kb,
+        Some(json!(4)),
+        None,
+        json!({ "op": "no_such_op" }),
+    ))?;
+    let fourth = s.recv()?;
+    assert_eq!(fourth["ok"], false, "{fourth}");
+    assert_eq!(
+        fourth["id"], 4,
+        "a request that fails to parse keeps its id: {fourth}"
+    );
     fx.daemon.shutdown();
     Ok(())
 }
@@ -261,6 +274,42 @@ fn edits_made_outside_fes2_are_labelled_external() -> TestResult {
             .is_some_and(|ids| ids.iter().any(|id| id == "by-hand")),
         "{synced}"
     );
+    fx.daemon.shutdown();
+    Ok(())
+}
+
+#[test]
+fn an_outside_edit_is_reported_even_when_an_api_write_syncs_it_first() -> TestResult {
+    let fx = start(60_000)?;
+    let mut events = Session::open(&fx.sock)?;
+    events.send(&json!({ "subscribe": {} }))?;
+    events.recv()?;
+
+    // The write's own sync picks up the hand edit before the watcher's debounce runs out.
+    std::fs::write(
+        fx.kb.join("by-hand.md"),
+        "---\nid: by-hand\ntitle: By Hand\ntype: note\n---\nTyped in vim.\n",
+    )?;
+    let mut writer = Session::open(&fx.sock)?;
+    writer.send(&rpc(&fx.kb, None, Some("ochre"), create("from-app")))?;
+    assert_eq!(writer.recv()?["ok"], true);
+
+    let seen = events.events_for(Duration::from_millis(2000))?;
+    let external = seen.iter().position(|e| {
+        e["op"] == "fs.synced"
+            && e["actor"] == "external"
+            && e["changed_ids"]
+                .as_array()
+                .is_some_and(|ids| ids.iter().any(|id| id == "by-hand"))
+    });
+    let created = seen
+        .iter()
+        .position(|e| e["op"] == "entry.created" && e["id"] == "from-app");
+    assert!(
+        external.is_some(),
+        "the hand edit was never reported: {seen:?}"
+    );
+    assert!(created.is_some(), "{seen:?}");
     fx.daemon.shutdown();
     Ok(())
 }
