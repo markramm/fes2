@@ -206,6 +206,18 @@ pub fn is_promoting_verification_with_kbs(
     }
 }
 
+/// Returns `true` when the record named in `rec.supersedes` is retired. A moved record retires the
+/// one it restates, though neither is a check.
+pub fn retires_superseded_record(
+    rec: &MetaRecord,
+    policy: &EpistemicPolicySpec,
+    known_kbs: Option<&[String]>,
+) -> bool {
+    rec.resolved
+        || only_carries_moved_values(rec)
+        || is_promoting_verification_with_kbs(rec, policy, known_kbs)
+}
+
 pub(crate) fn eval_verification_state(
     parsed: &fes2_patch::ParsedEntry,
     rec: &MetaRecord,

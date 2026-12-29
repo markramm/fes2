@@ -232,7 +232,7 @@ Every new meta record carrying a `value_hash` writes `sha256:<64-hex>` regardles
 
 #### A moved record is not a check
 
-A record written only to move values out of the entry file holds those values and nothing more. It supplies them to `meta_fields` and `kb_meta` like any other record, but it is not a check: a reader **MUST NOT** count it as a passed, stale or failed verification, so the entry's epistemic state is the same before the move, after it, and after `inline`.
+A record written only to move values out of the entry file holds those values and nothing more. It supplies them to `meta_fields` and `kb_meta` like any other record, but it is not a check: a reader **MUST NOT** count it as a passed, stale or failed verification, so the entry's epistemic state is the same before the move, after it, and after `inline`. Its `value_hash` still decides whether its values attach (§5.2), and its `supersedes` still retires the record it restates.
 
 - `fes` treats a record as moved when its `author` is `"fes-migrate"` or `"pyrite kb meta"`, or its `id` starts with `m-mig-`, and its `data` has a `source_key` (or a `v1_*` key, from early `fes migrate` releases).
 - Whoever wrote it, a `verification` record with `data.verified: false` never counts as a passed check.

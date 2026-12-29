@@ -5,8 +5,9 @@
 use fes2_engine::Engine;
 use fes2_model::{
     compute_item_value_hash, ClaimVerificationState, ClaimsRequest, EpistemicState,
-    EpistemicSummary, GetRequest, MetaAppendRequest, MetaInlineRequest, MetaKind, MigrateRequest,
-    Outcome, PatchOp, PatchRequest, Request,
+    EpistemicSummary, GetRequest, MetaAppendRequest, MetaInlineRequest, MetaKind, MetaListRequest,
+    MigrateRequest, Outcome, PatchOp, PatchRequest, QueryRequest, Request, VerificationStatus,
+    WhereClause,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -333,4 +334,68 @@ fn a_stale_moved_outcome_does_not_take_the_time_of_another_record() {
     assert_eq!(state.read.as_deref(), Some("full"));
     assert_ne!(state.record_id.as_deref(), Some("c-1"));
     assert_eq!(state.verified_at, None);
+}
+
+/// `pyrite kb meta inline --field` restates the values it leaves in the ledger in a new record.
+#[test]
+fn a_moved_record_still_retires_the_one_it_supersedes() {
+    let (_tmp, dir, engine) = fixture();
+    move_like_pyrite(&dir);
+    let ledger = dir.join(".kb/meta/src-dated.jsonl");
+    let moved = std::fs::read_to_string(&ledger).unwrap();
+    let mut restated: Value = serde_json::from_str(&moved).unwrap();
+    restated["supersedes"] = restated["id"].take();
+    restated["id"] = json!("r-restated");
+    restated["data"]
+        .as_object_mut()
+        .unwrap()
+        .remove("verified_by");
+    std::fs::write(&ledger, format!("{moved}{restated}\n")).unwrap();
+
+    let Outcome::Meta(meta) = engine
+        .execute(Request::MetaList(MetaListRequest {
+            kb: None,
+            id: "src-dated".into(),
+            kind: None,
+            stale_only: false,
+        }))
+        .unwrap()
+    else {
+        panic!("expected Meta");
+    };
+    assert_eq!(
+        meta.records[0].verification_status,
+        Some(VerificationStatus::Superseded {
+            superseded_by: "r-restated".into()
+        })
+    );
+    let Outcome::Query(query) = engine
+        .execute(Request::Query(QueryRequest {
+            where_clauses: vec![WhereClause::parse_expr("verification.state=superseded").unwrap()],
+            limit: 10,
+            ..QueryRequest::default()
+        }))
+        .unwrap()
+    else {
+        panic!("expected Query");
+    };
+    let ids: Vec<&str> = query.hits.iter().map(|h| h.id.as_str()).collect();
+    assert_eq!(ids, ["src-dated"]);
+    assert_eq!(meta.epistemic.verified_anchors, 0);
+}
+
+#[test]
+fn a_moved_claim_keeps_the_check_time_its_item_gives() {
+    let (_tmp, dir, engine) = fixture();
+    let path = dir.join("events/claim-verified.md");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let dated = text.replace("value: \"V\"", "value: \"V\"\n    verified_at: 2025-03-01");
+    assert_ne!(dated, text);
+    std::fs::write(&path, dated).unwrap();
+    move_with_fes(&dir, &engine);
+
+    let state = claim_state(&engine);
+    assert_eq!(state.outcome.as_deref(), Some("verified"));
+    let at = state.verified_at.map(|t| t.to_rfc3339());
+    assert_eq!(at.as_deref(), Some("2025-03-01T00:00:00+00:00"));
 }

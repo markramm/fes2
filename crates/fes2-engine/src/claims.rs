@@ -5,6 +5,7 @@
 //! status and claim type.
 
 use crate::authz::ScopedLibrary;
+use crate::migrate::records::object_timestamp;
 use crate::read::locate_entry;
 use crate::read::meta::format_skipped_meta_warning;
 use fes2_index::epistemic::is_migrated_meta_record;
@@ -176,6 +177,11 @@ fn build_claim_item(
         if state.found_by.is_none() {
             state.found_by = map.get("found_by").and_then(value_as_string);
         }
+    }
+
+    // A moved record gives no check time, but the item it came from may.
+    if state.record_id.is_some() && state.verified_at.is_none() {
+        state.verified_at = obj.and_then(|o| object_timestamp(o, &["verified_at", "reviewed_at"]));
     }
 
     ClaimItem {
