@@ -107,9 +107,8 @@ pub(crate) fn raw_yaml_declares_meta_fields(raw: &str) -> bool {
         })
 }
 
-pub(crate) fn synthesize_or_augment_kb_yaml(
+pub(crate) fn existing_or_synthesized_kb_yaml(
     kb_name: &str,
-    existing_schema: Option<&KbSchema>,
     existing_raw_yaml: Option<&str>,
     ignore_globs: &[String],
     observations: &[DeclaredSchemaObservation],
@@ -119,7 +118,6 @@ pub(crate) fn synthesize_or_augment_kb_yaml(
     // rewrite, strip comments from, re-serialize, or infer new field schemas into an existing
     // `kb.yaml`. Return existing `kb.yaml` bytes verbatim with `unchanged = true`.
     if let Some(raw) = existing_raw_yaml {
-        let _ = existing_schema;
         return Ok(SynthesizedDeclaredSchema {
             yaml: raw.to_owned(),
             unchanged: true,
@@ -129,7 +127,7 @@ pub(crate) fn synthesize_or_augment_kb_yaml(
     }
 
     let by_type = collect_observed_fields_by_type(observations);
-    synthesize_fresh_v1_schema(kb_name, None, ignore_globs, &by_type, had_meta_records)
+    synthesize_fresh_v1_schema(kb_name, ignore_globs, &by_type, had_meta_records)
 }
 
 fn collect_observed_fields_by_type(
@@ -150,29 +148,10 @@ fn collect_observed_fields_by_type(
 
 fn synthesize_fresh_v1_schema(
     kb_name: &str,
-    existing_raw_yaml: Option<&str>,
     ignore_globs: &[String],
     by_type: &BTreeMap<String, BTreeMap<String, Vec<Value>>>,
     had_meta_records: bool,
 ) -> Result<SynthesizedDeclaredSchema, FesError> {
-    let raw_map = existing_raw_yaml.and_then(|raw| {
-        fes2_model::yaml::parse_value(raw)
-            .ok()
-            .and_then(|v| v.as_object().cloned())
-    });
-    let description = raw_map
-        .as_ref()
-        .and_then(|m| m.get("description"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
-    let read_only = raw_map
-        .as_ref()
-        .and_then(|m| m.get("read_only").or_else(|| m.get("readonly")))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-
     let mut types = BTreeMap::new();
     let mut rare_fields = Vec::new();
     for (etype, observed_fields) in by_type {
@@ -208,8 +187,8 @@ fn synthesize_fresh_v1_schema(
         meta_format_version: had_meta_records.then_some(CURRENT_META_FORMAT_VERSION),
         meta_fields: None,
         name: kb_name.to_owned(),
-        description,
-        read_only,
+        description: None,
+        read_only: false,
         strict_fields: None,
         allow_undeclared_fields: None,
         ignore_globs: ignore_globs.to_vec(),

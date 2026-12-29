@@ -19,12 +19,11 @@ use crate::render::queue::{
     render_queue_pulse_text, render_queue_ready_text_styled, render_queue_retest_due_text,
     render_queue_review_queue_text_styled, render_queue_review_text,
 };
+use crate::render::reports::{render_cache_gc_text, render_lint_text, render_migrate_text};
 use crate::render::sanitize::{
     sanitize_terminal_inline as s_in, sanitize_terminal_multiline as s_ml,
 };
-use crate::render::schema::{
-    render_cache_gc_text, render_lint_text, render_migrate_text, render_schema_text,
-};
+use crate::render::schema::render_schema_text;
 use crate::render::style::{style_bold, style_dim, styled_epistemic_badge};
 use fes2_model::{EntryProjection, EpistemicState, Outcome, QueryOutcome};
 
