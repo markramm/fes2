@@ -71,8 +71,8 @@ fn problem(
 fn build(input: &Object, kb: &KbCopy) -> Result<String, String> {
     let entry = input.get("entry").and_then(Json::as_str);
     let entry = entry.ok_or("`entry` is not a string")?;
-    let ledger = match input.get("ledger") {
-        None | Some(Json::Null) => "",
+    let ledger = match input.get("ledger").filter(|ledger| ledger.is_truthy()) {
+        None => "",
         Some(ledger) => ledger.as_str().ok_or("`ledger` is not a string")?,
     };
     let id = head_value(entry, "id").ok_or("its entry has no `id:` line")?;

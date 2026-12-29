@@ -8,7 +8,9 @@ use std::thread;
 use crate::support::programs::{
     grader, in_ci, in_tests, python, script, stderr, stdout, without_git, word,
 };
-use crate::support::{mirror, SuiteCopy};
+use fes2_conformance::Json;
+
+use crate::support::{at, entry, json, mirror, push, SuiteCopy};
 
 /// `VERDICT case` for every case, and the exit code.
 type Verdicts = (BTreeSet<String>, Option<i32>);
@@ -114,7 +116,7 @@ const RIVER: [&str; 7] = [
     "typed/meta-deleted/notes/river-survey.md:meta",
 ];
 
-const WRONG: [Wrong; 14] = [
+const WRONG: [Wrong; 20] = [
     (
         "number-kind",
         "typed",
@@ -158,6 +160,22 @@ const WRONG: [Wrong; 14] = [
     ("crash", "typed", &RIVER, &["typed/pin/reads"]),
     ("no-json", "typed", &RIVER, &["typed/pin/reads"]),
     ("not-an-object", "typed", &RIVER, &["typed/pin/reads"]),
+    ("cut-short", "typed", &RIVER, &["typed/pin/reads"]),
+    ("text-then-hash", "typed", &["typed/meta-deleted"], &[]),
+    (
+        "odd-hash",
+        "typed",
+        &["typed/notes/river-survey.md:body", "typed/meta-deleted"],
+        &[],
+    ),
+    (
+        "odd-body",
+        "typed",
+        &["typed/notes/river-survey.md:body"],
+        &[],
+    ),
+    ("odd-extras", "typed", &[], &[]),
+    ("leaves-a-pipe", "hand-written", &[], &[]),
     ("list-crash", "defaults", &[], &[]),
     (
         "pin-other-byte",
@@ -234,8 +252,8 @@ fn both_graders_agree_on_known_gaps_and_on_a_broken_suite() {
     suite.write("meta/parse/empty.json", "{}");
     suite.edit("expected/typed/declarations.json", |data| {
         let status = r#"{"scope": "kb", "declaration": "status", "expected": "accepted"}"#;
-        let list = crate::support::at(data, &["declarations"]);
-        crate::support::push(list, crate::support::json(status));
+        let list = at(data, &["declarations"]);
+        push(list, json(status));
     });
     suite.write(
         "known-gaps/gaps.txt",
@@ -265,4 +283,43 @@ fn both_graders_agree_on_known_gaps_and_on_a_broken_suite() {
         let one_fixture = [&options[..], &["--fixture", "typed"]].concat();
         both(python, suite.path(), &adapter, &one_fixture);
     }
+}
+
+/// A suite written loosely, but not so loosely that `run.py` stops.
+#[test]
+fn both_graders_agree_on_a_loosely_written_suite() {
+    let Some(python) = python() else { return };
+    let suite = SuiteCopy::new();
+    suite.edit("expected/typed/read.json", |data| {
+        let river = entry(data, "notes/river-survey.md");
+        *at(river, &["may_refuse"]) = 1.into();
+        let second = entry(data, "notes/second-survey.md");
+        *at(second, &["refuse"]) = "a_reason".into();
+    });
+    suite.edit("expected/typed/declarations.json", |data| {
+        *at(data, &["defaults_types"]) = Json::Null;
+    });
+    suite.edit("meta/rebuild/no-ledger.json", |data| {
+        *at(data, &["input", "ledger"]) = json("[]");
+    });
+    let link = suite.path().join("fixtures/typed/linked.txt");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("kb.yaml", link).expect("a link");
+    #[cfg(not(unix))]
+    std::fs::write(link, "").expect("a file");
+    let stub = word(&mirror().join("adapters/stub"));
+    let wrong = word(&in_tests("adapters/wrong.py"));
+    for mode in ["refuses", "crash"] {
+        let adapter = script(python, &[&wrong, mode, &stub]);
+        for level in LEVELS {
+            let options = ["--level", level, "--fixture", "typed"];
+            both(python, suite.path(), &adapter, &options);
+        }
+    }
+    both(
+        python,
+        suite.path(),
+        &script(python, &[&stub]),
+        &["--level", "L0"],
+    );
 }

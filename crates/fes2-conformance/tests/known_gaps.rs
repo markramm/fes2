@@ -79,6 +79,8 @@ fn a_malformed_line_is_an_error() {
         };
         assert!(why.starts_with("line 2"), "{why}");
     }
+    // Python ends a line here too, which leaves the rest of the remark on a line of its own.
+    assert!(KnownGaps::parse("# a remark\u{2028}goes on\n").is_err());
     let missing = SuiteCopy::new().path().join("no-such.txt");
     assert!(KnownGaps::read(&missing).is_ok(), "no file means no gaps");
 }

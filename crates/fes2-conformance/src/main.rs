@@ -4,6 +4,8 @@
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use clap::Parser;
@@ -13,7 +15,8 @@ use fes2_conformance::{
 
 /// Grade a knowledge-base tool against the shared KB format conformance suite.
 ///
-/// Exit status: 0 when no case fails, 1 when one does, 2 when the run cannot be done.
+/// Exit status: 0 when no case fails, 1 when one does, 2 when the run cannot be done, 130 when it
+/// was interrupted.
 #[derive(Parser)]
 #[command(name = "fes2-conformance", version)]
 struct Args {
@@ -47,9 +50,29 @@ struct Args {
     verbose: bool,
 }
 
+/// What a shell reports for a program that Ctrl-C ended.
+const INTERRUPTED: u8 = 130;
+
 fn main() -> ExitCode {
     let args = Args::parse();
-    match grade(&args) {
+    let stop = Arc::new(AtomicBool::new(false));
+    let handler = Arc::clone(&stop);
+    let handled = ctrlc::set_handler(move || {
+        if handler.swap(true, Ordering::SeqCst) {
+            // Asked twice: do not wait for the clean-up.
+            std::process::exit(INTERRUPTED.into());
+        }
+    });
+    if let Err(why) = handled {
+        eprintln!("cannot handle Ctrl-C: {why}");
+        return ExitCode::from(2);
+    }
+    let result = grade(&args, &stop);
+    if stop.load(Ordering::SeqCst) {
+        eprintln!("interrupted");
+        return ExitCode::from(INTERRUPTED);
+    }
+    match result {
         Ok(report) => {
             // A reader that has seen enough, such as `head`, does not change the verdict.
             let _ = print(&args, &report);
@@ -70,12 +93,13 @@ fn level(name: &str) -> Result<Level, String> {
     })
 }
 
-fn grade(args: &Args) -> Result<Report, String> {
+fn grade(args: &Args, stop: &Arc<AtomicBool>) -> Result<Report, String> {
     let text = |e: Error| e.to_string();
     let level = level(&args.level)?;
     let adapter = CommandAdapter::from_command_line(&args.adapter)
         .map_err(text)?
-        .with_timeout(Duration::from_secs(args.timeout));
+        .with_timeout(Duration::from_secs(args.timeout))
+        .stopped_by(Arc::clone(stop));
     let suite = Suite::load(&args.suite).map_err(text)?;
     let known_gaps = if args.no_known_gaps {
         KnownGaps::none()

@@ -2,12 +2,14 @@
 
 use std::ffi::OsStr;
 use std::process::Command;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::adapter::{Adapter, AdapterError, KbCopy};
 use crate::error::Error;
 use crate::json::{Json, Object};
-use crate::process::{self, Ended};
+use crate::process::{self, Ended, Limits};
 
 const TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -21,7 +23,7 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 pub struct CommandAdapter {
     program: String,
     args: Vec<String>,
-    timeout: Duration,
+    limits: Limits,
 }
 
 impl CommandAdapter {
@@ -33,7 +35,7 @@ impl CommandAdapter {
         Self {
             program: program.into(),
             args: args.into_iter().map(Into::into).collect(),
-            timeout: TIMEOUT,
+            limits: Limits::time(TIMEOUT),
         }
     }
 
@@ -53,7 +55,16 @@ impl CommandAdapter {
     /// Give each call this long to answer.
     #[must_use]
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
+        self.limits.timeout = timeout;
+        self
+    }
+
+    /// Stop the call in progress, and answer no more, once `stop` is set. A program needs this to
+    /// handle Ctrl-C: each call runs in a process group of its own, which a terminal's signal does
+    /// not reach. The run still ends in the usual way, and removes its copies.
+    #[must_use]
+    pub fn stopped_by(mut self, stop: Arc<AtomicBool>) -> Self {
+        self.limits.stop = Some(stop);
         self
     }
 
@@ -80,7 +91,7 @@ impl CommandAdapter {
         }
         command.env("CONFORMANCE_SCRATCH", &kb.scratch);
         command.env("CONFORMANCE_FIXTURE", &kb.fixture);
-        process::run(command, self.timeout, answer)
+        process::run(command, &self.limits, answer)
             .map_err(|why| AdapterError::new(format!("`{question}` {why}")))
     }
 }

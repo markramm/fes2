@@ -71,8 +71,9 @@ class TestPrograms(unittest.TestCase):
 
 
 class Dependencies(unittest.TestCase):
-    def errors(self, crate: str, manifest: str) -> list[str]:
-        return code_health.check_dependencies(crate, code_health.tomllib.loads(manifest))
+    def errors(self, crate: str, manifest: str, workspace: str = "") -> list[str]:
+        shared = code_health.tomllib.loads(workspace)
+        return code_health.check_dependencies(crate, code_health.tomllib.loads(manifest), shared)
 
     def test_the_grader_may_not_use_a_fes2_crate_in_any_section(self) -> None:
         for section in (
@@ -88,11 +89,16 @@ class Dependencies(unittest.TestCase):
                 self.assertIn(name, errors[0])
         renamed = '[dependencies]\nmodel = { package = "fes2-model", path = "../fes2-model" }\n'
         self.assertEqual(len(self.errors("fes2-conformance", renamed)), 1)
+        inherited = "[dependencies]\nmodel.workspace = true\n"
+        workspace = 'model = { package = "fes2-model", path = "crates/fes2-model" }\n'
+        self.assertEqual(len(self.errors("fes2-conformance", inherited, workspace)), 1)
         self.assertEqual(self.errors("fes2-conformance", '[dependencies]\nsha2 = "0.11"\n'), [])
 
     def test_the_grader_may_not_use_a_json_crate_whose_features_fes2_would_share(self) -> None:
-        errors = self.errors("fes2-conformance", '[dependencies]\nserde_json = "1"\n')
-        self.assertIn("serde_json", errors[0])
+        for section in ("dependencies", "dev-dependencies"):
+            errors = self.errors("fes2-conformance", f'[{section}]\nserde_json = "1"\n')
+            self.assertEqual(len(errors), 1, section)
+            self.assertIn("serde_json", errors[0])
 
     def test_no_crate_may_use_the_grader_even_in_tests(self) -> None:
         for crate in code_health.ALLOWED_INTERNAL_DEPS:

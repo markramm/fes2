@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use crate::adapter::KbCopy;
 use crate::command::last_words;
-use crate::process;
+use crate::process::{self, Limits};
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -24,8 +24,7 @@ pub(crate) fn empty_copy(scratch: PathBuf, fixture: String) -> io::Result<KbCopy
     })
 }
 
-/// Copy the files under `from` into the folder `to`. A symbolic link is refused: git on Windows
-/// may not have made one, so a suite cannot rely on it.
+/// Copy the files under `from` into the folder `to`. A symbolic link stays one.
 pub(crate) fn copy_files(from: &Path, to: &Path) -> io::Result<()> {
     fs::create_dir_all(to)?;
     for entry in fs::read_dir(from)? {
@@ -33,11 +32,8 @@ pub(crate) fn copy_files(from: &Path, to: &Path) -> io::Result<()> {
         let target = to.join(entry.file_name());
         let kind = entry.file_type()?;
         if kind.is_symlink() {
-            let path = entry.path();
-            return Err(io::Error::other(format!(
-                "{}: a symbolic link",
-                path.display()
-            )));
+            copy_link(&entry.path(), &target)?;
+            continue;
         }
         if kind.is_dir() {
             copy_files(&entry.path(), &target)?;
@@ -46,6 +42,21 @@ pub(crate) fn copy_files(from: &Path, to: &Path) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(unix)]
+fn copy_link(from: &Path, to: &Path) -> io::Result<()> {
+    std::os::unix::fs::symlink(fs::read_link(from)?, to)
+}
+
+#[cfg(windows)]
+fn copy_link(from: &Path, to: &Path) -> io::Result<()> {
+    let target = fs::read_link(from)?;
+    if from.is_dir() {
+        std::os::windows::fs::symlink_dir(target, to)
+    } else {
+        std::os::windows::fs::symlink_file(target, to)
+    }
 }
 
 /// Commit everything in `dir` to a new repository there, as nobody in particular.
@@ -79,7 +90,7 @@ pub(crate) fn commit_all(dir: &Path) -> Result<(), String> {
             command.args(["-c", setting]);
         }
         command.args(args);
-        process::run(command, GIT_TIMEOUT, |ended| {
+        process::run(command, &Limits::time(GIT_TIMEOUT), |ended| {
             if ended.status.success() {
                 Ok(())
             } else {
@@ -114,7 +125,8 @@ fn collect(dir: &Path, prefix: &str, files: &mut BTreeMap<String, Vec<u8>>) -> i
         }
         if kind.is_dir() {
             collect(&entry.path(), &format!("{path}/"), files)?;
-        } else {
+        } else if kind.is_file() {
+            // Not a socket or a named pipe: a tool may leave one, and reading a pipe never ends.
             files.insert(path, fs::read(entry.path())?);
         }
     }

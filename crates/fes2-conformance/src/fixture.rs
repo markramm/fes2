@@ -199,7 +199,7 @@ fn sorted_paths(listing: &Result<Object, AdapterError>) -> Vec<String> {
 fn check_deleted_meta(fixture: &Fixture, deleted: &Pass) -> Vec<Graded> {
     let mut graded = Vec::new();
     for (path, expected) in &fixture.entries {
-        let Some(want) = expected.meta_deleted() else {
+        let Some(want) = &expected.meta_deleted else {
             continue;
         };
         let problem = match deleted.readings.get(path) {

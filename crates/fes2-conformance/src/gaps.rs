@@ -44,7 +44,7 @@ impl KnownGaps {
 
     fn parse_lines(text: &str) -> Result<Self, String> {
         let mut cases = BTreeMap::new();
-        for (index, line) in text.lines().enumerate() {
+        for (index, line) in text.replace("\r\n", "\n").split(is_line_break).enumerate() {
             if line.trim().is_empty() || line.starts_with('#') {
                 continue;
             }
@@ -64,6 +64,11 @@ impl KnownGaps {
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
         self.cases.iter().map(|(c, i)| (c.as_str(), i.as_str()))
     }
+}
+
+/// The characters that end a line in Python.
+pub(crate) fn is_line_break(c: char) -> bool {
+    matches!(c, '\n'..='\r' | '\u{1c}'..='\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}')
 }
 
 /// `<case>  #<issue>`, then nothing or a remark after a space.

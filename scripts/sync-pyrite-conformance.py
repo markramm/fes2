@@ -6,7 +6,9 @@ Pyrite's ``conformance/`` directory is the single authoritative copy (ADR-0055 d
 their expected answers, the known gaps, the stub adapter and the Python runner verbatim
 into ``tests/conformance/pyrite/`` alongside a SHA-256 manifest (``SOURCE.json``) pinned to
 the Pyrite commit, and ``--check`` fails on any local edit or drift against a Pyrite
-checkout. The mirror is a complete suite: ``run.py`` and ``fes2-conformance`` both run on it.
+checkout. ``run.py`` and ``fes2-conformance`` both run on the
+mirror. It leaves out ``meta/convert`` and ``meta/inline``, which FeS2 does not test against yet
+(kb/backlog/mirror-the-convert-and-inline-vectors.md), and Pyrite's own adapter.
 
 Usage:
     python3 scripts/sync-pyrite-conformance.py --sync --pyrite-dir /path/to/pyrite

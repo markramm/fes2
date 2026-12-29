@@ -96,9 +96,17 @@ pub(crate) struct Fixture {
     pub(crate) defaults_types: Vec<String>,
 }
 
-/// The expected answer for one entry file.
+/// The expected answers for one entry file.
 #[derive(Debug)]
-pub(crate) enum Expected {
+pub(crate) struct Expected {
+    pub(crate) reading: ExpectedReading,
+    /// The declared meta, with `.kb/meta/` and without it. `None` when it is not graded.
+    pub(crate) meta: Option<Object>,
+    pub(crate) meta_deleted: Option<Object>,
+}
+
+#[derive(Debug)]
+pub(crate) enum ExpectedReading {
     /// The tool must not read the file, for this reason.
     Refuse(String),
     /// The tool must read it as this.
@@ -113,17 +121,6 @@ pub(crate) struct ExpectedRead {
     pub(crate) body_sha256: String,
     pub(crate) links: Json,
     pub(crate) may_refuse: bool,
-    pub(crate) meta: Option<Object>,
-    pub(crate) meta_deleted: Option<Object>,
-}
-
-impl Expected {
-    pub(crate) fn meta_deleted(&self) -> Option<&Object> {
-        match self {
-            Self::Refuse(_) => None,
-            Self::Read(read) => read.meta_deleted.as_ref(),
-        }
-    }
 }
 
 /// A `meta_fields` declaration in a fixture's `kb.yaml`.
@@ -162,9 +159,6 @@ fn read_manifest(data: &Json) -> Result<ReadManifest, String> {
 }
 
 fn expected_answer(entry: &Object) -> Result<Expected, String> {
-    if let Some(reason) = entry.get("refuse") {
-        return Ok(Expected::Refuse(reason.to_string()));
-    }
     let object = |key: &str| match entry.get(key) {
         None => Ok(None),
         Some(value) => value
@@ -173,16 +167,22 @@ fn expected_answer(entry: &Object) -> Result<Expected, String> {
             .map(Some)
             .ok_or_else(|| format!("`{key}` is not an object")),
     };
-    Ok(Expected::Read(Box::new(ExpectedRead {
-        id: text(entry, "id")?,
-        entry_type: text(entry, "type")?,
-        frontmatter: object("frontmatter")?.ok_or("no `frontmatter`")?,
-        body_sha256: text(entry, "body_sha256")?,
-        links: entry.get("links").cloned().ok_or("no `links`")?,
-        may_refuse: entry.get("may_refuse") == Some(&Json::Bool(true)),
+    let reading = match entry.get("refuse") {
+        Some(reason) => ExpectedReading::Refuse(reason.to_string()),
+        None => ExpectedReading::Read(Box::new(ExpectedRead {
+            id: text(entry, "id")?,
+            entry_type: text(entry, "type")?,
+            frontmatter: object("frontmatter")?.ok_or("no `frontmatter`")?,
+            body_sha256: text(entry, "body_sha256")?,
+            links: entry.get("links").cloned().ok_or("no `links`")?,
+            may_refuse: entry.get("may_refuse").is_some_and(Json::is_truthy),
+        })),
+    };
+    Ok(Expected {
+        reading,
         meta: object("meta")?,
         meta_deleted: object("meta_deleted")?,
-    })))
+    })
 }
 
 fn declarations_manifest(data: &Json) -> Result<(Vec<Declaration>, Vec<String>), String> {
@@ -197,7 +197,7 @@ fn declarations_manifest(data: &Json) -> Result<(Vec<Declaration>, Vec<String>),
             expected: item.get("expected").cloned().ok_or("no `expected`")?,
         });
     }
-    let types = match data.get("defaults_types") {
+    let types = match data.get("defaults_types").filter(|types| types.is_truthy()) {
         None => Vec::new(),
         Some(types) => types
             .as_strings()

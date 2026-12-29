@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::adapter::AdapterError;
 use crate::jcs::sha256_hex;
 use crate::json::{Json, Object};
-use crate::suite::{Expected, ExpectedRead};
+use crate::suite::{Expected, ExpectedRead, ExpectedReading};
 
 /// One case and, when it failed, why.
 #[derive(Debug, Clone)]
@@ -74,32 +74,33 @@ pub(crate) fn compare_reading(expected: &Expected, reading: &Reading) -> Aspects
         Reading::NotAsked => "not read".to_owned(),
         Reading::Failed(error) => error.to_string(),
     };
-    match expected {
-        Expected::Refuse(_) => vec![("refuse", Some(failed))],
-        Expected::Read(want) => all_failed(want, &failed),
-    }
+    all_failed(expected, &failed)
 }
 
-fn all_failed(want: &ExpectedRead, why: &str) -> Aspects {
-    let meta = want.meta.is_some().then_some("meta");
-    let aspects = READ_ASPECTS.into_iter().chain(meta);
+fn all_failed(expected: &Expected, why: &str) -> Aspects {
+    let aspects: &[&'static str] = match expected.reading {
+        ExpectedReading::Refuse(_) => &["refuse"],
+        ExpectedReading::Read(_) => &READ_ASPECTS,
+    };
+    let meta = expected.meta.is_some().then_some("meta");
+    let aspects = aspects.iter().copied().chain(meta);
     aspects.map(|a| (a, Some(why.to_owned()))).collect()
 }
 
 fn compare_answer(expected: &Expected, answer: &Object) -> Aspects {
     let refusal = answer.get("refuse");
-    let want = match expected {
-        Expected::Refuse(reason) => {
+    let want = match &expected.reading {
+        ExpectedReading::Refuse(reason) => {
             let read = || format!("the tool read the file; a refusal is expected ({reason})");
             return vec![("refuse", refusal.is_none().then(read))];
         }
-        Expected::Read(want) => want,
+        ExpectedReading::Read(want) => want,
     };
     if let Some(reason) = refusal {
         if want.may_refuse {
             return vec![("refuse", None)];
         }
-        return all_failed(want, &format!("the tool refused the file: {reason}"));
+        return all_failed(expected, &format!("the tool refused the file: {reason}"));
     }
     let same_text = |key: &str, want: &str| {
         let got = answer.get(key);
@@ -119,7 +120,7 @@ fn compare_answer(expected: &Expected, answer: &Object) -> Aspects {
                 .then(|| format!("got {}, expected {}", listed(got_links), listed(want_links))),
         ),
     ];
-    if let Some(meta) = &want.meta {
+    if let Some(meta) = &expected.meta {
         aspects.push(("meta", compare_meta(meta, answer.get("meta"))));
     }
     aspects
@@ -226,7 +227,11 @@ pub(crate) fn aspects_of(answer: &Object) -> BTreeMap<&'static str, String> {
     if let Some(reason) = answer.get("refuse") {
         return BTreeMap::from([("refuse", reason.to_string())]);
     }
-    let body = body_sha256(answer).unwrap_or_else(|other| format!("no text: {other}"));
+    // The answers must be equal, so a text and its hash are two answers.
+    let body = match answer.get("body") {
+        Some(Json::Str(body)) => format!("sha256 {}", sha256_hex(body.as_bytes())),
+        other => shown(answer.get("body_sha256").or(other)),
+    };
     BTreeMap::from([
         ("id", shown(answer.get("id"))),
         ("type", shown(answer.get("type"))),

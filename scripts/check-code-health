@@ -40,17 +40,22 @@ CHANGES_ENV = re.compile(r"\benv::(set_var|remove_var)\b")
 ENV_PROGRAM = "env"
 
 
-def dependency_names(manifest: dict, sections: tuple[str, ...]) -> set[str]:
-    """The crates named in these sections, on every platform, under their real names."""
+def dependency_names(manifest: dict, sections: tuple[str, ...], shared: dict) -> set[str]:
+    """The crates named in these sections, on every platform, under their real names.
+
+    `shared` is `[workspace.dependencies]`, where an inherited dependency may be renamed.
+    """
     names: set[str] = set()
     for table in (manifest, *(manifest.get("target") or {}).values()):
         for section in sections:
             for name, spec in (table.get(section) or {}).items():
+                if isinstance(spec, dict) and spec.get("workspace"):
+                    spec = shared.get(name)
                 names.add(spec.get("package", name) if isinstance(spec, dict) else name)
     return names
 
 
-def check_dependencies(crate_name: str, manifest: dict) -> list[str]:
+def check_dependencies(crate_name: str, manifest: dict, shared: dict) -> list[str]:
     """Check a crate's dependencies against the layers.
 
     Tests of a layer may reach further down than its code, so only `dependencies` count, except
@@ -61,11 +66,11 @@ def check_dependencies(crate_name: str, manifest: dict) -> list[str]:
         return [f"{where}: no dependency rules for this crate; add it to ALLOWED_INTERNAL_DEPS"]
     errors: list[str] = []
     every_section = ("dependencies", "dev-dependencies", "build-dependencies")
-    deps = dependency_names(manifest, ("dependencies",))
-    all_deps = dependency_names(manifest, every_section)
+    all_deps = dependency_names(manifest, every_section, shared)
+    deps = all_deps if crate_name == GRADER else dependency_names(manifest, ("dependencies",), shared)
 
     allowed = ALLOWED_INTERNAL_DEPS[crate_name]
-    internal = {d for d in (all_deps if crate_name == GRADER else deps) if d == "fes2" or d.startswith("fes2-")}
+    internal = {d for d in deps if d == "fes2" or d.startswith("fes2-")}
     disallowed = (internal | (all_deps & {GRADER})) - allowed
     if disallowed:
         errors.append(f"{where}: forbidden internal dependencies {sorted(disallowed)} (allowed: {sorted(allowed)})")
@@ -127,13 +132,15 @@ def main() -> int:
             errors.append(f"{rel}: {len(lines)} lines exceeds {MAX_RS_LINES}-line limit (ADR-0006)")
 
     # 2. Check crate dependency DAG
+    workspace = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
+    shared = workspace["workspace"]["dependencies"]
     crates = {path.parent.name for path in CRATES_DIR.glob("*/Cargo.toml")}
     for crate_name in sorted(crates | ALLOWED_INTERNAL_DEPS.keys()):
         manifest = CRATES_DIR / crate_name / "Cargo.toml"
         if not manifest.exists():
             errors.append(f"missing expected crate manifest: crates/{crate_name}/Cargo.toml")
             continue
-        errors.extend(check_dependencies(crate_name, tomllib.loads(manifest.read_text(encoding="utf-8"))))
+        errors.extend(check_dependencies(crate_name, tomllib.loads(manifest.read_text(encoding="utf-8")), shared))
 
     # 3. Check that every integration test file is built and run
     for crate_name in ALLOWED_INTERNAL_DEPS:

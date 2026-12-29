@@ -9,8 +9,9 @@ use std::path::Path;
 use crate::adapter::{Adapter, KbCopy};
 use crate::compare::{changed_aspects, compare_meta, in_any_order, listed, Graded, Reading};
 use crate::fixture::{read_entries, Readings};
+use crate::gaps::is_line_break;
 use crate::json::{Json, Object};
-use crate::suite::{Expected, Fixture};
+use crate::suite::{ExpectedReading, Fixture};
 use crate::workspace::{all_bytes, commit_all, copy_files, empty_copy};
 
 type Files = BTreeMap<String, Vec<u8>>;
@@ -93,7 +94,7 @@ pub(crate) fn grade(fixture: &Fixture, adapter: &dyn Adapter, scratch: &Path) ->
 fn plan(fixture: &Fixture) -> Result<Plan<'_>, String> {
     let mut targets = BTreeMap::new();
     for (path, expected) in &fixture.entries {
-        if let Expected::Read(read) = expected {
+        if let ExpectedReading::Read(read) = &expected.reading {
             if !read.frontmatter.contains_key("id") {
                 targets.insert(path.as_str(), read.id.as_str());
             }
@@ -317,10 +318,6 @@ fn yaml_scalar(id: &str) -> String {
     } else {
         format!("'{}'", id.replace('\'', "''"))
     }
-}
-
-fn is_line_break(c: char) -> bool {
-    matches!(c, '\n'..='\r' | '\u{1c}'..='\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}')
 }
 
 fn line_problem(original: &[u8], bytes: &[u8], id: Option<&Json>) -> Option<String> {

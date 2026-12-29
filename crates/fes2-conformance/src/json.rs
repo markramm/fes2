@@ -31,7 +31,8 @@ pub enum Json {
 
 impl Json {
     /// Read one JSON document. `NaN`, `Infinity` and `-Infinity` are accepted, as Python's reader
-    /// does, so that an answer holding one is graded as wrong rather than as no answer.
+    /// does, so that an answer holding one is graded as wrong rather than as no answer. So is an
+    /// escaped half of a surrogate pair, which becomes U+FFFD and its four digits.
     ///
     /// # Errors
     /// When `text` is not exactly one JSON value.
@@ -75,6 +76,19 @@ impl Json {
             .iter()
             .map(|item| item.as_str().map(str::to_owned))
             .collect()
+    }
+
+    /// Whether Python would take the value for true, as `run.py` does with loosely written suites.
+    pub(crate) fn is_truthy(&self) -> bool {
+        match self {
+            Self::Null => false,
+            Self::Bool(value) => *value,
+            Self::Int(digits) => digits != "0",
+            Self::Float(value) => *value != 0.0,
+            Self::Str(text) => !text.is_empty(),
+            Self::Array(items) => !items.is_empty(),
+            Self::Object(members) => !members.is_empty(),
+        }
     }
 
     pub(crate) fn kind(&self) -> &'static str {

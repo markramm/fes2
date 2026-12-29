@@ -144,3 +144,64 @@ fn a_program_that_does_not_exist_fails_cases_and_an_empty_one_is_an_error() {
     let empty = CommandAdapter::from_command_line("  ");
     assert!(matches!(empty, Err(Error::CommandLine(_))));
 }
+
+#[test]
+fn a_time_limit_may_be_as_long_as_you_like() {
+    let suite = Suite::load(mirror()).expect("the suite loads");
+    let adapter = CommandAdapter::new("git", ["--version"]).with_timeout(Duration::MAX);
+    let report = run(&suite, &adapter, &only("defaults", Level::L0, "")).expect("it runs");
+    assert!(!report.is_success(), "git is not an adapter");
+}
+
+/// The adapter is in a group of its own, so a terminal's Ctrl-C reaches only the grader.
+#[cfg(unix)]
+#[test]
+fn an_interrupted_run_stops_its_adapter_and_removes_its_copies() {
+    use crate::support::programs::{grader, script, word};
+    let Some(python) = python() else { return };
+    let dir = TempDir::new().expect("a temporary folder");
+    let copies = dir.path().join("tmp");
+    fs::create_dir(&copies).expect("a folder");
+    let child = Child {
+        heartbeat: dir.path().join("heartbeat"),
+        _dir: dir,
+    };
+    let (ours, stub) = (
+        in_tests("adapters/leaves_a_child.py"),
+        mirror().join("adapters/stub"),
+    );
+    let words = [&word(&ours), "hangs", &word(&child.heartbeat), &word(&stub)];
+    let mut run = grader(&mirror())
+        .args([
+            "--adapter",
+            &script(python, &words),
+            "--level",
+            "L0",
+            "--fixture",
+            "typed",
+        ])
+        .env("TMPDIR", &copies)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .expect("it runs");
+    let started = Instant::now();
+    while child.beats() == 0 {
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "the adapter never ran"
+        );
+        sleep(Duration::from_millis(20));
+    }
+    let stop = ["-INT".to_owned(), run.id().to_string()];
+    let sent = std::process::Command::new("kill").args(stop).status();
+    assert!(sent.expect("kill runs").success());
+    let status = run.wait().expect("it ends");
+    assert_eq!(status.code(), Some(130));
+    assert!(
+        started.elapsed() < Duration::from_secs(50),
+        "it waited for the adapter"
+    );
+    assert!(!child.is_running(), "a process is left");
+    let left: Vec<_> = fs::read_dir(&copies).expect("a folder").collect();
+    assert!(left.is_empty(), "{left:?}");
+}
