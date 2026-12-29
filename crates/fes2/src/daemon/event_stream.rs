@@ -16,6 +16,7 @@ pub(crate) enum Framing {
     /// `text/event-stream` for `GET /api/v2/events`.
     ServerSentEvents,
     /// One JSON object per line, for the Unix socket.
+    #[cfg_attr(not(unix), allow(dead_code))]
     JsonLines,
 }
 
