@@ -158,3 +158,17 @@ fn a_check_that_a_marked_one_replaced_stays_replaced() {
     assert_eq!(listed.records[0].verification_status, retired_by("r-1"));
     assert_eq!(listed.records[1].verification_status, retired_by("r-2"));
 }
+
+/// History is neither current nor stale, so a marked check that still matches the file is not
+/// counted as passed.
+#[test]
+fn a_marked_check_that_still_matches_does_not_count_as_passed() {
+    let unmarked = kb(&[check("r-1", &now())]);
+    assert_eq!(unmarked.get().epistemic.verified_anchors, 1);
+
+    let marked = kb(&[check("r-1", &now()), marker("r-2", &["r-1"])]);
+    assert_nothing_stale(&marked);
+    let epistemic = marked.get().epistemic;
+    assert_eq!(epistemic.verified_anchors, 0);
+    assert_eq!(epistemic.state, EpistemicState::Unverified);
+}
