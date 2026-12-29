@@ -1,6 +1,6 @@
 {
   "source_repo": "pyrite-wiki/pyrite",
-  "source_commit": "18b9918844dd7be0560baa1ce8586aa0d89be05c",
+  "source_commit": "d33280e76aa067d4be153fef66166fc142bb81da",
   "paths": [
     "conformance/meta-lists.json",
     "conformance/meta/hash/*.json",
@@ -92,9 +92,13 @@
     "meta/rebuild/entry-records-that-do-not-judge.json": "748906874b1bddaea69742ede528d42fe95d107e667cfef2e828fe03d87b9d13",
     "meta/rebuild/entry-records.json": "90fb3ac819a0f359ccd04f03789952406fb01596fad608e8c92f1b1452beba84",
     "meta/rebuild/field-record.json": "cce01aa3fc5e342eb895bd7864519ac370bd17ee4a46d27ed71543352aa06629",
-    "meta/rebuild/file-carries-the-sub-key.json": "856b9c5574dc2032c54a898d5f275fdfa319357084147f4758b05de9717be0bd",
-    "meta/rebuild/file-null-wins.json": "eb69ff75ad66720ef513da2f67f36167d787f580b1bc3a6b06fa5a4053c15a1b",
+    "meta/rebuild/file-carries-the-sub-key.json": "4c96e3da7a5a3fe42cf46978968d0e11be4be2a1410eb306f61de947ead442e7",
+    "meta/rebuild/file-null-wins.json": "93d72995917c43588a00fb9895dbedaa014d38ced491491eea3554d731d1b63d",
     "meta/rebuild/hand-delete-no-boundary.json": "9b210f359110231e4dea81f9e76c5a42708d079bea2fe92676cae7fc5297cdbb",
+    "meta/rebuild/inline-partial-restates.json": "b255f3e95c1e2922c1462f70face076256da31a8b31fd32c2e5f43e90345b95a",
+    "meta/rebuild/inline-partial-then-the-rest.json": "de05e54e7eaf63d92c7431a2eb1b7cf269d2d69fa456908787f088c1bdf7641d",
+    "meta/rebuild/inlined-marker-takes-plain-ids.json": "e89453e692d5dacdae7dd9786f06181d7e3c69ffbb5d04f46700e2c1829e714a",
+    "meta/rebuild/inlined-records-are-history.json": "8bc8ccfe3819fab7aa83a92ac81f4caa7893c3a492420080f0656484eb893f24",
     "meta/rebuild/later-line-wins.json": "f242e2ad4d667195f78a03ee8ffc8c88fea61d4c995b0a3181f351a237bb799c",
     "meta/rebuild/mapping-sub-key.json": "ab7f7d80105295fa856db7799e28ee8427a391c6d0997262f2362df6aa182e6b",
     "meta/rebuild/merge-after-boundary.json": "863e70d569970d511f5906caf0d9363b025e406df910296c8b9e922d3dc878c8",
@@ -105,8 +109,11 @@
     "meta/rebuild/source-keyed-by-title.json": "eaa3e616f447543cb1593bbba19bf008291ae7d15a2358e1c36eb3f709ef308d",
     "meta/rebuild/stale-and-current.json": "eee2cc5a2bbf760e038d94457f93602b326d0ed9933a7886a8000fb1a89a683f",
     "meta/rebuild/stale-claim-value-edited.json": "5a4a5f80b598d05e162739f6fbb07a82553cf71b151cd950021356f7758db783",
+    "meta/rebuild/superseded-is-history.json": "c546ac859967cd05f792fb1d16f468de9bedbb2e3d27f9650d13ffbbdf770d3b",
     "meta/rebuild/undeclared-sub-key-is-history.json": "67c73b287f5987b1aae1b37279cfab9e2df91b11e799f9f79081baa10f7c418c",
     "meta/rebuild/whole-field-history.json": "eb11ff515f032855066f2309c4c54e88dfc23598159e5b3bc76dd799e81f3de0",
-    "meta/rebuild/whole-field-in-the-file.json": "78c6b5200f9162dacded7503337f627532377b34ff3fe3cbc817ecc29b2c77ac"
+    "meta/rebuild/whole-field-in-the-file.json": "cabe01dae3e56c76027c1086c79efa1e95042d76463727a3753693a6d09a9666",
+    "meta/rebuild/whole-field-item-after-value.json": "6b900ecd837ca1f734e43dc81bd7d6466722059b8c5b785a7ecbdf7a3e0c053b",
+    "meta/rebuild/whole-field-value-shape.json": "30939c8de9acdde92804c1d01c381707e970b6da0d2c5b76d5ad993af8f2f638"
   }
 }

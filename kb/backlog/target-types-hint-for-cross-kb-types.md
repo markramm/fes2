@@ -7,7 +7,7 @@ kind: feature
 milestone: M4
 priority: medium
 rank: 40
-status: accepted
+status: done
 summary: "The error for an unknown target_type does not mention the qualified kb:type form, so users drop the constraint."
 touches:
   - fes2-model
