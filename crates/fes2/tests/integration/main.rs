@@ -164,6 +164,8 @@ mod queue_commit_integration;
 mod queue_neighbors_timeline;
 #[path = "../queue_polish_surfaces.rs"]
 mod queue_polish_surfaces;
+#[path = "../refuse_missing_directory.rs"]
+mod refuse_missing_directory;
 #[path = "../registry_and_link_cli.rs"]
 mod registry_and_link_cli;
 #[path = "../replace_body_surfaces.rs"]

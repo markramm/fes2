@@ -79,6 +79,12 @@ where
             return err.code.exit_category().exit_code();
         }
     };
+    if let Some(dir) = &cli.cwd {
+        if let Err(err) = cli::directory::require_directory(dir, &cli.command) {
+            emit_error(&err, format);
+            return err.code.exit_category().exit_code();
+        }
+    }
     let has_explicit_cwd = cli.cwd.is_some();
     let cwd = match cli.cwd {
         Some(dir) => dir,
@@ -251,16 +257,31 @@ fn render_and_exit_outcome(outcome: Outcome, format: OutputFormat, view: RenderV
         }
     }
     if let Outcome::Lint(lint) = &outcome {
-        if lint.error_count > 0 {
-            return 5;
+        if let Some(err) = lint.nothing_readable_error() {
+            emit_error(&err, format);
         }
     }
-    if let Outcome::ArtifactVerify(verify) = &outcome {
-        if verify.error_count > 0 {
-            return 5;
+    outcome_exit_code(&outcome)
+}
+
+/// The exit code of a command that produced `outcome`: findings are 5, and a lint that could not
+/// read any KB in its scope is that failure, not a clean result.
+pub(crate) fn outcome_exit_code(outcome: &Outcome) -> i32 {
+    let error_count = if let Outcome::Lint(lint) = outcome {
+        if let Some(err) = lint.nothing_readable_error() {
+            return err.code.exit_category().exit_code();
         }
+        lint.error_count
+    } else if let Outcome::ArtifactVerify(verify) = outcome {
+        verify.error_count
+    } else {
+        0
+    };
+    if error_count > 0 {
+        5
+    } else {
+        0
     }
-    0
 }
 
 fn format_unreadable_kbs_warning(unreadable: &[fes2_model::UnreadableKb]) -> String {

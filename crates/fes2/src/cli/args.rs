@@ -32,7 +32,7 @@ use std::path::PathBuf;
     after_long_help = crate::cli::help_topics::ROOT_AFTER_LONG_HELP
 )]
 pub struct Cli {
-    /// Working directory override
+    /// Run in this directory instead of the current one; it must exist, except for `init` and `demo`
     #[arg(
         short = 'C',
         long = "cwd",
@@ -408,6 +408,8 @@ pub enum Commands {
     },
 
     /// Validate schema conformance, paths, links, gates, and epistemic staleness
+    ///
+    /// Exits 5 when there are errors, and 1 when no KB in scope could be read.
     Lint(LintArgs),
 
     /// Extract declared `meta_fields:` into `.kb/meta/` ledgers or `--inline` them back into frontmatter (ADR-0055)

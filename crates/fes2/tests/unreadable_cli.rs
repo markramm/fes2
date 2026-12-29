@@ -517,13 +517,21 @@ fn cli_all_kbs_unreadable_behavior() {
     guard.lock_dir(&root.join("beta"));
     guard.lock_dir(&root.join("gamma"));
 
-    for cmd in ["health", "orient", "query", "lint"] {
+    for cmd in ["health", "orient", "query"] {
         let (code, out, err) = run_fes(&root, &cache_dir, &["--format", "json", cmd]);
         assert_eq!(code, 0, "{cmd} failed: {err}");
         assert!(err.trim().is_empty(), "{cmd} json stderr not empty: {err}");
         let val: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(val["unreadable_kbs"].as_array().unwrap().len(), 3);
     }
+
+    // `lint` prints the same report, but a run that checked nothing is a failure.
+    let (l_code, l_out, l_err) = run_fes(&root, &cache_dir, &["--format", "json", "lint"]);
+    assert_eq!(l_code, 1, "lint: {l_err}");
+    let l_val: Value = serde_json::from_str(&l_out).unwrap();
+    assert_eq!(l_val["unreadable_kbs"].as_array().unwrap().len(), 3);
+    let l_err_val: Value = serde_json::from_str(&l_err).unwrap();
+    assert_eq!(l_err_val["error"]["code"], "PERMISSION_DENIED");
 
     let (t_code, _, t_err) = run_fes(&root, &cache_dir, &["--format", "text", "health"]);
     assert_eq!(t_code, 0);

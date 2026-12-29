@@ -65,15 +65,7 @@ pub(crate) fn run_batch_stdin(cwd: &Path, explicit_cwd: bool) -> i32 {
         match exec_batch_step(cwd, &engine, &mut session, full_argv) {
             Ok((hide_mask, outcome)) => {
                 if exit_code == 0 {
-                    if let Outcome::Lint(lint) = &outcome {
-                        if lint.error_count > 0 {
-                            exit_code = 5;
-                        }
-                    } else if let Outcome::ArtifactVerify(v) = &outcome {
-                        if v.error_count > 0 {
-                            exit_code = 5;
-                        }
-                    }
+                    exit_code = crate::outcome_exit_code(&outcome);
                 }
                 let result_val =
                     json::outcome_to_json_value_with_mask(&outcome, hide_mask.as_ref());
